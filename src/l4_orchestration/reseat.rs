@@ -266,7 +266,10 @@ pub(crate) struct LongLimit {
 
 /// Which frames the stop may end a running tool on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StopPolicy {
+pub(crate) enum StopPolicy {
+    /// Only a frame proven idle on both readings. A refresh asks for it: a seat
+    /// on its usage limit could not answer the checkpoint.
+    Idle,
     /// A frame proven idle, or proven on the vendor's usage limit over an
     /// empty box, on both readings.
     Proven,
@@ -1528,7 +1531,7 @@ fn may_stop(
 ) -> bool {
     let proven_idle =
         policy != StopPolicy::Limit && first == HarnessState::Idle && second == HarnessState::Idle;
-    let proven_limited = first_limited && second_limited;
+    let proven_limited = policy != StopPolicy::Idle && first_limited && second_limited;
     proven_idle || proven_limited || policy == StopPolicy::Unknown
 }
 
@@ -1914,11 +1917,14 @@ pub(crate) fn restart_in_place(
     let Ok(_lifecycle) = crate::lifecycle::lock(root, session) else {
         return Ok(None);
     };
-    Ok(match restart_locked(dir, session, &target, hook, err)? {
-        Restarted::Kept(_) => None,
-        Restarted::NotRespawned | Restarted::NotStarted => Some(false),
-        Restarted::Started => Some(true),
-    })
+    let stop = StopPolicy::Proven;
+    Ok(
+        match restart_locked(dir, session, &target, stop, hook, err)? {
+            Restarted::Kept(_) => None,
+            Restarted::NotRespawned | Restarted::NotStarted => Some(false),
+            Restarted::Started => Some(true),
+        },
+    )
 }
 
 /// What [`restart_locked`] did.
@@ -1938,6 +1944,7 @@ pub(crate) fn restart_locked(
     dir: &Path,
     session: &str,
     target: &Target,
+    stop: StopPolicy,
     hook: &mut dyn FnMut() -> bool,
     err: &mut impl Write,
 ) -> io::Result<Restarted> {
@@ -1949,7 +1956,7 @@ pub(crate) fn restart_locked(
         client: None,
         tier: None,
         implicit: false,
-        stop: StopPolicy::Proven,
+        stop,
         route: Route::Manual,
         bound: None,
         long_limit: None,
@@ -5348,6 +5355,11 @@ mod tests {
                 super::may_stop(first, second, StopPolicy::Unknown),
                 "{first:?} then {second:?} under --stop-unknown"
             );
+            assert_eq!(
+                super::may_stop(first, second, StopPolicy::Idle),
+                (first.0, second.0) == (Idle, Idle),
+                "{first:?} then {second:?} for a refresh"
+            );
         }
     }
 
@@ -5399,6 +5411,7 @@ mod tests {
             server: crate::inventory::ServerId::Ambient,
         };
         for policy in [
+            StopPolicy::Idle,
             StopPolicy::Proven,
             StopPolicy::Unknown,
             StopPolicy::QuietStart,

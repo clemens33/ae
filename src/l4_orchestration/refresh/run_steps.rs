@@ -1,8 +1,9 @@
 //! The steps of one refresh, in their order, and what each one leaves behind.
 
 use super::seat::{self, Seat};
+use super::site::Site;
 use super::{Ask, EXIT_FAILED};
-use crate::error::Result;
+use crate::error::Result as Answer;
 use crate::policy::files::{self, OnDisk};
 use crate::policy::{NotRefreshed, Proof};
 use crate::refresh_facts::{
@@ -13,49 +14,68 @@ use crate::seatcompact::Observation;
 use crate::seatcompact_run::OneSeat;
 use crate::time::Timestamp;
 use crate::{meta, store};
+use std::cell::RefCell;
 use std::io::Write;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The gap between two readings of the seat.
 const LOOK_GAP: Duration = Duration::from_millis(500);
-/// How long the resumed start may take to show what it chose.
-const RESUME_WAIT: Duration = Duration::from_secs(15);
-/// How long the resumed seat may take to draw an input box.
-const READY_WAIT: Duration = Duration::from_mins(1);
-/// How long the vendor's record may trail the seat's idle frame.
-const RECORD_WAIT: Duration = Duration::from_secs(15);
+/// How many looks the resumed start gets to show what it chose.
+const RESUME_LOOKS: u32 = 30;
+/// How many looks the resumed seat gets to draw an input box.
+const READY_LOOKS: u32 = 120;
+/// How many looks the vendor's record gets after the seat's idle frame.
+const RECORD_LOOKS: u32 = 30;
 
-/// How a run ended, short of a proved refresh.
+/// How a run ended, short of a proved and recorded refresh.
+#[derive(Debug, PartialEq, Eq)]
 enum End {
     /// Nothing was stopped.
     Refused(Refused),
     /// The seat's start was ended, or was about to be.
     Failed(Failed, After),
+    /// The seat is refreshed, and the journal has no row that says so.
+    Unrecorded(String),
 }
 
-/// Where a failure leaves the seat.
+/// Where a failure leaves the seat, as far as ae can prove it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum After {
     /// The start that ran before still runs.
     Untouched,
     /// The tool was ended and does not run.
     Shell,
-    /// The resumed start runs.
+    /// The start that ae proved to have resumed the conversation runs.
     Resumed,
+    /// That start runs, and its new proof stands without a proven sync.
+    Unsynced,
+    /// A start runs that ae did not prove to hold the conversation.
+    Unproved,
+    /// ae cannot say what the pane runs.
+    Unknown,
 }
 
 impl After {
     fn told(self, seat: &Seat) -> String {
         let (session, agent) = (&seat.session, &seat.target.agent);
         match self {
-            Self::Untouched => format!("Nothing was stopped: '{agent}' runs as before."),
+            Self::Untouched => format!("Nothing was stopped: '{agent}' keeps its start."),
             Self::Shell => format!(
                 "'{agent}' was stopped and does not run. Its conversation is kept; {}/relaunch {agent} starts it again.",
                 seat.dir.display()
             ),
             Self::Resumed => format!(
                 "'{agent}' runs its conversation again, but ae does not count its instructions as current. Read ae brief {session} before you decide on another refresh."
+            ),
+            Self::Unsynced => format!(
+                "'{agent}' runs its conversation again and its new proof is in place, but ae cannot say that the proof survives a crash. Read ae brief {session} before you decide on another refresh."
+            ),
+            Self::Unproved => format!(
+                "A start of '{agent}' runs, and ae did not prove that it holds the conversation. Read its pane before you do anything else."
+            ),
+            Self::Unknown => format!(
+                "ae cannot say what the pane of '{agent}' runs now. Its conversation is kept. Read its pane before you do anything else."
             ),
         }
     }
@@ -64,6 +84,25 @@ impl After {
 impl From<Refused> for End {
     fn from(refused: Refused) -> Self {
         Self::Refused(refused)
+    }
+}
+
+/// The start that a refresh resumed, as it was right after its resume.
+struct Live {
+    start: String,
+    proof: Proof,
+    /// What update turns had left in the records then.
+    turns: [Option<String>; 2],
+}
+
+impl Live {
+    /// What every row about this start says.
+    fn row(&self) -> Facts<'_> {
+        Facts {
+            start: Some(&self.start),
+            handed: self.proof.handed().render.as_deref(),
+            reason: None,
+        }
     }
 }
 
@@ -76,187 +115,198 @@ pub(super) fn refresh(
     began: Timestamp,
     out: &mut impl Write,
     err: &mut impl Write,
-) -> Result<u8> {
+) -> Answer<u8> {
     let seat = match seat::place(root, ask, bound) {
         Ok(seat) => seat,
         Err(refused) => return super::refuse(&refused, err),
     };
-    match steps(root, &seat, actor, began, err)? {
+    let ended = steps(root, &seat, &seat.run(actor), began, err);
+    report(&seat, ended, out, err)
+}
+
+fn report(
+    seat: &Seat,
+    ended: Result<String, End>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Answer<u8> {
+    let (session, agent) = (&seat.session, &seat.target.agent);
+    match ended {
         Ok(note) => {
             writeln!(
                 out,
-                "refreshed {}:{} — resumed with the current instructions and compacted{note}",
-                seat.session, seat.target.agent
+                "refreshed {session}:{agent} — resumed with the current instructions and compacted{note}"
             )?;
-            Ok(0)
+            return Ok(0);
         }
-        Err(End::Refused(refused)) => super::refuse(&refused, err),
-        Err(End::Failed(failed, after)) => {
-            writeln!(
-                err,
-                "ae refresh: failed ({}). {}",
-                failed.reason(),
-                after.told(&seat)
-            )?;
-            Ok(EXIT_FAILED)
-        }
+        Err(End::Refused(refused)) => return super::refuse(&refused, err),
+        Err(End::Failed(failed, after)) => writeln!(
+            err,
+            "ae refresh: failed ({}). {}",
+            failed.reason(),
+            after.told(seat)
+        )?,
+        Err(End::Unrecorded(why)) => writeln!(
+            err,
+            "ae refresh: refreshed, but the journal is incomplete: {why}. '{agent}' has its current instructions, and nothing is left to do for it."
+        )?,
     }
+    Ok(EXIT_FAILED)
 }
 
 /// Every step after the seat was placed. The value of a proved refresh is what
 /// its report adds.
 fn steps(
     root: &Path,
-    seat: &Seat,
-    actor: &str,
+    site: &impl Site,
+    run: &Run,
     began: Timestamp,
     err: &mut impl Write,
-) -> Result<std::result::Result<String, End>> {
-    let old = match seat.endable() {
-        Ok(old) => old,
-        Err(refused) => return Ok(Err(refused.into())),
-    };
-    let _held = match seat.hold() {
-        Ok(held) => held,
-        Err(refused) => return Ok(Err(refused.into())),
-    };
+) -> Result<String, End> {
+    let seat = site.seat();
+    let old = site.endable()?;
+    let _held = seat.hold()?;
     let events = store::open(&seat.dir).complete_records();
     if let Some((id, phase)) = facts::unfinished(&events, &seat.target.slot) {
-        writeln!(
+        // A note only: a lost one changes no step.
+        let _ = writeln!(
             err,
             "ae refresh: note: run {id} of this seat ended after '{phase}' without a result; it is not continued."
-        )?;
+        );
     }
-    let run = seat.run(actor);
-    let (new, baseline) = match restarted(root, seat, &run, &old, began) {
-        Ok(resumed) => resumed,
-        Err(end) => return Ok(Err(end)),
+    let (live, preflight) = restarted(root, site, run, &old, began)?;
+    let ended = compacted(root, site, run, &live, &preflight)
+        .map_err(|failed| (failed, false))
+        .and_then(|before| publish(root, site, &live, &before));
+    let note = ended.map_err(|(failed, in_place)| {
+        let after = match standing(site, &old, Some(&live.start)) {
+            After::Resumed if in_place => After::Unsynced,
+            after => after,
+        };
+        End::Failed(
+            ended_with(site, run, Phase::Failed, live.row(), failed),
+            after,
+        )
+    })?;
+    site.log(run, Phase::Done, live.row())
+        .map_err(End::Unrecorded)?;
+    Ok(note)
+}
+
+/// Write the end row of `failed`, whose report names a row that was lost.
+fn ended_with(
+    site: &impl Site,
+    run: &Run,
+    phase: Phase,
+    facts: Facts<'_>,
+    mut failed: Failed,
+) -> Failed {
+    let reason = failed.reason();
+    let facts = Facts {
+        reason: Some(&reason),
+        ..facts
     };
-    let handed = baseline.handed().render.clone();
-    let row = |reason| Facts {
-        start: Some(&new),
-        handed: handed.as_deref(),
-        reason,
-    };
-    let ended = compacted(root, seat, &run, (&new, &baseline), row(None));
-    let note = match ended.and_then(|()| publish(root, seat, &new, &baseline)) {
-        Ok(note) => note,
-        Err(failed) => {
-            let reason = failed.reason();
-            if let Err(why) = seat.log(&run, Phase::Failed, row(Some(&reason))) {
-                writeln!(err, "ae refresh: the journal is incomplete: {why}")?;
-            }
-            return Ok(Err(End::Failed(failed, After::Resumed)));
-        }
-    };
-    if let Err(why) = seat.log(&run, Phase::Done, row(None)) {
-        writeln!(
-            err,
-            "ae refresh: refreshed, but the journal is incomplete: {why}"
-        )?;
-        return Ok(Err(End::Failed(
-            Failed::new(Fault::Journal, "the row 'done' was not written"),
-            After::Resumed,
-        )));
+    if let Err(why) = site.log(run, phase, facts) {
+        failed.detail = format!(
+            "{}; the journal is incomplete, its row '{}' was not written: {why}",
+            failed.detail,
+            phase.word()
+        );
     }
-    Ok(Ok(note))
+    failed
+}
+
+/// What ae can prove of the seat now. `old` is the start before the stop and
+/// `live` the one that ae proved to have resumed the conversation.
+fn standing(site: &impl Site, old: &str, live: Option<&str>) -> After {
+    match site.start().as_deref() {
+        Some(now) if now == old => After::Untouched,
+        Some(now) if Some(now) == live => After::Resumed,
+        Some(_) => After::Unproved,
+        None if site.at_shell() => After::Shell,
+        None => After::Unknown,
+    }
 }
 
 /// Admit the seat, end its start `old` and start its conversation again, all
-/// under the lifecycle lock. Returns the new start and the proof it left.
+/// under the lifecycle lock. Returns the new start and the conversation file
+/// from before the stop.
 fn restarted(
     root: &Path,
-    seat: &Seat,
+    site: &impl Site,
     run: &Run,
     old: &str,
     began: Timestamp,
-) -> std::result::Result<(String, Proof), End> {
+) -> Result<(Live, Baseline), End> {
+    let seat = site.seat();
     let _lifecycle = crate::lifecycle::lock(root, &seat.session).map_err(|why| {
         Refused::new(
             Refusal::Busy,
             format!("another lifecycle operation holds the session ({why})"),
         )
     })?;
-    seat.watchdog_keeps_away()
+    site.watchdog_keeps_away()
         .map_err(|why| Refused::new(Refusal::Watchdog, why))?;
-    seat.owes()?;
-    seat.resumable()?;
-    seat.undeclared()?;
-    seat.quiet()?;
+    let preflight = site.admit()?;
+    site.quiet()?;
     let mut word = LastWord {
-        seat,
+        site,
         run,
         old,
         began,
-        strict: None,
+        staged: None,
         end: None,
     };
     let mut said = Vec::new();
-    let restarted = crate::reseat::restart_locked(
-        &seat.dir,
-        &seat.session,
-        &seat.target,
-        &mut || word.speak(),
-        &mut said,
-    );
-    let LastWord { strict, end, .. } = word;
+    let restarted = site.restart(&mut || word.speak(), &mut said);
+    let LastWord { staged, end, .. } = word;
     if let Some(end) = end {
         return Err(end);
     }
     let said = String::from_utf8_lossy(&said).into_owned();
-    let fault = |phase, failed: Failed, after| {
-        let reason = failed.reason();
-        let facts = Facts {
-            start: (after == After::Untouched).then_some(old),
-            handed: None,
-            reason: Some(&reason),
-        };
-        // The outcome is told either way; a row that fails leaves the run open.
-        let _ = seat.log(run, phase, facts);
-        Err(End::Failed(failed, after))
+    let dead = |failed: Failed| {
+        let failed = ended_with(site, run, Phase::ResumeFailed, Facts::default(), failed);
+        End::Failed(failed, standing(site, old, None))
     };
     match restarted {
         Ok(Restarted::Started) => {}
         Ok(Restarted::Kept(class)) => return Err(kept(class, &said).into()),
         Ok(Restarted::NotRespawned) => {
-            let mut detail = "tmux would not end the tool".to_owned();
-            if let Some(Err(why)) = strict.map(|strict| strict.restore(&seat.dir)) {
-                detail.push_str("; ");
-                detail.push_str(&why);
+            let mut failed = Failed::new(Fault::RespawnRefused, "tmux would not end the tool");
+            // The record keeps every later start exact, so only a proven old
+            // start gives it up.
+            if site.still(old).is_err() {
+                return Err(dead(failed));
             }
-            let failed = Failed::new(Fault::RespawnRefused, detail);
-            return fault(Phase::Refused, failed, After::Untouched);
-        }
-        Ok(Restarted::NotStarted) => {
-            let failed = Failed::new(Fault::StartRefused, said);
-            return fault(Phase::ResumeFailed, failed, After::Shell);
-        }
-        Err(why) => {
-            let failed = Failed::new(Fault::StartRefused, why.to_string());
-            return fault(Phase::ResumeFailed, failed, After::Shell);
-        }
-    }
-    let (new, proof) = match resumed(seat, old) {
-        Ok(resumed) => resumed,
-        Err((new, failed)) => {
-            let reason = failed.reason();
+            if let Some(Err(why)) = staged.map(|(strict, _)| strict.restore(&seat.dir)) {
+                failed.detail = format!("{}; {why}", failed.detail);
+            }
             let facts = Facts {
-                start: new.as_deref(),
-                handed: None,
-                reason: Some(&reason),
+                start: Some(old),
+                ..Facts::default()
             };
-            let _ = seat.log(run, Phase::Failed, facts);
-            return Err(End::Failed(failed, After::Resumed));
+            let failed = ended_with(site, run, Phase::Refused, facts, failed);
+            return Err(End::Failed(failed, After::Untouched));
         }
-    };
-    let facts = Facts {
-        start: Some(&new),
-        handed: proof.handed().render.as_deref(),
-        reason: None,
-    };
-    seat.log(run, Phase::Resumed, facts)
-        .map_err(|why| End::Failed(Failed::new(Fault::Journal, why), After::Resumed))?;
-    Ok((new, proof))
+        Ok(Restarted::NotStarted) => return Err(dead(Failed::new(Fault::StartRefused, said))),
+        Err(why) => return Err(dead(Failed::new(Fault::StartRefused, why.to_string()))),
+    }
+    let since = staged.map_or(usize::MAX, |(_, since)| since);
+    let live = resumed(site, old, since).map_err(|(new, failed)| {
+        let facts = Facts {
+            start: new.as_deref(),
+            ..Facts::default()
+        };
+        let failed = ended_with(site, run, Phase::Failed, facts, failed);
+        End::Failed(failed, standing(site, old, None))
+    })?;
+    if let Err(why) = site.log(run, Phase::Resumed, live.row()) {
+        let detail = format!("the row 'resumed' was not written: {why}");
+        let failed = Failed::new(Fault::Journal, detail);
+        let failed = ended_with(site, run, Phase::Failed, live.row(), failed);
+        return Err(End::Failed(failed, standing(site, old, Some(&live.start))));
+    }
+    Ok((live, preflight))
 }
 
 /// Why the stop kept the tool, in the words of a refusal.
@@ -278,21 +328,22 @@ fn kept(class: crate::autoreseat::CauseClass, said: &str) -> Refused {
 
 /// The last reading before the stop, under the lifecycle lock and the pane's
 /// send-lock, and the two durable records the stop needs.
-struct LastWord<'a> {
-    seat: &'a Seat,
+struct LastWord<'a, S> {
+    site: &'a S,
     run: &'a Run,
     old: &'a str,
     began: Timestamp,
-    strict: Option<Strict>,
+    /// The strict record, and the length of the journal before the stop.
+    staged: Option<(Strict, usize)>,
     end: Option<End>,
 }
 
-impl LastWord<'_> {
+impl<S: Site> LastWord<'_, S> {
     /// Whether the start may be ended now.
     fn speak(&mut self) -> bool {
         match self.judge() {
-            Ok(strict) => {
-                self.strict = Some(strict);
+            Ok(staged) => {
+                self.staged = Some(staged);
                 true
             }
             Err(end) => {
@@ -302,36 +353,37 @@ impl LastWord<'_> {
         }
     }
 
-    fn judge(&self) -> std::result::Result<Strict, End> {
-        let seat = self.seat;
-        seat.quiet()?;
-        std::thread::sleep(LOOK_GAP);
-        seat.still(self.old)
+    fn judge(&self) -> Result<(Strict, usize), End> {
+        let (site, seat) = (self.site, self.site.seat());
+        for _ in 0..2 {
+            site.quiet()?;
+            site.pause(LOOK_GAP);
+        }
+        site.still(self.old)
             .map_err(|why| Refused::new(Refusal::Seat, why))?;
         seat.undeclared()?;
-        seat.quiet()?;
-        seat.untouched(self.began)?;
+        site.quiet()?;
+        site.untouched(self.began)?;
         let facts = Facts {
             start: Some(self.old),
             ..Facts::default()
         };
-        seat.log(self.run, Phase::Stopping, facts).map_err(|why| {
+        site.log(self.run, Phase::Stopping, facts).map_err(|why| {
             Refused::new(
                 Refusal::Journal,
                 format!("the row 'stopping' was not written: {why}"),
             )
         })?;
+        let since = store::open(&seat.dir).complete_records().len();
         let line = format!("{} {}", seat.conversation, seat.launch);
-        Strict::stage(&seat.dir, &seat.target.slot, &line).map_err(|why| {
-            let failed = Failed::new(Fault::StrictRecord, why);
-            let reason = failed.reason();
-            let facts = Facts {
-                reason: Some(&reason),
-                ..facts
-            };
-            let _ = seat.log(self.run, Phase::Refused, facts);
-            End::Failed(failed, After::Untouched)
-        })
+        match Strict::stage(&seat.dir, &seat.target.slot, &line) {
+            Ok(strict) => Ok((strict, since)),
+            Err(why) => {
+                let failed = Failed::new(Fault::StrictRecord, why);
+                let failed = ended_with(site, self.run, Phase::Refused, facts, failed);
+                Err(End::Failed(failed, After::Untouched))
+            }
+        }
     }
 }
 
@@ -343,7 +395,7 @@ struct Strict {
 }
 
 impl Strict {
-    fn stage(dir: &Path, slot: &str, line: &str) -> std::result::Result<Self, String> {
+    fn stage(dir: &Path, slot: &str, line: &str) -> Result<Self, String> {
         let path = crate::run::must_resume_marker(dir, slot);
         let before = match store::read_nofollow_capped(&path, crate::run::MUST_RESUME_CAP) {
             Ok(store::SourceRead::Absent) => None,
@@ -378,173 +430,221 @@ impl Strict {
         crate::reseat::sync_dir(dir)
     }
 
-    fn restore(&self, dir: &Path) -> std::result::Result<(), String> {
+    fn restore(&self, dir: &Path) -> Result<(), String> {
         self.put(dir, self.before.as_deref())
             .map_err(|why| format!("{} was not put back: {why}", self.path.display()))
     }
 }
 
-/// Wait for the start that follows `old` and the proof it left.
-fn resumed(
-    seat: &Seat,
-    old: &str,
-) -> std::result::Result<(String, Proof), (Option<String>, Failed)> {
-    let deadline = Instant::now() + RESUME_WAIT;
-    loop {
-        let new = seat.start().filter(|new| new != old);
-        let failed = match new.as_deref().map(|new| seat.resumed_proof(new)) {
-            Some(Ok(proof)) => return Ok((new.unwrap_or_default(), proof)),
-            Some(Err(failed)) => failed,
-            None => Failed::new(Fault::NotResumed, "ae cannot name the new start"),
-        };
-        if failed.why == Fault::Exposed || Instant::now() >= deadline {
-            return Err((new, failed));
+/// Wait for the start that follows `old` and the proof it left past the first
+/// `since` bytes of the journal.
+fn resumed(site: &impl Site, old: &str, since: usize) -> Result<Live, (Option<String>, Failed)> {
+    let seat = site.seat();
+    let not = |why: &str| Failed::new(Fault::NotResumed, why);
+    let mut last = (None, not("ae cannot name the new start"));
+    for look in 0..RESUME_LOOKS {
+        if look > 0 {
+            site.pause(LOOK_GAP);
         }
-        std::thread::sleep(LOOK_GAP);
+        let Some(start) = site.start().filter(|new| new != old) else {
+            continue;
+        };
+        let left = site
+            .still(&start)
+            .map_err(|why| not(&why))
+            .and_then(|()| seat.left_proof(&start, since))
+            .and_then(|proof| match seat.turns() {
+                Some(turns) => Ok((proof, turns)),
+                None => Err(not("an update of its instructions is still open")),
+            });
+        match left {
+            Ok((proof, turns)) => {
+                return Ok(Live {
+                    start,
+                    proof,
+                    turns,
+                });
+            }
+            Err(failed) => {
+                let exposed = failed.why == Fault::Exposed;
+                last = (Some(start), failed);
+                if exposed {
+                    break;
+                }
+            }
+        }
     }
+    Err(last)
 }
 
-/// Checkpoint and compact start `new`, and prove both from the vendor's own
-/// record. `row` is what every row about that start says.
+/// Checkpoint and compact the resumed start `live`, and prove the compaction
+/// from the vendor's own record. Returns the conversation file from right
+/// before it, which has to be the one of `preflight`.
 fn compacted(
     root: &Path,
-    seat: &Seat,
+    site: &impl Site,
     run: &Run,
-    (new, _): (&str, &Proof),
-    row: Facts<'_>,
-) -> std::result::Result<(), Failed> {
-    ready(seat)?;
-    seat.still(new)
-        .map_err(|why| Failed::new(Fault::Drift, why))?;
+    live: &Live,
+    preflight: &Baseline,
+) -> Result<Baseline, Failed> {
+    ready(site)?;
+    let gap: RefCell<Option<Failed>> = RefCell::new(None);
     let mut before: Option<Baseline> = None;
-    let mut gap: Option<Failed> = None;
-    let mut last_word = || match dispatchable(seat, new) {
-        Ok(baseline) => match seat.log(run, Phase::Compacting, row) {
-            Ok(()) => {
-                before = Some(baseline);
-                true
-            }
-            Err(why) => {
-                gap = Some(Failed::new(Fault::Journal, why));
-                false
-            }
-        },
-        Err(failed) => {
-            gap = Some(failed);
+    let mut alive = || match site.still(&live.start) {
+        Ok(()) => true,
+        Err(why) => {
+            gap.replace(Some(Failed::new(Fault::Drift, why)));
             false
         }
     };
-    let slot = &seat.target.slot;
-    let ended = crate::seatcompact_run::run_one(
-        root,
-        &seat.session,
-        slot,
-        &run.id,
-        &mut last_word,
-        &mut std::io::sink(),
-    )
-    .map_err(|why| Failed::new(Fault::Journal, why.to_string()))?;
-    if let Some(failed) = gap {
+    let mut last_word = || {
+        let judged = dispatchable(site, live, preflight).and_then(|baseline| {
+            site.log(run, Phase::Compacting, live.row())
+                .map_err(|why| Failed::new(Fault::Journal, why))?;
+            Ok(baseline)
+        });
+        match judged {
+            Ok(baseline) => {
+                before = Some(baseline);
+                true
+            }
+            Err(failed) => {
+                gap.replace(Some(failed));
+                false
+            }
+        }
+    };
+    let ended = site.compact(root, &run.id, &mut alive, &mut last_word);
+    if let Some(failed) = gap.take() {
         return Err(failed);
     }
-    match ended {
+    match ended.map_err(|why| Failed::new(Fault::Journal, why.to_string()))? {
         OneSeat::NoCheckpoint => Err(Failed::new(
             Fault::CheckpointTimeout,
             "the seat did not save its state and answer in time; nothing was compacted",
         )),
         OneSeat::NotDispatched(why) => Err(Failed::new(Fault::NotDispatched, why)),
-        OneSeat::Watched(Observation::Idle) => recorded(seat, before.as_ref()),
+        OneSeat::Watched(Observation::Idle) => {
+            let before = before.ok_or_else(|| {
+                Failed::new(
+                    Fault::NoCompactionRecord,
+                    "ae has no reading from before it",
+                )
+            })?;
+            for _ in 0..RECORD_LOOKS {
+                if holds_record(site, &before)? {
+                    return Ok(before);
+                }
+                site.pause(LOOK_GAP);
+            }
+            Err(no_record())
+        }
         OneSeat::Watched(seen) => Err(Failed::new(Fault::NoCompactionRecord, seen.word())),
     }
 }
 
 /// Wait for a box that a checkpoint request can go into.
-fn ready(seat: &Seat) -> std::result::Result<(), Failed> {
-    let deadline = Instant::now() + READY_WAIT;
-    loop {
-        let refused = match seat.look().as_ref().map(facts::input_ready) {
-            Some(Ok(())) => return Ok(()),
-            Some(Err(refused)) => refused.detail,
-            None => "ae could not read the pane".to_owned(),
-        };
-        if Instant::now() >= deadline {
-            return Err(Failed::new(Fault::NotReady, refused));
+fn ready(site: &impl Site) -> Result<(), Failed> {
+    let mut last = String::new();
+    for _ in 0..READY_LOOKS {
+        match site.input_ready() {
+            Ok(()) => return Ok(()),
+            Err(why) => last = why,
         }
-        std::thread::sleep(LOOK_GAP);
+        site.pause(LOOK_GAP);
     }
+    Err(Failed::new(Fault::NotReady, last))
 }
 
 /// Whether the compaction may go in now, and the conversation file as it is
 /// before it.
-fn dispatchable(seat: &Seat, new: &str) -> std::result::Result<Baseline, Failed> {
-    seat.still(new)
+fn dispatchable(site: &impl Site, live: &Live, preflight: &Baseline) -> Result<Baseline, Failed> {
+    let seat = site.seat();
+    site.still(&live.start)
         .map_err(|why| Failed::new(Fault::Drift, why))?;
-    seat.quiet()
+    site.quiet()
         .map_err(|refused| Failed::new(Fault::NotIdle, refused.detail))?;
-    seat.store_file()
-        .and_then(|path| Baseline::read(seat.tool, &seat.conversation, &path))
+    site.conversation_file()
+        .and_then(|path| {
+            preflight.grown(seat.tool, &seat.conversation, &path)?;
+            Baseline::read(seat.tool, &seat.conversation, &path)
+        })
         .map_err(|why| Failed::new(Fault::Store, why))
 }
 
-/// Wait for the vendor's record of the compaction, past `before`.
-fn recorded(seat: &Seat, before: Option<&Baseline>) -> std::result::Result<(), Failed> {
-    let none = |why: String| Failed::new(Fault::NoCompactionRecord, why);
-    let before = before.ok_or_else(|| none("ae has no reading from before it".to_owned()))?;
-    let deadline = Instant::now() + RECORD_WAIT;
-    loop {
-        let found = seat
-            .store_file()
-            .and_then(|path| before.compacted(seat.tool, &seat.conversation, &path))
-            .map_err(none)?;
-        if found {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(none(
-                "the conversation file has no new compaction record".to_owned(),
-            ));
-        }
-        std::thread::sleep(LOOK_GAP);
-    }
+/// Whether the conversation file still is the one of `before` and holds the
+/// vendor's record of a compaction past it.
+fn holds_record(site: &impl Site, before: &Baseline) -> Result<bool, Failed> {
+    let seat = site.seat();
+    site.conversation_file()
+        .and_then(|path| before.compacted(seat.tool, &seat.conversation, &path))
+        .map_err(|why| Failed::new(Fault::NoCompactionRecord, why))
 }
 
-/// Make the seat of start `new` current, when it still is what `baseline`
-/// describes. Returns what the report adds.
+fn no_record() -> Failed {
+    Failed::new(
+        Fault::NoCompactionRecord,
+        "the conversation file has no new compaction record",
+    )
+}
+
+/// Make the seat of `live` current, when everything that the refresh proved
+/// still holds under the two locks that every other writer takes. Returns what
+/// the report adds; a failure says too whether the new proof is in place.
 fn publish(
     root: &Path,
-    seat: &Seat,
-    new: &str,
-    baseline: &Proof,
-) -> std::result::Result<String, Failed> {
-    let drift = |why: String| Failed::new(Fault::Drift, why);
+    site: &impl Site,
+    live: &Live,
+    before: &Baseline,
+) -> Result<String, (Failed, bool)> {
+    let seat = site.seat();
+    let fail = |why, detail: String| (Failed::new(why, detail), false);
+    let drift = |why: String| fail(Fault::Drift, why);
     let _lifecycle = crate::lifecycle::lock(root, &seat.session)
-        .map_err(|why| Failed::new(Fault::ProofWrite, why.to_string()))?;
-    seat.watchdog_keeps_away().map_err(drift)?;
-    seat.still(new).map_err(drift)?;
-    let _meta =
-        meta::lock(&seat.dir).map_err(|why| Failed::new(Fault::ProofWrite, why.to_string()))?;
+        .map_err(|why| fail(Fault::ProofWrite, why.to_string()))?;
+    site.watchdog_keeps_away().map_err(drift)?;
+    let _meta = meta::lock(&seat.dir).map_err(|why| fail(Fault::ProofWrite, why.to_string()))?;
+    site.still(&live.start).map_err(drift)?;
     let slot = seat.target.slot.as_str();
-    let texts = crate::run::current_texts(&seat.dir, slot)
-        .map_err(|why| Failed::new(Fault::ConfigChanged, why))?;
     let OnDisk::Proof(proof) = files::read_proof(&seat.dir, slot) else {
         return Err(drift("the proof of its instructions is gone".to_owned()));
     };
+    if !seat.binds(&proof, &live.start) {
+        return Err(drift(
+            "its records name another session, store or start than its proof".to_owned(),
+        ));
+    }
+    if seat.turns().as_ref() != Some(&live.turns) {
+        return Err(fail(
+            Fault::Exposed,
+            "an update of its instructions may have reached it since it resumed".to_owned(),
+        ));
+    }
+    if !holds_record(site, before).map_err(|failed| (failed, false))? {
+        return Err((no_record(), false));
+    }
+    let texts = site.texts().map_err(|failed| (failed, false))?;
     let render = crate::run::instructions_fingerprint(&texts.context);
     let next = proof
-        .refreshed(baseline, &render)
+        .refreshed(&live.proof, &render)
         .map_err(|why| match why {
             NotRefreshed::Drift => drift("the proof of its instructions changed".to_owned()),
-            NotRefreshed::Exposed => Failed::new(
+            NotRefreshed::Exposed => fail(
                 Fault::Exposed,
-                "another instructions text may have reached it since it resumed",
+                "another instructions text may have reached it since it resumed".to_owned(),
             ),
-            NotRefreshed::ConfigChanged => Failed::new(
+            NotRefreshed::ConfigChanged => fail(
                 Fault::ConfigChanged,
-                "its instructions changed again after it resumed",
+                "its instructions changed again after it resumed".to_owned(),
             ),
         })?;
-    files::write_proof(&seat.dir, slot, &next)
-        .map_err(|why| Failed::new(Fault::ProofWrite, why.to_string()))?;
+    if let Err(why) = site.write_proof(&next) {
+        // The write can fail after its rename, so the file says what stands.
+        let in_place =
+            matches!(files::read_proof(&seat.dir, slot), OnDisk::Proof(held) if held == next);
+        let failed = Failed::new(Fault::ProofWrite, why.to_string());
+        return Err((failed, in_place));
+    }
     let spend = texts.spend_digest();
     Ok(if !texts.worker || spend.is_none() {
         String::new()
@@ -560,61 +660,4 @@ fn publish(
     clippy::disallowed_methods,
     reason = "the fixture owns its scratch session directory"
 )]
-mod tests {
-    use super::*;
-    use crate::autoreseat::CauseClass;
-
-    #[test]
-    fn a_kept_tool_is_refused_in_the_words_of_its_cause() {
-        for (class, why) in [
-            (CauseClass::Busy, Refusal::Busy),
-            (CauseClass::Lock, Refusal::Busy),
-            (CauseClass::BackgroundTask, Refusal::Background),
-            (CauseClass::UnknownFrame, Refusal::UnknownFrame),
-            (CauseClass::Other, Refusal::Seat),
-        ] {
-            let refused = kept(class, "Error: ae reseat s lead");
-            assert_eq!(refused.why, why);
-            assert!(why == Refusal::Seat || !refused.detail.contains("reseat"));
-        }
-    }
-
-    #[test]
-    fn the_strict_record_gains_one_line_and_goes_back_byte_for_byte() {
-        let dir = std::env::temp_dir().join(format!("ae-refresh-strict-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a session directory");
-        let path = crate::run::must_resume_marker(&dir, "main");
-        let held = || std::fs::read(&path).ok();
-        let stage = || Strict::stage(&dir, "main", "c1 tok");
-
-        let staged = stage().expect("no record yet");
-        assert_eq!(held().as_deref(), Some(&b"c1 tok\n"[..]));
-        staged.restore(&dir).expect("it goes back");
-        assert_eq!(held(), None);
-
-        std::fs::write(&path, "c0 old").expect("a record without its line feed");
-        let staged = stage().expect("it joins");
-        assert_eq!(held().as_deref(), Some(&b"c0 old\nc1 tok\n"[..]));
-        staged.restore(&dir).expect("it goes back");
-        assert_eq!(held().as_deref(), Some(&b"c0 old"[..]));
-
-        let cap = usize::try_from(crate::run::MUST_RESUME_CAP).expect("a small cap");
-        for bytes in [vec![b'x'; cap], vec![b'x'; cap + 1]] {
-            std::fs::write(&path, &bytes).expect("a full record");
-            assert!(stage().is_err());
-            assert_eq!(held(), Some(bytes), "a refusal leaves it alone");
-        }
-
-        std::fs::remove_file(&path).expect("the record");
-        let other = dir.join("other");
-        std::fs::write(&other, "mine").expect("a foreign file");
-        std::os::unix::fs::symlink(&other, &path).expect("a link");
-        assert!(stage().is_err(), "never through a link");
-        assert_eq!(std::fs::read(&other).expect("the foreign file"), b"mine");
-        std::fs::remove_file(&path).expect("the link");
-        std::fs::create_dir(&path).expect("a directory");
-        assert!(stage().is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+mod tests;

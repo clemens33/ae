@@ -9,6 +9,7 @@
 
 mod run_steps;
 mod seat;
+mod site;
 
 use crate::error::Result;
 use crate::refresh_facts::{Refusal, Refused};

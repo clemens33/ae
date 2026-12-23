@@ -6,7 +6,9 @@ use crate::archive::canonical_uuid;
 use crate::policy::files::{self, OnDisk};
 use crate::policy::{Proof, Verdict};
 use crate::procs::{self, Place};
-use crate::refresh_facts::{self as facts, Failed, Fault, Look, Phase, Refusal, Refused, Run};
+use crate::refresh_facts::{
+    self as facts, Baseline, Failed, Fault, Look, Phase, Refusal, Refused, Run,
+};
 use crate::run::instructions;
 use crate::seat_relaunch::Target;
 use crate::time::Timestamp;
@@ -16,7 +18,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-type Admitted<T> = Result<T, Refused>;
+pub(super) type Admitted<T> = Result<T, Refused>;
 
 fn refused<T>(why: Refusal, detail: impl Into<String>) -> Admitted<T> {
     Err(Refused::new(why, detail))
@@ -235,9 +237,10 @@ impl Seat {
         }
     }
 
-    /// Whether an exact resume has all it needs: the recorded tool, the
-    /// session's own directory, the start marker and the one conversation file.
-    pub(super) fn resumable(&self) -> Admitted<()> {
+    /// The conversation file as it is before the stop, when an exact resume has
+    /// all it needs: the recorded tool, the session's own directory, the start
+    /// marker and that one readable file.
+    pub(super) fn resumable(&self) -> Admitted<Baseline> {
         let bytes = meta::read_bytes(&self.dir)
             .or_else(|why| refused(Refusal::Tool, format!("its meta cannot be read: {why}")))?;
         let slot = self.target.slot.as_str();
@@ -269,7 +272,7 @@ impl Seat {
             );
         }
         self.store_file()
-            .map(|_| ())
+            .and_then(|path| Baseline::read(self.tool, &self.conversation, &path))
             .or_else(|why| refused(Refusal::Store, why))
     }
 
@@ -401,28 +404,47 @@ impl Seat {
         facts::untouched(clients.as_deref(), &self.target.pane, began.epoch())
     }
 
-    /// The proof of start `new`, which `_run` wrote for an exact resume of this
-    /// conversation with text on its argv.
-    pub(super) fn resumed_proof(&self, new: &str) -> Result<Proof, Failed> {
-        let not = |detail: &str| Failed::new(Fault::NotResumed, detail);
-        self.still(new).map_err(|why| not(&why))?;
-        self.left_proof(new)
+    /// Whether an ended tool left the pane at its shell.
+    pub(super) fn at_shell(&self) -> bool {
+        let Target {
+            slot, pane, server, ..
+        } = &self.target;
+        crate::deliver::observe_pane_liveness(server, &self.dir, pane, slot)
+            == crate::deliver::PaneLiveness::Dead
     }
 
-    /// [`Self::resumed_proof`] of the files alone.
-    fn left_proof(&self, new: &str) -> Result<Proof, Failed> {
+    /// Whether `proof` is bound to start `start` as the records read now, in
+    /// every member: session, seat, tool, store, launch and conversation.
+    pub(super) fn binds(&self, proof: &Proof, start: &str) -> bool {
+        let slot = &self.target.slot;
+        start
+            .strip_prefix(&format!("{slot}:{}:", self.launch))
+            .zip(meta::read_bytes(&self.dir).ok())
+            .and_then(|(process, bytes)| files::binding_of(&bytes, slot, process))
+            .is_some_and(|now| now == proof.binding && now.conversation == self.conversation)
+    }
+
+    /// What the update turns of this launch left in the records, `None` while
+    /// one is open.
+    pub(super) fn turns(&self) -> Option<[Option<String>; 2]> {
+        let bytes = meta::read_bytes(&self.dir).ok()?;
+        meta::instructions_turns(&bytes, &self.target.slot, &self.launch)
+    }
+
+    /// The proof that `_run` wrote for start `new`: an exact resume of this
+    /// conversation with text on its argv, recorded past the first `since`
+    /// bytes of the journal.
+    pub(super) fn left_proof(&self, new: &str, since: usize) -> Result<Proof, Failed> {
         let not = |detail: &str| Failed::new(Fault::NotResumed, detail);
         let events = store::open(&self.dir).complete_records();
-        if !facts::chose_resume(&events, new, &self.conversation) {
+        let later = events.get(since..).unwrap_or_default();
+        if !facts::chose_resume(later, new, &self.conversation) {
             return Err(not("its start did not record an exact resume"));
         }
         let OnDisk::Proof(proof) = files::read_proof(&self.dir, &self.target.slot) else {
             return Err(not("its start left no proof of the text it got"));
         };
-        if proof.binding.start != new
-            || proof.binding.conversation != self.conversation
-            || proof.handed().render.is_none()
-        {
+        if !self.binds(&proof, new) || proof.handed().render.is_none() {
             return Err(not("the proof of its instructions is not of this start"));
         }
         if proof.overflowed() {
@@ -634,7 +656,15 @@ mod tests {
     #[test]
     fn only_the_proof_of_an_exact_resume_with_text_is_a_baseline() {
         let rig = Rig::new("left");
-        let left = || rig.0.left_proof(START).map_err(|failed| failed.why);
+        let meta = |store: &str| {
+            let text = format!(
+                "session=s\nsession_id={ID}\nseat.main=lead\nagent_bin.main=claude\n\
+                 config_home.main={store}\nlaunch_id.main=tok\nharness_session.main={ID}\n"
+            );
+            std::fs::write(rig.0.dir.join("meta"), text).expect("a meta");
+        };
+        meta("/home/x/.claude");
+        let left = || rig.0.left_proof(START, 0).map_err(|failed| failed.why);
         let good = Proof::unproved(binding(START), handed(Some('c')));
         rig.proof(&good);
         assert_eq!(left(), Err(Fault::NotResumed), "no record of the start");
@@ -642,6 +672,14 @@ mod tests {
         assert_eq!(left(), Err(Fault::NotResumed), "not an exact resume");
         rig.chose(Start::Resumed);
         assert_eq!(left(), Ok(good));
+        let since = store::open(&rig.0.dir).complete_records().len();
+        for since in [since, since + 1] {
+            let old = rig.0.left_proof(START, since);
+            assert!(old.is_err(), "a row from before the stop proves nothing");
+        }
+        meta("/home/y/.claude");
+        assert_eq!(left(), Err(Fault::NotResumed), "another store");
+        meta("/home/x/.claude");
 
         // The start could not write its own proof, so the old one stands.
         rig.proof(&Proof::unproved(

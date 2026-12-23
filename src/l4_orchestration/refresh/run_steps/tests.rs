@@ -1,0 +1,685 @@
+//! The order of the steps, driven whole over a scratch session: the locks, the
+//! journal, the strict record and the proof are real, and only the pane, the
+//! process and a failing disk are scripted.
+
+use super::*;
+use crate::autoreseat::CauseClass;
+use crate::conversation::{self, Record, Start};
+use crate::render::SeatTexts;
+use crate::seat_relaunch::Target;
+use crate::tool::ToolKind;
+use std::cell::Cell;
+use std::path::PathBuf;
+
+const ID: &str = "11111111-1111-4111-8111-111111111111";
+const OLD: &str = "main:tok:11:MonDec2210";
+const NEW: &str = "main:tok:22:MonDec2211";
+const OTHER: &str = "main:tok:33:MonDec2212";
+const TEXT: &str = "the current instructions";
+
+/// What the scripted tmux and tool do when they are asked for a restart.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Restart {
+    Resumes,
+    /// It resumes, and the only record of a resume is from before the stop.
+    ResumesUnrecorded,
+    NotRespawned,
+    /// tmux refused, and what runs in the pane then is no longer the old start.
+    NotRespawnedAndReplaced,
+    Dies,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Disk {
+    Writes,
+    FailsBefore,
+    FailsAfter,
+}
+
+type Disturb = Box<dyn Fn(&Scripted)>;
+
+struct Scripted {
+    root: PathBuf,
+    seat: Seat,
+    transcript: PathBuf,
+    live: RefCell<Option<String>>,
+    /// The phases whose row the journal refuses.
+    lost: Vec<Phase>,
+    /// How many quiet readings pass before one does not.
+    quiet: Cell<usize>,
+    restart: Restart,
+    disk: Disk,
+    /// Whether the tool records the compaction that it was sent.
+    records: bool,
+    /// The spend policy of now, for a worker.
+    spend: Option<&'static str>,
+    /// Runs once the checkpoint request is in, before the last word.
+    asked: Option<Disturb>,
+    /// Runs once the compaction is recorded, before the publication.
+    compacted: Option<Disturb>,
+    watched: Cell<bool>,
+    did: RefCell<Vec<String>>,
+}
+
+impl Drop for Scripted {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Scripted {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("ae-refresh-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("sessions").join("s");
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        let transcript = root.join("transcript.jsonl");
+        std::fs::write(&transcript, "{\"type\":\"user\"}\n").expect("a transcript");
+        let site = Self {
+            seat: Seat {
+                dir,
+                session: "s".to_owned(),
+                uuid: ID.to_owned(),
+                target: Target {
+                    agent: "lead".to_owned(),
+                    slot: "main".to_owned(),
+                    pane: "%0".to_owned(),
+                    server: crate::inventory::ServerId::Ambient,
+                },
+                binary: "claude".to_owned(),
+                tool: ToolKind::Claude,
+                launch: "tok".to_owned(),
+                conversation: ID.to_owned(),
+            },
+            root,
+            transcript,
+            live: RefCell::new(Some(OLD.to_owned())),
+            lost: Vec::new(),
+            quiet: Cell::new(usize::MAX),
+            restart: Restart::Resumes,
+            disk: Disk::Writes,
+            records: true,
+            spend: None,
+            asked: None,
+            compacted: None,
+            watched: Cell::new(true),
+            did: RefCell::default(),
+        };
+        site.meta("/home/x/.claude", "");
+        site.chose("main:tok:22");
+        site.write(&site.proof(OLD, "an older text"));
+        site
+    }
+
+    fn meta(&self, store: &str, rows: &str) {
+        let text = format!(
+            "session=s\nsession_id={ID}\nseat.main=lead\nagent_bin.main=claude\n\
+             config_home.main={store}\nlaunch_id.main=tok\nharness_session.main={ID}\n{rows}"
+        );
+        std::fs::write(self.seat.dir.join("meta"), text).expect("a meta");
+    }
+
+    fn proof(&self, start: &str, text: &str) -> Proof {
+        let bytes = meta::read_bytes(&self.seat.dir).expect("the meta");
+        let process = start.strip_prefix("main:tok:").expect("a start");
+        let handed = crate::policy::Handed {
+            render: Some(crate::run::instructions_fingerprint(text)),
+            spend: None,
+        };
+        let binding = files::binding_of(&bytes, "main", process).expect("a binding");
+        Proof::unproved(binding, handed)
+    }
+
+    fn write(&self, proof: &Proof) {
+        files::write_proof(&self.seat.dir, "main", proof).expect("a proof");
+    }
+
+    fn held(&self) -> Option<Proof> {
+        match files::read_proof(&self.seat.dir, "main") {
+            OnDisk::Proof(proof) => Some(proof),
+            _ => None,
+        }
+    }
+
+    /// The journal row with which a start says that it resumed exactly.
+    fn chose(&self, start_key: &str) {
+        let reference = conversation::reference(&Record {
+            start: Start::Resumed,
+            start_key: start_key.to_owned(),
+            prior: None,
+            id: ID.to_owned(),
+        });
+        let row = format!(
+            "{{\"ts\":\"2026-12-23T06:00:01Z\",\"actor\":\"watchdog\",\"action\":\"{}\",\"ref\":\"{reference}\"}}\n",
+            conversation::action(Start::Resumed)
+        );
+        store::open(&self.seat.dir)
+            .append_event(&row)
+            .expect("a journal row");
+    }
+
+    fn append(&self, row: &str) {
+        let mut text = std::fs::read_to_string(&self.transcript).expect("the transcript");
+        text.push_str(row);
+        std::fs::write(&self.transcript, text).expect("the transcript");
+    }
+
+    fn act(&self, act: &str) {
+        self.did.borrow_mut().push(act.to_owned());
+    }
+
+    fn strict(&self) -> bool {
+        crate::run::must_resume_marker(&self.seat.dir, "main").exists()
+    }
+
+    /// Drive every step, and return what was done and how it ended.
+    fn run(&self) -> (Vec<String>, Result<String, End>) {
+        let run = self.seat.run("human");
+        let ended = steps(&self.root, self, &run, Timestamp::now(), &mut Vec::new());
+        (self.did.take(), ended)
+    }
+}
+
+impl Site for Scripted {
+    fn seat(&self) -> &Seat {
+        &self.seat
+    }
+
+    fn log(&self, run: &Run, phase: Phase, facts: Facts<'_>) -> Result<(), String> {
+        if self.lost.contains(&phase) {
+            return Err("no space left".to_owned());
+        }
+        self.act(phase.word());
+        self.seat.log(run, phase, facts)
+    }
+
+    fn endable(&self) -> seat::Admitted<String> {
+        Ok(OLD.to_owned())
+    }
+
+    fn admit(&self) -> seat::Admitted<Baseline> {
+        Baseline::read(ToolKind::Claude, ID, &self.transcript)
+            .map_err(|why| Refused::new(Refusal::Store, why))
+    }
+
+    fn watchdog_keeps_away(&self) -> Result<(), String> {
+        if self.watched.get() {
+            Ok(())
+        } else {
+            Err("the watchdog runs an older ae".to_owned())
+        }
+    }
+
+    fn start(&self) -> Option<String> {
+        self.live.borrow().clone()
+    }
+
+    fn still(&self, start: &str) -> Result<(), String> {
+        if self.live.borrow().as_deref() == Some(start) {
+            Ok(())
+        } else {
+            Err("another process runs in its pane".to_owned())
+        }
+    }
+
+    fn at_shell(&self) -> bool {
+        self.live.borrow().is_none()
+    }
+
+    fn quiet(&self) -> seat::Admitted<()> {
+        let left = self.quiet.get();
+        if left == 0 {
+            return Err(Refused::new(Refusal::Draft, "text in the box"));
+        }
+        self.quiet.set(left - 1);
+        Ok(())
+    }
+
+    fn untouched(&self, _: Timestamp) -> seat::Admitted<()> {
+        Ok(())
+    }
+
+    fn input_ready(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn conversation_file(&self) -> Result<PathBuf, String> {
+        Ok(self.transcript.clone())
+    }
+
+    fn restart(
+        &self,
+        last_word: &mut dyn FnMut() -> bool,
+        _: &mut Vec<u8>,
+    ) -> std::io::Result<Restarted> {
+        if !last_word() {
+            return Ok(Restarted::Kept(CauseClass::Other));
+        }
+        assert!(self.strict(), "no stop without the strict record");
+        self.act("respawn");
+        let runs = |start: Option<&str>| {
+            self.live.replace(start.map(str::to_owned));
+        };
+        Ok(match self.restart {
+            Restart::NotRespawned => Restarted::NotRespawned,
+            Restart::NotRespawnedAndReplaced => {
+                runs(Some(OTHER));
+                Restarted::NotRespawned
+            }
+            Restart::Dies => {
+                runs(None);
+                Restarted::NotStarted
+            }
+            Restart::Resumes | Restart::ResumesUnrecorded => {
+                if self.restart == Restart::Resumes {
+                    self.chose("main:tok:22");
+                }
+                self.write(&self.proof(NEW, TEXT));
+                runs(Some(NEW));
+                Restarted::Started
+            }
+        })
+    }
+
+    fn compact(
+        &self,
+        _: &Path,
+        _: &str,
+        alive: &mut dyn FnMut() -> bool,
+        last_word: &mut dyn FnMut() -> bool,
+    ) -> Answer<OneSeat> {
+        if !alive() {
+            return Ok(OneSeat::NotDispatched("identity gap".to_owned()));
+        }
+        self.act("ask");
+        if let Some(disturb) = &self.asked {
+            disturb(self);
+        }
+        if !last_word() {
+            return Ok(OneSeat::NotDispatched("mismatch".to_owned()));
+        }
+        self.act("/compact");
+        if self.records {
+            self.append(&format!(
+                "{{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"sessionId\":\"{ID}\"}}\n"
+            ));
+        }
+        if let Some(disturb) = &self.compacted {
+            disturb(self);
+        }
+        Ok(OneSeat::Watched(Observation::Idle))
+    }
+
+    fn texts(&self) -> Result<SeatTexts, Failed> {
+        Ok(SeatTexts {
+            context: TEXT.to_owned(),
+            instructions: None,
+            spend: self.spend.map(str::to_owned),
+            worker: self.spend.is_some(),
+        })
+    }
+
+    fn write_proof(&self, proof: &Proof) -> std::io::Result<()> {
+        if self.disk != Disk::FailsBefore {
+            self.write(proof);
+        }
+        if self.disk == Disk::Writes {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("the disk failed"))
+        }
+    }
+
+    fn pause(&self, _: Duration) {}
+}
+
+fn failed(ended: Result<String, End>) -> (Fault, String, After) {
+    match ended {
+        Err(End::Failed(failed, after)) => (failed.why, failed.detail, after),
+        other => panic!("no failure: {other:?}"),
+    }
+}
+
+/// Everything a whole refresh does, in its order.
+const WHOLE: [&str; 7] = [
+    "stopping",
+    "respawn",
+    "resumed",
+    "ask",
+    "compacting",
+    "/compact",
+    "done",
+];
+
+#[test]
+fn a_whole_refresh_makes_the_seat_current_in_this_order() {
+    let site = Scripted::new("whole");
+    let (did, ended) = site.run();
+    assert_eq!(ended, Ok(String::new()));
+    assert_eq!(did, WHOLE);
+    let resumed = site.proof(NEW, TEXT);
+    let render = crate::run::instructions_fingerprint(TEXT);
+    let current = resumed.refreshed(&resumed, &render).expect("a transition");
+    assert_eq!(site.held(), Some(current));
+    assert!(site.seat.hold().is_ok(), "every lock is free again");
+}
+
+#[test]
+fn a_worker_whose_spend_policy_changed_is_refreshed_with_a_word_about_it() {
+    let mut site = Scripted::new("spend");
+    site.spend = Some("a policy that its start was not handed");
+    let (did, ended) = site.run();
+    assert_eq!(did, WHOLE);
+    let note = "; render refreshed, spend policy changed since, pointer not verified";
+    assert_eq!(ended, Ok(note.to_owned()));
+}
+
+#[test]
+fn nothing_is_stopped_before_its_row_is_durable() {
+    let mut site = Scripted::new("stopping");
+    site.lost = vec![Phase::Stopping];
+    let before = site.held();
+    let (did, ended) = site.run();
+    assert!(matches!(ended, Err(End::Refused(why)) if why.why == Refusal::Journal));
+    assert_eq!(did, [""; 0]);
+    assert!(!site.strict());
+    assert_eq!(site.held(), before);
+    assert!(site.seat.hold().is_ok(), "every lock is free again");
+}
+
+#[test]
+fn every_one_of_the_readings_before_the_stop_can_forbid_it() {
+    // One at the admission and three in the last word.
+    for quiet in 0..4 {
+        let site = Scripted::new(&format!("quiet{quiet}"));
+        site.quiet.set(quiet);
+        let (did, ended) = site.run();
+        assert!(
+            matches!(ended, Err(End::Refused(why)) if why.why == Refusal::Draft),
+            "reading {quiet}"
+        );
+        assert_eq!(did, [""; 0], "reading {quiet}");
+        assert!(!site.strict());
+    }
+    let site = Scripted::new("quiet4");
+    site.quiet.set(4);
+    let (did, ended) = site.run();
+    assert_eq!(failed(ended).0, Fault::NotIdle, "the one before /compact");
+    assert_eq!(did, ["stopping", "respawn", "resumed", "ask", "failed"]);
+}
+
+#[test]
+fn a_lost_row_after_the_stop_ends_the_run_there_and_is_reported() {
+    let mut site = Scripted::new("resumed");
+    site.lost = vec![Phase::Resumed];
+    let (did, ended) = site.run();
+    assert_eq!(did, ["stopping", "respawn", "failed"], "no request went in");
+    let (why, _, after) = failed(ended);
+    assert_eq!((why, after), (Fault::Journal, After::Resumed));
+
+    let mut site = Scripted::new("compacting");
+    site.lost = vec![Phase::Compacting, Phase::Failed];
+    let (did, ended) = site.run();
+    assert_eq!(did, ["stopping", "respawn", "resumed", "ask"]);
+    let (why, detail, after) = failed(ended);
+    assert_eq!((why, after), (Fault::Journal, After::Resumed));
+    assert!(
+        detail.contains("its row 'failed' was not written"),
+        "{detail}"
+    );
+    assert_eq!(site.held(), Some(site.proof(NEW, TEXT)), "still not proved");
+}
+
+#[test]
+fn a_lost_done_row_keeps_the_proof_and_asks_for_no_other_refresh() {
+    let mut site = Scripted::new("done");
+    site.lost = vec![Phase::Done];
+    let (did, ended) = site.run();
+    assert_eq!(did, WHOLE[..6]);
+    assert_eq!(ended, Err(End::Unrecorded("no space left".to_owned())));
+    assert_ne!(site.held(), Some(site.proof(NEW, TEXT)), "it is current");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = report(&site.seat, ended, &mut out, &mut err).expect("a report");
+    let said = String::from_utf8_lossy(&err).into_owned();
+    assert_eq!((code, out.is_empty()), (EXIT_FAILED, true));
+    assert!(said.contains("refreshed, but the journal is incomplete"));
+    assert!(!said.contains("another refresh"), "{said}");
+}
+
+#[test]
+fn a_failed_proof_write_says_which_proof_stands() {
+    for (disk, after) in [
+        (Disk::FailsBefore, After::Resumed),
+        (Disk::FailsAfter, After::Unsynced),
+    ] {
+        let mut site = Scripted::new("write");
+        site.disk = disk;
+        let (did, ended) = site.run();
+        assert_eq!(did.last().map(String::as_str), Some("failed"));
+        let (why, _, left) = failed(ended);
+        assert_eq!((why, left), (Fault::ProofWrite, after));
+        let old = site.held() == Some(site.proof(NEW, TEXT));
+        assert_eq!(old, disk == Disk::FailsBefore);
+    }
+}
+
+#[test]
+fn what_changes_while_the_seat_saves_its_state_forbids_the_compaction() {
+    let cases: [(&str, Disturb, Fault, After); 3] = [
+        (
+            "start",
+            Box::new(|site| {
+                site.live.replace(Some(OTHER.to_owned()));
+            }),
+            Fault::Drift,
+            After::Unproved,
+        ),
+        (
+            "moved",
+            Box::new(|site| {
+                let other = site.root.join("other");
+                std::fs::copy(&site.transcript, &other).expect("a copy");
+                std::fs::rename(&other, &site.transcript).expect("another file");
+            }),
+            Fault::Store,
+            After::Resumed,
+        ),
+        (
+            "draft",
+            Box::new(|site| site.quiet.set(0)),
+            Fault::NotIdle,
+            After::Resumed,
+        ),
+    ];
+    for (tag, disturb, fault, left) in cases {
+        let mut site = Scripted::new(tag);
+        site.asked = Some(disturb);
+        let (did, ended) = site.run();
+        assert_eq!(did, ["stopping", "respawn", "resumed", "ask", "failed"]);
+        let (why, _, after) = failed(ended);
+        assert_eq!((why, after), (fault, left), "{tag}");
+    }
+}
+
+#[test]
+fn what_changes_before_the_publication_leaves_the_seat_stale() {
+    let sent = format!("instructions_sent.main=tok:{}\n", "d".repeat(64));
+    let open = format!("instructions_pending.main=tok:{}\n", "d".repeat(64));
+    let rows =
+        |rows: String| -> Disturb { Box::new(move |site| site.meta("/home/x/.claude", &rows)) };
+    let cases: [(&str, Disturb, Fault); 8] = [
+        (
+            "p-start",
+            Box::new(|site| {
+                site.live.replace(Some(OTHER.to_owned()));
+            }),
+            Fault::Drift,
+        ),
+        (
+            "p-gone",
+            Box::new(|site| {
+                site.live.replace(None);
+            }),
+            Fault::Drift,
+        ),
+        (
+            "p-store",
+            Box::new(|site| site.meta("/home/y/.claude", "")),
+            Fault::Drift,
+        ),
+        (
+            "p-watchdog",
+            Box::new(|site| site.watched.set(false)),
+            Fault::Drift,
+        ),
+        // A watchdog that came and went between the two looks for one.
+        ("p-sent", rows(sent), Fault::Exposed),
+        ("p-open", rows(open), Fault::Exposed),
+        (
+            "p-exposed",
+            Box::new(|site| {
+                let mut proof = site.held().expect("a proof");
+                proof.possibly_pasted(&"e".repeat(64));
+                site.write(&proof);
+            }),
+            Fault::Exposed,
+        ),
+        (
+            "p-cut",
+            Box::new(|site| {
+                std::fs::write(&site.transcript, "{\"type\":\"user\"}\n").expect("cut");
+            }),
+            Fault::NoCompactionRecord,
+        ),
+    ];
+    for (tag, disturb, fault) in cases {
+        let mut site = Scripted::new(tag);
+        site.compacted = Some(disturb);
+        let (did, ended) = site.run();
+        assert_eq!(did.last().map(String::as_str), Some("failed"), "{tag}");
+        assert_eq!(failed(ended).0, fault, "{tag}");
+        let held = site.held().expect("the proof stays");
+        let render = crate::run::instructions_fingerprint(TEXT);
+        let made = held.refreshed(&held, &render).ok();
+        assert_ne!(made, Some(held), "{tag}: never published");
+    }
+}
+
+#[test]
+fn a_record_that_vanishes_before_the_publication_proves_nothing() {
+    let site = Scripted::new("fence");
+    let before = Baseline::read(ToolKind::Claude, ID, &site.transcript).expect("a baseline");
+    let live = Live {
+        start: NEW.to_owned(),
+        proof: site.proof(NEW, TEXT),
+        turns: site.seat.turns().expect("no open turn"),
+    };
+    site.write(&live.proof);
+    site.live.replace(Some(NEW.to_owned()));
+    let published = publish(&site.root, &site, &live, &before);
+    let (failed, in_place) = published.expect_err("no record");
+    assert_eq!((failed.why, in_place), (Fault::NoCompactionRecord, false));
+    assert_eq!(site.held(), Some(live.proof));
+}
+
+#[test]
+fn an_idle_seat_without_a_new_record_is_no_proof() {
+    let mut site = Scripted::new("norecord");
+    site.records = false;
+    let (why, _, after) = failed(site.run().1);
+    assert_eq!((why, after), (Fault::NoCompactionRecord, After::Resumed));
+}
+
+#[test]
+fn the_strict_record_goes_back_only_for_the_proven_old_start() {
+    let mut site = Scripted::new("kept");
+    site.restart = Restart::NotRespawned;
+    let (did, ended) = site.run();
+    assert_eq!(did, ["stopping", "respawn", "refused"]);
+    let (why, _, after) = failed(ended);
+    assert_eq!((why, after), (Fault::RespawnRefused, After::Untouched));
+    assert!(!site.strict(), "as it was");
+
+    let mut site = Scripted::new("replaced");
+    site.restart = Restart::NotRespawnedAndReplaced;
+    let (did, ended) = site.run();
+    assert_eq!(did, ["stopping", "respawn", "resume-failed"]);
+    let (why, _, after) = failed(ended);
+    assert_eq!((why, after), (Fault::RespawnRefused, After::Unproved));
+    assert!(
+        site.strict(),
+        "no later start may open a fresh conversation"
+    );
+
+    let mut site = Scripted::new("dies");
+    site.restart = Restart::Dies;
+    site.lost = vec![Phase::ResumeFailed];
+    let (why, detail, after) = failed(site.run().1);
+    assert_eq!((why, after), (Fault::StartRefused, After::Shell));
+    assert!(detail.contains("its row 'resume-failed' was not written"));
+    assert!(site.strict());
+}
+
+#[test]
+fn a_resume_from_before_the_stop_does_not_count() {
+    let mut site = Scripted::new("oldrow");
+    site.restart = Restart::ResumesUnrecorded;
+    let (did, ended) = site.run();
+    assert_eq!(did, ["stopping", "respawn", "failed"], "no request went in");
+    let (why, _, after) = failed(ended);
+    assert_eq!((why, after), (Fault::NotResumed, After::Unproved));
+}
+
+#[test]
+fn a_kept_tool_is_refused_in_the_words_of_its_cause() {
+    for (class, why) in [
+        (CauseClass::Busy, Refusal::Busy),
+        (CauseClass::Lock, Refusal::Busy),
+        (CauseClass::BackgroundTask, Refusal::Background),
+        (CauseClass::UnknownFrame, Refusal::UnknownFrame),
+        (CauseClass::Other, Refusal::Seat),
+    ] {
+        let refused = kept(class, "Error: ae reseat s lead");
+        assert_eq!(refused.why, why);
+        assert!(why == Refusal::Seat || !refused.detail.contains("reseat"));
+    }
+}
+
+#[test]
+fn the_strict_record_gains_one_line_and_goes_back_byte_for_byte() {
+    let dir = std::env::temp_dir().join(format!("ae-refresh-strict-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a session directory");
+    let path = crate::run::must_resume_marker(&dir, "main");
+    let held = || std::fs::read(&path).ok();
+    let stage = || Strict::stage(&dir, "main", "c1 tok");
+
+    let staged = stage().expect("no record yet");
+    assert_eq!(held().as_deref(), Some(&b"c1 tok\n"[..]));
+    staged.restore(&dir).expect("it goes back");
+    assert_eq!(held(), None);
+
+    std::fs::write(&path, "c0 old").expect("a record without its line feed");
+    let staged = stage().expect("it joins");
+    assert_eq!(held().as_deref(), Some(&b"c0 old\nc1 tok\n"[..]));
+    staged.restore(&dir).expect("it goes back");
+    assert_eq!(held().as_deref(), Some(&b"c0 old"[..]));
+
+    let cap = usize::try_from(crate::run::MUST_RESUME_CAP).expect("a small cap");
+    for bytes in [vec![b'x'; cap], vec![b'x'; cap + 1]] {
+        std::fs::write(&path, &bytes).expect("a full record");
+        assert!(stage().is_err());
+        assert_eq!(held(), Some(bytes), "a refusal leaves it alone");
+    }
+
+    std::fs::remove_file(&path).expect("the record");
+    let other = dir.join("other");
+    std::fs::write(&other, "mine").expect("a foreign file");
+    std::os::unix::fs::symlink(&other, &path).expect("a link");
+    assert!(stage().is_err(), "never through a link");
+    assert_eq!(std::fs::read(&other).expect("the foreign file"), b"mine");
+    std::fs::remove_file(&path).expect("the link");
+    std::fs::create_dir(&path).expect("a directory");
+    assert!(stage().is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}

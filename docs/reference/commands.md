@@ -3380,10 +3380,12 @@ stopped or changed.
 | `journal` | the first `seat-refresh` row could not be written |
 
 **Failed.** `ae refresh: failed (<reason>: <detail>)` with exit 1 says how the seat was left. ae never
-retries. The seat keeps its mark, and its conversation is kept in every case. Each step has a
-`seat-refresh` row in the session's journal (`ae brief`, `events.jsonl`), and the next run names a run
-that ended without a result. The last line also says when the seat's spend policy, which a worker reads
-through a pointer, is not verified.
+retries. The seat keeps its mark until a compaction is proved, and its conversation is kept in every
+case. Each step has a `seat-refresh` row in the session's journal (`ae brief`, `events.jsonl`), a lost
+row is named in the report, and the next run names a run that ended without a result.
+`ae refresh: refreshed, but the journal is incomplete`, also with exit 1, means that the seat is current
+and only its last row is missing: do not run the command again. The last line of a refresh also says
+when the seat's spend policy, which a worker reads through a pointer, is not verified.
 
 ## `ae reseat <session> <agent> --using <profile[@client]> [--stop-unknown]`
 
