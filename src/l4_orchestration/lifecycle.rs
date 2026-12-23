@@ -1347,16 +1347,7 @@ pub(crate) enum Origin {
 /// with: `--resume` is its explicit intent, which a session named like an ae
 /// command needs and which never creates a session whose record is gone.
 pub(crate) fn resume_argv(name: &str) -> Option<DetachedArgv> {
-    let own = crate::shape::resolved_exe()?;
-    Some(DetachedArgv(
-        vec![
-            own.to_string_lossy().into_owned(),
-            name.to_owned(),
-            "--no-attach".to_owned(),
-            "--resume".to_owned(),
-        ],
-        Origin::Inherited,
-    ))
+    own_argv(&[], [name, "--no-attach", "--resume"], Origin::Inherited)
 }
 
 /// `env -u TMUX -u TMUX_PANE -u AE_SESSION <this binary> <name> --solo
@@ -1367,18 +1358,26 @@ pub(crate) fn resume_argv(name: &str) -> Option<DetachedArgv> {
 /// a changed one refuses; a reply the colead came to owe meanwhile still
 /// refuses it, because no `-y` covers one.
 pub(crate) fn drop_colead_argv(name: &str, token: &str) -> Option<DetachedArgv> {
+    own_argv(
+        &["env", "-u", "TMUX", "-u", "TMUX_PANE", "-u", "AE_SESSION"],
+        [name, "--solo", &format!("-y={token}"), "--no-attach"],
+        Origin::Owner,
+    )
+}
+
+/// This binary, with `lead` before it and `args` after it, as the argv of one
+/// detached job of `origin`: the one place a job of the lifecycle names its
+/// own executable.
+fn own_argv<const N: usize>(
+    lead: &[&str],
+    args: [&str; N],
+    origin: Origin,
+) -> Option<DetachedArgv> {
     let own = crate::shape::resolved_exe()?;
-    let mut argv: Vec<String> = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "-u", "AE_SESSION"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut argv: Vec<String> = lead.iter().map(|word| (*word).to_owned()).collect();
     argv.push(own.to_string_lossy().into_owned());
-    argv.extend(
-        [name, "--solo", &format!("-y={token}"), "--no-attach"]
-            .into_iter()
-            .map(str::to_owned),
-    );
-    Some(DetachedArgv(argv, Origin::Owner))
+    argv.extend(args.into_iter().map(str::to_owned));
+    Some(DetachedArgv(argv, origin))
 }
 
 impl DetachedArgv {

@@ -1187,7 +1187,7 @@ mod tests {
                 "#{pane_id}",
                 "-t",
                 "=current:",
-                "sleep 600",
+                "exec sleep 600",
             ])
             .trim()
             .to_owned();
@@ -1281,7 +1281,7 @@ mod tests {
                 "other-session" => {
                     fence
                         .rig
-                        .must(&["new-session", "-d", "-s", "twin", "sleep 600"]);
+                        .must(&["new-session", "-d", "-s", "twin", "exec sleep 600"]);
                     fence
                         .rig
                         .must(&["set-option", "-t", "=twin:", "@ae_session_uuid", UUID]);
@@ -1295,7 +1295,7 @@ mod tests {
                             "#{pane_id}",
                             "-t",
                             "=twin:",
-                            "sleep 600",
+                            "exec sleep 600",
                         ])
                         .trim()
                         .to_owned();
