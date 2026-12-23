@@ -235,6 +235,16 @@ mod tests {
     }
 
     #[test]
+    fn a_debt_that_is_already_gone_is_removed_and_one_that_cannot_go_is_told() {
+        let dir = Scratch::new("remove");
+        assert!(apply(&dir.0, "main", &Step::Remove).is_ok());
+        let path = files::due_path(&dir.0, "main");
+        fs::create_dir(&path).expect("a directory in its place");
+        assert!(apply(&dir.0, "main", &Step::Remove).is_err());
+        assert!(path.is_dir());
+    }
+
+    #[test]
     fn a_debt_leaves_with_its_seat_and_with_nothing_else() {
         let dir = Scratch::new("orphan");
         for name in [

@@ -507,7 +507,31 @@ mod tests {
                 let (written, said) = session.starts(conversation, A);
                 assert_eq!((written, said.as_str()), (Written::Nothing, ""), "{from}");
                 assert_eq!(session.proof(), OnDisk::Absent, "{from}");
+                // The same with no earlier proof to remove.
+                let (written, said) = session.starts(conversation, A);
+                assert_eq!((written, said.as_str()), (Written::Nothing, ""), "{from}");
+                assert_eq!(session.proof(), OnDisk::Absent, "{from}");
             }
+        }
+    }
+
+    #[test]
+    fn a_tool_whose_instructions_are_not_measured_leaves_no_proof() {
+        let session = Session::new("unmeasured");
+        let meta = session.0.join("meta");
+        let text = fs::read_to_string(&meta).expect("the meta");
+        let other = text.replace("agent_bin.main=claude", "agent_bin.main=gemini");
+        assert_ne!(other, text);
+        fs::write(&meta, other).expect("another tool");
+        for conversation in [Conversation::Fresh, Conversation::Found] {
+            let start = Start {
+                tool: ToolKind::Gemini,
+                ..session.start(conversation, A)
+            };
+            let mut err = Vec::new();
+            let written = record(&session.0, "main", "tok", &start, &mut err).expect("a sink");
+            assert_eq!((written, err.is_empty()), (Written::Nothing, true));
+            assert_eq!(session.proof(), OnDisk::Absent);
         }
     }
 

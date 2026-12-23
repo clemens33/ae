@@ -1115,14 +1115,34 @@ mod tests {
             good.replace("exposed=", &format!("exposed={a}:")),
             good.replace("exposed=", &format!("exposed={a}:kept,{a}:w1")),
             good.replace("exposed=", "exposed=,"),
+            good.replace("exposed=", &format!("exposed={a}:w-1")),
+            good.replace("exposed=", &format!("exposed={a}:{}", "w".repeat(65))),
             good.replace("store=", &format!("store={}", "x".repeat(MAX_BYTES))),
         ] {
             assert_ne!(bad, good);
             assert_eq!(Proof::parse(bad.as_bytes()), Err(Damaged), "{bad:?}");
         }
+        for holder in ["7.1766443000.0".to_owned(), "w".repeat(64)] {
+            let mut held = fresh();
+            held.attempt(&digest('b'), &holder);
+            let text = held.render().expect("a holder of the grammar");
+            assert_eq!(Proof::parse(text.as_bytes()), Ok(held));
+        }
         let mut forged = fresh();
         forged.binding.store = "/x\norigin=none".to_owned();
         assert_eq!(forged.render(), None, "a line break forges no key");
+    }
+
+    #[test]
+    fn a_proof_may_fill_the_whole_file_and_not_one_byte_more() {
+        let mut full = fresh();
+        let room = MAX_BYTES - full.render().expect("a writable proof").len();
+        full.binding.store.push_str(&"x".repeat(room));
+        let text = full.render().expect("a proof of the most bytes");
+        assert_eq!(text.len(), MAX_BYTES);
+        assert_eq!(Proof::parse(text.as_bytes()), Ok(full.clone()));
+        full.binding.store.push('x');
+        assert_eq!(full.render(), None);
     }
 
     #[test]
@@ -1153,6 +1173,9 @@ mod tests {
             text.replace("since=100", "since="),
             text.replace("since=100", "since=99999999999999999999"),
             text.replace("class=unproved", "class=gone"),
+            text.replace("version=1", "version=2"),
+            text.replace("session_id=sid", "session_id="),
+            text.replace("seat=lead", "seat="),
             format!("{text}class=unproved\n"),
         ] {
             assert_eq!(Due::parse(bad.as_bytes(), 1_000), Err(Damaged), "{bad:?}");
@@ -1214,21 +1237,57 @@ mod tests {
 
     #[test]
     fn only_a_current_seat_owes_nothing() {
-        for (verdict, class) in [
-            (Verdict::NoLaunch, Class::Unknown),
-            (Verdict::ProcessUnreadable, Class::Unknown),
-            (Verdict::ProofDamaged, Class::Unknown),
-            (Verdict::OtherStart, Class::Unknown),
-            (Verdict::NoRender(String::new()), Class::Unknown),
-            (Verdict::PendingConversation, Class::Unknown),
-            (Verdict::NoChannel, Class::Unmeasured),
-            (Verdict::Unmeasured(String::new()), Class::Unmeasured),
-            (Verdict::NotProved, Class::Unproved),
-            (Verdict::Stale, Class::Stale),
-            (Verdict::SpendChanged, Class::Spend),
+        for (verdict, class, shown) in [
+            (
+                Verdict::NoLaunch,
+                Class::Unknown,
+                "unknown (no launch recorded)",
+            ),
+            (
+                Verdict::ProcessUnreadable,
+                Class::Unknown,
+                "unknown (process not readable)",
+            ),
+            (
+                Verdict::ProofDamaged,
+                Class::Unknown,
+                "unknown (proof file damaged)",
+            ),
+            (
+                Verdict::OtherStart,
+                Class::Unknown,
+                "unknown (proof of another start)",
+            ),
+            (
+                Verdict::NoRender("no seat".to_owned()),
+                Class::Unknown,
+                "unknown (cannot render: no seat)",
+            ),
+            (
+                Verdict::PendingConversation,
+                Class::Unknown,
+                "unknown (conversation id not captured yet)",
+            ),
+            (
+                Verdict::NoChannel,
+                Class::Unmeasured,
+                "unknown (no context channel)",
+            ),
+            (
+                Verdict::Unmeasured("gemini".to_owned()),
+                Class::Unmeasured,
+                "unknown (not measured on gemini)",
+            ),
+            (Verdict::NotProved, Class::Unproved, "not proved"),
+            (Verdict::Stale, Class::Stale, "stale"),
+            (
+                Verdict::SpendChanged,
+                Class::Spend,
+                "spend policy changed since start, pointer not verified",
+            ),
         ] {
             assert_eq!(verdict.class(), Some(class), "{verdict:?}");
-            assert!(verdict.shown().is_some(), "{verdict:?}");
+            assert_eq!(verdict.shown().as_deref(), Some(shown));
         }
         assert_eq!(Verdict::Current.class(), None);
         assert_eq!(Verdict::Current.shown(), None);

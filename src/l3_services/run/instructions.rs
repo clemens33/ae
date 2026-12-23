@@ -608,6 +608,101 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture writes a real session meta and proof"
+    )]
+    fn a_look_stands_only_while_the_whole_binding_and_the_proof_stay() {
+        let local = Local::new("still", "[workspace]\nmain = lead\n");
+        let dir = local.dir();
+        let read = "session_id=11111111-1111-1111-1111-111111111111\nseat.main=lead\nprofile.main=cl\nagent_bin.main=claude\nlaunch_id.main=L1\nharness_session.main=c1\n";
+        let holds = |held: &OnDisk| still(&dir, read.as_bytes(), "main", held);
+        std::fs::write(dir.join("meta"), read).expect("meta");
+        assert!(holds(&OnDisk::Absent));
+        assert!(!holds(&OnDisk::Damaged), "the proof was damaged then");
+        for (from, to) in [
+            ("harness_session.main=c1", "harness_session.main=c2"),
+            ("agent_bin.main=claude", "agent_bin.main=codex"),
+            ("launch_id.main=L1", "launch_id.main=L2"),
+        ] {
+            std::fs::write(dir.join("meta"), read.replace(from, to)).expect("meta");
+            assert!(!holds(&OnDisk::Absent), "{to}");
+        }
+        std::fs::write(dir.join("meta"), read).expect("meta");
+        std::fs::write(files::proof_path(&dir, "main"), "version=1\n").expect("a proof");
+        assert!(!holds(&OnDisk::Absent), "a proof came");
+        assert!(holds(&OnDisk::Damaged));
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture writes a real session debt"
+    )]
+    fn a_fact_tells_the_age_of_this_seats_debt_and_a_current_seat_only_its_pointer() {
+        let local = Local::new("fact", "[workspace]\nmain = lead\n");
+        let dir = local.dir();
+        let meta = crate::meta::read_bytes(&dir).expect("meta");
+        let shows = |verdict: Verdict, pointer: bool, watched: bool| {
+            let observed = Observed {
+                verdict,
+                sent: false,
+                pointer,
+            };
+            let clock = Clock {
+                now: 1_000,
+                watched,
+            };
+            fact(&dir, &meta, "main", name("sess"), observed, clock)
+        };
+        let age = |watched: bool| match shows(Verdict::Stale, true, watched) {
+            Some(StaleInstructions::Owed { age, .. }) => age,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(shows(Verdict::Current, false, true), None);
+        assert_eq!(
+            shows(Verdict::Current, true, true),
+            Some(StaleInstructions::Pointer)
+        );
+        assert_eq!(age(true), Age::NotRecorded);
+        let session = crate::meta::session_id_of(&meta);
+        let due = crate::policy::Due::seen(None, &session, "lead", Class::Stale, 400);
+        std::fs::write(files::due_path(&dir, "main"), due.render()).expect("a debt");
+        assert_eq!(age(true), Age::Seen(600));
+        assert_eq!(age(false), Age::NoWatchdog);
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture writes a real session meta"
+    )]
+    fn only_a_worker_under_a_spend_policy_holds_a_pointer_to_it() {
+        for (policy, pointed) in [("spawn_instructions = \"Ask first.\"\n", true), ("", false)] {
+            let config = format!(
+                "[profiles]\ncl = \"claude\"\n\n[prompt]\ninstructions = \"Work.\"\n{policy}"
+            );
+            let local = Local::new("pointer", &config);
+            let dir = local.dir();
+            let root = local.0.display();
+            let meta = format!(
+                "session=sess\nsession_id=11111111-1111-1111-1111-111111111111\nmode=local\norigin={root}\nwork_dir={root}\nconfig={root}/config\nseat.main=lead\nprofile.main=cl\nagent_bin.main=claude\nlaunch_id.main=L1\nseat.spawned.0=scout\nprofile.spawned.0=cl\nagent_bin.spawned.0=claude\nlaunch_id.spawned.0=L1\n"
+            );
+            std::fs::write(dir.join("meta"), &meta).expect("meta");
+            let pointer = |slot: &str| {
+                let none = Starts::default();
+                let seat = (slot, None);
+                let seen = observe(&dir, meta.as_bytes(), seat, &OnDisk::Absent, Some(&none))
+                    .expect("nothing changed");
+                assert_eq!(seen.verdict, Verdict::NotProved, "{slot}");
+                seen.pointer
+            };
+            assert_eq!(pointer("spawned.0"), pointed);
+            assert!(!pointer("main"), "a lead holds the whole policy");
+        }
+    }
+
+    #[test]
     fn only_a_charter_bound_to_this_launch_and_older_than_the_current_one_is_behind() {
         for (meta, behind, why) in [
             (

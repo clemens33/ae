@@ -284,7 +284,7 @@ pub(crate) fn remove_proof(dir: &Path, slot: &str) -> io::Result<()> {
     reason = "each case owns a private session directory"
 )]
 mod tests {
-    use super::super::{Channel, Handed, Now, Verdict, verdict};
+    use super::super::{Channel, Class, Handed, Now, Verdict, verdict};
     use super::*;
     use crate::meta::{
         claim_exposed, instructions_owed, instructions_unsettled, release_exposed, settle_pasted,
@@ -627,6 +627,34 @@ mod tests {
         let settled = settle_pasted(&seat.0, (SLOT, LAUNCH), B, Some(S1), false);
         assert!(settled.expect("the lock").is_err());
         assert_eq!(seat.reads(S2, A), Verdict::ProofDamaged);
+    }
+
+    #[test]
+    fn only_a_debt_of_this_seat_older_than_thirty_minutes_is_told() {
+        let seat = Seat::new("told");
+        let meta = crate::meta::Meta::parse(
+            "session_id=11111111-1111-4111-8111-111111111111\nseat.main=lead\nprofile.main=p\nseat.worker.0=colead\nprofile.worker.0=p\n",
+        );
+        let own = "11111111-1111-4111-8111-111111111111";
+        let owes = |slot: &str, session: &str, name: &str, since: i64| {
+            let due = Due::seen(None, session, name, Class::Stale, since);
+            fs::write(due_path(&seat.0, slot), due.render()).expect("a debt");
+        };
+        owes("main", own, "lead", 5_000);
+        assert!(told_debts(&seat.0, &meta, 6_799).is_empty());
+        let told = ("main".to_owned(), "lead".to_owned(), Class::Stale);
+        assert_eq!(
+            told_debts(&seat.0, &meta, 6_800),
+            std::slice::from_ref(&told)
+        );
+        // An older debt of another session or of an earlier name of the seat.
+        for (session, name) in [("another", "colead"), (own, "peer")] {
+            owes("worker.0", session, name, 1);
+            assert_eq!(
+                told_debts(&seat.0, &meta, 6_800),
+                std::slice::from_ref(&told)
+            );
+        }
     }
 
     #[test]
