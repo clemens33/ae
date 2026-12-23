@@ -1,6 +1,6 @@
 # Configuration
 
-Run `ae init` to discover supported harness executables on `PATH` and propose `~/.ae/config`, with a harness, model and effort picked for the lead, colead and orchestrator, plus a palette and, on a terminal, any further account homes you confirm.
+Run `ae init` to discover supported harness executables on `PATH` and propose `~/.ae/config`, with a harness, model and effort picked for the lead and orchestrator (and for a colead, when you opt in with `--colead`), plus a palette and, on a terminal, any further account homes you confirm.
 It never runs a harness or checks login/model access. A first session launch still auto-creates
 the broad default when the file is absent. Its orchestrator profile is `sol62orch` (GPT-6.2 Sol
 at medium effort). With Codex available, `ae init` defaults to `astra63-medium-orch` (GPT-6.3
@@ -49,6 +49,10 @@ done_confirmations = 2
 [prompt]
 instructions = "Always write tests. Prefer TypeScript."
 ```
+
+This example runs a lead pair. The seeded config and `ae init` start a lead alone: they leave out the
+`colead` roster row, `workers = colead` and `layout = lead-pair`. Add those three lines, or run
+`ae init --colead <profile>`, to opt in. A user config that names a colead keeps it.
 
 ## `[clients]`
 
@@ -362,8 +366,8 @@ Old seat files that still carry `[profiles]`/`[roster]` are ignored for identity
 | Key       | Description                                          | Default       |
 |-----------|------------------------------------------------------|---------------|
 | `main`    | `[roster]` name for the standing main seat. Under `lead-pair` this is a *technical* lifecycle anchor (reboot handover, non-retirable), not a rank | `lead` |
-| `workers` | Comma-separated `[roster]` names launched at startup. Under `lead-pair` the FIRST worker is the colead seat — an equal leadership peer of the lead (interchangeable, same level). Recommended default: the colead ONLY — builders/reviewers are spawned on demand per slice and retired when done | `colead` |
-| `layout`  | `lead-pair` (lead and colead each get 50% of the leads' window, other workers share the next one), `lead-solo` (lead alone in its window, workers in the next one), `vertical` (side-by-side splits), `horizontal` (stacked splits). The first-run template writes `layout = lead-pair` | `vertical`    |
+| `workers` | Comma-separated `[roster]` names launched at startup. Under `lead-pair` the FIRST worker is the colead seat — an equal leadership peer of the lead (interchangeable, same level). The first-run template leaves it unset: a lead alone, with builders/reviewers spawned on demand per slice and retired when done. Opt in to a pair with `workers = colead` and `layout = lead-pair` | unset |
+| `layout`  | `lead-pair` (lead and colead each get 50% of the leads' window, other workers share the next one), `lead-solo` (lead alone in its window, workers in the next one), `vertical` (side-by-side splits), `horizontal` (stacked splits). The first-run template writes `layout = lead-solo` | `vertical`    |
 | `copy`    | Working directory mode (see below). `worktree` is the documented spelling; `git` stays accepted. Any other value earns one note at launch and uses `local` | `local`       |
 | `watchdog`    | Auto-start the watchdog (`true` / `false`)            | `true`        |
 | `quota` | Whether ae acts on vendor quota at all (`on` / `off`); absent means `on`. When `off`, agents are never told about quota, the watchdog books no quota advisory, sends no checkpoint ask and renders no quota throttle line, and the settings menu carries no quota entry. While `on`, a scope entering `low` or worse asks every seat on it, once, to write a durable checkpoint before its subscription runs dry. `ae quota` works identically in both states. `off` wins over `quota_every_secs`; the auto reseat chooser then reads no vendor numbers and moves in declared order | `on` |

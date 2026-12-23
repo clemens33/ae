@@ -611,6 +611,34 @@ impl Sight for Live<'_> {
     }
 }
 
+/// Whether ONE fresh capture of the pane of `slot`'s seat shows its input box
+/// empty, no running turn and no prompt drawn, by the tool its recorded
+/// `binary` names: the frame half of the charter's idle rule, which the colead
+/// drop reads. A tool whose frame ae cannot read, or no capture, is not idle.
+pub(crate) fn pane_frame_is_idle(
+    meta_dir: &Path,
+    session: &str,
+    server: &crate::inventory::ServerId,
+    (slot, agent, pane): (&'static str, &str, &str),
+    binary: &str,
+) -> bool {
+    let seat = Seat {
+        slot,
+        agent: agent.to_owned(),
+        pane: pane.to_owned(),
+        launch: String::new(),
+        session_id: crate::meta::session_id_in(meta_dir),
+    };
+    let live = Live {
+        meta_dir,
+        session,
+        server,
+        seat: &seat,
+        tool: crate::tool::ToolKind::from_binary_name(binary),
+    };
+    live.frame() == Frame::Idle
+}
+
 /// The newest declaration in `events` of the seat in its slot of `session`.
 fn newest_declaration(events: &[Event], session: &str, seat: &Seat) -> Option<String> {
     let key = crate::events::SessionKey::new(session, &seat.session_id);

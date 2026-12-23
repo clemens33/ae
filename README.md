@@ -42,7 +42,7 @@ For macOS on Apple Silicon and Linux x86_64 (WSL2 too). You need tmux 3.4 or new
 ## First three commands
 
 ```bash
-ae init                  # 1. find your agent CLIs and set up the lead, colead and orchestrator
+ae init                  # 1. find your agent CLIs and set up the lead and orchestrator (--colead adds a second lead)
 ae my-app                # 2. in your project directory: start, resume or reattach; opens the app (--tmux: tmux view)
 ae list --needs-attn     # 3. from another shell: which running sessions need you
 ```

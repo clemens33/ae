@@ -19,7 +19,10 @@ ae <name> --resume --no-attach --expect-uuid <uuid>
                        Bound resume: resume only the stopped session whose record names
                        this uuid, in place on its recorded server; never create, never
                        reattach. The one launch the orchestrator seat may run
-ae <name> --solo       lead only, no colead
+ae <name> --solo       lead only, no colead (the default of a fresh config)
+ae <name> --colead <profile>
+                       First launch: seat a colead beside the lead (layout lead-pair)
+ae <name> --solo       On a recorded pair: drop its colead (asks first; see Modes)
 ae <name> use <alias>  Start session with a specific agent as main
 ae <name> --seat <agent>=<profile> [...]
                        Replace selected launch-seat profiles; --lead and --colead
@@ -223,13 +226,17 @@ tool (`claude = claude`, for example), followed by the unchanged profiles availa
 clients. Add `config_home` only to a second Claude or Codex client; see the
 [second-account recipe](../getting-started/config.md#multiple-identities-of-one-cli).
 
-The lead, the colead and the orchestrator each choose a harness, a model of that harness and an
-effort of that model, as three separate choices; the pick renders one `[profiles]` line and binds
-the role to it. A lead or colead line is named `<model code>-<effort>` (`opus55-high`,
+The lead, the orchestrator and, when you opt in, the colead each choose a harness, a model of that
+harness and an effort of that model, as three separate choices; the pick renders one `[profiles]`
+line and binds the role to it. A fresh config seats the lead alone (`layout = lead-solo`, no
+`workers`): the colead is opt-in through `--colead <profile>` or any `--colead-harness`,
+`--colead-model` or `--colead-effort`, which add the `colead` roster row, `workers = colead` and
+`layout = lead-pair`. On a terminal the colead's harness question defaults to `solo`; answer a
+harness to seat one. A lead or colead line is named `<model code>-<effort>` (`opus55-high`,
 `sol62-high`), an orchestrator line `<model code>-<effort>-orch` (`astra63-medium-orch`). The
 default roster is derived from the found harnesses:
 
-| Found set | Lead | Colead | Orchestrator |
+| Found set | Lead | Colead, when opted in | Orchestrator |
 |---|---|---|---|
 | Claude + Codex, with or without others | `claude-opus-5-5` high | `gpt-6.2-sol` high | `gpt-6.3-astra` medium |
 | Claude, without Codex | `claude-opus-5-5` high | `claude-opus-5-5` high | `claude-fable-5-2` medium |
@@ -265,7 +272,7 @@ profile and cannot be combined with that role's trio; nor can `--solo` with `--c
 unknown or unsupported harness, model or effort, or a pair neither the table nor the offer holds
 (a Codex model on Claude, `ultra` on Claude or `gpt-6-luna`), exits 2 and writes nothing. On a terminal
 each role asks harness, model, effort in turn (a harness change recomputes the other defaults;
-answer `solo` at the colead's harness to drop it, or `none` at the orchestrator's), skipping any
+answer a harness at the colead's question to seat one, or `none` at the orchestrator's to drop it), skipping any
 step a flag settled. The palette question names its choices: `darcula`, `a` (neutral dark) and
 `b` (warmer neutrals).
 
@@ -287,7 +294,7 @@ default and init names the available reviewer profile.
 
 On a terminal, Enter accepts each bracketed default. EOF, Ctrl-C, an invalid answer, or an
 overlong answer writes nothing. Without a terminal the proposal is printed but writing requires
-`--yes`. `--solo` removes the colead and selects the `lead-solo` layout;
+`--yes`. `--solo` keeps the lead-only default explicit and refuses `--colead-*`;
 `--no-orchestrator` removes that roster row.
 
 An absent config is created exclusively. When a regular config already exists, init leaves it
@@ -356,11 +363,40 @@ resume prints a `config now points ... retained conversation lives in ...` notic
 moves, and the recorded identity wins. This keeps the resume probe, Codex id capture, and execution
 on one account without changing Claude's default state-file lookup.
 
-Use `--solo` on a first launch to start only the configured main seat, even when
-`[workspace] workers` names standing workers. The main-only roster is recorded, so later resumes
-stay solo without repeating the flag. `--lead <profile>` may select that lead's profile. A solo
-launch refuses `--colead` or `--seat <worker>`, and `--solo` refuses a resume whose recorded roster
-already has workers.
+A session starts as a lead alone unless its config names a colead or the launch seats one. Use
+`--solo` on a first launch to start only the configured main seat, even when `[workspace] workers`
+names standing workers. The main-only roster is recorded, so later resumes stay solo without
+repeating the flag. `--lead <profile>` may select that lead's profile. A solo launch refuses
+`--colead` or `--seat <worker>` with exit 2.
+
+Use `--colead <profile[@client]>` on a first launch of a session whose config plans no worker to
+seat a colead in `worker.0` with `layout = lead-pair`. ae records the pair, so a later resume
+restores it even when the config now says solo. A recorded solo session refuses `--colead`
+(`recorded solo`); a config that already names its colead keeps today's behavior, where `--colead`
+overrides that colead's profile.
+
+`ae <name> --solo` on a recorded lead pair drops the colead: it kills the colead pane, removes its
+`worker.0` seat rows, closes what it owed as retired and leaves the lead and every spawned seat
+running. The record keeps `layout = lead-pair`, and the lead's instructions are re-rendered as a solo
+card at the next owed refresh. It is the owner's own action, never an agent's, and it works only on a
+`lead-pair` session whose one fixed worker is `worker.0`; any other roster refuses before anything
+changes.
+
+- Outside every ae session, a colead that is positively idle (its newest declaration since its last
+  reseat is `done` or `waiting-user`, and its composer is empty with no prompt or running turn)
+  drops without a question, also from a script. Otherwise a terminal asks `Continue? [y/N]`, and
+  `-y` answers that question in advance. A script without a terminal and without `-y` refuses.
+- Inside an ae session (a pane of tmux), the attached human is always asked through the tmux
+  client, and `-y` never skips that. The command shows the prompt and exits 0; the drop runs when
+  the human answers `y`. Without an attached client it refuses.
+- A colead that owes tracked replies needs an interactive terminal prompt that lists each request
+  id and its asker. `-y` never covers owed replies, and a script refuses with the ids.
+- A caller that carries `TMUX`, `TMUX_PANE` or `AE_SESSION` without a complete readable tmux pair
+  refuses. A refusal ends with `Nothing was dropped.` and leaves the record byte-identical.
+- A colead replaced while the question waited is left alone. If the pane died but the row removal
+  failed, the command says `Partial outcome` and tells you to run it again; a dead colead pane
+  counts as idle on the rerun.
+- `-y` belongs to `--solo` and is refused anywhere else.
 
 See [Configuration → copy modes](../getting-started/config.md#copy-modes) for the trade-offs.
 

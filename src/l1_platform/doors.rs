@@ -426,6 +426,23 @@ pub fn tmux_env() -> Option<String> {
         .map(|value| value.to_string_lossy().into_owned())
 }
 
+/// `$AE_SESSION`, or `None` when unset or empty.
+///
+/// Read ONLY as a refusal marker: the recorded-pair `--solo` drop refuses a
+/// caller that carries an ae-session marker without a complete readable
+/// `TMUX` + `TMUX_PANE` pair. It never identifies a session or a caller and
+/// never grants anything.
+#[must_use]
+pub fn ae_session_env() -> Option<String> {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: $AE_SESSION is the ownership marker a pane of an ae session inherits; it is read only as a refusal marker by the recorded-pair --solo drop gate, never to identify a caller"
+    )]
+    let raw = std::env::var_os("AE_SESSION");
+    raw.filter(|value| !value.is_empty())
+        .map(|value| value.to_string_lossy().into_owned())
+}
+
 /// How the caller's `TMUX` marker reads, with ABSENT and MALFORMED kept apart:
 /// the identity observation must never treat an unusable marker as no marker.
 #[derive(Debug, Clone, PartialEq, Eq)]

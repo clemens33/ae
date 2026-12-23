@@ -377,6 +377,46 @@ pub(super) fn check_seat_overrides(
     Ok(ControlFlow::Continue(seat_overrides))
 }
 
+/// `--solo` on a recorded session with fixed workers is the drop of its
+/// colead: proved and asked BEFORE the lifecycle lock, so a prompt is never
+/// held under it. `Continue(None)` is every launch that is no drop: no fixed
+/// worker on record, no `--solo`, a first launch, or a seat of another session,
+/// which the seat guard refuses under the lock.
+pub(super) fn check_colead_drop(
+    plan: &Plan,
+    dir: &Path,
+    preflight_meta_present: bool,
+    (caller, direct): (&super::Caller<'_>, bool),
+    (out, err): (&mut impl Write, &mut impl Write),
+) -> crate::error::Result<ControlFlow<u8, Option<crate::spawn::colead_drop::Armed>>> {
+    use crate::spawn::colead_drop::{Request, Verdict, prepare};
+    if plan.workers.as_deref() != Some("") || !preflight_meta_present {
+        return Ok(ControlFlow::Continue(None));
+    }
+    let human = match caller.who {
+        super::LaunchCaller::Seat(seat) if !super::is_own(dir, seat) => {
+            return Ok(ControlFlow::Continue(None));
+        }
+        super::LaunchCaller::Outside
+        | super::LaunchCaller::Pane(_)
+        | super::LaunchCaller::Seat(_) => direct,
+        _ => false,
+    };
+    let session = plan.name.as_deref().unwrap_or_default();
+    let request = Request {
+        dir,
+        session,
+        yes: plan.yes,
+        now: crate::time::Timestamp::now(),
+        human,
+    };
+    Ok(match prepare(&request, out, err)? {
+        Verdict::Ordinary => ControlFlow::Continue(None),
+        Verdict::Exit(code) => ControlFlow::Break(code),
+        Verdict::Drop(armed) => ControlFlow::Continue(Some(armed)),
+    })
+}
+
 /// Judge every recorded `client.<slot>` label of a stopped session's
 /// `spawned.<n>` seats BEFORE the lifecycle lock, through the same adapter gate
 /// and store re-take a fixed seat's carried label takes — against the session's

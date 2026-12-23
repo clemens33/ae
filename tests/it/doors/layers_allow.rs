@@ -239,6 +239,8 @@ pub(super) const DEBT: &[Row] = &[
     ("src/l4_orchestration/spawn.rs", "crate::identity::clean_proven_slot", 2),
     ("src/l4_orchestration/spawn.rs", "crate::identity::prove_removable", 1),
     ("src/l4_orchestration/spawn.rs", "crate::identity::remove_proven_slot", 5),
+    ("src/l4_orchestration/spawn/colead_drop.rs", "crate::identity::prove_colead", 2),
+    ("src/l4_orchestration/spawn/colead_drop.rs", "crate::identity::remove_proven_colead", 1),
     ("src/l2_model/state.rs", "crate::session::roster_complete", 1),
     ("src/l2_model/store.rs", "crate::console::holder::HOLDER_CAP", 1),
     ("src/l2_model/store.rs", "crate::quota::Budget::local", 1),

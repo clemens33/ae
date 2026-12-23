@@ -99,6 +99,9 @@ pub(crate) fn split_profile_client(value: &str) -> Option<(String, Option<String
 pub(super) struct SeatOverrideSnapshot {
     pub(super) cfg: IdentityConfig,
     pub(super) overrides: Vec<ResolvedSeatOverride>,
+    /// A first launch whose `--colead` seated a colead the config did not
+    /// plan: its layout is `lead-pair`, whatever the config says.
+    pub(super) colead_seated: bool,
 }
 
 /// The launch-agent names an override may target, in seat order.
@@ -325,29 +328,133 @@ pub(super) fn reserved_launch_actor(
         .map(|seat| seat.name)
 }
 
-fn solo_resume_refusal(plan: &Plan, dir: &Path, resuming: bool) -> Option<String> {
-    if plan.workers.as_deref() != Some("") || !resuming {
+/// `--colead` seats a colead on a FIRST launch. A session recorded solo has no
+/// seat to override and none to seat, so the flag refuses before anything is
+/// read or changed. A recorded pair, or any seat already named `colead`, takes
+/// the ordinary override path.
+fn colead_on_recorded_solo_refusal(plan: &Plan, dir: &Path, resuming: bool) -> Option<String> {
+    if !resuming
+        || !plan
+            .seat_profiles
+            .iter()
+            .any(|(agent, _)| agent == COLEAD_AGENT)
+    {
         return None;
     }
-    let workers = meta::read_bytes(dir)
-        .ok()
-        .map(|bytes| Meta::parse(&String::from_utf8_lossy(&bytes)))
-        .map(|parsed| {
-            parsed
-                .roster()
-                .iter()
-                .filter(|entry| entry.slot.starts_with("worker."))
-                .map(|entry| entry.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default();
-    (!workers.is_empty()).then(|| {
-        format!(
-            "Error: '{}' already has workers ({workers}); '--solo' applies to a first launch.",
-            plan.name.as_deref().unwrap_or_default()
-        )
-    })
+    let bytes = meta::read_bytes(dir).ok()?;
+    let parsed = Meta::parse(&String::from_utf8_lossy(&bytes));
+    let roster = parsed.roster();
+    if roster.iter().any(|entry| entry.name == COLEAD_AGENT)
+        || roster.iter().any(|entry| entry.slot.starts_with("worker."))
+    {
+        return None;
+    }
+    Some(format!(
+        "Error: session '{}' is recorded solo: '--colead' seats a colead on a first launch only, and this session has none to override. Start a pair under a new name: ae <name> --colead <profile>.",
+        plan.name.as_deref().unwrap_or_default()
+    ))
+}
+
+/// The roster name of the second lead seat.
+const COLEAD_AGENT: &str = "colead";
+
+/// The workers `cfg` plans besides its main seat.
+fn planned_workers(cfg: &IdentityConfig, plan: &Plan) -> Vec<String> {
+    let main = plan.main.as_deref().or(cfg.main.as_deref()).map(str::trim);
+    plan.workers
+        .as_deref()
+        .or(cfg.workers.as_deref())
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && Some(*name) != main)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A first launch whose config plans no worker and whose flags name a colead
+/// seats one: the bare profile of `--colead <profile[@client]>` becomes the
+/// roster row `colead` and the one worker, and the override that follows binds
+/// the `@client` through the ordinary adjudication. A config that plans any
+/// worker keeps today's behavior: its own colead is overridden, and another
+/// standing worker refuses `--colead` as an unknown agent.
+fn seat_colead_on_solo(cfg: &mut IdentityConfig, plan: &Plan) -> bool {
+    let Some((_, value)) = plan
+        .seat_profiles
+        .iter()
+        .find(|(agent, _)| agent == COLEAD_AGENT)
+    else {
+        return false;
+    };
+    if plan.workers.is_some() || !planned_workers(cfg, plan).is_empty() {
+        return false;
+    }
+    let bare = value
+        .split_once('@')
+        .map_or(value.as_str(), |(bare, _)| bare);
+    match cfg.roster.iter_mut().find(|(name, _)| name == COLEAD_AGENT) {
+        Some((_, bound)) => bare.clone_into(bound),
+        None => cfg.roster.push((COLEAD_AGENT.to_owned(), bare.to_owned())),
+    }
+    cfg.workers = Some(COLEAD_AGENT.to_owned());
+    true
+}
+
+/// The recorded colead of a stopped pair, as its resume must restore it: its
+/// name and profile, when the record is a lead pair with `worker.0` as its one
+/// fixed worker and the launch names no workers of its own. A resume of any
+/// other record, or one that names `--solo`, is not a pair's.
+fn frozen_pair_identity(
+    plan: &Plan,
+    dir: &Path,
+    resuming: bool,
+    running: bool,
+) -> Option<(String, String)> {
+    if !resuming
+        || running
+        || plan.workers.is_some()
+        || plan.name.as_deref() == Some(crate::orchestrator::ORCHESTRATOR_SESSION)
+    {
+        return None;
+    }
+    let bytes = meta::read_bytes(dir).ok()?;
+    let parsed = Meta::parse(&String::from_utf8_lossy(&bytes));
+    if parsed.schema() != Some("2")
+        || parsed.layout() != Some("lead-pair")
+        || parsed
+            .anomalies()
+            .iter()
+            .any(|item| roster::roster_doubting(item))
+    {
+        return None;
+    }
+    let mut workers = parsed
+        .roster()
+        .iter()
+        .filter(|entry| entry.slot.starts_with("worker."));
+    let (Some(only), None) = (workers.next(), workers.next()) else {
+        return None;
+    };
+    let profile = only
+        .profile
+        .as_ref()
+        .filter(|profile| !profile.is_empty())?;
+    (only.slot == "worker.0").then(|| (only.name.clone(), profile.clone()))
+}
+
+/// A pair resumes as a pair: when the current config plans no worker, the
+/// recorded colead and its profile are planned again, as the recorded solo's
+/// main is kept by [`freeze_solo_config`]. A config that plans workers of its
+/// own resumes as it always did.
+fn freeze_pair_config(cfg: &mut IdentityConfig, plan: &Plan, name: &str, profile: &str) {
+    if !planned_workers(cfg, plan).is_empty() {
+        return;
+    }
+    match cfg.roster.iter_mut().find(|(row, _)| row == name) {
+        Some((_, bound)) => profile.clone_into(bound),
+        None => cfg.roster.push((name.to_owned(), profile.to_owned())),
+    }
+    cfg.workers = Some(name.to_owned());
 }
 
 fn solo_worker_override_refusal(plan: &Plan, cfg: &IdentityConfig) -> Option<String> {
@@ -1035,7 +1142,7 @@ fn seat_override_snapshot(
     running: bool,
     judge_blocks: bool,
 ) -> Result<Option<SeatOverrideSnapshot>, SeatOverrideRefusal> {
-    if let Some(line) = solo_resume_refusal(plan, dir, resuming) {
+    if let Some(line) = colead_on_recorded_solo_refusal(plan, dir, resuming) {
         return Err(SeatOverrideRefusal::Usage(line));
     }
     // A recorded `client.<slot>` row in an unusable SHAPE refuses here with
@@ -1053,11 +1160,18 @@ fn seat_override_snapshot(
     let frozen_solo_identity = frozen_solo_identity(plan, dir, resuming, running)?;
     let read = RecordedRead::of(dir, resuming);
     let (recorded_bytes, recorded) = (&read.bytes, &read.meta);
+    // A recorded pair is frozen only when the current config would resume it
+    // as a lead alone; a config that plans workers resumes exactly as before.
+    let frozen_pair = frozen_pair_identity(plan, dir, resuming, running).filter(|_| {
+        automatic_identity(env, recorded_bytes.as_deref().unwrap_or_default())
+            .is_ok_and(|cfg| planned_workers(&cfg, plan).is_empty())
+    });
     // A resume whose only reason to read the identity is a declared
     // `[profile_successors]` section answers `None` again below when no seat
     // moves, so a table that moves nothing changes no launch path.
     let successors_only = plan.seat_profiles.is_empty()
         && frozen_solo_identity.is_none()
+        && frozen_pair.is_none()
         && !flagless_honor_needed(recorded.as_ref(), resuming, running);
     if successors_only && !(resuming && !running && successors_declared(dir)) {
         return Ok(None);
@@ -1080,6 +1194,10 @@ fn seat_override_snapshot(
     if let Some((recorded_main, recorded_profile)) = frozen_solo_identity {
         freeze_solo_config(&mut cfg, plan, &recorded_main, &recorded_profile)?;
     }
+    if let Some((colead, profile)) = frozen_pair {
+        freeze_pair_config(&mut cfg, plan, &colead, &profile);
+    }
+    let colead_seated = !resuming && seat_colead_on_solo(&mut cfg, plan);
     if let Some(line) = solo_worker_override_refusal(plan, &cfg) {
         return Err(SeatOverrideRefusal::Usage(line));
     }
@@ -1155,7 +1273,11 @@ fn seat_override_snapshot(
             bound.clone_from(&replacement.profile);
         }
     }
-    Ok(Some(SeatOverrideSnapshot { cfg, overrides }))
+    Ok(Some(SeatOverrideSnapshot {
+        cfg,
+        overrides,
+        colead_seated,
+    }))
 }
 
 /// The refusal a resume owes for a restored profile that no longer resolves,

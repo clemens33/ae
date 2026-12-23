@@ -42,6 +42,8 @@ use crate::tracked::{self, EventFields};
 use crate::transport;
 use crate::watchdog_glue;
 
+pub(crate) mod colead_drop;
+
 /// The usage line.
 pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path>] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--] [prompt]";
 

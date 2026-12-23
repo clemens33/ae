@@ -96,6 +96,7 @@ pub use deadnotice::{Death, DeathEpisode};
 use deadnotice::{Reading, Standing};
 mod blocknotice;
 mod charter;
+pub(crate) use charter::pane_frame_is_idle;
 mod continuation;
 mod cycle_apply;
 mod cycle_observe;

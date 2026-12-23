@@ -5,7 +5,13 @@ that works: **the leads stay on judgment-tier models; bounded subtasks go to
 spawned workers on cheaper/faster tiers; workers get retired when reviewed.**
 The orchestrator seat has [its own rule](#the-tiers).
 
-Under the default `lead-pair` layout the two standing seats — `lead` and
+A session starts with the `lead` alone; the colead is opt-in (`ae init --colead
+<profile>`, a config that names one, or `--colead <profile>` on a first launch). A lead
+that wants a second read of a significant plan, research, design or debugging decision
+spawns a seat on another provider for it and retires that seat after its verdict. `ae
+<name> --solo` on a recorded pair drops its colead.
+
+Under the `lead-pair` layout the two standing seats — `lead` and
 `colead` — are **equal leadership peers**: interchangeable, same level, no
 implicit seniority. Both interface with the human, triage, decide, delegate,
 gate, and review; neither builds slices. Every decision gets one explicitly

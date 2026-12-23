@@ -95,6 +95,7 @@ pub use plan::{Env, LaunchPlan, Mode, Plan, Starter, is_bound_resume, launch_pla
 use plan::{EnvError, read_env};
 pub(crate) use plan::{parse_plan_with_attach, parse_seat_plan};
 
+use crate::spawn::colead_drop;
 pub(crate) use caller::{
     Caller, LaunchCaller, LaunchRoute, correlated_seat, is_own, own_uuid, refuse_lifecycle,
     seat_actor,
@@ -102,8 +103,8 @@ pub(crate) use caller::{
 #[cfg(test)]
 use preflight::check_resume_target;
 use preflight::{
-    adopt_recorded_config, carries_own_proof, check_bound_resume, check_fast_rows,
-    check_launch_kind, check_name, check_resumed_roster, check_seat_overrides,
+    adopt_recorded_config, carries_own_proof, check_bound_resume, check_colead_drop,
+    check_fast_rows, check_launch_kind, check_name, check_resumed_roster, check_seat_overrides,
     check_spawned_labels, check_stopped_near_miss, lex_spawned_seats, lifecycle_busy,
     preflight_server, prepare_working_copy, prove_lineage, read_workspace_values, resolve_seats,
     resolve_server, resolve_watchdog_cadences, restamp_running, restore_roster,
@@ -643,6 +644,7 @@ pub fn relaunch(
         tmux: false,
         resume: false,
         expect_uuid: None,
+        yes: false,
     };
     // The pane that asked for the reboot ended with the session it rebooted:
     // the child's start names ae's reboot and the archive it inherits.
@@ -1015,10 +1017,24 @@ fn launch(
         running_preflight,
         err
     ));
+    // `--solo` on a recorded session with a colead drops it: proved and asked
+    // here, before the lifecycle lock, so no prompt is held under it. Only the
+    // typed `ae <name> --solo` of a human reaches it.
+    let direct = audit.is_none()
+        && expected_launch.is_none()
+        && restore.is_none()
+        && caller.route == LaunchRoute::Entry;
+    let colead_drop = step!(check_colead_drop(
+        plan,
+        &dir,
+        preflight_meta_present,
+        (&caller, direct),
+        (&mut *out, &mut *err)
+    ));
     // The dispatcher's audited create leaves the standing vendor block of an
     // override to its under-lock roster judge, which names every refused seat.
     let judge_blocks = !audit.as_deref().is_some_and(LaunchAudit::is_create);
-    let seat_overrides = step!(check_seat_overrides(
+    let mut seat_overrides = step!(check_seat_overrides(
         env,
         plan,
         &dir,
@@ -1100,6 +1116,31 @@ fn launch(
         return Ok(caller::refuse(
             &sessions, &session, &dir, typed, seat, caller, err,
         )?);
+    }
+    // The drop itself, under the lock and on the incarnation the human was
+    // asked about. A colead that is gone leaves an ordinary solo launch, whose
+    // seat overrides are judged again on the record the drop left.
+    if let Some(armed) = colead_drop.as_ref() {
+        let request = colead_drop::Request {
+            dir: &dir,
+            session: &session,
+            yes: plan.yes,
+            now: crate::time::Timestamp::now(),
+            human: true,
+        };
+        let code = colead_drop::execute(&request, armed, out, err)?;
+        if code != 0 {
+            return Ok(code);
+        }
+        seat_overrides = step!(check_seat_overrides(
+            env,
+            plan,
+            &dir,
+            preflight_meta_present,
+            running_preflight,
+            judge_blocks,
+            err
+        ));
     }
     // The seat's request, before the first write: a launch on an alias name
     // reclaims it, so it creates as surely as one on a name with no record.
@@ -1356,7 +1397,14 @@ fn launch(
     ));
     // Read only on resume, and only once the roster has been restored.
     let saved_layout = resuming.then(|| meta_value(&dir, "layout")).flatten();
-    let layout = session_layout(values.layout, saved_layout);
+    let layout = if seat_overrides
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.colead_seated)
+    {
+        "lead-pair".to_owned()
+    } else {
+        session_layout(values.layout, saved_layout)
+    };
 
     // ---- restored spawned seats, LEXED before anything is created ----
     if resuming {

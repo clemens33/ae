@@ -1359,6 +1359,26 @@ pub(crate) fn resume_argv(name: &str) -> Option<DetachedArgv> {
     ))
 }
 
+/// `env -u TMUX -u TMUX_PANE -u AE_SESSION <this binary> <name> --solo -y
+/// --no-attach` — the job tmux runs once the attached human has answered `y` to
+/// the drop of a colead. It starts with no caller marker, so it reads as the
+/// owner's own terminal: the human's `y` is its `-y`, and a reply the colead
+/// came to owe meanwhile still refuses it, because no `-y` covers one.
+pub(crate) fn drop_colead_argv(name: &str) -> Option<DetachedArgv> {
+    let own = crate::shape::resolved_exe()?;
+    let mut argv: Vec<String> = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "-u", "AE_SESSION"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    argv.push(own.to_string_lossy().into_owned());
+    argv.extend(
+        [name, "--solo", "-y", "--no-attach"]
+            .into_iter()
+            .map(str::to_owned),
+    );
+    Some(DetachedArgv(argv, Origin::Owner))
+}
+
 impl DetachedArgv {
     /// The argv for the transport door to spawn.
     pub(crate) fn as_args(&self) -> &[String] {

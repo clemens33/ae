@@ -239,38 +239,60 @@ fn profile(found: &[Discovery], name: &str) -> Option<&'static Profile> {
         .and_then(|candidate| available(found, candidate))
 }
 
+/// The catalog profiles of the found harnesses outside claude and codex, in the order
+/// init offers them.
+fn extra_profiles(found: &[Discovery]) -> Vec<&'static str> {
+    EXTRA_ORDER
+        .into_iter()
+        .filter_map(|(tool, profile)| is_found(found, tool).then_some(profile))
+        .collect()
+}
+
+/// The colead a flag opts in to when it names the seat only in part: a second harness
+/// when one is found, else the lead's own. The defaults themselves seat no colead.
+fn pair_default(found: &[Discovery]) -> Option<Seat> {
+    if is_found(found, "claude") || is_found(found, "codex") {
+        let harness = if is_found(found, "codex") {
+            "codex"
+        } else {
+            "claude"
+        };
+        Pick::resolve(Role::Colead, harness, None, None, None)
+            .ok()
+            .map(Seat::Pick)
+    } else {
+        extra_profiles(found)
+            .get(1)
+            .map(|name| Seat::Profile((*name).to_owned()))
+    }
+}
+
 fn default_choices(found: &[Discovery]) -> Option<Choices> {
     let claude = is_found(found, "claude");
     let codex = is_found(found, "codex");
     let profile_seat = |name: &str| Seat::Profile(name.to_owned());
-    let (lead, colead, orchestrator) = if claude || codex {
-        let pick = |role, harness| {
-            Pick::resolve(role, harness, None, None, None)
-                .ok()
-                .map(Seat::Pick)
-        };
-        let lead = pick(Role::Lead, if claude { "claude" } else { "codex" })?;
-        let colead = pick(Role::Colead, if codex { "codex" } else { "claude" })?;
+    let (lead, orchestrator) = if claude || codex {
+        let lead = Pick::resolve(
+            Role::Lead,
+            if claude { "claude" } else { "codex" },
+            None,
+            None,
+            None,
+        )
+        .ok()
+        .map(Seat::Pick)?;
         let fleet = if codex { "codex" } else { "claude" };
         let orchestrator = Pick::resolve(Role::Orchestrator, fleet, None, None, None)
             .ok()
             .map(Seat::Orchestrator)?;
-        (lead, Some(colead), Some(orchestrator))
+        (lead, Some(orchestrator))
     } else {
-        let extras: Vec<&str> = EXTRA_ORDER
-            .into_iter()
-            .filter_map(|(tool, profile)| is_found(found, tool).then_some(profile))
-            .collect();
-        let lead = *extras.first()?;
-        (
-            profile_seat(lead),
-            extras.get(1).map(|name| profile_seat(name)),
-            Some(profile_seat(lead)),
-        )
+        let lead = *extra_profiles(found).first()?;
+        (profile_seat(lead), Some(profile_seat(lead)))
     };
     Some(Choices {
         lead,
-        colead,
+        colead: None,
         orchestrator,
         palette: "darcula".to_owned(),
     })
@@ -299,8 +321,8 @@ fn apply_args(mut choices: Choices, args: &Args, found: &[Discovery]) -> Result<
     }
     match &args.colead {
         SeatArg::Unset if args.colead_parts.any() => {
-            let seat = pick_seat(Role::Colead, choices.colead.as_ref(), &args.colead_parts)?;
-            choices.colead = Some(seat);
+            let base = choices.colead.clone().or_else(|| pair_default(found));
+            choices.colead = Some(pick_seat(Role::Colead, base.as_ref(), &args.colead_parts)?);
         }
         SeatArg::Unset => {}
         SeatArg::Profile(profile) => choices.colead = Some(Seat::Profile(profile.clone())),
@@ -446,20 +468,14 @@ fn render_roster_line(output: &mut String, line: &str, choices: &Choices) {
 }
 
 fn render_workspace_line(output: &mut String, line: &str, choices: &Choices) {
-    if line == "workers = colead" {
+    if line == "layout = lead-solo" {
+        // The seed is a lead alone; a chosen colead adds its worker row and the pair layout.
         if choices.colead.is_some() {
+            push_line(output, "workers = colead");
+            push_line(output, "layout = lead-pair");
+        } else {
             push_line(output, line);
         }
-        return;
-    }
-    if line == "layout = lead-pair" {
-        output.push_str("layout = ");
-        output.push_str(if choices.colead.is_some() {
-            "lead-pair"
-        } else {
-            "lead-solo"
-        });
-        output.push('\n');
         return;
     }
     if line.starts_with("palette = ") {

@@ -1188,6 +1188,86 @@ pub fn remove_proven_slot(
     fenced(dir, name, proven, true, cleanup)
 }
 
+/// The slot of the session's lone colead when it may be dropped: the record
+/// is intact, its layout is `lead-pair`, and `worker.0` is its only fixed
+/// worker. Pure, so a drop asks it before any prompt and again under the meta
+/// lock.
+///
+/// # Errors
+///
+/// The refusal text, without the session name: damaged roster rows, a layout
+/// other than `lead-pair`, another fixed worker, or no `worker.0`.
+pub fn colead_slot(current: &Meta) -> Result<String, String> {
+    if current.schema() != Some("2") {
+        return Err("its meta is not a schema-2 roster".to_owned());
+    }
+    if let Some(anomaly) = current
+        .anomalies()
+        .iter()
+        .find(|item| roster::roster_doubting(item))
+    {
+        return Err(format!(
+            "its roster metadata is doubtful ({anomaly}); run 'ae doctor'"
+        ));
+    }
+    let layout = current.layout().unwrap_or_default();
+    if layout != "lead-pair" {
+        return Err(format!(
+            "it has a fixed worker in layout '{layout}'; only the colead of a 'lead-pair' layout can be dropped"
+        ));
+    }
+    let workers: Vec<&meta::RosterEntry> = current
+        .roster()
+        .iter()
+        .filter(|entry| entry.slot.starts_with("worker."))
+        .collect();
+    if let Some(extra) = workers.iter().find(|entry| entry.slot != "worker.0") {
+        return Err(format!(
+            "it has another fixed worker '{}' ({}); only a lone colead can be dropped",
+            extra.name, extra.slot
+        ));
+    }
+    match workers.as_slice() {
+        [only] => Ok(only.slot.clone()),
+        _ => Err("it has no colead in worker.0".to_owned()),
+    }
+}
+
+/// The colead incarnation a drop may take: [`colead_slot`] read lockless, with
+/// the colead's name and the launch id that incarnation was born with.
+///
+/// # Errors
+///
+/// An unreadable meta or the refusal of [`colead_slot`].
+pub fn prove_colead(dir: &Path) -> Result<(String, ProvenSeat), String> {
+    let text = text_of(dir)?;
+    let parsed = Meta::parse(&text);
+    let slot = colead_slot(&parsed)?;
+    let name = parsed
+        .roster()
+        .iter()
+        .find(|entry| entry.slot == slot)
+        .map(|entry| entry.name.clone())
+        .unwrap_or_default();
+    let launch_id = launch_id_in(&text, &slot);
+    Ok((name, ProvenSeat { slot, launch_id }))
+}
+
+/// [`remove_proven_slot`] for the lone colead: the fence is the incarnation
+/// [`prove_colead`] proved, never a name.
+///
+/// # Errors
+///
+/// As [`remove_proven_slot`], with the refusals of [`colead_slot`].
+pub fn remove_proven_colead(
+    dir: &Path,
+    name: &str,
+    proven: &ProvenSeat,
+    cleanup: impl FnOnce(),
+) -> Result<String, RemovalRefusal> {
+    fenced_by(dir, name, proven, true, colead_slot, cleanup)
+}
+
 /// [`remove_proven_slot`] that KEEPS the rows: only `cleanup` runs, fenced
 /// the same way — for a seat whose pane survived and stays for a retire.
 ///
@@ -1211,10 +1291,30 @@ fn fenced(
     drop_rows: bool,
     cleanup: impl FnOnce(),
 ) -> Result<String, RemovalRefusal> {
+    fenced_by(
+        dir,
+        name,
+        proven,
+        drop_rows,
+        |current| removable_slot(current, name),
+        cleanup,
+    )
+}
+
+/// [`fenced`], with the judgement of which slot the proof may take left to
+/// `judge`, which runs on the meta read under the meta lock.
+fn fenced_by(
+    dir: &Path,
+    name: &str,
+    proven: &ProvenSeat,
+    drop_rows: bool,
+    judge: impl FnOnce(&Meta) -> Result<String, String>,
+    cleanup: impl FnOnce(),
+) -> Result<String, RemovalRefusal> {
     let _held = meta::lock(dir)
         .map_err(|why| RemovalRefusal::Refused(format!("cannot take the meta lock: {why}")))?;
     let text = text_of(dir).map_err(RemovalRefusal::Refused)?;
-    let slot = removable_slot(&Meta::parse(&text), name).map_err(RemovalRefusal::Refused)?;
+    let slot = judge(&Meta::parse(&text)).map_err(RemovalRefusal::Refused)?;
     if slot != proven.slot {
         return Err(RemovalRefusal::Moved {
             now: slot,

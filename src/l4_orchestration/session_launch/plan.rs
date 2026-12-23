@@ -78,6 +78,11 @@ pub struct Plan {
     /// `--expect-uuid <uuid>`, canonical — the bound resume: it resumes only
     /// the stopped session whose record names exactly this uuid.
     pub expect_uuid: Option<String>,
+    /// `-y`, valid only beside `--solo`: the human has already answered the
+    /// idle question of dropping the colead of a recorded lead pair. It never
+    /// covers an owed reply and never replaces the client prompt that asks
+    /// inside an ae session.
+    pub yes: bool,
 }
 
 /// The refusal of `--expect-uuid` beside any other launch flag.
@@ -98,6 +103,7 @@ impl Plan {
             && self.seat_profiles.is_empty()
             && self.dir.is_none()
             && !self.tmux
+            && !self.yes
     }
 }
 
@@ -180,6 +186,11 @@ impl PlanParser<'_> {
         if self.plan.expect_uuid.is_some() && !self.plan.is_bound_shape() {
             return Err(BOUND_RESUME_GRAMMAR.to_owned());
         }
+        if self.plan.yes && self.plan.workers.as_deref() != Some("") {
+            return Err(
+                "Error: '-y' belongs to '--solo': ae <name> --solo -y drops the colead of a recorded pair without the idle question.".to_owned(),
+            );
+        }
         Ok(self.plan)
     }
 
@@ -196,6 +207,7 @@ impl PlanParser<'_> {
             "--tmux" if !self.allow_attach => self.plan.tmux = true,
             "--resume" if !self.allow_attach => self.plan.resume = true,
             "--solo" if !self.allow_attach => self.plan.workers = Some(String::new()),
+            "-y" if !self.allow_attach => self.plan.yes = true,
             _ if word == "--dir" || word.starts_with("--dir=") => {
                 self.directory(word.strip_prefix("--dir="))?;
             }
