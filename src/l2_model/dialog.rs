@@ -1138,4 +1138,41 @@ mod tests {
         }
         panic!("PROBE\n{out}");
     }
+
+    #[test]
+    fn probe_recognized_fixtures() {
+        use crate::harness_state::{Release, classify_seat};
+        use crate::tool::ToolKind;
+        let visible = |frame: &str| {
+            let mut rows: Vec<String> = Vec::new();
+            for segment in crate::sgr::parse(frame) {
+                rows.resize_with(rows.len().max(segment.line + 1), String::new);
+                rows[segment.line].push_str(&segment.text);
+            }
+            rows.join("\n")
+        };
+        let fixtures: &[(&str, &str, &str)] = &[(
+            "login-expiry/claude-login-expired-reconstructed.esc",
+            "claude",
+            include_str!(
+                "../../tests/fixtures/login-expiry/claude-login-expired-reconstructed.esc"
+            ),
+        )];
+        let mut out = String::new();
+        for (path, bin, raw) in fixtures {
+            let text = if path.ends_with(".esc") {
+                visible(raw)
+            } else {
+                (*raw).to_owned()
+            };
+            let state = classify_seat(&text, ToolKind::from_binary_name(bin), &Release::Unproven);
+            out.push_str(&format!(
+                "FIX {path} [{bin}]: classify_seat={state:?} reading={:?} recognized={} login_candidate={}\n",
+                super::reading(Some(&text), state, bin),
+                super::recognized(&text, bin),
+                crate::watchdog::login::candidate(&text, bin)
+            ));
+        }
+        panic!("PROBE2\n{out}");
+    }
 }
