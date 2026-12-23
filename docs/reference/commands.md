@@ -3324,8 +3324,8 @@ What it does, in order:
    the frame again right before the stop.
 2. It ends the tool and resumes the exact conversation in the same pane with the current launch text.
    A resume that cannot find the conversation starts nothing.
-3. It asks the seat to save its state (reply and memo, as `ae compact` does), waits up to a minute for
-   the end of that turn, and compacts it.
+3. It asks the seat to save its state (reply and memo, as `ae compact` does), waits about a minute at most
+   for the end of that turn, and compacts it. A seat that is not idle by then is not compacted.
 4. It waits for the tool's own compaction record in the conversation file. Only then does ae record
    the seat's instructions as current.
 

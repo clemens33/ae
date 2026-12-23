@@ -547,7 +547,11 @@ fn compacted(
             }
         }
     };
-    let mut rest = || rested(site);
+    let mut rest = || {
+        rested(site, live)
+            .map_err(|failed| gap.replace(Some(failed)))
+            .is_ok()
+    };
     let ended = site.compact(root, &run.id, &exact, &mut rest, &mut last_word);
     if let Some(failed) = gap.take() {
         return Err(failed);
@@ -590,15 +594,19 @@ fn ready(site: &impl Site) -> Result<(), Failed> {
     Err(Failed::new(Fault::NotReady, last))
 }
 
-/// Wait for the end of the turn in which the seat answered the checkpoint. A
-/// seat that shows no idle frame in time is left to the last word.
-fn rested(site: &impl Site) {
+/// Wait for the end of the turn in which the seat answered the checkpoint.
+fn rested(site: &impl Site, live: &Live) -> Result<(), Failed> {
+    let mut last = String::new();
     for _ in 0..REST_LOOKS {
-        if site.quiet().is_ok() {
-            return;
+        site.still(&live.start)
+            .map_err(|why| Failed::new(Fault::Drift, why))?;
+        match site.quiet() {
+            Ok(()) => return Ok(()),
+            Err(refused) => last = refused.detail,
         }
         site.pause(LOOK_GAP);
     }
+    Err(Failed::new(Fault::NotIdle, last))
 }
 
 /// Whether the compaction may go in now, and the conversation file as it is
