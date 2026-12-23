@@ -191,9 +191,12 @@ Then, under `.lifecycle.<session>.lock`:
    (`harness_state::background_work`) names it from one place per tool: the
    `N shell` or `N shells` cell of Claude's mode row, and the `N background
    terminal(s) running` row directly over Codex's box. The words in a done row, the
-   transcript or a draft decide nothing. A marker on EITHER reading refuses the
-   stop as `background-task`, names the marker and gives both ways out: end the
-   work, or `--stop-unknown`, which kills it. A limit proven on both readings and
+   transcript or a draft decide nothing. The marker is asked after the Busy checks,
+   so a busy seat with `1 shell` is refused as `busy`, and only under a policy that
+   lets an idle or a quiet frame stop: `StopPolicy::Limit` keeps its own refusal.
+   There a marker on EITHER reading refuses the stop as `background-task`, names
+   the marker and gives both ways out: end the work, or the same command with
+   `--stop-unknown`, which kills it. A limit proven on both readings and
    `--stop-unknown` stop as before. `classify` does not read the marker, so an
    idle seat with a shell still takes messages. A headroom move holds on it once
    per episode (`Frame::Background`), and a queued request of the orchestrator waits.
