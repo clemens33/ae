@@ -804,14 +804,19 @@ mod tests {
         std::fs::create_dir(&lock).expect("a lock nobody can open");
     }
 
+    /// The text of the file at `path`, which must be there.
+    fn text_of(path: &Path) -> String {
+        let read = crate::store::read_nofollow_capped(path, 1 << 20);
+        let Ok(crate::store::SourceRead::Ready(bytes)) = read else {
+            panic!("no {}", path.display())
+        };
+        String::from_utf8(bytes).expect("text")
+    }
+
     /// The journal rows of `dir` that record `action`.
     fn rows_of(dir: &Path, action: &str) -> Vec<String> {
-        let read = crate::store::read_nofollow_capped(&dir.join("events.jsonl"), 1 << 20);
-        let Ok(crate::store::SourceRead::Ready(rows)) = read else {
-            panic!("no journal")
-        };
-        let rows = String::from_utf8(rows).expect("text");
-        rows.lines()
+        text_of(&dir.join("events.jsonl"))
+            .lines()
             .filter(|row| row.contains(action))
             .map(str::to_owned)
             .collect()
@@ -881,8 +886,7 @@ mod tests {
         };
         let mut err = Vec::new();
         assert!(update_turn(&dir, failed, &mut err).is_err());
-        let proof = std::fs::read_to_string(crate::policy::files::proof_path(&dir, SLOT));
-        let proof = proof.expect("the proof of the later start");
+        let proof = text_of(&crate::policy::files::proof_path(&dir, SLOT));
         for row in [
             format!("start={SECOND}\n"),
             format!("exposed={digest}:kept\n"),
