@@ -16,7 +16,7 @@ use std::borrow::Cow;
 
 use crate::event_text::terminal_cells;
 use crate::sgr::{Fg, Segment};
-use crate::tool::{IdentitySpec, InputModel, PersistentFooter, ToolKind};
+use crate::tool::{IdentitySpec, InputModel, PersistentFooter, RefreshReads, ToolKind};
 
 /// What the current, positively recognized harness frame says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -306,9 +306,67 @@ pub fn classify(capture: &str, tool: ToolKind) -> HarnessState {
     read_frame(capture, tool).map_or(HarnessState::Unknown, |frame| frame.state)
 }
 
-#[allow(dead_code, reason = "acceptance stub until the stop proofs call it")]
-pub(crate) fn background_work(_capture: &str, _tool: ToolKind) -> Option<String> {
-    None
+/// The marker the tool itself draws while background work of the seat runs, as
+/// a refusal names it: Claude's `1 shell`, Codex's `1 background terminal
+/// running`. Ending the tool ends that work, so a proof before a stop asks here.
+/// [`classify`] does not: an idle seat with a shell still takes messages.
+///
+/// One place per tool decides: Claude's mode row under the box, Codex's row
+/// directly over it. The same words anywhere else are the transcript or a draft.
+#[must_use]
+pub(crate) fn background_work(capture: &str, tool: ToolKind) -> Option<String> {
+    match tool.refresh_reads() {
+        RefreshReads::ModeRow => claude_shells(capture),
+        RefreshReads::StatusLine => codex_terminals(capture),
+        RefreshReads::None => None,
+    }
+}
+
+/// The cell of Claude's mode row that counts its running shells.
+fn claude_shells(capture: &str) -> Option<String> {
+    claude_below(capture)?
+        .into_iter()
+        .filter(|row| row.starts_with(['⏵', '⏸']))
+        .flat_map(|row| row.split(" · "))
+        .find(|part| count_of(part).is_some_and(|rest| matches!(rest, "shell" | "shells")))
+        .map(str::to_owned)
+}
+
+/// The non-blank rows under Claude's input box, trimmed, or `None` without one.
+pub(crate) fn claude_below(capture: &str) -> Option<Vec<&str>> {
+    let rows = claude_rows(capture);
+    let prompt = rows.iter().rposition(|row| row.starts_with('❯'))?;
+    let lower = rows[prompt..]
+        .iter()
+        .position(|row| claude_border(row.trim()))?;
+    Some(
+        rows[prompt + lower + 1..]
+            .iter()
+            .map(|row| row.trim())
+            .filter(|row| !row.is_empty())
+            .collect(),
+    )
+}
+
+/// The count at the head of the row directly over Codex's input box, blank rows
+/// aside, when it counts background terminals. The row's tail is cut on a narrow
+/// pane, so only its head decides.
+fn codex_terminals(capture: &str) -> Option<String> {
+    let prompt = codex_prompt_line(capture)?;
+    let rows: Vec<&str> = capture.lines().take(prompt).map(str::trim).collect();
+    let row = rows
+        .iter()
+        .rev()
+        .find(|row| !row.is_empty() && !claude_border(row))?;
+    count_of(row)
+        .is_some_and(|rest| rest.starts_with("background terminal"))
+        .then(|| row.split(" · ").next().unwrap_or(row).to_owned())
+}
+
+/// What follows the leading count of `text`, when it starts with one.
+pub(crate) fn count_of(text: &str) -> Option<&str> {
+    let (count, rest) = text.split_once(' ')?;
+    (!count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit())).then_some(rest)
 }
 
 #[cfg(test)]
