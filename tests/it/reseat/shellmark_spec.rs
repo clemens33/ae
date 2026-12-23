@@ -33,7 +33,7 @@ draw(1);
 while (1) { select(undef, undef, undef, 0.05); }
 "#;
 
-fn refusal_then_move(tool: &str, marker: &str, running: &str, ended: &str) {
+fn refusal_then_move(tool: &str, marker: &str, marker_text: &str, running: &str, ended: &str) {
     let rig = Rig::new(&format!("shellmark{tool}"));
     fs::write(rig.scratch.join("running"), running).expect("running capture");
     fs::write(rig.scratch.join("ended"), ended).expect("ended capture");
@@ -62,12 +62,15 @@ fn refusal_then_move(tool: &str, marker: &str, running: &str, ended: &str) {
     };
     let (code, out, err) = reseat();
     assert_eq!(code, Some(1), "out={out} err={err}");
-    assert!(
-        err.lines().any(|line| {
-            line.starts_with("Error:") && line.to_ascii_lowercase().contains("background")
-        }),
-        "{err}"
-    );
+    let refusal = err
+        .lines()
+        .find(|line| line.starts_with("Error:"))
+        .expect("refusal line");
+    let advice = refusal.to_ascii_lowercase();
+    assert!(refusal.contains(marker_text), "{err}");
+    assert!(advice.contains("end the background work"), "{err}");
+    assert!(advice.contains("--stop-unknown"), "{err}");
+    assert!(advice.contains("kill"), "{err}");
     assert_eq!(rig.tool_pid(&pane, tool), Some(pid));
     assert_eq!(rig.meta_row("profile.spawned.0"), format!("fake-{tool}"));
 
@@ -96,6 +99,7 @@ fn shellmark_claude_running_shell_refuses_until_it_ends() {
     refusal_then_move(
         "claude",
         "1 shell · ↓ to manage",
+        "1 shell",
         include_str!("../../fixtures/harness-state/shellmark/shell1-fullscreen-2.1.357-80x24.esc"),
         include_str!(
             "../../fixtures/harness-state/shellmark/shell-ended-fullscreen-2.1.357-80x24.esc"
@@ -107,6 +111,7 @@ fn shellmark_claude_running_shell_refuses_until_it_ends() {
 fn shellmark_codex_running_terminal_refuses_until_it_ends() {
     refusal_then_move(
         "codex",
+        "1 background terminal running",
         "1 background terminal running",
         include_str!("../../fixtures/codex-composer/codex-background-terminal-0.180.0-80x30.esc"),
         include_str!("../../fixtures/codex-composer/codex-background-ended-0.180.0-80x30.esc"),

@@ -2312,6 +2312,8 @@ pub enum Frame {
     /// Read, not busy and no draft, but the frame is not one ae can prove
     /// idle: a limit move treats it as clear, a headroom move holds.
     Unproven,
+    /// Read, with a running background shell or terminal.
+    Background,
     Busy,
     /// A human's text sits in the input box.
     Draft,
@@ -2357,6 +2359,7 @@ pub enum HoldReason {
     HumanPrompt,
     ClientInput,
     Unproven,
+    Background,
     Login,
 }
 
@@ -2371,6 +2374,7 @@ impl HoldReason {
             Self::HumanPrompt => "held: the seat waits on a prompt only the human may answer",
             Self::ClientInput => "held: a human gave input in the pane",
             Self::Unproven => "held: the seat's frame is not proven idle",
+            Self::Background => "held: background work of the seat still runs",
             Self::Login => "held: the seat's login is suspected expired (provisional)",
         }
     }
@@ -2382,6 +2386,7 @@ impl HoldReason {
     pub const fn class(self) -> CauseClass {
         match self {
             Self::Unread | Self::Unproven => CauseClass::UnknownFrame,
+            Self::Background => CauseClass::BackgroundTask,
             Self::Busy | Self::Draft | Self::HumanPrompt | Self::ClientInput => CauseClass::Busy,
             Self::Login => CauseClass::LoginSuspected,
         }
@@ -2508,10 +2513,14 @@ pub fn decide_with_waits(
         Frame::Unread => Some(HoldReason::Unread),
         Frame::Busy => Some(HoldReason::Busy),
         Frame::Draft => Some(HoldReason::Draft),
-        Frame::Clear | Frame::Unproven if pane.human_prompt => Some(HoldReason::HumanPrompt),
+        Frame::Clear | Frame::Unproven | Frame::Background if pane.human_prompt => {
+            Some(HoldReason::HumanPrompt)
+        }
         Frame::Unproven if headroom => Some(HoldReason::Unproven),
-        Frame::Clear | Frame::Unproven if touched => Some(HoldReason::ClientInput),
-        Frame::Clear | Frame::Unproven => None,
+        Frame::Clear | Frame::Unproven | Frame::Background if touched => {
+            Some(HoldReason::ClientInput)
+        }
+        Frame::Clear | Frame::Unproven | Frame::Background => None,
     };
     reason.map_or(Decision::Attempt, Decision::Hold)
 }
@@ -2684,6 +2693,14 @@ pub fn frame_of(read: bool, state: HarnessState, draft: bool) -> Frame {
     } else {
         Frame::Unproven
     }
+}
+
+#[allow(
+    dead_code,
+    reason = "acceptance stub until the two frame readers call it"
+)]
+pub(crate) fn marked_frame(frame: Frame, _capture: &str, _tool: ToolKind) -> Frame {
+    frame
 }
 
 /// Whether the seat's episode in `events` has an attempt running inside its
