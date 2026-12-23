@@ -1063,8 +1063,8 @@ fn remove_rows(
 #[cfg(test)]
 mod tests {
     use super::{
-        Armed, Facts, Fate, Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat,
-        RemovalRefusal, Request, RoutingMember, Seen, ServerId, SessionStamp, Verdict,
+        Armed, Event, Facts, Fate, Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat,
+        RemovalRefusal, Request, RoutingMember, Seen, ServerId, SessionKey, SessionStamp, Verdict,
         client_prompt, currency, fate_of, newest_declaration, observe_live, owed_refusal,
         pick_pane, prepare, read, removal_exit, removal_failure, take_pane, terminal_question,
         unfinished,
@@ -1704,7 +1704,8 @@ mod tests {
 
     /// The declaration the idle rule reads is the newest one of the colead's
     /// own seat: another seat's newer declaration is not it, a newer record of
-    /// the colead that declares nothing does not hide it, and a log with no
+    /// the colead that declares nothing does not hide it, an older declaration
+    /// of the colead never wins over its newer one, and a log with no
     /// declaration of the colead names none.
     #[test]
     fn the_idle_rule_reads_the_newest_declaration_of_the_colead_seat_only() {
@@ -1715,11 +1716,17 @@ mod tests {
             Event::parse_line(&line).expect("a readable event row")
         };
         let key = SessionKey::new("pairs", "0199c0de-1111-4111-8111-111111111111");
+        let colead_working = row("09:59:00", "colead", "state", "working", "worker.0");
         let colead_done = row("10:00:00", "colead", "state", "done", "worker.0");
         let lead_working = row("10:01:00", "lead", "state", "working", "main");
         let colead_memo = row("10:02:00", "colead", "memo", "topic", "worker.0");
 
-        let log = vec![colead_done, lead_working.clone(), colead_memo];
+        let log = vec![
+            colead_working,
+            colead_done,
+            lead_working.clone(),
+            colead_memo,
+        ];
         let found = newest_declaration(log, key, "colead").expect("the colead declared");
         assert_eq!(found.reference.as_deref(), Some("done"));
         assert_eq!(found.actor, "claude:colead");
