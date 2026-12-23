@@ -23,16 +23,20 @@ as drawn. The hint row is verbatim, including its count (`173.4k`).
 
 ## Above the box
 
-The five `above-*.esc` files are raw, unedited `capture-pane -p -e` output of
+The six `above-*.esc` files are raw, unedited `capture-pane -p -e` output of
 2026-12-23 (tmux 3.8, fullscreen renderer). Each name gives the state, the
-Claude Code release and the pane size. No row is masked, and no background
-shell was running.
+Claude Code release and the pane size. No row is masked, and a background shell
+was running only in the last one.
 
 - `above-idle-fullscreen-2.1.354-80x24.esc`: finished turn, empty box.
 - `above-idle-fullscreen-2.1.354-120x40.esc`: the same, wide.
 - `above-idle-fullscreen-2.1.357-80x24.esc`: the same, newer release.
 - `above-draft-fullscreen-2.1.354-80x24.esc`: a draft typed after the hint.
 - `above-shellmode-fullscreen-2.1.354-120x40.esc`: `!` typed after the hint.
+- `above-shell-running-fullscreen-2.1.354-80x24.esc`: finished turn, empty box,
+  one background shell (`sleep`) still running. The test pins only that the
+  frame reads like the same frame without the hint. Its verdict is expected to
+  change when the reader learns the `N shell` cell of the mode row.
 
 The unmodified installed vendor binary drew them in a private tmux server, with
 a scratch home and config directory and without a login:
@@ -52,6 +56,6 @@ Limits of these captures:
 - There is no running frame with the hint: the binary removed it in a running
   turn and in the `/model` dialog. No usage limit was provoked.
 
-The tests therefore compose the busy, dialog, usage-limit, titled, quoted-hint
-and background-shell frames from measured frames plus the measured hint row.
+The tests therefore compose the busy, dialog, usage-limit, titled and
+quoted-hint frames from measured frames plus the measured hint row.
 Those compositions are synthetic, not captures.
