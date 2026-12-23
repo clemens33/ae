@@ -339,7 +339,7 @@ fn the_strict_line_joins_what_the_record_holds() {
 
 #[test]
 fn only_the_newest_record_of_this_start_says_that_it_resumed() {
-    let start = "main:tok:11:MonDec2210";
+    let start = "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11:MonDec2210";
     let row = |key: &str, kind: Start, prior: Option<&str>, id: &str| {
         let reference = crate::conversation::reference(&Record {
             start: kind,
@@ -352,22 +352,52 @@ fn only_the_newest_record_of_this_start_says_that_it_resumed() {
             crate::conversation::action(kind)
         )
     };
-    let resumed = row("main:tok:11", Start::Resumed, None, ID);
+    let resumed = row(
+        "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11",
+        Start::Resumed,
+        None,
+        ID,
+    );
     let chose = |events: &str| chose_resume(events.as_bytes(), start, ID);
     assert!(chose(&resumed));
     assert!(!chose(""));
     assert!(
-        !chose(&row("main:tok:12", Start::Resumed, None, ID)),
+        !chose(&row(
+            "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:12",
+            Start::Resumed,
+            None,
+            ID
+        )),
         "another pid"
     );
-    assert!(!chose(&row("main:tok:11", Start::Resumed, None, OTHER)));
-    assert!(!chose(&row("main:tok:11", Start::Unproven, None, ID)));
-    let fresh = row("main:tok:11", Start::New, None, OTHER);
+    assert!(!chose(&row(
+        "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11",
+        Start::Resumed,
+        None,
+        OTHER
+    )));
+    assert!(!chose(&row(
+        "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11",
+        Start::Unproven,
+        None,
+        ID
+    )));
+    let fresh = row(
+        "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11",
+        Start::New,
+        None,
+        OTHER,
+    );
     assert!(
         !chose(&format!("{resumed}{fresh}")),
         "the newest one counts"
     );
-    let foreign = row("worker.0:tok:11", Start::New, None, OTHER);
+    let foreign = row(
+        "worker.0:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11",
+        Start::New,
+        None,
+        OTHER,
+    );
     assert!(chose(&format!("{resumed}{foreign}")));
 }
 

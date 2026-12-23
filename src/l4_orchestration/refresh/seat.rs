@@ -524,7 +524,7 @@ mod tests {
     use crate::policy::{Binding, Handed};
 
     const ID: &str = "11111111-1111-4111-8111-111111111111";
-    const START: &str = "main:tok:11:MonDec2210";
+    const START: &str = "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11:MonDec2210";
 
     #[test]
     fn a_pane_stamped_for_another_seat_is_not_this_one() {
@@ -576,7 +576,7 @@ mod tests {
                 },
                 binary: "claude".to_owned(),
                 tool: ToolKind::Claude,
-                launch: "tok".to_owned(),
+                launch: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned(),
                 conversation: ID.to_owned(),
             })
         }
@@ -588,7 +588,7 @@ mod tests {
         fn chose(&self, start: Start) {
             let reference = conversation::reference(&Record {
                 start,
-                start_key: "main:tok:11".to_owned(),
+                start_key: "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11".to_owned(),
                 prior: None,
                 id: ID.to_owned(),
             });
@@ -614,7 +614,7 @@ mod tests {
             seat: "lead".to_owned(),
             tool: "claude".to_owned(),
             store: "/home/x/.claude".to_owned(),
-            launch_id: "tok".to_owned(),
+            launch_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned(),
             start: start.to_owned(),
             conversation: ID.to_owned(),
         }
@@ -713,7 +713,7 @@ mod tests {
         let meta = |store: &str| {
             let text = format!(
                 "session=s\nsession_id={ID}\nseat.main=lead\nagent_bin.main=claude\n\
-                 config_home.main={store}\nlaunch_id.main=tok\nharness_session.main={ID}\n"
+                 config_home.main={store}\nlaunch_id.main=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\nharness_session.main={ID}\n"
             );
             std::fs::write(rig.0.dir.join("meta"), text).expect("a meta");
         };
@@ -737,7 +737,7 @@ mod tests {
 
         // The start could not write its own proof, so the old one stands.
         rig.proof(&Proof::unproved(
-            binding("main:tok:9:MonDec2209"),
+            binding("main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:9:MonDec2209"),
             handed(Some('c')),
         ));
         assert_eq!(left(), Err(Fault::NotResumed));

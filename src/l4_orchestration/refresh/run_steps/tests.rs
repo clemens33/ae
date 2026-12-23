@@ -12,9 +12,9 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 const ID: &str = "11111111-1111-4111-8111-111111111111";
-const OLD: &str = "main:tok:11:MonDec2210";
-const NEW: &str = "main:tok:22:MonDec2211";
-const OTHER: &str = "main:tok:33:MonDec2212";
+const OLD: &str = "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11:MonDec2210";
+const NEW: &str = "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:22:MonDec2211";
+const OTHER: &str = "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:33:MonDec2212";
 const TEXT: &str = "the current instructions";
 
 /// What the scripted tmux and tool do when they are asked for a restart.
@@ -92,7 +92,7 @@ impl Scripted {
                 },
                 binary: "claude".to_owned(),
                 tool: ToolKind::Claude,
-                launch: "tok".to_owned(),
+                launch: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".to_owned(),
                 conversation: ID.to_owned(),
             },
             root,
@@ -112,7 +112,7 @@ impl Scripted {
             did: RefCell::default(),
         };
         site.meta("/home/x/.claude", "");
-        site.chose("main:tok:22");
+        site.chose("main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:22");
         site.write(&site.proof(OLD, "an older text"));
         site
     }
@@ -120,14 +120,16 @@ impl Scripted {
     fn meta(&self, store: &str, rows: &str) {
         let text = format!(
             "session=s\nsession_id={ID}\nseat.main=lead\nagent_bin.main=claude\n\
-             config_home.main={store}\nlaunch_id.main=tok\nharness_session.main={ID}\n{rows}"
+             config_home.main={store}\nlaunch_id.main=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\nharness_session.main={ID}\n{rows}"
         );
         std::fs::write(self.seat.dir.join("meta"), text).expect("a meta");
     }
 
     fn proof(&self, start: &str, text: &str) -> Proof {
         let bytes = meta::read_bytes(&self.seat.dir).expect("the meta");
-        let process = start.strip_prefix("main:tok:").expect("a start");
+        let process = start
+            .strip_prefix("main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:")
+            .expect("a start");
         let handed = crate::policy::Handed {
             render: Some(crate::run::instructions_fingerprint(text)),
             spend: None,
@@ -286,7 +288,7 @@ impl Site for Scripted {
             }
             Restart::Resumes | Restart::ResumesUnrecorded => {
                 if self.restart == Restart::Resumes {
-                    self.chose("main:tok:22");
+                    self.chose("main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:22");
                 }
                 self.write(&self.proof(NEW, TEXT));
                 runs(Some(NEW));
@@ -621,8 +623,14 @@ fn what_changes_while_the_seat_saves_its_state_forbids_the_compaction() {
 
 #[test]
 fn what_changes_before_the_publication_leaves_the_seat_stale() {
-    let sent = format!("instructions_sent.main=tok:{}\n", "d".repeat(64));
-    let open = format!("instructions_pending.main=tok:{}\n", "d".repeat(64));
+    let sent = format!(
+        "instructions_sent.main=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:{}\n",
+        "d".repeat(64)
+    );
+    let open = format!(
+        "instructions_pending.main=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:{}\n",
+        "d".repeat(64)
+    );
     let rows =
         |rows: String| -> Disturb { Box::new(move |site| site.meta("/home/x/.claude", &rows)) };
     let cases: [(&str, Disturb, Fault); 8] = [
