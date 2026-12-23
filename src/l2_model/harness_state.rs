@@ -2020,11 +2020,12 @@ fn claude_counter(row: &str, lower: &str) -> bool {
     })
 }
 
-/// Whether the physical row `row` is the hint Claude Code 2.1.354 draws under a
-/// long conversation, `new task? /clear to save <count> tokens`, at the box whose
+/// Whether the physical row `row` is the hint Claude Code 2.1.354 draws at a long
+/// conversation, `new task? /clear to save <count> tokens`, at the box whose
 /// lower rule is `lower`: the exact words, a count ([`claude_token_count`]), in
-/// the slot of the counter. Measured only as the last row under the mode row
-/// (fixture `clearhint/`); [`claude_rows`] asks no other place.
+/// the slot of the counter. Measured as the last row under the mode row (classic
+/// renderer) and directly above the upper rule (fullscreen renderer, fixtures
+/// `clearhint/`); [`claude_rows`] asks no other place.
 fn claude_clear_hint(row: &str, lower: &str) -> bool {
     claude_slot_text(row, lower)
         .and_then(|text| text.strip_prefix("new task? /clear to save "))
@@ -2049,10 +2050,11 @@ fn claude_token_count(text: &str) -> bool {
 
 /// The physical rows of `capture` with the measured furniture of the current
 /// Claude box read as the plain box every grammar here knows: a title rule
-/// ([`claude_title_rule`]) becomes the plain rule, and the one counter row,
-/// directly above it or last under the mode row, a blank, as does the `/clear`
-/// hint ([`claude_clear_hint`]) last under the mode row. Every other row stays,
-/// so what proves a state is still the row that proved it before.
+/// ([`claude_title_rule`]) becomes the plain rule, and the one counter
+/// ([`claude_counter`]) or `/clear` hint ([`claude_clear_hint`]), directly above
+/// that rule or last under the mode row, a blank. With one in both places neither
+/// is read. Every other row stays, so what proves a state is still the row that
+/// proved it before.
 pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
     let mut rows: Vec<&str> = capture.lines().collect();
     let Some(prompt) = rows.iter().rposition(|row| row.starts_with('❯')) else {
@@ -2068,16 +2070,16 @@ pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
     if claude_title_rule(rows[top], lower) {
         rows[top] = lower;
     }
+    let furniture =
+        |at: usize| claude_counter(rows[at], lower) || claude_clear_hint(rows[at], lower);
     let above = top
         .checked_sub(1)
-        .filter(|&at| claude_border(drawn(rows[top])) && claude_counter(rows[at], lower));
+        .filter(|&at| claude_border(drawn(rows[top])) && furniture(at));
     let below = rows
         .iter()
         .rposition(|row| !normalized_row(row).is_empty())
         .filter(|&at| {
-            at > prompt
-                && (claude_counter(rows[at], lower) || claude_clear_hint(rows[at], lower))
-                && normalized_row(rows[at - 1]).starts_with('⏵')
+            at > prompt && furniture(at) && normalized_row(rows[at - 1]).starts_with('⏵')
         });
     if let (Some(at), None) | (None, Some(at)) = (above, below) {
         rows[at] = "";
@@ -4385,6 +4387,8 @@ mod tests {
         clearhint_capture!("above-draft-fullscreen-2.1.354-80x24.esc");
     const CLEARHINT_ABOVE_SHELL_MODE: &str =
         clearhint_capture!("above-shellmode-fullscreen-2.1.354-120x40.esc");
+    const CLEARHINT_ABOVE_SHELL_RUNNING: &str =
+        clearhint_capture!("above-shell-running-fullscreen-2.1.354-80x24.esc");
 
     /// The index of the row directly above the upper rule of the box of `rows`.
     fn clearhint_slot(rows: &[&str]) -> usize {
@@ -4397,7 +4401,8 @@ mod tests {
     /// `text` right-aligned at the box of `frame`, two cells before its edge.
     fn clearhint_aligned(frame: &str, text: &str) -> String {
         let rows: Vec<_> = frame.lines().collect();
-        let rule = rows[clearhint_slot(&rows) + 1].trim_end();
+        // The lower rule: the upper one may carry a title.
+        let rule = rows[clearhint_slot(&rows) + 3].trim_end();
         assert!(super::claude_border(rule), "{rule}");
         format!("{text:>width$}", width = rule.chars().count() - 2)
     }
@@ -4563,17 +4568,14 @@ mod tests {
     }
 
     /// The hint decides nothing about a running background shell: whatever the
-    /// frame reads without the hint, it reads with it. The shell cells are
-    /// measured (2.1.354) and composed here.
+    /// frame reads without the hint, it reads with it. The verdict itself is not
+    /// pinned here (`clearhint/README.md`).
     #[test]
     fn clearhint_above_a_running_shell_reads_like_the_frame_without_the_hint() {
-        let (idle, done) = clearhint_above_idle();
-        let mode = "bypass permissions on (shift+tab to cycle)";
-        assert_eq!(idle.matches(mode).count(), 1);
-        let shell = idle
-            .replace(&done, &format!("{done} · 1 shell still running"))
-            .replace(mode, "bypass permissions on · 1 shell · ↓ to manage");
-        let [bare, hinted] = clearhint_above_pair(&shell);
+        let frame = crate::sgr::plain_text(CLEARHINT_ABOVE_SHELL_RUNNING);
+        assert!(frame.contains(" · 1 shell · "), "{frame}");
+        let [bare, hinted] = clearhint_above_pair(&frame);
+        assert_eq!(hinted, frame.trim_end_matches('\n'), "the measured slot");
         assert_eq!(
             classify(&hinted, ToolKind::Claude),
             classify(&bare, ToolKind::Claude),
