@@ -1793,22 +1793,19 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     if Some(&block.title) != spec.titles.first() {
         return None;
     }
-    let at = |row: &str| {
-        row.trim_end()
-            .strip_prefix(spec.indent)
-            .filter(|rest| !rest.starts_with(' '))
-    };
     let rows = block.rows;
     let (title, hint) = (rows.first()?, rows.last()?);
-    if at(title) != Some(block.title) || at(hint) != Some(block.hint) {
+    if at_indent(title, spec.indent) != Some(block.title)
+        || at_indent(hint, spec.indent) != Some(block.hint)
+    {
         return None;
     }
     let mut drawn = rows[1..rows.len() - 1]
         .iter()
         .copied()
         .filter(|row| !row.trim().is_empty());
-    let started = at(drawn.next()?)?.strip_prefix(spec.started)?;
-    let logged = at(drawn.next()?)?.strip_prefix(spec.logged)?;
+    let started = at_indent(drawn.next()?, spec.indent)?.strip_prefix(spec.started)?;
+    let logged = at_indent(drawn.next()?, spec.indent)?.strip_prefix(spec.logged)?;
     if started.trim().is_empty()
         || started.starts_with(' ')
         || logged.trim().is_empty()
@@ -1825,7 +1822,7 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     let selected_mark = format!("{} ", spec.selected);
     let mut selected = None;
     for (index, head) in spec.options.iter().enumerate() {
-        let row = at(drawn.next()?)?;
+        let row = at_indent(drawn.next()?, spec.indent)?;
         let text = if let Some(text) = row.strip_prefix(selected_mark.as_str()) {
             if selected.replace(index).is_some() {
                 return None;
@@ -1858,12 +1855,12 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     }
     let body = rows
         .iter()
-        .map(
-            |row| match at(row).and_then(|rest| rest.strip_prefix(spec.selected)) {
+        .map(|row| {
+            match at_indent(row, spec.indent).and_then(|rest| rest.strip_prefix(spec.selected)) {
                 Some(rest) => format!("{} {rest}", spec.indent),
                 None => (*row).to_owned(),
-            },
-        )
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
     Some(AccountForm {
@@ -1871,6 +1868,14 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
         copy: spec.options.len() - 1,
         body,
     })
+}
+
+/// A form row's text at exactly the measured `indent`, without trailing blanks;
+/// `None` for a row drawn at any other indent.
+fn at_indent<'r>(row: &'r str, indent: &str) -> Option<&'r str> {
+    row.trim_end()
+        .strip_prefix(indent)
+        .filter(|rest| !rest.starts_with(' '))
 }
 
 /// A usage-limit menu as the live bottom of a capture draws it.
