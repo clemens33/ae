@@ -890,12 +890,76 @@ pub(crate) fn execute(
     remove_rows((req, armed), (&now.facts, key), (owed, pane_gone), out, err)
 }
 
+/// What the reads after a fenced kill prove about the pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    /// The same live session reads twice around a whole census of the server's
+    /// pane ids, and the pane is not among them.
+    Gone,
+    /// The same live session reads twice around the census, and the pane is
+    /// still among its ids: the guard held nothing, or the kill never ran.
+    Present,
+    /// A read failed, a census line was doubtful or the session changed: ae
+    /// cannot say whether the pane is there.
+    Unproven,
+}
+
+/// The fate of `pane` from the reads after the kill: the live stamp before and
+/// after one strict census of every pane id on the server. Only a census made
+/// inside one proved session incarnation says anything.
+fn fate_of(
+    pane: &str,
+    proved: &SessionStamp,
+    (before, census, after): (
+        Option<&SessionStamp>,
+        Option<&[String]>,
+        Option<&SessionStamp>,
+    ),
+) -> Fate {
+    match (before, census, after) {
+        (Some(first), Some(ids), Some(last)) if first == proved && last == proved => {
+            if ids.iter().any(|id| id == pane) {
+                Fate::Present
+            } else {
+                Fate::Gone
+            }
+        }
+        _ => Fate::Unproven,
+    }
+}
+
+/// The refusal when the pane is not proved gone: unchanged and guarded when it
+/// reads present, an explicit uncertain outcome with the intact roster when the
+/// reads cannot say. `ran` is whether tmux ran the fenced command at all.
+fn unfinished(fate: Fate, ran: bool, (session, pane): (&str, &str)) -> String {
+    match fate {
+        Fate::Gone => String::new(),
+        Fate::Present => format!(
+            "Error: could not remove the colead pane {pane} ({}); the colead stays. {NOTHING} Run 'ae {session} --solo' again.",
+            if ran {
+                "its identity guard no longer held"
+            } else {
+                "tmux refused the fenced kill"
+            }
+        ),
+        Fate::Unproven => format!(
+            "Error: the outcome of dropping the colead pane {pane} is uncertain: {} and ae could not read the pane afterwards to prove it still runs or is gone. No seat record was removed and the roster is intact. Run 'ae {session} --solo' again: a gone colead pane counts as idle and the drop finishes, a pane that still runs is asked about again.",
+            if ran {
+                "the fenced kill ran"
+            } else {
+                "tmux refused the fenced kill"
+            }
+        ),
+    }
+}
+
 /// Kill the pane the drop was armed with, when it had one: `Ok(true)` once it
-/// is read gone, `Ok(false)` when there was none to take. The kill is ONE tmux
-/// command fenced to the live session stamp the drop proved and to the pane's
-/// own slot and agent stamps, so a server or session replaced since the read
-/// kills nothing. A false guard exits cleanly, so the pane must read gone
-/// afterwards, and a pane that does not is a refusal that changes no row.
+/// is proved gone, `Ok(false)` when there was none to take. The kill is ONE
+/// tmux command fenced to the live session stamp the drop proved and to the
+/// pane's own slot and agent stamps, so a server or session replaced since the
+/// read kills nothing. A false guard exits cleanly, so the pane must be proved
+/// gone by [`fate_of`] before a row is touched; a pane that is present, or that
+/// ae cannot read, is a refusal that changes no row.
 fn take_pane(
     facts: &Facts,
     session: &str,
@@ -905,32 +969,27 @@ fn take_pane(
     let PaneState::Held(pane) = &armed.seen.pane else {
         return Ok(Ok(false));
     };
-    let ran = armed.seen.stamp.as_ref().is_some_and(|stamp| {
-        transport::kill_pane_fenced(&facts.server, stamp, &pane.id, (SLOT, &pane.agent))
-    });
-    // Gone means: the same live session, no pane of it by this id, and no
-    // pane by this id anywhere on the server. A guard that held nothing leaves
-    // the pane in its session; a session replaced since the read leaves a
-    // different stamp.
-    let gone = armed.seen.stamp.as_ref().is_some_and(|stamp| {
-        transport::observe_session_stamp(&facts.server, &facts.session).as_ref() == Some(stamp)
-            && transport::observe_slots(&facts.server, &facts.session)
-                .is_some_and(|rows| rows.iter().all(|row| row.pane != pane.id))
-            && transport::observe_pane_owner(&facts.server, &pane.id).is_none()
-    });
-    if gone {
+    let Some(proved) = armed.seen.stamp.as_ref() else {
+        writeln!(
+            err,
+            "{}",
+            unfinished(Fate::Present, false, (session, &pane.id))
+        )?;
+        return Ok(Err(EXIT_FAILED));
+    };
+    let ran = transport::kill_pane_fenced(&facts.server, proved, &pane.id, (SLOT, &pane.agent));
+    let before = transport::observe_session_stamp(&facts.server, &facts.session);
+    let census = transport::observe_pane_ids(&facts.server);
+    let after = transport::observe_session_stamp(&facts.server, &facts.session);
+    let fate = fate_of(
+        &pane.id,
+        proved,
+        (before.as_ref(), census.as_deref(), after.as_ref()),
+    );
+    if fate == Fate::Gone {
         return Ok(Ok(true));
     }
-    let how = if ran {
-        "its identity guard no longer held"
-    } else {
-        "tmux refused the fenced kill"
-    };
-    writeln!(
-        err,
-        "Error: could not remove the colead pane {} ({how}); the colead stays. {NOTHING} Run 'ae {session} --solo' again.",
-        pane.id
-    )?;
+    writeln!(err, "{}", unfinished(fate, ran, (session, &pane.id)))?;
     Ok(Err(EXIT_FAILED))
 }
 
@@ -989,10 +1048,10 @@ fn remove_rows(
 #[cfg(test)]
 mod tests {
     use super::{
-        Armed, Facts, Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat, RemovalRefusal,
-        Request, RoutingMember, Seen, ServerId, SessionStamp, Verdict, client_prompt, currency,
-        observe_live, owed_refusal, pick_pane, prepare, read, removal_exit, removal_failure,
-        take_pane, terminal_question,
+        Armed, Facts, Fate, Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat,
+        RemovalRefusal, Request, RoutingMember, Seen, ServerId, SessionStamp, Verdict,
+        client_prompt, currency, fate_of, observe_live, owed_refusal, pick_pane, prepare, read,
+        removal_exit, removal_failure, take_pane, terminal_question, unfinished,
     };
     use crate::state::EXIT_FAILED;
     use crate::transport::quietwd_spec::Rig;
@@ -1261,8 +1320,15 @@ mod tests {
             let outcome = take_pane(&fence.facts, "current", &armed, &mut err).expect("writes");
             assert_eq!(outcome, Err(EXIT_FAILED), "{tag}");
             let said = String::from_utf8(err).expect("text");
-            assert!(said.contains("the colead stays"), "{tag}: {said}");
-            assert!(said.contains("Nothing was dropped."), "{tag}: {said}");
+            if tag == "restamped" {
+                // The session is no longer the one proved: ae cannot say what
+                // the pane id means, so the outcome is uncertain, not unchanged.
+                assert!(said.contains("uncertain"), "{tag}: {said}");
+                assert!(said.contains("roster is intact"), "{tag}: {said}");
+            } else {
+                assert!(said.contains("the colead stays"), "{tag}: {said}");
+                assert!(said.contains("Nothing was dropped."), "{tag}: {said}");
+            }
             assert!(fence.pane_listed(&target), "{tag}: the pane was killed");
         }
         let fence = live("colead-fence-control");
@@ -1282,6 +1348,51 @@ mod tests {
             "a drop with no proved live stamp kills nothing"
         );
         assert!(bare.pane_listed(&bare.colead));
+    }
+
+    /// The reads after the kill decide in ONE place: only a census made inside
+    /// the same proved session on both sides says gone or present, and any
+    /// missing read, changed stamp or doubtful census is uncertain, with its
+    /// own words and no claim that nothing happened.
+    #[test]
+    fn the_reads_after_the_kill_decide_gone_present_or_uncertain() {
+        let proved = stamp("$3", UUID);
+        let reborn = stamp("$4", UUID);
+        let ids = |rows: &[&str]| rows.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let with = ids(&["%1", "%12"]);
+        let without = ids(&["%1"]);
+        let fate = |before: Option<&SessionStamp>, census: Option<&[String]>, after| {
+            fate_of("%12", &proved, (before, census, after))
+        };
+        let same = Some(&proved);
+        assert_eq!(fate(same, Some(&without), same), Fate::Gone);
+        assert_eq!(fate(same, Some(&with), same), Fate::Present);
+        assert_eq!(fate(None, Some(&without), same), Fate::Unproven);
+        assert_eq!(fate(same, None, same), Fate::Unproven);
+        assert_eq!(fate(same, Some(&without), None), Fate::Unproven);
+        assert_eq!(fate(Some(&reborn), Some(&without), same), Fate::Unproven);
+        assert_eq!(fate(same, Some(&with), Some(&reborn)), Fate::Unproven);
+
+        let said = |fate, ran| unfinished(fate, ran, ("pairs", "%12"));
+        let present = said(Fate::Present, true);
+        assert!(present.contains("the colead stays"), "{present}");
+        assert!(present.contains("Nothing was dropped."), "{present}");
+        assert!(present.contains("identity guard"), "{present}");
+        let refused = said(Fate::Present, false);
+        assert!(
+            refused.contains("tmux refused the fenced kill"),
+            "{refused}"
+        );
+        for ran in [true, false] {
+            let unknown = said(Fate::Unproven, ran);
+            assert!(unknown.contains("uncertain"), "{unknown}");
+            assert!(unknown.contains("roster is intact"), "{unknown}");
+            assert!(unknown.contains("ae pairs --solo"), "{unknown}");
+            assert!(!unknown.contains("Nothing was dropped."), "{unknown}");
+            assert!(!unknown.contains("the colead stays"), "{unknown}");
+        }
+        assert!(said(Fate::Unproven, true).contains("the fenced kill ran"));
+        assert!(said(Fate::Gone, true).is_empty());
     }
 
     /// A record with two `session=` rows, or one that names another session,

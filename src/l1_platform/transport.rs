@@ -147,6 +147,17 @@ pub fn observe_all_panes(server: &ServerId) -> Option<tmux::ServerPanes> {
     tmux::interpret_all_panes(succeeded, &stdout).ok()
 }
 
+/// The id of every pane on `server` from ONE `list-panes -a`, or `None` unless
+/// the whole listing was read: see [`tmux::interpret_pane_ids`].
+#[must_use]
+pub fn observe_pane_ids(server: &ServerId) -> Option<Vec<String>> {
+    if !addressable(server) {
+        return None;
+    }
+    let (succeeded, stdout) = run(PROGRAM, &tmux::pane_ids_args(server));
+    tmux::interpret_pane_ids(succeeded, &stdout)
+}
+
 /// One session option's value on `server`, or `None` when it is unset or the
 /// server did not answer.
 #[must_use]

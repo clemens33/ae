@@ -740,6 +740,39 @@ pub fn list_all_panes_args(server: &ServerId) -> Vec<String> {
     args
 }
 
+/// The arguments listing the id of EVERY pane on `server`, and nothing else.
+#[must_use]
+pub fn pane_ids_args(server: &ServerId) -> Vec<String> {
+    let mut args = server_args(server);
+    args.extend(["list-panes", "-a", "-F", "#{pane_id}"].map(ToOwned::to_owned));
+    args
+}
+
+/// The pane ids a completed [`pane_ids_args`] run printed, as a STRICT census:
+/// `None` unless the run succeeded and printed at least one line and EVERY line
+/// is a pane id as tmux spells one. A census that dropped a row it could not
+/// read would call a pane absent that it never read, so one doubtful line makes
+/// the whole answer unknown.
+///
+/// ```
+/// use ae::tmux::interpret_pane_ids;
+/// assert_eq!(interpret_pane_ids(true, "%1\n%12\n"), Some(vec!["%1".to_owned(), "%12".to_owned()]));
+/// assert_eq!(interpret_pane_ids(false, "%1\n"), None);
+/// assert_eq!(interpret_pane_ids(true, ""), None);
+/// assert_eq!(interpret_pane_ids(true, "%1\nbad\n"), None);
+/// assert_eq!(interpret_pane_ids(true, "%1\n\n%2\n"), None);
+/// ```
+#[must_use]
+pub fn interpret_pane_ids(succeeded: bool, stdout: &str) -> Option<Vec<String>> {
+    if !succeeded || stdout.is_empty() || !stdout.ends_with('\n') {
+        return None;
+    }
+    stdout
+        .lines()
+        .map(|line| pane_id_is_valid(line).then(|| line.to_owned()))
+        .collect()
+}
+
 /// One session's rows out of a `list-panes -a`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPanes {
