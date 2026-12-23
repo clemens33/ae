@@ -13,6 +13,9 @@ use crate::autoreseat::{
 use crate::events::Event;
 use crate::time::Timestamp;
 
+#[path = "watchdog_daemon/shellmark_spec.rs"]
+mod shellmark_spec;
+
 fn stamp(at: i64) -> Timestamp {
     Timestamp::from_epoch(at)
 }
