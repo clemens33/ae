@@ -1626,9 +1626,7 @@ mod tests {
         let mut meta = format!("session_id={id}\nwatchdog=true\n");
         let mut agents = Vec::new();
         for (slot, name, alive) in [("main", "lead", true), ("worker.0", "colead", false)] {
-            meta = format!(
-                "{meta}seat.{slot}={name}\nprofile.{slot}=p\nagent_bin.{slot}=claude\n"
-            );
+            meta = format!("{meta}seat.{slot}={name}\nprofile.{slot}=p\nagent_bin.{slot}=claude\n");
             let due = Due::seen(None, id, name, Class::Stale, 1).render();
             std::fs::write(files::due_path(&dir, slot), due).expect("an old debt");
             agents.push(AgentEntry {
