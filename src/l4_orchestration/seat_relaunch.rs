@@ -656,29 +656,34 @@ pub(crate) fn observe_identity(target: &Target, agent_bin: &str, walk_now: bool)
 pub(crate) use crate::watchdog::CONSENT_STOP;
 
 /// Rounds of the read a started seat gets for the account-consent dialog. A
-/// pane that draws a composer, or any other human prompt, ends it early;
-/// Claude 2.1.354 drew the dialog before its first composer in every capture.
+/// pane that draws the same composer on two reads in a row, or any other human
+/// prompt, ends it early; Claude 2.1.354 drew the dialog before its first
+/// composer in every capture.
 const CONSENT_READS: u32 = 8;
 const CONSENT_POLL: Duration = Duration::from_millis(250);
 
 /// Whether the just-started seat in `target` drew the account-consent dialog:
-/// the bounded read after a move ae made, before any turn is delivered.
+/// the bounded read after a move ae made, before any turn is delivered. Only
+/// Claude draws the dialog; a steady composer — the same capture, a composer
+/// drawn, on two reads in a row — ends the read early.
 pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> bool {
-    if !deliver::prompt_row(Some(tool)) {
+    if tool != crate::tool::ToolKind::Claude || !deliver::prompt_row(Some(tool)) {
         return false;
     }
     let input = tool.adapter().input;
+    let mut composer: Option<String> = None;
     for round in 0..CONSENT_READS {
         let (capture, read) =
             deliver::prompt_hold(&target.server, &target.pane, input.model, Some(tool));
         if let deliver::PromptRead::Drawn(prompt) = read {
             return prompt.kind == crate::watchdog::DialogKind::AccountSession;
         }
-        if capture.as_deref().is_some_and(|frame| {
-            deliver::region::composer_drawn(frame, input.model, input.composed)
-        }) {
+        let drawn = capture
+            .filter(|frame| deliver::region::composer_drawn(frame, input.model, input.composed));
+        if drawn.is_some() && drawn == composer {
             return false;
         }
+        composer = drawn;
         if round + 1 < CONSENT_READS {
             std::thread::sleep(CONSENT_POLL);
         }
@@ -720,15 +725,23 @@ pub(crate) enum Consent {
     Copied(String),
 }
 
-/// The global client a recorded store row belongs to: the one GLOBAL
-/// `[clients]` row whose store is the same canonical path. A store no row
-/// declares, or one two rows share, has no client. A project overlay never
-/// takes part, so it cannot rebind an allowed name to another store.
-fn global_client(clients: &[(String, std::path::PathBuf)], row: &str) -> Option<String> {
+/// One GLOBAL `[clients]` row: its label, its tool and its canonical store.
+type GlobalClient = (String, crate::tool::ToolKind, std::path::PathBuf);
+
+/// The global client of `tool` a recorded store row belongs to: the one
+/// GLOBAL `[clients]` row, of any tool, whose store is the same canonical
+/// path, and that row's tool is `tool`. A store no row declares, one two rows
+/// share, or one another tool's row owns has no client. A project overlay
+/// never takes part, so it cannot rebind an allowed name to another store.
+fn global_client(
+    clients: &[GlobalClient],
+    row: &str,
+    tool: crate::tool::ToolKind,
+) -> Option<String> {
     let store = canonical(Path::new(recorded_store(row)))?;
-    let mut owners = clients.iter().filter(|(_, path)| *path == store);
-    let (label, _) = owners.next()?;
-    owners.next().is_none().then(|| label.clone())
+    let mut owners = clients.iter().filter(|(_, _, path)| *path == store);
+    let (label, owner, _) = owners.next()?;
+    (owners.next().is_none() && *owner == tool).then(|| label.clone())
 }
 
 fn canonical(path: &Path) -> Option<std::path::PathBuf> {
@@ -748,31 +761,27 @@ fn canonical(path: &Path) -> Option<std::path::PathBuf> {
 /// the move, the target the successor runs under), never by the dialog.
 fn copy_clients(
     dir: &Path,
-    from_row: &str,
-    to_row: &str,
+    (from_row, to_row): (&str, &str),
+    tool: crate::tool::ToolKind,
 ) -> (Option<String>, Result<(String, String), String>) {
-    let global = dir
-        .parent()
-        .and_then(Path::parent)
-        .map(|root| crate::doors::config_file(crate::shape::current(), root));
-    let clients: Vec<(String, std::path::PathBuf)> =
-        match crate::config::read_identity(global.as_deref(), None) {
-            Ok(config) => {
-                let home = crate::doors::home();
-                config
-                    .clients
-                    .iter()
-                    .filter_map(|(label, client)| {
-                        let store = crate::config::client_store(label, client, home.as_deref())?;
-                        Some((label.clone(), canonical(&store)?))
-                    })
-                    .collect()
-            }
-            Err(_) => Vec::new(),
-        };
-    let from = global_client(&clients, from_row);
+    let global = crate::config::global_config_of(dir);
+    let clients: Vec<GlobalClient> = match crate::config::read_identity(global.as_deref(), None) {
+        Ok(config) => {
+            let home = crate::doors::home();
+            config
+                .clients
+                .iter()
+                .filter_map(|(label, client)| {
+                    let store = crate::config::client_store(label, client, home.as_deref())?;
+                    Some((label.clone(), client.tool, canonical(&store)?))
+                })
+                .collect()
+        }
+        Err(_) => Vec::new(),
+    };
+    let from = global_client(&clients, from_row, tool);
     let policy = crate::config::global_account_copy(global.as_deref());
-    let decided = allowed(&policy, from.clone(), global_client(&clients, to_row));
+    let decided = allowed(&policy, from.clone(), global_client(&clients, to_row, tool));
     (from, decided)
 }
 
@@ -800,7 +809,10 @@ fn allowed(
 
 /// The account-consent read after a start ae made, and the allow-listed copy
 /// when the global policy names both clients: `from` is the profile and the
-/// store row the seat recorded before the move, `to` the profile it runs now.
+/// store row the seat recorded before the move, `to` the profile it runs now,
+/// and `carried` the conversation the move carried, which the copy is bound
+/// to. A move that carried none (a relaunch, or one that kept or seeded its
+/// conversation) never copies: its dialog holds.
 pub(crate) fn after_start(
     dir: &Path,
     target: &Target,
@@ -808,13 +820,14 @@ pub(crate) fn after_start(
     (from_profile, from_row): (&str, &str),
     to: &str,
     actor: &str,
+    carried: Option<&str>,
 ) -> Consent {
     if !consent_drawn(target, tool) {
         return Consent::Clear;
     }
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
     let row = |key: &str| crate::lifecycle::meta_value(&bytes, &format!("{key}.{}", target.slot));
-    let (source, decided) = copy_clients(dir, from_row, &row("config_home"));
+    let (source, decided) = copy_clients(dir, (from_row, &row("config_home")), tool);
     let store = recorded_store(from_row);
     let from = match (&source, store.is_empty()) {
         (Some(label), false) => format!("{from_profile} (client {label}, store {store})"),
@@ -832,10 +845,23 @@ pub(crate) fn after_start(
     let Ok((source, destination)) = decided else {
         return hold(None);
     };
+    let Some(conversation) = carried else {
+        return hold(Some("this move carried no conversation to copy"));
+    };
     let binary = row("agent_bin");
+    let session = crate::meta::first_value(&bytes, "session")
+        .filter(|name| !name.is_empty())
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .or_else(|| {
+            dir.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default();
     let seat = crate::deliver::trust::CopySeat {
         dir,
         server: &target.server,
+        session: &session,
+        conversation,
         pane: &target.pane,
         agent: &target.agent,
         slot: &target.slot,
@@ -884,6 +910,7 @@ fn finish(
             (&profile, &row("config_home")),
             &profile,
             who,
+            None,
         )
     };
     if let Consent::Held(line) = &consent {

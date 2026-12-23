@@ -5756,14 +5756,7 @@ pub(crate) fn fleet_order_at(global: Option<&std::path::Path>) -> theme::FleetOr
 /// with no root to name — the one two levels above the session's directory.
 /// The watchdog and `auto_trust`'s in-wait answers read the same file.
 pub(crate) fn global_config_of(meta_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    state_root()
-        .or_else(|| {
-            meta_dir
-                .parent()
-                .and_then(std::path::Path::parent)
-                .map(std::path::Path::to_path_buf)
-        })
-        .map(|root| doors::config_file(shape::current(), &root))
+    config::global_config_of(meta_dir)
 }
 
 /// [`fleet_order_at`] for a caller that holds no path of its own.

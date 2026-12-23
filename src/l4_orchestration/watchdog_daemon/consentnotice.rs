@@ -10,11 +10,13 @@
 //!
 //! The receipt is a reservation, [`NOTICE_ACTION`], journaled before any
 //! recipient receives a byte, under the session's notice lock and after the
-//! journal is read again: a restart and a second watchdog find it and tell
-//! nothing. A recipient that refuses (an occupied composer, a dead pane) is
-//! booked by the delivery and never retried in the same episode. An episode
-//! ends at a clear read, a spawn or a reseat of the seat; the next naming of
-//! the dialog opens a new one.
+//! journal is read again strictly, then read back strictly: a restart and a
+//! second watchdog find it and tell nothing, and a journal ae cannot read
+//! whole tells nothing. A recipient that refuses (an occupied composer, a dead
+//! pane, one that cannot be observed or admitted) is booked and never retried
+//! in the same episode. An episode is one proven tool start of the seat from
+//! its newest clear read, spawn or reseat: its reference names both, so a new
+//! start, or the next naming after a clear, opens a new one.
 
 use std::io::Write;
 
@@ -25,24 +27,45 @@ use crate::events::Event;
 pub(crate) const NOTICE_ACTION: &str = "account-consent-notice";
 /// What each delivery of the notice is booked as.
 const TOLD_ACTION: &str = "account-consent-told";
+/// What a recipient the notice never reached is booked as.
+const UNTOLD_ACTION: &str = "account-consent-undelivered";
+/// The records that end an episode of the seat they are addressed to.
+const BOUNDARIES: [&str; 3] = [
+    "human-prompt-cleared",
+    "spawn",
+    crate::reseat::RESEAT_ACTION,
+];
 /// How long a delivery waits for a busy recipient before it is refused.
 const DEFER: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// Whether the episode of the seat `(slot, agent)` standing at the end of
-/// `events` already holds its reservation.
-fn told(events: &[Event], session: &str, slot: &str, agent: &str) -> bool {
-    let mut told = false;
-    for event in events {
-        if !crate::watchdog::event_is_addressed_to(event, session, slot, agent) {
-            continue;
-        }
-        match event.action.as_str() {
-            NOTICE_ACTION => told = true,
-            "human-prompt-cleared" | "spawn" | crate::reseat::RESEAT_ACTION => told = false,
-            _ => {}
-        }
-    }
-    told
+/// The episode the seat `(slot, agent)` stands in at the end of `events` on
+/// the proven tool `start`: the slot, the start, and the time of the seat's
+/// newest boundary (`origin` before any).
+fn episode(events: &[Event], (session, slot, agent): (&str, &str, &str), start: &str) -> String {
+    let since = events
+        .iter()
+        .rev()
+        .find(|event| {
+            BOUNDARIES.contains(&event.action.as_str())
+                && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
+        })
+        .map_or_else(|| "origin".to_owned(), |event| event.ts.to_string());
+    format!("{slot}:{start}:{since}")
+}
+
+/// How many reservations `events` holds for `episode`.
+fn told(events: &[Event], episode: &str) -> usize {
+    events
+        .iter()
+        .filter(|event| {
+            event.action == NOTICE_ACTION && event.reference.as_deref() == Some(episode)
+        })
+        .count()
+}
+
+/// The journal, read strictly: doubt tells nothing.
+fn ledger(dir: &std::path::Path) -> Option<Vec<Event>> {
+    crate::autotrust::ledger(crate::store::open(dir).events_source().complete()).ok()
 }
 
 /// Whether the owner channel already carries a line about the held seat's
@@ -100,7 +123,9 @@ impl Cycle<'_> {
                     "",
                     &text,
                 );
-                let _ = crate::store::open(self.meta_dir).append_event(&line);
+                if let Err(why) = crate::store::open(self.meta_dir).append_event(&line) {
+                    self.untold(("owner channel", on.slot), &format!("{why}"), err);
+                }
             }
             return;
         }
@@ -110,7 +135,9 @@ impl Cycle<'_> {
             .filter(|entry| entry.slot != on.slot)
             .filter(|entry| super::in_lead_pair(&entry.slot, self.lead_pair))
         {
-            let _ = self.deliver(
+            // The send helper books its own refusal; a helper that never ran
+            // is booked here.
+            let delivered = self.deliver(
                 &entry.name,
                 &text,
                 TOLD_ACTION,
@@ -118,6 +145,13 @@ impl Cycle<'_> {
                 None,
                 Some(&entry.slot),
             );
+            if delivered.code.is_none() {
+                self.untold(
+                    (&entry.name, &entry.slot),
+                    "the send helper did not run",
+                    err,
+                );
+            }
         }
         for (dir, session, agent) in self.other_sessions(true) {
             self.tell_main(&dir, &session, &agent, &text, err);
@@ -128,10 +162,13 @@ impl Cycle<'_> {
     /// session's notice lock; `None` when the episode already holds one or
     /// the reservation could not be written.
     fn reserve_consent(&self, on: &Acting<'_>, err: &mut impl Write) -> Option<String> {
+        // Only a positively proven tool start opens an episode.
+        let start = on.seen.start.as_deref().filter(|start| !start.is_empty())?;
         let lock = crate::store::lock_path(&self.meta_dir.join(NOTICE_ACTION));
         let _held = crate::store::lock(&lock, crate::store::LOCK_WAIT).ok()?;
-        let events = self.notice_events()?;
-        if told(&events, self.session, on.slot, on.agent) {
+        let events = ledger(self.meta_dir)?;
+        let reference = episode(&events, (self.session, on.slot, on.agent), start);
+        if told(&events, &reference) > 0 {
             return None;
         }
         let bytes = crate::meta::read_bytes(self.meta_dir).unwrap_or_default();
@@ -156,25 +193,29 @@ impl Cycle<'_> {
             on.slot,
             on.pane
         );
-        let reference = format!(
-            "{}:{}",
-            on.slot,
-            on.seen.start.as_deref().unwrap_or_default()
-        );
         Journal {
             meta_dir: self.meta_dir,
             session: self.session,
         }
         .record_routed(NOTICE_ACTION, (on.agent, on.slot), &reference, &text, err)
         .ok()?;
-        // Only a reservation that landed permits a delivery.
-        told(
-            &super::read_events(self.meta_dir),
-            self.session,
-            on.slot,
-            on.agent,
-        )
-        .then_some(text)
+        // Only a reservation that reads back exactly once permits a delivery.
+        (told(&ledger(self.meta_dir)?, &reference) == 1).then_some(text)
+    }
+
+    /// Book a recipient the notice never reached: its name and why.
+    fn untold(&self, (recipient, slot): (&str, &str), why: &str, err: &mut impl Write) {
+        let _ = Journal {
+            meta_dir: self.meta_dir,
+            session: self.session,
+        }
+        .record_routed(
+            UNTOLD_ACTION,
+            (recipient, slot),
+            "",
+            &format!("the account-consent notice did not reach {recipient}: {why}"),
+            err,
+        );
     }
 
     /// Every other live session under this state root on this server: its
@@ -211,14 +252,16 @@ impl Cycle<'_> {
         text: &str,
         err: &mut impl Write,
     ) {
+        let recipient = format!("{session}:{agent}");
+        let mut untold = |why: &str| self.untold((&recipient, "main"), why, err);
         let Some(panes) = crate::transport::observe_watch_panes(self.server, session) else {
-            return;
+            return untold("its panes could not be observed");
         };
         let mut main = panes
             .iter()
             .filter(|pane| pane.slot.as_deref() == Some("main"));
         let (Some(pane), None) = (main.next(), main.next()) else {
-            return;
+            return untold("it has no one main pane");
         };
         let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
         let launch = crate::lifecycle::meta_value(&bytes, "launch_id.main");
@@ -238,9 +281,15 @@ impl Cycle<'_> {
             defer: DEFER,
             composed: crate::tool::Composed::NONE,
         };
-        let Ok(Some(guard)) = crate::tracked::admit_leg(&request, ("main", &launch), err) else {
-            return;
+        let guard = match crate::tracked::admit_leg(&request, ("main", &launch), err) {
+            Ok(Some(guard)) => guard,
+            Ok(None) => return self.untold((&recipient, "main"), "it was not admitted", err),
+            Err(why) => return self.untold((&recipient, "main"), &why.to_string(), err),
         };
-        let _ = crate::deliver::deliver_checked(&request, Some(&guard), false, err);
+        match crate::deliver::deliver_checked(&request, Some(&guard), false, err) {
+            Ok(Ok(_)) => {}
+            Ok(Err(_)) => self.untold((&recipient, "main"), "the delivery did not land", err),
+            Err(why) => self.untold((&recipient, "main"), &why.to_string(), err),
+        }
     }
 }
