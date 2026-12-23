@@ -1694,9 +1694,11 @@ mod tests {
         );
     }
 
-    /// The record itself: a roster that does not name the actor or the slot,
-    /// and a launch row that is missing, empty, doubled, oversized or damaged,
-    /// name nothing.
+    /// The record itself: a roster that is doubtful, does not name the actor
+    /// or the slot, and a launch row that is missing, empty, doubled,
+    /// oversized or damaged, name nothing. The doubtful roster keeps a valid
+    /// entry and launch row beside one malformed line, so only the doubt
+    /// refuses it.
     #[test]
     fn the_launch_is_not_named_from_a_record_the_roster_does_not_vouch_for() {
         let long = "x".repeat(300);
@@ -1709,6 +1711,10 @@ mod tests {
             (
                 "other agent",
                 "seat.main=other\nlaunch_id.main=tok-1\n".to_owned(),
+            ),
+            (
+                "doubtful roster",
+                "seat.main=lead\nlaunch_id.main=tok-1\nnot a row\n".to_owned(),
             ),
             ("missing", "seat.main=lead\n".to_owned()),
             ("empty", "seat.main=lead\nlaunch_id.main=\n".to_owned()),
