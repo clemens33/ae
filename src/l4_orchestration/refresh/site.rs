@@ -101,7 +101,7 @@ pub(super) trait Site {
         root: &Path,
         run: &str,
         exact: Exact<'_>,
-        rest: &mut dyn FnMut(),
+        rest: &mut dyn FnMut() -> bool,
         last_word: &mut dyn FnMut() -> bool,
     ) -> Answer<OneSeat> {
         let seat = self.seat();

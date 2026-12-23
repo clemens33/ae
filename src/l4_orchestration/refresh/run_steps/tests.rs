@@ -49,6 +49,9 @@ struct Scripted {
     quiet: Cell<usize>,
     /// How many readings show the seat still in its turn.
     busy: Cell<usize>,
+    pauses: Cell<usize>,
+    /// Whether the delivery of the command began.
+    delivery: Cell<bool>,
     restart: Restart,
     disk: Disk,
     /// Whether the tool records the compaction that it was sent.
@@ -103,6 +106,8 @@ impl Scripted {
             lost: Vec::new(),
             quiet: Cell::new(usize::MAX),
             busy: Cell::new(0),
+            pauses: Cell::new(0),
+            delivery: Cell::new(false),
             restart: Restart::Resumes,
             disk: Disk::Writes,
             records: true,
@@ -310,7 +315,7 @@ impl Site for Scripted {
         _: &Path,
         _: &str,
         exact: crate::tracked::Exact<'_>,
-        rest: &mut dyn FnMut(),
+        rest: &mut dyn FnMut() -> bool,
         last_word: &mut dyn FnMut() -> bool,
     ) -> Answer<OneSeat> {
         let found = Resolved {
@@ -326,7 +331,10 @@ impl Site for Scripted {
         if let Some(disturb) = &self.asked {
             disturb(self);
         }
-        rest();
+        if !rest() {
+            return Ok(OneSeat::NotDispatched("busy".to_owned()));
+        }
+        self.delivery.set(true);
         if !last_word() {
             return Ok(OneSeat::NotDispatched("mismatch".to_owned()));
         }
@@ -362,7 +370,9 @@ impl Site for Scripted {
         }
     }
 
-    fn pause(&self, _: Duration) {}
+    fn pause(&self, _: Duration) {
+        self.pauses.set(self.pauses.get() + 1);
+    }
 }
 
 fn failed(ended: Result<String, End>) -> (Fault, String, After) {
@@ -534,6 +544,7 @@ fn every_one_of_the_readings_before_the_stop_can_forbid_it() {
         let (did, ended) = site.run();
         assert_eq!(failed(ended).0, Fault::NotIdle, "reading {quiet}");
         assert_eq!(did, ["stopping", "respawn", "resumed", "ask", "failed"]);
+        assert_eq!(site.delivery.get(), quiet == 5, "reading {quiet}");
     }
 }
 
@@ -550,12 +561,17 @@ fn the_compaction_waits_for_the_end_of_the_turn_that_answered() {
     );
 
     let mut site = Scripted::new("endless");
-    site.asked = Some(Box::new(|site| site.busy.set(usize::MAX)));
+    site.asked = Some(Box::new(|site| {
+        site.busy.set(1000);
+        site.pauses.set(0);
+    }));
     let (did, ended) = site.run();
     let (why, detail, after) = failed(ended);
     assert_eq!((why, after), (Fault::NotIdle, After::Resumed));
     assert_eq!(detail, "a turn runs");
     assert_eq!(did, ["stopping", "respawn", "resumed", "ask", "failed"]);
+    assert_eq!((1000 - site.busy.get(), site.pauses.get()), (120, 120));
+    assert!(!site.delivery.get(), "no delivery begins without rest");
 }
 
 #[test]
@@ -619,7 +635,7 @@ fn a_failed_proof_write_says_which_proof_stands() {
 
 #[test]
 fn what_changes_while_the_seat_saves_its_state_forbids_the_compaction() {
-    let cases: [(&str, Disturb, Fault, After); 3] = [
+    let cases: [(&str, Disturb, Fault, After, bool); 3] = [
         (
             "start",
             Box::new(|site| {
@@ -627,6 +643,7 @@ fn what_changes_while_the_seat_saves_its_state_forbids_the_compaction() {
             }),
             Fault::Drift,
             After::Unproved,
+            false,
         ),
         (
             "moved",
@@ -637,21 +654,24 @@ fn what_changes_while_the_seat_saves_its_state_forbids_the_compaction() {
             }),
             Fault::Store,
             After::Resumed,
+            true,
         ),
         (
             "draft",
             Box::new(|site| site.quiet.set(0)),
             Fault::NotIdle,
             After::Resumed,
+            false,
         ),
     ];
-    for (tag, disturb, fault, left) in cases {
+    for (tag, disturb, fault, left, delivery) in cases {
         let mut site = Scripted::new(tag);
         site.asked = Some(disturb);
         let (did, ended) = site.run();
         assert_eq!(did, ["stopping", "respawn", "resumed", "ask", "failed"]);
         let (why, _, after) = failed(ended);
         assert_eq!((why, after), (fault, left), "{tag}");
+        assert_eq!(site.delivery.get(), delivery, "{tag}");
     }
 }
 

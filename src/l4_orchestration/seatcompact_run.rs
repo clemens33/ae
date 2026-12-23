@@ -180,8 +180,8 @@ pub(crate) struct One<'a> {
     /// before every key of the request.
     pub(crate) exact: tracked::Exact<'a>,
     /// Waits, under no lock of a delivery, for the end of the turn in which the
-    /// seat closed its checkpoint. It decides nothing: `last_word` does.
-    pub(crate) rest: &'a mut dyn FnMut(),
+    /// seat closed its checkpoint: `false` starts no delivery.
+    pub(crate) rest: &'a mut dyn FnMut() -> bool,
     /// Judges the seat under the pane's send-lock and the lifecycle lock, right
     /// before the paste of the command: `false` pastes nothing.
     pub(crate) last_word: &'a mut dyn FnMut() -> bool,
@@ -421,8 +421,11 @@ fn run_seat(
         seat.outcome = Outcome::skipped(CHECKPOINT_TIMEOUT);
         return Ok(seat);
     };
-    if let Some(one) = one.as_mut() {
-        (one.rest)();
+    // The delivery has a wait and an Enter for staged text of its own, before
+    // it asks the last word, so a seat that is not at rest never gets there.
+    if one.as_mut().is_some_and(|one| !(one.rest)()) {
+        seat.outcome = Outcome::skipped(seatcompact::BUSY);
+        return Ok(seat);
     }
     let paste = dispatch_text(mode, spec, &expected);
     let request = GuardedRequest {
@@ -1208,7 +1211,7 @@ mod tests {
                 slot: "main",
                 launch: "tok",
                 exact: &exact,
-                rest: &mut || (),
+                rest: &mut || true,
                 last_word: &mut last_word,
             };
             let mut err = Vec::new();
