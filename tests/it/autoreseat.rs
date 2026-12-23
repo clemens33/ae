@@ -662,6 +662,16 @@ fn watch_until_in(
     caller_pane: Option<&str>,
     done: impl Fn() -> bool,
 ) -> bool {
+    watch_until_in_with_env(rig, state_root, caller_pane, &[], done)
+}
+
+fn watch_until_in_with_env(
+    rig: &Rig,
+    state_root: &std::path::Path,
+    caller_pane: Option<&str>,
+    extra_env: &[(&str, &str)],
+    done: impl Fn() -> bool,
+) -> bool {
     link_send(rig);
     let log = std::fs::OpenOptions::new()
         .create(true)
@@ -684,6 +694,9 @@ fn watch_until_in(
         runner
             .env("TMUX", format!("{},0,0", rig.sock.display()))
             .env("TMUX_PANE", pane);
+    }
+    for &(name, value) in extra_env {
+        runner.env(name, value);
     }
     if let Ok(log) = log {
         runner.stderr(log);

@@ -73,6 +73,10 @@ fn still_source(seat: &SeatRig) {
 }
 
 fn watch(seat: &SeatRig, done: impl Fn() -> bool) {
+    watch_with_env(seat, &[], done);
+}
+
+fn watch_with_env(seat: &SeatRig, extra_env: &[(&str, &str)], done: impl Fn() -> bool) {
     let rig = &seat.rig;
     let (ok, pane) = rig.tmux(&[
         "new-window",
@@ -92,7 +96,7 @@ fn watch(seat: &SeatRig, done: impl Fn() -> bool) {
             .0
     );
     assert!(
-        watch_until_from(rig, Some(pane), done),
+        watch_until_in_with_env(rig, &rig.scratch, Some(pane), extra_env, done),
         "watchdog did not produce the expected result\n{}\n{}",
         rig.events(),
         daemon_err(rig)
@@ -471,9 +475,9 @@ fn is_only_idle_overview(received: &str) -> bool {
     })
 }
 
-fn assert_held_within_bound(seat: &SeatRig, allow_idle_overview: bool) {
+fn assert_held_within_bound(seat: &SeatRig, allow_idle_overview: bool, extra_env: &[(&str, &str)]) {
     let rig = &seat.rig;
-    watch(seat, cycles(rig, 3));
+    watch_with_env(seat, extra_env, cycles(rig, 3));
     assert!(
         rig.dir.join(REQUEST).is_file(),
         "safety hold must preserve pending request within bound: {}",
@@ -521,12 +525,17 @@ fn watch_expired_with_notice(seat: &SeatRig, req_id: &str, hold_needles: &[&str]
     assert_list_clears_pending(rig, seat.name);
 }
 
-fn watch_non_idle_expiration_then_notice(seat: &SeatRig, req_id: &str, hold_needles: &[&str]) {
+fn watch_non_idle_expiration_then_notice(
+    seat: &SeatRig,
+    req_id: &str,
+    hold_needles: &[&str],
+    extra_env: &[(&str, &str)],
+) {
     let rig = &seat.rig;
     let phase = Cell::new(0_u8);
     let while_held_after_refusal = std::cell::OnceCell::new();
     let after_notice = std::cell::OnceCell::new();
-    watch(seat, || {
+    watch_with_env(seat, extra_env, || {
         if phase.get() == 0 {
             let refused = seat.records(REFUSED).len() == 1 && !rig.dir.join(REQUEST).exists();
             if refused && while_held_after_refusal.get_or_init(|| cycles(rig, 2))() {
@@ -615,7 +624,7 @@ fn orchself_open_exchange_holds_within_bound_then_expires_with_notice_naming_hol
     );
 
     let req_id = age_request(rig, 1700);
-    assert_held_within_bound(&seat, true);
+    assert_held_within_bound(&seat, true, &[]);
     assert_list_shows_pending(rig, seat.name, DESTINATION);
 
     age_request(rig, 1800);
@@ -640,11 +649,11 @@ fn orchself_busy_seat_holds_within_bound_expires_quietly_while_busy_then_notifie
     queue(&seat, DESTINATION);
 
     let req_id = age_request(rig, 1700);
-    assert_held_within_bound(&seat, false);
+    assert_held_within_bound(&seat, false, &[]);
     assert_list_shows_pending(rig, seat.name, DESTINATION);
 
     age_request(rig, 1800);
-    watch_non_idle_expiration_then_notice(&seat, &req_id, &["idle", "busy", "turn", "frame"]);
+    watch_non_idle_expiration_then_notice(&seat, &req_id, &["idle", "busy", "turn", "frame"], &[]);
 }
 
 #[test]
@@ -702,11 +711,14 @@ fn orchself_unknown_frame_holds_within_bound_expires_quietly_then_notifies_when_
         rig.capture(&rig.main_pane)
     );
 
+    // Keep the fleet overview attempt on the unknown frame, but shorten its
+    // send defer for both daemons.
+    let extra_env = &[("AE_SEND_DEFER_SEC", "1")];
     let req_id = age_request(rig, 1700);
-    assert_held_within_bound(&seat, false);
+    assert_held_within_bound(&seat, false, extra_env);
 
     age_request(rig, 1800);
-    watch_non_idle_expiration_then_notice(&seat, &req_id, &["idle", "unknown", "frame"]);
+    watch_non_idle_expiration_then_notice(&seat, &req_id, &["idle", "unknown", "frame"], extra_env);
 }
 
 #[test]
@@ -737,7 +749,7 @@ fn orchself_input_grace_and_auto_move_hold_within_bound_and_expire_past_bound() 
     );
     queue(&grace_seat, DESTINATION);
     let grace_id = age_request(&grace_seat.rig, 1700);
-    assert_held_within_bound(&grace_seat, true);
+    assert_held_within_bound(&grace_seat, true, &[]);
     age_request(&grace_seat.rig, 1800);
     watch_expired_with_notice(&grace_seat, &grace_id, &["grace", "input", "typed"]);
 
@@ -760,7 +772,7 @@ fn orchself_input_grace_and_auto_move_hold_within_bound_and_expire_past_bound() 
         ));
     }
     let auto_id = age_request(&auto_seat.rig, 1700);
-    assert_held_within_bound(&auto_seat, true);
+    assert_held_within_bound(&auto_seat, true, &[]);
     age_request(&auto_seat.rig, 1800);
     watch_expired_with_notice(&auto_seat, &auto_id, &["auto", "in flight", "in-flight"]);
 }
