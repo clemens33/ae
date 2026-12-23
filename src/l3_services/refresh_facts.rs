@@ -666,12 +666,10 @@ fn codex_status(rows: &[&str]) -> bool {
     };
     let mut line = String::new();
     for row in rows {
+        let joins = line.is_empty() || line.ends_with('/') || line.ends_with('-') && in_path(&line);
         if line.ends_with('·') || !line.is_empty() && row.starts_with('·') {
             line.push(' ');
-        } else if !line.is_empty()
-            && !line.ends_with('/')
-            && !(line.ends_with('-') && in_path(&line))
-        {
+        } else if !joins {
             return false;
         }
         line.push_str(row);
