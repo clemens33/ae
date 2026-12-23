@@ -3886,6 +3886,10 @@ mod chain_tests;
 mod bgtask_spec;
 
 #[cfg(test)]
+#[path = "autoreseat/shellmark_spec.rs"]
+mod shellmark_spec;
+
+#[cfg(test)]
 #[path = "autoreseat/limitwake_spec.rs"]
 mod limitwake_spec;
 
