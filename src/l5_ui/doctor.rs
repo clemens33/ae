@@ -1872,6 +1872,22 @@ fn refresh_one(name: &str, dir: &Path, core: &Path, global: Option<&Path>, docum
         }
     };
 
+    // Before the first write: an `ae refresh` relies on the helpers it found.
+    let wait = crate::watchdog_lifecycle::BRIEF_LOCK_WAIT;
+    let starts = match crate::watchdog_lifecycle::hold_starts(dir, wait) {
+        Ok(starts) => starts,
+        Err(why) => {
+            document.push(
+                Level::Fail,
+                &label,
+                &format!(
+                    "an ae refresh or a watchdog start works on the session ({why}); retry when it is done"
+                ),
+            );
+            return;
+        }
+    };
+
     // The pin is rebound to the binary DOING the refresh.
     for (key, new) in [
         ("ae_core", core.display().to_string()),
@@ -1888,10 +1904,11 @@ fn refresh_one(name: &str, dir: &Path, core: &Path, global: Option<&Path>, docum
         }
     }
 
-    if let Err(why) = crate::session_launch::assets::write_helpers(dir, core) {
+    if let Err(why) = crate::session_launch::assets::write_helpers(dir, core, &starts) {
         document.push(Level::Fail, &label, &why);
         return;
     }
+    drop(starts);
 
     // The manifest reads the session's OWN recorded config and local overlay,
     // which is why a refresh renders the same document a launch does.
@@ -1990,7 +2007,11 @@ pub fn shims_render(dir: &Path, tail: &[String], err: &mut impl Write) -> crate:
         writeln!(err, "ae: the core could not name its own binary.")?;
         return Ok(EXIT_FAILED);
     };
-    match crate::session_launch::assets::write_helpers(dir, &core) {
+    let wait = crate::watchdog_lifecycle::BRIEF_LOCK_WAIT;
+    let written = crate::watchdog_lifecycle::hold_starts(dir, wait)
+        .map_err(|why| format!("an ae refresh or a watchdog start works on the session ({why})"))
+        .and_then(|starts| crate::session_launch::assets::write_helpers(dir, &core, &starts));
+    match written {
         Ok(()) => Ok(0),
         Err(why) => {
             writeln!(err, "ae: {why}")?;

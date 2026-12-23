@@ -1247,6 +1247,17 @@ fn sweep(
                 ));
             }
         };
+        // Before the first write of this session, and until its watchdog runs on
+        // the new core: an `ae refresh` relies on the helpers and the watchdog
+        // that it found.
+        let wait = crate::watchdog_lifecycle::BRIEF_LOCK_WAIT;
+        let starts = crate::watchdog_lifecycle::hold_starts(&dir, wait).map_err(|why| {
+            format!(
+                "session {name:?} is busy (an ae refresh or a watchdog start works on it: {why}); \
+                 retry the upgrade when it is done.{}",
+                already(scope, &repointed, version)
+            )
+        })?;
         let published = with_core_rows(&migrated, core, version);
         crate::meta::publish_locked(&dir, &published).map_err(|why| {
             format!(
@@ -1276,14 +1287,16 @@ fn sweep(
         // in the wrong place.
         repointed.push(name.clone());
         moved.push(moved_name(scope, root, &name));
-        crate::session_launch::assets::write_helpers(&dir, core).map_err(|why| {
+        crate::session_launch::assets::write_helpers(&dir, core, &starts).map_err(|why| {
             format!(
                 "session {name:?}: {why}. Its meta already names {version} while some of its \
                  helpers still name the old core, so it is PARTIALLY relinked.{}",
                 already(scope, &repointed, version)
             )
         })?;
-        notes.extend(restart_daemons(root, &dir, &name, core, &mut bridges));
+        let session = (name.as_str(), &starts);
+        notes.extend(restart_daemons(root, &dir, session, core, &mut bridges));
+        drop(starts);
         // The running lead seats with no current relay context stamp: the caller lists
         // those of every root in one line.
         stale.extend(seat_config::stale_context(
@@ -1414,7 +1427,7 @@ fn with_core_rows(text: &str, core: &Path, version: &str) -> String {
 fn restart_daemons(
     root: &Path,
     dir: &Path,
-    name: &str,
+    (name, starts): (&str, &crate::watchdog_lifecycle::Starts),
     core: &Path,
     bridges: &mut Vec<ServerId>,
 ) -> Vec<String> {
@@ -1510,12 +1523,12 @@ fn restart_daemons(
     }
     match crate::watchdog_lifecycle::presence(&server, name, dir) {
         crate::watchdog_lifecycle::Presence::Running(_) => {
-            notes.push(restart_watchdog(root, &server, name, dir));
+            notes.push(restart_watchdog(root, &server, name, dir, starts));
         }
         crate::watchdog_lifecycle::Presence::Stopped
             if crate::session_launch::watchdog_enabled_for_session(dir) =>
         {
-            notes.push(start_watchdog(root, &server, name, dir));
+            notes.push(start_watchdog(root, &server, name, dir, starts));
         }
         crate::watchdog_lifecycle::Presence::Stopped
         | crate::watchdog_lifecycle::Presence::Unknown => {}
@@ -1541,19 +1554,20 @@ fn restart_daemons(
 /// success would report a restart over a session that now has none. So the
 /// answer is [`crate::watchdog_lifecycle::presence`], asked afterwards, and it
 /// names the pid so the note is checkable.
-fn restart_watchdog(root: &Path, server: &ServerId, name: &str, dir: &Path) -> String {
-    // Held from before the stop until the start is done: a stop whose start is
-    // then deferred would leave the session unwatched.
-    let wait = crate::watchdog_lifecycle::BRIEF_LOCK_WAIT;
-    let Ok(held) = crate::watchdog_lifecycle::hold_starts(dir, wait) else {
-        return format!(
-            "WARNING: the watchdog of {name} still runs the old core: an ae refresh or another start holds its start — run `ae watchdog stop {name}` and `ae watchdog start {name}` when that is done"
-        );
-    };
+///
+/// `starts` is held from before the stop until the start is done: a stop whose
+/// start is then deferred would leave the session unwatched.
+fn restart_watchdog(
+    root: &Path,
+    server: &ServerId,
+    name: &str,
+    dir: &Path,
+    starts: &crate::watchdog_lifecycle::Starts,
+) -> String {
     for action in ["stop", "start"] {
         let tail = [action.to_owned(), name.to_owned()];
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let how = (crate::watchdog_lifecycle::UPGRADE_ACTOR, &held);
+        let how = (crate::watchdog_lifecycle::UPGRADE_ACTOR, starts);
         match crate::watchdog_lifecycle::run_held(root, &tail, how, &mut out, &mut err) {
             Ok(0) => {}
             Ok(_) | Err(_) => {
@@ -1576,11 +1590,17 @@ fn restart_watchdog(root: &Path, server: &ServerId, name: &str, dir: &Path) -> S
 }
 
 /// Start a watchdog missing from a running session, then prove it registered.
-fn start_watchdog(root: &Path, server: &ServerId, name: &str, dir: &Path) -> String {
+fn start_watchdog(
+    root: &Path,
+    server: &ServerId,
+    name: &str,
+    dir: &Path,
+    starts: &crate::watchdog_lifecycle::Starts,
+) -> String {
     let tail = ["start".to_owned(), name.to_owned()];
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let audit = crate::watchdog_lifecycle::UPGRADE_ACTOR;
-    match crate::watchdog_lifecycle::run_with_actor(root, &tail, audit, &mut out, &mut err) {
+    let how = (crate::watchdog_lifecycle::UPGRADE_ACTOR, starts);
+    match crate::watchdog_lifecycle::run_held(root, &tail, how, &mut out, &mut err) {
         Ok(0) => {}
         Ok(_) | Err(_) => {
             return format!(
@@ -2113,7 +2133,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "the fixture writes only its own scratch session"
     )]
-    fn a_held_start_keeps_the_running_watchdog_and_a_free_one_replaces_it() {
+    fn only_the_sessions_own_starts_replace_its_running_watchdog() {
         use std::os::unix::fs::PermissionsExt as _;
         let rig = crate::transport::quietwd_spec::Rig::new("upstart");
         rig.add_session("upstart");
@@ -2138,22 +2158,25 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
                 .expect("a mode");
         }
-        let first = start_watchdog(&root, &rig.server, "upstart", &dir);
+        let hold = |dir: &Path| {
+            crate::watchdog_lifecycle::hold_starts(dir, std::time::Duration::ZERO)
+                .expect("a free lock")
+        };
+        let own = hold(&dir);
+        let first = start_watchdog(&root, &rig.server, "upstart", &dir, &own);
         assert!(first.starts_with("started the watchdog"), "{first}");
         let runs = || crate::watchdog_lifecycle::presence(&rig.server, "upstart", &dir);
         let before = runs();
-        let held = crate::watchdog_lifecycle::hold_starts(&dir, std::time::Duration::ZERO)
-            .expect("a free lock");
-        let note = restart_watchdog(&root, &rig.server, "upstart", &dir);
-        assert!(
-            note.starts_with("WARNING: the watchdog of upstart still runs the old core"),
-            "{note}"
-        );
+        // The starts of a session that another one of its name replaced.
+        let gone = root.join("sessions").join("gone");
+        std::fs::create_dir_all(&gone).expect("another session directory");
+        let other = hold(&gone);
+        let note = restart_watchdog(&root, &rig.server, "upstart", &dir, &other);
+        assert!(note.contains("did not stop"), "{note}");
         assert_eq!(runs(), before, "nothing was stopped");
-        drop(held);
-        let note = restart_watchdog(&root, &rig.server, "upstart", &dir);
+        let note = restart_watchdog(&root, &rig.server, "upstart", &dir, &own);
         assert!(note.starts_with("restarted the watchdog"), "{note}");
-        assert_ne!(runs(), before, "a free lock replaces it");
+        assert_ne!(runs(), before, "its own starts replace it");
     }
 
     #[test]

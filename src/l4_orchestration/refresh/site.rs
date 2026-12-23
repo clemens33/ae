@@ -39,7 +39,7 @@ pub(super) trait Site {
         Ok(before)
     }
 
-    fn watchdog_keeps_away(&self) -> Result<(), String> {
+    fn watchdog_keeps_away(&self) -> Result<Option<crate::store::NodeId>, String> {
         self.seat().watchdog_keeps_away()
     }
 
