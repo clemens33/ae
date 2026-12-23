@@ -12,9 +12,11 @@ mod seat;
 mod site;
 
 use crate::error::Result;
+use crate::inventory::ServerId;
 use crate::refresh_facts::{Refusal, Refused};
 use crate::relay::{Dispatcher, SeatClass};
 use crate::time::Timestamp;
+use crate::tmux::ObservedViewer;
 use crate::tracked::{self, Dispatch};
 use std::io::Write;
 use std::path::Path;
@@ -75,12 +77,16 @@ impl Caller {
     }
 }
 
+/// The pane that runs the verb and its server, `None` outside tmux, or why it
+/// could not be read.
+type Seen = std::result::Result<Option<(ObservedViewer, ServerId)>, &'static str>;
+
 /// A plain shell, or a pane that is no seat, is the human. The proved
 /// orchestrator seat may ask too. Every other seat may not, the target
 /// included.
-fn caller(root: &Path) -> std::result::Result<Caller, Refused> {
+fn caller(root: &Path, seen: Seen) -> std::result::Result<Caller, Refused> {
     let refuse = |detail: String| Err(Refused::new(Refusal::Caller, detail));
-    let (viewer, server) = match crate::observe_calling_pane().require() {
+    let (viewer, server) = match seen {
         Ok(Some(seen)) => seen,
         Ok(None) => return Ok(Caller::Human),
         Err(why) => return refuse(why.to_owned()),
@@ -101,10 +107,12 @@ fn caller(root: &Path) -> std::result::Result<Caller, Refused> {
     }
 }
 
-/// Run the verb. Exit 0 only for a proved refresh.
+/// Run the verb for the caller that `seen` observes. Exit 0 only for a proved
+/// refresh.
 pub(crate) fn run(
     root: &Path,
     tail: &[String],
+    seen: impl FnOnce() -> Seen,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
@@ -113,7 +121,7 @@ pub(crate) fn run(
         writeln!(err, "{REFRESH_USAGE}")?;
         return Ok(EXIT_USAGE);
     };
-    let caller = match caller(root) {
+    let caller = match caller(root, seen()) {
         Ok(caller) => caller,
         Err(refused) => return refuse(&refused, err),
     };

@@ -459,7 +459,11 @@ fn no_tmux_format_literal_in_src_carries_a_control_character() {
             "src/l3_services/teams/tests.rs",
             "src/l3_services/teams/worker/tests.rs",
             "src/l4_orchestration/teams_lifecycle/tests.rs",
-            "src/l5_ui/web/sessions/tests.rs"
+            "src/l5_ui/web/sessions/tests.rs",
+            // Reviewed (refresh): registered only under cfg(test).
+            "src/l3_services/refresh_facts/tests.rs",
+            "src/l4_orchestration/refresh/run_steps/tests.rs",
+            "src/l4_orchestration/refresh/tests.rs"
         ]),
         "the extracted test modules the scan leaves out changed: review the new one"
     );
