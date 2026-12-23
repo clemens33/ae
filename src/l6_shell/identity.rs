@@ -1234,11 +1234,14 @@ pub fn colead_slot(current: &Meta) -> Result<String, String> {
 }
 
 /// The colead incarnation a drop may take: [`colead_slot`] read lockless, with
-/// the colead's name and the launch id that incarnation was born with.
+/// the colead's name and the launch id that incarnation was born with. A colead
+/// with no launch id, or with two rows of one, has no incarnation to name, so a
+/// drop on it is refused.
 ///
 /// # Errors
 ///
-/// An unreadable meta or the refusal of [`colead_slot`].
+/// An unreadable meta, the refusal of [`colead_slot`] or a launch id that is
+/// missing or ambiguous.
 pub fn prove_colead(dir: &Path) -> Result<(String, ProvenSeat), String> {
     let text = text_of(dir)?;
     let parsed = Meta::parse(&text);
@@ -1249,8 +1252,18 @@ pub fn prove_colead(dir: &Path) -> Result<(String, ProvenSeat), String> {
         .find(|entry| entry.slot == slot)
         .map(|entry| entry.name.clone())
         .unwrap_or_default();
-    let launch_id = launch_id_in(&text, &slot);
-    Ok((name, ProvenSeat { slot, launch_id }))
+    let Some(launch_id) = launch_id_in(&text, &slot) else {
+        return Err(format!(
+            "the colead '{name}' records no single launch id, so its incarnation is not proved"
+        ));
+    };
+    Ok((
+        name,
+        ProvenSeat {
+            slot,
+            launch_id: Some(launch_id),
+        },
+    ))
 }
 
 /// [`remove_proven_slot`] for the lone colead: the fence is the incarnation
@@ -1265,6 +1278,11 @@ pub fn remove_proven_colead(
     proven: &ProvenSeat,
     cleanup: impl FnOnce(),
 ) -> Result<String, RemovalRefusal> {
+    if proven.launch_id.is_none() {
+        return Err(RemovalRefusal::Refused(
+            "the proven colead names no launch id, so its incarnation is not fenced".to_owned(),
+        ));
+    }
     fenced_by(dir, name, proven, true, colead_slot, cleanup)
 }
 

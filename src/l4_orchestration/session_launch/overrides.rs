@@ -421,10 +421,7 @@ fn frozen_pair_identity(
     let parsed = Meta::parse(&String::from_utf8_lossy(&bytes));
     if parsed.schema() != Some("2")
         || parsed.layout() != Some("lead-pair")
-        || parsed
-            .anomalies()
-            .iter()
-            .any(|item| roster::roster_doubting(item))
+        || parsed.anomalies().iter().any(roster::roster_doubting)
     {
         return None;
     }
@@ -440,6 +437,25 @@ fn frozen_pair_identity(
         .as_ref()
         .filter(|profile| !profile.is_empty())?;
     (only.slot == "worker.0").then(|| (only.name.clone(), profile.clone()))
+}
+
+/// The recorded identity a resume keeps, and the colead a first launch seats:
+/// a recorded solo keeps its main, a recorded pair its colead, and a first
+/// launch whose flags name a colead on a config without workers seats one.
+/// Whether the launch seated a colead the config did not plan.
+fn freeze_identity(
+    cfg: &mut IdentityConfig,
+    plan: &Plan,
+    (solo, pair): (Option<(String, String)>, Option<(String, String)>),
+    resuming: bool,
+) -> Result<bool, SeatOverrideRefusal> {
+    if let Some((recorded_main, recorded_profile)) = solo {
+        freeze_solo_config(cfg, plan, &recorded_main, &recorded_profile)?;
+    }
+    if let Some((colead, profile)) = pair {
+        freeze_pair_config(cfg, plan, &colead, &profile);
+    }
+    Ok(!resuming && seat_colead_on_solo(cfg, plan))
 }
 
 /// A pair resumes as a pair: when the current config plans no worker, the
@@ -1191,13 +1207,12 @@ fn seat_override_snapshot(
     } else {
         override_identity(env, dir, resuming)?
     };
-    if let Some((recorded_main, recorded_profile)) = frozen_solo_identity {
-        freeze_solo_config(&mut cfg, plan, &recorded_main, &recorded_profile)?;
-    }
-    if let Some((colead, profile)) = frozen_pair {
-        freeze_pair_config(&mut cfg, plan, &colead, &profile);
-    }
-    let colead_seated = !resuming && seat_colead_on_solo(&mut cfg, plan);
+    let colead_seated = freeze_identity(
+        &mut cfg,
+        plan,
+        (frozen_solo_identity, frozen_pair),
+        resuming,
+    )?;
     if let Some(line) = solo_worker_override_refusal(plan, &cfg) {
         return Err(SeatOverrideRefusal::Usage(line));
     }

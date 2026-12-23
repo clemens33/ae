@@ -644,7 +644,7 @@ pub fn relaunch(
         tmux: false,
         resume: false,
         expect_uuid: None,
-        yes: false,
+        yes: None,
     };
     // The pane that asked for the reboot ended with the session it rebooted:
     // the child's start names ae's reboot and the archive it inherits.
@@ -1017,20 +1017,6 @@ fn launch(
         running_preflight,
         err
     ));
-    // `--solo` on a recorded session with a colead drops it: proved and asked
-    // here, before the lifecycle lock, so no prompt is held under it. Only the
-    // typed `ae <name> --solo` of a human reaches it.
-    let direct = audit.is_none()
-        && expected_launch.is_none()
-        && restore.is_none()
-        && caller.route == LaunchRoute::Entry;
-    let colead_drop = step!(check_colead_drop(
-        plan,
-        &dir,
-        preflight_meta_present,
-        (&caller, direct),
-        (&mut *out, &mut *err)
-    ));
     // The dispatcher's audited create leaves the standing vendor block of an
     // override to its under-lock roster judge, which names every refused seat.
     let judge_blocks = !audit.as_deref().is_some_and(LaunchAudit::is_create);
@@ -1042,6 +1028,22 @@ fn launch(
         running_preflight,
         judge_blocks,
         err
+    ));
+    // `--solo` on a recorded session with a colead drops it: proved and asked
+    // here, before the lifecycle lock, so no prompt is held under it, and only
+    // after the profile flags passed their first judgment, so an invalid one
+    // refuses before any prompt. Only the typed `ae <name> --solo` of a human
+    // reaches it.
+    let direct = audit.is_none()
+        && expected_launch.is_none()
+        && restore.is_none()
+        && caller.route == LaunchRoute::Entry;
+    let colead_drop = step!(check_colead_drop(
+        plan,
+        &dir,
+        preflight_meta_present,
+        (&caller, direct),
+        (&mut *out, &mut *err)
     ));
 
     // The seat's read-only preflight on the checked name: a refusal here has
@@ -1124,9 +1126,10 @@ fn launch(
         let request = colead_drop::Request {
             dir: &dir,
             session: &session,
-            yes: plan.yes,
+            yes: plan.yes.as_deref(),
             now: crate::time::Timestamp::now(),
             human: true,
+            bare: plan.is_bare_solo(),
         };
         let code = colead_drop::execute(&request, armed, out, err)?;
         if code != 0 {

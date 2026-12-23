@@ -78,11 +78,13 @@ pub struct Plan {
     /// `--expect-uuid <uuid>`, canonical — the bound resume: it resumes only
     /// the stopped session whose record names exactly this uuid.
     pub expect_uuid: Option<String>,
-    /// `-y`, valid only beside `--solo`: the human has already answered the
-    /// idle question of dropping the colead of a recorded lead pair. It never
-    /// covers an owed reply and never replaces the client prompt that asks
-    /// inside an ae session.
-    pub yes: bool,
+    /// `-y` or `-y=<token>`, valid only beside `--solo`: the human has already
+    /// answered the idle question of dropping the colead of a recorded lead
+    /// pair. The bare word is `Some("")`. The token is the identity a client
+    /// prompt named (session, colead launch, pane, server), and the drop
+    /// refuses when any of them changed. Neither form covers an owed reply or
+    /// replaces the client prompt that asks inside an ae session.
+    pub yes: Option<String>,
 }
 
 /// The refusal of `--expect-uuid` beside any other launch flag.
@@ -103,7 +105,23 @@ impl Plan {
             && self.seat_profiles.is_empty()
             && self.dir.is_none()
             && !self.tmux
-            && !self.yes
+            && self.yes.is_none()
+    }
+
+    /// Whether this plan is exactly `<name> --solo`, with the answer `-y` and
+    /// the attach choice and no other launch option: the only shape a
+    /// continuation of a client prompt can carry.
+    pub(super) fn is_bare_solo(&self) -> bool {
+        self.name.is_some()
+            && self.workers.as_deref() == Some("")
+            && self.mode.is_none()
+            && self.main.is_none()
+            && self.from.is_none()
+            && self.seat_profiles.is_empty()
+            && self.dir.is_none()
+            && !self.tmux
+            && !self.resume
+            && self.expect_uuid.is_none()
     }
 }
 
@@ -186,7 +204,7 @@ impl PlanParser<'_> {
         if self.plan.expect_uuid.is_some() && !self.plan.is_bound_shape() {
             return Err(BOUND_RESUME_GRAMMAR.to_owned());
         }
-        if self.plan.yes && self.plan.workers.as_deref() != Some("") {
+        if self.plan.yes.is_some() && self.plan.workers.as_deref() != Some("") {
             return Err(
                 "Error: '-y' belongs to '--solo': ae <name> --solo -y drops the colead of a recorded pair without the idle question.".to_owned(),
             );
@@ -207,7 +225,9 @@ impl PlanParser<'_> {
             "--tmux" if !self.allow_attach => self.plan.tmux = true,
             "--resume" if !self.allow_attach => self.plan.resume = true,
             "--solo" if !self.allow_attach => self.plan.workers = Some(String::new()),
-            "-y" if !self.allow_attach => self.plan.yes = true,
+            _ if !self.allow_attach && (word == "-y" || word.starts_with("-y=")) => {
+                self.yes(word.strip_prefix("-y="))?;
+            }
             _ if word == "--dir" || word.starts_with("--dir=") => {
                 self.directory(word.strip_prefix("--dir="))?;
             }
@@ -246,6 +266,24 @@ impl PlanParser<'_> {
                 self.plan.name = Some(word.to_owned());
             }
         }
+        Ok(())
+    }
+
+    /// `-y` or `-y=<token>`: once, and a token only in the spelling one argv
+    /// word of a continuation can carry.
+    fn yes(&mut self, token: Option<&str>) -> Result<(), String> {
+        if self.plan.yes.is_some() {
+            return Err("Error: '-y' is given once.".to_owned());
+        }
+        if let Some(token) = token
+            && (token.is_empty()
+                || !token
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-')))
+        {
+            return Err("Error: '-y=<token>' takes letters, digits and . _ : - only.".to_owned());
+        }
+        self.plan.yes = Some(token.unwrap_or_default().to_owned());
         Ok(())
     }
 
@@ -746,5 +784,34 @@ mod tests {
             assert_eq!(plan.dir.as_deref(), Some(value));
             assert_eq!(plan.mode, Some(Mode::Git));
         }
+    }
+
+    /// `-y` is the bare answer and `-y=<token>` the continuation of a client
+    /// prompt. Both belong to `--solo`, each is given once, a token is one
+    /// word of letters, digits and `. _ : -`, and neither is a bound resume.
+    #[test]
+    fn the_answer_word_takes_a_bare_or_one_token_form_beside_solo_only() {
+        let bare = parse_plan(&words(&["pairs", "--solo", "-y", "--no-attach"])).expect("bare");
+        assert_eq!(bare.yes.as_deref(), Some(""));
+        assert!(bare.is_bare_solo());
+        let token = "0199c0de-1111-4111-8111-111111111111:tok-co:12:0a1b2c3d4e5f6071";
+        let line = words(&["pairs", "--solo", &format!("-y={token}"), "--no-attach"]);
+        let bound = parse_plan(&line).expect("token");
+        assert_eq!(bound.yes.as_deref(), Some(token));
+        assert!(bound.is_bare_solo());
+        assert!(!bound.is_bound_shape(), "a drop is no bound resume");
+        for refused in [
+            words(&["pairs", "--solo", "-y", "-y"]),
+            words(&["pairs", "--solo", "-y=a", "-y=b"]),
+            words(&["pairs", "--solo", "-y="]),
+            words(&["pairs", "--solo", "-y=a b"]),
+            words(&["pairs", "--solo", "-y=a/b"]),
+            words(&["pairs", "-y=tok"]),
+            words(&["pairs", "-y"]),
+        ] {
+            assert!(parse_plan(&refused).is_err(), "{refused:?}");
+        }
+        let with_dir = parse_plan(&words(&["pairs", "--solo", "-y", "--dir", "/w"])).expect("dir");
+        assert!(!with_dir.is_bare_solo(), "--dir is another launch option");
     }
 }

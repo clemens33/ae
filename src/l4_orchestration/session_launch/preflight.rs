@@ -381,7 +381,9 @@ pub(super) fn check_seat_overrides(
 /// colead: proved and asked BEFORE the lifecycle lock, so a prompt is never
 /// held under it. `Continue(None)` is every launch that is no drop: no fixed
 /// worker on record, no `--solo`, a first launch, or a seat of another session,
-/// which the seat guard refuses under the lock.
+/// which the seat guard refuses under the lock. A `-y=<token>` is the
+/// continuation of a client prompt and is never one of those: a record that is
+/// gone, renamed, already solo or changed refuses it before anything is written.
 pub(super) fn check_colead_drop(
     plan: &Plan,
     dir: &Path,
@@ -390,7 +392,11 @@ pub(super) fn check_colead_drop(
     (out, err): (&mut impl Write, &mut impl Write),
 ) -> crate::error::Result<ControlFlow<u8, Option<crate::spawn::colead_drop::Armed>>> {
     use crate::spawn::colead_drop::{Request, Verdict, prepare};
-    if plan.workers.as_deref() != Some("") || !preflight_meta_present {
+    if plan.workers.as_deref() != Some("") {
+        return Ok(ControlFlow::Continue(None));
+    }
+    let bound = plan.yes.as_deref().is_some_and(|token| !token.is_empty());
+    if !preflight_meta_present && !bound {
         return Ok(ControlFlow::Continue(None));
     }
     let human = match caller.who {
@@ -406,9 +412,10 @@ pub(super) fn check_colead_drop(
     let request = Request {
         dir,
         session,
-        yes: plan.yes,
+        yes: plan.yes.as_deref(),
         now: crate::time::Timestamp::now(),
         human,
+        bare: plan.is_bare_solo(),
     };
     Ok(match prepare(&request, out, err)? {
         Verdict::Ordinary => ControlFlow::Continue(None),

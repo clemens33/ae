@@ -4,41 +4,52 @@
 //! Two stages, because a prompt must never be held under the lifecycle lock.
 //! [`prepare`] runs BEFORE the lock: it proves the roster may lose its colead,
 //! classifies the caller, reads what the colead owes and how idle it is, asks
-//! whoever has to be asked, and arms one drop. [`execute`] runs UNDER the lock:
-//! it re-proves the incarnation it was armed with (a replaced colead is never
-//! dropped), takes the pane, and removes the rows in the fenced hold the
-//! retire machinery already uses. A session whose record has no fixed worker
-//! is no business of either: it takes the ordinary `--solo` launch.
+//! whoever has to be asked, and arms one drop on the identity it saw (the
+//! session, the colead's launch, its pane and the server). [`execute`] runs
+//! UNDER the lock: it takes the colead pane's delivery lock, proves everything
+//! again on what it now reads, kills exactly the pane it was armed with and
+//! removes the rows in the fenced hold the retire machinery already uses. A
+//! session whose record has no fixed worker is no business of either: it takes
+//! the ordinary `--solo` launch, unless the launch carries the continuation
+//! token of a client prompt, which is only ever a drop and never a launch.
 //!
 //! The rules, each with the stage that keeps it:
 //!
 //! - inside an ae session (a complete `TMUX` and `TMUX_PANE`), the drop ALWAYS
 //!   asks the attached human through the tmux client, `-y` or not, and the
 //!   process that asked exits at once; the human's `y` runs the continuation,
-//!   which reads as the owner's own terminal ([`prepare`]);
+//!   which carries the identity the prompt named, so a session or colead that
+//!   changed meanwhile is refused ([`prepare`], [`Seen::token`]);
 //! - a caller with any of `TMUX`, `TMUX_PANE` or `AE_SESSION` but not a
 //!   complete readable pair refuses before anything changes ([`asker`]);
 //! - outside every ae session a colead with a positive idle proof drops
-//!   without a prompt, even from a non-tty; any other colead needs the
-//!   terminal confirmation or `-y` ([`prepare`]);
+//!   without a prompt, even from a non-tty, and that proof is made again under
+//!   the locks; any other colead needs the terminal confirmation or `-y`
+//!   ([`prepare`], [`execute`]);
 //! - a colead that owes tracked replies needs the interactive terminal prompt
-//!   that lists them, and `-y` never covers it ([`prepare`]);
-//! - the removal is fenced on the incarnation proven before the prompt, so a
-//!   colead replaced while the human decided is left alone ([`execute`]).
+//!   that lists them, and `-y` never covers it; under the delivery lock the
+//!   closures the removal would write must be among the ones the human saw
+//!   ([`prepare`], [`execute`]);
+//! - a drop is made only on an observation that is whole: a tmux server that
+//!   cannot be read, two panes in the colead slot or a pane stamped for
+//!   another agent refuse ([`observe_pane`]).
 
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
+use std::time::Duration;
 
 use super::{
-    OwedReply, ProvenSeat, RemovalRefusal, RetireOptions, RetireRecord, copy_retirement_closures,
-    drop_launch_artifacts, facts, record_local_retirement, retire_ledger, retire_line,
-    retire_owed_guard,
+    Facts, OwedReply, ProvenSeat, RemovalRefusal, RetireOptions, RetireRecord,
+    copy_retirement_closures, drop_launch_artifacts, facts, record_local_retirement, retire_ledger,
+    retire_line, retire_owed_guard,
 };
 use crate::events::{RoutingMember, SessionKey};
+use crate::inventory::ServerId;
 use crate::lifecycle::ClientPrompt;
 use crate::meta;
 use crate::state::EXIT_FAILED;
 use crate::time::Timestamp;
+use crate::tmux::{ObservedSlot, StopProbe};
 use crate::transport;
 use crate::watchdog_glue;
 
@@ -51,21 +62,37 @@ const SLOT: &str = "worker.0";
 /// The closing line of every refusal that changed nothing.
 const NOTHING: &str = "Nothing was dropped.";
 
+/// How long a drop waits for a delivery that is in flight to the colead pane.
+const DELIVERY_WAIT: Duration = Duration::from_secs(3);
+
 /// What the launch hands the drop.
 pub(crate) struct Request<'a> {
     /// The session's meta directory.
     pub(crate) dir: &'a Path,
     /// The session name, as typed.
     pub(crate) session: &'a str,
-    /// `-y`: the human answered the idle question in advance. It never covers
-    /// an owed reply and never replaces the client prompt inside a session.
-    pub(crate) yes: bool,
+    /// `-y`: `None` when absent, `Some("")` for the bare word and
+    /// `Some(token)` for the continuation of a client prompt, which names the
+    /// identity the human agreed to. It never covers an owed reply and never
+    /// replaces the client prompt inside a session.
+    pub(crate) yes: Option<&'a str>,
     /// When the drop is asked.
     pub(crate) now: Timestamp,
     /// Whether the caller is a human's own act: the owner's terminal or a
     /// pane of tmux. The orchestrator seat, its restart and a reboot's child
     /// are not, and none of them drops a colead.
     pub(crate) human: bool,
+    /// Whether the launch carries no option besides `--solo`, `-y` and the
+    /// attach choice. The continuation of a client prompt can carry no other.
+    pub(crate) bare: bool,
+}
+
+impl Request<'_> {
+    /// Whether this is the continuation of a client prompt: a drop that is
+    /// never an ordinary launch, whatever the record looks like by now.
+    pub(crate) fn bound(&self) -> bool {
+        self.yes.is_some_and(|token| !token.is_empty())
+    }
 }
 
 /// What [`prepare`] decided.
@@ -79,12 +106,63 @@ pub(crate) enum Verdict {
     Drop(Armed),
 }
 
-/// One agreed drop: the incarnation it may take and the owed replies the human
-/// saw before agreeing.
+/// One agreed drop: the identity it may take, the owed replies the human saw
+/// before agreeing, and whether the idle proof alone licensed it.
 pub(crate) struct Armed {
+    seen: Seen,
+    accepted: Vec<Vec<u8>>,
+    /// No human answered: the idle proof is the only licence, so it is proved
+    /// again under the locks.
+    implicit: bool,
+}
+
+/// The colead pane a drop may kill.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pane {
+    id: String,
+    /// Its `@ae_agent` stamp, which is the colead's name.
+    agent: String,
+}
+
+/// Where the colead's pane stands, as one whole observation says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PaneState {
+    /// The session is VERIFIED stopped on its server: no pane runs.
+    Stopped,
+    /// The session runs and no pane holds the colead slot.
+    Missing,
+    /// The pane that holds the slot.
+    Held(Pane),
+}
+
+/// The identity one drop is about: the session, the colead's incarnation, its
+/// pane and the server. Two readings that differ in any member are two
+/// different drops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Seen {
+    session_id: String,
     name: String,
     proven: ProvenSeat,
-    accepted: Vec<Vec<u8>>,
+    pane: PaneState,
+    server: ServerId,
+}
+
+impl Seen {
+    /// The word a client prompt's continuation carries: `<session id>:<launch
+    /// id>:<pane number, `s` for a stopped session, `n` for no pane>:<server
+    /// digest>`, or `None` when a member cannot travel as one argv word.
+    fn token(&self) -> Option<String> {
+        let launch = self.proven.launch_id.as_deref()?;
+        let pane = match &self.pane {
+            PaneState::Stopped => "s",
+            PaneState::Missing => "n",
+            PaneState::Held(pane) => pane.id.trim_start_matches('%'),
+        };
+        let server = crate::install::sha256_hex(format!("{:?}", self.server).as_bytes());
+        let token = format!("{}:{launch}:{pane}:{}", self.session_id, &server[..16]);
+        let travels = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-');
+        (!self.session_id.is_empty() && token.chars().all(travels)).then_some(token)
+    }
 }
 
 /// Who asks, as the caller's own markers say.
@@ -173,72 +251,177 @@ fn owed_asks(
     )
 }
 
-/// How the colead reads to the idle rule: the declaration and the frame the
-/// watchdog's charter turn also asks for.
+/// The one pane that holds the colead slot, or none, from one whole
+/// observation of the session's slot roster. A roster with two panes in the
+/// slot, a pane in the slot stamped for another agent, or the colead's stamp on
+/// a pane of another slot is not a whole observation, and nothing is dropped
+/// on it.
+fn pick_pane(rows: Vec<ObservedSlot>, name: &str) -> Result<PaneState, String> {
+    if let Some(stray) = rows
+        .iter()
+        .find(|row| row.slot != SLOT && !row.agent.is_empty() && row.agent == name)
+    {
+        return Err(format!(
+            "the pane {} of slot '{}' is stamped for '{name}', so ae cannot tell which pane is the colead",
+            stray.pane, stray.slot
+        ));
+    }
+    let mut held = rows.into_iter().filter(|row| row.slot == SLOT);
+    let Some(first) = held.next() else {
+        return Ok(PaneState::Missing);
+    };
+    if held.next().is_some() {
+        return Err(format!("two panes claim the colead slot {SLOT}"));
+    }
+    if first.agent != name {
+        return Err(format!(
+            "the pane {} in slot {SLOT} is stamped '{}', not '{name}'",
+            first.pane, first.agent
+        ));
+    }
+    Ok(PaneState::Held(Pane {
+        id: first.pane,
+        agent: first.agent,
+    }))
+}
+
+/// The colead's pane on the session's recorded server: stopped when the
+/// session is VERIFIED stopped, an error when ae cannot tell.
+fn observe_pane(facts: &Facts, session: &str, name: &str) -> Result<PaneState, String> {
+    match transport::verify_session_absent(&facts.server, &facts.session) {
+        StopProbe::Absent => return Ok(PaneState::Stopped),
+        StopProbe::Unknown => {
+            return Err(format!(
+                "ae cannot verify whether '{session}' runs on its server"
+            ));
+        }
+        StopProbe::Present => {}
+    }
+    let Some(rows) = transport::observe_slots(&facts.server, &facts.session) else {
+        return Err(format!(
+            "ae could not enumerate the panes of '{session}', so it cannot tell whether its colead runs"
+        ));
+    };
+    pick_pane(rows, name)
+}
+
+/// Everything one reading of the session says about its colead.
+struct Read {
+    seen: Seen,
+    facts: Facts,
+    owed: Vec<OwedAsk>,
+}
+
+/// Read the colead's identity, its pane and what it owes, or say why ae
+/// cannot prove them.
+fn read(dir: &Path, session: &str, now: Timestamp) -> Result<Read, String> {
+    let (name, proven) = crate::identity::prove_colead(dir)
+        .map_err(|why| format!("'{session}' cannot drop its colead: {why}"))?;
+    let facts = facts(dir)?;
+    let session_id = meta::session_id_in(dir);
+    if session_id.is_empty() {
+        return Err(format!("'{session}' records no session id"));
+    }
+    let pane = observe_pane(&facts, session, &name)?;
+    let owed = owed_asks(
+        dir,
+        SessionKey::new(&facts.session, &session_id),
+        &proven.slot,
+        now,
+    )?;
+    Ok(Read {
+        seen: Seen {
+            session_id,
+            name,
+            proven,
+            pane,
+            server: facts.server.clone(),
+        },
+        facts,
+        owed,
+    })
+}
+
+/// How the colead reads to the idle rule: a dead pane, or the declaration and
+/// the frame the watchdog's charter turn also asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Idle {
-    /// No pane to interrupt: the session is stopped, or the pane is already
-    /// dead. Dropping the rows takes nothing from anyone.
+    /// No pane to interrupt: the session is stopped, no pane holds the slot,
+    /// or the pane is a dead one tmux holds on screen. Dropping the rows takes
+    /// nothing from anyone.
     NoPane,
-    /// The newest declaration since the last reseat is `done` or
-    /// `waiting-user`, and one fresh capture shows an empty composer and no
-    /// running turn or prompt.
+    /// The declaration of the current launch is `done` or `waiting-user` and
+    /// one fresh capture shows an empty composer and no running turn or
+    /// prompt.
     Proven,
     /// Anything else, with the first reason it does not hold.
     Unproven(&'static str),
 }
 
-/// The newest declaration the seat at `slot` made AFTER the newest reseat of
-/// that slot, in journal order: a `done` of a previous incarnation says
-/// nothing about the one that runs now.
-fn declared_since_reseat(
-    dir: &Path,
-    key: SessionKey<'_>,
-    slot: &str,
-    agent: &str,
-) -> Option<String> {
-    let events = crate::watchdog_daemon::read_events(dir);
-    let reseated = events.iter().rposition(|event| {
-        event.action == "reseat"
-            && matches!(&event.target_slot, RoutingMember::Value(value) if value == slot)
-    });
-    let after = reseated.map_or(0, |at| at + 1);
-    events
-        .iter()
-        .skip(after)
+/// Whether a declaration was made by the launch that runs now. A row that
+/// names its launch is judged by that name. A row that names none is judged by
+/// the seat's launch baseline, and the order of two stamps in one whole second
+/// is not proved: the same rule `desk check` applies.
+fn currency(
+    witness: &RoutingMember,
+    declared_at: i64,
+    (launch, baseline): (&str, Option<i64>),
+) -> Result<(), &'static str> {
+    match witness {
+        RoutingMember::Value(named) if named == launch => Ok(()),
+        RoutingMember::Value(_) => Err("its declaration was made by an earlier launch"),
+        RoutingMember::Invalid => Err("its declaration names an unreadable launch"),
+        RoutingMember::Absent => match baseline {
+            None => Err("its meta records no completed launch time to date the declaration by"),
+            Some(epoch) if declared_at > epoch => Ok(()),
+            Some(epoch) if declared_at == epoch => Err(
+                "its declaration is in the same second as its launch, so their order is not proved",
+            ),
+            Some(_) => Err("its declaration is older than its current launch"),
+        },
+    }
+}
+
+/// The idle reading of the colead in `dir`'s session.
+fn idle_of(dir: &Path, session: &str, read: &Read) -> Idle {
+    let seen = &read.seen;
+    let PaneState::Held(pane) = &seen.pane else {
+        return Idle::NoPane;
+    };
+    match transport::observe_pane_dead(&read.facts.server, &pane.id) {
+        None => return Idle::Unproven("ae cannot read whether its pane is dead"),
+        Some(true) => return Idle::NoPane,
+        Some(false) => {}
+    }
+    let Some(launch) = seen.proven.launch_id.as_deref() else {
+        return Idle::Unproven("its launch id is not recorded");
+    };
+    let key = SessionKey::new(session, &seen.session_id);
+    let declared = crate::watchdog_daemon::read_events(dir)
+        .into_iter()
         .rev()
         .find(|event| {
             event.declared_state().is_some()
-                && crate::watchdog::event_is_actor_in(event, key, slot, agent)
-        })
-        .and_then(crate::events::Event::declared_state)
-        .map(str::to_owned)
-}
-
-/// The idle reading of the colead in `dir`'s session. `pane` is its pane and
-/// stamp when it runs.
-fn idle_of(
-    dir: &Path,
-    session: &str,
-    server: &crate::inventory::ServerId,
-    name: &str,
-    pane: Option<&(String, String)>,
-) -> Idle {
-    let Some((pane_id, _)) = pane else {
-        return Idle::NoPane;
+                && crate::watchdog::event_is_actor_in(event, key, SLOT, &seen.name)
+        });
+    let Some(event) = declared else {
+        return Idle::Unproven("it has declared no state");
     };
-    let id = meta::session_id_in(dir);
-    let key = SessionKey::new(session, &id);
-    let declared = declared_since_reseat(dir, key, SLOT, name);
-    if !matches!(declared.as_deref(), Some("done" | "waiting-user")) {
+    if !matches!(event.declared_state(), Some("done" | "waiting-user")) {
         return Idle::Unproven("its newest declaration is not done or waiting-user");
+    }
+    let baseline = crate::session::read_meta(dir)
+        .ok()
+        .and_then(|parsed| parsed.launch_epoch(SLOT));
+    if let Err(why) = currency(&event.actor_launch_id, event.ts.epoch(), (launch, baseline)) {
+        return Idle::Unproven(why);
     }
     let binary = meta_value(dir, &format!("agent_bin.{SLOT}")).unwrap_or_default();
     if crate::watchdog_daemon::pane_frame_is_idle(
         dir,
-        session,
-        server,
-        (SLOT, name, pane_id),
+        &read.facts.session,
+        &read.facts.server,
+        (SLOT, &seen.name, &pane.id),
         &binary,
     ) {
         Idle::Proven
@@ -270,9 +453,9 @@ fn terminal_question((session, name): (&str, &str), idle: &Idle, owed: &[OwedAsk
     let mut text = format!("Drop the colead of '{session}' ('{name}', {SLOT})?\n");
     match idle {
         Idle::Unproven(why) => {
-            text.push_str(&format!(
-                "  It is not proven idle: {why}. Its pane is killed in the middle of whatever it does.\n"
-            ));
+            text.push_str("  It is not proven idle: ");
+            text.push_str(why);
+            text.push_str(". Its pane is killed in the middle of whatever it does.\n");
         }
         Idle::Proven | Idle::NoPane => text.push_str("  It is idle.\n"),
     }
@@ -319,62 +502,22 @@ fn owed_refusal(name: &str, owed: &[OwedAsk]) -> String {
     text
 }
 
-/// What [`prepare`] reads of the session before it decides anything.
-struct Gathered {
-    name: String,
-    proven: ProvenSeat,
-    facts: super::Facts,
-    /// The colead's pane and `@ae_agent` stamp, when it runs.
-    pane: Option<(String, String)>,
-    owed: Vec<OwedAsk>,
-}
-
-/// The refusal line of a step that read nothing it could judge.
-fn unreadable(err: &mut impl Write, why: &str) -> io::Result<Verdict> {
+/// Say a refusal that changed nothing and end the launch.
+fn refused(err: &mut impl Write, why: &str) -> io::Result<Verdict> {
     writeln!(err, "Error: {why}. {NOTHING}")?;
     Ok(Verdict::Exit(EXIT_FAILED))
 }
 
-/// Read the colead's incarnation, its pane and what it owes.
-fn gather(req: &Request<'_>, err: &mut impl Write) -> io::Result<Result<Gathered, Verdict>> {
-    let session = req.session;
-    let (name, proven) = match crate::identity::prove_colead(req.dir) {
-        Ok(found) => found,
-        Err(why) => {
-            let line = format!("'{session}' cannot drop its colead: {why}");
-            return Ok(Err(unreadable(err, &line)?));
-        }
-    };
-    let facts = match facts(req.dir) {
-        Ok(facts) => facts,
-        Err(why) => return Ok(Err(unreadable(err, &why)?)),
-    };
-    let pane = if transport::session_exists(&facts.server, &facts.session) {
-        let Some(rows) = transport::observe_slots(&facts.server, &facts.session) else {
-            let line = format!(
-                "could not enumerate the panes of '{session}', so ae cannot tell whether its colead runs"
-            );
-            return Ok(Err(unreadable(err, &line)?));
-        };
-        rows.into_iter()
-            .find(|row| row.slot == SLOT)
-            .map(|row| (row.pane, row.agent))
-    } else {
-        None
-    };
-    let id = meta::session_id_in(req.dir);
-    let key = SessionKey::new(&facts.session, &id);
-    let owed = match owed_asks(req.dir, key, &proven.slot, req.now) {
-        Ok(owed) => owed,
-        Err(why) => return Ok(Err(unreadable(err, &why)?)),
-    };
-    Ok(Ok(Gathered {
-        name,
-        proven,
-        facts,
-        pane,
-        owed,
-    }))
+/// The refusal of a continuation whose session has nothing left to drop: the
+/// record is gone, renamed or already solo. It is never an ordinary launch.
+fn gone(req: &Request<'_>, err: &mut impl Write) -> io::Result<Verdict> {
+    refused(
+        err,
+        &format!(
+            "the confirmation named a colead of '{0}', and '{0}' has none to drop now: its record is gone, renamed or already solo",
+            req.session
+        ),
+    )
 }
 
 /// Prove, classify, ask: the stage before the lifecycle lock. Nothing is
@@ -389,7 +532,11 @@ pub(crate) fn prepare(
     err: &mut impl Write,
 ) -> io::Result<Verdict> {
     let Ok(bytes) = meta::read_bytes(req.dir) else {
-        return Ok(Verdict::Ordinary);
+        return if req.bound() {
+            gone(req, err)
+        } else {
+            Ok(Verdict::Ordinary)
+        };
     };
     let parsed = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
     if !parsed
@@ -397,58 +544,75 @@ pub(crate) fn prepare(
         .iter()
         .any(|entry| entry.slot.starts_with("worker."))
     {
-        return Ok(Verdict::Ordinary);
+        return if req.bound() {
+            gone(req, err)
+        } else {
+            Ok(Verdict::Ordinary)
+        };
     }
     if !req.human {
-        writeln!(
+        return refused(
             err,
-            "Error: dropping the colead of '{}' is the owner's own act: run 'ae {} --solo' in a terminal or from a pane of the session. {NOTHING}",
-            req.session, req.session
-        )?;
-        return Ok(Verdict::Exit(EXIT_FAILED));
+            &format!(
+                "dropping the colead of '{0}' is the owner's own act: run 'ae {0} --solo' in a terminal or from a pane of the session",
+                req.session
+            ),
+        );
     }
-    let gathered = match gather(req, err)? {
-        Ok(gathered) => gathered,
-        Err(verdict) => return Ok(verdict),
+    let read = match read(req.dir, req.session, req.now) {
+        Ok(read) => read,
+        Err(why) => return refused(err, &why),
     };
     let asker = match asker(err)? {
         Ok(asker) => asker,
         Err(code) => return Ok(Verdict::Exit(code)),
     };
-    decide(req, &gathered, asker, out, err)
+    decide(req, &read, asker, out, err)
 }
 
 /// The decision tree, on what was read: who must be asked, and whether `-y`
 /// or a positive idle proof stands in for the asking.
 fn decide(
     req: &Request<'_>,
-    read: &Gathered,
+    read: &Read,
     asker: Asker,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<Verdict> {
-    let (session, name) = (req.session, read.name.as_str());
-    let armed = || {
+    let (session, name) = (req.session, read.seen.name.as_str());
+    let armed = |implicit: bool| {
         Verdict::Drop(Armed {
-            name: read.name.clone(),
-            proven: read.proven.clone(),
+            seen: read.seen.clone(),
             accepted: read.owed.iter().map(|ask| ask.id.clone()).collect(),
+            implicit,
         })
     };
     if asker == Asker::Client {
+        // Whatever token it carries, a pane of a session asks the human
+        // again: the token fences the identity and grants nothing.
+        if !req.bare {
+            return refused(
+                err,
+                &format!(
+                    "inside an ae session the drop takes no launch option besides --solo; run 'ae {session} --solo' alone"
+                ),
+            );
+        }
         if !read.owed.is_empty() {
             writeln!(err, "{}", owed_refusal(name, &read.owed))?;
             return Ok(Verdict::Exit(EXIT_FAILED));
         }
-        return ask_client(&read.facts, session, name, out, err);
+        return ask_client(read, session, out, err);
     }
-    let idle = idle_of(
-        req.dir,
-        session,
-        &read.facts.server,
-        name,
-        read.pane.as_ref(),
-    );
+    if req.bound() && read.seen.token().as_deref() != req.yes {
+        return refused(
+            err,
+            &format!(
+                "the session, the colead, its pane or the server of '{session}' changed since the confirmation prompt named them"
+            ),
+        );
+    }
+    let idle = idle_of(req.dir, session, read);
     let tty = io::stdin().is_terminal();
     if !read.owed.is_empty() {
         if !tty {
@@ -456,23 +620,24 @@ fn decide(
             return Ok(Verdict::Exit(EXIT_FAILED));
         }
         let question = terminal_question((session, name), &idle, &read.owed);
-        return confirmed(terminal_yes(&question, out)?, out, armed);
+        return confirmed(terminal_yes(&question, out)?, out, || armed(false));
     }
     let Idle::Unproven(why) = idle else {
-        return Ok(armed());
+        return Ok(armed(req.yes.is_none()));
     };
-    if req.yes {
-        return Ok(armed());
+    if req.yes.is_some() {
+        return Ok(armed(false));
     }
     if !tty {
-        writeln!(
+        return refused(
             err,
-            "Error: the colead '{name}' of '{session}' is not proven idle ({why}), and there is no terminal to confirm on; pass -y to drop it anyway. {NOTHING}"
-        )?;
-        return Ok(Verdict::Exit(EXIT_FAILED));
+            &format!(
+                "the colead '{name}' of '{session}' is not proven idle ({why}), and there is no terminal to confirm on; pass -y to drop it anyway"
+            ),
+        );
     }
     let question = terminal_question((session, name), &Idle::Unproven(why), &read.owed);
-    confirmed(terminal_yes(&question, out)?, out, armed)
+    confirmed(terminal_yes(&question, out)?, out, || armed(false))
 }
 
 /// The verdict of one answered terminal question.
@@ -488,23 +653,29 @@ fn confirmed(
     Ok(Verdict::Exit(EXIT_FAILED))
 }
 
-/// Inside a session the human behind the attached client decides, always.
+/// Inside a session the human behind the attached client decides, always. The
+/// continuation carries the identity the prompt names.
 fn ask_client(
-    facts: &super::Facts,
+    read: &Read,
     session: &str,
-    name: &str,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<Verdict> {
-    let Some(argv) = crate::lifecycle::drop_colead_argv(session) else {
-        writeln!(
+    let name = read.seen.name.as_str();
+    let Some(token) = read.seen.token() else {
+        return refused(
             err,
-            "Error: ae cannot name its own executable, so it cannot hand the drop to the confirmation. {NOTHING}"
-        )?;
-        return Ok(Verdict::Exit(EXIT_FAILED));
+            "ae cannot name the colead's identity as one word for the confirmation",
+        );
+    };
+    let Some(argv) = crate::lifecycle::drop_colead_argv(session, &token) else {
+        return refused(
+            err,
+            "ae cannot name its own executable, so it cannot hand the drop to the confirmation",
+        );
     };
     match crate::lifecycle::confirm_on_client(
-        &facts.server,
+        &read.facts.server,
         session,
         &client_prompt(name, session),
         &argv,
@@ -516,26 +687,24 @@ fn ask_client(
             )?;
             Ok(Verdict::Exit(0))
         }
-        ClientPrompt::Nobody => {
-            writeln!(
-                err,
-                "Error: nobody is attached to '{session}' to confirm; run 'ae {session} --solo' in a terminal outside tmux, or attach and retry. {NOTHING}"
-            )?;
-            Ok(Verdict::Exit(EXIT_FAILED))
-        }
-        ClientPrompt::Failed => {
-            writeln!(
-                err,
-                "Error: tmux refused the confirmation prompt; run 'ae {session} --solo' in a terminal outside tmux. {NOTHING}"
-            )?;
-            Ok(Verdict::Exit(EXIT_FAILED))
-        }
+        ClientPrompt::Nobody => refused(
+            err,
+            &format!(
+                "nobody is attached to '{session}' to confirm; run 'ae {session} --solo' in a terminal outside tmux, or attach and retry"
+            ),
+        ),
+        ClientPrompt::Failed => refused(
+            err,
+            &format!(
+                "tmux refused the confirmation prompt; run 'ae {session} --solo' in a terminal outside tmux"
+            ),
+        ),
     }
 }
 
-/// The line when the pane was taken but the rows stayed: the reader must know
-/// the colead is gone from tmux, that its seat record is not, and how to
-/// finish.
+/// The line when the removal of the rows failed: after the pane is gone the
+/// reader must know the colead is gone from tmux, that its seat record is not,
+/// and how to finish.
 fn removal_failure(session: &str, name: &str, pane_gone: bool, refusal: &RemovalRefusal) -> String {
     let why = match refusal {
         RemovalRefusal::Refused(why) => why.clone(),
@@ -555,10 +724,32 @@ fn removal_failure(session: &str, name: &str, pane_gone: bool, refusal: &Removal
     }
 }
 
-/// Drop the armed colead: re-prove its incarnation, take its pane, remove its
-/// rows and record the retirement, all under the lifecycle lock the caller
-/// holds. Returns the exit code of a failure, or `Ok(0)` once the colead is
-/// gone and the launch may go on as a solo one.
+/// What the launch does with the removal's answer: `Some(exit code)` after
+/// saying a failure, `None` when the rows are gone and the drop goes on to its
+/// record. The seam both a refused publish and a replaced colead cross.
+fn removal_exit(
+    removal: &Result<String, RemovalRefusal>,
+    (session, name): (&str, &str),
+    pane_gone: bool,
+    err: &mut impl Write,
+) -> io::Result<Option<u8>> {
+    let Err(refusal) = removal else {
+        return Ok(None);
+    };
+    writeln!(
+        err,
+        "{}",
+        removal_failure(session, name, pane_gone, refusal)
+    )?;
+    Ok(Some(EXIT_FAILED))
+}
+
+/// Drop the armed colead: take its pane's delivery lock, prove its identity,
+/// its idleness and what it owes again on what is read now, take exactly the
+/// pane the drop was armed with, remove its rows and record the retirement,
+/// all under the lifecycle lock the caller holds. Returns the exit code of a
+/// failure, or `Ok(0)` once the colead is gone and the launch may go on as a
+/// solo one.
 ///
 /// # Errors
 ///
@@ -570,92 +761,95 @@ pub(crate) fn execute(
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let (dir, session) = (req.dir, req.session);
-    let facts = match facts(dir) {
-        Ok(facts) => facts,
+    let name = armed.seen.name.as_str();
+    // The delivery lock first: from here no delivery to the pane starts, and
+    // every reading below is made under it.
+    let _delivery = match &armed.seen.pane {
+        PaneState::Held(pane) => match crate::deliver::lock_target(dir, &pane.id, DELIVERY_WAIT) {
+            Some(held) => Some(held),
+            None => {
+                writeln!(
+                    err,
+                    "Error: a delivery to the colead '{name}' is in flight. {NOTHING} Run 'ae {session} --solo' again."
+                )?;
+                return Ok(EXIT_FAILED);
+            }
+        },
+        PaneState::Stopped | PaneState::Missing => None,
+    };
+    let now = match read(dir, session, req.now) {
+        Ok(now) => now,
         Err(why) => {
             writeln!(err, "Error: {why}. {NOTHING}")?;
             return Ok(EXIT_FAILED);
         }
     };
-    match crate::identity::prove_colead(dir) {
-        Ok((name, proven)) if name == armed.name && proven == armed.proven => {}
-        _ => {
-            writeln!(
-                err,
-                "Error: the colead of '{session}' changed while the drop waited for its answer. {NOTHING} Run 'ae {session} --solo' again."
-            )?;
-            return Ok(EXIT_FAILED);
-        }
-    }
-    let id = meta::session_id_in(dir);
-    let key = SessionKey::new(&facts.session, &id);
-    let current = match owed_asks(dir, key, &armed.proven.slot, req.now) {
-        Ok(current) => current,
-        Err(why) => {
-            writeln!(err, "Error: {why}. {NOTHING}")?;
-            return Ok(EXIT_FAILED);
-        }
-    };
-    if current.iter().any(|ask| !armed.accepted.contains(&ask.id)) {
-        writeln!(err, "{}", owed_refusal(&armed.name, &current))?;
+    if now.seen != armed.seen {
+        writeln!(
+            err,
+            "Error: the session, the colead, its pane or the server of '{session}' changed while the drop waited for its answer. {NOTHING} Run 'ae {session} --solo' again."
+        )?;
         return Ok(EXIT_FAILED);
     }
+    if armed.implicit
+        && let Idle::Unproven(why) = idle_of(dir, session, &now)
+    {
+        writeln!(
+            err,
+            "Error: the colead '{name}' is no longer proven idle ({why}). {NOTHING}"
+        )?;
+        return Ok(EXIT_FAILED);
+    }
+    let key = SessionKey::new(&now.facts.session, &armed.seen.session_id);
     let options = RetireOptions {
         keep_worktree: false,
         drop_owed: true,
         reason: REASON.to_owned(),
         now: req.now,
     };
-    let Some(owed) = retire_owed_guard(dir, key, &armed.proven.slot, &armed.name, &options, err)?
+    let Some(owed) = retire_owed_guard(dir, key, &armed.seen.proven.slot, name, &options, err)?
     else {
         return Ok(EXIT_FAILED);
     };
-    let pane_gone = match take_pane(&facts, session, err)? {
+    // The closures the removal will write are the ones the human saw.
+    if owed
+        .iter()
+        .any(|reply| !armed.accepted.contains(&reply.request.id))
+    {
+        writeln!(err, "{}", owed_refusal(name, &now.owed))?;
+        return Ok(EXIT_FAILED);
+    }
+    let pane_gone = match take_pane(&now.facts, session, armed, err)? {
         Ok(gone) => gone,
         Err(code) => return Ok(code),
     };
-    Ok(remove_rows(
-        (req, armed),
-        (&facts, key),
-        (owed, pane_gone),
-        out,
-        err,
-    )?)
+    remove_rows((req, armed), (&now.facts, key), (owed, pane_gone), out, err)
 }
 
-/// Kill the colead's pane when one runs: `Ok(true)` once it is gone, `Ok(false)`
-/// when there was none to take.
+/// Kill the pane the drop was armed with, when it had one: `Ok(true)` once it
+/// is gone, `Ok(false)` when there was none to take.
 fn take_pane(
-    facts: &super::Facts,
+    facts: &Facts,
     session: &str,
+    armed: &Armed,
     err: &mut impl Write,
 ) -> io::Result<Result<bool, u8>> {
-    if !transport::session_exists(&facts.server, &facts.session) {
-        return Ok(Ok(false));
-    }
-    let Some(rows) = transport::observe_slots(&facts.server, &facts.session) else {
-        writeln!(
-            err,
-            "Error: could not enumerate the panes of '{session}', so the colead pane was left alone. {NOTHING}"
-        )?;
-        return Ok(Err(EXIT_FAILED));
-    };
-    let Some(row) = rows.into_iter().find(|row| row.slot == SLOT) else {
+    let PaneState::Held(pane) = &armed.seen.pane else {
         return Ok(Ok(false));
     };
     let outcome = watchdog_glue::kill_owned_pane(
         &facts.server,
-        &row.pane,
+        &pane.id,
         &facts.session,
-        Some(&row.agent),
+        Some(&pane.agent),
         err,
     )
     .map_err(|why| io::Error::other(why.to_string()))?;
-    if let Some(short) = watchdog_glue::refusal_short(&outcome, &facts.session, Some(&row.agent)) {
+    if let Some(short) = watchdog_glue::refusal_short(&outcome, &facts.session, Some(&pane.agent)) {
         writeln!(
             err,
             "Error: could not remove the colead pane {} ({short}); the colead stays. {NOTHING} Run 'ae {session} --solo' again.",
-            row.pane
+            pane.id
         )?;
         return Ok(Err(EXIT_FAILED));
     }
@@ -666,20 +860,21 @@ fn take_pane(
 /// written inside it, then close what it owed and redraw the manifest.
 fn remove_rows(
     (req, armed): (&Request<'_>, &Armed),
-    (facts, key): (&super::Facts, SessionKey<'_>),
+    (facts, key): (&Facts, SessionKey<'_>),
     (owed, pane_gone): (Vec<OwedReply>, bool),
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let (dir, session) = (req.dir, req.session);
-    let slot = armed.proven.slot.as_str();
+    let slot = armed.seen.proven.slot.as_str();
+    let name = armed.seen.name.as_str();
     let identity = crate::session::read_meta(dir).ok().and_then(|meta| {
         meta.roster()
             .iter()
             .find(|entry| entry.slot == slot)
             .cloned()
     });
-    let record = RetireRecord::new(req.now, "human", &armed.name, slot, identity.as_ref());
+    let record = RetireRecord::new(req.now, "human", name, slot, identity.as_ref());
     let mut local = None;
     let cleanup = || {
         drop_launch_artifacts(dir, slot);
@@ -689,15 +884,9 @@ fn remove_rows(
             dir, key, owed, &fields, REASON, &line,
         ));
     };
-    if let Err(refusal) =
-        crate::identity::remove_proven_colead(dir, &armed.name, &armed.proven, cleanup)
-    {
-        writeln!(
-            err,
-            "{}",
-            removal_failure(session, &armed.name, pane_gone, &refusal)
-        )?;
-        return Ok(EXIT_FAILED);
+    let removal = crate::identity::remove_proven_colead(dir, name, &armed.seen.proven, cleanup);
+    if let Some(code) = removal_exit(&removal, (session, name), pane_gone, err)? {
+        return Ok(code);
     }
     facts.regenerate_manifest(dir);
     let recorded = match local {
@@ -707,14 +896,12 @@ fn remove_rows(
     };
     writeln!(
         out,
-        "Dropped the colead '{}' ({slot}) of '{session}'; the lead and every spawned seat stay.",
-        armed.name
+        "Dropped the colead '{name}' ({slot}) of '{session}'; the lead and every spawned seat stay."
     )?;
     if let Err(why) = recorded {
         writeln!(
             err,
-            "Error: the colead '{}' was dropped, but its request closures could not all be recorded:\n{why}",
-            armed.name
+            "Error: the colead '{name}' was dropped, but its request closures could not all be recorded:\n{why}"
         )?;
         return Ok(EXIT_FAILED);
     }
@@ -724,9 +911,11 @@ fn remove_rows(
 #[cfg(test)]
 mod tests {
     use super::{
-        Idle, OwedAsk, RemovalRefusal, client_prompt, owed_refusal, removal_failure,
-        terminal_question,
+        Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat, RemovalRefusal, Request,
+        RoutingMember, Seen, ServerId, Verdict, client_prompt, currency, owed_refusal, pick_pane,
+        prepare, removal_exit, removal_failure, terminal_question,
     };
+    use crate::state::EXIT_FAILED;
 
     fn ask() -> OwedAsk {
         OwedAsk {
@@ -735,6 +924,78 @@ mod tests {
             from: "lead".to_owned(),
             age: 7,
         }
+    }
+
+    fn slot(pane: &str, slot: &str, agent: &str) -> ObservedSlot {
+        ObservedSlot {
+            pane: pane.to_owned(),
+            slot: slot.to_owned(),
+            agent: agent.to_owned(),
+        }
+    }
+
+    fn held(id: &str) -> PaneState {
+        PaneState::Held(Pane {
+            id: id.to_owned(),
+            agent: "colead".to_owned(),
+        })
+    }
+
+    fn seen(launch: Option<&str>, pane: PaneState) -> Seen {
+        Seen {
+            session_id: "0199c0de-1111-4111-8111-111111111111".to_owned(),
+            name: "colead".to_owned(),
+            proven: ProvenSeat {
+                slot: "worker.0".to_owned(),
+                launch_id: launch.map(str::to_owned),
+            },
+            pane,
+            server: ServerId::Ambient,
+        }
+    }
+
+    /// The continuation of a client prompt is only ever a drop: a record that
+    /// is gone, renamed or already solo refuses it before anything is written,
+    /// where the same launch without the token is an ordinary one.
+    #[test]
+    fn a_stale_continuation_refuses_where_a_bare_solo_launches() {
+        let dir =
+            std::path::PathBuf::from(format!("/tmp/ae-colead-drop-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the scratch dir");
+        let ask = |dir: &std::path::Path, yes: Option<&str>| {
+            let request = Request {
+                dir,
+                session: "pairs",
+                yes,
+                now: crate::time::Timestamp::from_epoch(1_800_000_000),
+                human: true,
+                bare: true,
+            };
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let verdict = prepare(&request, &mut out, &mut err).expect("writes");
+            (verdict, String::from_utf8(err).expect("text"))
+        };
+        let token = Some("0199c0de-1111-4111-8111-111111111111:tok-co:12:0a1b2c3d4e5f6071");
+        // No record at all: gone, renamed or never made.
+        let missing = dir.join("absent");
+        assert!(matches!(ask(&missing, None).0, Verdict::Ordinary));
+        let (verdict, said) = ask(&missing, token);
+        assert!(matches!(verdict, Verdict::Exit(code) if code == EXIT_FAILED));
+        assert!(said.contains("Nothing was dropped."), "{said}");
+        assert!(said.contains("none to drop"), "{said}");
+        // A record that is already solo.
+        std::fs::write(
+            dir.join("meta"),
+            "schema=2\nlayout=lead-solo\nseat.main=lead\nlaunch_id.main=tok-m\n",
+        )
+        .expect("meta");
+        assert!(matches!(ask(&dir, None).0, Verdict::Ordinary));
+        assert!(matches!(ask(&dir, Some("")).0, Verdict::Ordinary));
+        let (verdict, said) = ask(&dir, token);
+        assert!(matches!(verdict, Verdict::Exit(code) if code == EXIT_FAILED));
+        assert!(said.contains("already solo"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A kill that landed before the rows failed to go says so, names the
@@ -755,7 +1016,45 @@ mod tests {
         assert!(!said.contains("Nothing was dropped."), "{said}");
     }
 
-    /// A failure before any kill claims nothing partial and says nothing was
+    /// The answer the removal gives crosses ONE seam: a refused publish after
+    /// the pane is gone ends the launch with the failed exit and the partial
+    /// outcome, a refused one before any kill says nothing was dropped, and a
+    /// removed row set ends nothing.
+    #[test]
+    fn the_removal_answer_decides_the_exit_and_the_partial_outcome() {
+        let mut err = Vec::new();
+        let refused: Result<String, RemovalRefusal> = Err(RemovalRefusal::Refused(
+            "cannot take the meta lock: busy".to_owned(),
+        ));
+        let code = removal_exit(&refused, ("pairs", "colead"), true, &mut err).expect("writes");
+        assert_eq!(code, Some(EXIT_FAILED));
+        let said = String::from_utf8(err).expect("text");
+        assert!(said.contains("Partial outcome"), "{said}");
+        assert!(said.contains("ae pairs --solo"), "{said}");
+
+        let mut err = Vec::new();
+        let code = removal_exit(&refused, ("pairs", "colead"), false, &mut err).expect("writes");
+        assert_eq!(code, Some(EXIT_FAILED));
+        let said = String::from_utf8(err).expect("text");
+        assert!(said.contains("Nothing was dropped."), "{said}");
+        assert!(!said.contains("Partial outcome"), "{said}");
+
+        let mut err = Vec::new();
+        let replaced: Result<String, RemovalRefusal> = Err(RemovalRefusal::Replaced {
+            slot: "worker.0".to_owned(),
+        });
+        let code = removal_exit(&replaced, ("pairs", "colead"), true, &mut err).expect("writes");
+        assert_eq!(code, Some(EXIT_FAILED));
+        assert!(String::from_utf8(err).expect("text").contains("new colead"));
+
+        let mut err = Vec::new();
+        let removed: Result<String, RemovalRefusal> = Ok("worker.0".to_owned());
+        let code = removal_exit(&removed, ("pairs", "colead"), true, &mut err).expect("writes");
+        assert_eq!(code, None);
+        assert!(err.is_empty());
+    }
+
+    /// A failure before the kill claims nothing partial and says nothing was
     /// dropped; a moved or replaced incarnation names the successor.
     #[test]
     fn a_failure_before_the_kill_says_nothing_was_dropped() {
@@ -823,5 +1122,104 @@ mod tests {
             "{said}"
         );
         assert!(said.ends_with("(y/n)"), "{said}");
+    }
+
+    /// The word a prompt's continuation carries names the session, the launch,
+    /// the pane state and the server, differs when any of them differs
+    /// (a stopped session, a missing pane and a held pane are three states),
+    /// and exists only when every member can travel as one argv word.
+    #[test]
+    fn the_continuation_token_names_the_session_launch_pane_state_and_server() {
+        let token = seen(Some("tok-co"), held("%12")).token().expect("a token");
+        let head = "0199c0de-1111-4111-8111-111111111111:tok-co:";
+        assert!(token.starts_with(&format!("{head}12:")), "{token}");
+        let digest = token.rsplit(':').next().expect("a digest");
+        assert_eq!(digest.len(), 16, "{token}");
+        assert!(digest.chars().all(|ch| ch.is_ascii_hexdigit()), "{token}");
+        let stopped = seen(Some("tok-co"), PaneState::Stopped)
+            .token()
+            .expect("token");
+        let missing = seen(Some("tok-co"), PaneState::Missing)
+            .token()
+            .expect("token");
+        assert!(stopped.starts_with(&format!("{head}s:")), "{stopped}");
+        assert!(missing.starts_with(&format!("{head}n:")), "{missing}");
+        assert_ne!(
+            Some(token.clone()),
+            seen(Some("tok-new"), held("%12")).token()
+        );
+        assert_ne!(
+            Some(token.clone()),
+            seen(Some("tok-co"), held("%13")).token()
+        );
+        assert_ne!(stopped, missing);
+        let mut elsewhere = seen(Some("tok-co"), held("%12"));
+        elsewhere.server = ServerId::Selected(crate::meta::Selector::Name("other".to_owned()));
+        assert_ne!(Some(token), elsewhere.token(), "another server");
+        assert_eq!(seen(None, held("%12")).token(), None, "no launch id");
+        assert_eq!(
+            seen(Some("tok co"), held("%12")).token(),
+            None,
+            "a space is not one word"
+        );
+        let mut nameless = seen(Some("tok-co"), held("%12"));
+        nameless.session_id.clear();
+        assert_eq!(nameless.token(), None, "no session id");
+    }
+
+    /// One whole observation names the colead pane or none; two claimants, a
+    /// pane stamped for another agent and a stray stamp of the colead's own
+    /// name are refused.
+    #[test]
+    fn a_pane_is_picked_only_from_a_whole_observation() {
+        let lead = slot("%1", "main", "lead");
+        let colead = slot("%2", "worker.0", "colead");
+        assert_eq!(
+            pick_pane(vec![lead.clone()], "colead"),
+            Ok(PaneState::Missing)
+        );
+        assert_eq!(
+            pick_pane(vec![lead.clone(), colead.clone()], "colead"),
+            Ok(held("%2"))
+        );
+        let twin = slot("%3", "worker.0", "colead");
+        assert!(
+            pick_pane(vec![colead, twin], "colead")
+                .expect_err("two claimants")
+                .contains("two panes")
+        );
+        let other = slot("%4", "worker.0", "someone");
+        assert!(
+            pick_pane(vec![other], "colead")
+                .expect_err("mismatched stamp")
+                .contains("stamped 'someone'")
+        );
+        let stray = slot("%5", "spawned.1", "colead");
+        assert!(
+            pick_pane(vec![lead, stray], "colead")
+                .expect_err("stray stamp")
+                .contains("stamped for 'colead'")
+        );
+    }
+
+    /// A declaration proves the current launch only by the launch it names, or,
+    /// when it names none, by being strictly after the launch baseline.
+    #[test]
+    fn a_declaration_proves_only_the_current_launch() {
+        let named = |id: &str| RoutingMember::Value(id.to_owned());
+        assert_eq!(currency(&named("tok"), 5, ("tok", Some(100))), Ok(()));
+        assert!(currency(&named("old"), 500, ("tok", Some(100))).is_err());
+        assert!(currency(&RoutingMember::Invalid, 500, ("tok", Some(100))).is_err());
+        let absent = RoutingMember::Absent;
+        assert_eq!(currency(&absent, 101, ("tok", Some(100))), Ok(()));
+        assert!(
+            currency(&absent, 100, ("tok", Some(100))).is_err(),
+            "same second"
+        );
+        assert!(currency(&absent, 99, ("tok", Some(100))).is_err(), "older");
+        assert!(
+            currency(&absent, 500, ("tok", None)).is_err(),
+            "no baseline"
+        );
     }
 }

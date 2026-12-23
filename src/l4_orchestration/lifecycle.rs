@@ -1359,12 +1359,14 @@ pub(crate) fn resume_argv(name: &str) -> Option<DetachedArgv> {
     ))
 }
 
-/// `env -u TMUX -u TMUX_PANE -u AE_SESSION <this binary> <name> --solo -y
-/// --no-attach` — the job tmux runs once the attached human has answered `y` to
-/// the drop of a colead. It starts with no caller marker, so it reads as the
-/// owner's own terminal: the human's `y` is its `-y`, and a reply the colead
-/// came to owe meanwhile still refuses it, because no `-y` covers one.
-pub(crate) fn drop_colead_argv(name: &str) -> Option<DetachedArgv> {
+/// `env -u TMUX -u TMUX_PANE -u AE_SESSION <this binary> <name> --solo
+/// -y=<token> --no-attach` — the job tmux runs once the attached human has
+/// answered `y` to the drop of a colead. It starts with no caller marker, so it
+/// reads as the owner's own terminal: the human's `y` is its `-y`. The token
+/// names the session, colead launch, pane and server the prompt was about, so
+/// a changed one refuses; a reply the colead came to owe meanwhile still
+/// refuses it, because no `-y` covers one.
+pub(crate) fn drop_colead_argv(name: &str, token: &str) -> Option<DetachedArgv> {
     let own = crate::shape::resolved_exe()?;
     let mut argv: Vec<String> = ["env", "-u", "TMUX", "-u", "TMUX_PANE", "-u", "AE_SESSION"]
         .into_iter()
@@ -1372,7 +1374,7 @@ pub(crate) fn drop_colead_argv(name: &str) -> Option<DetachedArgv> {
         .collect();
     argv.push(own.to_string_lossy().into_owned());
     argv.extend(
-        [name, "--solo", "-y", "--no-attach"]
+        [name, "--solo", &format!("-y={token}"), "--no-attach"]
             .into_iter()
             .map(str::to_owned),
     );
