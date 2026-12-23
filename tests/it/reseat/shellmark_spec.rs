@@ -1,6 +1,11 @@
 //! Issue 6: the real reseat must keep the original process until the marker
 //! disappears. The vendor substitute only redraws the two measured frames.
 
+#![allow(
+    clippy::expect_used,
+    reason = "fixture setup failures name the missing fact"
+)]
+
 use super::Rig;
 use std::fs;
 use std::time::{Duration, Instant};
