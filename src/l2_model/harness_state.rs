@@ -1415,6 +1415,11 @@ const CODEX_EMPTY_LABELS: [&str; 3] = [
     "? for shortcuts",
 ];
 
+/// The labels codex 0.180.0 draws on the left of that row while a Persistent turn
+/// runs over an empty box: ` | ` where every other row has ` · ` (fixture
+/// `codex-busy-persistent-fast-0.180.0-199x39`).
+const CODEX_PIPED_LABELS: &str = "← for agents | ? for shortcuts";
+
 /// Whether `row` is one of the hint rows codex draws under its box.
 fn codex_hinted(row: &str) -> bool {
     let row = row.trim_start();
@@ -1495,15 +1500,43 @@ fn codex_ended_footer(footer: &[String], width: usize, cell: bool) -> bool {
     }
 }
 
-/// The cell codex 0.178.0 draws for a running Persistent turn: its elapsed
-/// time, or that it sleeps. The bare `∞ Persistent` was measured only after a
-/// turn had ended.
+/// The cell codex 0.178.0 and 0.179.0 draw for a running Persistent turn: its
+/// elapsed time, or that it sleeps (fixtures
+/// `codex-working-persistent-fast-0.178.0-199x39`,
+/// `codex-working-draft-framed-persistent-fast-0.178.0-199x39`). The bare
+/// `∞ Persistent` was measured only after a turn had ended, and codex 0.180.0
+/// draws it so still (`codex-idle-draft-framed-persistent-fast-0.180.0-199x39`).
 fn codex_persistent_cell(cell: &str) -> bool {
     cell == "∞ Sleeping"
         || cell
             .strip_prefix("∞ Persistent (")
             .and_then(|rest| rest.strip_suffix(')'))
             .is_some_and(codex_elapsed)
+}
+
+/// The cell codex 0.180.0 draws for a running Persistent turn: its elapsed time
+/// in place of the `∞ ` of 0.179.0, as `  Persistent (11s)` (fixtures
+/// `codex-working-draft-framed-persistent-fast-0.180.0-199x39` and
+/// `codex-busy-persistent-fast-0.180.0-199x39`). The two spaces cannot be told
+/// from the padding that right-aligns the cell, so the readers see the cell
+/// trimmed: a row with another lead, or none of its timer, is no cell. `∞ Sleeping`
+/// was not measured in 0.180.0 and keeps its 0.178.0 reading only.
+fn codex_running_cell(cell: &str) -> bool {
+    cell.strip_prefix("Persistent (")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .is_some_and(codex_elapsed)
+}
+
+/// Whether `cells` is what follows the piped labels of a running Persistent turn:
+/// the 0.180.0 cell and, after ` | `, the warnings. Pipes go with that cell and
+/// no other (`∞ Persistent (11s) | ⚠ …` and `Persistent (11s) · ⚠ …` were
+/// never drawn).
+fn codex_piped_cells(cells: &str) -> bool {
+    let (cell, warning) = match cells.split_once(" | ⚠ ") {
+        Some((cell, warning)) => (cell, Some(warning)),
+        None => (cells, None),
+    };
+    codex_running_cell(cell) && warning.is_none_or(codex_warning)
 }
 
 /// The cells on the right of a footer row without the warning, which codex
@@ -1541,11 +1574,16 @@ fn codex_warning(text: &str) -> bool {
 /// (a goal, Plan mode, a side view, the IDE context) beside the queue hint,
 /// where [`codex_staged`] would refuse it after the paste.
 fn codex_empty_row(last: &str, cell: bool) -> bool {
-    let Some(rest) = last.strip_prefix("  ").and_then(|row| {
-        CODEX_EMPTY_LABELS
-            .iter()
-            .find_map(|labels| row.strip_prefix(labels))
-    }) else {
+    let Some(row) = last.strip_prefix("  ") else {
+        return false;
+    };
+    if let Some(rest) = row.strip_prefix(CODEX_PIPED_LABELS).filter(|_| cell) {
+        return rest.starts_with(' ') && codex_piped_cells(rest.trim_start());
+    }
+    let Some(rest) = CODEX_EMPTY_LABELS
+        .iter()
+        .find_map(|labels| row.strip_prefix(labels))
+    else {
         return false;
     };
     (rest.is_empty() || rest.starts_with(' '))
@@ -1587,7 +1625,7 @@ pub(crate) fn codex_staged(capture: &str, rule: PersistentFooter) -> Option<Stag
     let (last, head) = footer.split_last()?;
     let last = last.trim_start();
     let staged = if cell {
-        codex_persistent_cell(last)
+        codex_persistent_cell(last) || codex_running_cell(last)
     } else {
         last == CODEX_QUEUE_HINT
     };
@@ -2490,14 +2528,45 @@ fn codex_drawn(row: &str) -> String {
 /// The footer's `<model> <effort>[ <tier>] · <rest>` split into model, effort and
 /// rest. The tier word is read only from [`CODEX_TIERS`] and carries no meaning
 /// here: a Fast-mode footer classifies and names its model and effort exactly as
-/// the standard tier's footer does.
+/// the standard tier's footer does. The model is one word as drawn, or, from
+/// codex 0.180.0, a [`CODEX_MODELS`] id drawn with a space in place of a hyphen
+/// ([`codex_spaced_model`]), which then reads as the id itself.
 fn codex_footer_parts(line: &str) -> Option<(&str, &str, &str)> {
     let (model_effort, path) = line.split_once(" · ")?;
-    let mut words = model_effort.split_whitespace();
-    let model = words.next()?;
+    let (model, rest) = codex_spaced_model(model_effort).unwrap_or_else(|| {
+        let text = model_effort.trim_start();
+        text.split_once(char::is_whitespace).unwrap_or((text, ""))
+    });
+    let mut words = rest.split_whitespace();
     let effort = words.next()?;
     let tier_known = words.next().is_none_or(|tier| CODEX_TIERS.contains(&tier));
     (tier_known && words.next().is_none() && !path.is_empty()).then_some((model, effort, path))
+}
+
+/// The [`CODEX_MODELS`] id that `text` starts with when it draws the model name
+/// with a space where the id has a hyphen, and what follows the name. codex
+/// 0.180.0 draws `GPT-6.2 Sol high`, where 0.179.0 drew `GPT-6.2-Sol high`
+/// (fixtures `codex-*-0.180.0-*.esc`). The name is read only as the WHOLE of one
+/// listed id: each hyphen of the id may be drawn as a hyphen or as a single space,
+/// ASCII case is ignored, at least one space is drawn and a space follows the name.
+/// A name drawn with hyphens only is left to [`codex_footer_parts`]'s one-word
+/// read, which names no model that is not listed but still proves its frame. A
+/// spaced name that is not a whole listed id (`GPT-9 Foo`, `GPT-6.2 Sol-x`) is left
+/// to the same read, which takes its second word for the effort and rejects it.
+fn codex_spaced_model(text: &str) -> Option<(&'static str, &str)> {
+    let text = text.trim_start();
+    CODEX_MODELS.iter().find_map(|id| {
+        let drawn = text.get(..id.len())?;
+        let rest = text.get(id.len()..)?;
+        let same = id.bytes().zip(drawn.bytes()).all(|(want, got)| {
+            if want == b'-' {
+                matches!(got, b'-' | b' ')
+            } else {
+                want == got.to_ascii_lowercase()
+            }
+        });
+        (same && drawn.contains(' ') && rest.starts_with(' ')).then_some((*id, rest))
+    })
 }
 
 /// The service-tier words codex draws after the effort in its footer, as drawn
@@ -2516,7 +2585,9 @@ const CODEX_TIERS: [&str; 1] = ["fast"];
 /// ASCII case and read as THIS list's spelling, never as drawn. `gpt-6.2-sol` was
 /// measured in a codex 0.172 pane; `gpt-6.2-astra` comes from the client catalog alone;
 /// `gpt-6.3-astra` was measured in a codex 0.177.4 pane, which launched it with `-m`
-/// (fixtures `codex-{idle,busy}-fast-wrapped-0.177.4-80x23.esc`).
+/// (fixtures `codex-{idle,busy}-fast-wrapped-0.177.4-80x23.esc`). codex 0.180.0
+/// draws a listed model with a space for a hyphen (`GPT-6.2 Sol`, `GPT-6.3 Astra`,
+/// fixtures `codex-*-0.180.0-*.esc`), which [`codex_spaced_model`] reads as the id.
 const CODEX_MODELS: [&str; 11] = [
     "gpt-5.6-luna",
     "gpt-5.6-sol",
@@ -7483,6 +7554,983 @@ mod tests {
                 .unwrap_or_default()
                 .to_owned();
             assert_eq!(codex_staged(&open), None, "no lower rule");
+        }
+    }
+
+    /// codex 0.180.0 draws the footer's model with a space where 0.179.0 drew a
+    /// hyphen: `GPT-6.2 Sol high · <path>`, was `GPT-6.2-Sol high · <path>`. The
+    /// `ae refresh` probe on a real login found it (2026-12-23), and the frames
+    /// here are real captures of the 0.180.0 binary against a stub provider. The
+    /// model is read from the closed list alone, a drawn space standing for the
+    /// hyphen of the id, so every older form reads as it always did.
+    /// Provenance: tests/fixtures/codex-composer/README.md.
+    mod spaced_model {
+        use super::super::{
+            CODEX_MODELS, HarnessIdentity, HarnessState, PersistentFooter, Release, Staged,
+            classify, classify_seat, codex_footer_parts, codex_running_empty, codex_staged,
+            current_identity, has_human_draft, observed_identity, parse_codex_identity, read_frame,
+            read_frame_seat,
+        };
+        use crate::tool::ToolKind;
+
+        /// A measured frame as `capture-pane -e` prints it.
+        macro_rules! styled {
+            ($name:literal) => {
+                include_str!(concat!(
+                    "../../tests/fixtures/codex-composer/",
+                    $name,
+                    ".esc"
+                ))
+            };
+        }
+
+        /// A measured frame as `capture-pane -p` prints it.
+        macro_rules! frame {
+            ($name:literal) => {
+                crate::sgr::plain_text(styled!($name))
+            };
+        }
+
+        /// How codex 0.180.0 draws each listed model: the catalog's display name,
+        /// a space where the id has its last hyphen. `GPT-6.2 Sol` and
+        /// `GPT-6.3 Astra` were measured, the others follow the same rule.
+        const DRAWN: [(&str, &str); 11] = [
+            ("GPT-5.6 Luna", "gpt-5.6-luna"),
+            ("GPT-5.6 Sol", "gpt-5.6-sol"),
+            ("GPT-5.6 Terra", "gpt-5.6-terra"),
+            ("GPT-6 Astra", "gpt-6-astra"),
+            ("GPT-6 Luna", "gpt-6-luna"),
+            ("GPT-6 Sol", "gpt-6-sol"),
+            ("GPT-6.1 Sol", "gpt-6.1-sol"),
+            ("GPT-6.1 Terra", "gpt-6.1-terra"),
+            ("GPT-6.2 Astra", "gpt-6.2-astra"),
+            ("GPT-6.2 Sol", "gpt-6.2-sol"),
+            ("GPT-6.3 Astra", "gpt-6.3-astra"),
+        ];
+
+        const RULES: [PersistentFooter; 2] = [PersistentFooter::Plain, PersistentFooter::Cell];
+
+        fn named(model: &str, effort: Option<&str>) -> HarnessIdentity {
+            HarnessIdentity {
+                model: Some(model.to_owned()),
+                effort: effort.map(str::to_owned),
+            }
+        }
+
+        /// Every reader of the footer, on one capture.
+        #[derive(Debug, PartialEq)]
+        struct Readings {
+            frame: Option<(HarnessState, Option<String>)>,
+            seat: HarnessState,
+            draft: bool,
+            current: HarnessIdentity,
+            observed: HarnessIdentity,
+            staged: [Option<Staged>; 2],
+            running_empty: [bool; 2],
+        }
+
+        fn readings(capture: &str) -> Readings {
+            Readings {
+                frame: read_frame(capture, ToolKind::Codex)
+                    .map(|frame| (frame.state, frame.current)),
+                seat: classify_seat(capture, ToolKind::Codex, &Release::Unproven),
+                draft: has_human_draft(capture, ToolKind::Codex),
+                current: current_identity(capture, ToolKind::Codex),
+                observed: observed_identity(capture, ToolKind::Codex),
+                staged: RULES.map(|rule| codex_staged(capture, rule)),
+                running_empty: RULES.map(|rule| codex_running_empty(capture, rule)),
+            }
+        }
+
+        /// `capture` with every listed model in it drawn with a hyphen, as
+        /// codex 0.179.0 and before drew it.
+        fn hyphened(capture: &str) -> String {
+            DRAWN.iter().fold(capture.to_owned(), |text, (drawn, _)| {
+                text.replace(
+                    &format!("{drawn} "),
+                    &format!("{} ", drawn.replace(' ', "-")),
+                )
+            })
+        }
+
+        /// `capture` with every listed model in it drawn with a space.
+        fn spaced(capture: &str) -> String {
+            DRAWN.iter().fold(capture.to_owned(), |text, (drawn, _)| {
+                text.replace(
+                    &format!("{} ", drawn.replace(' ', "-")),
+                    &format!("{drawn} "),
+                )
+            })
+        }
+
+        /// A ruled empty box over a footer head, the pane 80 columns wide.
+        fn screen(head: &str) -> String {
+            let rule = "─".repeat(80);
+            format!("• Done.\n\n{rule}\n› Ask Codex to do anything\n{rule}\n  {head} · ~/work\n")
+        }
+
+        /// One measured 0.180.0 frame: its footer draws the spaced model, every
+        /// reader reads its state, row, model and effort, and every reader answers
+        /// as it does for the same frame drawn with the hyphen of 0.179.0.
+        fn reads_as_the_hyphen_footer_did(
+            name: &str,
+            capture: &str,
+            footer: &str,
+            state: HarnessState,
+            current: Option<&str>,
+            want: &HarnessIdentity,
+        ) {
+            assert!(
+                capture.contains(footer),
+                "{name}: the fixture draws the spaced model"
+            );
+            let read = read_frame(capture, ToolKind::Codex);
+            assert_eq!(
+                read.as_ref().map(|frame| frame.state),
+                Some(state),
+                "{name}"
+            );
+            if let Some(current) = current {
+                assert_eq!(
+                    read.and_then(|frame| frame.current).as_deref(),
+                    Some(current),
+                    "{name}: the row the verdict is judged by"
+                );
+            }
+            assert_eq!(
+                classify_seat(capture, ToolKind::Codex, &Release::Unproven),
+                state,
+                "{name}"
+            );
+            assert!(!has_human_draft(capture, ToolKind::Codex), "{name}");
+            for got in [
+                current_identity(capture, ToolKind::Codex),
+                observed_identity(capture, ToolKind::Codex),
+            ] {
+                assert_eq!(&got, want, "{name}");
+            }
+            let twin = hyphened(capture);
+            assert_ne!(twin, capture, "{name}: the twin draws the hyphen");
+            assert_eq!(readings(capture), readings(&twin), "{name}");
+        }
+
+        #[test]
+        fn the_measured_0_180_0_sol_frames_read_state_model_and_effort_as_the_hyphen_footer_did() {
+            let sol_high = named("gpt-6.2-sol", Some("high"));
+            let working = "• Working (11s • esc to interrupt)";
+            let footer = "GPT-6.2 Sol high · ";
+            for (name, capture, state, current) in [
+                (
+                    "idle 199x39",
+                    frame!("codex-idle-0.180.0-199x39"),
+                    HarnessState::Idle,
+                    None,
+                ),
+                (
+                    "busy 199x39",
+                    frame!("codex-busy-0.180.0-199x39"),
+                    HarnessState::Busy,
+                    Some(working),
+                ),
+                (
+                    "idle, the footer over two rows",
+                    frame!("codex-idle-wrapped-0.180.0-80x23"),
+                    HarnessState::Idle,
+                    None,
+                ),
+                (
+                    "busy, the footer over two rows",
+                    frame!("codex-busy-wrapped-0.180.0-80x23"),
+                    HarnessState::Busy,
+                    Some(working),
+                ),
+                (
+                    "a turn over an empty box 80x30",
+                    frame!("codex-working-0.180.0-80x30"),
+                    HarnessState::Busy,
+                    Some("• Working (10s • esc to interrupt)"),
+                ),
+            ] {
+                reads_as_the_hyphen_footer_did(name, &capture, footer, state, current, &sol_high);
+            }
+        }
+
+        #[test]
+        fn the_measured_0_180_0_astra_frames_read_state_model_and_effort_as_the_hyphen_footer_did()
+        {
+            let working = "• Working (11s • esc to interrupt)";
+            let fast = "GPT-6.3 Astra medium fast · ";
+            let mode = "GPT-6.3 Astra persistent fast · ";
+            let medium = named("gpt-6.3-astra", Some("medium"));
+            for (name, capture, footer, state, current, want) in [
+                (
+                    "idle, Fast mode, over two rows",
+                    frame!("codex-idle-fast-wrapped-0.180.0-80x23"),
+                    fast,
+                    HarnessState::Idle,
+                    None,
+                    medium.clone(),
+                ),
+                (
+                    "busy, Fast mode, over two rows",
+                    frame!("codex-busy-fast-wrapped-0.180.0-80x23"),
+                    fast,
+                    HarnessState::Busy,
+                    Some(working),
+                    medium,
+                ),
+                (
+                    "busy, Persistent and Fast mode",
+                    frame!("codex-busy-persistent-fast-0.180.0-199x39"),
+                    mode,
+                    HarnessState::Busy,
+                    Some(working),
+                    // The mode word stands where an effort stands: no effort.
+                    named("gpt-6.3-astra", None),
+                ),
+            ] {
+                reads_as_the_hyphen_footer_did(name, &capture, footer, state, current, &want);
+            }
+        }
+
+        #[test]
+        fn every_listed_model_reads_by_its_drawn_spelling_as_the_id_the_harness_takes() {
+            let mut listed = CODEX_MODELS.to_vec();
+            listed.sort_unstable();
+            let mut drawn: Vec<&str> = DRAWN.iter().map(|(_, id)| *id).collect();
+            drawn.sort_unstable();
+            assert_eq!(
+                drawn, listed,
+                "a listed model needs its drawn spelling here"
+            );
+            for (spelling, id) in DRAWN {
+                for name in [
+                    spelling.to_owned(),
+                    spelling.to_ascii_lowercase(),
+                    spelling.to_ascii_uppercase(),
+                    spelling.replace(' ', "-"),
+                ] {
+                    for footer in [
+                        format!("{name} high · ~/work · main"),
+                        format!("{name} high fast · ~/work · main"),
+                    ] {
+                        assert_eq!(
+                            parse_codex_identity(&footer),
+                            named(id, Some("high")),
+                            "{footer}"
+                        );
+                    }
+                }
+            }
+            // A space for every hyphen reads too: the name is joined with
+            // hyphens and matched whole. No capture draws it.
+            assert_eq!(
+                parse_codex_identity("GPT 6.2 Sol high · ~/work"),
+                named("gpt-6.2-sol", Some("high"))
+            );
+        }
+
+        #[test]
+        fn a_spaced_footer_proves_a_frame_idle_exactly_as_the_hyphen_footer_does() {
+            let sol_high = named("gpt-6.2-sol", Some("high"));
+            for head in [
+                "GPT-6.2 Sol high",
+                "GPT-6.2 Sol high fast",
+                "gpt-6.2 sol high",
+                "GPT-6.2 SOL high",
+                "GPT-6.2-Sol high",
+            ] {
+                let capture = screen(head);
+                assert_eq!(
+                    read_frame(&capture, ToolKind::Codex).map(|frame| frame.state),
+                    Some(HarnessState::Idle),
+                    "{head}"
+                );
+                assert_eq!(
+                    current_identity(&capture, ToolKind::Codex),
+                    sol_high,
+                    "{head}"
+                );
+                assert_eq!(
+                    observed_identity(&capture, ToolKind::Codex),
+                    sol_high,
+                    "{head}"
+                );
+            }
+            // Where the model is read and no effort is, the frame stays unread,
+            // as it does with the hyphen.
+            for head in ["GPT-6.2 Sol fast", "GPT-6.2 Sol turbo", "GPT-6.2 Sol Fast"] {
+                let capture = screen(head);
+                assert_eq!(read_frame(&capture, ToolKind::Codex), None, "{head}");
+                assert_eq!(
+                    current_identity(&capture, ToolKind::Codex),
+                    named("gpt-6.2-sol", None),
+                    "{head}"
+                );
+                assert_eq!(
+                    readings(&capture),
+                    readings(&hyphened(&capture)),
+                    "{head}: as with the hyphen"
+                );
+            }
+        }
+
+        #[test]
+        fn a_spaced_name_that_is_not_a_whole_listed_id_leaves_the_footer_unread() {
+            for head in [
+                // No model of the list.
+                "GPT-9 Foo high",
+                "GPT-9 Foo fast",
+                "GPT-9 Foo medium fast",
+                // A listed id with something more or less in it.
+                "GPT-6.2 Sol-x high",
+                "GPT-6.2 Solar high",
+                "GPT-6.2 Sol2 high",
+                "GPT-6.2 So high",
+                "GPT-6 2 Sol high",
+                "GPT-6.2  Sol high",
+                // The tier word is read from the closed list, spaced or not.
+                "GPT-6.2 Sol high turbo",
+                "GPT-6.2 Sol high Fast",
+                "GPT-6.2 Sol high fast fast",
+                "GPT-6.2 Sol medium fast turbo",
+                // No effort at all.
+                "GPT-6.2 Sol",
+            ] {
+                let capture = screen(head);
+                assert_eq!(read_frame(&capture, ToolKind::Codex), None, "{head}");
+                assert_eq!(
+                    classify(&capture, ToolKind::Codex),
+                    HarnessState::Unknown,
+                    "{head}"
+                );
+                assert_eq!(
+                    readings(&capture).current,
+                    HarnessIdentity::default(),
+                    "{head}"
+                );
+                assert_eq!(
+                    readings(&capture).observed,
+                    HarnessIdentity::default(),
+                    "{head}"
+                );
+            }
+            // The hyphen form of an unlisted id still proves its frame, and names
+            // no model: the read of every release before 0.180.0.
+            let hyphen = screen("GPT-9-Foo high");
+            assert_eq!(
+                read_frame(&hyphen, ToolKind::Codex).map(|frame| frame.state),
+                Some(HarnessState::Idle)
+            );
+            assert_eq!(
+                current_identity(&hyphen, ToolKind::Codex),
+                HarnessIdentity {
+                    model: None,
+                    effort: Some("high".to_owned())
+                }
+            );
+        }
+
+        #[test]
+        fn every_measured_hyphen_frame_reads_the_same_with_its_model_drawn_with_a_space() {
+            for (name, capture) in [
+                ("0.174.0 idle 80x30", frame!("codex-idle-0.174.0-80x30")),
+                ("0.174.0 idle 88x30", frame!("codex-idle-0.174.0-88x30")),
+                ("0.174.0 idle 52x30", frame!("codex-idle-0.174.0-52x30")),
+                ("0.174.0 idle 30x30", frame!("codex-idle-0.174.0-30x30")),
+                ("0.174.0 working", frame!("codex-working-0.174.0-80x30")),
+                ("0.174.0 chip", frame!("codex-working-draft-0.174.0-80x30")),
+                ("0.177.4 idle", frame!("codex-idle-fast-0.177.4-199x39")),
+                ("0.177.4 busy", frame!("codex-busy-fast-0.177.4-199x39")),
+                (
+                    "0.177.4 idle, wrapped",
+                    frame!("codex-idle-fast-wrapped-0.177.4-80x23"),
+                ),
+                (
+                    "0.177.4 busy, wrapped",
+                    frame!("codex-busy-fast-wrapped-0.177.4-80x23"),
+                ),
+                (
+                    "0.177.4 compacting",
+                    frame!("codex-busy-persistent-fast-0.177.4-199x39"),
+                ),
+                (
+                    "0.177.4 staged draft",
+                    frame!("codex-working-draft-framed-0.177.4-80x30"),
+                ),
+                (
+                    "0.177.4 ended turn",
+                    frame!("codex-idle-draft-framed-0.177.4-80x30"),
+                ),
+                (
+                    "0.178.0 staged draft",
+                    frame!("codex-working-draft-framed-0.178.0-80x30"),
+                ),
+                ("0.178.0 empty box", frame!("codex-working-0.178.0-80x30")),
+                (
+                    "0.178.0 persistent draft",
+                    frame!("codex-working-draft-framed-persistent-fast-0.178.0-199x39"),
+                ),
+                (
+                    "0.178.0 persistent empty box",
+                    frame!("codex-working-persistent-fast-0.178.0-199x39"),
+                ),
+                (
+                    "0.178.0 persistent ended turn",
+                    frame!("codex-idle-draft-framed-persistent-0.178.0-199x39"),
+                ),
+                (
+                    "0.178.0 sleeping",
+                    frame!("codex-sleeping-persistent-0.178.0-199x39"),
+                ),
+            ] {
+                let twin = spaced(&capture);
+                assert_ne!(
+                    twin, capture,
+                    "{name}: it draws a listed model with a hyphen"
+                );
+                assert_eq!(readings(&twin), readings(&capture), "{name}");
+            }
+        }
+
+        #[test]
+        fn a_staged_draft_and_an_empty_box_read_under_a_spaced_footer() {
+            let working = Some(Staged::Working);
+            let ended = Some(Staged::Idle);
+            for (name, capture, staged, running_empty) in [
+                (
+                    "a draft over a running turn",
+                    frame!("codex-working-draft-framed-0.180.0-80x30"),
+                    [working, working],
+                    [false, false],
+                ),
+                (
+                    "a draft after the turn ended",
+                    frame!("codex-idle-draft-framed-0.180.0-80x30"),
+                    [ended, ended],
+                    [false, false],
+                ),
+                (
+                    "a running turn over an empty box",
+                    frame!("codex-working-0.180.0-80x30"),
+                    [None, None],
+                    [true, true],
+                ),
+                (
+                    "a Persistent draft, the cell on the last row",
+                    frame!("codex-working-draft-framed-persistent-fast-0.180.0-199x39"),
+                    [None, working],
+                    [false, false],
+                ),
+                (
+                    "a Persistent turn over an empty box",
+                    frame!("codex-busy-persistent-fast-0.180.0-199x39"),
+                    [None, None],
+                    [false, true],
+                ),
+                (
+                    "a Persistent draft after the turn ended",
+                    frame!("codex-idle-draft-framed-persistent-fast-0.180.0-199x39"),
+                    [None, ended],
+                    [false, false],
+                ),
+            ] {
+                assert_eq!(
+                    RULES.map(|rule| codex_staged(&capture, rule)),
+                    staged,
+                    "{name}"
+                );
+                assert_eq!(
+                    RULES.map(|rule| codex_running_empty(&capture, rule)),
+                    running_empty,
+                    "{name}"
+                );
+            }
+            // The cell stands for a running turn only where the footer names the
+            // mode, which the spaced footer must give.
+            let draft = frame!("codex-working-draft-framed-persistent-fast-0.180.0-199x39");
+            let medium = draft.replacen("persistent fast", "medium fast", 1);
+            assert_ne!(medium, draft, "SETUP: the mode in the head");
+            assert_eq!(codex_staged(&medium, PersistentFooter::Cell), None);
+        }
+
+        /// `capture` with its last row replaced by `row`.
+        fn with_last_row(capture: &str, row: &str) -> String {
+            let body = capture.trim_end_matches('\n');
+            let (head, _) = body.rsplit_once('\n').expect("a last row");
+            format!("{head}\n{row}\n")
+        }
+
+        /// The running Persistent cell as codex 0.180.0 draws it on the draft row
+        /// is `Persistent (11s)`; the glyph of 0.179.0 and 0.178.0 reads too. The
+        /// SYNTHETIC rows change the cell of the measured frame.
+        #[test]
+        fn only_a_measured_running_persistent_cell_stands_for_a_staged_draft() {
+            let draft = frame!("codex-working-draft-framed-persistent-fast-0.180.0-199x39");
+            let measured = draft.trim_end().lines().last().expect("a last row");
+            assert_eq!(
+                measured.trim(),
+                "Persistent (11s)",
+                "SETUP: the measured cell"
+            );
+            for (cell, reads) in [
+                ("Persistent (11s)", true),
+                ("Persistent (59s)", true),
+                ("Persistent (1m 05s)", true),
+                ("Persistent (1h 02m 05s)", true),
+                ("∞ Persistent (11s)", true),
+                ("∞ Sleeping", true),
+                ("Persistent", false),
+                ("Persistent ()", false),
+                ("Persistent (soon)", false),
+                ("Persistent (11s", false),
+                ("Persistent 11s", false),
+                ("persistent (11s)", false),
+                ("x Persistent (11s)", false),
+                ("∞∞ Persistent (11s)", false),
+                ("∞  Persistent (11s)", false),
+                ("| Persistent (11s)", false),
+                ("Persistent (11s) x", false),
+                ("Persistent (11s) | ⚠ 2 warnings · f2 to view", false),
+                ("Persistent (11s) · ⚠ 2 warnings · f2 to view", false),
+                ("Sleeping", false),
+                ("Pursuing goal (11s)", false),
+            ] {
+                let row = with_last_row(&draft, &format!("{cell:>199}"));
+                assert_eq!(
+                    codex_staged(&row, PersistentFooter::Cell),
+                    reads.then_some(Staged::Working),
+                    "{cell}"
+                );
+                assert_eq!(codex_staged(&row, PersistentFooter::Plain), None, "{cell}");
+            }
+        }
+
+        /// The labels of a running Persistent turn's last row over an empty box,
+        /// as 0.180.0 (pipes) and 0.178.0 (middots) draw them, and the warnings.
+        const PIPE: &str = "← for agents | ? for shortcuts";
+        const DOT: &str = "← for agents · ? for shortcuts";
+        const WARN: &str = "⚠ 2 warnings · f2 to view";
+
+        /// Whether a codex that draws its footer with the cell reads `labels` and
+        /// `cells` (`{w}` is the warnings cell) as a running turn over an empty
+        /// box, in the last row of the measured 0.180.0 frame.
+        fn running_row_reads(labels: &str, cells: &str) -> bool {
+            let empty = frame!("codex-busy-persistent-fast-0.180.0-199x39");
+            let row = format!("  {labels}    {}", cells.replace("{w}", WARN));
+            let row = with_last_row(&empty, &row);
+            assert!(
+                !codex_running_empty(&row, PersistentFooter::Plain),
+                "{cells}"
+            );
+            codex_running_empty(&row, PersistentFooter::Cell)
+        }
+
+        /// The last row of a running Persistent turn over an empty box comes in
+        /// two measured styles: 0.180.0 draws pipes and no glyph
+        /// (`codex-busy-persistent-fast-0.180.0-199x39`), 0.178.0 middots and the
+        /// glyph (`codex-working-persistent-fast-0.178.0-199x39`). The SYNTHETIC
+        /// rows rebuild the measured row from its parts.
+        #[test]
+        fn the_running_row_over_an_empty_box_reads_in_the_two_measured_styles() {
+            let empty = frame!("codex-busy-persistent-fast-0.180.0-199x39");
+            let measured = empty.trim_end().lines().last().expect("a last row");
+            assert_eq!(
+                measured.split_whitespace().collect::<Vec<_>>().join(" "),
+                format!("{PIPE} Persistent (11s) | {WARN}"),
+                "SETUP: the measured row"
+            );
+            for (why, labels, cells) in [
+                ("0.180.0", PIPE, "Persistent (11s) | {w}"),
+                (
+                    "0.180.0, one warning",
+                    PIPE,
+                    "Persistent (11s) | ⚠ 1 warning · f2 to view",
+                ),
+                ("0.180.0, no warning", PIPE, "Persistent (11s)"),
+                ("0.180.0, an hour", PIPE, "Persistent (1h 02m 05s) | {w}"),
+                ("0.178.0", DOT, "∞ Persistent (11s) · {w}"),
+                ("0.178.0, no warning", DOT, "∞ Persistent (11s)"),
+                ("0.178.0, asleep", DOT, "∞ Sleeping · {w}"),
+            ] {
+                assert!(running_row_reads(labels, cells), "{why}");
+            }
+        }
+
+        /// A mix of the two styles, another lead, a timer that is missing or does
+        /// not parse, and another cell stay unread.
+        #[test]
+        fn a_running_row_in_no_measured_style_stays_unread() {
+            for (why, labels, cells) in [
+                ("pipes with the glyph", PIPE, "∞ Persistent (11s) | {w}"),
+                (
+                    "pipe labels, middot warnings",
+                    PIPE,
+                    "Persistent (11s) · {w}",
+                ),
+                (
+                    "pipe labels, glyph, middot",
+                    PIPE,
+                    "∞ Persistent (11s) · {w}",
+                ),
+                (
+                    "middot labels, pipe warnings",
+                    DOT,
+                    "∞ Persistent (11s) | {w}",
+                ),
+                ("middot labels, no glyph", DOT, "Persistent (11s) · {w}"),
+                (
+                    "middot labels, no glyph, pipe",
+                    DOT,
+                    "Persistent (11s) | {w}",
+                ),
+                (
+                    "middot labels, no glyph, no warning",
+                    DOT,
+                    "Persistent (11s)",
+                ),
+                ("no cell", PIPE, "{w}"),
+                ("no cell, a pipe", PIPE, "| {w}"),
+                ("a cell with no timer", PIPE, "Persistent | {w}"),
+                ("a timer that is no time", PIPE, "Persistent (soon) | {w}"),
+                ("an empty timer", PIPE, "Persistent () | {w}"),
+                ("an open timer", PIPE, "Persistent (11s | {w}"),
+                ("another lead", PIPE, "x Persistent (11s) | {w}"),
+                ("another glyph", PIPE, "∞∞ Persistent (11s) | {w}"),
+                ("a pipe and no warning", PIPE, "Persistent (11s) |"),
+                (
+                    "a pipe and an unknown warning",
+                    PIPE,
+                    "Persistent (11s) | ⚠ 2 gremlins",
+                ),
+                (
+                    "a pipe and a clipped warning",
+                    PIPE,
+                    "Persistent (11s) | ⚠ 2 warnings",
+                ),
+                (
+                    "another cell first",
+                    PIPE,
+                    "Plan mode | Persistent (11s) | {w}",
+                ),
+                ("another cell", PIPE, "Plan mode | {w}"),
+                (
+                    "a double space in the labels",
+                    "← for agents  | ? for shortcuts",
+                    "Persistent (11s) | {w}",
+                ),
+                (
+                    "the first label alone",
+                    "← for agents |",
+                    "Persistent (11s) | {w}",
+                ),
+                (
+                    "the second label alone",
+                    "? for shortcuts",
+                    "Persistent (11s) | {w}",
+                ),
+                (
+                    "a third label",
+                    "← for agents | ? for shortcuts | x",
+                    "Persistent (11s) | {w}",
+                ),
+            ] {
+                assert!(!running_row_reads(labels, cells), "{why}: {cells}");
+            }
+        }
+
+        /// A plain-text frame of an older release, from
+        /// tests/fixtures/harness-state/.
+        macro_rules! legacy {
+            ($name:literal) => {
+                include_str!(concat!(
+                    "../../tests/fixtures/harness-state/",
+                    $name,
+                    ".txt"
+                ))
+            };
+        }
+
+        /// What a seat whose start proved codex 0.180.0 reads of `capture`:
+        /// the frame, where the blank-row composer at rest reads Idle.
+        fn proven(capture: &str) -> Option<(HarnessState, Option<String>)> {
+            let release = Release::Current("0.180.0".to_owned());
+            read_frame_seat(capture, ToolKind::Codex, &release)
+                .map(|frame| (frame.state, frame.current))
+        }
+
+        /// SYNTHETIC twins: each frame below was measured with a hyphen by an
+        /// older release, and its model is redrawn with a space. The blank-row
+        /// and hinted frames read through `codex_hinted_cut` and the proven
+        /// release, not through the ruled box of the 0.180.0 captures.
+        #[test]
+        fn the_measured_blank_row_frames_read_the_same_with_a_spaced_model() {
+            let sol_high = named("gpt-6.2-sol", Some("high"));
+            let busy = |hint: &str| Some((HarnessState::Busy, Some(hint.to_owned())));
+            let idle = || Some((HarnessState::Idle, None));
+            let agents = "← for agents · esc to interrupt";
+            for (name, capture, unproven, release) in [
+                (
+                    "0.174.0 stream, 80 wide",
+                    legacy!("codex-stream-blank-0.174.0-80w"),
+                    busy(agents),
+                    busy(agents),
+                ),
+                (
+                    "0.174.0 stream, 28 wide",
+                    legacy!("codex-stream-blank-0.174.0-28w"),
+                    busy("esc to interrupt"),
+                    busy("esc to interrupt"),
+                ),
+                (
+                    "0.174.0 stream under the ruled box, 80 wide",
+                    legacy!("codex-stream-ruled-0.174.0-80w"),
+                    busy(agents),
+                    busy(agents),
+                ),
+                (
+                    "0.174.0 stream under the ruled box, 28 wide",
+                    legacy!("codex-stream-ruled-0.174.0-28w"),
+                    busy("esc to interrupt"),
+                    busy("esc to interrupt"),
+                ),
+                (
+                    "0.174.0 composer at rest",
+                    legacy!("codex-idle-blank-0.174.0-80w"),
+                    None,
+                    idle(),
+                ),
+                (
+                    "0.174.0 composer at rest, warning cell",
+                    legacy!("codex-idle-blank-warning-0.174.0-80w"),
+                    None,
+                    idle(),
+                ),
+            ] {
+                let twin = spaced(capture);
+                assert_ne!(
+                    twin, capture,
+                    "{name}: it draws a listed model with a hyphen"
+                );
+                assert_eq!(readings(&twin).frame, unproven, "{name}: unproven");
+                assert_eq!(proven(&twin), release, "{name}: a seat proven at 0.180.0");
+                if unproven.is_some() {
+                    assert_eq!(readings(&twin).current, sol_high, "{name}");
+                }
+            }
+        }
+
+        /// SYNTHETIC twins of the other measured frames of those layouts.
+        #[test]
+        fn every_other_measured_hinted_frame_reads_the_same_with_a_spaced_model() {
+            for (name, capture) in [
+                ("0.173.0 stream", legacy!("codex-stream-blank-0.173.0-80w")),
+                (
+                    "0.173.0 padded, at rest",
+                    legacy!("codex-idle-blank-padded-0.173.0-100w"),
+                ),
+                (
+                    "0.174.0 at rest, 28 wide",
+                    legacy!("codex-idle-blank-0.174.0-28w"),
+                ),
+                (
+                    "0.174.0 working",
+                    legacy!("codex-working-blank-0.174.0-80w"),
+                ),
+                (
+                    "0.174.0 reasoning heading",
+                    legacy!("codex-reasoning-blank-0.174.0-80w"),
+                ),
+                ("0.174.0 queued", legacy!("codex-queued-blank-0.174.0-80w")),
+                (
+                    "0.174.0 steer pending",
+                    legacy!("codex-steer-pending-blank-0.174.0-80w"),
+                ),
+                (
+                    "0.174.0 startup",
+                    legacy!("codex-startup-mcp-blank-0.174.0-80w"),
+                ),
+                ("0.159.2 idle", legacy!("codex-idle-hint-0.159.2")),
+                (
+                    "0.159.2 working",
+                    legacy!("codex-working-hint-0.159.2-215w"),
+                ),
+                ("0.172 idle, 80 wide", super::WRAPPED_IDLE_WIDE),
+                ("0.172 idle, 44 wide", super::WRAPPED_IDLE_NARROW),
+                ("0.172 working", super::WRAPPED_WORKING),
+                ("0.172 waiting", super::WRAPPED_WAITING),
+            ] {
+                let twin = spaced(capture);
+                assert_ne!(
+                    twin, capture,
+                    "{name}: it draws a listed model with a hyphen"
+                );
+                assert_eq!(
+                    (readings(&twin), proven(&twin)),
+                    (readings(capture), proven(capture)),
+                    "{name}"
+                );
+            }
+        }
+
+        /// The 0.172 wrapped captures name their model and prove no state; so do
+        /// their spaced twins.
+        #[test]
+        fn the_wrapped_0_172_frames_with_a_spaced_model_name_it_and_prove_no_state() {
+            let sol_high = named("gpt-6.2-sol", Some("high"));
+            for (name, capture) in [
+                ("idle, 80 wide", super::WRAPPED_IDLE_WIDE),
+                ("idle, 44 wide", super::WRAPPED_IDLE_NARROW),
+                ("working", super::WRAPPED_WORKING),
+                ("waiting", super::WRAPPED_WAITING),
+            ] {
+                let twin = spaced(capture);
+                assert_eq!(classify(&twin, ToolKind::Codex), HarnessState::Unknown);
+                assert!(!has_human_draft(&twin, ToolKind::Codex), "{name}");
+                let read = readings(&twin);
+                assert_eq!(
+                    (&read.current, &read.observed),
+                    (&sol_high, &sol_high),
+                    "{name}"
+                );
+            }
+        }
+
+        /// A second footer-shaped row, above the composer or where the wrapped
+        /// footer continues, cuts nothing: it is the same rule for a spaced name
+        /// as for a hyphenated one.
+        #[test]
+        fn a_second_spaced_footer_or_a_broken_spaced_name_leaves_the_hinted_frame_unread() {
+            let wrap = spaced(super::WRAPPED_IDLE_WIDE);
+            assert_ne!(wrap, super::WRAPPED_IDLE_WIDE, "SETUP: the model is spaced");
+            let sol_high = named("gpt-6.2-sol", Some("high"));
+            assert_eq!(
+                current_identity(&wrap, ToolKind::Codex),
+                sol_high,
+                "control"
+            );
+            assert_eq!(
+                observed_identity(&wrap, ToolKind::Codex),
+                sol_high,
+                "control"
+            );
+            for (why, capture) in [
+                (
+                    "another footer in the transcript",
+                    format!("  GPT-6 Sol high · ~/other\n\n{wrap}"),
+                ),
+                (
+                    "another footer where a continuation belongs",
+                    wrap.replace("  0% left", "  GPT-6 Sol high · ~/other"),
+                ),
+                (
+                    "a break inside the model",
+                    wrap.replace("GPT-6.2 Sol", "GPT-6.2\n  Sol"),
+                ),
+                (
+                    "a break inside the effort",
+                    wrap.replace("Sol high", "Sol hi\n  gh"),
+                ),
+                (
+                    "a continuation with no indent",
+                    wrap.replace("  0% left", "0% left"),
+                ),
+            ] {
+                assert_ne!(capture, wrap, "{why}: SETUP");
+                for identity in [
+                    current_identity(&capture, ToolKind::Codex),
+                    observed_identity(&capture, ToolKind::Codex),
+                ] {
+                    assert_eq!(identity, HarnessIdentity::default(), "{why}: {capture}");
+                }
+            }
+            // A second row that names no listed model is no footer, so it cuts
+            // nothing. The hyphen form of an unlisted id is a footer by its prefix.
+            let unlisted = format!("  GPT-9 Foo high · ~/other\n\n{wrap}");
+            assert_eq!(observed_identity(&unlisted, ToolKind::Codex), sol_high);
+        }
+
+        /// A name one character off a listed id, or glued to the word after it,
+        /// is no listed id.
+        #[test]
+        fn a_spaced_name_one_character_off_a_listed_id_or_glued_to_its_effort_is_unread() {
+            for head in [
+                "GPT-9 Sol high",
+                "GPT-7 Sol high",
+                "GPT-6.2 Sul high",
+                "GPT-6.2 Sob high",
+                "GPT-6.3 Astro high",
+                "GPT-6.3 Astra-x high",
+                "GPT-6.2 Solhigh",
+                "GPT-6.2 Sol,high",
+            ] {
+                let capture = screen(head);
+                assert_eq!(read_frame(&capture, ToolKind::Codex), None, "{head}");
+                for identity in [
+                    current_identity(&capture, ToolKind::Codex),
+                    observed_identity(&capture, ToolKind::Codex),
+                ] {
+                    assert_eq!(identity, HarnessIdentity::default(), "{head}");
+                }
+            }
+        }
+
+        /// The split of a footer row, byte for byte: the model as the closed
+        /// list spells it for a spaced name and as drawn for a one-word name,
+        /// the effort, and everything after the first ` · ` as the path.
+        #[test]
+        fn the_footer_split_keeps_the_model_effort_and_path_bytes_of_either_spelling() {
+            for (line, want) in [
+                (
+                    "  GPT-6.2 Sol high · ~/work · main",
+                    Some(("gpt-6.2-sol", "high", "~/work · main")),
+                ),
+                (
+                    "GPT-6.3 Astra medium fast · /a b/c · x",
+                    Some(("gpt-6.3-astra", "medium", "/a b/c · x")),
+                ),
+                ("gpt-6.2 sol high · ~", Some(("gpt-6.2-sol", "high", "~"))),
+                (
+                    "GPT-6.2 SOL persistent fast · ~/w",
+                    Some(("gpt-6.2-sol", "persistent", "~/w")),
+                ),
+                (
+                    "  GPT-6.2-Sol high · ~/work · main",
+                    Some(("GPT-6.2-Sol", "high", "~/work · main")),
+                ),
+                (
+                    "GPT-9-Foo medium fast · p",
+                    Some(("GPT-9-Foo", "medium", "p")),
+                ),
+                // The effort slot holds the word after the name, as for a hyphen.
+                ("GPT-6.2 Sol fast · p", Some(("gpt-6.2-sol", "fast", "p"))),
+                ("GPT-6.2-Sol fast · p", Some(("GPT-6.2-Sol", "fast", "p"))),
+                // A name that is no listed id keeps the one-word split.
+                ("GPT-9 Foo fast · p", Some(("GPT-9", "Foo", "p"))),
+                ("GPT-6.2 Sol · p", Some(("GPT-6.2", "Sol", "p"))),
+                ("GPT-6.2 Solhigh · p", Some(("GPT-6.2", "Solhigh", "p"))),
+                // No path.
+                ("GPT-6.2 Sol high · ", None),
+                ("GPT-6.2 Sol high fast · ", None),
+                ("GPT-6.2-Sol high · ", None),
+                ("GPT-6.2 Sol high ·", None),
+                ("GPT-6.2 Sol high", None),
+                // A tier word outside the list, or a second one.
+                ("GPT-6.2 Sol high turbo · p", None),
+                ("GPT-6.2 Sol high Fast · p", None),
+                ("GPT-6.2 Sol high fast fast · p", None),
+                ("GPT-6.2-Sol high turbo · p", None),
+                // The name is not the whole of a listed id, or is not one word.
+                ("GPT-6.2 Sol-x high · p", None),
+                ("GPT-6.2 Solar high · p", None),
+                ("GPT-6.2  Sol high · p", None),
+                ("GPT-9 Foo high · p", None),
+                // No effort at all.
+                ("GPT-6.2 · p", None),
+                ("· p", None),
+            ] {
+                assert_eq!(codex_footer_parts(line), want, "{line:?}");
+            }
         }
     }
 

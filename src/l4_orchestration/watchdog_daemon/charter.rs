@@ -1263,6 +1263,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// codex 0.180.0 draws its footer's model with a space (`GPT-6.2 Sol high`,
+    /// 0.179.0 drew `GPT-6.2-Sol high`). Measured styled frames, provenance in
+    /// tests/fixtures/codex-composer/README.md.
+    const SPACED_IDLE: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-idle-0.180.0-199x39.esc");
+    const SPACED_BUSY: &str =
+        include_str!("../../../tests/fixtures/codex-composer/codex-busy-0.180.0-199x39.esc");
+
+    #[test]
+    fn a_0_180_0_codex_seat_with_a_spaced_model_name_after_done_gets_the_charter_once() {
+        let tool = crate::tool::ToolKind::Codex;
+        let unlisted = SPACED_IDLE.replacen("GPT-6.2 Sol", "GPT-9 Foo", 1);
+        assert_ne!(unlisted, SPACED_IDLE, "premise: the model is replaced");
+        let frames =
+            [SPACED_IDLE, SPACED_BUSY, unlisted.as_str()].map(|capture| frame_read(tool, capture));
+        let dir = scratch("spaced-model");
+        let seat = seat_in(&dir);
+        let at_rest = Captured {
+            declared: "done",
+            early: SPACED_IDLE.to_owned(),
+            late: SPACED_IDLE.to_owned(),
+            frames: std::cell::Cell::new(0),
+        };
+        let (charter, pasted) = attempt_with(&dir, &seat, &at_rest);
+        // ONE assertion, so a failing run reports every value at once.
+        assert_eq!(
+            (
+                frames,
+                charter,
+                pasted.is_some_and(|text| text.starts_with(HEAD))
+            ),
+            (
+                [Frame::Idle, Frame::Held, Frame::Held],
+                Charter::Attempted,
+                true
+            ),
+            "the empty box reads idle at rest, held while busy and with a model that is \
+             not on the list; one attempt after `done` delivers the charter"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_tool_whose_frame_ae_cannot_read_is_unread_without_a_capture() {
         let tool = crate::tool::ToolKind::Muse;
