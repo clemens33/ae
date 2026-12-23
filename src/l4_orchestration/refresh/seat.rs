@@ -402,6 +402,12 @@ impl Seat {
     pub(super) fn resumed_proof(&self, new: &str) -> Result<Proof, Failed> {
         let not = |detail: &str| Failed::new(Fault::NotResumed, detail);
         self.still(new).map_err(|why| not(&why))?;
+        self.left_proof(new)
+    }
+
+    /// [`Self::resumed_proof`] of the files alone.
+    fn left_proof(&self, new: &str) -> Result<Proof, Failed> {
+        let not = |detail: &str| Failed::new(Fault::NotResumed, detail);
         let events = store::open(&self.dir).complete_records();
         if !facts::chose_resume(&events, new, &self.conversation) {
             return Err(not("its start did not record an exact resume"));
@@ -456,3 +462,200 @@ impl Seat {
 
 /// More than any start marker holds.
 const MARKER_CAP: u64 = 4096;
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the fixture owns its scratch session directory"
+)]
+mod tests {
+    use super::*;
+    use crate::conversation::{self, Record, Start};
+    use crate::policy::{Binding, Handed};
+
+    const ID: &str = "11111111-1111-4111-8111-111111111111";
+    const START: &str = "main:tok:11:MonDec2210";
+
+    /// A seat of its own session directory. No test here may reach its pane.
+    struct Rig(Seat);
+
+    impl Rig {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("ae-refresh-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("a session directory");
+            Self(Seat {
+                dir,
+                session: "s".to_owned(),
+                uuid: ID.to_owned(),
+                target: Target {
+                    agent: "lead".to_owned(),
+                    slot: "main".to_owned(),
+                    pane: "%0".to_owned(),
+                    server: crate::inventory::ServerId::Ambient,
+                },
+                binary: "claude".to_owned(),
+                tool: ToolKind::Claude,
+                launch: "tok".to_owned(),
+                conversation: ID.to_owned(),
+            })
+        }
+
+        fn proof(&self, proof: &Proof) {
+            files::write_proof(&self.0.dir, "main", proof).expect("a proof");
+        }
+
+        fn chose(&self, start: Start) {
+            let reference = conversation::reference(&Record {
+                start,
+                start_key: "main:tok:11".to_owned(),
+                prior: None,
+                id: ID.to_owned(),
+            });
+            let row = format!(
+                "{{\"ts\":\"2026-12-23T06:00:01Z\",\"actor\":\"watchdog\",\"action\":\"{}\",\"ref\":\"{reference}\"}}\n",
+                conversation::action(start)
+            );
+            store::open(&self.0.dir)
+                .append_event(&row)
+                .expect("a journal row");
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0.dir);
+        }
+    }
+
+    fn binding(start: &str) -> Binding {
+        Binding {
+            session_id: ID.to_owned(),
+            seat: "lead".to_owned(),
+            tool: "claude".to_owned(),
+            store: "/home/x/.claude".to_owned(),
+            launch_id: "tok".to_owned(),
+            start: start.to_owned(),
+            conversation: ID.to_owned(),
+        }
+    }
+
+    fn handed(render: Option<char>) -> Handed {
+        Handed {
+            render: render.map(|letter| letter.to_string().repeat(64)),
+            spend: None,
+        }
+    }
+
+    fn why<T>(admitted: Admitted<T>) -> Option<Refusal> {
+        admitted.err().map(|refused| refused.why)
+    }
+
+    #[test]
+    fn a_seat_that_no_resume_can_repair_is_refused_by_its_own_records() {
+        let mut rig = Rig::new("owes");
+        rig.0.tool = ToolKind::Grok;
+        assert_eq!(why(rig.0.owes()), Some(Refusal::Tool));
+        std::fs::write(rig.0.dir.join("policy.main"), "damage").expect("a damaged proof");
+        assert_eq!(why(rig.0.owes()), Some(Refusal::Proof), "before the tool");
+
+        let mut full = Proof::fresh(binding(START), handed(Some('a')));
+        for letter in "0123456789abcdef".chars() {
+            full.possibly_pasted(&format!("{letter}0").repeat(32));
+            full.possibly_pasted(&format!("{letter}1").repeat(32));
+        }
+        rig.proof(&full);
+        let refused = rig.0.owes().expect_err("too many texts");
+        assert_eq!(refused.why, Refusal::Overflow);
+        assert!(refused.detail.contains("fresh conversation"));
+
+        for id in ["", "pending", "a b"] {
+            rig.0.conversation = id.to_owned();
+            let refused = why(rig.0.owes());
+            assert_eq!(refused, Some(Refusal::NoConversation), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_seat_with_a_directory_of_its_own_is_refused() {
+        let rig = Rig::new("dirs");
+        let (work, own) = (rig.0.dir.join("work"), rig.0.dir.join("own"));
+        for dir in [&work, &own] {
+            std::fs::create_dir(dir).expect("a directory");
+        }
+        let judged = |rows: &str| {
+            let meta = format!("session=s\nwork_dir={}\n{rows}", work.display());
+            why(rig.0.work_dir(meta.as_bytes()))
+        };
+        assert_eq!(judged(""), None);
+        assert_eq!(judged(&format!("work_dir.main={}\n", work.display())), None);
+        assert_eq!(judged(&format!("work_dir.peer={}\n", own.display())), None);
+        assert_eq!(
+            judged(&format!("work_dir.main={}\n", own.display())),
+            Some(Refusal::WorkDir)
+        );
+        assert_eq!(judged("work_dir.main\n"), Some(Refusal::WorkDir));
+        let gone = why(rig.0.work_dir(b"session=s\nwork_dir=/nonexistent/ae\n"));
+        assert_eq!(gone, Some(Refusal::WorkDir));
+    }
+
+    #[test]
+    fn a_seat_without_a_recorded_store_names_no_conversation_file() {
+        let rig = Rig::new("store");
+        let home = rig.0.dir.join("home");
+        let work = rig.0.dir.join("work");
+        std::fs::create_dir(&work).expect("a directory");
+        let meta = |rows: &str| {
+            let text = format!(
+                "session=s\nwork_dir={}\nseat.main=lead\nagent_bin.main=claude\n{rows}",
+                work.display()
+            );
+            std::fs::write(rig.0.dir.join("meta"), text).expect("a meta");
+            rig.0.store_file()
+        };
+        assert!(meta("").is_err(), "no store on record");
+        assert!(meta("config_home.main=absent\n").is_err());
+        let row = format!("config_home.main={}\n", home.display());
+        assert!(meta(&row).is_err(), "no file in it");
+        let canonical = crate::doors::canonical_strict_dir(&work).expect("the directory");
+        let project = home
+            .join("projects")
+            .join(crate::carry::project_key(&canonical));
+        std::fs::create_dir_all(&project).expect("a project");
+        let file = project.join(format!("{ID}.jsonl"));
+        std::fs::write(&file, "{}\n").expect("a transcript");
+        assert_eq!(meta(&row), Ok(file));
+    }
+
+    #[test]
+    fn only_the_proof_of_an_exact_resume_with_text_is_a_baseline() {
+        let rig = Rig::new("left");
+        let left = || rig.0.left_proof(START).map_err(|failed| failed.why);
+        let good = Proof::unproved(binding(START), handed(Some('c')));
+        rig.proof(&good);
+        assert_eq!(left(), Err(Fault::NotResumed), "no record of the start");
+        rig.chose(Start::Unproven);
+        assert_eq!(left(), Err(Fault::NotResumed), "not an exact resume");
+        rig.chose(Start::Resumed);
+        assert_eq!(left(), Ok(good));
+
+        // The start could not write its own proof, so the old one stands.
+        rig.proof(&Proof::unproved(
+            binding("main:tok:9:MonDec2209"),
+            handed(Some('c')),
+        ));
+        assert_eq!(left(), Err(Fault::NotResumed));
+        rig.proof(&Proof::unproved(binding(START), handed(None)));
+        assert_eq!(left(), Err(Fault::NotResumed), "no text on its argv");
+        std::fs::remove_file(rig.0.dir.join("policy.main")).expect("the proof");
+        assert_eq!(left(), Err(Fault::NotResumed));
+
+        let mut full = Proof::fresh(binding(START), handed(Some('c')));
+        for letter in "0123456789abcdef".chars() {
+            full.possibly_pasted(&format!("{letter}0").repeat(32));
+            full.possibly_pasted(&format!("{letter}1").repeat(32));
+        }
+        rig.proof(&full);
+        assert_eq!(left(), Err(Fault::Exposed));
+    }
+}

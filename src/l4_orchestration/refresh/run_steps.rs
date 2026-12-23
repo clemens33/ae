@@ -321,7 +321,8 @@ impl LastWord<'_> {
                 format!("the row 'stopping' was not written: {why}"),
             )
         })?;
-        Strict::stage(seat).map_err(|why| {
+        let line = format!("{} {}", seat.conversation, seat.launch);
+        Strict::stage(&seat.dir, &seat.target.slot, &line).map_err(|why| {
             let failed = Failed::new(Fault::StrictRecord, why);
             let reason = failed.reason();
             let facts = Facts {
@@ -342,8 +343,8 @@ struct Strict {
 }
 
 impl Strict {
-    fn stage(seat: &Seat) -> std::result::Result<Self, String> {
-        let path = crate::run::must_resume_marker(&seat.dir, &seat.target.slot);
+    fn stage(dir: &Path, slot: &str, line: &str) -> std::result::Result<Self, String> {
+        let path = crate::run::must_resume_marker(dir, slot);
         let before = match store::read_nofollow_capped(&path, crate::run::MUST_RESUME_CAP) {
             Ok(store::SourceRead::Absent) => None,
             Ok(store::SourceRead::Ready(bytes)) => Some(bytes),
@@ -352,15 +353,14 @@ impl Strict {
             }
             Err(store::Oversized) => return Err(format!("{} is too long", path.display())),
         };
-        let line = format!("{} {}", seat.conversation, seat.launch);
-        let next = facts::with_line(before.as_deref().unwrap_or_default(), &line);
+        let next = facts::with_line(before.as_deref().unwrap_or_default(), line);
         if u64::try_from(next.len()).unwrap_or(u64::MAX) > crate::run::MUST_RESUME_CAP {
             return Err(format!("{} has no room for one line more", path.display()));
         }
         let strict = Self { path, before };
-        match strict.put(&seat.dir, Some(&next)) {
+        match strict.put(dir, Some(&next)) {
             Ok(()) => Ok(strict),
-            Err(why) => Err(match strict.restore(&seat.dir) {
+            Err(why) => Err(match strict.restore(dir) {
                 Ok(()) => why.to_string(),
                 Err(also) => format!("{why}; {also}"),
             }),
@@ -553,4 +553,68 @@ fn publish(
     } else {
         "; render refreshed, spend policy changed since, pointer not verified".to_owned()
     })
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the fixture owns its scratch session directory"
+)]
+mod tests {
+    use super::*;
+    use crate::autoreseat::CauseClass;
+
+    #[test]
+    fn a_kept_tool_is_refused_in_the_words_of_its_cause() {
+        for (class, why) in [
+            (CauseClass::Busy, Refusal::Busy),
+            (CauseClass::Lock, Refusal::Busy),
+            (CauseClass::BackgroundTask, Refusal::Background),
+            (CauseClass::UnknownFrame, Refusal::UnknownFrame),
+            (CauseClass::Other, Refusal::Seat),
+        ] {
+            let refused = kept(class, "Error: ae reseat s lead");
+            assert_eq!(refused.why, why);
+            assert!(why == Refusal::Seat || !refused.detail.contains("reseat"));
+        }
+    }
+
+    #[test]
+    fn the_strict_record_gains_one_line_and_goes_back_byte_for_byte() {
+        let dir = std::env::temp_dir().join(format!("ae-refresh-strict-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        let path = crate::run::must_resume_marker(&dir, "main");
+        let held = || std::fs::read(&path).ok();
+        let stage = || Strict::stage(&dir, "main", "c1 tok");
+
+        let staged = stage().expect("no record yet");
+        assert_eq!(held().as_deref(), Some(&b"c1 tok\n"[..]));
+        staged.restore(&dir).expect("it goes back");
+        assert_eq!(held(), None);
+
+        std::fs::write(&path, "c0 old").expect("a record without its line feed");
+        let staged = stage().expect("it joins");
+        assert_eq!(held().as_deref(), Some(&b"c0 old\nc1 tok\n"[..]));
+        staged.restore(&dir).expect("it goes back");
+        assert_eq!(held().as_deref(), Some(&b"c0 old"[..]));
+
+        let cap = usize::try_from(crate::run::MUST_RESUME_CAP).expect("a small cap");
+        for bytes in [vec![b'x'; cap], vec![b'x'; cap + 1]] {
+            std::fs::write(&path, &bytes).expect("a full record");
+            assert!(stage().is_err());
+            assert_eq!(held(), Some(bytes), "a refusal leaves it alone");
+        }
+
+        std::fs::remove_file(&path).expect("the record");
+        let other = dir.join("other");
+        std::fs::write(&other, "mine").expect("a foreign file");
+        std::os::unix::fs::symlink(&other, &path).expect("a link");
+        assert!(stage().is_err(), "never through a link");
+        assert_eq!(std::fs::read(&other).expect("the foreign file"), b"mine");
+        std::fs::remove_file(&path).expect("the link");
+        std::fs::create_dir(&path).expect("a directory");
+        assert!(stage().is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
