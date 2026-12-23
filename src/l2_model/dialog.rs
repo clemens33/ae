@@ -1024,6 +1024,59 @@ mod tests {
         );
     }
 
+    /// The lead text quotes why the orchestrator seat is unproved without
+    /// its control characters, so a census error cannot split the line.
+    #[test]
+    fn the_unproved_reason_reaches_the_lead_text_without_control_characters() {
+        let episode = super::Episode {
+            id: EPISODE.to_owned(),
+            cause: Cause::Unknown3,
+            start: start("main:L1:123"),
+            frame: FRAME.to_owned(),
+            at: 0,
+            agent: "lead".to_owned(),
+            pane: "%0".to_owned(),
+            profile: Profile::None,
+        };
+        let text = super::lead_text("renamed", &episode, Some("census\nfailed\t"));
+        assert!(text.contains("(censusfailed)"), "{text}");
+        assert!(!text.chars().any(char::is_control), "{text:?}");
+    }
+
+    /// Only the watchdog's own notice receipt with a minted episode, a slot
+    /// and a source names a source; any other actor, action or damaged field
+    /// names none.
+    #[test]
+    fn only_a_whole_watchdog_notice_receipt_names_its_source() {
+        let row = |actor: &str, action: &str, reference: &str, source: &str| {
+            Event::parse_line(&format!(
+                r#"{{"ts":"2026-12-23T06:00:00Z","actor":"{actor}","action":"{action}","target":"lead","ref":"{reference}","summary":"source={source} name=renamed agent=scout"}}"#
+            ))
+            .expect("SETUP: a receipt row")
+        };
+        let own = format!("{EPISODE}#main");
+        let notice = super::NOTICE_ACTION;
+        assert_eq!(
+            super::receipt_source(&row("watchdog", notice, &own, UUID)),
+            Some((UUID, EPISODE))
+        );
+        for (event, why) in [
+            (row("lead", notice, &own, UUID), "another actor"),
+            (row("watchdog", "chat", &own, UUID), "another action"),
+            (
+                row("watchdog", notice, "dg-bad#main", UUID),
+                "no minted episode",
+            ),
+            (
+                row("watchdog", notice, &format!("{EPISODE}#"), UUID),
+                "no slot",
+            ),
+            (row("watchdog", notice, &own, ""), "no source"),
+        ] {
+            assert_eq!(super::receipt_source(&event), None, "{why}");
+        }
+    }
+
     /// A slot whose journal holds nothing but its open row still lists its
     /// episode.
     #[test]
