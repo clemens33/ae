@@ -1685,6 +1685,11 @@ fn menu_for(agent_bin: &str) -> Option<&'static Menu> {
 }
 
 /// The measured account-session prompt of the tool whose binary is `agent_bin`.
+/// Whether `tool` draws a measured account-session prompt at all.
+pub(crate) fn draws_account_prompt(tool: crate::tool::ToolKind) -> bool {
+    account_for(tool.adapter().name).is_some()
+}
+
 fn account_for(agent_bin: &str) -> Option<&'static AccountPrompt> {
     match agent_bin {
         "claude" => Some(&CLAUDE_ACCOUNT_PROMPT),
