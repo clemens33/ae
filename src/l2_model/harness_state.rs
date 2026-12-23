@@ -3823,6 +3823,19 @@ mod tests {
     }
 
     #[test]
+    fn unknownframe_a_counter_without_a_blank_before_it_is_no_counter() {
+        // Every measured counter is padded to its place. In a box so narrow that
+        // the bare text ends two cells before the edge, no frame was measured.
+        let counter = "9% until auto-compact";
+        let rule = |cells: usize| "─".repeat(cells);
+        assert!(!super::claude_counter(counter, &rule(counter.len() + 2)));
+        assert!(super::claude_counter(
+            &format!(" {counter}"),
+            &rule(counter.len() + 3)
+        ));
+    }
+
+    #[test]
     fn unknownframe_title_width_uses_measured_cells_and_refuses_unproved_widths() {
         for (frame, expected) in [
             (
