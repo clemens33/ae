@@ -1898,9 +1898,11 @@ fn stop_running_tool(
         writeln!(
             err,
             "Error: background work still runs ({work}) — end the background work, or, to kill \
-             it with the tool, run: ae reseat {} {} --using {} --stop-unknown — '{}' runs it in \
-             pane {}. Nothing was stopped or reseated.",
-            parsed.session, target.agent, parsed.profile, agent_bin, target.pane
+             it with the tool, run: {} --stop-unknown — '{}' runs it in pane {}. Nothing was \
+             stopped or reseated.",
+            owner_command(parsed),
+            agent_bin,
+            target.pane
         )?;
         return Ok(Stop::Refused(CauseClass::BackgroundTask));
     }
