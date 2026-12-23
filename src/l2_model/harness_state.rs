@@ -4224,6 +4224,29 @@ mod tests {
     const CLEARHINT_IDLE: &str = clearhint_capture!("H-idle-classic-2.1.354-80cols.txt");
     const CLEARHINT_ROW: &str = "new task? /clear to save 173.4k tokens";
 
+    /// Texts that only resemble the hint, one difference each.
+    const CLEARHINT_NEAR_MISSES: [&str; 19] = [
+        "new task? /clear to save 173.4k token",
+        "New task? /clear to save 173.4k tokens",
+        "new task? /clear to save 173.4K tokens",
+        "new task? /clear to save 173.4G tokens",
+        "new task? /clear to save 173.44k tokens",
+        "new task? /clear to save 0173.4k tokens",
+        "new task? /clear to save 1234.5k tokens",
+        "new task? /clear to save .4k tokens",
+        "new task? /clear to save 173.k tokens",
+        "new task? /clear to save 173.4 tokens",
+        "new task? /clear to save k tokens",
+        "new task? /clear to save  tokens",
+        "new task?  /clear to save 173.4k tokens",
+        "new task? /clear to save 173,4k tokens",
+        "new task? /clear to save 173.4k tokens!",
+        "new task? /clear to save 173.4k tokens now",
+        "new task? /clear to compact 173.4k tokens",
+        "run /clear to save 173.4k tokens",
+        "new task? /clear to save 173.4k tokens · /compact",
+    ];
+
     /// [`CLEARHINT_IDLE`] with its measured hint row replaced by `row`.
     fn clearhint_with(row: &str) -> String {
         let measured = CLEARHINT_IDLE
@@ -4262,27 +4285,7 @@ mod tests {
         let rows: Vec<_> = CLEARHINT_IDLE.lines().collect();
         let prompt = unknownframe_prompt(&rows);
         let mut changed = Vec::new();
-        for text in [
-            "new task? /clear to save 173.4k token",
-            "New task? /clear to save 173.4k tokens",
-            "new task? /clear to save 173.4K tokens",
-            "new task? /clear to save 173.4G tokens",
-            "new task? /clear to save 173.44k tokens",
-            "new task? /clear to save 0173.4k tokens",
-            "new task? /clear to save 1234.5k tokens",
-            "new task? /clear to save .4k tokens",
-            "new task? /clear to save 173.k tokens",
-            "new task? /clear to save 173.4 tokens",
-            "new task? /clear to save k tokens",
-            "new task? /clear to save  tokens",
-            "new task?  /clear to save 173.4k tokens",
-            "new task? /clear to save 173,4k tokens",
-            "new task? /clear to save 173.4k tokens!",
-            "new task? /clear to save 173.4k tokens now",
-            "new task? /clear to compact 173.4k tokens",
-            "run /clear to save 173.4k tokens",
-            "new task? /clear to save 173.4k tokens · /compact",
-        ] {
+        for text in CLEARHINT_NEAR_MISSES {
             changed.push(clearhint_with(&format!("{text:>78}")));
         }
         for width in [0, 76, 77, 79, 80] {
@@ -4298,11 +4301,14 @@ mod tests {
         let counter = format!("{:>78}", "9% until auto-compact");
         let hint_row = format!("{CLEARHINT_ROW:>78}");
         let (head, box_rows) = (&rows[..prompt - 1], &rows[prompt - 1..prompt + 4]);
-        let (near, blank): (&[&str], &[&str]) = (&[hint_row.as_str()], &[hint_row.as_str(), ""]);
-        for above in [near, blank] {
-            let frame: Vec<_> = head.iter().chain(above).chain(box_rows).copied().collect();
-            changed.push(frame.join("\n"));
-        }
+        // One blank row between the hint and the rule was never measured.
+        let apart: Vec<_> = head
+            .iter()
+            .chain(&[hint_row.as_str(), ""])
+            .chain(box_rows)
+            .copied()
+            .collect();
+        changed.push(apart.join("\n"));
         let both: Vec<_> = head
             .iter()
             .copied()
@@ -4364,6 +4370,268 @@ mod tests {
             assert_eq!(
                 classify(&frame, ToolKind::Claude),
                 HarnessState::Busy,
+                "{frame}"
+            );
+        }
+    }
+
+    // clearhint above the box: raw fullscreen captures (`clearhint/README.md`).
+    const CLEARHINT_ABOVE: [&str; 3] = [
+        clearhint_capture!("above-idle-fullscreen-2.1.354-80x24.esc"),
+        clearhint_capture!("above-idle-fullscreen-2.1.354-120x40.esc"),
+        clearhint_capture!("above-idle-fullscreen-2.1.357-80x24.esc"),
+    ];
+    const CLEARHINT_ABOVE_DRAFT: &str =
+        clearhint_capture!("above-draft-fullscreen-2.1.354-80x24.esc");
+    const CLEARHINT_ABOVE_SHELL_MODE: &str =
+        clearhint_capture!("above-shellmode-fullscreen-2.1.354-120x40.esc");
+
+    /// The index of the row directly above the upper rule of the box of `rows`.
+    fn clearhint_slot(rows: &[&str]) -> usize {
+        rows.iter()
+            .rposition(|row| row.starts_with(['❯', '!']))
+            .expect("prompt")
+            - 2
+    }
+
+    /// `text` right-aligned at the box of `frame`, two cells before its edge.
+    fn clearhint_aligned(frame: &str, text: &str) -> String {
+        let rows: Vec<_> = frame.lines().collect();
+        let rule = rows[clearhint_slot(&rows) + 1].trim_end();
+        assert!(super::claude_border(rule), "{rule}");
+        format!("{text:>width$}", width = rule.chars().count() - 2)
+    }
+
+    /// `frame` with `row` in the slot directly above its upper rule, where the
+    /// frame has a blank row or the measured hint.
+    fn clearhint_above_with(frame: &str, row: &str) -> String {
+        let mut rows: Vec<_> = frame.lines().collect();
+        let slot = clearhint_slot(&rows);
+        assert!(
+            ["", CLEARHINT_ROW].contains(&rows[slot].trim()),
+            "{}",
+            rows[slot]
+        );
+        rows[slot] = row;
+        rows.join("\n")
+    }
+
+    /// `frame` without the hint above its box, and with it.
+    fn clearhint_above_pair(frame: &str) -> [String; 2] {
+        let hint = clearhint_aligned(frame, CLEARHINT_ROW);
+        [
+            clearhint_above_with(frame, ""),
+            clearhint_above_with(frame, &hint),
+        ]
+    }
+
+    /// The printed first capture of [`CLEARHINT_ABOVE`] and its finished row.
+    fn clearhint_above_idle() -> (String, String) {
+        let frame = crate::sgr::plain_text(CLEARHINT_ABOVE[0]);
+        let done = frame
+            .lines()
+            .find(|row| row.contains(" · done "))
+            .expect("done row")
+            .to_owned();
+        (frame, done)
+    }
+
+    #[test]
+    fn clearhint_the_measured_hint_above_the_box_reads_idle() {
+        for capture in CLEARHINT_ABOVE {
+            let frame = crate::sgr::plain_text(capture);
+            let [bare, composed] = clearhint_above_pair(&frame);
+            assert_eq!(composed, frame.trim_end_matches('\n'), "the measured slot");
+            assert_eq!(
+                classify(&bare, ToolKind::Claude),
+                HarnessState::Idle,
+                "{bare}"
+            );
+            assert_eq!(
+                classify(&frame, ToolKind::Claude),
+                HarnessState::Idle,
+                "{frame}"
+            );
+            assert!(!has_human_draft(&frame, ToolKind::Claude));
+            assert_eq!(
+                super::dictation(&frame, ToolKind::Claude),
+                super::Dictation::Clear
+            );
+            assert!(crate::watchdog::human_prompt_class(&frame, "claude").is_none());
+        }
+    }
+
+    #[test]
+    fn clearhint_above_a_draft_or_the_shell_mode_never_reads_idle() {
+        for (capture, draft) in [
+            (CLEARHINT_ABOVE_DRAFT, true),
+            (CLEARHINT_ABOVE_SHELL_MODE, false),
+        ] {
+            let frame = crate::sgr::plain_text(capture);
+            assert!(frame.contains(CLEARHINT_ROW), "{frame}");
+            for frame in clearhint_above_pair(&frame) {
+                assert_eq!(
+                    classify(&frame, ToolKind::Claude),
+                    HarnessState::Unknown,
+                    "{frame}"
+                );
+                assert_eq!(has_human_draft(&frame, ToolKind::Claude), draft, "{frame}");
+            }
+        }
+    }
+
+    // The vendor removes the hint in a running turn and in its /model dialog, and
+    // no usage limit was provoked: these frames are SYNTHETIC, measured frames
+    // with the measured hint row composed into them.
+    #[test]
+    fn clearhint_above_leaves_every_other_verdict_as_it_is_without_the_hint() {
+        let (idle, done) = clearhint_above_idle();
+        let spinner = "✢ Computing… (1s · ↓ 3 tokens)";
+        let running = idle.replace(&done, spinner);
+        let dialog = include_str!("../../tests/fixtures/dialogseat/claude-2.1.330-plain-80x24.txt");
+        let title = " Probe title words ─";
+        let rule = "─".repeat(80);
+        let titled = idle.replacen(
+            &rule,
+            &format!("{}{title}", "─".repeat(80 - title.chars().count())),
+            1,
+        );
+        assert_ne!(titled, idle);
+        let quoted = idle.replace("❯ hello", &format!("❯ {CLEARHINT_ROW}"));
+        assert_ne!(quoted, idle);
+        for (frame, verdict) in [
+            (titled, HarnessState::Idle),
+            (quoted, HarnessState::Idle),
+            (unknownframe_active(&running), HarnessState::Busy),
+            (running, HarnessState::Busy),
+            (
+                idle.replace(&done, "unrecognized output"),
+                HarnessState::Unknown,
+            ),
+            (
+                idle.replace(&done, &format!("  {CLEARHINT_ROW}")),
+                HarnessState::Unknown,
+            ),
+        ] {
+            for frame in clearhint_above_pair(&frame) {
+                assert_eq!(classify(&frame, ToolKind::Claude), verdict, "{frame}");
+            }
+        }
+        for frame in clearhint_above_pair(&idle) {
+            let below = format!("{}\n{dialog}", frame.trim_end());
+            assert_eq!(
+                classify(&below, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{below}"
+            );
+            assert!(crate::watchdog::human_prompt_class(&below, "claude").is_some());
+        }
+    }
+
+    /// SYNTHETIC like the frames above: two measured usage-limit frames. The
+    /// first reads Idle by its finished row with or without the hint; the limit
+    /// itself is what the watchdog readers prove.
+    #[test]
+    fn clearhint_above_leaves_a_usage_limit_as_it_is_without_the_hint() {
+        use crate::watchdog::{LimitStanding, limit_footer_idle, limit_standing};
+        let limited =
+            include_str!("../../tests/fixtures/harness-state/claude-limit-2.1.296-180x50.txt");
+        let answered = include_str!(
+            "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
+        );
+        for frame in clearhint_above_pair(limited) {
+            assert_eq!(
+                limit_standing(&frame, "claude"),
+                LimitStanding::Stands,
+                "{frame}"
+            );
+            assert_eq!(
+                classify(&frame, ToolKind::Claude),
+                HarnessState::Idle,
+                "{frame}"
+            );
+            assert!(super::auto_continue_armed(&frame, ToolKind::Claude));
+        }
+        for frame in clearhint_above_pair(answered) {
+            assert_eq!(
+                classify(&frame, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{frame}"
+            );
+            assert!(limit_footer_idle(&frame, "claude"), "{frame}");
+        }
+    }
+
+    /// The hint decides nothing about a running background shell: whatever the
+    /// frame reads without the hint, it reads with it. The shell cells are
+    /// measured (2.1.354) and composed here.
+    #[test]
+    fn clearhint_above_a_running_shell_reads_like_the_frame_without_the_hint() {
+        let (idle, done) = clearhint_above_idle();
+        let mode = "bypass permissions on (shift+tab to cycle)";
+        assert_eq!(idle.matches(mode).count(), 1);
+        let shell = idle
+            .replace(&done, &format!("{done} · 1 shell still running"))
+            .replace(mode, "bypass permissions on · 1 shell · ↓ to manage");
+        let [bare, hinted] = clearhint_above_pair(&shell);
+        assert_eq!(
+            classify(&hinted, ToolKind::Claude),
+            classify(&bare, ToolKind::Claude),
+            "{hinted}"
+        );
+    }
+
+    /// A mode row that offers to interrupt a turn proves no rest where only the
+    /// hint reading admits the box ([`super::claude_rest_refused`]).
+    #[test]
+    fn clearhint_above_a_running_mode_row_proves_no_rest() {
+        let (idle, _) = clearhint_above_idle();
+        let active = unknownframe_active(&idle);
+        assert!(active.contains(CLEARHINT_ROW), "{active}");
+        assert_eq!(
+            classify(&active, ToolKind::Claude),
+            HarnessState::Unknown,
+            "{active}"
+        );
+    }
+
+    #[test]
+    fn clearhint_above_only_the_measured_hint_in_its_slot_is_furniture() {
+        let (idle, done) = clearhint_above_idle();
+        let hint = clearhint_aligned(&idle, CLEARHINT_ROW);
+        let counter = clearhint_aligned(&idle, "9% until auto-compact");
+        let mut changed: Vec<_> = CLEARHINT_NEAR_MISSES
+            .iter()
+            .map(|text| clearhint_above_with(&idle, &clearhint_aligned(&idle, text)))
+            .collect();
+        for width in [0, 76, 77, 79, 80] {
+            changed.push(clearhint_above_with(
+                &idle,
+                &format!("{CLEARHINT_ROW:>width$}"),
+            ));
+        }
+        for rows in [
+            format!("{hint}\n"),
+            format!("{hint}\nother output"),
+            format!("{hint}\n{hint}"),
+            format!("{counter}\n{hint}"),
+            format!("{hint}\n{counter}"),
+        ] {
+            changed.push(clearhint_above_with(&idle, &rows));
+        }
+        for row in [&hint, &counter] {
+            changed.push(format!("{}\n{row}", idle.trim_end()));
+        }
+        // The aligned words as the newest transcript row, with a blank slot.
+        changed.push(clearhint_above_with(
+            &idle.replace(&done, &format!("{done}\n{hint}")),
+            "",
+        ));
+        for frame in &changed {
+            assert_ne!(frame, &idle);
+            assert_eq!(
+                classify(frame, ToolKind::Claude),
+                HarnessState::Unknown,
                 "{frame}"
             );
         }
