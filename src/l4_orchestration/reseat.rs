@@ -1389,9 +1389,13 @@ fn frame(
     )
 }
 
-#[allow(dead_code, reason = "acceptance stub until the stop proofs call it")]
-fn background_stop(_first: Option<&str>, _second: Option<&str>, _tool: ToolKind) -> Option<String> {
-    None
+/// The background work a stop would kill, as the first of the two readings that
+/// marks any names it: work that starts between them refuses too.
+fn background_stop(first: Option<&str>, second: Option<&str>, tool: ToolKind) -> Option<String> {
+    [first, second]
+        .into_iter()
+        .flatten()
+        .find_map(|capture| crate::harness_state::background_work(capture, tool))
 }
 
 /// The oldest `@ae_frozen` witness a manual `--stop-unknown` accepts, in
@@ -1543,8 +1547,13 @@ fn may_stop(
 ) -> bool {
     let proven_idle =
         policy != StopPolicy::Limit && first == HarnessState::Idle && second == HarnessState::Idle;
-    let proven_limited = policy != StopPolicy::Idle && first_limited && second_limited;
+    let proven_limited = limit_stops(first_limited, second_limited, policy);
     proven_idle || proven_limited || policy == StopPolicy::Unknown
+}
+
+/// Whether the vendor's usage limit, proven on both readings, lets `policy` stop.
+fn limit_stops(first: bool, second: bool, policy: StopPolicy) -> bool {
+    policy != StopPolicy::Idle && first && second
 }
 
 /// STOP THE SEAT'S TOOL, in place. Runs UNDER the lifecycle lock, BEFORE the
@@ -1752,6 +1761,23 @@ fn stop_running_tool(
             busy(err)?;
             return Ok(Stop::Refused(CauseClass::Busy));
         }
+    }
+    // BACKGROUND WORK the tool itself marks dies with it, whatever else the
+    // frame proves. Only a proven limit and `--stop-unknown` stop it; a stop
+    // only the limit may prove refuses below in its own words.
+    if !matches!(policy, StopPolicy::Unknown | StopPolicy::Limit)
+        && !limit_stops(first_limited, second_limited, policy)
+        && let Some(work) =
+            background_stop(first_capture.as_deref(), second_capture.as_deref(), tool)
+    {
+        writeln!(
+            err,
+            "Error: background work still runs ({work}) — end the background work, or, to kill \
+             it with the tool, run: ae reseat {} {} --using {} --stop-unknown — '{}' runs it in \
+             pane {}. Nothing was stopped or reseated.",
+            parsed.session, target.agent, parsed.profile, agent_bin, target.pane
+        )?;
+        return Ok(Stop::Refused(CauseClass::BackgroundTask));
     }
     let quiet = policy == StopPolicy::QuietStart
         && crate::autoreseat::quiet_pair(

@@ -2329,7 +2329,8 @@ pub enum Frame {
     /// Read, not busy and no draft, but the frame is not one ae can prove
     /// idle: a limit move treats it as clear, a headroom move holds.
     Unproven,
-    /// Read, with a running background shell or terminal.
+    /// Read, not busy and no draft, but background work of the seat runs, which
+    /// a stop would end: a limit move treats it as clear, a headroom move holds.
     Background,
     Busy,
     /// A human's text sits in the input box.
@@ -2534,6 +2535,7 @@ pub fn decide_with_waits(
             Some(HoldReason::HumanPrompt)
         }
         Frame::Unproven if headroom => Some(HoldReason::Unproven),
+        Frame::Background if headroom => Some(HoldReason::Background),
         Frame::Clear | Frame::Unproven | Frame::Background if touched => {
             Some(HoldReason::ClientInput)
         }
@@ -2669,9 +2671,9 @@ impl StartRead {
 /// empty box and no done row, so it never reads idle.
 ///
 /// Both reads exist and match byte for byte, hint rows included; the tool's own
-/// box is drawn and empty; no turn runs and no prompt waits for a human. The
-/// bytes are what a turn could not leave alone, so a clock in a status line
-/// proves nothing here and the seat holds as ever.
+/// box is drawn and empty; no turn runs, no background work is marked and no
+/// prompt waits for a human. The bytes are what a turn could not leave alone, so
+/// a clock in a status line proves nothing here and the seat holds as ever.
 #[must_use]
 pub fn quiet_pair(first: Option<&str>, second: Option<&str>, agent_bin: &str) -> bool {
     let (Some(first), Some(second)) = (first, second) else {
@@ -2681,6 +2683,7 @@ pub fn quiet_pair(first: Option<&str>, second: Option<&str>, agent_bin: &str) ->
     first == second
         && crate::harness_state::read_frame(first, tool).is_some_and(|frame| !frame.state.is_busy())
         && !crate::harness_state::has_human_draft(first, tool)
+        && crate::harness_state::background_work(first, tool).is_none()
         && crate::watchdog::human_prompt_class(first, agent_bin).is_none()
 }
 
@@ -2712,12 +2715,18 @@ pub fn frame_of(read: bool, state: HarnessState, draft: bool) -> Frame {
     }
 }
 
-#[allow(
-    dead_code,
-    reason = "acceptance stub until the two frame readers call it"
-)]
-pub(crate) fn marked_frame(frame: Frame, _capture: &str, _tool: ToolKind) -> Frame {
-    frame
+/// `frame` once the capture it was read from is asked for background work: a
+/// frame that could let a move through becomes [`Frame::Background`], and every
+/// other one keeps the hold it names. The watchdog and the trigger both ask.
+#[must_use]
+pub(crate) fn marked_frame(frame: Frame, capture: &str, tool: ToolKind) -> Frame {
+    if matches!(frame, Frame::Clear | Frame::Unproven)
+        && crate::harness_state::background_work(capture, tool).is_some()
+    {
+        Frame::Background
+    } else {
+        frame
+    }
 }
 
 /// Whether the seat's episode in `events` has an attempt running inside its
