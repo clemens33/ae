@@ -1442,6 +1442,32 @@ const COPY_OLD: &str = include_str!(
     reason = "fixture setup and observation failures must fail the test"
 )]
 pub(super) fn consent_clients(rig: &Rig, allow: &str, ambiguous: bool) {
+    // A real launch publishes the session incarnation and stamps its private
+    // tmux session. The generic reseat rig predates that proof; the dispatcher
+    // and orchestrator rigs already supply their own incarnation.
+    if rig.meta_row("session_id").is_empty() {
+        let session_id = "55555555-5555-4555-8555-555555555555";
+        let mut meta = rig.meta();
+        assert!(!meta.lines().any(|line| line.starts_with("session_id=")));
+        writeln!(meta, "session_id={session_id}").expect("fixture session id");
+        write(&rig.dir.join("meta"), meta.as_bytes());
+        assert!(
+            rig.tmux(&[
+                "set-option",
+                "-t",
+                &rig.session,
+                "@ae_session_uuid",
+                session_id,
+            ])
+            .0,
+            "the session's incarnation stamp"
+        );
+    }
+    assert_eq!(
+        rig.pane_fact(&rig.main_pane, "#{@ae_session_uuid}"),
+        rig.meta_row("session_id"),
+        "the fixture session and its meta agree"
+    );
     let config = rig.scratch.join("config");
     let mut body = std::fs::read_to_string(&config).expect("fixture config");
     let binary = rig.scratch.join("tools/claude");
