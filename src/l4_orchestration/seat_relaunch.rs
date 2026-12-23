@@ -751,7 +751,10 @@ fn copy_clients(
     from_row: &str,
     to_row: &str,
 ) -> (Option<String>, Result<(String, String), String>) {
-    let global = crate::global_config_of(dir);
+    let global = dir
+        .parent()
+        .and_then(Path::parent)
+        .map(|root| crate::doors::config_file(crate::shape::current(), root));
     let clients: Vec<(String, std::path::PathBuf)> =
         match crate::config::read_identity(global.as_deref(), None) {
             Ok(config) => {
