@@ -8,12 +8,12 @@ fn words(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
 }
 
-fn ask(session: &str, agent: Option<&str>, expect: Option<&str>) -> Option<Ask> {
-    Some(Ask {
+fn ask(session: &str, agent: Option<&str>, expect: Option<&str>) -> Ask {
+    Ask {
         session: session.to_owned(),
         agent: agent.map(str::to_owned),
         expect: expect.map(str::to_owned),
-    })
+    }
 }
 
 #[test]
@@ -27,7 +27,7 @@ fn the_verb_takes_one_session_one_seat_and_one_uuid() {
             ask("s", Some("w"), Some(UUID)),
         ),
     ] {
-        assert_eq!(parse(&words(tail)), asked, "{tail:?}");
+        assert_eq!(parse(&words(tail)), Some(asked), "{tail:?}");
     }
     for tail in [
         &[][..],

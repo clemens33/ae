@@ -154,6 +154,29 @@ pub(crate) fn run_held(
     run_inner(root, tail, (Some(actor), Some(held)), out, err)
 }
 
+/// The server of the session at `dir`, `None` after a refusal: its record does
+/// not name one, or `held` are the starts of another session.
+///
+/// FAIL CLOSED on a record that does not name one server: start, stop and
+/// status all address the session BY NAME on this server, and the ambient
+/// fallback would aim every one of them at whatever else answers to it.
+fn addressed(
+    held: Option<&Starts>,
+    session: &str,
+    dir: &Path,
+    err: &mut impl Write,
+) -> std::io::Result<Option<ServerId>> {
+    let Some(server) = session_launch::recorded_server_resolved(dir) else {
+        writeln!(
+            err,
+            "Error: session '{session}' {}. The watchdog was not touched.",
+            session_launch::AMBIGUOUS_SERVER
+        )?;
+        return Ok(None);
+    };
+    Ok((!other_session(held, session, dir, err)?).then_some(server))
+}
+
 fn run_inner(
     root: &Path,
     tail: &[String],
@@ -234,20 +257,9 @@ fn run_inner(
         writeln!(err, "Error: session '{target}' not found")?;
         return Ok(EXIT_FAILED);
     }
-    // FAIL CLOSED on a record that does not name one server: start, stop and
-    // status all address the session BY NAME on this server, and the ambient
-    // fallback would aim every one of them at whatever else answers to it.
-    let Some(server) = session_launch::recorded_server_resolved(&meta_dir) else {
-        writeln!(
-            err,
-            "Error: session '{target}' {}. The watchdog was not touched.",
-            session_launch::AMBIGUOUS_SERVER
-        )?;
+    let Some(server) = addressed(held, &target, &meta_dir, err)? else {
         return Ok(EXIT_FAILED);
     };
-    if other_session(held, &target, &meta_dir, err)? {
-        return Ok(EXIT_FAILED);
-    }
     match action {
         Action::Status => status(&server, &target, &meta_dir, out),
         Action::Start => {
@@ -986,8 +998,8 @@ pub(crate) fn knows_turn_lock(
     })
     .and_then(|()| {
         crate::shape::resolved_exe()
-            .and_then(|core| opens_core(meta_dir, &core))
             .ok_or(TurnLockGap::Helper)
+            .and_then(|core| opens_core(meta_dir, &core))
     })
     .map_err(|why| match why {
         TurnLockGap::Older => format!(
@@ -1035,16 +1047,20 @@ struct Watchers {
     legacy: bool,
 }
 
-/// The helper in `meta_dir` when the watchdog it starts is `core`, `Some(None)`
-/// when there is no helper to start one, and `None` for any other.
-fn opens_core(meta_dir: &Path, core: &Path) -> Option<Option<crate::store::NodeId>> {
+/// The helper in `meta_dir` when the watchdog it starts is `core`, `None` when
+/// there is no helper to start one.
+fn opens_core(meta_dir: &Path, core: &Path) -> Result<Option<crate::store::NodeId>, TurnLockGap> {
     let helper = meta_dir.join(HELPER);
     if crate::store::source_presence(&helper) == crate::store::SourcePresence::Absent {
-        return Some(None);
+        return Ok(None);
     }
-    let node = crate::store::node_id(&helper)?;
+    let node = crate::store::node_id(&helper);
     let same = crate::doors::same_path(&helper, core);
-    (same && crate::store::node_id(&helper) == Some(node)).then_some(Some(node))
+    if node.is_some() && same && crate::store::node_id(&helper) == node {
+        Ok(node)
+    } else {
+        Err(TurnLockGap::Helper)
+    }
 }
 
 /// PURE: [`knows_turn_lock`] of what was read.
@@ -1194,14 +1210,14 @@ mod tests {
 
     #[test]
     fn a_helper_of_another_core_can_still_start_an_older_watchdog() {
-        use super::{HELPER, opens_core};
+        use super::{HELPER, TurnLockGap, opens_core};
         let dir = std::env::temp_dir().join(format!("ae-latestart-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a session directory");
         let (own, old) = (dir.join("own-core"), dir.join("old-core"));
         std::fs::write(&own, "own").expect("a core");
         std::fs::write(&old, "old").expect("a core");
-        assert_eq!(opens_core(&dir, &own), Some(None), "it starts nothing");
+        assert_eq!(opens_core(&dir, &own), Ok(None), "it starts nothing");
         let link = |target: &std::path::Path| {
             let temp = dir.join("temp");
             std::os::unix::fs::symlink(target, &temp).expect("a helper");
@@ -1209,12 +1225,12 @@ mod tests {
             opens_core(&dir, &own)
         };
         let first = link(&own);
-        assert!(matches!(first, Some(Some(_))));
+        assert!(matches!(first, Ok(Some(_))));
         assert_eq!(opens_core(&dir, &own), first, "nobody wrote it");
-        assert_eq!(link(&old), None);
-        assert_eq!(link(&dir.join("gone")), None);
+        assert_eq!(link(&old), Err(TurnLockGap::Helper));
+        assert_eq!(link(&dir.join("gone")), Err(TurnLockGap::Helper));
         let back = link(&own);
-        assert!(matches!(back, Some(Some(_))));
+        assert!(matches!(back, Ok(Some(_))));
         assert_ne!(back, first, "away and back is another helper");
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1486,6 +1486,26 @@ pub fn run_stepped(
     run_paced(meta_dir, knobs, Some(channel), out, err)
 }
 
+/// Publish this daemon's pidfile and the stamp that it takes the turn locks. A
+/// failure of either is reported, not fatal: without the stamp a refresh of a
+/// seat refuses.
+fn registered(
+    meta_dir: &Path,
+    err: &mut impl Write,
+) -> std::io::Result<Option<crate::watchdog_glue::PidFile>> {
+    let pidfile = match crate::watchdog_glue::PidFile::publish(meta_dir) {
+        Ok(published) => Some(published),
+        Err(why) => {
+            writeln!(err, "ae: watchdog: pidfile not published: {why}")?;
+            None
+        }
+    };
+    if let Err(why) = crate::watchdog_glue::stamp_turn_locks(meta_dir) {
+        writeln!(err, "ae: watchdog: turn lock stamp not written: {why}")?;
+    }
+    Ok(pidfile)
+}
+
 /// The body of [`run`] and [`run_stepped`].
 fn run_paced(
     meta_dir: &Path,
@@ -1559,18 +1579,7 @@ fn run_paced(
     // because the start path's registration wait is what releases the start
     // lock; then the bars, so a pane that is up says so before its first
     // cycle; then the banner.
-    let pidfile = match crate::watchdog_glue::PidFile::publish(meta_dir) {
-        Ok(published) => Some(published),
-        Err(why) => {
-            // Reported, not fatal.
-            writeln!(err, "ae: watchdog: pidfile not published: {why}")?;
-            None
-        }
-    };
-    // Without it a refresh of a seat refuses, so a failure is only reported.
-    if let Err(why) = crate::watchdog_glue::stamp_turn_locks(meta_dir) {
-        writeln!(err, "ae: watchdog: turn lock stamp not written: {why}")?;
-    }
+    let pidfile = registered(meta_dir, err)?;
     // The pre-rename reap, which was `_watchdog_start`'s first act. A launch
     // or a resume has no caller to refuse to, so the journal names what it
     // found or could not list.
