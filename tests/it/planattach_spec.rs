@@ -47,6 +47,7 @@ fn render(result: Result<Plan, String>) -> String {
         tmux,
         resume,
         expect_uuid,
+        yes,
     } = plan;
     let mut out = vec!["ok".to_owned()];
     out.extend(mode.map(|value| format!("mode={value:?}")));
@@ -66,6 +67,7 @@ fn render(result: Result<Plan, String>) -> String {
         out.push("resume".to_owned());
     }
     out.extend(expect_uuid.map(|value| format!("expect_uuid={value:?}")));
+    out.extend(yes.map(|value| format!("yes={value:?}")));
     out.join(" ")
 }
 
