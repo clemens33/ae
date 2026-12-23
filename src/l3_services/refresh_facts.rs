@@ -377,14 +377,13 @@ pub(crate) struct Look {
 /// The first of these that does not hold, in this order.
 pub(crate) fn quiet(look: &Look) -> Result<(), Refused> {
     blocked(look)?;
-    let below = Footer::of(look);
-    if codex_terminals(look) || below == Footer::Background {
+    if harness_state::background_work(&look.screen, look.tool).is_some() {
         return Err(Refused::new(
             Refusal::Background,
             "a background process of the seat still runs, and a restart would end it",
         ));
     }
-    if let Footer::Unknown(row) = below {
+    if let Footer::Unknown(row) = Footer::of(look) {
         return Err(Refused::new(
             Refusal::Footer,
             format!("the footer below the input box is not one ae has measured: {row}"),
@@ -469,37 +468,12 @@ fn codex_recap(look: &Look) -> bool {
             .all(|row| look.screen.lines().any(|line| line.contains(row)))
 }
 
-/// Whether the row directly over Codex's input box, blank rows aside, says that
-/// background terminals run. Its tail is cut on a narrow pane, so only its head
-/// counts. The same words anywhere higher are the transcript.
-fn codex_terminals(look: &Look) -> bool {
-    if look.tool.refresh_reads() != RefreshReads::StatusLine {
-        return false;
-    }
-    let Some(prompt) = harness_state::codex_prompt_line(&look.screen) else {
-        return false;
-    };
-    let rows: Vec<&str> = look.screen.lines().take(prompt).map(str::trim).collect();
-    rows.iter()
-        .rev()
-        .find(|row| !row.is_empty() && !harness_state::claude_border(row))
-        .and_then(|row| count_of(row))
-        .is_some_and(|rest| rest.starts_with("background terminal"))
-}
-
-/// What follows the leading count of `text`, when it starts with one.
-fn count_of(text: &str) -> Option<&str> {
-    let (count, rest) = text.split_once(' ')?;
-    (!count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit())).then_some(rest)
-}
-
 /// What the rows below the input box prove.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Footer {
     /// No input box was found, so there is no footer to read.
     NoBox,
     Measured,
-    Background,
     /// The first row, or the part of one, that no measured footer has.
     Unknown(String),
 }
@@ -530,43 +504,21 @@ impl Footer {
         }
     }
 
-    /// Claude draws the owner's own status row and one mode row. The mode row
-    /// names what runs in the background.
+    /// Claude draws the owner's own status row and one mode row.
     fn claude(screen: &str) -> Self {
-        let rows = harness_state::claude_rows(screen);
-        let Some(prompt) = rows.iter().rposition(|row| row.starts_with('❯')) else {
+        let Some(below) = harness_state::claude_below(screen) else {
             return Self::NoBox;
         };
-        let Some(lower) = rows[prompt..]
-            .iter()
-            .position(|row| harness_state::claude_border(row.trim()))
-        else {
-            return Self::NoBox;
-        };
-        let below: Vec<&str> = rows[prompt + lower + 1..]
-            .iter()
-            .map(|row| row.trim())
-            .filter(|row| !row.is_empty())
-            .collect();
-        let parts = |row: &str| row.split(" · ").map(str::to_owned).collect::<Vec<_>>();
-        if below.iter().any(|row| {
-            row.starts_with(['⏵', '⏸'])
-                && parts(row).iter().any(|part| {
-                    count_of(part).is_some_and(|rest| matches!(rest, "shell" | "shells"))
-                })
-        }) {
-            return Self::Background;
-        }
         let mut modes = 0;
         for (at, row) in below.iter().enumerate() {
             if at == 0 && claude_status(row) {
                 continue;
             }
-            let parts = parts(row);
-            let measured = parts.split_first().is_some_and(|(mode, hints)| {
-                CLAUDE_MODES.contains(&mode.as_str())
-                    && hints.iter().all(|hint| HINTS.contains(&hint.as_str()))
-            });
+            let mut parts = row.split(" · ");
+            let measured = parts
+                .next()
+                .is_some_and(|mode| CLAUDE_MODES.contains(&mode))
+                && parts.all(|hint| HINTS.contains(&hint));
             if !measured {
                 return Self::Unknown((*row).to_owned());
             }
@@ -699,7 +651,8 @@ fn codex_status(rows: &[&str]) -> bool {
 fn codex_warnings(part: &str) -> bool {
     part.strip_prefix("⚠ ").is_some_and(|rest| {
         rest.bytes().all(|byte| byte.is_ascii_digit()) && !rest.is_empty()
-            || count_of(rest).is_some_and(|noun| matches!(noun, "warning" | "warnings"))
+            || harness_state::count_of(rest)
+                .is_some_and(|noun| matches!(noun, "warning" | "warnings"))
     })
 }
 
