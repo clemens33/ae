@@ -51,11 +51,13 @@ pub(super) struct Seat {
     pub(super) conversation: String,
 }
 
-/// The locks that keep an `ae compact` and the watchdog's instruction turns
-/// away from the seat for the whole run.
+/// The locks that keep an `ae compact`, the watchdog's instruction turns and a
+/// watchdog that would not know their lock away from the seat for the whole
+/// run.
 pub(super) struct Held {
     _compact: File,
     _turns: File,
+    _starts: File,
 }
 
 /// Name and place the seat `ask` means. `bound` is the form that must carry
@@ -142,9 +144,16 @@ impl Seat {
                 format!("the watchdog hands this seat an instructions update ({why})"),
             )
         })?;
+        let starts = crate::watchdog_lifecycle::hold_starts(&self.dir).or_else(|why| {
+            refused(
+                Refusal::Watchdog,
+                format!("a watchdog of the session starts right now ({why})"),
+            )
+        })?;
         Ok(Held {
             _compact: compact,
             _turns: turns,
+            _starts: starts,
         })
     }
 
@@ -372,6 +381,17 @@ impl Seat {
     /// Whether the pane, the records and the process are still those of
     /// `start`.
     pub(super) fn still(&self, start: &str) -> Result<(), String> {
+        self.placed()?;
+        if self.start().as_deref() == Some(start) {
+            Ok(())
+        } else {
+            Err("another process runs in its pane".to_owned())
+        }
+    }
+
+    /// Whether the records and the pane still are those of this seat and of its
+    /// session, whatever runs there.
+    pub(super) fn placed(&self) -> Result<(), String> {
         let bytes = meta::read_bytes(&self.dir).map_err(|why| why.to_string())?;
         let row = |key: &str| meta::sole_value(&bytes, key);
         let slot = &self.target.slot;
@@ -388,13 +408,10 @@ impl Seat {
                 matches!(&seen.session_uuid, crate::tmux::OptionReading::Set(uuid)
                     if canonical_uuid(uuid) == self.uuid)
             });
-        if !live {
-            return Err("its pane does not carry the session's uuid".to_owned());
-        }
-        if self.start().as_deref() == Some(start) {
+        if live {
             Ok(())
         } else {
-            Err("another process runs in its pane".to_owned())
+            Err("its pane does not carry the session's uuid".to_owned())
         }
     }
 

@@ -8,6 +8,7 @@ use crate::render::SeatTexts;
 use crate::reseat::{Restarted, StopPolicy};
 use crate::seatcompact_run::{One, OneSeat};
 use crate::time::Timestamp;
+use crate::tracked::Exact;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -48,6 +49,10 @@ pub(super) trait Site {
 
     fn still(&self, start: &str) -> Result<(), String> {
         self.seat().still(start)
+    }
+
+    fn placed(&self) -> Result<(), String> {
+        self.seat().placed()
     }
 
     fn at_shell(&self) -> bool {
@@ -95,15 +100,14 @@ pub(super) trait Site {
         &self,
         root: &Path,
         run: &str,
-        alive: &mut dyn FnMut() -> bool,
+        exact: Exact<'_>,
         last_word: &mut dyn FnMut() -> bool,
     ) -> Answer<OneSeat> {
         let seat = self.seat();
         let one = One {
             slot: &seat.target.slot,
-            pane: &seat.target.pane,
             launch: &seat.launch,
-            alive,
+            exact,
             last_word,
         };
         crate::seatcompact_run::run_one(root, &seat.session, run, one, &mut std::io::sink())

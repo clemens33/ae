@@ -715,16 +715,29 @@ impl Baseline {
     /// Why a later row in it could not be told from an earlier one.
     pub(crate) fn read(tool: ToolKind, id: &str, path: &Path) -> Result<Self, String> {
         let (file, node, offset) = opened(path)?;
-        let anchor = range(&file, offset.saturating_sub(ANCHOR), offset)?;
-        if anchor.last() != Some(&b'\n') {
-            return Err("the conversation file does not end with a whole row".to_owned());
-        }
         names(tool, id, &file, offset)?;
         Ok(Self {
             path: path.to_owned(),
             node,
             offset,
-            anchor,
+            anchor: anchor(&file, offset)?,
+        })
+    }
+
+    /// The same file as it is now, read through one handle: it only grew since
+    /// this baseline.
+    ///
+    /// # Errors
+    ///
+    /// Why it is another file, or a later row in it could not be told from an
+    /// earlier one.
+    pub(crate) fn advanced(&self, tool: ToolKind, id: &str, path: &Path) -> Result<Self, String> {
+        let (file, offset) = self.grown(tool, id, path)?;
+        Ok(Self {
+            path: self.path.clone(),
+            node: self.node,
+            offset,
+            anchor: anchor(&file, offset)?,
         })
     }
 
@@ -751,12 +764,7 @@ impl Baseline {
     /// # Errors
     ///
     /// Why it is not.
-    pub(crate) fn grown(
-        &self,
-        tool: ToolKind,
-        id: &str,
-        path: &Path,
-    ) -> Result<(File, u64), String> {
+    fn grown(&self, tool: ToolKind, id: &str, path: &Path) -> Result<(File, u64), String> {
         if path != self.path {
             return Err("the conversation file moved".to_owned());
         }
@@ -778,6 +786,16 @@ fn opened(path: &Path) -> Result<(File, (u64, u64), u64), String> {
     let file = crate::store::open_regular(path).map_err(told)?;
     let meta = file.metadata().map_err(told)?;
     Ok((file, (meta.dev(), meta.ino()), meta.len()))
+}
+
+/// The last bytes of the first `offset` bytes of `file`, which end a row.
+fn anchor(file: &File, offset: u64) -> Result<Vec<u8>, String> {
+    let bytes = range(file, offset.saturating_sub(ANCHOR), offset)?;
+    if bytes.last() == Some(&b'\n') {
+        Ok(bytes)
+    } else {
+        Err("the conversation file does not end with a whole row".to_owned())
+    }
 }
 
 /// The bytes `from..to` of `file`, whole or not at all.

@@ -174,13 +174,11 @@ pub(crate) enum OneSeat {
 /// The one seat a refresh compacts, and what the refresh asks about it.
 pub(crate) struct One<'a> {
     pub(crate) slot: &'a str,
-    /// The pane and the launch that the checkpoint request and the command
-    /// must both go to.
-    pub(crate) pane: &'a str,
     pub(crate) launch: &'a str,
-    /// Whether the start that the refresh resumed still runs: asked right
-    /// before the checkpoint request goes in and again before it is recorded.
-    pub(crate) alive: &'a mut dyn FnMut() -> bool,
+    /// Proves the seat that a name resolved to: asked of the seat that both the
+    /// checkpoint request and the command go to, and under the pane's send-lock
+    /// before every key of the request.
+    pub(crate) exact: tracked::Exact<'a>,
     /// Judges the seat under the pane's send-lock and the lifecycle lock, right
     /// before the paste of the command: `false` pastes nothing.
     pub(crate) last_word: &'a mut dyn FnMut() -> bool,
@@ -319,7 +317,7 @@ fn run_seat(
     };
     if one
         .as_ref()
-        .is_some_and(|one| one.pane != resolved.pane || one.slot != resolved.slot)
+        .is_some_and(|one| (one.exact)(&server, &resolved).is_err())
     {
         seat.outcome = Outcome::identity_gap(GapLeg::Mismatch);
         return Ok(seat);
@@ -366,26 +364,7 @@ fn run_seat(
         session: String::new(),
     };
     let mut sink = Vec::new();
-    // A refresh proves its start on both sides of the paste, so the request
-    // went to that start, and one that did not is never recorded as asked.
-    let expect = one.as_ref().map(|one| (one.slot, one.launch));
-    let gone = std::cell::Cell::new(false);
-    let mut alive = one.as_mut().map(|one| {
-        let gone = &gone;
-        move || {
-            gone.set(!(one.alive)());
-            if gone.get() {
-                Err(std::io::Error::other("the seat's start changed"))
-            } else {
-                Ok(())
-            }
-        }
-    });
-    if alive.as_mut().is_some_and(|alive| alive().is_err()) {
-        seat.outcome = Outcome::identity_gap(GapLeg::Mismatch);
-        return Ok(seat);
-    }
-    let asked = tracked::run_carried(
+    let code = tracked::run_carried(
         tracked::Kind::Ask,
         dir,
         &[entry.name.clone(), body],
@@ -396,20 +375,14 @@ fn run_seat(
         Duration::ZERO,
         tracked::Extra::default(),
         tracked::Carried {
-            expect: Ok(expect),
-            after_carry: alive
-                .as_mut()
-                .map(|alive| alive as &mut dyn FnMut() -> std::io::Result<()>),
+            expect: Ok(one.as_ref().map(|one| (one.slot, one.launch))),
+            exact: one.as_ref().map(|one| one.exact),
             ..tracked::Carried::default()
         },
         &mut sink,
         err,
-    );
-    if gone.get() {
-        seat.outcome = Outcome::identity_gap(GapLeg::Mismatch);
-        return Ok(seat);
-    }
-    if asked? != 0 {
+    )?;
+    if code != 0 {
         // The pane was resolvable moments ago; a refusal past that is
         // occupancy unless liveness now proves death.
         seat.outcome =
@@ -1127,6 +1100,7 @@ pub(crate) fn entropy() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::inventory::ServerId;
     use crate::tmux::{ObservedViewer, OptionReading};
 
     const ID: &str = "ae-20260917T120000Z-abcdef01";
@@ -1159,6 +1133,73 @@ mod tests {
             ],
             caller,
         )
+    }
+
+    /// The request of a refresh over a real pane: `exact` is asked of the seat
+    /// that the name resolved to, and again under the send-lock.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture writes only its own scratch session"
+    )]
+    fn a_seat_that_is_no_longer_the_refreshed_one_gets_no_byte_of_the_request() {
+        let rig = crate::transport::quietwd_spec::Rig::new("runone");
+        let (_, _, pane) = rig.add_session("runone");
+        for (name, value) in [
+            ("@ae_agent", "lead"),
+            ("@ae_slot", "main"),
+            ("@ae_session_uuid", UUID),
+        ] {
+            rig.must(&["set-option", "-p", "-t", &pane, name, value]);
+        }
+        rig.must(&["set-option", "-t", "=runone:", "@ae_session_uuid", UUID]);
+        let root = rig.path("state");
+        let dir = root.join("sessions").join("runone");
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        let ServerId::Selected(crate::meta::Selector::Socket(socket)) = &rig.server else {
+            panic!("the rig has a private socket");
+        };
+        let rows = format!(
+            "session=runone\nsession_id={UUID}\ntmux_server_kind=socket\ntmux_server={}\n\
+             seat.main=lead\nagent_bin.main=claude\nlaunch_id.main=tok\n",
+            socket.display()
+        );
+        std::fs::write(dir.join("meta"), rows).expect("a meta");
+        // Another pane when the name resolves, and another start afterwards.
+        for (passes, words) in [(0, "leads to another pane"), (1, "another process runs")] {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let exact = |server: &ServerId, found: &tracked::Resolved| {
+                assert_eq!(server, &rig.server);
+                asked.borrow_mut().push(found.pane.clone());
+                if asked.borrow().len() > passes {
+                    Err(words.to_owned())
+                } else {
+                    Ok(())
+                }
+            };
+            let mut judged = false;
+            let mut last_word = || {
+                judged = true;
+                true
+            };
+            let one = One {
+                slot: "main",
+                launch: "tok",
+                exact: &exact,
+                last_word: &mut last_word,
+            };
+            let mut err = Vec::new();
+            let ended = run_one(&root, "runone", "run", one, &mut err).expect("an outcome");
+            let said = String::from_utf8_lossy(&err).into_owned();
+            assert!(matches!(ended, OneSeat::NotDispatched(_)), "{said}");
+            assert_eq!(*asked.borrow(), vec![pane.clone(); passes + 1], "{said}");
+            assert_eq!(said.contains(words), passes == 1, "{said}");
+            assert!(!judged, "no command follows a refused request");
+            let shown = rig.must(&["capture-pane", "-p", "-t", &pane]);
+            assert_eq!(shown.trim(), "", "nothing was typed");
+            let journal = std::fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default();
+            assert!(!journal.contains("\"action\":\"ask\""), "{journal}");
+        }
     }
 
     #[test]

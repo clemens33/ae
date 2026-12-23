@@ -58,6 +58,10 @@ struct Scripted {
     /// Runs once the compaction is recorded, before the publication.
     compacted: Option<Disturb>,
     watched: Cell<bool>,
+    /// Whether the pane and the records still are the seat's.
+    placed: Cell<bool>,
+    /// The pane that the seat's name leads to.
+    pane: &'static str,
     did: RefCell<Vec<String>>,
 }
 
@@ -103,6 +107,8 @@ impl Scripted {
             asked: None,
             compacted: None,
             watched: Cell::new(true),
+            placed: Cell::new(true),
+            pane: "%0",
             did: RefCell::default(),
         };
         site.meta("/home/x/.claude", "");
@@ -222,6 +228,14 @@ impl Site for Scripted {
         }
     }
 
+    fn placed(&self) -> Result<(), String> {
+        if self.placed.get() {
+            Ok(())
+        } else {
+            Err("its records changed".to_owned())
+        }
+    }
+
     fn at_shell(&self) -> bool {
         self.live.borrow().is_none()
     }
@@ -285,10 +299,16 @@ impl Site for Scripted {
         &self,
         _: &Path,
         _: &str,
-        alive: &mut dyn FnMut() -> bool,
+        exact: crate::tracked::Exact<'_>,
         last_word: &mut dyn FnMut() -> bool,
     ) -> Answer<OneSeat> {
-        if !alive() {
+        let found = Resolved {
+            pane: self.pane.to_owned(),
+            agent: "lead".to_owned(),
+            slot: "main".to_owned(),
+            session: "s".to_owned(),
+        };
+        if exact(&ServerId::Ambient, &found).is_err() {
             return Ok(OneSeat::NotDispatched("identity gap".to_owned()));
         }
         self.act("ask");
@@ -372,6 +392,81 @@ fn a_worker_whose_spend_policy_changed_is_refreshed_with_a_word_about_it() {
     assert_eq!(did, WHOLE);
     let note = "; render refreshed, spend policy changed since, pointer not verified";
     assert_eq!(ended, Ok(note.to_owned()));
+
+    let mut site = Scripted::new("spenddone");
+    site.spend = Some("a policy that its start was not handed");
+    site.lost = vec![Phase::Done];
+    let ended = site.run().1;
+    let mut err = Vec::new();
+    let code = report(&site.seat, ended, &mut Vec::new(), &mut err).expect("a report");
+    let said = String::from_utf8_lossy(&err).into_owned();
+    assert_eq!(code, EXIT_FAILED);
+    assert!(
+        said.contains("the journal is incomplete") && said.contains(note),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_busy_lock_refuses_before_anything_is_done() {
+    let site = Scripted::new("locks");
+    let dir = &site.seat.dir;
+    let compact = || store::lock(&dir.join(crate::seatcompact_run::LOCK_NAME), Duration::ZERO);
+    let turns = || files::turn_lock(dir, "main");
+    let starts = || crate::watchdog_lifecycle::hold_starts(dir);
+    let locks: [(&dyn Fn() -> std::io::Result<std::fs::File>, Refusal); 3] = [
+        (&compact, Refusal::CompactLock),
+        (&turns, Refusal::TurnLock),
+        (&starts, Refusal::Watchdog),
+    ];
+    for (lock, refusal) in locks {
+        let held = lock().expect("a free lock");
+        let (did, ended) = site.run();
+        assert!(matches!(ended, Err(End::Refused(why)) if why.why == refusal));
+        assert_eq!(did, [""; 0], "{refusal:?}");
+        drop(held);
+    }
+    assert!(files::turn_lock(dir, "peer").is_ok());
+}
+
+#[test]
+fn the_wait_for_the_seat_holds_its_own_locks_and_no_lifecycle_lock() {
+    let mut site = Scripted::new("wait");
+    site.asked = Some(Box::new(|site| {
+        let dir = &site.seat.dir;
+        assert!(crate::lifecycle::lock(&site.root, "s").is_ok());
+        assert!(meta::lock(dir).is_ok());
+        let compact = dir.join(crate::seatcompact_run::LOCK_NAME);
+        assert!(store::lock(&compact, Duration::ZERO).is_err());
+        assert!(files::turn_lock(dir, "main").is_err(), "no update turn");
+        assert!(files::turn_lock(dir, "peer").is_ok(), "one seat only");
+        let starts = crate::watchdog_lifecycle::hold_starts(dir);
+        assert!(starts.is_err(), "no new watchdog");
+    }));
+    let (did, ended) = site.run();
+    assert_eq!((did.len(), ended), (WHOLE.len(), Ok(String::new())));
+}
+
+#[test]
+fn a_name_that_leads_to_another_pane_gets_no_request() {
+    let mut site = Scripted::new("pane");
+    site.pane = "%7";
+    let (did, ended) = site.run();
+    assert_eq!(did, ["stopping", "respawn", "resumed", "failed"]);
+    let (why, _, after) = failed(ended);
+    assert_eq!((why, after), (Fault::Drift, After::Resumed));
+}
+
+#[test]
+fn a_seat_that_lost_its_identity_is_never_said_to_run_or_to_be_stopped() {
+    for live in [Some(NEW), Some(OLD), None] {
+        let site = Scripted::new("identity");
+        site.live.replace(live.map(str::to_owned));
+        site.placed.set(false);
+        assert_eq!(standing(&site, OLD, Some(NEW)), After::Unknown);
+        site.placed.set(true);
+        assert_ne!(standing(&site, OLD, Some(NEW)), After::Unknown);
+    }
 }
 
 #[test]
@@ -436,7 +531,11 @@ fn a_lost_done_row_keeps_the_proof_and_asks_for_no_other_refresh() {
     site.lost = vec![Phase::Done];
     let (did, ended) = site.run();
     assert_eq!(did, WHOLE[..6]);
-    assert_eq!(ended, Err(End::Unrecorded("no space left".to_owned())));
+    let lost = End::Unrecorded {
+        why: "no space left".to_owned(),
+        note: String::new(),
+    };
+    assert_eq!(ended, Err(lost));
     assert_ne!(site.held(), Some(site.proof(NEW, TEXT)), "it is current");
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = report(&site.seat, ended, &mut out, &mut err).expect("a report");

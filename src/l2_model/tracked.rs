@@ -1451,7 +1451,7 @@ pub(crate) fn deliver_request(
     request: &crate::deliver::Request<'_>,
     err: &mut impl Write,
 ) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
-    deliver_request_with(request, None, None, Ok(None), None, None, err)
+    deliver_request_with(request, None, Pins::default(), Ok(None), None, None, err)
         .map(|(delivery, _)| delivery)
 }
 
@@ -1462,7 +1462,7 @@ pub(crate) fn deliver_request(
 fn deliver_request_with(
     request: &crate::deliver::Request<'_>,
     seat: Option<&mut Dispatch>,
-    role: Option<RolePin<'_>>,
+    pins: Pins<'_>,
     expect: Expectation<'_>,
     queued: Option<Pinned<'_>>,
     fence: Option<&Fence>,
@@ -1485,7 +1485,19 @@ fn deliver_request_with(
         slot: request.pane_slot.to_owned(),
         session: request.target_session.to_owned(),
     };
-    deliver_expected(request, &target, (expect, queued), seat, role, fence, err)
+    deliver_expected(request, &target, (expect, queued), seat, pins, fence, err)
+}
+
+/// A caller's own proof of the resolved target on the resolved server, asked
+/// under the target's send-lock at every check of the guard, so before the
+/// first key and before the Enter. An error refuses and names why.
+pub(crate) type Exact<'a> = &'a dyn Fn(&ServerId, &Resolved) -> Result<(), String>;
+
+/// What narrows a delivery besides the expected seat.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Pins<'a> {
+    pub(crate) role: Option<RolePin<'a>>,
+    pub(crate) exact: Option<Exact<'a>>,
 }
 
 /// A helper's private expected seat (#218 P1): its slot and exact launch token, `""`
@@ -1533,7 +1545,7 @@ pub(crate) fn deliver_expected(
     target: &Resolved,
     (expect, queued): (Expectation<'_>, Option<Pinned<'_>>),
     seat: Option<&mut Dispatch>,
-    role: Option<RolePin<'_>>,
+    Pins { role, exact }: Pins<'_>,
     fence: Option<&Fence>,
     err: &mut impl Write,
 ) -> io::Result<(
@@ -1581,6 +1593,7 @@ pub(crate) fn deliver_expected(
             let guard = guard
                 .acting(request.actor)
                 .attended(attended)
+                .exactly(exact)
                 .steered(steering)
                 .fenced(fence);
             if let Some(seat) = seat
@@ -1891,6 +1904,7 @@ pub(crate) struct AddressGuard<'a> {
     /// The bound seat is a direct line's: proven as pinned, delivered attended.
     attended: bool,
     role: Option<RolePin<'a>>,
+    exact: Option<Exact<'a>>,
     /// Whether a check refused because that expected seat itself no longer held.
     expected_lost: std::cell::Cell<bool>,
     aborted: std::cell::Cell<bool>,
@@ -2121,6 +2135,7 @@ fn admit_proving<'a>(
         expected_physical: physical_want.cloned(),
         attended: false,
         role: role_pin,
+        exact: None,
         expected_lost: std::cell::Cell::new(false),
         aborted: std::cell::Cell::new(false),
         correlated,
@@ -2142,6 +2157,13 @@ impl<'a> AddressGuard<'a> {
     #[must_use]
     pub(crate) const fn attended(mut self, attended: bool) -> Self {
         self.attended = attended;
+        self
+    }
+
+    /// Ask `exact` too, at every check.
+    #[must_use]
+    fn exactly(mut self, exact: Option<Exact<'a>>) -> Self {
+        self.exact = exact;
         self
     }
 
@@ -2249,7 +2271,12 @@ impl<'a> AddressGuard<'a> {
                 if now.stamp == self.stamp
                     && (!self.audited.get() || now.correlated == self.correlated) =>
             {
-                return Ok(true);
+                let exact = self.exact.map(|exact| exact(self.server, &self.target));
+                let Some(Err(why)) = exact else {
+                    return Ok(true);
+                };
+                let why = Refusal::Seat(format!("{who} could not be proven: {why}"));
+                Refusal::Expected(Box::new(why))
             }
             Ok(now) if now.stamp == self.stamp => Refusal::Seat(format!(
                 "{who} could not be proven: its live session uuid no longer matches its record"
@@ -4050,6 +4077,8 @@ pub(crate) struct Carried<'a> {
     /// delivery of [`Carried::queued`] then steers the running turn
     /// ([`AddressGuard::steered`]); an attended one never does.
     pub(crate) steering: Option<Steering<'a>>,
+    /// The caller's own proof of the seat that the route resolved.
+    pub(crate) exact: Option<Exact<'a>>,
 }
 
 /// The one waiting copy of a console line: retired before a steer's paste, put
@@ -4116,6 +4145,7 @@ impl Default for Carried<'_> {
             after_carry: None,
             queued: None,
             steering: None,
+            exact: None,
         }
     }
 }
@@ -4385,6 +4415,7 @@ fn run_pinned(
             after_carry,
             queued,
             steering,
+            exact,
         },
         attended,
     ): (Carried<'_>, bool),
@@ -4519,7 +4550,7 @@ fn run_pinned(
             &request,
             (receipt, failed),
             seat,
-            role,
+            Pins { role, exact },
             (expect, queued),
             Some(&fence),
             err,
@@ -4577,11 +4608,12 @@ fn deliver_receipted(
     expect: Expectation<'_>,
     err: &mut impl Write,
 ) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
+    let pins = Pins { role, exact: None };
     deliver_receipted_with(
         request,
         (receipt, failed),
         seat,
-        role,
+        pins,
         (expect, None),
         None,
         err,
@@ -4598,7 +4630,7 @@ fn deliver_receipted_with(
     request: &crate::deliver::Request<'_>,
     (receipt, mut failed): (Option<&mut Option<Receipt>>, Option<&mut Option<Failed>>),
     seat: Option<&mut Dispatch>,
-    role: Option<RolePin<'_>>,
+    pins: Pins<'_>,
     (expect, queued): (Expectation<'_>, Option<Pinned<'_>>),
     fence: Option<&Fence>,
     err: &mut impl Write,
@@ -4607,15 +4639,15 @@ fn deliver_receipted_with(
     let delivery = keep_failed(failed.as_deref_mut(), err, |err| {
         let Some(slot) = receipt else {
             let (delivery, refused) =
-                deliver_request_with(request, seat, role, expect, queued, fence, err)?;
+                deliver_request_with(request, seat, pins, expect, queued, fence, err)?;
             lost = refused;
             return Ok(delivery);
         };
         *slot = Some(Receipt::Uncertain);
         let (delivery, refused) =
-            deliver_request_with(request, seat, role, expect, queued, fence, err)?;
+            deliver_request_with(request, seat, pins, expect, queued, fence, err)?;
         lost = refused;
-        *slot = Some(Receipt::of(&delivery, role.is_some()));
+        *slot = Some(Receipt::of(&delivery, pins.role.is_some()));
         Ok(delivery)
     })?;
     if let Some(Some(Failed {
