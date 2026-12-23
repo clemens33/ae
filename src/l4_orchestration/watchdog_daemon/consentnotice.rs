@@ -15,8 +15,9 @@
 //! whole tells nothing. A recipient that refuses (an occupied composer, a dead
 //! pane, one that cannot be observed or admitted) is booked and never retried
 //! in the same episode. An episode is one proven tool start of the seat from
-//! its newest clear read, spawn or reseat: its reference names both, so a new
-//! start, or the next naming after a clear, opens a new one.
+//! its newest clear read, spawn or reseat: its reference names the start and the
+//! count of the seat's boundaries, so a new start, or the next naming after a
+//! clear, opens a new one. The owner-channel line carries the same reference.
 
 use std::io::Write;
 
@@ -38,19 +39,19 @@ const BOUNDARIES: [&str; 3] = [
 /// How long a delivery waits for a busy recipient before it is refused.
 const DEFER: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// The episode the seat `(slot, agent)` stands in at the end of `events` on
-/// the proven tool `start`: the slot, the start, and the time of the seat's
-/// newest boundary (`origin` before any).
-fn episode(events: &[Event], (session, slot, agent): (&str, &str, &str), start: &str) -> String {
-    let since = events
-        .iter()
-        .rev()
-        .find(|event| {
-            BOUNDARIES.contains(&event.action.as_str())
-                && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
-        })
-        .map_or_else(|| "origin".to_owned(), |event| event.ts.to_string());
-    format!("{slot}:{start}:{since}")
+/// Whether `event` ends an episode of the seat `(session, slot, agent)`.
+fn boundary(event: &Event, (session, slot, agent): (&str, &str, &str)) -> bool {
+    BOUNDARIES.contains(&event.action.as_str())
+        && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
+}
+
+/// The episode the seat stands in at the end of `events` on the proven tool
+/// `start`: the slot, the start, and how many boundaries of the seat the
+/// journal holds in append order — a count, so two boundaries inside one
+/// second never alias.
+fn episode(events: &[Event], seat: (&str, &str, &str), start: &str) -> String {
+    let since = events.iter().filter(|event| boundary(event, seat)).count();
+    format!("{}:{start}:b{since}", seat.1)
 }
 
 /// How many reservations `events` holds for `episode`.
@@ -68,28 +69,39 @@ fn ledger(dir: &std::path::Path) -> Option<Vec<Event>> {
     crate::autotrust::ledger(crate::store::open(dir).events_source().complete()).ok()
 }
 
-/// Whether the owner channel already carries a line about the held seat's
-/// dialog since its newest boundary: the sweep's own line may be it.
-fn owner_told(events: &[Event], session: &str, slot: &str, agent: &str) -> bool {
+/// Whether the owner channel already carries THIS episode's line, folded in
+/// append order from the seat's newest boundary: this notice's own line
+/// carries the episode as its reference; the sweep's line, which names the
+/// dialog once per clear, counts only when no reservation of another start
+/// follows it (that start's line, or none, was told then, not this one's).
+/// Another episode's own line never counts.
+fn owner_told(events: &[Event], seat: (&str, &str, &str), episode: &str) -> bool {
+    let (_, _, agent) = seat;
+    let from = events
+        .iter()
+        .rposition(|event| boundary(event, seat))
+        .map_or(0, |at| at + 1);
     let mut told = false;
-    for event in events {
-        if event.actor == ACTOR
+    for event in &events[from..] {
+        let reference = event.reference.as_deref().unwrap_or_default();
+        if event.action == NOTICE_ACTION
+            && crate::watchdog::event_is_addressed_to(event, seat.0, seat.1, agent)
+            && reference != episode
+        {
+            told = false;
+        } else if event.actor == ACTOR
             && event.action == "chat"
             && event.target.as_deref().is_none_or(str::is_empty)
             && event.summary.as_deref().is_some_and(|summary| {
                 summary.contains(crate::watchdog::CONSENT_STOP) && summary.contains(agent)
             })
         {
-            told = true;
-        } else if crate::watchdog::event_is_addressed_to(event, session, slot, agent)
-            && [
-                "human-prompt-cleared",
-                "spawn",
-                crate::reseat::RESEAT_ACTION,
-            ]
-            .contains(&event.action.as_str())
-        {
-            told = false;
+            if reference == episode {
+                return true;
+            }
+            if !reference.starts_with(&format!("{}:", seat.1)) {
+                told = true;
+            }
         }
     }
     told
@@ -107,20 +119,22 @@ impl Cycle<'_> {
         {
             return;
         }
-        let Some(text) = self.reserve_consent(on, err) else {
+        let Some((text, reference)) = self.reserve_consent(on, err) else {
             return;
         };
         if self.meta_agent && on.slot == "main" {
             for (dir, session, lead) in self.other_sessions(false) {
                 self.tell_main(&dir, &session, &lead, &text, err);
             }
-            let events = super::read_events(self.meta_dir);
-            if !owner_told(&events, self.session, on.slot, on.agent) {
+            let Some(events) = ledger(self.meta_dir) else {
+                return self.untold(("owner channel", on.slot), "the journal is unreadable", err);
+            };
+            if !owner_told(&events, (self.session, on.slot, on.agent), &reference) {
                 let line = crate::tracked::chat_line_for(
                     crate::time::Timestamp::now(),
                     ACTOR,
                     "",
-                    "",
+                    &reference,
                     &text,
                 );
                 if let Err(why) = crate::store::open(self.meta_dir).append_event(&line) {
@@ -158,10 +172,10 @@ impl Cycle<'_> {
         }
     }
 
-    /// The notice's words, journaled as the episode's reservation under the
-    /// session's notice lock; `None` when the episode already holds one or
-    /// the reservation could not be written.
-    fn reserve_consent(&self, on: &Acting<'_>, err: &mut impl Write) -> Option<String> {
+    /// The notice's words and the episode's reference, journaled as its
+    /// reservation under the session's notice lock; `None` when the episode
+    /// already holds one or the reservation could not be written.
+    fn reserve_consent(&self, on: &Acting<'_>, err: &mut impl Write) -> Option<(String, String)> {
         // Only a positively proven tool start opens an episode.
         let start = on.seen.start.as_deref().filter(|start| !start.is_empty())?;
         let lock = crate::store::lock_path(&self.meta_dir.join(NOTICE_ACTION));
@@ -200,7 +214,7 @@ impl Cycle<'_> {
         .record_routed(NOTICE_ACTION, (on.agent, on.slot), &reference, &text, err)
         .ok()?;
         // Only a reservation that reads back exactly once permits a delivery.
-        (told(&ledger(self.meta_dir)?, &reference) == 1).then_some(text)
+        (told(&ledger(self.meta_dir)?, &reference) == 1).then_some((text, reference))
     }
 
     /// Book a recipient the notice never reached: its name and why.

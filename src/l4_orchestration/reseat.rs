@@ -4356,7 +4356,7 @@ fn consent(
     target: &Target,
     tool: ToolKind,
     at: &Record<'_>,
-    profile: &str,
+    (profile, launch): (&str, &str),
     err: &mut impl Write,
 ) -> io::Result<Option<String>> {
     let actor = if at.caller.display.is_empty() {
@@ -4371,7 +4371,7 @@ fn consent(
         (at.from, &at.from_store),
         profile,
         actor,
-        matches!(at.carry, Carried::Yes | Carried::Archived { .. }).then_some(at.prior),
+        matches!(at.carry, Carried::Yes | Carried::Archived { .. }).then_some((at.prior, launch)),
     ) {
         crate::seat_relaunch::Consent::Held(line) => {
             record(dir, at, target, &line, Mentions::Conversation);
@@ -4402,7 +4402,8 @@ fn finish(
     err: &mut impl Write,
 ) -> io::Result<Ended> {
     let tool = proven.seat.tool;
-    let Some(copied) = consent(dir, target, tool, at, &parsed.profile, err)? else {
+    let launch = proven.seat.launch_id.as_str();
+    let Some(copied) = consent(dir, target, tool, at, (&parsed.profile, launch), err)? else {
         return Ok(Ended::Held);
     };
     let seed = if at.carry == Carried::Kept
