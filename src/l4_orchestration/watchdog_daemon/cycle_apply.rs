@@ -230,6 +230,17 @@ impl Cycle<'_> {
         {
             self.tell_held_prompt(on, super::accounting::prompt_identity(prompt), summary, err)?;
         }
+        // The account-consent dialog is told to its lead and orchestrator
+        // once per episode, after the sweep's own line.
+        if matches!(
+            effect,
+            Effect::Emit {
+                action: "human-prompt",
+                ..
+            }
+        ) {
+            self.tell_consent(on, err);
+        }
         match effect {
             // A panel's naming and an unreachable failure are keyed to their
             // tool start: what the quiet gate ages from, what a new start ends.
