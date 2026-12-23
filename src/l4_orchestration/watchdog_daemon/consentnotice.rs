@@ -238,4 +238,3 @@ impl Cycle<'_> {
         let _ = crate::deliver::deliver_checked(&request, Some(&guard), false, err);
     }
 }
-
