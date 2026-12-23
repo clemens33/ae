@@ -93,6 +93,9 @@ mod long_limit_tests;
 mod muse_gap_tests;
 #[path = "reseat/request.rs"]
 pub mod request;
+#[cfg(test)]
+#[path = "reseat/shellmark_spec.rs"]
+mod shellmark_spec;
 
 /// The usage line.
 pub const RESEAT_USAGE: &str = "Usage: ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]\n  ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]\n  ae reseat <session> <agent> --conversation <id>[@<login>] [--using <profile[@client]>] [--stop-unknown]";
@@ -1430,6 +1433,11 @@ fn frame(
             )
         },
     )
+}
+
+#[allow(dead_code, reason = "acceptance stub until the stop proofs call it")]
+fn background_stop(_first: Option<&str>, _second: Option<&str>, _tool: ToolKind) -> Option<String> {
+    None
 }
 
 /// The oldest `@ae_frozen` witness a manual `--stop-unknown` accepts, in
