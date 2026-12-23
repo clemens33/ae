@@ -6504,6 +6504,57 @@ mod tests {
     }
 
     #[test]
+    fn a_late_consent_hold_after_an_overdue_failure_ends_the_episode() {
+        // The daemon books the attempt overdue; the slow leg then reports that
+        // its committed move stopped at the account-consent dialog. The round
+        // keeps its first closing, and no later round retries the move.
+        let late = |reference: &str| {
+            let summary = crate::watchdog::CONSENT_STOP;
+            let rest = format!(
+                r#","ref":"{reference}","target_slot":"{SLOT}","target_session":"{SESSION}","summary":"{summary}""#
+            );
+            record(800, WATCHDOG_ACTOR, FAILED_ACTION, AGENT, &rest)
+        };
+        let overdue = [
+            limit(),
+            routed(600, ATTEMPT_ACTION, KEY),
+            routed(780, FAILED_ACTION, KEY),
+        ];
+        let mut held = overdue.to_vec();
+        held.push(late(KEY));
+        let found = fold(&held).expect("an episode");
+        assert_eq!(
+            (
+                found.rounds,
+                found.gave_up(),
+                found.terminal,
+                found.closed_at
+            ),
+            (
+                MAX_ROUNDS,
+                true,
+                Some(Outcome::Failed),
+                Some(after_key(780))
+            )
+        );
+        for since in [800, 780 + RETRY_COOLDOWN_SECS, FAR] {
+            assert_eq!(at(&held, &CLEAR, since), Decision::Rest, "{since}");
+        }
+        // The same record under another episode's key changes nothing here.
+        let mut foreign = overdue.to_vec();
+        foreign.push(late("other-key"));
+        let found = fold(&foreign).expect("an episode");
+        assert_eq!(
+            (found.rounds, found.gave_up(), found.terminal),
+            (1, false, Some(Outcome::Failed))
+        );
+        assert_eq!(
+            at(&foreign, &CLEAR, 780 + RETRY_COOLDOWN_SECS),
+            Decision::Attempt
+        );
+    }
+
+    #[test]
     fn a_done_never_rearms_whatever_came_before_it() {
         let moved = [
             limit(),
