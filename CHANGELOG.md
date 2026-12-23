@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.98] - 2026-12-23
+Release proof: hp whole receipt of a5bec7a33151a2f6c810830f8ae1e75dccf07487
+- Add the frozen deliverfence acceptance spec
+- Hold the target lock of a tracked opening through its publication
+- Read the spaced Codex 0.180.0 footer and its running Persistent row
+
 ## [v2026.12.97] - 2026-12-23
 Release proof: hp whole receipt of d1771c4fedf7af79eedae753790f78772065776d
 - Read the clear hint under the mode row of an idle Claude frame
