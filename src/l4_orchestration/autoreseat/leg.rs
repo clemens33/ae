@@ -3085,10 +3085,14 @@ pub(crate) fn trigger(
     };
     let sight = Sight {
         pane: super::Pane {
-            frame: super::frame_of(
-                capture.is_some(),
-                crate::harness_state::classify_seat(text, tool, &release),
-                crate::harness_state::has_human_draft(text, tool),
+            frame: super::marked_frame(
+                super::frame_of(
+                    capture.is_some(),
+                    crate::harness_state::classify_seat(text, tool, &release),
+                    crate::harness_state::has_human_draft(text, tool),
+                ),
+                text,
+                tool,
             ),
             human_prompt: crate::watchdog::human_prompt_class(text, &bin).is_some(),
             client_input: input.and_then(|at| i64::try_from(at).ok()),
