@@ -748,7 +748,7 @@ mod spec;
 mod tests {
     #![allow(clippy::expect_used, reason = "a fixture names its own setup")]
 
-    use super::{Profile, Start, ends_start, episode_ok, start_at_ok};
+    use super::{Cause, Profile, Sample, Start, Step, ends_start, episode_ok, start_at_ok, step};
     use crate::events::{Event, SessionKey};
 
     fn start(token: &str) -> Start {
@@ -842,5 +842,70 @@ mod tests {
                 "{route}"
             );
         }
+    }
+
+    /// Only the watchdog's own close of this seat ends the window a
+    /// dispatched refusal opens in: a close of another slot, or a close row
+    /// another actor wrote, leaves the refusal standing.
+    #[test]
+    fn only_the_watchdogs_own_close_of_the_seat_ends_the_refusal_window() {
+        const UUID: &str = "d1410a00-1111-4111-8111-111111111111";
+        const START: &str = "spawned.0:L1:123";
+        const START_AT: &str = "TueDec220600002026";
+        const FRAME: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let row = |action: &str, actor: &str, slot: &str, reference: &str, summary: &str| {
+            Event::parse_line(&format!(
+                r#"{{"ts":"2026-12-23T06:00:00Z","actor":"{actor}","action":"{action}","target":"scout","target_slot":"{slot}","target_pane":"%4","target_session":"renamed","target_session_id":"{UUID}","ref":"{reference}","summary":"{summary}"}}"#
+            ))
+            .expect("SETUP: a row")
+        };
+        let refused = row(
+            super::DISPATCHED_ACTION,
+            super::DISPATCH_ACTOR,
+            "spawned.0",
+            START,
+            &format!("start_at={START_AT} frame={FRAME}"),
+        );
+        let close = |actor: &str, slot: &str| {
+            row(
+                super::CLEARED_ACTION,
+                actor,
+                slot,
+                "dg-20261223T060000Z-0123abcd",
+                "why=recovered",
+            )
+        };
+        let sample = Sample::Unknown {
+            start: Start {
+                start: START.to_owned(),
+                start_at: START_AT.to_owned(),
+            },
+            frame: FRAME.to_owned(),
+        };
+        let decide = |events: &[Event]| {
+            step(
+                events,
+                SessionKey::new("renamed", UUID),
+                "spawned.0",
+                "scout",
+                &sample,
+                0,
+                false,
+            )
+        };
+        let open = Step::Open(Cause::ReseatRefused);
+        assert_eq!(decide(std::slice::from_ref(&refused)), open);
+        for (actor, slot) in [("watchdog", "spawned.1"), ("lead", "spawned.0")] {
+            assert_eq!(
+                decide(&[refused.clone(), close(actor, slot)]),
+                open,
+                "a close by {actor} of {slot}"
+            );
+        }
+        assert_ne!(
+            decide(&[refused, close("watchdog", "spawned.0")]),
+            open,
+            "the watchdog's own close ends the window"
+        );
     }
 }
