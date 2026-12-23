@@ -47,7 +47,7 @@ use super::{
     copy_retirement_closures, drop_launch_artifacts, facts, record_local_retirement, retire_ledger,
     retire_line, retire_owed_guard,
 };
-use crate::events::{RoutingMember, SessionKey};
+use crate::events::{Event, RoutingMember, SessionKey};
 use crate::inventory::ServerId;
 use crate::lifecycle::ClientPrompt;
 use crate::meta;
@@ -449,6 +449,16 @@ fn currency(
     }
 }
 
+/// The newest state declaration the colead's own seat made, from the session's
+/// events in append order. A declaration of another seat is never read as its,
+/// and a newer record of the colead that declares no state does not hide one.
+fn newest_declaration(events: Vec<Event>, key: SessionKey<'_>, name: &str) -> Option<Event> {
+    events.into_iter().rev().find(|event| {
+        event.declared_state().is_some()
+            && crate::watchdog::event_is_actor_in(event, key, SLOT, name)
+    })
+}
+
 /// The idle reading of the colead in `dir`'s session.
 fn idle_of(dir: &Path, session: &str, read: &Read) -> Idle {
     let seen = &read.seen;
@@ -464,13 +474,7 @@ fn idle_of(dir: &Path, session: &str, read: &Read) -> Idle {
         return Idle::Unproven("its launch id is not recorded");
     };
     let key = SessionKey::new(session, &seen.session_id);
-    let declared = crate::watchdog_daemon::read_events(dir)
-        .into_iter()
-        .rev()
-        .find(|event| {
-            event.declared_state().is_some()
-                && crate::watchdog::event_is_actor_in(event, key, SLOT, &seen.name)
-        });
+    let declared = newest_declaration(crate::watchdog_daemon::read_events(dir), key, &seen.name);
     let Some(event) = declared else {
         return Idle::Unproven("it has declared no state");
     };
@@ -545,10 +549,9 @@ fn terminal_yes(question: &str, out: &mut impl Write) -> io::Result<bool> {
     write!(out, "{question}")?;
     out.flush()?;
     let mut reply = String::new();
-    let answered = io::stdin()
-        .lock()
-        .read_line(&mut reply)
-        .is_ok_and(|read| read > 0);
+    // A failed read may leave bytes in `reply` that are no answer; an empty
+    // read leaves none, so it never starts with `y`.
+    let answered = io::stdin().lock().read_line(&mut reply).is_ok();
     let reply = reply.trim_start();
     Ok(answered && (reply.starts_with('y') || reply.starts_with('Y')))
 }
@@ -1062,8 +1065,9 @@ mod tests {
     use super::{
         Armed, Facts, Fate, Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat,
         RemovalRefusal, Request, RoutingMember, Seen, ServerId, SessionStamp, Verdict,
-        client_prompt, currency, fate_of, observe_live, owed_refusal, pick_pane, prepare, read,
-        removal_exit, removal_failure, take_pane, terminal_question, unfinished,
+        client_prompt, currency, fate_of, newest_declaration, observe_live, owed_refusal,
+        pick_pane, prepare, read, removal_exit, removal_failure, take_pane, terminal_question,
+        unfinished,
     };
     use crate::state::EXIT_FAILED;
     use crate::transport::quietwd_spec::Rig;
@@ -1696,6 +1700,32 @@ mod tests {
                 .expect_err("stray stamp")
                 .contains("stamped for 'colead'")
         );
+    }
+
+    /// The declaration the idle rule reads is the newest one of the colead's
+    /// own seat: another seat's newer declaration is not it, a newer record of
+    /// the colead that declares nothing does not hide it, and a log with no
+    /// declaration of the colead names none.
+    #[test]
+    fn the_idle_rule_reads_the_newest_declaration_of_the_colead_seat_only() {
+        let row = |ts: &str, actor: &str, action: &str, reference: &str, slot: &str| {
+            let line = format!(
+                r#"{{"ts":"2026-12-23T{ts}Z","actor":"claude:{actor}","action":"{action}","ref":"{reference}","actor_slot":"{slot}","actor_session":"pairs","actor_launch_id":"tok"}}"#
+            );
+            Event::parse_line(&line).expect("a readable event row")
+        };
+        let key = SessionKey::new("pairs", "0199c0de-1111-4111-8111-111111111111");
+        let colead_done = row("10:00:00", "colead", "state", "done", "worker.0");
+        let lead_working = row("10:01:00", "lead", "state", "working", "main");
+        let colead_memo = row("10:02:00", "colead", "memo", "topic", "worker.0");
+
+        let log = vec![colead_done, lead_working.clone(), colead_memo];
+        let found = newest_declaration(log, key, "colead").expect("the colead declared");
+        assert_eq!(found.reference.as_deref(), Some("done"));
+        assert_eq!(found.actor, "claude:colead");
+
+        assert!(newest_declaration(vec![lead_working], key, "colead").is_none());
+        assert!(newest_declaration(Vec::new(), key, "colead").is_none());
     }
 
     /// A declaration proves the current launch only by the launch it names, or,
