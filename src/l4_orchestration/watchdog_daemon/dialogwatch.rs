@@ -539,9 +539,10 @@ mod tests {
         self_source, source_dirs, unwired,
     };
     use crate::dialog::{self, Cause};
+    use crate::telegram::bridge::Census;
     use crate::tool::ToolKind;
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     const UUID: &str = "0199c0de-aaaa-4890-abcd-ef0123456789";
 
@@ -563,22 +564,6 @@ mod tests {
         root
     }
 
-    fn names_orch(_: &Path) -> Result<Option<String>, String> {
-        Ok(Some("orch".to_owned()))
-    }
-
-    fn names_other(_: &Path) -> Result<Option<String>, String> {
-        Ok(Some("other".to_owned()))
-    }
-
-    fn names_nobody(_: &Path) -> Result<Option<String>, String> {
-        Ok(None)
-    }
-
-    fn fails(_: &Path) -> Result<Option<String>, String> {
-        Err("no census".to_owned())
-    }
-
     /// An unwired census proves nothing, so the lead route falls back to
     /// every canonical session whose meta proves the seat.
     #[test]
@@ -596,7 +581,11 @@ mod tests {
     fn only_a_census_naming_this_session_proves_its_seat() {
         let root = root("source");
         let dir = crate::lifecycle::sessions_dir(&root).join("orch");
-        let unproved = |census: crate::telegram::bridge::Census| {
+        let names_orch: Census = |_| Ok(Some("orch".to_owned()));
+        let names_other: Census = |_| Ok(Some("other".to_owned()));
+        let names_nobody: Census = |_| Ok(None);
+        let fails: Census = |_| Err("no census".to_owned());
+        let unproved = |census: Census| {
             self_source(&root, &dir, census)
                 .expect("the seat meta makes a source")
                 .unproved
