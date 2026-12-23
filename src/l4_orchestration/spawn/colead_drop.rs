@@ -1699,22 +1699,38 @@ mod tests {
     }
 
     /// A declaration proves the current launch only by the launch it names, or,
-    /// when it names none, by being strictly after the launch baseline.
+    /// when it names none, by being strictly after the launch baseline. Each
+    /// refusal keeps its own reason, so a swapped arm or a moved comparison
+    /// shows in the text the owner reads.
     #[test]
     fn a_declaration_proves_only_the_current_launch() {
         let named = |id: &str| RoutingMember::Value(id.to_owned());
         assert_eq!(currency(&named("tok"), 5, ("tok", Some(100))), Ok(()));
-        assert!(currency(&named("old"), 500, ("tok", Some(100))).is_err());
-        assert!(currency(&RoutingMember::Invalid, 500, ("tok", Some(100))).is_err());
+        assert_eq!(
+            currency(&named("old"), 500, ("tok", Some(100))),
+            Err("its declaration was made by an earlier launch")
+        );
+        assert_eq!(
+            currency(&RoutingMember::Invalid, 500, ("tok", Some(100))),
+            Err("its declaration names an unreadable launch")
+        );
         let absent = RoutingMember::Absent;
         assert_eq!(currency(&absent, 101, ("tok", Some(100))), Ok(()));
-        assert!(
-            currency(&absent, 100, ("tok", Some(100))).is_err(),
+        assert_eq!(
+            currency(&absent, 100, ("tok", Some(100))),
+            Err(
+                "its declaration is in the same second as its launch, so their order is not proved"
+            ),
             "same second"
         );
-        assert!(currency(&absent, 99, ("tok", Some(100))).is_err(), "older");
-        assert!(
-            currency(&absent, 500, ("tok", None)).is_err(),
+        assert_eq!(
+            currency(&absent, 99, ("tok", Some(100))),
+            Err("its declaration is older than its current launch"),
+            "older"
+        );
+        assert_eq!(
+            currency(&absent, 500, ("tok", None)),
+            Err("its meta records no completed launch time to date the declaration by"),
             "no baseline"
         );
     }
