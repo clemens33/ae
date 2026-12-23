@@ -56,8 +56,10 @@ struct Scripted {
     disk: Disk,
     /// Whether the tool records the compaction that it was sent.
     records: bool,
-    /// The spend policy of now, for a worker.
+    /// The spend policy of now.
     spend: Option<&'static str>,
+    /// Whether the seat's context only points to that policy.
+    worker: bool,
     /// Runs once the checkpoint request is in, before the last word.
     asked: Option<Disturb>,
     /// Runs once the compaction is recorded, before the publication.
@@ -114,6 +116,7 @@ impl Scripted {
             disk: Disk::Writes,
             records: true,
             spend: None,
+            worker: false,
             asked: None,
             compacted: None,
             watched: Cell::new(true),
@@ -374,7 +377,7 @@ impl Site for Scripted {
             context: TEXT.to_owned(),
             instructions: None,
             spend: self.spend.map(str::to_owned),
-            worker: self.spend.is_some(),
+            worker: self.worker,
         })
     }
 
@@ -428,6 +431,7 @@ fn a_whole_refresh_makes_the_seat_current_in_this_order() {
 #[test]
 fn a_worker_whose_spend_policy_changed_is_refreshed_with_a_word_about_it() {
     let mut site = Scripted::new("spend");
+    site.worker = true;
     site.spend = Some("a policy that its start was not handed");
     let (did, ended) = site.run();
     assert_eq!(did, WHOLE);
@@ -435,6 +439,7 @@ fn a_worker_whose_spend_policy_changed_is_refreshed_with_a_word_about_it() {
     assert_eq!(ended, Ok(note.to_owned()));
 
     let mut site = Scripted::new("spenddone");
+    site.worker = true;
     site.spend = Some("a policy that its start was not handed");
     site.lost = vec![Phase::Done];
     let ended = site.run().1;
@@ -446,6 +451,21 @@ fn a_worker_whose_spend_policy_changed_is_refreshed_with_a_word_about_it() {
         said.contains("the journal is incomplete") && said.contains(note),
         "{said}"
     );
+}
+
+#[test]
+fn only_a_worker_with_a_spend_policy_is_told_about_its_pointer() {
+    // A lead's context holds the whole policy, so its render proves it.
+    for (tag, worker, spend) in [
+        ("spendlead", false, Some("a policy it was not handed")),
+        ("spendnone", true, None),
+    ] {
+        let mut site = Scripted::new(tag);
+        (site.worker, site.spend) = (worker, spend);
+        let (did, ended) = site.run();
+        assert_eq!(did, WHOLE, "{tag}");
+        assert_eq!(ended, Ok(String::new()), "{tag}");
+    }
 }
 
 #[test]
