@@ -656,7 +656,7 @@ pub(crate) fn observe_identity(target: &Target, agent_bin: &str, walk_now: bool)
 pub(crate) use crate::watchdog::CONSENT_STOP;
 
 /// Rounds of the read a started seat gets for the account-consent dialog. A
-/// pane that draws the same composer on two reads in a row, or any other human
+/// pane that draws the same idle frame on two reads in a row, or any other human
 /// prompt, ends it early; Claude 2.1.354 drew the dialog before its first
 /// composer in every capture.
 const CONSENT_READS: u32 = 8;
@@ -664,8 +664,9 @@ const CONSENT_POLL: Duration = Duration::from_millis(250);
 
 /// Whether the just-started seat in `target` drew the account-consent dialog:
 /// the bounded read after a move ae made, before any turn is delivered. Only
-/// Claude draws the dialog; a steady composer — the same capture, a composer
-/// drawn, on two reads in a row — ends the read early.
+/// Claude draws the dialog; a steady idle frame — the same capture, read by
+/// the frame grammar as waiting at an empty input box, on two reads in a row —
+/// ends the read early.
 pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> bool {
     if tool != crate::tool::ToolKind::Claude || !deliver::prompt_row(Some(tool)) {
         return false;
@@ -678,8 +679,9 @@ pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> boo
         if let deliver::PromptRead::Drawn(prompt) = read {
             return prompt.kind == crate::watchdog::DialogKind::AccountSession;
         }
-        let drawn = capture
-            .filter(|frame| deliver::region::composer_drawn(frame, input.model, input.composed));
+        let drawn = capture.filter(|frame| {
+            crate::harness_state::classify(frame, tool) == crate::harness_state::HarnessState::Idle
+        });
         if drawn.is_some() && drawn == composer {
             return false;
         }
@@ -810,9 +812,10 @@ fn allowed(
 /// The account-consent read after a start ae made, and the allow-listed copy
 /// when the global policy names both clients: `from` is the profile and the
 /// store row the seat recorded before the move, `to` the profile it runs now,
-/// and `carried` the conversation the move carried, which the copy is bound
-/// to. A move that carried none (a relaunch, or one that kept or seeded its
-/// conversation) never copies: its dialog holds.
+/// and `carried` the conversation the move carried and the launch generation
+/// it minted, which the copy is bound to. A move that carried none (a
+/// relaunch, or one that kept or seeded its conversation) never copies: its
+/// dialog holds.
 pub(crate) fn after_start(
     dir: &Path,
     target: &Target,
@@ -820,14 +823,15 @@ pub(crate) fn after_start(
     (from_profile, from_row): (&str, &str),
     to: &str,
     actor: &str,
-    carried: Option<&str>,
+    carried: Option<(&str, &str)>,
 ) -> Consent {
     if !consent_drawn(target, tool) {
         return Consent::Clear;
     }
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
     let row = |key: &str| crate::lifecycle::meta_value(&bytes, &format!("{key}.{}", target.slot));
-    let (source, decided) = copy_clients(dir, (from_row, &row("config_home")), tool);
+    let to_row = row("config_home");
+    let (source, decided) = copy_clients(dir, (from_row, &to_row), tool);
     let store = recorded_store(from_row);
     let from = match (&source, store.is_empty()) {
         (Some(label), false) => format!("{from_profile} (client {label}, store {store})"),
@@ -845,7 +849,7 @@ pub(crate) fn after_start(
     let Ok((source, destination)) = decided else {
         return hold(None);
     };
-    let Some(conversation) = carried else {
+    let Some((conversation, launch)) = carried else {
         return hold(Some("this move carried no conversation to copy"));
     };
     let binary = row("agent_bin");
@@ -862,6 +866,8 @@ pub(crate) fn after_start(
         server: &target.server,
         session: &session,
         conversation,
+        launch,
+        store: &to_row,
         pane: &target.pane,
         agent: &target.agent,
         slot: &target.slot,
