@@ -4378,21 +4378,7 @@ fn consent(
             Ok(None)
         }
         crate::seat_relaunch::Consent::Copied(note) => Ok(Some(note)),
-        crate::seat_relaunch::Consent::Clear => {
-            // DEBUG consent2354 reserve-fail: remove before review.
-            let screen = crate::transport::capture_screen(
-                &target.server,
-                &target.pane,
-                crate::tmux::Styling::Plain,
-            );
-            let lock = crate::store::source_presence(&dir.join("events.jsonl.lock"));
-            writeln!(
-                err,
-                "DEBUG consent clear: screen {:?} lock {lock:?}",
-                screen.map(|frame| frame.lines().rev().take(6).collect::<Vec<_>>().join(" | "))
-            )?;
-            Ok(Some(String::new()))
-        }
+        crate::seat_relaunch::Consent::Clear => Ok(Some(String::new())),
     }
 }
 
