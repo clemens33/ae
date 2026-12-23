@@ -908,4 +908,107 @@ mod tests {
             "the watchdog's own close ends the window"
         );
     }
+
+    const UUID: &str = "d1410a00-1111-4111-8111-111111111111";
+    const FRAME: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const EPISODE: &str = "dg-20261223T060000Z-0123abcd";
+
+    fn key() -> SessionKey<'static> {
+        SessionKey::new("renamed", UUID)
+    }
+
+    /// The watchdog's open row of an episode on `spawned.0:L1:123`, routed
+    /// the way every dialog row is written.
+    fn open_row() -> Event {
+        Event::parse_line(&format!(
+            r#"{{"ts":"2026-12-23T06:00:00Z","actor":"watchdog","action":"{}","target":"scout","target_slot":"spawned.0","target_pane":"%4","target_session":"renamed","target_session_id":"{UUID}","ref":"{EPISODE}","summary":"cause=unknown-3 start=spawned.0:L1:123 start_at=TueDec220600002026 frame={FRAME} profile=-"}}"#,
+            super::OPEN_ACTION
+        ))
+        .expect("SETUP: an open row")
+    }
+
+    /// A human prompt alone makes a capture a recognized dialog: no other
+    /// reader has to agree, and the same rows under another heading are none.
+    #[test]
+    fn a_human_prompt_alone_is_a_recognized_dialog() {
+        let prompt = include_str!(
+            "../../tests/fixtures/claude-copy-session/claude-copy-session-account-2026-12-21-80col.txt"
+        );
+        let heading = "  This session belongs to another account";
+        assert!(prompt.contains(heading), "SETUP: the measured heading");
+        assert!(super::recognized(prompt, "claude"));
+        let other = prompt.replace(heading, "  This session needs a new login");
+        assert!(!super::recognized(&other, "claude"));
+    }
+
+    /// An open episode closes as recovered only on a known frame of its own
+    /// start; a known frame of any other start is a boundary.
+    #[test]
+    fn a_known_frame_of_another_start_closes_the_episode_as_a_boundary() {
+        let events = [open_row()];
+        let decide = |token: &str| {
+            step(
+                &events,
+                key(),
+                "spawned.0",
+                "scout",
+                &Sample::Known(start(token)),
+                0,
+                false,
+            )
+        };
+        let close = |why| Step::Close {
+            id: EPISODE.to_owned(),
+            why,
+        };
+        assert_eq!(decide("spawned.0:L1:123"), close("recovered"));
+        assert_eq!(decide("spawned.0:L2:456"), close("boundary"));
+    }
+
+    /// With no episode open, an unknown reading opens one only when its start
+    /// is a start of this slot AND its frame is a frame hash: either defect
+    /// alone holds, even when three modelled readings would open.
+    #[test]
+    fn an_unknown_reading_opens_only_with_its_own_slot_start_and_a_frame_hash() {
+        let decide = |token: &str, frame: &str| {
+            step(
+                &[],
+                key(),
+                "spawned.0",
+                "scout",
+                &Sample::Unknown {
+                    start: start(token),
+                    frame: frame.to_owned(),
+                },
+                super::STREAK,
+                true,
+            )
+        };
+        assert_eq!(
+            decide("spawned.0:L1:123", FRAME),
+            Step::Open(Cause::Unknown3)
+        );
+        assert_eq!(
+            decide("spawned.1:L1:123", FRAME),
+            Step::Hold,
+            "another slot"
+        );
+        assert_eq!(
+            decide("spawned.0:L1:123", "abc"),
+            Step::Hold,
+            "no frame hash"
+        );
+    }
+
+    /// A slot whose journal holds nothing but its open row still lists its
+    /// episode.
+    #[test]
+    fn a_slot_with_only_its_open_row_lists_its_open_episode() {
+        let open = super::open_episodes(&[open_row()], key());
+        let listed: Vec<(&str, &str)> = open
+            .iter()
+            .map(|(slot, episode)| (slot.as_str(), episode.id.as_str()))
+            .collect();
+        assert_eq!(listed, [("spawned.0", EPISODE)]);
+    }
 }
