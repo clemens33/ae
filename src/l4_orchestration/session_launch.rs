@@ -2252,6 +2252,12 @@ fn open_views(
     let events_pane = ensure_events_pane(at.server, &shape.name, at.dir);
     if let Some(anchor) = &events_pane {
         start_watchdog_pane(shape, at.dir, at.server, anchor, env.no_autostart, err)?;
+    } else if !env.no_autostart && watchdog_enabled_for_session(at.dir) {
+        writeln!(
+            err,
+            "ae: the monitor window of '{}' could not be opened, so it has no watchdog; run ae watchdog start {}.",
+            shape.name, shape.name
+        )?;
     }
     drop(starts);
 
@@ -2790,8 +2796,20 @@ fn start_watchdog_pane(
     // refresh, so it does not stay.
     let scope = tmux::OptionScope::Pane;
     if !transport::publish_option(server, scope, &pane, "@ae_agent", "_watchdog") {
-        let _ = transport::kill_pane(server, &pane);
-        return writeln!(err, "{unwatched}");
+        use crate::watchdog_glue::{kill_created_pane, refusal_short};
+        let kill = kill_created_pane(server, &pane, &shape.name, "_watchdog", err);
+        let kept = match &kill {
+            Ok(kill) => refusal_short(kill, &shape.name, Some("_watchdog")),
+            Err(why) => Some(why.to_string()),
+        };
+        return match kept {
+            None => writeln!(err, "{unwatched}"),
+            Some(why) => writeln!(
+                err,
+                "ae: the watchdog pane {pane} of '{}' could not be marked and could not be removed ({why}), so an unregistered watchdog may still run there; close that pane, then run ae watchdog start {}.",
+                shape.name, shape.name
+            ),
+        };
     }
     let label = crate::theme::agent_label("_watchdog");
     let option = crate::theme::AGENT_LABEL_OPTION;
