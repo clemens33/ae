@@ -275,14 +275,18 @@ impl Seat {
 
     /// The directory a restart runs in, when it is the seat's own too.
     fn work_dir(&self, bytes: &[u8]) -> Admitted<PathBuf> {
-        let wrong = |why: String| refused(Refusal::WorkDir, why);
-        let session = crate::seat_relaunch::usable_work_dir(bytes).or_else(wrong)?;
+        let wrong = |why: String| Refused::new(Refusal::WorkDir, why);
+        let session = crate::seat_relaunch::usable_work_dir(bytes).map_err(wrong)?;
         let canonical = |dir: &str| {
-            crate::doors::canonical_strict_dir(Path::new(dir))
-                .or_else(|why| refused(Refusal::WorkDir, format!("{dir}: {why}")))
+            crate::doors::canonical_strict_dir(Path::new(dir)).or_else(|_| {
+                refused(
+                    Refusal::WorkDir,
+                    format!("{dir} is not a directory that ae can read"),
+                )
+            })
         };
         let session = canonical(&session)?;
-        match meta::raw_seat_work_dir(bytes, &self.target.slot).or_else(wrong)? {
+        match meta::raw_seat_work_dir(bytes, &self.target.slot).map_err(wrong)? {
             Some(own) if canonical(&own)? != session => refused(
                 Refusal::WorkDir,
                 format!(
