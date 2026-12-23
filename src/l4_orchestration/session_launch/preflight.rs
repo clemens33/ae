@@ -420,7 +420,7 @@ pub(super) fn check_colead_drop(
     Ok(match prepare(&request, out, err)? {
         Verdict::Ordinary => ControlFlow::Continue(None),
         Verdict::Exit(code) => ControlFlow::Break(code),
-        Verdict::Drop(armed) => ControlFlow::Continue(Some(armed)),
+        Verdict::Drop(armed) => ControlFlow::Continue(Some(*armed)),
     })
 }
 

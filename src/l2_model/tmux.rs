@@ -761,6 +761,7 @@ pub fn pane_ids_args(server: &ServerId) -> Vec<String> {
 /// assert_eq!(interpret_pane_ids(true, ""), None);
 /// assert_eq!(interpret_pane_ids(true, "%1\nbad\n"), None);
 /// assert_eq!(interpret_pane_ids(true, "%1\n\n%2\n"), None);
+/// assert_eq!(interpret_pane_ids(true, "%1\n%2"), None);
 /// ```
 #[must_use]
 pub fn interpret_pane_ids(succeeded: bool, stdout: &str) -> Option<Vec<String>> {

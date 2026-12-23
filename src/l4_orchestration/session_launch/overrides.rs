@@ -439,6 +439,9 @@ fn frozen_pair_identity(
     (only.slot == "worker.0").then(|| (only.name.clone(), profile.clone()))
 }
 
+/// A recorded seat's name and profile, when the session records one.
+type RecordedSeat = Option<(String, String)>;
+
 /// The recorded identity a resume keeps, and the colead a first launch seats:
 /// a recorded solo keeps its main, a recorded pair its colead, and a first
 /// launch whose flags name a colead on a config without workers seats one.
@@ -446,7 +449,7 @@ fn frozen_pair_identity(
 fn freeze_identity(
     cfg: &mut IdentityConfig,
     plan: &Plan,
-    (solo, pair): (Option<(String, String)>, Option<(String, String)>),
+    (solo, pair): (RecordedSeat, RecordedSeat),
     resuming: bool,
 ) -> Result<bool, SeatOverrideRefusal> {
     if let Some((recorded_main, recorded_profile)) = solo {
@@ -1150,6 +1153,69 @@ fn automatic_successors(
     }
 }
 
+/// The refusals that need no config: a colead named on a recorded solo, and a
+/// recorded `client.<slot>` row in an unusable SHAPE, which refuses with its
+/// own remedy before the solo-freeze check, whose generic doubtful-roster
+/// refusal would otherwise claim every damaged row first. Shape alone decides,
+/// so no config is needed; the config-absent leg lives with the override
+/// checks further down. A running session takes the running refusal instead.
+fn early_refusal(
+    plan: &Plan,
+    dir: &Path,
+    (resuming, running): (bool, bool),
+) -> Option<SeatOverrideRefusal> {
+    if let Some(line) = colead_on_recorded_solo_refusal(plan, dir, resuming) {
+        return Some(SeatOverrideRefusal::Usage(line));
+    }
+    if resuming
+        && !running
+        && let Some(line) = invalid_client_row_refusal(plan, dir)
+    {
+        return Some(SeatOverrideRefusal::Failed(line));
+    }
+    None
+}
+
+/// The recorded solo and pair identities a resume keeps, each `None` when the
+/// launch has none to keep. A recorded pair is frozen only when the current
+/// config would resume it as a lead alone; a config that plans workers resumes
+/// exactly as before.
+fn frozen_identities(
+    env: &Env,
+    plan: &Plan,
+    (dir, resuming, running): (&Path, bool, bool),
+    recorded_bytes: Option<&[u8]>,
+) -> Result<(RecordedSeat, RecordedSeat), SeatOverrideRefusal> {
+    let solo = frozen_solo_identity(plan, dir, resuming, running)?;
+    let pair = frozen_pair_identity(plan, dir, resuming, running).filter(|_| {
+        automatic_identity(env, recorded_bytes.unwrap_or_default())
+            .is_ok_and(|cfg| planned_workers(&cfg, plan).is_empty())
+    });
+    Ok((solo, pair))
+}
+
+/// The identity this launch judges its seats on, frozen to the recorded one,
+/// and whether the launch seated a colead the config did not plan. A resume
+/// that reads its identity only for the successors table reads the identity a
+/// flagless stopped resume launches with; any other launch keeps the identity
+/// its flags and carried labels were always judged on.
+fn judged_identity(
+    env: &Env,
+    plan: &Plan,
+    (dir, resuming): (&Path, bool),
+    successors_only: bool,
+    recorded_bytes: Option<&[u8]>,
+    frozen: (RecordedSeat, RecordedSeat),
+) -> Result<(IdentityConfig, bool), SeatOverrideRefusal> {
+    let mut cfg = if successors_only {
+        automatic_identity(env, recorded_bytes.unwrap_or_default())?
+    } else {
+        override_identity(env, dir, resuming)?
+    };
+    let colead_seated = freeze_identity(&mut cfg, plan, frozen, resuming)?;
+    Ok((cfg, colead_seated))
+}
+
 fn seat_override_snapshot(
     env: &Env,
     plan: &Plan,
@@ -1158,30 +1224,17 @@ fn seat_override_snapshot(
     running: bool,
     judge_blocks: bool,
 ) -> Result<Option<SeatOverrideSnapshot>, SeatOverrideRefusal> {
-    if let Some(line) = colead_on_recorded_solo_refusal(plan, dir, resuming) {
-        return Err(SeatOverrideRefusal::Usage(line));
+    if let Some(refusal) = early_refusal(plan, dir, (resuming, running)) {
+        return Err(refusal);
     }
-    // A recorded `client.<slot>` row in an unusable SHAPE refuses here with
-    // its own remedy — before the solo-freeze check below, whose generic
-    // doubtful-roster refusal would otherwise claim every damaged row first.
-    // Shape alone decides, so no config is needed; the config-absent leg
-    // lives with the override checks further down. A running session takes
-    // the running refusal instead, never this one.
-    if resuming
-        && !running
-        && let Some(line) = invalid_client_row_refusal(plan, dir)
-    {
-        return Err(SeatOverrideRefusal::Failed(line));
-    }
-    let frozen_solo_identity = frozen_solo_identity(plan, dir, resuming, running)?;
     let read = RecordedRead::of(dir, resuming);
     let (recorded_bytes, recorded) = (&read.bytes, &read.meta);
-    // A recorded pair is frozen only when the current config would resume it
-    // as a lead alone; a config that plans workers resumes exactly as before.
-    let frozen_pair = frozen_pair_identity(plan, dir, resuming, running).filter(|_| {
-        automatic_identity(env, recorded_bytes.as_deref().unwrap_or_default())
-            .is_ok_and(|cfg| planned_workers(&cfg, plan).is_empty())
-    });
+    let (frozen_solo_identity, frozen_pair) = frozen_identities(
+        env,
+        plan,
+        (dir, resuming, running),
+        recorded_bytes.as_deref(),
+    )?;
     // A resume whose only reason to read the identity is a declared
     // `[profile_successors]` section answers `None` again below when no seat
     // moves, so a table that moves nothing changes no launch path.
@@ -1199,19 +1252,13 @@ fn seat_override_snapshot(
         )));
     }
 
-    // A resume that reads its identity only for the table reads the identity a
-    // flagless stopped resume launches with; any other launch keeps the
-    // identity its flags and carried labels were always judged on.
-    let mut cfg = if successors_only {
-        automatic_identity(env, recorded_bytes.as_deref().unwrap_or_default())?
-    } else {
-        override_identity(env, dir, resuming)?
-    };
-    let colead_seated = freeze_identity(
-        &mut cfg,
+    let (cfg, colead_seated) = judged_identity(
+        env,
         plan,
+        (dir, resuming),
+        successors_only,
+        recorded_bytes.as_deref(),
         (frozen_solo_identity, frozen_pair),
-        resuming,
     )?;
     if let Some(line) = solo_worker_override_refusal(plan, &cfg) {
         return Err(SeatOverrideRefusal::Usage(line));

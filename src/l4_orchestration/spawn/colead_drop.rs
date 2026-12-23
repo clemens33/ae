@@ -106,7 +106,7 @@ pub(crate) enum Verdict {
     /// launch ends with this code and has changed nothing.
     Exit(u8),
     /// The drop is agreed: run [`execute`] under the lifecycle lock.
-    Drop(Armed),
+    Drop(Box<Armed>),
 }
 
 /// One agreed drop: the identity it may take, the owed replies the human saw
@@ -642,11 +642,11 @@ fn decide(
 ) -> io::Result<Verdict> {
     let (session, name) = (req.session, read.seen.name.as_str());
     let armed = |implicit: bool| {
-        Verdict::Drop(Armed {
+        Verdict::Drop(Box::new(Armed {
             seen: read.seen.clone(),
             accepted: read.owed.iter().map(|ask| ask.id.clone()).collect(),
             implicit,
-        })
+        }))
     };
     if asker == Asker::Client {
         // Whatever token it carries, a pane of a session asks the human
@@ -825,18 +825,17 @@ pub(crate) fn execute(
     let name = armed.seen.name.as_str();
     // The delivery lock first: from here no delivery to the pane starts, and
     // every reading below is made under it.
-    let _delivery = match &armed.seen.pane {
-        PaneState::Held(pane) => match crate::deliver::lock_target(dir, &pane.id, DELIVERY_WAIT) {
-            Some(held) => Some(held),
-            None => {
-                writeln!(
-                    err,
-                    "Error: a delivery to the colead '{name}' is in flight. {NOTHING} Run 'ae {session} --solo' again."
-                )?;
-                return Ok(EXIT_FAILED);
-            }
-        },
-        PaneState::Stopped | PaneState::Missing => None,
+    let _delivery = if let PaneState::Held(pane) = &armed.seen.pane {
+        let Some(held) = crate::deliver::lock_target(dir, &pane.id, DELIVERY_WAIT) else {
+            writeln!(
+                err,
+                "Error: a delivery to the colead '{name}' is in flight. {NOTHING} Run 'ae {session} --solo' again."
+            )?;
+            return Ok(EXIT_FAILED);
+        };
+        Some(held)
+    } else {
+        None
     };
     let now = match read(dir, session, req.now) {
         Ok(now) => now,
