@@ -65,6 +65,8 @@ struct Scripted {
     watched: Cell<bool>,
     /// Whether the pane and the records still are the seat's.
     placed: Cell<bool>,
+    /// Whether a pane without a start shows its shell.
+    shell: Cell<bool>,
     /// The pane that the seat's name leads to.
     pane: &'static str,
     did: RefCell<Vec<String>>,
@@ -116,6 +118,7 @@ impl Scripted {
             compacted: None,
             watched: Cell::new(true),
             placed: Cell::new(true),
+            shell: Cell::new(true),
             pane: "%0",
             did: RefCell::default(),
         };
@@ -184,6 +187,22 @@ impl Scripted {
         self.did.borrow_mut().push(act.to_owned());
     }
 
+    /// The phase, the start, the render and the reason of every row of a refresh.
+    fn rows(&self) -> Vec<[String; 4]> {
+        let journal = store::open(&self.seat.dir).complete_records();
+        crate::event_text::read_lines(&journal)
+            .into_iter()
+            .filter_map(crate::event_text::event_line)
+            .map(|line| {
+                ["phase", "start", "handed", "reason"].map(|key| {
+                    let member = crate::event_text::member(line, key);
+                    String::from_utf8_lossy(member.value().unwrap_or_default()).into_owned()
+                })
+            })
+            .filter(|[phase, ..]| !phase.is_empty())
+            .collect()
+    }
+
     fn strict(&self) -> bool {
         crate::run::must_resume_marker(&self.seat.dir, "main").exists()
     }
@@ -247,7 +266,7 @@ impl Site for Scripted {
     }
 
     fn at_shell(&self) -> bool {
-        self.live.borrow().is_none()
+        self.live.borrow().is_none() && self.shell.get()
     }
 
     fn quiet(&self) -> seat::Admitted<()> {
@@ -507,6 +526,57 @@ fn a_seat_that_lost_its_identity_is_never_said_to_run_or_to_be_stopped() {
         assert_eq!(standing(&site, OLD, Some(NEW)), After::Unknown);
         site.placed.set(true);
         assert_ne!(standing(&site, OLD, Some(NEW)), After::Unknown);
+    }
+}
+
+#[test]
+fn what_stands_in_the_pane_is_told_from_its_start_and_its_shell() {
+    let site = Scripted::new("standing");
+    for (live, shell, left) in [
+        (Some(OLD), false, After::Untouched),
+        (Some(NEW), false, After::Resumed),
+        (Some(OTHER), false, After::Unproved),
+        (None, true, After::Shell),
+        (None, false, After::Unknown),
+    ] {
+        site.live.replace(live.map(str::to_owned));
+        site.shell.set(shell);
+        assert_eq!(standing(&site, OLD, Some(NEW)), left, "{live:?} {shell}");
+    }
+}
+
+#[test]
+fn a_row_names_the_start_it_is_about_and_an_end_row_its_reason() {
+    let handed = crate::run::instructions_fingerprint(TEXT);
+    let row = |phase: &str, start: &str, handed: &str, reason: &str| {
+        [phase, start, handed, reason].map(str::to_owned)
+    };
+    let site = Scripted::new("rows");
+    assert_eq!(site.run().1, Ok(String::new()));
+    let whole = [
+        row("stopping", OLD, "", ""),
+        row("resumed", NEW, &handed, ""),
+        row("compacting", NEW, &handed, ""),
+        row("done", NEW, &handed, ""),
+    ];
+    assert_eq!(site.rows(), whole);
+
+    for (tag, restart, phase, start) in [
+        ("rowkept", Restart::NotRespawned, "refused", OLD),
+        ("rowold", Restart::ResumesUnrecorded, "failed", NEW),
+        ("rowdies", Restart::Dies, "resume-failed", ""),
+    ] {
+        let mut site = Scripted::new(tag);
+        site.restart = restart;
+        let (why, _, _) = failed(site.run().1);
+        let rows = site.rows();
+        let [stopping, end] = rows.as_slice() else {
+            panic!("{tag}: {rows:?}");
+        };
+        assert_eq!(*stopping, whole[0], "{tag}");
+        assert_eq!(end[..3], row(phase, start, "", "")[..3], "{tag}");
+        let reason = end[3].strip_prefix(why.word());
+        assert!(reason.is_some_and(|rest| rest.starts_with(": ")), "{end:?}");
     }
 }
 

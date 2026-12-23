@@ -482,6 +482,13 @@ impl Store {
         assert!(!held.is_empty());
     }
 
+    /// The file with `len` bytes, those past its rows without a disk block.
+    fn grow(&self, len: u64) {
+        let file = std::fs::OpenOptions::new().write(true).open(&self.0);
+        let grown = file.and_then(|file| file.set_len(len));
+        grown.expect("the scratch file");
+    }
+
     /// Another file of the same bytes at the same path.
     fn replace(&self) {
         let held = std::fs::read(&self.0).expect("the scratch file");
@@ -529,6 +536,18 @@ fn a_compaction_counts_only_past_the_baseline_of_the_same_file() {
     assert_eq!(seen(), Ok(false));
     store.replace();
     assert!(seen().is_err(), "another file of the same bytes");
+}
+
+#[test]
+fn a_file_that_grew_past_what_ae_reads_proves_nothing() {
+    let store = Store::new("grown", &claude_row(ID));
+    let before = Baseline::read(ToolKind::Claude, ID, &store.0).expect("a baseline");
+    let seen = || before.compacted(ToolKind::Claude, ID, &store.0);
+    store.grow(before.offset + APPENDED);
+    assert_eq!(seen(), Ok(false), "the most that ae reads");
+    store.grow(before.offset + APPENDED + 1);
+    let past = "the conversation file grew past what ae reads";
+    assert_eq!(seen(), Err(past.to_owned()));
 }
 
 #[test]
