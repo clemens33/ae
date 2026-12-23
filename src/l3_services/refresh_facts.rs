@@ -7,7 +7,7 @@ use crate::deliver::region::Occupancy;
 use crate::harness_state::{self, HarnessState};
 use crate::json::Value;
 use crate::time::Timestamp;
-use crate::tool::ToolKind;
+use crate::tool::{RefreshReads, ToolKind};
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::{FileExt as _, MetadataExt as _};
@@ -463,7 +463,7 @@ fn blocked(look: &Look) -> Result<(), Refused> {
 const CODEX_RECAP: [&str; 2] = [" Codex Recap", "Don’t ask again for "];
 
 fn codex_recap(look: &Look) -> bool {
-    look.tool == ToolKind::Codex
+    look.tool.refresh_reads() == RefreshReads::StatusLine
         && CODEX_RECAP
             .iter()
             .all(|row| look.screen.lines().any(|line| line.contains(row)))
@@ -473,7 +473,7 @@ fn codex_recap(look: &Look) -> bool {
 /// background terminals run. Its tail is cut on a narrow pane, so only its head
 /// counts. The same words anywhere higher are the transcript.
 fn codex_terminals(look: &Look) -> bool {
-    if look.tool != ToolKind::Codex {
+    if look.tool.refresh_reads() != RefreshReads::StatusLine {
         return false;
     }
     let Some(prompt) = harness_state::codex_prompt_line(&look.screen) else {
@@ -523,10 +523,10 @@ const HINTS: [&str; 5] = [
 
 impl Footer {
     fn of(look: &Look) -> Self {
-        match look.tool {
-            ToolKind::Claude => Self::claude(&look.screen),
-            ToolKind::Codex => Self::codex(&look.screen),
-            _ => Self::Unknown("no footer of this tool is measured".to_owned()),
+        match look.tool.refresh_reads() {
+            RefreshReads::ModeRow => Self::claude(&look.screen),
+            RefreshReads::StatusLine => Self::codex(&look.screen),
+            RefreshReads::None => Self::Unknown("no footer of this tool is measured".to_owned()),
         }
     }
 
@@ -809,7 +809,7 @@ fn range(file: &File, from: u64, to: u64) -> Result<Vec<u8>, String> {
 /// Whether a Codex rollout of `len` bytes is conversation `id`: its rows do not
 /// name the conversation again, so its first one must. A Claude row names it.
 fn names(tool: ToolKind, id: &str, file: &File, len: u64) -> Result<(), String> {
-    if tool != ToolKind::Codex {
+    if tool.refresh_reads() != RefreshReads::StatusLine {
         return Ok(());
     }
     let head = range(file, 0, len.min(HEAD))?;
@@ -840,14 +840,14 @@ pub fn proves_compaction(tool: ToolKind, id: &str, appended: &[u8]) -> bool {
     appended[..end]
         .split(|byte| *byte == b'\n')
         .filter_map(parsed)
-        .any(|row| match tool {
-            ToolKind::Claude => {
+        .any(|row| match tool.refresh_reads() {
+            RefreshReads::ModeRow => {
                 only_str(&row, "type") == Some("system")
                     && only_str(&row, "subtype") == Some("compact_boundary")
                     && only_str(&row, "sessionId") == Some(id)
             }
-            ToolKind::Codex => only_str(&row, "type") == Some("compacted"),
-            _ => false,
+            RefreshReads::StatusLine => only_str(&row, "type") == Some("compacted"),
+            RefreshReads::None => false,
         })
 }
 

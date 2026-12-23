@@ -2177,6 +2177,19 @@ pub(crate) enum DrawnLab {
     None,
 }
 
+/// How `ae refresh` reads the frame and the conversation store of a harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefreshReads {
+    /// A mode row under the input box, and a store whose every row names its
+    /// conversation, a compaction as a `system` row.
+    ModeRow,
+    /// A status line under the input box, and a store that names its
+    /// conversation in the first row only.
+    StatusLine,
+    /// Neither is measured, so it is never refreshed.
+    None,
+}
+
 /// The provider a resolved profile command serves, PROVEN from the command
 /// alone, or `None`. A tool whose in-pane model switch can reach another lab
 /// (Antigravity, `OpenCode`) proves none; so does an unknown tool, an `env`
@@ -2519,6 +2532,18 @@ impl ToolKind {
     #[must_use]
     pub(crate) const fn proves_instructions(self) -> bool {
         matches!(self, Self::Claude | Self::Codex)
+    }
+
+    /// How `ae refresh` reads this harness ([`crate::refresh_facts`]).
+    #[must_use]
+    pub(crate) const fn refresh_reads(self) -> RefreshReads {
+        match self {
+            Self::Claude => RefreshReads::ModeRow,
+            Self::Codex => RefreshReads::StatusLine,
+            Self::Gemini | Self::Agy | Self::Grok | Self::Muse | Self::OpenCode | Self::Unknown => {
+                RefreshReads::None
+            }
+        }
     }
 
     /// Whether this tool classified to a known harness (vs the unknown

@@ -156,9 +156,11 @@ const CENSUS: [(&str, [usize; 6]); 27] = [
         [2, 0, 0, 0, 0, 0],
     ),
     ("src/l1_platform/transport.rs", [1, 0, 0, 1, 1, 1]),
+    // Reviewed (refresh): the second one compares the session's helper with the
+    // running core and never runs it, so no selection rides.
     (
         "src/l4_orchestration/watchdog_lifecycle.rs",
-        [1, 0, 0, 0, 0, 0],
+        [2, 0, 0, 0, 0, 0],
     ),
     // Reviewed (reachseat): the live-cycle fixture copies its own test binary
     // as the pane's `claude` sleeper; it never runs ae, so no selection rides.

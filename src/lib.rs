@@ -6413,7 +6413,8 @@ pub fn run_with(
             reseat::run(root, world, tail, time::Timestamp::now(), out, err)
         })?,
         cli::Request::Refresh { tail } => {
-            with_state_root(err, |root, err| refresh::run(root, tail, out, err))?
+            let seen = || observe_calling_pane().require();
+            with_state_root(err, |root, err| refresh::run(root, tail, seen, out, err))?
         }
         cli::Request::Spawn { dir, tail } => {
             with_writing_viewer(dir, err, |viewer, err| -> Result<u8> {
