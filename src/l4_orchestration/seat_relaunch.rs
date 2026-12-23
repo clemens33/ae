@@ -668,7 +668,7 @@ const CONSENT_POLL: Duration = Duration::from_millis(250);
 /// the frame grammar as waiting at an empty input box, on two reads in a row —
 /// ends the read early.
 pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> bool {
-    if tool != crate::tool::ToolKind::Claude || !deliver::prompt_row(Some(tool)) {
+    if !crate::watchdog::draws_account_prompt(tool) || !deliver::prompt_row(Some(tool)) {
         return false;
     }
     let input = tool.adapter().input;
