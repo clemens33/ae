@@ -596,3 +596,471 @@ fn dialoganswer_new_rows_need_current_uuid_full_pane_route_and_typed_close() {
     }
     assert!(open_episode(&[open, cleared(FIRST)], key(), "spawned.0").is_none());
 }
+
+fn drawn_current() -> Sample {
+    Sample::Drawn {
+        start: start(START, START_AT),
+        frame: HASH.to_owned(),
+    }
+}
+
+#[test]
+fn dialoganswer_drawn_proof_only_changes_a_checked_unknown_sample() {
+    use super::{Reading, sample_of};
+
+    let current_start = start(START, START_AT);
+    // The existing independent literal hash for this screen is HASH. In this
+    // pure seam the caller supplies the composer proof independently.
+    let screen = "fake agent is starting";
+    for history in [
+        Reading::Failed,
+        Reading::Unknown,
+        Reading::Dialog,
+        Reading::State,
+    ] {
+        for visible in [
+            Reading::Failed,
+            Reading::Unknown,
+            Reading::Dialog,
+            Reading::State,
+        ] {
+            for drawn in [false, true] {
+                let expected = match (history, visible) {
+                    (Reading::Unknown, Reading::Unknown) if drawn => drawn_current(),
+                    (Reading::Unknown, Reading::Unknown) => current(),
+                    (Reading::Dialog, Reading::Unknown | Reading::Dialog | Reading::State)
+                    | (Reading::State, Reading::Dialog | Reading::State) => {
+                        Sample::Known(current_start.clone())
+                    }
+                    _ => Sample::Missing,
+                };
+                assert_eq!(
+                    sample_of(
+                        history,
+                        (visible, screen),
+                        Some(current_start.clone()),
+                        drawn
+                    ),
+                    expected,
+                    "history={history:?} visible={visible:?} drawn={drawn}"
+                );
+                assert_eq!(
+                    sample_of(history, (visible, screen), None, drawn),
+                    Sample::Missing
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn dialoganswer_drawn_composer_suppresses_streak_and_past_bound_but_keeps_all_refusals() {
+    let receipt = Event::parse_line(&format!(
+        r#"{{"ts":"2026-12-22T06:01:01Z","actor":"watchdog","action":"quiet-expired","target":"scout","target_slot":"spawned.0","target_session":"former","target_session_id":"{SESSION}"}}"#
+    )).expect("the watchdog expiry receipt");
+    let past = [bound(), receipt];
+    let drawn = drawn_current();
+    // Control: the same accepted bound is sufficient at a truly unknown frame.
+    assert_eq!(
+        decide(&past, &current(), 1, true),
+        Step::Open(Cause::PastBound)
+    );
+    for streak in [0, 1, 3, 10] {
+        assert_eq!(decide(&[], &drawn, streak, true), Step::Hold);
+        assert_eq!(decide(&past, &drawn, streak, true), Step::Hold);
+        assert_eq!(
+            decide(&[dispatched(START, START_AT, HASH)], &drawn, streak, true),
+            Step::Open(Cause::ReseatRefused)
+        );
+        assert_eq!(
+            decide(
+                &[dispatched(START, START_AT, DIFFERENT_HASH)],
+                &drawn,
+                streak,
+                true
+            ),
+            Step::Hold
+        );
+        for action in ["auto-reseat-held", "auto-reseat-refused"] {
+            let refusal = auto_refusal(action, "unknown-frame: held: frame unreadable");
+            assert_eq!(
+                decide(
+                    &[conversation("conversation-new", START), refusal.clone()],
+                    &drawn,
+                    streak,
+                    true
+                ),
+                Step::Open(Cause::ReseatRefused)
+            );
+            assert_eq!(
+                decide(
+                    &[conversation("conversation-new", NEXT), refusal],
+                    &drawn,
+                    streak,
+                    true
+                ),
+                Step::Hold
+            );
+        }
+    }
+    let proof = super::HeldProof {
+        launch: "d1410a01-1111-4111-8111-111111111111".to_owned(),
+    };
+    assert_eq!(
+        super::held_open(&[], key(), "spawned.0", &drawn, Some(&proof)),
+        Some(Cause::ReseatRefused)
+    );
+    assert_eq!(
+        super::held_open(&[], key(), "spawned.0", &drawn, None),
+        None
+    );
+    assert_eq!(
+        super::held_open(
+            &[opened(FIRST, SESSION, START_AT)],
+            key(),
+            "spawned.0",
+            &drawn,
+            Some(&proof)
+        ),
+        None
+    );
+    let wrong_launch = super::HeldProof {
+        launch: OTHER_SESSION.to_owned(),
+    };
+    assert_eq!(
+        super::held_open(&[], key(), "spawned.0", &drawn, Some(&wrong_launch)),
+        None
+    );
+    for invalid in [
+        Sample::Drawn {
+            start: start(START, START_AT),
+            frame: "bad".to_owned(),
+        },
+        Sample::Drawn {
+            start: start(&START.replace("spawned.0", "spawned.1"), START_AT),
+            frame: HASH.to_owned(),
+        },
+    ] {
+        assert_eq!(
+            super::held_open(&[], key(), "spawned.0", &invalid, Some(&proof)),
+            None
+        );
+        assert_eq!(
+            decide(&[dispatched(START, START_AT, HASH)], &invalid, 3, true),
+            Step::Hold
+        );
+    }
+}
+
+#[test]
+fn dialoganswer_drawn_composer_recovers_only_the_streak_and_past_bound_of_its_start() {
+    for (cause, expected) in [
+        (
+            "unknown-3",
+            Step::Close {
+                id: FIRST.to_owned(),
+                why: "recovered",
+            },
+        ),
+        (
+            "past-bound",
+            Step::Close {
+                id: FIRST.to_owned(),
+                why: "recovered",
+            },
+        ),
+        ("reseat-refused", Step::Hold),
+    ] {
+        let row = event(
+            "dialog-stuck",
+            "watchdog",
+            FIRST,
+            &format!(
+                "cause={cause} start={START} start_at={START_AT} frame={HASH} profile=fake-codex"
+            ),
+            &route(SESSION),
+        );
+        assert_eq!(
+            decide(std::slice::from_ref(&row), &drawn_current(), 0, true),
+            expected,
+            "{cause}"
+        );
+        let successor = Sample::Drawn {
+            start: start(NEXT, NEXT_AT),
+            frame: HASH.to_owned(),
+        };
+        assert_eq!(
+            decide(&[row], &successor, 0, true),
+            Step::Close {
+                id: FIRST.to_owned(),
+                why: "boundary"
+            },
+            "every cause ends at another start"
+        );
+    }
+}
+
+fn claude_drawn(screen: &str) -> bool {
+    crate::deliver::region::composer_drawn(
+        screen,
+        crate::tool::InputModel::BorderDelimited,
+        crate::tool::Composed::NONE,
+    )
+}
+
+fn claude_reading(screen: &str) -> super::Reading {
+    let frame = crate::harness_state::classify_seat(
+        screen,
+        crate::tool::ToolKind::Claude,
+        &crate::harness_state::Release::Unproven,
+    );
+    super::reading(Some(screen), frame, "claude")
+}
+
+#[test]
+fn dialoganswer_real_claude_modals_never_prove_a_drawn_composer() {
+    // The plain captures cover every stored modal geometry of these families.
+    // The private-socket measurements and account consent provenance are in
+    // dialoganswer-false-stuck/README.md. The answered limit is pinned separately.
+    macro_rules! modal_frames {
+        ($($path:literal),+ $(,)?) => {
+            [$(($path, include_str!(concat!("../../tests/fixtures/", $path)))),+]
+        };
+    }
+    for (tag, screen) in modal_frames![
+        "claude-copy-session/claude-copy-session-account-2026-12-21-80col.txt",
+        "claude-limit-menu/claude-limit-menu-2026-12-21-39col.txt",
+        "claude-limit-menu/claude-limit-menu-39col.txt",
+        "claude-trust/claude-home-trust-2.1.330-default-108x44.txt",
+        "claude-trust/claude-home-trust-2.1.330-default-80x24.txt",
+        "claude-trust/claude-home-trust-2.1.330-hooks-108x44.txt",
+        "claude-trust/claude-home-trust-hooks-2.1.337-34x30.txt",
+        "claude-trust/claude-home-trust-hooks-2.1.337-35x30.txt",
+        "claude-trust/claude-home-trust-hooks-2.1.337-36x30.txt",
+        "claude-trust/claude-home-trust-hooks-2.1.337-37x30.txt",
+        "claude-trust/claude-home-trust-hooks-2.1.337-38x30.txt",
+        "claude-trust/claude-home-trust-hooks-2.1.337-39x30.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-2.1.337-34x25.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-2.1.337-36x25.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-2.1.337-37x24.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-2.1.337-38x24.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-2.1.337-39x23.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-2.1.337-40x22.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-2.1.337-45x20.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-ae-launch-2.1.337-39x23.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-live-2.1.337-39x23.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-yes-2.1.337-34x25.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-yes-2.1.337-38x24.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-yes-2.1.337-39x23.txt",
+        "claude-trust/claude-home-trust-hooks-folderless-yes-2.1.337-45x20.txt",
+        "claude-trust/claude-home-trust-hooks-lostrow-heading-2.1.337-39x24.txt",
+        "claude-trust/claude-home-trust-hooks-lostrow-quick-2.1.337-39x22.txt",
+        "claude-trust/claude-home-trust-hooks-lostrow-rule-2.1.337-39x25.txt",
+        "claude-trust/claude-home-trust-hooks-yes-2.1.337-34x30.txt",
+        "claude-trust/claude-home-trust-hooks-yes-2.1.337-38x30.txt",
+        "claude-trust/claude-home-trust-longpath-2.1.332-80x15.history.txt",
+        "claude-trust/claude-home-trust-longpath-2.1.332-80x24.txt",
+        "claude-trust/claude-trust-longpath-2.1.332-108x15.txt",
+        "claude-trust/claude-trust-longpath-2.1.332-108x44.txt",
+        "claude-trust/claude-trust-longpath-2.1.332-200x50.txt",
+        "claude-trust/claude-trust-longpath-2.1.332-39x23.txt",
+        "claude-trust/claude-trust-longpath-2.1.332-40x30.txt",
+        "claude-trust/claude-trust-longpath-2.1.332-80x15.history.txt",
+        "claude-trust/claude-trust-longpath-2.1.332-80x24.txt",
+        "claude-trust/claude-trust-longpath-settings-2.1.332-80x24.txt",
+        "claude-trust/claude-trust-longpath-settings-2.1.332-80x50.txt",
+        "claude-trust/claude-trust-modal-2.1.322-200x50.txt",
+        "claude-trust/claude-trust-modal-2.1.322-80x24.txt",
+        "claude-trust/claude-trust-modal-2.1.332-108x44.txt",
+        "claude-trust/claude-trust-modal-2.1.332-200x50.txt",
+        "claude-trust/claude-trust-modal-2.1.332-80x24.txt",
+        "claude-trust/claude-trust-modal-2.1.354-120x40.txt",
+        "claude-trust/claude-trust-modal-200x50.txt",
+        "claude-trust/claude-trust-modal-39x23.txt",
+        "claude-trust/claude-trust-modal-80x24.txt",
+        "claude-trust/claude-trust-wordbreak-2.1.332-80x24.txt",
+        "claude-trust/claude-trust-wordbreak-fullrow-2.1.332-80x24.txt",
+        "claude-trust/claude-trust-wordbreak-fullword-2.1.332-80x24.txt",
+        "claude-trust/claude-trust-wordbreak-twospaces-2.1.332-80x24.txt",
+        "dialogseat/claude-2.1.330-hooks-200x50.txt",
+        "dialogseat/claude-2.1.330-hooks-80x24.history.txt",
+        "dialogseat/claude-2.1.330-hooks-80x50.txt",
+        "dialogseat/claude-2.1.330-mcp40-34x12.history.txt",
+        "dialogseat/claude-2.1.330-mcp40-80x24.history.txt",
+        "dialogseat/claude-2.1.330-plain-80x24.txt",
+        "dialogseat/claude-2.1.330-settings-40x12.history.txt",
+        "dialogseat/claude-2.1.330-settings-80x24.txt",
+        "dialogseat/claude-2.1.330-settings-only-120x40.txt",
+        "trustcompact/claude-2.1.332-home-39x23.history.txt",
+        "trustcompact/claude-2.1.332-home-50x15.history.txt",
+        "trustcompact/claude-2.1.332-homehooks-120x15.history.txt",
+        "trustcompact/claude-2.1.332-homehooks-39x23-yes.history.txt",
+        "trustcompact/claude-2.1.332-homehooks-39x23.history.txt",
+        "trustcompact/claude-2.1.332-homehooks-39x40.history.txt",
+        "trustcompact/claude-2.1.332-homehooks-80x15.history.txt",
+        "trustcompact/claude-2.1.332-plain-39x20.history.txt",
+        "trustcompact/claude-2.1.332-plain-60x15.history.txt",
+        "trustcompact/claude-2.1.332-settings-39x23.history.txt",
+        "trustcompact/claude-2.1.332-settings-80x15.history.txt",
+        "trustcompact/claude-2.1.332-settings-80x24.history.txt",
+        "trustcompact/claude-compact-home-default-39.txt",
+        "trustcompact/claude-compact-home-hooks-39.txt",
+        "trustcompact/claude-compact-home-hooks-yes-39.txt",
+        "trustcompact/claude-compact-plain-39.txt",
+        "trustcompact/claude-compact-settings-permissions-39.txt",
+        "dialoganswer-false-stuck/permission.txt",
+        "dialoganswer-false-stuck/permission-bgshell.txt",
+        "dialoganswer-false-stuck/trust.txt",
+        "dialoganswer-false-stuck/account-max.txt",
+        "dialoganswer-false-stuck/account-team-wide.txt",
+        "dialoganswer-false-stuck/account-team-narrow.txt",
+    ] {
+        let drawn = claude_drawn(screen);
+        assert!(!drawn, "{tag}: the measured modal has no drawn composer");
+        assert!(
+            !claude_clipped(screen),
+            "{tag}: the measured modal has no clipped composer"
+        );
+        // If a reader has not recognized this modal, its composer proof must
+        // never suppress the three-reading fallback. Known-dialog precedence
+        // is independently pinned by the preceding sample matrix.
+        let sample = super::sample_of(
+            super::Reading::Unknown,
+            (super::Reading::Unknown, screen),
+            Some(start(START, START_AT)),
+            drawn || claude_clipped(screen),
+        );
+        assert_eq!(decide(&[], &sample, 2, true), Step::Hold, "{tag}");
+        assert_eq!(
+            decide(&[], &sample, 3, true),
+            Step::Open(Cause::Unknown3),
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn dialoganswer_healthy_claude_frames_prove_a_drawn_composer() {
+    for (tag, capture) in [
+        (
+            "no status",
+            include_str!("../../tests/fixtures/dialoganswer-false-stuck/idle-no-status.txt"),
+        ),
+        (
+            "clear hint above",
+            include_str!("../../tests/fixtures/dialoganswer-false-stuck/idle-clearhint-above.txt"),
+        ),
+        (
+            "draft",
+            include_str!("../../tests/fixtures/dialoganswer-false-stuck/draft-clearhint-above.txt"),
+        ),
+        (
+            "fresh start",
+            include_str!("../../tests/fixtures/claude-composer/claude-idle-2.1.330.esc"),
+        ),
+        (
+            "busy no status",
+            include_str!("../../tests/fixtures/claude-composer/claude-queued-busy-2.1.330.esc"),
+        ),
+    ] {
+        let screen = crate::sgr::plain_text(capture);
+        assert!(claude_drawn(&screen), "{tag}: the live box is drawn");
+        let reading = claude_reading(&screen);
+        let sample = super::sample_of(
+            reading,
+            (reading, &screen),
+            Some(start(START, START_AT)),
+            true,
+        );
+        assert_eq!(decide(&[], &sample, 3, true), Step::Hold, "{tag}");
+    }
+}
+
+#[test]
+fn dialoganswer_login_401_and_answered_limit_do_not_open_a_streak_episode() {
+    for (tag, capture) in [
+        (
+            "measured 401",
+            include_str!(
+                "../../tests/fixtures/claude-composer/claude-once-fixed-resend-2.1.330.esc"
+            ),
+        ),
+        (
+            "answered limit",
+            include_str!("../../tests/fixtures/harness-state/claude-limit-echo-2.1.317.txt"),
+        ),
+        (
+            "reconstructed expired login",
+            include_str!(
+                "../../tests/fixtures/login-expiry/claude-login-expired-reconstructed.esc"
+            ),
+        ),
+        (
+            "reconstructed login hint",
+            include_str!(
+                "../../tests/fixtures/login-expiry/claude-login-expired-hint-reconstructed.esc"
+            ),
+        ),
+    ] {
+        let screen = crate::sgr::plain_text(capture);
+        let reading = claude_reading(&screen);
+        if tag != "measured 401" {
+            assert_eq!(
+                reading,
+                super::Reading::Dialog,
+                "{tag}: existing recognized reader wins"
+            );
+        }
+        let drawn = claude_drawn(&screen);
+        assert!(drawn || reading == super::Reading::Dialog, "{tag}");
+        let sample = super::sample_of(
+            reading,
+            (reading, &screen),
+            Some(start(START, START_AT)),
+            drawn,
+        );
+        assert_eq!(decide(&[], &sample, 3, true), Step::Hold, "{tag}");
+    }
+}
+
+fn claude_clipped(screen: &str) -> bool {
+    crate::deliver::region::clipped(&crate::sgr::parse(screen))
+}
+
+#[test]
+fn dialoganswer_real_scrolled_claude_drafts_prove_a_clipped_composer_in_plain_text() {
+    for (tag, capture) in [
+        (
+            "above",
+            include_str!(
+                "../../tests/fixtures/harness-state/claude-scrolled-above-2.1.337-80x24.esc"
+            ),
+        ),
+        (
+            "below",
+            include_str!(
+                "../../tests/fixtures/harness-state/claude-scrolled-below-2.1.337-80x24.esc"
+            ),
+        ),
+        (
+            "both",
+            include_str!(
+                "../../tests/fixtures/harness-state/claude-scrolled-both-2.1.337-80x24.esc"
+            ),
+        ),
+    ] {
+        let screen = crate::sgr::plain_text(capture);
+        assert!(
+            claude_clipped(&screen),
+            "{tag}: the visible clipped composer proves a human draft"
+        );
+        let reading = claude_reading(&screen);
+        let sample = super::sample_of(
+            reading,
+            (reading, &screen),
+            Some(start(START, START_AT)),
+            true,
+        );
+        assert_eq!(decide(&[], &sample, 3, true), Step::Hold, "{tag}");
+    }
+}
