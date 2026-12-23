@@ -615,7 +615,7 @@ mod tests {
     fn a_look_stands_only_while_the_whole_binding_and_the_proof_stay() {
         let local = Local::new("still", "[workspace]\nmain = lead\n");
         let dir = local.dir();
-        let read = "session_id=11111111-1111-1111-1111-111111111111\nseat.main=lead\nprofile.main=cl\nagent_bin.main=claude\nlaunch_id.main=L1\nharness_session.main=c1\n";
+        let read = "session_id=11111111-1111-1111-1111-111111111111\nseat.main=lead\nprofile.main=cl\nagent_bin.main=claude\nconfig_home.main=/h/.claude\nlaunch_id.main=L1\nharness_session.main=c1\n";
         let holds = |held: &OnDisk| still(&dir, read.as_bytes(), "main", held);
         std::fs::write(dir.join("meta"), read).expect("meta");
         assert!(holds(&OnDisk::Absent));
@@ -623,6 +623,7 @@ mod tests {
         for (from, to) in [
             ("harness_session.main=c1", "harness_session.main=c2"),
             ("agent_bin.main=claude", "agent_bin.main=codex"),
+            ("config_home.main=/h/.claude", "config_home.main=/h/.other"),
             ("launch_id.main=L1", "launch_id.main=L2"),
         ] {
             std::fs::write(dir.join("meta"), read.replace(from, to)).expect("meta");
