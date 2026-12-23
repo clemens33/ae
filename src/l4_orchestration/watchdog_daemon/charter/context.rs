@@ -188,6 +188,12 @@ pub(super) fn attempt<W: Write>(
     if !owed || !admits(sight, Turn::Charter) {
         return Ok(false);
     }
+    // Held until the claim is settled: a refresh of the seat holds it from
+    // before its stop, and no text may reach the seat then. A later cycle asks
+    // again.
+    let Ok(_turns) = crate::policy::files::turn_lock(journal.meta_dir, seat.slot) else {
+        return Ok(false);
+    };
     // A resume keeps the launch id, so the claim alone cannot name the process:
     // the start the proof names is read before the claim and compared just before the paste.
     let start = crate::policy::files::proved_start(journal.meta_dir, seat.slot);

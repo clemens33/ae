@@ -9,6 +9,7 @@ pub mod lifecycle;
 pub mod migrate;
 pub mod orchestrator;
 pub mod orchestrator_autostart;
+pub(crate) mod refresh;
 pub mod rename;
 pub mod request_verb;
 pub mod reseat;

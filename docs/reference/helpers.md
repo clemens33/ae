@@ -59,7 +59,7 @@ helper. Naming a session buys no authority in it.
 **A failed caller read is not a human.** With a pane and a usable `$TMUX`
 server marker, ae re-asks one failed identity command once. If that observation
 still fails, `send`, `ask`, `review`, `interrupt`, `memo add`, goal writes,
-`spawn`, `retire`, `relaunch` and `reseat` refuse, exit 1, before delivery or
+`spawn`, `retire`, `relaunch`, `reseat` and `refresh` refuse, exit 1, before delivery or
 state changes, with no audit record. Retry from your own ae pane; in a shell
 outside tmux, unset stale `TMUX` and `TMUX_PANE` markers before retrying.
 A positive vacant pane still acts as the human; `ask` and `review` keep their

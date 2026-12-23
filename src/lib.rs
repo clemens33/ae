@@ -107,6 +107,7 @@ pub use l3_services::opencode_variant;
 pub(crate) use l3_services::owner_rules;
 pub(crate) use l3_services::pulse;
 pub use l3_services::quota;
+pub use l3_services::refresh_facts;
 pub use l3_services::relay;
 pub use l3_services::render;
 pub use l3_services::reply;
@@ -134,6 +135,7 @@ pub use l4_orchestration::lifecycle;
 pub use l4_orchestration::migrate;
 pub use l4_orchestration::orchestrator;
 pub use l4_orchestration::orchestrator_autostart;
+pub(crate) use l4_orchestration::refresh;
 pub use l4_orchestration::rename;
 pub use l4_orchestration::request_verb;
 pub use l4_orchestration::reseat;
@@ -6410,6 +6412,9 @@ pub fn run_with(
         cli::Request::Reseat { tail } => with_state_root(err, |root, err| {
             reseat::run(root, world, tail, time::Timestamp::now(), out, err)
         })?,
+        cli::Request::Refresh { tail } => {
+            with_state_root(err, |root, err| refresh::run(root, tail, out, err))?
+        }
         cli::Request::Spawn { dir, tail } => {
             with_writing_viewer(dir, err, |viewer, err| -> Result<u8> {
                 if tracked::refuse_role_entry(dir, err)? {

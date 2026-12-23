@@ -251,6 +251,11 @@ pub const RENAME: &str = "rename";
 /// profile in place. Validated by [`crate::reseat`].
 pub const RESEAT: &str = "reseat";
 
+/// `ae refresh <session> [agent] [--expect-uuid <uuid>]`: give one seat its
+/// current instructions and keep its conversation. Validated by
+/// `crate::refresh`.
+pub const REFRESH: &str = "refresh";
+
 /// The watchdog's own leg that moves a seat stuck on its usage limit:
 /// `_auto-reseat <dir> <slot> <key>`. Validated by [`crate::autoreseat`].
 pub const AUTO_RESEAT: &str = "_auto-reseat";
@@ -840,6 +845,12 @@ pub enum Request {
         /// Everything after the subcommand, as typed.
         tail: Vec<String>,
     },
+    /// `refresh <session> [agent] [--expect-uuid <uuid>]`, validated by
+    /// `crate::refresh`.
+    Refresh {
+        /// Everything after the subcommand, as typed.
+        tail: Vec<String>,
+    },
     /// `_auto-reseat <dir> <slot> <key>` — validated by [`crate::autoreseat`].
     AutoReseat {
         /// Everything after the subcommand, as typed.
@@ -1012,6 +1023,9 @@ impl Request {
                 tail: tail.to_vec(),
             },
             RESEAT => Self::Reseat {
+                tail: tail.to_vec(),
+            },
+            REFRESH => Self::Refresh {
                 tail: tail.to_vec(),
             },
             AUTO_RESEAT => Self::AutoReseat {
@@ -1621,6 +1635,7 @@ impl Request {
             | Self::Init { .. }
             | Self::Rename { .. }
             | Self::Reseat { .. }
+            | Self::Refresh { .. }
             | Self::AutoReseat { .. }
             | Self::SelfReseat { .. }
             | Self::AutoEffort { .. }
@@ -1770,6 +1785,7 @@ impl Request {
             | Self::Console { .. }
             | Self::Rename { .. }
             | Self::Reseat { .. }
+            | Self::Refresh { .. }
             | Self::CheckDeps { .. }
             | Self::Install { .. }
             | Self::Autoupgrade { .. }

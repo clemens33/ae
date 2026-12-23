@@ -877,6 +877,65 @@ pub fn observe(server: &ServerId, session: &str, meta_dir: &Path) -> Presence {
     }
 }
 
+/// Whether no watchdog runs for the session at `meta_dir`, or the one that runs
+/// takes a seat's turn lock before it hands the seat an instructions update.
+///
+/// # Errors
+///
+/// Why an update could still reach a seat whose turn lock is held.
+pub(crate) fn knows_turn_lock(
+    server: &ServerId,
+    session: &str,
+    meta_dir: &Path,
+) -> Result<(), String> {
+    let look = stamped_pane(server, session, AGENT_STAMP);
+    let pid = watchdog_glue::read_pid(meta_dir);
+    turn_lock_known(&look, pid, pid_alive, |pid| {
+        watchdog_glue::process_of(pid)
+            .is_some_and(|process| crate::policy::files::takes_turn_locks(meta_dir, &process))
+    })
+    .map_err(|why| match why {
+        TurnLockGap::Older => format!(
+            "the watchdog runs an older ae; run ae watchdog stop {session} and ae watchdog start {session}"
+        ),
+        TurnLockGap::NoAnswer => "tmux did not say whether a watchdog runs".to_owned(),
+        TurnLockGap::NoPid => {
+            "a watchdog pane is there, and ae cannot name its process".to_owned()
+        }
+        TurnLockGap::NoTable => "ae cannot read whether the watchdog runs".to_owned(),
+    })
+}
+
+/// Why ae cannot say that the watchdog keeps away from a held turn lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TurnLockGap {
+    NoAnswer,
+    NoPid,
+    NoTable,
+    /// It runs, and it did not stamp that it takes the lock.
+    Older,
+}
+
+/// PURE: [`knows_turn_lock`] of what was read.
+fn turn_lock_known(
+    look: &PaneLook,
+    pid: Option<u32>,
+    alive: impl FnOnce(u32) -> Option<bool>,
+    stamped: impl FnOnce(u32) -> bool,
+) -> Result<(), TurnLockGap> {
+    match look {
+        PaneLook::Absent => return Ok(()),
+        PaneLook::Unanswered => return Err(TurnLockGap::NoAnswer),
+        PaneLook::Present(_) => {}
+    }
+    let pid = pid.ok_or(TurnLockGap::NoPid)?;
+    match alive(pid) {
+        None => Err(TurnLockGap::NoTable),
+        Some(true) if !stamped(pid) => Err(TurnLockGap::Older),
+        Some(_) => Ok(()),
+    }
+}
+
 /// Whether `pid` is in the process table — `None` when there is no table.
 fn pid_alive(pid: u32) -> Option<bool> {
     let table = crate::procs::snapshot()?;
@@ -915,6 +974,32 @@ mod tests {
         actor_of, legacy_abort_lines, legacy_start, registration_abort_lines, run_with_actor,
         spell_caller, stop_decision,
     };
+    use super::{TurnLockGap, turn_lock_known};
+
+    #[test]
+    fn a_refresh_trusts_only_a_watchdog_that_is_gone_or_stamped_the_lock() {
+        let present = PaneLook::Present("%9".to_owned());
+        let known = |look: &PaneLook, pid, alive: Option<bool>, stamped: bool| {
+            turn_lock_known(look, pid, |_| alive, |_| stamped)
+        };
+        assert_eq!(known(&PaneLook::Absent, None, None, false), Ok(()));
+        assert_eq!(known(&present, Some(7), Some(true), true), Ok(()));
+        assert_eq!(known(&present, Some(7), Some(false), false), Ok(()));
+        for (look, pid, alive, stamped, gap) in [
+            (
+                &PaneLook::Unanswered,
+                Some(7),
+                Some(true),
+                true,
+                TurnLockGap::NoAnswer,
+            ),
+            (&present, None, Some(true), true, TurnLockGap::NoPid),
+            (&present, Some(7), None, true, TurnLockGap::NoTable),
+            (&present, Some(7), Some(true), false, TurnLockGap::Older),
+        ] {
+            assert_eq!(known(look, pid, alive, stamped), Err(gap));
+        }
+    }
 
     #[test]
     fn the_three_subcommands_are_the_whole_grammar() {

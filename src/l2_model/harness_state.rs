@@ -2300,7 +2300,7 @@ pub(crate) fn claude_border(line: &str) -> bool {
     !line.is_empty() && line.chars().all(|c| matches!(c, '─' | '━' | '═'))
 }
 
-fn codex_footer(line: &str) -> bool {
+pub(crate) fn codex_footer(line: &str) -> bool {
     let Some((model, effort, path)) = codex_footer_parts(line) else {
         return false;
     };

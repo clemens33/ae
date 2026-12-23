@@ -88,24 +88,14 @@ pub(crate) fn run(
     let total = roster.len();
     for (index, entry) in roster.iter().enumerate() {
         let started = Instant::now();
-        let mut seat = run_seat(root, name, &dir, &actor, caller.as_ref(), entry, err)?;
-        append(
-            &storage,
-            &seatcompact::seat_record(&seatcompact::SeatRecord {
-                ts: Timestamp::now(),
-                actor: &actor,
-                run: &run,
-                request: &seat.request,
-                slot: &seat.slot,
-                session: name,
-                outcome: &seat.outcome,
-                sanitized: seat.sanitized,
-            }),
-        )?;
-        let dispatched = matches!(seat.outcome, Outcome::Dispatched { .. });
-        if dispatched {
-            watch_dispatched(&storage, &dir, &actor, &run, name, &mut seat)?;
-        }
+        let who = Who {
+            root,
+            name,
+            dir: &dir,
+            actor: &actor,
+        };
+        let mut seat = run_seat(who, caller.as_ref(), entry, None, err)?;
+        let dispatched = settle_seat(&storage, who, &run, &mut seat)?;
         seat.elapsed = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
         outcomes.push(seat);
         if dispatched && index + 1 < total {
@@ -131,6 +121,93 @@ pub(crate) fn run(
     let code = seatcompact::exit_code(&lines);
     crate::error::with_status(code, write!(out, "{}", seatcompact::report(&lines)))?;
     Ok(code)
+}
+
+/// Whose compaction a seat's turn belongs to.
+#[derive(Clone, Copy)]
+struct Who<'a> {
+    root: &'a Path,
+    name: &'a str,
+    dir: &'a Path,
+    actor: &'a str,
+}
+
+/// Record the turn of `seat`, and watch the seat when it was dispatched.
+/// Returns whether it was.
+fn settle_seat(
+    storage: &store::SessionStore,
+    who: Who<'_>,
+    run: &str,
+    seat: &mut SeatOutcome,
+) -> Result<bool> {
+    append(
+        storage,
+        &seatcompact::seat_record(&seatcompact::SeatRecord {
+            ts: Timestamp::now(),
+            actor: who.actor,
+            run,
+            request: &seat.request,
+            slot: &seat.slot,
+            session: who.name,
+            outcome: &seat.outcome,
+            sanitized: seat.sanitized,
+        }),
+    )?;
+    let dispatched = matches!(seat.outcome, Outcome::Dispatched { .. });
+    if dispatched {
+        watch_dispatched(storage, who.dir, who.actor, run, who.name, seat)?;
+    }
+    Ok(dispatched)
+}
+
+/// How the compaction of one named seat ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OneSeat {
+    /// The seat never closed its checkpoint, so nothing was pasted.
+    NoCheckpoint,
+    /// The command did not provably reach the seat, for this reason.
+    NotDispatched(String),
+    /// The command went in, and this is what the seat showed then.
+    Watched(Observation),
+}
+
+/// Checkpoint and compact the one seat `slot` for the refresh `run`, spawned or
+/// not. `last_word` judges the seat under the pane's send-lock and the
+/// lifecycle lock, right before the paste: `false` pastes nothing. The caller
+/// holds [`LOCK_NAME`].
+pub(crate) fn run_one(
+    root: &Path,
+    name: &str,
+    slot: &str,
+    run: &str,
+    last_word: &mut dyn FnMut() -> bool,
+    err: &mut impl Write,
+) -> Result<OneSeat> {
+    let dir = crate::inventory::Roots::under(root).sessions().join(name);
+    let bytes = meta::read_bytes(&dir).unwrap_or_default();
+    let parsed = Meta::parse(&String::from_utf8_lossy(&bytes));
+    let Some(entry) = parsed.roster().iter().find(|entry| entry.slot == slot) else {
+        return Ok(OneSeat::NotDispatched("the seat is gone".to_owned()));
+    };
+    let actor = format!("{ACTOR_PREFIX}{}", session_uuid_of(&bytes));
+    let who = Who {
+        root,
+        name,
+        dir: &dir,
+        actor: &actor,
+    };
+    let mut seat = run_seat(who, None, entry, Some(last_word), err)?;
+    if settle_seat(&store::open(&dir), who, run, &mut seat)? {
+        let seen = seat
+            .observation
+            .unwrap_or_else(|| Observation::unobserved(seatcompact::BASELINE_UNKNOWN));
+        return Ok(OneSeat::Watched(seen));
+    }
+    Ok(if seat.outcome.reason() == Some(CHECKPOINT_TIMEOUT) {
+        OneSeat::NoCheckpoint
+    } else {
+        OneSeat::NotDispatched(seat.outcome.word())
+    })
 }
 
 /// Watch one dispatched seat and record what was seen. The dispatch record is
@@ -183,14 +260,18 @@ struct SeatOutcome {
     reason = "the seat pipeline, one arm per step; splitting it would scatter the order R1 pins"
 )]
 fn run_seat(
-    root: &Path,
-    name: &str,
-    dir: &Path,
-    actor: &str,
+    who: Who<'_>,
     caller: Option<&tracked::IdentityTriple>,
     entry: &meta::RosterEntry,
+    mut last_word: Option<&mut dyn FnMut() -> bool>,
     err: &mut impl Write,
 ) -> Result<SeatOutcome> {
+    let Who {
+        root,
+        name,
+        dir,
+        actor,
+    } = who;
     let binary = entry.binary.clone().unwrap_or_default();
     let tool = ToolKind::from_binary_name(&binary);
     let adapter = tool.adapter();
@@ -198,7 +279,8 @@ fn run_seat(
     let gate = seatcompact::classify(
         spec,
         adapter.input.model,
-        entry.slot.starts_with("spawned."),
+        // A refresh names its one seat, so a spawned one is meant.
+        last_word.is_none() && entry.slot.starts_with("spawned."),
     );
     let mut seat = SeatOutcome {
         slot: entry.slot.clone(),
@@ -355,6 +437,9 @@ fn run_seat(
         )?;
         if !reread {
             taken.rows = Err(RowGap::Unreadable);
+        }
+        if last_word.as_mut().is_some_and(|word| !word()) {
+            return Err(deliver::Leg::Mismatch);
         }
         pre = Some(taken);
         Ok(guard)
@@ -983,7 +1068,7 @@ fn append(storage: &store::SessionStore, line: &str) -> Result<()> {
 }
 
 /// Randomness for the checkpoint ref and the run id.
-fn entropy() -> u64 {
+pub(crate) fn entropy() -> u64 {
     use std::hash::{BuildHasher as _, RandomState};
     RandomState::new().hash_one((std::process::id(), Timestamp::now().epoch()))
 }

@@ -246,6 +246,13 @@ Usage:
                          admits no seat says 'no seat admitted' and exits 0.
                          A seat running it is skipped as 'initiating seat': it cannot
                          answer its own checkpoint, so run it from a shell outside every seat.
+  ae refresh <session> [agent] [--expect-uuid <uuid>]
+                         Give one idle Claude or Codex seat whose instructions are
+                         stale or not proved the current ones and keep its
+                         conversation: resume it in place, let it save its state,
+                         compact it. Without an agent it means the main seat. A seat
+                         that is not provably idle is refused and nothing changes.
+                         Run it from a shell outside every seat. It takes up to 16 min
   ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]
   ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]
                          Move ONE seat to another profile in place: same slot, pane, name
@@ -379,6 +386,7 @@ pub const ROUTED_VERBS: &[&str] = &[
     "profiles",
     "quota",
     "reboot",
+    "refresh",
     "rename",
     "reseat",
     "rm",
@@ -700,6 +708,7 @@ pub fn route(preamble: &Preamble, argv: &[String], pane: Option<&str>) -> Route 
             &with_pane(&tail(), pane, &["--reason"]),
         )),
         Some("rename") => Route::Core(with_head(crate::cli::RENAME, &tail())),
+        Some("refresh") => Route::Core(with_head(crate::cli::REFRESH, &tail())),
         Some("reseat") => Route::Core(with_head(crate::cli::RESEAT, &tail())),
         // `loop` is the deprecated spelling of the renamed feature, kept as an
         // alias for sessions created before it.

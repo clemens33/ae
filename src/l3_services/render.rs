@@ -477,6 +477,11 @@ const RULE_BRIDGED: &str = r"BRIDGED CHATS: only `say` and the ae bridge post in
 /// the orchestrator read it.
 const RULE_TEAMS_POST: &str = r"UNRESOLVED TEAMS POST: when you run the Teams bridge and `ae teams status` lists an unresolved post, settle it only in this order: `ae teams status`, `ae teams stop`, then `ae teams resolve <nonce> --not-sent` or `ae teams resolve <nonce> --sent <created-id>`, then `ae teams start`. Use exactly one of the two words, the one the evidence supports, and never guess: `--not-sent` only after `ae teams status` shows two clean scans (the scans run only while the bridge runs, so stop it afterwards; ae also refuses `--not-sent` while an open scan has found a copy), `--sent` only with the created id read from the channel. When ae refuses both words because a created id is already durable, run `ae teams start`: it settles the post. Never stop or restart the bridge while `ae teams status` shows a post in flight unless that is the goal. Never repeat a resolve blindly: read `ae teams status` first. Report each resolve to the owner channel afterwards, with `say`, or in your pane when your `say` cannot reach it.";
 
+/// Operating rule: how the orchestrator gives a seat of another session its
+/// current instructions. Only the orchestrator reads it: ae refuses the verb to
+/// every other seat.
+const RULE_REFRESH: &str = r"REFRESH OF A SEAT: `ae refresh <session> [agent] --expect-uuid <uuid>` gives one Claude or Codex seat of another session its current instructions and keeps its conversation; without an agent it means the main seat. Use it only for a seat whose line in `ae list` or `ae brief` names `ae refresh`. Read the session's `uuid` from `ae list --all --json` right before it. Run it as a background call, because it takes up to 16 minutes. A refusal names its reason and changes nothing. Never repeat it only because the seat still reads stale: report the result line to the owner first. It never takes this seat.";
+
 /// The operating rule the audience `audience` reads, empty when it reads none
 /// of its own: what the Instructions tab shows under that audience. The seat
 /// context joins the rules of every audience a seat receives.
@@ -484,7 +489,8 @@ fn audience_operating(audience: Audience) -> String {
     match audience {
         Audience::Every => RULE_BRIDGED.to_owned(),
         Audience::Workers => String::new(),
-        Audience::LeadPair | Audience::Orchestrator => RULE_TEAMS_POST.to_owned(),
+        Audience::LeadPair => RULE_TEAMS_POST.to_owned(),
+        Audience::Orchestrator => format!("{RULE_TEAMS_POST} {RULE_REFRESH}"),
     }
 }
 
@@ -4514,6 +4520,13 @@ mod tests {
         "Report each resolve to the owner channel afterwards, with `say`, or in your pane when your `say` cannot reach it."
     );
 
+    const REFRESH: &str = concat!(
+        "REFRESH OF A SEAT: `ae refresh <session> [agent] --expect-uuid <uuid>` gives one Claude or Codex seat of another session its current instructions and keeps its conversation; without an agent it means the main seat. ",
+        "Use it only for a seat whose line in `ae list` or `ae brief` names `ae refresh`. Read the session's `uuid` from `ae list --all --json` right before it. ",
+        "Run it as a background call, because it takes up to 16 minutes. A refusal names its reason and changes nothing. ",
+        "Never repeat it only because the seat still reads stale: report the result line to the owner first. It never takes this seat."
+    );
+
     /// A record the orchestrator proof accepts: the one role claim and the
     /// local config recorded as the overlay of the root the record sits in.
     fn orchestrator_record(tag: &str) -> (PathBuf, String) {
@@ -4569,7 +4582,7 @@ mod tests {
                 BRIDGED.to_owned(),
             ),
             ("unplaced slot", solo, "bogus", BRIDGED.to_owned()),
-            ("orchestrator", record, "main", teams),
+            ("orchestrator", record, "main", format!("{teams} {REFRESH}")),
         ]
     }
 

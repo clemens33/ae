@@ -570,6 +570,12 @@ pub fn read(dir: &Path, viewer: &Viewer) -> Vec<u8> {
     out
 }
 
+/// The deadline of `working --until` that the seat `actor` of the session at
+/// `dir` declared last, which may have passed.
+pub(crate) fn quiet_until(dir: &Path, actor: &str) -> Option<Timestamp> {
+    quiet_until_of(&store::open(dir).complete_records(), actor)
+}
+
 /// The accepted `quiet_until` deadline of `actor`'s newest declaration, when
 /// that declaration is `working --until` ([`latest`]'s scan rules; the
 /// deadline as [`crate::events::Event`] accepts it).
