@@ -193,6 +193,34 @@ fn modelled(tool: crate::tool::ToolKind) -> bool {
     tool.input_model() != crate::tool::InputModel::Unmodelled && !tool.limit_screen_scanned()
 }
 
+/// The streak count of this cycle's unknown reading of `start` in `slot`: one
+/// more than the prior cycle's run of that very slot and start, else one.
+fn carried(prior: &[Streak], slot: &str, start: &Start) -> u32 {
+    prior
+        .iter()
+        .find(|(held_slot, held, _)| held_slot == slot && held == start)
+        .map_or(1, |(_, _, count)| count.saturating_add(1))
+}
+
+/// Whether this cycle's step may take the early open of the seat's own held
+/// self-reseat: only a step that would hold, of a seat held on its unknown
+/// frame.
+fn early_due(step: &Step, held: bool) -> bool {
+    *step == Step::Hold && held
+}
+
+/// Whether the lead-pair seat in `slot` is due the notice of `episode` on
+/// this cycle: it can hear it and the snapshot holds no receipt for it. The
+/// send rechecks the receipt under the notice lock.
+fn lead_due(
+    verdicts: &[(String, SeatVerdict)],
+    snapshot: &[Event],
+    episode: &str,
+    slot: &str,
+) -> bool {
+    can_hear(verdicts, slot) && !dialog::lead_told(snapshot, episode, slot)
+}
+
 /// A minted episode id: `dg-<now>-<8 hex>`.
 fn mint(now: Timestamp) -> String {
     use std::hash::{BuildHasher, RandomState};
@@ -228,10 +256,7 @@ impl Cycle<'_> {
         let sample = dialog::sample_of(history, screen, start);
         let streak = match &sample {
             Sample::Unknown { start, .. } => {
-                let count = prior
-                    .iter()
-                    .find(|(slot, held, _)| slot == sight.slot && held == start)
-                    .map_or(1, |(_, _, count)| count.saturating_add(1));
+                let count = carried(prior, sight.slot, start);
                 next.push((sight.slot.to_owned(), start.clone(), count));
                 count
             }
@@ -246,7 +271,7 @@ impl Cycle<'_> {
             streak,
             modelled(sight.tool),
         );
-        if step == Step::Hold && sight.held {
+        if early_due(&step, sight.held) {
             let proof = self.held_request(sight.agent);
             if let Some(cause) =
                 dialog::held_open(sight.events, sight.key, sight.slot, &sample, proof.as_ref())
@@ -443,9 +468,7 @@ impl Cycle<'_> {
                 .iter()
                 .filter(|entry| super::in_lead_pair(&entry.slot, self.lead_pair))
             {
-                if can_hear(verdicts, &entry.slot)
-                    && !dialog::lead_told(snapshot, &episode.id, &entry.slot)
-                {
+                if lead_due(verdicts, snapshot, &episode.id, &entry.slot) {
                     self.claim_and_tell_dialog((entry, observed), root, &source, census);
                 }
             }
@@ -502,6 +525,193 @@ impl Cycle<'_> {
                 &reference,
                 &dialog::notice_summary(&source.uuid, &source.name, &episode.agent),
                 &mut err,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "a fixture names its own setup")]
+
+    use super::{
+        Event, SeatVerdict, Start, Step, Streak, carried, early_due, lead_due, modelled,
+        self_source, source_dirs, unwired,
+    };
+    use crate::dialog::{self, Cause};
+    use crate::tool::ToolKind;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    const UUID: &str = "0199c0de-aaaa-4890-abcd-ef0123456789";
+
+    /// A state root with the orchestrator seat `orch` and a plain session
+    /// `plain`, each with its meta.
+    fn root(tag: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("ae-dialogwatch-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let sessions = crate::lifecycle::sessions_dir(&root);
+        let seat = format!(
+            "schema=2\nsession_id={UUID}\nmeta_agent=true\nlocal_config={}\n",
+            root.join(crate::meta::SEAT_CONFIG_FILE).display()
+        );
+        for (name, meta) in [("orch", seat.as_str()), ("plain", "schema=2\n")] {
+            fs::create_dir_all(sessions.join(name)).expect("SETUP: a session dir");
+            fs::write(sessions.join(name).join("meta"), meta).expect("SETUP: a meta");
+        }
+        root
+    }
+
+    fn names_orch(_: &Path) -> Result<Option<String>, String> {
+        Ok(Some("orch".to_owned()))
+    }
+
+    fn names_other(_: &Path) -> Result<Option<String>, String> {
+        Ok(Some("other".to_owned()))
+    }
+
+    fn names_nobody(_: &Path) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
+    fn fails(_: &Path) -> Result<Option<String>, String> {
+        Err("no census".to_owned())
+    }
+
+    /// An unwired census proves nothing, so the lead route falls back to
+    /// every canonical session whose meta proves the seat.
+    #[test]
+    fn an_unwired_census_proves_nothing_and_falls_back_to_the_meta_scan() {
+        let root = root("unwired");
+        assert!(unwired(&root).is_err());
+        let sessions = crate::lifecycle::sessions_dir(&root);
+        assert_eq!(source_dirs(&root, unwired), [sessions.join("orch")]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The census proves the seat only when it names this very session; any
+    /// other answer leaves the source standing but unproved, with its reason.
+    #[test]
+    fn only_a_census_naming_this_session_proves_its_seat() {
+        let root = root("source");
+        let dir = crate::lifecycle::sessions_dir(&root).join("orch");
+        let unproved = |census: crate::telegram::bridge::Census| {
+            self_source(&root, &dir, census)
+                .expect("the seat meta makes a source")
+                .unproved
+        };
+        assert_eq!(unproved(names_orch), None);
+        assert_eq!(
+            unproved(names_other).as_deref(),
+            Some("the census names other")
+        );
+        assert_eq!(
+            unproved(names_nobody).as_deref(),
+            Some("the census names no holder")
+        );
+        assert_eq!(unproved(fails).as_deref(), Some("no census"));
+        let plain = crate::lifecycle::sessions_dir(&root).join("plain");
+        assert_eq!(self_source(&root, &plain, names_orch), None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Only a tool whose frame a grammar models, and whose limit screen ae
+    /// does not scan, counts unknown readings toward the streak.
+    #[test]
+    fn only_claude_and_codex_count_unknown_readings() {
+        for (tool, counts) in [
+            (ToolKind::Claude, true),
+            (ToolKind::Codex, true),
+            (ToolKind::Gemini, false),
+            (ToolKind::Agy, false),
+            (ToolKind::Grok, false),
+            (ToolKind::Muse, false),
+            (ToolKind::OpenCode, false),
+            (ToolKind::Unknown, false),
+        ] {
+            assert_eq!(modelled(tool), counts, "{tool:?}");
+        }
+    }
+
+    fn start(token: &str) -> Start {
+        Start {
+            start: token.to_owned(),
+            start_at: "TueDec220600002026".to_owned(),
+        }
+    }
+
+    /// A streak carries only for the very slot and start it counted.
+    #[test]
+    fn a_streak_carries_only_for_its_own_slot_and_start() {
+        let prior: Vec<Streak> = vec![
+            ("main".to_owned(), start("main:L:1"), 2),
+            ("spawned.1".to_owned(), start("spawned.1:L:2"), 5),
+        ];
+        assert_eq!(carried(&prior, "main", &start("main:L:1")), 3);
+        assert_eq!(carried(&prior, "main", &start("main:L:9")), 1);
+        assert_eq!(carried(&prior, "spawned.2", &start("main:L:1")), 1);
+        assert_eq!(carried(&[], "main", &start("main:L:1")), 1);
+        let full: Vec<Streak> = vec![("main".to_owned(), start("main:L:1"), u32::MAX)];
+        assert_eq!(carried(&full, "main", &start("main:L:1")), u32::MAX);
+    }
+
+    /// The early open applies only to a step that would hold, of a seat held
+    /// on its unknown frame.
+    #[test]
+    fn only_a_holding_step_of_a_held_seat_takes_the_early_open() {
+        let close = Step::Close {
+            id: "dg-20261223T060000Z-0123abcd".to_owned(),
+            why: "boundary",
+        };
+        assert!(early_due(&Step::Hold, true));
+        for (step, held) in [
+            (Step::Hold, false),
+            (Step::Open(Cause::Unknown3), true),
+            (Step::Open(Cause::Unknown3), false),
+            (close.clone(), true),
+            (close, false),
+        ] {
+            assert!(!early_due(&step, held), "{step:?} held={held}");
+        }
+    }
+
+    fn seat(verdict: super::super::Verdict) -> SeatVerdict {
+        SeatVerdict {
+            verdict,
+            frame: crate::harness_state::HarnessState::default(),
+            task: false,
+        }
+    }
+
+    /// A lead is due the notice only while it can hear and holds no receipt.
+    #[test]
+    fn a_lead_is_due_only_while_it_hears_and_holds_no_receipt() {
+        use super::super::Verdict::{Dead, HumanPrompt, Idle};
+        const EPISODE: &str = "dg-20261223T060000Z-0123abcd";
+        let receipt = Event::parse_line(&format!(
+            r#"{{"ts":"2026-12-23T06:00:00Z","actor":"{}","action":"{}","ref":"{}"}}"#,
+            crate::watchdog::WATCHDOG_ACTOR,
+            dialog::NOTICE_ACTION,
+            dialog::notice_ref(EPISODE, "main")
+        ))
+        .expect("SETUP: a receipt");
+        let told = [receipt];
+        for (lead, snapshot, due) in [
+            (Idle, &[][..], true),
+            (Idle, &told[..], false),
+            (Dead, &[][..], false),
+            (HumanPrompt, &[][..], false),
+        ] {
+            let verdicts = [
+                ("worker.1".to_owned(), seat(Idle)),
+                ("main".to_owned(), seat(lead)),
+            ];
+            assert_eq!(
+                lead_due(&verdicts, snapshot, EPISODE, "main"),
+                due,
+                "{lead:?} told={}",
+                !snapshot.is_empty()
             );
         }
     }

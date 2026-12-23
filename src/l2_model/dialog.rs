@@ -743,3 +743,54 @@ pub fn receipt_source(event: &Event) -> Option<(&str, &str)> {
     reason = "the frozen acceptance specs build one-row journals by clone"
 )]
 mod spec;
+
+#[cfg(test)]
+mod tests {
+    use super::{Profile, Start, episode_ok};
+
+    fn start(token: &str) -> Start {
+        Start {
+            start: token.to_owned(),
+            start_at: "TueDec220600002026".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_start_names_its_launch_only_for_its_own_slot_with_a_launch_and_a_numeric_pid() {
+        assert_eq!(start("main:L1:123").launch_of("main"), Some("L1"));
+        for (token, why) in [
+            ("spawned.1:L1:123", "another slot"),
+            ("main::123", "an empty launch"),
+            ("main:L1:", "an empty pid"),
+            ("main:L1:12x", "a pid that is not digits"),
+            ("L1:123", "no slot"),
+        ] {
+            assert_eq!(start(token).launch_of("main"), None, "{why}: {token}");
+        }
+    }
+
+    #[test]
+    fn no_recorded_profile_and_its_dash_both_read_as_no_profile() {
+        for raw in [None, Some(""), Some("-")] {
+            assert_eq!(Profile::of(raw), Profile::None, "{raw:?}");
+        }
+        assert_eq!(Profile::of(Some("<long>")), Profile::Long);
+        assert_eq!(Profile::of(Some("<unreadable>")), Profile::Unreadable);
+        assert_eq!(Profile::of(Some("deep")), Profile::Key("deep".to_owned()));
+    }
+
+    #[test]
+    fn an_episode_id_needs_both_the_stamp_and_eight_hex_digits() {
+        assert!(episode_ok("dg-20261223T060000Z-0123abcd"));
+        for id in [
+            "dg-2026122XT060000Z-0123abcd",
+            "dg-20261223X060000Z-0123abcd",
+            "dg-20261223T060000Y-0123abcd",
+            "dg-20261223T060000Z-0123abc",
+            "dg-20261223T060000Z-0123abcde",
+            "dg-20261223T060000Z-0123abcg",
+        ] {
+            assert!(!episode_ok(id), "{id}");
+        }
+    }
+}
