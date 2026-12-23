@@ -745,22 +745,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn an_update_turn_whose_claim_cannot_be_settled_leaves_a_row_that_names_it() {
-        const TEXT: &str = "A render.";
-        let dir = scratch("unsettled");
-        let start = "main:tok:7:TueDec221000002026";
-        let digest = crate::install::sha256_hex(TEXT.as_bytes());
+    /// The start whose proof an update turn finds, and the one that takes the
+    /// seat while the turn is on its way.
+    const FIRST: &str = "main:tok:7:TueDec221000002026";
+    const SECOND: &str = "main:tok:8:TueDec221001002026";
+    const TEXT: &str = "A render.";
+
+    /// Leave the proof of `start`, which has seen [`WANTED`] and nothing else.
+    fn prove(dir: &Path, start: &str) {
         let proof = format!(
             "version=1\nsession_id=S\nseat=lead\ntool=claude\nstore=\nlaunch_id=tok\nstart={start}\nconversation=c\norigin={WANTED}\nspend=none\nexposed=\nhanded={WANTED}\nhanded_spend=none\n"
         );
-        std::fs::write(crate::policy::files::proof_path(&dir, SLOT), proof).expect("a proof");
+        std::fs::write(crate::policy::files::proof_path(dir, SLOT), proof).expect("a proof");
         assert_eq!(
-            crate::policy::files::proved_start(&dir, SLOT).as_deref(),
+            crate::policy::files::proved_start(dir, SLOT).as_deref(),
             Some(start)
         );
+    }
+
+    /// One instructions attempt of [`TEXT`] for the lead seat of `dir`, which
+    /// is proved for [`FIRST`]. `delivery` runs after the late gate let the
+    /// turn through, so it stands for everything from the paste on.
+    fn update_turn(
+        dir: &Path,
+        delivery: impl FnOnce() -> crate::error::Result<Receipt>,
+        err: &mut impl Write,
+    ) -> crate::error::Result<bool> {
+        prove(dir, FIRST);
         let journal = Journal {
-            meta_dir: &dir,
+            meta_dir: dir,
             session: "S",
         };
         let seat = Seat {
@@ -771,37 +784,114 @@ mod tests {
             session_id: String::new(),
         };
         let idle = (Some("done"), Frame::Idle);
-        let lock = crate::store::open(&dir).meta_lock();
-        let mut err = Vec::new();
-        let attempted = context::attempt(
+        context::attempt(
             &journal,
             &seat,
             &Scripted::new(idle, idle),
             || Some(TEXT.to_owned()),
             |_, compose, _| {
                 assert!(compose().is_some(), "the late gate admits the turn");
-                std::fs::remove_file(&lock).expect("the lock the claim took");
-                std::fs::create_dir(&lock).expect("a lock nobody can open");
-                Ok(Receipt::Landed)
+                delivery()
             },
-            &mut err,
-        );
-        assert!(attempted.expect("a sink"));
-        let said = String::from_utf8(err).expect("text");
+            err,
+        )
+    }
+
+    /// Put a directory where the meta lock of `dir` is: nobody can take it.
+    fn break_the_lock(dir: &Path) {
+        let lock = crate::store::open(dir).meta_lock();
+        std::fs::remove_file(&lock).expect("the lock the claim took");
+        std::fs::create_dir(&lock).expect("a lock nobody can open");
+    }
+
+    /// The journal rows of `dir` that record `action`.
+    fn rows_of(dir: &Path, action: &str) -> Vec<String> {
         let read = crate::store::read_nofollow_capped(&dir.join("events.jsonl"), 1 << 20);
         let Ok(crate::store::SourceRead::Ready(rows)) = read else {
             panic!("no journal")
         };
         let rows = String::from_utf8(rows).expect("text");
-        let rows: Vec<&str> = rows
-            .lines()
-            .filter(|row| row.contains(crate::watchdog::INSTRUCTIONS_PROOF_ACTION))
-            .collect();
+        rows.lines()
+            .filter(|row| row.contains(action))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// An error stream whose reader is gone.
+    struct Gone;
+
+    impl Write for Gone {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn an_update_turn_whose_claim_cannot_be_settled_leaves_a_row_that_names_it() {
+        let dir = scratch("unsettled");
+        let digest = crate::install::sha256_hex(TEXT.as_bytes());
+        let mut err = Vec::new();
+        let landed = || {
+            break_the_lock(&dir);
+            Ok(Receipt::Landed)
+        };
+        assert!(update_turn(&dir, landed, &mut err).expect("a sink"));
+        let said = String::from_utf8(err).expect("text");
+        let rows = rows_of(&dir, crate::watchdog::INSTRUCTIONS_PROOF_ACTION);
         assert_eq!(rows.len(), 1, "{rows:?}");
-        for part in ["lead", start, &digest, "could not be settled"] {
+        for part in ["lead", FIRST, &digest, "could not be settled"] {
             assert!(rows[0].contains(part), "{part} in {}", rows[0]);
             assert!(said.contains(part), "{part} in {said}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_fault_of_the_settlement_is_journaled_also_when_nobody_reads_the_error_stream() {
+        let dir = scratch("unheard");
+        let landed = || {
+            break_the_lock(&dir);
+            Ok(Receipt::Landed)
+        };
+        assert!(update_turn(&dir, landed, &mut Gone).is_err());
+        for action in [
+            crate::watchdog::INSTRUCTIONS_PROOF_ACTION,
+            crate::watchdog::INSTRUCTIONS_UPDATE_ACTION,
+        ] {
+            let rows = rows_of(&dir, action);
+            assert_eq!(rows.len(), 1, "{action}: {rows:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The delivery says on the error stream that it could not confirm a submit,
+    /// so it can fail after the paste. The start that took the seat meanwhile
+    /// may have read the render then, and must not read current.
+    #[test]
+    fn a_delivery_that_fails_after_the_paste_still_exposes_its_render_to_the_later_start() {
+        let dir = scratch("failed");
+        let digest = crate::install::sha256_hex(TEXT.as_bytes());
+        let failed = || {
+            prove(&dir, SECOND);
+            Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe).into())
+        };
+        let mut err = Vec::new();
+        assert!(update_turn(&dir, failed, &mut err).is_err());
+        let proof = std::fs::read_to_string(crate::policy::files::proof_path(&dir, SLOT));
+        let proof = proof.expect("the proof of the later start");
+        for row in [
+            format!("start={SECOND}\n"),
+            format!("exposed={digest}:kept\n"),
+        ] {
+            assert!(proof.contains(&row), "{row} in {proof}");
+        }
+        let rows = rows_of(&dir, crate::watchdog::INSTRUCTIONS_UPDATE_ACTION);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].contains("unconfirmed"), "{}", rows[0]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
