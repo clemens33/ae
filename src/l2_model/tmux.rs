@@ -2169,6 +2169,71 @@ pub fn fenced_kill_args(server: &ServerId, stamp: &SessionStamp) -> Option<Vec<S
     })
 }
 
+/// The guard that the pane the command targets still belongs to the stamped
+/// session incarnation ([`stamp_guard`] is read through the pane's own
+/// session) and still carries the `slot` and `agent` stamps ae gave it.
+fn pane_guard(stamp: &SessionStamp, slot: &str, agent: &str) -> String {
+    format!(
+        "#{{&&:{session},#{{&&:#{{==:#{{@ae_slot}},{slot}}},#{{==:#{{@ae_agent}},{agent}}}}}}}",
+        session = stamp_guard(stamp),
+    )
+}
+
+/// Whether `word` is spelled so a format conditional carries it unquoted: ae's
+/// own slot and agent names, never a comma, a brace, a space or a separator.
+fn fence_word(word: &str) -> bool {
+    !word.is_empty()
+        && word.len() <= 64
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+/// Kill the pane `pane` (a `%<n>` id) only while the server, the session
+/// incarnation and its ae stamp are still the ones `stamp` proved AND the pane
+/// still carries the ae `slot` and `agent` stamps: ONE server-side operation,
+/// so a server or session replaced after the read, or a pane re-stamped for
+/// another seat, kills nothing. A false guard still exits cleanly, so the
+/// caller must read the pane gone before it believes the kill. `None` when a
+/// component is not tmux's or ae's own spelling.
+///
+/// ```
+/// use ae::inventory::ServerId;
+/// use ae::tmux::{SessionStamp, fenced_pane_kill_args, interpret_session_stamp};
+/// let read = "41 | 1789100000 | $3 | 1789100001 | demo | 11111111-2222-4333-8444-555555555555\n";
+/// let stamp = interpret_session_stamp(true, read, "demo").unwrap();
+/// let args = fenced_pane_kill_args(&ServerId::Ambient, &stamp, "%12", ("worker.0", "colead")).unwrap();
+/// assert_eq!(&args[..4], ["if-shell", "-F", "-t", "%12"]);
+/// assert_eq!(
+///     args[4],
+///     "#{&&:#{&&:#{&&:#{==:#{pid},41},#{==:#{start_time},1789100000}},#{&&:#{&&:#{==:#{session_id},$3},#{==:#{session_created},1789100001}},#{==:#{@ae_session_uuid},11111111-2222-4333-8444-555555555555}}},#{&&:#{==:#{@ae_slot},worker.0},#{==:#{@ae_agent},colead}}}"
+/// );
+/// assert_eq!(args[5], "kill-pane -t %12");
+/// assert_eq!(args.len(), 6);
+/// assert_eq!(fenced_pane_kill_args(&ServerId::Ambient, &stamp, "12", ("worker.0", "colead")), None);
+/// assert_eq!(fenced_pane_kill_args(&ServerId::Ambient, &stamp, "%12", ("worker.0", "a,b")), None);
+/// let unset = SessionStamp { uuid: String::new(), ..stamp };
+/// assert_eq!(fenced_pane_kill_args(&ServerId::Ambient, &unset, "%12", ("worker.0", "colead")), None);
+/// ```
+#[must_use]
+pub fn fenced_pane_kill_args(
+    server: &ServerId,
+    stamp: &SessionStamp,
+    pane: &str,
+    (slot, agent): (&str, &str),
+) -> Option<Vec<String>> {
+    (fence_spelled(stamp) && pane_id_is_valid(pane) && fence_word(slot) && fence_word(agent)).then(
+        || {
+            fenced_args(
+                server,
+                pane,
+                pane_guard(stamp, slot, agent),
+                format!("kill-pane -t {pane}"),
+            )
+        },
+    )
+}
+
 /// The guard that the session the command targets is a real pane view of the
 /// stamped session, on the stamped server incarnation: its OWN name, read by
 /// the server, starts with [`VIEW_SESSION_PREFIX`], and its own

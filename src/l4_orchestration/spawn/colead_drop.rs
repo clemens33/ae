@@ -55,7 +55,6 @@ use crate::state::EXIT_FAILED;
 use crate::time::Timestamp;
 use crate::tmux::{ObservedSlot, SessionStamp, StopProbe};
 use crate::transport;
-use crate::watchdog_glue;
 
 /// The reason the retire record and every closed request carry.
 const REASON: &str = "colead dropped";
@@ -362,10 +361,10 @@ fn read(dir: &Path, session: &str, now: Timestamp) -> Result<Read, String> {
     let (name, proven) = crate::identity::prove_colead(dir)
         .map_err(|why| format!("'{session}' cannot drop its colead: {why}"))?;
     let facts = facts(dir)?;
-    if facts.session != session {
+    let bytes = meta::read_bytes(dir).map_err(|why| format!("cannot read the meta: {why}"))?;
+    if meta::sole_value(&bytes, "session") != Some(session.as_bytes()) {
         return Err(format!(
-            "the record in '{session}' names the session '{}'",
-            facts.session
+            "the record in '{session}' does not name exactly one session '{session}'"
         ));
     }
     let session_id = meta::session_id_in(dir);
@@ -373,7 +372,8 @@ fn read(dir: &Path, session: &str, now: Timestamp) -> Result<Read, String> {
     if recorded.is_empty() {
         return Err(format!("'{session}' records no canonical session uuid"));
     }
-    let server = match crate::meta::Meta::parse(&meta_text(dir)?).server_selector() {
+    let server = match crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes)).server_selector()
+    {
         crate::meta::ServerSelector::Positive(selector) => ServerId::Selected(selector),
         _ => {
             return Err(format!(
@@ -401,13 +401,6 @@ fn read(dir: &Path, session: &str, now: Timestamp) -> Result<Read, String> {
         facts,
         owed,
     })
-}
-
-/// The session meta as text, or why it cannot be read.
-fn meta_text(dir: &Path) -> Result<String, String> {
-    meta::read_bytes(dir)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .map_err(|why| format!("cannot read the meta: {why}"))
 }
 
 /// How the colead reads to the idle rule: a dead pane, or the declaration and
@@ -898,7 +891,11 @@ pub(crate) fn execute(
 }
 
 /// Kill the pane the drop was armed with, when it had one: `Ok(true)` once it
-/// is gone, `Ok(false)` when there was none to take.
+/// is read gone, `Ok(false)` when there was none to take. The kill is ONE tmux
+/// command fenced to the live session stamp the drop proved and to the pane's
+/// own slot and agent stamps, so a server or session replaced since the read
+/// kills nothing. A false guard exits cleanly, so the pane must read gone
+/// afterwards, and a pane that does not is a refusal that changes no row.
 fn take_pane(
     facts: &Facts,
     session: &str,
@@ -908,23 +905,33 @@ fn take_pane(
     let PaneState::Held(pane) = &armed.seen.pane else {
         return Ok(Ok(false));
     };
-    let outcome = watchdog_glue::kill_owned_pane(
-        &facts.server,
-        &pane.id,
-        &facts.session,
-        Some(&pane.agent),
-        err,
-    )
-    .map_err(|why| io::Error::other(why.to_string()))?;
-    if let Some(short) = watchdog_glue::refusal_short(&outcome, &facts.session, Some(&pane.agent)) {
-        writeln!(
-            err,
-            "Error: could not remove the colead pane {} ({short}); the colead stays. {NOTHING} Run 'ae {session} --solo' again.",
-            pane.id
-        )?;
-        return Ok(Err(EXIT_FAILED));
+    let ran = armed.seen.stamp.as_ref().is_some_and(|stamp| {
+        transport::kill_pane_fenced(&facts.server, stamp, &pane.id, (SLOT, &pane.agent))
+    });
+    // Gone means: the same live session, no pane of it by this id, and no
+    // pane by this id anywhere on the server. A guard that held nothing leaves
+    // the pane in its session; a session replaced since the read leaves a
+    // different stamp.
+    let gone = armed.seen.stamp.as_ref().is_some_and(|stamp| {
+        transport::observe_session_stamp(&facts.server, &facts.session).as_ref() == Some(stamp)
+            && transport::observe_slots(&facts.server, &facts.session)
+                .is_some_and(|rows| rows.iter().all(|row| row.pane != pane.id))
+            && transport::observe_pane_owner(&facts.server, &pane.id).is_none()
+    });
+    if gone {
+        return Ok(Ok(true));
     }
-    Ok(Ok(true))
+    let how = if ran {
+        "its identity guard no longer held"
+    } else {
+        "tmux refused the fenced kill"
+    };
+    writeln!(
+        err,
+        "Error: could not remove the colead pane {} ({how}); the colead stays. {NOTHING} Run 'ae {session} --solo' again.",
+        pane.id
+    )?;
+    Ok(Err(EXIT_FAILED))
 }
 
 /// Remove the colead's rows in the fenced hold, with the retire record
@@ -982,11 +989,13 @@ fn remove_rows(
 #[cfg(test)]
 mod tests {
     use super::{
-        Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat, RemovalRefusal, Request,
-        RoutingMember, Seen, ServerId, SessionStamp, Verdict, client_prompt, currency,
-        owed_refusal, pick_pane, prepare, removal_exit, removal_failure, terminal_question,
+        Armed, Facts, Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat, RemovalRefusal,
+        Request, RoutingMember, Seen, ServerId, SessionStamp, Verdict, client_prompt, currency,
+        observe_live, owed_refusal, pick_pane, prepare, read, removal_exit, removal_failure,
+        take_pane, terminal_question,
     };
     use crate::state::EXIT_FAILED;
+    use crate::transport::quietwd_spec::Rig;
 
     fn ask() -> OwedAsk {
         OwedAsk {
@@ -1081,6 +1090,228 @@ mod tests {
         let (verdict, said) = ask(&dir, token);
         assert!(matches!(verdict, Verdict::Exit(code) if code == EXIT_FAILED));
         assert!(said.contains("already solo"), "{said}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const UUID: &str = "0199c0de-1111-4111-8111-111111111111";
+    const OTHER: &str = "0199c0de-2222-4222-8222-222222222222";
+
+    /// A live private tmux server: the session `current` stamped `UUID`, its
+    /// lead pane and a colead pane stamped for slot `worker.0`.
+    struct Fence {
+        rig: Rig,
+        facts: Facts,
+        colead: String,
+    }
+
+    fn live(tag: &str) -> Fence {
+        let rig = Rig::new(tag);
+        rig.must(&["set-option", "-t", "=current:", "@ae_session_uuid", UUID]);
+        let colead = rig
+            .must(&[
+                "split-window",
+                "-d",
+                "-P",
+                "-F",
+                "#{pane_id}",
+                "-t",
+                "=current:",
+                "sleep 600",
+            ])
+            .trim()
+            .to_owned();
+        rig.must(&["set-option", "-p", "-t", &colead, "@ae_slot", "worker.0"]);
+        rig.must(&["set-option", "-p", "-t", &colead, "@ae_agent", "colead"]);
+        let facts = Facts {
+            session: "current".to_owned(),
+            work_dir: String::new(),
+            origin: String::new(),
+            mode: String::new(),
+            main_pane: String::new(),
+            server: rig.server.clone(),
+            global: None,
+            local: None,
+        };
+        Fence { rig, facts, colead }
+    }
+
+    impl Fence {
+        fn armed(&self, stamp: Option<SessionStamp>, pane: &str) -> Armed {
+            Armed {
+                seen: Seen {
+                    session_id: UUID.to_owned(),
+                    name: "colead".to_owned(),
+                    proven: ProvenSeat {
+                        slot: "worker.0".to_owned(),
+                        launch_id: Some("tok-co".to_owned()),
+                    },
+                    pane: held(pane),
+                    server: self.facts.server.clone(),
+                    stamp,
+                },
+                accepted: Vec::new(),
+                implicit: false,
+            }
+        }
+
+        fn stamp(&self) -> SessionStamp {
+            crate::transport::observe_session_stamp(&self.facts.server, "current")
+                .expect("the stamp of the live session")
+        }
+
+        fn pane_listed(&self, pane: &str) -> bool {
+            self.rig
+                .must(&["list-panes", "-a", "-F", "#{pane_id}"])
+                .lines()
+                .any(|line| line.trim() == pane)
+        }
+    }
+
+    /// The live proof reads the stamp of the session of exactly this name: the
+    /// recorded uuid proves it and names its colead pane, another uuid and an
+    /// unset one are refused with their own words.
+    #[test]
+    fn the_live_session_is_proved_by_its_stamp_uuid() {
+        let fence = live("colead-live");
+        let dir = fence.rig.path("meta");
+        let proved = observe_live(&dir, &fence.facts, ("current", UUID, "colead")).expect("proved");
+        assert_eq!(
+            proved.0.as_ref().map(|stamp| stamp.uuid.as_str()),
+            Some(UUID)
+        );
+        assert_eq!(proved.1, held(&fence.colead));
+        let other = observe_live(&dir, &fence.facts, ("current", OTHER, "colead"))
+            .expect_err("another recorded uuid");
+        assert!(other.contains("not the recorded"), "{other}");
+        fence
+            .rig
+            .must(&["set-option", "-u", "-t", "=current:", "@ae_session_uuid"]);
+        let unset = observe_live(&dir, &fence.facts, ("current", UUID, "colead"))
+            .expect_err("an unset stamp");
+        assert!(unset.contains("carries no ae session uuid"), "{unset}");
+    }
+
+    /// The kill itself is fenced: with the stamp the drop proved it takes the
+    /// colead pane and reads it gone; after the session was re-stamped, in
+    /// another session incarnation, or on a pane re-stamped for another seat it
+    /// kills nothing, says so, and the pane stays.
+    #[test]
+    fn the_pane_kill_is_fenced_to_the_proved_stamp_and_the_pane_stamps() {
+        for tag in ["restamped", "other-session", "other-agent", "other-slot"] {
+            let fence = live(&format!("colead-fence-{tag}"));
+            let stamp = fence.stamp();
+            let mut target = fence.colead.clone();
+            match tag {
+                "restamped" => {
+                    fence
+                        .rig
+                        .must(&["set-option", "-t", "=current:", "@ae_session_uuid", OTHER]);
+                }
+                "other-session" => {
+                    fence
+                        .rig
+                        .must(&["new-session", "-d", "-s", "twin", "sleep 600"]);
+                    fence
+                        .rig
+                        .must(&["set-option", "-t", "=twin:", "@ae_session_uuid", UUID]);
+                    target = fence
+                        .rig
+                        .must(&[
+                            "split-window",
+                            "-d",
+                            "-P",
+                            "-F",
+                            "#{pane_id}",
+                            "-t",
+                            "=twin:",
+                            "sleep 600",
+                        ])
+                        .trim()
+                        .to_owned();
+                    fence
+                        .rig
+                        .must(&["set-option", "-p", "-t", &target, "@ae_slot", "worker.0"]);
+                    fence
+                        .rig
+                        .must(&["set-option", "-p", "-t", &target, "@ae_agent", "colead"]);
+                }
+                "other-agent" => {
+                    fence.rig.must(&[
+                        "set-option",
+                        "-p",
+                        "-t",
+                        &fence.colead,
+                        "@ae_agent",
+                        "intruder",
+                    ]);
+                }
+                _ => {
+                    fence.rig.must(&[
+                        "set-option",
+                        "-p",
+                        "-t",
+                        &fence.colead,
+                        "@ae_slot",
+                        "worker.1",
+                    ]);
+                }
+            }
+            let armed = fence.armed(Some(stamp), &target);
+            let mut err = Vec::new();
+            let outcome = take_pane(&fence.facts, "current", &armed, &mut err).expect("writes");
+            assert_eq!(outcome, Err(EXIT_FAILED), "{tag}");
+            let said = String::from_utf8(err).expect("text");
+            assert!(said.contains("the colead stays"), "{tag}: {said}");
+            assert!(said.contains("Nothing was dropped."), "{tag}: {said}");
+            assert!(fence.pane_listed(&target), "{tag}: the pane was killed");
+        }
+        let fence = live("colead-fence-control");
+        let armed = fence.armed(Some(fence.stamp()), &fence.colead);
+        let mut err = Vec::new();
+        let outcome = take_pane(&fence.facts, "current", &armed, &mut err).expect("writes");
+        assert_eq!(outcome, Ok(true), "{}", String::from_utf8_lossy(&err));
+        assert!(
+            !fence.pane_listed(&fence.colead),
+            "the matching stamp kills"
+        );
+        let bare = live("colead-fence-nostamp");
+        let nothing = bare.armed(None, &bare.colead);
+        assert_eq!(
+            take_pane(&bare.facts, "current", &nothing, &mut Vec::new()).expect("writes"),
+            Err(EXIT_FAILED),
+            "a drop with no proved live stamp kills nothing"
+        );
+        assert!(bare.pane_listed(&bare.colead));
+    }
+
+    /// A record with two `session=` rows, or one that names another session,
+    /// is no claim on this session, whatever its first row says.
+    #[test]
+    fn a_contradictory_or_foreign_session_row_refuses_before_any_probe() {
+        let dir =
+            std::path::PathBuf::from(format!("/tmp/ae-colead-drop-claim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("the scratch dir");
+        let pair = |session_rows: &str| {
+            format!(
+                "schema=2\n{session_rows}layout=lead-pair\nseat.main=lead\nlaunch_id.main=tok-m\nseat.worker.0=colead\nlaunch_id.worker.0=tok-co\n"
+            )
+        };
+        let now = crate::time::Timestamp::from_epoch(1_800_000_000);
+        for (tag, rows) in [
+            ("twice", "session=pairs\nsession=other\n"),
+            ("foreign", "session=other\n"),
+        ] {
+            std::fs::write(dir.join("meta"), pair(rows)).expect("meta");
+            let refused = read(&dir, "pairs", now).err().expect(tag);
+            assert!(
+                refused.contains("does not name exactly one session 'pairs'"),
+                "{tag}: {refused}"
+            );
+        }
+        std::fs::write(dir.join("meta"), pair("session=pairs\n")).expect("meta");
+        let next = read(&dir, "pairs", now).err().expect("no uuid yet");
+        assert!(next.contains("canonical session uuid"), "{next}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

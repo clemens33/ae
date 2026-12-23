@@ -1667,6 +1667,24 @@ pub fn observe_session_stamp(server: &ServerId, name: &str) -> Option<tmux::Sess
     tmux::interpret_session_stamp(succeeded, &stdout, name)
 }
 
+/// Kill the pane `pane` of the session `stamp` proved, in the one tmux command
+/// that checks the server and session incarnation, the ae stamp and the pane's
+/// own `slot` and `agent` stamps first ([`tmux::fenced_pane_kill_args`]). `true`
+/// means tmux ran the command, not that the guard held: a guard that no longer
+/// holds kills nothing, so the caller reads the pane back.
+#[must_use]
+pub fn kill_pane_fenced(
+    server: &ServerId,
+    stamp: &tmux::SessionStamp,
+    pane: &str,
+    seat: (&str, &str),
+) -> bool {
+    if !addressable(server) {
+        return false;
+    }
+    tmux::fenced_pane_kill_args(server, stamp, pane, seat).is_some_and(|args| run(PROGRAM, &args).0)
+}
+
 /// Rename the session `stamp` proved to `new`, in the one tmux command that
 /// checks the server and session incarnation and the ae stamp first
 /// ([`tmux::fenced_rename_args`]). `true` means tmux ran the command, not that
