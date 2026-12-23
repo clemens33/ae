@@ -1000,6 +1000,30 @@ mod tests {
         );
     }
 
+    /// The seat is past its bound while it wrote nothing after the receipt
+    /// that spent it. The receipt itself is the watchdog's record, never the
+    /// seat's write, even when a hand-written receipt carries the seat's own
+    /// actor keys.
+    #[test]
+    fn the_spending_receipt_itself_is_never_the_seats_write_after_its_bound() {
+        let row = |text: &str| Event::parse_line(text).expect("SETUP: a row");
+        let declared = row(&format!(
+            r#"{{"ts":"2026-12-23T06:00:00Z","actor":"scout","actor_slot":"spawned.0","actor_session":"renamed","actor_session_id":"{UUID}","action":"state","ref":"working","quiet_until":"2026-12-23T06:01:00Z","summary":"test wait"}}"#
+        ));
+        let receipt = row(&format!(
+            r#"{{"ts":"2026-12-23T06:01:01Z","actor":"watchdog","actor_slot":"spawned.0","actor_session":"renamed","actor_session_id":"{UUID}","action":"quiet-expired","target":"scout","target_slot":"spawned.0","target_session":"renamed","target_session_id":"{UUID}"}}"#
+        ));
+        let later = row(&format!(
+            r#"{{"ts":"2026-12-23T06:02:00Z","actor":"scout","actor_slot":"spawned.0","actor_session":"renamed","actor_session_id":"{UUID}","action":"send","target":"lead","summary":"x"}}"#
+        ));
+        let past = |events: &[Event]| super::past_bound(events, key(), "spawned.0", "scout");
+        assert!(past(&[declared.clone(), receipt.clone()]));
+        assert!(
+            !past(&[declared, receipt, later]),
+            "a later write of the seat"
+        );
+    }
+
     /// A slot whose journal holds nothing but its open row still lists its
     /// episode.
     #[test]
