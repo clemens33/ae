@@ -1252,7 +1252,7 @@ fn seat_override_snapshot(
         )));
     }
 
-    let (cfg, colead_seated) = judged_identity(
+    let (mut cfg, colead_seated) = judged_identity(
         env,
         plan,
         (dir, resuming),
