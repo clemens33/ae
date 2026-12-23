@@ -639,7 +639,7 @@ fn refresh_refuses_draft_prompt_limit_background_and_unknown_footer_on_stale_sea
     let fixture = RefreshRig::new("rfframe", "claude", "main");
     fixture.stale();
     let shell = IDLE.replace("· ← for agents", "· 1 shell · ← for agents");
-    let unknown = IDLE.replace("· ← for agents", "· unmeasured feature · ← for agents");
+    let unknown = IDLE.replace("· ← for agents", "· unmeasured · ← for agents");
     let draft = IDLE.replace("❯\u{a0}", "❯ half a sentence");
     let busy = IDLE.replace(
         "✻ Crunched for 16s · done 4:01 PM",
@@ -647,7 +647,7 @@ fn refresh_refuses_draft_prompt_limit_background_and_unknown_footer_on_stale_sea
     );
     let cells = [
         (shell.as_str(), "shell", "1 shell", "background"),
-        (unknown.as_str(), "footer", "unmeasured feature", "footer"),
+        (unknown.as_str(), "footer", "unmeasured", "footer"),
         (LIMIT, "limit", "⚠ Usage limit reached", "limit"),
         (draft.as_str(), "draft", "half a sentence", "draft"),
         (TRUST, "modal", "Quick safety check:", "prompt"),
