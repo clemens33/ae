@@ -301,6 +301,14 @@ pub fn classify(capture: &str, tool: ToolKind) -> HarnessState {
     read_frame(capture, tool).map_or(HarnessState::Unknown, |frame| frame.state)
 }
 
+#[allow(dead_code, reason = "acceptance stub until the stop proofs call it")]
+pub(crate) fn background_work(_capture: &str, _tool: ToolKind) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod shellmark_spec;
+
 /// The frame [`classify`] judges, or `None` when its grammar recognizes none.
 #[must_use]
 pub fn read_frame(capture: &str, tool: ToolKind) -> Option<FrameReading> {
