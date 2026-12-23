@@ -281,6 +281,8 @@ struct AccountPrompt {
     /// The measured account rows' labels, each with its padding.
     started: &'static str,
     logged: &'static str,
+    /// The measured `Started as` cell: the source is never named.
+    source: &'static str,
     /// Rows up from the last non-blank row the whole prompt must sit inside.
     window: usize,
 }
@@ -304,6 +306,7 @@ const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
     hint: "enter to confirm · esc to exit",
     indent: "  ",
     started: "Started as    ",
+    source: "another account",
     logged: "Logged in as  ",
     window: 16,
 };
@@ -1697,7 +1700,7 @@ struct AccountBlock<'a> {
     title: &'a str,
     hint: &'a str,
     drawn: Vec<&'a str>,
-    /// Every row from the title to the hint, blank rows included.
+    /// Every row from the block's rule to the hint, blank rows included.
     rows: Vec<&'a str>,
 }
 
@@ -1720,7 +1723,7 @@ fn account_block<'a>(buf: &'a str, agent_bin: &str) -> Option<AccountBlock<'a>> 
             .copied()
             .filter(|row| !row.trim().is_empty())
             .collect(),
-        rows: rows[title..=hint].to_vec(),
+        rows: rows[title - 1..=hint].to_vec(),
     })
 }
 
@@ -1779,12 +1782,14 @@ pub(crate) struct AccountForm {
     pub(crate) body: String,
 }
 
-/// The measured form the BOTTOM of `buf` draws, or `None`: under its rule the
-/// measured title, the `Started as` and `Logged in as` rows, the three options
-/// in order with exactly one selected, the copy option naming the logged-in
-/// account and ending as measured — on its own row, or with its closing word
-/// wrapped alone onto the next row at the option text's column — and the
-/// hint, every row at its measured indent. Any extra, missing, reworded,
+/// The measured form the BOTTOM of `buf` draws, or `None`: the block's rule,
+/// then row for row the measured layout — the measured title, a blank row,
+/// `Started as` with its measured cell, `Logged in as` with the login cell
+/// (the only free text), a blank row, the three options in order with exactly
+/// one `❯ ` and two `  ` markers, the copy option naming that login and
+/// ending as measured (on its own row, or with its closing word wrapped alone
+/// onto the very next row at the option text's column), two blank rows and
+/// the hint, every row at its measured indent. Any extra, missing, reworded,
 /// re-indented or re-selected row is `None`.
 #[must_use]
 pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
@@ -1793,24 +1798,20 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     if Some(&block.title) != spec.titles.first() {
         return None;
     }
-    let rows = block.rows;
-    let (title, hint) = (rows.first()?, rows.last()?);
-    if at_indent(title, spec.indent) != Some(block.title)
-        || at_indent(hint, spec.indent) != Some(block.hint)
-    {
+    let rows = &block.rows;
+    let blank = |row: &str| row.trim().is_empty();
+    if at_indent(rows.get(1)?, spec.indent) != Some(block.title) {
         return None;
     }
-    let mut drawn = rows[1..rows.len() - 1]
-        .iter()
-        .copied()
-        .filter(|row| !row.trim().is_empty());
-    let started = at_indent(drawn.next()?, spec.indent)?.strip_prefix(spec.started)?;
-    let logged = at_indent(drawn.next()?, spec.indent)?.strip_prefix(spec.logged)?;
-    if started.trim().is_empty()
-        || started.starts_with(' ')
-        || logged.trim().is_empty()
-        || logged.starts_with(' ')
-    {
+    let [gap, started, logged, gap2, options @ ..] = rows.get(2..)? else {
+        return None;
+    };
+    if !blank(gap) || !blank(gap2) {
+        return None;
+    }
+    let started = at_indent(started, spec.indent)?.strip_prefix(spec.started)?;
+    let logged = at_indent(logged, spec.indent)?.strip_prefix(spec.logged)?;
+    if started != spec.source || logged.is_empty() || logged.starts_with(' ') {
         return None;
     }
     let copy_text = format!(
@@ -1821,8 +1822,10 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     let (opener, _) = copy_text.rsplit_once(' ')?;
     let selected_mark = format!("{} ", spec.selected);
     let mut selected = None;
+    let mut at = 0;
     for (index, head) in spec.options.iter().enumerate() {
-        let row = at_indent(drawn.next()?, spec.indent)?;
+        let row = options.get(at)?.trim_end().strip_prefix(spec.indent)?;
+        at += 1;
         let text = if let Some(text) = row.strip_prefix(selected_mark.as_str()) {
             if selected.replace(index).is_some() {
                 return None;
@@ -1831,32 +1834,39 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
         } else {
             row.strip_prefix("  ")?
         };
+        if text.starts_with(' ') {
+            return None;
+        }
         let last = index + 1 == spec.options.len();
         let whole = if last { copy_text.as_str() } else { head };
         if text == whole {
             continue;
         }
-        // The measured wrap: the copy option's closing word alone on the next
-        // row, at the option text's column.
-        let wrapped = drawn.next()?;
-        if !(last
-            && text == opener
-            && wrapped
-                .trim_end()
-                .strip_prefix(spec.indent)?
-                .strip_prefix("  ")
-                == Some(spec.wrap))
-        {
+        // The measured wrap: the copy option's closing word alone on the very
+        // next row, at the option text's column.
+        let wrapped = options.get(at)?.trim_end().strip_prefix(spec.indent)?;
+        at += 1;
+        if !(last && text == opener && wrapped.strip_prefix("  ") == Some(spec.wrap)) {
             return None;
         }
     }
-    if drawn.next().is_some() {
-        return None;
+    // Two blank rows, then the hint, and nothing else.
+    match &options[at..] {
+        [one, two, hint] if blank(one) && blank(two) => {
+            if at_indent(hint, spec.indent) != Some(block.hint) {
+                return None;
+            }
+        }
+        _ => return None,
     }
     let body = rows
         .iter()
         .map(|row| {
-            match at_indent(row, spec.indent).and_then(|rest| rest.strip_prefix(spec.selected)) {
+            match row
+                .trim_end()
+                .strip_prefix(spec.indent)
+                .and_then(|rest| rest.strip_prefix(spec.selected))
+            {
                 Some(rest) => format!("{} {rest}", spec.indent),
                 None => (*row).to_owned(),
             }
