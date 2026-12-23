@@ -169,14 +169,32 @@ fn an_initialized_config_launches_a_real_session_with_the_selected_profiles() {
     for _ in 0..200 {
         if let Ok(text) = std::fs::read_to_string(&marker) {
             launched = text;
-            if launched.contains("claude\n") && launched.contains("codex\n") {
+            if launched.contains("claude\n") {
                 break;
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
     assert!(launched.contains("claude\n"), "{launched}");
-    assert!(launched.contains("codex\n"), "{launched}");
+
+    let (code, stdout, stderr) = rig.run_with_server(
+        &["init", "--yes", "--force", "--colead-harness", "codex"],
+        true,
+    );
+    assert_eq!(code, Some(0), "{stdout}\n{stderr}");
+    let (code, stdout, stderr) = rig.run_with_server(&["init-rig-pair", "--no-attach"], true);
+    assert_eq!(code, Some(0), "{stdout}\n{stderr}");
+    let mut pair_launched = String::new();
+    for _ in 0..200 {
+        if let Ok(text) = std::fs::read_to_string(&marker) {
+            pair_launched = text;
+            if pair_launched.matches("claude\n").count() >= 2 && pair_launched.contains("codex\n") {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(pair_launched.contains("codex\n"), "{pair_launched}");
 }
 
 #[test]
@@ -241,7 +259,10 @@ fn force_backs_up_then_atomically_replaces_a_regular_config() {
     assert_eq!(code, Some(0), "{stdout}\n{stderr}");
     assert!(stdout.contains("Backed up config to"), "{stdout}");
     let written = std::fs::read_to_string(&rig.config).expect("new config");
-    assert!(written.contains("lead = grok47h\ncolead = gemini4neonh\norchestrator = grok47h\n"));
+    assert!(written.contains("lead = grok47h\norchestrator = grok47h\n"));
+    assert!(written.contains("layout = lead-solo\n"));
+    assert!(!written.contains("\ncolead = "));
+    assert!(!written.contains("\nworkers = "));
     let backups: Vec<PathBuf> = std::fs::read_dir(rig.config.parent().unwrap_or(Path::new(".")))
         .expect("config dir")
         .flatten()

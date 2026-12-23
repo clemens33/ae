@@ -1252,58 +1252,34 @@ mod tests {
         let cases = [
             (
                 vec!["claude", "codex", "grok"],
-                (
-                    "opus55-high",
-                    Some("sol62-high"),
-                    Some("astra63-medium-orch"),
-                ),
+                ("opus55-high", Some("astra63-medium-orch")),
             ),
-            (
-                vec!["claude"],
-                (
-                    "opus55-high",
-                    Some("opus55-high"),
-                    Some("fable52-medium-orch"),
-                ),
-            ),
-            (
-                vec!["codex"],
-                (
-                    "sol62-high",
-                    Some("sol62-high"),
-                    Some("astra63-medium-orch"),
-                ),
-            ),
-            (
-                vec!["grok", "agy"],
-                ("grok47h", Some("gemini4neonh"), Some("grok47h")),
-            ),
-            (vec!["grok"], ("grok47h", None, Some("grok47h"))),
-            (vec!["agy"], ("gemini4neonh", None, Some("gemini4neonh"))),
-            (vec!["opencode"], ("opencode", None, Some("opencode"))),
-            (vec!["gemini"], ("gemini", None, Some("gemini"))),
-            (vec!["muse"], ("emberx", None, Some("emberx"))),
+            (vec!["claude"], ("opus55-high", Some("fable52-medium-orch"))),
+            (vec!["codex"], ("sol62-high", Some("astra63-medium-orch"))),
+            (vec!["grok", "agy"], ("grok47h", Some("grok47h"))),
+            (vec!["grok"], ("grok47h", Some("grok47h"))),
+            (vec!["agy"], ("gemini4neonh", Some("gemini4neonh"))),
+            (vec!["opencode"], ("opencode", Some("opencode"))),
+            (vec!["gemini"], ("gemini", Some("gemini"))),
+            (vec!["muse"], ("emberx", Some("emberx"))),
             (
                 vec!["agy", "opencode"],
-                ("gemini4neonh", Some("opencode"), Some("gemini4neonh")),
+                ("gemini4neonh", Some("gemini4neonh")),
             ),
         ];
+        let ts = crate::time::Timestamp::from_epoch(1_788_825_600);
         for (tools, expected) in cases {
-            let choices = default_choices(&found(&tools)).expect("a supported harness");
-            let name = |seat: &Option<Seat>| seat.as_ref().map(Seat::name);
-            assert_eq!(
-                (
-                    choices.lead.name(),
-                    name(&choices.colead),
-                    name(&choices.orchestrator)
-                ),
-                (
-                    expected.0.to_owned(),
-                    expected.1.map(str::to_owned),
-                    expected.2.map(str::to_owned)
-                ),
-                "{tools:?}"
-            );
+            let discovered = found(&tools);
+            let choices = default_choices(&discovered).expect("a supported harness");
+            let text = render(&discovered, &choices, ts);
+            let cfg = crate::config::parse_identity(&text).expect("valid INI");
+            let layout = crate::config::workspace_key_in(Path::new("config"), &text, "layout")
+                .expect("layout");
+            assert_eq!(cfg.roster_profile("lead"), Some(expected.0), "{tools:?}");
+            assert!(!cfg.roster.iter().any(|(r, _)| r == "colead"), "{tools:?}");
+            assert_eq!(cfg.workers, None, "{tools:?}");
+            assert_eq!(layout.as_deref(), Some("lead-solo"), "{tools:?}");
+            assert_eq!(cfg.roster_profile("orchestrator"), expected.1, "{tools:?}");
         }
         assert_eq!(default_choices(&found(&[])), None);
     }
@@ -1322,9 +1298,10 @@ mod tests {
         assert!(text.contains("\nclaude = claude\n"));
         assert!(text.contains("\ngrok = grok\n"));
         assert!(!text.contains("\ncodex = codex\n"));
-        assert!(text.contains(
-            "\nlead = opus55-high\ncolead = opus55-high\norchestrator = fable52-medium-orch\n"
-        ));
+        assert!(text.contains("\nlead = opus55-high\norchestrator = fable52-medium-orch\n"));
+        assert!(!text.contains("\ncolead = "));
+        assert!(!text.contains("\nworkers = "));
+        assert!(text.contains("layout = lead-solo\n"));
         assert!(text.contains("grok47h = \"grok"));
         assert!(!text.contains("sol62x = \"codex"));
         assert!(text.contains("palette = darcula\n"));
@@ -1493,10 +1470,18 @@ mod tests {
 
     #[test]
     fn enter_takes_every_default_including_the_orchestrators() {
-        // Harness, model and effort for each of the three roles, then the palette.
-        let script = "\n".repeat(10);
+        // Lead (3), Colead harness solo (1), Orchestrator (3), Palette (1).
+        let script = "\n".repeat(8);
         let (choices, out, accepted) = prompted(&["claude", "codex"], &script);
         assert!(accepted, "{out}");
+        let rendered = render(
+            &found(&["claude", "codex"]),
+            &choices,
+            crate::time::Timestamp::from_epoch(1_788_825_600),
+        );
+        assert!(!rendered.contains("\ncolead = "), "{rendered}");
+        assert!(!rendered.contains("\nworkers = "), "{rendered}");
+        assert!(rendered.contains("layout = lead-solo\n"), "{rendered}");
         assert!(out.contains("Orchestrator effort [medium]"), "{out}");
         assert_eq!(
             choices.orchestrator.as_ref().map(Seat::name).as_deref(),
@@ -1799,7 +1784,8 @@ mod tests {
         assert_eq!(text.matches("\nopus55-high = ").count(), 1);
         assert!(text.contains("orchestrator = fable52-medium-orch\n"));
 
-        let args = parse(&words(&["--lead-effort", "low"])).expect("flags");
+        let args =
+            parse(&words(&["--lead-effort", "low", "--colead-effort", "high"])).expect("flags");
         let choices = apply_args(
             default_choices(&claude_only).expect("d"),
             &args,
@@ -1837,17 +1823,32 @@ mod tests {
     #[test]
     fn known_different_providers_need_no_caution_but_unverified_pairs_do() {
         let xai_google = found(&["grok", "agy"]);
-        let choices = default_choices(&xai_google).expect("defaults");
+        let xai_google_args = parse(&words(&["--colead", "gemini4neonh"])).expect("flags");
+        let choices = apply_args(
+            default_choices(&xai_google).expect("defaults"),
+            &xai_google_args,
+            &xai_google,
+        )
+        .expect("pair");
         assert!(notes(&xai_google, &choices).is_empty());
 
         let unverified = found(&["agy", "opencode"]);
-        let choices = default_choices(&unverified).expect("defaults");
+        let unverified_args = parse(&words(&["--colead", "opencode"])).expect("flags");
+        let choices = apply_args(
+            default_choices(&unverified).expect("defaults"),
+            &unverified_args,
+            &unverified,
+        )
+        .expect("pair");
         assert!(notes(&unverified, &choices)[0].starts_with("provider unverified:"));
 
         for tool in ["claude", "codex"] {
             let one_harness = found(&[tool]);
             let choices = default_choices(&one_harness).expect("defaults");
-            assert!(notes(&one_harness, &choices)[0].starts_with("same provider:"));
+            assert!(notes(&one_harness, &choices)[0].starts_with("single provider:"));
+            let pair_args = parse(&words(&["--colead-harness", tool])).expect("flags");
+            let pair = apply_args(choices, &pair_args, &one_harness).expect("pair");
+            assert!(notes(&one_harness, &pair)[0].starts_with("same provider:"));
         }
 
         let one_solo = found(&["gemini"]);

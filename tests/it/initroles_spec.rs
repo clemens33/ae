@@ -55,7 +55,10 @@ fn assert_role(text: &str, role: &str, harness: &str, model: &str, effort: &str)
 
 pub(super) fn assert_defaults(text: &str) {
     assert_role(text, "lead", "claude", "claude-opus-5-5", "high");
-    assert_role(text, "colead", "codex", "gpt-6.2-sol", "high");
+    let config = ae::config::parse_identity(text).expect("INI");
+    assert!(!config.roster.iter().any(|(role, _)| role == "colead"));
+    assert_eq!(config.workers, None);
+    assert!(text.contains("layout = lead-solo\n"));
 }
 
 fn written(rig: &Rig, args: &[&str]) -> String {
@@ -68,6 +71,10 @@ fn written(rig: &Rig, args: &[&str]) -> String {
 fn discovered_pair_defaults_to_opus55_high_and_sol62_high() {
     let rig = Rig::new("roles-default", &["claude", "codex"]);
     assert_defaults(&written(&rig, &["init", "--yes"]));
+    let pair = Rig::new("roles-default-pair", &["claude", "codex"]);
+    let text = written(&pair, &["init", "--yes", "--colead-harness", "codex"]);
+    assert_role(&text, "lead", "claude", "claude-opus-5-5", "high");
+    assert_role(&text, "colead", "codex", "gpt-6.2-sol", "high");
 }
 
 #[test]
@@ -156,7 +163,14 @@ fn selecting_a_nondefault_model_changes_only_the_requested_role() {
     let rig = Rig::new("roles-model", &["claude", "codex"]);
     let text = written(
         &rig,
-        &["init", "--yes", "--lead-model", "claude-sonnet-5-5"],
+        &[
+            "init",
+            "--yes",
+            "--lead-model",
+            "claude-sonnet-5-5",
+            "--colead-harness",
+            "codex",
+        ],
     );
     assert_role(&text, "lead", "claude", "claude-sonnet-5-5", "high");
     assert_role(&text, "colead", "codex", "gpt-6.2-sol", "high");
@@ -257,7 +271,11 @@ fn codex_max_is_a_supported_effort_and_is_not_silently_replaced() {
 #[test]
 fn claude_only_defaults_to_opus55_high_for_both_roles() {
     let rig = Rig::new("roles-claude", &["claude"]);
-    let text = written(&rig, &["init", "--yes"]);
+    let solo = written(&rig, &["init", "--yes"]);
+    assert_role(&solo, "lead", "claude", "claude-opus-5-5", "high");
+    assert!(!solo.contains("\ncolead = "));
+    let pair = Rig::new("roles-claude-pair", &["claude"]);
+    let text = written(&pair, &["init", "--yes", "--colead-effort", "high"]);
     assert_role(&text, "lead", "claude", "claude-opus-5-5", "high");
     assert_role(&text, "colead", "claude", "claude-opus-5-5", "high");
     assert!(!text.contains("\ncodex = codex\n"));
@@ -267,7 +285,11 @@ fn claude_only_defaults_to_opus55_high_for_both_roles() {
 #[test]
 fn codex_only_defaults_to_sol62_high_for_both_roles() {
     let rig = Rig::new("roles-codex", &["codex"]);
-    let text = written(&rig, &["init", "--yes"]);
+    let solo = written(&rig, &["init", "--yes"]);
+    assert_role(&solo, "lead", "codex", "gpt-6.2-sol", "high");
+    assert!(!solo.contains("\ncolead = "));
+    let pair = Rig::new("roles-codex-pair", &["codex"]);
+    let text = written(&pair, &["init", "--yes", "--colead-effort", "high"]);
     assert_role(&text, "lead", "codex", "gpt-6.2-sol", "high");
     assert_role(&text, "colead", "codex", "gpt-6.2-sol", "high");
     assert!(!text.contains("\nclaude = claude\n"));
@@ -518,9 +540,7 @@ fn the_orchestrator_is_asked_like_a_role_and_defaults_to_astra_at_medium() {
         "Lead harness",
         "Lead model",
         "Lead effort",
-        "Colead harness",
-        "Colead model",
-        "Colead effort",
+        "Colead harness [solo]",
     ] {
         answer(&rig, prompt, "");
     }

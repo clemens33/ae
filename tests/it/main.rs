@@ -157,6 +157,8 @@ mod launch_context_spec;
     reason = "frozen #309 acceptance spec, lint-only"
 )]
 mod leadfloor_spec;
+#[allow(clippy::pedantic, reason = "frozen leadsolo acceptance spec")]
+mod leadsolo_spec;
 mod lifecycle;
 mod lifefeed_bound_spec;
 mod lifefeed_spec;

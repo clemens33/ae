@@ -286,15 +286,19 @@ fn the_first_start_roster_seats_two_providers_and_a_strong_orchestrator() {
         .collect();
     assert_eq!(
         roster,
-        [
-            ("lead", "fable52h"),
-            ("colead", "astra63h"),
-            ("orchestrator", "sol62orch"),
-        ]
+        [("lead", "fable52h"), ("orchestrator", "sol62orch")]
+    );
+    assert_eq!(config.main.as_deref(), Some("lead"));
+    assert_eq!(config.workers, None);
+    assert_eq!(
+        crate::config::workspace_key_in(std::path::Path::new("config"), DEFAULT_CONFIG, "layout")
+            .ok()
+            .flatten()
+            .as_deref(),
+        Some("lead-solo")
     );
     let lead = facts(&config, "fable52h", None, None);
-    let colead = facts(&config, "astra63h", None, None);
-    assert_ne!(lead.harness.known(), colead.harness.known());
+    assert_eq!(lead.harness.known(), Some(&ToolKind::Claude));
 }
 
 /// The footer lists are CLOSED: a seeded model they do not know reads as unknown forever.

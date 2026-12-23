@@ -1462,8 +1462,12 @@ mod tests {
         assert!(DEFAULT_CONFIG.contains(
             "astra63h = \"codex --yolo -m gpt-6.3-astra -c model_reasoning_effort=high\"\n"
         ));
-        assert!(DEFAULT_CONFIG.contains("colead = astra63h\n"));
+        assert!(DEFAULT_CONFIG.contains("lead = fable52h\n"));
+        assert!(!DEFAULT_CONFIG.contains("\ncolead = "));
         assert!(DEFAULT_CONFIG.contains("orchestrator = sol62orch\n"));
+        assert!(DEFAULT_CONFIG.contains("main = lead\n"));
+        assert!(!DEFAULT_CONFIG.contains("\nworkers = "));
+        assert!(DEFAULT_CONFIG.contains("layout = lead-solo\n"));
         assert!(DEFAULT_CONFIG.contains("model_reasoning_effort=xhigh"));
         assert!(DEFAULT_CONFIG.contains("Prefer TypeScript.\"\n"));
         assert!(DEFAULT_CONFIG.contains("# instructions = \"\"\"\n"));
