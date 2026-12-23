@@ -541,8 +541,10 @@ sent the current render as a turn, `update sent, not proved adopted` follows: a 
 does not prove that the seat follows it, so the mark stays. `ae brief` also names each current worker that
 was handed only the pointer: `spend policy by pointer, not verified: <agent>`.
 
-`<way>` is `a fresh conversation; or <command>, then /compact (ae cannot confirm it)`. Only the
-fresh conversation removes the mark. A seat on a tool whose resume ae has not measured gets
+`<way>` is `a fresh conversation; or <command>, then /compact (ae cannot confirm it)`. Of these two,
+only the fresh conversation removes the mark. The mark also goes when its reason goes: the changed
+text is changed back before the conversation saw another one, or ae refuses the update turn before
+the paste. A seat on a tool whose resume ae has not measured gets
 `<command> (effect not measured)`, and a tool without a context channel gets no way at all.
 
 The orchestrator's own seat is judged by the fingerprint `instructions.<slot>` that each start and

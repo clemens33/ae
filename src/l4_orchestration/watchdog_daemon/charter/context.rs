@@ -169,7 +169,8 @@ fn head() -> String {
 /// declaration, gets nothing pasted. The receipt settles the claim: a landed
 /// turn becomes the confirmed stamp and closes the launch's older uncertainty,
 /// an unconfirmed one keeps its claim, and a refusal before submit releases it
-/// and records nothing. Returns whether a turn reached the delivery.
+/// and records nothing. A delivery that fails settles as an unconfirmed one
+/// before its error is returned. Returns whether a turn reached the delivery.
 pub(super) fn attempt<W: Write>(
     journal: &Journal<'_>,
     seat: &Seat,
@@ -218,8 +219,12 @@ pub(super) fn attempt<W: Write>(
             .then(|| late_render(&render, &wanted, sight, &text))
             .flatten()
     };
-    let receipt = deliver(&reference, &compose, err)?;
-    if let Err(why) = settle_exposed(journal.meta_dir, seat, &wanted, owner, receipt) {
+    let delivered = deliver(&reference, &compose, err);
+    // A delivery also fails when it cannot say on `err` what it could not
+    // confirm, which is after the paste: without a receipt the text may be read.
+    let receipt = *delivered.as_ref().unwrap_or(&Receipt::Unconfirmed);
+    let settled = settle_exposed(journal.meta_dir, seat, &wanted, owner, receipt);
+    let fault = settled.err().map(|why| {
         let mut fault = format!(
             "{}, but its claim could not be settled ({why}): render {wanted}, claimed for start {}",
             summary(receipt),
@@ -228,12 +233,15 @@ pub(super) fn attempt<W: Write>(
         if receipt != Receipt::BeforeSubmit {
             fault.push_str("; a start that took the seat meanwhile may read current although its conversation saw this render");
         }
-        writeln!(err, "ae: watchdog: {}: {fault}", seat.agent)?;
+        fault
+    });
+    // The journal comes before `err`, which may be what failed.
+    if let Some(fault) = &fault {
         journal.record_routed(
             crate::watchdog::INSTRUCTIONS_PROOF_ACTION,
             (&seat.agent, seat.slot),
             &reference,
-            &fault,
+            fault,
             err,
         )?;
     }
@@ -246,7 +254,10 @@ pub(super) fn attempt<W: Write>(
             err,
         )?;
     }
-    Ok(true)
+    if let Some(fault) = fault {
+        writeln!(err, "ae: watchdog: {}: {fault}", seat.agent)?;
+    }
+    delivered.map(|_| true)
 }
 
 /// A name no other attempt of this or another watchdog has: the owner of the
