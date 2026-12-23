@@ -480,7 +480,7 @@ const RULE_TEAMS_POST: &str = r"UNRESOLVED TEAMS POST: when you run the Teams br
 /// Operating rule: how the orchestrator gives a seat of another session its
 /// current instructions. Only the orchestrator reads it: ae refuses the verb to
 /// every other seat.
-const RULE_REFRESH: &str = r"REFRESH OF A SEAT: `ae refresh <session> [agent] --expect-uuid <uuid>` gives one Claude or Codex seat of another session its current instructions and keeps its conversation; without an agent it means the main seat. Use it only for a seat whose line in `ae list` or `ae brief` names `ae refresh`. Read the session's `uuid` from `ae list --all --json` right before it. Run it as a background call, because it takes up to 16 minutes. A refusal names its reason and changes nothing. Never repeat it only because the seat still reads stale: report the result line to the owner first. It never takes this seat.";
+const RULE_REFRESH: &str = r"REFRESH OF A SEAT: `ae refresh <session> [agent] --expect-uuid <uuid>` gives one Claude or Codex seat of another session its current instructions and keeps its conversation; without an agent it means the main seat. Use it only for a seat whose line in `ae list` or `ae brief` names `ae refresh`. Read the session's `uuid` from `ae list --all --json` right before it. Run it as a background call, because it takes up to 17 minutes. A refusal names its reason and changes nothing. Never repeat it only because the seat still reads stale: report the result line to the owner first. It never takes this seat.";
 
 /// The operating rule the audience `audience` reads, empty when it reads none
 /// of its own: what the Instructions tab shows under that audience. The seat
@@ -4523,7 +4523,7 @@ mod tests {
     const REFRESH: &str = concat!(
         "REFRESH OF A SEAT: `ae refresh <session> [agent] --expect-uuid <uuid>` gives one Claude or Codex seat of another session its current instructions and keeps its conversation; without an agent it means the main seat. ",
         "Use it only for a seat whose line in `ae list` or `ae brief` names `ae refresh`. Read the session's `uuid` from `ae list --all --json` right before it. ",
-        "Run it as a background call, because it takes up to 16 minutes. A refusal names its reason and changes nothing. ",
+        "Run it as a background call, because it takes up to 17 minutes. A refusal names its reason and changes nothing. ",
         "Never repeat it only because the seat still reads stale: report the result line to the owner first. It never takes this seat."
     );
 

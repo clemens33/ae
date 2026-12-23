@@ -657,14 +657,21 @@ fn claude_status(row: &str) -> bool {
 
 /// Whether `rows` are Codex's status line: the model, the directory, at most
 /// one branch and its two measured counts. A narrow pane wraps it after a `/`
-/// of the directory or beside a `·` (measured 2026-12-22, 0.179.0), so a row
-/// that joins anywhere else is another one.
+/// or a `-` of the directory or beside a `·` (measured 2026-12-22, 0.179.0, and
+/// 2026-12-23, 0.180.0), so a row that joins anywhere else is another one.
 fn codex_status(rows: &[&str]) -> bool {
+    let in_path = |line: &str| {
+        line.split_once(" · ")
+            .is_some_and(|(_, dir)| dir.starts_with(['~', '/']) && !dir.contains(" · "))
+    };
     let mut line = String::new();
     for row in rows {
         if line.ends_with('·') || !line.is_empty() && row.starts_with('·') {
             line.push(' ');
-        } else if !line.is_empty() && !line.ends_with('/') {
+        } else if !line.is_empty()
+            && !line.ends_with('/')
+            && !(line.ends_with('-') && in_path(&line))
+        {
             return false;
         }
         line.push_str(row);
