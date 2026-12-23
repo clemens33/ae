@@ -2674,6 +2674,23 @@ impl AccountCopy {
     }
 }
 
+/// The global config a session's own watchdog reads: the state root's, or —
+/// with no root to name — the one two levels above the session's directory.
+/// The watchdog, `auto_trust`'s in-wait answers and the account copy read the
+/// same file.
+#[must_use]
+pub fn global_config_of(meta_dir: &Path) -> Option<std::path::PathBuf> {
+    let shape = crate::shape::current();
+    crate::doors::state_root(shape)
+        .or_else(|| {
+            meta_dir
+                .parent()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+        })
+        .map(|root| crate::doors::config_file(shape, &root))
+}
+
 /// GLOBAL ONLY, so a project `.ae/config` never votes and never widens it. A
 /// comma list of client names; an absent file or key, an empty value and every
 /// reader error list nothing, so a policy ae cannot read answers nothing.
