@@ -1578,15 +1578,12 @@ mod tests {
     }
 
     /// The launch of a seat is named only when the caller's pane carries the
-    /// meta's session uuid, the caller's slot, session and agent name, the
-    /// meta's roster names that agent in that slot with a usable launch row,
-    /// and the pane is the same pane on the server the meta records. A
-    /// same-name caller on another server (with the uuid copied or without it),
-    /// a stale uuid, a wrong slot, agent or session name, a roster that does
-    /// not name the actor, and a launch row that is missing, empty, doubled,
-    /// oversized or damaged name nothing; the matching seat is the control.
+    /// caller's slot, session and agent name and the meta's roster names that
+    /// agent in that slot. A wrong slot, agent or session name, a pane stamped
+    /// as another seat and an actor stamp that moved name nothing; the
+    /// matching seat and the second seat are the controls.
     #[test]
-    fn the_launch_is_named_only_for_the_seat_the_uuid_the_roster_and_the_recorded_server_prove() {
+    fn the_launch_is_named_only_for_the_slot_the_roster_and_the_pane_stamp_prove() {
         let live = seat("state-launch-seat", SEATS);
         let (server, pane) = (&live.rig.server, live.rig.pane.as_str());
         let call = |viewer: &Viewer| caller_launch_in(&live.dir, viewer, (server, pane));
@@ -1639,7 +1636,20 @@ mod tests {
         );
         live.rig
             .must(&["set-option", "-p", "-t", pane, "@ae_agent", "lead"]);
+    }
 
+    /// The pane must carry the meta's session uuid on the server the meta
+    /// records. A same-name session on another server (with the uuid copied
+    /// or unset), a stale uuid and an unset one name nothing.
+    #[test]
+    fn the_launch_is_named_only_with_the_uuid_of_the_recorded_server() {
+        let live = seat("state-launch-uuid", SEATS);
+        let (server, pane) = (&live.rig.server, live.rig.pane.as_str());
+        let call = |viewer: &Viewer| caller_launch_in(&live.dir, viewer, (server, pane));
+        assert_eq!(
+            call(&named("main", "lead", "current")),
+            Some("tok-1".to_owned())
+        );
         // A same-name session on ANOTHER server: its pane id may repeat, its
         // uuid may be copied from the meta or unset, and the meta still
         // records the first server.
@@ -1682,9 +1692,13 @@ mod tests {
             call(&named("main", "lead", "current")),
             Some("tok-1".to_owned())
         );
+    }
 
-        // The record: a roster that does not name the actor or the slot, and a
-        // launch row that is missing, empty, doubled, oversized or damaged.
+    /// The record itself: a roster that does not name the actor or the slot,
+    /// and a launch row that is missing, empty, doubled, oversized or damaged,
+    /// name nothing.
+    #[test]
+    fn the_launch_is_not_named_from_a_record_the_roster_does_not_vouch_for() {
         let long = "x".repeat(300);
         for (tag, rows) in [
             ("no roster entry", "launch_id.main=tok-1\n".to_owned()),
