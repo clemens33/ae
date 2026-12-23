@@ -5,6 +5,7 @@
 //! create-vs-resume, then `exec` the tool.
 
 use std::io::Write;
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use crate::birth::FactKind;
@@ -407,7 +408,7 @@ pub fn must_resume_marker(dir: &Path, slot: &str) -> PathBuf {
 
 /// The most a strict resume record may hold: two lines of an id and a launch
 /// id, with room to spare. A longer one is no record ae wrote, and refuses.
-const MUST_RESUME_CAP: u64 = 512;
+pub(crate) const MUST_RESUME_CAP: u64 = 512;
 
 /// THE STRICT RESUME: a seat whose [`must_resume_marker`] names its recorded
 /// conversation and launch starts only on a resume the store PROVES
@@ -2649,12 +2650,7 @@ pub(crate) fn probe_in(
             let Some(cwd) = work_dir else {
                 return Probe::Unreadable;
             };
-            regular_file(
-                &home
-                    .join("projects")
-                    .join(crate::carry::project_key(cwd))
-                    .join(format!("{id}.jsonl")),
-            )
+            regular_file(&claude_transcript(home, cwd, id))
         }
         // Codex records under dated directories, so the id is searched for.
         StoreProbe::DatedRollouts => {
@@ -2691,12 +2687,72 @@ fn regular_file(path: &Path) -> Probe {
     }
 }
 
+/// The ONE file in the store under `home` that holds conversation `id` of
+/// `tool`, whose starts run in `work_dir`: what [`probe_in`] looks for, but with
+/// every match counted.
+pub(crate) fn conversation_file(
+    tool: ToolKind,
+    id: &str,
+    home: &Path,
+    work_dir: &Path,
+) -> Result<PathBuf, String> {
+    let mut hits = Vec::new();
+    let found = match tool.adapter().resume.probe {
+        StoreProbe::ProjectTranscript => {
+            let path = claude_transcript(home, work_dir, id);
+            let found = regular_file(&path);
+            hits.push(path);
+            found
+        }
+        StoreProbe::DatedRollouts => {
+            let mut every = |path| {
+                hits.push(path);
+                ControlFlow::Continue(())
+            };
+            match walk(&home.join("sessions"), id, 4, true, &mut every) {
+                ControlFlow::Continue(found) => found,
+                ControlFlow::Break(()) => Probe::Found,
+            }
+        }
+        StoreProbe::ConversationDatabase | StoreProbe::RecordedId => Probe::Unprobed,
+    };
+    match (found, hits.pop(), hits.is_empty()) {
+        (Probe::Found, Some(path), true) => Ok(path),
+        (Probe::Found, ..) => Err("more than one file holds its conversation".to_owned()),
+        (Probe::NotFound, ..) => Err("no file holds its conversation".to_owned()),
+        _ => Err("ae cannot read where its conversation is kept".to_owned()),
+    }
+}
+
+/// Where Claude keeps the transcript of conversation `id` started in `work_dir`.
+fn claude_transcript(home: &Path, work_dir: &Path, id: &str) -> PathBuf {
+    home.join("projects")
+        .join(crate::carry::project_key(work_dir))
+        .join(format!("{id}.jsonl"))
+}
+
 /// Is there a regular `*<id>*.jsonl` file within `depth` levels of `root`? A
 /// missing top `root` is an empty store; any other failed read, at any level,
 /// is [`Probe::Unreadable`] unless a match turns up elsewhere.
 fn scan(root: &Path, id: &str, depth: usize, top: bool) -> Probe {
+    match walk(root, id, depth, top, &mut |_| ControlFlow::Break(())) {
+        ControlFlow::Break(()) => Probe::Found,
+        ControlFlow::Continue(probe) => probe,
+    }
+}
+
+/// The walk of [`scan`], which hands each match to `on`. One that goes on past
+/// a match and meets a failed read is [`Probe::Unreadable`] whatever it found,
+/// because it cannot name every match.
+fn walk(
+    root: &Path,
+    id: &str,
+    depth: usize,
+    top: bool,
+    on: &mut dyn FnMut(PathBuf) -> ControlFlow<()>,
+) -> ControlFlow<(), Probe> {
     if depth == 0 {
-        return Probe::NotFound;
+        return ControlFlow::Continue(Probe::NotFound);
     }
     #[allow(
         clippy::disallowed_methods,
@@ -2704,8 +2760,10 @@ fn scan(root: &Path, id: &str, depth: usize, top: bool) -> Probe {
     )]
     let entries = match std::fs::read_dir(root) {
         Ok(entries) => entries,
-        Err(why) if top && why.kind() == std::io::ErrorKind::NotFound => return Probe::NotFound,
-        Err(_) => return Probe::Unreadable,
+        Err(why) if top && why.kind() == std::io::ErrorKind::NotFound => {
+            return ControlFlow::Continue(Probe::NotFound);
+        }
+        Err(_) => return ControlFlow::Continue(Probe::Unreadable),
     };
     let mut found = Probe::NotFound;
     for entry in entries {
@@ -2722,18 +2780,23 @@ fn scan(root: &Path, id: &str, depth: usize, top: bool) -> Probe {
         } else {
             Probe::NotFound
         };
+        if here == Probe::Found {
+            on(entry.path())?;
+        }
         let below = match entry.file_type() {
-            Ok(kind) if kind.is_dir() => scan(&entry.path(), id, depth - 1, false),
+            Ok(kind) if kind.is_dir() => walk(&entry.path(), id, depth - 1, false, on)?,
             Ok(_) => Probe::NotFound,
             Err(_) => Probe::Unreadable,
         };
         match (here, below) {
-            (Probe::Found, _) | (_, Probe::Found) => return Probe::Found,
             (Probe::Unreadable, _) | (_, Probe::Unreadable) => found = Probe::Unreadable,
+            (Probe::Found, _) | (_, Probe::Found) if found == Probe::NotFound => {
+                found = Probe::Found;
+            }
             _ => {}
         }
     }
-    found
+    ControlFlow::Continue(found)
 }
 
 /// Canonicalize a config home before it becomes or is compared with seat
@@ -3315,6 +3378,44 @@ mod labeled_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test fixture creates and inspects the complete artifact set"
+    )]
+    fn a_conversation_file_is_named_only_when_it_is_the_one() {
+        let id = "11111111-1111-4111-8111-111111111111";
+        let home = std::env::temp_dir().join(format!("ae-one-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let work = Path::new("/w/project");
+        let find = |tool| conversation_file(tool, id, &home, work);
+
+        assert!(find(ToolKind::Codex).is_err(), "an empty store");
+        let day = home.join("sessions/2026/12/23");
+        std::fs::create_dir_all(&day).expect("a dated directory");
+        let first = day.join(format!("rollout-a-{id}.jsonl"));
+        std::fs::write(&first, "{}\n").expect("a rollout");
+        std::fs::write(day.join("rollout-b-other.jsonl"), "{}\n").expect("another one");
+        assert_eq!(find(ToolKind::Codex), Ok(first));
+        let other = home.join("sessions/2026/12/22");
+        std::fs::create_dir_all(&other).expect("another day");
+        std::fs::write(other.join(format!("rollout-c-{id}.jsonl")), "{}\n").expect("a copy");
+        assert!(find(ToolKind::Codex).is_err(), "two files hold it");
+        assert_eq!(
+            scan(&home.join("sessions"), id, 4, true),
+            Probe::Found,
+            "a start still finds it"
+        );
+
+        assert!(find(ToolKind::Claude).is_err());
+        let path = claude_transcript(&home, work, id);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("a project");
+        std::fs::write(&path, "{}\n").expect("a transcript");
+        assert_eq!(find(ToolKind::Claude), Ok(path));
+        assert!(find(ToolKind::Grok).is_err(), "no file ae knows");
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     #[allow(

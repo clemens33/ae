@@ -1567,6 +1567,10 @@ fn run_paced(
             None
         }
     };
+    // Without it a refresh of a seat refuses, so a failure is only reported.
+    if let Err(why) = crate::watchdog_glue::stamp_turn_locks(meta_dir) {
+        writeln!(err, "ae: watchdog: turn lock stamp not written: {why}")?;
+    }
     // The pre-rename reap, which was `_watchdog_start`'s first act. A launch
     // or a resume has no caller to refuse to, so the journal names what it
     // found or could not list.

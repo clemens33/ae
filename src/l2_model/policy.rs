@@ -17,6 +17,11 @@ pub const PROOF_PREFIX: &str = "policy.";
 pub const DUE_PREFIX: &str = "policy_due.";
 /// The most bytes either file may hold.
 pub const MAX_BYTES: usize = 8 * 1024;
+/// The lock file of a seat's instructions turns, around its slot.
+pub const TURN_LOCK_PREFIX: &str = "instructions-turn.";
+pub const TURN_LOCK_SUFFIX: &str = ".lock";
+/// The file that names the watchdog which takes those locks.
+pub const TURN_STAMP: &str = "turn_lock.watchdog";
 /// The most other renders a proof names before it says only `overflow`.
 const MAX_EXPOSED: usize = 16;
 /// The conversation of a launch whose id is not captured yet.
@@ -79,6 +84,17 @@ pub struct Proof {
     /// What the bound process has on its argv. No verdict reads it: it says
     /// which text a compaction of this process brings back.
     handed: Handed,
+}
+
+/// Why a proven compaction did not make a seat current.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotRefreshed {
+    /// The proof speaks of another process or conversation, or it changed.
+    Drift,
+    /// Another render may have reached the conversation since the resume.
+    Exposed,
+    /// The configuration changed after the process got its texts.
+    ConfigChanged,
 }
 
 /// The texts one start put on its argv, from one config snapshot.
@@ -315,6 +331,43 @@ impl Proof {
         }
         id.clone_into(&mut self.binding.conversation);
         true
+    }
+
+    /// Whether so many renders were named that none of them is known any more.
+    #[must_use]
+    pub const fn overflowed(&self) -> bool {
+        matches!(self.exposed, Exposed::Overflow)
+    }
+
+    /// The texts the bound process has on its argv.
+    #[must_use]
+    pub const fn handed(&self) -> &Handed {
+        &self.handed
+    }
+
+    /// This proof after a proven compaction of the process that `baseline`, the
+    /// proof right after its resume, speaks of. What the conversation has seen
+    /// then came from the argv of that process, whose render must still be
+    /// `render`, the one of now. Every render named before the compaction is
+    /// superseded, so nothing may have been named since `baseline`.
+    ///
+    /// # Errors
+    ///
+    /// Why the compaction does not make the seat current.
+    pub fn refreshed(&self, baseline: &Self, render: &str) -> Result<Self, NotRefreshed> {
+        if self.binding != baseline.binding {
+            return Err(NotRefreshed::Drift);
+        }
+        if self.overflowed() || self.exposed != baseline.exposed {
+            return Err(NotRefreshed::Exposed);
+        }
+        if self != baseline {
+            return Err(NotRefreshed::Drift);
+        }
+        if self.handed.render.as_deref() != Some(render) {
+            return Err(NotRefreshed::ConfigChanged);
+        }
+        Ok(Self::fresh(self.binding.clone(), self.handed.clone()))
     }
 
     /// Name `render`, unless it is the origin's own text: a second copy of that
@@ -1233,6 +1286,107 @@ mod tests {
         for start in ["main:other:11:x", "main:tok:x:y", "main:tok:11", ""] {
             assert_eq!(binding(start, "c1").pid(), None, "{start}");
         }
+    }
+
+    /// A seat that began with A, and resumed with C while B had reached it.
+    fn resumed() -> Proof {
+        let mut before = fresh();
+        assert!(before.possibly_pasted(&digest('b')));
+        before.resumed(binding(S2, "c1"), handed('c')).0
+    }
+
+    #[test]
+    fn a_proven_compaction_makes_the_handed_text_the_origin() {
+        let baseline = resumed();
+        let held = Now {
+            binding: Some(binding(S2, "c1")),
+            ..now('c')
+        };
+        assert_eq!(judged(&baseline, &held), Verdict::Stale);
+        let after = baseline
+            .refreshed(&baseline, &digest('c'))
+            .expect("nothing changed since the resume");
+        assert_eq!(judged(&after, &held), Verdict::Current);
+        assert_eq!(after, Proof::fresh(binding(S2, "c1"), handed('c')));
+
+        let unproved = Proof::unproved(binding(S2, "c1"), handed('c'));
+        assert_eq!(judged(&unproved, &held), Verdict::NotProved);
+        assert_eq!(unproved.refreshed(&unproved, &digest('c')), Ok(after));
+
+        // The origin is the current text already, and only B is in the way.
+        let mut back = fresh();
+        assert!(back.possibly_pasted(&digest('b')));
+        let (back, _) = back.resumed(binding(S2, "c1"), handed('a'));
+        assert!(back.refreshed(&back, &digest('a')).is_ok());
+
+        // An attempt that a crashed watchdog left open is superseded too.
+        let mut open = resumed();
+        open.attempt(&digest('d'), "1.2.3");
+        assert!(open.refreshed(&open, &digest('c')).is_ok());
+    }
+
+    #[test]
+    fn a_compaction_proves_nothing_once_a_fact_moved() {
+        let baseline = resumed();
+        let render = digest('c');
+        for (start, conversation) in [(S1, "c1"), (S2, "c2")] {
+            let mut other = baseline.clone();
+            other.binding = binding(start, conversation);
+            assert_eq!(
+                other.refreshed(&baseline, &render),
+                Err(NotRefreshed::Drift)
+            );
+        }
+        let mut exposed = baseline.clone();
+        exposed.attempt(&digest('d'), "1.2.3");
+        assert_eq!(
+            exposed.refreshed(&baseline, &render),
+            Err(NotRefreshed::Exposed)
+        );
+        // The same text, now also from a turn that may have landed.
+        let mut kept = baseline.clone();
+        kept.possibly_pasted(&render);
+        assert_ne!(kept, baseline);
+        assert_eq!(
+            kept.refreshed(&baseline, &render),
+            Err(NotRefreshed::Exposed)
+        );
+        assert_eq!(
+            baseline.refreshed(&baseline, &digest('d')),
+            Err(NotRefreshed::ConfigChanged)
+        );
+        let mut spent = baseline.clone();
+        spent.handed.spend = Some(digest('e'));
+        assert_eq!(
+            spent.refreshed(&baseline, &render),
+            Err(NotRefreshed::Drift)
+        );
+        let mut full = baseline;
+        for letter in "0123456789abdef".chars() {
+            full.possibly_pasted(&digest(letter));
+            full.possibly_pasted(&format!("{letter}0").repeat(32));
+        }
+        assert!(full.overflowed());
+        assert_eq!(full.refreshed(&full, &render), Err(NotRefreshed::Exposed));
+    }
+
+    #[test]
+    fn a_refreshed_worker_reads_the_spend_policy_it_was_handed() {
+        let texts = Handed {
+            render: Some(digest('c')),
+            spend: Some(digest('e')),
+        };
+        let baseline = Proof::unproved(binding(S1, "c1"), texts);
+        let after = baseline
+            .refreshed(&baseline, &digest('c'))
+            .expect("the compaction is proven");
+        let held = |spend| Now {
+            spend: Some(digest(spend)),
+            worker: true,
+            ..now('c')
+        };
+        assert_eq!(judged(&after, &held('e')), Verdict::Current);
+        assert_eq!(judged(&after, &held('f')), Verdict::SpendChanged);
     }
 
     #[test]

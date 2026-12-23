@@ -60,6 +60,7 @@ fn registration(name: &str) -> bool {
             ".watchdog-beat",
             "meta-agent-state.json",
             "seatcompact.lock",
+            crate::policy::TURN_STAMP,
         ]
         .contains(&name)
     {
@@ -69,6 +70,10 @@ fn registration(name: &str) -> bool {
         ("codex.", ".sid"),
         ("launch.", ".started"),
         ("auto-reseat.", ".lock"),
+        (
+            crate::policy::TURN_LOCK_PREFIX,
+            crate::policy::TURN_LOCK_SUFFIX,
+        ),
         // Bound to one running process: an ended session has nothing to prove.
         (crate::policy::PROOF_PREFIX, ""),
         (crate::policy::DUE_PREFIX, ""),
@@ -309,4 +314,20 @@ pub(super) fn same_tree(left: &Path, right: &Path) -> Result<bool, String> {
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_turn_lock_and_its_stamp_are_not_evidence() {
+        for name in [
+            "instructions-turn.main.lock",
+            "instructions-turn.spawned.3.lock",
+            "turn_lock.watchdog",
+        ] {
+            assert!(super::registration(name), "{name}");
+        }
+        assert!(!super::registration("instructions-turn.main"));
+        assert!(!super::registration("turn_lock.watchdog.old"));
+    }
 }

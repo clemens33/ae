@@ -2268,6 +2268,25 @@ fn open_held(path: &Path, flags: i32) -> io::Result<File> {
     OpenOptions::new().read(true).custom_flags(flags).open(path)
 }
 
+/// Open the regular file at `path` for a caller that reads parts of it. A link
+/// is refused and a FIFO never waited on, as [`open_held`] has it.
+///
+/// # Errors
+///
+/// The failed open, or a node that is no regular file.
+pub(crate) fn open_regular(path: &Path) -> io::Result<File> {
+    let flags = HOLD_FLAGS.ok_or(io::ErrorKind::Unsupported)?;
+    let file = open_held(path, flags)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a regular file",
+        ))
+    }
+}
+
 /// Why the launch stamp could not be held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StampGap {

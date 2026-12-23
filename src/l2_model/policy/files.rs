@@ -1,7 +1,10 @@
 //! The proof and debt files on disk. Every function here runs while its caller
 //! holds `meta.lock`, except the plain reads of a display.
 
-use super::{Binding, DUE_PREFIX, Due, Found, MAX_BYTES, PENDING, PROOF_PREFIX, Proof};
+use super::{
+    Binding, DUE_PREFIX, Due, Found, MAX_BYTES, PENDING, PROOF_PREFIX, Proof, TURN_LOCK_PREFIX,
+    TURN_LOCK_SUFFIX, TURN_STAMP,
+};
 use crate::store::SourceRead;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,6 +41,38 @@ pub(crate) fn proof_path(dir: &Path, slot: &str) -> PathBuf {
 
 pub(crate) fn due_path(dir: &Path, slot: &str) -> PathBuf {
     dir.join(format!("{DUE_PREFIX}{slot}"))
+}
+
+/// Take the lock that every instructions turn to the seat in `slot` holds from
+/// before its exposure to its settlement, or fail at once. A refresh holds it
+/// from before its stop until it has published its proof.
+///
+/// # Errors
+///
+/// Another holder, or a lock file that cannot be used.
+pub(crate) fn turn_lock(dir: &Path, slot: &str) -> io::Result<std::fs::File> {
+    crate::store::lock(
+        &dir.join(format!("{TURN_LOCK_PREFIX}{slot}{TURN_LOCK_SUFFIX}")),
+        std::time::Duration::ZERO,
+    )
+}
+
+/// Say that the watchdog `process` (`<pid>:<identity>`) of the session at `dir`
+/// takes [`turn_lock`]s.
+///
+/// # Errors
+///
+/// The failed write.
+pub(crate) fn stamp_turn_locks(dir: &Path, process: &str) -> io::Result<()> {
+    crate::store::publish_private(&dir.join(TURN_STAMP), format!("{process}\n").as_bytes())
+}
+
+/// Whether the newest [`stamp_turn_locks`] of `dir` was by exactly `process`.
+pub(crate) fn takes_turn_locks(dir: &Path, process: &str) -> bool {
+    matches!(
+        crate::store::read_nofollow_capped(&dir.join(TURN_STAMP), 256),
+        Ok(SourceRead::Ready(bytes)) if bytes == format!("{process}\n").as_bytes()
+    )
 }
 
 /// One read of a debt file.
@@ -358,6 +393,31 @@ mod tests {
                 },
             )
         }
+    }
+
+    #[test]
+    fn one_holder_has_a_seats_turns_and_only_that_seats() {
+        let seat = Seat::new("turns");
+        let held = turn_lock(&seat.0, SLOT).expect("nobody holds it");
+        assert!(turn_lock(&seat.0, SLOT).is_err(), "it fails at once");
+        assert!(turn_lock(&seat.0, "main").is_ok(), "another seat is free");
+        drop(held);
+        assert!(turn_lock(&seat.0, SLOT).is_ok());
+    }
+
+    #[test]
+    fn a_stamp_speaks_only_for_the_process_that_wrote_it() {
+        let seat = Seat::new("stamp");
+        let takes = |process: &str| takes_turn_locks(&seat.0, process);
+        assert!(!takes("11:MonDec2210"), "an older ae writes none");
+        stamp_turn_locks(&seat.0, "11:MonDec2210").expect("the stamp");
+        assert!(takes("11:MonDec2210"));
+        assert!(!takes("11:MonDec2211"), "the pid came back");
+        assert!(!takes("12:MonDec2210"));
+        stamp_turn_locks(&seat.0, "12:MonDec2211").expect("the next stamp");
+        assert!(!takes("11:MonDec2210"));
+        fs::write(seat.0.join(super::super::TURN_STAMP), "12:MonDec2211").expect("damage");
+        assert!(!takes("12:MonDec2211"), "a cut stamp is none");
     }
 
     impl Drop for Seat {

@@ -682,7 +682,7 @@ fn caller_of(session: &str) -> Result<Caller, String> {
 /// Deliberately NOT `relaunch`'s resolver: that one refuses every session but
 /// the caller's, and this verb's caller may be a shell in none. The refusal
 /// that matters here is [`caller_refusal`], already made.
-fn resolve(dir: &Path, agent: &str, session: &str) -> Result<Target, String> {
+pub(crate) fn resolve(dir: &Path, agent: &str, session: &str) -> Result<Target, String> {
     let (resolved, server): (tracked::Resolved, ServerId) =
         tracked::resolve_on(agent, session, dir)
             .map_err(|why| tracked::ResolveError::message(&why))?;
@@ -961,8 +961,11 @@ enum Stop {
     /// A refusal was printed and nothing was killed. A transient cause — a
     /// delivery in flight or a running turn — may pass on a retry.
     Refused(CauseClass),
-    /// A refusal was printed and the machinery is what refused: tmux would not
-    /// respawn the pane, or the pane was not back at a shell after the kill.
+    /// A refusal was printed: tmux would not respawn the pane, so the tool
+    /// still runs.
+    NotRespawned,
+    /// A refusal was printed: the tool was ended, but the pane was not back at
+    /// a shell after the kill.
     Failed,
 }
 
@@ -1002,6 +1005,21 @@ fn caller_standing(
         } else {
             format!("this command's ancestry breaks at pid {at}, before the pane or pid 1")
         }),
+    }
+}
+
+/// Whether a stop of the pane whose root process is `pane_pid` provably does
+/// not end this command.
+pub(crate) fn stands_clear(
+    pane_pid: Option<u32>,
+    table: Option<&[procs::Proc]>,
+) -> Result<(), String> {
+    match caller_standing(pane_pid, table, std::process::id()) {
+        CallerStanding::Clear => Ok(()),
+        CallerStanding::Under => Err("this command runs under the seat's own pane".to_owned()),
+        CallerStanding::Unprovable(gap) => Err(format!(
+            "ae cannot prove that this command does not run under the seat's pane ({gap})"
+        )),
     }
 }
 
@@ -1845,7 +1863,7 @@ fn stop_running_tool(
              nothing was reseated.",
             target.pane, target.agent
         )?;
-        return Ok(Stop::Failed);
+        return Ok(Stop::NotRespawned);
     }
     // The tool is gone, and its background tasks with it.
     parsed.ended.borrow_mut().tasks = ended;
@@ -1896,10 +1914,37 @@ pub(crate) fn restart_in_place(
     let Ok(_lifecycle) = crate::lifecycle::lock(root, session) else {
         return Ok(None);
     };
+    Ok(match restart_locked(dir, session, &target, hook, err)? {
+        Restarted::Kept(_) => None,
+        Restarted::NotRespawned | Restarted::NotStarted => Some(false),
+        Restarted::Started => Some(true),
+    })
+}
+
+/// What [`restart_locked`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Restarted {
+    /// Nothing was stopped, for this reason.
+    Kept(CauseClass),
+    /// tmux would not end the tool, which still runs.
+    NotRespawned,
+    /// The tool was ended, and ae did not see it start again.
+    NotStarted,
+    Started,
+}
+
+/// [`restart_in_place`] for a caller that holds the lifecycle lock.
+pub(crate) fn restart_locked(
+    dir: &Path,
+    session: &str,
+    target: &Target,
+    hook: &mut dyn FnMut() -> bool,
+    err: &mut impl Write,
+) -> io::Result<Restarted> {
     let locked = crate::meta::read_bytes(dir).unwrap_or_default();
     let parsed = Parsed {
         session: session.to_owned(),
-        agent: agent.to_owned(),
+        agent: target.agent.clone(),
         profile: crate::lifecycle::meta_value(&locked, &format!("profile.{}", target.slot)),
         client: None,
         tier: None,
@@ -1911,17 +1956,23 @@ pub(crate) fn restart_in_place(
         expect: None,
         ended: std::cell::RefCell::default(),
     };
-    match stop_running_tool(dir, &target, &locked, &parsed, hook, err)? {
+    match stop_running_tool(dir, target, &locked, &parsed, hook, err)? {
         Stop::Stopped(_) => {}
-        Stop::Failed => return Ok(Some(false)),
-        Stop::NotRunning | Stop::Refused(_) => return Ok(None),
+        Stop::NotRespawned => return Ok(Restarted::NotRespawned),
+        Stop::Failed => return Ok(Restarted::NotStarted),
+        Stop::NotRunning => return Ok(Restarted::Kept(CauseClass::Other)),
+        Stop::Refused(class) => return Ok(Restarted::Kept(class)),
     }
-    let Some(proven) = crate::seat_relaunch::prove_dead(dir, &target, RESEAT_VERB, err)? else {
-        return Ok(Some(false));
+    let Some(proven) = crate::seat_relaunch::prove_dead(dir, target, RESEAT_VERB, err)? else {
+        return Ok(Restarted::NotStarted);
     };
     let started =
-        crate::seat_relaunch::start(dir, &target, &proven, Timestamp::now(), RESEAT_VERB, err)?;
-    Ok(Some(matches!(started, Started::Running { .. })))
+        crate::seat_relaunch::start(dir, target, &proven, Timestamp::now(), RESEAT_VERB, err)?;
+    Ok(if matches!(started, Started::Running { .. }) {
+        Restarted::Started
+    } else {
+        Restarted::NotStarted
+    })
 }
 
 /// `ae reseat <session> <agent> --using <profile[@client]> [--stop-unknown]`.
@@ -3568,7 +3619,7 @@ fn stop_and_prove_dead(
     let (dir, target) = (&seat.dir, &seat.target);
     let stopped = match stop_running_tool(dir, target, locked, ask.parsed, &mut *hook, err)? {
         Stop::Refused(class) => return Err(Halt::End(Ended::Refused(class))),
-        Stop::Failed => return Err(Halt::End(Ended::Failed)),
+        Stop::NotRespawned | Stop::Failed => return Err(Halt::End(Ended::Failed)),
         // The record goes in only once the pane is PROVEN back at its shell:
         // an audit line claiming a stop that did not finish would outlive
         // every refusal above it.
@@ -3779,7 +3830,7 @@ fn stage_guard(
 }
 
 /// Make a renamed entry of `dir` durable: fsync the directory itself.
-fn sync_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::OpenOptions::new()
         .read(true)
         .open(dir)

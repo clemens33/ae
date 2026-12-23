@@ -129,7 +129,7 @@ pub enum CellRow {
 }
 
 /// The event kinds a human cares about; the docs name what is not.
-const ACTIVITY_KINDS: [&str; 15] = [
+const ACTIVITY_KINDS: [&str; 16] = [
     "state",
     "done",
     "goal",
@@ -137,6 +137,7 @@ const ACTIVITY_KINDS: [&str; 15] = [
     "retire",
     "relaunch",
     "reseat",
+    crate::refresh_facts::ACTION,
     "ask",
     "review",
     "reply",

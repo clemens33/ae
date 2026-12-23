@@ -124,6 +124,9 @@ ae <name> --from <archive-uuid>
 ae compact [name]
                        Compact every fixed seat of a session in place: checkpoint
                        each seat's durable state, then paste its compaction command
+ae refresh <session> [agent] [--expect-uuid <uuid>]
+                       Give one idle Claude or Codex seat its current instructions and
+                       keep its conversation: exact resume, checkpoint, compaction
 ae reboot [-f] [--digest-only] [--keep-history] [name]
                        Archive the session and start a fresh one under the SAME name,
                        continuing from that archive. Local mode only in v1.
@@ -541,8 +544,12 @@ sent the current render as a turn, `update sent, not proved adopted` follows: a 
 does not prove that the seat follows it, so the mark stays. `ae brief` also names each current worker that
 was handed only the pointer: `spend policy by pointer, not verified: <agent>`.
 
-`<way>` is `a fresh conversation; or <command>, then /compact (ae cannot confirm it)`. Only the
-fresh conversation removes the mark. A seat on a tool whose resume ae has not measured gets
+`<way>` for a `stale` or `not proved` Claude Code or Codex seat is
+[`ae refresh <session> <agent>`](#ae-refresh-session-agent---expect-uuid-uuid). A successful refresh
+or a fresh conversation removes the mark. A seat that `ae refresh` cannot take (a seat of a named
+instance, a session or agent name outside the grammar, a proof that names too many texts) and an
+`unknown` seat get `a fresh conversation; or <command>, then /compact (ae cannot confirm it)`, where
+only the fresh conversation removes the mark. A seat on a tool whose resume ae has not measured gets
 `<command> (effect not measured)`, and a tool without a context channel gets no way at all.
 
 The orchestrator's own seat is judged by the fingerprint `instructions.<slot>` that each start and
@@ -2990,8 +2997,10 @@ Its one own-seat form is `ae reseat <its session> <its agent> --using <profile[@
 which queues a move to a profile of the same tool and prints
 `reseat queued: <profile> after this turn`; the watchdog runs it once the turn ends and the
 seat is idle, with the conversation carried, and `--cancel` withdraws it (see `reseat`); its one
-form for a seat of another session is `ae reseat <session> <agent> --using <profile[@client]>`,
-admitted only at that seat's proven vendor usage limit (see `reseat`, "Who may run it"); the refusal of a stop of its own session
+form for a limited seat of another session is `ae reseat <session> <agent> --using <profile[@client]>`,
+admitted only at that seat's proven vendor usage limit (see `reseat`, "Who may run it"); it also runs
+[`ae refresh <session> [agent] --expect-uuid <uuid>`](#ae-refresh-session-agent---expect-uuid-uuid),
+never on itself; the refusal of a stop of its own session
 prints the owner's own command `ae stop orchestrator -y`. The served `_launch` entry and the
 seat's own launch, picker and settings routes stay refused. For a refused form the seat gives
 the owner the exact command to run in the owner's own terminal, then declares `done`. To create
@@ -3292,6 +3301,51 @@ An agent seat runs no rename, end or rm of another session, plain or bound. ae r
 2, changes nothing, prints the owner's command and writes one `lifecycle-refused` row to the
 seat's own journal; when that row cannot be written, the refusal says so. A seat's rename of its own
 session proves under the lifecycle lock that the old name is still the seat's own session.
+
+## `ae refresh <session> [agent] [--expect-uuid <uuid>]`
+
+Give ONE seat its current instructions and keep its conversation. Without an agent the verb means the
+seat in the `main` slot. It takes a Claude Code or Codex seat whose instructions read `stale` or
+`not proved` in `ae list`, and only while the seat is idle. It runs in the foreground for up to about
+16 minutes.
+
+Run it from a shell outside every seat. The proved orchestrator seat may run it for a seat of another
+session and must pass the session's uuid with `--expect-uuid`; its journal gets the
+`dispatch-request` and `dispatch-result` rows. No other seat may run it, and the orchestrator's own
+seat cannot be refreshed: stop that session and run `ae orchestrator`.
+
+What it does, in order:
+
+1. It proves the seat, its locks, its debt, its one conversation file and an idle frame. Then it reads
+   the frame again right before the stop.
+2. It ends the tool and resumes the exact conversation in the same pane with the current launch text.
+   A resume that cannot find the conversation starts nothing.
+3. It asks the seat to save its state (reply and memo, as `ae compact` does) and compacts it.
+4. It waits for the tool's own compaction record in the conversation file. Only then does ae record
+   the seat's instructions as current.
+
+**Refused.** The one line `ae refresh: refused (<category>): <why>` with exit 1 means that nothing was
+stopped or changed.
+
+| Category | Meaning |
+|---|---|
+| `caller` | the command runs in a seat that may not run it, or its caller cannot be proved |
+| `uuid` | `--expect-uuid` is missing for the orchestrator, or is not the session's uuid |
+| `seat` | no such session or seat, no running tool in its pane, or the orchestrator's own seat |
+| `compact-lock`, `turn-lock` | another refresh or `ae compact` runs; the watchdog hands the seat an update |
+| `watchdog` | the running watchdog does not take the turn lock; restart it |
+| `no-conversation`, `overflow`, `proof`, `current` | no conversation to resume; too many texts reached it, so it needs a fresh conversation; the proof is damaged or of another start; nothing to do |
+| `tool`, `work-dir`, `start-marker`, `store` | an exact resume is not certain: another tool, a directory of its own, no start marker, not exactly one conversation file |
+| `working` | the seat declared `working --until` a later time |
+| `prompt`, `limit`, `draft`, `busy`, `background`, `footer`, `unknown-frame` | the frame does not prove an idle seat |
+| `client-activity` | a client that views the pane typed after the command began |
+| `journal` | the first `seat-refresh` row could not be written |
+
+**Failed.** `ae refresh: failed (<reason>: <detail>)` with exit 1 says how the seat was left. ae never
+retries. The seat keeps its mark, and its conversation is kept in every case. Each step has a
+`seat-refresh` row in the session's journal (`ae brief`, `events.jsonl`), and the next run names a run
+that ended without a result. The last line also says when the seat's spend policy, which a worker reads
+through a pointer, is not verified.
 
 ## `ae reseat <session> <agent> --using <profile[@client]> [--stop-unknown]`
 

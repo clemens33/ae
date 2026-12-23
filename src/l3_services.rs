@@ -27,6 +27,7 @@ pub mod opencode_variant;
 pub(crate) mod owner_rules;
 pub mod pulse;
 pub mod quota;
+pub mod refresh_facts;
 pub mod relay;
 pub mod render;
 pub mod reply;

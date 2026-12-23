@@ -778,6 +778,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "refresh_store"
+path = "fuzz_targets/refresh_store.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "policy_files"
 path = "fuzz_targets/policy_files.rs"
 test = false

@@ -194,9 +194,31 @@ pub(crate) fn owed_way_back(
     class: Class,
 ) -> Option<String> {
     let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
-    way_back(class, &Channel::of(tool), || {
+    let channel = Channel::of(tool);
+    if channel == Channel::Measured
+        && matches!(class, Class::Unproved | Class::Stale)
+        && let Some(command) = refresh_command(dir, meta, slot, name)
+    {
+        return Some(command);
+    }
+    way_back(class, &channel, || {
         recovery(dir, meta, slot, super::context_route(tool), name)
     })
+}
+
+/// The command that gives `slot` its current instructions and keeps its
+/// conversation. `None` for a seat that `ae refresh` cannot name or would
+/// always refuse: one whose exposures overflowed, one of a named instance, whose
+/// sessions the `ae` on the path does not see, and one with a name outside the
+/// grammar. A name that is also an ae command works, because it is an operand.
+fn refresh_command(dir: &Path, meta: &[u8], slot: &str, name: Name<'_>) -> Option<String> {
+    let agent = row(meta, "seat", slot)?;
+    let instance = crate::doors::state_root(crate::shape::current())
+        .is_some_and(|root| crate::instance::instance_of(&root).is_some());
+    let overflowed =
+        matches!(files::read_proof(dir, slot), OnDisk::Proof(proof) if proof.overflowed());
+    (name.grammar && !instance && !overflowed && crate::config::is_agent_name(agent))
+        .then(|| format!("ae refresh {} {agent}", name.word))
 }
 
 /// How a seat on `channel` that owes a debt of `class` gets its current
@@ -443,6 +465,46 @@ mod tests {
                 "the worker reads the Spawn instructions section of workspace.md again (ae cannot confirm it)"
             )
         );
+    }
+
+    #[test]
+    fn a_measured_seat_that_ae_can_name_gets_the_refresh() {
+        let dir = Path::new("/nonexistent/ae-instructions/sess");
+        let meta = b"mode=git\nseat.main=lead\nagent_bin.main=claude\nseat.worker.0=peer\nagent_bin.worker.0=codex\nseat.worker.1=g\nagent_bin.worker.1=gemini\nseat.worker.2=-x\nagent_bin.worker.2=claude\n";
+        let back = |slot: &str, word: Name<'_>, class| owed_way_back(dir, meta, slot, word, class);
+        for class in [Class::Unproved, Class::Stale] {
+            assert_eq!(
+                back("main", name("my-app"), class).as_deref(),
+                Some("ae refresh my-app lead")
+            );
+            assert_eq!(
+                back("worker.0", name("my-app"), class).as_deref(),
+                Some("ae refresh my-app peer")
+            );
+        }
+        let routed = Name {
+            routed: true,
+            ..name("list")
+        };
+        assert_eq!(
+            back("main", routed, Class::Stale).as_deref(),
+            Some("ae refresh list lead"),
+            "an operand is never read as a command"
+        );
+        let outside = Name {
+            grammar: false,
+            ..name("my app")
+        };
+        for (slot, word, class) in [
+            ("main", name("my-app"), Class::Unknown),
+            ("main", name("my-app"), Class::Spend),
+            ("main", outside, Class::Stale),
+            ("worker.1", name("my-app"), Class::Unmeasured),
+            ("worker.2", name("my-app"), Class::Stale),
+        ] {
+            let way = back(slot, word, class).unwrap_or_default();
+            assert!(!way.contains("ae refresh"), "{slot} {class:?}: {way}");
+        }
     }
 
     #[test]

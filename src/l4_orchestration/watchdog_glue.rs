@@ -502,6 +502,27 @@ pub fn legacy_reap_note(session: &str, scan: &LegacyScan) -> Option<String> {
     Some(panes.join("; "))
 }
 
+/// Say that this watchdog takes the turn lock of a seat before it hands the
+/// seat an instructions update.
+///
+/// # Errors
+///
+/// `ps` could not name this process, or the failed write.
+pub(crate) fn stamp_turn_locks(meta_dir: &Path) -> std::io::Result<()> {
+    let own = process_of(std::process::id())
+        .ok_or_else(|| std::io::Error::other("ps could not name this process"))?;
+    crate::policy::files::stamp_turn_locks(meta_dir, &own)
+}
+
+/// `pid` with its start identity, `None` when `ps` shows no such process.
+pub(crate) fn process_of(pid: u32) -> Option<String> {
+    let starts = crate::procs::starts()?;
+    match starts.of(Some(pid), pid) {
+        crate::procs::Place::Inside(identity) => Some(format!("{pid}:{identity}")),
+        crate::procs::Place::Gone | crate::procs::Place::Unknown => None,
+    }
+}
+
 /// The daemon's published pid, and the ownership rule for taking it back.
 #[derive(Debug, Clone)]
 pub struct PidFile {
