@@ -829,11 +829,11 @@ fn compact_receipts(fixture: &RefreshRig) -> usize {
         .count()
 }
 
-fn refresh_dispatch(
+fn refresh_checkpoint(
     fixture: &RefreshRig,
     caller: Option<&str>,
     tail: &[&str],
-) -> (OwnedChild, u32) {
+) -> (OwnedChild, u32, Value) {
     let mut child = fixture.start_refresh(caller, tail);
     let ask = fixture.wait_event(&mut child, |row| row.get_str("action") == Some("ask"));
     let pid = fixture
@@ -873,10 +873,11 @@ fn refresh_dispatch(
         0,
         "checkpoint has not been answered"
     );
-    fixture.answer(&ask);
-    fixture.wait_event(&mut child, |row| {
-        row.get_str("action") == Some("seat-compact")
-    });
+    (child, pid, ask)
+}
+
+fn await_compact(fixture: &RefreshRig, child: &mut OwnedChild) {
+    fixture.wait_event(child, |row| row.get_str("action") == Some("seat-compact"));
     await_fact("actual slash command received", || {
         (compact_receipts(fixture) == 1).then_some(())
     });
@@ -884,6 +885,16 @@ fn refresh_dispatch(
         fixture.phase("compacting").is_some(),
         "compaction was durably attempted"
     );
+}
+
+fn refresh_dispatch(
+    fixture: &RefreshRig,
+    caller: Option<&str>,
+    tail: &[&str],
+) -> (OwnedChild, u32) {
+    let (mut child, pid, ask) = refresh_checkpoint(fixture, caller, tail);
+    fixture.answer(&ask);
+    await_compact(fixture, &mut child);
     (child, pid)
 }
 
@@ -1004,7 +1015,39 @@ fn refresh_human_stale_claude_resumes_compacts_and_proves_current() {
     // A prior possible update turn B remains in the proof on exact resume.
     let proof = fixture.rig.dir.join("policy.main");
     set_row(&proof, "exposed", &format!("{}:kept", "b".repeat(64)));
-    let (child, pid) = refresh_dispatch(&fixture, None, &[]);
+    let (mut child, pid, ask) = refresh_checkpoint(&fixture, None, &[]);
+    let busy = IDLE
+        .replace(
+            "✻ Crunched for 16s · done 4:01 PM",
+            "✳ Thinking… (3s · esc to interrupt)",
+        )
+        .replace("· ← for agents", "· esc to interrupt");
+    paint(&fixture, &busy, "checkpoint-busy", "✳ Thinking…");
+    assert_eq!(
+        classify(&fixture.rig.capture(&fixture.pane), ToolKind::Claude),
+        HarnessState::Busy
+    );
+    fixture.answer(&ask);
+    // The real reply closes the checkpoint during the tool's turn. Keep the
+    // frame busy across several checkpoint polling intervals before releasing it.
+    let busy_until = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < busy_until {
+        assert!(
+            child.try_wait().expect("refresh child status").is_none(),
+            "refresh must wait for the checkpoint turn to end: {}",
+            fixture.rig.complete_events()
+        );
+        assert!(fixture.phase("compacting").is_none(), "busy at dispatch");
+        assert_eq!(compact_receipts(&fixture), 0, "slash command while busy");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    fs::remove_file(fixture.rig.scratch.join("frame-override")).expect("release busy frame");
+    fixture.control(CLAUDE_DONE);
+    await_fact("idle after checkpoint turn", || {
+        (classify(&fixture.rig.capture(&fixture.pane), ToolKind::Claude) == HarnessState::Idle)
+            .then_some(())
+    });
+    await_compact(&fixture, &mut child);
     assert!(
         read(&proof).contains(&"b".repeat(64)),
         "B survives through the dispatch"
