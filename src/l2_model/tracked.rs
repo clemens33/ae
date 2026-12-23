@@ -1451,18 +1451,21 @@ pub(crate) fn deliver_request(
     request: &crate::deliver::Request<'_>,
     err: &mut impl Write,
 ) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
-    deliver_request_with(request, None, None, Ok(None), None, err).map(|(delivery, _)| delivery)
+    deliver_request_with(request, None, None, Ok(None), None, None, err)
+        .map(|(delivery, _)| delivery)
 }
 
 /// [`deliver_request`], audited for the proved orchestrator seat when `seat`
 /// is given, and narrowed to the seat `expect` names, or to the seat `queued`
-/// bound ([`deliver_expected`]). The flag says that seat itself refused.
+/// bound ([`deliver_expected`]). The flag says that seat itself refused. A
+/// tracked opening's `fence` keeps the target lock the delivery takes.
 fn deliver_request_with(
     request: &crate::deliver::Request<'_>,
     seat: Option<&mut Dispatch>,
     role: Option<RolePin<'_>>,
     expect: Expectation<'_>,
     queued: Option<Pinned<'_>>,
+    fence: Option<&Fence>,
     err: &mut impl Write,
 ) -> io::Result<(
     Result<crate::deliver::Delivered, crate::deliver::Failure>,
@@ -1482,7 +1485,7 @@ fn deliver_request_with(
         slot: request.pane_slot.to_owned(),
         session: request.target_session.to_owned(),
     };
-    deliver_expected(request, &target, expect, seat, role, queued, err)
+    deliver_expected(request, &target, (expect, queued), seat, role, fence, err)
 }
 
 /// A helper's private expected seat (#218 P1): its slot and exact launch token, `""`
@@ -1524,13 +1527,14 @@ impl RolePin<'_> {
 /// proved. A row that cannot be written refuses before input. With `queued`,
 /// the bound seat replaces `expect` and its physical tmux session is pinned in
 /// the guard, which makes the delivery a queued one ([`AddressGuard::queued`]).
+/// A `fence` keeps the target lock the delivery takes ([`AddressGuard::fenced`]).
 pub(crate) fn deliver_expected(
     request: &crate::deliver::Request<'_>,
     target: &Resolved,
-    expect: Expectation<'_>,
+    (expect, queued): (Expectation<'_>, Option<Pinned<'_>>),
     seat: Option<&mut Dispatch>,
     role: Option<RolePin<'_>>,
-    queued: Option<Pinned<'_>>,
+    fence: Option<&Fence>,
     err: &mut impl Write,
 ) -> io::Result<(
     Result<crate::deliver::Delivered, crate::deliver::Failure>,
@@ -1577,7 +1581,8 @@ pub(crate) fn deliver_expected(
             let guard = guard
                 .acting(request.actor)
                 .attended(attended)
-                .steered(steering);
+                .steered(steering)
+                .fenced(fence);
             if let Some(seat) = seat
                 && let Err(why) = seat.request_admitted(&guard)
             {
@@ -1899,7 +1904,15 @@ pub(crate) struct AddressGuard<'a> {
     /// The steer a queued delivery under this guard makes, taken once
     /// ([`Self::steering`]).
     steering: std::cell::RefCell<Option<Steering<'a>>>,
+    /// The slot a tracked opening keeps the target lock in, from its
+    /// delivery's acquisition through its publication ([`Self::fenced`]).
+    fence: Option<&'a Fence>,
 }
+
+/// Where a tracked opening keeps the target lock its delivery took, until
+/// both journal appends of its publication are done; dropping it releases
+/// the lock.
+pub(crate) type Fence = std::cell::Cell<Option<std::fs::File>>;
 
 /// The ONE role-session entry policy. Ordinary targets preserve compatibility;
 /// role membership is physical server + tmux session identity, UUID cross-check only.
@@ -2113,6 +2126,7 @@ fn admit_proving<'a>(
         correlated,
         audited: std::cell::Cell::new(false),
         steering: std::cell::RefCell::new(None),
+        fence: None,
     })
 }
 
@@ -2147,6 +2161,26 @@ impl<'a> AddressGuard<'a> {
         } else {
             None
         }
+    }
+
+    /// Keep the target lock this guard's delivery takes in `fence`, when
+    /// given: a tracked opening then holds it through its publication.
+    #[must_use]
+    pub(crate) const fn fenced<'f: 'a>(mut self, fence: Option<&'f Fence>) -> Self {
+        self.fence = fence;
+        self
+    }
+
+    /// The target lock this guard's delivery holds until it returns: `held`,
+    /// unless the fence takes it at once and keeps it past the return. A fence
+    /// serves ONE delivery, the one tracked opening that made it: a second
+    /// delivery through it would replace, and so release, the first lock.
+    pub(crate) fn keep_lock(&self, held: Option<std::fs::File>) -> Option<std::fs::File> {
+        let Some(fence) = self.fence else {
+            return held;
+        };
+        fence.set(held);
+        None
     }
 
     /// Bind an audited delivery to the uuid the pane's live session and its
@@ -4474,6 +4508,12 @@ fn run_pinned(
     // means afterwards.
     let target_id = routing_id(dir, &resolved.slot, &resolved.session, own_session);
     let mut target_launch = launch_id_at(&meta_dir, &resolved.slot, &target_id);
+    // The target lock the delivery takes stays held here, through the carry
+    // and both journal appends: on a normal publication no holder of it can
+    // see the seat owing nothing while a delivered ask is not yet recorded. A
+    // carry that aborts or a failed append leaves the ask unpublished. Every
+    // return drops the lock.
+    let fence = Fence::new(None);
     let (delivery, outcome) = across_cut(&server, &resolved.pane, &meta_dir, || {
         deliver_receipted_with(
             &request,
@@ -4481,6 +4521,7 @@ fn run_pinned(
             seat,
             role,
             (expect, queued),
+            Some(&fence),
             err,
         )
     });
@@ -4521,6 +4562,7 @@ fn run_pinned(
         relay_keys.as_slice(),
         err,
     )?;
+    drop(fence);
     opened(out, &req_id, code)
 }
 
@@ -4535,32 +4577,43 @@ fn deliver_receipted(
     expect: Expectation<'_>,
     err: &mut impl Write,
 ) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
-    deliver_receipted_with(request, (receipt, failed), seat, role, (expect, None), err)
+    deliver_receipted_with(
+        request,
+        (receipt, failed),
+        seat,
+        role,
+        (expect, None),
+        None,
+        err,
+    )
 }
 
 /// [`deliver_request`], leaving in `receipt` what became of the input:
 /// uncertain once delivery begins, then what the typed result says. A failed
 /// delivery leaves in `failed` what it names and exactly what it wrote; for
 /// an address refusal, [`Refused::changed`] says whether the seat `queued`
-/// bound, or the expected one, itself refused.
+/// bound, or the expected one, itself refused. A tracked opening's `fence`
+/// keeps the target lock the delivery takes.
 fn deliver_receipted_with(
     request: &crate::deliver::Request<'_>,
     (receipt, mut failed): (Option<&mut Option<Receipt>>, Option<&mut Option<Failed>>),
     seat: Option<&mut Dispatch>,
     role: Option<RolePin<'_>>,
     (expect, queued): (Expectation<'_>, Option<Pinned<'_>>),
+    fence: Option<&Fence>,
     err: &mut impl Write,
 ) -> io::Result<Result<crate::deliver::Delivered, crate::deliver::Failure>> {
     let mut lost = false;
     let delivery = keep_failed(failed.as_deref_mut(), err, |err| {
         let Some(slot) = receipt else {
             let (delivery, refused) =
-                deliver_request_with(request, seat, role, expect, queued, err)?;
+                deliver_request_with(request, seat, role, expect, queued, fence, err)?;
             lost = refused;
             return Ok(delivery);
         };
         *slot = Some(Receipt::Uncertain);
-        let (delivery, refused) = deliver_request_with(request, seat, role, expect, queued, err)?;
+        let (delivery, refused) =
+            deliver_request_with(request, seat, role, expect, queued, fence, err)?;
         lost = refused;
         *slot = Some(Receipt::of(&delivery, role.is_some()));
         Ok(delivery)

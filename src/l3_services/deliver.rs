@@ -743,6 +743,18 @@ fn store_and_lock(
         .ok_or(Failure::Lock))
 }
 
+/// The target lock a delivery holds until it returns: `held`, unless its
+/// guard's tracked opening keeps it ([`crate::tracked::AddressGuard::keep_lock`]).
+fn held_until_return(
+    guard: Option<&crate::tracked::AddressGuard<'_>>,
+    held: Option<std::fs::File>,
+) -> Option<std::fs::File> {
+    match guard {
+        Some(guard) => guard.keep_lock(held),
+        None => held,
+    }
+}
+
 /// [`deliver_checked`] under `policy`.
 fn deliver_with(
     request: &Request<'_>,
@@ -757,11 +769,13 @@ fn deliver_with(
         return Ok(Err(failure));
     }
     let framed = frame(request);
-    // The target lock, when taken here, is held until the delivery ends.
-    let (body_file, _held_lock) = match store_and_lock(request, &framed, locked, policy, err)? {
+    // The target lock, when taken here, is held until the delivery ends, or
+    // by a tracked opening's fence from here on, whatever returns below.
+    let (body_file, held) = match store_and_lock(request, &framed, locked, policy, err)? {
         Ok(stored) => stored,
         Err(failure) => return Ok(Err(failure)),
     };
+    let _held_lock = held_until_return(guard, held);
     if !address_check(guard, err)? {
         return Ok(Err(refused(&body_file, Stage::BeforeInput)));
     }

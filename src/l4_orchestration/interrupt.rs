@@ -182,8 +182,10 @@ pub fn run(
         }
         return bare_cancel(&request, &guard, &target_name, now, cross, err);
     }
+    // No expected seat and no queued one.
+    let narrowed = (Ok(None), None);
     let delivered =
-        match tracked::deliver_expected(&request, &resolved, Ok(None), seat, None, None, err)?.0 {
+        match tracked::deliver_expected(&request, &resolved, narrowed, seat, None, None, err)?.0 {
             Ok(delivered) => delivered,
             // Refused before its paste on a human-only prompt: the shared
             // diagnostic, never an `interrupt` record.
