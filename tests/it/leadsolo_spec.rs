@@ -1730,6 +1730,10 @@ fn drop_inside_session_always_asks_attached_client_even_with_y() {
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(!rig.pane_alive(&colead_pane));
+    let meta_until = Instant::now() + PANE_WAIT;
+    while Instant::now() < meta_until && rig.meta("dropin").contains("seat.worker.0=") {
+        std::thread::sleep(Duration::from_millis(25));
+    }
     assert!(!rig.meta("dropin").contains("seat.worker.0="));
 }
 
