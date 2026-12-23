@@ -177,6 +177,57 @@ fn a_codex_footer_is_measured_whole() {
 }
 
 #[test]
+fn a_codex_count_that_wraps_at_its_space_is_still_that_count() {
+    // The first frame is a live seat of 80 columns, 0.179.0, its path redacted at
+    // its width. The others wrap the same row at its other spaces.
+    let hints = "  ← for agents · ? for shortcuts                      ⚠ 3 warnings · f2 to view";
+    let row = "  GPT-6.2-Sol high · ~/projects/workspace/ae · main";
+    for counts in [
+        "Context 38% used · weekly\n  52% left",
+        "Context 38%\n  used · weekly 52% left",
+        "Context\n  38% used · weekly 52% left",
+        "Context 38%\n  used",
+        "Context 38%\n  used ·\n  weekly 52% left",
+    ] {
+        let footer = format!("{row} · {counts}\n{hints}");
+        assert_eq!(quiet(&codex("", &footer)), Ok(()), "{footer}");
+    }
+    for counts in [
+        "Context 38% used · weekly\n  a row of its own",
+        "Context 38% used · weekly\n  52% left · a new cell",
+        "Context 38% used\n  weekly 52% left",
+        "Context 38% used · weekly\n  52% left\n  52% left",
+        "52%\n  left",
+        "Context\n  52% left",
+    ] {
+        let footer = format!("{row} · {counts}\n{hints}");
+        let found = why(quiet(&codex("", &footer)));
+        assert_eq!(found, Some(Refusal::Footer), "{footer}");
+    }
+}
+
+/// The frames that later releases draw at rest, as the shared readers take them.
+#[test]
+fn the_footers_of_later_releases_are_at_rest() {
+    let hint = "new task? /clear to save 173.4k tokens";
+    let below = format!("  {STATUS}\n  {MODE}\n{hint:>78}");
+    assert_eq!(quiet(&claude(&below)), Ok(()), "{below}");
+    let below = format!("  {STATUS}\n  {MODE}\n  {hint}");
+    assert_eq!(
+        why(quiet(&claude(&below))),
+        Some(Refusal::Footer),
+        "not in its slot"
+    );
+
+    for model in ["GPT-6.2 Sol high", "GPT-6.3 Astra medium fast"] {
+        let footer = format!("  {model} · ~/fixture · Context 2% used\n  ? for shortcuts");
+        assert_eq!(quiet(&codex("", &footer)), Ok(()), "{footer}");
+    }
+    let footer = "  GPT-6.2 Sol-x high · ~/fixture\n  ? for shortcuts";
+    assert_eq!(why(quiet(&codex("", footer))), Some(Refusal::Footer));
+}
+
+#[test]
 fn the_first_thing_that_forbids_a_restart_names_the_refusal() {
     let mut seat = claude("  ⏵⏵ bypass permissions on · 1 shell · new part");
     seat.state = HarnessState::Unknown;
