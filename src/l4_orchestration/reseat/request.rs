@@ -1312,8 +1312,9 @@ fn start_leg(
 }
 
 /// Why the seat is not settled for a move this moment, or `None`: one more
-/// capture must read idle with no draft and no prompt only the human answers,
-/// and no attached client may have typed within the auto reseat input grace.
+/// capture must read idle with no background work, no draft and no prompt only
+/// the human answers, and no attached client may have typed within the auto
+/// reseat input grace.
 fn unsettled(
     bytes: &[u8],
     (server, pane): (&crate::inventory::ServerId, &str),
@@ -1341,6 +1342,9 @@ fn unsettled(
         != crate::harness_state::HarnessState::Idle
     {
         return Some("the seat is not idle");
+    }
+    if crate::harness_state::background_work(&text, tool).is_some() {
+        return Some("background work of the seat still runs");
     }
     if crate::harness_state::has_human_draft(&text, tool) {
         return Some("the pane contains a human draft");
