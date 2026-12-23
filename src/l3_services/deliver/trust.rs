@@ -281,7 +281,12 @@ struct Start {
 
 fn start_of(seat: &CopySeat<'_>) -> Start {
     let bytes = crate::meta::read_bytes(seat.dir).unwrap_or_default();
-    let row = |key: &str| crate::lifecycle::meta_value(&bytes, &format!("{key}.{}", seat.slot));
+    let row = |key: &str| {
+        crate::meta::first_value(&bytes, &format!("{key}.{}", seat.slot))
+            .map_or_else(String::new, |value| {
+                String::from_utf8_lossy(value).into_owned()
+            })
+    };
     Start {
         pid: crate::transport::observe_pane_probe(seat.server, seat.pane)
             .and_then(|probe| probe.pid)
