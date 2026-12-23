@@ -658,6 +658,23 @@ mod tests {
     }
 
     #[test]
+    fn a_captured_id_reaches_the_file_of_its_own_start_only() {
+        let seat = Seat::new("captured");
+        let waiting = Binding {
+            conversation: PENDING.to_owned(),
+            ..binding(S1)
+        };
+        let before = Proof::fresh(waiting, handed(A));
+        seat.starts(&before);
+        captured(&seat.0, SLOT, S2, "c1").expect("the id of another start is passed over");
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Proof(before));
+        captured(&seat.0, SLOT, S1, "c1").expect("the id is written");
+        let bound = Proof::fresh(binding(S1), handed(A));
+        assert_eq!(read_proof(&seat.0, SLOT), OnDisk::Proof(bound));
+        assert_eq!(seat.reads(S1, A), Verdict::Current);
+    }
+
+    #[test]
     fn a_missing_or_damaged_proof_gains_nothing_from_a_turn() {
         let seat = Seat::new("no-proof");
         let path = proof_path(&seat.0, SLOT);
