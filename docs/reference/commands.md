@@ -3307,7 +3307,7 @@ session proves under the lifecycle lock that the old name is still the seat's ow
 Give ONE seat its current instructions and keep its conversation. Without an agent the verb means the
 seat in the `main` slot. It takes a Claude Code or Codex seat whose instructions read `stale` or
 `not proved` in `ae list`, and only while the seat is idle. It runs in the foreground for up to about
-16 minutes. In that time `ae watchdog start` of the session defers, `ae rename` and
+17 minutes. In that time `ae watchdog start` of the session defers, `ae rename` and
 `ae doctor --refresh` of it refuse, and `ae upgrade` stops at the session as busy. Retry when the
 refresh is done. Do not run an older ae binary by hand on the session in that time: it takes none of
 these locks. ae finds a helper that it wrote, but not always a watchdog that it started and that
@@ -3324,7 +3324,8 @@ What it does, in order:
    the frame again right before the stop.
 2. It ends the tool and resumes the exact conversation in the same pane with the current launch text.
    A resume that cannot find the conversation starts nothing.
-3. It asks the seat to save its state (reply and memo, as `ae compact` does) and compacts it.
+3. It asks the seat to save its state (reply and memo, as `ae compact` does), waits up to a minute for
+   the end of that turn, and compacts it.
 4. It waits for the tool's own compaction record in the conversation file. Only then does ae record
    the seat's instructions as current.
 

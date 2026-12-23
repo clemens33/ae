@@ -27,6 +27,8 @@ const LOOK_GAP: Duration = Duration::from_millis(500);
 const RESUME_LOOKS: u32 = 30;
 /// How many looks the resumed seat gets to draw an input box.
 const READY_LOOKS: u32 = 120;
+/// How many looks the turn that answered the checkpoint gets to end.
+const REST_LOOKS: u32 = 120;
 /// How many looks the vendor's record gets after the seat's idle frame.
 const RECORD_LOOKS: u32 = 30;
 
@@ -545,7 +547,7 @@ fn compacted(
             }
         }
     };
-    let mut rest = || ();
+    let mut rest = || rested(site);
     let ended = site.compact(root, &run.id, &exact, &mut rest, &mut last_word);
     if let Some(failed) = gap.take() {
         return Err(failed);
@@ -586,6 +588,17 @@ fn ready(site: &impl Site) -> Result<(), Failed> {
         site.pause(LOOK_GAP);
     }
     Err(Failed::new(Fault::NotReady, last))
+}
+
+/// Wait for the end of the turn in which the seat answered the checkpoint. A
+/// seat that shows no idle frame in time is left to the last word.
+fn rested(site: &impl Site) {
+    for _ in 0..REST_LOOKS {
+        if site.quiet().is_ok() {
+            return;
+        }
+        site.pause(LOOK_GAP);
+    }
 }
 
 /// Whether the compaction may go in now, and the conversation file as it is
