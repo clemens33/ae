@@ -1847,7 +1847,13 @@ if ($owned && -e "$root/consent-received" && -e "$root/copy-client-input" && (gr
 if ($ours && -e "$root/consent-received" && (grep { $_ eq 'capture-pane' } @ARGV) && !(grep { $_ eq '-40' } @ARGV)) {
     my $frame = capture();
     if ($frame =~ /$glyph Exit Claude Code/ && -e "$root/copy-reserve-fail" && !-e "$root/copy-lock-created") {
-        mkdir '__JOURNAL__.lock' or die 'reservation failure fixture';
+        my $lock = '__JOURNAL__.lock';
+        if (-f $lock && !-l $lock) {
+            rename($lock, "$root/copy-lock-original") or die 'save private fixture lock';
+        } elsif (-e $lock || -l $lock) {
+            die 'unexpected reservation failure fixture lock';
+        }
+        mkdir $lock or die 'reservation failure fixture';
         open(my $created, '>', "$root/copy-lock-created") or die; close($created);
     }
     if ($frame =~ /$glyph Copy to / && -e "$root/copy-move-selection" && read_raw("$root/copy-trace") =~ /^read Copy$/m) {
@@ -2098,7 +2104,12 @@ fn consent2354_unsafe_input_or_reservation_failure_sends_no_key() {
             std::fs::read_to_string(rig.scratch.join("copy-trace")).expect("capture seam ran");
         if mode == "reserve-fail" {
             assert!(rig.scratch.join("copy-lock-created").is_file());
-            std::fs::remove_dir(rig.dir.join("events.jsonl.lock")).expect("remove fixture lock");
+            let lock = rig.dir.join("events.jsonl.lock");
+            std::fs::remove_dir(&lock).expect("remove fixture lock");
+            let original = rig.scratch.join("copy-lock-original");
+            if original.is_file() {
+                std::fs::rename(original, lock).expect("restore private fixture lock");
+            }
         } else {
             assert!(trace.contains("recent human input"), "{trace}");
         }
