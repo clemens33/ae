@@ -645,12 +645,10 @@ impl<'a> InstructionsFixture<'a> {
     }
 
     fn assert_facts(&self, fact: &str, expected: &[&str]) {
-        let recovery = format!(
-            "a fresh conversation; or ae stop {SESSION}; ae {SESSION} --resume, then /compact (ae cannot confirm it)"
-        );
         for text in self.views() {
             let lines: Vec<_> = text.lines().filter(|line| line.contains(fact)).collect();
             for seat in expected {
+                let recovery = format!("ae refresh {SESSION} {seat}");
                 assert!(
                     lines.iter().any(|line| line.contains(&recovery)
                         && line.contains("age unknown (no watchdog)")
