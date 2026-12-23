@@ -2419,7 +2419,13 @@ fn drop_stopped_pair_and_idempotent_rerun_and_crash_retry() {
         "{after_stop_drop}"
     );
     assert!(after_stop_drop.contains("layout=lead-pair\n"));
-    assert_eq!(rig.panes("dropstop").len(), 1);
+    let seat_panes: Vec<_> = rig
+        .panes("dropstop")
+        .into_iter()
+        .filter(|(_, slot, _, _)| !slot.is_empty())
+        .collect();
+    assert_eq!(seat_panes.len(), 1, "{seat_panes:?}");
+    assert_eq!(seat_panes[0].1, "main");
     assert!(
         rig.events_raw("dropstop")
             .lines()
