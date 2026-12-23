@@ -1008,6 +1008,17 @@ fn take_pane(
     Ok(Err(EXIT_FAILED))
 }
 
+/// The roster entry the record holds for `slot`: the identity the retire
+/// record keeps of the colead, never another seat's.
+fn recorded_entry(dir: &Path, slot: &str) -> Option<meta::RosterEntry> {
+    let parsed = crate::session::read_meta(dir).ok()?;
+    parsed
+        .roster()
+        .iter()
+        .find(|entry| entry.slot == slot)
+        .cloned()
+}
+
 /// Remove the colead's rows in the fenced hold, with the retire record
 /// written inside it, then close what it owed and redraw the manifest.
 fn remove_rows(
@@ -1020,12 +1031,7 @@ fn remove_rows(
     let (dir, session) = (req.dir, req.session);
     let slot = armed.seen.proven.slot.as_str();
     let name = armed.seen.name.as_str();
-    let identity = crate::session::read_meta(dir).ok().and_then(|meta| {
-        meta.roster()
-            .iter()
-            .find(|entry| entry.slot == slot)
-            .cloned()
-    });
+    let identity = recorded_entry(dir, slot);
     let record = RetireRecord::new(req.now, "human", name, slot, identity.as_ref());
     let mut local = None;
     let cleanup = || {
@@ -1066,8 +1072,8 @@ mod tests {
         Armed, Event, Facts, Fate, Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat,
         RemovalRefusal, Request, RoutingMember, Seen, ServerId, SessionKey, SessionStamp, Verdict,
         client_prompt, currency, fate_of, newest_declaration, observe_live, owed_refusal,
-        pick_pane, prepare, read, removal_exit, removal_failure, take_pane, terminal_question,
-        unfinished,
+        pick_pane, prepare, read, recorded_entry, removal_exit, removal_failure, take_pane,
+        terminal_question, unfinished,
     };
     use crate::state::EXIT_FAILED;
     use crate::transport::quietwd_spec::Rig;
@@ -1700,6 +1706,28 @@ mod tests {
                 .expect_err("stray stamp")
                 .contains("stamped for 'colead'")
         );
+    }
+
+    /// The retire record keeps the identity of the colead's own roster row:
+    /// the lead's row beside it is not it, and a slot the record does not hold
+    /// has none.
+    #[test]
+    fn the_retire_identity_is_the_roster_entry_of_the_colead_slot() {
+        let dir = std::env::temp_dir().join(format!("ae-coleadrow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("record dir");
+        std::fs::write(
+            dir.join("meta"),
+            "schema=2\nlayout=lead-pair\nseat.main=lead\nprofile.main=lead-p\n\
+             seat.worker.0=colead\nprofile.worker.0=co-p\n",
+        )
+        .expect("meta");
+        let colead = recorded_entry(&dir, "worker.0").expect("the colead row");
+        let absent = recorded_entry(&dir, "worker.3");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(colead.slot, "worker.0");
+        assert_eq!(colead.name, "colead");
+        assert_eq!(colead.profile.as_deref(), Some("co-p"));
+        assert!(absent.is_none(), "{absent:?}");
     }
 
     /// The declaration the idle rule reads is the newest one of the colead's

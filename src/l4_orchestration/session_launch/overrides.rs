@@ -1542,7 +1542,7 @@ mod decided_on_tests {
 
 #[cfg(test)]
 mod automatic_identity_tests {
-    use super::{Env, Plan, seat_override_snapshot};
+    use super::{Env, Plan, frozen_pair_identity, seat_override_snapshot};
     use std::path::PathBuf;
 
     fn scratch(tag: &str) -> PathBuf {
@@ -1556,6 +1556,38 @@ mod automatic_identity_tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("scratch root");
         root
+    }
+
+    /// A stopped pair freezes its colead only from a schema 2 record whose
+    /// layout is a lead pair: the layout and the schema each refuse it alone,
+    /// so a record that is one of them but not the other keeps no colead.
+    #[test]
+    fn a_pair_is_frozen_only_from_a_schema_two_lead_pair_record() {
+        let root = scratch("frozenpair");
+        let dir = root.join("s");
+        std::fs::create_dir_all(&dir).expect("session dir");
+        let plan = Plan {
+            name: Some("s".to_owned()),
+            ..Plan::default()
+        };
+        let record = |schema: &str, layout: &str| {
+            std::fs::write(
+                dir.join("meta"),
+                format!(
+                    "schema={schema}\nlayout={layout}\nseat.main=lead\nseat.worker.0=colead\n\
+                     profile.worker.0=co-p\n"
+                ),
+            )
+            .expect("meta");
+            frozen_pair_identity(&plan, &dir, true, false)
+        };
+        let pair = record("2", "lead-pair");
+        let other_layout = record("2", "lead-solo");
+        let other_schema = record("1", "lead-pair");
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(pair, Some(("colead".to_owned(), "co-p".to_owned())));
+        assert_eq!(other_layout, None, "a lead-solo layout keeps no colead");
+        assert_eq!(other_schema, None, "a schema 1 record keeps no colead");
     }
 
     /// A stopped resume with an explicit `--seat` flag on one seat still takes
