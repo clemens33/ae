@@ -545,7 +545,8 @@ fn compacted(
             }
         }
     };
-    let ended = site.compact(root, &run.id, &exact, &mut last_word);
+    let mut rest = || ();
+    let ended = site.compact(root, &run.id, &exact, &mut rest, &mut last_word);
     if let Some(failed) = gap.take() {
         return Err(failed);
     }

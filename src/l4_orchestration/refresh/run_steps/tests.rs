@@ -47,6 +47,8 @@ struct Scripted {
     lost: Vec<Phase>,
     /// How many quiet readings pass before one does not.
     quiet: Cell<usize>,
+    /// How many readings show the seat still in its turn.
+    busy: Cell<usize>,
     restart: Restart,
     disk: Disk,
     /// Whether the tool records the compaction that it was sent.
@@ -100,6 +102,7 @@ impl Scripted {
             live: RefCell::new(Some(OLD.to_owned())),
             lost: Vec::new(),
             quiet: Cell::new(usize::MAX),
+            busy: Cell::new(0),
             restart: Restart::Resumes,
             disk: Disk::Writes,
             records: true,
@@ -243,6 +246,11 @@ impl Site for Scripted {
     }
 
     fn quiet(&self) -> seat::Admitted<()> {
+        let busy = self.busy.get();
+        if busy > 0 {
+            self.busy.set(busy - 1);
+            return Err(Refused::new(Refusal::Busy, "a turn runs"));
+        }
         let left = self.quiet.get();
         if left == 0 {
             return Err(Refused::new(Refusal::Draft, "text in the box"));
@@ -302,6 +310,7 @@ impl Site for Scripted {
         _: &Path,
         _: &str,
         exact: crate::tracked::Exact<'_>,
+        rest: &mut dyn FnMut(),
         last_word: &mut dyn FnMut() -> bool,
     ) -> Answer<OneSeat> {
         let found = Resolved {
@@ -317,6 +326,7 @@ impl Site for Scripted {
         if let Some(disturb) = &self.asked {
             disturb(self);
         }
+        rest();
         if !last_word() {
             return Ok(OneSeat::NotDispatched("mismatch".to_owned()));
         }
@@ -517,10 +527,34 @@ fn every_one_of_the_readings_before_the_stop_can_forbid_it() {
         assert_eq!(did, [""; 0], "reading {quiet}");
         assert!(!site.strict());
     }
-    let site = Scripted::new("quiet4");
-    site.quiet.set(4);
+    // The wait for the end of the turn, and the last word after it.
+    for quiet in 4..6 {
+        let site = Scripted::new(&format!("quiet{quiet}"));
+        site.quiet.set(quiet);
+        let (did, ended) = site.run();
+        assert_eq!(failed(ended).0, Fault::NotIdle, "reading {quiet}");
+        assert_eq!(did, ["stopping", "respawn", "resumed", "ask", "failed"]);
+    }
+}
+
+#[test]
+fn the_compaction_waits_for_the_end_of_the_turn_that_answered() {
+    // A seat answers the checkpoint from inside its turn, so the request closes
+    // before the turn does.
+    let mut site = Scripted::new("turn");
+    site.asked = Some(Box::new(|site| site.busy.set(9)));
     let (did, ended) = site.run();
-    assert_eq!(failed(ended).0, Fault::NotIdle, "the one before /compact");
+    assert_eq!(
+        (did.as_slice(), ended),
+        (&WHOLE.map(str::to_owned)[..], Ok(String::new()))
+    );
+
+    let mut site = Scripted::new("endless");
+    site.asked = Some(Box::new(|site| site.busy.set(usize::MAX)));
+    let (did, ended) = site.run();
+    let (why, detail, after) = failed(ended);
+    assert_eq!((why, after), (Fault::NotIdle, After::Resumed));
+    assert_eq!(detail, "a turn runs");
     assert_eq!(did, ["stopping", "respawn", "resumed", "ask", "failed"]);
 }
 

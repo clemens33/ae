@@ -179,6 +179,9 @@ pub(crate) struct One<'a> {
     /// checkpoint request and the command go to, and under the pane's send-lock
     /// before every key of the request.
     pub(crate) exact: tracked::Exact<'a>,
+    /// Waits, under no lock of a delivery, for the end of the turn in which the
+    /// seat closed its checkpoint. It decides nothing: `last_word` does.
+    pub(crate) rest: &'a mut dyn FnMut(),
     /// Judges the seat under the pane's send-lock and the lifecycle lock, right
     /// before the paste of the command: `false` pastes nothing.
     pub(crate) last_word: &'a mut dyn FnMut() -> bool,
@@ -418,6 +421,9 @@ fn run_seat(
         seat.outcome = Outcome::skipped(CHECKPOINT_TIMEOUT);
         return Ok(seat);
     };
+    if let Some(one) = one.as_mut() {
+        (one.rest)();
+    }
     let paste = dispatch_text(mode, spec, &expected);
     let request = GuardedRequest {
         dir,
@@ -1202,6 +1208,7 @@ mod tests {
                 slot: "main",
                 launch: "tok",
                 exact: &exact,
+                rest: &mut || (),
                 last_word: &mut last_word,
             };
             let mut err = Vec::new();

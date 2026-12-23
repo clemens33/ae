@@ -101,6 +101,7 @@ pub(super) trait Site {
         root: &Path,
         run: &str,
         exact: Exact<'_>,
+        rest: &mut dyn FnMut(),
         last_word: &mut dyn FnMut() -> bool,
     ) -> Answer<OneSeat> {
         let seat = self.seat();
@@ -108,6 +109,7 @@ pub(super) trait Site {
             slot: &seat.target.slot,
             launch: &seat.launch,
             exact,
+            rest,
             last_word,
         };
         crate::seatcompact_run::run_one(root, &seat.session, run, one, &mut std::io::sink())
