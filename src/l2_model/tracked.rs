@@ -1274,36 +1274,10 @@ pub fn observe_triple(
     if let Some(hit) = take_observe() {
         return hit;
     }
-    observe_seat(server, pane, meta_dir).map(|(triple, _)| triple)
-}
-
-/// [`observe_triple`] without the test queue, and with the pane's own readings
-/// of the SAME query: its `@ae_slot`, session name and agent.
-///
-/// # Errors
-///
-/// [`CorrelationGap`] naming which leg failed.
-pub(crate) fn observe_seat(
-    server: &ServerId,
-    pane: &str,
-    meta_dir: &Path,
-) -> Result<(IdentityTriple, crate::tmux::ObservedViewer), CorrelationGap> {
     let Some(observed) = transport::observe_viewer(server, pane) else {
         return Err(CorrelationGap::Unreadable);
     };
-    let triple = triple_from_viewer(&observed, pane, meta_dir)?;
-    Ok((triple, observed))
-}
-
-/// The pane id and server of the calling process, when both markers name one:
-/// the pair [`observe_caller`] observes. A caller outside tmux, a partial pair
-/// and a marker that names no absolute socket give `None`.
-pub(crate) fn caller_pane_server() -> Option<(String, ServerId)> {
-    classify_caller(
-        crate::doors::calling_pane_id(),
-        crate::doors::caller_server_reading(),
-    )
-    .ok()
+    triple_from_viewer(&observed, pane, meta_dir)
 }
 
 /// Observe the calling pane on the caller's server against the helper directory.

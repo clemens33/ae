@@ -32,6 +32,7 @@ use crate::json::Value;
 use crate::requests::Viewer;
 use crate::store;
 use crate::time::Timestamp;
+use crate::tmux::ObservedViewer;
 use crate::tracked;
 
 /// Maximum persisted decision/blocker reason length in characters.
@@ -696,21 +697,82 @@ pub fn event_body_of(
 /// The member that names the launch that made a declaration.
 const LAUNCH_MEMBER: &str = "actor_launch_id";
 
+/// What the meta of a session records of one seat, read in ONE read: the
+/// server it names, the seat's agent name and its launch id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Recorded {
+    server: ServerId,
+    name: String,
+    launch: String,
+}
+
+/// The recorded facts of the seat in `slot`, or `None` when the meta is
+/// unreadable or its roster is doubtful, names no one positive server, has no
+/// roster entry for the slot, or has no usable launch id row for it.
+fn recorded_seat(dir: &Path, slot: &str) -> Option<Recorded> {
+    let bytes = crate::meta::read_bytes(dir).ok()?;
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+    if meta.anomalies().iter().any(crate::roster::roster_doubting) {
+        return None;
+    }
+    let crate::meta::ServerSelector::Positive(selector) = meta.server_selector() else {
+        return None;
+    };
+    Some(Recorded {
+        server: ServerId::Selected(selector),
+        name: meta
+            .roster()
+            .iter()
+            .find(|entry| entry.slot == slot)?
+            .name
+            .clone(),
+        launch: meta.launch_id(slot)?.to_owned(),
+    })
+}
+
+/// The pane and server the calling process stands in, when both markers name
+/// one; a caller outside tmux, a partial pair and a marker that names no
+/// absolute socket give `None`.
+fn caller_pane_server() -> Option<(String, ServerId)> {
+    match (
+        crate::doors::calling_pane_id(),
+        crate::doors::caller_server_reading(),
+    ) {
+        (Some(pane), crate::doors::CallerServer::Resolved(server)) => Some((pane, server)),
+        _ => None,
+    }
+}
+
+/// One query of `pane` on `server`: the identity triple correlated with the
+/// meta in `dir`, and the pane's own readings of the SAME query.
+fn observe_seat(
+    server: &ServerId,
+    pane: &str,
+    dir: &Path,
+) -> Result<(tracked::IdentityTriple, ObservedViewer), tracked::CorrelationGap> {
+    let observed = crate::transport::observe_viewer(server, pane)
+        .ok_or(tracked::CorrelationGap::Unreadable)?;
+    let triple = tracked::triple_from_viewer(&observed, pane, dir)?;
+    Ok((triple, observed))
+}
+
 /// The launch id a declaration of `viewer` may name, from one coherent
 /// observation of the caller made where the process stands now.
 fn caller_launch(dir: &Path, viewer: &Viewer) -> Option<String> {
-    let (pane, server) = tracked::caller_pane_server()?;
+    let (pane, server) = caller_pane_server()?;
     caller_launch_in(dir, viewer, (&server, &pane))
 }
 
 /// [`caller_launch`] for a caller seen in `pane` on `server`.
 ///
-/// The seat's launch id is PINNED first, then the pane is observed on the
-/// caller's own server (its uuid must be the meta's), the id is read again and
-/// the pane observed once more: a reseat that publishes a successor between
-/// the reads moves the id, and a declaration is never attributed to a launch it
-/// was not read under. The same pane must then read identically from the
-/// server the meta records, and every sighting must show the caller's slot.
+/// What the meta records of the seat (server, agent name, launch id) is PINNED
+/// first. The pane is then observed on the caller's own server, the record is
+/// read again and the pane observed once more, and the pane is observed on the
+/// server the meta records: a reseat, a rename or a re-record that lands
+/// during the cut changes the record, and a declaration is never attributed to
+/// a seat it was not read under. Every sighting must show the caller's slot,
+/// agent and session, and the caller's server and the recorded one must have
+/// seen one pane incarnation.
 fn caller_launch_in(
     dir: &Path,
     viewer: &Viewer,
@@ -720,57 +782,50 @@ fn caller_launch_in(
     if viewer.slot.is_empty() || viewer.session != own {
         return None;
     }
-    let recorded = recorded_server(dir)?;
-    let pinned = launch_row(dir, &viewer.slot)?;
-    let slots = RefCell::new(Vec::new());
+    let pinned = recorded_seat(dir, &viewer.slot)?;
+    let sightings = RefCell::new(Vec::new());
     let observe = || -> Result<tracked::IdentityTriple, tracked::CorrelationGap> {
-        let (triple, sighting) = tracked::observe_seat(server, pane, dir)?;
-        slots.borrow_mut().push(sighting.slot);
+        let (triple, sighting) = observe_seat(server, pane, dir)?;
+        sightings.borrow_mut().push(sighting);
         Ok(triple)
     };
-    let (reread, outcome) = tracked::across_cut_with(observe, || launch_row(dir, &viewer.slot));
+    let (reread, outcome) = tracked::across_cut_with(observe, || recorded_seat(dir, &viewer.slot));
     let tracked::CorrelationOutcome::Correlated(seen) = outcome else {
         return None;
     };
-    let on_recorded = tracked::observe_triple(&recorded, pane, dir).ok()?;
-    let sightings = slots.into_inner();
+    let (on_recorded, sighting) = observe_seat(&pinned.server, pane, dir).ok()?;
+    let mut sightings = sightings.into_inner();
+    sightings.push(sighting);
     vouch(
-        (pinned.as_str(), reread.as_deref()),
-        (viewer.slot.as_str(), sightings.as_slice()),
+        (&pinned, reread.as_ref()),
+        (viewer, own),
+        &sightings,
         (&seen, &on_recorded),
     )
 }
 
-/// The launch id a coherent observation vouches for: the pinned id when the
-/// re-read agrees, every sighting of the pane shows the caller's slot, and the
-/// caller's server and the recorded server saw one pane incarnation.
+/// The launch id a coherent observation vouches for: the pinned record when
+/// the re-read is the same record and names the very actor that writes the
+/// declaration, every sighting of the pane shows the caller's slot, agent and
+/// session, and the caller's server and the recorded server saw one pane
+/// incarnation.
 fn vouch(
-    (pinned, reread): (&str, Option<&str>),
-    (slot, sightings): (&str, &[Option<String>]),
+    (pinned, reread): (&Recorded, Option<&Recorded>),
+    (viewer, own): (&Viewer, &str),
+    sightings: &[ObservedViewer],
     (on_callers_server, on_recorded_server): (&tracked::IdentityTriple, &tracked::IdentityTriple),
 ) -> Option<String> {
-    (reread == Some(pinned)
+    let shows_caller = |seen: &ObservedViewer| {
+        seen.slot.as_deref() == Some(viewer.slot.as_str())
+            && seen.agent.as_deref() == Some(viewer.display.as_str())
+            && seen.session.as_deref() == Some(own)
+    };
+    (pinned.name == viewer.display
+        && reread == Some(pinned)
         && !sightings.is_empty()
-        && sightings.iter().all(|seen| seen.as_deref() == Some(slot))
+        && sightings.iter().all(shows_caller)
         && on_callers_server == on_recorded_server)
-        .then(|| pinned.to_owned())
-}
-
-/// The `launch_id.<slot>` row of the meta in `dir`: one usable value, or none.
-fn launch_row(dir: &Path, slot: &str) -> Option<String> {
-    let bytes = crate::meta::read_bytes(dir).ok()?;
-    crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes))
-        .launch_id(slot)
-        .map(str::to_owned)
-}
-
-/// The server the meta in `dir` records, when it names exactly one.
-fn recorded_server(dir: &Path) -> Option<ServerId> {
-    let bytes = crate::meta::read_bytes(dir).ok()?;
-    match crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes)).server_selector() {
-        crate::meta::ServerSelector::Positive(selector) => Some(ServerId::Selected(selector)),
-        _ => None,
-    }
+        .then(|| pinned.launch.clone())
 }
 
 /// The absolute deadline of a `working --until` declaration made at `ts`.
@@ -908,13 +963,14 @@ mod quietwork_spec;
 )]
 mod tests {
     use super::{
-        CHAT_SUMMARY_CAP, Command, Declaration, Failure, Latest, REASON_MAX, REASON_MIN,
-        SPAWNED_WAITING_USER, USAGE, Usage, declare, event_body, event_body_of, event_line,
-        is_spawned_slot, latest, latest_for_all, parse, read, read_line, summary_for, summary_of,
-        until_duration,
+        CHAT_SUMMARY_CAP, Command, Declaration, Failure, Latest, REASON_MAX, REASON_MIN, Recorded,
+        SPAWNED_WAITING_USER, ServerId, USAGE, Usage, caller_launch_in, declare, declare_with,
+        event_body, event_body_of, event_line, is_spawned_slot, latest, latest_for_all, parse,
+        read, read_line, summary_for, summary_of, until_duration, vouch,
     };
     use crate::requests::Viewer;
     use crate::time::Timestamp;
+    use crate::tmux::ObservedViewer;
     use std::path::{Path, PathBuf};
 
     fn words(items: &[&str]) -> Vec<String> {
@@ -1379,39 +1435,97 @@ mod tests {
         }
     }
 
-    /// The witness is the id pinned BEFORE the observations, and only when the
-    /// re-read after them is that same id: a reseat that publishes its
-    /// successor in between moves the id and names nothing, whatever else
-    /// holds. A pane that shows another slot in any sighting, or that the
-    /// recorded server sees differently, names nothing either.
+    fn sighting(slot: &str, agent: &str, session: &str) -> ObservedViewer {
+        ObservedViewer {
+            slot: Some(slot.to_owned()),
+            session: Some(session.to_owned()),
+            agent: Some(agent.to_owned()),
+            session_uuid: crate::tmux::OptionReading::Vacant,
+            socket_path: None,
+        }
+    }
+
+    fn recorded(name: &str, launch: &str) -> Recorded {
+        Recorded {
+            server: ServerId::Selected(crate::meta::Selector::Name("ae".to_owned())),
+            name: name.to_owned(),
+            launch: launch.to_owned(),
+        }
+    }
+
+    /// The witness is the record pinned BEFORE the observations, and only when
+    /// the re-read after them is that same record: a reseat that publishes its
+    /// successor in between, or a rename or a re-record of the server, moves
+    /// it and names nothing, whatever else holds. A record whose agent is not
+    /// the actor that writes, a pane that shows another slot, agent or session
+    /// in any sighting, and a pane the recorded server sees differently name
+    /// nothing either.
     #[test]
     fn a_launch_is_vouched_for_only_by_one_coherent_observation() {
         let here = triple("/tmp/a", "%1", "u");
-        let sightings = vec![Some("main".to_owned()), Some("main".to_owned())];
-        let vouched = |pinned: &str, reread: Option<&str>, slots: &[Option<String>], seen: &_| {
-            vouch((pinned, reread), ("main", slots), (&here, seen))
+        let me = lead();
+        let mine = || {
+            vec![
+                sighting("main", "cl:lead", "s"),
+                sighting("main", "cl:lead", "s"),
+            ]
+        };
+        let pin = recorded("cl:lead", "tok-1");
+        let vouched = |pinned: &Recorded,
+                       reread: Option<&Recorded>,
+                       seen: &[ObservedViewer],
+                       other: &crate::tracked::IdentityTriple| {
+            vouch((pinned, reread), (&me, "s"), seen, (&here, other))
         };
         assert_eq!(
-            vouched("tok-1", Some("tok-1"), &sightings, &here),
+            vouched(&pin, Some(&pin), &mine(), &here),
             Some("tok-1".to_owned()),
             "the positive control"
         );
-        // The changed-launch seam: the successor published during the cut.
-        assert_eq!(vouched("tok-1", Some("tok-2"), &sightings, &here), None);
-        assert_eq!(vouched("tok-1", None, &sightings, &here), None);
-        // A sighting of another slot, of no slot, or none at all.
-        let moved = vec![Some("main".to_owned()), Some("worker.0".to_owned())];
-        assert_eq!(vouched("tok-1", Some("tok-1"), &moved, &here), None);
-        let vacant = vec![Some("main".to_owned()), None];
-        assert_eq!(vouched("tok-1", Some("tok-1"), &vacant, &here), None);
-        assert_eq!(vouched("tok-1", Some("tok-1"), &[], &here), None);
+        // The changed-record seam: a successor, a rename or another server
+        // published during the cut.
+        assert_eq!(
+            vouched(&pin, Some(&recorded("cl:lead", "tok-2")), &mine(), &here),
+            None
+        );
+        assert_eq!(
+            vouched(&pin, Some(&recorded("cl:other", "tok-1")), &mine(), &here),
+            None
+        );
+        let mut moved = recorded("cl:lead", "tok-1");
+        moved.server = ServerId::Selected(crate::meta::Selector::Name("elsewhere".to_owned()));
+        assert_eq!(vouched(&pin, Some(&moved), &mine(), &here), None);
+        assert_eq!(vouched(&pin, None, &mine(), &here), None);
+        // The recorded roster names another agent than the actor that writes.
+        let other = recorded("cl:other", "tok-1");
+        assert_eq!(vouched(&other, Some(&other), &mine(), &here), None);
+        // A sighting of another slot, agent or session, of none, or none at all.
+        for (tag, seen) in [
+            ("slot", sighting("worker.0", "cl:lead", "s")),
+            ("agent", sighting("main", "cl:other", "s")),
+            ("session", sighting("main", "cl:lead", "elsewhere")),
+        ] {
+            for at in 0..2 {
+                let mut sightings = mine();
+                sightings[at] = seen.clone();
+                assert_eq!(
+                    vouched(&pin, Some(&pin), &sightings, &here),
+                    None,
+                    "{tag} {at}"
+                );
+            }
+        }
+        let mut vacant = mine();
+        vacant[1].agent = None;
+        assert_eq!(vouched(&pin, Some(&pin), &vacant, &here), None);
+        assert_eq!(vouched(&pin, Some(&pin), &[], &here), None);
         // The recorded server saw another incarnation of the pane.
         for other in [
             triple("/tmp/b", "%1", "u"),
             triple("/tmp/a", "%2", "u"),
             triple("/tmp/a", "%1", "v"),
         ] {
-            assert_eq!(vouched("tok-1", Some("tok-1"), &sightings, &other), None);
+            assert_eq!(vouched(&pin, Some(&pin), &mine(), &other), None);
         }
     }
 
@@ -1419,8 +1533,10 @@ mod tests {
     const OTHER: &str = "0199c0de-2222-4222-8222-222222222222";
 
     /// A real private server with the session `current`, whose lead pane is
-    /// stamped as the seat `main`, and the session directory `current` whose
-    /// meta records that server, that uuid and `rows`.
+    /// stamped as the seat `main` named `lead`, and the session directory
+    /// `current` whose meta records that server, that uuid, the seats `main`
+    /// (`lead`, launch `tok-1`) and `worker.0` (`colead`, launch `tok-2`),
+    /// plus `rows`.
     struct Seat {
         rig: crate::transport::quietwd_spec::Rig,
         dir: PathBuf,
@@ -1430,6 +1546,7 @@ mod tests {
         let rig = crate::transport::quietwd_spec::Rig::new(tag);
         rig.must(&["set-option", "-t", "=current:", "@ae_session_uuid", UUID]);
         rig.must(&["set-option", "-p", "-t", &rig.pane, "@ae_slot", "main"]);
+        rig.must(&["set-option", "-p", "-t", &rig.pane, "@ae_agent", "lead"]);
         let dir = rig.path("current");
         std::fs::create_dir_all(&dir).unwrap();
         let crate::inventory::ServerId::Selected(crate::meta::Selector::Socket(socket)) =
@@ -1440,7 +1557,7 @@ mod tests {
         std::fs::write(
             dir.join("meta"),
             format!(
-                "schema=2\nsession=current\nsession_id={UUID}\ntmux_server_kind=socket\ntmux_server={}\nseat.main=lead\n{rows}",
+                "schema=2\nsession=current\nsession_id={UUID}\ntmux_server_kind=socket\ntmux_server={}\n{rows}",
                 socket.display()
             ),
         )
@@ -1448,36 +1565,80 @@ mod tests {
         Seat { rig, dir }
     }
 
-    fn named(slot: &str, session: &str) -> Viewer {
+    const SEATS: &str =
+        "seat.main=lead\nlaunch_id.main=tok-1\nseat.worker.0=colead\nlaunch_id.worker.0=tok-2\n";
+
+    fn named(slot: &str, agent: &str, session: &str) -> Viewer {
         Viewer {
             slot: slot.to_owned(),
             session: session.to_owned(),
-            display: "lead".to_owned(),
+            display: agent.to_owned(),
             session_id: String::new(),
         }
     }
 
     /// The launch of a seat is named only when the caller's pane carries the
-    /// meta's session uuid, the caller's slot, and is the same pane on the
-    /// server the meta records. A same-name caller on another server (with the
-    /// uuid copied or without it), a stale uuid, a wrong slot or session name
-    /// and a launch row that is missing, empty, doubled, oversized or damaged
-    /// name nothing; the matching seat is the control.
+    /// meta's session uuid, the caller's slot, session and agent name, the
+    /// meta's roster names that agent in that slot with a usable launch row,
+    /// and the pane is the same pane on the server the meta records. A
+    /// same-name caller on another server (with the uuid copied or without it),
+    /// a stale uuid, a wrong slot, agent or session name, a roster that does
+    /// not name the actor, and a launch row that is missing, empty, doubled,
+    /// oversized or damaged name nothing; the matching seat is the control.
     #[test]
-    fn the_launch_is_named_only_for_the_seat_the_uuid_the_slot_and_the_recorded_server_prove() {
-        let rows = "launch_id.main=tok-1\n";
-        let live = seat("state-launch-seat", rows);
+    fn the_launch_is_named_only_for_the_seat_the_uuid_the_roster_and_the_recorded_server_prove() {
+        let live = seat("state-launch-seat", SEATS);
         let (server, pane) = (&live.rig.server, live.rig.pane.as_str());
         let call = |viewer: &Viewer| caller_launch_in(&live.dir, viewer, (server, pane));
         assert_eq!(
-            call(&named("main", "current")),
+            call(&named("main", "lead", "current")),
             Some("tok-1".to_owned()),
             "the matching seat is the control"
         );
-        // The wrong slot, and the wrong session name.
-        assert_eq!(call(&named("worker.0", "current")), None);
-        assert_eq!(call(&named("", "current")), None);
-        assert_eq!(call(&named("main", "elsewhere")), None);
+        // The wrong agent, session name and slot (a slot the roster holds).
+        assert_eq!(call(&named("main", "colead", "current")), None, "the actor");
+        assert_eq!(
+            call(&named("main", "lead", "elsewhere")),
+            None,
+            "the session"
+        );
+        assert_eq!(call(&named("", "lead", "current")), None, "no slot");
+        assert_eq!(
+            call(&named("worker.0", "colead", "current")),
+            None,
+            "the pane is main"
+        );
+        // The pane re-stamped to another seat: the slot and the agent are each
+        // the one leg that fails, and the second seat is the control.
+        live.rig
+            .must(&["set-option", "-p", "-t", pane, "@ae_slot", "worker.0"]);
+        assert_eq!(call(&named("main", "lead", "current")), None, "the slot");
+        assert_eq!(
+            call(&named("worker.0", "colead", "current")),
+            None,
+            "the agent"
+        );
+        live.rig
+            .must(&["set-option", "-p", "-t", pane, "@ae_agent", "colead"]);
+        assert_eq!(
+            call(&named("worker.0", "colead", "current")),
+            Some("tok-2".to_owned()),
+            "the second seat is the control"
+        );
+        live.rig
+            .must(&["set-option", "-p", "-t", pane, "@ae_slot", "main"]);
+        live.rig
+            .must(&["set-option", "-p", "-t", pane, "@ae_agent", "lead"]);
+        // A changed actor stamp between the viewer and the observation.
+        live.rig
+            .must(&["set-option", "-p", "-t", pane, "@ae_agent", "someone"]);
+        assert_eq!(
+            call(&named("main", "lead", "current")),
+            None,
+            "the stamp moved"
+        );
+        live.rig
+            .must(&["set-option", "-p", "-t", pane, "@ae_agent", "lead"]);
 
         // A same-name session on ANOTHER server: its pane id may repeat, its
         // uuid may be copied from the meta or unset, and the meta still
@@ -1485,41 +1646,79 @@ mod tests {
         let twin = crate::transport::quietwd_spec::Rig::new("state-launch-twin");
         twin.must(&["set-option", "-t", "=current:", "@ae_session_uuid", UUID]);
         twin.must(&["set-option", "-p", "-t", &twin.pane, "@ae_slot", "main"]);
+        twin.must(&["set-option", "-p", "-t", &twin.pane, "@ae_agent", "lead"]);
         let foreign =
             |viewer: &Viewer| caller_launch_in(&live.dir, viewer, (&twin.server, &twin.pane));
         assert_eq!(
-            foreign(&named("main", "current")),
+            foreign(&named("main", "lead", "current")),
             None,
             "a copied uuid on another server"
         );
         twin.must(&["set-option", "-u", "-t", "=current:", "@ae_session_uuid"]);
-        assert_eq!(foreign(&named("main", "current")), None, "an unset uuid");
+        assert_eq!(
+            foreign(&named("main", "lead", "current")),
+            None,
+            "an unset uuid"
+        );
 
         // A stale uuid and an unset one on the recorded server itself.
         live.rig
             .must(&["set-option", "-t", "=current:", "@ae_session_uuid", OTHER]);
-        assert_eq!(call(&named("main", "current")), None, "another uuid");
+        assert_eq!(
+            call(&named("main", "lead", "current")),
+            None,
+            "another uuid"
+        );
         live.rig
             .must(&["set-option", "-u", "-t", "=current:", "@ae_session_uuid"]);
-        assert_eq!(call(&named("main", "current")), None, "an unset uuid");
+        assert_eq!(
+            call(&named("main", "lead", "current")),
+            None,
+            "an unset uuid"
+        );
         live.rig
             .must(&["set-option", "-t", "=current:", "@ae_session_uuid", UUID]);
-        assert_eq!(call(&named("main", "current")), Some("tok-1".to_owned()));
+        assert_eq!(
+            call(&named("main", "lead", "current")),
+            Some("tok-1".to_owned())
+        );
 
-        // The row itself: missing, empty, doubled, oversized and damaged.
+        // The record: a roster that does not name the actor or the slot, and a
+        // launch row that is missing, empty, doubled, oversized or damaged.
         let long = "x".repeat(300);
-        for (tag, row) in [
-            ("missing", String::new()),
-            ("empty", "launch_id.main=\n".to_owned()),
-            ("doubled", "launch_id.main=a\nlaunch_id.main=b\n".to_owned()),
-            ("oversized", format!("launch_id.main={long}\n")),
-            ("damaged", "launch_id.main=tok\u{fffd}\n".to_owned()),
-            ("other slot", "launch_id.worker.0=tok-2\n".to_owned()),
+        for (tag, rows) in [
+            ("no roster entry", "launch_id.main=tok-1\n".to_owned()),
+            (
+                "orphan launch row",
+                "seat.worker.0=colead\nlaunch_id.main=tok-1\n".to_owned(),
+            ),
+            (
+                "other agent",
+                "seat.main=other\nlaunch_id.main=tok-1\n".to_owned(),
+            ),
+            ("missing", "seat.main=lead\n".to_owned()),
+            ("empty", "seat.main=lead\nlaunch_id.main=\n".to_owned()),
+            (
+                "doubled",
+                "seat.main=lead\nlaunch_id.main=a\nlaunch_id.main=b\n".to_owned(),
+            ),
+            (
+                "oversized",
+                format!("seat.main=lead\nlaunch_id.main={long}\n"),
+            ),
+            (
+                "damaged",
+                "seat.main=lead\nlaunch_id.main=tok\u{fffd}\n".to_owned(),
+            ),
+            (
+                "other slot",
+                "seat.main=lead\nseat.worker.0=colead\nlaunch_id.worker.0=tok-2\n".to_owned(),
+            ),
         ] {
-            let broken = seat(&format!("state-launch-{}", tag.replace(' ', "-")), &row);
+            let broken = seat(&format!("state-launch-{}", tag.replace(' ', "-")), &rows);
             let said = caller_launch_in(
                 &broken.dir,
-                &named("main", "current"),
+                &named("main", "lead", "current"),
                 (&broken.rig.server, &broken.rig.pane),
             );
             assert_eq!(said, None, "{tag}");
