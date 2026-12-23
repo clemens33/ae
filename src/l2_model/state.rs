@@ -8,9 +8,12 @@
 //! watchdog has restarted.
 //!
 //! A declaration made by a seat of the session it is written into also names
-//! the launch that made it, as `actor_launch_id`: the seat's `launch_id.<slot>`
-//! row at the moment of the call. Both lines of a `done` carry it. A row
-//! without the member is an older declaration, and every reader judges it by
+//! the launch that made it, as `actor_launch_id`, once the caller is PROVED to
+//! be that seat: the pane's `@ae_session_uuid` is the uuid the meta records,
+//! the same pane seen from the server the meta records is the same pane, its
+//! `@ae_slot` is the caller's slot, and the seat's `launch_id.<slot>` row read
+//! before and after those observations is one value. Both lines of a `done`
+//! carry it. Anything less writes the legacy row, which every reader judges by
 //! the launch baseline as before.
 //!
 //! The no-argument READ form is here too: the newest `{`-prefixed line in the
@@ -19,14 +22,17 @@
 //! <ts>)`, or `(none declared)`. Read through [`crate::event_text`], so the
 //! reversal, the line filter and the member extraction are the ones `requests`
 //! shares.
+use std::cell::RefCell;
 use std::io;
 use std::path::Path;
 
 use crate::event_text;
+use crate::inventory::ServerId;
 use crate::json::Value;
 use crate::requests::Viewer;
 use crate::store;
 use crate::time::Timestamp;
+use crate::tracked;
 
 /// Maximum persisted decision/blocker reason length in characters.
 pub const REASON_MAX: usize = 600;
@@ -690,20 +696,81 @@ pub fn event_body_of(
 /// The member that names the launch that made a declaration.
 const LAUNCH_MEMBER: &str = "actor_launch_id";
 
-/// The launch id of the seat that calls: its `launch_id.<slot>` row in the
-/// session the declaration is written into, and only when the caller is a seat
-/// of that very session. A caller of another session, a caller with no slot, a
-/// meta that does not read and a row that is empty, duplicated or malformed
-/// name no launch, so the declaration is judged by the launch baseline.
+/// The launch id a declaration of `viewer` may name, from one coherent
+/// observation of the caller made where the process stands now.
 fn caller_launch(dir: &Path, viewer: &Viewer) -> Option<String> {
+    let (pane, server) = tracked::caller_pane_server()?;
+    caller_launch_in(dir, viewer, (&server, &pane))
+}
+
+/// [`caller_launch`] for a caller seen in `pane` on `server`.
+///
+/// The seat's launch id is PINNED first, then the pane is observed on the
+/// caller's own server (its uuid must be the meta's), the id is read again and
+/// the pane observed once more: a reseat that publishes a successor between
+/// the reads moves the id, and a declaration is never attributed to a launch it
+/// was not read under. The same pane must then read identically from the
+/// server the meta records, and every sighting must show the caller's slot.
+fn caller_launch_in(
+    dir: &Path,
+    viewer: &Viewer,
+    (server, pane): (&ServerId, &str),
+) -> Option<String> {
     let own = dir.file_name().and_then(|name| name.to_str())?;
     if viewer.slot.is_empty() || viewer.session != own {
         return None;
     }
+    let recorded = recorded_server(dir)?;
+    let pinned = launch_row(dir, &viewer.slot)?;
+    let slots = RefCell::new(Vec::new());
+    let observe = || -> Result<tracked::IdentityTriple, tracked::CorrelationGap> {
+        let (triple, sighting) = tracked::observe_seat(server, pane, dir)?;
+        slots.borrow_mut().push(sighting.slot);
+        Ok(triple)
+    };
+    let (reread, outcome) = tracked::across_cut_with(observe, || launch_row(dir, &viewer.slot));
+    let tracked::CorrelationOutcome::Correlated(seen) = outcome else {
+        return None;
+    };
+    let on_recorded = tracked::observe_triple(&recorded, pane, dir).ok()?;
+    let sightings = slots.into_inner();
+    vouch(
+        (pinned.as_str(), reread.as_deref()),
+        (viewer.slot.as_str(), sightings.as_slice()),
+        (&seen, &on_recorded),
+    )
+}
+
+/// The launch id a coherent observation vouches for: the pinned id when the
+/// re-read agrees, every sighting of the pane shows the caller's slot, and the
+/// caller's server and the recorded server saw one pane incarnation.
+fn vouch(
+    (pinned, reread): (&str, Option<&str>),
+    (slot, sightings): (&str, &[Option<String>]),
+    (on_callers_server, on_recorded_server): (&tracked::IdentityTriple, &tracked::IdentityTriple),
+) -> Option<String> {
+    (reread == Some(pinned)
+        && !sightings.is_empty()
+        && sightings.iter().all(|seen| seen.as_deref() == Some(slot))
+        && on_callers_server == on_recorded_server)
+        .then(|| pinned.to_owned())
+}
+
+/// The `launch_id.<slot>` row of the meta in `dir`: one usable value, or none.
+fn launch_row(dir: &Path, slot: &str) -> Option<String> {
     let bytes = crate::meta::read_bytes(dir).ok()?;
     crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes))
-        .launch_id(&viewer.slot)
+        .launch_id(slot)
         .map(str::to_owned)
+}
+
+/// The server the meta in `dir` records, when it names exactly one.
+fn recorded_server(dir: &Path) -> Option<ServerId> {
+    let bytes = crate::meta::read_bytes(dir).ok()?;
+    match crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes)).server_selector() {
+        crate::meta::ServerSelector::Positive(selector) => Some(ServerId::Selected(selector)),
+        _ => None,
+    }
 }
 
 /// The absolute deadline of a `working --until` declaration made at `ts`.
@@ -788,11 +855,30 @@ pub fn declare(
     if !viewer.is_known() {
         return Err(Failure::NoIdentity);
     }
+    let launch = caller_launch(dir, viewer);
+    declare_with(dir, viewer, declaration, now, launch.as_deref())
+}
+
+/// [`declare`] naming `launch`, the id a coherent observation of the caller
+/// vouched for, on every line it writes.
+///
+/// # Errors
+///
+/// As [`declare`].
+fn declare_with(
+    dir: &Path,
+    viewer: &Viewer,
+    declaration: &Declaration,
+    now: Timestamp,
+    launch: Option<&str>,
+) -> Result<String, Failure> {
+    if !viewer.is_known() {
+        return Err(Failure::NoIdentity);
+    }
     if declaration.value == "waiting-user" && is_spawned_slot(&viewer.slot) {
         return Err(Failure::SpawnedWaitingUser);
     }
-    let launch = caller_launch(dir, viewer);
-    let body = event_body_of(now, &viewer.display, declaration, launch.as_deref());
+    let body = event_body_of(now, &viewer.display, declaration, launch);
     match store::open(dir).append_event(&body) {
         Ok(()) => {}
         Err(store::Error::Lock(path, why)) => return Err(Failure::Lock(path, why)),
@@ -1208,21 +1294,23 @@ mod tests {
         assert_eq!(event_body(ts, "cl:lead", &working).lines().count(), 1);
     }
 
-    /// The journal lines one declaration of `viewer` writes into a session
-    /// directory named `s` whose meta is `meta` (no meta file when `None`).
-    fn declared_lines(tag: &str, meta: Option<&str>, viewer: &Viewer, value: &str) -> Vec<String> {
-        let dir = scratch(tag).join("s");
-        std::fs::create_dir_all(&dir).unwrap();
-        if let Some(rows) = meta {
-            std::fs::write(dir.join("meta"), rows).unwrap();
-        }
+    /// The journal lines one declaration of `viewer` writes when it is given
+    /// `launch` to name.
+    fn declared_lines(
+        tag: &str,
+        launch: Option<&str>,
+        viewer: &Viewer,
+        value: &str,
+    ) -> Vec<String> {
+        let dir = scratch(tag);
         let decl = Declaration {
             value: value.to_owned(),
             reason: "x".repeat(REASON_MIN),
             on: None,
             until_secs: None,
         };
-        declare(&dir, viewer, &decl, Timestamp::now()).expect("the declaration is written");
+        declare_with(&dir, viewer, &decl, Timestamp::now(), launch)
+            .expect("the declaration is written");
         std::fs::read_to_string(dir.join(crate::store::EVENTS))
             .unwrap()
             .lines()
@@ -1237,56 +1325,22 @@ mod tests {
     }
 
     #[test]
-    fn a_declaration_names_the_launch_of_the_seat_that_made_it() {
-        use crate::events::RoutingMember::Value;
-        let meta = "seat.main=lead\nlaunch_id.main=tok-1\nseat.worker.0=colead\nlaunch_id.worker.0=tok-2\n";
+    fn a_declaration_names_the_launch_it_is_given_on_every_line() {
+        use crate::events::RoutingMember::{Absent, Value};
         // Both lines of a `done` carry it: the bare `done` line is the newest
         // declaration a reader finds.
-        let lines = declared_lines("named", Some(meta), &worker(), "done");
+        let lines = declared_lines("named", Some("tok-2"), &worker(), "done");
         assert_eq!(lines.len(), 2, "{lines:?}");
         for line in &lines {
             assert_eq!(launch_of(line), Value("tok-2".to_owned()), "{line}");
         }
-        let lines = declared_lines("named-lead", Some(meta), &lead(), "working");
+        let lines = declared_lines("named-working", Some("tok-1"), &lead(), "working");
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(launch_of(&lines[0]), Value("tok-1".to_owned()));
-    }
-
-    #[test]
-    fn a_declaration_without_a_provable_launch_names_none() {
-        use crate::events::RoutingMember::Absent;
-        let other = Viewer {
-            session: "elsewhere".to_owned(),
-            display: "@elsewhere:lead".to_owned(),
-            ..lead()
-        };
-        let slotless = Viewer {
-            slot: String::new(),
-            ..lead()
-        };
-        let own = lead();
-        let good = "seat.main=lead\nlaunch_id.main=tok-1\n";
-        let cases: [(&str, Option<&str>, &Viewer); 7] = [
-            ("foreign", Some(good), &other),
-            ("slotless", Some(good), &slotless),
-            ("nometa", None, &own),
-            ("norow", Some("seat.main=lead\n"), &own),
-            ("empty", Some("seat.main=lead\nlaunch_id.main=\n"), &lead()),
-            (
-                "twice",
-                Some("seat.main=lead\nlaunch_id.main=a\nlaunch_id.main=b\n"),
-                &lead(),
-            ),
-            (
-                "otherseat",
-                Some("seat.main=lead\nlaunch_id.worker.0=tok-2\n"),
-                &lead(),
-            ),
-        ];
-        for (tag, meta, viewer) in cases {
-            for line in declared_lines(tag, meta, viewer, "done") {
-                assert_eq!(launch_of(&line), Absent, "{tag}: {line}");
-                assert!(!line.contains("actor_launch_id"), "{tag}: {line}");
+        for given in [None, Some("")] {
+            for line in declared_lines("unnamed", given, &lead(), "done") {
+                assert_eq!(launch_of(&line), Absent, "{line}");
+                assert!(!line.contains("actor_launch_id"), "{line}");
             }
         }
     }
@@ -1314,6 +1368,161 @@ mod tests {
                 assert_eq!(line, format!("{head},\"actor_launch_id\":\"tok\"}}"));
             }
             assert_eq!(plain.lines().count(), named.lines().count());
+        }
+    }
+
+    fn triple(server: &str, pane: &str, uuid: &str) -> crate::tracked::IdentityTriple {
+        crate::tracked::IdentityTriple {
+            server: server.to_owned(),
+            pane: pane.to_owned(),
+            session_uuid: uuid.to_owned(),
+        }
+    }
+
+    /// The witness is the id pinned BEFORE the observations, and only when the
+    /// re-read after them is that same id: a reseat that publishes its
+    /// successor in between moves the id and names nothing, whatever else
+    /// holds. A pane that shows another slot in any sighting, or that the
+    /// recorded server sees differently, names nothing either.
+    #[test]
+    fn a_launch_is_vouched_for_only_by_one_coherent_observation() {
+        let here = triple("/tmp/a", "%1", "u");
+        let sightings = vec![Some("main".to_owned()), Some("main".to_owned())];
+        let vouched = |pinned: &str, reread: Option<&str>, slots: &[Option<String>], seen: &_| {
+            vouch((pinned, reread), ("main", slots), (&here, seen))
+        };
+        assert_eq!(
+            vouched("tok-1", Some("tok-1"), &sightings, &here),
+            Some("tok-1".to_owned()),
+            "the positive control"
+        );
+        // The changed-launch seam: the successor published during the cut.
+        assert_eq!(vouched("tok-1", Some("tok-2"), &sightings, &here), None);
+        assert_eq!(vouched("tok-1", None, &sightings, &here), None);
+        // A sighting of another slot, of no slot, or none at all.
+        let moved = vec![Some("main".to_owned()), Some("worker.0".to_owned())];
+        assert_eq!(vouched("tok-1", Some("tok-1"), &moved, &here), None);
+        let vacant = vec![Some("main".to_owned()), None];
+        assert_eq!(vouched("tok-1", Some("tok-1"), &vacant, &here), None);
+        assert_eq!(vouched("tok-1", Some("tok-1"), &[], &here), None);
+        // The recorded server saw another incarnation of the pane.
+        for other in [
+            triple("/tmp/b", "%1", "u"),
+            triple("/tmp/a", "%2", "u"),
+            triple("/tmp/a", "%1", "v"),
+        ] {
+            assert_eq!(vouched("tok-1", Some("tok-1"), &sightings, &other), None);
+        }
+    }
+
+    const UUID: &str = "0199c0de-1111-4111-8111-111111111111";
+    const OTHER: &str = "0199c0de-2222-4222-8222-222222222222";
+
+    /// A real private server with the session `current`, whose lead pane is
+    /// stamped as the seat `main`, and the session directory `current` whose
+    /// meta records that server, that uuid and `rows`.
+    struct Seat {
+        rig: crate::transport::quietwd_spec::Rig,
+        dir: PathBuf,
+    }
+
+    fn seat(tag: &str, rows: &str) -> Seat {
+        let rig = crate::transport::quietwd_spec::Rig::new(tag);
+        rig.must(&["set-option", "-t", "=current:", "@ae_session_uuid", UUID]);
+        rig.must(&["set-option", "-p", "-t", &rig.pane, "@ae_slot", "main"]);
+        let dir = rig.path("current");
+        std::fs::create_dir_all(&dir).unwrap();
+        let crate::inventory::ServerId::Selected(crate::meta::Selector::Socket(socket)) =
+            &rig.server
+        else {
+            panic!("the rig addresses its server by socket");
+        };
+        std::fs::write(
+            dir.join("meta"),
+            format!(
+                "schema=2\nsession=current\nsession_id={UUID}\ntmux_server_kind=socket\ntmux_server={}\nseat.main=lead\n{rows}",
+                socket.display()
+            ),
+        )
+        .unwrap();
+        Seat { rig, dir }
+    }
+
+    fn named(slot: &str, session: &str) -> Viewer {
+        Viewer {
+            slot: slot.to_owned(),
+            session: session.to_owned(),
+            display: "lead".to_owned(),
+            session_id: String::new(),
+        }
+    }
+
+    /// The launch of a seat is named only when the caller's pane carries the
+    /// meta's session uuid, the caller's slot, and is the same pane on the
+    /// server the meta records. A same-name caller on another server (with the
+    /// uuid copied or without it), a stale uuid, a wrong slot or session name
+    /// and a launch row that is missing, empty, doubled, oversized or damaged
+    /// name nothing; the matching seat is the control.
+    #[test]
+    fn the_launch_is_named_only_for_the_seat_the_uuid_the_slot_and_the_recorded_server_prove() {
+        let rows = "launch_id.main=tok-1\n";
+        let live = seat("state-launch-seat", rows);
+        let (server, pane) = (&live.rig.server, live.rig.pane.as_str());
+        let call = |viewer: &Viewer| caller_launch_in(&live.dir, viewer, (server, pane));
+        assert_eq!(
+            call(&named("main", "current")),
+            Some("tok-1".to_owned()),
+            "the matching seat is the control"
+        );
+        // The wrong slot, and the wrong session name.
+        assert_eq!(call(&named("worker.0", "current")), None);
+        assert_eq!(call(&named("", "current")), None);
+        assert_eq!(call(&named("main", "elsewhere")), None);
+
+        // A same-name session on ANOTHER server: its pane id may repeat, its
+        // uuid may be copied from the meta or unset, and the meta still
+        // records the first server.
+        let twin = crate::transport::quietwd_spec::Rig::new("state-launch-twin");
+        twin.must(&["set-option", "-t", "=current:", "@ae_session_uuid", UUID]);
+        twin.must(&["set-option", "-p", "-t", &twin.pane, "@ae_slot", "main"]);
+        let foreign =
+            |viewer: &Viewer| caller_launch_in(&live.dir, viewer, (&twin.server, &twin.pane));
+        assert_eq!(
+            foreign(&named("main", "current")),
+            None,
+            "a copied uuid on another server"
+        );
+        twin.must(&["set-option", "-u", "-t", "=current:", "@ae_session_uuid"]);
+        assert_eq!(foreign(&named("main", "current")), None, "an unset uuid");
+
+        // A stale uuid and an unset one on the recorded server itself.
+        live.rig
+            .must(&["set-option", "-t", "=current:", "@ae_session_uuid", OTHER]);
+        assert_eq!(call(&named("main", "current")), None, "another uuid");
+        live.rig
+            .must(&["set-option", "-u", "-t", "=current:", "@ae_session_uuid"]);
+        assert_eq!(call(&named("main", "current")), None, "an unset uuid");
+        live.rig
+            .must(&["set-option", "-t", "=current:", "@ae_session_uuid", UUID]);
+        assert_eq!(call(&named("main", "current")), Some("tok-1".to_owned()));
+
+        // The row itself: missing, empty, doubled, oversized and damaged.
+        let long = "x".repeat(300);
+        for (tag, row) in [
+            ("missing", String::new()),
+            ("empty", "launch_id.main=\n".to_owned()),
+            ("doubled", "launch_id.main=a\nlaunch_id.main=b\n".to_owned()),
+            ("oversized", format!("launch_id.main={long}\n")),
+            ("damaged", "launch_id.main=tok\u{fffd}\n".to_owned()),
+            ("other slot", "launch_id.worker.0=tok-2\n".to_owned()),
+        ] {
+            let broken = seat(&format!("state-launch-{}", tag.replace(' ', "-")), &row);
+            let said = caller_launch_in(
+                &broken.dir,
+                &named("main", "current"),
+                (&broken.rig.server, &broken.rig.pane),
+            );
+            assert_eq!(said, None, "{tag}");
         }
     }
 
