@@ -5,7 +5,8 @@ use super::*;
 /// Hold what `ae refresh` holds for a whole run.
 fn hold(rig: &Rig, session: &str) -> std::fs::File {
     let lock = rig.dir(session).join(".watchdog.start.lock");
-    ae::store::lock(&lock, std::time::Duration::ZERO).expect("nobody else starts a watchdog")
+    ae::store::lock(&lock, std::time::Duration::ZERO)
+        .unwrap_or_else(|why| panic!("nobody else starts a watchdog: {why}"))
 }
 
 fn runs(rig: &Rig, session: &str) -> bool {
