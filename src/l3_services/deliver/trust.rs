@@ -232,11 +232,13 @@ fn read(seat: &Seat<'_>) -> Frame {
 }
 
 /// The seat an allow-listed account-consent answer is for, and the facts the
-/// move proved before it: the client names (never an account identity) and
-/// the start the answer is bound to.
+/// move proved before it: the client names (never an account identity), the
+/// conversation the move carried, and the session the start is bound to.
 pub(crate) struct CopySeat<'a> {
     pub(crate) dir: &'a std::path::Path,
     pub(crate) server: &'a crate::inventory::ServerId,
+    /// The session's name, as the pane's seat stamps carry it.
+    pub(crate) session: &'a str,
     pub(crate) pane: &'a str,
     pub(crate) agent: &'a str,
     pub(crate) slot: &'a str,
@@ -245,13 +247,28 @@ pub(crate) struct CopySeat<'a> {
     /// The source and target client names the allow-list matched.
     pub(crate) from: &'a str,
     pub(crate) to: &'a str,
+    /// The conversation the move carried and resumed: the start must record it.
+    pub(crate) conversation: &'a str,
+}
+
+impl CopySeat<'_> {
+    fn trust(&self) -> Seat<'_> {
+        Seat {
+            dir: self.dir,
+            server: self.server,
+            session: self.session,
+            slot: self.slot,
+            pane: self.pane,
+            tool: self.tool,
+        }
+    }
 }
 
 /// What the allow-listed copy did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CopyAnswer {
-    /// The dialog is gone and the same start draws a steady composer on the
-    /// same conversation; the copy is journaled.
+    /// The dialog is gone and the same start draws an empty, idle composer on
+    /// the same conversation; the copy is journaled.
     Copied,
     /// No key was sent: the dialog holds for the human, for this reason.
     Held(String),
@@ -261,41 +278,40 @@ pub(crate) enum CopyAnswer {
 }
 
 /// The journal actions of the copy: the reservation, each key, the proven
-/// copy and the unproven one.
+/// copy and the unproven one. Each carries the start's reference.
 pub(crate) const COPY_RESERVED: &str = "account-copy-reserved";
 pub(crate) const COPY_KEY: &str = "account-copy-key";
 pub(crate) const COPY_DONE: &str = "account-copy";
 pub(crate) const COPY_FAILED: &str = "account-copy-failed";
 
-/// Reads after the Enter that may show the steady composer.
+/// Reads after the Enter that may show the idle composer.
 const COPY_SETTLE_READS: usize = 4;
 
-/// The start an answer is bound to: the pane's process, the seat's launch
-/// generation and its conversation, read again after the Enter.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Start {
-    pid: Option<u32>,
-    launch: String,
-    conversation: String,
+/// The start an answer is bound to, proven positively: the seat proof
+/// [`autotrust::start`] gives (recorded server and binary, the pane stamped as
+/// this slot of this session incarnation, one live tool process under it,
+/// the launch generation) and the conversation the move carried, recorded as
+/// the slot's conversation. Two bounds of one start are EQUAL.
+fn bound(seat: &CopySeat<'_>) -> Result<Proof, String> {
+    if seat.conversation.is_empty() || seat.conversation == crate::launch::PENDING {
+        return Err("the move carried no conversation".to_owned());
+    }
+    let (_, proof) = autotrust::start(&seat.trust())?;
+    let bytes = crate::meta::read_bytes(seat.dir).map_err(|why| format!("meta: {why}"))?;
+    let recorded = crate::meta::first_value(&bytes, &format!("harness_session.{}", seat.slot))
+        .ok_or("the seat records no conversation")?;
+    if recorded != seat.conversation.as_bytes() {
+        return Err("the seat records another conversation".to_owned());
+    }
+    Ok(proof)
 }
 
-fn start_of(seat: &CopySeat<'_>) -> Start {
-    let bytes = crate::meta::read_bytes(seat.dir).unwrap_or_default();
-    let row = |key: &str| {
-        crate::meta::first_value(&bytes, &format!("{key}.{}", seat.slot))
-            .map_or_else(String::new, |value| {
-                String::from_utf8_lossy(value).into_owned()
-            })
-    };
-    Start {
-        pid: crate::transport::observe_pane_probe(seat.server, seat.pane)
-            .and_then(|probe| probe.pid)
-            .and_then(|pane| {
-                let table = crate::procs::snapshot()?;
-                crate::procs::outer_tool(&table, pane, seat.tool).ok()
-            }),
-        launch: row("launch_id"),
-        conversation: row("harness_session"),
+/// Prove the start again: equal to `start`, or why not.
+fn same_start(seat: &CopySeat<'_>, start: &Proof) -> Result<(), String> {
+    match bound(seat) {
+        Ok(now) if now == *start => Ok(()),
+        Ok(_) => Err("the start or the conversation changed".to_owned()),
+        Err(why) => Err(why),
     }
 }
 
@@ -317,11 +333,33 @@ fn copy_pair(seat: &CopySeat<'_>, settle: bool) -> Result<crate::watchdog::Accou
         .ok_or_else(|| "no measured account-consent dialog is drawn".to_owned())
 }
 
-/// Append one copy row for `seat`. `Err` when the journal refused it.
-fn copy_row(seat: &CopySeat<'_>, action: &str, summary: &str) -> Result<(), String> {
+/// A pair of the SAME dialog as `form`, the whole measured block equal but for
+/// the selection glyph, with option `selected` selected.
+fn copy_step(
+    seat: &CopySeat<'_>,
+    form: &crate::watchdog::AccountForm,
+    selected: usize,
+    settle: bool,
+) -> Result<(), String> {
+    let now = copy_pair(seat, settle)?;
+    if now.body != form.body || now.copy != form.copy {
+        return Err("the account-consent dialog changed".to_owned());
+    }
+    if now.selected != selected {
+        return Err("the selection is not on the expected option".to_owned());
+    }
+    Ok(())
+}
+
+/// Append one copy row for `seat` under the start's reference. `Err` when the
+/// journal refused it.
+fn copy_row(seat: &CopySeat<'_>, start: &Proof, action: &str, summary: &str) -> Result<(), String> {
     crate::store::open(seat.dir)
         .append_event(&crate::tracked::event_line(&copy_fields(
-            seat, action, summary,
+            seat,
+            action,
+            start.episode(),
+            summary,
         )))
         .map_err(|why| why.to_string())
 }
@@ -329,6 +367,7 @@ fn copy_row(seat: &CopySeat<'_>, action: &str, summary: &str) -> Result<(), Stri
 fn copy_fields<'a>(
     seat: &'a CopySeat<'a>,
     action: &'a str,
+    reference: &'a str,
     summary: &'a str,
 ) -> crate::tracked::EventFields<'a> {
     crate::tracked::EventFields {
@@ -336,7 +375,7 @@ fn copy_fields<'a>(
         actor: seat.actor,
         action,
         target: seat.agent,
-        reference: "",
+        reference,
         actor_slot: "",
         actor_session: "",
         target_slot: seat.slot,
@@ -356,49 +395,58 @@ fn copy_fields<'a>(
 }
 
 /// The durable reservation, at most one per tool start: decided under the
-/// journal's lock from the journal as it stands, so a second attempt on the
-/// same start finds the first and sends nothing.
-fn reserve_copy(seat: &CopySeat<'_>, start: &Start) -> Result<(), String> {
-    let key = format!(
-        "start {}:{}:{}",
-        seat.slot,
-        start.launch,
-        start.pid.map_or_else(String::new, |pid| pid.to_string())
-    );
-    let summary = format!("{key}: {} -> {}", seat.from, seat.to);
-    let line = crate::tracked::event_line(&copy_fields(seat, COPY_RESERVED, &summary));
-    let decided = crate::store::open(seat.dir).append_event_decided(|read| match read {
-        crate::store::SourceRead::Absent => Ok(line),
-        crate::store::SourceRead::Ready(bytes) => {
-            let text = String::from_utf8_lossy(&bytes);
-            if text.lines().any(|row| {
-                row.contains(&format!("\"action\":\"{COPY_RESERVED}\""))
-                    && row.contains(&format!("{key}:"))
-            }) {
-                Err("this start already spent its answer".to_owned())
-            } else {
-                Ok(line)
-            }
+/// journal's lock from the journal read strictly ([`autotrust::ledger`]), so a
+/// second attempt on the same start finds the first and sends nothing, then
+/// read back strictly to exactly one committed reservation. Any doubt holds.
+fn reserve_copy(seat: &CopySeat<'_>, start: &Proof) -> Result<(), String> {
+    let reference = start.episode();
+    let mine = |events: &[crate::events::Event]| {
+        events
+            .iter()
+            .filter(|event| {
+                event.action == COPY_RESERVED && event.reference.as_deref() == Some(reference)
+            })
+            .count()
+    };
+    let summary = format!("{} -> {}", seat.from, seat.to);
+    let line = crate::tracked::event_line(&copy_fields(seat, COPY_RESERVED, reference, &summary));
+    let store = crate::store::open(seat.dir);
+    match store.append_event_decided(|source| {
+        let events = autotrust::ledger(source)?;
+        if mine(&events) == 0 {
+            Ok(line)
+        } else {
+            Err("this start already spent its answer".to_owned())
         }
-        _ => Err("the journal cannot be read".to_owned()),
-    });
-    match decided {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(why)) => Err(why),
-        Err(why) => Err(format!("the reservation was not written ({why})")),
+    }) {
+        Err(why) => return Err(format!("the reservation was not written ({why})")),
+        Ok(Err(why)) => return Err(why),
+        Ok(Ok(())) => {}
+    }
+    let events = autotrust::ledger(store.events_source().complete())?;
+    if mine(&events) == 1 {
+        Ok(())
+    } else {
+        Err("the reservation did not read back exactly once".to_owned())
     }
 }
 
 /// Answer the measured account-consent dialog on `seat` with its copy option:
-/// two equal reads of the whole measured form, no client input, a durable
-/// reservation, Down to the copy option only (never Up, never a digit), two
-/// more equal reads proving the copy option selected, Enter, then two equal
-/// reads of a steady composer on the same start and conversation. Every key is
+/// the start proven and bound to the carried conversation, two equal reads of
+/// the whole measured form, no client input, the start proven unchanged, a
+/// durable reservation read back, then Down to the copy option only (never
+/// Up, never a digit), each key preceded by the start's proof and followed by
+/// two equal reads of the same form with the next option selected, Enter, and
+/// two equal reads of an empty, idle composer on the same start. Every key is
 /// journaled before the next; anything unproven after the reservation fails
 /// closed and the dialog holds for the human.
 pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
     let Some(_held) = super::lock_target(seat.dir, seat.pane, Duration::ZERO) else {
         return CopyAnswer::Held("another delivery holds the pane".to_owned());
+    };
+    let start = match bound(seat) {
+        Ok(start) => start,
+        Err(why) => return CopyAnswer::Held(why),
     };
     let form = match copy_pair(seat, false) {
         Ok(form) => form,
@@ -407,60 +455,53 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return CopyAnswer::Held(why);
     }
-    let start = start_of(seat);
-    if let Err(why) = reserve_copy(seat, &start) {
+    if let Err(why) = same_start(seat, &start).and_then(|()| reserve_copy(seat, &start)) {
         return CopyAnswer::Held(why);
     }
     let failed = |why: &str| {
-        let _ = copy_row(seat, COPY_FAILED, why);
+        let _ = copy_row(seat, &start, COPY_FAILED, why);
         CopyAnswer::Failed(why.to_owned())
     };
-    let mut selected = form.selected;
-    while selected < form.copy {
-        if let Err(why) = copy_key(seat, Key::Down) {
+    for next in form.selected + 1..=form.copy {
+        if let Err(why) =
+            copy_key(seat, &start, Key::Down).and_then(|()| copy_step(seat, &form, next, true))
+        {
             return failed(&why);
-        }
-        match copy_pair(seat, true) {
-            Ok(now) if now.selected == selected + 1 && now.copy == form.copy => {
-                selected = now.selected;
-            }
-            Ok(_) => return failed("the selection did not move to the next option"),
-            Err(why) => return failed(&why),
         }
     }
     // The copy option's own pair, re-read even when no Down was owed.
-    match copy_pair(seat, false) {
-        Ok(now) if now.selected == form.copy => {}
-        Ok(_) => return failed("the copy option is not selected"),
-        Err(why) => return failed(&why),
+    if let Err(why) = copy_step(seat, &form, form.copy, false) {
+        return failed(&why);
     }
-    if let Err(why) = copy_key(seat, Key::Enter) {
+    if let Err(why) = copy_key(seat, &start, Key::Enter) {
         return failed(&why);
     }
     for _ in 0..COPY_SETTLE_READS {
         if copy_settled(seat) {
-            if start_of(seat) != start {
-                return failed("the start or the conversation changed after the Enter");
+            if let Err(why) = same_start(seat, &start) {
+                return failed(&format!("after the Enter: {why}"));
             }
             let summary = format!("{} -> {}: copy and continue", seat.from, seat.to);
-            return match copy_row(seat, COPY_DONE, &summary) {
+            return match copy_row(seat, &start, COPY_DONE, &summary) {
                 Ok(()) => CopyAnswer::Copied,
                 Err(why) => failed(&format!("the copy was not journaled ({why})")),
             };
         }
     }
-    failed("no steady composer followed the Enter")
+    failed("no idle composer followed the Enter")
 }
 
-/// Re-check client input, press `key`, and journal it before anything else.
-fn copy_key(seat: &CopySeat<'_>, key: Key) -> Result<(), String> {
+/// Prove the start unchanged, re-check client input, press `key`, and journal
+/// it before anything else.
+fn copy_key(seat: &CopySeat<'_>, start: &Proof, key: Key) -> Result<(), String> {
+    same_start(seat, start)?;
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return Err(why);
     }
     let name = if key == Key::Enter { "Enter" } else { "Down" };
     let pressed = crate::transport::send_key(seat.server, seat.pane, key);
     let word = if pressed { "sent" } else { "refused" };
-    copy_row(seat, COPY_KEY, &format!("{name} {word}"))?;
+    copy_row(seat, start, COPY_KEY, &format!("{name} {word}"))?;
     if pressed {
         Ok(())
     } else {
@@ -468,14 +509,15 @@ fn copy_key(seat: &CopySeat<'_>, key: Key) -> Result<(), String> {
     }
 }
 
-/// Two equal reads `FRAME_GAP` apart of a drawn composer and no human prompt.
+/// Two equal reads `FRAME_GAP` apart of the tool's empty, idle frame: no
+/// human prompt, and the frame grammar reads it as waiting at an empty input
+/// box, never a running turn or a draft.
 fn copy_settled(seat: &CopySeat<'_>) -> bool {
-    let input = crate::tool::ToolKind::from_binary_name(seat.tool)
-        .adapter()
-        .input;
+    let tool = crate::tool::ToolKind::from_binary_name(seat.tool);
     let ready = |frame: &str| {
         crate::watchdog::answer_prompt(frame, seat.tool).is_none()
-            && super::region::composer_drawn(frame, input.model, input.composed)
+            && crate::harness_state::classify(frame, tool)
+                == crate::harness_state::HarnessState::Idle
     };
     std::thread::sleep(FRAME_GAP);
     let Some(first) =
