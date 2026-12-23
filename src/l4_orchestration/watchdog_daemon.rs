@@ -96,6 +96,7 @@ pub use deadnotice::{Death, DeathEpisode};
 use deadnotice::{Reading, Standing};
 mod blocknotice;
 mod charter;
+mod consentnotice;
 mod continuation;
 mod cycle_apply;
 mod cycle_observe;
