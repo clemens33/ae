@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.97] - 2026-12-23
+Release proof: hp whole receipt of d1771c4fedf7af79eedae753790f78772065776d
+- Read the clear hint under the mode row of an idle Claude frame
+
 ## [v2026.12.96] - 2026-12-23
 Release proof: hp whole receipt of 506c7c2d128b59cc5df08c7dd52c8480aa333a42
 - Pin the OPERATING RULES section and the Teams post settlement order for every seat class
