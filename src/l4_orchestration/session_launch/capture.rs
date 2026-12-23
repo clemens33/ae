@@ -3751,6 +3751,44 @@ mod tests {
         assert_eq!(judged(&late, 22), Verdict::Current);
     }
 
+    /// The detached scan pauses once before its first look. The id it finds
+    /// reaches the proof of the start it looked at, an id that no rollout proves
+    /// is not taken, and a later launch or another agent in the seat ends it.
+    #[test]
+    fn the_launch_scan_binds_its_find_and_ends_with_its_own_launch() {
+        let dir = scratch("launch-scan");
+        let home = dir.join("codex-account");
+        write(
+            &dir.join("meta"),
+            &format!(
+                "schema=2\nsession_id=11111111-1111-4111-8111-111111111111\nwork_dir=/w\nseat.main=lead\nprofile.main=p\nagent_bin.main=codex\nharness_session.main=pending\nconfig_home.main={}\nlaunch_id.main=acceptance-token\ncapture_floor.main=0\n",
+                home.display()
+            ),
+        );
+        proves(&dir, 11);
+        codextok_rollout(&home, FIRST, 0, CODEXTOK_DEVELOPER, 1000);
+        write(&sid_file(&dir, "main"), &format!("{SECOND}\n"));
+        let seen = || facts(&dir, "main").expect("the facts");
+        let own = seen();
+        let mut launch = seen();
+        "earlier-token".clone_into(&mut launch.launch_id);
+        let mut agent = seen();
+        "other".clone_into(&mut agent.agent);
+        let scan =
+            |first: &Facts| capture_codex(&dir, "main", "%0", &ServerId::Ambient, None, first);
+        let [own, launch, agent] = std::thread::scope(|scope| {
+            [&own, &launch, &agent]
+                .map(|first| scope.spawn(move || scan(first)))
+                .map(|look| look.join().expect("a scan"))
+        });
+        assert_eq!(launch, None, "a scan of an earlier launch");
+        assert_eq!(agent, None, "a scan for another agent");
+        let own = own.expect("the rollout of this launch");
+        assert_eq!(own.id, FIRST);
+        assert!(commit(&dir, "main", &own));
+        assert_eq!(judged(&dir, 11), crate::policy::Verdict::Current);
+    }
+
     #[test]
     fn a_look_at_older_facts_never_names_the_conversation_of_a_later_start() {
         for (row, later) in [

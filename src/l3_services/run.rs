@@ -4947,6 +4947,28 @@ mod tests {
         }
     }
 
+    /// A store the probe could not look into leaves the resumed conversation
+    /// unnamed: only a conversation this start opened itself is a fresh one.
+    #[test]
+    fn a_start_names_its_conversation_only_as_far_as_the_probe_saw_it() {
+        let seat = model_seat("claude", ToolKind::Claude, None, None);
+        for (probe, conversation) in [
+            (None, proof::Conversation::Fresh),
+            (Some(Probe::NotFound), proof::Conversation::Fresh),
+            (Some(Probe::Found), proof::Conversation::Found),
+            (Some(Probe::Unprobed), proof::Conversation::Unnamed),
+        ] {
+            let start = instructions_start(
+                &seat,
+                "S".to_owned(),
+                &crate::meta::RecordedConfigHome::Missing,
+                ("sid", probe),
+                (None, None),
+            );
+            assert_eq!(start.conversation, conversation, "{probe:?}");
+        }
+    }
+
     /// A strict resume record binds ONE conversation to the two launches a move
     /// named. A later start of the same conversation under any other launch is
     /// an ordinary start, so a record left behind never turns it strict.
