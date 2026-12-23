@@ -718,3 +718,95 @@ fn dialoganswer_proved_role_main_notices_owner_once_and_reopens_on_new_start() {
     assert_ne!(rows[1].reference, rows[0].reference);
     assert!(daemon.stop().success());
 }
+
+#[test]
+fn dialoganswer_watchdog_clears_the_open_episode_on_recovery_or_a_new_start() {
+    use ae::harness_state::{HarnessState, classify};
+    use ae::tool::ToolKind;
+
+    for why in ["recovered", "boundary"] {
+        let rig = dialog_rig(&format!("dialogclose{why}"));
+        if why == "recovered" {
+            super::autoreseat::prepare_limitstop_playback(
+                &rig,
+                "codex",
+                "What do you want to do?\nUnrecognized vendor screen\n",
+            );
+        }
+        let pane = rig.seat("spawned.0", "scout", "codex");
+        assert_eq!(
+            classify(&rig.capture(&pane), ToolKind::Codex),
+            HarnessState::Unknown
+        );
+        let first = rig.tool_pid(&pane, "codex").expect("first start");
+        let mut daemon = Daemon::start(&rig, "dialogclose");
+        let mut steps = Stepper::new(&rig.sock, "dialogclose");
+        steps.ready();
+        steps.steps(2);
+        let opened = dialog_rows(&rig, "dialog-stuck");
+        assert_eq!(opened.len(), 1, "{why}: one open episode");
+        let episode = opened[0].reference.as_deref().expect("minted episode");
+        assert!(dialog_rows(&rig, "dialog-stuck-cleared").is_empty());
+
+        let deadline = Instant::now() + BOUND;
+        if why == "recovered" {
+            fs::write(
+                rig.scratch.join("limitstop-before.txt"),
+                include_str!("../fixtures/harness-state/codex-idle-112x20.txt"),
+            )
+            .expect("draw the known idle frame in the same process");
+            while classify(&rig.capture(&pane), ToolKind::Codex) != HarnessState::Idle {
+                assert!(Instant::now() < deadline, "idle frame was not drawn");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert_eq!(rig.tool_pid(&pane, "codex"), Some(first));
+        } else {
+            rig.kill_tools(&pane);
+            steps.step();
+            assert!(
+                dialog_rows(&rig, "dialog-stuck-cleared").is_empty(),
+                "missing start holds"
+            );
+            // A direct tool start from the fixture's shell records no conversation
+            // decision: the sampled start change must itself close the old episode.
+            let line = format!(
+                "{} {}",
+                ae::launch::shell_quote(&rig.scratch.join("tools/codex").display().to_string()),
+                ae::launch::shell_quote(&rig.scratch.join("codex.pl").display().to_string()),
+            );
+            assert!(rig.tmux(&["send-keys", "-t", &pane, &line, "Enter"]).0);
+            let deadline = Instant::now() + BOUND;
+            loop {
+                if let Some(pid) = rig.tool_pid(&pane, "codex")
+                    && pid != first
+                    && rig.scratch.join(format!("drawn.{pid}")).is_file()
+                    && rig.capture(&pane).trim() == "fake agent is starting"
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "replacement frame was not drawn");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        assert!(rig.tmux(&["clear-history", "-t", &pane]).0);
+        steps.step();
+        let cleared = dialog_rows(&rig, "dialog-stuck-cleared");
+        assert_eq!(cleared.len(), 1, "{why}: watchdog writes the close");
+        let row = &cleared[0];
+        assert_eq!(row.actor, "watchdog");
+        assert_eq!(row.target.as_deref(), Some("scout"));
+        assert_eq!(row.target_slot.value(), Some("spawned.0"));
+        assert_eq!(row.target_session.value(), Some(rig.session.as_str()));
+        assert_eq!(row.target_session_id.value(), Some(DIALOG_SESSION));
+        assert_eq!(row.target_pane.as_deref(), Some(pane.as_str()));
+        assert_eq!(row.reference.as_deref(), Some(episode));
+        assert_eq!(row.summary.as_deref(), Some(format!("why={why}").as_str()));
+        steps.step();
+        assert_eq!(
+            dialog_rows(&rig, "dialog-stuck-cleared").len(),
+            1,
+            "close once"
+        );
+        assert!(daemon.stop().success());
+    }
+}
