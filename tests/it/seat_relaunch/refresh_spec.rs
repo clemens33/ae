@@ -1,0 +1,1093 @@
+//! Refresh acceptance at the public binary: real `_run`, private tmux,
+//! actual tool processes (interpreter copies), and actual checkpoint helpers.
+//! The vendor substitute records its argv and submits only the bytes it sees.
+//! The test authors the synthetic vendor-store rows and controls their timing.
+
+#![allow(clippy::expect_used, reason = "private fixture evidence")]
+
+use super::Rig;
+use crate::cli::{OwnedChild, Runner, ae, bounded};
+use crate::deliver::FAKE_TUI;
+use crate::o2guard_p2_spec::World;
+use ae::harness_state::{HarnessState, classify};
+use ae::json::Value;
+use ae::tool::ToolKind;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::Write as _;
+use std::mem::ManuallyDrop;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const SESSION_ID: &str = "11111111-2222-4333-8444-555555555555";
+const CONVERSATION: &str = "22222222-3333-4444-8555-666666666666";
+const LAUNCH: &str = "33333333-4444-4555-8666-777777777777";
+const A: &str = "Refresh acceptance instructions alpha.";
+const C: &str = "Refresh acceptance instructions charlie.";
+const CLAUDE_DONE: &str = "✻ Fixture · done 12:53 PM";
+const CODEX_DONE: &str = "  done 12:53 PM";
+const WAIT: Duration = Duration::from_mins(3);
+
+type Out = (Option<i32>, String, String);
+
+fn await_fact<T>(reason: &str, mut fact: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(value) = fact() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "{reason}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).expect("private fixture file")
+}
+
+fn set_row(path: &Path, key: &str, value: &str) {
+    let original = read(path);
+    let mut next = String::new();
+    for line in original.lines() {
+        if line.split_once('=').is_none_or(|(k, _)| k != key) {
+            writeln!(next, "{line}").expect("string write");
+        }
+    }
+    writeln!(next, "{key}={value}").expect("string write");
+    fs::write(path, next).expect("fixture row");
+}
+
+/// The same paste/Enter receiver the existing seatcompact integration uses.
+/// Change only its argv setup, the two frame drawings and the receipts. The
+/// fixture never calls product logic to manufacture a compaction verdict.
+fn prepare_fake(rig: &Rig, tool: &str) {
+    let root = rig.scratch.display();
+    let release = if tool == "claude" {
+        "2.1.354"
+    } else {
+        "0.179.0"
+    };
+    let setup = format!(
+        r#"if (@ARGV == 1 && $ARGV[0] eq '--version') {{ print "{tool} {release}\n"; exit 0; }}
+open(my $launch, '>', "{root}/argv.$$") or die;
+print $launch join("\0", @ARGV);
+close($launch);
+my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) =
+    ("{root}/received", "{root}/enters", 200, "{tool}", 0, "compact", "{root}/control");
+"#,
+    );
+    let codex = r#"    if ($kind eq 'codex') {
+        print "\e[H\e[2JEarlier user quoted: 1 background terminal running\r\n$above\r\n\r\n$border\r\n\e[1m\e[39m$ornament\e[0m ";
+        print $content eq '' ? "\e[2mAsk Codex to do anything\e[0m" : $content;
+        print "\r\n$border\r\n  GPT-6.2-Sol high \xc2\xb7 ~/fixture \xc2\xb7 Context 2% used \xc2\xb7 weekly 70% left\r\n  \xe2\x86\x90 for agents \xc2\xb7 ? for shortcuts\r\n";
+        return;
+    }
+"#;
+    let override_frame = format!(
+        r#"sub draw {{
+    my ($content) = @_;
+    if (open(my $frame, '<:raw', "{root}/frame-override")) {{
+        local $/;
+        my $screen = <$frame>;
+        close($frame);
+        $screen =~ s/\r?\n/\r\n/g;
+        print "\e[H\e[2J$screen";
+        return;
+    }}"#
+    );
+    let script = FAKE_TUI
+        .replace(
+            "my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) = @ARGV;",
+            &setup,
+        )
+        .replace("my $above = \"fake tui transcript\";", &format!("my $above = '{}';", done(tool)))
+        .replace("sub draw_claude {\n    my ($content) = @_;\n", &format!("sub draw_claude {{\n    my ($content) = @_;\n{codex}"))
+        .replace("sub draw {\n    my ($content) = @_;", &override_frame)
+        .replace("$above\\r\\n$border", "Earlier transcript mentioned \\xc2\\xb7 1 shell\\r\\n$above\\r\\n$border")
+        .replace("\\xf0\\x9f\\xa7\\xa0 fake context", "\\xf0\\x9f\\xa7\\xa0 Fable 5.1 (xhigh)  \\xf0\\x9f\\x93\\x81 ae  \\xf0\\x9f\\x8c\\xbf main  ctx 41%  \\x24234.88  cache warm")
+        .replace("bypass permissions on\\r\\n", "bypass permissions on (shift+tab to cycle) \\xc2\\xb7 \\xe2\\x86\\x90 for agents\\r\\n");
+    let script = script.replace("print $fh $buf;", "print $fh $buf, \"\\n\";");
+    assert!(script.contains("/frame-override"));
+    assert!(script.contains("/argv.$$"), "argv receipt seam applied");
+    fs::write(rig.scratch.join(format!("{tool}.pl")), script).expect("private receiver");
+    fs::write(rig.scratch.join("control"), done(tool)).expect("initial done row");
+}
+
+fn done(tool: &str) -> &'static str {
+    if tool == "claude" {
+        CLAUDE_DONE
+    } else {
+        CODEX_DONE
+    }
+}
+
+fn mark_owned(rig: &Rig, session: &str) {
+    // Real launches stamp the session environment. Without this marker fleet
+    // liveness returns Unknown even when the named tmux session exists.
+    assert!(
+        rig.tmux(&["set-environment", "-t", session, "AE_SESSION", "1"])
+            .0,
+        "positive fixture ownership for {session}"
+    );
+}
+
+fn prepare_meta(rig: &Rig, root: &Path, slot: &str, tool: &str, profile: &str) {
+    mark_owned(rig, &rig.session);
+    let meta = rig.dir.join("meta");
+    let work = root.join("work");
+    let config = root.join("config");
+    fs::write(
+        rig.dir.join(ae::store::LAUNCH_ATTEMPT),
+        ae::time::Timestamp::now().epoch().to_string(),
+    )
+    .expect("normal session launch stamp");
+    for (key, value) in [
+        ("session_id".to_owned(), SESSION_ID.to_owned()),
+        ("work_dir".to_owned(), work.display().to_string()),
+        (format!("profile.{slot}"), format!("fake-{profile}")),
+        (format!("agent_bin.{slot}"), tool.to_owned()),
+        (format!("launch_id.{slot}"), LAUNCH.to_owned()),
+        (
+            format!("harness_session.{slot}"),
+            if tool == "claude" {
+                CONVERSATION
+            } else {
+                "pending"
+            }
+            .to_owned(),
+        ),
+        (
+            format!("capture_floor.{slot}"),
+            (ae::time::Timestamp::now().epoch() - 1).to_string(),
+        ),
+    ] {
+        set_row(&meta, &key, &value);
+    }
+    assert!(
+        rig.tmux(&[
+            "set-option",
+            "-t",
+            &rig.session,
+            "@ae_session_uuid",
+            SESSION_ID
+        ])
+        .0
+    );
+    for (key, value) in [
+        ("HOME", root),
+        ("AE_HOME", root),
+        ("CONFIG_FILE", config.as_path()),
+    ] {
+        assert!(
+            rig.tmux(&[
+                "set-environment",
+                "-t",
+                &rig.session,
+                key,
+                &value.to_string_lossy()
+            ])
+            .0
+        );
+    }
+}
+
+struct RefreshRig {
+    rig: Rig,
+    pane: String,
+    slot: String,
+    agent: String,
+    tool: String,
+    config: PathBuf,
+    transcript: PathBuf,
+    initial_pid: u32,
+}
+
+impl RefreshRig {
+    fn new(tag: &str, tool: &str, slot: &str) -> Self {
+        let rig = Rig::new(tag);
+        let root = fs::canonicalize(&rig.scratch).expect("canonical scratch");
+        let (agent, profile) = (
+            if slot == "main" { "lead" } else { "scout" },
+            if tool == "claude" {
+                "claude-a"
+            } else {
+                "codex"
+            },
+        );
+        let pane = if slot == "main" {
+            rig.main_pane.clone()
+        } else {
+            rig.seat_rows(slot, agent, profile, tool);
+            rig.new_pane(slot, agent)
+        };
+        let config = root.join("config");
+        let account = if tool == "claude" {
+            root.join("home-a")
+        } else {
+            root.join("home-codex")
+        };
+        fs::create_dir_all(&account).expect("private conversation store");
+        let contents = read(&config).replace(
+            "fake-codex = \"",
+            &format!("fake-codex = \"CODEX_HOME={} ", account.display()),
+        );
+        fs::write(&config, format!("{contents}watchdog = false\nchat = off\nquota = off\nauto_upgrade = off\nauto_trust = off\nversion_probe = off\n[prompt]\ninstructions = \"{A}\"\n")).expect("fixture config");
+        let work = root.join("work");
+        prepare_meta(&rig, &root, slot, tool, profile);
+        prepare_fake(&rig, tool);
+        crate::warm::perl(&root.join("tools").join(tool));
+        let start = format!(
+            "cd {} && HOME={} AE_HOME={} CONFIG_FILE={} {} _run {} {slot}",
+            work.display(),
+            root.display(),
+            root.display(),
+            config.display(),
+            env!("CARGO_BIN_EXE_ae"),
+            rig.dir.display()
+        );
+        assert!(rig.tmux(&["send-keys", "-t", &pane, &start, "Enter"]).0);
+        let pid = await_fact(
+            "a private _run reached the actual named interpreter",
+            || {
+                rig.tool_pid(&pane, tool).filter(|pid| {
+                    root.join(format!("argv.{pid}")).is_file()
+                        && classify(&rig.capture(&pane), ToolKind::from_binary_name(tool))
+                            == HarnessState::Idle
+                })
+            },
+        );
+        let transcript = if tool == "claude" {
+            account
+                .join("projects")
+                .join(ae::carry::project_key(&work))
+                .join(format!("{CONVERSATION}.jsonl"))
+        } else {
+            let day = ae::time::Timestamp::now().to_string()[..10].replace('-', "/");
+            account
+                .join("sessions")
+                .join(day)
+                .join(format!("rollout-{CONVERSATION}.jsonl"))
+        };
+        fs::create_dir_all(transcript.parent().expect("store parent")).expect("conversation store");
+        plant_transcript(&transcript, tool, &work);
+        let fixture = Self {
+            rig,
+            pane,
+            slot: slot.to_owned(),
+            agent: agent.to_owned(),
+            tool: tool.to_owned(),
+            config,
+            transcript,
+            initial_pid: pid,
+        };
+        if tool == "codex" {
+            fixture.success(&[
+                "_register-sid",
+                &fixture.rig.dir.to_string_lossy(),
+                slot,
+                CONVERSATION,
+            ]);
+        }
+        assert_eq!(fixture.id(), CONVERSATION, "actual fresh start identity");
+        assert!(
+            fixture.argv(pid).contains(A),
+            "the fresh start really received A"
+        );
+        assert!(fixture.rig.tool_pid(&fixture.pane, tool).is_some());
+        fixture.assert_running();
+        fixture
+    }
+
+    fn command(&self, caller: Option<&str>, args: &[&str]) -> Runner {
+        let mut cmd = ae();
+        cmd.env("HOME", &self.rig.scratch)
+            .env("AE_HOME", &self.rig.scratch)
+            .env("CONFIG_FILE", &self.config)
+            .env("TMUX_TMPDIR", &self.rig.scratch)
+            .env("AE_TMUX_SERVER_KIND", "socket")
+            .env("AE_TMUX_SERVER", &self.rig.sock)
+            .env("AE_NO_AUTOSTART", "1")
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("AE_SENDER_OVERRIDE")
+            .current_dir(self.rig.scratch.join("work"))
+            .stdin(std::process::Stdio::null())
+            .args(args);
+        if let Some(pane) = caller {
+            cmd.env("TMUX", format!("{},0,0", self.rig.sock.display()))
+                .env("TMUX_PANE", pane);
+        }
+        cmd
+    }
+
+    fn run(&self, caller: Option<&str>, args: &[&str]) -> Out {
+        let output = self.command(caller, args).output().expect("fixture entry");
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    fn success(&self, args: &[&str]) -> String {
+        let out = self.run(None, args);
+        assert_eq!(out.0, Some(0), "{args:?}: {out:?}");
+        out.1
+    }
+
+    fn assert_running(&self) {
+        let listed = self.success(&["list"]);
+        assert!(
+            listed.lines().any(|line| {
+                let mut cells = line.split_whitespace();
+                cells.next() == Some(self.rig.session.as_str()) && cells.next() == Some("running")
+            }),
+            "the fixture session must be running: {listed}"
+        );
+    }
+
+    fn status(&self) -> String {
+        let status = self.success(&["brief", &self.rig.session]);
+        assert!(
+            status.starts_with(&format!("{} · running", self.rig.session)),
+            "the fixture session must be running: {status}"
+        );
+        status
+    }
+
+    fn stale(&self) {
+        fs::write(&self.config, read(&self.config).replace(A, C))
+            .expect("change current launch instructions");
+        assert!(
+            self.status().contains("instructions stale"),
+            "{}",
+            self.status()
+        );
+    }
+
+    fn id(&self) -> String {
+        self.rig.meta_row(&format!("harness_session.{}", self.slot))
+    }
+
+    fn argv(&self, pid: u32) -> String {
+        read(&self.rig.scratch.join(format!("argv.{pid}")))
+    }
+
+    fn control(&self, row: &str) {
+        let temp = self.rig.scratch.join("control.tmp");
+        fs::write(&temp, row).expect("a new vendor state");
+        fs::rename(&temp, self.rig.scratch.join("control")).expect("atomic redraw control");
+    }
+
+    fn start_refresh(&self, caller: Option<&str>, tail: &[&str]) -> OwnedChild {
+        let mut argv = vec!["refresh", self.rig.session.as_str()];
+        argv.extend(tail);
+        self.command(caller, &argv)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("refresh child")
+    }
+
+    fn events(&self) -> Vec<Value> {
+        self.rig
+            .complete_events()
+            .lines()
+            .map(|line| ae::json::parse(line).expect("valid event"))
+            .collect()
+    }
+
+    fn phase(&self, phase: &str) -> Option<Value> {
+        self.events().into_iter().find(|row| {
+            row.get_str("action") == Some("seat-refresh") && row.get_str("phase") == Some(phase)
+        })
+    }
+
+    fn wait_event(&self, child: &mut OwnedChild, predicate: impl Fn(&Value) -> bool) -> Value {
+        await_fact("refresh progress event", || {
+            let event = self.events().into_iter().find(&predicate);
+            assert!(
+                event.is_some() || child.try_wait().expect("refresh child status").is_none(),
+                "refresh exited too soon: {}",
+                self.rig.complete_events()
+            );
+            event
+        })
+    }
+
+    fn answer(&self, ask: &Value) {
+        let reference = ask.get_str("ref").expect("checkpoint reference");
+        let scope = format!("@{}", self.rig.session);
+        let memo = format!("{reference} saved current task");
+        for args in [
+            vec![
+                scope.as_str(),
+                "memo",
+                "add",
+                "--topic",
+                "checkpoint",
+                &memo,
+            ],
+            vec![scope.as_str(), "reply", reference, "saved"],
+        ] {
+            let out = self.run(Some(&self.pane), &args);
+            assert_eq!(out.0, Some(0), "checkpoint {args:?}: {out:?}");
+        }
+    }
+
+    fn refuse(&self, caller: Option<&str>, tail: &[&str], reason: &str) {
+        let before = self.rig.received();
+        let id = self.id();
+        let strict = fs::read(ae::run::must_resume_marker(&self.rig.dir, &self.slot)).ok();
+        let proof = self.rig.dir.join(format!("policy.{}", self.slot));
+        let binding = fs::read(&proof).ok();
+        let pid = self.rig.tool_pid(&self.pane, &self.tool);
+        assert!(pid.is_some(), "a live seat at admission");
+        let output = bounded(self.start_refresh(caller, tail), Duration::from_secs(30))
+            .expect("a refusal returns without waiting for a checkpoint");
+        let out = (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+        assert_eq!(out.0, Some(1), "{reason}: {out:?}");
+        // The verb owns a typed refusal line. An ordinary launch of a
+        // session called `refresh`, or a different refusal, cannot satisfy it.
+        let prefix = format!("ae refresh: refused ({reason}): ");
+        let mut refusals = out
+            .2
+            .lines()
+            .filter(|line| line.starts_with("ae refresh: refused ("));
+        let detail = refusals
+            .next()
+            .and_then(|line| line.strip_prefix(&prefix))
+            .filter(|text| !text.trim().is_empty())
+            .unwrap_or_else(|| panic!("expected {prefix:?} followed by a reason: {out:?}"));
+        assert!(refusals.next().is_none(), "one typed refusal: {out:?}");
+        if reason == "overflow" {
+            assert!(
+                detail.contains("fresh conversation"),
+                "overflow recovery: {out:?}"
+            );
+        }
+        assert_eq!(
+            self.rig.tool_pid(&self.pane, &self.tool),
+            pid,
+            "original start remains"
+        );
+        assert_eq!(self.id(), id, "same conversation");
+        assert_eq!(
+            fs::read(&proof).ok(),
+            binding,
+            "refusal leaves the proof unchanged"
+        );
+        assert_eq!(self.rig.received(), before, "no receipt on refusal");
+        assert_eq!(
+            fs::read(ae::run::must_resume_marker(&self.rig.dir, &self.slot)).ok(),
+            strict,
+            "strict record unchanged"
+        );
+        assert!(
+            !self
+                .events()
+                .iter()
+                .any(|row| row.get_str("action") == Some("seat-refresh")),
+            "refusal before stopping writes no refresh row"
+        );
+    }
+}
+
+fn plant_transcript(path: &Path, tool: &str, work: &Path) {
+    let born = ae::time::Timestamp::now().to_string();
+    let cwd = Value::str(work.to_string_lossy()).render();
+    let bytes = if tool == "claude" {
+        format!(
+            "{{\"type\":\"user\",\"sessionId\":\"{CONVERSATION}\",\"timestamp\":\"{born}\",\"cwd\":{cwd},\"message\":{{\"role\":\"user\",\"content\":\"fixture\"}}}}\n"
+        )
+    } else {
+        format!(
+            "{{\"timestamp\":\"{born}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{CONVERSATION}\",\"cwd\":{cwd}}}}}\n{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"developer\",\"content\":[{{\"type\":\"input_text\",\"text\":\"AE_CODEX_LAUNCH_ID={LAUNCH}\"}}]}}}}\n"
+        )
+    };
+    fs::write(path, bytes).expect("synthetic captured conversation");
+}
+
+fn assert_current(fixture: &RefreshRig) {
+    fixture.assert_running();
+    let status = fixture.status();
+    let line = status
+        .lines()
+        .find(|line| line.contains(&fixture.agent) && line.contains(&fixture.slot));
+    assert!(
+        status.contains(&fixture.agent),
+        "the seat is visible: {status}"
+    );
+    assert!(
+        !status.contains("instructions stale")
+            && !status.contains("instructions not proved")
+            && !status.contains("instructions unknown")
+            && !status.contains("instructions unverified")
+            && !status.contains("instructions spend policy changed"),
+        "current seat {line:?}: {status}"
+    );
+}
+
+/// The positive control starts with a real A-origin, then actually changes to
+/// C. Keep both displays in the test: changing only one leaves a stale remedy.
+#[test]
+fn refresh_current_seat_refuses_and_stale_seat_has_the_new_recovery_command() {
+    let fixture = RefreshRig::new("rfcurrency", "claude", "main");
+    assert_current(&fixture);
+    for tail in [["lead", "other"], ["lead", "--force"]] {
+        let out = fixture.run(None, &["refresh", &fixture.rig.session, tail[0], tail[1]]);
+        assert_eq!(out.0, Some(2), "one seat, no force: {out:?}");
+    }
+    fixture.refuse(None, &[], "current");
+    fixture.stale();
+    let recovery = format!("ae refresh {} lead", fixture.rig.session);
+    for view in [fixture.status(), fixture.success(&["list"])] {
+        assert!(
+            view.lines()
+                .any(|line| line.contains("instructions stale") && line.contains(&recovery)),
+            "{view}"
+        );
+    }
+}
+
+#[test]
+fn refresh_missing_conversation_pending_or_start_marker_refuses_before_stopping() {
+    let fixture = RefreshRig::new("rfexact", "claude", "main");
+    fixture.stale();
+    let bytes = fs::read(&fixture.transcript).expect("conversation store");
+    fs::remove_file(&fixture.transcript).expect("missing conversation");
+    fixture.refuse(None, &[], "store");
+    fs::write(&fixture.transcript, bytes).expect("restore the conversation");
+    let marker = ae::run::started_marker(&fixture.rig.dir, "main");
+    let saved = fs::read(&marker).expect("real start marker");
+    fs::remove_file(&marker).expect("no start marker");
+    fixture.refuse(None, &[], "start-marker");
+    fs::write(&marker, saved).expect("restore start marker");
+    set_row(
+        &fixture.rig.dir.join("meta"),
+        "harness_session.main",
+        "pending",
+    );
+    fixture.refuse(None, &[], "no-conversation");
+}
+
+fn role(fixture: &RefreshRig) -> crate::o2guard_p2_spec::Seat {
+    let world = ManuallyDrop::new(World {
+        root: fixture.rig.scratch.clone(),
+        sock: fixture.rig.sock.clone(),
+    });
+    let overlay = world.root.join("orchestrator.config");
+    fs::write(
+        &overlay,
+        include_str!("../../../contrib/aeorchestrator/orchestrator.config"),
+    )
+    .expect("private role overlay");
+    let dispatcher = world.session(
+        "orc",
+        "boss",
+        &format!("meta_agent=true\nlocal_config={}\n", overlay.display()),
+    );
+    set_row(&dispatcher.dir.join("meta"), "main_pane", &dispatcher.pane);
+    mark_owned(&fixture.rig, "orc");
+    dispatcher
+}
+
+#[test]
+fn refresh_refuses_ordinary_and_unbound_orchestrator_callers() {
+    let fixture = RefreshRig::new("rfactor", "claude", "main");
+    fixture.stale();
+    let world = ManuallyDrop::new(World {
+        root: fixture.rig.scratch.clone(),
+        sock: fixture.rig.sock.clone(),
+    });
+    let other = world.session("ordinary", "other", "");
+    mark_owned(&fixture.rig, "ordinary");
+    let dispatcher = role(&fixture);
+    fixture.refuse(Some(&fixture.pane), &[], "caller");
+    fixture.refuse(Some(&other.pane), &[], "caller");
+    fixture.refuse(Some(&dispatcher.pane), &[], "uuid");
+    fixture.refuse(
+        Some(&dispatcher.pane),
+        &["lead", "--expect-uuid", CONVERSATION],
+        "uuid",
+    );
+    assert!(fixture.rig.received().is_empty());
+}
+
+const IDLE: &str = include_str!("../../fixtures/harness-state/claude-idle-167x40.txt");
+const LIMIT: &str = include_str!("../../fixtures/harness-state/claude-limit-2.1.296-180x50.txt");
+const TRUST: &str = include_str!("../../fixtures/claude-trust/claude-trust-modal-39x23.txt");
+
+fn paint(fixture: &RefreshRig, frame: &str, label: &str, needle: &str) {
+    fs::write(fixture.rig.scratch.join("frame-override"), frame).expect("new synthetic frame");
+    fixture.control(label);
+    await_fact("requested frame now visible", || {
+        fixture
+            .rig
+            .capture(&fixture.pane)
+            .contains(needle)
+            .then_some(())
+    });
+}
+
+#[test]
+fn refresh_refuses_draft_prompt_limit_background_and_unknown_footer_on_stale_seat() {
+    let fixture = RefreshRig::new("rfframe", "claude", "main");
+    fixture.stale();
+    let shell = IDLE.replace("· ← for agents", "· 1 shell · ← for agents");
+    let unknown = IDLE.replace("· ← for agents", "· unmeasured feature · ← for agents");
+    let draft = IDLE.replace("❯\u{a0}", "❯ half a sentence");
+    let busy = IDLE.replace(
+        "✻ Crunched for 16s · done 4:01 PM",
+        "✳ Thinking… (3s · esc to interrupt)",
+    );
+    let cells = [
+        (shell.as_str(), "shell", "1 shell", "background"),
+        (unknown.as_str(), "footer", "unmeasured feature", "footer"),
+        (LIMIT, "limit", "⚠ Usage limit reached", "limit"),
+        (draft.as_str(), "draft", "half a sentence", "draft"),
+        (TRUST, "modal", "Quick safety check:", "prompt"),
+        (busy.as_str(), "busy", "esc to interrupt", "busy"),
+    ];
+    for (frame, label, needle, reason) in cells {
+        assert!(frame.contains(needle), "fixture {label} actually changed");
+        paint(&fixture, frame, label, needle);
+        if matches!(label, "shell" | "footer" | "limit") {
+            await_fact("the independent idle read still passes", || {
+                (classify(&fixture.rig.capture(&fixture.pane), ToolKind::Claude)
+                    == HarnessState::Idle)
+                    .then_some(())
+            });
+        }
+        fixture.refuse(None, &[], reason);
+    }
+    // Same live stale seat, unchanged measured frame. Its admission must
+    // reach the durable stopping row, as the P-b ended controls do.
+    paint(
+        &fixture,
+        IDLE,
+        "unchanged-idle",
+        "✻ Crunched for 16s · done 4:01 PM",
+    );
+    await_fact("the unchanged frame is complete and idle", || {
+        (classify(&fixture.rig.capture(&fixture.pane), ToolKind::Claude) == HarnessState::Idle)
+            .then_some(())
+    });
+    let mut child = fixture.start_refresh(None, &[]);
+    fixture.wait_event(&mut child, |row| {
+        row.get_str("action") == Some("seat-refresh") && row.get_str("phase") == Some("stopping")
+    });
+    drop(child);
+}
+
+/// The P-b footer shapes at 60/80/160 columns with a dummy path replacing
+/// the measured private path. The historical row stays above a later answer.
+fn codex_pb_frame(width: usize, running: Option<&str>) -> String {
+    let rule = "─".repeat(width);
+    let footer = match width {
+        60 => {
+            "  GPT-6.2-Sol high · /tmp/fixture/which/continues/at/this/\n  path · Context 2% used · weekly 70% left\n  ← for agents · ? for shortcuts  ⚠ 2 warnings · f2 to view"
+        }
+        80 => {
+            "  GPT-6.2-Sol high · /tmp/fixture\n  · Context 2% used · weekly 70% left\n  ← for agents · ? for shortcuts                      ⚠ 2 warnings · f2 to view"
+        }
+        160 => {
+            "  GPT-6.2-Sol high · /tmp/fixture · Context 2% used · weekly 70% left\n  ← for agents · ? for shortcuts                                                                                                      ⚠ 2 warnings · f2 to view"
+        }
+        _ => panic!("P-b measured widths only"),
+    };
+    let live = running.map_or_else(String::new, |row| format!("\x1b[2m{row}\x1b[0m\n\n"));
+    format!(
+        "Earlier terminal report\n  1 background terminal running · /ps to view · /stop to clo\n\n• DONE\n\n{live}{rule}\n\x1b[1m\x1b[39m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m\n{rule}\n{footer}\n"
+    )
+}
+
+fn resize(fixture: &RefreshRig, width: usize) {
+    assert!(
+        fixture
+            .rig
+            .tmux(&[
+                "resize-window",
+                "-t",
+                &fixture.pane,
+                "-x",
+                &width.to_string(),
+                "-y",
+                "30"
+            ])
+            .0
+    );
+}
+
+/// P-b (Codex 0.179.0): a live row above the top rule, one empty line
+/// between. One/two and the narrow clipped suffix refuse before stopping.
+#[test]
+fn refresh_codex_background_terminals_refuse_even_with_a_clipped_row() {
+    let fixture = RefreshRig::new("rfcodexbg", "codex", "main");
+    fixture.stale();
+    for (width, row) in [
+        (
+            80,
+            "  1 background terminal running · /ps to view · /stop to close",
+        ),
+        (
+            80,
+            "  2 background terminals running · /ps to view · /stop to close",
+        ),
+        (
+            60,
+            "  1 background terminal running · /ps to view · /stop to clo",
+        ),
+        (
+            60,
+            "  2 background terminals running · /ps to view · /stop to cl",
+        ),
+        (
+            160,
+            "  1 background terminal running · /ps to view · /stop to close",
+        ),
+        (
+            160,
+            "  2 background terminals running · /ps to view · /stop to close",
+        ),
+    ] {
+        resize(&fixture, width);
+        let frame = codex_pb_frame(width, Some(row));
+        paint(
+            &fixture,
+            &frame,
+            &format!("pb-{width}-{row}"),
+            &format!("• DONE\n\n{row}\n\n{}\n", "─".repeat(width)),
+        );
+        fixture.refuse(None, &[], "background");
+    }
+}
+
+/// P-b 3-ended controls at the same widths: stop admission must succeed
+/// once the live row disappears. The historical terminal report remains.
+/// End after the durable admission row: real completion is tested separately.
+#[test]
+fn refresh_codex_ended_background_rows_are_only_history() {
+    for width in [60, 80, 160] {
+        let fixture = RefreshRig::new(&format!("rfcodexend{width}"), "codex", "main");
+        fixture.stale();
+        resize(&fixture, width);
+        let frame = codex_pb_frame(width, None);
+        paint(
+            &fixture,
+            &frame,
+            &format!("pb-ended-{width}"),
+            "Earlier terminal report",
+        );
+        await_fact("the ended frame is complete and idle", || {
+            (classify(&fixture.rig.capture(&fixture.pane), ToolKind::Codex) == HarnessState::Idle)
+                .then_some(())
+        });
+        let mut child = fixture.start_refresh(None, &[]);
+        fixture.wait_event(&mut child, |row| {
+            row.get_str("action") == Some("seat-refresh")
+                && row.get_str("phase") == Some("stopping")
+        });
+        drop(child);
+    }
+}
+
+/// The exact top-level evidence shape, sanitized from P-c, with a timestamp
+/// after the actual dispatch. A summary or user message with the same words
+/// is deliberately excluded from this positive record.
+fn append_compaction(fixture: &RefreshRig) {
+    let born = ae::time::Timestamp::now().to_string();
+    let row = if fixture.tool == "claude" {
+        format!(
+            "{{\"parentUuid\":null,\"logicalParentUuid\":\"{CONVERSATION}\",\"isSidechain\":false,\"type\":\"system\",\"subtype\":\"compact_boundary\",\"content\":\"Conversation compacted\",\"level\":\"info\",\"compactMetadata\":{{\"trigger\":\"manual\",\"preTokens\":400,\"postTokens\":100}},\"uuid\":\"{LAUNCH}\",\"timestamp\":\"{born}\",\"sessionId\":\"{CONVERSATION}\",\"version\":\"2.1.354\"}}"
+        )
+    } else {
+        format!(
+            "{{\"timestamp\":\"{born}\",\"ordinal\":24,\"type\":\"compacted\",\"payload\":{{\"message\":\"fixture summary\",\"replacement_history\":[{{\"type\":\"message\",\"role\":\"developer\",\"content\":[{{\"type\":\"input_text\",\"text\":\"{C}\"}}]}}]}}}}"
+        )
+    };
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&fixture.transcript)
+            .expect("same store inode"),
+        "{row}"
+    )
+    .expect("new vendor record");
+}
+
+fn compact_receipts(fixture: &RefreshRig) -> usize {
+    fixture
+        .rig
+        .received()
+        .lines()
+        .filter(|line| *line == "/compact" || line.starts_with("/compact checkpoint "))
+        .count()
+}
+
+fn refresh_dispatch(
+    fixture: &RefreshRig,
+    caller: Option<&str>,
+    tail: &[&str],
+) -> (OwnedChild, u32) {
+    let mut child = fixture.start_refresh(caller, tail);
+    let ask = fixture.wait_event(&mut child, |row| row.get_str("action") == Some("ask"));
+    let pid = fixture
+        .rig
+        .tool_pid(&fixture.pane, &fixture.tool)
+        .expect("resumed tool is live");
+    assert_ne!(pid, fixture.initial_pid, "new process before checkpoint");
+    assert_eq!(fixture.id(), CONVERSATION);
+    let argv = fixture.argv(pid);
+    let resume_word = if fixture.tool == "claude" {
+        "--resume"
+    } else {
+        "resume"
+    };
+    assert!(
+        argv.contains(&format!("{resume_word}\0{CONVERSATION}")),
+        "exact resume argv: {argv:?}"
+    );
+    assert!(
+        argv.contains(C),
+        "current instructions in actual launch argv"
+    );
+    assert!(!argv.contains(A), "original instructions were superseded");
+    assert!(
+        fixture.phase("resumed").is_some(),
+        "resume journal precedes checkpoint"
+    );
+    await_fact("the actual checkpoint reached the tool", || {
+        fixture
+            .rig
+            .received()
+            .contains(ask.get_str("ref").expect("checkpoint ref"))
+            .then_some(())
+    });
+    assert_eq!(
+        compact_receipts(fixture),
+        0,
+        "checkpoint has not been answered"
+    );
+    fixture.answer(&ask);
+    fixture.wait_event(&mut child, |row| {
+        row.get_str("action") == Some("seat-compact")
+    });
+    await_fact("actual slash command received", || {
+        (compact_receipts(fixture) == 1).then_some(())
+    });
+    assert!(
+        fixture.phase("compacting").is_some(),
+        "compaction was durably attempted"
+    );
+    (child, pid)
+}
+
+fn conclude(fixture: &RefreshRig, child: OwnedChild, pid: u32, actor: &str) {
+    append_compaction(fixture);
+    fixture.control(if fixture.tool == "claude" {
+        "⎿  Compacted (ctrl+o to see full summary)"
+    } else {
+        "  done 12:54 PM"
+    });
+    let output = bounded(child, WAIT).expect("refresh returned");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{output:?}\n{}",
+        fixture.rig.complete_events()
+    );
+    assert_eq!(
+        fixture.rig.tool_pid(&fixture.pane, &fixture.tool),
+        Some(pid)
+    );
+    assert_eq!(fixture.id(), CONVERSATION);
+    assert_journal(fixture, pid, actor);
+    assert_current(fixture);
+}
+
+fn assert_journal(fixture: &RefreshRig, pid: u32, actor: &str) {
+    let journal = fixture.events();
+    let phases: Vec<_> = journal
+        .iter()
+        .filter(|row| row.get_str("action") == Some("seat-refresh"))
+        .collect();
+    let names: Vec<_> = phases
+        .iter()
+        .map(|row| row.get_str("phase").expect("explicit phase"))
+        .collect();
+    assert_eq!(names, ["stopping", "resumed", "compacting", "done"]);
+    let run = phases[0].get_str("run").expect("refresh id");
+    assert!(run.starts_with("refresh-"), "{run}");
+    for row in &phases {
+        for (field, expected) in [
+            ("run", run),
+            ("ref", run),
+            ("target_slot", fixture.slot.as_str()),
+            ("target_session", fixture.rig.session.as_str()),
+            ("target_session_id", SESSION_ID),
+            ("conversation", CONVERSATION),
+            ("launch", LAUNCH),
+            ("actor", actor),
+        ] {
+            assert_eq!(row.get_str(field), Some(expected), "{field}: {row:?}");
+        }
+        let expected_pid = if row.get_str("phase") == Some("stopping") {
+            fixture.initial_pid
+        } else {
+            pid
+        };
+        assert_eq!(
+            row.get_str("start")
+                .and_then(|start| start.split(':').nth(2))
+                .and_then(|pid| pid.parse().ok()),
+            Some(expected_pid)
+        );
+    }
+    let handed = phases[1].get_str("handed").expect("resumed launch digest");
+    let proof = read(&fixture.rig.dir.join(format!("policy.{}", fixture.slot)));
+    assert!(
+        proof.lines().any(|line| line == format!("origin={handed}")),
+        "{proof}"
+    );
+    assert!(proof.lines().any(|line| line == "exposed="), "{proof}");
+    assert!(
+        proof.lines().any(|line| line == format!("handed={handed}")),
+        "{proof}"
+    );
+    assert_eq!(handed.len(), 64);
+    for row in &phases[1..] {
+        assert_eq!(row.get_str("handed"), Some(handed));
+    }
+    assert!(phases[0].get_str("handed").is_none());
+    assert!(phases.iter().all(|row| row.get_str("reason").is_none()));
+    let strict = read(&ae::run::must_resume_marker(
+        &fixture.rig.dir,
+        &fixture.slot,
+    ));
+    assert!(
+        strict
+            .lines()
+            .any(|line| line == format!("{CONVERSATION} {LAUNCH}"))
+    );
+    let checkpoint = journal
+        .iter()
+        .find(|row| row.get_str("action") == Some("ask"))
+        .expect("the checkpoint")
+        .get_str("ref")
+        .expect("request id");
+    for action in ["seat-compact", "seat-compact-observed"] {
+        let rows: Vec<_> = journal
+            .iter()
+            .filter(|row| row.get_str("action") == Some(action))
+            .collect();
+        assert_eq!(rows.len(), 1, "one {action}");
+        assert_eq!(rows[0].get_str("run"), Some(run));
+        assert_eq!(rows[0].get_str("ref"), Some(checkpoint));
+    }
+    assert!(
+        !journal
+            .iter()
+            .any(|row| row.get_str("action") == Some("seat-compact-run")),
+        "one refresh run, no fleet compaction"
+    );
+}
+
+#[test]
+fn refresh_human_stale_claude_resumes_compacts_and_proves_current() {
+    let fixture = RefreshRig::new("rfclaude", "claude", "main");
+    fixture.stale();
+    // A prior possible update turn B remains in the proof on exact resume.
+    let proof = fixture.rig.dir.join("policy.main");
+    set_row(&proof, "exposed", &format!("{}:kept", "b".repeat(64)));
+    let (child, pid) = refresh_dispatch(&fixture, None, &[]);
+    assert!(
+        read(&proof).contains(&"b".repeat(64)),
+        "B survives through the dispatch"
+    );
+    conclude(&fixture, child, pid, "human");
+}
+
+#[test]
+fn refresh_overflow_needs_a_fresh_conversation_before_stop() {
+    let fixture = RefreshRig::new("rfoverflow", "claude", "main");
+    fixture.stale();
+    let proof = fixture.rig.dir.join("policy.main");
+    set_row(&proof, "exposed", "overflow");
+    fixture.refuse(None, &[], "overflow");
+    assert!(read(&proof).contains("exposed=overflow"));
+}
+
+#[test]
+fn refresh_bound_orchestrator_codex_resumes_compacts_and_proves_current() {
+    let fixture = RefreshRig::new("rfcodex", "codex", "main");
+    fixture.stale();
+    let dispatcher = role(&fixture);
+    let (child, pid) = refresh_dispatch(
+        &fixture,
+        Some(&dispatcher.pane),
+        &["lead", "--expect-uuid", SESSION_ID],
+    );
+    conclude(&fixture, child, pid, "ae/orchestrator");
+    let events = crate::o2guard_p2_spec::ledger(&dispatcher.dir);
+    for action in ["dispatch-request", "dispatch-result"] {
+        assert!(
+            events.contains(&format!("\"action\":\"{action}\"")),
+            "{events}"
+        );
+    }
+}
+
+#[test]
+fn refresh_named_spawned_legacy_seat_is_admitted() {
+    let fixture = RefreshRig::new("rflegacy", "claude", "spawned.0");
+    let proof = fixture.rig.dir.join("policy.spawned.0");
+    fs::remove_file(proof).expect("legacy seat has no proof file");
+    fs::write(&fixture.config, read(&fixture.config).replace(A, C)).expect("changed launch render");
+    assert!(
+        fixture.status().contains("instructions not proved"),
+        "{}",
+        fixture.status()
+    );
+    let (child, pid) = refresh_dispatch(&fixture, None, &["scout"]);
+    conclude(&fixture, child, pid, "human");
+}
+
+#[test]
+fn refresh_config_changes_after_checkpoint_keep_instructions_stale_even_after_compaction() {
+    let fixture = RefreshRig::new("rfdrift", "claude", "main");
+    fixture.stale();
+    let (child, pid) = refresh_dispatch(&fixture, None, &[]);
+    fs::write(
+        &fixture.config,
+        read(&fixture.config).replace(C, "Refresh acceptance instructions delta."),
+    )
+    .expect("new current render during compact");
+    append_compaction(&fixture);
+    fixture.control("⎿  Compacted (ctrl+o to see full summary)");
+    let out = bounded(child, WAIT).expect("refresh returned");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(fixture.phase("done").is_none());
+    let failed = fixture.phase("failed").expect("partial failure journal");
+    assert_eq!(
+        failed
+            .get_str("reason")
+            .map(|reason| reason.split(':').next().expect("category")),
+        Some("config-changed")
+    );
+    assert_eq!(
+        fixture.rig.tool_pid(&fixture.pane, &fixture.tool),
+        Some(pid)
+    );
+    assert_eq!(fixture.id(), CONVERSATION);
+    assert!(
+        fixture.status().contains("instructions stale"),
+        "{}",
+        fixture.status()
+    );
+    assert_eq!(compact_receipts(&fixture), 1, "one compaction attempt");
+}

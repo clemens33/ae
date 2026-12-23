@@ -22,6 +22,8 @@
               PRODUCT code may reach"
 )]
 
+mod refresh_spec;
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
