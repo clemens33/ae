@@ -1609,4 +1609,47 @@ mod tests {
             assert_eq!(rendered, after, "after {before:?}");
         }
     }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::expect_used,
+        reason = "the case owns a private session directory"
+    )]
+    fn an_old_debt_names_only_a_running_seat_and_the_way_back_of_its_session() {
+        use crate::digest::{AgentEntry, SessionEntry, Status};
+        use crate::policy::{Class, Due, files};
+        let id = "11111111-2222-4333-8444-555555555555";
+        let dir = std::env::temp_dir().join(format!("ae-told-debts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        let mut meta = format!("session_id={id}\nwatchdog=true\n");
+        let mut agents = Vec::new();
+        for (slot, name, alive) in [("main", "lead", true), ("worker.0", "colead", false)] {
+            meta = format!(
+                "{meta}seat.{slot}={name}\nprofile.{slot}=p\nagent_bin.{slot}=claude\n"
+            );
+            let due = Due::seen(None, id, name, Class::Stale, 1).render();
+            std::fs::write(files::due_path(&dir, slot), due).expect("an old debt");
+            agents.push(AgentEntry {
+                name: name.to_owned(),
+                alive: Some(alive),
+                ..AgentEntry::default()
+            });
+        }
+        std::fs::write(dir.join("meta"), meta).expect("a meta");
+        for (session, way) in [
+            ("work", "ae work --resume"),
+            ("orchestrator", "rename the session first"),
+        ] {
+            let mut entry = SessionEntry::new(session, Status::Running);
+            entry.agents.clone_from(&agents);
+            let told = super::told_debts(&entry, &dir, 10_000);
+            let names: Vec<&str> = told.iter().map(|owed| owed.name.as_str()).collect();
+            assert_eq!(names, ["lead"], "a seat that does not run is not told");
+            let recover = told[0].recover.as_deref().expect("a way back");
+            assert!(recover.contains(way), "{session}: {recover}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

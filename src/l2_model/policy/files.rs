@@ -675,6 +675,22 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_meta_takes_no_exposure_back_and_an_absent_one_is_no_failure() {
+        let seat = Seat::new("meta-unreadable");
+        assert!(seat.claim(B, "w1"));
+        let meta = seat.0.join("meta");
+        let mut bytes = seat.meta();
+        bytes.extend_from_slice(b"note=\xff\n");
+        fs::write(&meta, bytes).expect("a meta that is no text");
+        let release = || release_exposed(&seat.0, (SLOT, LAUNCH), B, ("w1", Some(S1)));
+        assert!(release().is_err(), "the claim may still stand");
+        assert_eq!(seat.reads(S1, A), Verdict::Stale);
+
+        fs::remove_file(&meta).expect("the meta goes");
+        assert!(matches!(release(), Ok(Ok(()))));
+    }
+
+    #[test]
     fn a_missing_or_damaged_proof_gains_nothing_from_a_turn() {
         let seat = Seat::new("no-proof");
         let path = proof_path(&seat.0, SLOT);
