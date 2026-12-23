@@ -129,8 +129,9 @@ pub fn run(
     run_inner(root, tail, (None, None), out, err)
 }
 
-/// The ae-driven entry: explicit audit actor. Internal callers only.
-pub(crate) fn run_with_actor(
+/// [`run`] with an explicit audit actor.
+#[cfg(test)]
+fn run_with_actor(
     root: &Path,
     tail: &[String],
     actor: &str,
@@ -140,8 +141,9 @@ pub(crate) fn run_with_actor(
     run_inner(root, tail, (Some(actor), None), out, err)
 }
 
-/// [`run_with_actor`] for a caller that holds the session's starts already, so
-/// what it stops and starts is one step for everybody else.
+/// The ae-driven entry, with an explicit audit actor, for a caller that holds
+/// the session's starts already: what it stops and starts is one step for
+/// everybody else.
 pub(crate) fn run_held(
     root: &Path,
     tail: &[String],

@@ -2608,11 +2608,7 @@ pub(crate) fn lock_timed(path: &Path, wait: Duration) -> io::Result<(File, Insta
 ///
 /// Either one's metadata not being readable.
 pub(crate) fn names_file(path: &Path, file: &File) -> io::Result<bool> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a door: proves the acquired lock still names its own regular inode after a queued wait"
-    )]
-    let observed = std::fs::symlink_metadata(path)?;
+    let observed = node_meta(path)?;
     let held = file.metadata()?;
     Ok(observed.is_file() && (observed.dev(), observed.ino()) == (held.dev(), held.ino()))
 }
@@ -2628,11 +2624,7 @@ pub(crate) struct NodeId {
 /// The node at `path`, never followed; `None` when there is none or its
 /// metadata cannot be read.
 pub(crate) fn node_id(path: &Path) -> Option<NodeId> {
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a door: identifies a helper link itself without following it — see clippy.toml"
-    )]
-    let meta = std::fs::symlink_metadata(path).ok()?;
+    let meta = node_meta(path).ok()?;
     Some(NodeId {
         file: (meta.dev(), meta.ino()),
         changed: (meta.ctime(), meta.ctime_nsec()),
