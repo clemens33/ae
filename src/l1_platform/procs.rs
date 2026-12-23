@@ -159,7 +159,7 @@ impl Starts {
 
     /// `None` for any row that names no process, parent and start, because a
     /// dropped row would read as a process that is gone.
-    fn parse(printed: &str) -> Option<Self> {
+    pub(crate) fn parse(printed: &str) -> Option<Self> {
         let mut read = Self::default();
         for line in printed.lines().filter(|line| !line.trim().is_empty()) {
             let (pid, rest) = split_first_token(line)?;

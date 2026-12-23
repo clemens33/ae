@@ -413,19 +413,20 @@ fn a_busy_lock_refuses_before_anything_is_done() {
     let dir = &site.seat.dir;
     let compact = || store::lock(&dir.join(crate::seatcompact_run::LOCK_NAME), Duration::ZERO);
     let turns = || files::turn_lock(dir, "main");
-    let starts = || crate::watchdog_lifecycle::hold_starts(dir);
-    let locks: [(&dyn Fn() -> std::io::Result<std::fs::File>, Refusal); 3] = [
-        (&compact, Refusal::CompactLock),
-        (&turns, Refusal::TurnLock),
-        (&starts, Refusal::Watchdog),
-    ];
-    for (lock, refusal) in locks {
-        let held = lock().expect("a free lock");
+    let refuses = |refusal: Refusal| {
         let (did, ended) = site.run();
         assert!(matches!(ended, Err(End::Refused(why)) if why.why == refusal));
         assert_eq!(did, [""; 0], "{refusal:?}");
-        drop(held);
-    }
+    };
+    let held = compact().expect("a free lock");
+    refuses(Refusal::CompactLock);
+    drop(held);
+    let held = turns().expect("a free lock");
+    refuses(Refusal::TurnLock);
+    drop(held);
+    let held = crate::watchdog_lifecycle::hold_starts(dir, Duration::ZERO).expect("a free lock");
+    refuses(Refusal::Watchdog);
+    drop(held);
     assert!(files::turn_lock(dir, "peer").is_ok());
 }
 
@@ -440,7 +441,7 @@ fn the_wait_for_the_seat_holds_its_own_locks_and_no_lifecycle_lock() {
         assert!(store::lock(&compact, Duration::ZERO).is_err());
         assert!(files::turn_lock(dir, "main").is_err(), "no update turn");
         assert!(files::turn_lock(dir, "peer").is_ok(), "one seat only");
-        let starts = crate::watchdog_lifecycle::hold_starts(dir);
+        let starts = crate::watchdog_lifecycle::hold_starts(dir, Duration::ZERO);
         assert!(starts.is_err(), "no new watchdog");
     }));
     let (did, ended) = site.run();

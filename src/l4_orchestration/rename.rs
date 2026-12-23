@@ -1284,20 +1284,48 @@ fn live(
     // a look it never had.
     let look = crate::session_launch::look_of(server, old);
     let moved = refuse_destination(root, server, old, new, &old_dir, &new_dir)
-        .and_then(|()| rename_tmux(server, session_id, old, new))
-        .and_then(|()| move_state_dir(&old_dir, &new_dir, old, new));
-    if let Err(refusal) = moved {
-        return refuse(err, &refusal);
-    }
+        .and_then(|()| {
+            // A session with no meta has no watchdog.
+            crate::lifecycle::path_exists(&old_dir.join(crate::meta::FILE))
+                .then(|| {
+                    hold_watchdog_starts(&old_dir, old, crate::watchdog_lifecycle::BRIEF_LOCK_WAIT)
+                })
+                .transpose()
+        })
+        .and_then(|starts| {
+            rename_tmux(server, session_id, old, new)?;
+            move_state_dir(&old_dir, &new_dir, old, new)?;
+            Ok(starts)
+        });
+    let starts = match moved {
+        Ok(starts) => starts,
+        Err(refusal) => return refuse(err, &refusal),
+    };
     // 3.
-    if !crate::lifecycle::path_exists(&new_dir.join(crate::meta::FILE)) {
+    let Some(starts) = starts else {
         crate::lifecycle::aliases::keep_live(root, old, new, err)?;
         // A session with no meta has no uuid to name; the rename is still one.
         feed_renamed(root, &new_dir, old, new, actor, err);
         writeln!(out, "Renamed '{old}' → '{new}'")?;
         return Ok(0);
-    }
-    republish(root, server, (old, new), (look.as_ref(), actor), out, err)
+    };
+    let to = (new, &starts);
+    republish(root, server, old, to, (look.as_ref(), actor), out, err)
+}
+
+/// The watchdog starts of the session at `dir`, held before the first change
+/// and until its watchdog runs under the new name: an `ae refresh` that works
+/// on a seat of the session relies on them.
+fn hold_watchdog_starts(
+    dir: &Path,
+    old: &str,
+    wait: std::time::Duration,
+) -> Result<crate::watchdog_lifecycle::Starts, Refusal> {
+    crate::watchdog_lifecycle::hold_starts(dir, wait).map_err(|why| {
+        Refusal(format!(
+            "Error: an ae refresh or a watchdog start works on '{old}' ({why}); retry when it is done. Nothing was renamed."
+        ))
+    })
 }
 
 /// The destination and request checks, in order: an existing tmux session,
@@ -1362,7 +1390,8 @@ fn move_state_dir(old_dir: &Path, new_dir: &Path, old: &str, new: &str) -> Resul
 fn republish(
     root: &Path,
     server: &ServerId,
-    (old, new): (&str, &str),
+    old: &str,
+    (new, starts): (&str, &crate::watchdog_lifecycle::Starts),
     (look, actor): (Option<&crate::theme::Look>, &str),
     out: &mut impl Write,
     err: &mut impl Write,
@@ -1383,8 +1412,8 @@ fn republish(
     let manifest = publish_manifest(&new_dir, new);
     let journaled = manifest.is_ok() && journal_rename(&new_dir, old, new, err)?;
     let watchdog_expected = crate::session_launch::watchdog_enabled_for_session(&new_dir);
-    let monitors =
-        crate::session_launch::rebind_monitor_panes(root, server, new, &new_dir).map(|_| ());
+    let monitors = crate::session_launch::rebind_monitor_panes(root, server, new, &new_dir, starts)
+        .map(|_| ());
     let chat = restart_chats(root, server, new, &new_dir);
     if let Err(why) = &chat {
         writeln!(
@@ -4419,6 +4448,19 @@ mod renamerecover_unit_spec;
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_whose_watchdog_starts_are_held_is_not_renamed() {
+        let dir = std::env::temp_dir().join(format!("ae-renameheld-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        let hold = || hold_watchdog_starts(&dir, "s", std::time::Duration::ZERO);
+        let held = hold().ok().expect("a free lock");
+        let Refusal(refused) = hold().expect_err("one holder");
+        drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(refused.contains("works on 's'"), "{refused}");
+        assert!(refused.ends_with("Nothing was renamed."), "{refused}");
+    }
 
     #[test]
     fn r3c_empty_witness_nonce_is_foreign_and_preserved() {

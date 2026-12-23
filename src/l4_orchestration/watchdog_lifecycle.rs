@@ -41,7 +41,18 @@ pub(crate) const UPGRADE_ACTOR: &str = "ae:upgrade";
 pub(crate) const RENAME_ACTOR: &str = "ae:rename";
 
 /// How long a starter blocks on the start lock before DEFERRING.
-const START_LOCK_WAIT: Duration = Duration::from_secs(15);
+pub(crate) const START_LOCK_WAIT: Duration = Duration::from_secs(15);
+
+/// How long a rename or an upgrade blocks on it before it leaves the session
+/// alone: longer than a start takes, and far shorter than a refresh.
+pub(crate) const BRIEF_LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// The held start lock of one session: nobody else adds or replaces its
+/// watchdog. It stays held when the session's directory moves.
+#[derive(Debug)]
+pub(crate) struct Starts {
+    _lock: std::fs::File,
+}
 
 /// How many polls the registration wait takes, and the pause between them.
 const REGISTER_TRIES: u32 = 200;
@@ -90,7 +101,7 @@ pub fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    run_inner(root, tail, None, out, err)
+    run_inner(root, tail, (None, None), out, err)
 }
 
 /// The ae-driven entry: explicit audit actor. Internal callers only.
@@ -101,13 +112,25 @@ pub(crate) fn run_with_actor(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    run_inner(root, tail, Some(actor), out, err)
+    run_inner(root, tail, (Some(actor), None), out, err)
+}
+
+/// [`run_with_actor`] for a caller that holds the session's starts already, so
+/// what it stops and starts is one step for everybody else.
+pub(crate) fn run_held(
+    root: &Path,
+    tail: &[String],
+    (actor, held): (&str, &Starts),
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    run_inner(root, tail, (Some(actor), Some(held)), out, err)
 }
 
 fn run_inner(
     root: &Path,
     tail: &[String],
-    actor: Option<&str>,
+    (actor, held): (Option<&str>, Option<&Starts>),
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
@@ -206,7 +229,8 @@ fn run_inner(
                         return Ok(EXIT_FAILED);
                     }
                 };
-            start(&server, &target, &meta_dir, &knobs, &caller, out, err)
+            let how = (knobs.as_slice(), held);
+            start(&server, &target, &meta_dir, how, &caller, out, err)
         }
         Action::Stop => {
             let caller =
@@ -443,7 +467,7 @@ fn start(
     server: &ServerId,
     session: &str,
     meta_dir: &Path,
-    knobs: &[String],
+    (knobs, held): (&[String], Option<&Starts>),
     caller: &Caller,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -455,9 +479,12 @@ fn start(
         ControlFlow::Break(exit) => return Ok(exit),
         ControlFlow::Continue(unlisted) => unlisted,
     };
-    // SINGLE-STARTER MUTUAL EXCLUSION.
-    let held = crate::store::lock(&meta_dir.join(START_LOCK), START_LOCK_WAIT);
-    let Ok(_held) = held else {
+    // SINGLE-STARTER MUTUAL EXCLUSION, taken here unless the caller holds it.
+    let own = held.map_or_else(
+        || hold_starts(meta_dir, START_LOCK_WAIT).map(Some),
+        |_| Ok(None),
+    );
+    let Ok(_own) = own else {
         writeln!(
             err,
             "Watchdog start deferred: could not acquire the start lock (another start in progress)."
@@ -877,15 +904,20 @@ pub fn observe(server: &ServerId, session: &str, meta_dir: &Path) -> Presence {
     }
 }
 
-/// Hold the lock that `ae watchdog start` takes, or fail at once: while it is
-/// held, no start of this or an older ae adds a watchdog to the session.
-pub(crate) fn hold_starts(meta_dir: &Path) -> std::io::Result<std::fs::File> {
-    crate::store::lock(&meta_dir.join(START_LOCK), Duration::ZERO)
+/// Hold the watchdog starts of the session at `meta_dir`, waiting for them at
+/// most `wait`. An `ae watchdog start`, a launch, a rename and an upgrade take
+/// this lock before they add or replace a watchdog.
+pub(crate) fn hold_starts(meta_dir: &Path, wait: Duration) -> std::io::Result<Starts> {
+    crate::store::lock(&meta_dir.join(START_LOCK), wait).map(|lock| Starts { _lock: lock })
 }
 
-/// Whether no watchdog runs for the session at `meta_dir`, or the one that runs
-/// takes a seat's turn lock before it hands the seat an instructions update. It
-/// speaks of now, so a caller that relies on it holds [`hold_starts`].
+/// Whether no watchdog runs for the session at `meta_dir` and none is due, or
+/// the one that runs takes a seat's turn lock before it hands the seat an
+/// instructions update. It speaks of now, so a caller that relies on it holds
+/// [`hold_starts`].
+///
+/// A session that wants a watchdog and has none refuses: an ae from before the
+/// launch took the lock may be about to open its pane.
 ///
 /// # Errors
 ///
@@ -896,17 +928,22 @@ pub(crate) fn knows_turn_lock(
     meta_dir: &Path,
 ) -> Result<(), String> {
     let panes = transport::observe_agents(server, session);
-    let panes = panes.as_deref().map(|panes| Watchers {
-        current: panes.iter().any(|pane| pane.agent == AGENT_STAMP),
+    let watchers = panes.as_deref().map(|panes| Watchers {
+        current: panes
+            .iter()
+            .filter(|pane| pane.agent == AGENT_STAMP)
+            .map(|pane| transport::observe_pane_probe(server, &pane.pane).and_then(|seen| seen.pid))
+            .collect(),
         legacy: panes
             .iter()
             .any(|pane| watchdog_glue::legacy_stamp(&pane.agent))
             || watchdog_glue::legacy_registered(meta_dir),
+        due: session_launch::watchdog_enabled_for_session(meta_dir),
     });
     let registered = watchdog_glue::registered(meta_dir);
-    turn_lock_known(panes, registered, pid_alive, |pid| {
-        watchdog_glue::process_of(pid)
-            .is_some_and(|process| crate::policy::files::takes_turn_locks(meta_dir, &process))
+    let starts = crate::procs::starts();
+    turn_lock_known(watchers, registered, starts.as_ref(), |process| {
+        crate::policy::files::takes_turn_locks(meta_dir, process)
     })
     .map_err(|why| match why {
         TurnLockGap::Older => format!(
@@ -916,9 +953,15 @@ pub(crate) fn knows_turn_lock(
             "the file that names the watchdog's process is damaged; run ae watchdog stop {session} and ae watchdog start {session}"
         ),
         TurnLockGap::NoAnswer => "tmux did not say whether a watchdog runs".to_owned(),
-        TurnLockGap::NoPid => {
-            "a watchdog pane is there, and ae cannot name its process".to_owned()
-        }
+        TurnLockGap::NoPid => format!(
+            "a watchdog pane is there, and the process in it is not the registered one; run ae watchdog stop {session} and ae watchdog start {session}"
+        ),
+        TurnLockGap::Several => format!(
+            "the session has more than one watchdog pane; run ae watchdog stop {session} until none is left, then ae watchdog start {session}"
+        ),
+        TurnLockGap::Due => format!(
+            "the session wants a watchdog and none runs; run ae watchdog start {session}, or ae watchdog stop {session} to do without one"
+        ),
         TurnLockGap::NoTable => "ae cannot read whether the watchdog runs".to_owned(),
     })
 }
@@ -927,46 +970,67 @@ pub(crate) fn knows_turn_lock(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TurnLockGap {
     NoAnswer,
+    /// The one pane's own process is not proved to be the registered one.
     NoPid,
+    Several,
     Damaged,
     NoTable,
+    /// None runs, and the session wants one.
+    Due,
     /// It runs, and it did not stamp that it takes the lock.
     Older,
 }
 
 /// The watchdogs that a session's panes and files speak of.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Watchers {
-    /// A pane stamped as today's watchdog.
-    current: bool,
+    /// Every pane stamped as today's watchdog, by its root process when tmux
+    /// named it.
+    current: Vec<Option<u32>>,
     /// A pane or a file of a watchdog from before its rename.
     legacy: bool,
+    /// The session's settings ask for a watchdog.
+    due: bool,
 }
 
 /// PURE: [`knows_turn_lock`] of what was read.
 fn turn_lock_known(
-    panes: Option<Watchers>,
+    watchers: Option<Watchers>,
     registered: watchdog_glue::Registered,
-    alive: impl FnOnce(u32) -> Option<bool>,
-    stamped: impl FnOnce(u32) -> bool,
+    starts: Option<&crate::procs::Starts>,
+    stamped: impl FnOnce(&str) -> bool,
 ) -> Result<(), TurnLockGap> {
+    use crate::procs::Place;
     use watchdog_glue::Registered;
-    let panes = panes.ok_or(TurnLockGap::NoAnswer)?;
-    if panes.legacy {
+    let watchers = watchers.ok_or(TurnLockGap::NoAnswer)?;
+    if watchers.legacy {
         return Err(TurnLockGap::Older);
     }
-    let pid = match registered {
-        Registered::Damaged => return Err(TurnLockGap::Damaged),
-        Registered::Nobody if panes.current => return Err(TurnLockGap::NoPid),
-        Registered::Nobody => return Ok(()),
-        // A daemon outlives the stamp of its pane, so a missing pane does not
-        // answer for the process that its file names.
-        Registered::Pid(pid) => pid,
+    let pane = match watchers.current.as_slice() {
+        [] => None,
+        [root] => Some(*root),
+        _ => return Err(TurnLockGap::Several),
     };
-    match alive(pid) {
-        None => Err(TurnLockGap::NoTable),
-        Some(true) if !stamped(pid) => Err(TurnLockGap::Older),
-        Some(_) => Ok(()),
+    let none = if watchers.due {
+        Err(TurnLockGap::Due)
+    } else {
+        Ok(())
+    };
+    let pid = match (registered, pane) {
+        (Registered::Damaged, _) => return Err(TurnLockGap::Damaged),
+        (Registered::Nobody, Some(_)) => return Err(TurnLockGap::NoPid),
+        (Registered::Nobody, None) => return none,
+        (Registered::Pid(pid), _) => pid,
+    };
+    // The registration has to name the process that runs in the pane: a daemon
+    // that could not write its file leaves an earlier one's there. A daemon
+    // without its pane answers for itself.
+    let root = pane.unwrap_or(Some(pid));
+    match starts.ok_or(TurnLockGap::NoTable)?.of(root, pid) {
+        Place::Inside(identity) if stamped(&format!("{pid}:{identity}")) => Ok(()),
+        Place::Inside(_) => Err(TurnLockGap::Older),
+        Place::Gone if pane.is_none() => none,
+        Place::Gone | Place::Unknown => Err(TurnLockGap::NoPid),
     }
 }
 
@@ -1013,66 +1077,97 @@ mod tests {
     #[test]
     fn a_refresh_trusts_only_a_watchdog_that_is_gone_or_stamped_the_lock() {
         use super::{Watchers, watchdog_glue::Registered};
-        let panes = |current, legacy| Some(Watchers { current, legacy });
-        let (here, none) = (panes(true, false), panes(false, false));
-        let known = |panes, registered, alive: Option<bool>, stamped: bool| {
-            turn_lock_known(panes, registered, |_| alive, |_| stamped)
+        // Pane 10 runs the daemon 11, pane 20 another program.
+        let printed = "10 1 Tue Dec 22 10:00:00 2026\n11 10 Tue Dec 22 10:00:01 2026\n\
+                       20 1 Tue Dec 22 10:00:02 2026\n";
+        let table = crate::procs::Starts::parse(printed).expect("a process table");
+        let seen = |current: &[Option<u32>]| Watchers {
+            current: current.to_vec(),
+            legacy: false,
+            due: false,
         };
-        let seven = Registered::Pid(7);
-        for (panes, registered, alive, stamped) in [
-            (none, Registered::Nobody, None, false),
-            (none, seven, Some(true), true),
-            (none, seven, Some(false), false),
-            (here, seven, Some(true), true),
-            (here, seven, Some(false), false),
+        let known = |watchers: Watchers, registered, stamped: bool| {
+            turn_lock_known(Some(watchers), registered, Some(&table), |process| {
+                assert!(process.starts_with("11:"), "{process}");
+                stamped
+            })
+        };
+        let due = |current: &[Option<u32>]| Watchers {
+            due: true,
+            ..seen(current)
+        };
+        let (daemon, dead) = (Registered::Pid(11), Registered::Pid(99));
+        for (watchers, registered) in [
+            (seen(&[]), Registered::Nobody),
+            (seen(&[]), dead),
+            (seen(&[]), daemon),
+            (due(&[]), daemon),
+            (seen(&[Some(10)]), daemon),
+            (due(&[Some(11)]), daemon),
         ] {
-            assert_eq!(known(panes, registered, alive, stamped), Ok(()));
+            assert_eq!(known(watchers, registered, true), Ok(()));
         }
-        for (panes, registered, alive, stamped, gap) in [
-            (None, seven, Some(true), true, TurnLockGap::NoAnswer),
+        for (watchers, registered, stamped, gap) in [
+            // An ae from before the launch lock may be about to open its pane.
+            (due(&[]), Registered::Nobody, true, TurnLockGap::Due),
+            (due(&[]), dead, true, TurnLockGap::Due),
             (
-                here,
+                seen(&[Some(10)]),
                 Registered::Nobody,
-                Some(true),
                 true,
                 TurnLockGap::NoPid,
             ),
+            // The pane's daemon could not replace an earlier one's file.
+            (seen(&[Some(10)]), dead, true, TurnLockGap::NoPid),
+            (seen(&[Some(20)]), daemon, true, TurnLockGap::NoPid),
+            (seen(&[None]), daemon, true, TurnLockGap::NoPid),
             (
-                none,
+                seen(&[Some(10), Some(20)]),
+                daemon,
+                true,
+                TurnLockGap::Several,
+            ),
+            (seen(&[]), Registered::Damaged, true, TurnLockGap::Damaged),
+            (
+                seen(&[Some(10)]),
                 Registered::Damaged,
-                Some(false),
                 true,
                 TurnLockGap::Damaged,
             ),
-            (
-                here,
-                Registered::Damaged,
-                Some(false),
-                true,
-                TurnLockGap::Damaged,
-            ),
-            (here, seven, None, true, TurnLockGap::NoTable),
-            (none, seven, None, true, TurnLockGap::NoTable),
-            (here, seven, Some(true), false, TurnLockGap::Older),
+            (seen(&[Some(10)]), daemon, false, TurnLockGap::Older),
             // A daemon whose pane lost its stamp, or is gone.
-            (none, seven, Some(true), false, TurnLockGap::Older),
-            (
-                panes(false, true),
-                Registered::Nobody,
-                None,
-                true,
-                TurnLockGap::Older,
-            ),
-            (
-                panes(true, true),
-                seven,
-                Some(true),
-                true,
-                TurnLockGap::Older,
-            ),
+            (seen(&[]), daemon, false, TurnLockGap::Older),
         ] {
-            assert_eq!(known(panes, registered, alive, stamped), Err(gap));
+            assert_eq!(known(watchers, registered, stamped), Err(gap));
         }
+        let legacy = Watchers {
+            legacy: true,
+            ..seen(&[Some(10)])
+        };
+        assert_eq!(known(legacy, daemon, true), Err(TurnLockGap::Older));
+        let none = turn_lock_known(None, daemon, Some(&table), |_| true);
+        assert_eq!(none, Err(TurnLockGap::NoAnswer));
+        let blind = turn_lock_known(Some(seen(&[Some(10)])), daemon, None, |_| true);
+        assert_eq!(blind, Err(TurnLockGap::NoTable));
+    }
+
+    #[test]
+    fn a_held_start_has_one_holder_also_when_its_directory_moves() {
+        use super::{Starts, hold_starts};
+        let root = std::env::temp_dir().join(format!("ae-starts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("sessions").join("s");
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        let none = std::time::Duration::ZERO;
+        let held: Starts = hold_starts(&dir, none).expect("a free lock");
+        assert!(hold_starts(&dir, none).is_err(), "one holder");
+        // A move of the directory, as a rename does it, keeps the hold.
+        let moved = root.join("sessions").join("t");
+        std::fs::rename(&dir, &moved).expect("a move");
+        assert!(hold_starts(&moved, none).is_err(), "the lock moved along");
+        drop(held);
+        assert!(hold_starts(&moved, none).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

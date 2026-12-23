@@ -502,12 +502,14 @@ pub(crate) fn ensure_events_pane(server: &ServerId, session: &str, dir: &Path) -
 /// Existing panes are respawned in place so window 99 keeps its pane ids and
 /// layout. A monitor pane that vanished before rename reached it is recreated
 /// through the ordinary start path. An enabled watchdog is not considered
-/// rebound until its pidfile, process and stamped pane agree.
+/// rebound until its pidfile, process and stamped pane agree. `starts` is held
+/// by the caller since before the move.
 pub(crate) fn rebind_monitor_panes(
     root: &Path,
     server: &ServerId,
     session: &str,
     dir: &Path,
+    starts: &crate::watchdog_lifecycle::Starts,
 ) -> Result<Option<u32>, String> {
     let events_command = vec![dir.join("events-tail").display().to_string()];
     if let Some(events) = monitor_pane(server, session, "_events") {
@@ -549,8 +551,8 @@ pub(crate) fn rebind_monitor_panes(
     } else {
         let tail = ["start".to_owned(), session.to_owned()];
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let audit = crate::watchdog_lifecycle::RENAME_ACTOR;
-        match crate::watchdog_lifecycle::run_with_actor(root, &tail, audit, &mut out, &mut err) {
+        let how = (crate::watchdog_lifecycle::RENAME_ACTOR, starts);
+        match crate::watchdog_lifecycle::run_held(root, &tail, how, &mut out, &mut err) {
             Ok(0) => {}
             Ok(_) | Err(_) => {
                 return Err(format!(

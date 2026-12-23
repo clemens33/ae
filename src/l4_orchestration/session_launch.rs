@@ -1633,6 +1633,25 @@ fn build(
     let work_dir = shape.work_dir.display().to_string();
 
     let (lifecycle, core) = step!(claim_state(shape, &sessions, &dir, lifecycle, err));
+    // Held until the watchdog pane is there and stamped: an `ae refresh` that
+    // starts once the lifecycle lock is free again sees the pane, or waits its
+    // turn. Taken before the first tmux write, so a launch that cannot have it
+    // leaves no session that nobody watches.
+    let starts = match crate::watchdog_lifecycle::hold_starts(
+        &dir,
+        crate::watchdog_lifecycle::START_LOCK_WAIT,
+    ) {
+        Ok(starts) => starts,
+        Err(why) => {
+            writeln!(
+                err,
+                "Error: an ae refresh or a watchdog start still works on '{}' ({why}); retry when it is done. Nothing was started.",
+                shape.name
+            )?;
+            rollback_dir(shape, &dir, err)?;
+            return Ok(EXIT_FAILED);
+        }
+    };
     let at = Building {
         server: &server,
         dir: &dir,
@@ -1731,7 +1750,7 @@ fn build(
     drop(lifecycle);
 
     // Rollback is unreachable past this point.
-    let chat = open_views(at, env, shape, &main_pane, err)?;
+    let chat = open_views(at, env, shape, (&main_pane, starts), err)?;
     watch_trust(at, shape, &launching, &pending, err);
     deliver_and_settle(at, shape, pending, err)?;
 
@@ -2291,7 +2310,7 @@ fn open_views(
     at: Building<'_>,
     env: &Env,
     shape: &Session,
-    main_pane: &str,
+    (main_pane, starts): (&str, crate::watchdog_lifecycle::Starts),
     err: &mut impl Write,
 ) -> io::Result<Option<String>> {
     // ---- the monitor panes ----
@@ -2301,8 +2320,9 @@ fn open_views(
     // panes cannot orphan.
     let events_pane = ensure_events_pane(at.server, &shape.name, at.dir);
     if let Some(anchor) = &events_pane {
-        start_watchdog_pane(shape, at.dir, at.server, anchor, env.no_autostart);
+        start_watchdog_pane(shape, at.dir, at.server, anchor, env.no_autostart, err)?;
     }
+    drop(starts);
 
     // ---- the chat, as the session's first window ----
     // A VIEW, not a seat: opened once every seat and monitor window exists,
@@ -2787,7 +2807,8 @@ fn start_watchdog_pane(
     server: &ServerId,
     anchor: &str,
     no_autostart: bool,
-) {
+    err: &mut impl Write,
+) -> io::Result<()> {
     if no_autostart {
         if monitor_pane(server, &shape.name, "_watchdog").is_none() {
             let _ = transport::publish_option(
@@ -2798,7 +2819,7 @@ fn start_watchdog_pane(
                 &crate::theme::watchdog_off_segment(&shape.look),
             );
         }
-        return;
+        return Ok(());
     }
     if !watchdog_enabled_for_session(dir) {
         // Nothing will measure this session, so the cell a health segment would
@@ -2812,10 +2833,10 @@ fn start_watchdog_pane(
             tmux::WATCHDOG_STATUS_OPTION,
             &crate::theme::watchdog_off_segment(&shape.look),
         );
-        return;
+        return Ok(());
     }
     if monitor_pane(server, &shape.name, "_watchdog").is_some() {
-        return;
+        return Ok(());
     }
     let command = vec![dir.join("watchdog").display().to_string()];
     let (succeeded, stdout) = transport::run_tmux_op(&argv(
@@ -2827,21 +2848,27 @@ fn start_watchdog_pane(
             command: &command,
         },
     ));
+    let unwatched = format!(
+        "ae: '{}' has no watchdog; run ae watchdog start {}.",
+        shape.name, shape.name
+    );
     let Some(pane) = interpret_pane_id(succeeded, &stdout) else {
-        return;
+        return writeln!(err, "{unwatched}");
     };
-    for (option, value) in [
-        ("@ae_agent", "_watchdog".to_owned()),
-        (
-            crate::theme::AGENT_LABEL_OPTION,
-            crate::theme::agent_label("_watchdog"),
-        ),
-    ] {
-        let _ = transport::publish_option(server, tmux::OptionScope::Pane, &pane, option, &value);
+    // Nobody can find a watchdog whose pane has no stamp, neither a stop nor a
+    // refresh, so it does not stay.
+    let scope = tmux::OptionScope::Pane;
+    if !transport::publish_option(server, scope, &pane, "@ae_agent", "_watchdog") {
+        let _ = transport::kill_pane(server, &pane);
+        return writeln!(err, "{unwatched}");
     }
+    let label = crate::theme::agent_label("_watchdog");
+    let option = crate::theme::AGENT_LABEL_OPTION;
+    let _ = transport::publish_option(server, scope, &pane, option, &label);
     let _ = transport::set_pane_title(server, &pane, "ae watchdog");
     let _ = transport::run_tmux_op(&argv(server, &Op::DisablePane { pane: &pane }));
     let _ = meta::rewrite(dir, "watchdog", Some("true"));
+    Ok(())
 }
 
 /// The Telegram bridge, revived if `[telegram] enabled` asks for one.
