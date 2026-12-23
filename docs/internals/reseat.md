@@ -190,6 +190,17 @@ Then, under `.lifecycle.<session>.lock`:
    measured. The reset in the row is relative and never read: an agy limit has no
    known reset, so the limit trigger moves the seat.
 
+   Claude and Codex mark running background work themselves, and one reader
+   (`harness_state::background_work`) names it from one place per tool: the
+   `N shell` or `N shells` cell of Claude's mode row, and the `N background
+   terminal(s) running` row directly over Codex's box. The words in a done row, the
+   transcript or a draft decide nothing. A marker on EITHER reading refuses the
+   stop as `background-task`, names the marker and gives both ways out: end the
+   work, or `--stop-unknown`, which kills it. A limit proven on both readings and
+   `--stop-unknown` stop as before. `classify` does not read the marker, so an
+   idle seat with a shell still takes messages. A headroom move holds on it once
+   per episode (`Frame::Background`), and a queued request of the orchestrator waits.
+
    A background task is kept unless a LONG limit proves it may end (#304). When
    the reading that decides the refusal shows nothing but the stop and its
    tasks (`watchdog::muse_background_tasks`: below the box an optional
@@ -1083,7 +1094,8 @@ node of the wrong kind, or a place ae could not archive into),
 `carry-unreadable` (any other carry refusal), `busy` (a running turn, a draft, a
 prompt, human input), `unknown-frame` (ae cannot prove the frame idle),
 `background-task` (a Muse frame shows only the stop and its background tasks,
-and no long limit proves they may end), `lock`
+and no long limit proves they may end, or a Claude or Codex frame marks running
+background work and no limit proves the stop), `lock`
 (another writer holds the lifecycle or send lock), `no-candidate`, `ineligible`
 (the operator's rules say this seat does not move), `observed-choice` (the
 seat's persisted observed model or effort choice stands), `pair-provider` (no
@@ -1529,7 +1541,8 @@ decides nothing either way.
 The rest is the limit path's: the same grace from the key, the same holds — plus
 `held: the seat's frame is not proven idle`, because a headroom move never ends a
 turn and a frame the classifier cannot prove idle (muse, a fresh claude) is not
-one — the same two attempts, the same trigger, leg, records and endings, each
+one, and `held: background work of the seat still runs`, for a frame with a
+background marker — the same two attempts, the same trigger, leg, records and endings, each
 summary naming the trigger. A hold the journal already ends on is not named
 again, a daemon restart included. The trigger re-reads the scope and declines
 once it has relief, and the detached leg reads it once more under the seat lock

@@ -3583,10 +3583,14 @@ impl Cycle<'_> {
                     agent: agent.to_owned(),
                     profile: self.seat_profile(&slot),
                     pane: crate::autoreseat::Pane {
-                        frame: crate::autoreseat::frame_of(
-                            capture_ok,
-                            frame,
-                            seen.harness.human_draft,
+                        frame: crate::autoreseat::marked_frame(
+                            crate::autoreseat::frame_of(
+                                capture_ok,
+                                frame,
+                                seen.harness.human_draft,
+                            ),
+                            &capture,
+                            tool,
                         ),
                         human_prompt: seen.human_prompt.is_some(),
                         client_input: carried
