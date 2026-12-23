@@ -922,6 +922,24 @@ codex and agy quote each text's head. When `autotrust::due` declines a measured
 block it returns `Due::Declined(<why>)`, and the naming appends "auto_trust did not answer:
 <why>". No key is sent in either case.
 
+**The account-consent dialog** (claude 2.1.353, `This session belongs to another account`) is named
+whichever option is selected, and the watchdog never answers it. A move ae made (reseat, relaunch,
+resume or the automatic leg) that starts at it stops there: the command exits 3 and says
+"stopped at the account-consent dialog", which `ae brief` and `ae list` show while the latch
+stands. Only `[workspace] account_copy` (GLOBAL config only, default empty: never by default) lets
+ae answer it, and only when ALL of these hold: the whole measured form is drawn; ae made the move;
+the source client is the unique global `[clients]` row whose canonical store equals the store the
+seat recorded before the move (never the dialog text; a project config never votes); the target
+client is found the same way; the two differ; and both are listed. ae then presses Down until
+`Copy to … and continue` is selected, proving each step with two equal reads, then Enter, and
+writes `account-copy` only when two equal reads show a steady composer under the same tool pid,
+launch and conversation. The journal names the two clients, never an account identity. A listed
+name that no global `[clients]` row declares is an `ae doctor` warning and never matches.
+`consentnotice.rs` tells the session's lead pair and every orchestrator session once per episode
+(reservation `account-consent-notice`, before any byte), naming the seat's spawner; a refused
+recipient is not retried. A held orchestrator tells every other reachable session's lead and the
+owner channel. Residual: the ready frame after a copy is simulated in the tests, not measured.
+
 **codex's Warnings panel**, under the same switch. `tool::PanelSpec` carries the measured panel
 (codex-cli 0.163.0, `tests/fixtures/codex-warning/`): the title `Warnings` or
 `Warnings · <i> of <n> · Startup` within its window above the exact key-hint row, which is the
