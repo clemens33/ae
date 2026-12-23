@@ -808,6 +808,35 @@ pub fn read_pid(meta_dir: &Path) -> Option<u32> {
     text.trim().parse::<u32>().ok()
 }
 
+/// What a session's pidfile says, with damage told apart from absence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Registered {
+    Nobody,
+    Pid(u32),
+    /// It is there and names nobody that ae can read.
+    Damaged,
+}
+
+pub(crate) fn registered(meta_dir: &Path) -> Registered {
+    /// More than any pid takes.
+    const CAP: u64 = 64;
+    match crate::store::read_nofollow_capped(&pidfile(meta_dir), CAP) {
+        Ok(crate::store::SourceRead::Absent) => Registered::Nobody,
+        Ok(crate::store::SourceRead::Ready(bytes)) => std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .map_or(Registered::Damaged, Registered::Pid),
+        _ => Registered::Damaged,
+    }
+}
+
+/// Whether the pane stamp `agent` is one of a pre-rename watchdog.
+pub(crate) fn legacy_stamp(agent: &str) -> bool {
+    agent
+        .strip_prefix('_')
+        .is_some_and(|name| LEGACY_WATCHDOG_NAMES.contains(&name))
+}
+
 /// Remove the pidfile, but ONLY while it still names `pid`.
 #[must_use]
 pub fn clear_pid(meta_dir: &Path, pid: u32) -> bool {

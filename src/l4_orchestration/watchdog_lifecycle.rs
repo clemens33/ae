@@ -877,8 +877,15 @@ pub fn observe(server: &ServerId, session: &str, meta_dir: &Path) -> Presence {
     }
 }
 
+/// Hold the lock that `ae watchdog start` takes, or fail at once: while it is
+/// held, no start of this or an older ae adds a watchdog to the session.
+pub(crate) fn hold_starts(meta_dir: &Path) -> std::io::Result<std::fs::File> {
+    crate::store::lock(&meta_dir.join(START_LOCK), Duration::ZERO)
+}
+
 /// Whether no watchdog runs for the session at `meta_dir`, or the one that runs
-/// takes a seat's turn lock before it hands the seat an instructions update.
+/// takes a seat's turn lock before it hands the seat an instructions update. It
+/// speaks of now, so a caller that relies on it holds [`hold_starts`].
 ///
 /// # Errors
 ///
@@ -888,15 +895,25 @@ pub(crate) fn knows_turn_lock(
     session: &str,
     meta_dir: &Path,
 ) -> Result<(), String> {
-    let look = stamped_pane(server, session, AGENT_STAMP);
-    let pid = watchdog_glue::read_pid(meta_dir);
-    turn_lock_known(&look, pid, pid_alive, |pid| {
+    let panes = transport::observe_agents(server, session);
+    let panes = panes.as_deref().map(|panes| Watchers {
+        current: panes.iter().any(|pane| pane.agent == AGENT_STAMP),
+        legacy: panes
+            .iter()
+            .any(|pane| watchdog_glue::legacy_stamp(&pane.agent))
+            || watchdog_glue::legacy_registered(meta_dir),
+    });
+    let registered = watchdog_glue::registered(meta_dir);
+    turn_lock_known(panes, registered, pid_alive, |pid| {
         watchdog_glue::process_of(pid)
             .is_some_and(|process| crate::policy::files::takes_turn_locks(meta_dir, &process))
     })
     .map_err(|why| match why {
         TurnLockGap::Older => format!(
             "the watchdog runs an older ae; run ae watchdog stop {session} and ae watchdog start {session}"
+        ),
+        TurnLockGap::Damaged => format!(
+            "the file that names the watchdog's process is damaged; run ae watchdog stop {session} and ae watchdog start {session}"
         ),
         TurnLockGap::NoAnswer => "tmux did not say whether a watchdog runs".to_owned(),
         TurnLockGap::NoPid => {
@@ -911,25 +928,40 @@ pub(crate) fn knows_turn_lock(
 enum TurnLockGap {
     NoAnswer,
     NoPid,
+    Damaged,
     NoTable,
     /// It runs, and it did not stamp that it takes the lock.
     Older,
 }
 
+/// The watchdogs that a session's panes and files speak of.
+#[derive(Debug, Clone, Copy)]
+struct Watchers {
+    /// A pane stamped as today's watchdog.
+    current: bool,
+    /// A pane or a file of a watchdog from before its rename.
+    legacy: bool,
+}
+
 /// PURE: [`knows_turn_lock`] of what was read.
 fn turn_lock_known(
-    look: &PaneLook,
-    pid: Option<u32>,
+    panes: Option<Watchers>,
+    registered: watchdog_glue::Registered,
     alive: impl FnOnce(u32) -> Option<bool>,
     stamped: impl FnOnce(u32) -> bool,
 ) -> Result<(), TurnLockGap> {
-    let pid = match (look, pid) {
-        (PaneLook::Unanswered, _) => return Err(TurnLockGap::NoAnswer),
-        (PaneLook::Absent, None) => return Ok(()),
-        (PaneLook::Present(_), None) => return Err(TurnLockGap::NoPid),
+    use watchdog_glue::Registered;
+    let panes = panes.ok_or(TurnLockGap::NoAnswer)?;
+    if panes.legacy {
+        return Err(TurnLockGap::Older);
+    }
+    let pid = match registered {
+        Registered::Damaged => return Err(TurnLockGap::Damaged),
+        Registered::Nobody if panes.current => return Err(TurnLockGap::NoPid),
+        Registered::Nobody => return Ok(()),
         // A daemon outlives the stamp of its pane, so a missing pane does not
         // answer for the process that its file names.
-        (_, Some(pid)) => pid,
+        Registered::Pid(pid) => pid,
     };
     match alive(pid) {
         None => Err(TurnLockGap::NoTable),
@@ -980,40 +1012,90 @@ mod tests {
 
     #[test]
     fn a_refresh_trusts_only_a_watchdog_that_is_gone_or_stamped_the_lock() {
-        let present = PaneLook::Present("%9".to_owned());
-        let known = |look: &PaneLook, pid, alive: Option<bool>, stamped: bool| {
-            turn_lock_known(look, pid, |_| alive, |_| stamped)
+        use super::{Watchers, watchdog_glue::Registered};
+        let panes = |current, legacy| Some(Watchers { current, legacy });
+        let (here, none) = (panes(true, false), panes(false, false));
+        let known = |panes, registered, alive: Option<bool>, stamped: bool| {
+            turn_lock_known(panes, registered, |_| alive, |_| stamped)
         };
-        assert_eq!(known(&PaneLook::Absent, None, None, false), Ok(()));
-        assert_eq!(known(&present, Some(7), Some(true), true), Ok(()));
-        assert_eq!(known(&present, Some(7), Some(false), false), Ok(()));
-        assert_eq!(known(&PaneLook::Absent, Some(7), Some(true), true), Ok(()));
-        assert_eq!(
-            known(&PaneLook::Absent, Some(7), Some(false), false),
-            Ok(())
-        );
-        for (look, pid, alive, stamped, gap) in [
+        let seven = Registered::Pid(7);
+        for (panes, registered, alive, stamped) in [
+            (none, Registered::Nobody, None, false),
+            (none, seven, Some(true), true),
+            (none, seven, Some(false), false),
+            (here, seven, Some(true), true),
+            (here, seven, Some(false), false),
+        ] {
+            assert_eq!(known(panes, registered, alive, stamped), Ok(()));
+        }
+        for (panes, registered, alive, stamped, gap) in [
+            (None, seven, Some(true), true, TurnLockGap::NoAnswer),
             (
-                &PaneLook::Absent,
-                Some(7),
-                Some(true),
-                false,
-                TurnLockGap::Older,
-            ),
-            (&PaneLook::Absent, Some(7), None, true, TurnLockGap::NoTable),
-            (
-                &PaneLook::Unanswered,
-                Some(7),
+                here,
+                Registered::Nobody,
                 Some(true),
                 true,
-                TurnLockGap::NoAnswer,
+                TurnLockGap::NoPid,
             ),
-            (&present, None, Some(true), true, TurnLockGap::NoPid),
-            (&present, Some(7), None, true, TurnLockGap::NoTable),
-            (&present, Some(7), Some(true), false, TurnLockGap::Older),
+            (
+                none,
+                Registered::Damaged,
+                Some(false),
+                true,
+                TurnLockGap::Damaged,
+            ),
+            (
+                here,
+                Registered::Damaged,
+                Some(false),
+                true,
+                TurnLockGap::Damaged,
+            ),
+            (here, seven, None, true, TurnLockGap::NoTable),
+            (none, seven, None, true, TurnLockGap::NoTable),
+            (here, seven, Some(true), false, TurnLockGap::Older),
+            // A daemon whose pane lost its stamp, or is gone.
+            (none, seven, Some(true), false, TurnLockGap::Older),
+            (
+                panes(false, true),
+                Registered::Nobody,
+                None,
+                true,
+                TurnLockGap::Older,
+            ),
+            (
+                panes(true, true),
+                seven,
+                Some(true),
+                true,
+                TurnLockGap::Older,
+            ),
         ] {
-            assert_eq!(known(look, pid, alive, stamped), Err(gap));
+            assert_eq!(known(panes, registered, alive, stamped), Err(gap));
         }
+    }
+
+    #[test]
+    fn a_damaged_pidfile_is_not_an_absent_one() {
+        use super::watchdog_glue::{Registered, legacy_stamp, pidfile, registered};
+        let dir = std::env::temp_dir().join(format!("ae-registered-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        assert_eq!(registered(&dir), Registered::Nobody);
+        for (text, read) in [
+            ("7\n", Registered::Pid(7)),
+            ("", Registered::Damaged),
+            ("seven", Registered::Damaged),
+        ] {
+            std::fs::write(pidfile(&dir), text).expect("a pidfile");
+            assert_eq!(registered(&dir), read, "{text:?}");
+        }
+        std::fs::remove_file(pidfile(&dir)).expect("the pidfile");
+        std::fs::create_dir(pidfile(&dir)).expect("a directory");
+        assert_eq!(registered(&dir), Registered::Damaged);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(legacy_stamp("_loop") && legacy_stamp("_shepherd"));
+        assert!(!legacy_stamp("_watchdog") && !legacy_stamp("loop"));
     }
 
     #[test]

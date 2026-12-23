@@ -1214,8 +1214,10 @@ pub(crate) fn instructions_sent<'a>(
 /// What the update turns of launch `launch_id` of `slot` left in `meta`: the
 /// render it holds and the one its last landed turn brought. `None` while a
 /// turn is claimed and not settled, or the claims are damaged. A turn that may
-/// have reached the seat changes this until the next start clears it, whichever
-/// watchdog sent it and whether or not that watchdog still runs.
+/// have reached the seat changes this until the next start clears it, also when
+/// its watchdog is gone by then. It is no exclusion: a watchdog from before
+/// `instructions_sent` leaves nothing when its last turn brought the held
+/// render again.
 pub(crate) fn instructions_turns(
     meta: &[u8],
     slot: &str,

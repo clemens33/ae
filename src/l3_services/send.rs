@@ -559,7 +559,7 @@ pub(crate) fn run_with_seat(
         &resolved,
         (expectation(env), None),
         seat,
-        None,
+        tracked::Pins::default(),
         None,
         err,
     )?;

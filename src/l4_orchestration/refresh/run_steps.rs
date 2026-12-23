@@ -4,6 +4,7 @@ use super::seat::{self, Seat};
 use super::site::Site;
 use super::{Ask, EXIT_FAILED};
 use crate::error::Result as Answer;
+use crate::inventory::ServerId;
 use crate::policy::files::{self, OnDisk};
 use crate::policy::{NotRefreshed, Proof};
 use crate::refresh_facts::{
@@ -13,6 +14,7 @@ use crate::reseat::Restarted;
 use crate::seatcompact::Observation;
 use crate::seatcompact_run::OneSeat;
 use crate::time::Timestamp;
+use crate::tracked::Resolved;
 use crate::{meta, store};
 use std::cell::RefCell;
 use std::io::Write;
@@ -36,7 +38,11 @@ enum End {
     /// The seat's start was ended, or was about to be.
     Failed(Failed, After),
     /// The seat is refreshed, and the journal has no row that says so.
-    Unrecorded(String),
+    Unrecorded {
+        why: String,
+        /// What the report of a recorded refresh would add.
+        note: String,
+    },
 }
 
 /// Where a failure leaves the seat, as far as ae can prove it.
@@ -146,9 +152,9 @@ fn report(
             failed.reason(),
             after.told(seat)
         )?,
-        Err(End::Unrecorded(why)) => writeln!(
+        Err(End::Unrecorded { why, note }) => writeln!(
             err,
-            "ae refresh: refreshed, but the journal is incomplete: {why}. '{agent}' has its current instructions, and nothing is left to do for it."
+            "ae refresh: refreshed, but the journal is incomplete: {why}. '{agent}' resumed with the current instructions and compacted{note}. Do not repeat the refresh."
         )?,
     }
     Ok(EXIT_FAILED)
@@ -188,9 +194,10 @@ fn steps(
             after,
         )
     })?;
-    site.log(run, Phase::Done, live.row())
-        .map_err(End::Unrecorded)?;
-    Ok(note)
+    match site.log(run, Phase::Done, live.row()) {
+        Ok(()) => Ok(note),
+        Err(why) => Err(End::Unrecorded { why, note }),
+    }
 }
 
 /// Write the end row of `failed`, whose report names a row that was lost.
@@ -219,6 +226,10 @@ fn ended_with(
 /// What ae can prove of the seat now. `old` is the start before the stop and
 /// `live` the one that ae proved to have resumed the conversation.
 fn standing(site: &impl Site, old: &str, live: Option<&str>) -> After {
+    // A pane or a record that is no longer this seat's says nothing about it.
+    if site.placed().is_err() {
+        return After::Unknown;
+    }
     match site.start().as_deref() {
         Some(now) if now == old => After::Untouched,
         Some(now) if Some(now) == live => After::Resumed,
@@ -254,6 +265,7 @@ fn restarted(
         run,
         old,
         began,
+        preflight: &preflight,
         staged: None,
         end: None,
     };
@@ -333,6 +345,8 @@ struct LastWord<'a, S> {
     run: &'a Run,
     old: &'a str,
     began: Timestamp,
+    /// The conversation file as the admission read it.
+    preflight: &'a Baseline,
     /// The strict record, and the length of the journal before the stop.
     staged: Option<(Strict, usize)>,
     end: Option<End>,
@@ -362,6 +376,7 @@ impl<S: Site> LastWord<'_, S> {
         site.still(self.old)
             .map_err(|why| Refused::new(Refusal::Seat, why))?;
         seat.undeclared()?;
+        conversation(site, self.preflight).map_err(|why| Refused::new(Refusal::Store, why))?;
         site.quiet()?;
         site.untouched(self.began)?;
         let facts = Facts {
@@ -490,12 +505,18 @@ fn compacted(
     ready(site)?;
     let gap: RefCell<Option<Failed>> = RefCell::new(None);
     let mut before: Option<Baseline> = None;
-    let mut alive = || match site.still(&live.start) {
-        Ok(()) => true,
-        Err(why) => {
-            gap.replace(Some(Failed::new(Fault::Drift, why)));
-            false
-        }
+    let target = &site.seat().target;
+    let exact = |server: &ServerId, found: &Resolved| {
+        let own =
+            (server, &found.pane, &found.slot) == (&target.server, &target.pane, &target.slot);
+        let proved = if own {
+            site.still(&live.start)
+        } else {
+            Err("its name leads to another pane".to_owned())
+        };
+        proved.inspect_err(|why| {
+            gap.replace(Some(Failed::new(Fault::Drift, why.as_str())));
+        })
     };
     let mut last_word = || {
         let judged = dispatchable(site, live, preflight).and_then(|baseline| {
@@ -514,7 +535,7 @@ fn compacted(
             }
         }
     };
-    let ended = site.compact(root, &run.id, &mut alive, &mut last_word);
+    let ended = site.compact(root, &run.id, &exact, &mut last_word);
     if let Some(failed) = gap.take() {
         return Err(failed);
     }
@@ -559,17 +580,24 @@ fn ready(site: &impl Site) -> Result<(), Failed> {
 /// Whether the compaction may go in now, and the conversation file as it is
 /// before it.
 fn dispatchable(site: &impl Site, live: &Live, preflight: &Baseline) -> Result<Baseline, Failed> {
-    let seat = site.seat();
     site.still(&live.start)
         .map_err(|why| Failed::new(Fault::Drift, why))?;
     site.quiet()
         .map_err(|refused| Failed::new(Fault::NotIdle, refused.detail))?;
-    site.conversation_file()
-        .and_then(|path| {
-            preflight.grown(seat.tool, &seat.conversation, &path)?;
-            Baseline::read(seat.tool, &seat.conversation, &path)
-        })
-        .map_err(|why| Failed::new(Fault::Store, why))
+    conversation(site, preflight).map_err(|why| Failed::new(Fault::Store, why))
+}
+
+/// The conversation file as it is now, when it still is the one file of the
+/// conversation, the one of `earlier`, and only grew since.
+fn conversation(site: &impl Site, earlier: &Baseline) -> Result<Baseline, String> {
+    let seat = site.seat();
+    let path = site.conversation_file()?;
+    let now = earlier.advanced(seat.tool, &seat.conversation, &path)?;
+    if site.conversation_file()? == path {
+        Ok(now)
+    } else {
+        Err("the conversation file moved".to_owned())
+    }
 }
 
 /// Whether the conversation file still is the one of `before` and holds the

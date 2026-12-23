@@ -184,8 +184,9 @@ pub fn run(
     }
     // No expected seat and no queued one.
     let narrowed = (Ok(None), None);
+    let pins = tracked::Pins::default();
     let delivered =
-        match tracked::deliver_expected(&request, &resolved, narrowed, seat, None, None, err)?.0 {
+        match tracked::deliver_expected(&request, &resolved, narrowed, seat, pins, None, err)?.0 {
             Ok(delivered) => delivered,
             // Refused before its paste on a human-only prompt: the shared
             // diagnostic, never an `interrupt` record.
