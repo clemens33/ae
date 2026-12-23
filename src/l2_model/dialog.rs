@@ -503,13 +503,17 @@ pub enum Reading {
     /// No frame grammar and no recognized dialog reads it.
     Unknown,
     /// A dialog ae recognizes: a human prompt, a limit menu, footer or
-    /// notice, or a throttle.
+    /// notice, a throttle, or the expired-login row its login watch reads.
     Dialog,
     /// A frame the grammar reads: idle, busy or a service wait.
     State,
 }
 
-/// Whether one of the recognized-dialog readers matches `text`.
+/// Whether one of the recognized-dialog readers matches `text`. The expired
+/// login is the login watch's own candidate (`watchdog::login::candidate`):
+/// the row newest over an open, empty composer. A screen the login watch
+/// already reports so never opens a second, dialog-stuck notice, and a login
+/// row that has scrolled above another screen does not count.
 #[must_use]
 pub fn recognized(text: &str, bin: &str) -> bool {
     crate::watchdog::human_prompt_class(text, bin).is_some()
@@ -517,6 +521,7 @@ pub fn recognized(text: &str, bin: &str) -> bool {
         || crate::watchdog::limit_footer_idle(text, bin)
         || crate::watchdog::limit_notice(text, bin).is_some()
         || crate::watchdog::throttle_class(text, bin).is_some()
+        || crate::watchdog::login::candidate(text, bin)
 }
 
 /// The reading of one capture: `text` is `None` when the capture failed or is
@@ -953,6 +958,87 @@ mod tests {
         );
         assert!(super::recognized(row, "claude"));
         assert!(!super::recognized(row, "codex"), "another tool's row");
+    }
+
+    /// The chrome a real claude seat draws around its open composer
+    /// (`claude-voice-idle-2.1.332-120x40.txt`): the rules, the prompt, the
+    /// status row and the mode row. The reconstructed login-expiry fixtures
+    /// omit the status row, so the frame grammar reads none of their frames.
+    const CLAUDE_BOX: &str = "────────────────────────────────────────\n❯ \n────────────────────────────────────────\n  🧠 Fable 5.2 (medium)  📁 cwd  $0.00\n  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents";
+    /// The measured expired-login row.
+    const LOGIN_ROW: &str = "⏺ Login reached its time limit · Please run /login";
+
+    /// The frame grammar's state of a claude capture.
+    fn claude_frame(text: &str) -> crate::harness_state::HarnessState {
+        crate::harness_state::classify_seat(
+            text,
+            crate::tool::ToolKind::Claude,
+            &crate::harness_state::Release::Unproven,
+        )
+    }
+
+    /// A current expired-login screen, the login watch's own candidate, is a
+    /// recognized dialog, so the watchdog never opens a dialog-stuck episode
+    /// beside the login episode. The frame grammar alone reads it unknown.
+    #[test]
+    fn a_current_login_screen_is_a_recognized_dialog() {
+        let empty = format!("{LOGIN_ROW}\n\n{CLAUDE_BOX}");
+        let hint = empty.replace("❯ \n", "❯ Once fixed, resend your message\n");
+        for screen in [&empty, &hint] {
+            assert!(
+                crate::watchdog::login::candidate(screen, "claude"),
+                "SETUP: the login watch reads {screen:?}"
+            );
+            assert_eq!(
+                claude_frame(screen),
+                crate::harness_state::HarnessState::Unknown,
+                "SETUP: the frame grammar does not"
+            );
+            assert!(super::recognized(screen, "claude"));
+            assert_eq!(
+                super::reading(Some(screen), claude_frame(screen), "claude"),
+                super::Reading::Dialog
+            );
+            assert!(!super::recognized(screen, "codex"), "another tool's screen");
+        }
+    }
+
+    /// A login row that is no longer the newest row over an open composer is
+    /// not the login watch's candidate: above another unreadable dialog, or
+    /// under newer output the grammar cannot place, the capture stays unknown.
+    #[test]
+    fn an_old_login_row_above_another_unreadable_screen_stays_unknown() {
+        let dialog = format!(
+            "{LOGIN_ROW}\n\n╭──────────────────────────────╮\n│ A panel ae has never seen    │\n╰──────────────────────────────╯"
+        );
+        let newer =
+            format!("{LOGIN_ROW}\n\n⏺ Later output the grammar cannot place\n\n{CLAUDE_BOX}");
+        for screen in [&dialog, &newer] {
+            assert!(
+                !crate::watchdog::login::candidate(screen, "claude"),
+                "{screen:?}"
+            );
+            assert!(!super::recognized(screen, "claude"), "{screen:?}");
+            assert_eq!(
+                super::reading(Some(screen), claude_frame(screen), "claude"),
+                super::Reading::Unknown,
+                "{screen:?}"
+            );
+        }
+    }
+
+    /// A real seat's recovered screen, the login row and the human's echo
+    /// above a finished turn over the whole chrome, reads as a state, so an
+    /// episode of its start closes as recovered instead of opening again.
+    #[test]
+    fn a_recovered_login_screen_reads_as_a_state() {
+        let screen =
+            format!("{LOGIN_ROW}\n❯ Test recovery turn\n✻ Fake · done (0s)\n\n{CLAUDE_BOX}");
+        assert!(!crate::watchdog::login::candidate(&screen, "claude"));
+        assert_eq!(
+            super::reading(Some(&screen), claude_frame(&screen), "claude"),
+            super::Reading::State
+        );
     }
 
     /// An open episode closes as recovered only on a known frame of its own
