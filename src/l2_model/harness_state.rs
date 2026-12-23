@@ -307,8 +307,8 @@ pub fn classify(capture: &str, tool: ToolKind) -> HarnessState {
 }
 
 #[allow(dead_code, reason = "acceptance stub until the stop proofs call it")]
-pub(crate) fn background_work(_capture: &str, _tool: ToolKind) -> bool {
-    false
+pub(crate) fn background_work(_capture: &str, _tool: ToolKind) -> Option<String> {
+    None
 }
 
 #[cfg(test)]
