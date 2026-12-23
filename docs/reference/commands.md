@@ -3307,8 +3307,8 @@ session proves under the lifecycle lock that the old name is still the seat's ow
 Give ONE seat its current instructions and keep its conversation. Without an agent the verb means the
 seat in the `main` slot. It takes a Claude Code or Codex seat whose instructions read `stale` or
 `not proved` in `ae list`, and only while the seat is idle. It runs in the foreground for up to about
-16 minutes. In that time `ae watchdog start` of the session defers, and `ae upgrade` leaves the
-session's watchdog on the old core and prints how to restart it.
+16 minutes. In that time `ae watchdog start` of the session defers, `ae rename` of it refuses, and
+`ae upgrade` leaves the session's watchdog on the old core and prints how to restart it.
 
 Run it from a shell outside every seat. The proved orchestrator seat may run it for a seat of another
 session and must pass the session's uuid with `--expect-uuid`; its journal gets the
@@ -3334,7 +3334,7 @@ stopped or changed.
 | `uuid` | `--expect-uuid` is missing for the orchestrator, or is not the session's uuid |
 | `seat` | no such session or seat, no running tool in its pane, or the orchestrator's own seat |
 | `compact-lock`, `turn-lock` | another refresh or `ae compact` runs; the watchdog hands the seat an update |
-| `watchdog` | the running watchdog does not take the turn lock (restart it), ae cannot say whether one runs, or one starts right now |
+| `watchdog` | the running watchdog does not take the turn lock (restart it), the session wants a watchdog and none runs (start it), ae cannot prove which process it is, or one starts right now |
 | `no-conversation`, `overflow`, `proof`, `current` | no conversation to resume; too many texts reached it, so it needs a fresh conversation; the proof is damaged or of another start; nothing to do |
 | `tool`, `work-dir`, `start-marker`, `store` | an exact resume is not certain: another tool, a directory of its own, no start marker, not exactly one conversation file |
 | `working` | the seat declared `working --until` a later time |

@@ -1542,18 +1542,19 @@ fn restart_daemons(
 /// answer is [`crate::watchdog_lifecycle::presence`], asked afterwards, and it
 /// names the pid so the note is checkable.
 fn restart_watchdog(root: &Path, server: &ServerId, name: &str, dir: &Path) -> String {
-    // A stop whose start is then deferred would leave the session unwatched. The
-    // lock is free again before the start asks for it.
-    if crate::watchdog_lifecycle::hold_starts(dir).is_err() {
+    // Held from before the stop until the start is done: a stop whose start is
+    // then deferred would leave the session unwatched.
+    let wait = crate::watchdog_lifecycle::BRIEF_LOCK_WAIT;
+    let Ok(held) = crate::watchdog_lifecycle::hold_starts(dir, wait) else {
         return format!(
             "WARNING: the watchdog of {name} still runs the old core: an ae refresh or another start holds its start — run `ae watchdog stop {name}` and `ae watchdog start {name}` when that is done"
         );
-    }
+    };
     for action in ["stop", "start"] {
         let tail = [action.to_owned(), name.to_owned()];
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let audit = crate::watchdog_lifecycle::UPGRADE_ACTOR;
-        match crate::watchdog_lifecycle::run_with_actor(root, &tail, audit, &mut out, &mut err) {
+        let how = (crate::watchdog_lifecycle::UPGRADE_ACTOR, &held);
+        match crate::watchdog_lifecycle::run_held(root, &tail, how, &mut out, &mut err) {
             Ok(0) => {}
             Ok(_) | Err(_) => {
                 return format!(
@@ -2109,7 +2110,8 @@ mod tests {
     fn a_held_start_keeps_the_running_watchdog_instead_of_only_stopping_it() {
         let dir = std::env::temp_dir().join(format!("ae-heldstart-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a session directory");
-        let held = crate::watchdog_lifecycle::hold_starts(&dir).expect("a free lock");
+        let held = crate::watchdog_lifecycle::hold_starts(&dir, std::time::Duration::ZERO)
+            .expect("a free lock");
         let note = restart_watchdog(&dir, &ServerId::Ambient, "s", &dir);
         drop(held);
         let _ = std::fs::remove_dir_all(&dir);

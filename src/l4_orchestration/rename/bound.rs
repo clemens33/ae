@@ -311,6 +311,8 @@ struct Live {
     stamp: SessionStamp,
     look: Option<crate::theme::Look>,
     hold: EventsHold,
+    /// The session's watchdog starts, held until it runs under the new name.
+    starts: crate::watchdog_lifecycle::Starts,
 }
 
 /// Steps 2 and 3 under both lifecycle locks, all without a write: the free
@@ -359,7 +361,14 @@ fn admit(
         .and_then(|()| super::stranding(root, old, &old_dir))
         .map_err(refused)?;
     let proved = match stamp {
-        Some(stamp) => Proved::Live(Box::new(Live { stamp, look, hold })),
+        // Not waited for: the event lock is held here.
+        Some(stamp) => Proved::Live(Box::new(Live {
+            stamp,
+            look,
+            hold,
+            starts: super::hold_watchdog_starts(&old_dir, old, std::time::Duration::ZERO)
+                .map_err(|refusal| refusal.0)?,
+        })),
         None => Proved::Stopped(hold),
     };
     Ok(Admitted { server, proved })
@@ -379,7 +388,12 @@ fn renamed_live(
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
     let (old, new) = (request.old.as_str(), request.new.as_str());
-    let Live { stamp, look, hold } = live;
+    let Live {
+        stamp,
+        look,
+        hold,
+        starts,
+    } = live;
     let renamed = crate::transport::rename_fenced(server, &stamp, new)
         && crate::transport::observe_session_stamp(server, new).as_ref() == Some(&stamp);
     if !renamed {
@@ -392,7 +406,8 @@ fn renamed_live(
         return super::refuse(err, &refusal);
     }
     drop(hold);
-    super::republish(root, server, (old, new), (look.as_ref(), actor), out, err)
+    let to = (new, &starts);
+    super::republish(root, server, old, to, (look.as_ref(), actor), out, err)
 }
 
 /// The refusal when the new name does not read back as the proved session.

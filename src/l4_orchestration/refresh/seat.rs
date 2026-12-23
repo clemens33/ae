@@ -57,7 +57,7 @@ pub(super) struct Seat {
 pub(super) struct Held {
     _compact: File,
     _turns: File,
-    _starts: File,
+    _starts: crate::watchdog_lifecycle::Starts,
 }
 
 /// Name and place the seat `ask` means. `bound` is the form that must carry
@@ -144,7 +144,8 @@ impl Seat {
                 format!("the watchdog hands this seat an instructions update ({why})"),
             )
         })?;
-        let starts = crate::watchdog_lifecycle::hold_starts(&self.dir).or_else(|why| {
+        let starts = crate::watchdog_lifecycle::hold_starts(&self.dir, Duration::ZERO);
+        let starts = starts.or_else(|why| {
             refused(
                 Refusal::Watchdog,
                 format!("a watchdog of the session starts right now ({why})"),
@@ -403,16 +404,21 @@ impl Seat {
         if !recorded {
             return Err("its records changed".to_owned());
         }
-        let live =
-            transport::observe_viewer(&self.target.server, &self.target.pane).is_some_and(|seen| {
-                matches!(&seen.session_uuid, crate::tmux::OptionReading::Set(uuid)
-                    if canonical_uuid(uuid) == self.uuid)
-            });
-        if live {
+        let seen = transport::observe_viewer(&self.target.server, &self.target.pane);
+        if seen.is_some_and(|seen| self.carried(&seen)) {
             Ok(())
         } else {
-            Err("its pane does not carry the session's uuid".to_owned())
+            Err("its pane does not carry the seat's session, slot and name".to_owned())
         }
+    }
+
+    /// Whether a pane that shows `seen` is this seat's.
+    fn carried(&self, seen: &crate::tmux::ObservedViewer) -> bool {
+        seen.session.as_deref() == Some(self.session.as_str())
+            && seen.slot.as_deref() == Some(self.target.slot.as_str())
+            && seen.agent.as_deref() == Some(self.target.agent.as_str())
+            && matches!(&seen.session_uuid, crate::tmux::OptionReading::Set(uuid)
+                if canonical_uuid(uuid) == self.uuid)
     }
 
     /// Whether no tmux client gave the seat's pane input since `began`.
@@ -518,6 +524,36 @@ mod tests {
 
     const ID: &str = "11111111-1111-4111-8111-111111111111";
     const START: &str = "main:tok:11:MonDec2210";
+
+    #[test]
+    fn a_pane_stamped_for_another_seat_is_not_this_one() {
+        use crate::tmux::{ObservedViewer, OptionReading};
+        let rig = Rig::new("stamps");
+        let own = ObservedViewer {
+            slot: Some("main".to_owned()),
+            session: Some("s".to_owned()),
+            agent: Some("lead".to_owned()),
+            session_uuid: OptionReading::Set(ID.to_owned()),
+            socket_path: Some("/sock".to_owned()),
+        };
+        assert!(rig.0.carried(&own));
+        let changes: [fn(&mut ObservedViewer); 6] = [
+            |seen| seen.slot = Some("spawned.0".to_owned()),
+            |seen| seen.slot = None,
+            |seen| seen.session = Some("t".to_owned()),
+            |seen| seen.agent = Some("scout".to_owned()),
+            |seen| seen.session_uuid = OptionReading::Vacant,
+            |seen| {
+                seen.session_uuid =
+                    OptionReading::Set("22222222-2222-4222-8222-222222222222".to_owned());
+            },
+        ];
+        for (at, change) in changes.iter().enumerate() {
+            let mut seen = own.clone();
+            change(&mut seen);
+            assert!(!rig.0.carried(&seen), "change {at}");
+        }
+    }
 
     /// A seat of its own session directory. No test here may reach its pane.
     struct Rig(Seat);
