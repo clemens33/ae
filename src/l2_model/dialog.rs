@@ -941,6 +941,20 @@ mod tests {
         assert!(!super::recognized(&other, "claude"));
     }
 
+    /// A transient error row alone makes a capture a recognized dialog: the
+    /// throttle reader needs no usage-limit notice beside it.
+    #[test]
+    fn a_transient_error_row_alone_is_a_recognized_dialog() {
+        let row = "⏺ API Error: Overloaded · this may be a temporary capacity issue.";
+        assert_eq!(
+            crate::watchdog::limit_notice(row, "claude"),
+            None,
+            "SETUP: no usage-limit notice"
+        );
+        assert!(super::recognized(row, "claude"));
+        assert!(!super::recognized(row, "codex"), "another tool's row");
+    }
+
     /// An open episode closes as recovered only on a known frame of its own
     /// start; a known frame of any other start is a boundary.
     #[test]
