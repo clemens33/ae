@@ -2573,20 +2573,13 @@ pub(crate) fn lock_timed(path: &Path, wait: Duration) -> io::Result<(File, Insta
         match file.try_lock() {
             Ok(()) => {
                 let acquired = Instant::now();
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "a door: proves the acquired lock still names its own regular inode after a queued wait"
-                )]
-                let observed = std::fs::symlink_metadata(path).map_err(|why| {
+                let names = names_file(path, &file).map_err(|why| {
                     io::Error::new(
                         why.kind(),
                         format!("{}: acquired lock path unavailable: {why}", path.display()),
                     )
                 })?;
-                let held = file.metadata()?;
-                if !observed.is_file()
-                    || (observed.dev(), observed.ino()) != (held.dev(), held.ino())
-                {
+                if !names {
                     return Err(io::Error::other(format!(
                         "{}: acquired lock no longer names the same regular file",
                         path.display()
@@ -2606,6 +2599,22 @@ pub(crate) fn lock_timed(path: &Path, wait: Duration) -> io::Result<(File, Insta
             Err(TryLockError::Error(why)) => return Err(why),
         }
     }
+}
+
+/// Whether `path` is the open regular `file` itself, never followed: a lock
+/// whose directory was removed and made again names another file there.
+///
+/// # Errors
+///
+/// Either one's metadata not being readable.
+pub(crate) fn names_file(path: &Path, file: &File) -> io::Result<bool> {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a door: proves the acquired lock still names its own regular inode after a queued wait"
+    )]
+    let observed = std::fs::symlink_metadata(path)?;
+    let held = file.metadata()?;
+    Ok(observed.is_file() && (observed.dev(), observed.ino()) == (held.dev(), held.ino()))
 }
 
 /// The last counted append's split on this thread (`cfg(test)` only, for the

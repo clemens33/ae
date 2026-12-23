@@ -51,7 +51,32 @@ pub(crate) const BRIEF_LOCK_WAIT: Duration = Duration::from_secs(2);
 /// watchdog. It stays held when the session's directory moves.
 #[derive(Debug)]
 pub(crate) struct Starts {
-    _lock: std::fs::File,
+    lock: std::fs::File,
+}
+
+impl Starts {
+    /// Whether the session directory `dir` is the one whose starts are held,
+    /// wherever it moved: one that was removed and made again is not.
+    pub(crate) fn cover(&self, dir: &Path) -> bool {
+        crate::store::names_file(&dir.join(START_LOCK), &self.lock).unwrap_or(false)
+    }
+}
+
+/// Refuse a stop or start whose held lock is not that of `dir`.
+fn other_session(
+    held: Option<&Starts>,
+    session: &str,
+    dir: &Path,
+    err: &mut impl Write,
+) -> std::io::Result<bool> {
+    let other = held.is_some_and(|held| !held.cover(dir));
+    if other {
+        writeln!(
+            err,
+            "Error: session '{session}' was replaced by another of its name meanwhile; its watchdog was not touched."
+        )?;
+    }
+    Ok(other)
 }
 
 /// How many polls the registration wait takes, and the pause between them.
@@ -218,6 +243,9 @@ fn run_inner(
         )?;
         return Ok(EXIT_FAILED);
     };
+    if other_session(held, &target, &meta_dir, err)? {
+        return Ok(EXIT_FAILED);
+    }
     match action {
         Action::Status => status(&server, &target, &meta_dir, out),
         Action::Start => {
@@ -539,6 +567,9 @@ fn start(
         caller.audit(meta_dir, outcome, err);
         return Ok(EXIT_FAILED);
     };
+    if other_session(held, session, meta_dir, err)? {
+        return Ok(EXIT_FAILED);
+    }
     let (succeeded, stdout) = transport::run_tmux_op(&argv(
         server,
         &Op::SplitWindow {
@@ -908,16 +939,17 @@ pub fn observe(server: &ServerId, session: &str, meta_dir: &Path) -> Presence {
 /// most `wait`. An `ae watchdog start`, a launch, a rename and an upgrade take
 /// this lock before they add or replace a watchdog.
 pub(crate) fn hold_starts(meta_dir: &Path, wait: Duration) -> std::io::Result<Starts> {
-    crate::store::lock(&meta_dir.join(START_LOCK), wait).map(|lock| Starts { _lock: lock })
+    crate::store::lock(&meta_dir.join(START_LOCK), wait).map(|lock| Starts { lock })
 }
 
-/// Whether no watchdog runs for the session at `meta_dir` and none is due, or
-/// the one that runs takes a seat's turn lock before it hands the seat an
-/// instructions update. It speaks of now, so a caller that relies on it holds
-/// [`hold_starts`].
+/// Whether no watchdog runs for the session at `meta_dir`, or the one that runs
+/// takes a seat's turn lock before it hands the seat an instructions update. It
+/// speaks of now, so a caller that relies on it holds [`hold_starts`].
 ///
-/// A session that wants a watchdog and has none refuses: an ae from before the
-/// launch took the lock may be about to open its pane.
+/// A launch or a rename of an ae from before they took that lock can still be
+/// about to open the watchdog's pane. It opens it by the session's own helper,
+/// which it wrote before its lifecycle lock was free, so the helper has to be
+/// this core or absent.
 ///
 /// # Errors
 ///
@@ -938,12 +970,18 @@ pub(crate) fn knows_turn_lock(
             .iter()
             .any(|pane| watchdog_glue::legacy_stamp(&pane.agent))
             || watchdog_glue::legacy_registered(meta_dir),
-        due: session_launch::watchdog_enabled_for_session(meta_dir),
     });
     let registered = watchdog_glue::registered(meta_dir);
     let starts = crate::procs::starts();
     turn_lock_known(watchers, registered, starts.as_ref(), |process| {
         crate::policy::files::takes_turn_locks(meta_dir, process)
+    })
+    .and_then(|()| {
+        if crate::shape::resolved_exe().is_some_and(|core| opens_core(meta_dir, &core)) {
+            Ok(())
+        } else {
+            Err(TurnLockGap::Helper)
+        }
     })
     .map_err(|why| match why {
         TurnLockGap::Older => format!(
@@ -959,9 +997,9 @@ pub(crate) fn knows_turn_lock(
         TurnLockGap::Several => format!(
             "the session has more than one watchdog pane; run ae watchdog stop {session} until none is left, then ae watchdog start {session}"
         ),
-        TurnLockGap::Due => format!(
-            "the session wants a watchdog and none runs; run ae watchdog start {session}, or ae watchdog stop {session} to do without one"
-        ),
+        TurnLockGap::Helper => {
+            "the session's helpers are not those of this ae, so a watchdog that starts late may be an older one; run ae upgrade".to_owned()
+        }
         TurnLockGap::NoTable => "ae cannot read whether the watchdog runs".to_owned(),
     })
 }
@@ -975,8 +1013,8 @@ enum TurnLockGap {
     Several,
     Damaged,
     NoTable,
-    /// None runs, and the session wants one.
-    Due,
+    /// The session's helper would start another core than this one.
+    Helper,
     /// It runs, and it did not stamp that it takes the lock.
     Older,
 }
@@ -989,8 +1027,14 @@ struct Watchers {
     current: Vec<Option<u32>>,
     /// A pane or a file of a watchdog from before its rename.
     legacy: bool,
-    /// The session's settings ask for a watchdog.
-    due: bool,
+}
+
+/// Whether a watchdog that the helper in `meta_dir` starts is `core`, or there
+/// is no helper to start one.
+fn opens_core(meta_dir: &Path, core: &Path) -> bool {
+    let helper = meta_dir.join(HELPER);
+    crate::store::source_presence(&helper) == crate::store::SourcePresence::Absent
+        || crate::doors::same_path(&helper, core)
 }
 
 /// PURE: [`knows_turn_lock`] of what was read.
@@ -1011,15 +1055,10 @@ fn turn_lock_known(
         [root] => Some(*root),
         _ => return Err(TurnLockGap::Several),
     };
-    let none = if watchers.due {
-        Err(TurnLockGap::Due)
-    } else {
-        Ok(())
-    };
     let pid = match (registered, pane) {
         (Registered::Damaged, _) => return Err(TurnLockGap::Damaged),
         (Registered::Nobody, Some(_)) => return Err(TurnLockGap::NoPid),
-        (Registered::Nobody, None) => return none,
+        (Registered::Nobody, None) => return Ok(()),
         (Registered::Pid(pid), _) => pid,
     };
     // The registration has to name the process that runs in the pane: a daemon
@@ -1029,7 +1068,7 @@ fn turn_lock_known(
     match starts.ok_or(TurnLockGap::NoTable)?.of(root, pid) {
         Place::Inside(identity) if stamped(&format!("{pid}:{identity}")) => Ok(()),
         Place::Inside(_) => Err(TurnLockGap::Older),
-        Place::Gone if pane.is_none() => none,
+        Place::Gone if pane.is_none() => Ok(()),
         Place::Gone | Place::Unknown => Err(TurnLockGap::NoPid),
     }
 }
@@ -1084,7 +1123,6 @@ mod tests {
         let seen = |current: &[Option<u32>]| Watchers {
             current: current.to_vec(),
             legacy: false,
-            due: false,
         };
         let known = |watchers: Watchers, registered, stamped: bool| {
             turn_lock_known(Some(watchers), registered, Some(&table), |process| {
@@ -1092,25 +1130,18 @@ mod tests {
                 stamped
             })
         };
-        let due = |current: &[Option<u32>]| Watchers {
-            due: true,
-            ..seen(current)
-        };
+
         let (daemon, dead) = (Registered::Pid(11), Registered::Pid(99));
         for (watchers, registered) in [
             (seen(&[]), Registered::Nobody),
             (seen(&[]), dead),
             (seen(&[]), daemon),
-            (due(&[]), daemon),
             (seen(&[Some(10)]), daemon),
-            (due(&[Some(11)]), daemon),
+            (seen(&[Some(11)]), daemon),
         ] {
             assert_eq!(known(watchers, registered, true), Ok(()));
         }
         for (watchers, registered, stamped, gap) in [
-            // An ae from before the launch lock may be about to open its pane.
-            (due(&[]), Registered::Nobody, true, TurnLockGap::Due),
-            (due(&[]), dead, true, TurnLockGap::Due),
             (
                 seen(&[Some(10)]),
                 Registered::Nobody,
@@ -1152,6 +1183,24 @@ mod tests {
     }
 
     #[test]
+    fn a_helper_of_another_core_can_still_start_an_older_watchdog() {
+        use super::{HELPER, opens_core};
+        let dir = std::env::temp_dir().join(format!("ae-latestart-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        let (own, old) = (dir.join("own-core"), dir.join("old-core"));
+        std::fs::write(&own, "own").expect("a core");
+        std::fs::write(&old, "old").expect("a core");
+        assert!(opens_core(&dir, &own), "no helper starts nothing");
+        for (target, opens) in [(&own, true), (&old, false), (&dir.join("gone"), false)] {
+            let _ = std::fs::remove_file(dir.join(HELPER));
+            std::os::unix::fs::symlink(target, dir.join(HELPER)).expect("a helper");
+            assert_eq!(opens_core(&dir, &own), opens, "{}", target.display());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_held_start_has_one_holder_also_when_its_directory_moves() {
         use super::{Starts, hold_starts};
         let root = std::env::temp_dir().join(format!("ae-starts-{}", std::process::id()));
@@ -1165,6 +1214,24 @@ mod tests {
         let moved = root.join("sessions").join("t");
         std::fs::rename(&dir, &moved).expect("a move");
         assert!(hold_starts(&moved, none).is_err(), "the lock moved along");
+        assert!(held.cover(&moved) && !held.cover(&dir));
+        // A session made again under the old name has starts of its own.
+        std::fs::create_dir_all(&dir).expect("another session directory");
+        assert!(!held.cover(&dir), "no lock file");
+        let other = hold_starts(&dir, none).expect("its own lock");
+        assert!(other.cover(&dir) && !held.cover(&dir) && !other.cover(&moved));
+        // It names no one server, so nothing here gets as far as tmux.
+        std::fs::write(
+            dir.join("meta"),
+            "session=s\ntmux_server=/s\ntmux_server_kind=\n",
+        )
+        .expect("a meta");
+        let mut err = Vec::new();
+        assert!(super::other_session(Some(&held), "s", &dir, &mut err).expect("a buffer"));
+        assert!(!super::other_session(Some(&other), "s", &dir, &mut err).expect("a buffer"));
+        assert!(!super::other_session(None, "s", &dir, &mut err).expect("a buffer"));
+        let said = String::from_utf8_lossy(&err).into_owned();
+        assert_eq!(said.matches("was not touched").count(), 1, "{said}");
         drop(held);
         assert!(hold_starts(&moved, none).is_ok());
         let _ = std::fs::remove_dir_all(&root);

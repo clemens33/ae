@@ -9631,6 +9631,9 @@ mod buildx_spec;
 #[path = "launchx2_spec.rs"]
 mod launchx2_spec;
 
+#[path = "startlock.rs"]
+mod startlock;
+
 #[path = "launchsplit_spec.rs"]
 mod launchsplit_spec;
 

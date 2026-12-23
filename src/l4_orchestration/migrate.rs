@@ -2106,17 +2106,54 @@ fn version_dirs(root: &Path) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
+    /// A real session with a watchdog pane, whose helper is a script that
+    /// registers itself and stays.
     #[test]
-    fn a_held_start_keeps_the_running_watchdog_instead_of_only_stopping_it() {
-        let dir = std::env::temp_dir().join(format!("ae-heldstart-{}", std::process::id()));
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the fixture writes only its own scratch session"
+    )]
+    fn a_held_start_keeps_the_running_watchdog_and_a_free_one_replaces_it() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let rig = crate::transport::quietwd_spec::Rig::new("upstart");
+        rig.add_session("upstart");
+        let root = rig.path("state");
+        let dir = root.join("sessions").join("upstart");
         std::fs::create_dir_all(&dir).expect("a session directory");
+        let ServerId::Selected(crate::meta::Selector::Socket(socket)) = &rig.server else {
+            panic!("the rig has a private socket");
+        };
+        let rows = format!(
+            "session=upstart\ntmux_server_kind=socket\ntmux_server={}\nwatchdog=true\n",
+            socket.display()
+        );
+        std::fs::write(dir.join("meta"), rows).expect("a meta");
+        let registers = "#!/bin/sh\necho $$ > \"${0%/*}/.watchdog.pid\"\nexec sleep 600\n";
+        for (name, script) in [
+            ("watchdog", registers),
+            ("events-tail", "#!/bin/sh\nexec sleep 600\n"),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, script).expect("a helper");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+                .expect("a mode");
+        }
+        let first = start_watchdog(&root, &rig.server, "upstart", &dir);
+        assert!(first.starts_with("started the watchdog"), "{first}");
+        let runs = || crate::watchdog_lifecycle::presence(&rig.server, "upstart", &dir);
+        let before = runs();
         let held = crate::watchdog_lifecycle::hold_starts(&dir, std::time::Duration::ZERO)
             .expect("a free lock");
-        let note = restart_watchdog(&dir, &ServerId::Ambient, "s", &dir);
+        let note = restart_watchdog(&root, &rig.server, "upstart", &dir);
+        assert!(
+            note.starts_with("WARNING: the watchdog of upstart still runs the old core"),
+            "{note}"
+        );
+        assert_eq!(runs(), before, "nothing was stopped");
         drop(held);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(note.starts_with("WARNING: the watchdog of s still runs the old core"));
-        assert!(note.contains("`ae watchdog start s`"), "{note}");
+        let note = restart_watchdog(&root, &rig.server, "upstart", &dir);
+        assert!(note.starts_with("restarted the watchdog"), "{note}");
+        assert_ne!(runs(), before, "a free lock replaces it");
     }
 
     #[test]

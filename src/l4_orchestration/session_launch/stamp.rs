@@ -511,6 +511,9 @@ pub(crate) fn rebind_monitor_panes(
     dir: &Path,
     starts: &crate::watchdog_lifecycle::Starts,
 ) -> Result<Option<u32>, String> {
+    if !starts.cover(dir) {
+        return Err("another session took the new name; its monitors were left alone".to_owned());
+    }
     let events_command = vec![dir.join("events-tail").display().to_string()];
     if let Some(events) = monitor_pane(server, session, "_events") {
         let (respawned, reason) = transport::run_tmux_op(&argv(

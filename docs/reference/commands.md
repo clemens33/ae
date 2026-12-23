@@ -3372,7 +3372,7 @@ stopped or changed.
 | `uuid` | `--expect-uuid` is missing for the orchestrator, or is not the session's uuid |
 | `seat` | no such session or seat, no running tool in its pane, or the orchestrator's own seat |
 | `compact-lock`, `turn-lock` | another refresh or `ae compact` runs; the watchdog hands the seat an update |
-| `watchdog` | the running watchdog does not take the turn lock (restart it), the session wants a watchdog and none runs (start it), ae cannot prove which process it is, or one starts right now |
+| `watchdog` | the running watchdog does not take the turn lock (restart it), the session's helpers belong to another ae (run `ae upgrade`), ae cannot prove which process it is, or one starts right now |
 | `no-conversation`, `overflow`, `proof`, `current` | no conversation to resume; too many texts reached it, so it needs a fresh conversation; the proof is damaged or of another start; nothing to do |
 | `tool`, `work-dir`, `start-marker`, `store` | an exact resume is not certain: another tool, a directory of its own, no start marker, not exactly one conversation file |
 | `working` | the seat declared `working --until` a later time |
