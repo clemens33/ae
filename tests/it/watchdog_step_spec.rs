@@ -810,3 +810,268 @@ fn dialoganswer_watchdog_clears_the_open_episode_on_recovery_or_a_new_start() {
         assert!(daemon.stop().success());
     }
 }
+
+// Draw the vendor captures in the real watchdog's private pane. The existing
+// playback fixture waits for a row in the frame it has just drawn; each of
+// these Claude captures supplies a visible readiness marker.
+const DRAWN_IDLE_NO_STATUS: &str =
+    include_str!("../fixtures/dialoganswer-false-stuck/idle-no-status.txt");
+const DRAWN_IDLE_HINT_ABOVE: &str =
+    include_str!("../fixtures/dialoganswer-false-stuck/idle-clearhint-above.txt");
+const DRAWN_DRAFT: &str =
+    include_str!("../fixtures/dialoganswer-false-stuck/draft-clearhint-above.txt");
+const CLAUDE_PERMISSION: &str = include_str!("../fixtures/dialoganswer-false-stuck/permission.txt");
+
+fn dialog_claude_playback(rig: &Rig, screen: &str, marker: &str) -> String {
+    let config = rig.scratch.join("config");
+    let contents = fs::read_to_string(&config).expect("fixture config");
+    fs::write(&config, format!("{contents}auto_trust = off\n"))
+        .expect("only the owner can answer a trust prompt in this test");
+    super::autoreseat::prepare_limitstop_playback(rig, "claude", screen);
+    let playback = rig.scratch.join("claude.pl");
+    let script = fs::read_to_string(&playback).expect("existing playback fixture");
+    fs::write(playback, script.replace("What do you want to do?", marker))
+        .expect("playback readiness marker in every frame under test");
+    rig.seat_rows("spawned.2", "scout", "claude", "claude");
+    let pane = rig.new_pane("spawned.2", "scout");
+    assert!(
+        rig.tmux(&["resize-window", "-t", &pane, "-x", "200", "-y", "60"])
+            .0
+    );
+    rig.start(&pane, "spawned.2", "claude");
+    assert!(rig.tmux(&["clear-history", "-t", &pane]).0);
+    pane
+}
+
+fn drawn_claude_never_opens(tag: &str, screen: &str, marker: &str) {
+    let rig = dialog_rig(tag);
+    let pane = dialog_claude_playback(&rig, screen, marker);
+    let pid = rig.tool_pid(&pane, "claude").expect("running Claude");
+    assert!(
+        rig.capture(&pane).contains(marker),
+        "{tag}: the measured screen"
+    );
+    let mut daemon = Daemon::start(&rig, "dialog-drawn");
+    let mut steps = Stepper::new(&rig.sock, "dialog-drawn");
+    steps.ready();
+    steps.steps(4);
+    assert_eq!(rig.tool_pid(&pane, "claude"), Some(pid));
+    assert!(
+        dialog_rows(&rig, "dialog-stuck").is_empty(),
+        "{tag}: a drawn composer needs no dialog-stuck episode"
+    );
+    assert!(daemon.stop().success());
+}
+
+#[test]
+fn dialoganswer_idle_without_a_status_line_never_opens_an_episode() {
+    drawn_claude_never_opens(
+        "dialognostatus",
+        DRAWN_IDLE_NO_STATUS,
+        "1 shell still running",
+    );
+}
+
+#[test]
+fn dialoganswer_idle_with_the_clear_hint_above_the_box_never_opens_an_episode() {
+    drawn_claude_never_opens("dialogclearhint", DRAWN_IDLE_HINT_ABOVE, "new task? /clear");
+}
+
+#[test]
+fn dialoganswer_a_fresh_claude_composer_never_opens_an_episode() {
+    drawn_claude_never_opens(
+        "dialogfresh",
+        include_str!("../fixtures/claude-composer/claude-idle-2.1.330.esc"),
+        "auto mode on",
+    );
+}
+
+#[test]
+fn dialoganswer_a_drawn_claude_draft_never_opens_an_episode() {
+    drawn_claude_never_opens("dialogdraft", DRAWN_DRAFT, "a synthetic draft");
+}
+
+#[test]
+fn dialoganswer_a_busy_claude_composer_without_a_status_line_never_opens_an_episode() {
+    drawn_claude_never_opens(
+        "dialogbusy",
+        include_str!("../fixtures/claude-composer/claude-queued-busy-2.1.330.esc"),
+        "esc to interrupt",
+    );
+}
+
+fn wait_dialog_claude_frame(rig: &Rig, pane: &str, marker: &str) {
+    let deadline = Instant::now() + BOUND;
+    while !rig.capture(pane).contains(marker) {
+        assert!(Instant::now() < deadline, "frame {marker} was not drawn");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(rig.tmux(&["clear-history", "-t", pane]).0);
+}
+
+#[test]
+fn dialoganswer_a_drawn_unknown_composer_resets_the_streak_and_recovers_the_episode() {
+    use ae::harness_state::{HarnessState, classify};
+    use ae::tool::ToolKind;
+
+    let rig = dialog_rig("dialogdrawnclose");
+    let pane = dialog_claude_playback(&rig, CLAUDE_PERMISSION, "Do you want to proceed?");
+    let pid = rig.tool_pid(&pane, "claude").expect("running Claude");
+    let mut daemon = Daemon::start(&rig, "dialog-drawn-close");
+    let mut steps = Stepper::new(&rig.sock, "dialog-drawn-close");
+    steps.ready();
+    steps.step();
+    assert!(
+        dialog_rows(&rig, "dialog-stuck").is_empty(),
+        "two unknown readings"
+    );
+
+    let replacement = rig.scratch.join("limitstop-before.txt");
+    fs::write(&replacement, DRAWN_IDLE_NO_STATUS).expect("draw the live composer");
+    wait_dialog_claude_frame(&rig, &pane, "new task? /clear");
+    assert_eq!(
+        classify(&rig.capture(&pane), ToolKind::Claude),
+        HarnessState::Unknown,
+        "SETUP: this live composer lacks a frame verdict"
+    );
+    steps.step();
+    assert!(
+        dialog_rows(&rig, "dialog-stuck").is_empty(),
+        "the composer resets the run of two"
+    );
+
+    fs::remove_file(&replacement).expect("restore the measured permission modal");
+    wait_dialog_claude_frame(&rig, &pane, "Do you want to proceed?");
+    steps.steps(2);
+    assert!(
+        dialog_rows(&rig, "dialog-stuck").is_empty(),
+        "two new unknown readings"
+    );
+    steps.step();
+    let opened = dialog_rows(&rig, "dialog-stuck");
+    let [open] = opened.as_slice() else {
+        panic!("one episode on the third fresh reading: {opened:?}");
+    };
+    assert!(
+        open.summary
+            .as_deref()
+            .is_some_and(|text| text.starts_with("cause=unknown-3 "))
+    );
+    assert_eq!(open.target_pane.as_deref(), Some(pane.as_str()));
+
+    fs::write(&replacement, DRAWN_IDLE_NO_STATUS).expect("restore the live composer again");
+    wait_dialog_claude_frame(&rig, &pane, "new task? /clear");
+    assert_eq!(
+        classify(&rig.capture(&pane), ToolKind::Claude),
+        HarnessState::Unknown
+    );
+    assert_eq!(rig.tool_pid(&pane, "claude"), Some(pid));
+    steps.step();
+    let closed = dialog_rows(&rig, "dialog-stuck-cleared");
+    let [close] = closed.as_slice() else {
+        panic!("the drawn composer closes the episode: {closed:?}");
+    };
+    assert_eq!(close.reference, open.reference);
+    assert_eq!(close.target_session_id.value(), Some(DIALOG_SESSION));
+    assert_eq!(close.target_slot.value(), Some("spawned.2"));
+    assert_eq!(close.target_pane.as_deref(), Some(pane.as_str()));
+    assert_eq!(close.summary.as_deref(), Some("why=recovered"));
+    steps.steps(3);
+    assert_eq!(dialog_rows(&rig, "dialog-stuck").len(), 1);
+    assert_eq!(dialog_rows(&rig, "dialog-stuck-cleared").len(), 1);
+    assert!(daemon.stop().success());
+}
+
+#[test]
+fn dialoganswer_a_typed_reseat_refusal_still_opens_at_a_drawn_unknown_composer() {
+    use ae::harness_state::{HarnessState, classify};
+    use ae::json::Value;
+    use ae::tool::ToolKind;
+    use std::io::Write as _;
+
+    let rig = dialog_rig("dialogdrawnrefuse");
+    let pane = dialog_claude_playback(&rig, DRAWN_IDLE_NO_STATUS, "1 shell still running");
+    let pid = rig.tool_pid(&pane, "claude").expect("running Claude");
+    assert_eq!(
+        classify(&rig.capture(&pane), ToolKind::Claude),
+        HarnessState::Unknown
+    );
+    let mut daemon = Daemon::start(&rig, "dialog-drawn-refusal");
+    let mut steps = Stepper::new(&rig.sock, "dialog-drawn-refusal");
+    steps.ready();
+    assert!(dialog_rows(&rig, "dialog-stuck").is_empty());
+
+    // Seed the real journal route and typed refusal as external inputs. The
+    // actual stepped watchdog, not the fixture, must write the open episode.
+    let start = format!("spawned.2:{DIALOG_CLAUDE}:{pid}");
+    let mut journal = fs::OpenOptions::new()
+        .append(true)
+        .open(rig.dir.join("events.jsonl"))
+        .expect("seat journal");
+    for (action, reference, summary) in [
+        (
+            "conversation-new",
+            format!("{start} - pending"),
+            "start chose pending",
+        ),
+        (
+            "auto-reseat-held",
+            "attempt-1".to_owned(),
+            "unknown-frame: held: frame unreadable",
+        ),
+    ] {
+        let row = Value::obj([
+            ("ts", Value::str(ae::time::Timestamp::now().to_string())),
+            ("actor", Value::str("watchdog")),
+            ("action", Value::str(action)),
+            ("target", Value::str("scout")),
+            ("target_slot", Value::str("spawned.2")),
+            ("target_session", Value::str(&rig.session)),
+            ("target_session_id", Value::str(DIALOG_SESSION)),
+            ("target_pane", Value::str(&pane)),
+            ("ref", Value::str(reference)),
+            ("summary", Value::str(summary)),
+        ]);
+        writeln!(journal, "{row}").expect("append fixture row");
+    }
+    drop(journal);
+    steps.step();
+    let opened = dialog_rows(&rig, "dialog-stuck");
+    let [open] = opened.as_slice() else {
+        panic!("typed refusal opens on the first reading: {opened:?}");
+    };
+    assert!(
+        open.summary
+            .as_deref()
+            .is_some_and(|text| text.starts_with("cause=reseat-refused "))
+    );
+    assert_eq!(open.target_pane.as_deref(), Some(pane.as_str()));
+    steps.steps(4);
+    assert_eq!(dialog_rows(&rig, "dialog-stuck").len(), 1);
+    assert!(
+        dialog_rows(&rig, "dialog-stuck-cleared").is_empty(),
+        "a drawn composer is not recovery from the refusal"
+    );
+    assert_eq!(rig.tool_pid(&pane, "claude"), Some(pid));
+    assert!(daemon.stop().success());
+}
+
+#[test]
+fn dialoganswer_a_scrolled_human_draft_never_opens_an_episode() {
+    for (tag, capture) in [
+        (
+            "dialogscrollabove",
+            include_str!("../fixtures/harness-state/claude-scrolled-above-2.1.337-80x24.esc"),
+        ),
+        (
+            "dialogscrollbelow",
+            include_str!("../fixtures/harness-state/claude-scrolled-below-2.1.337-80x24.esc"),
+        ),
+        (
+            "dialogscrollboth",
+            include_str!("../fixtures/harness-state/claude-scrolled-both-2.1.337-80x24.esc"),
+        ),
+    ] {
+        drawn_claude_never_opens(tag, capture, "bypass permissions on");
+    }
+}
