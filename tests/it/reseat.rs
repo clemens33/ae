@@ -18,6 +18,8 @@ use std::fmt::Write as _;
 
 use super::seat_relaunch::Rig;
 
+mod shellmark_spec;
+
 /// The conversation the predecessor is carrying when it is moved off.
 const OLD_ID: &str = "11111111-1111-4111-8111-111111111111";
 
