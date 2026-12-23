@@ -746,7 +746,10 @@ mod spec;
 
 #[cfg(test)]
 mod tests {
-    use super::{Profile, Start, episode_ok};
+    #![allow(clippy::expect_used, reason = "a fixture names its own setup")]
+
+    use super::{Profile, Start, ends_start, episode_ok, start_at_ok};
+    use crate::events::{Event, SessionKey};
 
     fn start(token: &str) -> Start {
         Start {
@@ -791,6 +794,53 @@ mod tests {
             "dg-20261223T060000Z-0123abcg",
         ] {
             assert!(!episode_ok(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_start_identity_is_one_to_sixty_four_letters_and_digits() {
+        assert!(start_at_ok("TueDec220600002026"));
+        assert!(start_at_ok(&"a".repeat(64)));
+        for start_at in ["", "Tue Dec", "Tue-Dec", "TueDec\u{e9}"] {
+            assert!(!start_at_ok(start_at), "{start_at:?}");
+        }
+        assert!(!start_at_ok(&"a".repeat(65)));
+    }
+
+    /// A retirement ends the episode's start when it names the slot alone or
+    /// the seat's own route, never when it routes to another session by half
+    /// a key or by another name.
+    #[test]
+    fn only_a_bare_or_own_session_retire_of_the_slot_ends_the_start() {
+        const UUID: &str = "d1410a00-1111-4111-8111-111111111111";
+        let key = SessionKey::new("renamed", UUID);
+        let start = Start {
+            start: "spawned.0:L1:123".to_owned(),
+            start_at: "TueDec220600002026".to_owned(),
+        };
+        let retire = |route: &str| {
+            Event::parse_line(&format!(
+                r#"{{"ts":"2026-12-23T06:00:00Z","actor":"lead","action":"retire","target":"scout"{route}}}"#
+            ))
+            .expect("SETUP: a retire row")
+        };
+        for (route, ends) in [
+            (r#","target_slot":"spawned.0""#, true),
+            (r#","target_slot":"spawned.1""#, false),
+            (
+                r#","target_slot":"spawned.0","target_session":"elsewhere""#,
+                false,
+            ),
+            (
+                r#","target_slot":"spawned.0","target_session_id":"d1410a00-2222-4222-8222-222222222222""#,
+                false,
+            ),
+        ] {
+            assert_eq!(
+                ends_start(&retire(route), key, "spawned.0", &start),
+                ends,
+                "{route}"
+            );
         }
     }
 }
