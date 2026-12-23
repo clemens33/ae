@@ -922,22 +922,29 @@ codex and agy quote each text's head. When `autotrust::due` declines a measured
 block it returns `Due::Declined(<why>)`, and the naming appends "auto_trust did not answer:
 <why>". No key is sent in either case.
 
-**The account-consent dialog** (claude 2.1.353, `This session belongs to another account`) is named
-whichever option is selected, and the watchdog never answers it. A move ae made (reseat, relaunch,
-resume or the automatic leg) that starts at it stops there: the command exits 3 and says
+**The account-consent dialog** (claude 2.1.353, and the 2.1.354 Max and Team layouts:
+`This session belongs to another account`) is named whichever option is selected, and the watchdog
+never answers it. A move ae made (reseat, relaunch, resume or the automatic leg) that starts at it
+stops there: the command exits 3 and says
 "stopped at the account-consent dialog", which `ae brief` and `ae list` show while the latch
 stands. Only `[workspace] account_copy` (GLOBAL config only, default empty: never by default) lets
-ae answer it, and only when ALL of these hold: the whole measured form is drawn; ae made the move;
+a reseat or the automatic leg that carried the conversation answer it (a relaunch and a resume
+always hold), and only when ALL of these hold: the whole measured form is drawn, every row at its
+measured place; ae made the move;
 the source client is the unique global `[clients]` row whose canonical store equals the store the
 seat recorded before the move (never the dialog text; a project config never votes); the target
-client is found the same way; the two differ; and both are listed. ae then presses Down until
-`Copy to … and continue` is selected, proving each step with two equal reads, then Enter, and
-writes `account-copy` only when two equal reads show a steady composer under the same tool pid,
-launch and conversation. The journal names the two clients, never an account identity. A listed
+client is found the same way, and both rows belong to the seat's tool; the two differ; and both
+are listed. The seat's start is proven (`autotrust::start`) and bound to the carried conversation
+before the first read, and again before the reservation and every key. The reservation
+`account-copy-reserved`, referenced by the start, is decided from the journal read strictly and
+read back exactly once. ae then presses Down until `Copy to … and continue` is selected, proving
+each step with two equal reads of the same block, then Enter, and writes `account-copy` only when
+two equal reads show an empty, idle composer under the same start and conversation. The journal names the two clients, never an account identity. A listed
 name that no global `[clients]` row declares is an `ae doctor` warning and never matches.
 `consentnotice.rs` tells the session's lead pair and every orchestrator session once per episode
-(reservation `account-consent-notice`, before any byte), naming the seat's spawner; a refused
-recipient is not retried. A held orchestrator tells every other reachable session's lead and the
+(reservation `account-consent-notice`, before any byte, referenced by the proven start and the
+seat's newest boundary), naming the seat's spawner; a refused recipient is booked
+(`account-consent-undelivered` when the delivery itself books nothing) and not retried. A held orchestrator tells every other reachable session's lead and the
 owner channel. Residual: the ready frame after a copy is simulated in the tests, not measured.
 
 **codex's Warnings panel**, under the same switch. `tool::PanelSpec` carries the measured panel
