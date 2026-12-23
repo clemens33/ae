@@ -976,6 +976,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn an_update_turn_holds_the_turn_lock_and_never_goes_out_against_it() {
+        let dir = scratch("turnlock");
+        let journal = Journal {
+            meta_dir: &dir,
+            session: "S",
+        };
+        let seat = Seat {
+            slot: SLOT,
+            agent: "lead".to_owned(),
+            pane: "%1".to_owned(),
+            launch: "tok".to_owned(),
+            session_id: String::new(),
+        };
+        let free = || crate::policy::files::turn_lock(&dir, SLOT);
+        let turn = || {
+            let idle = (Some("done"), Frame::Idle);
+            let mut reached = false;
+            let attempted = context::attempt(
+                &journal,
+                &seat,
+                &Scripted::new(idle, idle),
+                || Some("A render.".to_owned()),
+                |_, _, _| {
+                    reached = true;
+                    assert!(free().is_err(), "held while the text goes out");
+                    Ok(Receipt::Landed)
+                },
+                &mut Vec::new(),
+            );
+            (attempted.expect("a sink"), reached)
+        };
+        let before = meta(&dir);
+        let refresh = free().expect("the lock is free");
+        assert_eq!(turn(), (false, false), "a refresh of the seat holds it");
+        assert_eq!(meta(&dir), before, "no claim and no exposure");
+        drop(refresh);
+        assert_eq!(turn(), (true, true), "a later cycle sends it");
+        assert!(free().is_ok(), "and lets go");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     const TEMPLATE: &str = include_str!("../../../contrib/aeorchestrator/orchestrator.config");
     /// The measured styled Codex idle frame: a bold `›` and the DIM
     /// placeholder.
