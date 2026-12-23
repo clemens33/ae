@@ -1888,23 +1888,61 @@ pub(crate) fn claude_title_rule(row: &str, lower: &str) -> bool {
         && terminal_cells(row) == terminal_cells(lower)
 }
 
+/// The text of the physical row `row` when it is drawn into the right-aligned
+/// slot of the box whose lower rule is `lower`: a blank before it, and its last
+/// cell two cells before the rule's end. Claude draws its auto-compact counter
+/// and its `/clear` hint there (fixtures `unknownframe/` and `clearhint/`).
+fn claude_slot_text<'a>(row: &'a str, lower: &str) -> Option<&'a str> {
+    let row = drawn(row);
+    let text = row.trim_start_matches(' ');
+    (text.len() < row.len() && terminal_cells(row) + 2 == terminal_cells(drawn(lower)))
+        .then_some(text)
+}
+
 /// Whether the physical row `row` is Claude's auto-compact counter at the box
 /// whose lower rule is `lower`: the exact text, ending two cells before the rule.
 fn claude_counter(row: &str, lower: &str) -> bool {
-    let row = drawn(row);
-    let text = row.trim_start_matches(' ');
-    let counts = text == "auto-compact next"
-        || text
-            .strip_suffix("% until auto-compact")
-            .and_then(canonical_decimal)
-            .is_some_and(|left| left <= 100);
-    counts && text.len() < row.len() && terminal_cells(row) + 2 == terminal_cells(drawn(lower))
+    claude_slot_text(row, lower).is_some_and(|text| {
+        text == "auto-compact next"
+            || text
+                .strip_suffix("% until auto-compact")
+                .and_then(canonical_decimal)
+                .is_some_and(|left| left <= 100)
+    })
+}
+
+/// Whether the physical row `row` is the hint Claude Code 2.1.354 draws under a
+/// long conversation, `new task? /clear to save <count> tokens`, at the box whose
+/// lower rule is `lower`: the exact words, a count ([`claude_token_count`]), in
+/// the slot of the counter. Measured only as the last row under the mode row
+/// (fixture `clearhint/`); [`claude_rows`] asks no other place.
+fn claude_clear_hint(row: &str, lower: &str) -> bool {
+    claude_slot_text(row, lower)
+        .and_then(|text| text.strip_prefix("new task? /clear to save "))
+        .and_then(|rest| rest.strip_suffix(" tokens"))
+        .is_some_and(claude_token_count)
+}
+
+/// The count of the `/clear` hint: one to three digits without a leading zero,
+/// then a `k` or `M` that may follow one decimal digit (measured `173.4k`). A
+/// decimal digit needs its suffix.
+fn claude_token_count(text: &str) -> bool {
+    let (number, suffixed) = match text.strip_suffix(['k', 'M']) {
+        Some(number) => (number, true),
+        None => (text, false),
+    };
+    let (whole, fraction) = number
+        .split_once('.')
+        .map_or((number, None), |(whole, digit)| (whole, Some(digit)));
+    canonical_decimal(whole).is_some_and(|whole| whole <= 999)
+        && fraction.is_none_or(|digit| suffixed && matches!(digit.as_bytes(), [b'0'..=b'9']))
 }
 
 /// The physical rows of `capture` with the measured furniture of the current
 /// Claude box read as the plain box every grammar here knows: a title rule
 /// ([`claude_title_rule`]) becomes the plain rule, and the one counter row,
-/// directly above it or last under the mode row, a blank. Every other row stays,
+/// directly above it or last under the mode row, a blank, as does the `/clear`
+/// hint ([`claude_clear_hint`]) last under the mode row. Every other row stays,
 /// so what proves a state is still the row that proved it before.
 pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
     let mut rows: Vec<&str> = capture.lines().collect();
@@ -1929,7 +1967,7 @@ pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
         .rposition(|row| !normalized_row(row).is_empty())
         .filter(|&at| {
             at > prompt
-                && claude_counter(rows[at], lower)
+                && (claude_counter(rows[at], lower) || claude_clear_hint(rows[at], lower))
                 && normalized_row(rows[at - 1]).starts_with('⏵')
         });
     if let (Some(at), None) | (None, Some(at)) = (above, below) {
@@ -3832,6 +3870,198 @@ mod tests {
         assert!(super::claude_counter(
             &format!(" {counter}"),
             &rule(counter.len() + 3)
+        ));
+    }
+
+    macro_rules! clearhint_capture {
+        ($name:literal) => {
+            include_str!(concat!(
+                "../../tests/fixtures/harness-state/clearhint/",
+                $name
+            ))
+        };
+    }
+
+    /// Claude Code 2.1.354 on an idle seat, 80 columns: the hint row is the last
+    /// row, under the mode row (`clearhint/README.md`).
+    const CLEARHINT_IDLE: &str = clearhint_capture!("H-idle-classic-2.1.354-80cols.txt");
+    const CLEARHINT_ROW: &str = "new task? /clear to save 173.4k tokens";
+
+    /// [`CLEARHINT_IDLE`] with its measured hint row replaced by `row`.
+    fn clearhint_with(row: &str) -> String {
+        let measured = CLEARHINT_IDLE
+            .lines()
+            .rfind(|line| line.contains("/clear to save"))
+            .expect("measured hint row");
+        assert_eq!(measured.trim(), CLEARHINT_ROW);
+        CLEARHINT_IDLE.replace(measured, row)
+    }
+
+    #[test]
+    fn clearhint_the_measured_hint_under_the_mode_row_reads_idle() {
+        let bare = clearhint_with("");
+        assert_eq!(
+            classify(&bare, ToolKind::Claude),
+            HarnessState::Idle,
+            "{bare}"
+        );
+        assert_eq!(
+            classify(CLEARHINT_IDLE, ToolKind::Claude),
+            HarnessState::Idle,
+            "{CLEARHINT_IDLE}"
+        );
+        assert!(!has_human_draft(CLEARHINT_IDLE, ToolKind::Claude));
+        let identity = super::current_identity(CLEARHINT_IDLE, ToolKind::Claude);
+        assert_eq!(identity.model.as_deref(), Some("Opus 5.5"));
+        assert_eq!(identity.effort.as_deref(), Some("medium"));
+        assert!(!super::auto_continue_armed(
+            CLEARHINT_IDLE,
+            ToolKind::Claude
+        ));
+    }
+
+    #[test]
+    fn clearhint_only_the_measured_hint_in_its_slot_is_furniture() {
+        let rows: Vec<_> = CLEARHINT_IDLE.lines().collect();
+        let prompt = unknownframe_prompt(&rows);
+        let mut changed = Vec::new();
+        for text in [
+            "new task? /clear to save 173.4k token",
+            "New task? /clear to save 173.4k tokens",
+            "new task? /clear to save 173.4K tokens",
+            "new task? /clear to save 173.4G tokens",
+            "new task? /clear to save 173.44k tokens",
+            "new task? /clear to save 0173.4k tokens",
+            "new task? /clear to save 1234.5k tokens",
+            "new task? /clear to save .4k tokens",
+            "new task? /clear to save 173.k tokens",
+            "new task? /clear to save 173.4 tokens",
+            "new task? /clear to save k tokens",
+            "new task? /clear to save  tokens",
+            "new task?  /clear to save 173.4k tokens",
+            "new task? /clear to save 173,4k tokens",
+            "new task? /clear to save 173.4k tokens!",
+            "new task? /clear to save 173.4k tokens now",
+            "new task? /clear to compact 173.4k tokens",
+            "run /clear to save 173.4k tokens",
+            "new task? /clear to save 173.4k tokens · /compact",
+        ] {
+            changed.push(clearhint_with(&format!("{text:>78}")));
+        }
+        for width in [0, 76, 77, 79, 80] {
+            changed.push(clearhint_with(&format!("{CLEARHINT_ROW:>width$}")));
+        }
+        changed.push(CLEARHINT_IDLE.replace(CLEARHINT_ROW, &format!("{CLEARHINT_ROW}\nx")));
+        let doubled = format!("{CLEARHINT_ROW:>78}\n{CLEARHINT_ROW:>78}");
+        changed.push(clearhint_with(&doubled));
+        let mode = rows[prompt + 3];
+        assert!(mode.trim_start().starts_with('⏵'));
+        let before_mode = format!("{CLEARHINT_ROW:>78}\n{mode}");
+        changed.push(clearhint_with("").replace(mode, &before_mode));
+        let counter = format!("{:>78}", "9% until auto-compact");
+        let hint_row = format!("{CLEARHINT_ROW:>78}");
+        let (head, box_rows) = (&rows[..prompt - 1], &rows[prompt - 1..prompt + 4]);
+        let (near, blank): (&[&str], &[&str]) = (&[hint_row.as_str()], &[hint_row.as_str(), ""]);
+        for above in [near, blank] {
+            let frame: Vec<_> = head.iter().chain(above).chain(box_rows).copied().collect();
+            changed.push(frame.join("\n"));
+        }
+        let both: Vec<_> = head
+            .iter()
+            .copied()
+            .chain([counter.as_str()])
+            .chain(rows[prompt - 1..].iter().copied())
+            .collect();
+        changed.push(both.join("\n"));
+        for frame in &changed {
+            assert_ne!(frame, CLEARHINT_IDLE);
+            assert_eq!(
+                classify(frame, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{frame}"
+            );
+        }
+    }
+
+    /// The hint is furniture only: with it kept, a running mode row, a spinner and
+    /// a row the grammar does not know say what they said without it.
+    #[test]
+    fn clearhint_a_valid_hint_hides_no_running_turn_and_no_unknown_row() {
+        let done = CLEARHINT_IDLE
+            .lines()
+            .find(|row| row.contains(" · done "))
+            .expect("done row");
+        let mode = CLEARHINT_IDLE
+            .lines()
+            .rfind(|row| row.trim_start().starts_with('⏵'))
+            .expect("mode row");
+        let active = unknownframe_active(CLEARHINT_IDLE);
+        let spinner = "✢ Computing… (1s · ↓ 3 tokens)";
+        let unread = [
+            active.clone(),
+            CLEARHINT_IDLE.replace(done, "unrecognized output"),
+            CLEARHINT_IDLE.replace(mode, &format!("  unrecognized footer\n{mode}")),
+        ];
+        for frame in &unread {
+            assert!(frame.contains(CLEARHINT_ROW), "{frame}");
+            assert_eq!(
+                classify(frame, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{frame}"
+            );
+            assert_eq!(
+                super::dictation_start_state(frame, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{frame}"
+            );
+        }
+        assert_eq!(
+            super::dictation_start_state(CLEARHINT_IDLE, ToolKind::Claude),
+            HarnessState::Idle
+        );
+        for frame in [
+            CLEARHINT_IDLE.replace(done, spinner),
+            active.replace(done, spinner),
+        ] {
+            assert!(frame.contains(CLEARHINT_ROW), "{frame}");
+            assert_eq!(
+                classify(&frame, ToolKind::Claude),
+                HarnessState::Busy,
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
+    fn clearhint_the_count_and_the_slot_have_their_measured_shape() {
+        for count in ["173.4k", "171.1k", "12k", "1.2M", "5M", "999", "0", "0.5M"] {
+            assert!(super::claude_token_count(count), "{count}");
+        }
+        for count in [
+            "", "k", "M", "1000", "1000k", "01", "00k", "1.5", "1.k", ".5k", "1.25k", "1.2m",
+            "1 k", "-1k", "1,2k", "1.2.3k", "1.2kk", "kM", "+1k",
+        ] {
+            assert!(!super::claude_token_count(count), "{count}");
+        }
+        let hint = |count: &str| format!("new task? /clear to save {count} tokens");
+        let rule = |cells: usize| "─".repeat(cells);
+        assert!(super::claude_clear_hint(
+            &format!(" {}", hint("9k")),
+            &rule(hint("9k").len() + 3)
+        ));
+        assert!(!super::claude_clear_hint(
+            &hint("9k"),
+            &rule(hint("9k").len() + 2)
+        ));
+        for cells in [hint("9k").len() + 2, hint("9k").len() + 4] {
+            assert!(!super::claude_clear_hint(
+                &format!(" {}", hint("9k")),
+                &rule(cells)
+            ));
+        }
+        assert!(!super::claude_clear_hint(
+            &format!(" {}", hint("1000k")),
+            &rule(hint("1000k").len() + 3)
         ));
     }
 

@@ -1,0 +1,11 @@
+❯ Reply with the word ok.
+⏺ [00:39] ok
+
+✻ Churned for 6s · done 12:39 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Opus 5.5 (medium)  📁 ae  🌿 main  ctx 43%  $12.34  cache cold  5h 4%  7…
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
+                                        new task? /clear to save 173.4k tokens
