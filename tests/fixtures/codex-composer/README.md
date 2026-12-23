@@ -78,6 +78,11 @@ are the exception: they keep all 39 rows of the pane.
 | `codex-idle-draft-framed-0.180.0-80x30.esc` | codex-cli 0.180.0, gpt-6.2-sol high, stub provider | the turn ended BEFORE any Enter: the completion row over the box that still holds the draft, no hint row, and the warnings cell alone on the last row. The rows from the last transcript row down | as above, the held request released after the paste |
 | `codex-working-draft-framed-persistent-fast-0.180.0-199x39.esc` | codex-cli 0.180.0, gpt-6.3-astra, Persistent and Fast mode, stub provider | the framed ask staged in a running Persistent turn: the cell `  Persistent (11s)`, not the queue hint, on the last row, right-aligned and alone. The rows from the status row down | as above, 199x39 |
 | `codex-idle-draft-framed-persistent-fast-0.180.0-199x39.esc` | codex-cli 0.180.0, gpt-6.3-astra, Persistent and Fast mode, stub provider | the turn ended BEFORE any Enter: the completion row far over the box and the bare idle cell `∞ Persistent · ⚠ 2 warnings · f2 to view` on the last row: the idle cell keeps its glyph and its middot in 0.180.0. The whole 39 rows | as above, the idle seat after the release |
+| `codex-background-terminal-0.180.0-80x30.esc` | codex-cli 0.180.0, gpt-6.2-sol high, stub provider | idle after a finished turn with one background terminal still running: the row `1 background terminal running · /ps to view · /stop to close`, indented, directly over the upper rule of the empty box. All 30 rows | 2026-12-23, the background frames below, 80x30 |
+| `codex-background-terminal-0.180.0-199x39.esc` | codex-cli 0.180.0, gpt-6.2-sol high, stub provider | the same at 199x39, a second seat. All 39 rows | 2026-12-23, the background frames below, 199x39 |
+| `codex-background-terminals2-0.180.0-80x30.esc` | codex-cli 0.180.0, gpt-6.2-sol high, stub provider | the 80x30 seat after a second turn started another: `2 background terminals running · /ps to view · /stop to close`. All 30 rows | 2026-12-23, as above |
+| `codex-background-ended-0.180.0-80x30.esc` | codex-cli 0.180.0, gpt-6.2-sol high, stub provider | control: the 80x30 seat after both commands ended. The row is gone and no new turn ran. All 30 rows | 2026-12-23, as above |
+| `codex-background-ended-0.180.0-199x39.esc` | codex-cli 0.180.0, gpt-6.2-sol high, stub provider | control: the 199x39 seat after its command ended. All 39 rows | 2026-12-23, as above, 199x39 |
 
 The 0.180.0 frames come from the real `codex-cli 0.180.0` binary (installed 2026-12-23) on a private tmux server
 (`tmux -f /dev/null -S <scratch>/sock`, tmux 3.7b) with a scratch `HOME` and a scratch `CODEX_HOME` whose only model
@@ -94,6 +99,22 @@ Only a running Persistent turn draws its last row differently in 0.180.0: `← f
 throughout. It is no capture artifact: the same row came out under a default private tmux profile (`TERM=tmux-256color`)
 and under the profile of a live ae seat (`default-terminal screen-256color`, `focus-events on`, `escape-time 10`,
 `COLORTERM=truecolor`, `LANG=en_US.UTF-8`, `TERM_PROGRAM=tmux` 3.7b). A turn that is not in Persistent mode draws its middots as before, and so does the idle cell.
+
+The `codex-background-*` frames (read by the `shellmark` specs) are raw
+`capture-pane -p -e` output of the whole screen, unedited; no row is masked. The unmodified
+installed `codex-cli 0.180.0`, started with `--no-daemon --dangerously-bypass-approvals-and-sandbox`
+on a private tmux server (`tmux -S <scratch>/sock -f /dev/null`, tmux 3.8) under `env -i`: scratch
+`HOME` and `CODEX_HOME`, `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `TERM=tmux-256color`,
+`LANG=en_US.UTF-8`, `SHELL=/bin/zsh`; no threshold variable. The scratch `config.toml` sets
+`model = "gpt-6.2-sol"`, effort `high`, the folder trusted, update check and analytics off, and one
+model provider, a local Responses stub (`requires_openai_auth = false`, no websockets). The stub
+answers a prompt `RUNBG<n>` with one `exec` call, `tools.exec_command` with
+`until [ -f release<n> ]; do sleep 1; done` and `yield_time_ms: 1000`, and every other request with
+one line of text; creating `release<n>` ended the command. The workdir is under the scratch `HOME`,
+so the footer reads `~/work` and needs no redaction; it ends in the first prompt, codex's title for
+the thread. No login was used: a live seat could draw the row differently. Verdict of `classify`
+at d4974a611, read from the code and not run: `Idle` for all five, the three with a terminal row
+included.
 
 A turn entered while codex 0.174.0 waits on an MCP server that never answers
 runs at once (2026-12-04): the measured hold comes from a stopped app-server
