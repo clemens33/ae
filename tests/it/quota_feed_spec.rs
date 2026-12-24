@@ -271,6 +271,39 @@ fn feedhold_an_idle_redraw_never_writes_and_an_answer_refreshes() {
     assert!(received(&path) >= at, "{answered}");
 }
 
+/// While another writer holds the scope's lock, the shipped command waits a
+/// little, then drops the payload in silence. Its clock is not remembered, so
+/// the next redraw still counts as an answer.
+#[test]
+fn feedhold_a_held_lock_drops_the_payload_and_the_next_redraw_counts() {
+    let rig = Rig::new("lock");
+    rig.feed(None, &by("a", 100, &payload("42", "43")));
+    let path = rig.record(None);
+    let body = std::fs::read_to_string(&path).expect("record");
+    let inode = std::fs::metadata(&path).expect("metadata").ino();
+    let name = path.file_name().expect("record name").to_string_lossy();
+    let lock = rig.0.join("state").join(format!("quota-feed-{name}.lock"));
+    let answer = by("a", 200, &payload("12", "13"));
+
+    let held = ae::store::lock(&lock, std::time::Duration::ZERO).expect("the writer's lock");
+    let started = std::time::Instant::now();
+    rig.feed(None, &answer);
+    assert!(
+        started.elapsed() < ae::store::LOCK_WAIT,
+        "a statusline never waits as long as a journal append"
+    );
+    assert_eq!(std::fs::read_to_string(&path).expect("record"), body);
+    assert_eq!(std::fs::metadata(&path).expect("metadata").ino(), inode);
+    drop(held);
+
+    rig.feed(None, &answer);
+    let answered = std::fs::read_to_string(&path).expect("record");
+    assert!(
+        answered.contains(&format!("window session 12 {RESET} ")),
+        "{answered}"
+    );
+}
+
 #[test]
 fn absent_malformed_over_cap_and_invalid_numbers_leave_last_record_untouched() {
     let rig = Rig::new("invalid");
