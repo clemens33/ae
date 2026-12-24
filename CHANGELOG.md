@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.103] - 2026-12-24
+Release proof: hp whole receipt of efac8e8578a59f7f964f07a6fb36db41e9dcceb4; repeated 3 times after one failure: macOS ae::it deliver::d54_voice::normal_app_exit_during_hold_removes_the_owned_client, ae::it deliver::d54_voice::quitting_during_transcribing_reaps_the_client_and_releases_the_lock
+- Freeze the acceptance tests for the organization form of the account-consent dialog
+- Freeze the acceptance tests for the second question of Claude's copy
+- Freeze the test that a copy proves the live session name from the meta
+- Freeze the tests that the account-consent notice tells the owner channel and each seat as due
+- Freeze the tests that the account copy answers only between listed clients
+- Freeze the test that an undelivered account-consent notice is booked by name
+- Freeze the tests that only the whole copy notice reads as rest
+- Answer the organization form and the second question of Claude's account copy
+- Freeze the test that both forms need their two blank rows before the hint
+- Freeze the tests that the account form proves its gaps and both cells
+
 ## [v2026.12.102] - 2026-12-24
 Release proof: hp whole receipt of 8982c8a1603f8440cf3ac53b488243371a075f7d
 - Freeze the account-consent dialog acceptance specification
