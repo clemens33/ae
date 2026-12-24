@@ -459,6 +459,17 @@ fn newest_declaration(events: Vec<Event>, key: SessionKey<'_>, name: &str) -> Op
     })
 }
 
+/// Why the background work of a colead running `tool` keeps its pane from an
+/// implicit drop, judged on `capture`, the PLAIN rows of one capture of the
+/// pane: it runs, or without a capture ae cannot read whether it does.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the idle rule does not ask it yet")
+)]
+fn background_gap(_capture: Option<&str>, _tool: crate::tool::ToolKind) -> Option<&'static str> {
+    None
+}
+
 /// The idle reading of the colead in `dir`'s session.
 fn idle_of(dir: &Path, session: &str, read: &Read) -> Idle {
     let seen = &read.seen;
@@ -1082,11 +1093,13 @@ mod tests {
     use super::{
         Armed, Event, Facts, Fate, Idle, ObservedSlot, OwedAsk, Pane, PaneState, ProvenSeat,
         RemovalRefusal, Request, RoutingMember, Seen, ServerId, SessionKey, SessionStamp, Verdict,
-        client_prompt, currency, fate_of, newest_declaration, observe_live, owed_refusal,
-        pick_pane, prepare, read, recorded_entry, removal_exit, removal_failure, take_pane,
-        terminal_question, unfinished,
+        background_gap, client_prompt, currency, fate_of, newest_declaration, observe_live,
+        owed_refusal, pick_pane, prepare, read, recorded_entry, removal_exit, removal_failure,
+        take_pane, terminal_question, unfinished,
     };
+    use crate::sgr::plain_text;
     use crate::state::EXIT_FAILED;
+    use crate::tool::ToolKind;
     use crate::transport::quietwd_spec::Rig;
 
     fn ask() -> OwedAsk {
@@ -1809,5 +1822,57 @@ mod tests {
             Err("its meta records no completed launch time to date the declaration by"),
             "no baseline"
         );
+    }
+
+    const CLAUDE_RUNNING: &str = include_str!(
+        "../../../tests/fixtures/harness-state/shellmark/shell1-fullscreen-2.1.357-80x24.esc"
+    );
+    const CLAUDE_ENDED: &str = include_str!(
+        "../../../tests/fixtures/harness-state/shellmark/shell-ended-fullscreen-2.1.357-80x24.esc"
+    );
+    const CODEX_RUNNING: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-background-terminal-0.180.0-80x30.esc"
+    );
+    const CODEX_ENDED: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-background-ended-0.180.0-80x30.esc"
+    );
+
+    #[test]
+    fn running_background_work_is_a_gap_that_names_it() {
+        for (tool, raw) in [
+            (ToolKind::Claude, CLAUDE_RUNNING),
+            (ToolKind::Codex, CODEX_RUNNING),
+        ] {
+            let gap = background_gap(Some(&plain_text(raw)), tool);
+            assert!(
+                gap.is_some_and(|why| why.contains("background work")),
+                "{tool:?}: {gap:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ended_background_work_is_no_gap() {
+        for (tool, raw) in [
+            (ToolKind::Claude, CLAUDE_ENDED),
+            (ToolKind::Codex, CODEX_ENDED),
+        ] {
+            assert_eq!(
+                background_gap(Some(&plain_text(raw)), tool),
+                None,
+                "{tool:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pane_without_a_capture_is_a_gap_that_says_it_cannot_be_read() {
+        for tool in [ToolKind::Claude, ToolKind::Codex] {
+            let gap = background_gap(None, tool);
+            assert!(
+                gap.is_some_and(|why| why.contains("read") && why.contains("background work")),
+                "{tool:?}: {gap:?}"
+            );
+        }
     }
 }
