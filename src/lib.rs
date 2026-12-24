@@ -97,6 +97,7 @@ pub use l3_services::dictate;
 pub use l3_services::evidence;
 pub(crate) use l3_services::fleet_read;
 pub use l3_services::fleetfeed;
+pub use l3_services::forkid;
 pub use l3_services::go_usage;
 pub use l3_services::init;
 pub use l3_services::install;

@@ -177,7 +177,7 @@ A file may name its own layer and the layers below it. A `crate::` path that nam
   usage and Statistics reads, Telegram and Teams, launch builders, install and upgrade. Modules: `deliver`,
   `send`, `reply`, `relay`, `brief`, `brief_retry`, `board`, `deskcheck`, `deskcmd`, `desklive`, `deskstore`, `desktick`, `dictate`, `pulse`, `quota`, `advice`, `evidence`, `usage`, `watchdog_state`,
   `go_usage`, `muse_usage`, `stats`, `stats_store`, `taskstats`, `tool_stats`, `teams`, `telegram`, `render`, `listing`, `fleet_read`, `fleetfeed`,
-  `session`, `launch`, `run`, `refresh_facts`, `install`, `upgrade`, `autoupgrade`, `init`, `compact`, `carry`,
+  `session`, `launch`, `run`, `refresh_facts`, `forkid`, `install`, `upgrade`, `autoupgrade`, `init`, `compact`, `carry`,
   `opencode_variant`, `owner_rules`.
 - **4 seat and session orchestration** — operations on a live session or seat: launch, spawn,
   reseat, rename, lifecycle, teardown, the watchdog daemon. Modules: `session_launch`,

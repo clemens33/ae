@@ -17,6 +17,8 @@ pub mod dictate;
 pub mod evidence;
 pub(crate) mod fleet_read;
 pub mod fleetfeed;
+#[allow(dead_code, reason = "the seams stand before their callers")]
+pub mod forkid;
 pub mod go_usage;
 pub mod init;
 pub mod install;
