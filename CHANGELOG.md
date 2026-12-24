@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.102] - 2026-12-24
+Release proof: hp whole receipt of 8982c8a1603f8440cf3ac53b488243371a075f7d
+- Freeze the account-consent dialog acceptance specification
+- Amend the account-consent dialog specification for lint
+- Amend the account-consent dialog specification setup and RED witnesses
+- Hold a move at the account-consent dialog for the human
+- Merge the held move arms of the automatic leg
+- Copy an allow-listed conversation at the account-consent dialog
+- Keep the account-consent step of a move in its own function
+- Name the held source, select the held pane and end the automatic episode at the account-consent dialog
+- Amend the account-consent copy specification to pin the target store and no client override
+- Tell the lead and the orchestrator once per account-consent episode
+- Deliver the held orchestrator notice as a leg and document account_copy
+- Amend the account-consent reservation-failure fixture to move the regular journal lock aside
+- Format the account-consent notice module
+- Keep the account-consent code within its layers and cover the copy helper on the Mac
+- Prove the whole account-consent form, the bound start and a strict reservation before any copy key; bind the consent notice to its episode and book each undelivered recipient
+- Read an account-form row at its indent through a named function
+- Read the account-consent form row for row, bind the copy to the move's launch and store, end the start read only on a steady idle frame, and bind the owner-channel notice to its episode
+- Count only the exact sweep or notice reference as the owner-channel receipt of an account-consent episode
+- Ask the account prompt table, not a tool variant, whether a start can draw the account-consent dialog
+- Give the account-copy fixtures the session incarnation a real launch publishes
+- Pin the account-copy client fixture helper to one Mac subset test
+- Pin that a late consent-held failure ends an episode its overdue failure already closed
+- Split the navigation fail-closed test into six cases
+- Pin the refusals of a move without conversation, launch or store
+- Pin that the consent read waits past a splash and a changing composer
+- Pin that the copy rows and the reservation carry the start reference
+- Pin that a tool restarted between copy keys gets no further key
+- Pin that a changed login under the same consent form gets no further key
+- Witness the restarted tool by its own pid instead of the process table
+
 ## [v2026.12.101] - 2026-12-24
 Release proof: hp whole receipt of 09e6bf5d81eae904c45111e9575d0c4e66e1d9f3
 - Pin the caller, the target, the stand and the watchdog that a refresh asks about
