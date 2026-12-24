@@ -1822,25 +1822,40 @@ fn stop_running_tool(
     }
 
     // WHERE IT WORKS, asked before the caller spends its last word: a copy the
-    // human confirmed since the records were read is recorded now, and what the
-    // caller prepared names the conversation before it.
-    match crate::forkid::settle_pane(dir, &target.server, &target.pane, &target.slot) {
-        crate::forkid::Verdict::Moved(id) => {
-            writeln!(
-                err,
-                "Error: '{}' has just gone on in conversation {id}, a copy of the one it \
-                 recorded. ae records the copy now, and nothing was stopped. Run the command again.",
-                target.agent
-            )?;
-            return Ok(Stop::Refused(CauseClass::Other));
-        }
-        crate::forkid::Verdict::Other(id) => writeln!(
+    // human confirmed since `bytes` were read is recorded now, by this step or
+    // by the watchdog, and what the caller prepared names the one before it.
+    let works = crate::forkid::settle_pane(dir, &target.server, &target.pane, &target.slot);
+    let key = format!("harness_session.{}", target.slot);
+    let now = crate::meta::read_bytes(dir).unwrap_or_default();
+    let now = crate::lifecycle::meta_value(&now, &key);
+    if let crate::forkid::Verdict::Unsettled(id) = works {
+        writeln!(
             err,
-            "note: '{}' works in conversation {id}, which is no copy of the one it records; \
-             it comes back on the recorded one.",
+            "Error: '{}' works in conversation {id}, and ae could not record it as a copy of the \
+             one it holds — nothing was stopped. Run the command again; if it stays, look at {}.",
+            target.agent,
+            crate::run::must_resume_marker(dir, &target.slot).display()
+        )?;
+        return Ok(Stop::Refused(CauseClass::Other));
+    }
+    if now != crate::lifecycle::meta_value(bytes, &key)
+        && crate::forkid::copy_recorded(dir, &target.slot)
+    {
+        writeln!(
+            err,
+            "Error: '{}' has just gone on in conversation {now}, a copy of the one it recorded. \
+             ae has recorded it, and nothing was stopped. Run the command again.",
             target.agent
-        )?,
-        crate::forkid::Verdict::Same | crate::forkid::Verdict::Unknown => {}
+        )?;
+        return Ok(Stop::Refused(CauseClass::Other));
+    }
+    if let crate::forkid::Verdict::Other(id) = works {
+        writeln!(
+            err,
+            "note: '{}' works in conversation {id}, which is no copy of the one it records; it \
+             comes back on the recorded one.",
+            target.agent
+        )?;
     }
     // The caller's last word under every lock: the effort leg reserves here.
     if !hook() {
@@ -4362,6 +4377,10 @@ fn resume_fell_back(
         }
         return Ok(false);
     }
+    // The resume opened it, and its tool went on in a copy.
+    if crate::forkid::copy_recorded(dir, &target.slot) {
+        return Ok(false);
+    }
     let file = seed_file(dir, &target.agent);
     writeln!(
         out,
@@ -4445,11 +4464,10 @@ fn finish(
         .then(|| crate::seat_relaunch::opened(dir, target, tool, at.prior))
         .flatten();
     let mut note = crate::seat_relaunch::opened_note(opened.as_ref());
-    let went_on = matches!(opened, Some(crate::forkid::Opened::Copied(_)));
     let kept = format!("{change}{note}");
     let seed = if at.carry != Carried::Kept {
         seed
-    } else if went_on || !resume_fell_back(dir, target, seed, at, Some(&kept), out, err)? {
+    } else if !resume_fell_back(dir, target, seed, at, Some(&kept), out, err)? {
         None
     } else {
         // It opened no conversation it was asked for, and that is said.

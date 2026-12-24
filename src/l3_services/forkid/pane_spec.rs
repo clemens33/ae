@@ -48,7 +48,7 @@ impl Seat {
         std::fs::write(
             tmux.path("state").join("meta"),
             format!(
-                "schema=2\nsession=s\nsession_id={UUID}\nwork_dir={}\nseat.main=lead\n\
+                "schema=2\nsession=current\nsession_id={UUID}\nwork_dir={}\nseat.main=lead\n\
                  agent_bin.main=claude\nconfig_home.main={}\nlaunch_id.main={LAUNCH}\n\
                  harness_session.main={OLD}\n",
                 work.display(),
@@ -149,6 +149,7 @@ fn pane<'a>(tmux: &'a Tmux, home: &std::path::Path, work: &std::path::Path) -> P
     Pane {
         server: &tmux.server,
         pane: &tmux.pane,
+        owner: ("current", "lead"),
         binary: "claude",
         store: home.to_owned(),
         work_dir: work.to_owned(),
@@ -173,6 +174,17 @@ fn a_live_pane_moves_to_the_copy_its_own_tool_names() {
     // Another reader recorded it first: the line back to the old one decides.
     assert_eq!(seat.settle(), Verdict::Same);
     assert_eq!(seat.opened(), Opened::Copied(NEW.to_owned()));
+    assert!(super::copy_recorded(&seat.tmux.path("state"), "main"));
+    // A pane that no longer says it is this seat's proves nothing.
+    let name = |name: &str| {
+        let pane = &seat.tmux.pane;
+        seat.tmux
+            .must(&["set-option", "-p", "-t", pane, "@ae_agent", name]);
+    };
+    name("other");
+    assert_eq!(seat.settle(), Verdict::Unknown);
+    name("lead");
+    assert_eq!(seat.settle(), Verdict::Same);
     // A conversation that began on its own is no copy, though it is recorded.
     seat.conversation(NEW, None);
     assert_eq!(seat.opened(), Opened::Unchecked);

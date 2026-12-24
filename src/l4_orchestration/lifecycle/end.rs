@@ -2241,7 +2241,7 @@ fn end_locked(
     }
     let mut bytes = meta::read_bytes(&dir).unwrap_or_default();
     if let ServerSelector::Positive(sel) = server_of(&bytes) {
-        super::settle_seats(&dir, &ServerId::Selected(sel), name);
+        super::settle_seats(&dir, &ServerId::Selected(sel), name, err)?;
         bytes = meta::read_bytes(&dir).unwrap_or_default();
     }
 

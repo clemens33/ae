@@ -357,6 +357,20 @@ fn same_start(seat: &CopySeat<'_>, start: &Bound) -> Result<(), String> {
     }
 }
 
+/// No key unless the tool's own record names the carried conversation: a copy
+/// that ae could not record afterwards would lose the seat's newest work.
+fn witnessed(seat: &CopySeat<'_>) -> Result<(), String> {
+    crate::forkid::may_copy(
+        seat.dir,
+        seat.server,
+        seat.pane,
+        seat.slot,
+        seat.conversation,
+    )
+    .then_some(())
+    .ok_or_else(|| "ae cannot read which conversation the tool works in".to_owned())
+}
+
 /// Two captures `FRAME_GAP` apart, byte-equal, of the whole measured
 /// account-consent form; the form. `settle` waits one gap first.
 fn copy_pair(seat: &CopySeat<'_>, settle: bool) -> Result<crate::watchdog::AccountForm, String> {
@@ -507,15 +521,10 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return CopyAnswer::Held(why);
     }
-    // No key unless the tool's own record names the carried conversation: a copy
-    // that ae could not record afterwards would lose the seat's newest work.
-    let at = (seat.pane, seat.slot);
-    if crate::forkid::opened_in(seat.dir, seat.server, at, true, seat.conversation)
-        != crate::forkid::Opened::Expected
+    if let Err(why) = witnessed(seat)
+        .and_then(|()| same_start(seat, &start))
+        .and_then(|()| reserve_copy(seat, &start))
     {
-        return CopyAnswer::Held("ae cannot read which conversation the tool works in".to_owned());
-    }
-    if let Err(why) = same_start(seat, &start).and_then(|()| reserve_copy(seat, &start)) {
         return CopyAnswer::Held(why);
     }
     let failed = |why: &str| {
@@ -546,6 +555,7 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
         if copy_ready(&frame, seat.tool) {
             // The copy is a conversation of its own, and only its record makes
             // this answer one: the watchdog may have written it first.
+            let at = (seat.pane, seat.slot);
             let opened =
                 crate::forkid::opened_in(seat.dir, seat.server, at, true, seat.conversation);
             let crate::forkid::Opened::Copied(id) = opened else {
@@ -609,6 +619,7 @@ fn answer_confirm(
 /// Prove the start unchanged, re-check client input, press `key`, and journal
 /// it before anything else.
 fn copy_key(seat: &CopySeat<'_>, start: &Bound, key: Key) -> Result<(), String> {
+    witnessed(seat)?;
     same_start(seat, start)?;
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return Err(why);

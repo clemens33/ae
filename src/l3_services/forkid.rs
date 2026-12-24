@@ -103,6 +103,9 @@ pub(crate) enum Verdict {
     Moved(String),
     /// In this one, which does not lead back to the recorded one.
     Other(String),
+    /// In this one, and ae could not record it or not tell where it began
+    /// ([`settle_pane`] alone says so): a stop would lose the one proof of it.
+    Unsettled(String),
     /// Nothing proves where.
     Unknown,
 }
@@ -182,21 +185,22 @@ fn origin(world: &impl World, id: &str) -> Parent {
 /// `Same` also says that another reader recorded that copy first. A copy that
 /// could not be recorded is `Unknown`: the caller may not speak of it.
 pub(crate) fn settle(seat: &Seat<'_>, world: &impl World) -> Verdict {
-    let Some((process, id)) = seen(seat, world) else {
-        return Verdict::Unknown;
-    };
-    let verdict = judge(seat.conversation, &id, |id| origin(world, id));
-    if !matches!(verdict, Verdict::Moved(_)) {
-        return verdict;
-    }
-    match record(seat, world, process, &id) {
-        Some(true) => {
-            note(seat, &id);
-            verdict
+    settled(seat, world).map_or(Verdict::Unknown, |(verdict, _)| verdict)
+}
+
+/// [`settle`], with the id the process named: on `Same` and `Moved` the one the
+/// meta records too. `None` when no process names one.
+fn settled(seat: &Seat<'_>, world: &impl World) -> Option<(Verdict, String)> {
+    let (process, id) = seen(seat, world)?;
+    let mut verdict = judge(seat.conversation, &id, |id| origin(world, id));
+    if matches!(verdict, Verdict::Moved(_)) {
+        match record(seat, world, process, &id) {
+            Some(true) => note(seat, &id),
+            Some(false) => verdict = Verdict::Same,
+            None => verdict = Verdict::Unknown,
         }
-        Some(false) => Verdict::Same,
-        None => Verdict::Unknown,
     }
+    Some((verdict, id))
 }
 
 /// Whether the raw `meta` still describes `seat`, whatever conversation it names.
@@ -253,45 +257,49 @@ fn record(seat: &Seat<'_>, world: &impl World, process: Process, id: &str) -> Op
     Some(true)
 }
 
-/// Add the strict resume line of `id` and read it back. A full record gives up
-/// only lines of this very launch for conversations its meta no longer names;
-/// the line of the recorded one and those of other launches stay.
+/// Add the strict resume line of `id` and read it back.
 fn guard(seat: &Seat<'_>, id: &str) -> Option<()> {
+    let next = guarded(seat, id)?;
     let path = crate::run::must_resume_marker(seat.dir, seat.slot);
-    let cap = crate::run::MUST_RESUME_CAP;
-    let read = || match crate::store::read_nofollow_capped(&path, cap) {
+    crate::meta::publish_beside(seat.dir, &path, &next).ok()?;
+    (strict(seat)? == next).then_some(())
+}
+
+/// The seat's strict resume record; `None` when it cannot be used.
+fn strict(seat: &Seat<'_>) -> Option<Vec<u8>> {
+    let path = crate::run::must_resume_marker(seat.dir, seat.slot);
+    match crate::store::read_nofollow_capped(&path, crate::run::MUST_RESUME_CAP) {
         Ok(SourceRead::Absent) => Some(Vec::new()),
         Ok(SourceRead::Ready(bytes)) => Some(bytes),
         _ => None,
-    };
-    let fits = |bytes: &[u8]| u64::try_from(bytes.len()).is_ok_and(|len| len <= cap);
+    }
+}
+
+/// The strict record with a line of `id`. A full one gives up only lines of
+/// this very launch for conversations its meta no longer names; the line of
+/// the recorded one and those of other launches stay, or there is no room.
+fn guarded(seat: &Seat<'_>, id: &str) -> Option<Vec<u8>> {
+    let cap = usize::try_from(crate::run::MUST_RESUME_CAP).ok()?;
     let line = |id: &str| format!("{id} {}", seat.launch);
-    let before = read()?;
+    let before = strict(seat)?;
     let mut next = crate::refresh_facts::with_line(&before, &line(id));
-    if !fits(&next) {
-        let mine = format!(" {}", seat.launch);
-        let others: Vec<u8> = before
+    if next.len() > cap {
+        let (mine, old) = (format!(" {}", seat.launch), line(seat.conversation));
+        let kept: Vec<u8> = before
             .split_inclusive(|byte| *byte == b'\n')
             .filter(|held| !held.trim_ascii_end().ends_with(mine.as_bytes()))
             .flatten()
             .copied()
             .collect();
-        let old = line(seat.conversation);
-        let held = before
-            .split(|byte| *byte == b'\n')
-            .any(|row| row == old.as_bytes());
-        let kept = if held {
-            crate::refresh_facts::with_line(&others, &old)
+        let mut held = before.split(|byte| *byte == b'\n');
+        let kept = if held.any(|row| row == old.as_bytes()) {
+            crate::refresh_facts::with_line(&kept, &old)
         } else {
-            others
+            kept
         };
         next = crate::refresh_facts::with_line(&kept, &line(id));
     }
-    if !fits(&next) {
-        return None;
-    }
-    crate::meta::publish_beside(seat.dir, &path, &next).ok()?;
-    (read()? == next).then_some(())
+    (next.len() <= cap).then_some(next)
 }
 
 /// Journal the replaced id. Best effort and after the lock: the row explains a
@@ -367,6 +375,8 @@ fn pid_namespace(pid: u32) -> Option<String> {
 struct Pane<'a> {
     server: &'a ServerId,
     pane: &'a str,
+    /// The session and the agent the pane must still say it belongs to.
+    owner: (&'a str, &'a str),
     binary: &'a str,
     store: PathBuf,
     work_dir: PathBuf,
@@ -374,6 +384,10 @@ struct Pane<'a> {
 
 impl World for Pane<'_> {
     fn process(&self) -> Option<Process> {
+        let owner = crate::transport::observe_pane_owner(self.server, self.pane)?;
+        if (owner.session.as_str(), owner.agent.as_str()) != self.owner {
+            return None;
+        }
         let root = crate::transport::observe_pane_probe(self.server, self.pane)?.pid?;
         let pid = crate::procs::outer_tool(&crate::procs::snapshot()?, root, self.binary).ok()?;
         let born = birth(pid)?;
@@ -409,14 +423,20 @@ impl World for Pane<'_> {
 }
 
 /// [`settle`] for the seat in `slot`, read from the session's own records and
-/// the pane it runs in.
+/// the pane it runs in. A live conversation that stays unrecorded is named.
 pub(crate) fn settle_pane(dir: &Path, server: &ServerId, pane: &str, slot: &str) -> Verdict {
-    in_pane(dir, server, pane, slot, settle).unwrap_or(Verdict::Unknown)
+    in_pane(dir, server, pane, slot, |seat, world| {
+        match settled(seat, world)? {
+            (Verdict::Unknown, id) if id != seat.conversation => Some(Verdict::Unsettled(id)),
+            (verdict, _) => Some(verdict),
+        }
+    })
+    .unwrap_or(Verdict::Unknown)
 }
 
 /// [`settle_pane`] after a start that resumed `expected`: what may be said of
-/// it. A copy another reader recorded first counts by its own line back to
-/// `expected`, never by the record alone.
+/// it. The one id that is live and recorded counts by its own line back to
+/// `expected`, also when another reader recorded it first.
 pub(crate) fn opened_in(
     dir: &Path,
     server: &ServerId,
@@ -425,24 +445,40 @@ pub(crate) fn opened_in(
     expected: &str,
 ) -> Opened {
     let seen = in_pane(dir, server, pane, slot, |seat, world| {
-        if !matches!(settle(seat, world), Verdict::Same | Verdict::Moved(_)) {
-            return Verdict::Unknown;
+        match settled(seat, world)? {
+            (Verdict::Same | Verdict::Moved(_), id) => {
+                Some(judge(expected, &id, |id| origin(world, id)))
+            }
+            _ => None,
         }
-        seen(seat, world).map_or(Verdict::Unknown, |(_, id)| {
-            judge(expected, &id, |id| origin(world, id))
-        })
     });
     opened(ready, &seen.unwrap_or(Verdict::Unknown))
 }
 
-/// Ask `look` of the Claude seat in `slot`, as the session's meta describes it.
-fn in_pane(
+/// Whether the live tool proves that it works in the recorded `conversation`,
+/// and a copy of it could be recorded: what every key of ae's own answer needs.
+pub(crate) fn may_copy(
     dir: &Path,
     server: &ServerId,
     pane: &str,
     slot: &str,
-    look: impl FnOnce(&Seat<'_>, &Pane<'_>) -> Verdict,
-) -> Option<Verdict> {
+    conversation: &str,
+) -> bool {
+    in_pane(dir, server, pane, slot, |seat, world| {
+        guarded(seat, &"0".repeat(conversation.len()))?;
+        (seat.conversation == conversation && seen(seat, world)?.1 == conversation).then_some(())
+    })
+    .is_some()
+}
+
+/// Ask `look` of the Claude seat in `slot`, as the session's meta describes it.
+fn in_pane<T>(
+    dir: &Path,
+    server: &ServerId,
+    pane: &str,
+    slot: &str,
+    look: impl FnOnce(&Seat<'_>, &Pane<'_>) -> Option<T>,
+) -> Option<T> {
     let meta = crate::meta::read_bytes(dir).ok()?;
     let row = |key: &str| {
         let value = crate::meta::sole_value(&meta, &format!("{key}.{slot}"))?;
@@ -467,14 +503,34 @@ fn in_pane(
         work_dir: &work_dir,
         conversation: row("harness_session")?,
     };
+    let session = std::str::from_utf8(crate::meta::sole_value(&meta, "session")?).ok()?;
     let world = Pane {
         server,
         pane,
+        owner: (session, seat.agent),
         binary,
         store: PathBuf::from(store.strip_prefix("implicit:").unwrap_or(store)),
         work_dir: crate::doors::canonical_strict_dir(&work_dir).ok()?,
     };
-    Some(look(&seat, &world))
+    look(&seat, &world)
+}
+
+/// Whether the id the meta records for `slot` is a copy that [`settle`] put
+/// there under the present launch: it alone leaves a strict line of both. A
+/// resume that fell back to a fresh conversation leaves none.
+pub(crate) fn copy_recorded(dir: &Path, slot: &str) -> bool {
+    let meta = crate::meta::read_bytes(dir).unwrap_or_default();
+    let row = |key: &str| crate::meta::sole_value(&meta, &format!("{key}.{slot}"));
+    let path = crate::run::must_resume_marker(dir, slot);
+    let (Some(id), Some(launch), Ok(SourceRead::Ready(held))) = (
+        row("harness_session"),
+        row("launch_id"),
+        crate::store::read_nofollow_capped(&path, crate::run::MUST_RESUME_CAP),
+    ) else {
+        return false;
+    };
+    let line = [id, launch].join(&b' ');
+    held.split(|byte| *byte == b'\n').any(|row| row == line)
 }
 
 /// Whether Claude's record of the process `pid` in `store` names another

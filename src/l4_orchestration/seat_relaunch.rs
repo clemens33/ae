@@ -1000,8 +1000,7 @@ fn finish(
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
     let id_after =
         crate::lifecycle::meta_value(&bytes, &format!("harness_session.{}", target.slot));
-    let went_on = matches!(opened, Some(crate::forkid::Opened::Copied(_)));
-    let conversation = if went_on {
+    let conversation = if crate::forkid::copy_recorded(dir, &target.slot) {
         "exact"
     } else {
         conversation_word(&proven.id_before, &id_after)

@@ -2401,13 +2401,27 @@ struct SeatCapture {
 }
 
 /// Record, for each Claude seat of the live session `name`, the copy its tool
-/// went on in, while the tool still runs to prove it.
-pub(crate) fn settle_seats(dir: &Path, server: &ServerId, name: &str) {
+/// went on in, while the tool still runs to prove it. One that ae cannot record
+/// is named, because the stop goes on and nothing proves it afterwards.
+pub(crate) fn settle_seats(
+    dir: &Path,
+    server: &ServerId,
+    name: &str,
+    err: &mut impl Write,
+) -> io::Result<()> {
     for pane in transport::observe_watch_panes(server, name).unwrap_or_default() {
-        if let Some(slot) = pane.slot.as_deref() {
-            crate::forkid::settle_pane(dir, server, &pane.pane_id, slot);
+        if let Some(slot) = pane.slot.as_deref()
+            && let crate::forkid::Verdict::Unsettled(id) =
+                crate::forkid::settle_pane(dir, server, &pane.pane_id, slot)
+        {
+            writeln!(
+                err,
+                "warning: seat {slot} works in conversation {id}, which ae could not record — \
+                 its next start opens the one before."
+            )?;
         }
     }
+    Ok(())
 }
 
 /// Read every observable seat's pane text and launch guard. Writes nothing.
@@ -2628,7 +2642,7 @@ fn stop_one(
     // observation happens HERE, with the panes still alive and the lifecycle
     // lock held. Best-effort: every uncovered seat and every failure warns and
     // the stop proceeds.
-    settle_seats(&dir, &server, name);
+    settle_seats(&dir, &server, name, err)?;
     warn_uncovered_models(name, observe_models_before_stop(&dir, &server, name), err)?;
     if expect.is_none() {
         let outcome = kill_under_lock(&server, name, &session_id, None, out, err)?;

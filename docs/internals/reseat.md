@@ -322,7 +322,9 @@ file it names, whose `forkedFrom` must lead back to the recorded id over at most
 16 copies. `settle` then records the copy under the meta lock: the strict resume
 line first, then the id with the old one as a predecessor, the instructions proof
 of the same start, and one `session-id-replaced` row. A conversation that does not
-lead back is named and changes nothing, and a missing fact proves nothing.
+lead back is named and changes nothing, and a missing fact proves nothing. A live
+conversation that ae cannot record holds: a reseat refuses with nothing stopped,
+ae's own answer presses no key, and a stop or an end names it and goes on.
 
 The watchdog asks once per cycle after it proved the start. A reseat, a refresh,
 a stop, an end and a retire ask before they stop the tool. A reseat records the
