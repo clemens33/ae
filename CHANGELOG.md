@@ -2,6 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.104] - 2026-12-24
+Release proof: hp whole receipt of ca20d03e4c9d6d87cc2d2da2d3523fff81c9e16d
+- Add the seams for the conversation a live Claude seat works in
+- Freeze the acceptance tests for the conversation a live Claude seat works in
+- Record the conversation a live Claude seat works in
+- Prove the conversation before every key and hold a copy that cannot be recorded
+- Say in every report when the opened conversation was not checked
+- Claim that the conversation came along only when it was checked
+- Keep the text of the continuation turn as it was
+- Share the words, the strict record and the journal row of a moved conversation
+- Repair the lint faults of the moved conversation
+- Say that a recorded copy stays when the start changed after the Enter
+- Ask once about a conversation that is no copy and use every settle read
+- Freeze the tests for a seat after /clear and for the one look of the watchdog
+- Let the tests of a late copy look for their own files
+- Name the conversation that the cheap read of the watchdog finds
+- Let the tool table name the tool whose process record names its conversation
+- Pin what a report names when the tool goes on during the look
+- Freeze the tests that a move records the copy that Claude goes on in
+- Freeze the tests that a lost witness stops the keys and that a report says what was checked
+- Freeze the tests that the watchdog may record the copy before its answer ends
+- Freeze the count of the reads that check a started conversation
+- Freeze the size of the reviewed list of self invocations
+- Name a changed start before a missing witness when a key is refused
+- Freeze the repaired playback and the word unchecked in two headroom pins
+- Freeze the session id of the seat that works in another conversation
+- Freeze the wait of the watchdog test in minutes
+- Pin that a stop records a copy first and names one it cannot record
+- Freeze the tests that a stop and an end keep the copy a human confirmed
+- Name the shared helper of the kept seat in the Mac subset
+- Pin the hand-over text a successor on a seat gets
+- Give a successor the newest notes and its open requests in the seed pack
+
 ## [v2026.12.103] - 2026-12-24
 Release proof: hp whole receipt of efac8e8578a59f7f964f07a6fb36db41e9dcceb4; repeated 3 times after one failure: macOS ae::it deliver::d54_voice::normal_app_exit_during_hold_removes_the_owned_client, ae::it deliver::d54_voice::quitting_during_transcribing_reaps_the_client_and_releases_the_lock
 - Freeze the acceptance tests for the organization form of the account-consent dialog
