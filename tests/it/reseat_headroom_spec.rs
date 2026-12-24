@@ -1408,7 +1408,7 @@ fn phase2_a_declared_pick_keeps_phase1_record_bytes() {
     );
     assert_eq!(
         booked(&rig, DONE_ACTION)[0].summary.as_deref(),
-        Some("to fake-twin, carried (headroom 95% weekly_all 7d)"),
+        Some("to fake-twin, unchecked (headroom 95% weekly_all 7d)"),
     );
 }
 
@@ -1454,13 +1454,14 @@ fn phase2_a_twin_without_a_declared_row_moves_and_carries_at_headroom() {
     );
     assert_eq!(
         booked(&rig, DONE_ACTION)[0].summary.as_deref(),
-        Some("to fake-twin, derived twin, carried (headroom 95% weekly_all 7d)")
+        Some("to fake-twin, derived twin, unchecked (headroom 95% weekly_all 7d)")
     );
     until_stepped(&rig, &mut daemon, || {
         records(&rig).iter().any(|event| {
             event.action == "chat"
                 && event.summary.as_deref().is_some_and(|s| {
                     s.contains("scout moved fake-source -> fake-twin, derived twin on headroom")
+                        && s.contains(", unchecked;")
                 })
         })
     });

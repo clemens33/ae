@@ -154,6 +154,14 @@ fn orchself_replaces_while_busy_and_carries_the_selected_model_after_the_turn() 
             })
             && seat.records("self-reseat-done").len() == 1
     });
+    assert!(
+        seat.records("self-reseat-done").iter().any(|row| row
+            .summary
+            .as_deref()
+            .is_some_and(|text| text.contains("(unchecked), launch "))),
+        "{}",
+        rig.events()
+    );
     assert!(released.get(), "a move must wait until the turn ends");
     assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
     assert_ne!(rig.meta_row("launch_id.main"), before);

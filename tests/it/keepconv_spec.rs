@@ -47,7 +47,7 @@ fn plant(path: &Path) {
     );
     assert!(std::fs::write(path, b"{\"type\":\"user\"}\n").is_ok());
 }
-fn configured(rig: &Rig, old_flags: &str, new_flags: &str) -> String {
+pub(super) fn configured(rig: &Rig, old_flags: &str, new_flags: &str) -> String {
     let config = rig.scratch.join("config");
     let text = std::fs::read_to_string(&config).unwrap_or_else(|why| panic!("rig config: {why}"));
     let command = format!(
@@ -156,7 +156,10 @@ fn assert_kept(rig: &Rig, pane: &str, expected_flags: &[&str]) {
         assert!(argv.contains(flag), "new profile flags {flag}: {argv}");
     }
     assert!(
-        rig.events().contains(&format!("conversation {ID}, kept]")),
+        rig.events()
+            .lines()
+            .any(|row| row.contains(&format!("conversation {ID}, kept]"))
+                && row.contains("kept, ae could not check which conversation it opened")),
         "honest record: {}",
         rig.events()
     );
@@ -168,7 +171,8 @@ fn assert_kept(rig: &Rig, pane: &str, expected_flags: &[&str]) {
         out.lines().any(|line| line.contains("kept conversation")
             && line.contains(ID)
             && line.contains("fake-keep-source")
-            && line.contains("fake-keep-target")),
+            && line.contains("fake-keep-target")
+            && line.contains("ae could not check which conversation it opened")),
         "named kept change: {out}"
     );
     assert!(

@@ -781,7 +781,7 @@ fn await_carried_continuation(seat: &SeatRig) {
     );
     assert_eq!(
         continuation[0].summary.as_deref(),
-        Some("continuation turn after an automatic carried reseat")
+        Some("continuation turn after an automatic unchecked reseat")
     );
 }
 
@@ -930,10 +930,11 @@ fn orchreseat_same_account_move_requires_the_recorded_conversation() {
         if present {
             assert_eq!(receipt.0, Some(0), "{receipt:?}\n{}", rig.events());
             assert!(
-                seat.records(DONE_ACTION).iter().any(|done| done
-                    .summary
-                    .as_deref()
-                    .is_some_and(|summary| summary.starts_with("to fake-claude-keep, kept"))),
+                seat.records(DONE_ACTION)
+                    .iter()
+                    .any(|done| done.summary.as_deref().is_some_and(
+                        |summary| summary.starts_with("to fake-claude-keep, unchecked")
+                    )),
                 "{}",
                 rig.events()
             );

@@ -201,7 +201,10 @@ fn a_running_seats_stop_record_says_nothing_about_the_conversation_it_carries() 
     );
     // And the MOVE record still says what became of it.
     assert!(
-        events.contains(&format!("conversation {ID}, carried]")),
+        events
+            .lines()
+            .any(|row| row.contains(&format!("conversation {ID}, carried]"))
+                && row.contains("carried, ae could not check which conversation it opened")),
         "the move record names the conversation it carried:\n{events}"
     );
 }
@@ -285,7 +288,8 @@ fn a_move_between_two_accounts_of_one_tool_carries_the_whole_conversation() {
         "a carried seat is handed no seed pack"
     );
     assert!(
-        out.contains("carried") && !out.contains("seed ok"),
+        out.contains("carried, ae could not check which conversation it opened")
+            && !out.contains("seed ok"),
         "the closing line says what happened instead of a seed verdict: {out}"
     );
     // THE AUDIT: one word, on the reseat record — and the id filed under what
@@ -1173,7 +1177,7 @@ require Cwd;
 my ($resume) = map { $ARGV[$_+1] } grep { $ARGV[$_] eq '--resume' } 0..$#ARGV;
 die 'resume id' unless defined $resume && $resume =~ /^[a-f0-9-]{36}$/;
 my $scenario = -e "$root/fork-scenario" ? read_raw("$root/fork-scenario") : 'move';
-my $home = "$root/home-b";
+my $home = $scenario eq 'other-ready' ? "$root/home-keep" : "$root/home-b";
 die 'private store' unless -d $home;
 my $project = "$home/projects/__KEY__";
 my $child_id = '__CHILD__';
@@ -1203,6 +1207,13 @@ sub fork_publish {
     close($tmp) or die 'finish record';
     rename("$record.tmp", $record) or die 'publish record';
 }
+# Drift before drawing the next selection. The seat, launch, pane, cwd,
+# process birth, dialog text and roster are unchanged.
+sub fork_drift {
+    my ($step) = @_;
+    if ($scenario eq "missing-$step") { unlink $record or die 'remove witness'; }
+    if ($scenario eq "foreign-$step") { fork_publish('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'); }
+}
 sub fork_finish {
     return unless $scenario eq 'move' || $scenario eq 'lost' || $scenario eq 'human';
     open(my $new, '>:raw', "$project/$child_id.jsonl") or die 'scratch leaf';
@@ -1212,8 +1223,15 @@ sub fork_finish {
     else { fork_publish($child_id); }
 }
 mkdir "$home/sessions" unless -d "$home/sessions";
-fork_publish($scenario eq 'foreign' ? 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' : $resume)
-    unless $scenario eq 'missing';
+if ($scenario eq 'other-ready') {
+    open(my $leaf, '>:raw', "$project/$child_id.jsonl") or die 'unrelated root';
+    print $leaf qq|{"type":"user","sessionId":"$child_id"}\n|;
+    close($leaf) or die 'finish unrelated root';
+    fork_publish($child_id);
+} else {
+    fork_publish($scenario eq 'foreign' ? 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' : $resume)
+        unless $scenario eq 'missing';
+}
 my @rows = split(/\n/, read_raw("$root/consent-frame"), -1);
 my @options = grep { $rows[$_] =~ /^(?:    |  $glyph )(?:Exit Claude Code|Change login|Copy to |Continue, and don't ask again for )/ } 0..$#rows;
 my ($selection) = grep { $rows[$options[$_]] =~ /^  $glyph / } 0..$#options;
@@ -1269,6 +1287,7 @@ while (1) {
                             open(my $newmeta, '>:raw', $meta) or die;
                             print $newmeta $changed; close($newmeta) or die;
                         }
+                        fork_drift('up');
                         paint_consent($next, 'after Up');
                     }
                     next;
@@ -1325,6 +1344,7 @@ while (1) {
                 if ($mode eq 'drift' && $selection == 2) {
                     $rows[$options[$selection]] =~ s/Copy to /Copy elsewhere /;
                 }
+                fork_drift('down');
                 paint_consent(join("\n", @rows), 'This session belongs to another account');
                 next;
             }
@@ -1336,6 +1356,7 @@ while (1) {
                 next if $mode eq 'remain';
                 if (-e "$root/second-back") {
                     $phase = 1;
+                    fork_drift('first');
                     paint_consent(read_raw("$root/second-back"), 'second question');
                     next;
                 }
@@ -2972,10 +2993,16 @@ fn assert_next_resume(rig: &Rig, pane: &str, original: &str) {
     assert_eq!(result.0, Some(0), "{result:?} {argv}");
     assert_child_argv(&argv);
     assert_eq!(rig.meta_row("harness_session.spawned.0"), FORK_CHILD);
+    let exact = ": exact, ae could not check which conversation it opened";
     assert!(
-        format!("{}\n{}", result.1, result.2)
-            .contains("ae could not check which conversation it opened"),
+        result.1.lines().any(|line| line.contains(exact)),
         "{result:?}"
+    );
+    let log = rig.events();
+    assert!(
+        log.lines()
+            .any(|line| line.contains("relaunched scout") && line.contains(exact)),
+        "{log}"
     );
 }
 
@@ -3161,4 +3188,95 @@ fn forkid_without_a_watchdog_the_first_live_reseat_records_the_copy_before_the_s
             .expect("final key receipt")
             .is_empty()
     );
+}
+
+fn assert_witness_loss(tag: &str, when: &str, wire: &[u8]) {
+    let rig = Rig::new(tag);
+    let pane = dead_seat(&rig);
+    let receipt = if when.ends_with("-down") {
+        consent_clients(&rig, COPY_PAIR, false);
+        write(&rig.scratch.join("fork-scenario"), when.as_bytes());
+        consent_on_resume_frame(&rig, &copy_selection(COPY_WIDE, "Change login"), "normal")
+    } else {
+        fork_dialog(&rig, when)
+    };
+    let result = reseat(&rig, "fake-claude-b");
+    assert_eq!(
+        consent_wire(&receipt),
+        wire,
+        "{when}: key after loss of proof"
+    );
+    let report = assert_copy_held(&rig, &pane, &receipt, &result);
+    let log = rig.events();
+    assert!(
+        format!("{report}\n{log}").contains("ae cannot read which conversation the tool works in"),
+        "{report} {log}"
+    );
+    assert_eq!(
+        log.matches(r#""action":"account-copy-reserved""#).count(),
+        1
+    );
+    assert_eq!(log.matches(r#""action":"account-copy-failed""#).count(), 1);
+    assert!(!log.contains("session-id-replaced"), "{log}");
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+}
+
+#[test]
+fn forkid_a_lost_or_foreign_witness_after_down_forbids_the_first_enter() {
+    assert_witness_loss("forkdownmiss", "missing-down", b"\x1b[B");
+    assert_witness_loss("forkdownother", "foreign-down", b"\x1b[B");
+}
+
+#[test]
+fn forkid_a_lost_or_foreign_witness_between_questions_forbids_up() {
+    assert_witness_loss("forkaskmiss", "missing-first", b"\r");
+    assert_witness_loss("forkaskother", "foreign-first", b"\r");
+}
+
+#[test]
+fn forkid_a_lost_or_foreign_witness_after_up_forbids_the_second_enter() {
+    assert_witness_loss("forkupmiss", "missing-up", b"\r\x1b[A");
+    assert_witness_loss("forkupother", "foreign-up", b"\r\x1b[A");
+}
+
+#[test]
+fn forkid_a_different_live_conversation_is_never_reported_as_kept_or_exact() {
+    let rig = Rig::new("forkother");
+    let pane = super::keepconv_spec::configured(
+        &rig,
+        "--model opus --effort high",
+        "--model sonnet --effort low",
+    );
+    write(&rig.scratch.join("fork-scenario"), b"other-ready");
+    let receipt = consent_on_resume_frame(&rig, CONSENT2354, "steady-idle");
+    let result = reseat(&rig, "fake-keep-target");
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert!(rig.launched().contains(&format!("--resume {ID}")));
+    assert_consent_receipt_empty(&receipt);
+    assert_elsewhere(&rig, &result.1, "reseated scout");
+    rig.kill_tools(&pane);
+    write(&rig.scratch.join("launched"), b"");
+    let again = rig.run("_relaunch", &["scout"]);
+    assert_eq!(again.0, Some(0), "{again:?}");
+    assert!(rig.launched().contains(&format!("--resume {ID}")));
+    assert_elsewhere(&rig, &again.1, "relaunched scout");
+}
+
+fn assert_elsewhere(rig: &Rig, out: &str, verb: &str) {
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+    let journal = rig.events();
+    for text in [out, journal.as_str()] {
+        assert!(
+            text.lines().any(|row| row.contains(verb)
+                && row.contains("not resumed")
+                && row.contains(FORK_CHILD)),
+            "{text}"
+        );
+        assert!(
+            !text.contains("kept conversation")
+                && !text.contains(", kept")
+                && !text.contains(": exact"),
+            "{text}"
+        );
+    }
 }

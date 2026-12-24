@@ -571,7 +571,7 @@ fn assert_base_receipts(rig: &Rig, pane: &str, out: &str, err: &str, memory: boo
         .collect();
     assert_eq!(events.len(), 1, "one base move record");
     let summary = format!(
-        "reseated scout (pane {pane}, slot spawned.0) to fake-claude-b, carried [from fake-claude-a to fake-claude-b, conversation {ID}, carried]"
+        "reseated scout (pane {pane}, slot spawned.0) to fake-claude-b, carried, ae could not check which conversation it opened [from fake-claude-a to fake-claude-b, conversation {ID}, carried]"
     );
     assert_eq!(
         events[0].summary.as_deref(),
