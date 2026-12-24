@@ -14,8 +14,8 @@ use super::{ParseError, epoch, percent};
 /// The most of a payload ae keeps; a longer one is drained and discarded whole.
 pub const STDIN_MAX: usize = 64 * 1024;
 
-/// The largest record the reader accepts and the writer may publish.
-pub const RECORD_MAX: usize = 1024;
+/// Three 512-byte blocks cover the longest scope, both windows and 16 clocks.
+pub const RECORD_MAX: usize = 1536;
 
 /// A record's scope path, in bytes.
 pub const SCOPE_MAX: usize = 512;
@@ -24,13 +24,14 @@ pub const SCOPE_MAX: usize = 512;
 /// vendor's value is kept exactly, and one needing more is not recorded.
 pub const PCT_FRACTION_MAX: usize = 20;
 
-/// How often an unchanged payload may refresh the record's observation time.
-pub const REWRITE_SECS: i64 = 60;
+/// Remember the most recent sessions of each login, oldest first.
+const SESSIONS_MAX: usize = 16;
 
 /// The directory under the ae state root that holds one record per scope.
 pub const DIR: &str = "quota-feed";
 
-const HEADER: &str = "ae-quota-feed 1";
+const HEADER: &str = "ae-quota-feed 2";
+const LEGACY_HEADER: &str = "ae-quota-feed 1";
 
 /// The latest second a four-digit year can name.
 const EPOCH_MAX: i64 = 253_402_300_799;
@@ -52,6 +53,19 @@ pub struct Window {
     pub used_percent: String,
     /// The window's reset, Unix epoch seconds.
     pub resets_at: i64,
+    /// When ae received this window, or zero for an unstamped extraction.
+    pub received_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Session {
+    id_hash: u64,
+    clock_ms: u64,
+}
+
+pub(super) struct Payload {
+    session: Option<Session>,
+    windows: Vec<Window>,
 }
 
 /// What ae keeps for one Claude scope.
@@ -59,10 +73,9 @@ pub struct Window {
 pub struct Record {
     /// The canonical `.claude.json` path that names the scope.
     pub scope: PathBuf,
-    /// When ae received the payload: the observation time of every window.
-    pub received_at: i64,
-    /// The windows the payload stated, in record order, at least one.
+    /// The held windows, in record order, at least one.
     pub windows: Vec<Window>,
+    sessions: Vec<Session>,
 }
 
 /// Read `input` to its end, so the writer upstream never meets a closed pipe,
@@ -87,20 +100,32 @@ pub fn drain(input: &mut impl Read) -> Option<Vec<u8>> {
     }
 }
 
-/// The windows a payload states, each judged alone: one absent, null or
-/// invalid is left out, and an empty answer means nothing to record.
+/// The valid windows a payload states, without a receive time.
 #[must_use]
 pub fn extract(payload: &[u8]) -> Vec<Window> {
-    let root = std::str::from_utf8(payload)
-        .ok()
-        .and_then(|text| json::parse(text).ok());
-    let Some(limits) = root.as_ref().and_then(|root| root.get("rate_limits")) else {
-        return Vec::new();
+    decode(payload, 0).map(|p| p.windows).unwrap_or_default()
+}
+
+fn session(root: &json::Value) -> Option<Session> {
+    let id = root.get_str("session_id").filter(|id| !id.is_empty())?;
+    let json::Value::Raw(clock) = root.get("cost")?.get("total_api_duration_ms")? else {
+        return None;
     };
-    WINDOWS
+    Some(Session {
+        id_hash: crate::board::fnv_fold(crate::board::FNV_BASIS, id.as_bytes()),
+        clock_ms: clock.parse().ok()?,
+    })
+}
+
+/// A session can advance its clock even when the payload states no window.
+pub(super) fn decode(payload: &[u8], received_at: i64) -> Option<Payload> {
+    let root = json::parse_verbatim(std::str::from_utf8(payload).ok()?).ok()?;
+    let session = session(&root);
+    let limits = root.get("rate_limits");
+    let windows: Vec<_> = WINDOWS
         .iter()
         .filter_map(|&(field, bucket, window_minutes)| {
-            let window = limits.get(field)?;
+            let window = limits?.get(field)?;
             let used_percent = percent(window.get("used_percentage"))
                 .and_then(|literal| literal.parse::<f64>().ok())
                 .and_then(spelled)?;
@@ -111,9 +136,11 @@ pub fn extract(payload: &[u8]) -> Vec<Window> {
                 window_minutes,
                 used_percent,
                 resets_at,
+                received_at,
             })
         })
-        .collect()
+        .collect();
+    (session.is_some() || !windows.is_empty()).then_some(Payload { session, windows })
 }
 
 /// A percentage's one spelling: the shortest decimal round-tripping the value.
@@ -140,33 +167,87 @@ pub fn file_name(scope: &std::path::Path) -> String {
     format!("claude-{hash:016x}")
 }
 
-/// Whether `incoming` is worth publishing over `held`: another scope or other
-/// windows, or received [`REWRITE_SECS`] or more after it (or before it).
-#[must_use]
-pub fn due(held: &Record, incoming: &Record) -> bool {
-    let age = incoming.received_at.saturating_sub(held.received_at);
-    held.scope != incoming.scope
-        || held.windows != incoming.windows
-        || !(0..REWRITE_SECS).contains(&age)
+/// Apply one redraw to this login. Only an answer that started at or after
+/// a held reading can lower it or move its reset while it is still live.
+pub(super) fn update(
+    scope: PathBuf,
+    held: Option<&Record>,
+    payload: Payload,
+    now: i64,
+) -> Option<Record> {
+    let held = held.filter(|record| record.scope == scope);
+    let mut next = held.cloned().unwrap_or(Record {
+        scope,
+        windows: Vec::new(),
+        sessions: Vec::new(),
+    });
+    let mut started = None;
+    if let Some(session) = payload.session {
+        let previous = next
+            .sessions
+            .iter()
+            .find(|old| old.id_hash == session.id_hash)
+            .map(|old| old.clock_ms);
+        if previous == Some(session.clock_ms) {
+            return None; // Idle redraw. Neither the readings nor the session order move.
+        }
+        if previous.is_none_or(|clock| session.clock_ms > clock) {
+            if let Some(clock) = previous {
+                // The limits date from the start of the answer, in whole seconds.
+                let elapsed = (session.clock_ms - clock) / 1_000;
+                started = Some(now.saturating_sub(i64::try_from(elapsed).ok()?));
+            }
+            next.sessions.retain(|old| old.id_hash != session.id_hash);
+            if next.sessions.len() == SESSIONS_MAX {
+                next.sessions.remove(0);
+            }
+            next.sessions.push(session);
+        }
+    }
+
+    // After a clock correction, a time the reader rejects cannot block a new reading.
+    next.windows.retain(|window| {
+        window.resets_at > now && window.received_at.saturating_sub(now) < super::FUTURE_SKEW_SECS
+    });
+    for window in payload.windows.into_iter().filter(|w| w.resets_at > now) {
+        let Some(old) = next
+            .windows
+            .iter_mut()
+            .find(|old| old.bucket == window.bucket)
+        else {
+            next.windows.push(window);
+            continue;
+        };
+        if started.is_some_and(|at| at >= old.received_at)
+            || (window.resets_at == old.resets_at
+                && window.used_percent.parse::<f64>().ok()?
+                    > old.used_percent.parse::<f64>().ok()?)
+        {
+            *old = window;
+        }
+    }
+    next.windows
+        .sort_unstable_by_key(|window| window.window_minutes);
+    (!next.windows.is_empty() && held != Some(&next)).then_some(next)
 }
 
 /// The record's text, or `None` when [`parse`] would not give the same record
 /// back: the writer never publishes what its reader refuses.
 #[must_use]
 pub fn render(record: &Record) -> Option<String> {
-    let mut text = format!(
-        "{HEADER}\nscope {}\nreceived {}\n",
-        record.scope.to_str()?,
-        record.received_at
-    );
+    let mut text = format!("{HEADER}\nscope {}\n", record.scope.to_str()?);
     for window in &record.windows {
-        let (bucket, used, resets) = (window.bucket, &window.used_percent, window.resets_at);
-        writeln!(text, "window {bucket} {used} {resets}").ok()?;
+        let (bucket, used) = (window.bucket, &window.used_percent);
+        let (resets, received) = (window.resets_at, window.received_at);
+        writeln!(text, "window {bucket} {used} {resets} {received}").ok()?;
+    }
+    for Session { id_hash, clock_ms } in &record.sessions {
+        writeln!(text, "session {id_hash:016x} {clock_ms}").ok()?;
     }
     (parse(text.as_bytes()).as_ref() == Ok(record)).then_some(text)
 }
 
-/// Parse exactly the text [`render`] writes, and nothing else.
+/// Read the text [`render`] writes or a version 1 record with a shared time.
 ///
 /// # Errors
 ///
@@ -177,54 +258,88 @@ pub fn parse(bytes: &[u8]) -> Result<Record, ParseError> {
     }
     let text = std::str::from_utf8(bytes).map_err(|_| ParseError::Utf8)?;
     let body = text.strip_suffix('\n').ok_or(ParseError::Shape)?;
-    let mut lines = body.split('\n');
-    let mut field = |name: &str| lines.next().and_then(|line| line.strip_prefix(name));
-    let header = field(HEADER) == Some("");
-    let scope = field("scope ").filter(|scope| {
-        scope.starts_with('/') && scope.len() <= SCOPE_MAX && !scope.chars().any(char::is_control)
-    });
-    let received_at = field("received ").and_then(epoch_text);
-    let (true, Some(scope), Some(received_at)) = (header, scope, received_at) else {
-        return Err(ParseError::Shape);
+    let mut lines = body.split('\n').peekable();
+    let legacy = match lines.next() {
+        Some(HEADER) => false,
+        Some(LEGACY_HEADER) => true,
+        _ => return Err(ParseError::Shape),
+    };
+    let scope = lines
+        .next()
+        .and_then(|line| line.strip_prefix("scope "))
+        .filter(|scope| {
+            scope.starts_with('/')
+                && scope.len() <= SCOPE_MAX
+                && !scope.chars().any(char::is_control)
+        })
+        .ok_or(ParseError::Shape)?;
+    let shared = if legacy {
+        Some(
+            lines
+                .next()
+                .and_then(|line| line.strip_prefix("received "))
+                .and_then(epoch_text)
+                .ok_or(ParseError::Shape)?,
+        )
+    } else {
+        None
     };
     let mut windows: Vec<Window> = Vec::new();
-    for line in lines {
-        let words: Vec<&str> = line
-            .strip_prefix("window ")
-            .unwrap_or_default()
-            .split(' ')
-            .collect();
+    while let Some(line) = lines.next_if(|line| line.starts_with("window ")) {
         let after = windows.last().map_or(0, |held| held.window_minutes);
-        let known = WINDOWS
-            .iter()
-            .find(|(_, bucket, minutes)| words.first() == Some(bucket) && *minutes > after);
-        let used = words
-            .get(1)
-            .filter(|used| used.parse().ok().and_then(spelled).as_deref() == Some(**used));
-        let (Some(&(_, bucket, window_minutes)), Some(used), Some(resets_at), 3) = (
-            known,
-            used,
-            words.get(2).and_then(|at| epoch_text(at)),
-            words.len(),
-        ) else {
-            return Err(ParseError::Shape);
-        };
-        let used_percent = (*used).to_owned();
-        windows.push(Window {
-            bucket,
-            window_minutes,
-            used_percent,
-            resets_at,
-        });
+        windows.push(parse_window(line, shared, after).ok_or(ParseError::Shape)?);
     }
-    let scope = PathBuf::from(scope);
-    (!windows.is_empty())
-        .then_some(Record {
-            scope,
-            received_at,
-            windows,
-        })
-        .ok_or(ParseError::Shape)
+    if windows.is_empty() {
+        return Err(ParseError::Shape);
+    }
+    let mut sessions: Vec<Session> = Vec::new();
+    for line in lines {
+        if legacy || sessions.len() == SESSIONS_MAX {
+            return Err(ParseError::Shape);
+        }
+        let session = parse_session(line).ok_or(ParseError::Shape)?;
+        if sessions.iter().any(|old| old.id_hash == session.id_hash) {
+            return Err(ParseError::Shape);
+        }
+        sessions.push(session);
+    }
+    Ok(Record {
+        scope: PathBuf::from(scope),
+        windows,
+        sessions,
+    })
+}
+
+fn parse_window(line: &str, shared: Option<i64>, after: u32) -> Option<Window> {
+    let mut fields = line.strip_prefix("window ")?.split(' ');
+    let name = fields.next()?;
+    let &(_, bucket, window_minutes) = WINDOWS
+        .iter()
+        .find(|(_, bucket, minutes)| *bucket == name && *minutes > after)?;
+    let used = fields.next()?;
+    if spelled(used.parse().ok()?)? != used {
+        return None;
+    }
+    let resets_at = epoch_text(fields.next()?)?;
+    let received_at = match shared {
+        Some(at) => at,
+        None => epoch_text(fields.next()?)?,
+    };
+    fields.next().is_none().then_some(Window {
+        bucket,
+        window_minutes,
+        used_percent: used.to_owned(),
+        resets_at,
+        received_at,
+    })
+}
+
+fn parse_session(line: &str) -> Option<Session> {
+    let fields = line.strip_prefix("session ")?;
+    let (hash, clock) = fields.split_once(' ')?;
+    let id_hash = u64::from_str_radix(hash, 16).ok()?;
+    let clock_ms = clock.parse::<u64>().ok()?;
+    (format!("{id_hash:016x} {clock_ms}") == fields).then_some(Session { id_hash, clock_ms })
 }
 
 /// A positive epoch in its one spelling: no sign, no leading zero.
