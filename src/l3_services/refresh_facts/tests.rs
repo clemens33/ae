@@ -58,6 +58,40 @@ fn why(result: Result<(), Refused>) -> Option<Refusal> {
 const MODE: &str = "⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents";
 const CODEX_FOOTER: &str = "  GPT-6.2-Sol high · ~/fixture · Context 2% used\n  ← for agents · ? for shortcuts    ⚠ 2 warnings · f2 to view";
 
+const ORG_RESUME: &str =
+    include_str!("../../../tests/fixtures/claude-copy-session/claude-2.1.358-resume-99col.txt");
+
+fn orgform_look(frame: &str) -> Look {
+    let mut seat = look(ToolKind::Claude, crate::sgr::plain_text(frame));
+    seat.prompt = crate::deliver::prompt_read(Some(ToolKind::Claude), Some(frame));
+    seat
+}
+
+#[test]
+fn orgform_the_live_dialog_outranks_the_old_weekly_limit_on_resume() {
+    let seat = orgform_look(ORG_RESUME);
+    assert!(
+        matches!(&seat.prompt, PromptRead::Drawn(prompt) if prompt.kind == crate::watchdog::DialogKind::AccountSession)
+    );
+    assert!(crate::watchdog::limit_notice(&seat.screen, "claude").is_some());
+    assert_eq!(why(quiet(&seat)), Some(Refusal::Prompt));
+    assert_eq!(why(input_ready(&seat)), Some(Refusal::Prompt));
+
+    let (history, _) = ORG_RESUME.split_once("────").expect("the dialog rule");
+    let previous = orgform_look(history);
+    assert_eq!(why(quiet(&previous)), Some(Refusal::Limit));
+}
+
+#[test]
+fn orgform_refresh_names_the_account_consent_dialog_without_the_login() {
+    let seat = orgform_look(ORG_RESUME);
+    for result in [quiet(&seat), input_ready(&seat)] {
+        let line = result.expect_err("the dialog holds refresh").line();
+        assert!(line.contains("account-consent dialog"), "{line}");
+        assert!(!line.contains("@example.com") && !line.contains("Example Data Processing Co"));
+    }
+}
+
 #[test]
 fn a_refusal_is_one_line_with_a_category_and_a_detail() {
     let line = |detail: &str| Refused::new(Refusal::Seat, detail).line();
