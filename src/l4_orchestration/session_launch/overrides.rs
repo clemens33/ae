@@ -1542,7 +1542,9 @@ mod decided_on_tests {
 
 #[cfg(test)]
 mod automatic_identity_tests {
-    use super::{Env, Plan, frozen_pair_identity, seat_override_snapshot};
+    use super::{
+        Env, Plan, colead_on_recorded_solo_refusal, frozen_pair_identity, seat_override_snapshot,
+    };
     use std::path::PathBuf;
 
     fn scratch(tag: &str) -> PathBuf {
@@ -1558,9 +1560,10 @@ mod automatic_identity_tests {
         root
     }
 
-    /// A stopped pair freezes its colead only from a schema 2 record whose
-    /// layout is a lead pair: the layout and the schema each refuse it alone,
-    /// so a record that is one of them but not the other keeps no colead.
+    /// A stopped pair freezes its colead only from a clean schema 2 record whose
+    /// layout is a lead pair, on a resume that is not running, names no
+    /// workers and is not the orchestrator's: each guard refuses it alone, so
+    /// no guard may stand in for another.
     #[test]
     fn a_pair_is_frozen_only_from_a_schema_two_lead_pair_record() {
         let root = scratch("frozenpair");
@@ -1570,24 +1573,81 @@ mod automatic_identity_tests {
             name: Some("s".to_owned()),
             ..Plan::default()
         };
-        let record = |schema: &str, layout: &str| {
+        let record = |schema: &str, layout: &str, extra: &str| {
             std::fs::write(
                 dir.join("meta"),
                 format!(
                     "schema={schema}\nlayout={layout}\nseat.main=lead\nseat.worker.0=colead\n\
-                     profile.worker.0=co-p\n"
+                     profile.worker.0=co-p\n{extra}"
                 ),
             )
             .expect("meta");
             frozen_pair_identity(&plan, &dir, true, false)
         };
-        let pair = record("2", "lead-pair");
-        let other_layout = record("2", "lead-solo");
-        let other_schema = record("1", "lead-pair");
+        let pair = record("2", "lead-pair", "");
+        let other_layout = record("2", "lead-solo", "");
+        let other_schema = record("1", "lead-pair", "");
+        let doubtful = record("2", "lead-pair", "not a row\n");
+        let again = record("2", "lead-pair", "");
+        let stopped =
+            |resuming, running, plan: &Plan| frozen_pair_identity(plan, &dir, resuming, running);
+        let first_launch = stopped(false, false, &plan);
+        let running = stopped(true, true, &plan);
+        let named_workers = stopped(
+            true,
+            false,
+            &Plan {
+                workers: Some("mate".to_owned()),
+                ..plan.clone()
+            },
+        );
+        let orchestrator = stopped(
+            true,
+            false,
+            &Plan {
+                name: Some(crate::orchestrator::ORCHESTRATOR_SESSION.to_owned()),
+                ..plan.clone()
+            },
+        );
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(pair, Some(("colead".to_owned(), "co-p".to_owned())));
+        assert_eq!(again, pair, "the clean record, rewritten, is the same pair");
         assert_eq!(other_layout, None, "a lead-solo layout keeps no colead");
         assert_eq!(other_schema, None, "a schema 1 record keeps no colead");
+        assert_eq!(doubtful, None, "a doubtful roster keeps no colead");
+        assert_eq!(first_launch, None, "a first launch freezes nothing");
+        assert_eq!(running, None, "a running session freezes nothing");
+        assert_eq!(named_workers, None, "a launch with workers of its own");
+        assert_eq!(orchestrator, None, "the orchestrator session");
+    }
+
+    /// `--colead` on a resume refuses only a record that has no seat named
+    /// colead and no worker seat: either alone is a pair's, and a first launch
+    /// is never refused.
+    #[test]
+    fn a_colead_flag_on_a_resume_refuses_only_a_record_with_neither_colead_nor_worker() {
+        let root = scratch("coleadsolo");
+        let dir = root.join("s");
+        std::fs::create_dir_all(&dir).expect("session dir");
+        let plan = Plan {
+            name: Some("s".to_owned()),
+            seat_profiles: vec![("colead".to_owned(), "co-p".to_owned())],
+            ..Plan::default()
+        };
+        let judge = |rows: &str, resuming: bool| {
+            std::fs::write(dir.join("meta"), format!("schema=2\n{rows}")).expect("meta");
+            colead_on_recorded_solo_refusal(&plan, &dir, resuming)
+        };
+        let solo = judge("seat.main=lead\n", true);
+        let named_elsewhere = judge("seat.main=lead\nseat.spawned.0=colead\n", true);
+        let worker_of_another_name = judge("seat.main=lead\nseat.worker.0=mate\n", true);
+        let first_launch = judge("seat.main=lead\n", false);
+        let _ = std::fs::remove_dir_all(&root);
+        let refusal = solo.expect("a recorded solo refuses");
+        assert!(refusal.contains("recorded solo"), "{refusal}");
+        assert_eq!(named_elsewhere, None, "a seat named colead is a pair's");
+        assert_eq!(worker_of_another_name, None, "a worker seat is a pair's");
+        assert_eq!(first_launch, None, "a first launch is never refused");
     }
 
     /// A stopped resume with an explicit `--seat` flag on one seat still takes
