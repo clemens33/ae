@@ -108,6 +108,13 @@ pub enum Sample {
         /// The frame hash.
         frame: String,
     },
+    /// An unknown frame over a drawn live composer, with its hash.
+    Drawn {
+        /// The running start.
+        start: Start,
+        /// The frame hash.
+        frame: String,
+    },
 }
 
 /// The `profile` field of a row or an item.
@@ -546,7 +553,12 @@ pub fn reading(
 /// recognized dialog (a modal taller than the pane), missing otherwise. A
 /// seat with no proven start is missing.
 #[must_use]
-pub fn sample_of(history: Reading, screen: (Reading, &str), start: Option<Start>) -> Sample {
+pub fn sample_of(
+    history: Reading,
+    screen: (Reading, &str),
+    start: Option<Start>,
+    _drawn: bool,
+) -> Sample {
     let Some(start) = start else {
         return Sample::Missing;
     };
@@ -597,15 +609,19 @@ pub fn step(
         let why = match sample {
             Sample::Missing => return Step::Hold,
             Sample::Known(start) if *start == episode.start => "recovered",
-            Sample::Unknown { start, .. } if *start == episode.start => return Step::Hold,
-            Sample::Known(_) | Sample::Unknown { .. } => "boundary",
+            Sample::Unknown { start, .. } | Sample::Drawn { start, .. }
+                if *start == episode.start =>
+            {
+                return Step::Hold;
+            }
+            Sample::Known(_) | Sample::Unknown { .. } | Sample::Drawn { .. } => "boundary",
         };
         return Step::Close {
             id: episode.id,
             why,
         };
     }
-    let Sample::Unknown { start, frame } = sample else {
+    let (Sample::Unknown { start, frame } | Sample::Drawn { start, frame }) = sample else {
         return Step::Hold;
     };
     if start.launch_of(slot).is_none() || !frame_ok(frame) {
@@ -636,7 +652,7 @@ pub fn held_open(
     proof: Option<&HeldProof>,
 ) -> Option<Cause> {
     let proof = proof?;
-    let Sample::Unknown { start, frame } = sample else {
+    let (Sample::Unknown { start, frame } | Sample::Drawn { start, frame }) = sample else {
         return None;
     };
     (start.launch_of(slot) == Some(proof.launch.as_str())
