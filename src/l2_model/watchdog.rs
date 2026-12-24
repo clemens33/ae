@@ -1785,6 +1785,9 @@ pub(crate) struct AccountForm {
     /// Every row from the title to the hint, blank rows included, with the
     /// one selection glyph replaced by a space.
     pub(crate) body: String,
+    /// RED stub only: empty.
+    #[allow(dead_code, reason = "RED stub")]
+    pub(crate) login: String,
 }
 
 /// The measured form the BOTTOM of `buf` draws, or `None`: the block's rule,
@@ -1882,7 +1885,24 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
         selected: selected?,
         copy: spec.options.len() - 1,
         body,
+        login: String::new(),
     })
+}
+
+/// RED stub only: the second question's reading, never drawn.
+#[allow(dead_code, reason = "RED stub")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CopyConfirm {
+    pub(crate) selected: usize,
+    pub(crate) login: String,
+    pub(crate) body: String,
+}
+
+/// RED stub only: reads nothing.
+#[allow(dead_code, reason = "RED stub")]
+#[must_use]
+pub(crate) fn copy_confirm(_buf: &str, _agent_bin: &str) -> Option<CopyConfirm> {
+    None
 }
 
 /// A form row's text at exactly the measured `indent`, without trailing blanks;
