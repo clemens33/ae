@@ -548,7 +548,6 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
             continue;
         };
         if copy_ready(&frame, seat.tool) {
-            // Only the record of the copy makes this answer one.
             let at = (seat.pane, seat.slot);
             let opened = crate::forkid::opened_in(seat.dir, seat.server, at, seat.conversation);
             let crate::forkid::Opened::Copied(id) = opened else {
@@ -559,6 +558,7 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
                 ..*seat
             };
             if let Err(why) = same_start(&now, &start) {
+                let why = format!("the copy is recorded as {id}, keep it; {why}");
                 return failed(&format!("after the Enter: {why}"));
             }
             let summary = format!("{} -> {}: copy and continue as {id}", seat.from, seat.to);
