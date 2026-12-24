@@ -7075,6 +7075,61 @@ mod tests {
     }
 
     #[test]
+    fn orgform_the_two_inner_gaps_must_stay_blank_on_both_questions() {
+        fn check(frame: &str, proven: impl Fn(&str) -> bool) {
+            assert!(proven(frame), "untouched capture: {frame}");
+            let (title, rest) = frame.split_once("\n\n").expect("blank after the heading");
+            let (body, options) = rest.split_once("\n\n").expect("blank before the options");
+            assert!(options.starts_with("    "), "first option: {options}");
+            for (one, two) in [("  ink", ""), ("", "  ink"), ("  ink", "  ink")] {
+                let changed = format!("{title}\n{one}\n{body}\n{two}\n{options}");
+                assert_eq!(changed.lines().count(), frame.lines().count());
+                assert!(!proven(&changed), "{changed}");
+            }
+        }
+        for frame in [
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-copy.txt"),
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-copy.txt"),
+        ] {
+            check(frame, |screen| {
+                super::account_form(screen, "claude").is_some()
+            });
+        }
+        for frame in [
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-back.txt"),
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-back.txt"),
+        ] {
+            check(frame, |screen| {
+                super::copy_confirm(screen, "claude").is_some()
+            });
+        }
+    }
+
+    #[test]
+    fn orgform_the_account_needs_its_measured_source_and_a_login_without_leading_space() {
+        let frame =
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-copy.txt");
+        assert!(super::account_form(frame, "claude").is_some());
+        let other = frame.replace(
+            "Started as    another account",
+            "Started as    somebody else",
+        );
+        assert_ne!(other, frame);
+        assert!(super::account_form(&other, "claude").is_none());
+        // Change the copy option with the login so their equality cannot be the refusal.
+        let address = "userxxxxxxxxxxxxxxxxx@example.com";
+        assert_eq!(frame.matches(address).count(), 2);
+        for login in ["", " userxxxxxxxxxxxxxxxxx@example.com"] {
+            let changed = frame.replace(address, login);
+            assert_eq!(changed.lines().count(), frame.lines().count());
+            assert!(
+                super::account_form(&changed, "claude").is_none(),
+                "{changed}"
+            );
+        }
+    }
+
+    #[test]
     fn orgform_all_four_account_routes_keep_the_three_option_proof() {
         for frame in [
             include_str!(
