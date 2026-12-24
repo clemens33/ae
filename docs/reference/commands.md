@@ -2278,24 +2278,42 @@ Each login keys its own record by the Claude config home of the claude running t
 statusline inherits it, so a `cc-work` login needs nothing extra — else the default account behind
 `~/.claude.json`. Put the line in the statusline each login's own `settings.json` names.
 
-`ae _quota-feed` reads stdin to its end (at most 64 KiB kept; a longer payload is drained and
-ignored), writes nothing to stdout or stderr and always exits 0, a broken install included. It
-keeps one record per config home under ae's own state (`~/.ae/quota-feed/`, files 0600 in a 0700
-directory), never in the vendor's files, and rewrites it when a window changes, otherwise at most
-once a minute. Each window is judged alone: one the payload states validly is recorded, one that is
-missing or malformed is left out, and a payload with no valid window keeps the last record.
+`ae _quota-feed` drains stdin and discards payloads larger than 64 KiB. It writes nothing to
+stdout or stderr and always exits 0, even with a broken install. It keeps one record per config
+home in `~/.ae/quota-feed/` (files 0600, directory 0700). It never writes to the vendor's files.
 
-The feed is a second observation of the same `session` and `weekly_all` windows the `/usage`
-cache reports. Per window the newer observation wins (a tie keeps the cache), and its `OBSERVED`
-age is when ae received the payload. `EFFECTIVE`, `PACE`, the watchdog advisory and checkpoint
-ask, the dialog and the app's Quota tab read it like any other observation. The table does not say
-which source a row came from; the age does — a Claude row seen a minute ago that nobody ran
-`/usage` for came from the feed.
+An idle Claude window can redraw old numbers long after another session has seen newer ones.
+To distinguish a redraw from an answer, ae remembers the highest API time
+(`cost.total_api_duration_ms`) for each of the 16 most recent sessions. It stores only a hash
+of each `session_id`. An unchanged clock leaves the record and its age alone.
 
-Gaps: no windows before a session's first API response, and none at all for API-key, Bedrock or
-Vertex sessions; model-scoped windows (`weekly_scoped Fable`) are not in the payload and stay
-`/usage`-only; after an account switch inside one config home the old account's numbers stand
-until the next payload.
+When the clock advances, ae subtracts the increase in whole seconds from the receive time
+to estimate when the answer started. For each window, an answer that started at or after the
+held reading replaces it, even if usage fell or the reset changed. Equal numbers refresh the
+time too. An earlier answer can only raise usage for the same reset. The same restriction
+applies to an unknown session, a clock that went backwards or a missing ID or clock.
+
+Each window keeps its own receive time if the payload omits it or gives invalid numbers.
+At reset, ae drops that window. It ignores incoming windows that have already expired.
+If the system clock is set back, a reading at least five minutes in the future cannot block
+a new one.
+
+For `session` and `weekly_all`, ae uses the newer reading from the feed or the `/usage`
+cache. A tie keeps the cache. For a feed reading, `OBSERVED` shows when ae received that window.
+`EFFECTIVE`, `PACE`, the watchdog advisory and checkpoint ask, the dialog and the app's
+Quota tab use the same reading.
+
+The feed has these limits.
+
+- A new or forgotten idle session can raise a reading once. A seventeenth session displaces
+  the oldest. Answers in the same second can arrive out of order.
+- Writers wait up to 200 ms for the login's lock, then silently drop the payload. If the
+  session goes idle, its next redraw can supply that old reading once.
+- If two accounts remain active in one config home after a switch, both can supply readings.
+  The payload names no account.
+- If an upgrade leaves an older watchdog running, restart it to read the new record format.
+- API-key, Bedrock and Vertex sessions supply no windows. Only `/usage` supplies model-specific
+  windows such as `weekly_scoped Fable`.
 
 Grok Build reports its weekly credit window in its own debug log, `~/.grok/logs/unified.jsonl`
 (the record `billing: fetched credits config`). ae reads only the last 512 KiB of that file and
