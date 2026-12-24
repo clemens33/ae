@@ -371,8 +371,8 @@ impl World for Pane<'_> {
     }
 
     fn head(&self, id: &str) -> Option<Vec<u8>> {
-        let path = crate::run::conversation_file(ToolKind::Claude, id, &self.store, &self.work_dir)
-            .ok()?;
+        let tool = ToolKind::from_binary_name(self.binary);
+        let path = crate::run::conversation_file(tool, id, &self.store, &self.work_dir).ok()?;
         let file = crate::store::open_regular(&path).ok()?;
         let len = file.metadata().ok()?.len().min(HEAD);
         let mut bytes = vec![0; usize::try_from(len).ok()?];
@@ -436,7 +436,7 @@ fn in_pane<T>(
         std::str::from_utf8(value).ok()
     };
     let binary = row("agent_bin")?;
-    if ToolKind::from_binary_name(binary) != ToolKind::Claude {
+    if !ToolKind::from_binary_name(binary).names_its_conversation() {
         return None;
     }
     let parsed = crate::meta::Meta::parse(&String::from_utf8_lossy(&meta));

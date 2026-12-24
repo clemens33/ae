@@ -10,7 +10,6 @@ use super::{
 };
 use crate::forkid::Verdict;
 use crate::meta::RecordedConfigHome;
-use crate::tool::ToolKind;
 
 impl Cycle<'_> {
     /// Rewrite the LAYOUT when the look has moved under it.
@@ -433,7 +432,6 @@ impl Cycle<'_> {
         if let (Some(pid), Some(entry)) = (pid, entry)
             && let RecordedConfigHome::Path(store) | RecordedConfigHome::Implicit(store) =
                 &entry.config_home
-            && entry.binary.as_deref().map(ToolKind::from_binary_name) == Some(ToolKind::Claude)
             && let Some(recorded) = entry.harness_session.as_deref()
         {
             now = start

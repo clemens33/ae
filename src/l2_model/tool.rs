@@ -2603,6 +2603,11 @@ impl ToolKind {
     pub(crate) const fn background_tasks_read(self) -> bool {
         matches!(self, Self::Muse)
     }
+
+    /// Whether its record of its running process names the conversation (`forkid`): measured.
+    pub(crate) const fn names_its_conversation(self) -> bool {
+        matches!(self, Self::Claude)
+    }
 }
 
 #[cfg(test)]
