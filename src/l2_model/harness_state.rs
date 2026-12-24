@@ -3672,6 +3672,88 @@ mod tests {
         }
     }
 
+    // Derived from the measured account and organization copies. The unchanged
+    // frames are the positive controls in watchdog's orgform tests.
+    #[test]
+    fn orgform_a_partial_or_busy_copy_notice_cannot_prove_rest() {
+        for frame in [
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-ready.txt"),
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-ready.txt"
+            ),
+        ] {
+            let notice = frame.split_once("\n\n").expect("blank after the notice").0;
+            let mode = frame
+                .lines()
+                .find(|line| line.starts_with("  ⏵⏵"))
+                .expect("mode row");
+            for (from, to) in [
+                ("Copied to ", "Copied "),
+                ("Copied to ", "Copied again to "),
+                ("The original stays with", "The original with"),
+                ("The original stays with", "The original still stays with"),
+                ("∷ Copied", "  ∷ Copied"),
+            ] {
+                let changed = swap_once(frame, from, to);
+                assert_ne!(
+                    classify(&changed, ToolKind::Claude),
+                    HarnessState::Idle,
+                    "{changed}"
+                );
+            }
+            for changed in [
+                swap_once(
+                    frame,
+                    "Copied to userxxxxxxxxxxxxxxxxx@example.com",
+                    "Copied to somebody",
+                ),
+                swap_once(frame, notice, &format!("{notice}\nordinary output")),
+                swap_once(frame, mode, &format!("{mode} · esc to interrupt")),
+            ] {
+                assert_ne!(
+                    classify(&changed, ToolKind::Claude),
+                    HarnessState::Idle,
+                    "{changed}"
+                );
+            }
+            let busy = swap_once(frame, notice, &format!("{notice}\n✻ Thinking… (2s)"));
+            assert_eq!(
+                classify(&busy, ToolKind::Claude),
+                HarnessState::Busy,
+                "{busy}"
+            );
+        }
+    }
+
+    #[test]
+    fn orgform_the_wrapped_copy_needs_a_login_and_exactly_two_spaces() {
+        let frame =
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-ready.txt");
+        let missing_origin = swap_once(
+            frame,
+            "with userxxxxxxxxxxxxxxxxx@example.com.",
+            "with somebody.",
+        );
+        assert_ne!(
+            classify(&missing_origin, ToolKind::Claude),
+            HarnessState::Idle
+        );
+        for indent in ["", " ", "   "] {
+            let changed = swap_once(frame, "\n  Firm).", &format!("\n{indent}Firm)."));
+            assert_ne!(
+                classify(&changed, ToolKind::Claude),
+                HarnessState::Idle,
+                "{changed}"
+            );
+        }
+    }
+
+    #[test]
+    fn orgform_the_measured_idle_compaction_still_proves_rest() {
+        let frame = unknownframe_capture!("C-idle-live-classic-2.1.353-80x23.txt");
+        assert_eq!(classify(frame, ToolKind::Claude), HarnessState::Idle);
+    }
+
     #[test]
     fn unknownframe_compaction_proves_idle_only_for_the_complete_measured_notice() {
         for frame in [
