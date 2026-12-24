@@ -1605,7 +1605,7 @@ pub(crate) fn continuation(fate: crate::autoreseat::Fate) -> (String, String) {
     (
         format!(
             "your requested reseat ran: you moved to the profile you asked for, {}",
-            crate::autoreseat::leg::CONTINUE
+            crate::autoreseat::leg::went_on(fate)
         ),
         format!("continuation turn after a requested {word} reseat"),
     )
@@ -1920,13 +1920,18 @@ mod tests {
     #[test]
     fn a_requested_moves_continuation_says_the_request_ran_and_names_its_fate() {
         use crate::autoreseat::Fate;
-        let ran = format!(
-            "your requested reseat ran: you moved to the profile you asked for, {}",
-            crate::autoreseat::leg::CONTINUE
-        );
-        for (fate, word) in [(Fate::Carried, "carried"), (Fate::Kept, "kept")] {
+        let came = "and your conversation came with you. Restore your state first";
+        let unsure = "but ae could not check whether your conversation came with you. Restore";
+        for (fate, word, says) in [
+            (Fate::Carried, "carried", came),
+            (Fate::Kept, "kept", came),
+            (Fate::CarriedUnchecked, "unchecked", unsure),
+            (Fate::KeptUnchecked, "unchecked", unsure),
+        ] {
             let (body, summary) = continuation(fate);
-            assert_eq!(body, ran);
+            let ran = "your requested reseat ran: you moved to the profile you asked for, ";
+            assert!(body.starts_with(&format!("{ran}{says}")), "{body}");
+            assert!(crate::autoreseat::leg::continuation(fate).0.contains(says));
             assert_eq!(
                 summary,
                 format!("continuation turn after a requested {word} reseat")
