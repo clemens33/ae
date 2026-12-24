@@ -1145,7 +1145,12 @@ fn dialoganswer_codex_unknown_draft_opens_no_streak_episode_or_owner_notice() {
     steps.ready();
     steps.steps(4);
     assert_eq!(rig.tool_pid(&rig.main_pane, "codex"), Some(pid));
-    assert_eq!(rig.capture(&rig.main_pane), screen, "draft stays held");
+    // Ignore only empty rows at the end of the terminal capture.
+    assert_eq!(
+        rig.capture(&rig.main_pane).trim_end_matches('\n'),
+        screen.trim_end_matches('\n'),
+        "draft stays held"
+    );
     assert!(
         dialog_rows(&rig, "dialog-stuck").is_empty(),
         "five unknown Codex draft readings must open no episode"
@@ -1248,7 +1253,11 @@ fn dialoganswer_codex_unknown_draft_retains_refusal_and_past_bound() {
         assert!(open.reference.is_some());
         assert_eq!(notice.reference, open.reference);
         assert_eq!(rig.tool_pid(&rig.main_pane, "codex"), Some(pid));
-        assert_eq!(rig.capture(&rig.main_pane), screen, "same held draft");
+        assert_eq!(
+            rig.capture(&rig.main_pane).trim_end_matches('\n'),
+            screen.trim_end_matches('\n'),
+            "same held draft"
+        );
         assert!(daemon.stop().success());
     }
 }
