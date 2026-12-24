@@ -346,6 +346,13 @@ fn locked_live_meta_failure_keeps_the_moved_state_and_retry_refuses_missing_old(
         .expect("remove released fixture lock");
     std::fs::create_dir(ae::store::open(&rig.dir).meta_lock()).expect("meta lock obstruction");
     let before = super::guard_spec::tree(&rig.dir);
+    // A live rename holds the watchdog starts. The lock file stays as in
+    // every session with a watchdog.
+    let mut moved = before;
+    moved.insert(
+        PathBuf::from(".watchdog.start.lock"),
+        ('f', 0o600, Vec::new()),
+    );
     let original = id(&rig, &rig.name);
     let new_dir = rig.home.join("sessions/fresh");
     let reason = format!(
@@ -367,7 +374,7 @@ fn locked_live_meta_failure_keeps_the_moved_state_and_retry_refuses_missing_old(
     assert_eq!(id(&rig, "fresh"), original);
     assert_eq!(
         super::guard_spec::tree(&new_dir),
-        before,
+        moved,
         "meta failure comes before manifest and journal"
     );
     assert!(!rig.dir.exists());
@@ -385,7 +392,7 @@ fn locked_live_meta_failure_keeps_the_moved_state_and_retry_refuses_missing_old(
         )
     );
     assert_eq!(id(&rig, "fresh"), original);
-    assert_eq!(super::guard_spec::tree(&new_dir), before);
+    assert_eq!(super::guard_spec::tree(&new_dir), moved);
 }
 
 #[test]
