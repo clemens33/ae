@@ -276,6 +276,19 @@ fn a_codex_footer_is_measured_whole() {
 }
 
 #[test]
+fn a_claude_cost_is_a_digit_and_then_only_digits_and_dots() {
+    for cost in ["$7", "$7.31", "$4641.10"] {
+        let below = format!("  🧠 Opus 5.6  📁 ae  {cost}\n  {MODE}");
+        assert_eq!(quiet(&claude(&below)), Ok(()), "{cost}");
+    }
+    for cost in ["$7.31 of a budget", "$7x", "$.5", "$"] {
+        let below = format!("  🧠 Opus 5.6  📁 ae  {cost}\n  {MODE}");
+        let found = why(quiet(&claude(&below)));
+        assert_eq!(found, Some(Refusal::Footer), "{cost}");
+    }
+}
+
+#[test]
 fn a_codex_branch_can_continue_after_its_hyphen_in_an_eighty_column_pane() {
     // The branch break was observed at 80 columns. The path and branch are redacted.
     let footer = "  GPT-6.2-Sol xhigh · ~/lab/worktrees/blueprint-live-dev · feature/blueprint-\n  live · Context 23% used · weekly 43% left\n  ? for shortcuts";
