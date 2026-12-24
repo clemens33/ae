@@ -101,3 +101,11 @@ pub(crate) fn own_turns(path: &Path) -> io::Result<Turns> {
     let _ = path;
     Err(io::Error::other("not built"))
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::similar_names,
+    reason = "the frozen fixture writes and reads its own scratch files"
+)]
+mod tests;
