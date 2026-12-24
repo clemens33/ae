@@ -623,36 +623,104 @@ fn percent(text: &str, head: &str, tail: &str) -> bool {
         .is_some_and(|count| !count.is_empty() && count.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
+/// A cell of the owner's status line that may follow the directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusCell {
+    Branch,
+    /// A whole percentage behind these words.
+    Percent(&'static str),
+    Cost,
+    Cache,
+}
+
+/// The cells after the directory in their order. The owner's script leaves out
+/// what it does not know.
+const STATUS_CELLS: [StatusCell; 6] = [
+    StatusCell::Branch,
+    StatusCell::Percent("ctx "),
+    StatusCell::Cost,
+    StatusCell::Cache,
+    StatusCell::Percent("5h "),
+    StatusCell::Percent("7d "),
+];
+
+/// What the cache cell says.
+const CACHE_WORDS: [&str; 2] = ["cache warm", "cache cold"];
+
+impl StatusCell {
+    /// Whether `cell` is this cell, whole.
+    fn is(self, cell: &str) -> bool {
+        match self {
+            Self::Branch => marked(cell, "🌿 "),
+            Self::Percent(head) => percent(cell, head, "%"),
+            Self::Cost => cell.strip_prefix('$').is_some_and(|sum| {
+                sum.starts_with(|first: char| first.is_ascii_digit())
+                    && sum
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b'.')
+            }),
+            Self::Cache => CACHE_WORDS.contains(&cell),
+        }
+    }
+
+    /// Whether a cut can have left `text` of this cell. A whole percentage is
+    /// not: it was cut only when another cell follows.
+    fn begins(self, text: &str) -> bool {
+        match self {
+            Self::Branch => "🌿 ".starts_with(text),
+            Self::Percent(head) => head.starts_with(text) || percent(text, head, ""),
+            Self::Cost => "$".starts_with(text),
+            Self::Cache => CACHE_WORDS.iter().any(|word| word.starts_with(text)),
+        }
+    }
+}
+
+/// Whether `cell` is `mark` and a free word.
+fn marked(cell: &str, mark: &str) -> bool {
+    cell.strip_prefix(mark)
+        .is_some_and(|word| !word.trim().is_empty())
+}
+
 /// Whether `row` is the status line the owner's script draws for Claude: its
 /// cells in their order, all but the first two optional. Only the model, the
-/// directory and the branch are free words, and a cut row is none.
+/// directory and the branch are free words.
+///
+/// Claude cuts a row that is wider than the pane and ends it in `…` (measured
+/// 2026-12-24 at 80 columns). Such a row counts when what the cut left of its
+/// last cell begins one that may stand there. The directory has to be whole,
+/// which only the two spaces after it prove.
 fn claude_status(row: &str) -> bool {
-    let free = |cell: &str, mark: &str| {
-        cell.strip_prefix(mark)
-            .is_some_and(|word| !word.trim().is_empty())
+    let (whole, rest) = match row.strip_suffix('…') {
+        None => (row, None),
+        Some(shown) => match shown.rsplit_once("  ") {
+            Some((whole, rest)) => (whole, Some(rest)),
+            None => return false,
+        },
     };
-    let cost = |cell: &str| {
-        cell.strip_prefix('$').is_some_and(|sum| {
-            sum.starts_with(|first: char| first.is_ascii_digit())
-                && sum
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || byte == b'.')
-        })
-    };
-    let mut cells = row
+    let mut cells = whole
         .split("  ")
         .map(str::trim)
-        .filter(|cell| !cell.is_empty())
-        .peekable();
-    let opened = cells.next_if(|cell| free(cell, "🧠 ")).is_some()
-        && cells.next_if(|cell| free(cell, "📁 ")).is_some();
-    let _ = cells.next_if(|cell| free(cell, "🌿 "));
-    let _ = cells.next_if(|cell| percent(cell, "ctx ", "%"));
-    let _ = cells.next_if(|cell| cost(cell));
-    let _ = cells.next_if(|cell| matches!(*cell, "cache warm" | "cache cold"));
-    let _ = cells.next_if(|cell| percent(cell, "5h ", "%"));
-    let _ = cells.next_if(|cell| percent(cell, "7d ", "%"));
-    opened && cells.next().is_none() && !row.contains('…')
+        .filter(|cell| !cell.is_empty());
+    let opened = cells.next().is_some_and(|cell| marked(cell, "🧠 "))
+        && cells.next().is_some_and(|cell| marked(cell, "📁 "));
+    if !opened || row.matches('…').count() != usize::from(rest.is_some()) {
+        return false;
+    }
+    let mut later = &STATUS_CELLS[..];
+    for cell in cells {
+        let Some(at) = later.iter().position(|next| next.is(cell)) else {
+            return false;
+        };
+        later = &later[at + 1..];
+    }
+    rest.is_none_or(|rest| {
+        // A cell that the cut left whole was cut in the gap to another one.
+        let gap = rest.strip_suffix(' ').unwrap_or(rest);
+        later.iter().any(|next| next.begins(rest))
+            || later
+                .split_last()
+                .is_some_and(|(_, inner)| inner.iter().any(|next| next.is(gap)))
+    })
 }
 
 /// Whether `rows` are Codex's status line: the model, the directory, at most
