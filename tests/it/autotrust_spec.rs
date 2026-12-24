@@ -4834,6 +4834,56 @@ fn consent2354_notices_reach_lead_and_orchestrator_once_per_episode() {
 }
 
 #[test]
+fn orgform_an_unreachable_main_is_booked_once_while_the_local_lead_gets_the_notice() {
+    const MISSED: &str = "account-consent-undelivered";
+    let mut rig = Rig::new("consent-untold", "claude", "normal");
+    rig.repaint(CONSENT_MAX);
+    let (lead, orchestrator, _) = consent_notice_recipients(&rig);
+    let pane = rig.tmux(&["list-panes", "-t", "orchestrator", "-F", "#{pane_id}"]);
+    let slot = |rig: &Rig, name: &str| {
+        rig.tmux(&["set-option", "-p", "-t", pane.trim(), "@ae_slot", name]);
+    };
+    slot(&rig, "spawned.0");
+    rig.start_stepped();
+    rig.wait_five_cycles();
+    assert_eq!(consent_notice_count(&lead), 1);
+    assert_eq!(consent_notice_count(&orchestrator), 0);
+    let rows = rig.events();
+    let missed: Vec<_> = rows.iter().filter(|row| row.action == MISSED).collect();
+    assert_eq!(missed.len(), 1, "{rows:?}");
+    assert_eq!(
+        missed[0].target.as_deref(),
+        Some("orchestrator:orchestrator")
+    );
+    assert!(
+        missed[0]
+            .summary
+            .as_deref()
+            .is_some_and(|s| s.contains("it has no one main pane")),
+        "{missed:?}"
+    );
+
+    // Restore the same recipient before a restart. Only a fresh episode may tell it.
+    rig.stop();
+    slot(&rig, "main");
+    rig.start_stepped();
+    rig.wait_five_cycles();
+    assert_eq!(rig.count("account-consent-notice"), 1);
+    assert_eq!(rig.count(MISSED), 1);
+    assert_eq!(consent_notice_count(&lead), 1);
+    assert_eq!(consent_notice_count(&orchestrator), 0);
+    rig.repaint(CLAUDE_IDLE);
+    rig.until("prompt cleared", || rig.count("human-prompt-cleared") > 0);
+    rig.repaint(CONSENT_MAX);
+    rig.wait_five_cycles();
+    assert_eq!(rig.count("account-consent-notice"), 2);
+    assert_eq!(rig.count(MISSED), 1);
+    assert_eq!(consent_notice_count(&lead), 2);
+    assert_eq!(consent_notice_count(&orchestrator), 1);
+    assert!(rig.wire().is_empty());
+}
+
+#[test]
 fn consent2354_a_deferred_notice_is_booked_and_not_retried_in_the_same_episode() {
     let mut rig = Rig::new("consent-defer", "claude", "normal");
     rig.repaint(CONSENT_MAX);
