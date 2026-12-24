@@ -629,7 +629,18 @@ fn a_caller_read_failing_once_keeps_a_state_declaration() {
         &caller(&w.peer, "fail", "real"),
     );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
-    assert_eq!(w.reads(), ["read fail", "read real"]);
+    // Reads in order: failed caller read, its one re-ask, the two witness
+    // reads around the re-read of the record, and the read on the recorded server.
+    assert_eq!(
+        w.reads(),
+        [
+            "read fail",
+            "read real",
+            "read real",
+            "read real",
+            "read real"
+        ]
+    );
     let events = w.events();
     assert!(
         events
