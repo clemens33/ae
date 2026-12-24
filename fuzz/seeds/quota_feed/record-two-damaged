@@ -1,0 +1,6 @@
+ae-quota-feed 2
+scope /home/u/.claude.json
+window session 42.5 4070908800 1788858600
+window weekly_all 79.999 4070908800
+session 00000000000000AA 00
+session 0123456789abcdef 1470
