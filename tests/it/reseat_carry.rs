@@ -3840,12 +3840,15 @@ fn successor(rig: &Rig, home: &str, dialog: bool) {
     let body = std::fs::read_to_string(&script).unwrap_or_else(|why| panic!("{why}"));
     write(&rig.scratch.join("fork-scenario"), b"chosen");
     let mode = if dialog { "normal" } else { "steady-idle" };
-    let next=body
-.replace("my $mode = 'normal';",&format!("my $mode = '{mode}';"))
-      .replace("my $project =", &format!(r#"die 'wrong store' unless Cwd::realpath($ENV{{CLAUDE_CONFIG_DIR}}) eq Cwd::realpath("$root/home-{home}");
+    let home_check = format!(
+        r#"die 'wrong store' unless Cwd::realpath($ENV{{CLAUDE_CONFIG_DIR}}) eq Cwd::realpath("$root/home-{home}");
 $home = "$root/home-{home}";
-my $project ="#))
-      .replace("consent-received","choice-received");
+my $project ="#
+    );
+    let next = body
+        .replace("my $mode = 'normal';", &format!("my $mode = '{mode}';"))
+        .replace("my $project =", &home_check)
+        .replace("consent-received", "choice-received");
     assert!(next.contains(&format!("$home = \"$root/home-{home}\";")));
     write(&script, next.as_bytes());
     write(&rig.scratch.join("launched"), b"");
@@ -4589,4 +4592,33 @@ fn unreadable_answers(rig: &Rig, pane: &str) {
     untouched(rig, pane, &format!("ae could not read {STRANGER}"), || {
         pick(rig, STRANGER)
     });
+}
+
+#[test]
+fn an_opencode_agent_has_no_claude_conversation_to_replace() {
+    let rig = Rig::new("picktool");
+    let pane = rig.seat("worker.0", "peer", "opencode");
+    stamp_session(&rig);
+    let pid = rig.tool_pid(&pane, "opencode");
+    assert!(pid.is_some());
+    let before = (rig.meta(), rig.launched(), rig.received());
+    let result = outside(
+        &rig,
+        &[
+            "reseat",
+            &rig.session,
+            "peer",
+            "--conversation",
+            WANTED,
+            "--stop-unknown",
+        ],
+    );
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert!(
+        result.2.contains("records no conversation of Claude")
+            && result.2.contains("Nothing was stopped"),
+        "{result:?}"
+    );
+    assert_eq!(pid, rig.tool_pid(&pane, "opencode"));
+    assert_eq!(before, (rig.meta(), rig.launched(), rig.received()));
 }
