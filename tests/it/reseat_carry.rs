@@ -3160,6 +3160,71 @@ fn human_copy(rig: &Rig) -> (String, String, PathBuf) {
     (pane, original, receipt)
 }
 
+// Run from outside the session. The bound stop and end each take their
+// own last look at the live pane. No watchdog has seen the human's copy.
+fn finish_copy(rig: &Rig, args: &[&str]) {
+    let result = super::cli::ae()
+        .env("AE_HOME", &rig.scratch)
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .args(args)
+        .output()
+        .unwrap_or_else(|why| panic!("run {args:?}: {why}"));
+    assert!(result.status.success(), "{args:?}: {result:?}");
+    assert!(!rig.tmux(&["has-session", "-t", &rig.session]).0);
+}
+
+#[test]
+fn forkid_a_bound_stop_keeps_the_human_copy_for_the_next_start() {
+    let rig = Rig::new("forkbound");
+    let (pane, _, _) = human_copy(&rig);
+    assert!(rig.tool_pid(&pane, "claude").is_some());
+    let launch = rig.meta_row("launch_id.spawned.0");
+    finish_copy(
+        &rig,
+        &[
+            "stop",
+            &rig.session,
+            "--expect-uuid",
+            &rig.meta_row("session_id"),
+        ],
+    );
+    assert!(!launch.is_empty());
+    assert_fork_recorded(&rig, &launch);
+}
+
+#[test]
+#[allow(
+    clippy::expect_used,
+    reason = "the ended session must leave its conversation record"
+)]
+fn forkid_end_archives_the_human_copy_with_its_predecessor() {
+    let rig = Rig::new("forkend");
+    let (pane, _, _) = human_copy(&rig);
+    assert!(rig.tool_pid(&pane, "claude").is_some());
+    let uuid = rig.meta_row("session_id");
+    finish_copy(&rig, &["end", "-f", "--keep-history", &rig.session]);
+    // End removes the session and strips conversation ids from archive meta.
+    let path = rig
+        .scratch
+        .join("archive")
+        .join(&uuid)
+        .join(ae::archive::harness::FILE);
+    let bytes = std::fs::read(path).expect("archived conversations");
+    let record = ae::archive::harness::parse(&bytes, &uuid).expect("valid archive");
+    let seat = record
+        .slots
+        .iter()
+        .find(|row| row.slot == "spawned.0")
+        .expect("scout");
+    let conversation = |id: &str| ae::archive::harness::Conversation {
+        tool: "claude".to_owned(),
+        id: id.to_owned(),
+    };
+    assert_eq!(seat.current, Some(conversation(FORK_CHILD)));
+    assert_eq!(seat.priors.last(), Some(&conversation(ID)));
+}
+
 #[test]
 #[allow(
     clippy::expect_used,
