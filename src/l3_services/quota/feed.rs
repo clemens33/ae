@@ -883,6 +883,8 @@ mod tests {
             (800, "a", 400, &short(84), "30@300 84@800"),
             (800, "b", 903_999, &short(83), "30@300 83@800"),
             (800, "b", 904_999, &short(82), "30@300 83@800"),
+            // A second of growth, received a second after the held reading.
+            (801, "b", 905_999, &short(82), "30@300 82@801"),
         ] {
             login.redraw(NOW + at, &[&by(id, clock), stated]);
             let seen: Vec<String> = login
@@ -923,7 +925,8 @@ mod tests {
     }
 
     /// A record over the cap has no text, and a payload whose record has none
-    /// leaves the bytes that are there.
+    /// leaves the bytes that are there. The payload's case is a scope past its
+    /// bound: no legal scope makes a record larger than the cap.
     #[test]
     fn feedhold_a_record_that_cannot_be_written_never_replaces_the_held_bytes() {
         let good = header_two("/home/u/.claude.json");
