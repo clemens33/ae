@@ -96,6 +96,40 @@ fn a_copy_that_appears_right_before_the_kill_refuses_once_with_nothing_stopped()
 }
 
 #[test]
+fn a_stop_of_the_session_records_the_copy_first_and_names_one_it_cannot_record() {
+    let seat = Seat::new("forksettle");
+    let dir = seat.tmux.path("state");
+    let pane = &seat.tmux.pane;
+    seat.tmux
+        .must(&["set-option", "-p", "-t", pane, "@ae_slot", "main"]);
+    let settle = || {
+        let mut err = Vec::new();
+        crate::lifecycle::settle_seats(&dir, &seat.tmux.server, "current", &mut err)
+            .expect("a stream");
+        String::from_utf8(err).expect("words")
+    };
+    seat.works_in(OLD);
+    assert_eq!(settle(), "", "the recorded one needs no word");
+
+    // No room for the copy: the stop goes on, and says what its next start opens.
+    seat.works_in(NEW);
+    let marker = crate::run::must_resume_marker(&dir, "main");
+    let full = (0..6).fold(String::new(), |held, at| {
+        held + &format!("{OLD} eeeeeeee-eeee-4eee-8eee-{at:012}\n")
+    });
+    crate::store::publish_private(&marker, full.as_bytes()).expect("a full record");
+    let said = settle();
+    assert!(
+        said.contains(NEW) && said.contains("could not record") && seat.records(OLD),
+        "{said}"
+    );
+
+    std::fs::remove_file(&marker).expect("room again");
+    assert_eq!(settle(), "");
+    assert!(seat.records(NEW) && seat.lives());
+}
+
+#[test]
 fn a_copy_recorded_late_gets_no_seed_and_a_resume_that_fell_back_does() {
     const FRESH: &str = "55555555-5555-4555-8555-555555555555";
     let seat = Seat::new("forkseed");
