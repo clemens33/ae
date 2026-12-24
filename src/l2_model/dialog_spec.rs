@@ -826,6 +826,11 @@ macro_rules! modal_frames {
     };
 }
 const CLAUDE_MODAL_FRAMES: &[(&str, &str)] = &modal_frames![
+    // The full Team frames retain their trailing rows. The Max frame is
+    // byte-identical to dialoganswer-false-stuck/account-max.txt below.
+    "claude-copy-session/claude-2.1.354-account-team-120x40.txt",
+    "claude-copy-session/claude-2.1.354-account-team-80x24.txt",
+    "claude-copy-session/claude-2.1.354-external-imports-120x40.txt",
     "claude-copy-session/claude-copy-session-account-2026-12-21-80col.txt",
     "claude-limit-menu/claude-limit-menu-2026-12-21-39col.txt",
     "claude-limit-menu/claude-limit-menu-39col.txt",
