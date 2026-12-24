@@ -67,6 +67,9 @@ struct Scripted {
     watched: Cell<bool>,
     /// Whether the pane and the records still are the seat's.
     placed: Cell<bool>,
+    /// Whether the real seat judges its records and its pane from now on. Only
+    /// for records that changed: a test has no pane.
+    real: Cell<bool>,
     /// Whether a pane without a start shows its shell.
     shell: Cell<bool>,
     /// The pane that the seat's name leads to.
@@ -121,6 +124,7 @@ impl Scripted {
             compacted: None,
             watched: Cell::new(true),
             placed: Cell::new(true),
+            real: Cell::new(false),
             shell: Cell::new(true),
             pane: "%0",
             did: RefCell::default(),
@@ -253,6 +257,9 @@ impl Site for Scripted {
     }
 
     fn still(&self, start: &str) -> Result<(), String> {
+        if self.real.get() {
+            return self.seat.still(start);
+        }
         if self.live.borrow().as_deref() == Some(start) {
             Ok(())
         } else {
@@ -261,6 +268,9 @@ impl Site for Scripted {
     }
 
     fn placed(&self) -> Result<(), String> {
+        if self.real.get() {
+            return self.seat.placed();
+        }
         if self.placed.get() {
             Ok(())
         } else {
@@ -763,6 +773,25 @@ fn what_changes_while_the_seat_saves_its_state_forbids_the_compaction() {
         assert_eq!((why, after), (fault, left), "{tag}");
         assert_eq!(site.delivery.get(), delivery, "{tag}");
     }
+}
+
+#[test]
+fn a_record_that_changes_while_the_seat_saves_its_state_forbids_the_compaction() {
+    let mut site = Scripted::new("records");
+    site.asked = Some(Box::new(|site| {
+        let path = site.seat.dir.join("meta");
+        let text = std::fs::read_to_string(&path).expect("the meta");
+        let row = format!("harness_session.main={ID}");
+        assert!(text.contains(&row));
+        let other = "harness_session.main=22222222-2222-4222-8222-222222222222";
+        std::fs::write(&path, text.replace(&row, other)).expect("a changed meta");
+        site.real.set(true);
+    }));
+    let (did, ended) = site.run();
+    assert_eq!(did, ["stopping", "respawn", "resumed", "ask", "failed"]);
+    let changed = "its records changed".to_owned();
+    assert_eq!(failed(ended), (Fault::Drift, changed, After::Unknown));
+    assert!(!site.delivery.get(), "no command was on its way");
 }
 
 #[test]

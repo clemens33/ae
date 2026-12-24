@@ -754,4 +754,61 @@ mod tests {
         rig.proof(&full);
         assert_eq!(left(), Err(Fault::Exposed));
     }
+
+    #[test]
+    fn only_a_plain_session_directory_with_a_recorded_id_has_a_seat() {
+        let rig = Rig::new("place");
+        let root = &rig.0.dir;
+        let ask = |session: &str| Ask {
+            session: session.to_owned(),
+            agent: Some("scout".to_owned()),
+            expect: None,
+        };
+        let detail = |session: &str| {
+            let refused = place(root, &ask(session), false).err().expect("no seat");
+            assert_eq!(refused.why, Refusal::Seat);
+            refused.detail
+        };
+        for (session, id) in [("good", ID), ("bare", "")] {
+            let dir = session_dir(root, session);
+            std::fs::create_dir_all(&dir).expect("a session directory");
+            let text = format!("session={session}\nsession_id={id}\nseat.main=lead\n");
+            std::fs::write(dir.join("meta"), text).expect("a meta");
+        }
+        std::os::unix::fs::symlink(session_dir(root, "good"), session_dir(root, "linked"))
+            .expect("a link");
+        assert_eq!(detail("good"), "'good' has no seat scout");
+        for session in ["bare", "linked"] {
+            assert_eq!(
+                detail(session),
+                format!("there is no session '{session}' with a recorded id")
+            );
+        }
+    }
+
+    #[test]
+    fn a_seat_whose_profile_runs_another_tool_is_not_resumed() {
+        let mut rig = Rig::new("tool");
+        let work = rig.0.dir.join("work");
+        std::fs::create_dir(&work).expect("a directory");
+        let config = rig.0.dir.join("config");
+        let text = format!(
+            "session=s\nwork_dir={}\nconfig={}\nseat.main=lead\nprofile.main=cl\nagent_bin.main=claude\n",
+            work.display(),
+            config.display()
+        );
+        std::fs::write(rig.0.dir.join("meta"), text).expect("a meta");
+        let runs = |tool: &str| {
+            let text = format!("[clients]\n{tool} = {tool}\n\n[profiles]\ncl = \"{tool}\"\n");
+            std::fs::write(&config, text).expect("a config");
+        };
+        runs("claude");
+        assert_eq!(why(rig.0.resumable()), Some(Refusal::StartMarker));
+        runs("codex");
+        assert_eq!(why(rig.0.resumable()), Some(Refusal::Tool));
+        // The records changed after the seat was placed.
+        runs("claude");
+        rig.0.tool = ToolKind::Codex;
+        assert_eq!(why(rig.0.resumable()), Some(Refusal::Tool));
+    }
 }
