@@ -44,3 +44,22 @@ For the refresh regression, compare `git diff e279aeb6b..851d5489a -- src/l2_mod
 The .101 reader knew only the account title. The .102 reader also names the
 organization title, so the existing prompt check already wins over the old
 limit. The refusal must tell the operator which dialog is live.
+
+### Copy confirmation and ready composer
+
+The 120col account and 80col organization fixtures come from two disposable
+Claude Code 2.1.358 conversations on 24 December 2026. Each series starts at
+the first rule with Copy already selected (3). Enter shows Go Back (3b).
+One Up highlights Continue (3c). Enter there shows the Copied notice above
+the empty ready (Branch) composer (5). The option markers and the paragraph
+and title breaks are measured. The integration playback tests the visible
+transition only. The session file and its successor ID are outside this proof.
+
+We kept the dialog through its final hint and the ready frame from the copy
+notice through the last status row. We removed earlier conversation rows and
+trailing empty space. The address uses the same width-preserving x padding
+as above. Example Data Services Firm has the measured width and the notice
+wraps before Firm. Both directory and branch labels now read sample.
+
+The 80-column ready fixture has fewer blank rows above the composer than the
+live pane. Its height is not a measurement.

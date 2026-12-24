@@ -1188,6 +1188,7 @@ sub paint_start_frame {
 }
 my $initial = $mode eq 'read-window' ? 'splash' : $mode eq 'steady-idle' ? 'idle-a' : 'dialog';
 paint_start_frame($initial);
+my $phase = 0;
 my $pending = '';
 my $answered = 0;
 while (1) {
@@ -1202,6 +1203,35 @@ while (1) {
         print $wire $chunk; close($wire);
         $pending .= $chunk;
         while (length $pending) {
+            # The live second question consumes its own keys. Even a wrong
+            # Enter stays on the receipt and can never produce a ready frame.
+            if ($phase) {
+                if ($pending =~ s/^\e(?:\[|O)A//) {
+                    if ($phase == 1) {
+                        my $next = read_raw("$root/second-up");
+                        $phase = $next =~ /^  $glyph Continue\r?$/m ? 2 : 3;
+                        if (-e "$root/copy-replace-after-up") {
+                            my $changed = read_raw($meta);
+                            $changed =~ s/^launch_id\.spawned\.0=.*$/launch_id.spawned.0=changed-after-up/m or die 'initial launch';
+                            open(my $newmeta, '>:raw', $meta) or die;
+                            print $newmeta $changed; close($newmeta) or die;
+                        }
+                        paint_consent($next, 'after Up');
+                    }
+                    next;
+                }
+                last if $pending =~ /^\e(?:\[|O)?$/;
+                if ($pending =~ s/^[\r\n]//) {
+                    if ($phase == 2 && $mode eq 'org-second') {
+                        $phase = 0;
+                        $answered = 1;
+                        paint_consent(read_raw("$root/consent-idle"), 'done');
+                    }
+                    next;
+                }
+                substr($pending, 0, 1, '');
+                next;
+            }
             if ($pending =~ s/^\e(?:\[|O)B//) {
                 next if $answered || $mode eq 'stay';
                 $rows[$options[$selection]] =~ s/^  $glyph /    /;
@@ -1250,6 +1280,11 @@ while (1) {
                 if ($selection != 2 || $mode eq 'drift') { exit 44; }
                 if ($mode eq 'vanish') { paint_consent('initializing', 'initializing'); next; }
                 next if $mode eq 'remain';
+                if (-e "$root/second-back") {
+                    $phase = 1;
+                    paint_consent(read_raw("$root/second-back"), 'second question');
+                    next;
+                }
                 $answered = 1;
                 if ($mode eq 'replace-start' || $mode eq 'replace-conversation') {
                     my $changed = read_raw($meta);
@@ -1587,7 +1622,7 @@ pub(super) fn assert_authorized_copy(
         |args| rig.tmux(args),
         &["capture-pane", "-p", "-t", pane],
         std::time::Instant::now() + crate::support::SETUP_WAIT,
-        |frame| frame.contains("cache warm"),
+        |frame| frame.contains("cache warm") || frame.contains(" ready (Branch) "),
     );
     assert!(!shown.contains("This session belongs to another account"));
     assert_eq!(rig.meta_row(&format!("profile.{slot}")), "fake-claude-b");
@@ -1622,11 +1657,7 @@ pub(super) fn assert_authorized_copy(
     if let Some(old) = prior_pid {
         assert_ne!(pid, old, "move replaced the predecessor");
     }
-    assert_eq!(
-        consent_wire(receipt),
-        wire,
-        "only the measured Down keys and Enter"
-    );
+    assert_eq!(consent_wire(receipt), wire, "only the measured keys");
     let journal = rig.events();
     let events: Vec<_> = journal
         .lines()
@@ -1660,7 +1691,7 @@ pub(super) fn assert_authorized_copy(
         .collect();
     let expected_keys = wire
         .iter()
-        .filter(|&&byte| byte == b'B' || byte == b'\r')
+        .filter(|&&byte| matches!(byte, b'A' | b'B' | b'\r'))
         .count();
     assert_eq!(
         key_events.len(),
@@ -1953,6 +1984,197 @@ fn orgform_a_jump_to_four_or_a_changed_fourth_option_stops_the_keys() {
     }
 }
 
+// Start on the measured third option so the receipt isolates exactly what
+// follows its Enter. The older playback still exercises the no-question path.
+const SECOND_ACCOUNT: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-120col-copy.txt");
+const SECOND_ORG: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-80col-copy.txt");
+const BACK_ACCOUNT: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-120col-back.txt");
+const BACK_ORG: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-80col-back.txt");
+const CONTINUE_ACCOUNT: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-120col-continue.txt");
+const CONTINUE_ORG: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-80col-continue.txt");
+const READY_ACCOUNT: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-120col-ready.txt");
+const READY_ORG: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-80col-ready.txt");
+
+fn orgform_resume(rig: &Rig, first: &str, back: &str, after_up: &str, ready: &str) -> PathBuf {
+    consent_clients(rig, COPY_PAIR, false);
+    let receipt = consent_on_resume_frame(rig, first, "org-second");
+    if !back.is_empty() {
+        write(&rig.scratch.join("second-back"), back.as_bytes());
+        write(&rig.scratch.join("second-up"), after_up.as_bytes());
+    }
+    write(&rig.scratch.join("consent-idle"), ready.as_bytes());
+    receipt
+}
+
+#[test]
+#[allow(
+    clippy::expect_used,
+    reason = "a missing capture trace must fail the test"
+)]
+fn orgform_one_up_from_go_back_then_confirm_the_same_login_and_observe_ready() {
+    for (tag, first, back, yes, ready) in [
+        (
+            "org-confirm-a",
+            SECOND_ACCOUNT,
+            BACK_ACCOUNT,
+            CONTINUE_ACCOUNT,
+            READY_ACCOUNT,
+        ),
+        (
+            "org-confirm-b",
+            SECOND_ORG,
+            BACK_ORG,
+            CONTINUE_ORG,
+            READY_ORG,
+        ),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        let receipt = orgform_resume(&rig, first, back, yes, ready);
+        let result = copy_trace_reseat(&rig, &pane, "normal");
+        let trace =
+            std::fs::read_to_string(rig.scratch.join("copy-trace")).expect("confirmation captures");
+        assert_eq!(result.0, Some(0), "{result:?}\n{trace}");
+        assert_authorized_copy(
+            &rig,
+            (&pane, "spawned.0", "scout", ID),
+            &receipt,
+            b"\r\x1b[A\r",
+            None,
+        );
+        for sequence in [
+            "read Copy\nread Copy\nkey Enter reserved=1 prior=0",
+            "read Back\nread Back\nkey Up reserved=1 prior=1",
+            "read Continue\nread Continue\nkey Enter reserved=1 prior=2",
+            "key Enter reserved=1 prior=2\nread Branch\nread Branch",
+        ] {
+            assert!(trace.contains(sequence), "{sequence} missing in {trace}");
+        }
+        let journal = rig.events();
+        let keys: Vec<_> = journal
+            .lines()
+            .filter_map(|row| ae::events::Event::parse_line(row).ok())
+            .filter(|row| row.action == "account-copy-key")
+            .filter_map(|row| row.summary)
+            .collect();
+        assert_eq!(keys, ["Enter sent", "Up sent", "Enter sent"]);
+    }
+}
+
+#[test]
+fn orgform_a_direct_measured_ready_composer_needs_only_the_first_enter() {
+    let rig = Rig::new("org-direct");
+    let pane = dead_seat(&rig);
+    let receipt = orgform_resume(&rig, SECOND_ACCOUNT, "", "", READY_ACCOUNT);
+    let result = reseat(&rig, "fake-claude-b");
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert_authorized_copy(
+        &rig,
+        (&pane, "spawned.0", "scout", ID),
+        &receipt,
+        b"\r",
+        None,
+    );
+}
+
+fn orgform_stop_at_confirmation(tag: &str, back: &str, after_up: &str, mode: &str, wire: &[u8]) {
+    let rig = Rig::new(tag);
+    let pane = dead_seat(&rig);
+    let receipt = orgform_resume(&rig, SECOND_ORG, back, after_up, READY_ORG);
+    let result = copy_trace_reseat(&rig, &pane, mode);
+    if mode == "replace-after-up" {
+        assert_eq!(rig.meta_row("launch_id.spawned.0"), "changed-after-up");
+    }
+    assert_copy_held(&rig, &pane, &receipt, &result);
+    assert_eq!(consent_wire(&receipt), wire, "{tag}: no further key");
+    if let Some(choice) = mode.strip_prefix("flicker-") {
+        let trace = std::fs::read_to_string(rig.scratch.join("copy-trace")).unwrap_or_default();
+        let marker = format!("read {choice}\n");
+        assert!(
+            trace.matches(marker.as_str()).count() >= 2,
+            "{tag}: fixture must alternate: {trace}"
+        );
+    }
+    let shown = rig.capture(&pane);
+    let expected = if wire == b"\r" { back } else { after_up };
+    assert!(
+        shown.trim_end().ends_with(expected.trim_end()),
+        "{tag}: {shown}"
+    );
+    let journal = rig.events();
+    assert!(journal.contains("account-copy-failed"), "{journal}");
+    assert_eq!(
+        journal.matches("account-copy-reserved").count(),
+        1,
+        "{journal}"
+    );
+    assert!(!journal.contains("Example Data Services Firm"));
+}
+
+#[test]
+fn orgform_a_different_login_organization_or_first_selection_receives_no_up() {
+    let wrong = BACK_ORG.replace("@example.com", "@example.net");
+    let other = BACK_ORG.replace("Services Firm", "Services Team");
+    assert_ne!(wrong, BACK_ORG);
+    assert_ne!(other, BACK_ORG);
+    for (tag, frame) in [
+        ("org-dest", &wrong[..]),
+        ("org-company", &other[..]),
+        ("org-initial", CONTINUE_ORG),
+    ] {
+        orgform_stop_at_confirmation(tag, frame, CONTINUE_ORG, "normal", b"\r");
+    }
+}
+
+#[test]
+fn orgform_no_enter_on_go_back_changed_login_or_changed_warning_after_up() {
+    let login = CONTINUE_ORG.replace("@example.com", "@example.net");
+    let changed = CONTINUE_ORG.replace("admins may", "admins can");
+    assert_ne!(changed, CONTINUE_ORG);
+    // Each paragraph is independently measured. Switching between them
+    // under the same login is still a different question.
+    let account_text =
+        CONTINUE_ORG.replace(" Its organization's admins may\n  be able to read it.", "");
+    assert_ne!(account_text, CONTINUE_ORG);
+    for (tag, frame) in [
+        ("org-stuck", BACK_ORG),
+        ("org-new-login", &login[..]),
+        ("org-warning", &changed[..]),
+        ("org-rewrite", &account_text[..]),
+    ] {
+        orgform_stop_at_confirmation(tag, BACK_ORG, frame, "normal", b"\r\x1b[A");
+    }
+}
+
+#[test]
+fn orgform_each_confirmation_selection_needs_two_equal_captures() {
+    for (tag, mode, wire) in [
+        ("org-back-reads", "flicker-Back", &b"\r"[..]),
+        ("org-up-reads", "flicker-Continue", &b"\r\x1b[A"[..]),
+    ] {
+        orgform_stop_at_confirmation(tag, BACK_ORG, CONTINUE_ORG, mode, wire);
+    }
+}
+
+#[test]
+fn orgform_the_second_enter_rechecks_the_start_after_up() {
+    orgform_stop_at_confirmation(
+        "org-start",
+        BACK_ORG,
+        CONTINUE_ORG,
+        "replace-after-up",
+        b"\r\x1b[A",
+    );
+}
+
 fn copy_navigation_fails_closed(tag: &str, mode: &str, wire: &[u8]) {
     let rig = Rig::new(tag);
     let pane = dead_seat(&rig);
@@ -2227,6 +2449,17 @@ if ($ours && -e "$root/consent-received" && (grep { $_ eq 'capture-pane' } @ARGV
         die 'fixture redraw not acknowledged' unless -e "$root/consent-repainted";
         $frame = capture();
     }
+    if ($frame =~ /$glyph (Go Back|Continue)\r?$/m) {
+        my $choice = $1 eq 'Continue' ? 'Continue' : 'Back';
+        append("read $choice");
+        # Change only the second capture of each pair. The block itself
+        # stays valid. A proof that compares only the marker is insufficient.
+        if (-e "$root/copy-flicker-$choice") {
+            my $reads = () = read_raw("$root/copy-trace") =~ /^read $choice$/mg;
+            $frame = "fixture redraw\n$frame" if $reads % 2 == 0;
+        }
+    }
+    if ($frame =~ / ready \(Branch\) /) { append('read Branch'); }
     if ($frame =~ /$glyph Exit Claude Code/) { append('read Exit'); }
     elsif ($frame =~ /$glyph Change login/) { append('read Change'); }
     elsif ($frame =~ /$glyph Copy to /) { append('read Copy'); }
@@ -2234,7 +2467,7 @@ if ($ours && -e "$root/consent-received" && (grep { $_ eq 'capture-pane' } @ARGV
     print $frame; exit 0;
 }
 if ($ours && -e "$root/consent-received" && (grep { $_ eq 'send-keys' } @ARGV)) {
-    for my $key (grep { $_ eq 'Down' || $_ eq 'Enter' } @ARGV) {
+    for my $key (grep { $_ eq 'Down' || $_ eq 'Up' || $_ eq 'Enter' } @ARGV) {
         my $journal = read_raw('__JOURNAL__');
         my $reserved = () = $journal =~ /"action":"account-copy-reserved"/g;
         my $prior_keys = () = $journal =~ /"action":"account-copy-key"/g;

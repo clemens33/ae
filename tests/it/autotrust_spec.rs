@@ -4521,6 +4521,47 @@ const CONSENT_MAX: &str =
 const CONSENT_STOP: &str = "stopped at the account-consent dialog";
 
 #[test]
+fn orgform_the_second_question_with_either_selection_blocks_delivery_by_name() {
+    for (tag, frame) in [
+        (
+            "org-back",
+            include_str!("../fixtures/claude-copy-session/claude-2.1.358-80col-back.txt"),
+        ),
+        (
+            "org-continue",
+            include_str!("../fixtures/claude-copy-session/claude-2.1.358-120col-continue.txt"),
+        ),
+    ] {
+        let mut rig = Rig::new(tag, "claude", "normal");
+        rig.repaint(frame);
+        let shown = rig.tmux(&["capture-pane", "-p", "-t", &rig.pane]);
+        assert!(shown.contains(frame.trim_end()), "{shown}");
+        let call = rig
+            .environment()
+            .env("AE_SEND_DEFER_SEC", "0")
+            .arg("@s")
+            .arg("send")
+            .arg("lead")
+            .arg("ordinary delivery");
+        let (code, out, err) = rig.invoke(call, tag);
+        assert_eq!(code, 1, "{out}\n{err}");
+        assert!(
+            err.contains("Copy this session to") && !err.contains("@example.com"),
+            "{err}"
+        );
+        assert_eq!(rig.count("send"), 0);
+        assert!(rig.wire().is_empty());
+        rig.start_stepped();
+        rig.prompt_cycle_closed();
+        assert_eq!(rig.count("human-prompt"), 1);
+        assert!(
+            rig.wire().is_empty(),
+            "no automatic key on a resting question"
+        );
+    }
+}
+
+#[test]
 fn consent2354_delivery_refuses_by_name_without_input() {
     let rig = Rig::new("consent-send", "claude", "normal");
     rig.repaint(CONSENT_TEAM);
