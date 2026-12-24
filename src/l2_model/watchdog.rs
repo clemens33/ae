@@ -6936,6 +6936,206 @@ mod tests {
         }
     }
 
+    #[test]
+    fn orgform_the_second_question_binds_the_login_and_only_the_marker_may_move() {
+        for (first, back, yes) in [
+            (
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-copy.txt"
+                ),
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-back.txt"
+                ),
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-continue.txt"
+                ),
+            ),
+            (
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-copy.txt"
+                ),
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-back.txt"
+                ),
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-continue.txt"
+                ),
+            ),
+        ] {
+            let form = super::account_form(first, "claude").expect("measured first question");
+            assert_eq!(form.selected, form.copy);
+            let held = super::copy_confirm(back, "claude").expect("default on Go Back");
+            let moved = super::copy_confirm(yes, "claude").expect("after one Up");
+            assert_eq!((held.selected, moved.selected), (1, 0));
+            assert_eq!(held.login, form.login);
+            assert_eq!(moved.login, form.login);
+            assert_eq!(held.body, moved.body);
+            for frame in [back, yes] {
+                assert!(super::account_form(frame, "claude").is_none());
+                assert!(super::copy_confirm(frame, "codex").is_none());
+                let prompt = claude(frame).expect("a human must choose");
+                assert_eq!(prompt.kind, super::DialogKind::AccountSession);
+                assert!(prompt.question.contains("Copy this session to"));
+                assert!(!prompt.question.contains("@example.com"));
+                assert!(prompt.trust.is_none() && !prompt.dismiss && prompt.warnings.is_empty());
+                assert!(super::answer_prompt(frame, "claude").is_some());
+                assert_ne!(
+                    crate::harness_state::classify(frame, crate::tool::ToolKind::Claude),
+                    crate::harness_state::HarnessState::Idle
+                );
+                let old = format!("{frame}\n{CLAUDE_CHROME}");
+                assert!(super::copy_confirm(&old, "claude").is_none());
+                assert!(
+                    claude(&old)
+                        .is_none_or(|prompt| prompt.kind != super::DialogKind::AccountSession)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn orgform_no_fragment_or_other_choice_authorizes_a_second_key() {
+        let back =
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-back.txt");
+        let (rule, _) = back.split_once('\n').expect("organization rule");
+        for changed in [
+            back.replace(rule, "────"),
+            back.replace("Copy this session to", "Send this session to"),
+            back.replace(")?", ")"),
+            back.replace("  (Example", "   (Example"),
+            back.replace("  Continuing this", "  Quoting this"),
+            back.replace("including\n  the files", "including\n   the files"),
+            back.replace(
+                "Its organization's admins may",
+                "Its organization's admins cannot",
+            ),
+            back.replace("be able to read it.", "be able to change it."),
+            back.replace("    Continue", "    Continue forever"),
+            back.replace("  ❯ Go Back", "  ❯ Go Back\n    Another choice"),
+            back.replace("  ❯ Go Back", "    Go Back"),
+            back.replace("    Continue", "  ❯ Continue"),
+            back.replace("  ❯ Go Back", "   ❯ Go Back"),
+            back.replace("  ❯ Go Back", "  ❯ Go back"),
+            back.replace("Go Back\n\n\n", "Go Back\n\n"),
+            back.replace("esc to cancel", "esc to exit"),
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-back.txt")
+                .replace("with that\n  account.", "with this\n  account."),
+        ] {
+            assert_ne!(changed, back);
+            assert_ne!(
+                changed,
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-back.txt"
+                )
+            );
+            assert!(
+                super::copy_confirm(&changed, "claude").is_none(),
+                "{changed}"
+            );
+        }
+    }
+
+    #[test]
+    fn orgform_both_measured_copies_reach_a_ready_branch_composer() {
+        for frame in [
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-ready.txt"),
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-ready.txt"
+            ),
+        ] {
+            assert!(frame.contains("Copied to ") && frame.contains(" ready (Branch) "));
+            assert!(super::answer_prompt(frame, "claude").is_none());
+            assert_eq!(
+                crate::harness_state::classify(frame, crate::tool::ToolKind::Claude),
+                crate::harness_state::HarnessState::Idle
+            );
+        }
+    }
+
+    // DERIVED from the two measured second questions, not extra captures.
+    // Reflow only the heading and warning, with the measured two-space inset.
+    fn orgform_rewrap(frame: &str, width: usize) -> String {
+        let (_, text) = frame.split_once('\n').expect("rule");
+        let (heading, rest) = text.split_once("\n\n").expect("heading");
+        let (warning, options) = rest.split_once("\n\n").expect("warning");
+        let wrap = |block: &str| {
+            let mut rows = String::new();
+            let mut used = 0;
+            for word in block.split_whitespace() {
+                let size = word.chars().count();
+                if used + 1 + size > width {
+                    rows.push('\n');
+                    used = 0;
+                }
+                if used == 0 {
+                    rows.push(' ');
+                    used = 1;
+                }
+                rows.push(' ');
+                rows.push_str(word);
+                used += 1 + size;
+            }
+            rows
+        };
+        format!(
+            "{}\n{}\n\n{}\n\n{options}",
+            if frame.starts_with('─') {
+                "─".repeat(width)
+            } else {
+                "▔".repeat(width)
+            },
+            wrap(heading),
+            wrap(warning)
+        )
+    }
+
+    #[test]
+    fn orgform_whole_words_prove_the_same_question_across_wraps() {
+        for measured in [
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-back.txt"),
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-continue.txt"
+            ),
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-back.txt"),
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-continue.txt"
+            ),
+        ] {
+            let source = super::copy_confirm(measured, "claude").expect("measured");
+            for width in [99, 167] {
+                let drawn = orgform_rewrap(measured, width);
+                let proof = super::copy_confirm(&drawn, "claude").expect("derived whole-word wrap");
+                assert_eq!(proof.login, source.login);
+                assert_eq!(proof.selected, source.selected);
+                assert_eq!(
+                    proof.body.split_whitespace().skip(1).collect::<Vec<_>>(),
+                    source.body.split_whitespace().skip(1).collect::<Vec<_>>()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn orgform_a_join_cannot_split_lose_add_or_space_a_word_twice() {
+        let drawn = orgform_rewrap(
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-back.txt"),
+            99,
+        );
+        let (start, warning) = drawn.split_once("\n\n").expect("heading");
+        let (left, right) = warning.split_once('\n').expect("warning wraps at 99");
+        let (head, word) = left.rsplit_once(' ').expect("last word before break");
+        let (first, rest) = word.split_at(1);
+        for changed in [
+            format!("{head} {first}\n  {rest}{right}"),
+            format!("{left}\n {right}"),
+            format!("{head}\n{right}"),
+            format!("{left}\n  {word}{right}"),
+        ] {
+            let frame = format!("{start}\n\n{changed}");
+            assert!(super::copy_confirm(&frame, "claude").is_none(), "{frame}");
+        }
+    }
+
     const DECEMBER_ANSWERED_LIMIT: &str = include_str!(
         "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
     );

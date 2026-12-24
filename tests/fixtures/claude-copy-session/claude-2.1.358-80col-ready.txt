@@ -1,0 +1,8 @@
+∷ Copied to userxxxxxxxxxxxxxxxxx@example.com (Example Data Services
+  Firm). The original stays with userxxxxxxxxxxxxxxxxx@example.com.
+
+─────────────────────────────────────────────────────────────── ready (Branch) ─
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (high)  📁 sample  🌿 sample  ctx 15%  $0.00  5h 8%  7d 47%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
