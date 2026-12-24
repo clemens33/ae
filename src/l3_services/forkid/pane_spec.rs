@@ -80,7 +80,7 @@ impl Seat {
         seat
     }
 
-    fn file(&self, id: &str) -> PathBuf {
+    pub(crate) fn file(&self, id: &str) -> PathBuf {
         let key = crate::carry::project_key(&self.work);
         self.home
             .join("projects")

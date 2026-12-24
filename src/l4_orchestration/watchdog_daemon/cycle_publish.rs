@@ -463,3 +463,62 @@ fn follow(told: &mut Told, now: Told, settle: impl FnOnce() -> Verdict) {
         *told = now.filter(|(_, id)| settle() == Verdict::Other(id.clone()));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::follow;
+    use crate::forkid::Verdict;
+
+    #[test]
+    fn the_watchdog_skips_only_a_proven_other_on_the_same_start_and_id() {
+        let mut told = None;
+        let mut calls = 0;
+        let mut cycle = |pair: Option<(&str, &str)>, verdict: Verdict| {
+            let now = pair.map(|(start, id)| (start.to_owned(), id.to_owned()));
+            follow(&mut told, now, || {
+                calls += 1;
+                verdict
+            });
+            calls
+        };
+        let first = Some(("main:launch:42", "after-clear"));
+        let next = Some(("main:launch:42", "another-id"));
+        let restarted = Some(("main:next:42", "another-id"));
+        let other = || Verdict::Other("after-clear".to_owned());
+        let another = || Verdict::Other("another-id".to_owned());
+
+        assert_eq!(cycle(first, Verdict::Unknown), 1);
+        assert_eq!(cycle(first, Verdict::Unknown), 2);
+        assert_eq!(
+            cycle(first, Verdict::Unsettled("after-clear".to_owned())),
+            3
+        );
+        assert_eq!(cycle(first, other()), 4);
+        assert_eq!(cycle(first, other()), 4, "skip the expensive look");
+        assert_eq!(cycle(next, another()), 5, "new id");
+        assert_eq!(cycle(next, another()), 5);
+        assert_eq!(
+            cycle(restarted, another()),
+            6,
+            "new launch, even with a reused pid"
+        );
+        assert_eq!(cycle(restarted, another()), 6);
+        assert_eq!(cycle(None, Verdict::Unknown), 6, "back to the recorded id");
+        assert_eq!(
+            cycle(restarted, another()),
+            7,
+            "the return cleared the proof"
+        );
+
+        // The process changed its mind between the cheap read and settlement.
+        assert_eq!(cycle(first, another()), 8);
+        assert_eq!(
+            cycle(first, Verdict::Same),
+            9,
+            "a different id proves nothing here"
+        );
+        assert_eq!(cycle(first, Verdict::Moved("after-clear".to_owned())), 10);
+        assert_eq!(cycle(first, other()), 11);
+        assert_eq!(cycle(first, other()), 11);
+    }
+}

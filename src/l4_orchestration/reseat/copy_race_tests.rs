@@ -144,3 +144,78 @@ fn a_copy_recorded_late_gets_no_seed_and_a_resume_that_fell_back_does() {
     assert!(fell && said.contains("resume fell back"), "{said}");
     assert!(pack.exists());
 }
+
+#[test]
+fn a_reseat_waits_for_the_first_conversation_row_after_clear() {
+    const FRESH: &str = "66666666-6666-4666-8666-666666666666";
+    let seat = Seat::new("forkclear");
+    let dir = seat.tmux.path("state");
+    let target = Target {
+        agent: "lead".to_owned(),
+        slot: "main".to_owned(),
+        pane: seat.tmux.pane.clone(),
+        server: seat.tmux.server.clone(),
+    };
+    let parsed = Parsed {
+        session: "current".to_owned(),
+        agent: "lead".to_owned(),
+        profile: "other".to_owned(),
+        client: None,
+        tier: None,
+        implicit: false,
+        stop: StopPolicy::Unknown,
+        route: Route::Manual,
+        bound: None,
+        long_limit: None,
+        expect: None,
+        ended: std::cell::RefCell::default(),
+    };
+    let locked = crate::meta::read_bytes(&dir).expect("the meta");
+    seat.works_in(FRESH);
+    let attempt = || {
+        let mut err = Vec::new();
+        let mut asked = 0;
+        let mut refuse_kill = || {
+            asked += 1;
+            false
+        };
+        let ended = stop_running_tool(&dir, &target, &locked, &parsed, &mut refuse_kill, &mut err)
+            .expect("a stream");
+        assert!(matches!(ended, Stop::Refused(CauseClass::Other)));
+        assert!(seat.records(OLD) && seat.lives());
+        assert!(!crate::run::must_resume_marker(&dir, "main").exists());
+        (String::from_utf8(err).expect("words"), asked)
+    };
+    let held = || {
+        let (said, asked) = attempt();
+        assert_eq!(asked, 0, "{said}");
+        assert!(
+            said.contains(FRESH)
+                && said.contains("could not prove or record it")
+                && said.contains("nothing was stopped")
+                && said.contains("in a few seconds"),
+            "{said}"
+        );
+        assert!(!said.contains("a copy of the one it recorded"), "{said}");
+    };
+
+    let file = seat.file(FRESH);
+    assert!(!file.exists());
+    held();
+    // Bookkeeping alone says nothing, even when it names the predecessor.
+    let prelude = format!(
+        r#"{{"type":"derived-from","sessions":[{{"id":"{OLD}","via":"clear"}}]}}
+"#
+    );
+    crate::store::publish_private(&file, prelude.as_bytes()).expect("metadata only");
+    held();
+    let ready = format!("{prelude}{{\"type\":\"user\",\"sessionId\":\"{FRESH}\"}}\n");
+    crate::store::publish_private(&file, ready.as_bytes()).expect("first own row");
+    let (said, asked) = attempt();
+    assert_eq!(asked, 1, "the caller alone prevents the stop: {said}");
+    assert!(
+        said.contains(FRESH) && said.contains("no copy of the recorded one"),
+        "{said}"
+    );
+    assert!(!said.contains("nothing was stopped"), "{said}");
+}
