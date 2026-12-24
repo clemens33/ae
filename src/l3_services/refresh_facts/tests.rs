@@ -26,7 +26,11 @@ fn claude_at_width(below: &str, width: usize) -> Look {
 }
 
 fn codex(over: &str, footer: &str) -> Look {
-    let rule = "─".repeat(60);
+    codex_at_width(over, footer, 60)
+}
+
+fn codex_at_width(over: &str, footer: &str, width: usize) -> Look {
+    let rule = "─".repeat(width);
     look(
         ToolKind::Codex,
         format!(
@@ -246,6 +250,8 @@ fn a_codex_footer_is_measured_whole() {
         "  GPT-6.2-Sol high · ~/fixture\n  ? for shortcuts  ⚠ 1",
         "  GPT-6.2-Sol high · ~/fixture · main\n  · Context 2% used · weekly 70% left\n  ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture ·\n  Context 2% used · weekly 70% left\n  ? for shortcuts",
+        "  GPT-6.2-\n  Sol high · ~/fixture\n  ? for shortcuts",
+        "  GPT-6.2-Sol high · ~/fixture · main-\n  line · Context 2% used\n  ? for shortcuts",
     ] {
         assert_eq!(quiet(&codex("", footer)), Ok(()), "{footer}");
     }
@@ -257,8 +263,6 @@ fn a_codex_footer_is_measured_whole() {
         "  GPT-6.2-Sol high · ~/fixture\n  a row of its own\n  ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture/\n  a row of its own\n  ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture-\n  a row of its own\n  ? for shortcuts",
-        "  GPT-6.2-\n  Sol high · ~/fixture\n  ? for shortcuts",
-        "  GPT-6.2-Sol high · ~/fixture · main-\n  line · Context 2% used\n  ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture · main · a new cell\n  ? for shortcuts",
         "  GPT-6.2-Sol high · ~/fixture · Context 2% used ·\n  ? for shortcuts",
         "  GPT-6.2-Sol high · no directory\n  ? for shortcuts",
@@ -268,6 +272,120 @@ fn a_codex_footer_is_measured_whole() {
             Some(Refusal::Footer),
             "{footer}"
         );
+    }
+}
+
+#[test]
+fn a_codex_branch_can_continue_after_its_hyphen_in_an_eighty_column_pane() {
+    // The branch break was observed at 80 columns. The path and branch are redacted.
+    let footer = "  GPT-6.2-Sol xhigh · ~/lab/worktrees/blueprint-live-dev · feature/blueprint-\n  live · Context 23% used · weekly 43% left\n  ? for shortcuts";
+    assert_eq!(quiet(&codex_at_width("", footer, 80)), Ok(()), "{footer}");
+}
+
+#[test]
+fn a_codex_hyphen_cannot_hide_a_foreign_row_or_change_the_counts() {
+    // One word after a branch hyphen could just finish the branch.
+    for status in [
+        "GPT-6.2-\n  a row of its own · ~/fixture",
+        "GPT-6.2-Sol high · ~/fixture · feature-\n  a row of its own",
+        "GPT-6.2-Sol high · ~/fixture · feature-\n  live · another cell",
+        "GPT-6.2-Sol high · ~/fixture · feature-\n  live · weekly 43% left · Context 23% used",
+        "GPT-6.2-Sol high · ~/fixture · main · Context 2-\n  3% used · weekly 43% left",
+        "GPT-6.2-Sol high · ~/fixture · main · Context 23% used · weekly 4-\n  3% left",
+        "GPT-6.2-Sol high · ~/fixture · main · Context 23% used · weekly 43% left-\n  extra",
+    ] {
+        let footer = format!("  {status}\n  ? for shortcuts");
+        assert_eq!(
+            why(quiet(&codex_at_width("", &footer, 80))),
+            Some(Refusal::Footer),
+            "{status}"
+        );
+    }
+}
+
+// Only break after a directory slash or hyphen, after a branch hyphen,
+// beside · or at a count space. No capture shows a model break or a break
+// after a branch slash. The rightmost fit and two spare columns are fixture
+// choices. The vendor's choice among competing breaks is unknown.
+#[test]
+fn a_wrapped_codex_status_is_at_rest_from_sixty_to_a_hundred_and_twenty_columns() {
+    let pieces = [
+        "GPT-6.2-Sol xhigh",
+        " ·",
+        " ~/projects/",
+        "work-",
+        "spaces/",
+        "example-",
+        "app/",
+        "src-",
+        "test",
+        " ·",
+        " fix/pre-",
+        "merge",
+        " ·",
+        " Context",
+        " 23%",
+        " used",
+        " ·",
+        " weekly",
+        " 43%",
+        " left",
+    ];
+    for width in 60..=120 {
+        let mut row = String::new();
+        let mut rows = Vec::new();
+        for piece in pieces {
+            // All scalars here occupy one column. Each row has a two-column indent.
+            if row.chars().count() + piece.chars().count() > width - 4 {
+                rows.push(row);
+                row = piece.trim_start().to_owned();
+            } else {
+                row.push_str(piece);
+            }
+        }
+        rows.push(row);
+        let status = rows.join("\n  ");
+        let footer = format!("  {status}\n  ? for shortcuts");
+        assert_eq!(
+            quiet(&codex_at_width("", &footer, width)),
+            Ok(()),
+            "width {width}: {status}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_claude_status_needs_both_directory_spaces_at_every_width() {
+    use crate::event_text::{terminal_cell_width, terminal_cells};
+
+    // At 80 columns the indented row including the ellipsis ends at 78.
+    // Extrapolate that margin to other widths; only 80 was measured cut.
+    let opening = "  🧠 Sonnet 5.5 (xhigh)  📁 sample-project-working-directory  ";
+    let status = format!("{opening}🌿 fix-a/b  ctx 4%  $1.20  cache warm  5h 3%  7d 60%");
+    for width in 60..=120 {
+        let mut shown = status.clone();
+        if terminal_cells(&status) > width - 2 {
+            let mut left = width - 3;
+            shown.clear();
+            for ch in status.chars() {
+                let cells = terminal_cell_width(ch);
+                if cells > left {
+                    break;
+                }
+                shown.push(ch);
+                left -= cells;
+            }
+            shown.push('…');
+        }
+        let below = format!("{shown}\n  {MODE}");
+        let found = why(quiet(&claude_at_width(&below, width)));
+        // Only the two required cells and their separator decide the answer.
+        let expected = if shown.starts_with(opening) {
+            None
+        } else {
+            Some(Refusal::Footer)
+        };
+        assert_eq!(found, expected, "width {width}: {shown}");
     }
 }
 
