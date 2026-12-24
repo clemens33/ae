@@ -409,17 +409,17 @@ fn read(dir: &Path, session: &str, now: Timestamp) -> Result<Read, String> {
     })
 }
 
-/// How the colead reads to the idle rule: a dead pane, or the declaration and
-/// the frame the watchdog's charter turn also asks for.
+/// A live colead needs the charter's declaration and frame checks plus a
+/// separate check for background work before an implicit drop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Idle {
     /// No pane to interrupt: the session is stopped, no pane holds the slot,
     /// or the pane is a dead one tmux holds on screen. Dropping the rows takes
     /// nothing from anyone.
     NoPane,
-    /// The declaration of the current launch is `done` or `waiting-user` and
-    /// one fresh capture shows an empty composer and no running turn or
-    /// prompt.
+    /// The current launch declared `done` or `waiting-user`, the composer is
+    /// empty with no running turn or prompt, and a fresh capture shows no
+    /// running background work.
     Proven,
     /// Anything else, with the first reason it does not hold.
     Unproven(&'static str),
@@ -459,15 +459,13 @@ fn newest_declaration(events: Vec<Event>, key: SessionKey<'_>, name: &str) -> Op
     })
 }
 
-/// Why the background work of a colead running `tool` keeps its pane from an
-/// implicit drop, judged on `capture`, the PLAIN rows of one capture of the
-/// pane: it runs, or without a capture ae cannot read whether it does.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the idle rule does not ask it yet")
-)]
-fn background_gap(_capture: Option<&str>, _tool: crate::tool::ToolKind) -> Option<&'static str> {
-    None
+/// Why the plain rows of the colead's pane do not rule out background work.
+fn background_gap(capture: Option<&str>, tool: crate::tool::ToolKind) -> Option<&'static str> {
+    let Some(rows) = capture else {
+        return Some("ae cannot read its pane to check for background work");
+    };
+    crate::harness_state::background_work(rows, tool)
+        .map(|_| "its background work is still running")
 }
 
 /// The idle reading of the colead in `dir`'s session.
@@ -499,17 +497,20 @@ fn idle_of(dir: &Path, session: &str, read: &Read) -> Idle {
         return Idle::Unproven(why);
     }
     let binary = meta_value(dir, &format!("agent_bin.{SLOT}")).unwrap_or_default();
-    if crate::watchdog_daemon::pane_frame_is_idle(
+    if !crate::watchdog_daemon::pane_frame_is_idle(
         dir,
         &read.facts.session,
         &read.facts.server,
         (SLOT, &seen.name, &pane.id),
         &binary,
     ) {
-        Idle::Proven
-    } else {
-        Idle::Unproven("its composer is not shown empty, or its frame cannot be read")
+        return Idle::Unproven("its composer is not shown empty, or its frame cannot be read");
     }
+    // A shell can appear after the idle frame, even under the delivery lock.
+    let capture =
+        transport::capture_screen(&read.facts.server, &pane.id, crate::tmux::Styling::Plain);
+    let tool = crate::tool::ToolKind::from_binary_name(&binary);
+    background_gap(capture.as_deref(), tool).map_or(Idle::Proven, Idle::Unproven)
 }
 
 /// One `key=value` row of the session meta, or `None`.
