@@ -108,9 +108,10 @@ pub enum Sample {
         /// The frame hash.
         frame: String,
     },
-    /// A frame the model cannot read over the seat's own live composer, drawn
-    /// on the checked screen, with its hash: a seat that waits for input, not
-    /// one stuck on a dialog. Only a refusal cause opens on it.
+    /// A frame the model cannot read on a checked screen where the caller
+    /// proves the seat's own live composer drawn, busy, at rest or holding a
+    /// draft, with its hash: no dialog holds that screen. Only a refusal
+    /// cause opens on it.
     Drawn {
         /// The running start.
         start: Start,
