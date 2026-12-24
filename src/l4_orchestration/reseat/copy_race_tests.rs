@@ -52,9 +52,9 @@ fn a_copy_that_appears_right_before_the_kill_refuses_once_with_nothing_stopped()
     // A strict record full of other launches has no room for the copy: the
     // running tool is the one proof of it, so nothing is stopped.
     let marker = crate::run::must_resume_marker(&dir, "main");
-    let full: String = (0..6)
-        .map(|at| format!("{OLD} eeeeeeee-eeee-4eee-8eee-{at:012}\n"))
-        .collect();
+    let full = (0..6).fold(String::new(), |held, at| {
+        held + &format!("{OLD} eeeeeeee-eeee-4eee-8eee-{at:012}\n")
+    });
     crate::store::publish_private(&marker, full.as_bytes()).expect("a full record");
     let (said, asked) = stop(&locked);
     assert!(

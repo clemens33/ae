@@ -152,7 +152,7 @@ impl Seat {
 fn pane<'a>(tmux: &'a Tmux, home: &std::path::Path, work: &std::path::Path) -> Pane<'a> {
     Pane {
         server: &tmux.server,
-        pane: &tmux.pane,
+        at: &tmux.pane,
         owner: ("current", "lead"),
         binary: "claude",
         store: home.to_owned(),

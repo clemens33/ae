@@ -258,7 +258,7 @@ fn guarded(seat: &Seat<'_>, id: &str) -> Option<Vec<u8>> {
         let others = before
             .split_inclusive(|byte| *byte == b'\n')
             .filter(|row| !row.trim_ascii_end().ends_with(mine.as_bytes()));
-        let mut kept = others.flatten().copied().collect();
+        let mut kept: Vec<u8> = others.flatten().copied().collect();
         if with_line(&before, &old) == before {
             kept = with_line(&kept, &old);
         }
@@ -323,7 +323,6 @@ fn birth(pid: u32) -> Option<i64> {
     crate::procs::utc_birth(&printed)
 }
 
-/// `pid:[<number>]` on Linux.
 fn pid_namespace(pid: u32) -> Option<String> {
     let link = std::fs::read_link(format!("/proc/{pid}/ns/pid")).ok()?;
     link.into_os_string().into_string().ok()
@@ -339,7 +338,7 @@ fn process_record(store: &Path, pid: u32) -> Option<Vec<u8>> {
 
 struct Pane<'a> {
     server: &'a ServerId,
-    pane: &'a str,
+    at: &'a str,
     /// The session and the agent the pane must still say it belongs to.
     owner: (&'a str, &'a str),
     binary: &'a str,
@@ -349,11 +348,11 @@ struct Pane<'a> {
 
 impl World for Pane<'_> {
     fn process(&self) -> Option<Process> {
-        let owner = crate::transport::observe_pane_owner(self.server, self.pane)?;
+        let owner = crate::transport::observe_pane_owner(self.server, self.at)?;
         if (owner.session.as_str(), owner.agent.as_str()) != self.owner {
             return None;
         }
-        let root = crate::transport::observe_pane_probe(self.server, self.pane)?.pid?;
+        let root = crate::transport::observe_pane_probe(self.server, self.at)?.pid?;
         let pid = crate::procs::outer_tool(&crate::procs::snapshot()?, root, self.binary).ok()?;
         let born = birth(pid)?;
         Some(Process { pid, born })
@@ -458,7 +457,7 @@ fn in_pane<T>(
     let session = std::str::from_utf8(crate::meta::sole_value(&meta, "session")?).ok()?;
     let world = Pane {
         server,
-        pane,
+        at: pane,
         owner: (session, seat.agent),
         binary,
         store: PathBuf::from(store.strip_prefix("implicit:").unwrap_or(store)),
@@ -516,6 +515,7 @@ pub(crate) mod pane_spec;
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
-    reason = "the fixture writes and reads its own scratch files"
+    clippy::similar_names,
+    reason = "the frozen fixture writes and reads its own scratch files"
 )]
 mod tests;

@@ -725,8 +725,7 @@ pub(crate) fn opened(
     Some(last)
 }
 
-/// `word`, what became of a conversation, with what ae saw the tool open: the
-/// one place that spells a missing check and another conversation.
+/// `word`, what became of a conversation, with what ae saw the tool open.
 pub(crate) fn spoken(word: &str, opened: Option<&Opened>) -> String {
     match opened {
         None | Some(Opened::Expected) => word.to_owned(),

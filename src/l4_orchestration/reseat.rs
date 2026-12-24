@@ -4431,7 +4431,8 @@ fn consent(
 /// post-launch capture, the last identity check and the exit rule.
 #[allow(
     clippy::too_many_arguments,
-    reason = "the frozen helper's inputs, spelled out rather than bundled"
+    clippy::too_many_lines,
+    reason = "the frozen helper's inputs and order, spelled out rather than bundled"
 )]
 fn finish(
     dir: &Path,
