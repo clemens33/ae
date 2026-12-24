@@ -462,6 +462,14 @@ a quoted turn would be KEYSTROKES in the successor's pane. The pin that keeps
 that honest poisons every input field and reads the whole rendered document
 back looking for any control character but a newline.
 
+Section 5 carries the stored text of each open request, and that file is hostile
+input too. The record only says that there is one: the pack opens the name ae
+gives that request's body, in this session's own real `messages/` directory,
+follows no link and reads no more than the chat's body cap. A file that fails
+any of this is reported as missing or unreadable, and the request keeps its
+summary, header and reply command. A request that recorded no file (`assign`)
+keeps its summary and claims no missing file.
+
 ONE field is proven rather than cleaned: a request id, which the pack also
 prints into a `reply` command, so a cleaned one would name a request that does
 not exist. `seatpack::minted_requests` drops a row failing
@@ -479,9 +487,9 @@ re-runs `requests --verify <id>` before it acts on one. A word that fails the pr
 appears, not even marked. A readable store with nothing in force prints
 `owner answers: none`; one that cannot be read strictly, or a session without a usable
 `session_id`, prints `owner answers: unknown (<reason>)`, and `none` never stands for
-either. When the pack is still over its 24 KB target after the stale titles, the closed
-requests and the memo bodies, `[clip 5/owner-answers]` takes the rows, before the hard cap
-and with identity and goal intact. The `none` and `unknown` lines are never clipped.
+either. When the pack is still over its 24 KiB target after the closed requests and the memo
+bodies, `[clip 5/owner-answers]` takes the rows, before the hard cap and with identity and
+goal intact. The `none` and `unknown` lines are never clipped.
 
 A predecessor list is where a record is lost QUIETLY: `meta::prior_with` restarts
 from the new id alone when the row is damaged or over cap, so a row the 2->3

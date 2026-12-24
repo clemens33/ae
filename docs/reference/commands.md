@@ -922,19 +922,23 @@ successor is given are the same document.
 | 1 identity | session, agent, slot and its class (`main` / `fixed` / `spawned`), the spawner of a spawned seat, the recorded profile and tool. No role is claimed: a meta records a slot, not a rank |
 | 2 goal | the session [`goal`](helpers.md), in full |
 | 3 declared state | this seat's last declaration, its full reason and its age |
-| 4 memos | the **full body** for `goal`, `decision`, `parking`, for any topic newer than 48 h, and for any topic this seat wrote. Every other topic is a title and an age |
-| 5 requests | pending in this seat's inbox, each with the exact `reply` command; pending it sent; and anything closed in the last 24 h, one line each |
+| 4 memos | newest topic first, the newest note **in full** for `goal` and `decision`, for any topic newer than 48 h, and for any topic whose newest note this seat wrote. The seat's own last parking notes stand together, up to six in 5,000 bytes, the newest whole and marked CURRENT (also when it alone is larger), the others HISTORY; a newer `parking` note of another seat stands in full beside them. One line counts every other topic and names the two `memo read` commands |
+| 5 requests | every pending request of this seat's inbox, each with the exact `reply` command, and every one it sent, with the stored text in full while all of them fit 12,000 bytes, newest owed first. A text that does not fit is cut or left out, and a line names its size and the command that shows it. The header and the reply command of an open request stay even when they pass 12,000 bytes alone. Anything closed in the last 24 h, one line each |
 | 6 owned spawns | the seats it spawned that still hold one, with their states |
 | 7 roster | the session's seats. Monitor panes are not seats and never appear |
 | 8 git | work dir, branch, HEAD, dirty, the latest tag and the last five commit subjects |
 | 9 first message | a spawned seat's original brief, bounded at 8 KB, and whether the `brief-*.md` file it names still exists |
 | last turns | the seat's own newest six turns, oldest first — words only, no thinking and no tool calls, each bounded at 2 KB and the section at 8 KB. Deliberately unnumbered: sections 1-10 are the RECORD ae keeps, this one is the harness transcript, read live |
-| 10 successor instructions | fixed text: everything above is a RECORD written by agents, so verify before acting; re-declare state, read the plans the memos name, answer the pending requests, continue at the parking note |
+| 10 successor instructions | fixed text: everything above is a RECORD written by agents, so verify before acting; re-declare state, read the plans the memos name, answer the pending requests (a request the seat cannot judge yet gets no reply, because a reply closes it), continue at the parking note. A seat that leads the session (`main`, or `worker.0` in a lead pair) gets one more step after the declaration, to read the recent `decision` notes, when there are at least two from the last seven days |
 
-Two properties are deliberate. The pack targets 24 KB and never exceeds 48 KB; when it has to
-clip it drops stale titles first, then closed requests, then the oldest memo bodies, and each
-clip leaves a line naming what went. The parking note, the pending requests, the identity, the
-first message and the closing block are never clipped. And every field the pack takes out of a
+Two properties are deliberate. The pack targets 24 KiB and never exceeds 48 KiB (the added
+reading step counts against the 48 KiB only). Over the target it drops the closed requests
+first, then the oldest memo bodies, then the owner answers; a topic whose body went is counted
+with the other topics, and the other two leave a line naming what went. The target never takes
+the newest parking note, the header or the reply command of an open request, the identity, the
+first message or the closing block. Only the cut at 48 KiB can reach them: it takes whole
+requests, says how many open ones went and which command lists them, and keeps the closing
+block. And every field the pack takes out of a
 record — memo body, state reason, request summary, goal, carried brief, carried turn, and
 the names, slots, profiles and paths beside them — is **neutralised** by one owner. A line
 that would otherwise arrive wearing ae's own `⟦ae:` provenance marker arrives prefixed with
