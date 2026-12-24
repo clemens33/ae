@@ -4591,7 +4591,12 @@ mod tests {
                 BRIDGED.to_owned(),
             ),
             ("unplaced slot", solo, "bogus", BRIDGED.to_owned()),
-            ("orchestrator", record, "main", format!("{teams} {REFRESH} {DIALOG}")),
+            (
+                "orchestrator",
+                record,
+                "main",
+                format!("{teams} {REFRESH} {DIALOG}"),
+            ),
         ]
     }
 
