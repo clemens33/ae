@@ -4099,6 +4099,31 @@ mod tests {
         assert!(summary.len() <= 200, "{}", summary.len());
     }
 
+    #[test]
+    fn startverify_automatic_hold_journals_the_observed_reason() {
+        for (line, saw_consent) in [
+            (
+                "stopped at the account-consent dialog: scout (pane %1); answer it in pane %1",
+                true,
+            ),
+            ("unverified start: scout (pane %1); look at the pane", false),
+        ] {
+            let err = format!("note: successor launch submitted\n{line}\n");
+            let (action, reference, summary) = outcome(Ended::Held, KEY, "a", "b", &err);
+            assert_eq!(action, "auto-reseat-failed");
+            assert_eq!(reference, KEY);
+            assert!(
+                summary.contains(line),
+                "held start lost its reason: {summary}"
+            );
+            assert_eq!(
+                summary.contains(crate::seat_relaunch::CONSENT_STOP),
+                saw_consent,
+                "the journal must name a dialog only when ae saw one: {summary}"
+            );
+        }
+    }
+
     /// A message long enough to clip keeps the class the refusing site named
     /// at its head, in every record and in the notice built from it, for every
     /// class a reseat can end with.
