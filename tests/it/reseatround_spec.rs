@@ -545,7 +545,7 @@ fn equal_files_target_only_files_and_target_memory_are_untouched_without_new_rec
 
 fn assert_base_receipts(rig: &Rig, pane: &str, out: &str, err: &str, memory: bool) {
     let expected = format!(
-        "carried conversation {ID} from {} to {}{}\nreseated scout (pane {pane}, slot spawned.0) to fake-claude-b, carried\n",
+        "copied the files of conversation {ID} from {} to {}{}\nreseated scout (pane {pane}, slot spawned.0) to fake-claude-b, carried, ae could not check which conversation it opened\n",
         account(rig, "a").display(),
         account(rig, "b").display(),
         if memory {
@@ -760,7 +760,7 @@ fn assert_seeded_drift(rig: &Rig, pane: &str, out: &str, err: &str) {
         "R4 changed archive decision abandons carry loudly: {err}"
     );
     assert!(
-        !out.contains("carried conversation") && !out.contains("archiv"),
+        !out.contains("copied the files of conversation") && !out.contains("archiv"),
         "R4 no false carry/archive receipt: {out}"
     );
     assert_ne!(

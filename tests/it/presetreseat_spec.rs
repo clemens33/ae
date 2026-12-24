@@ -280,7 +280,7 @@ fn presetreseat_same_profile_other_account_carries_then_bare_same_profile_return
     let pane = start(&rig, "preset", None, "claude");
     history(&rig, "a");
     let out = must_move(&rig, "preset@alt");
-    assert!(out.contains("carried conversation"), "{out}");
+    assert!(out.contains("copied the files of conversation"), "{out}");
     assert_identity(&rig, Some("alt"), "b");
     assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
     assert_eq!(rig.meta_row("capture_floor.spawned.0"), "100");
@@ -301,7 +301,7 @@ fn presetreseat_same_profile_other_account_carries_then_bare_same_profile_return
 
     // P2 named exception: bare same-profile clears a usable recorded client.
     let out = must_move(&rig, "preset");
-    assert!(out.contains("carried conversation"), "{out}");
+    assert!(out.contains("copied the files of conversation"), "{out}");
     assert_identity(&rig, None, "a");
     assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
     assert!(

@@ -179,7 +179,10 @@ fn a_running_seats_stop_record_says_nothing_about_the_conversation_it_carries() 
         "out={out} err={err}\nframe was:\n{}",
         rig.capture(&pane)
     );
-    assert!(out.contains("carried conversation"), "it carried: {out}");
+    assert!(
+        out.contains("copied the files of conversation"),
+        "it carried: {out}"
+    );
     let events = rig.events();
     // THE STOP HAPPENED, and is on the record — this pin is worth nothing if
     // the seat was never running in the first place.
@@ -217,7 +220,7 @@ fn a_move_between_two_accounts_of_one_tool_carries_the_whole_conversation() {
     // RULING 1: the crossing is named exactly once, and it names both accounts.
     let crossings: Vec<&str> = out
         .lines()
-        .filter(|line| line.contains("carried conversation"))
+        .filter(|line| line.contains("copied the files of conversation"))
         .collect();
     assert_eq!(crossings.len(), 1, "one crossing line, got {out}");
     assert!(
@@ -338,7 +341,10 @@ fn a_work_dir_with_dots_carries_its_conversation_at_the_key_claude_spells() {
     let (code, out, err) = reseat(&rig, "fake-claude-b");
 
     assert_eq!(code, Some(0), "out={out} err={err}");
-    assert!(out.contains("carried conversation"), "it carried: {out}");
+    assert!(
+        out.contains("copied the files of conversation"),
+        "it carried: {out}"
+    );
     let landed = account(&rig, "b")
         .join("projects")
         .join(&key)
@@ -1120,7 +1126,7 @@ fn runparsed_a_clear_failure_says_the_carried_copy_is_inert_and_the_marker_is_ba
 
     assert_eq!(code, Some(1), "out={out} err={err}");
     assert!(
-        out.starts_with(&format!("carried conversation {ID} from ")),
+        out.starts_with(&format!("copied the files of conversation {ID} from ")),
         "{out}"
     );
     assert!(err.ends_with("— the seat was not moved and 'scout' still records profile 'fake-claude-a'. Its start marker is back; the copy already in the other account is inert, since no record names it.\n"), "{err}");
@@ -2623,7 +2629,10 @@ fn consent2354_waits_for_a_dialog_until_the_composer_is_steady() {
             assert_eq!(frames, ["splash", "splash", "idle-a", "idle-b", "dialog"]);
         } else {
             assert_eq!(result.0, Some(0), "{result:?}");
-            assert!(result.1.contains("carried conversation"), "{result:?}");
+            assert!(
+                result.1.contains("copied the files of conversation"),
+                "{result:?}"
+            );
             assert_eq!(
                 frames,
                 ["idle-a", "idle-a"],
