@@ -306,7 +306,11 @@ A page shows at most its line cap of them, and the rest stay owed to the next pu
 seat whose checked screen the delivery grammar proves to draw its live composer, whole or clipped
 by a long draft (`deliver::region::composer_drawn`, `clipped`), busy or not, the streak of unknown
 readings and the declared bound open nothing, and that proof closes an open episode of those two
-causes on the same start (`recovered`). A refusal cause still opens there and stands. ae sends
+causes on the same start (`recovered`). A refusal cause still opens there and stands. The
+streak counts on Claude seats only (`ToolKind::unknown_streak_counts`): a Codex composer that holds
+a healthy draft can read unknown on the plain capture and no plain reader proves it, so a Codex
+streak can falsely report a draft held for three readings. A Codex seat still opens on the bound
+and on a refusal. ae sends
 no key to that pane and has no answer route for it yet. The orchestrator reads the DIALOG STUCK rule in the
 `OPERATING RULES` section of its launch text (`src/l3_services/render.rs`): inspect the seat
 with `peek`, hand it to the owner, never type or press anything in its pane. The orchestrator seat cannot hear its
