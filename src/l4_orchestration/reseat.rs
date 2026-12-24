@@ -4871,6 +4871,48 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_stands_clear_only_outside_the_pane_it_ends() {
+        use crate::procs::Proc;
+        let me = std::process::id();
+        let table = |parent| {
+            [(10, 1), (me, parent)].map(|(pid, ppid)| Proc {
+                pid,
+                ppid,
+                comm: "x".to_owned(),
+            })
+        };
+        assert_eq!(super::stands_clear(Some(10), Some(&table(1))), Ok(()));
+        for (pane, rows, why) in [
+            (Some(10), Some(table(10)), "under the seat's own pane"),
+            (None, Some(table(1)), "cannot prove"),
+            (Some(10), None, "cannot prove"),
+        ] {
+            let refused = super::stands_clear(pane, rows.as_ref().map(<[Proc; 2]>::as_slice));
+            assert!(refused.is_err_and(|said| said.contains(why)), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_leads_to_another_session_is_no_target() {
+        let resolve = |session: &str| {
+            let found = crate::tracked::Resolved {
+                pane: "%7".to_owned(),
+                agent: "lead".to_owned(),
+                slot: "main".to_owned(),
+                session: session.to_owned(),
+            };
+            crate::tracked::set_test_resolve(found, crate::inventory::ServerId::Ambient);
+            super::resolve(Path::new("/nonexistent"), "lead", "s").map(|target| target.pane)
+        };
+        // A pane without a session stamp is judged by its other stamps.
+        for session in ["s", ""] {
+            assert_eq!(resolve(session), Ok("%7".to_owned()), "{session:?}");
+        }
+        let refused = resolve("other").expect_err("another session");
+        assert!(refused.contains("is on session 'other'"), "{refused}");
+    }
+
+    #[test]
     fn a_timed_out_stop_tells_a_human_which_of_the_two_states_the_pane_is_in() {
         use crate::tmux::ObservedPaneProbe;
         let probe = |command: &str| ObservedPaneProbe {

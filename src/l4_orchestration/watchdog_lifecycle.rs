@@ -1209,6 +1209,31 @@ mod tests {
     }
 
     #[test]
+    fn what_the_panes_and_the_files_say_of_a_watchdog_reaches_a_refresh() {
+        let rig = crate::transport::quietwd_spec::Rig::new("turnlock");
+        let dir = rig.path("meta");
+        std::fs::create_dir(&dir).expect("a session directory");
+        let known = || super::knows_turn_lock(&rig.server, "current", &dir);
+        let refused = |why: &str| {
+            let said = known().expect_err(why);
+            assert!(said.contains(why), "{said}");
+        };
+        let stamp = |agent: &str| {
+            rig.must(&["set-option", "-p", "-t", &rig.pane, "@ae_agent", agent]);
+        };
+        assert_eq!(known(), Ok(None), "the pane of a seat is no watchdog");
+        let old = dir.join(".shepherd.pid");
+        std::fs::write(&old, "1\n").expect("an old registration");
+        refused("runs an older ae");
+        std::fs::remove_file(&old).expect("the registration");
+        assert_eq!(known(), Ok(None));
+        stamp("_shepherd");
+        refused("runs an older ae");
+        stamp("_watchdog");
+        refused("is not the registered one");
+    }
+
+    #[test]
     fn a_helper_of_another_core_can_still_start_an_older_watchdog() {
         use super::{HELPER, TurnLockGap, opens_core};
         let dir = std::env::temp_dir().join(format!("ae-latestart-{}", std::process::id()));

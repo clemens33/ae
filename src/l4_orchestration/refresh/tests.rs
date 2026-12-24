@@ -43,3 +43,24 @@ fn the_verb_takes_one_session_one_seat_and_one_uuid() {
         assert_eq!(parse(&words(tail)), None, "{tail:?}");
     }
 }
+
+#[test]
+fn a_seat_is_refused_and_every_pane_that_is_no_seat_is_the_human() {
+    let root = std::env::temp_dir().join("ae-refresh-no-such-root");
+    let actor = |seen: Seen| match caller(&root, seen) {
+        Ok(caller) => Ok(caller.actor()),
+        Err(refused) => Err(refused.why),
+    };
+    let pane = |slot: Option<&str>| {
+        let viewer = ObservedViewer {
+            slot: slot.map(str::to_owned),
+            ..ObservedViewer::default()
+        };
+        actor(Ok(Some((viewer, ServerId::Ambient))))
+    };
+    assert_eq!(actor(Ok(None)), Ok("human"), "outside tmux");
+    assert_eq!(pane(None), Ok("human"));
+    assert_eq!(pane(Some("")), Ok("human"));
+    assert_eq!(pane(Some("main")), Err(Refusal::Caller));
+    assert_eq!(actor(Err("no answer")), Err(Refusal::Caller));
+}
