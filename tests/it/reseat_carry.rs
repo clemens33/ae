@@ -1168,6 +1168,52 @@ sub paint_consent {
         if $frame =~ /^  This session belongs to another organization\r?$/m;
     drawn($witness);
 }
+# The external tool reports its own birth. Never consult a login or a vendor home.
+require Cwd;
+my ($resume) = map { $ARGV[$_+1] } grep { $ARGV[$_] eq '--resume' } 0..$#ARGV;
+die 'resume id' unless defined $resume && $resume =~ /^[a-f0-9-]{36}$/;
+my $scenario = -e "$root/fork-scenario" ? read_raw("$root/fork-scenario") : 'move';
+my $home = "$root/home-b";
+die 'private store' unless -d $home;
+my $project = "$home/projects/__KEY__";
+my $child_id = '__CHILD__';
+my $record = "$home/sessions/$$.json";
+my ($domain, $born);
+if ($^O eq 'linux') {
+    my $stat = read_raw("/proc/$$/stat");
+    $stat =~ s/^.*\) // or die 'stat comm';
+    $born = (split / /, $stat)[19];
+    $domain = 'linux::' . (readlink("/proc/$$/ns/pid") or die 'pid namespace');
+    $born++ if $scenario eq 'wrong-start';
+} else {
+    local $ENV{TZ} = 'UTC0';
+    local $ENV{LC_ALL} = 'C';
+    $domain = 'darwin';
+    $born = `/bin/ps -p $$ -o lstart=`;
+    $born =~ s/^\s+|\s+$//g;
+    die 'birth' unless length $born;
+    $born = 'Sat Jan  1 00:00:00 2000' if $scenario eq 'wrong-start';
+}
+my $cwd = Cwd::getcwd();
+$cwd =~ s/(["\\])/\\$1/g;
+sub fork_publish {
+    my ($id) = @_;
+    open(my $tmp, '>:raw', "$record.tmp") or die 'scratch process';
+    print $tmp qq|{"pid":$$,"procStart":"$born","pidDomain":"$domain","kind":"interactive","cwd":"$cwd","sessionId":"$id"}\n|;
+    close($tmp) or die 'finish record';
+    rename("$record.tmp", $record) or die 'publish record';
+}
+sub fork_finish {
+    return unless $scenario eq 'move' || $scenario eq 'lost' || $scenario eq 'human';
+    open(my $new, '>:raw', "$project/$child_id.jsonl") or die 'scratch leaf';
+    print $new qq|{"type":"user","sessionId":"$child_id","forkedFrom":{"sessionId":"$resume","messageUuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}}\n|;
+    close($new) or die 'finish leaf';
+    if ($scenario eq 'lost') { unlink $record or die 'lost record'; }
+    else { fork_publish($child_id); }
+}
+mkdir "$home/sessions" unless -d "$home/sessions";
+fork_publish($scenario eq 'foreign' ? 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' : $resume)
+    unless $scenario eq 'missing';
 my @rows = split(/\n/, read_raw("$root/consent-frame"), -1);
 my @options = grep { $rows[$_] =~ /^(?:    |  $glyph )(?:Exit Claude Code|Change login|Copy to |Continue, and don't ask again for )/ } 0..$#rows;
 my ($selection) = grep { $rows[$options[$_]] =~ /^  $glyph / } 0..$#options;
@@ -1198,6 +1244,7 @@ my $phase = 0;
 my $pending = '';
 my $answered = 0;
 while (1) {
+    last if -e "$root/__EXIT__";
     my $ready = ''; vec($ready, fileno(STDIN), 1) = 1;
     if (select($ready, undef, undef, 0.05) > 0) {
         last unless sysread(STDIN, my $chunk, 4096);
@@ -1231,6 +1278,7 @@ while (1) {
                     if ($phase == 2 && $mode eq 'org-second') {
                         $phase = 0;
                         $answered = 1;
+                        fork_finish();
                         paint_consent(read_raw("$root/consent-idle"), 'done');
                     }
                     next;
@@ -1301,11 +1349,19 @@ while (1) {
                     }
                     open(my $newmeta, '>:raw', $meta) or die; print $newmeta $changed; close($newmeta);
                 }
+                fork_finish();
                 paint_consent(read_raw("$root/consent-idle"), 'done');
                 next;
             }
             substr($pending, 0, 1, '');
         }
+    }
+    # A key press by the owner is external to ae. It changes no fake stdin log.
+    if ($scenario eq 'human' && -e "$root/human-enter") {
+        unlink "$root/human-enter" or die 'manual Enter';
+        fork_finish();
+        $answered = 1;
+        paint_consent(read_raw("$root/consent-idle"), 'done');
     }
     if (-e "$root/consent-start-frame") {
         my $stage = read_raw("$root/consent-start-frame");
@@ -1347,6 +1403,8 @@ fn consent_on_resume_frame(rig: &Rig, frame: &str, mode: &str) -> PathBuf {
         CONSENT_PLAYBACK
             .replace("__ROOT__", &rig.scratch.display().to_string())
             .replace("__MODE__", mode)
+            .replace("__CHILD__", FORK_CHILD)
+            .replace("__KEY__", &ae::carry::project_key(&work_dir(rig)))
             .replace(
                 "__JOURNAL__",
                 &rig.dir.join("events.jsonl").display().to_string(),
@@ -1632,7 +1690,13 @@ pub(super) fn assert_authorized_copy(
     );
     assert!(!shown.contains("This session belongs to another account"));
     assert_eq!(rig.meta_row(&format!("profile.{slot}")), "fake-claude-b");
-    assert_eq!(rig.meta_row(&format!("harness_session.{slot}")), id);
+    assert_eq!(rig.meta_row(&format!("harness_session.{slot}")), FORK_CHILD);
+    assert_eq!(
+        rig.meta_row(&format!("harness_session_prior.{slot}"))
+            .split(',')
+            .next_back(),
+        Some(format!("claude:{id}").as_str())
+    );
     assert_eq!(
         rig.meta_row(&format!("config_home.{slot}")),
         account(rig, "b").display().to_string(),
@@ -2833,4 +2897,268 @@ fn consent2354_unsafe_input_or_reservation_failure_sends_no_key() {
         assert_consent_receipt_empty(&receipt);
         assert!(rig.capture(&pane).contains("❯ Exit Claude Code"));
     }
+}
+
+const FORK_CHILD: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+fn fork_dialog(rig: &Rig, mode: &str) -> PathBuf {
+    write(&rig.scratch.join("fork-scenario"), mode.as_bytes());
+    orgform_resume(
+        rig,
+        SECOND_ACCOUNT,
+        BACK_ACCOUNT,
+        CONTINUE_ACCOUNT,
+        READY_ACCOUNT,
+    )
+}
+
+#[test]
+fn forkid_a_missing_reused_or_foreign_process_record_gets_no_reservation_and_no_key() {
+    for mode in ["missing", "wrong-start", "foreign"] {
+        let rig = Rig::new(mode);
+        let pane = dead_seat(&rig);
+        let receipt = fork_dialog(&rig, mode);
+        let result = reseat(&rig, "fake-claude-b");
+        let text = assert_copy_held(&rig, &pane, &receipt, &result);
+        assert!(
+            text.contains("ae cannot read which conversation the tool works in"),
+            "{text}"
+        );
+        assert_consent_receipt_empty(&receipt);
+        assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+        let events = rig.events();
+        for action in [
+            "account-copy-reserved",
+            "account-copy-key",
+            "account-copy",
+            "session-id-replaced",
+        ] {
+            assert!(
+                !events.contains(&format!(r#""action":"{action}""#)),
+                "{mode}: {events}"
+            );
+        }
+    }
+}
+
+fn assert_fork_recorded(rig: &Rig, launch: &str) {
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), FORK_CHILD);
+    assert_eq!(
+        rig.meta_row("harness_session_prior.spawned.0"),
+        format!("claude:{ID}")
+    );
+    let held = std::fs::read_to_string(rig.dir.join("must_resume.spawned.0")).unwrap_or_default();
+    let line = format!("{FORK_CHILD} {launch}");
+    assert!(held.lines().any(|row| row == line), "{held}");
+    let log = rig.events();
+    let rows: Vec<_> = log
+        .lines()
+        .filter(|row| row.contains(r#""action":"session-id-replaced""#))
+        .collect();
+    assert_eq!(rows.len(), 1, "{log}");
+    assert!(
+        rows[0].contains(ID) && rows[0].contains(FORK_CHILD),
+        "{log}"
+    );
+}
+
+fn assert_next_resume(rig: &Rig, pane: &str, original: &str) {
+    assert!(rig.launched().contains(&format!("--resume {ID}")));
+    rig.kill_tools(pane);
+    write(&rig.scratch.join("claude.pl"), original.as_bytes());
+    write(&rig.scratch.join("launched"), b"");
+    let result = rig.run("_relaunch", &["scout"]);
+    let argv = rig.launched();
+    assert_eq!(result.0, Some(0), "{result:?} {argv}");
+    assert_child_argv(&argv);
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), FORK_CHILD);
+    assert!(
+        format!("{}\n{}", result.1, result.2)
+            .contains("ae could not check which conversation it opened"),
+        "{result:?}"
+    );
+}
+
+#[test]
+#[allow(
+    clippy::expect_used,
+    reason = "a missing private fake is a fixture failure"
+)]
+fn forkid_after_both_answers_the_next_launch_resumes_the_recorded_copy() {
+    let rig = Rig::new("forkboth");
+    let pane = dead_seat(&rig);
+    let original = std::fs::read_to_string(rig.scratch.join("claude.pl")).expect("private fake");
+    let receipt = fork_dialog(&rig, "move");
+    let result = reseat(&rig, "fake-claude-b");
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert_eq!(consent_wire(&receipt), b"\r\x1b[A\r");
+    assert_fork_recorded(&rig, &rig.meta_row("launch_id.spawned.0"));
+    let report = format!("{}\n{}", result.1, result.2);
+    assert!(
+        report.contains("conversation copied")
+            && report.contains(&format!("goes on as its copy {FORK_CHILD}")),
+        "{report}"
+    );
+    let journal = rig.events();
+    assert!(
+        journal
+            .lines()
+            .any(|row| row.contains(r#""action":"account-copy""#) && row.contains(FORK_CHILD)),
+        "{journal}"
+    );
+    assert_eq!(
+        journal
+            .matches(r#""action":"account-copy-reserved""#)
+            .count(),
+        1
+    );
+    assert_eq!(journal.matches(r#""action":"account-copy""#).count(), 1);
+    assert!(!journal.contains("account-copy-failed"));
+    assert_next_resume(&rig, &pane, &original);
+}
+
+#[test]
+fn forkid_a_ready_composer_without_a_readable_result_is_not_a_success() {
+    let rig = Rig::new("forklost");
+    let pane = dead_seat(&rig);
+    let receipt = fork_dialog(&rig, "lost");
+    let result = reseat(&rig, "fake-claude-b");
+    assert_eq!(consent_wire(&receipt), b"\r\x1b[A\r");
+    assert_eq!(result.0, Some(3), "{result:?}");
+    assert!(rig.tool_pid(&pane, "claude").is_some());
+    let report = format!("{}\n{}", result.1, result.2);
+    assert!(
+        report.contains("ae could not record which conversation it opened"),
+        "{report}"
+    );
+    assert!(!report.contains("conversation copied"));
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+    let events = rig.events();
+    assert!(
+        events.contains("account-copy-reserved") && events.contains("account-copy-failed"),
+        "{events}"
+    );
+    assert!(!events.contains(r#""action":"account-copy""#));
+    assert!(!events.contains("session-id-replaced"));
+}
+
+#[test]
+#[allow(
+    clippy::expect_used,
+    reason = "the private playback and real daemon must both start"
+)]
+fn forkid_a_human_copy_reaches_the_next_launch_through_the_watchdog() {
+    let rig = Rig::new("forkhuman");
+    let (pane, original, receipt) = human_copy(&rig);
+    let channel = "fork-human";
+    let daemon = super::cli::ae()
+        .arg(ae::cli::WATCHDOG_RUN)
+        .arg(&rig.dir)
+        .args([
+            "--interval",
+            "1",
+            "--step-channel",
+            channel,
+            "--idle-nudge-secs",
+            "0",
+            "--tg-supervise-secs",
+            "0",
+        ])
+        .env("HOME", &rig.scratch)
+        .env("AE_HOME", &rig.scratch)
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env_remove("AE_SENDER_OVERRIDE")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(rig.scratch.join("watch.err")).expect("daemon log"))
+        .spawn()
+        .expect("private stepped watchdog");
+    let mut steps = super::watchdog_step::Stepper::new(&rig.sock, channel);
+    steps.ready();
+    assert_fork_recorded(&rig, &rig.meta_row("launch_id.spawned.0"));
+    steps.step();
+    assert_fork_recorded(&rig, &rig.meta_row("launch_id.spawned.0"));
+    assert!(!rig.events().contains("account-copy"));
+    assert_consent_receipt_empty(&receipt);
+    drop(steps);
+    drop(daemon);
+    assert_next_resume(&rig, &pane, &original);
+}
+
+fn assert_child_argv(argv: &str) {
+    let words: Vec<_> = argv.split_whitespace().collect();
+    assert!(
+        words
+            .windows(2)
+            .any(|pair| pair == ["--resume", FORK_CHILD]),
+        "{argv}"
+    );
+    assert!(!words.contains(&ID), "{argv}");
+}
+
+#[allow(clippy::expect_used, reason = "the private playback must exist")]
+fn human_copy(rig: &Rig) -> (String, String, PathBuf) {
+    let pane = dead_seat(rig);
+    let original = std::fs::read_to_string(rig.scratch.join("claude.pl")).expect("private fake");
+    consent_clients(rig, "", false);
+    write(&rig.scratch.join("fork-scenario"), b"human");
+    let receipt = consent_on_resume_frame(rig, SECOND_ACCOUNT, "normal");
+    let result = reseat(rig, "fake-claude-b");
+    assert_copy_held(rig, &pane, &receipt, &result);
+    assert_consent_receipt_empty(&receipt);
+    write(&rig.scratch.join("human-enter"), b"human chose Continue");
+    let screen = crate::support::observe(
+        |args| rig.tmux(args),
+        &["capture-pane", "-p", "-t", &pane],
+        std::time::Instant::now() + crate::support::SETUP_WAIT,
+        |screen| screen.contains("cache warm") || screen.contains(" ready (Branch) "),
+    );
+    assert!(
+        screen.contains("cache warm") || screen.contains(" ready (Branch) "),
+        "{screen}"
+    );
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+    (pane, original, receipt)
+}
+
+#[test]
+#[allow(
+    clippy::expect_used,
+    reason = "the journal rows and final receipt are required"
+)]
+fn forkid_without_a_watchdog_the_first_live_reseat_records_the_copy_before_the_stop() {
+    let rig = Rig::new("forkstop");
+    let (pane, original, receipt) = human_copy(&rig);
+    let launch = rig.meta_row("launch_id.spawned.0");
+    assert!(!launch.is_empty());
+    assert!(rig.tool_pid(&pane, "claude").is_some());
+    write(&rig.scratch.join("launched"), b"");
+    // Only the successor uses the plain playback. The running process
+    // keeps its dialog script, its pid and its published conversation.
+    write(&rig.scratch.join("claude.pl"), original.as_bytes());
+    let result = reseat(&rig, "fake-claude-a");
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert_child_argv(&rig.launched());
+    assert_eq!(rig.meta_row("profile.spawned.0"), "fake-claude-a");
+    assert_ne!(rig.meta_row("launch_id.spawned.0"), launch);
+    assert_fork_recorded(&rig, &launch);
+    let log = rig.events();
+    let replaced = log
+        .lines()
+        .position(|row| row.contains(r#""action":"session-id-replaced""#))
+        .expect("replacement row");
+    let stopped = log
+        .lines()
+        .position(|row| row.contains("stopped claude in place"))
+        .expect("stop row");
+    assert!(replaced < stopped, "{log}");
+    // The old tool is gone. Its receipt is final and cannot answer a drain.
+    assert!(
+        std::fs::read(receipt)
+            .expect("final key receipt")
+            .is_empty()
+    );
 }

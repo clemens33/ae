@@ -162,6 +162,9 @@ const CENSUS: [(&str, [usize; 6]); 27] = [
         "src/l4_orchestration/watchdog_lifecycle.rs",
         [2, 0, 0, 0, 0, 0],
     ),
+    // Reviewed (forkid): the private pane runs its own test binary as the
+    // external tool. The fake invokes no ae command.
+    ("src/l3_services/forkid/pane_spec.rs", [1, 0, 0, 0, 0, 0]),
     // Reviewed (reachseat): the live-cycle fixture copies its own test binary
     // as the pane's `claude` sleeper; it never runs ae, so no selection rides.
     (
