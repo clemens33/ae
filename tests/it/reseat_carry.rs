@@ -1471,6 +1471,9 @@ fn consent2354_automatic_move_closes_the_attempt_without_success_or_retry() {
     assert_consent_receipt_empty(&receipt);
 }
 
+#[path = "reseat_carry/startverify_spec.rs"]
+mod startverify_spec;
+
 const COPY_SOURCE: &str = "copy-source";
 const COPY_TARGET: &str = "copy-target";
 const COPY_PAIR: &str = "copy-source, copy-target";
@@ -2099,6 +2102,7 @@ sub startup_capture {
 }
 my $owned = grep { $_ eq "$root/sock" } @ARGV;
 my $ours = $owned && (grep { $_ eq $pane } @ARGV);
+__START_FAULT__
 if ($owned && -e "$root/consent-received" && -e "$root/copy-client-input" && (grep { $_ eq 'list-clients' } @ARGV)) {
     append('recent human input');
     print '/dev/fixture-input | __SESSION__ | ', $pane, ' | ', int(time()), "\n";
@@ -2144,11 +2148,28 @@ if ($ours && -e "$root/consent-received" && (grep { $_ eq 'send-keys' } @ARGV)) 
 exec {$real} $real, @ARGV; die 'tmux exec';
 "#;
 
+fn copy_trace_reseat(rig: &Rig, pane: &str, mode: &str) -> (Option<i32>, String, String) {
+    if mode != "normal" {
+        write(&rig.scratch.join(format!("copy-{mode}")), b"yes");
+    }
+    run_copy_trace(
+        rig,
+        pane,
+        "",
+        &["reseat", &rig.session, "scout", "--using", "fake-claude-b"],
+    )
+}
+
 #[allow(
     clippy::expect_used,
     reason = "fixture setup and observation failures must fail the test"
 )]
-fn copy_trace_reseat(rig: &Rig, pane: &str, mode: &str) -> (Option<i32>, String, String) {
+fn run_copy_trace(
+    rig: &Rig,
+    pane: &str,
+    start_fault: &str,
+    args: &[&str],
+) -> (Option<i32>, String, String) {
     use std::os::unix::fs::PermissionsExt as _;
     let seam = rig.scratch.join("copy-seam/tmux");
     let path = super::cli::shadowed_path();
@@ -2159,6 +2180,7 @@ fn copy_trace_reseat(rig: &Rig, pane: &str, mode: &str) -> (Option<i32>, String,
     write(
         &seam,
         COPY_TRACE_TMUX
+            .replace("__START_FAULT__", start_fault)
             .replace("__ROOT__", &rig.scratch.display().to_string())
             .replace("__PANE__", pane)
             .replace("__SESSION__", &rig.session)
@@ -2172,9 +2194,6 @@ fn copy_trace_reseat(rig: &Rig, pane: &str, mode: &str) -> (Option<i32>, String,
     std::fs::set_permissions(&seam, std::fs::Permissions::from_mode(0o755))
         .expect("tmux seam executable");
     crate::warm::script(&seam);
-    if mode != "normal" {
-        write(&rig.scratch.join(format!("copy-{mode}")), b"yes");
-    }
     let output = super::cli::ae()
         .env("TMUX", format!("{},0,0", rig.sock.display()))
         .env("TMUX_PANE", &rig.main_pane)
@@ -2184,7 +2203,7 @@ fn copy_trace_reseat(rig: &Rig, pane: &str, mode: &str) -> (Option<i32>, String,
             format!("{}:{path}", seam.parent().expect("seam dir").display()),
         )
         .env_remove("AE_SENDER_OVERRIDE")
-        .args(["reseat", &rig.session, "scout", "--using", "fake-claude-b"])
+        .args(args)
         .output()
         .expect("actual move with external capture witness");
     (
