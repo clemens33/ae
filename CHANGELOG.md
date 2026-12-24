@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.101] - 2026-12-24
+Release proof: hp whole receipt of 09e6bf5d81eae904c45111e9575d0c4e66e1d9f3
+- Pin the caller, the target, the stand and the watchdog that a refresh asks about
+- Pin what a refresh says of an ended tool and that it asks about the watchdog
+- Pin that an older watchdog forbids a refresh before anything is done
+- Freeze how a Claude status row that the pane cuts is read
+- Read a Claude status row that the pane cuts when a refresh asks whether the seat is at rest
+- Freeze where a Codex status line wraps and what both tools draw from 60 to 120 columns
+- Join a Codex status line that wraps after a hyphen of its branch or model
+- Pin what counts as the cost in a Claude status row
+- Start the pane of the shell test without a shell above its command
+
 ## [v2026.12.100] - 2026-12-24
 Release proof: hp whole receipt of 6c9357b5780b22c88d5aaa971f0efa03aa5fba99
 - Add acceptance tests for an optional second lead seat
