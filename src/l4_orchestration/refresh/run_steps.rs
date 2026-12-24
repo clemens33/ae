@@ -127,16 +127,14 @@ pub(super) fn refresh(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Answer<u8> {
-    let place = || {
-        let seat = seat::place(root, ask, bound)?;
+    let place = || seat::place(root, ask, bound);
+    // Read again: the first reading may name the conversation before a copy.
+    let placed = place().and_then(|seat| {
         let at = &seat.target;
-        match crate::forkid::settle_pane(&seat.dir, &at.server, &at.pane, &at.slot) {
-            // The seat was read before the copy was recorded.
-            crate::forkid::Verdict::Moved(_) => seat::place(root, ask, bound),
-            _ => Ok(seat),
-        }
-    };
-    let seat = match place() {
+        crate::forkid::settle_pane(&seat.dir, &at.server, &at.pane, &at.slot);
+        place()
+    });
+    let seat = match placed {
         Ok(seat) => seat,
         Err(refused) => return super::refuse(&refused, err),
     };
@@ -418,31 +416,31 @@ impl<S: Site> LastWord<'_, S> {
 }
 
 /// The strict resume record ([`crate::run::must_resume_marker`]) with `line` of
-/// this seat added, what stood there before and what was written. Every change
-/// holds the meta lock, because the record of a copy adds its line under it.
+/// this seat added, and what stood there before. Every change holds the meta
+/// lock, under which a copy adds its line too.
 struct Strict {
     path: std::path::PathBuf,
+    slot: String,
     line: String,
     before: Vec<u8>,
-    staged: Vec<u8>,
 }
 
 impl Strict {
     fn stage(dir: &Path, slot: &str, line: &str) -> Result<Self, String> {
         let path = crate::run::must_resume_marker(dir, slot);
         let held = meta::lock(dir).map_err(|why| format!("the meta lock is held: {why}"))?;
-        let before = Self::read(&path)?;
+        let before = facts::strict_record(dir, slot)?;
         let staged = facts::with_line(&before, line);
         if u64::try_from(staged.len()).unwrap_or(u64::MAX) > crate::run::MUST_RESUME_CAP {
             return Err(format!("{} has no room for one line more", path.display()));
         }
         let strict = Self {
             path,
+            slot: slot.to_owned(),
             line: line.to_owned(),
             before,
-            staged,
         };
-        let put = strict.put(dir, &strict.staged);
+        let put = strict.put(dir, &staged);
         drop(held);
         match put {
             Ok(()) => Ok(strict),
@@ -453,25 +451,13 @@ impl Strict {
         }
     }
 
-    fn read(path: &Path) -> Result<Vec<u8>, String> {
-        match store::read_nofollow_capped(path, crate::run::MUST_RESUME_CAP) {
-            Ok(store::SourceRead::Absent) => Ok(Vec::new()),
-            Ok(store::SourceRead::Ready(bytes)) => Ok(bytes),
-            Ok(store::SourceRead::Invalid(why) | store::SourceRead::Unreadable(why)) => {
-                Err(format!("{} cannot be used ({why})", path.display()))
-            }
-            Err(store::Oversized) => Err(format!("{} is too long", path.display())),
-        }
-    }
-
     fn put(&self, dir: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        if bytes.is_empty() {
-            match std::fs::remove_file(&self.path) {
+        match bytes {
+            [] => match std::fs::remove_file(&self.path) {
                 Err(why) if why.kind() != std::io::ErrorKind::NotFound => return Err(why),
                 _ => {}
-            }
-        } else {
-            store::publish_private(&self.path, bytes)?;
+            },
+            bytes => store::publish_private(&self.path, bytes)?,
         }
         crate::reseat::sync_dir(dir)
     }
@@ -479,13 +465,14 @@ impl Strict {
     /// Put back what stood there, or take only this run's line out of a record
     /// that somebody else changed since.
     fn restore(&self, dir: &Path) -> Result<(), String> {
-        if self.before == self.staged {
+        let staged = facts::with_line(&self.before, &self.line);
+        if self.before == staged {
             return Ok(());
         }
         let not = |why: String| format!("{} was not put back: {why}", self.path.display());
         let _held = meta::lock(dir).map_err(|why| not(why.to_string()))?;
-        let held = Self::read(&self.path).map_err(not)?;
-        let next = if held == self.staged {
+        let held = facts::strict_record(dir, &self.slot).map_err(not)?;
+        let next = if held == staged {
             self.before.clone()
         } else {
             facts::without_line(&held, &self.line)

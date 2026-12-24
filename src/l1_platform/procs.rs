@@ -120,22 +120,19 @@ pub fn start_identity(printed: &str) -> Option<String> {
 }
 
 /// The instant a UTC start names in the C form `Thu Dec 24 14:26:48 2026`, in
-/// unix seconds. A weekday that does not belong to the date refuses it.
+/// unix seconds.
 #[must_use]
 pub(crate) fn utc_birth(printed: &str) -> Option<i64> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    // Day 0 of the epoch was a Thursday.
-    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
     let mut words = printed.split_ascii_whitespace();
-    let (weekday, month, day) = (words.next()?, words.next()?, words.next()?);
+    let (month, day) = (words.nth(1)?, words.next()?);
     let (clock, year) = (words.next()?, words.next()?);
     let month = MONTHS.iter().position(|name| *name == month)? + 1;
     let born =
         crate::time::Timestamp::parse(&format!("{year}-{month:02}-{day:0>2}T{clock}Z"))?.epoch();
-    let day = usize::try_from(born.div_euclid(86_400).rem_euclid(7)).ok()?;
-    (words.next().is_none() && DAYS.get(day) == Some(&weekday)).then_some(born)
+    words.next().is_none().then_some(born)
 }
 
 /// Every running process with its parent and its start identity, from ONE `ps`.

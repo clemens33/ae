@@ -2400,9 +2400,8 @@ struct SeatCapture {
     pins: crate::model_drift::Pins,
 }
 
-/// Record, for each Claude seat of the live session `name`, the copy its tool
-/// went on in, while the tool still runs to prove it. One that ae cannot record
-/// is named, because the stop goes on and nothing proves it afterwards.
+/// Record the copy each Claude seat of the live session `name` went on in, while
+/// its tool still proves it. One that ae cannot record is named.
 pub(crate) fn settle_seats(
     dir: &Path,
     server: &ServerId,

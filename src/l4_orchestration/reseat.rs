@@ -52,6 +52,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::autoreseat::{CauseClass, Fate, LongLimitGap};
+use crate::forkid::{Opened, Verdict};
 use crate::harness_state::HarnessState;
 use crate::inventory::ServerId;
 use crate::procs::{self, Descendancy};
@@ -1824,41 +1825,35 @@ fn stop_running_tool(
         return Ok(Stop::Refused(CauseClass::UnknownFrame));
     }
 
-    // WHERE IT WORKS, asked before the caller spends its last word: a copy the
-    // human confirmed since `bytes` were read is recorded now, by this step or
-    // by the watchdog, and what the caller prepared names the one before it.
+    // Asked before the caller spends its last word: a copy recorded since
+    // `bytes` were read makes what the caller prepared name the one before it.
     let works = crate::forkid::settle_pane(dir, &target.server, &target.pane, &target.slot);
     let key = format!("harness_session.{}", target.slot);
     let now = crate::meta::read_bytes(dir).unwrap_or_default();
     let now = crate::lifecycle::meta_value(&now, &key);
-    if let crate::forkid::Verdict::Unsettled(id) = works {
-        writeln!(
-            err,
-            "Error: '{}' works in conversation {id}, and ae could not record it as a copy of the \
-             one it holds — nothing was stopped. Run the command again; if it stays, look at {}.",
-            target.agent,
+    let who = &target.agent;
+    let late = match &works {
+        Verdict::Unsettled(id) => Some(format!(
+            "{id}, and ae could not record it as a copy of the one it holds; look at {}",
             crate::run::must_resume_marker(dir, &target.slot).display()
-        )?;
+        )),
+        _ if now != crate::lifecycle::meta_value(bytes, &key)
+            && crate::forkid::copy_recorded(dir, &target.slot) =>
+        {
+            Some(format!(
+                "{now}, a copy of the one it recorded, and ae has recorded it now"
+            ))
+        }
+        _ => None,
+    };
+    if let Some(late) = late {
+        let next = "So nothing was stopped: run the command again.";
+        writeln!(err, "Error: '{who}' works in conversation {late}. {next}")?;
         return Ok(Stop::Refused(CauseClass::Other));
     }
-    if now != crate::lifecycle::meta_value(bytes, &key)
-        && crate::forkid::copy_recorded(dir, &target.slot)
-    {
-        writeln!(
-            err,
-            "Error: '{}' has just gone on in conversation {now}, a copy of the one it recorded. \
-             ae has recorded it, and nothing was stopped. Run the command again.",
-            target.agent
-        )?;
-        return Ok(Stop::Refused(CauseClass::Other));
-    }
-    if let crate::forkid::Verdict::Other(id) = works {
-        writeln!(
-            err,
-            "note: '{}' works in conversation {id}, which is no copy of the one it records; it \
-             comes back on the recorded one.",
-            target.agent
-        )?;
+    if let Verdict::Other(id) = works {
+        let next = "no copy of the recorded one, which it opens now";
+        writeln!(err, "note: '{who}' works in conversation {id}, {next}.")?;
     }
     // The caller's last word under every lock: the effort leg reserves here.
     if !hook() {
@@ -2716,12 +2711,8 @@ fn move_seat(
     // What the records say NOW, under the lock: the stop reads the working copy
     // from it, and the audit line reads the conversation the predecessor holds,
     // which is the copy the running tool went on in, if it did.
-    crate::forkid::settle_pane(
-        &seat.dir,
-        &seat.target.server,
-        &seat.target.pane,
-        &seat.target.slot,
-    );
+    let at = &seat.target;
+    crate::forkid::settle_pane(&seat.dir, &at.server, &at.pane, &at.slot);
     let locked = crate::meta::read_bytes(&seat.dir).unwrap_or_default();
     let prepared = prepare(ask, &seat, &locked, err)?;
     let mut at = Record {
@@ -4459,28 +4450,20 @@ fn finish(
     let Some(copied) = consent(dir, target, tool, at, (&parsed.profile, launch), err)? else {
         return Ok(Ended::Held);
     };
-    let resumed = matches!(
-        at.carry,
-        Carried::Kept | Carried::Yes | Carried::Archived { .. }
-    );
-    let opened = resumed
-        .then(|| crate::seat_relaunch::opened(dir, target, tool, at.prior))
-        .flatten();
-    let mut note = crate::seat_relaunch::opened_note(opened.as_ref());
-    let elsewhere = matches!(opened, Some(crate::forkid::Opened::Elsewhere(_)));
-    let unchecked = matches!(opened, Some(crate::forkid::Opened::Unchecked));
-    let kept = format!("{change}{note}");
+    let expected = at.carry.travelled().then_some(at.prior);
+    let opened = crate::seat_relaunch::opened(dir, target, tool, expected);
+    let elsewhere = matches!(opened, Some(Opened::Elsewhere(_)));
+    let kept = crate::seat_relaunch::spoken(change, opened.as_ref());
     let kept = (!elsewhere).then_some(kept.as_str());
-    let seed = if at.carry != Carried::Kept {
-        seed
-    } else if !resume_fell_back(dir, target, seed, at, kept, out, err)? {
-        None
-    } else {
-        // It opened no conversation it was asked for, and that is said.
-        note.clear();
-        seed
-    };
-    if elsewhere && at.carry.travelled() {
+    let seed =
+        if at.carry == Carried::Kept && !resume_fell_back(dir, target, seed, at, kept, out, err)? {
+            None
+        } else {
+            seed
+        };
+    // A resume that fell back opened nothing it was asked for, and says so.
+    let opened = opened.filter(|_| at.carry.travelled());
+    if elsewhere && opened.is_some() {
         at.carry = Carried::Elsewhere;
     }
     // The tool's OWN launch turn first, where its adapter has one: codex's
@@ -4552,18 +4535,18 @@ fn finish(
         launch_turn.map_or((true, ""), crate::seat_relaunch::turn_verdict);
     // A seat that was handed no seed has no seed verdict to report, and says
     // what it DID instead: the conversation came with it.
-    let (seed_ok, seed_note) =
-        seed_turn.map_or((true, format!(", {}", at.carry.fate().word())), |turn| {
-            let (ok, word) = crate::seat_relaunch::turn_verdict(turn);
-            (ok, format!(", seed {word}"))
-        });
+    let went = crate::seat_relaunch::spoken(at.carry.fate().word(), opened.as_ref());
+    let (seed_ok, seed_note) = seed_turn.map_or((true, format!(", {went}")), |turn| {
+        let (ok, word) = crate::seat_relaunch::turn_verdict(turn);
+        (ok, format!(", seed {word}"))
+    });
     let launch_note = if launch_word.is_empty() {
         String::new()
     } else {
         format!(", launch turn {launch_word}")
     };
     let line = format!(
-        "{MOVED}{} (pane {}, slot {}) to {}{launch_note}{seed_note}{note}{copied}",
+        "{MOVED}{} (pane {}, slot {}) to {}{launch_note}{seed_note}{copied}",
         target.agent, target.pane, target.slot, parsed.profile
     );
     record(dir, at, target, &line, Mentions::Conversation);
@@ -4579,10 +4562,12 @@ fn finish(
     }
     writeln!(out, "{line}")?;
     parsed.ended.borrow_mut().minted = Some(proven.seat.launch_id.clone());
-    let fate = at.carry.fate();
-    Ok(Ended::Moved {
-        fate: if unchecked { fate.unchecked() } else { fate },
-    })
+    let kept = at.carry == Carried::Kept;
+    let fate = match opened {
+        Some(Opened::Unchecked) => Fate::Unchecked { kept },
+        _ => at.carry.fate(),
+    };
+    Ok(Ended::Moved { fate })
 }
 
 /// What a move whose turn never landed tells the human. A turn a human-only

@@ -139,7 +139,7 @@ impl Seat {
     fn opened(&self) -> Opened {
         let tmux = &self.tmux;
         let at = (tmux.pane.as_str(), "main");
-        opened_in(&tmux.path("state"), &tmux.server, at, true, OLD)
+        opened_in(&tmux.path("state"), &tmux.server, at, OLD)
     }
 
     pub(crate) fn records(&self, id: &str) -> bool {
@@ -225,13 +225,13 @@ fn a_report_names_the_conversation_it_recorded_when_the_tool_goes_on_meanwhile()
     seat.works_in(NEW);
     let (state, at) = (seat.tmux.path("state"), &seat.tmux);
     let mut looks = 0;
-    let said = in_pane(&state, &at.server, &at.pane, "main", |row, _| {
+    let said = in_pane(&state, &at.server, (&at.pane, "main"), |row, _| {
         let world = Turning {
             seat: &seat,
             pane: pane(at, &seat.home, &seat.work),
             looks: std::cell::Cell::new(0),
         };
-        let said = observed(row, &world, true, OLD);
+        let said = observed(row, &world, OLD);
         looks = world.looks.get();
         said
     });

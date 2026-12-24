@@ -31,6 +31,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::deliver;
+use crate::forkid::Opened;
 use crate::inventory::ServerId;
 use crate::procs::{self, Descendancy};
 use crate::session_launch::TurnOutcome;
@@ -693,58 +694,48 @@ pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> boo
     false
 }
 
-/// Which conversation the just-started seat in `target`, which resumed
-/// `expected`, opened, once its tool stands at an idle, empty box; `None` for a
-/// tool that keeps no record of its running process.
+/// What the just-started tool opened instead of or as `expected`, once it is
+/// idle; `None` for a tool that keeps no record of its running process.
 pub(crate) fn opened(
     dir: &Path,
     target: &Target,
     tool: crate::tool::ToolKind,
-    expected: &str,
-) -> Option<crate::forkid::Opened> {
-    if !crate::watchdog::draws_account_prompt(tool) {
-        return None;
-    }
-    let mut last = crate::forkid::Opened::Unchecked;
+    expected: Option<&str>,
+) -> Option<Opened> {
+    let expected = expected.filter(|_| crate::watchdog::draws_account_prompt(tool))?;
+    let model = tool.adapter().input.model;
+    let mut last = Opened::Unchecked;
     for round in 0..CONSENT_READS {
-        let (capture, read) = deliver::prompt_hold(
-            &target.server,
-            &target.pane,
-            tool.adapter().input.model,
-            Some(tool),
-        );
-        let ready = !matches!(read, deliver::PromptRead::Drawn(_))
-            && capture.is_some_and(|frame| {
-                crate::harness_state::classify(&frame, tool)
-                    == crate::harness_state::HarnessState::Idle
-            });
-        if ready {
-            let seat = (target.pane.as_str(), target.slot.as_str());
-            last = crate::forkid::opened_in(dir, &target.server, seat, ready, expected);
-            if matches!(
-                last,
-                crate::forkid::Opened::Expected | crate::forkid::Opened::Copied(_)
-            ) {
-                break;
-            }
-        }
-        if round + 1 < CONSENT_READS {
+        if round > 0 {
             std::thread::sleep(CONSENT_POLL);
+        }
+        let (capture, read) = deliver::prompt_hold(&target.server, &target.pane, model, Some(tool));
+        let idle = |frame: &String| {
+            crate::harness_state::classify(frame, tool) == crate::harness_state::HarnessState::Idle
+        };
+        if matches!(read, deliver::PromptRead::Drawn(_)) || !capture.as_ref().is_some_and(idle) {
+            continue;
+        }
+        last =
+            crate::forkid::opened_in(dir, &target.server, (&target.pane, &target.slot), expected);
+        if matches!(last, Opened::Expected | Opened::Copied(_)) {
+            break;
         }
     }
     Some(last)
 }
 
-/// What a report adds on the conversation its start opened.
-pub(crate) fn opened_note(opened: Option<&crate::forkid::Opened>) -> String {
+/// `word`, what became of a conversation, with what ae saw the tool open: the
+/// one place that spells a missing check and another conversation.
+pub(crate) fn spoken(word: &str, opened: Option<&Opened>) -> String {
     match opened {
-        None | Some(crate::forkid::Opened::Expected) => String::new(),
-        Some(crate::forkid::Opened::Copied(id)) => format!(", goes on as its copy {id}"),
-        Some(crate::forkid::Opened::Elsewhere(id)) => {
-            format!(", works in conversation {id} and not in the one it was to resume")
+        None | Some(Opened::Expected) => word.to_owned(),
+        Some(Opened::Copied(id)) => format!("{word}, goes on as its copy {id}"),
+        Some(Opened::Elsewhere(id)) => {
+            format!("not resumed, works in conversation {id} and not in the one it was to resume")
         }
-        Some(crate::forkid::Opened::Unchecked) => {
-            ", ae could not check which conversation it opened".to_owned()
+        Some(Opened::Unchecked) => {
+            format!("{word}, ae could not check which conversation it opened")
         }
     }
 }
@@ -981,9 +972,9 @@ fn finish(
         return Ok(crate::orchestrator_autostart::NEEDS_HUMAN);
     }
     // Asked before any turn: a running turn shows no idle box.
-    let opened = crate::launch::id_probeable(&proven.id_before)
-        .then(|| opened(dir, target, tool, &proven.id_before))
-        .flatten();
+    let before = proven.id_before.as_str();
+    let expected = crate::launch::id_probeable(before).then_some(before);
+    let opened = opened(dir, target, tool, expected);
     let prompt = crate::launch::initial_prompt_for(tool, dir, &target.slot);
     let turn = if prompt.is_empty()
         || !crate::session_launch::launch_turn_is_pasted(tool, resuming_seat)
@@ -1006,15 +997,9 @@ fn finish(
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
     let id_after =
         crate::lifecycle::meta_value(&bytes, &format!("harness_session.{}", target.slot));
-    let copy = crate::forkid::copy_recorded(dir, &target.slot);
-    let (conversation, checked) = match conversation_word(&proven.id_before, &id_after) {
-        "fresh" if !copy => ("fresh", String::new()),
-        _ if matches!(opened, Some(crate::forkid::Opened::Elsewhere(_))) => (
-            crate::autoreseat::Fate::Elsewhere.word(),
-            opened_note(opened.as_ref()),
-        ),
-        _ => ("exact", opened_note(opened.as_ref())),
-    };
+    let copied = crate::forkid::copy_recorded(dir, &target.slot);
+    let word = conversation_word(before, if copied { before } else { &id_after });
+    let conversation = spoken(word, opened.filter(|_| word == "exact").as_ref());
     // Only a slot that reads `pending` NOW needs capturing: `_run`'s own
     // in-pane fallback may have cleared it after the pre-exec read.
     if tool.adapter().capture.is_needed() && id_after == crate::launch::PENDING {
@@ -1049,7 +1034,7 @@ fn finish(
         Consent::Clear | Consent::Held(_) => "",
     };
     let line = format!(
-        "relaunched {} (pane {}, slot {}): {conversation}{checked}{turn_note}{copied}",
+        "relaunched {} (pane {}, slot {}): {conversation}{turn_note}{copied}",
         target.agent, target.pane, target.slot
     );
     record(dir, actor, target, &line);

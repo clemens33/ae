@@ -305,6 +305,19 @@ pub(crate) fn with_line(before: &[u8], line: &str) -> Vec<u8> {
     next
 }
 
+/// The strict record of `slot`; an absent one has no line.
+pub(crate) fn strict_record(dir: &std::path::Path, slot: &str) -> Result<Vec<u8>, String> {
+    let path = crate::run::must_resume_marker(dir, slot);
+    match crate::store::read_nofollow_capped(&path, crate::run::MUST_RESUME_CAP) {
+        Ok(crate::store::SourceRead::Absent) => Ok(Vec::new()),
+        Ok(crate::store::SourceRead::Ready(bytes)) => Ok(bytes),
+        Err(crate::store::Oversized) => Err(format!("{} is too long", path.display())),
+        Ok(crate::store::SourceRead::Invalid(why) | crate::store::SourceRead::Unreadable(why)) => {
+            Err(format!("{} cannot be used ({why})", path.display()))
+        }
+    }
+}
+
 /// The strict record `held` without `line`, whose other lines stay.
 pub(crate) fn without_line(held: &[u8], line: &str) -> Vec<u8> {
     held.split_inclusive(|byte| *byte == b'\n')

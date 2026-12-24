@@ -360,15 +360,10 @@ fn same_start(seat: &CopySeat<'_>, start: &Bound) -> Result<(), String> {
 /// No key unless the tool's own record names the carried conversation: a copy
 /// that ae could not record afterwards would lose the seat's newest work.
 fn witnessed(seat: &CopySeat<'_>) -> Result<(), String> {
-    crate::forkid::may_copy(
-        seat.dir,
-        seat.server,
-        seat.pane,
-        seat.slot,
-        seat.conversation,
-    )
-    .then_some(())
-    .ok_or_else(|| "ae cannot read which conversation the tool works in".to_owned())
+    let at = (seat.pane, seat.slot);
+    crate::forkid::may_copy(seat.dir, seat.server, at, seat.conversation)
+        .then_some(())
+        .ok_or_else(|| "ae cannot read which conversation the tool works in".to_owned())
 }
 
 /// Two captures `FRAME_GAP` apart, byte-equal, of the whole measured
@@ -553,11 +548,9 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
             continue;
         };
         if copy_ready(&frame, seat.tool) {
-            // The copy is a conversation of its own, and only its record makes
-            // this answer one: the watchdog may have written it first.
+            // Only the record of the copy makes this answer one.
             let at = (seat.pane, seat.slot);
-            let opened =
-                crate::forkid::opened_in(seat.dir, seat.server, at, true, seat.conversation);
+            let opened = crate::forkid::opened_in(seat.dir, seat.server, at, seat.conversation);
             let crate::forkid::Opened::Copied(id) = opened else {
                 return failed("after the Enter: ae could not record which conversation it opened");
             };

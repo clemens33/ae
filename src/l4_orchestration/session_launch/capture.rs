@@ -703,37 +703,14 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
 /// and the new id, because the meta keeps only the predecessor list.
 pub(crate) const SESSION_ID_REPLACED_ACTION: &str = crate::forkid::REPLACED;
 
-/// Journal one live-id replacement. Best effort and after the meta lock: the
-/// record explains a move that already happened and gates nothing.
+/// Journal one live-id replacement ([`crate::forkid::note`]).
 fn note_replaced(dir: &Path, slot: &str, captured: &Captured, old: &str) {
-    let _ = crate::store::open(dir).append_event(&crate::tracked::event_line(
-        &crate::tracked::EventFields {
-            ts: Timestamp::now(),
-            actor: "ae",
-            action: SESSION_ID_REPLACED_ACTION,
-            target: &captured.agent,
-            reference: "",
-            actor_slot: "",
-            actor_session: "",
-            target_slot: slot,
-            target_session: "",
-            actor_session_id: "",
-            target_session_id: "",
-            target_server: "",
-            target_pane: "",
-            target_session_uuid: "",
-            caller_server: "",
-            caller_pane: "",
-            caller_session_uuid: "",
-            identity_gap: "",
-            summary: &format!(
-                "{slot}: recorded {old} replaced by {}; the new rollout's developer record \
-                 proves this launch token, the recorded one does not",
-                captured.id
-            ),
-            body_file: "",
-        },
-    ));
+    let summary = format!(
+        "{slot}: recorded {old} replaced by {}; the new rollout's developer record \
+         proves this launch token, the recorded one does not",
+        captured.id
+    );
+    crate::forkid::note(dir, (slot, &captured.agent), &summary);
 }
 
 /// The opencode attribution rechecked under the meta lock: the scan's snapshot

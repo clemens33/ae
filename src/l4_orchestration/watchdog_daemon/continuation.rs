@@ -98,10 +98,8 @@ impl Cycle<'_> {
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         // The row was written before the tool started, so it names no check.
-        let fate = match owed.fate {
-            ContinuationFate::Carried => Fate::CarriedUnchecked,
-            ContinuationFate::Kept => Fate::KeptUnchecked,
-        };
+        let kept = owed.fate == ContinuationFate::Kept;
+        let fate = Fate::Unchecked { kept };
         // A requested move's continuation says it was the seat's own request.
         let (mut body, summary) = if requested {
             crate::reseat::request::continuation(fate)
