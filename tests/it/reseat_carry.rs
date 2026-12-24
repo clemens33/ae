@@ -1632,7 +1632,7 @@ const COPY_OLD: &str = include_str!(
     clippy::expect_used,
     reason = "fixture setup and observation failures must fail the test"
 )]
-pub(super) fn consent_clients(rig: &Rig, allow: &str, ambiguous: bool) {
+fn stamp_session(rig: &Rig) {
     // A real launch publishes the session incarnation and stamps its private
     // tmux session. The generic reseat rig predates that proof; the dispatcher
     // and orchestrator rigs already supply their own incarnation.
@@ -1659,6 +1659,14 @@ pub(super) fn consent_clients(rig: &Rig, allow: &str, ambiguous: bool) {
         rig.meta_row("session_id"),
         "the fixture session and its meta agree"
     );
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
+pub(super) fn consent_clients(rig: &Rig, allow: &str, ambiguous: bool) {
+    stamp_session(rig);
     let config = rig.scratch.join("config");
     let mut body = std::fs::read_to_string(&config).expect("fixture config");
     let binary = rig.scratch.join("tools/claude");
@@ -3254,6 +3262,7 @@ fn forkid_a_different_live_conversation_is_never_reported_as_kept_or_exact() {
         "--model opus --effort high",
         "--model sonnet --effort low",
     );
+    stamp_session(&rig);
     write(&rig.scratch.join("fork-scenario"), b"other-ready");
     let receipt = consent_on_resume_frame(&rig, CONSENT2354, "steady-idle");
     let result = reseat(&rig, "fake-keep-target");
