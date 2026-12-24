@@ -556,7 +556,8 @@ mod tests {
         }
     }
 
-    /// A seat of its own session directory. No test here may reach its pane.
+    /// A seat of its own session directory. A test that reaches its pane first
+    /// gives it a private server.
     struct Rig(Seat);
 
     impl Rig {
@@ -784,6 +785,46 @@ mod tests {
                 format!("there is no session '{session}' with a recorded id")
             );
         }
+    }
+
+    #[test]
+    fn a_seat_is_at_its_shell_only_when_no_tool_holds_the_pane() {
+        let tmux = crate::transport::quietwd_spec::Rig::new("atshell");
+        let mut rig = Rig::new("atshell");
+        rig.0.target.server = tmux.server.clone();
+        rig.0.target.pane.clone_from(&tmux.pane);
+        let text = "session=s\nwork_dir=/\nseat.main=lead\nagent_bin.main=claude\n";
+        std::fs::write(rig.0.dir.join("meta"), text).expect("a meta");
+        // A pane starts its command through a shell: wait for the command.
+        let runs = |wanted: fn(&str) -> bool| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                let format = "#{pane_current_command}";
+                let seen = tmux.must(&["display-message", "-p", "-t", &tmux.pane, format]);
+                if wanted(seen.trim()) {
+                    break;
+                }
+                assert!(std::time::Instant::now() < until, "the pane runs {seen}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        runs(|command| command == "sleep");
+        assert!(!rig.0.at_shell(), "a program holds the pane");
+        tmux.must(&["respawn-pane", "-k", "-t", &tmux.pane, "exec sh"]);
+        runs(|command| !command.is_empty() && procs::command_is_shell(command));
+        assert!(rig.0.at_shell(), "only a shell is left");
+    }
+
+    #[test]
+    fn a_watchdog_of_an_older_ae_is_not_said_to_keep_away_from_the_seat() {
+        let tmux = crate::transport::quietwd_spec::Rig::new("keepsaway");
+        let mut rig = Rig::new("keepsaway");
+        rig.0.target.server = tmux.server.clone();
+        rig.0.session = "current".to_owned();
+        assert_eq!(rig.0.watchdog_keeps_away(), Ok(None), "no watchdog");
+        std::fs::write(rig.0.dir.join(".shepherd.pid"), "1\n").expect("an old registration");
+        let said = rig.0.watchdog_keeps_away().expect_err("an older ae");
+        assert!(said.contains("runs an older ae"), "{said}");
     }
 
     #[test]
