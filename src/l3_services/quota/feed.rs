@@ -238,7 +238,8 @@ fn epoch_text(text: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{PCT_FRACTION_MAX, Record, STDIN_MAX, Window, due, extract, parse, render};
+    use super::super::{Budget, FEED_CAP, publish_feed, read_feed};
+    use super::{PCT_FRACTION_MAX, SCOPE_MAX, STDIN_MAX, Window, extract, parse, render};
     use std::io::Cursor;
     use std::path::PathBuf;
 
@@ -250,12 +251,12 @@ mod tests {
         )
     }
 
-    fn record(scope: &str) -> Record {
-        Record {
-            scope: PathBuf::from(scope),
-            received_at: 1_000,
-            windows: extract(BOTH.as_bytes()),
-        }
+    /// A whole header 2 record: a receive time per window, then the sessions
+    /// (hash of the id, API clock).
+    fn header_two(scope: &str) -> String {
+        format!(
+            "ae-quota-feed 2\nscope {scope}\nwindow session 42 4070908800 1000\nwindow weekly_all 84 4070908800 900\nsession 00000000000000aa 0\nsession 0123456789abcdef 1470\n"
+        )
     }
 
     #[test]
@@ -338,14 +339,9 @@ mod tests {
     }
 
     #[test]
-    fn a_record_round_trips_and_every_other_spelling_is_refused() {
-        let held = record("/home/u/.claude.json");
-        let text = render(&held).unwrap_or_default();
-        assert_eq!(
-            text,
-            "ae-quota-feed 1\nscope /home/u/.claude.json\nreceived 1000\nwindow session 42 4070908800\nwindow weekly_all 84 4070908800\n"
-        );
-        assert_eq!(parse(text.as_bytes()), Ok(held));
+    fn a_header_one_record_is_read_and_every_other_spelling_is_refused() {
+        let text = "ae-quota-feed 1\nscope /home/u/.claude.json\nreceived 1000\nwindow session 42 4070908800\nwindow weekly_all 84 4070908800\n";
+        assert!(parse(text.as_bytes()).is_ok());
         for (from, to) in [
             ("received 1000", "received 01000"),
             ("received 1000", "received +1000"),
@@ -380,43 +376,23 @@ mod tests {
 
     #[test]
     fn the_writer_publishes_nothing_its_own_reader_would_refuse() {
-        let longest = format!("/{}", "a".repeat(super::SCOPE_MAX - 1));
-        assert!(render(&record(&longest)).is_some());
+        let longest = format!("/{}", "a".repeat(SCOPE_MAX - 1));
+        let held = parse(header_two(&longest).as_bytes()).expect("the longest scope");
+        assert!(render(&held).is_some());
         for scope in [
             format!("{longest}b"),
             "relative".to_owned(),
             "/a\nb".to_owned(),
         ] {
-            assert_eq!(render(&record(&scope)), None, "{scope:?}");
+            let mut odd = held.clone();
+            odd.scope = PathBuf::from(&scope);
+            assert_eq!(render(&odd), None, "{scope:?}");
         }
-        let mut odd = record("/a");
+        let mut odd = held;
         if let Some(window) = odd.windows.first_mut() {
             window.used_percent = "042".to_owned();
         }
         assert_eq!(render(&odd), None);
-    }
-
-    #[test]
-    fn an_unchanged_record_is_due_again_only_after_sixty_seconds() {
-        let held = record("/a");
-        let at = |received_at: i64| Record {
-            received_at,
-            ..held.clone()
-        };
-        assert!(!due(&held, &at(1_000)));
-        assert!(!due(&held, &at(1_059)));
-        assert!(due(&held, &at(1_060)));
-        assert!(due(&held, &at(999)));
-        let mut moved = at(1_001);
-        moved.windows.pop();
-        assert!(due(&held, &moved));
-        assert!(due(
-            &held,
-            &Record {
-                scope: PathBuf::from("/b"),
-                ..at(1_001)
-            }
-        ));
     }
 
     #[test]
@@ -458,13 +434,420 @@ mod tests {
         assert_eq!(drained(vec![Ok(ab), Err(Other), Ok(b"c")]), None);
     }
 
-    /// A contract pin, not a plan rule: the plan bounds a record at 1024 bytes,
-    /// and `parse` judges that bound before it decodes a byte, so one byte over
-    /// it is a shape refusal whatever the bytes hold.
+    /// A contract pin, not a plan rule: `parse` judges the record bound before
+    /// it decodes a byte, so one byte over it is a shape refusal whatever the
+    /// bytes hold.
     #[test]
     fn the_record_cap_is_judged_before_the_bytes_are_decoded() {
-        use super::ParseError;
-        assert_eq!(parse(&[0xff; 1024]), Err(ParseError::Utf8));
-        assert_eq!(parse(&[0xff; 1025]), Err(ParseError::Shape));
+        use super::{ParseError, RECORD_MAX};
+        assert_eq!(parse(&[0xff; RECORD_MAX]), Err(ParseError::Utf8));
+        assert_eq!(parse(&[0xff; RECORD_MAX + 1]), Err(ParseError::Shape));
+    }
+
+    const NOW: i64 = 1_790_000_000;
+    /// The resets of the two windows, five-hour and weekly.
+    const FIVE: i64 = NOW + 1_000;
+    const WEEK: i64 = NOW + 400_000;
+
+    /// One window as the reader shows it: bucket, percentage, reset, receive time.
+    type Seen = (String, String, i64, i64);
+
+    fn five(used: &str, received: i64) -> Seen {
+        ("session".to_owned(), used.to_owned(), FIVE, received)
+    }
+
+    fn week(used: &str, resets: i64, received: i64) -> Seen {
+        ("weekly_all".to_owned(), used.to_owned(), resets, received)
+    }
+
+    /// The payload fields that name a session and its API clock.
+    fn by(id: &str, clock: u32) -> String {
+        format!(r#""session_id":"{id}","cost":{{"total_api_duration_ms":{clock}}}"#)
+    }
+
+    /// The payload's five-hour and weekly windows, as (percentage, reset).
+    fn limits(five: Option<(u32, i64)>, week: Option<(u32, i64)>) -> String {
+        let one = |(used, resets): (u32, i64)| {
+            format!(r#"{{"used_percentage":{used},"resets_at":{resets}}}"#)
+        };
+        let stated: Vec<String> = [("five_hour", five), ("seven_day", week)]
+            .into_iter()
+            .filter_map(|(field, window)| Some(format!(r#""{field}":{}"#, one(window?))))
+            .collect();
+        format!(r#""rate_limits":{{{}}}"#, stated.join(","))
+    }
+
+    /// One Claude login in a scratch state root, fed through the product's
+    /// writer and read through its reader, each at the second the test names.
+    struct Login {
+        root: PathBuf,
+        home: PathBuf,
+    }
+
+    impl Drop for Login {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    impl Login {
+        fn new(tag: &str) -> Self {
+            let root = PathBuf::from(format!("/tmp/ae-feedhold-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(root.join("home")).expect("a scratch home");
+            let root = std::fs::canonicalize(&root).expect("a canonical root");
+            let home = root.join("home");
+            Self { root, home }
+        }
+
+        /// A login whose scope path is exactly [`SCOPE_MAX`] bytes long.
+        fn with_the_longest_scope(tag: &str) -> Self {
+            let mut login = Self::new(tag);
+            let mut left = SCOPE_MAX - login.scope().as_os_str().len();
+            while left > 0 {
+                let part = if left > 201 { 200 } else { left };
+                login.home.push("h".repeat(part - 1));
+                left -= part;
+            }
+            std::fs::create_dir_all(&login.home).expect("a deep scratch home");
+            assert_eq!(login.scope().as_os_str().len(), SCOPE_MAX);
+            login
+        }
+
+        fn scope(&self) -> PathBuf {
+            self.home.join(".claude.json")
+        }
+
+        /// One redraw of a statusline at `now`: `fields` are the payload's own.
+        fn redraw(&self, now: i64, fields: &[&str]) {
+            let payload = format!("{{{}}}", fields.join(","));
+            publish_feed(&self.root, None, Some(&self.home), payload.as_bytes(), now);
+        }
+
+        /// What the reader shows at `now`.
+        fn seen(&self, now: i64) -> Vec<Seen> {
+            read_feed(
+                Some(&self.root.join("sessions")),
+                Some(&self.scope()),
+                now,
+                &mut Budget::new(),
+            )
+            .expect("a record the reader accepts")
+            .into_iter()
+            .map(|row| {
+                (
+                    row.bucket,
+                    row.used_percent.unwrap_or_default(),
+                    row.resets_at.unwrap_or_default(),
+                    row.observed_at.unwrap_or_default(),
+                )
+            })
+            .collect()
+        }
+
+        /// The record's own text.
+        fn record(&self) -> String {
+            let (dir, name) = (self.root.join(super::DIR), super::file_name(&self.scope()));
+            let read = crate::store::read_capped_in(&dir, &name, FEED_CAP);
+            let Ok(crate::store::SourceRead::Ready(bytes)) = read else {
+                panic!("no record under {}", dir.display());
+            };
+            String::from_utf8(bytes).expect("a text record")
+        }
+
+        /// Plant `text` as the record of this login.
+        fn plant(&self, text: &str) {
+            let dir = self.root.join(super::DIR);
+            std::fs::create_dir_all(&dir).expect("a feed directory");
+            std::fs::write(dir.join(super::file_name(&self.scope())), text).expect("a record");
+        }
+    }
+
+    /// Plan test 1, C2 and C4: the idle window's old 58 % neither replaces the
+    /// held 81 % nor refreshes a time, however late it is drawn again.
+    #[test]
+    fn feedhold_an_idle_redraw_changes_nothing_and_refreshes_no_time() {
+        let login = Login::new("idle");
+        login.redraw(NOW - 100, &[&by("b", 50), &limits(None, Some((58, WEEK)))]);
+        let working = limits(Some((40, FIVE)), Some((81, WEEK)));
+        login.redraw(NOW, &[&by("a", 100), &working]);
+        let held = login.record();
+        let shown = [five("40", NOW), week("81", WEEK, NOW)];
+        assert_eq!(login.seen(NOW), shown);
+        for (at, id, clock, stated) in [
+            (30, "b", 50, limits(None, Some((58, WEEK)))),
+            (31, "b", 50, limits(Some((10, FIVE)), Some((58, WEEK)))),
+            (600, "b", 50, limits(None, Some((58, WEEK)))),
+            (601, "a", 100, working),
+        ] {
+            login.redraw(NOW + at, &[&by(id, clock), &stated]);
+            assert_eq!(login.record(), held, "{id} at +{at}");
+        }
+        assert_eq!(login.seen(NOW + 601), shown);
+    }
+
+    /// Plan test 2, C3 then C1. A new session states limits at clock 0, before
+    /// its first answer (measured), so that is the first clock here.
+    #[test]
+    fn feedhold_an_unknown_session_never_lowers_and_counts_from_its_next_answer() {
+        let login = Login::new("unknown");
+        login.redraw(NOW, &[&by("a", 100), &limits(None, Some((81, WEEK)))]);
+        login.redraw(NOW + 10, &[&by("c", 0), &limits(None, Some((58, WEEK)))]);
+        assert_eq!(login.seen(NOW + 10), [week("81", WEEK, NOW)]);
+        // Refused, yet remembered: the same clock is an idle redraw now, and
+        // not a second unknown session that could raise the value.
+        login.redraw(NOW + 15, &[&by("c", 0), &limits(None, Some((82, WEEK)))]);
+        assert_eq!(login.seen(NOW + 15), [week("81", WEEK, NOW)]);
+        login.redraw(
+            NOW + 20,
+            &[&by("c", 1_065), &limits(None, Some((82, WEEK)))],
+        );
+        assert_eq!(login.seen(NOW + 20), [week("82", WEEK, NOW + 20)]);
+    }
+
+    /// Plan test 3: the vendor cut the usage. The next answer brings it at
+    /// once, and an idle window's old number does not undo it.
+    #[test]
+    fn feedhold_a_vendor_cut_is_accepted_at_once_and_stands_against_an_idle_redraw() {
+        let login = Login::new("cut");
+        login.redraw(NOW - 10, &[&by("b", 50), &limits(None, Some((81, WEEK)))]);
+        login.redraw(NOW, &[&by("a", 100), &limits(None, Some((81, WEEK)))]);
+        login.redraw(NOW + 60, &[&by("a", 200), &limits(None, Some((20, WEEK)))]);
+        let cut = [week("20", WEEK, NOW + 60)];
+        assert_eq!(login.seen(NOW + 60), cut);
+        login.redraw(NOW + 90, &[&by("b", 50), &limits(None, Some((81, WEEK)))]);
+        assert_eq!(login.seen(NOW + 90), cut);
+    }
+
+    /// Plan test 4, C1: an answer refreshes the time also when its numbers
+    /// equal the held ones, without a minimum age.
+    #[test]
+    fn feedhold_an_answer_with_flat_numbers_refreshes_the_time() {
+        let login = Login::new("flat");
+        for (at, clock) in [(0, 100), (30, 200), (100, 300)] {
+            login.redraw(
+                NOW + at,
+                &[&by("a", clock), &limits(None, Some((20, WEEK)))],
+            );
+            assert_eq!(login.seen(NOW + at), [week("20", WEEK, NOW + at)]);
+        }
+    }
+
+    /// Plan test 5, C4: a window the payload does not state keeps its own time
+    /// until its reset. Reader and writer drop it then, and the writer takes
+    /// no window that is already expired.
+    #[test]
+    fn feedhold_a_missing_window_keeps_its_time_and_is_gone_at_its_reset() {
+        let login = Login::new("missing");
+        let both = limits(Some((40, FIVE)), Some((81, WEEK)));
+        login.redraw(NOW, &[&by("a", 100), &both]);
+        login.redraw(NOW + 100, &[&by("a", 200), &limits(None, Some((82, WEEK)))]);
+        let weekly = week("82", WEEK, NOW + 100);
+        assert_eq!(login.seen(FIVE - 1), [five("40", NOW), weekly.clone()]);
+        assert_eq!(login.seen(FIVE), [weekly], "the reader drops it");
+        assert!(login.record().contains("window session "));
+        login.redraw(FIVE, &[&by("a", 300), &limits(None, Some((83, WEEK)))]);
+        assert!(
+            !login.record().contains("window session "),
+            "the writer drops it"
+        );
+        let expired = limits(Some((90, FIVE + 10)), Some((84, WEEK)));
+        login.redraw(FIVE + 10, &[&by("a", 400), &expired]);
+        assert!(!login.record().contains("window session "));
+        assert_eq!(login.seen(FIVE + 10), [week("84", WEEK, FIVE + 10)]);
+    }
+
+    /// Plan test 6, C1 and C3: only an answer moves a live window to another
+    /// reset, earlier or later.
+    #[test]
+    fn feedhold_an_account_switch_needs_an_answer_while_the_held_window_is_live() {
+        let login = Login::new("switch");
+        login.redraw(NOW - 10, &[&by("b", 50), &limits(None, Some((81, WEEK)))]);
+        login.redraw(NOW, &[&by("a", 100), &limits(None, Some((81, WEEK)))]);
+        let new = WEEK - 5_000;
+        login.redraw(NOW + 10, &[&by("a", 200), &limits(None, Some((5, new)))]);
+        let switched = [week("5", new, NOW + 10)];
+        assert_eq!(login.seen(NOW + 10), switched);
+        let bare = r#""version":"x""#.to_owned();
+        for (at, who, used, resets) in [
+            (20, by("later-higher", 7), 90, WEEK),
+            (21, by("later-lower", 7), 3, WEEK),
+            (22, by("earlier-higher", 7), 90, WEEK - 9_000),
+            (23, by("earlier-lower", 7), 3, WEEK - 9_000),
+            (30, by("b", 50), 90, WEEK),
+            (31, by("b", 50), 3, WEEK - 9_000),
+            (40, bare.clone(), 90, WEEK),
+            (41, bare.clone(), 3, WEEK),
+            (42, bare, 3, WEEK - 9_000),
+        ] {
+            login.redraw(NOW + at, &[&who, &limits(None, Some((used, resets)))]);
+            assert_eq!(login.seen(NOW + at), switched, "{who}: {used} to {resets}");
+        }
+        login.redraw(
+            new,
+            &[&by("after-expiry", 7), &limits(None, Some((9, WEEK)))],
+        );
+        assert_eq!(login.seen(new), [week("9", WEEK, new)]);
+    }
+
+    /// Plan test 7, C3: a payload that does not prove an answer never lowers.
+    #[test]
+    fn feedhold_a_payload_without_id_or_clock_never_lowers() {
+        let login = Login::new("bare");
+        login.redraw(NOW, &[&by("a", 100), &limits(None, Some((81, WEEK)))]);
+        let old = limits(None, Some((58, WEEK)));
+        for bare in [
+            r#""version":"x""#,
+            r#""session_id":"a""#,
+            r#""session_id":"a","cost":null"#,
+            r#""session_id":"a","cost":{"total_api_duration_ms":null}"#,
+            r#""session_id":"a","cost":{"total_api_duration_ms":"900"}"#,
+            r#""cost":{"total_api_duration_ms":900}"#,
+            r#""session_id":null,"cost":{"total_api_duration_ms":900}"#,
+        ] {
+            login.redraw(NOW + 10, &[bare, &old]);
+            assert_eq!(login.seen(NOW + 10), [week("81", WEEK, NOW)], "{bare}");
+        }
+        let higher = limits(None, Some((82, WEEK)));
+        login.redraw(NOW + 20, &[r#""version":"x""#, &higher]);
+        assert_eq!(login.seen(NOW + 20), [week("82", WEEK, NOW + 20)]);
+    }
+
+    /// Plan test 8, C3a: the clock is a high-water mark, and a payload without
+    /// windows moves it too. Each part ends with an answer that is accepted.
+    #[test]
+    fn feedhold_a_remembered_clock_never_goes_down_and_grows_without_windows() {
+        let login = Login::new("late");
+        login.redraw(NOW, &[&by("a", 100), &limits(None, Some((80, WEEK)))]);
+        // Another session's far higher clock raises the value and must not
+        // become the measure for this one.
+        login.redraw(
+            NOW + 5,
+            &[&by("other", 5_000), &limits(None, Some((81, WEEK)))],
+        );
+        let held = week("81", WEEK, NOW + 5);
+        let raised = week("82", WEEK, NOW + 40);
+        for (at, clock, used, shown) in [
+            (10, 90, 58, &held),
+            (20, 100, 57, &held),
+            (30, 100, 95, &held),
+            (40, 90, 82, &raised),
+            (50, 100, 58, &raised),
+            (60, 101, 56, &week("56", WEEK, NOW + 60)),
+        ] {
+            login.redraw(
+                NOW + at,
+                &[&by("a", clock), &limits(None, Some((used, WEEK)))],
+            );
+            let seen = login.seen(NOW + at);
+            assert_eq!(seen, [shown.clone()], "clock {clock}, {used} %");
+        }
+
+        let login = Login::new("silent");
+        login.redraw(NOW, &[&by("a", 10), &limits(None, Some((81, WEEK)))]);
+        login.redraw(NOW + 10, &[&by("a", 11)]);
+        login.redraw(NOW + 20, &[&by("a", 11), &limits(None, Some((58, WEEK)))]);
+        assert_eq!(login.seen(NOW + 20), [week("81", WEEK, NOW)]);
+        login.redraw(NOW + 30, &[&by("a", 12), &limits(None, Some((58, WEEK)))]);
+        assert_eq!(login.seen(NOW + 30), [week("58", WEEK, NOW + 30)]);
+        // A session first seen without windows is known from then on.
+        login.redraw(NOW + 40, &[&by("new", 0)]);
+        login.redraw(NOW + 50, &[&by("new", 5), &limits(None, Some((57, WEEK)))]);
+        assert_eq!(login.seen(NOW + 50), [week("57", WEEK, NOW + 50)]);
+    }
+
+    /// Plan test 9: the first idle redraw after an upgrade meets a header 1
+    /// record and cannot erase what it holds.
+    #[test]
+    fn feedhold_a_header_one_record_seeds_the_windows() {
+        let login = Login::new("seed");
+        let received = NOW - 50;
+        login.plant(&format!(
+            "ae-quota-feed 1\nscope {}\nreceived {received}\nwindow session 40 {FIVE}\nwindow weekly_all 81 {WEEK}\n",
+            login.scope().display()
+        ));
+        let seeded = [five("40", received), week("81", WEEK, received)];
+        assert_eq!(login.seen(NOW), seeded);
+        login.redraw(NOW, &[&by("b", 50), &limits(None, Some((58, WEEK)))]);
+        assert_eq!(login.seen(NOW), seeded);
+        assert!(login.record().starts_with("ae-quota-feed 2\nscope "));
+        login.redraw(NOW + 10, &[&by("b", 60), &limits(None, Some((59, WEEK)))]);
+        assert_eq!(
+            login.seen(NOW + 10),
+            [five("40", received), week("59", WEEK, NOW + 10)]
+        );
+    }
+
+    /// Plan test 9: of 17 sessions the newest 16 stay known, also beside the
+    /// longest scope a record may carry, and no raw id reaches the record.
+    #[test]
+    fn feedhold_seventeen_sessions_keep_the_newest_sixteen() {
+        let login = Login::with_the_longest_scope("many");
+        let id = |nth: u32| format!("idle-window-{nth}");
+        for nth in 1..=17 {
+            login.redraw(
+                NOW + i64::from(nth),
+                &[&by(&id(nth), 1_000), &limits(None, Some((81, WEEK)))],
+            );
+        }
+        let record = login.record();
+        let sessions = record.lines().filter(|line| line.starts_with("session "));
+        assert_eq!(sessions.count(), 16, "{record}");
+        assert!(!record.contains("idle-window"), "{record}");
+        let answer = |nth: u32, at: i64, used: u32| {
+            login.redraw(
+                NOW + at,
+                &[&by(&id(nth), 2_000), &limits(None, Some((used, WEEK)))],
+            );
+            login.seen(NOW + at)
+        };
+        let second = [week("57", WEEK, NOW + 100)];
+        assert_eq!(answer(2, 100, 57), second, "the second session is known");
+        assert_eq!(answer(1, 110, 50), second, "the first one is not");
+    }
+
+    /// Plan test 9: the header 2 text, its round trip, and the damage it refuses.
+    #[test]
+    fn feedhold_a_header_two_record_round_trips_and_hostile_ones_are_refused() {
+        let text = header_two("/home/u/.claude.json");
+        for good in [
+            text.as_str(),
+            include_str!("../../../fuzz/seeds/quota_feed/record-two"),
+        ] {
+            let record = parse(good.as_bytes()).expect("a valid record");
+            assert_eq!(render(&record).as_deref(), Some(good));
+        }
+        let more = (0..14).fold(text.clone(), |text, nth| {
+            format!("{text}session 00000000000001{nth:02x} 5\n")
+        });
+        assert!(parse(more.as_bytes()).is_ok(), "sixteen sessions");
+        let seventeen = format!("{more}session 00000000000002ff 5\n");
+        assert!(parse(seventeen.as_bytes()).is_err(), "seventeen sessions");
+        for (from, to) in [
+            ("ae-quota-feed 2", "ae-quota-feed 1"),
+            ("ae-quota-feed 2", "ae-quota-feed 3"),
+            ("\nwindow session", "\nreceived 1000\nwindow session"),
+            (" 4070908800 1000\n", " 4070908800\n"),
+            (" 4070908800 1000\n", " 4070908800 01000\n"),
+            (" 4070908800 1000\n", " 4070908800 0\n"),
+            (" 4070908800 1000\n", " 4070908800 1000 \n"),
+            ("session 42 ", "session 042 "),
+            ("session 42 ", "session 101 "),
+            ("window weekly_all", "window session"),
+            ("aa 0\n", "aa -1\n"),
+            ("aa 0\n", "aa 00\n"),
+            ("aa 0\n", "aa\n"),
+            ("aa 0\n", "aa 99999999999999999999999\n"),
+            ("00000000000000aa", "00000000000000AA"),
+            ("00000000000000aa", "aa"),
+            ("00000000000000aa", "00000000000000ag"),
+            ("00000000000000aa", "0123456789abcdef"),
+            ("1470\n", "1470"),
+            ("1470\n", "1470\nextra\n"),
+        ] {
+            let damaged = text.replacen(from, to, 1);
+            assert_ne!(damaged, text, "{from:?}");
+            assert!(parse(damaged.as_bytes()).is_err(), "{from:?} -> {to:?}");
+        }
     }
 }

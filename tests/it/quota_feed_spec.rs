@@ -103,14 +103,23 @@ impl Rig {
 fn payload(session: &str, week: &str) -> Vec<u8> {
     format!(r#"{{"private":"STATUSLINE_SECRET","rate_limits":{{"five_hour":{{"used_percentage":{session},"resets_at":{RESET}}},"seven_day":{{"used_percentage":{week},"resets_at":{RESET}}}}}}}"#).into_bytes()
 }
+/// `payload` with the session that redrew it and that session's API clock.
+fn by(id: &str, clock: u32, payload: &[u8]) -> Vec<u8> {
+    let rest = std::str::from_utf8(payload)
+        .expect("a text payload")
+        .strip_prefix('{')
+        .expect("an object payload");
+    format!(r#"{{"session_id":"{id}","cost":{{"total_api_duration_ms":{clock}}},{rest}"#)
+        .into_bytes()
+}
+/// The receive time of the record's first window: the last word of its line.
 fn received(path: &Path) -> i64 {
     std::fs::read_to_string(path)
         .expect("record")
         .lines()
-        .nth(2)
-        .expect("received line")
-        .strip_prefix("received ")
-        .expect("received prefix")
+        .find(|line| line.starts_with("window "))
+        .and_then(|line| line.rsplit(' ').next())
+        .expect("a window line")
         .parse()
         .expect("received epoch")
 }
@@ -137,9 +146,9 @@ fn feed_is_silent_private_and_the_existing_effective_derivation_reads_it() {
     rig.feed(None, &payload("42.5", "84"));
     let path = rig.record(None);
     let body = std::fs::read_to_string(&path).expect("record");
-    assert!(body.starts_with("ae-quota-feed 1\nscope "));
+    assert!(body.starts_with("ae-quota-feed 2\nscope "));
     assert!(
-        body.contains(&format!("window session 42.5 {RESET}\n")),
+        body.contains(&format!("window session 42.5 {RESET} ")),
         "{body}"
     );
     assert!(
@@ -216,7 +225,7 @@ fn newer_timestamp_wins_per_window_and_model_scoped_cache_survives() {
     assert!(
         std::fs::read_to_string(&path)
             .expect("precise record")
-            .contains(&format!("window session 79.999 {RESET}\n"))
+            .contains(&format!("window session 79.999 {RESET} "))
     );
     let vendor = rig.0.join("home/.claude.json");
     for (delta, expected) in [(-10, "79.99"), (0, "12%"), (10, "12%")] {
@@ -235,37 +244,31 @@ fn newer_timestamp_wins_per_window_and_model_scoped_cache_survives() {
     assert_eq!(std::fs::read(&vendor).expect("vendor bytes"), before);
 }
 
+/// Plan C1 and C2 through the shipped command: a redraw at an unchanged clock
+/// writes nothing, however old the record is, and an answer refreshes it.
 #[test]
-fn unchanged_payload_is_throttled_but_changes_and_sixty_seconds_refresh() {
-    let rig = Rig::new("throttle");
-    let sample = payload("42", "43");
-    rig.feed(None, &sample);
+fn feedhold_an_idle_redraw_never_writes_and_an_answer_refreshes() {
+    let rig = Rig::new("clock");
+    rig.feed(None, &by("a", 100, &payload("42", "43")));
     let path = rig.record(None);
     let body = std::fs::read_to_string(&path).expect("record");
-    let inode = std::fs::metadata(&path).expect("metadata").ino();
-    rig.feed(None, &sample);
-    assert_eq!(std::fs::read_to_string(&path).expect("record"), body);
-    assert_eq!(std::fs::metadata(&path).expect("metadata").ino(), inode);
     let at = received(&path);
-    std::fs::write(
-        &path,
-        body.replace(
-            &format!("received {at}\n"),
-            &format!("received {}\n", at - 60),
-        ),
-    )
-    .expect("aged record");
-    rig.feed(None, &sample);
+    let aged = body.replace(&format!(" {at}\n"), &format!(" {}\n", at - 600));
+    assert_ne!(aged, body, "the fixture ages the record");
+    std::fs::write(&path, &aged).expect("aged record");
+    let inode = std::fs::metadata(&path).expect("metadata").ino();
+    for idle in [payload("42", "43"), payload("12", "13")] {
+        rig.feed(None, &by("a", 100, &idle));
+        assert_eq!(std::fs::read_to_string(&path).expect("record"), aged);
+        assert_eq!(std::fs::metadata(&path).expect("metadata").ino(), inode);
+    }
+    rig.feed(None, &by("a", 200, &payload("12", "13")));
+    let answered = std::fs::read_to_string(&path).expect("record");
     assert!(
-        received(&path) >= at,
-        "60 seconds must refresh observation time"
+        answered.contains(&format!("window session 12 {RESET} ")),
+        "{answered}"
     );
-    rig.feed(None, &payload("44", "45"));
-    assert!(
-        std::fs::read_to_string(&path)
-            .expect("record")
-            .contains("window session 44 ")
-    );
+    assert!(received(&path) >= at, "{answered}");
 }
 
 #[test]
@@ -304,11 +307,12 @@ fn hostile_record_damage_never_becomes_quota_and_does_not_hide_the_cache() {
     let now = received(&path);
     cache(&rig.0.join("home/.claude.json"), now - 10);
     for damaged in [
-        good.replace("ae-quota-feed 1", "ae-quota-feed 2"),
+        good.replace("ae-quota-feed 2", "ae-quota-feed 1"),
+        good.replace("ae-quota-feed 2", "ae-quota-feed 3"),
         good.replace("scope /", "scope /other/"),
         format!("{good}extra\n"),
         good.replace("window session 97", "window session 101"),
-        "x".repeat(1025),
+        "x".repeat(ae::quota::feed::RECORD_MAX + 1),
     ] {
         std::fs::write(&path, damaged).expect("hostile record");
         let text = rig.at(now);

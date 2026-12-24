@@ -71,19 +71,18 @@ impl Rig {
         one
     }
 
-    /// Re-stamp the record as received `age` seconds ago.
+    /// Re-stamp every window of the record as received `age` seconds ago.
     fn age_record(&self, age: i64) {
         let path = self.record();
         let body = std::fs::read_to_string(&path).expect("record");
         let now = ae::time::Timestamp::now().epoch();
         let aged: Vec<String> = body
             .lines()
-            .map(|line| {
-                if line.starts_with("received ") {
-                    format!("received {}", now - age)
-                } else {
-                    line.to_owned()
+            .map(|line| match line.rsplit_once(' ') {
+                Some((window, _)) if window.starts_with("window ") => {
+                    format!("{window} {}", now - age)
                 }
+                _ => line.to_owned(),
             })
             .collect();
         std::fs::write(&path, aged.join("\n") + "\n").expect("aged record");
