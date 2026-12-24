@@ -2735,10 +2735,20 @@ fn consent2354_waits_for_a_dialog_until_the_composer_is_steady() {
                 result.1.contains("copied the files of conversation"),
                 "{result:?}"
             );
+            // The playback publishes --resume before painting the first frame.
+            let pid = rig
+                .tool_pid(&pane, "claude")
+                .unwrap_or_else(|| panic!("no live Claude: {result:?}"));
+            let record = account(&rig, "b")
+                .join("sessions")
+                .join(format!("{pid}.json"));
+            let proof = std::fs::read_to_string(record)
+                .unwrap_or_else(|why| panic!("resume record: {why}"));
+            assert!(proof.contains(&format!(r#""sessionId":"{ID}""#)), "{proof}");
             assert_eq!(
                 frames,
-                ["idle-a", "idle-a"],
-                "the steady composer ended the read"
+                ["idle-a", "idle-a", "idle-a"],
+                "two reads by consent_drawn and one by seat_relaunch::opened"
             );
         }
     }
