@@ -1,0 +1,22 @@
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 with high effort · Claude Team
+ ▝▝   ▝▝   ~/projects/example/consent-probe-dir
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Reply with the word ok.
+
+⏺ ok
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  This session belongs to another account
+
+  Started as    another account
+  Logged in as  a-very-long-user-name@example.com (Example Data Processing Co)
+
+  ❯ Exit Claude Code
+    Change login
+    Copy to a-very-long-user-name@example.com (Example Data Processing Co) and continue
+
+
+  enter to confirm · esc to exit

@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.354
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ hello
+
+⏺ Synthetic reply from the local stub.
+
+✻ Cogitated for 0s · done 8:59 PM
+
+
+
+
+
+
+
+                                        new task? /clear to save 173.4k tokens
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Opus 5.6 (medium)  📁 work  🌿 main  $0.00
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

@@ -253,14 +253,14 @@ impl Cycle<'_> {
             }
             _ => (Reading::Failed, ""),
         };
-        let sample = dialog::sample_of(history, screen, start);
+        let sample = dialog::sample_of(history, screen, start, false);
         let streak = match &sample {
             Sample::Unknown { start, .. } => {
                 let count = carried(prior, sight.slot, start);
                 next.push((sight.slot.to_owned(), start.clone(), count));
                 count
             }
-            Sample::Missing | Sample::Known(_) => 0,
+            Sample::Missing | Sample::Known(_) | Sample::Drawn { .. } => 0,
         };
         let mut step = dialog::step(
             sight.events,
