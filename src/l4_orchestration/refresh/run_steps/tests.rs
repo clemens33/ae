@@ -520,6 +520,16 @@ fn the_wait_for_the_seat_holds_its_own_locks_and_no_lifecycle_lock() {
 }
 
 #[test]
+fn an_older_watchdog_forbids_the_refresh_before_anything_is_done() {
+    let site = Scripted::new("oldwatch");
+    site.watched.set(false);
+    let (did, ended) = site.run();
+    assert!(matches!(ended, Err(End::Refused(why)) if why.why == Refusal::Watchdog));
+    assert_eq!(did, [""; 0]);
+    assert!(!site.strict());
+}
+
+#[test]
 fn helpers_written_again_during_the_run_leave_the_seat_stale() {
     let mut site = Scripted::new("helpers");
     let link = |site: &Scripted| {
