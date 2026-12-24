@@ -417,7 +417,7 @@ fn titled(segments: &[Segment], above: usize) -> bool {
 /// Whether the live Claude box in `segments` shows only a clipped part of its
 /// draft ([`Gathered::clipped`]): the refusal every exact-payload proof shares,
 /// because the rows a scrolled box hides may hold more than the rows it shows.
-pub(super) fn clipped(segments: &[Segment]) -> bool {
+pub(crate) fn clipped(segments: &[Segment]) -> bool {
     gather(segments, InputModel::BorderDelimited).is_some_and(|found| found.clipped)
 }
 

@@ -1,0 +1,18 @@
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ RUNBG1
+
+⏺ Bash(until [ -f release1 ]; do sleep 1; done)
+  ⎿  Running in the background (↓ to manage)
+
+⏺ Synthetic reply from the local stub.
+
+✻ Worked for 0s · done 9:06 PM · 1 shell still running
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage                              new task? /clear to save 173.4k tokens
