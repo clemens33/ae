@@ -1215,7 +1215,7 @@ sub fork_drift {
     if ($scenario eq "foreign-$step") { fork_publish('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'); }
 }
 sub fork_finish {
-    return unless $scenario eq 'move' || $scenario eq 'lost' || $scenario eq 'human';
+    return unless $scenario eq 'move' || $scenario eq 'lost' || $scenario eq 'human' || $scenario eq 'watch-first';
     open(my $new, '>:raw', "$project/$child_id.jsonl") or die 'scratch leaf';
     print $new qq|{"type":"user","sessionId":"$child_id","forkedFrom":{"sessionId":"$resume","messageUuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}}\n|;
     close($new) or die 'finish leaf';
@@ -1298,6 +1298,23 @@ while (1) {
                         $phase = 0;
                         $answered = 1;
                         fork_finish();
+                        if ($scenario eq 'watch-first') {
+                            # The daemon must win while ae still sees the second question.
+                            require Time::HiRes;
+                            my $clock = Time::HiRes::CLOCK_MONOTONIC();
+                            my $start = Time::HiRes::clock_gettime($clock);
+                            open(my $flag, '>', "$root/fork-published") or die;
+                            close($flag) or die;
+                            my $until = time + 60;
+                            until (-e "$root/fork-release") {
+                                die 'no release after watchdog' if time >= $until;
+                                select(undef, undef, undef, 0.01);
+                            }
+                            my $elapsed = Time::HiRes::clock_gettime($clock) - $start;
+                            open(my $timing, '>', "$root/fork-time") or die;
+                            printf $timing "%.3f s", $elapsed;
+                            close($timing) or die;
+                        }
                         paint_consent(read_raw("$root/consent-idle"), 'done');
                     }
                     next;
@@ -3077,34 +3094,7 @@ fn forkid_a_ready_composer_without_a_readable_result_is_not_a_success() {
 fn forkid_a_human_copy_reaches_the_next_launch_through_the_watchdog() {
     let rig = Rig::new("forkhuman");
     let (pane, original, receipt) = human_copy(&rig);
-    let channel = "fork-human";
-    let daemon = super::cli::ae()
-        .arg(ae::cli::WATCHDOG_RUN)
-        .arg(&rig.dir)
-        .args([
-            "--interval",
-            "1",
-            "--step-channel",
-            channel,
-            "--idle-nudge-secs",
-            "0",
-            "--tg-supervise-secs",
-            "0",
-        ])
-        .env("HOME", &rig.scratch)
-        .env("AE_HOME", &rig.scratch)
-        .env("CONFIG_FILE", rig.scratch.join("config"))
-        .env_remove("TMUX")
-        .env_remove("TMUX_PANE")
-        .env_remove("AE_SENDER_OVERRIDE")
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("CODEX_HOME")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::fs::File::create(rig.scratch.join("watch.err")).expect("daemon log"))
-        .spawn()
-        .expect("private stepped watchdog");
-    let mut steps = super::watchdog_step::Stepper::new(&rig.sock, channel);
-    steps.ready();
+    let (daemon, mut steps) = fork_watch(&rig, "fork-human");
     assert_fork_recorded(&rig, &rig.meta_row("launch_id.spawned.0"));
     steps.step();
     assert_fork_recorded(&rig, &rig.meta_row("launch_id.spawned.0"));
@@ -3171,6 +3161,12 @@ fn forkid_without_a_watchdog_the_first_live_reseat_records_the_copy_before_the_s
     assert_child_argv(&rig.launched());
     assert_eq!(rig.meta_row("profile.spawned.0"), "fake-claude-a");
     assert_ne!(rig.meta_row("launch_id.spawned.0"), launch);
+    assert!(
+        std::fs::read(rig.scratch.join("consent-continued"))
+            .unwrap_or_default()
+            .is_empty(),
+        "no input after the final Enter"
+    );
     assert_fork_recorded(&rig, &launch);
     let log = rig.events();
     let replaced = log
@@ -3279,4 +3275,148 @@ fn assert_elsewhere(rig: &Rig, out: &str, verb: &str) {
             "{text}"
         );
     }
+}
+
+#[allow(clippy::expect_used, reason = "the real private daemon must start")]
+fn fork_watch(rig: &Rig, channel: &str) -> (super::cli::OwnedChild, super::watchdog_step::Stepper) {
+    let daemon = super::cli::ae()
+        .arg(ae::cli::WATCHDOG_RUN)
+        .arg(&rig.dir)
+        .args([
+            "--interval",
+            "1",
+            "--step-channel",
+            channel,
+            "--idle-nudge-secs",
+            "0",
+            "--tg-supervise-secs",
+            "0",
+        ])
+        .env("HOME", &rig.scratch)
+        .env("AE_HOME", &rig.scratch)
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env_remove("AE_SENDER_OVERRIDE")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(rig.scratch.join("watch.err")).expect("daemon log"))
+        .spawn()
+        .expect("private stepped watchdog");
+    let mut steps = super::watchdog_step::Stepper::new(&rig.sock, channel);
+    steps.ready();
+    (daemon, steps)
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "the private fixture must publish its start change"
+)]
+fn watchdog_before_ready(tag: &str, change: bool) -> (Option<i32>, String, String, String) {
+    let rig = Rig::new(tag);
+    let _pane = dead_seat(&rig);
+    let receipt = fork_dialog(&rig, "watch-first");
+    let (_daemon, mut steps) = fork_watch(&rig, "fork-first");
+    let (result, launch) = std::thread::scope(|scope| {
+        let moving = scope.spawn(|| reseat(&rig, "fake-claude-b"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !rig.scratch.join("fork-published").is_file() {
+            assert!(
+                std::time::Instant::now() < deadline && !moving.is_finished(),
+                "no second Enter: {}",
+                rig.events()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let launch = rig.meta_row("launch_id.spawned.0");
+        assert!(!launch.is_empty());
+        assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+        let observed = std::time::Instant::now();
+        steps.step();
+        assert_fork_recorded(&rig, &launch);
+        assert!(!rig.events().contains(r#""action":"account-copy""#));
+        if change {
+            let key = "launch_id.spawned.0";
+            let changed = rig.meta().replace(
+                &format!("{key}={launch}\n"),
+                &format!("{key}=changed-after-copy\n"),
+            );
+            let temp = rig.dir.join("meta.changed");
+            write(&temp, changed.as_bytes());
+            std::fs::rename(temp, rig.dir.join("meta")).expect("replace only the launch");
+            assert_eq!(rig.meta_row(key), "changed-after-copy");
+        }
+        write(&rig.scratch.join("fork-release"), b"ready");
+        eprintln!(
+            "observed fork-published to fork-release: {:?}",
+            observed.elapsed()
+        );
+        (moving.join().expect("reseat returned"), launch)
+    });
+    let elapsed =
+        std::fs::read_to_string(rig.scratch.join("fork-time")).expect("ready frame released");
+    eprintln!("fork-published to fork-release: {elapsed}");
+    assert_eq!(consent_wire(&receipt), b"\r\x1b[A\r");
+    assert!(
+        std::fs::read(rig.scratch.join("consent-continued"))
+            .unwrap_or_default()
+            .is_empty(),
+        "no input after the final Enter"
+    );
+    assert_fork_recorded(&rig, &launch);
+    let log = rig.events();
+    assert_eq!(
+        log.matches(r#""action":"account-copy-reserved""#).count(),
+        1,
+        "{log}"
+    );
+    let (code, out, err) = result;
+    (code, out, err, log)
+}
+
+#[test]
+fn forkid_the_watchdog_can_record_the_answer_before_the_ready_frame() {
+    let (code, out, err, log) = watchdog_before_ready("forkwin", false);
+    assert_eq!(code, Some(0), "{out} {err} {log}");
+    let report = format!("{out}\n{err}");
+    assert!(
+        report.contains("conversation copied")
+            && report.contains(&format!("goes on as its copy {FORK_CHILD}")),
+        "{report}"
+    );
+    assert_eq!(
+        log.matches(r#""action":"account-copy""#).count(),
+        1,
+        "{log}"
+    );
+    assert!(
+        log.lines()
+            .any(|row| row.contains(r#""action":"account-copy""#) && row.contains(FORK_CHILD)),
+        "{log}"
+    );
+    assert!(!log.contains("account-copy-failed"), "{log}");
+}
+
+#[test]
+fn forkid_a_changed_launch_after_publication_keeps_the_copy_and_fails_the_answer() {
+    let (code, out, err, log) = watchdog_before_ready("forklate", true);
+    assert_eq!(code, Some(3), "{out} {err} {log}");
+    let report = format!("{out}\n{err}");
+    let reason = format!(
+        "after the Enter: the copy is recorded as {FORK_CHILD}, keep it; the seat runs another launch than the move's"
+    );
+    assert!(report.contains(&reason), "{report}");
+    assert!(!report.contains("conversation copied"), "{report}");
+    assert_eq!(
+        log.matches(r#""action":"account-copy-failed""#).count(),
+        1,
+        "{log}"
+    );
+    assert!(
+        log.lines()
+            .any(|row| row.contains(r#""action":"account-copy-failed""#) && row.contains(&reason)),
+        "{log}"
+    );
+    assert!(!log.contains(r#""action":"account-copy""#), "{log}");
 }
