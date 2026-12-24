@@ -4519,7 +4519,7 @@ fn claude_feed_scope(config_dir: Option<&std::ffi::OsStr>, home: Option<&Path>) 
 
 /// `ae _quota-feed` past its drain and its gate: record what `payload` states
 /// for the caller's own Claude scope under the state root `root`, or nothing.
-/// An unchanged payload is not written again for [`feed::REWRITE_SECS`].
+/// Serialize each login's read, comparison and publish under one short lock.
 pub(crate) fn publish_feed(
     root: &Path,
     config_dir: Option<&std::ffi::OsStr>,
@@ -4528,24 +4528,28 @@ pub(crate) fn publish_feed(
     now: i64,
 ) {
     use std::os::unix::fs::DirBuilderExt as _;
-    let windows = feed::extract(payload);
-    let Some(scope) = claude_feed_scope(config_dir, home).filter(|_| !windows.is_empty()) else {
+    let Some(payload) = feed::decode(payload, now) else {
+        return;
+    };
+    let Some(scope) = claude_feed_scope(config_dir, home) else {
         return;
     };
     let dir = root.join(feed::DIR);
     let name = feed::file_name(&scope);
-    let record = feed::Record {
-        scope,
-        received_at: now,
-        windows,
+    let lock = crate::store::lock_path(&root.join(format!("{}-{name}", feed::DIR)));
+    let Ok(_lock) = crate::store::lock(&lock, Duration::from_millis(200)) else {
+        return;
     };
     let held = match crate::store::read_capped_in(&dir, &name, FEED_CAP) {
         Ok(crate::store::SourceRead::Ready(bytes)) => feed::parse(&bytes).ok(),
+        // A failed read could hide a live window or a remembered clock.
+        Ok(crate::store::SourceRead::Unreadable(_)) => return,
+        // A rename replaces a link at the record path without following it.
         _ => None,
     };
-    if held.is_some_and(|held| !feed::due(&held, &record)) {
+    let Some(record) = feed::update(scope, held.as_ref(), payload, now) else {
         return;
-    }
+    };
     let Some(text) = feed::render(&record) else {
         return;
     };
@@ -4627,14 +4631,15 @@ fn read_feed(
     Ok(record
         .windows
         .into_iter()
+        .filter(|window| window.resets_at > now)
         .map(|window| Row {
             bucket: window.bucket.to_owned(),
             qualifier: None,
             window_minutes: Some(window.window_minutes),
             used_percent: Some(window.used_percent),
             resets_at: Some(window.resets_at),
-            observed_at: Some(record.received_at),
-            status: freshness(Some(record.received_at), Some(window.resets_at), now),
+            observed_at: Some(window.received_at),
+            status: freshness(Some(window.received_at), Some(window.resets_at), now),
         })
         .collect())
 }
