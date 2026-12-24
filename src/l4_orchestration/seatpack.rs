@@ -3305,6 +3305,8 @@ mod tests {
         }
     }
 
+    use super::{Gathered, StoredBody, UNREADABLE_BODY, pack_with};
+
     #[test]
     fn the_decision_read_takes_the_short_form_only_from_an_installed_head() {
         let decision = |age: i64| format!("{}\tlead\tdecision\tinvented ruling\n", ago(age));
@@ -3361,7 +3363,7 @@ mod tests {
     #[test]
     fn a_short_text_buys_no_room_for_a_longer_one_over_the_request_budget() {
         // The forty newest are shorter than the line that would stand for
-        // them; header and reply command of all eighty pass the budget alone.
+        // them; what always stays of all eighty passes the budget alone.
         let rendered = owed_pack(80, |at| {
             if at < 40 {
                 "long ".repeat(60)
