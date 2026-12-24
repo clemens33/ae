@@ -96,6 +96,7 @@ fn shellmark_claude_shell_cells_cut_at_each_column_are_running_work() {
         background_work(&frame, ToolKind::Claude)
     };
     for (name, rest, cell) in [
+        ("measured, 41 and 40 columns", " · 1 shell ·", "1 shell"),
         ("measured, 36 columns", " · 1 she", "1 she"),
         ("derived", " · 1 sh", "1 sh"),
         ("derived", " · 1 s", "1 s"),
