@@ -2,6 +2,62 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.100] - 2026-12-24
+Release proof: hp whole receipt of 6c9357b5780b22c88d5aaa971f0efa03aa5fba99
+- Add acceptance tests for an optional second lead seat
+- Make the colead opt-in and let --solo drop a recorded colead
+- Fix the lint findings of the colead drop and pin the new plan flag
+- Prove the live session and the launch id of a colead drop
+- Fence the colead pane kill to the live session stamp and the pane stamps
+- Prove the colead pane gone by a strict census and report an unreadable outcome as uncertain
+- Fix the lint findings of the colead drop revision
+- Keep the judged identity mutable for the seat overrides
+- Bind a state declaration to its launch and answer a pair that cannot drop before the caller gate
+- Name the launch of a declaration only for a caller proved by its pane, its uuid and the recorded server
+- Bind the launch of a declaration to the roster name, pane slot, session and agent and keep the observation in state.rs
+- Split the launch witness test of the state helper into three
+- Share one own-executable argv site and start the drop test panes with exec
+- Rename the own-executable argv bindings the lint found too similar
+- Render the answer of a colead drop in the plan attach spec
+- Give the waiting and blocked declarations of the drop spec reasons of 80 to 600 characters
+- Wait for the colead row to leave the meta before asserting it is gone
+- Count only the seat panes after the stopped pair drop
+- Pin the refusal reason of every arm of the declaration currency check
+- Pin that a doubtful roster alone refuses the launch witness
+- Pin the colead seat in the idle rule declaration pick and drop the redundant read count
+- Import the event types in the idle rule test and pin the older declaration
+- Pin the pair layout guard of a frozen colead and the colead row of its retire record
+- Pin each guard of the frozen pair identity and the colead flag refusal of a recorded solo
+- Pin the witness reads of a state declaration after a failed caller read
+- Refuse a solo continuation whose preflight saw no record before the floor and hold the lifecycle lock for the drop
+- Freeze the seat refresh acceptance specification
+- Refresh a seat whose instructions are stale and keep its conversation
+- Test the strict record, the seat checks and the turn lock of a refresh
+- Name a work directory a refresh cannot read
+- Prove every fact of a refresh again before it stops, asks, compacts or publishes
+- Fence watchdog starts during a refresh and prove its start under the send guard
+- Hold watchdog starts through launch, rename and upgrade, and prove the watchdog's process
+- Trust the session's own helper for a late watchdog start and bind the held starts to their directory
+- Hold watchdog starts for every helper writer and pin the helper through a refresh
+- Take the watchdog starts before the meta lock in an upgrade
+- Answer the first lint of the refresh
+- Name the reason when a test cannot hold the watchdog starts
+- Pass the caller into a refresh and name how each tool is read in its adapter
+- Give the refresh fixtures a launch id and a pane that ae accepts
+- Install the corrected footer frame of the refresh acceptance test
+- Test that a refresh compacts only after the turn that answered
+- Wait for the end of the answering turn before a refresh compacts
+- End a refresh whose seat never comes to rest before any delivery
+- Name the condition under which two rows of a Codex status line join
+- Hold the refresh acceptance seat busy after its checkpoint reply
+- Test what a refresh journals, what stands after it and how far it reads
+- Test the footers of later releases and a Codex count that wraps at its space
+- Join a Codex status line that wraps at a space of a count
+- Test which seats a refresh tells about their spend policy pointer
+- Expect the refresh in the Instructions tab and in the way back of a stale debt
+- Expect the watchdog start lock that a live rename leaves in the moved directory
+- Pin who is refused before a refresh and that a changed record stops one under way
+
 ## [v2026.12.99] - 2026-12-24
 Release proof: hp whole receipt of 9968b62961bdafc7969975b77f0701ef3a8a3b45
 - Shorten the send defer in the unknown-frame self-reseat test
