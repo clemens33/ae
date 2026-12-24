@@ -1205,6 +1205,21 @@ while (1) {
                 $rows[$options[$selection]] =~ s/^  $glyph /    /;
                 $selection = ($selection + 1) % 3;
                 $rows[$options[$selection]] =~ s/^    /  $glyph /;
+                if ($mode eq 'restart-tool' && $selection == 1) {
+                    # Keep the pane and the exact dialog state. The original process
+                    # becomes a non-tool waiter; only its child paints Change login.
+                    pipe(my $ready, my $writer) or die 'restart pipe';
+                    my $child = fork();
+                    die 'restart fork' unless defined $child;
+                    if ($child) {
+                        exec '/usr/bin/perl', '-e', 'waitpid($ARGV[0], 0)', $child;
+                        die 'restart supervisor';
+                    }
+                    close($writer);
+                    # The other writer closes on exec, before we draw the next frame.
+                    die 'restart handoff' unless (sysread($ready, my $byte, 1) // -1) == 0;
+                    close($ready);
+                }
                 if ($mode eq 'drift' && $selection == 2) {
                     $rows[$options[$selection]] =~ s/Copy to /Copy elsewhere /;
                 }
@@ -1884,6 +1899,64 @@ fn consent2354_navigation_conversation_change_never_reports_success() {
         "copy-conversation-change",
         "replace-conversation",
         &b"\x1b[B\x1b[B\r"[..],
+    );
+}
+
+#[test]
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
+fn consent2354_navigation_tool_restart_never_reports_success() {
+    let rig = Rig::new("copy-restart-tool");
+    let pane = dead_seat(&rig);
+    consent_clients(&rig, COPY_PAIR, false);
+    let receipt = consent_on_resume_frame(&rig, CONSENT2354, "restart-tool");
+    let (code, out, err) = reseat(&rig, "fake-claude-b");
+
+    // A missing tool or a vanished dialog must not make this test pass.
+    let first = std::fs::read_to_string(rig.scratch.join("consent-start"))
+        .expect("first tool")
+        .trim()
+        .parse::<u32>()
+        .expect("first pid");
+    let table = ae::procs::snapshot().expect("process table after Down");
+    let next = table
+        .iter()
+        .find(|row| row.ppid == first && row.comm.rsplit('/').next() == Some("claude"))
+        .expect("the replacement tool under the original waiter");
+    assert_ne!(first, next.pid);
+    let drawn = std::fs::read_to_string(rig.scratch.join(format!("drawn.{}", next.pid)))
+        .expect("the replacement tool drew the dialog");
+    assert_eq!(drawn, "This session belongs to another account");
+    assert!(rig.capture(&pane).contains("❯ Change login"));
+    let meta = std::fs::read_to_string(rig.scratch.join("consent-meta-start")).expect("start meta");
+    let launch = meta
+        .lines()
+        .find_map(|row| row.strip_prefix("launch_id.spawned.0="))
+        .expect("move launch");
+    assert_eq!(rig.meta_row("launch_id.spawned.0"), launch);
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+
+    assert_eq!(consent_wire(&receipt), b"\x1b[B", "only the first Down");
+    assert_eq!(code, Some(3), "{out}\n{err}");
+    assert!(format!("{out}\n{err}").contains(CONSENT_STOP));
+    let journal = rig.events();
+    assert!(
+        !journal.contains("\"action\":\"account-copy\""),
+        "{journal}"
+    );
+    let failed = journal
+        .lines()
+        .find(|line| line.contains("\"action\":\"account-copy-failed\""))
+        .expect("a failed copy");
+    assert!(
+        failed.contains("the start or the conversation changed"),
+        "{failed}"
+    );
+    assert!(
+        failed.contains(&format!("spawned.0:{launch}:{first}")),
+        "{failed}"
     );
 }
 
