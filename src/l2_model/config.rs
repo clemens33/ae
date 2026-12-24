@@ -3099,6 +3099,20 @@ pub(crate) mod tests {
     use super::*;
     use std::io::Write as _;
 
+    #[test]
+    fn orgform_account_copy_lists_only_the_named_clients() {
+        assert!(!AccountCopy::default().lists("a"));
+        let mut policy = AccountCopy {
+            listed: vec!["a".to_owned()],
+        };
+        assert!(policy.lists("a"));
+        assert!(!policy.lists("c"));
+        policy.listed.push("b".to_owned());
+        assert!(policy.lists("a"));
+        assert!(policy.lists("b"));
+        assert!(!policy.lists("c"));
+    }
+
     /// `[fast]`: `on` is Fast, `off` the explicit standard tier, a later row
     /// of the same name wins, a name with no row has no tier, and any other
     /// value or a key that is no agent name refuses by name and line.

@@ -1777,6 +1777,43 @@ fn assert_copy_held(
 }
 
 #[test]
+fn orgform_two_listed_clients_cannot_authorize_an_unlisted_endpoint() {
+    // The move is always source -> target. The third client has a real,
+    // distinct store so neither refusal depends on an invalid config.
+    for (tag, allow) in [
+        ("copy-no-target", "copy-source, copy-other"),
+        ("copy-no-source", "copy-other, copy-target"),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, allow, false);
+        let config = rig.scratch.join("config");
+        let body = std::fs::read_to_string(&config).unwrap_or_else(|why| panic!("config: {why}"));
+        let other = account(&rig, "c");
+        assert!(std::fs::create_dir_all(&other).is_ok());
+        write(
+            &config,
+            format!(
+                "{body}copy-other = {} config_home={}\n",
+                rig.scratch.join("tools/claude").display(),
+                other.display()
+            )
+            .as_bytes(),
+        );
+        let receipt = consent_on_resume(&rig);
+        let result = reseat(&rig, "fake-claude-b");
+        assert_copy_held(&rig, &pane, &receipt, &result);
+        assert_consent_receipt_empty(&receipt);
+        let journal = rig.events();
+        assert!(
+            !journal.contains("account-copy-reserved"),
+            "{tag}: {journal}"
+        );
+        assert!(!journal.contains("account-copy-key"), "{tag}: {journal}");
+    }
+}
+
+#[test]
 fn consent2354_account_copy_requires_both_global_clients_and_unambiguous_origin() {
     for (tag, allow, ambiguous, overlay) in [
         ("copy-source-only", COPY_SOURCE, false, false),
