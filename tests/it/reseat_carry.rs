@@ -3340,7 +3340,7 @@ fn watchdog_before_ready(tag: &str, change: bool) -> (Option<i32>, String, Strin
     let (_daemon, mut steps) = fork_watch(&rig, "fork-first");
     let (result, launch) = std::thread::scope(|scope| {
         let moving = scope.spawn(|| reseat(&rig, "fake-claude-b"));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
         while !rig.scratch.join("fork-published").is_file() {
             assert!(
                 std::time::Instant::now() < deadline && !moving.is_finished(),
