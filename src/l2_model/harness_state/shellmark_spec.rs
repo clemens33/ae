@@ -26,6 +26,8 @@ macro_rules! codex {
 
 const CLAUDE_HINT: &str = claude!("shell1-hint-statusrow-classic-2.1.357-120x40");
 const CLAUDE_ENDED: &str = claude!("shell-ended-fullscreen-2.1.357-80x24");
+/// The mode row of a 37-column pane: `⏵⏵ bypass permissions on · 1 shel`.
+const CLAUDE_CUT: &str = claude!("shell1-fullscreen-2.1.357-37x24");
 const CODEX_ENDED: &str = codex!("codex-background-ended-0.180.0-80x30");
 const CLAUDE_CELL: &str = " · 1 shell · ↓ to manage";
 const CODEX_ROW: &str = "  1 background terminal running · /ps to view · /stop to close";
@@ -61,6 +63,60 @@ fn shellmark_claude_mode_rows_name_running_shells_even_without_a_status_line() {
             "{name}"
         );
     }
+}
+
+/// Measured: the whole capture of a 37-column pane.
+#[test]
+fn shellmark_claude_shell_cell_cut_at_37_columns_is_running_work() {
+    assert_eq!(
+        background_work(&plain_text(CLAUDE_CUT), ToolKind::Claude).as_deref(),
+        Some("1 shel")
+    );
+}
+
+/// Measured: ten shells in a 39-column pane lose only the plural `s`.
+#[test]
+fn shellmark_claude_ten_shells_at_39_columns_are_running_work() {
+    let frame = plain_text(claude!("shell10-fullscreen-2.1.357-39x24"));
+    assert_eq!(
+        background_work(&frame, ToolKind::Claude).as_deref(),
+        Some("10 shell")
+    );
+}
+
+/// The 37-column capture with its mode row cut at each column down to the end
+/// of the mode. A measured row is what 2.1.357 draws at the named widths; a
+/// derived row is a cut that no measured width shows.
+#[test]
+fn shellmark_claude_shell_cells_cut_at_each_column_are_running_work() {
+    let narrow = plain_text(CLAUDE_CUT);
+    assert_eq!(narrow.matches(" on · 1 shel").count(), 1, "{narrow}");
+    let cut = |rest: &str| {
+        let frame = narrow.replace(" on · 1 shel", &format!(" on{rest}"));
+        background_work(&frame, ToolKind::Claude)
+    };
+    for (name, rest, cell) in [
+        ("measured, 36 columns", " · 1 she", "1 she"),
+        ("derived", " · 1 sh", "1 sh"),
+        ("derived", " · 1 s", "1 s"),
+        ("measured, 35 to 32 columns", " · 1", "1"),
+    ] {
+        assert_eq!(cut(rest).as_deref(), Some(cell), "{name}: {rest}");
+    }
+    // Measured, 31 and 30 columns: no count is left to name.
+    let gone = cut(" ·");
+    assert!(
+        gone.as_deref().is_some_and(|text| text.contains("cut")),
+        "{gone:?}"
+    );
+}
+
+/// Measured: at 39 columns an idle seat's mode row ends with the mode.
+#[test]
+fn shellmark_claude_idle_row_of_a_narrow_pane_is_no_running_work() {
+    let idle = plain_text(claude!("shell-none-fullscreen-2.1.357-39x24"));
+    assert!(idle.contains("⏵⏵ bypass permissions on"), "{idle}");
+    assert_eq!(background_work(&idle, ToolKind::Claude), None);
 }
 
 #[test]
