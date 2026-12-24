@@ -302,3 +302,100 @@ impl Cycle<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Event, owner_told};
+
+    #[test]
+    fn orgform_only_this_episodes_watchdog_chat_reaches_the_owner() {
+        let seat = ("demo", "main", "lead");
+        let episode = "main:tool-start:b0";
+        let sweep = "human-prompt:main:launch:tool-start:abc";
+        let told = |rows: &[Event]| owner_told(rows, seat, [episode, sweep]);
+        let line = Event::parse_line(
+            r#"{"ts":"2026-10-11T00:00:00Z","actor":"watchdog","action":"chat"}"#,
+        )
+        .expect("watchdog chat");
+        let notice = Event {
+            reference: Some(episode.to_owned()),
+            ..line.clone()
+        };
+        assert!(!told(&[]), "no sweep line was written");
+        assert!(told(std::slice::from_ref(&notice)), "episode receipt");
+        assert!(
+            told(&[Event {
+                target: Some(String::new()),
+                reference: Some(sweep.to_owned()),
+                ..line.clone()
+            }]),
+            "sweep receipt"
+        );
+        for (why, row) in [
+            (
+                "actor",
+                Event {
+                    actor: "human".to_owned(),
+                    ..notice.clone()
+                },
+            ),
+            (
+                "action",
+                Event {
+                    action: "send".to_owned(),
+                    ..notice.clone()
+                },
+            ),
+            (
+                "target",
+                Event {
+                    target: Some("lead".to_owned()),
+                    ..notice.clone()
+                },
+            ),
+            ("absent reference", line.clone()),
+            (
+                "empty reference",
+                Event {
+                    reference: Some(String::new()),
+                    ..line.clone()
+                },
+            ),
+            (
+                "different dialog",
+                Event {
+                    reference: Some(format!("{sweep}0")),
+                    ..line
+                },
+            ),
+        ] {
+            assert!(!told(&[row]), "{why}");
+        }
+        let clear = Event {
+            action: "human-prompt-cleared".to_owned(),
+            target: Some("lead".to_owned()),
+            reference: None,
+            ..notice.clone()
+        };
+        assert!(
+            !told(&[notice.clone(), clear.clone()]),
+            "a line immediately before a clear is stale"
+        );
+        assert!(
+            told(&[clear.clone(), notice.clone()]),
+            "the next line counts"
+        );
+        let elsewhere = Event {
+            target: Some("other".to_owned()),
+            ..clear.clone()
+        };
+        assert!(
+            told(&[notice.clone(), elsewhere]),
+            "another seat cannot clear this notice"
+        );
+        assert!(
+            !told(&[clear.clone(), notice, clear]),
+            "only the last boundary counts"
+        );
+    }
+}
