@@ -9,15 +9,19 @@ const OTHER: &str = "22222222-2222-4222-8222-222222222222";
 const STATUS: &str =
     "🧠 Opus 5.6 (xhigh)  📁 ae  🌿 main  ctx 41%  $7.31  cache warm  5h 3%  7d 60%";
 
-fn claude_frame(newest: &str, input: &str, below: &str) -> String {
-    let rule = "─".repeat(80);
+fn claude_frame(newest: &str, input: &str, below: &str, width: usize) -> String {
+    let rule = "─".repeat(width);
     format!("⏺ Done.\n\n{newest}\n\n{rule}\n❯\u{a0}{input}\n{rule}\n{below}\n")
 }
 
 fn claude(below: &str) -> Look {
+    claude_at_width(below, 80)
+}
+
+fn claude_at_width(below: &str, width: usize) -> Look {
     look(
         ToolKind::Claude,
-        claude_frame("✻ Crunched for 16s · done 4:01 PM", "", below),
+        claude_frame("✻ Crunched for 16s · done 4:01 PM", "", below, width),
     )
 }
 
@@ -106,7 +110,6 @@ fn a_measured_claude_footer_is_at_rest_and_every_other_one_is_named() {
     for status in [
         "🧠 Opus 5.6",
         "🧠 anything a vendor may draw here",
-        "🧠 Opus 5.6  📁 ae  ctx 41%  5h …",
         "🧠 Opus 5.6  📁 a…",
         "🧠 Opus 5.6  📁 ae  ctx 41%  a new cell",
         "🧠 Opus 5.6  📁 ae  $7.31  ctx 41%",
@@ -122,6 +125,98 @@ fn a_measured_claude_footer_is_at_rest_and_every_other_one_is_named() {
     let twice = format!("  {STATUS}\n  {STATUS}\n  {MODE}");
     assert_eq!(why(quiet(&claude(&twice))), Some(Refusal::Footer));
     let below = format!("  {MODE}\n  {STATUS}");
+    assert_eq!(why(quiet(&claude(&below))), Some(Refusal::Footer));
+}
+
+#[test]
+fn a_cut_claude_status_can_end_in_any_later_cell_or_its_separator() {
+    // At 80 columns the cut falls in the separator. At 99 it reaches the weekly count.
+    for (width, status) in [
+        (
+            80,
+            "🧠 Sonnet 5.5 (xhigh)  📁 ae  🌿 main  ctx 21%  $61.39  cache warm  5h 20% …",
+        ),
+        (
+            99,
+            "🧠 Sonnet 5.5 (xhigh)  📁 sample-project-one  🌿 main  ctx 21%  $61.39  cache warm  5h 20%  7d 4…",
+        ),
+    ] {
+        let below = format!("  {status}\n  {MODE}");
+        assert_eq!(
+            quiet(&claude_at_width(&below, width)),
+            Ok(()),
+            "{width}: {status}"
+        );
+    }
+    for status in [
+        "🧠 Opus 5.6  📁 ae  …",
+        "🧠 Opus 5.6  📁 ae  🌿…",
+        "🧠 Opus 5.6  📁 ae  🌿 topic/wo…",
+        "🧠 Opus 5.6  📁 ae  c…",
+        "🧠 Opus 5.6  📁 ae  🌿 main  ctx 4…",
+        "🧠 Opus 5.6  📁 ae  $…",
+        "🧠 Opus 5.6  📁 ae  ctx 41%  $7.…",
+        "🧠 Opus 5.6  📁 ae  cache w…",
+        "🧠 Opus 5.6  📁 ae  cache co…",
+        "🧠 Opus 5.6  📁 ae  ctx 41%  5h …",
+        "🧠 Opus 5.6  📁 ae  5h 3…",
+        "🧠 Opus 5.6  📁 ae  7…",
+        "🧠 Opus 5.6  📁 ae  5h 3%  7d…",
+        "🧠 Opus 5.6  📁 ae  5h 3%…",
+        "🧠 Opus 5.6  📁 ae  5h 3% …",
+        "🧠 Opus 5.6  📁 ae  5h 3%  …",
+    ] {
+        let below = format!("  {status}\n  {MODE}");
+        assert_eq!(quiet(&claude(&below)), Ok(()), "{status}");
+    }
+}
+
+#[test]
+fn a_cut_claude_status_still_needs_a_whole_model_and_directory_and_ordered_cells() {
+    for status in [
+        "a foreign row…",
+        "🧠 Opus…",
+        "🧠 Op…us 5.6  📁 ae  ctx 41%",
+        "🧠 Opus 5.6  📁 ae…",
+        "🧠 Opus 5.6  📁 ae …",
+        "🧠 Opus 5.6  📁 a…e  ctx 41%",
+        "🧠 Opus 5.6  📁 a…e  ctx 41%  5…",
+        "🧠 Opus 5.6  📁 ae  🌿 ma…in  ctx 41%",
+        "🧠 Opus 5.6  📁 ae  ctx 41%  …more",
+        "🧠 Opus 5.6  📁 ae  ctx 41%  5h ……",
+        "🧠 Opus 5.6  📁 ae  a new cell…",
+        "🧠 Opus 5.6  📁 ae  a new cell  7d…",
+        "🧠 Opus 5.6  📁 ae  ctx 41%  🌿 feat…",
+        "🧠 Opus 5.6  📁 ae  ctx 4x…",
+        "🧠 Opus 5.6  📁 ae  $x…",
+        "🧠 Opus 5.6  📁 ae  cache wet…",
+        "🧠 Opus 5.6  📁 ae  5h x…",
+        "🧠 Opus 5.6  📁 ae  7x…",
+        "🧠 Opus 5.6  📁 ae  7d 2% extra…",
+        "🧠 Opus 5.6  📁 ae  ctx 41  $7…",
+        "🧠 Opus 5.6  📁 ae  $7.31  ctx 41%  5…",
+        "🧠 Opus 5.6  📁 ae  cache warm  $…",
+        "🧠 Opus 5.6  📁 ae  5h 3%  5h 4…",
+        "🧠 Opus 5.6  📁 ae  7d 60%…",
+        "🧠 Opus 5.6  📁 ae  7d 60%  …",
+    ] {
+        let below = format!("  {status}\n  {MODE}");
+        assert_eq!(
+            why(quiet(&claude(&below))),
+            Some(Refusal::Footer),
+            "{status}"
+        );
+    }
+}
+
+#[test]
+fn a_cut_claude_status_neither_hides_a_shell_nor_admits_a_cut_mode() {
+    let status = "🧠 Opus 5.6  📁 ae  cache cold  5h 17%  7…";
+    let below = format!("  {status}\n  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage");
+    assert_eq!(why(quiet(&claude(&below))), Some(Refusal::Background));
+    let below = format!("  {status}\n  ⏵⏵ bypass permissions on (shift+tab to cyc…");
+    assert_eq!(why(quiet(&claude(&below))), Some(Refusal::Footer));
+    let below = format!("  {STATUS}\n  ⏵⏵ bypass permissions on…");
     assert_eq!(why(quiet(&claude(&below))), Some(Refusal::Footer));
 }
 
