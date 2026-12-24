@@ -103,11 +103,11 @@ pub(crate) use caller::{
 #[cfg(test)]
 use preflight::check_resume_target;
 use preflight::{
-    adopt_recorded_config, carries_own_proof, check_bound_resume, check_colead_drop,
-    check_fast_rows, check_launch_kind, check_name, check_resumed_roster, check_seat_overrides,
-    check_spawned_labels, check_stopped_near_miss, lex_spawned_seats, lifecycle_busy,
-    preflight_server, prepare_working_copy, prove_lineage, read_workspace_values, resolve_seats,
-    resolve_server, resolve_watchdog_cadences, restamp_running, restore_roster,
+    adopt_recorded_config, carries_own_proof, check_blind_continuation, check_bound_resume,
+    check_colead_drop, check_fast_rows, check_launch_kind, check_name, check_resumed_roster,
+    check_seat_overrides, check_spawned_labels, check_stopped_near_miss, lex_spawned_seats,
+    lifecycle_busy, preflight_server, prepare_working_copy, prove_lineage, read_workspace_values,
+    resolve_seats, resolve_server, resolve_watchdog_cadences, restamp_running, restore_roster,
     seed_orchestrator_seat,
 };
 pub(crate) use ready::{
@@ -982,6 +982,14 @@ fn launch(
         settings_start,
         err
     ));
+    // A `--solo` continuation of a client prompt needs the record this launch
+    // saw: refused here, before the floor, the lock and every caller branch.
+    step!(check_blind_continuation(
+        plan,
+        &session,
+        preflight_meta_present,
+        err
+    ));
 
     // ---- THE tmux FLOOR, before the first thing this launch would write ----
     // AHEAD of the lifecycle lock, migration chain and config seed. A resume
@@ -1088,6 +1096,7 @@ fn launch(
         || env.starter == Starter::Autostart
         || bound_uuid.is_some()
         || preflight_meta_present
+        || colead_drop.is_some()
         || audit.is_some()
         || matches!(caller.who, LaunchCaller::Seat(_))
         || crate::lifecycle::aliases::target(&dir).is_some()
@@ -1123,6 +1132,15 @@ fn launch(
     // asked about. A colead that is gone leaves an ordinary solo launch, whose
     // seat overrides are judged again on the record the drop left.
     if let Some(armed) = colead_drop.as_ref() {
+        // The lock is a condition of the lock-taking `if` above and a
+        // parameter of `execute`: without it nothing is dropped.
+        let Some(held) = lifecycle.as_ref() else {
+            writeln!(
+                err,
+                "Error: dropping the colead of '{session}' needs the lifecycle lock, which this launch did not take. Nothing was dropped."
+            )?;
+            return Ok(EXIT_FAILED);
+        };
         let request = colead_drop::Request {
             dir: &dir,
             session: &session,
@@ -1131,7 +1149,7 @@ fn launch(
             human: true,
             bare: plan.is_bare_solo(),
         };
-        let code = colead_drop::execute(&request, armed, out, err)?;
+        let code = colead_drop::execute(&request, armed, held, out, err)?;
         if code != 0 {
             return Ok(code);
         }

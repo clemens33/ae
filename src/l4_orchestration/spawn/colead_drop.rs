@@ -578,6 +578,15 @@ fn refused(err: &mut impl Write, why: &str) -> io::Result<Verdict> {
     Ok(Verdict::Exit(EXIT_FAILED))
 }
 
+/// The refusal of a continuation whose launch found no record of the session
+/// at its preflight, whatever a later read says: the launch decided its lock,
+/// its tmux floor and its first-launch path on that sight.
+pub(crate) fn unseen_record_refusal(session: &str) -> String {
+    format!(
+        "Error: this launch found no record of '{session}' when it started, so the colead the confirmation named cannot be dropped, even if a record is back by now. Run 'ae {session} --solo' again. {NOTHING}"
+    )
+}
+
 /// The refusal of a continuation whose session has nothing left to drop: the
 /// record is gone, renamed or already solo. It is never an ordinary launch.
 fn gone(req: &Request<'_>, err: &mut impl Write) -> io::Result<Verdict> {
@@ -824,7 +833,8 @@ fn removal_exit(
 /// Drop the armed colead: take its pane's delivery lock, prove its identity,
 /// its idleness and what it owes again on what is read now, take exactly the
 /// pane the drop was armed with, remove its rows and record the retirement,
-/// all under the lifecycle lock the caller holds. Returns the exit code of a
+/// all under the lifecycle lock the caller holds, which it hands in as
+/// `_lifecycle` so that a drop cannot be run without one. Returns the exit code of a
 /// failure, or `Ok(0)` once the colead is gone and the launch may go on as a
 /// solo one.
 ///
@@ -834,6 +844,7 @@ fn removal_exit(
 pub(crate) fn execute(
     req: &Request<'_>,
     armed: &Armed,
+    _lifecycle: &std::fs::File,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {

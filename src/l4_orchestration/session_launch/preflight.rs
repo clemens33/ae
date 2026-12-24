@@ -377,6 +377,30 @@ pub(super) fn check_seat_overrides(
     Ok(ControlFlow::Continue(seat_overrides))
 }
 
+/// A `--solo -y=<token>` is the continuation of a client prompt about one
+/// recorded colead. A launch whose preflight saw NO record of the session
+/// refuses it here, directly after the launch kind and before the tmux floor,
+/// the lock and every branch on the caller, even when a record is back by now:
+/// the launch would otherwise go on as a first launch on what it saw.
+pub(super) fn check_blind_continuation(
+    plan: &Plan,
+    session: &str,
+    preflight_meta_present: bool,
+    err: &mut impl Write,
+) -> crate::error::Result<ControlFlow<u8, ()>> {
+    let continuation = plan.workers.as_deref() == Some("")
+        && plan.yes.as_deref().is_some_and(|token| !token.is_empty());
+    if preflight_meta_present || !continuation {
+        return Ok(ControlFlow::Continue(()));
+    }
+    writeln!(
+        err,
+        "{}",
+        crate::spawn::colead_drop::unseen_record_refusal(session)
+    )?;
+    Ok(ControlFlow::Break(EXIT_FAILED))
+}
+
 /// `--solo` on a recorded session with fixed workers is the drop of its
 /// colead: proved and asked BEFORE the lifecycle lock, so a prompt is never
 /// held under it. `Continue(None)` is every launch that is no drop: no fixed
@@ -1357,4 +1381,51 @@ pub(super) fn lex_spawned_seats(
         }
     }
     Ok(ControlFlow::Continue(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ControlFlow, EXIT_FAILED, Plan, check_blind_continuation};
+
+    /// A `--solo` continuation whose launch preflight saw no record refuses
+    /// at once with the exit and the text of a drop that changed nothing; the
+    /// same continuation with a record, a bare `-y`, no `-y` and any launch
+    /// that is not a bare solo one go on without a word.
+    #[test]
+    fn a_continuation_that_found_no_record_at_the_preflight_refuses() {
+        let plan = |workers: Option<&str>, yes: Option<&str>| Plan {
+            name: Some("pairs".to_owned()),
+            workers: workers.map(str::to_owned),
+            yes: yes.map(str::to_owned),
+            ..Plan::default()
+        };
+        let run = |plan: &Plan, seen: bool| {
+            let mut err = Vec::new();
+            let flow = check_blind_continuation(plan, "pairs", seen, &mut err).expect("writes");
+            (flow, String::from_utf8(err).expect("text"))
+        };
+        let token = Some("0199c0de-1111-4111-8111-111111111111:tok-co:12:0a1b2c3d4e5f6071");
+        let (flow, said) = run(&plan(Some(""), token), false);
+        assert!(
+            matches!(flow, ControlFlow::Break(code) if code == EXIT_FAILED),
+            "{said}"
+        );
+        assert!(said.starts_with("Error: this launch found no record of 'pairs'"));
+        assert!(said.contains("Run 'ae pairs --solo' again."), "{said}");
+        assert!(said.ends_with("Nothing was dropped.\n"), "{said}");
+        for (workers, yes, seen) in [
+            (Some(""), token, true),
+            (Some(""), Some(""), false),
+            (Some(""), None, false),
+            (Some("mate"), token, false),
+            (None, token, false),
+        ] {
+            let (flow, said) = run(&plan(workers, yes), seen);
+            assert!(
+                matches!(flow, ControlFlow::Continue(())),
+                "{workers:?} {yes:?} {seen}: {said}"
+            );
+            assert!(said.is_empty(), "{workers:?} {yes:?} {seen}: {said}");
+        }
+    }
 }
