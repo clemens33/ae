@@ -1219,6 +1219,11 @@ while (1) {
                     # The other writer closes on exec, before we draw the next frame.
                     die 'restart handoff' unless (sysread($ready, my $byte, 1) // -1) == 0;
                     close($ready);
+                    my $pidfile = "$root/consent-restarted";
+                    open(my $pid, '>', "$pidfile.tmp") or die 'restart pid';
+                    print $pid "$$\n";
+                    close($pid) or die 'restart pid write';
+                    rename("$pidfile.tmp", $pidfile) or die 'restart pid publish';
                 }
                 if ($mode eq 'login-change' && $selection == 1) {
                     # The login and the Copy destination change together. Keep the
@@ -1927,13 +1932,13 @@ fn consent2354_navigation_tool_restart_never_reports_success() {
         .trim()
         .parse::<u32>()
         .expect("first pid");
-    let table = ae::procs::snapshot().expect("process table after Down");
-    let next = table
-        .iter()
-        .find(|row| row.ppid == first && row.comm.rsplit('/').next() == Some("claude"))
-        .expect("the replacement tool under the original waiter");
-    assert_ne!(first, next.pid);
-    let drawn = std::fs::read_to_string(rig.scratch.join(format!("drawn.{}", next.pid)))
+    let next = std::fs::read_to_string(rig.scratch.join("consent-restarted"))
+        .expect("the replacement tool after the handoff")
+        .trim()
+        .parse::<u32>()
+        .expect("replacement pid");
+    assert_ne!(first, next);
+    let drawn = std::fs::read_to_string(rig.scratch.join(format!("drawn.{next}")))
         .expect("the replacement tool drew the dialog");
     assert_eq!(drawn, "This session belongs to another account");
     assert!(rig.capture(&pane).contains("❯ Change login"));
