@@ -444,15 +444,24 @@ pub(crate) fn opened_in(
     ready: bool,
     expected: &str,
 ) -> Opened {
-    let seen = in_pane(dir, server, pane, slot, |seat, world| {
-        match settled(seat, world)? {
-            (Verdict::Same | Verdict::Moved(_), id) => {
-                Some(judge(expected, &id, |id| origin(world, id)))
-            }
-            _ => None,
-        }
-    });
-    opened(ready, &seen.unwrap_or(Verdict::Unknown))
+    in_pane(dir, server, pane, slot, |seat, world| {
+        observed(seat, world, ready, expected)
+    })
+    .unwrap_or(Opened::Unchecked)
+}
+
+/// ONE look: the id that is recorded is the id that is reported.
+fn observed(seat: &Seat<'_>, world: &impl World, ready: bool, expected: &str) -> Option<Opened> {
+    let (verdict, id) = settled(seat, world)?;
+    let verdict = match verdict {
+        Verdict::Same | Verdict::Moved(_) => judge(expected, &id, |id| origin(world, id)),
+        other => other,
+    };
+    Some(match verdict {
+        Verdict::Same | Verdict::Moved(_) => opened(ready, &verdict),
+        _ if ready && id != expected => Opened::Elsewhere(id),
+        _ => Opened::Unchecked,
+    })
 }
 
 /// Whether the live tool proves that it works in the recorded `conversation`,
@@ -554,6 +563,8 @@ pub(crate) enum Opened {
     Expected,
     /// This copy of it.
     Copied(String),
+    /// This one, which ae cannot trace to it ([`opened_in`] alone says so).
+    Elsewhere(String),
     /// ae could not check.
     Unchecked,
 }

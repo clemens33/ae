@@ -1601,7 +1601,7 @@ pub(crate) fn notice_text(ending: &Event, (session, agent): (&str, &str)) -> Str
 /// carries.
 #[must_use]
 pub(crate) fn continuation(fate: crate::autoreseat::Fate) -> (String, String) {
-    let word = fate.word();
+    let word = fate.short();
     (
         format!(
             "your requested reseat ran: you moved to the profile you asked for, {}",

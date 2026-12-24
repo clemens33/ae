@@ -400,6 +400,8 @@ enum Carried {
     /// The SAME tool in the SAME account resumes the conversation on another
     /// model or effort ([`keeps`]): nothing travelled, nothing was left.
     Kept,
+    /// The tool was to resume it, and works in another conversation.
+    Elsewhere,
 }
 
 impl Carried {
@@ -414,7 +416,7 @@ impl Carried {
                 dir.display()
             ),
             Self::Seeded(why) => format!("{} ({why})", Fate::Seeded.word()),
-            Self::Yes | Self::Kept => self.fate().word().to_owned(),
+            Self::Yes | Self::Kept | Self::Elsewhere => self.fate().word().to_owned(),
         }
     }
 
@@ -424,6 +426,7 @@ impl Carried {
         match self {
             Self::Yes | Self::Archived { .. } => Fate::Carried,
             Self::Kept => Fate::Kept,
+            Self::Elsewhere => Fate::Elsewhere,
             Self::No | Self::Seeded(_) => Fate::Seeded,
         }
     }
@@ -435,7 +438,7 @@ impl Carried {
     fn field(&self) -> &'static str {
         match self {
             Self::Yes | Self::Archived { .. } | Self::Kept => "conversation",
-            Self::No | Self::Seeded(_) => "prior",
+            Self::No | Self::Seeded(_) | Self::Elsewhere => "prior",
         }
     }
 
@@ -4464,16 +4467,22 @@ fn finish(
         .then(|| crate::seat_relaunch::opened(dir, target, tool, at.prior))
         .flatten();
     let mut note = crate::seat_relaunch::opened_note(opened.as_ref());
+    let elsewhere = matches!(opened, Some(crate::forkid::Opened::Elsewhere(_)));
+    let unchecked = matches!(opened, Some(crate::forkid::Opened::Unchecked));
     let kept = format!("{change}{note}");
+    let kept = (!elsewhere).then_some(kept.as_str());
     let seed = if at.carry != Carried::Kept {
         seed
-    } else if !resume_fell_back(dir, target, seed, at, Some(&kept), out, err)? {
+    } else if !resume_fell_back(dir, target, seed, at, kept, out, err)? {
         None
     } else {
         // It opened no conversation it was asked for, and that is said.
         note.clear();
         seed
     };
+    if elsewhere && at.carry.travelled() {
+        at.carry = Carried::Elsewhere;
+    }
     // The tool's OWN launch turn first, where its adapter has one: codex's
     // rollout does not exist until a user turn, and the registration handshake
     // it carries must not be buried under a 24 KB seed.
@@ -4570,8 +4579,9 @@ fn finish(
     }
     writeln!(out, "{line}")?;
     parsed.ended.borrow_mut().minted = Some(proven.seat.launch_id.clone());
+    let fate = at.carry.fate();
     Ok(Ended::Moved {
-        fate: at.carry.fate(),
+        fate: if unchecked { fate.unchecked() } else { fate },
     })
 }
 

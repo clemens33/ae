@@ -5,7 +5,10 @@
     reason = "the fixture writes and reads its own scratch files"
 )]
 
-use super::{HEAD, Opened, Pane, RECORD_CAP, Verdict, World, differs, opened_in, settle_pane};
+use super::{
+    HEAD, Opened, Pane, RECORD_CAP, Verdict, World, differs, in_pane, observed, opened_in,
+    settle_pane,
+};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -14,6 +17,7 @@ type Tmux = crate::transport::quietwd_spec::Rig;
 
 pub(crate) const OLD: &str = "11111111-1111-4111-8111-111111111111";
 pub(crate) const NEW: &str = "22222222-2222-4222-8222-222222222222";
+const LATER: &str = "33333333-3333-4333-8333-333333333333";
 const UUID: &str = "44444444-4444-4444-8444-444444444444";
 const LAUNCH: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 
@@ -187,7 +191,61 @@ fn a_live_pane_moves_to_the_copy_its_own_tool_names() {
     assert_eq!(seat.settle(), Verdict::Same);
     // A conversation that began on its own is no copy, though it is recorded.
     seat.conversation(NEW, None);
-    assert_eq!(seat.opened(), Opened::Unchecked);
+    assert_eq!(seat.opened(), Opened::Elsewhere(NEW.to_owned()));
+}
+
+/// The real pane, whose tool goes on in `LATER` after the first look.
+struct Turning<'a> {
+    seat: &'a Seat,
+    pane: Pane<'a>,
+    looks: std::cell::Cell<u32>,
+}
+
+impl World for Turning<'_> {
+    fn process(&self) -> Option<super::Process> {
+        self.pane.process()
+    }
+
+    fn record(&self, pid: u32) -> Option<Vec<u8>> {
+        let bytes = self.pane.record(pid);
+        self.looks.set(self.looks.get() + 1);
+        self.seat.works_in(LATER);
+        bytes
+    }
+
+    fn head(&self, id: &str) -> Option<Vec<u8>> {
+        self.pane.head(id)
+    }
+}
+
+#[test]
+fn a_report_names_the_conversation_it_recorded_when_the_tool_goes_on_meanwhile() {
+    let seat = Seat::new("forkturn");
+    seat.conversation(LATER, Some(NEW));
+    seat.works_in(NEW);
+    let (state, at) = (seat.tmux.path("state"), &seat.tmux);
+    let mut looks = 0;
+    let said = in_pane(&state, &at.server, &at.pane, "main", |row, _| {
+        let world = Turning {
+            seat: &seat,
+            pane: pane(at, &seat.home, &seat.work),
+            looks: std::cell::Cell::new(0),
+        };
+        let said = observed(row, &world, true, OLD);
+        looks = world.looks.get();
+        said
+    });
+    assert!(looks > 0, "the tool went on during the look");
+    match said {
+        Some(Opened::Copied(id)) => assert!(seat.records(&id), "{id} is not the recorded one"),
+        other => assert!(
+            !matches!(other, Some(Opened::Expected | Opened::Elsewhere(_))),
+            "{other:?}"
+        ),
+    }
+    // The next look finds the later one and follows it from the first.
+    assert_eq!(seat.settle(), Verdict::Moved(LATER.to_owned()));
+    assert!(seat.records(LATER));
 }
 
 #[test]

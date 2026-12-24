@@ -3603,6 +3603,12 @@ pub enum Fate {
     Carried,
     /// Resumed in place on another model or effort.
     Kept,
+    /// [`Self::Carried`], and ae did not see which one the tool opened.
+    CarriedUnchecked,
+    /// [`Self::Kept`], and ae did not see which one the tool opened.
+    KeptUnchecked,
+    /// The tool was to resume it and works in another conversation.
+    Elsewhere,
 }
 
 impl Fate {
@@ -3613,6 +3619,29 @@ impl Fate {
             Self::Seeded => "seeded",
             Self::Carried => "carried",
             Self::Kept => "kept",
+            Self::CarriedUnchecked => "carried, ae could not check which conversation it opened",
+            Self::KeptUnchecked => "kept, ae could not check which conversation it opened",
+            Self::Elsewhere => "not resumed",
+        }
+    }
+
+    /// This fate for a tool that ae did not see open its conversation.
+    #[must_use]
+    pub(crate) const fn unchecked(self) -> Self {
+        match self {
+            Self::Carried => Self::CarriedUnchecked,
+            Self::Kept => Self::KeptUnchecked,
+            other => other,
+        }
+    }
+
+    /// The word where the line has no room for [`Self::word`]: a cut must not
+    /// leave `kept` behind and take the missing check.
+    #[must_use]
+    pub(crate) const fn short(self) -> &'static str {
+        match self {
+            Self::CarriedUnchecked | Self::KeptUnchecked => "unchecked",
+            other => other.word(),
         }
     }
 }
@@ -3738,7 +3767,18 @@ pub fn notice(session: &str, agent: &str, ending: &Ending<'_>) -> String {
         _ => step.to_owned(),
     };
     let room = NOTICE_CHARS.saturating_sub(head.chars().count() + step.chars().count());
-    crate::state::summary_of(&format!("{head}{}{step}", cut_at_word(body, room)))
+    let cut =
+        |body: &str| crate::state::summary_of(&format!("{head}{}{step}", cut_at_word(body, room)));
+    match ending {
+        Ending::Moved(moved)
+        | Ending::MovedEndingTasks(moved, _)
+        | Ending::PairStays(_, moved, _)
+            if !cut(body).contains(moved.fate.word()) =>
+        {
+            cut(&body.replace(moved.fate.word(), moved.fate.short()))
+        }
+        _ => cut(body),
+    }
 }
 
 /// What a move's record and notice lead with when its pair already served one
@@ -3824,6 +3864,9 @@ fn moved_line(agent: &str, moved: &Move<'_>, tasks: &[String]) -> String {
         // Never a resend the pane does not call for: a nudge ae could not
         // prove absent may already be there.
         match moved.nudge {
+            None if moved.fate == Fate::Elsewhere => {
+                format!("peek {agent} and check which conversation it works in")
+            }
             None => "check it picked up its seat pack".to_owned(),
             Some(Nudge::Owed) => "its continuation is owed and the watchdog delivers it".to_owned(),
             Some(Nudge::Submitted) => "nothing, its continuation nudge was submitted".to_owned(),

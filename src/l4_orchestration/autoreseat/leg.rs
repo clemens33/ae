@@ -127,7 +127,7 @@ pub(crate) fn outcome(
         Ended::Moved { fate } => (
             DONE_ACTION,
             left.to_owned(),
-            format!("to {to}, {}", fate.word()),
+            format!("to {to}, {}", fate.short()),
         ),
         Ended::Refused(class) if class.transient() => (HELD_ACTION, key.to_owned(), quoted(class)),
         Ended::Refused(class) => (REFUSED_ACTION, key.to_owned(), quoted(class)),
@@ -2673,9 +2673,9 @@ pub(crate) const CONTINUE: &str = "and your conversation came with you. Restore 
 /// The continuation turn for `fate`, and the summary its record carries, which
 /// names it among the notices.
 pub(crate) fn continuation(fate: super::Fate) -> (String, String) {
-    let word = fate.word();
+    let word = fate.short();
     let moved = match fate {
-        super::Fate::Kept => "another model or effort",
+        super::Fate::Kept | super::Fate::KeptUnchecked => "another model or effort",
         _ => "another account",
     };
     (
@@ -2695,6 +2695,8 @@ pub(crate) fn post_move_nudge(
     match fate {
         super::Fate::Seeded => None,
         _ if report.orchestrator_continuation => Some(super::Nudge::Owed),
+        // The turn says that the conversation came along.
+        super::Fate::Elsewhere => None,
         _ => Some(nudge(argv, agent, fate, report.minted.as_deref())),
     }
 }

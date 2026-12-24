@@ -721,7 +721,10 @@ pub(crate) fn opened(
         if ready {
             let seat = (target.pane.as_str(), target.slot.as_str());
             last = crate::forkid::opened_in(dir, &target.server, seat, ready, expected);
-            if last != crate::forkid::Opened::Unchecked {
+            if matches!(
+                last,
+                crate::forkid::Opened::Expected | crate::forkid::Opened::Copied(_)
+            ) {
                 break;
             }
         }
@@ -737,6 +740,9 @@ pub(crate) fn opened_note(opened: Option<&crate::forkid::Opened>) -> String {
     match opened {
         None | Some(crate::forkid::Opened::Expected) => String::new(),
         Some(crate::forkid::Opened::Copied(id)) => format!(", goes on as its copy {id}"),
+        Some(crate::forkid::Opened::Elsewhere(id)) => {
+            format!(", works in conversation {id} and not in the one it was to resume")
+        }
         Some(crate::forkid::Opened::Unchecked) => {
             ", ae could not check which conversation it opened".to_owned()
         }
@@ -1000,15 +1006,14 @@ fn finish(
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
     let id_after =
         crate::lifecycle::meta_value(&bytes, &format!("harness_session.{}", target.slot));
-    let conversation = if crate::forkid::copy_recorded(dir, &target.slot) {
-        "exact"
-    } else {
-        conversation_word(&proven.id_before, &id_after)
-    };
-    let checked = if conversation == "exact" {
-        opened_note(opened.as_ref())
-    } else {
-        String::new()
+    let copy = crate::forkid::copy_recorded(dir, &target.slot);
+    let (conversation, checked) = match conversation_word(&proven.id_before, &id_after) {
+        "fresh" if !copy => ("fresh", String::new()),
+        _ if matches!(opened, Some(crate::forkid::Opened::Elsewhere(_))) => (
+            crate::autoreseat::Fate::Elsewhere.word(),
+            opened_note(opened.as_ref()),
+        ),
+        _ => ("exact", opened_note(opened.as_ref())),
     };
     // Only a slot that reads `pending` NOW needs capturing: `_run`'s own
     // in-pane fallback may have cleared it after the pre-exec read.

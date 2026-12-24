@@ -1,6 +1,9 @@
 //! A copy that a human confirms after the reseat read where the seat works and
 //! before the kill: the stop records it and stops nothing.
-use super::{CauseClass, Parsed, Route, Stop, StopPolicy, Target, stop_running_tool};
+use super::{
+    Caller, Carried, CauseClass, Parsed, Record, Route, Stop, StopPolicy, Target, resume_fell_back,
+    seed_file, stop_running_tool,
+};
 use crate::forkid::pane_spec::{NEW, OLD, Seat};
 
 #[test]
@@ -85,4 +88,59 @@ fn a_copy_that_appears_right_before_the_kill_refuses_once_with_nothing_stopped()
     let (said, asked) = stop(&locked);
     assert_eq!((said.as_str(), asked), ("", 1));
     assert!(seat.lives());
+}
+
+#[test]
+fn a_copy_recorded_late_gets_no_seed_and_a_resume_that_fell_back_does() {
+    const FRESH: &str = "55555555-5555-4555-8555-555555555555";
+    let seat = Seat::new("forkseed");
+    let dir = seat.tmux.path("state");
+    let target = Target {
+        agent: "lead".to_owned(),
+        slot: "main".to_owned(),
+        pane: seat.tmux.pane.clone(),
+        server: seat.tmux.server.clone(),
+    };
+    let caller = Caller::default();
+    let pack = seed_file(&dir, "lead");
+    let ask = || {
+        let mut at = Record {
+            caller: &caller,
+            now: crate::time::Timestamp::from_epoch(0),
+            from: "old",
+            to: "new",
+            prior: OLD,
+            carry: Carried::Kept,
+            from_store: String::new(),
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let kept = Some(" of the same tool");
+        let fell = resume_fell_back(
+            &dir,
+            &target,
+            Some("pack"),
+            &mut at,
+            kept,
+            &mut out,
+            &mut err,
+        )
+        .expect("a stream");
+        (fell, String::from_utf8(out).expect("words"))
+    };
+
+    // The watchdog recorded the copy after the report had looked in vain.
+    seat.works_in(NEW);
+    crate::forkid::settle_pane(&dir, &target.server, &target.pane, "main");
+    assert!(seat.records(NEW));
+    let (fell, said) = ask();
+    assert!(!fell && !said.contains("fell back"), "{said}");
+    assert!(!pack.exists(), "a copy remembers it all");
+
+    // The start itself gave the old one up: no strict line of the new one.
+    let meta = crate::meta::read_bytes(&dir).expect("the meta");
+    let meta = String::from_utf8(meta).expect("text").replace(NEW, FRESH);
+    crate::store::publish_private(&dir.join("meta"), meta.as_bytes()).expect("a fallback");
+    let (fell, said) = ask();
+    assert!(fell && said.contains("resume fell back"), "{said}");
+    assert!(pack.exists());
 }
