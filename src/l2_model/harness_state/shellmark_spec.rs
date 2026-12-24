@@ -119,8 +119,13 @@ fn shellmark_claude_shell_cells_cut_at_each_column_are_running_work() {
 #[test]
 fn shellmark_claude_idle_row_of_a_narrow_pane_is_no_running_work() {
     let idle = plain_text(claude!("shell-none-fullscreen-2.1.357-39x24"));
-    assert!(idle.contains("⏵⏵ bypass permissions on"), "{idle}");
+    let mode = "⏵⏵ bypass permissions on";
+    assert_eq!(idle.matches(mode).count(), 1, "{idle}");
     assert_eq!(background_work(&idle, ToolKind::Claude), None);
+    // Measured, 52 and 51 columns: a fresh seat's `← for agents` hint is cut to
+    // its separator, and the key hint before it is no shell cell.
+    let fresh = idle.replace(mode, &format!("{mode} (shift+tab to cycle) ·"));
+    assert_eq!(background_work(&fresh, ToolKind::Claude), None);
 }
 
 #[test]
