@@ -306,6 +306,7 @@ helper tests/it/initroles_spec.rs::answer = init::inithomes_spec::eligible_homes
 helper tests/it/initroles_spec.rs::start_init = init::inithomes_spec::eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client
 helper tests/it/initroles_spec.rs::tmux = init::inithomes_spec::eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client
 helper tests/it/initroles_spec.rs::wait_prompt = init::inithomes_spec::eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client
+helper tests/it/keepconv_spec.rs::configured = keepconv_spec::same_account_model_and_effort_change_exact_resumes_with_new_profile_flags
 helper tests/it/leadfloor_spec.rs::core = leadfloor_spec::leadfloor_real_limit_main_with_only_siblings_refuses_without_stopping
 helper tests/it/leadfloor_spec.rs::fixture = leadfloor_spec::leadfloor_real_limit_main_with_only_siblings_refuses_without_stopping
 helper tests/it/leadfloor_spec.rs::moves = leadfloor_spec::leadfloor_real_lead_keeps_declared_weaker_model_authority
