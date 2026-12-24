@@ -850,4 +850,92 @@ mod tests {
             assert!(parse(damaged.as_bytes()).is_err(), "{from:?} -> {to:?}");
         }
     }
+
+    /// C1a: the limits of an answer date from its start, which is now minus the
+    /// growth of the clock in whole seconds. An answer that began before the
+    /// held reading counts only as an unproven one, each window for itself.
+    #[test]
+    fn feedhold_a_long_answer_never_undoes_a_newer_reading() {
+        let login = Login::new("long");
+        let short = |used: u32| limits(None, Some((used, WEEK)));
+        let both = limits(Some((30, FIVE)), Some((80, WEEK)));
+        let other_reset = limits(None, Some((90, WEEK - 5_000)));
+        login.redraw(
+            NOW - 20,
+            &[&by("a", 100), &limits(Some((40, FIVE)), Some((79, WEEK)))],
+        );
+        login.redraw(NOW - 10, &[&by("b", 1_000), &short(79)]);
+        // Second, session, clock, windows; then five-hour and weekly as shown,
+        // each as percentage@receive time.
+        for (at, id, clock, stated, shown) in [
+            (100, "a", 200, &short(82), "40@-20 82@100"),
+            // Began at 0: after the five-hour reading, before the weekly one.
+            (300, "b", 301_000, &both, "30@300 82@100"),
+            (310, "b", 301_000, &both, "30@300 82@100"),
+            // The clock was remembered, so this short answer began at 318.
+            (320, "b", 303_000, &short(80), "30@300 80@320"),
+            (400, "a", 300, &short(81), "30@300 81@400"),
+            // Began at 320, too early to lower, yet a higher value counts.
+            (620, "b", 603_000, &short(83), "30@300 83@620"),
+            // Began at 400: another reset needs an answer that began later.
+            (700, "b", 903_000, &other_reset, "30@300 83@620"),
+            // Less than a second of growth begins now; a whole second does not.
+            (800, "a", 400, &short(84), "30@300 84@800"),
+            (800, "b", 903_999, &short(83), "30@300 83@800"),
+            (800, "b", 904_999, &short(82), "30@300 83@800"),
+        ] {
+            login.redraw(NOW + at, &[&by(id, clock), stated]);
+            let seen: Vec<String> = login
+                .seen(NOW + at)
+                .into_iter()
+                .map(|(_, used, _, received)| format!("{used}@{}", received - NOW))
+                .collect();
+            assert_eq!(seen.join(" "), shown, "{id} at {at} with clock {clock}");
+        }
+    }
+
+    /// The largest record the writer can meet is published and read: the
+    /// longest scope, both windows in their longest spelling and sixteen
+    /// sessions at the largest integer a JavaScript payload states exactly.
+    #[test]
+    fn feedhold_the_largest_record_is_written_and_read() {
+        const USED: &str = "0.00012345678901234567";
+        let login = Login::with_the_longest_scope("largest");
+        let (resets, now) = (super::EPOCH_MAX, super::EPOCH_MAX - 1_000);
+        let window = format!(r#"{{"used_percentage":{USED},"resets_at":{resets}}}"#);
+        let windows = format!(r#""rate_limits":{{"five_hour":{window},"seven_day":{window}}}"#);
+        for nth in 1..=16 {
+            let who = format!(
+                r#""session_id":"window-{nth}","cost":{{"total_api_duration_ms":9007199254740991}}"#
+            );
+            login.redraw(now, &[&who, &windows]);
+        }
+        let record = login.record();
+        assert!(record.len() <= super::RECORD_MAX, "{}", record.len());
+        let clocks = record
+            .lines()
+            .filter(|line| line.starts_with("session ") && line.ends_with(" 9007199254740991"));
+        assert_eq!(clocks.count(), 16, "{record}");
+        let parsed = parse(record.as_bytes()).expect("the largest record parses");
+        assert_eq!(render(&parsed).as_deref(), Some(record.as_str()));
+        let shown = |bucket: &str| (bucket.to_owned(), USED.to_owned(), resets, now);
+        assert_eq!(login.seen(now), [shown("session"), shown("weekly_all")]);
+    }
+
+    /// A record over the cap has no text, and a payload whose record has none
+    /// leaves the bytes that are there.
+    #[test]
+    fn feedhold_a_record_that_cannot_be_written_never_replaces_the_held_bytes() {
+        let good = header_two("/home/u/.claude.json");
+        let mut over = parse(good.as_bytes()).expect("a valid record");
+        over.scope = PathBuf::from(format!("/{}", "a".repeat(super::RECORD_MAX)));
+        assert_eq!(render(&over), None);
+
+        let mut login = Login::with_the_longest_scope("over");
+        login.home.push("h");
+        std::fs::create_dir_all(&login.home).expect("a home past the scope bound");
+        login.plant(&good);
+        login.redraw(NOW, &[&by("a", 100), &limits(None, Some((81, WEEK)))]);
+        assert_eq!(login.record(), good);
+    }
 }
