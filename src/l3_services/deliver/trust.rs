@@ -599,4 +599,42 @@ mod tests {
         let press = body("\nfn press(", "\n/// Why a human may be at the pane");
         assert!(at(press, "viewer(seat)") < at(press, "send_key("));
     }
+
+    /// A move that carried no conversation, or named no launch or no store,
+    /// binds no start: each refusal is its own, given before the seat is read.
+    #[test]
+    fn a_move_without_conversation_launch_or_store_binds_no_start() {
+        let dir = std::path::Path::new("/nonexistent/ae-consent2354-bound");
+        let server = crate::inventory::ServerId::Ambient;
+        let refusal = |conversation: &str, launch: &str, store: &str| {
+            let seat = super::CopySeat {
+                dir,
+                server: &server,
+                session: "s",
+                pane: "%0",
+                agent: "lead",
+                slot: "main",
+                tool: "claude",
+                actor: "watchdog",
+                from: "claude",
+                to: "claude-mic",
+                conversation,
+                launch,
+                store,
+            };
+            super::bound(&seat).expect_err("no start is bound")
+        };
+        let pending = crate::launch::PENDING;
+        assert_eq!(refusal("", "g1", "/s"), "the move carried no conversation");
+        assert_eq!(
+            refusal(pending, "g1", "/s"),
+            "the move carried no conversation"
+        );
+        assert_eq!(refusal("c1", "", "/s"), "the move named no launch or store");
+        assert_eq!(refusal("c1", "g1", ""), "the move named no launch or store");
+        assert_ne!(
+            refusal("c1", "g1", "/s"),
+            "the move named no launch or store"
+        );
+    }
 }
