@@ -34,9 +34,9 @@ was running only in the last one.
 - `above-draft-fullscreen-2.1.354-80x24.esc`: a draft typed after the hint.
 - `above-shellmode-fullscreen-2.1.354-120x40.esc`: `!` typed after the hint.
 - `above-shell-running-fullscreen-2.1.354-80x24.esc`: finished turn, empty box,
-  one background shell (`sleep`) still running. The test pins only that the
-  frame reads like the same frame without the hint. Its verdict is expected to
-  change when the reader learns the `N shell` cell of the mode row.
+  one background shell (`sleep`) still running. With or without the hint,
+  `classify` returns `Idle` so the seat can receive messages. The stop proof
+  and the auto reseat hold both read the `N shell` cell of the mode row.
 
 The unmodified installed vendor binary drew them in a private tmux server, with
 a scratch home and config directory and without a login:

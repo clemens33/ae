@@ -1,8 +1,22 @@
 //! Either capture in the stop proof may show ongoing background work.
 
 use super::background_stop;
+use crate::harness_state::background_work;
 use crate::sgr::plain_text;
 use crate::tool::ToolKind;
+
+#[test]
+fn shellmark_clearhint_above_the_box_does_not_hide_a_running_shell_from_the_stop() {
+    let frame = plain_text(include_str!(
+        "../../../tests/fixtures/harness-state/clearhint/above-shell-running-fullscreen-2.1.354-80x24.esc"
+    ));
+    let tool = ToolKind::Claude;
+    assert_eq!(background_work(&frame, tool).as_deref(), Some("1 shell"));
+    assert_eq!(
+        background_stop(Some(&frame), Some(&frame), tool).as_deref(),
+        Some("1 shell")
+    );
+}
 
 #[test]
 fn shellmark_background_stop_refuses_a_marker_in_either_capture() {
