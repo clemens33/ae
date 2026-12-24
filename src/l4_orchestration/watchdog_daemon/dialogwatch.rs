@@ -202,7 +202,7 @@ fn modelled(tool: crate::tool::ToolKind) -> bool {
 /// as Codex's composer, and the plain capture cannot prove Codex's style.
 fn claude_composer_drawn(tool: crate::tool::ToolKind, screen: &str) -> bool {
     let input = tool.adapter().input;
-    tool == crate::tool::ToolKind::Claude
+    tool.plain_composer_proved()
         && (crate::deliver::region::composer_drawn(screen, input.model, input.composed)
             || crate::deliver::region::clipped(&crate::deliver::region::parse(screen)))
 }
