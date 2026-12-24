@@ -896,6 +896,32 @@ mod tests {
         }
     }
 
+    /// C1b: a held window whose receive time the reader refuses as too far
+    /// ahead, as after a wall clock was set back, holds nothing against an
+    /// answer or an unknown session. An idle redraw still changes nothing.
+    #[test]
+    fn feedhold_a_reading_from_the_future_holds_nothing() {
+        let bound = super::super::FUTURE_SKEW_SECS;
+        for (ahead, id, clock, counts) in [
+            (bound, "a", 200, true),
+            (bound, "unknown", 7, true),
+            (bound, "a", 100, false),
+            (bound - 1, "a", 200, false),
+            (bound - 1, "unknown", 7, false),
+        ] {
+            let login = Login::new("future");
+            let held = limits(None, Some((81, WEEK)));
+            login.redraw(NOW + ahead, &[&by("a", 100), &held]);
+            login.redraw(NOW, &[&by(id, clock), &limits(None, Some((80, WEEK)))]);
+            let shown = if counts {
+                week("80", WEEK, NOW)
+            } else {
+                week("81", WEEK, NOW + ahead)
+            };
+            assert_eq!(login.seen(NOW), [shown], "{id} at {clock}, {ahead} s ahead");
+        }
+    }
+
     /// The largest record the writer can meet is published and read: the
     /// longest scope, both windows in their longest spelling and sixteen
     /// sessions at the largest integer a JavaScript payload states exactly.
