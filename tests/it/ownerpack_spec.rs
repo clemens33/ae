@@ -7,7 +7,7 @@
 //!   that never looked.
 //! * The block sits in that same place when it has rows: a heading, one data
 //!   warning, then one line per entry. It is dropped only after the existing
-//!   target clips (stale titles, closed requests, memo bodies) still leave the
+//!   target clips (closed requests, memo bodies) still leave the
 //!   pack over the 24 KiB target, and the drop leaves
 //!   `[clip 5/owner-answers] owner answers dropped` there. Identity and the
 //!   session goal are not dropped by that step. The hard cap is unchanged.
@@ -470,7 +470,7 @@ fn listed_words_are_sanitised_to_one_line_and_two_hundred_characters() {
     assert!(pack.lines().all(|line| !line.starts_with("⟦ae:")), "{pack}");
 }
 
-/// Requirement 5. Clip 3 runs first. The owner block stays once the pack fits.
+/// Requirement 5. The memo body goes first. The owner block stays once the pack fits.
 #[test]
 fn an_earlier_clip_keeps_the_owner_answers() {
     let root = scratch("stay");
@@ -485,12 +485,12 @@ fn an_earlier_clip_keeps_the_owner_answers() {
         pack.contains(&section(&entry(id, at, "KEEP-OWNER"))),
         "{pack}"
     );
-    assert!(pack.contains("[clip 3/memo-bodies]"), "{pack}");
+    assert!(pack.contains("memo read --topic <topic>"), "{pack}");
     assert!(!pack.contains(CLIP_OWNER), "{pack}");
     assert!(!pack.contains(&"M".repeat(1_000)), "{pack}");
 }
 
-/// Requirement 5. After clips 1–3 the block is the next drop. Identity and the
+/// Requirement 5. After the request and memo clips the block is the next drop. Identity and the
 /// goal text stay, and the 48 KiB hard cap is not what removed the words.
 #[test]
 fn owner_answers_are_dropped_last_and_identity_and_goal_stay() {
