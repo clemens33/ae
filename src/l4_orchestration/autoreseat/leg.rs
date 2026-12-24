@@ -131,8 +131,9 @@ pub(crate) fn outcome(
         ),
         Ended::Refused(class) if class.transient() => (HELD_ACTION, key.to_owned(), quoted(class)),
         Ended::Refused(class) => (REFUSED_ACTION, key.to_owned(), quoted(class)),
-        // A committed move held at a human-only dialog closes its attempt like
-        // a failure: no success, and nothing retries it.
+        // A committed move held for the human, at the consent dialog or as an
+        // unverified start, closes its attempt like a failure: no success, and
+        // nothing retries it. Its own line says which, never a guess.
         Ended::Failed => (FAILED_ACTION, key.to_owned(), quoted(CauseClass::Other)),
         Ended::Held => (
             FAILED_ACTION,
@@ -140,8 +141,8 @@ pub(crate) fn outcome(
             bounded(
                 &CauseClass::Other.lead(
                     err.lines()
-                        .find(|line| line.contains(crate::seat_relaunch::CONSENT_STOP))
-                        .unwrap_or(crate::seat_relaunch::CONSENT_STOP),
+                        .find(|line| crate::seat_relaunch::names_held_start(line))
+                        .unwrap_or(crate::seat_relaunch::UNVERIFIED_START),
                 ),
             ),
         ),
