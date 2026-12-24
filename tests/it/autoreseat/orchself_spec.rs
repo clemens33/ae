@@ -1150,3 +1150,27 @@ fn dialoganswer_an_unknown_hold_without_a_valid_current_self_request_cannot_open
         );
     }
 }
+
+#[test]
+fn neither_orchestrator_route_can_make_the_persons_choice() {
+    let seat = fixture("orchpick", true);
+    let rig = &seat.rig;
+    let id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let before = (rig.meta(), rig.launched());
+    for name in [&*rig.session, "another"] {
+        let out = rig.run_top(
+            &rig.main_pane,
+            &["reseat", name, seat.name, "--conversation", id],
+        );
+        assert_eq!(out.0, Some(2), "{out:?}");
+        assert!(
+            out.2.contains(&format!(
+                "ae reseat {name} {} --conversation {id}",
+                seat.name
+            )),
+            "{out:?}"
+        );
+        assert_eq!(before, (rig.meta(), rig.launched()));
+        assert!(seat.records("reseat-request").is_empty());
+    }
+}

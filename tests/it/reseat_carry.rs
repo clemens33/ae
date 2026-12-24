@@ -3744,3 +3744,849 @@ fn copytitle_startup(mode: &str) {
         assert!(!result.1.contains("could not check"), "{result:?}");
     }
 }
+
+// Synthetic family only. The same 201 old message ids and times travel to
+// both copies. No automatic selection by parent, owner or apparent recency.
+const SIBLING: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const WANTED: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const STRANGER: &str = "99999999-9999-4999-8999-999999999999";
+
+fn transcript(rig: &Rig, home: &str, id: &str) -> PathBuf {
+    account(rig, home)
+        .join("projects")
+        .join(ae::carry::project_key(&work_dir(rig)))
+        .join(format!("{id}.jsonl"))
+}
+
+fn copy_rows(id: &str, day: u8) -> String {
+    let owner = format!(
+        r#"{{"type":"session-owner","sessionId":"{id}","accountUuid":"77777777-7777-4777-8777-777777777777"}}"#
+    );
+    let mut rows = format!("{owner}\n{{\"type\":\"api-request-route\",\"sessionId\":\"{id}\"}}\n");
+    let origin = if id == ID {
+        String::new()
+    } else {
+        format!(
+            r#","forkedFrom":{{"sessionId":"{ID}","messageUuid":"11111111-1111-4111-8111-111111111111"}}"#
+        )
+    };
+    for n in 0..201 {
+        let _ = writeln!(
+            rows,
+            r#"{{"type":"user","uuid":"11111111-1111-4111-8111-{n:012}","sessionId":"{id}"{origin},"timestamp":"2026-12-01T10:{:02}:{:02}.000Z"}}"#,
+            n / 60,
+            n % 60
+        );
+    }
+    for n in 204..228 {
+        let (via, source) = match n {
+            208 => ("branch", ID),
+            215 => ("fork", ID),
+            220 => ("compact", id),
+            _ => {
+                let _ = writeln!(rows, "{owner}");
+                continue;
+            }
+        };
+        let _ = writeln!(
+            rows,
+            r#"{{"type":"derived-from","sessionId":"{id}","sourceSessionId":"{source}","via":"{via}"}}"#
+        );
+    }
+    for hour in [10, 11] {
+        let _ = writeln!(
+            rows,
+            r#"{{"type":"assistant","sessionId":"{id}","timestamp":"2026-12-{day:02}T{hour}:00:00.000Z"}}"#
+        );
+    }
+    rows
+}
+
+fn siblings(rig: &Rig) {
+    for home in ["a", "b"] {
+        write(&transcript(rig, home, ID), copy_rows(ID, 1).as_bytes());
+    }
+    write(
+        &transcript(rig, "a", WANTED),
+        copy_rows(WANTED, 21).as_bytes(),
+    );
+    write(
+        &transcript(rig, "a", SIBLING),
+        copy_rows(SIBLING, 22).as_bytes(),
+    );
+}
+
+fn outside(rig: &Rig, args: &[&str]) -> (Option<i32>, String, String) {
+    let out = super::cli::ae()
+        .env("AE_HOME", &rig.scratch)
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env_remove("AE_SENDER_OVERRIDE")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .args(args)
+        .output()
+        .unwrap_or_else(|why| panic!("run {args:?}: {why}"));
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+// The first process already loaded its playback. Keep its input log
+// separate from that of the successor, which proves the exact resume.
+fn successor(rig: &Rig, home: &str, dialog: bool) {
+    let script = rig.scratch.join("consent-playback.pl");
+    let body = std::fs::read_to_string(&script).unwrap_or_else(|why| panic!("{why}"));
+    write(&rig.scratch.join("fork-scenario"), b"chosen");
+    let mode = if dialog { "normal" } else { "steady-idle" };
+    let next=body
+.replace("my $mode = 'normal';",&format!("my $mode = '{mode}';"))
+      .replace("my $project =", &format!(r#"die 'wrong store' unless Cwd::realpath($ENV{{CLAUDE_CONFIG_DIR}}) eq Cwd::realpath("$root/home-{home}");
+$home = "$root/home-{home}";
+my $project ="#))
+      .replace("consent-received","choice-received");
+    assert!(next.contains(&format!("$home = \"$root/home-{home}\";")));
+    write(&script, next.as_bytes());
+    write(&rig.scratch.join("launched"), b"");
+}
+
+fn chosen(rig: &Rig, old: &str, home: &str, result: &(Option<i32>, String, String)) {
+    let report = &result.1;
+    assert!(report.contains(&format!("'scout' records conversation {WANTED} now and leaves {old}, kept as prior. ae did not check how the two are related.")),"{report}");
+    let launched = rig.launched();
+    let args: Vec<_> = launched.split_whitespace().collect();
+    assert_eq!(
+        args.iter().filter(|word| **word == "--resume").count(),
+        1,
+        "{launched}"
+    );
+    assert!(
+        args.windows(2).any(|p| p == ["--resume", WANTED]),
+        "{launched}"
+    );
+    assert!(
+        !args.contains(&"--session-id")
+            && [ID, SIBLING, FORK_CHILD]
+                .iter()
+                .all(|other| !args.contains(other)),
+        "{launched}"
+    );
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), WANTED);
+    let prior = rig.meta_row("harness_session_prior.spawned.0");
+    let previous = format!("claude:{old}");
+    assert_eq!(prior.split(',').next_back(), Some(previous.as_str()));
+    assert_eq!(
+        rig.meta_row("config_home.spawned.0"),
+        account(rig, home).display().to_string()
+    );
+    let marker = std::fs::read_to_string(rig.dir.join("must_resume.spawned.0")).unwrap_or_default();
+    let launch = rig.meta_row("launch_id.spawned.0");
+    assert!(
+        !launch.is_empty()
+            && marker
+                .lines()
+                .any(|row| row == format!("{WANTED} {launch}")),
+        "{marker}"
+    );
+    let log = rig.events();
+    assert!(
+        log.lines()
+            .any(|row| row.contains(&format!("conversation {WANTED}, chosen"))),
+        "{log}"
+    );
+}
+
+fn at_question(rig: &Rig) -> (String, PathBuf) {
+    let pane = dead_seat(rig);
+    consent_clients(rig, "", false);
+    write(&rig.scratch.join("fork-scenario"), b"human");
+    let receipt = consent_on_resume_frame(rig, SECOND_ACCOUNT, "normal");
+    let result = reseat(rig, "fake-claude-b");
+    assert_copy_held(rig, &pane, &receipt, &result);
+    assert_consent_receipt_empty(&receipt);
+    (pane, receipt)
+}
+
+#[test]
+fn the_older_sibling_in_another_login_starts_from_the_question_and_after_a_human_copy() {
+    for (tag, old) in [("choosex", ID), ("choosed", FORK_CHILD)] {
+        let rig = Rig::new(tag);
+        let (pane, receipt) = if old == ID {
+            at_question(&rig)
+        } else {
+            let (pane, _, receipt) = human_copy(&rig);
+            let (daemon, mut steps) = fork_watch(&rig, "watch-choice");
+            steps.step();
+            assert_fork_recorded(&rig, &rig.meta_row("launch_id.spawned.0"));
+            drop(steps);
+            drop(daemon);
+            (pane, receipt)
+        };
+        siblings(&rig);
+        assert!(rig.tool_pid(&pane, "claude").is_some());
+        assert_consent_receipt_empty(&receipt);
+        let before = [("a", ID), ("a", SIBLING), ("a", WANTED), ("b", ID)]
+            .map(|(home, id)| transcript(&rig, home, id));
+        let bytes = before
+            .each_ref()
+            .map(|p| std::fs::read(p).unwrap_or_else(|why| panic!("{}: {why}", p.display())));
+        let also = transcript(&rig, "b", FORK_CHILD);
+        let child = std::fs::read(&also).ok();
+        assert_eq!(child.is_some(), old == FORK_CHILD);
+        successor(&rig, "a", false);
+        let result = rig.run_top(
+            &rig.main_pane,
+            &[
+                "reseat",
+                &rig.session,
+                "scout",
+                "--conversation",
+                &format!("{WANTED}@{COPY_SOURCE}"),
+                "--using",
+                "fake-claude-a",
+                "--stop-unknown",
+            ],
+        );
+        assert_eq!(result.0, Some(0), "{result:?}");
+        chosen(&rig, old, "a", &result);
+        assert!(
+            result
+                .1
+                .contains(&format!("to fake-claude-a, conversation {WANTED} chosen")),
+            "{result:?}"
+        );
+        assert_eq!(rig.meta_row("profile.spawned.0"), "fake-claude-a");
+        assert!(!transcript(&rig, "b", WANTED).exists());
+        assert!(
+            std::fs::read(&receipt)
+                .unwrap_or_else(|why| panic!("{why}"))
+                .is_empty()
+        );
+        assert_consent_receipt_empty(&rig.scratch.join("choice-received"));
+        assert_eq!(std::fs::read(also).ok(), child);
+        for (path, was) in before.iter().zip(bytes) {
+            assert_eq!(
+                std::fs::read(path).unwrap_or_default(),
+                was,
+                "{}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[test]
+fn a_plain_stop_remembers_the_human_copy_without_a_watchdog() {
+    let rig = Rig::new("plainfork");
+    let (pane, _, _) = human_copy(&rig);
+    let launch = rig.meta_row("launch_id.spawned.0");
+    assert!(rig.tool_pid(&pane, "claude").is_some() && !launch.is_empty());
+    finish_copy(&rig, &["stop", &rig.session]);
+    assert_fork_recorded(&rig, &launch);
+}
+
+fn pick(rig: &Rig, word: &str) -> (Option<i32>, String, String) {
+    outside(
+        rig,
+        &[
+            "reseat",
+            &rig.session,
+            "scout",
+            "--conversation",
+            word,
+            "--stop-unknown",
+        ],
+    )
+}
+
+fn untouched(
+    rig: &Rig,
+    pane: &str,
+    reason: &str,
+    attempt: impl FnOnce() -> (Option<i32>, String, String),
+) {
+    let pid = rig.tool_pid(pane, "claude");
+    assert!(pid.is_some());
+    let before = (rig.meta(), rig.launched());
+    let (code, out, err) = attempt();
+    assert_eq!(code, Some(1), "{out} {err}");
+    assert!(
+        err.to_ascii_lowercase().contains("nothing was stopped") && err.contains(reason),
+        "{reason}: {out} {err}"
+    );
+    assert_eq!(rig.tool_pid(pane, "claude"), pid);
+    assert_eq!(before, (rig.meta(), rig.launched()));
+}
+
+#[test]
+fn the_answer_is_a_named_file_and_never_a_guess_or_a_path_to_open() {
+    let rig = Rig::new("choiceno");
+    let (pane, receipt) = at_question(&rig);
+    siblings(&rig);
+    bad_words(&rig);
+    unreadable_answers(&rig, &pane);
+    assert_consent_receipt_empty(&receipt);
+    let other = transcript(&rig, "b", WANTED);
+    let source = transcript(&rig, "a", WANTED);
+    let bytes = std::fs::read(&source).unwrap_or_default();
+    assert!(bytes.len() > 100);
+    let row = bytes.iter().rposition(|b| *b == b'\n').unwrap_or_default();
+    let short = bytes[..row]
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .unwrap_or_default()
+        + 1;
+    let more = [bytes.as_slice(), b"{\"type\":\"info\"}\n"].concat();
+    let word = format!("{WANTED}@{COPY_SOURCE}");
+    for data in [&bytes[..short], more.as_slice()] {
+        write(&other, data);
+        untouched(&rig, &pane, &format!("{WANTED} lies in 2 logins"), || {
+            let result = pick(&rig, WANTED);
+            for name in [COPY_SOURCE, COPY_TARGET] {
+                assert!(
+                    result.2.contains(&format!(
+                        "ae reseat {} scout --conversation {WANTED}@{name}",
+                        rig.session
+                    )),
+                    "{result:?}"
+                );
+            }
+            result
+        });
+        untouched(
+            &rig,
+            &pane,
+            &format!("login {COPY_TARGET} holds another file of {WANTED}"),
+            || pick(&rig, &word),
+        );
+        assert_eq!(std::fs::read(&other).unwrap_or_default(), data);
+        assert_eq!(std::fs::read(&source).unwrap_or_default(), bytes);
+        assert_consent_receipt_empty(&receipt);
+    }
+    write(&other, &bytes);
+    successor(&rig, "b", true);
+    let result = pick(&rig, &word);
+    assert!(
+        result.2.contains(&format!("--conversation {word}")),
+        "{result:?}"
+    );
+    assert_eq!(result.0, Some(3), "{result:?}");
+    chosen(&rig, ID, "b", &result);
+    assert!(rig.tool_pid(&pane, "claude").is_some());
+    assert!(
+        result.1.contains(CONSENT_STOP) || result.2.contains(CONSENT_STOP),
+        "{result:?}"
+    );
+    assert_consent_receipt_empty(&rig.scratch.join("choice-received"));
+    assert_eq!(std::fs::read(&other).unwrap_or_default(), bytes);
+}
+
+#[test]
+fn only_the_current_id_is_claimed_and_a_broken_record_cannot_release_it() {
+    let rig = Rig::new("choiceowner");
+    let (pane, receipt) = at_question(&rig);
+    siblings(&rig);
+    let third = rig.scratch.join("sessions/neighbor/meta");
+    write(
+        &third,
+        b"schema=2\nseat.main=neighbor\nharness_session.main=",
+    );
+    untouched(
+        &rig,
+        &pane,
+        &format!("cannot prove that no other seat records {WANTED}"),
+        || pick(&rig, WANTED),
+    );
+    write(
+        &third,
+        format!("schema=2\nsession=neighbor\nseat.main=neighbor\nharness_session.main={WANTED}\n")
+            .as_bytes(),
+    );
+    untouched(
+        &rig,
+        &pane,
+        &format!("neighbor:main records {WANTED}"),
+        || pick(&rig, WANTED),
+    );
+    write(&third,format!("schema=2\nsession=neighbor\nseat.main=neighbor\nharness_session.main={STRANGER}\nharness_session_prior.main=claude:{WANTED}\n").as_bytes());
+    let saved = rig.meta();
+    write(
+        &rig.dir.join("meta"),
+        format!("{saved}seat.worker.1=other\nharness_session.worker.1={WANTED}\n").as_bytes(),
+    );
+    untouched(
+        &rig,
+        &pane,
+        &format!("{}:worker.1 records {WANTED}", rig.session),
+        || pick(&rig, WANTED),
+    );
+    write(&rig.dir.join("meta"), saved.as_bytes());
+    let lock = ae::store::lock(
+        &rig.scratch.join("sessions/.conversation-choice.lock"),
+        std::time::Duration::ZERO,
+    )
+    .unwrap_or_else(|why| panic!("choice lock: {why}"));
+    untouched(&rig, &pane, "another choice of a conversation runs", || {
+        pick(&rig, WANTED)
+    });
+    drop(lock);
+    assert_consent_receipt_empty(&receipt);
+    let original = std::fs::read(transcript(&rig, "a", WANTED)).unwrap_or_default();
+    assert!(!original.is_empty() && !transcript(&rig, "b", WANTED).exists());
+    successor(&rig, "b", true);
+    let result = pick(&rig, WANTED);
+    assert_eq!(result.0, Some(3), "{result:?}");
+    chosen(&rig, ID, "b", &result);
+    assert!(rig.tool_pid(&pane, "claude").is_some());
+    assert!(
+        result.1.contains(CONSENT_STOP) || result.2.contains(CONSENT_STOP),
+        "{result:?}"
+    );
+    assert_consent_receipt_empty(&rig.scratch.join("choice-received"));
+    for home in ["a", "b"] {
+        assert_eq!(
+            std::fs::read(transcript(&rig, home, WANTED)).unwrap_or_default(),
+            original
+        );
+    }
+}
+
+#[test]
+fn a_worker_cannot_choose_and_a_human_copy_during_the_question_requires_a_new_command() {
+    let rig = Rig::new("choiceactor");
+    let (pane, _, receipt) = human_copy(&rig);
+    siblings(&rig);
+    let worker = rig.seat("worker.0", "peer", "opencode");
+    let args = [
+        "reseat",
+        &rig.session,
+        "scout",
+        "--conversation",
+        WANTED,
+        "--stop-unknown",
+    ];
+    untouched(
+        &rig,
+        &pane,
+        "only the lead, the colead or a shell outside ae",
+        || rig.run_top(&worker, &args),
+    );
+    let launch = rig.meta_row("launch_id.spawned.0");
+    let pid = rig.tool_pid(&pane, "claude");
+    let result = outside(&rig, &args);
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert!(
+        result.2.contains(FORK_CHILD)
+            && result
+                .2
+                .to_ascii_lowercase()
+                .contains("nothing was stopped")
+            && result.2.contains("again"),
+        "{result:?}"
+    );
+    assert_fork_recorded(&rig, &launch);
+    assert_eq!(rig.tool_pid(&pane, "claude"), pid);
+    assert_consent_receipt_empty(&receipt);
+    assert!(!transcript(&rig, "b", WANTED).exists());
+}
+
+#[test]
+fn a_human_copy_without_provable_origin_is_never_an_unknown_frame_override() {
+    let rig = Rig::new("choicegap");
+    let (pane, _, receipt) = human_copy(&rig);
+    siblings(&rig);
+    write(&transcript(&rig, "b", FORK_CHILD), b"{\"type\":\"info\"}\n");
+    untouched(&rig, &pane, "could not prove or record", || {
+        pick(&rig, WANTED)
+    });
+    assert_consent_receipt_empty(&receipt);
+    assert!(!transcript(&rig, "b", WANTED).exists());
+}
+
+#[test]
+fn a_stopped_session_requires_an_idle_resume_and_the_choice_still_works_after_it() {
+    let rig = Rig::new("choiceres");
+    let config = rig.scratch.join("config");
+    let (_pane, _receipt) = at_question(&rig);
+    siblings(&rig);
+    let cfg = std::fs::read_to_string(&config).unwrap_or_default();
+    write(
+        &config,
+        cfg.replace(
+            "[workspace]\n",
+            "[roster]\nlead = fake-opencode\n[workspace]\nwatchdog = false\nchat = off\n",
+        )
+        .as_bytes(),
+    );
+    finish_copy(&rig, &["stop", &rig.session]);
+    let line = format!(
+        "The session is stopped: run ae {} first, then the command.",
+        rig.session
+    );
+    let result = pick(&rig, WANTED);
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert!(result.2.contains(&line), "{result:?}");
+    assert!(!rig.tmux(&["has-session", "-t", &rig.session]).0);
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+    successor(&rig, "b", false);
+    let result = outside(
+        &rig,
+        &[
+            ae::cli::LAUNCH,
+            "--home",
+            &rig.scratch.display().to_string(),
+            "--cwd",
+            &work_dir(&rig).display().to_string(),
+            "--global",
+            &rig.scratch.join("config").display().to_string(),
+            "--server-kind",
+            "socket",
+            "--server",
+            &rig.sock.display().to_string(),
+            "--no-attach",
+            "--no-autostart",
+            "--",
+            "--local",
+            &rig.session,
+        ],
+    );
+    assert_eq!(result.0, Some(0), "{result:?}");
+    let panes = crate::support::observe(
+        |args| rig.tmux(args),
+        &[
+            "list-panes",
+            "-s",
+            "-t",
+            &rig.session,
+            "-F",
+            "#{@ae_agent} #{pane_id}",
+        ],
+        std::time::Instant::now() + crate::support::SETUP_WAIT,
+        |text| text.lines().any(|row| row.starts_with("scout ")),
+    );
+    let pane = panes
+        .lines()
+        .find_map(|row| row.strip_prefix("scout "))
+        .unwrap_or_else(|| panic!("{panes}"));
+    let frame = crate::support::observe(
+        |args| rig.tmux(args),
+        &["capture-pane", "-p", "-t", pane],
+        std::time::Instant::now() + crate::support::SETUP_WAIT,
+        |text| text.contains("cache warm") || text.contains(" ready (Branch) "),
+    );
+    assert!(
+        frame.contains("cache warm") || frame.contains(" ready (Branch) "),
+        "{frame}"
+    );
+    assert!(rig.launched().contains(&format!("--resume {ID}")));
+    assert_consent_receipt_empty(&rig.scratch.join("choice-received"));
+    successor(&rig, "b", false);
+    let result = pick(&rig, WANTED);
+    assert_eq!(result.0, Some(0), "{result:?}");
+    chosen(&rig, ID, "b", &result);
+}
+
+// The old tool swaps the source exactly when its pane is respawned.
+// A marker written by the signal handler is a fixture precondition.
+fn replacing_on_exit(rig: &Rig) -> String {
+    let pane = dead_seat(rig);
+    consent_clients(rig, "", false);
+    let receipt = consent_on_resume_frame(rig, SECOND_ACCOUNT, "normal");
+    let file = rig.scratch.join("consent-playback.pl");
+    let script = std::fs::read_to_string(&file).unwrap_or_default();
+    let hook = r#"
+sub swap_on_stop {
+    my $target = read_raw("$root/swap-path");
+    rename("$root/swap-in", $target) or die 'swap';
+    exit 0;
+}
+$SIG{HUP} = $SIG{TERM} = \&swap_on_stop;
+my $mode ="#;
+    let with_hook = script.replacen("my $mode =", hook, 1);
+    assert_ne!(script, with_hook);
+    write(&file, with_hook.as_bytes());
+    let result = reseat(rig, "fake-claude-b");
+    assert_copy_held(rig, &pane, &receipt, &result);
+    pane
+}
+
+#[test]
+fn the_dead_proof_does_not_authorize_a_different_file_or_a_fresh_launch() {
+    for (tag, local) in [("pinlocal", true), ("pincarry", false)] {
+        let rig = Rig::new(tag);
+        let pane = replacing_on_exit(&rig);
+        siblings(&rig);
+        let source = transcript(&rig, "a", WANTED);
+        let swap = rig.scratch.join("swap-in");
+        let replacement = copy_rows(WANTED, 23);
+        write(&swap, replacement.as_bytes());
+        write(
+            &rig.scratch.join("swap-path"),
+            source.as_os_str().as_encoded_bytes(),
+        );
+        let meta = std::fs::metadata(&source).unwrap_or_else(|why| panic!("{why}"));
+        let time = meta.modified().unwrap_or_else(|why| panic!("{why}"));
+        assert_eq!(meta.len(), replacement.len() as u64);
+        assert!(
+            std::fs::File::options()
+                .write(true)
+                .open(&swap)
+                .and_then(|f| f.set_modified(time))
+                .is_ok()
+        );
+        let word = format!("{WANTED}@{COPY_SOURCE}");
+        let mut args = vec![
+            "reseat",
+            rig.session.as_str(),
+            "scout",
+            "--conversation",
+            word.as_str(),
+            "--stop-unknown",
+        ];
+        if local {
+            args.extend(["--using", "fake-claude-a"]);
+        }
+        successor(&rig, if local { "a" } else { "b" }, false);
+        let result = outside(&rig, &args);
+        assert!(!swap.exists(), "the fixture must run on HUP: {result:?}");
+        assert_eq!(
+            std::fs::read(source).unwrap_or_default(),
+            replacement.as_bytes()
+        );
+        assert_eq!(result.0, Some(1), "{result:?}");
+        assert!(
+            result.2.contains(
+                "'scout' was stopped and does not run. Nothing else was started. Run again:"
+            ) && result.2.contains(&format!("--conversation {word}")),
+            "{result:?}"
+        );
+        assert!(rig.tool_pid(&pane, "claude").is_none());
+        assert!(rig.launched().is_empty(), "{}", rig.launched());
+        assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+        assert!(!transcript(&rig, "b", WANTED).exists());
+        assert!(
+            !rig.events()
+                .contains(&format!("conversation {WANTED}, chosen"))
+        );
+    }
+}
+
+#[test]
+fn a_person_can_name_an_unrelated_id_even_if_it_has_a_child() {
+    let rig = Rig::new("choicename");
+    let (_pane, _receipt) = at_question(&rig);
+    let row = format!("{{\"type\":\"user\",\"sessionId\":\"{WANTED}\"}}\n");
+    write(&transcript(&rig, "a", WANTED), row.as_bytes());
+    write(
+        &transcript(&rig, "a", SIBLING),
+        copy_rows(SIBLING, 22).replace(ID, WANTED).as_bytes(),
+    );
+    successor(&rig, "b", false);
+    let answer = outside(
+        &rig,
+        &[
+            "reseat",
+            &rig.session,
+            "scout",
+            &format!("--conversation={WANTED}"),
+            "--stop-unknown",
+        ],
+    );
+    assert_eq!(answer.0, Some(0), "{answer:?}");
+    chosen(&rig, ID, "b", &answer);
+    for login in ["a", "b"] {
+        assert_eq!(
+            std::fs::read(transcript(&rig, login, WANTED)).unwrap_or_default(),
+            row.as_bytes()
+        );
+    }
+}
+
+#[test]
+fn a_colead_can_choose_exactly_the_store_that_the_command_names() {
+    let rig = Rig::new("choicepair");
+    let (_pane, _receipt) = at_question(&rig);
+    siblings(&rig);
+    let partner = rig.seat("worker.0", "colead", "opencode");
+    write(
+        &rig.dir.join("meta"),
+        rig.meta()
+            .replace("layout=vertical\n", "layout=lead-pair\n")
+            .as_bytes(),
+    );
+    successor(&rig, "b", false);
+    let answer = rig.run_top(
+        &partner,
+        &[
+            "reseat",
+            &rig.session,
+            "scout",
+            "--conversation",
+            WANTED,
+            "--stop-unknown",
+        ],
+    );
+    assert_eq!(answer.0, Some(0), "{answer:?}");
+    chosen(&rig, ID, "b", &answer);
+}
+
+#[test]
+fn two_sessions_choosing_the_same_id_publish_it_once() {
+    let first = Rig::new("winnera");
+    let mut second = Rig::new("winnerb");
+    for rig in [&first, &second] {
+        let _pane = dead_seat(rig);
+        consent_clients(rig, "", false);
+        write(
+            &transcript(rig, "a", WANTED),
+            copy_rows(WANTED, 21).as_bytes(),
+        );
+        write(&rig.scratch.join("launched"), b"");
+    }
+    // A single census and choice lock. Each fake keeps its own socket,
+    // cwd, private store and argv log. No process runs in the dead seats.
+    let other_id = "66666666-6666-4666-8666-666666666666";
+    write(
+        &second.dir.join("meta"),
+        second
+            .meta()
+            .replace(&second.meta_row("session_id"), other_id)
+            .as_bytes(),
+    );
+    assert!(
+        second
+            .tmux(&[
+                "set-option",
+                "-t",
+                &second.session,
+                "@ae_session_uuid",
+                other_id
+            ])
+            .0
+    );
+    let moved = first.scratch.join("sessions").join(&second.session);
+    assert!(std::fs::rename(&second.dir, &moved).is_ok());
+    second.dir = moved;
+    let gate = std::sync::Barrier::new(2);
+    let run = |rig: &Rig| {
+        let _ = gate.wait();
+        super::cli::ae()
+            .env("AE_HOME", &first.scratch)
+            .env("HOME", &first.scratch)
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("AE_SENDER_OVERRIDE")
+            .args(["reseat", &rig.session, "scout", "--conversation", WANTED])
+            .output()
+            .unwrap_or_else(|why| panic!("{why}"))
+    };
+    let (a, b) = std::thread::scope(|scope| {
+        let one = scope.spawn(|| run(&first));
+        let two = run(&second);
+        (one.join().unwrap_or_else(|_| panic!("first choice")), two)
+    });
+
+    let cases = [(&first, a), (&second, b)];
+    assert_eq!(
+        cases.iter().filter(|(_, r)| r.status.success()).count(),
+        1,
+        "{:?}",
+        [&cases[0].1, &cases[1].1]
+    );
+    for (rig, out) in cases {
+        if out.status.success() {
+            assert_eq!(rig.meta_row("harness_session.spawned.0"), WANTED);
+            assert!(rig.launched().contains(&format!("--resume {WANTED}")));
+        } else {
+            let why = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(1), "{why}");
+            assert!(
+                why.contains("another choice of a conversation runs")
+                    || why.contains(&format!(":spawned.0 records {WANTED}")),
+                "{why}"
+            );
+            assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+            assert!(rig.launched().is_empty());
+        }
+    }
+}
+
+fn bad_words(rig: &Rig) {
+    let empty = format!("{WANTED}@");
+    for tail in [
+        vec![],
+        vec!["x"],
+        vec!["list"],
+        vec!["AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"],
+        vec![empty.as_str()],
+        vec![WANTED, "--fast"],
+        vec![WANTED, "--no-fast"],
+    ] {
+        let mut args = vec!["reseat", rig.session.as_str(), "scout", "--conversation"];
+        args.extend(tail);
+        let result = outside(rig, &args);
+        assert_eq!(result.0, Some(2), "{args:?} {result:?}");
+    }
+}
+
+fn unreadable_answers(rig: &Rig, pane: &str) {
+    untouched(
+        rig,
+        pane,
+        &format!("{ID} is the recorded conversation"),
+        || pick(rig, &format!("{ID}@{COPY_TARGET}")),
+    );
+    untouched(rig, pane, &format!("no login holds {STRANGER}"), || {
+        pick(rig, STRANGER)
+    });
+    let login = account(rig, "a").join("not-listed");
+    write(
+        &login
+            .join("projects")
+            .join(ae::carry::project_key(&work_dir(rig)))
+            .join(format!("{WANTED}.jsonl")),
+        copy_rows(WANTED, 1).as_bytes(),
+    );
+    untouched(
+        rig,
+        pane,
+        &format!("login {} does not hold {WANTED}", login.display()),
+        || {
+            let result = pick(rig, &format!("{WANTED}@{}", login.display()));
+            assert!(
+                result.2.contains(&format!(
+                    "ae reseat {} scout --conversation {WANTED}@{COPY_SOURCE}",
+                    rig.session
+                )),
+                "{result:?}"
+            );
+            result
+        },
+    );
+    let bad = transcript(rig, "a", STRANGER);
+    let valid = copy_rows(STRANGER, 15);
+    for invalid in [
+        String::new(),
+        "{\"type\":\"info\"}\n".to_owned(),
+        format!("{{bad json}}\n{valid}"),
+        format!("{}{valid}", copy_rows(SIBLING, 15)),
+    ] {
+        write(&bad, invalid.as_bytes());
+        untouched(rig, pane, &format!("ae could not read {STRANGER}"), || {
+            pick(rig, STRANGER)
+        });
+    }
+    let link = bad.with_extension("hidden");
+    write(&link, valid.as_bytes());
+    assert!(std::fs::remove_file(&bad).is_ok());
+    assert!(std::os::unix::fs::symlink(&link, &bad).is_ok());
+    untouched(rig, pane, &format!("ae could not read {STRANGER}"), || {
+        pick(rig, STRANGER)
+    });
+    assert!(std::fs::remove_file(&bad).is_ok());
+    assert!(std::fs::create_dir(&bad).is_ok());
+    untouched(rig, pane, &format!("ae could not read {STRANGER}"), || {
+        pick(rig, STRANGER)
+    });
+}

@@ -1275,6 +1275,53 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "only the two private stores of planted"
+    )]
+    fn a_named_carry_rechecks_the_file_even_when_no_destination_exists() {
+        use super::{Mode, run};
+        use std::fs;
+        for (tag, replace) in [("pinplace", true), ("pinbytes", false)] {
+            let plan = planted(tag);
+            let source = plan.from.join("projects/-w").join(format!("{ID}.jsonl"));
+            let held = run(&plan, Mode::Pin).unwrap_or_else(|why| panic!("pin: {why}"));
+            assert!(!held.would_archive());
+            let before = fs::metadata(&source)
+                .and_then(|m| m.modified())
+                .unwrap_or_else(|why| panic!("{why}"));
+            if replace {
+                let fresh = plan.from.join("replacement");
+                put(&fresh, b"transcript");
+                assert!(fs::rename(fresh, &source).is_ok());
+            } else {
+                put(&source, b"TRANSCRIPT");
+            }
+            assert!(
+                fs::File::options()
+                    .write(true)
+                    .open(&source)
+                    .and_then(|f| f.set_modified(before))
+                    .is_ok()
+            );
+            assert_eq!(
+                fs::metadata(&source).and_then(|m| m.modified()).ok(),
+                Some(before)
+            );
+            assert!(run(&plan, Mode::Copy(held.proof())).is_err());
+            assert!(listing(&plan.to).is_empty());
+            let fresh = run(&plan, Mode::Pin).unwrap_or_else(|why| panic!("{why}"));
+            assert!(run(&plan, Mode::Copy(fresh.proof())).is_ok());
+            assert_eq!(
+                fs::read(plan.to.join("projects/-w").join(format!("{ID}.jsonl"))).ok(),
+                fs::read(source).ok()
+            );
+            let dir = plan.from.parent().unwrap_or_else(|| panic!("no parent"));
+            assert!(fs::remove_dir_all(dir).is_ok());
+        }
+    }
+
+    #[test]
     fn a_check_proves_a_clean_set_and_creates_nothing() {
         let plan = planted("check");
         assert!(super::run(&plan, super::Mode::Check).is_ok(), "a clean set");
