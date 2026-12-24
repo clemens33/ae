@@ -6,8 +6,11 @@
 //! after three consecutive unknown readings of one start of a modelled tool,
 //! on a dispatched or automatic reseat refused for that unknown frame, past
 //! the seat's declared bound, or on the first reading when the orchestrator's
-//! own queued self-reseat is held on it. A known frame of the same start
-//! closes it (`recovered`), another start too (`boundary`).
+//! own queued self-reseat is held on it. A Claude seat whose live composer is
+//! drawn waits for input: the streak and the bound never open there, and only
+//! a refusal does. A known frame of the same start closes it (`recovered`), as
+//! a drawn composer closes a streak or bound episode; another start closes it
+//! too (`boundary`).
 //!
 //! The notice is one per episode. An ordinary seat's episode reaches the
 //! orchestrator through its change pulse. The orchestrator seat itself cannot
@@ -193,6 +196,17 @@ fn modelled(tool: crate::tool::ToolKind) -> bool {
     tool.input_model() != crate::tool::InputModel::Unmodelled && !tool.limit_screen_scanned()
 }
 
+/// Whether the checked plain `screen` draws a Claude seat's live composer:
+/// the delivery grammar's drawn-composer proof, or its clipped proof of a box
+/// that a long draft scrolls. Claude only: a selected Codex dialog row reads
+/// as Codex's composer, and the plain capture cannot prove Codex's style.
+fn claude_composer_drawn(tool: crate::tool::ToolKind, screen: &str) -> bool {
+    let input = tool.adapter().input;
+    tool == crate::tool::ToolKind::Claude
+        && (crate::deliver::region::composer_drawn(screen, input.model, input.composed)
+            || crate::deliver::region::clipped(&crate::deliver::region::parse(screen)))
+}
+
 /// The streak count of this cycle's unknown reading of `start` in `slot`: one
 /// more than the prior cycle's run of that very slot and start, else one.
 fn carried(prior: &[Streak], slot: &str, start: &Start) -> u32 {
@@ -253,7 +267,11 @@ impl Cycle<'_> {
             }
             _ => (Reading::Failed, ""),
         };
-        let sample = dialog::sample_of(history, screen, start, false);
+        // The proof reads the text already checked: no extra capture, and only
+        // for a screen that reads unknown.
+        let drawn = screen.0 == Reading::Unknown && claude_composer_drawn(sight.tool, screen.1);
+        let sample = dialog::sample_of(history, screen, start, drawn);
+        // A drawn composer counts nothing, so it ends the seat's streak.
         let streak = match &sample {
             Sample::Unknown { start, .. } => {
                 let count = carried(prior, sight.slot, start);
@@ -280,7 +298,10 @@ impl Cycle<'_> {
             }
         }
         match (step, &sample) {
-            (Step::Open(cause), Sample::Unknown { start, frame }) => {
+            (
+                Step::Open(cause),
+                Sample::Unknown { start, frame } | Sample::Drawn { start, frame },
+            ) => {
                 let profile = dialog::Profile::of(
                     self.roster
                         .iter()

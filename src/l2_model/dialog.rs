@@ -108,7 +108,9 @@ pub enum Sample {
         /// The frame hash.
         frame: String,
     },
-    /// An unknown frame over a drawn live composer, with its hash.
+    /// A frame the model cannot read over the seat's own live composer, drawn
+    /// on the checked screen, with its hash: a seat that waits for input, not
+    /// one stuck on a dialog. Only a refusal cause opens on it.
     Drawn {
         /// The running start.
         start: Start,
@@ -517,10 +519,12 @@ pub enum Reading {
 }
 
 /// Whether one of the recognized-dialog readers matches `text`. The expired
-/// login is the login watch's own candidate (`watchdog::login::candidate`):
-/// the row newest over an open, empty composer. A screen the login watch
-/// already reports so never opens a second, dialog-stuck notice, and a login
-/// row that has scrolled above another screen does not count.
+/// login is the plain shape the login watch reads (`watchdog::login::candidate`):
+/// the row newest over an open, empty composer. A login-suspected report
+/// also needs the styled confirmation and a proved start; the shape alone
+/// already keeps a second, dialog-stuck notice off that screen, even where
+/// the confirmation fails. A login row that has scrolled above another
+/// screen does not count.
 #[must_use]
 pub fn recognized(text: &str, bin: &str) -> bool {
     crate::watchdog::human_prompt_class(text, bin).is_some()
@@ -551,18 +555,24 @@ pub fn reading(
 /// and the checked visible `screen` (read second): unknown only when both
 /// read unknown, known when both read known or the history alone shows a
 /// recognized dialog (a modal taller than the pane), missing otherwise. A
-/// seat with no proven start is missing.
+/// seat with no proven start is missing. `drawn` is the caller's positive
+/// proof that the checked screen draws the seat's live composer: it turns
+/// only an unknown sample into a drawn one, so a recognized reader wins.
 #[must_use]
 pub fn sample_of(
     history: Reading,
     screen: (Reading, &str),
     start: Option<Start>,
-    _drawn: bool,
+    drawn: bool,
 ) -> Sample {
     let Some(start) = start else {
         return Sample::Missing;
     };
     match (history, screen.0) {
+        (Reading::Unknown, Reading::Unknown) if drawn => Sample::Drawn {
+            start,
+            frame: frame_hash(screen.1),
+        },
         (Reading::Unknown, Reading::Unknown) => Sample::Unknown {
             start,
             frame: frame_hash(screen.1),
@@ -593,8 +603,10 @@ pub fn open_episodes(events: &[Event], session: SessionKey<'_>) -> Vec<(String, 
 
 /// The decision for this cycle. An open episode closes on a known frame of
 /// its own start (`recovered`) or on any other start (`boundary`); missing
-/// and unknown readings of its start keep it. With none open, an unknown
-/// frame opens one when a cause holds.
+/// and unknown readings of its start keep it. A drawn composer of its start
+/// recovers a streak or past-bound episode and keeps a refusal. With none
+/// open, an unknown frame opens one when a cause holds, and a drawn composer
+/// only on a refusal.
 #[must_use]
 pub fn step(
     events: &[Event],
@@ -609,11 +621,11 @@ pub fn step(
         let why = match sample {
             Sample::Missing => return Step::Hold,
             Sample::Known(start) if *start == episode.start => "recovered",
-            Sample::Unknown { start, .. } | Sample::Drawn { start, .. }
-                if *start == episode.start =>
-            {
-                return Step::Hold;
-            }
+            Sample::Unknown { start, .. } if *start == episode.start => return Step::Hold,
+            Sample::Drawn { start, .. } if *start == episode.start => match episode.cause {
+                Cause::Unknown3 | Cause::PastBound => "recovered",
+                Cause::ReseatRefused => return Step::Hold,
+            },
             Sample::Known(_) | Sample::Unknown { .. } | Sample::Drawn { .. } => "boundary",
         };
         return Step::Close {
@@ -621,19 +633,21 @@ pub fn step(
             why,
         };
     }
-    let (Sample::Unknown { start, frame } | Sample::Drawn { start, frame }) = sample else {
-        return Step::Hold;
+    let (start, frame, drawn) = match sample {
+        Sample::Unknown { start, frame } => (start, frame, false),
+        Sample::Drawn { start, frame } => (start, frame, true),
+        Sample::Missing | Sample::Known(_) => return Step::Hold,
     };
     if start.launch_of(slot).is_none() || !frame_ok(frame) {
         return Step::Hold;
     }
-    if modelled && streak >= STREAK {
+    if !drawn && modelled && streak >= STREAK {
         Step::Open(Cause::Unknown3)
     } else if dispatched(events, session, slot, start, frame)
         || auto_refused(events, session, slot, start)
     {
         Step::Open(Cause::ReseatRefused)
-    } else if past_bound(events, session, slot, agent) {
+    } else if !drawn && past_bound(events, session, slot, agent) {
         Step::Open(Cause::PastBound)
     } else {
         Step::Hold
@@ -642,7 +656,8 @@ pub fn step(
 
 /// The early open of the seat's own held self-reseat: the caller passes the
 /// proof only for a typed unknown-frame hold without a draft. It opens on the
-/// first such reading of the request's own launch while no episode is open.
+/// first such reading of the request's own launch while no episode is open, a
+/// drawn composer included: the unknown frame stops the move either way.
 #[must_use]
 pub fn held_open(
     events: &[Event],
