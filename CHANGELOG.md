@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.99] - 2026-12-24
+Release proof: hp whole receipt of 9968b62961bdafc7969975b77f0701ef3a8a3b45
+- Shorten the send defer in the unknown-frame self-reseat test
+- Freeze acceptance tests for truthful instruction state, age and escalation
+- Correct the fixture, the lint and the Mac subset line of the frozen instruction tests
+- Add the proof of the instructions a seat holds and expose each update turn before its claim
+- Judge each running seat by its instructions proof and keep since when it is unproved
+- Bind each proof, claim and look at a seat to the process it speaks of
+- Settle each claim, turn and capture only for the start it looked at
+- Journal an update turn whose claim cannot be settled
+- Remove a proof whose record of a possible paste could still be taken back
+- Remove an unreadable proof when a possible paste cannot be recorded in it
+- State why a read proof stays unboxed
+- Answer the first lint of the instructions proof
+- Name the start of the instructions proof apart from the version start
+- Give the monitor card fixtures the owed instructions field
+- Ask the adapter table for the measured channel and journal through one seat row
+- Prove instructions only for the two measured harnesses
+- Place the fixture transcripts in the store each seat recorded
+- Pin the proof grammar at its edges, the debt age and the pointer of a worker
+- Pin that a look falls with the store of its seat
+- Pin that a captured id reaches the proof file of its own start
+- Pin the settlement beside an unreadable meta and the seats an old debt names
+- Format the debt test
+- Pin the launch scan of a Codex start and the conversation an unread store leaves unnamed
+- Pin the settlement of an update turn whose delivery or error stream fails
+- Settle an update turn whose delivery fails and journal a settlement fault first
+- Read the charter test files through the capped reader
+- Pin which panes the debt step passes over
+- Pin the warning and the owner name of an instructions attempt
+
 ## [v2026.12.98] - 2026-12-23
 Release proof: hp whole receipt of a5bec7a33151a2f6c810830f8ae1e75dccf07487
 - Add the frozen deliverfence acceptance spec
