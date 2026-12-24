@@ -6,6 +6,11 @@
 //! absent reads as observed, because a plain capture carries no provenance.
 //! The obligation is on the wiring slice: an identity read from a capture
 //! whose tool-composed signal is false must not be trusted.
+//!
+//! Claude Code 2.1.358 (fixtures `claude-copy-session/`): after it copied a
+//! conversation to another login it leaves one notice over the empty box,
+//! `∷ Copied to <login>. The original stays with <login>.`; only that whole
+//! notice reads as rest, like the idle compaction of 2.1.353.
 
 use std::borrow::Cow;
 
@@ -2046,10 +2051,17 @@ fn claude_lines(capture: &str) -> Vec<Cow<'_, str>> {
 const CLAUDE_IDLE_COMPACTED: &str = "∷ Compacted while idle, before the prompt cache expired · \
      turn off with \"idleCompaction\": false in settings.json";
 
-/// Whether the newest output over the empty box of `rows` is the whole
-/// [`CLAUDE_IDLE_COMPACTED`] notice, its head at the first column and its wrapped
-/// rows indented by two, while the mode row names no running turn.
-fn claude_idle_compacted(rows: &[&str]) -> bool {
+/// The head and the joints of the notice Claude Code 2.1.358 leaves when it
+/// copied the conversation to another login (fixtures `claude-copy-session/`).
+const CLAUDE_COPIED: &str = "∷ Copied to ";
+const CLAUDE_ORIGINAL: &str = ". The original stays with ";
+const CLAUDE_STARTER: &str = "the account that started it";
+
+/// Whether the newest output over the empty box of `rows` is one whole notice
+/// of rest, [`CLAUDE_IDLE_COMPACTED`] or the copy notice ([`claude_copy_notice`]),
+/// its head at the first column and its wrapped rows indented by two, while the
+/// mode row names no running turn.
+fn claude_rest_notice(rows: &[&str]) -> bool {
     let Some(prompt) = rows.iter().rposition(|row| normalized_row(row) == "❯") else {
         return false;
     };
@@ -2063,12 +2075,45 @@ fn claude_idle_compacted(rows: &[&str]) -> bool {
     };
     let notice = &above[head..=last];
     let text: Vec<_> = notice.iter().map(|row| normalized_row(row)).collect();
-    text.join(" ") == CLAUDE_IDLE_COMPACTED
+    let text = text.join(" ");
+    (text == CLAUDE_IDLE_COMPACTED || claude_copy_notice(&text))
         && notice[1..].iter().all(|row| {
             row.strip_prefix("  ")
                 .is_some_and(|text| !text.starts_with(char::is_whitespace))
         })
         && !claude_interruptible(rows)
+}
+
+/// Whether `text` is the whole copy notice: the copy's login, then the login
+/// the original stays with or the words for the account that started it, and
+/// nothing before, between or behind.
+fn claude_copy_notice(text: &str) -> bool {
+    text.strip_prefix(CLAUDE_COPIED)
+        .and_then(|rest| rest.strip_suffix('.'))
+        .and_then(|rest| rest.split_once(CLAUDE_ORIGINAL))
+        .is_some_and(|(copy, original)| {
+            claude_login(copy) && (original == CLAUDE_STARTER || claude_login(original))
+        })
+}
+
+/// Whether `cell` is one address, optionally followed by one organization in
+/// brackets, as the copy notice draws a login.
+fn claude_login(cell: &str) -> bool {
+    cell.split_once(" (")
+        .map_or(claude_address(cell), |(address, organization)| {
+            claude_address(address)
+                && organization
+                    .strip_suffix(')')
+                    .is_some_and(|name| !name.trim().is_empty() && !name.contains(['(', ')']))
+        })
+}
+
+/// Whether `cell` is one address: one `@` between non-empty parts, no blank.
+pub(crate) fn claude_address(cell: &str) -> bool {
+    !cell.contains(char::is_whitespace)
+        && cell.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        })
 }
 
 fn read_claude(capture: &str) -> Option<FrameReading> {
@@ -2087,7 +2132,7 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         Some(line) if claude_done(line) => HarnessState::Idle,
         Some(line) if claude_compacted(line) => HarnessState::Idle,
         None => HarnessState::Idle,
-        _ if claude_idle_compacted(&claude_rows(capture)) => HarnessState::Idle,
+        _ if claude_rest_notice(&claude_rows(capture)) => HarnessState::Idle,
         _ => HarnessState::Unknown,
     };
     Some(FrameReading {

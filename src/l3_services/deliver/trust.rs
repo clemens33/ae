@@ -475,9 +475,11 @@ fn reserve_copy(seat: &CopySeat<'_>, start: &Bound) -> Result<(), String> {
 /// Answer the measured account-consent dialog on `seat` with its copy option:
 /// the start proven and bound to the carried conversation, two equal reads of
 /// the whole measured form, no client input, the start proven unchanged, a
-/// durable reservation read back, then Down to the copy option only (never
-/// Up, never a digit), each key preceded by the start's proof and followed by
-/// two equal reads of the same form with the next option selected, Enter, and
+/// durable reservation read back, then Down to the copy option only (on the
+/// first form never Up, never a digit), each key preceded by the start's proof
+/// and followed by two equal reads of the same form with the next option
+/// selected, and Enter. A second question that copies to the same login and
+/// selects Go Back gets one Up, two equal reads on Continue and Enter. Last,
 /// two equal reads of an empty, idle composer on the same start. Every key is
 /// journaled before the next; anything unproven after the reservation fails
 /// closed and the dialog holds for the human.
@@ -493,6 +495,14 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
         Ok(form) => form,
         Err(why) => return CopyAnswer::Held(why),
     };
+    // A selection past the copy rests on the lasting "don't ask again"
+    // choice. ae moves Down toward the copy only and never wraps around, so
+    // the human answers, before any reservation or key.
+    if form.selected > form.copy {
+        return CopyAnswer::Held(
+            "the dialog selects the lasting \"don't ask again\" choice".to_owned(),
+        );
+    }
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return CopyAnswer::Held(why);
     }
@@ -517,8 +527,14 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
     if let Err(why) = copy_key(seat, &start, Key::Enter) {
         return failed(&why);
     }
+    // A tool may ask a second question before it copies (2.1.358): answered
+    // once, whole and proven, inside the same settle reads.
+    let mut confirmed = false;
     for _ in 0..COPY_SETTLE_READS {
-        if copy_settled(seat) {
+        let Some(frame) = steady_frame(seat) else {
+            continue;
+        };
+        if copy_ready(&frame, seat.tool) {
             if let Err(why) = same_start(seat, &start) {
                 return failed(&format!("after the Enter: {why}"));
             }
@@ -528,8 +544,46 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
                 Err(why) => failed(&format!("the copy was not journaled ({why})")),
             };
         }
+        if confirmed {
+            continue;
+        }
+        if let Some(question) = crate::watchdog::copy_confirm(&frame, seat.tool) {
+            if let Err(why) = answer_confirm(seat, &start, &form, &question) {
+                return failed(&format!("at the second question: {why}"));
+            }
+            confirmed = true;
+        }
     }
     failed("no idle composer followed the Enter")
+}
+
+/// The copy's second question, answered only as measured: it names the same
+/// login as the first form and selects `Go Back`; one Up, then two equal reads
+/// of the same block with `Continue` selected, then Enter. Anything else sends
+/// no further key.
+fn answer_confirm(
+    seat: &CopySeat<'_>,
+    start: &Bound,
+    form: &crate::watchdog::AccountForm,
+    question: &crate::watchdog::CopyConfirm,
+) -> Result<(), String> {
+    if question.login != form.login {
+        return Err("it names another login".to_owned());
+    }
+    if question.selected != 1 {
+        return Err("it does not select Go Back".to_owned());
+    }
+    copy_key(seat, start, Key::Up)?;
+    let now = steady_frame(seat)
+        .and_then(|frame| crate::watchdog::copy_confirm(&frame, seat.tool))
+        .ok_or("no steady measured second question is drawn")?;
+    if now.body != question.body || now.login != question.login {
+        return Err("the second question changed".to_owned());
+    }
+    if now.selected != 0 {
+        return Err("the selection is not on Continue".to_owned());
+    }
+    copy_key(seat, start, Key::Enter)
 }
 
 /// Prove the start unchanged, re-check client input, press `key`, and journal
@@ -539,7 +593,11 @@ fn copy_key(seat: &CopySeat<'_>, start: &Bound, key: Key) -> Result<(), String> 
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return Err(why);
     }
-    let name = if key == Key::Enter { "Enter" } else { "Down" };
+    let name = match key {
+        Key::Enter => "Enter",
+        Key::Up => "Up",
+        _ => "Down",
+    };
     let pressed = crate::transport::send_key(seat.server, seat.pane, key);
     let word = if pressed { "sent" } else { "refused" };
     copy_row(seat, start, COPY_KEY, &format!("{name} {word}"))?;
@@ -550,29 +608,24 @@ fn copy_key(seat: &CopySeat<'_>, start: &Bound, key: Key) -> Result<(), String> 
     }
 }
 
-/// Two equal reads `FRAME_GAP` apart of the tool's empty, idle frame: no
-/// human prompt, and the frame grammar reads it as waiting at an empty input
-/// box, never a running turn or a draft.
-fn copy_settled(seat: &CopySeat<'_>) -> bool {
-    let tool = crate::tool::ToolKind::from_binary_name(seat.tool);
-    let ready = |frame: &str| {
-        crate::watchdog::answer_prompt(frame, seat.tool).is_none()
-            && crate::harness_state::classify(frame, tool)
-                == crate::harness_state::HarnessState::Idle
-    };
-    std::thread::sleep(FRAME_GAP);
-    let Some(first) =
+/// The tool's empty, idle frame: no human prompt, and the frame grammar reads
+/// it as waiting at an empty input box, never a running turn or a draft.
+fn copy_ready(frame: &str, agent_bin: &str) -> bool {
+    crate::watchdog::answer_prompt(frame, agent_bin).is_none()
+        && crate::harness_state::classify(frame, crate::tool::ToolKind::from_binary_name(agent_bin))
+            == crate::harness_state::HarnessState::Idle
+}
+
+/// Two equal reads `FRAME_GAP` apart, each after a gap; the frame, or `None`
+/// when a read fails or the two differ.
+fn steady_frame(seat: &CopySeat<'_>) -> Option<String> {
+    let read = || {
+        std::thread::sleep(FRAME_GAP);
         crate::transport::capture_screen(seat.server, seat.pane, crate::tmux::Styling::Plain)
-    else {
-        return false;
     };
-    std::thread::sleep(FRAME_GAP);
-    let Some(second) =
-        crate::transport::capture_screen(seat.server, seat.pane, crate::tmux::Styling::Plain)
-    else {
-        return false;
-    };
-    first == second && ready(&second)
+    let first = read()?;
+    let second = read()?;
+    (first == second).then_some(second)
 }
 
 #[cfg(test)]

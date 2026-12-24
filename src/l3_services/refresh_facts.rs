@@ -423,6 +423,14 @@ pub(crate) fn input_ready(look: &Look) -> Result<(), Refused> {
 /// What forbids any input: a prompt, a limit, a draft or a running turn.
 fn blocked(look: &Look) -> Result<(), Refused> {
     let refuse = |why, detail: &str| Err(Refused::new(why, detail));
+    if let PromptRead::Drawn(prompt) = &look.prompt
+        && prompt.kind == crate::watchdog::DialogKind::AccountSession
+    {
+        return refuse(
+            Refusal::Prompt,
+            "the seat shows the account-consent dialog, which only a human may answer",
+        );
+    }
     if matches!(look.prompt, PromptRead::Drawn(_)) || codex_recap(look) {
         return refuse(
             Refusal::Prompt,

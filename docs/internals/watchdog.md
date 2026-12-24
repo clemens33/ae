@@ -922,8 +922,10 @@ codex and agy quote each text's head. When `autotrust::due` declines a measured
 block it returns `Due::Declined(<why>)`, and the naming appends "auto_trust did not answer:
 <why>". No key is sent in either case.
 
-**The account-consent dialog** (claude 2.1.353, and the 2.1.354 Max and Team layouts:
-`This session belongs to another account`) is named whichever option is selected, and the watchdog
+**The account-consent dialog** (claude 2.1.353, the 2.1.354 Max and Team layouts:
+`This session belongs to another account`, and the 2.1.358 organization form: `This session
+belongs to another organization`, both cells an address, the login with its organization, and a
+fourth option `Continue, and don't ask again for …` after the copy, broken after its arrow) is named whichever option is selected, and the watchdog
 never answers it. A move ae made (reseat, relaunch, resume or the automatic leg) that starts at it
 stops there: the command exits 3 and says
 "stopped at the account-consent dialog", which `ae brief` and `ae list` show while the latch
@@ -937,15 +939,21 @@ client is found the same way, and both rows belong to the seat's tool; the two d
 are listed. The seat's start is proven (`autotrust::start`) and bound to the carried conversation
 before the first read, and again before the reservation and every key. The reservation
 `account-copy-reserved`, referenced by the start, is decided from the journal read strictly and
-read back exactly once. ae then presses Down until `Copy to … and continue` is selected, proving
-each step with two equal reads of the same block, then Enter, and writes `account-copy` only when
-two equal reads show an empty, idle composer under the same start and conversation. The journal names the two clients, never an account identity. A listed
+read back exactly once. A selection already on the fourth option holds before the reservation,
+with no key: that choice changes a setting of the owner for good, and ae never selects or
+confirms it. ae then presses Down until `Copy to … and continue` is selected (never Up on this
+first form), proving each step with two equal reads of the same block, then Enter. Claude 2.1.358
+may then ask "Copy this session to <login>?": only when it names the same login and selects
+Go Back, ae presses one Up, proves Continue with two equal reads and presses Enter; any other
+second question holds, and the watchdog names a resting one for a human. ae writes
+`account-copy` only when two equal reads show an empty, idle composer under the same start and
+conversation. The journal names the two clients, never an account identity. A listed
 name that no global `[clients]` row declares is an `ae doctor` warning and never matches.
 `consentnotice.rs` tells the session's lead pair and every orchestrator session once per episode
 (reservation `account-consent-notice`, before any byte, referenced by the proven start and the
 seat's newest boundary), naming the seat's spawner; a refused recipient is booked
 (`account-consent-undelivered` when the delivery itself books nothing) and not retried. A held orchestrator tells every other reachable session's lead and the
-owner channel. Residual: the ready frame after a copy is simulated in the tests, not measured.
+owner channel. The ready frames after both copies are measured (2.1.358).
 
 **codex's Warnings panel**, under the same switch. `tool::PanelSpec` carries the measured panel
 (codex-cli 0.163.0, `tests/fixtures/codex-warning/`): the title `Warnings` or
