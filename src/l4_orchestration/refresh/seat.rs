@@ -795,7 +795,8 @@ mod tests {
         rig.0.target.pane.clone_from(&tmux.pane);
         let text = "session=s\nwork_dir=/\nseat.main=lead\nagent_bin.main=claude\n";
         std::fs::write(rig.0.dir.join("meta"), text).expect("a meta");
-        // A pane starts its command through a shell: wait for the command.
+        // A pane starts its command through a shell, and on Linux that shell
+        // stays the parent of a plain command: replace it, then wait.
         let runs = |wanted: fn(&str) -> bool| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
             loop {
@@ -808,6 +809,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         };
+        tmux.must(&["respawn-pane", "-k", "-t", &tmux.pane, "exec sleep 600"]);
         runs(|command| command == "sleep");
         assert!(!rig.0.at_shell(), "a program holds the pane");
         tmux.must(&["respawn-pane", "-k", "-t", &tmux.pane, "exec sh"]);
