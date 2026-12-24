@@ -479,12 +479,12 @@ pub(crate) fn copy_recorded(dir: &Path, slot: &str) -> bool {
     })
 }
 
-/// Whether the process `pid` seems to work in another conversation: one cheap
-/// read that decides whether a cycle asks [`settle_pane`]. It proves nothing.
-pub(crate) fn differs(store: &Path, pid: u32, recorded: &str) -> bool {
-    let row = process_record(store, pid).and_then(|bytes| parsed(&bytes));
-    let id = row.as_ref().and_then(|row| only_str(row, "sessionId"));
-    id.is_some_and(|id| id != recorded)
+/// The other conversation the process `pid` seems to work in: one cheap read
+/// that decides whether a cycle asks [`settle_pane`]. It proves nothing.
+pub(crate) fn differs(store: &Path, pid: u32, recorded: &str) -> Option<String> {
+    let row = parsed(&process_record(store, pid)?)?;
+    let id = only_str(&row, "sessionId").filter(|id| *id != recorded)?;
+    Some(id.to_owned())
 }
 
 /// What a command may say of the conversation its start opened.

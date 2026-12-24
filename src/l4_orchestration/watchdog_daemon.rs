@@ -390,6 +390,8 @@ pub struct PaneState {
     /// The episode of one unchanged codex status row ([`frozen_step`]).
     /// Memory only: a restart proves the bound again.
     pub frozen: Option<FrozenRead>,
+    /// The start and the conversation of its own that `follow` settled for it.
+    pub other_conversation: Option<(String, String)>,
 }
 
 /// How many cycles a codex capture whose Busy rests on its status row alone
@@ -3208,7 +3210,8 @@ impl Cycle<'_> {
                 .and_then(|((table, pid), (launch, bin))| {
                     crate::autotrust::start_of(table, pid, (&slot, launch), bin)
                 });
-            self.follow_copy(start.as_deref(), &slot, &pane.pane_id);
+            let told = &mut carried.other_conversation;
+            self.follow_copy(told, start.as_deref(), &slot, &pane.pane_id);
             // A failure keyed to a start, read against the one proven now.
             let failed_elsewhere = alerts.unreachable()
                 && alerts

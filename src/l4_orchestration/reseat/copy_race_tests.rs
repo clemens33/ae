@@ -58,7 +58,7 @@ fn a_copy_that_appears_right_before_the_kill_refuses_once_with_nothing_stopped()
     crate::store::publish_private(&marker, full.as_bytes()).expect("a full record");
     let (said, asked) = stop(&locked);
     assert!(
-        said.contains(NEW) && said.contains("could not record") && asked == 0,
+        said.contains(NEW) && said.contains("could not prove or record it") && asked == 0,
         "{said}"
     );
     assert!(seat.records(OLD) && seat.lives());

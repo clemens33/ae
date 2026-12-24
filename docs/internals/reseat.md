@@ -326,7 +326,10 @@ lead back is named and changes nothing, and a missing fact proves nothing. A liv
 conversation that ae cannot record holds: a reseat refuses with nothing stopped,
 ae's own answer presses no key, and a stop or an end names it and goes on.
 
-The watchdog asks once per cycle after it proved the start. A reseat, a refresh,
+The watchdog asks once per cycle after it proved the start. Only an answer that a
+file proved, that the conversation is no copy, is remembered, until the start or
+the named id changes: `/clear` makes such a conversation (2.1.358; for under a
+second its file has no conversation row yet, and a reseat then holds). A reseat, a refresh,
 a stop, an end and a retire ask before they stop the tool. A reseat records the
 copy and moves it in the same call; only a copy that appears after that look, and
 before the stop, refuses the move with nothing stopped, and the next call moves it. After a start the

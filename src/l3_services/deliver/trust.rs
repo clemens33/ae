@@ -543,6 +543,7 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
     // A tool may ask a second question before it copies (2.1.358): answered
     // once, whole and proven, inside the same settle reads.
     let mut confirmed = false;
+    let mut gap = "no idle composer followed the Enter";
     for _ in 0..COPY_SETTLE_READS {
         let Some(frame) = steady_frame(seat) else {
             continue;
@@ -551,7 +552,8 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
             let at = (seat.pane, seat.slot);
             let opened = crate::forkid::opened_in(seat.dir, seat.server, at, seat.conversation);
             let crate::forkid::Opened::Copied(id) = opened else {
-                return failed("after the Enter: ae could not record which conversation it opened");
+                gap = "after the Enter: ae could not record which conversation it opened";
+                continue;
             };
             let now = CopySeat {
                 conversation: &id,
@@ -577,7 +579,7 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
             confirmed = true;
         }
     }
-    failed("no idle composer followed the Enter")
+    failed(gap)
 }
 
 /// The copy's second question, answered only as measured: it names the same

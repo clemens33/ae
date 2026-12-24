@@ -8,6 +8,7 @@ use super::{
     entry_mut, enumerate_adoption, menu_open_expired, overlay_current_rank, procs, theme, tmux,
     transport, watch_segment, window_agents_line,
 };
+use crate::forkid::Verdict;
 use crate::meta::RecordedConfigHome;
 use crate::tool::ToolKind;
 
@@ -425,7 +426,8 @@ impl Cycle<'_> {
 
     /// Record the copy the seat in `slot` went on in, when Claude's record of
     /// the tool started as `start` names another conversation than the roster.
-    pub(super) fn follow_copy(&self, start: Option<&str>, slot: &str, pane: &str) {
+    pub(super) fn follow_copy(&self, told: &mut Told, start: Option<&str>, slot: &str, pane: &str) {
+        let mut now = None;
         let pid = start.and_then(|start| start.rsplit(':').next()?.parse().ok());
         let entry = self.roster.iter().find(|entry| entry.slot == slot);
         if let (Some(pid), Some(entry)) = (pid, entry)
@@ -433,10 +435,14 @@ impl Cycle<'_> {
                 &entry.config_home
             && entry.binary.as_deref().map(ToolKind::from_binary_name) == Some(ToolKind::Claude)
             && let Some(recorded) = entry.harness_session.as_deref()
-            && crate::forkid::differs(store, pid, recorded)
         {
-            crate::forkid::settle_pane(self.meta_dir, self.server, pane, slot);
+            now = start
+                .map(str::to_owned)
+                .zip(crate::forkid::differs(store, pid, recorded));
         }
+        follow(told, now, || {
+            crate::forkid::settle_pane(self.meta_dir, self.server, pane, slot)
+        });
     }
 
     pub(super) fn agent_bin(&self, slot: &str) -> Option<String> {
@@ -445,5 +451,15 @@ impl Cycle<'_> {
             .find(|entry| entry.slot == slot)
             .and_then(|entry| entry.binary.clone())
             .filter(|binary| !binary.is_empty())
+    }
+}
+
+/// A start and the conversation of its own, which its file proves to be no copy.
+type Told = Option<(String, String)>;
+
+/// Settle the pair `now` unless it is `told`; every other answer is asked again.
+fn follow(told: &mut Told, now: Told, settle: impl FnOnce() -> Verdict) {
+    if *told != now {
+        *told = now.filter(|(_, id)| settle() == Verdict::Other(id.clone()));
     }
 }
