@@ -264,7 +264,7 @@ const CLAUDE_LIMIT_MENU: Menu = Menu {
 /// a full-width rule of ONE of its `rules` glyphs, and the `hint`, read without
 /// ASCII case, is the capture's last non-blank row.
 struct AccountPrompt {
-    /// The measured title first; the others name a hold only.
+    /// The account form's title, then the organization form's.
     titles: &'static [&'static str],
     rules: &'static [char],
     selected: char,
@@ -281,10 +281,23 @@ struct AccountPrompt {
     /// The measured account rows' labels, each with its padding.
     started: &'static str,
     logged: &'static str,
-    /// The measured `Started as` cell: the source is never named.
+    /// The measured `Started as` cell of the account form: the source is
+    /// never named.
     source: &'static str,
+    /// The organization form's fourth option, the lasting "don't ask again"
+    /// choice: its text before the `Started as` address, and the arrow that
+    /// ends its first row; the `Logged in as` cell stands alone on the next.
+    never: &'static str,
+    arrow: &'static str,
     /// Rows up from the last non-blank row the whole prompt must sit inside.
     window: usize,
+    /// The second question a copy draws (2.1.358): its title before the
+    /// login cell, the measured paragraphs joined with one space per row,
+    /// its two options with the second selected first, and its hint.
+    confirm: &'static str,
+    confirm_paragraphs: &'static [&'static str],
+    confirm_options: [&'static str; 2],
+    confirm_hint: &'static str,
 }
 
 /// Claude Code's prompt on a conversation carried to another account, measured
@@ -292,7 +305,9 @@ struct AccountPrompt {
 /// a Max login draws `▔`, a Team login `─` and names its organization, and at
 /// 80 columns the copy option wraps its closing `continue` onto its own row):
 /// the title, the two accounts, three options with `Exit Claude Code` selected,
-/// two blank rows and the hint — 13 rows; 16 leaves room for the wrap.
+/// two blank rows and the hint — 13 rows. On 2.1.358 (2026-12-24, 80 and 99
+/// columns) the organization form names an address in both cells and adds a
+/// fourth option, broken after its arrow — 15 rows with the copy wrapped.
 const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
     titles: &[
         "This session belongs to another account",
@@ -308,6 +323,15 @@ const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
     started: "Started as    ",
     source: "another account",
     logged: "Logged in as  ",
+    never: "Continue, and don't ask again for ",
+    arrow: " →",
+    confirm: "Copy this session to ",
+    confirm_paragraphs: &[
+        "Continuing this conversation in a new account shares its history, including the files that Claude read, with that account.",
+        "Continuing this conversation in a new account shares its history, including the files that Claude read, with that account. Its organization's admins may be able to read it.",
+    ],
+    confirm_options: ["Continue", "Go Back"],
+    confirm_hint: "enter to confirm · esc to cancel",
     window: 16,
 };
 
@@ -501,6 +525,7 @@ pub fn human_prompt_class(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
     startup::read(buf, adapter)
         .or_else(|| legacy_prompt(buf, adapter))
         .or_else(|| account_prompt(buf, agent_bin))
+        .or_else(|| confirm_prompt(buf, agent_bin))
 }
 
 /// The observation the answer sequence reads, including its post-key clear
@@ -1684,12 +1709,12 @@ fn menu_for(agent_bin: &str) -> Option<&'static Menu> {
     }
 }
 
-/// The measured account-session prompt of the tool whose binary is `agent_bin`.
 /// Whether `tool` draws a measured account-session prompt at all.
 pub(crate) fn draws_account_prompt(tool: crate::tool::ToolKind) -> bool {
     account_for(tool.adapter().name).is_some()
 }
 
+/// The measured account-session prompt of the tool whose binary is `agent_bin`.
 fn account_for(agent_bin: &str) -> Option<&'static AccountPrompt> {
     match agent_bin {
         "claude" => Some(&CLAUDE_ACCOUNT_PROMPT),
@@ -1741,10 +1766,10 @@ fn account_option(row: &str, selected: char) -> (&str, bool) {
 
 /// The account-session prompt the BOTTOM of `buf` draws, as a human prompt to
 /// name, or `None`. Conservative, so a live block that drifted from the
-/// measured form, or the unmeasured organization variant, still holds for the
-/// human: the title under the block's own rule, the hint the last row, and the
-/// first two measured option heads drawn in order below the title. A prompt
-/// scrolled into history, or quoted above another frame, has another last row.
+/// measured form still holds for the human: the title under the block's own
+/// rule, the hint the last row, and the first two measured option heads drawn
+/// in order below the title. A prompt scrolled into history, or quoted above
+/// another frame, has another last row.
 fn account_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
     let block = account_block(buf, agent_bin)?;
     let mut heads = block.spec.options.iter().take(2).peekable();
@@ -1780,29 +1805,39 @@ pub const CONSENT_STOP: &str = "stopped at the account-consent dialog";
 pub(crate) struct AccountForm {
     /// The selected option's index in the measured order.
     pub(crate) selected: usize,
-    /// The copy option's index: the last measured option.
+    /// The copy option's index: the third option in both forms.
     pub(crate) copy: usize,
     /// Every row from the title to the hint, blank rows included, with the
     /// one selection glyph replaced by a space.
     pub(crate) body: String,
+    /// The `Logged in as` cell, which the copy's second question must name
+    /// again. Never journaled.
+    pub(crate) login: String,
 }
 
 /// The measured form the BOTTOM of `buf` draws, or `None`: the block's rule,
-/// then row for row the measured layout — the measured title, a blank row,
-/// `Started as` with its measured cell, `Logged in as` with the login cell
-/// (the only free text), a blank row, the three options in order with exactly
-/// one `❯ ` and two `  ` markers, the copy option naming that login and
-/// ending as measured (on its own row, or with its closing word wrapped alone
-/// onto the very next row at the option text's column), two blank rows and
-/// the hint, every row at its measured indent. Any extra, missing, reworded,
-/// re-indented or re-selected row is `None`.
+/// then row for row the measured layout — one of the two measured titles, a
+/// blank row, `Started as` and `Logged in as` with their cells, a blank row,
+/// the options in order with exactly one `❯ ` marker and `  ` on the others,
+/// the copy option naming the login cell and ending as measured (on its own
+/// row, or with its closing word wrapped alone onto the very next row at the
+/// option text's column), two blank rows and the hint, every row at its
+/// measured indent. The account form names no source and draws three options.
+/// The organization form names an address in both cells, the login with its
+/// parenthesized organization, and draws a fourth option after the copy:
+/// "don't ask again" for the `Started as` address and the arrow, then the
+/// login cell alone on the next row. Any extra, missing, reworded,
+/// re-indented, re-broken or re-selected row is `None`.
 #[must_use]
 pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     let block = account_block(buf, agent_bin)?;
     let spec = block.spec;
-    if Some(&block.title) != spec.titles.first() {
-        return None;
-    }
+    // The first title draws the account form, the second the organization form.
+    let organization = match spec.titles.iter().position(|title| *title == block.title) {
+        Some(0) => false,
+        Some(1) => true,
+        _ => return None,
+    };
     let rows = &block.rows;
     let blank = |row: &str| row.trim().is_empty();
     if at_indent(rows.get(1)?, spec.indent) != Some(block.title) {
@@ -1816,19 +1851,29 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     }
     let started = at_indent(started, spec.indent)?.strip_prefix(spec.started)?;
     let logged = at_indent(logged, spec.indent)?.strip_prefix(spec.logged)?;
-    if started != spec.source || logged.is_empty() || logged.starts_with(' ') {
+    let cells = if organization {
+        logged.split_once(' ').is_some_and(|(login, company)| {
+            crate::harness_state::claude_address(started)
+                && crate::harness_state::claude_address(login)
+                && company
+                    .strip_prefix('(')
+                    .and_then(|name| name.strip_suffix(')'))
+                    .is_some_and(|name| !name.trim().is_empty())
+        })
+    } else {
+        started == spec.source && !logged.is_empty() && !logged.starts_with(' ')
+    };
+    if !cells {
         return None;
     }
-    let copy_text = format!(
-        "{}{logged}{}",
-        spec.options[spec.options.len() - 1],
-        spec.copy_tail
-    );
+    let copy = spec.options.len() - 1;
+    let copy_text = format!("{}{logged}{}", spec.options[copy], spec.copy_tail);
     let (opener, _) = copy_text.rsplit_once(' ')?;
+    let never = format!("{}{started}{}", spec.never, spec.arrow);
     let selected_mark = format!("{} ", spec.selected);
     let mut selected = None;
     let mut at = 0;
-    for (index, head) in spec.options.iter().enumerate() {
+    for index in 0..spec.options.len() + usize::from(organization) {
         let row = options.get(at)?.trim_end().strip_prefix(spec.indent)?;
         at += 1;
         let text = if let Some(text) = row.strip_prefix(selected_mark.as_str()) {
@@ -1842,16 +1887,29 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
         if text.starts_with(' ') {
             return None;
         }
-        let last = index + 1 == spec.options.len();
-        let whole = if last { copy_text.as_str() } else { head };
-        if text == whole {
+        let whole = match spec.options.get(index) {
+            Some(_) if index == copy => copy_text.as_str(),
+            Some(head) => *head,
+            None => never.as_str(),
+        };
+        if index <= copy && text == whole {
             continue;
         }
-        // The measured wrap: the copy option's closing word alone on the very
-        // next row, at the option text's column.
-        let wrapped = options.get(at)?.trim_end().strip_prefix(spec.indent)?;
+        // The measured breaks, the next row at the option text's column: the
+        // copy option's closing word alone, or the fourth option's login cell
+        // after the arrow, where it always breaks.
+        let wrapped = options
+            .get(at)?
+            .trim_end()
+            .strip_prefix(spec.indent)?
+            .strip_prefix("  ")?;
         at += 1;
-        if !(last && text == opener && wrapped.strip_prefix("  ") == Some(spec.wrap)) {
+        let measured = if index == copy {
+            text == opener && wrapped == spec.wrap
+        } else {
+            index > copy && text == whole && wrapped == logged
+        };
+        if !measured {
             return None;
         }
     }
@@ -1864,8 +1922,127 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
         }
         _ => return None,
     }
-    let body = rows
-        .iter()
+    Some(AccountForm {
+        selected: selected?,
+        copy,
+        body: blanked(rows, spec),
+        login: logged.to_owned(),
+    })
+}
+
+/// The copy's second question, drawn after the Enter on the copy: which of
+/// its two options is selected, the login it names and the whole block with
+/// the selection glyph blanked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CopyConfirm {
+    /// 0 for `Continue`, 1 for `Go Back`.
+    pub(crate) selected: usize,
+    /// The login cell the title names. Never journaled.
+    pub(crate) login: String,
+    pub(crate) body: String,
+}
+
+/// The second question's block at the BOTTOM of `buf`: the hint the last
+/// non-blank row, a title row opening with the question under the block's own
+/// full-width rule. Every row from the rule to the hint.
+fn confirm_block<'a>(
+    buf: &'a str,
+    agent_bin: &str,
+) -> Option<(&'static AccountPrompt, Vec<&'a str>)> {
+    let spec = account_for(agent_bin)?;
+    let rows = bottom_window(buf, spec.window)?;
+    let hint = rows.len().checked_sub(1)?;
+    if at_indent(rows[hint], spec.indent) != Some(spec.confirm_hint) {
+        return None;
+    }
+    let title = (1..hint).find(|&at| {
+        at_indent(rows[at], spec.indent).is_some_and(|row| row.starts_with(spec.confirm))
+            && menu_rule(rows[at - 1], &rows[at..], spec.rules)
+    })?;
+    Some((spec, rows[title - 1..=hint].to_vec()))
+}
+
+/// The second question as a human decision to name, whatever it shows: ae
+/// answers it only inside its own copy, and never quotes the login.
+fn confirm_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
+    let (spec, _) = confirm_block(buf, agent_bin)?;
+    Some(HumanPrompt {
+        kind: DialogKind::AccountSession,
+        warnings: Vec::new(),
+        question: format!("{}…?", spec.confirm),
+        keys: spec.confirm_hint.to_owned(),
+        trust: None,
+        dismiss: false,
+        differs: None,
+    })
+}
+
+/// The whole measured second question at the BOTTOM of `buf`, or `None`: the
+/// rule, the title `Copy this session to <login>?` on one or more rows, a
+/// blank row, one of the measured paragraphs on any number of rows (rows
+/// joined with one space), a blank row, `Continue` and `Go Back` with exactly
+/// one `❯ `, two blank rows and the hint, every row at its measured indent.
+#[must_use]
+pub(crate) fn copy_confirm(buf: &str, agent_bin: &str) -> Option<CopyConfirm> {
+    let (spec, rows) = confirm_block(buf, agent_bin)?;
+    let blank = |row: &str| row.trim().is_empty();
+    let mut at = 1;
+    let heading = joined_rows(&rows, &mut at, spec.indent)?;
+    let login = heading.strip_prefix(spec.confirm)?.strip_suffix('?')?;
+    if login.is_empty() || login.starts_with(' ') || !blank(rows.get(at)?) {
+        return None;
+    }
+    at += 1;
+    let paragraph = joined_rows(&rows, &mut at, spec.indent)?;
+    if !spec.confirm_paragraphs.contains(&paragraph.as_str()) || !blank(rows.get(at)?) {
+        return None;
+    }
+    let selected_mark = format!("{} ", spec.selected);
+    let mut selected = None;
+    for (index, option) in spec.confirm_options.iter().enumerate() {
+        let row = rows
+            .get(at + 1 + index)?
+            .trim_end()
+            .strip_prefix(spec.indent)?;
+        let text = if let Some(text) = row.strip_prefix(selected_mark.as_str()) {
+            if selected.replace(index).is_some() {
+                return None;
+            }
+            text
+        } else {
+            row.strip_prefix("  ")?
+        };
+        if text != *option {
+            return None;
+        }
+    }
+    match rows.get(at + 3..)? {
+        [one, two, _hint] if blank(one) && blank(two) => {}
+        _ => return None,
+    }
+    Some(CopyConfirm {
+        selected: selected?,
+        login: login.to_owned(),
+        body: blanked(&rows, spec),
+    })
+}
+
+/// The non-blank rows from `at` on, each at exactly `indent`, joined with one
+/// space; `at` moves to the first blank row. `None` for no row or one at
+/// another indent.
+fn joined_rows(rows: &[&str], at: &mut usize, indent: &str) -> Option<String> {
+    let mut text = Vec::new();
+    while let Some(row) = rows.get(*at).filter(|row| !row.trim().is_empty()) {
+        text.push(at_indent(row, indent)?);
+        *at += 1;
+    }
+    (!text.is_empty()).then(|| text.join(" "))
+}
+
+/// Every row of a block, joined, with the one selection glyph blanked, so two
+/// reads of one block compare equal whatever option they show selected.
+fn blanked(rows: &[&str], spec: &AccountPrompt) -> String {
+    rows.iter()
         .map(|row| {
             match row
                 .trim_end()
@@ -1877,12 +2054,7 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
             }
         })
         .collect::<Vec<_>>()
-        .join("\n");
-    Some(AccountForm {
-        selected: selected?,
-        copy: spec.options.len() - 1,
-        body,
-    })
+        .join("\n")
 }
 
 /// A form row's text at exactly the measured `indent`, without trailing blanks;
