@@ -496,14 +496,30 @@ pub fn reply_command(dir: &Path, target_name: &str, req_id: &str, label: &str) -
     )
 }
 
+/// Whether an agent may be told `ae @<session> …`: an installed core whose
+/// command link exists (`installed_head`), and a session name the canonical
+/// grammar admits — the short form is canonical-name-only, so a retained
+/// pre-grammar name keeps the path. The caller supplies both facts.
+#[must_use]
+fn short_form(session: &str, installed_head: bool) -> bool {
+    installed_head && crate::session_launch::name::is_session_name(session)
+}
+
+/// How an agent is told to run the session helper `name`: `ae @<session> <name>`
+/// where a reply command takes that form, else the helper's path, quoted when a
+/// shell would not read it as one word.
+#[must_use]
+pub fn helper_command(dir: &Path, session: &str, name: &str, installed_head: bool) -> String {
+    if short_form(session, installed_head) {
+        format!("ae @{session} {name}")
+    } else {
+        crate::words::shell_word(&dir.join(name).display().to_string())
+    }
+}
+
 /// The ONE chooser for how a reply command is spelled, wherever an agent is
 /// told what to run: the ask/review footer and the seat pack's section 5 both
-/// ask this, never a spelling rule of their own.
-///
-/// Two facts decide it, and the caller supplies BOTH — the renderer stays pure:
-/// an installed core whose command link exists (`installed_head`), and a
-/// session name the canonical grammar admits (`ae @<session> …` is
-/// canonical-name-only, so a retained pre-grammar name keeps the path).
+/// ask this, never a spelling rule of their own. `short_form` decides.
 #[must_use]
 pub fn reply_command_for(
     dir: &Path,
@@ -513,7 +529,7 @@ pub fn reply_command_for(
     label: &str,
     installed_head: bool,
 ) -> String {
-    if installed_head && crate::session_launch::name::is_session_name(session) {
+    if short_form(session, installed_head) {
         format!("ae @{session} reply --as \"{target_name}\" \"{req_id}\" \"{label}\"")
     } else {
         reply_command(dir, target_name, req_id, label)
