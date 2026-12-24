@@ -59,7 +59,7 @@ fn moved_continuation(text: &str, move_to: &SeatMove<'_>) -> Option<String> {
     let fate = match move_to.conversation {
         Conversation::Carried { .. } => ContinuationFate::Carried,
         Conversation::Kept => ContinuationFate::Kept,
-        Conversation::Fresh { .. } => return None,
+        Conversation::Fresh { .. } | Conversation::Chosen { .. } => return None,
     };
     Some(continuation_value(
         ContinuationPhase::Owed,
@@ -204,7 +204,7 @@ pub(crate) fn reseated_from(
                 config_home_base.map(str::to_owned),
             ));
         }
-        Conversation::Kept => {}
+        Conversation::Kept | Conversation::Chosen { .. } => {}
     }
     // A pair's client is written AFTER the removal above, so whatever rows the
     // seat had collapse to exactly one. Its account is in this same replacement

@@ -137,6 +137,22 @@ impl Others {
     }
 }
 
+/// The other seat, by session and slot, that records `id` as its present
+/// conversation; `but` is the asking seat. An error names a session whose
+/// records could not be judged.
+#[allow(
+    dead_code,
+    reason = "seam of the named choice: its reseat is not wired yet"
+)]
+pub(crate) fn recorded_elsewhere(
+    root: &Path,
+    id: &str,
+    but: (&str, &str),
+) -> Result<Option<(String, String)>, String> {
+    let _ = (root, id, but);
+    Err("not built".to_owned())
+}
+
 /// Why a UTF-8 meta cannot show that it names no conversation, if it cannot.
 ///
 /// A parse with no anomaly proves nothing about a file that stops early: an

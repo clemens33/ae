@@ -738,6 +738,18 @@ pub(crate) enum Conversation<'a> {
     /// on another model or effort, so the id, its capture floor, the store
     /// rows and the predecessor list are all left exactly as they are.
     Kept,
+    /// A person named ANOTHER conversation of the seat's family: the seat holds
+    /// that one, and the one it held becomes a predecessor.
+    #[allow(
+        dead_code,
+        reason = "seam of the named choice: its reseat is not wired yet"
+    )]
+    Chosen {
+        id: &'a str,
+        /// `config_home.<slot>`, as [`Conversation::Carried`] writes it.
+        config_home: &'a str,
+        config_home_base: Option<&'a str>,
+    },
 }
 
 const RESEAT_CONTINUATION: &str = "reseat_continuation.main";

@@ -197,6 +197,15 @@ pub(crate) struct Crossing {
 }
 
 impl Crossing {
+    /// Whether the Copy after this Check would move a target file aside.
+    #[allow(
+        dead_code,
+        reason = "seam of the named choice: its reseat is not wired yet"
+    )]
+    pub(crate) fn would_archive(&self) -> bool {
+        !self.proof.is_empty()
+    }
+
     /// The decisions a Check made, which the Copy acts on and never adds to.
     pub(crate) fn proof(&self) -> &Proof {
         &self.proof
@@ -346,6 +355,13 @@ pub fn project_key(work_dir: &Path) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode<'a> {
     Check,
+    /// A Check for a conversation a person named: its proof holds the source
+    /// too, and the Copy after it takes those very bytes or nothing.
+    #[allow(
+        dead_code,
+        reason = "seam of the named choice: its reseat is not wired yet"
+    )]
+    Pin,
     /// Write, archiving exactly what this Check proved — or nothing at all.
     Copy(&'a Proof),
 }
