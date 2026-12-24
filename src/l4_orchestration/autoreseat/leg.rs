@@ -2664,19 +2664,11 @@ fn said(argv: &Argv, now: Timestamp, text: &str) {
 
 /// The ONE turn a move whose conversation continued hands its seat: no seed
 /// pack does, and without a turn the seat sits idle in it. It opens with what
-/// moved ([`continuation`]), and claims the conversation only when ae checked.
-pub(crate) fn went_on(fate: super::Fate) -> String {
-    let came = match fate {
-        super::Fate::Carried | super::Fate::Kept => "and your conversation came with you",
-        _ => "but ae could not check whether your conversation came with you",
-    };
-    format!(
-        "{came}. Restore your state first: re-declare it, then check your pending requests \
-         (requests inbox, requests mine) and the session memo and brief (memo read, ae brief). \
-         Resume only authorized outstanding work. Keep any genuine wait on a human or an agent, \
-         and any parked scope, exactly as it was, and send no request again."
-    )
-}
+/// moved ([`continuation`]).
+pub(crate) const CONTINUE: &str = "and your conversation came with you. Restore your state first: re-declare \
+     it, then check your pending requests (requests inbox, requests mine) and the session memo and \
+     brief (memo read, ae brief). Resume only authorized outstanding work. Keep any genuine wait on \
+     a human or an agent, and any parked scope, exactly as it was, and send no request again.";
 
 /// The continuation turn for `fate`, and the summary its record carries, which
 /// names it among the notices.
@@ -2687,10 +2679,7 @@ pub(crate) fn continuation(fate: super::Fate) -> (String, String) {
         _ => "another account",
     };
     (
-        format!(
-            "auto reseat moved you to {moved} of the same tool, {}",
-            went_on(fate)
-        ),
+        format!("auto reseat moved you to {moved} of the same tool, {CONTINUE}"),
         format!("continuation turn after an automatic {word} reseat"),
     )
 }
