@@ -4068,12 +4068,21 @@ fn the_answer_is_a_named_file_and_never_a_guess_or_a_path_to_open() {
         assert_consent_receipt_empty(&receipt);
     }
     write(&other, &bytes);
+    untouched(&rig, &pane, "frame not proven", || {
+        let result = outside(
+            &rig,
+            &["reseat", &rig.session, "scout", "--conversation", &word],
+        );
+        assert!(
+            result.2.contains(&format!("--conversation {word}"))
+                && result.2.contains("--stop-unknown"),
+            "{result:?}"
+        );
+        result
+    });
+    assert_consent_receipt_empty(&receipt);
     successor(&rig, "b", true);
     let result = pick(&rig, &word);
-    assert!(
-        result.2.contains(&format!("--conversation {word}")),
-        "{result:?}"
-    );
     assert_eq!(result.0, Some(3), "{result:?}");
     chosen(&rig, ID, "b", &result);
     assert!(rig.tool_pid(&pane, "claude").is_some());
@@ -4291,7 +4300,7 @@ fn a_stopped_session_requires_an_idle_resume_and_the_choice_still_works_after_it
 }
 
 // The old tool swaps the source exactly when its pane is respawned.
-// A marker written by the signal handler is a fixture precondition.
+// The exit hook must consume the replacement on either signal or EOF.
 fn replacing_on_exit(rig: &Rig) -> String {
     let pane = dead_seat(rig);
     consent_clients(rig, "", false);
@@ -4299,12 +4308,14 @@ fn replacing_on_exit(rig: &Rig) -> String {
     let file = rig.scratch.join("consent-playback.pl");
     let script = std::fs::read_to_string(&file).unwrap_or_default();
     let hook = r#"
-sub swap_on_stop {
-    my $target = read_raw("$root/swap-path");
-    rename("$root/swap-in", $target) or die 'swap';
-    exit 0;
+$SIG{HUP} = $SIG{TERM} = sub { exit 0; };
+END {
+    $SIG{HUP} = $SIG{TERM} = 'IGNORE';
+    if (-e "$root/swap-in") {
+        my $target = read_raw("$root/swap-path");
+        rename("$root/swap-in", $target) or die 'swap';
+    }
 }
-$SIG{HUP} = $SIG{TERM} = \&swap_on_stop;
 my $mode ="#;
     let with_hook = script.replacen("my $mode =", hook, 1);
     assert_ne!(script, with_hook);
@@ -4352,7 +4363,7 @@ fn the_dead_proof_does_not_authorize_a_different_file_or_a_fresh_launch() {
         }
         successor(&rig, if local { "a" } else { "b" }, false);
         let result = outside(&rig, &args);
-        assert!(!swap.exists(), "the fixture must run on HUP: {result:?}");
+        assert!(!swap.exists(), "the fixture must swap on exit: {result:?}");
         assert_eq!(
             std::fs::read(source).unwrap_or_default(),
             replacement.as_bytes()
