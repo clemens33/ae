@@ -238,11 +238,10 @@ fn a_report_names_the_conversation_it_recorded_when_the_tool_goes_on_meanwhile()
     });
     assert!(looks > 0, "the tool went on during the look");
     match said {
-        Some(Opened::Copied(id)) => assert!(seat.records(&id), "{id} is not the recorded one"),
-        other => assert!(
-            !matches!(other, Some(Opened::Expected | Opened::Elsewhere(_))),
-            "{other:?}"
-        ),
+        Some(Opened::Copied(id)) => assert!(id == NEW && seat.records(NEW), "{id}"),
+        // The one it saw, which it could not record: nothing was written.
+        Some(Opened::Elsewhere(id)) => assert!(id == NEW && seat.records(OLD), "{id}"),
+        other => panic!("{other:?}"),
     }
     // The next look finds the later one and follows it from the first.
     assert_eq!(seat.settle(), Verdict::Moved(LATER.to_owned()));
@@ -265,9 +264,10 @@ fn only_plain_bounded_files_are_read() {
     std::fs::remove_file(seat.record()).expect("the link");
     let cap = usize::try_from(RECORD_CAP).expect("a size");
     std::fs::write(seat.record(), vec![b' '; cap]).expect("at the cap");
-    assert_eq!(world.record(pid).map(|bytes| bytes.len()), Some(cap));
+    let read = || super::process_record(&seat.home, pid).map(|bytes| bytes.len());
+    assert_eq!(read(), Some(cap));
     std::fs::write(seat.record(), vec![b' '; cap + 1]).expect("past the cap");
-    assert_eq!(world.record(pid), None, "an oversized record");
+    assert_eq!(read(), None, "an oversized record");
 
     std::fs::rename(seat.file(NEW), &aside).expect("aside");
     std::os::unix::fs::symlink(&aside, seat.file(NEW)).expect("a link");

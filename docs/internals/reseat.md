@@ -334,7 +334,8 @@ a stop, an end and a retire ask before they stop the tool. A reseat records the
 copy and moves it in the same call; only a copy that appears after that look, and
 before the stop, refuses the move with nothing stopped, and the next call moves it. After a start the
 report says `kept` or `carried` only for the conversation the process names, and
-otherwise that ae could not check it.
+otherwise that ae could not check it. A Claude that writes no such record makes
+that start up to about two seconds longer.
 
 Named residuals. The change of the id at a copy was measured on macOS; on Linux
 only the form of the record was. A copy made after the last look before a stop,
