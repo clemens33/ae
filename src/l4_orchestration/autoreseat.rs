@@ -1861,14 +1861,14 @@ impl Episode {
         }
     }
 
-    /// A committed move held at the account-consent dialog is over for good:
-    /// the human answers it, and no round retries it.
+    /// A committed move held at the account-consent dialog, or as an unverified
+    /// start, is over for good: the human answers it, and no round retries it.
     fn end_if_consent_held(&mut self, event: &Event) {
         if event.action == FAILED_ACTION
             && event
                 .summary
                 .as_deref()
-                .is_some_and(|summary| summary.contains(crate::watchdog::CONSENT_STOP))
+                .is_some_and(crate::seat_relaunch::names_held_start)
         {
             self.rounds = MAX_ROUNDS;
         }
