@@ -626,13 +626,13 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// Only a tool whose frame a grammar models, and whose limit screen ae
-    /// does not scan, counts unknown readings toward the streak.
+    /// The Codex composer can read unknown while it holds a healthy draft.
+    /// Only Claude counts unknown readings toward the streak in this slice.
     #[test]
-    fn only_claude_and_codex_count_unknown_readings() {
+    fn only_claude_counts_unknown_readings() {
         for (tool, counts) in [
             (ToolKind::Claude, true),
-            (ToolKind::Codex, true),
+            (ToolKind::Codex, false),
             (ToolKind::Gemini, false),
             (ToolKind::Agy, false),
             (ToolKind::Grok, false),
