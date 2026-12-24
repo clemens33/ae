@@ -109,6 +109,9 @@ fn shellmark_claude_shell_cells_cut_at_each_column_are_running_work() {
         gone.as_deref().is_some_and(|text| text.contains("cut")),
         "{gone:?}"
     );
+    // Measured, 29 and 28 columns: the row ends with the mode, as an idle seat's
+    // does. The row decides, never the width of the pane.
+    assert_eq!(cut(""), None);
 }
 
 /// Measured: at 39 columns an idle seat's mode row ends with the mode.
