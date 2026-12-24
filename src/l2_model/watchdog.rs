@@ -7027,6 +7027,54 @@ mod tests {
     }
 
     #[test]
+    fn orgform_both_rows_before_the_hint_must_be_blank_before_any_key() {
+        for (frame, second) in [
+            (
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-copy.txt"
+                ),
+                false,
+            ),
+            (
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-copy.txt"
+                ),
+                false,
+            ),
+            (
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-back.txt"
+                ),
+                true,
+            ),
+            (
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-back.txt"
+                ),
+                true,
+            ),
+        ] {
+            let proven = |screen: &str| {
+                if second {
+                    super::copy_confirm(screen, "claude").is_some()
+                } else {
+                    super::account_form(screen, "claude").is_some()
+                }
+            };
+            assert!(proven(frame), "untouched capture: {frame}");
+            let (options, hint) = frame
+                .rsplit_once("\n\n\n")
+                .expect("two blank rows before the hint");
+            assert!(hint.starts_with("  enter to confirm"));
+            for (one, two) in [("  ink", ""), ("", "  ink"), ("  ink", "  ink")] {
+                let changed = format!("{options}\n{one}\n{two}\n{hint}");
+                assert_eq!(changed.lines().count(), frame.lines().count());
+                assert!(!proven(&changed), "{changed}");
+            }
+        }
+    }
+
+    #[test]
     fn orgform_all_four_account_routes_keep_the_three_option_proof() {
         for frame in [
             include_str!(
