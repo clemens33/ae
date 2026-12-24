@@ -386,7 +386,8 @@ card at the next owed refresh. It is the owner's own action, never an agent's, a
 changes.
 
 - Outside every ae session, a colead that is positively idle (its newest declaration since its last
-  reseat is `done` or `waiting-user`, and its composer is empty with no prompt or running turn)
+  reseat is `done` or `waiting-user`, its composer is empty with no prompt or running turn,
+  and ae can read its pane and sees no running background work)
   drops without a question, also from a script. Otherwise a terminal asks `Continue? [y/N]`, and
   `-y` answers that question in advance. A script without a terminal and without `-y` refuses.
 - Inside an ae session (a pane of tmux), the attached human is always asked through the tmux
