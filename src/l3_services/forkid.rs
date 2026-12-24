@@ -510,7 +510,6 @@ pub(crate) fn opened(ready: bool, seen: &Verdict) -> Opened {
 fn settle(seat: &Seat<'_>, world: &impl World) -> Verdict {
     settled(seat, world).map_or(Verdict::Unknown, |(verdict, _)| verdict)
 }
-pub(crate) mod family;
 #[cfg(test)]
 pub(crate) mod pane_spec;
 #[cfg(test)]
