@@ -4642,7 +4642,7 @@ mod tests {
             crate::config::SEAT_CHARTER_VERSION
         );
         assert!(context.contains("ORCHESTRATOR ROLE:"), "{context}");
-        let section = format!("{OPERATING_HEAD}{BRIDGED} {TEAMS} {DIALOG}");
+        let section = format!("{OPERATING_HEAD}{BRIDGED} {TEAMS} {REFRESH} {DIALOG}");
         assert_eq!(context.matches(&section).count(), 1, "{context}");
         let rest = context.replace(&instructions, "");
         assert_eq!(
@@ -4654,19 +4654,18 @@ mod tests {
 
     /// The Instructions tab prints one block per audience, so the section a
     /// seat reads is split by audience: rule 1 under every seat, rule 2 under
-    /// the lead pair and under the orchestrator, the refresh rule under the
-    /// orchestrator alone, none under workers, and the generic core and cards
+    /// the lead pair and under the orchestrator, the refresh and dialog rules under
+    /// the orchestrator alone, none under workers, and the generic core and cards
     /// stay as they were.
     #[test]
     fn the_tab_carries_the_operating_rules_of_each_audience() {
         let (record, meta) = orchestrator_record("op-tab");
         let rules = super::generic_rules_from(&record, meta.as_bytes(), &[]);
-        let orchestrator = format!("{TEAMS} {DIALOG}");
         let table: Vec<_> = rules
             .iter()
             .map(|rule| (rule.audience, rule.operating.as_str()))
             .collect();
-        let orchestrator = format!("{TEAMS} {REFRESH}");
+        let orchestrator = format!("{TEAMS} {REFRESH} {DIALOG}");
         assert_eq!(
             table,
             [
