@@ -1,5 +1,10 @@
 //! A copy that a human confirms after the reseat read where the seat works and
 //! before the kill: the stop records it and stops nothing.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the tests look for their own scratch files"
+)]
+
 use super::{
     Caller, Carried, CauseClass, Parsed, Record, Route, Stop, StopPolicy, Target, resume_fell_back,
     seed_file, stop_running_tool,
