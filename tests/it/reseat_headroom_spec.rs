@@ -690,7 +690,7 @@ fn same_tool_headroom_move_carries_the_original_conversation() {
             .summary
             .as_deref()
             .unwrap_or_default()
-            .contains("carried")
+            .contains(", unchecked")
     );
     assert!(
         !rig.dir.join("seed.scout.md").exists(),
@@ -1726,7 +1726,7 @@ fn phase2_limit_episodes_also_derive_and_keep_the_old_critical_room_rule() {
     );
     assert_eq!(
         booked(&rig, DONE_ACTION)[0].summary.as_deref(),
-        Some("to fake-twin, derived twin, carried")
+        Some("to fake-twin, derived twin, unchecked")
     );
 }
 

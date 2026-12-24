@@ -1178,6 +1178,7 @@ my ($resume) = map { $ARGV[$_+1] } grep { $ARGV[$_] eq '--resume' } 0..$#ARGV;
 die 'resume id' unless defined $resume && $resume =~ /^[a-f0-9-]{36}$/;
 my $scenario = -e "$root/fork-scenario" ? read_raw("$root/fork-scenario") : 'move';
 my $home = $scenario eq 'other-ready' ? "$root/home-keep" : "$root/home-b";
+$home = "$root/home-a" if $mode eq 'relaunch';
 die 'private store' unless -d $home;
 my $project = "$home/projects/__KEY__";
 my $child_id = '__CHILD__';
@@ -1418,7 +1419,7 @@ while (1) {
         open(my $done, '>', "$root/consent-received.drained") or die; close($done);
     }
 }
-exit 0;
+bye();
 "#;
 
 pub(super) fn consent_on_resume(rig: &Rig) -> PathBuf {
@@ -1562,7 +1563,7 @@ fn consent2354_reseat_reports_a_committed_move_held_for_the_human() {
 fn consent2354_relaunch_reports_the_held_exact_resume() {
     let rig = Rig::new("consentrelaunch");
     let pane = dead_seat(&rig);
-    let receipt = consent_on_resume(&rig);
+    let receipt = consent_on_resume_frame(&rig, CONSENT2354, "relaunch");
     let (code, out, err) = rig.run("_relaunch", &["scout"]);
     assert_consent_successor(&rig, &pane, "fake-claude-a", &receipt);
     assert_consent_report(&rig, code, &format!("{out}\n{err}"), "fake-claude-a");
