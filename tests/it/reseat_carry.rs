@@ -2175,6 +2175,29 @@ fn orgform_the_second_enter_rechecks_the_start_after_up() {
     );
 }
 
+#[test]
+fn orgform_copy_proves_the_live_session_from_meta_after_a_rename() {
+    let rig = Rig::new("org-name");
+    let pane = dead_seat(&rig);
+    let receipt = orgform_resume(&rig, SECOND_ACCOUNT, "", "", READY_ACCOUNT);
+    let result = copy_trace_reseat(&rig, &pane, "rename-session");
+    assert_eq!(
+        rig.dir.file_name().and_then(|leaf| leaf.to_str()),
+        Some(rig.session.as_str())
+    );
+    assert_ne!(rig.session, "fixture-renamed");
+    assert_eq!(rig.meta_row("session"), "fixture-renamed");
+    assert_eq!(rig.pane_fact(&pane, "#{session_name}"), "fixture-renamed");
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert_authorized_copy(
+        &rig,
+        (&pane, "spawned.0", "scout", ID),
+        &receipt,
+        b"\r",
+        None,
+    );
+}
+
 fn copy_navigation_fails_closed(tag: &str, mode: &str, wire: &[u8]) {
     let rig = Rig::new(tag);
     let pane = dead_seat(&rig);
@@ -2433,6 +2456,21 @@ if ($ours && (-e "$root/copy-read-window" || -e "$root/copy-steady-idle")
 }
 if ($ours && -e "$root/consent-received" && (grep { $_ eq 'capture-pane' } @ARGV) && !(grep { $_ eq '-40' } @ARGV)) {
     my $frame = capture();
+    # Let the move resolve its original directory. At the first sight of
+    # Copy, rename the private live session and its meta row together. Keep
+    # the pane, generation, UUID and directory. All observations are real.
+    if ($frame =~ /$glyph Copy to / && -e "$root/copy-rename-session") {
+        unlink "$root/copy-rename-session" or die 'consume session rename';
+        my $path = "$root/sessions/__SESSION__/meta";
+        my $meta = read_raw($path);
+        $meta =~ s/^session=__SESSION__$/session=fixture-renamed/m or die 'recorded session';
+        system($real, '-S', "$root/sock", 'rename-session', '-t', '=__SESSION__', 'fixture-renamed') == 0
+            or die 'rename private tmux session';
+        open(my $file, '>:raw', "$path.renamed") or die;
+        print $file $meta;
+        close($file) or die;
+        rename("$path.renamed", $path) or die 'publish renamed session';
+    }
     if ($frame =~ /$glyph Exit Claude Code/ && -e "$root/copy-reserve-fail" && !-e "$root/copy-lock-created") {
         my $lock = '__JOURNAL__.lock';
         if (-f $lock && !-l $lock) {
