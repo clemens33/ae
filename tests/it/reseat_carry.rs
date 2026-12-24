@@ -1220,6 +1220,13 @@ while (1) {
                     die 'restart handoff' unless (sysread($ready, my $byte, 1) // -1) == 0;
                     close($ready);
                 }
+                if ($mode eq 'login-change' && $selection == 1) {
+                    # The login and the Copy destination change together. Keep the
+                    # measured widths, wrapping, option order and selection.
+                    for my $row (@rows) {
+                        $row =~ s/a-very-long-user-name\@example\.com/b-very-long-user-name\@example.com/g;
+                    }
+                }
                 if ($mode eq 'drift' && $selection == 2) {
                     $rows[$options[$selection]] =~ s/Copy to /Copy elsewhere /;
                 }
@@ -1957,6 +1964,70 @@ fn consent2354_navigation_tool_restart_never_reports_success() {
     assert!(
         failed.contains(&format!("spawned.0:{launch}:{first}")),
         "{failed}"
+    );
+}
+
+#[test]
+fn consent2354_navigation_login_change_never_reports_success() {
+    let changed = copy_selection(CONSENT2354, "Change login").replace(
+        "a-very-long-user-name@example.com",
+        "b-very-long-user-name@example.com",
+    );
+    assert_eq!(
+        changed.matches("b-very-long-user-name@example.com").count(),
+        2
+    );
+
+    // Positive control: this exact redraw as the initial form must admit a
+    // copy from Change login. An unrecognizable form would hold on its own.
+    {
+        let rig = Rig::new("copy-login-control");
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, COPY_PAIR, false);
+        let receipt = consent_on_resume_frame(&rig, &changed, "normal");
+        let (code, out, err) = reseat(&rig, "fake-claude-b");
+        assert_eq!(code, Some(0), "{out}\n{err}");
+        assert!(out.contains("conversation copied"), "{out}");
+        assert_authorized_copy(
+            &rig,
+            (&pane, "spawned.0", "scout", ID),
+            &receipt,
+            b"\x1b[B\r",
+            None,
+        );
+    }
+
+    let rig = Rig::new("copy-login-change");
+    let pane = dead_seat(&rig);
+    consent_clients(&rig, COPY_PAIR, false);
+    let receipt = consent_on_resume_frame(&rig, CONSENT2354, "login-change");
+    let result = reseat(&rig, "fake-claude-b");
+    assert_copy_held(&rig, &pane, &receipt, &result);
+    assert_eq!(consent_wire(&receipt), b"\x1b[B", "only the first Down");
+    let shown = rig.capture(&pane);
+    assert!(shown.trim_end().ends_with(changed.trim_end()), "{shown}");
+    let journal = rig.events();
+    let rows: Vec<_> = journal
+        .lines()
+        .filter_map(|line| ae::events::Event::parse_line(line).ok())
+        .filter(|row| {
+            matches!(
+                row.action.as_str(),
+                "account-copy-key" | "account-copy-failed"
+            )
+        })
+        .map(|row| (row.action, row.summary.unwrap_or_default()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("account-copy-key".to_owned(), "Down sent".to_owned()),
+            (
+                "account-copy-failed".to_owned(),
+                "the account-consent dialog changed".to_owned(),
+            ),
+        ],
+        "{journal}"
     );
 }
 
