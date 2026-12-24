@@ -2604,6 +2604,17 @@ impl ToolKind {
         matches!(self, Self::Claude)
     }
 
+    /// Whether unknown readings of this harness count toward the dialog watch's
+    /// streak: only claude. A codex composer that holds a healthy draft can read
+    /// unknown on the plain capture, and no plain reader proves it, so a codex
+    /// streak can falsely report a draft held for three cycles (measured, probe
+    /// 4). Other harnesses draw no frame a grammar models, or ae scans their
+    /// limit screen instead.
+    #[must_use]
+    pub(crate) const fn unknown_streak_counts(self) -> bool {
+        matches!(self, Self::Claude)
+    }
+
     /// Whether ae reads this harness's background task rows under its limit
     /// stop and the vendor's own reset above it (`watchdog::muse_background_tasks`,
     /// `watchdog::muse_limit_reset`), so a refusal names the task and a limit

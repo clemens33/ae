@@ -27,7 +27,8 @@ pub const DISPATCH_ACTOR: &str = "ae/orchestrator";
 pub const OWNER_MARK: &str = "dialog stuck: ";
 /// The prefix of a minted episode id.
 pub const EPISODE_PREFIX: &str = "dg";
-/// Consecutive unknown readings that open an episode for a modelled tool.
+/// Consecutive unknown readings that open an episode for a tool whose
+/// unknown streak counts (`ToolKind::unknown_streak_counts`).
 pub const STREAK: u32 = 3;
 /// The longest profile key a line names whole.
 pub const MAX_PROFILE_BYTES: usize = 96;
