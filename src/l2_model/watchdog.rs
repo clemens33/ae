@@ -6814,6 +6814,128 @@ mod tests {
         }
     }
 
+    const ORG_TEAM: &str = include_str!(
+        "../../tests/fixtures/claude-copy-session/claude-2.1.358-claude-to-mic-80col.txt"
+    );
+    const ORG_MAX: &str = include_str!(
+        "../../tests/fixtures/claude-copy-session/claude-2.1.358-mic-to-claude-80col.txt"
+    );
+    const ORG_RESUME: &str =
+        include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-resume-99col.txt");
+
+    #[test]
+    fn orgform_copy_stays_third_in_both_directions_and_on_resume() {
+        for frame in [ORG_TEAM, ORG_MAX, ORG_RESUME] {
+            let original =
+                super::account_form(frame, "claude").expect("measured organization form");
+            for (index, choice) in [
+                "Exit Claude Code",
+                "Change login",
+                "Copy to ",
+                "Continue, and don't ask again for ",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let shown = frame
+                    .replace("❯ Exit Claude Code", "  Exit Claude Code")
+                    .replace(&format!("  {choice}"), &format!("❯ {choice}"));
+                let prompt = claude(&shown).expect("live human decision");
+                assert_eq!(prompt.kind, super::DialogKind::AccountSession);
+                assert!(prompt.trust.is_none() && !prompt.dismiss && prompt.warnings.is_empty());
+                let form = super::account_form(&shown, "claude").expect("selection");
+                assert_eq!((form.selected, form.copy), (index, 2));
+                assert_eq!(form.body, original.body);
+            }
+            assert!(super::account_form(frame, "codex").is_none());
+            assert!(super::account_form(&format!("{frame}\n{CLAUDE_CHROME}"), "claude").is_none());
+        }
+        let wider = ORG_TEAM.replacen(&"─".repeat(80), &"─".repeat(96), 1);
+        assert!(super::account_form(&wider, "claude").is_some());
+    }
+
+    #[test]
+    fn orgform_all_four_account_routes_keep_the_three_option_proof() {
+        for frame in [
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.358-claude-to-p-80col.txt"
+            ),
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.358-p-to-claude-80col.txt"
+            ),
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.358-mic-to-p-80col.txt"
+            ),
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.358-p-to-mic-80col.txt"
+            ),
+        ] {
+            let form = super::account_form(frame, "claude").expect("measured account form");
+            assert_eq!((form.selected, form.copy), (0, 2));
+            let changed = frame.replace("another account", "another organization");
+            assert!(super::account_form(&changed, "claude").is_none());
+        }
+    }
+
+    #[test]
+    fn orgform_binds_both_cells_the_fourth_option_and_the_two_measured_breaks() {
+        const ADDRESS: &str = "userxxxxxxxxxxxxxxxxx@example.com";
+        const COMPANY: &str = " (Example Data Processing Co)";
+        let (rule, dialog) = ORG_RESUME.split_once("────").expect("resume rule");
+        assert!(rule.contains("weekly limit"));
+        // Give even a wrongly joined fourth option room to fit under its rule.
+        let wide = format!("────{dialog}").replacen(&"─".repeat(99), &"─".repeat(160), 1);
+        let other = "other@example.com";
+        let changed = wide.replace(ADDRESS, other);
+        let before = super::account_form(&wide, "claude").expect("whole dialog");
+        let after = super::account_form(&changed, "claude").expect("same layout, different login");
+        assert_ne!(before.body, after.body);
+        let target = format!("{ADDRESS}{COMPANY}");
+        let fourth = format!("    Continue, and don't ask again for {ADDRESS} →\n    {target}");
+        assert!(wide.contains(&fourth));
+        for bad in [
+            wide.replace("another organization", "another account"),
+            wide.replace(&fourth, ""),
+            wide.replace(&fourth, &format!("{fourth}\n    Another option")),
+            wide.replace("don't ask again", "do not ask again"),
+            wide.replace(" →\n    ", " → "),
+            wide.replace(" →\n    ", "\n    → "),
+            wide.replace(" →\n    ", " →\n   "),
+            wide.replace(" →\n    ", " →\n\n    "),
+            wide.replace(&format!("for {ADDRESS}"), &format!("for {other}")),
+            wide.replace(
+                &format!("→\n    {target}"),
+                &format!("→\n    {other}{COMPANY}"),
+            ),
+            wide.replace(
+                &format!("→\n    {target}"),
+                &format!("→\n    {ADDRESS} (other)"),
+            ),
+            wide.replace(
+                &format!("Copy to {target}"),
+                &format!("Copy to {other}{COMPANY}"),
+            ),
+            wide.replace(" and continue", "\n    and continue"),
+            wide.replace(" and continue", " and\n   continue"),
+            wide.replace("    Change login", "  ❯ Change login"),
+            wide.replace("❯ Exit", "  Exit"),
+            wide.replace("❯ Exit", "  Exit")
+                .replace("→\n    ", "→\n  ❯ "),
+            wide.replace(COMPANY, ""),
+            wide.replace(COMPANY, " ()"),
+            wide.replace(COMPANY, " Example"),
+            wide.replace(&target, &format!("login{COMPANY}")),
+            wide.replace(ADDRESS, "another account"),
+            wide.replace(ADDRESS, "two words@example.com"),
+            wide.replace(ADDRESS, "anonymous"),
+            wide.replace("    Copy to ", "    Change login\n    Copy to "),
+            wide.replacen(&"─".repeat(160), &"─".repeat(72), 1),
+        ] {
+            assert_ne!(bad, wide);
+            assert!(super::account_form(&bad, "claude").is_none(), "{bad}");
+        }
+    }
+
     const DECEMBER_ANSWERED_LIMIT: &str = include_str!(
         "../../tests/fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
     );

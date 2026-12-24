@@ -15,7 +15,32 @@ disposable seat. The account addresses are replaced by `user@example.com`.
 | `Change login` / `Copy to user@example.com and continue` | the other two options |
 | `enter to confirm · esc to exit` | the key hint, the LAST non-blank row |
 
-**Load-bearing:** the watchdog names this prompt as a question for the owner
-(`DialogKind::AccountSession`) whichever option is selected, and ae answers none
-of it: no delivery types into it, and no key is sent. The organization variant
-(four options, a "don't ask again" row) is not measured as text.
+The watchdog names the prompt as a human decision (`DialogKind::AccountSession`)
+for every selection. Since v2026.12.102, ae may confirm only the measured Copy
+option after its own move between two distinct listed clients. Ordinary delivery
+always holds. The fourth option in the organization form never gets confirmed.
+
+## Claude Code 2.1.358, 24 December 2026
+
+The six 80-column captures run from the rule through the key hint on disposable
+seats. The names abbreviate claude-p as p and claude-mic as mic. The two
+directions between claude and mic show **organization**. All four routes
+involving p show **account**. The 99-column resume starts with the older weekly
+limit and preserves the blank row before the live organization question.
+
+The local parts of user@example.com and other@example.com have x padding
+to the measured address lengths. We cut Example Data Processing Co to the
+measured organization width. The literal "(another organization)" is vendor
+text. Each organization capture has the same address in both cells.
+The reset time and zone are examples. The last blank row is measured.
+
+Copy is third. The fourth option changes a lasting preference. An authorized
+move can reach Copy from Exit or Change login or confirm Copy in place. If
+the fourth option is selected, ae must hold. The proof follows the rows at
+any width. Only the closing word of Copy can wrap alone. The fourth choice
+always breaks immediately after the arrow in these captures.
+
+For the refresh regression, compare `git diff e279aeb6b..851d5489a -- src/l2_model/watchdog.rs`.
+The .101 reader knew only the account title. The .102 reader also names the
+organization title, so the existing prompt check already wins over the old
+limit. The refusal must tell the operator which dialog is live.

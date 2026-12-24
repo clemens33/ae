@@ -1,0 +1,15 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  This session belongs to another organization
+
+  Started as    userxxxxxxxxxxxxxxxxx@example.com
+  Logged in as  userxxxxxxxxxxxxxxxxx@example.com (another organization)
+
+  ❯ Exit Claude Code
+    Change login
+    Copy to userxxxxxxxxxxxxxxxxx@example.com (another organization) and
+    continue
+    Continue, and don't ask again for userxxxxxxxxxxxxxxxxx@example.com →
+    userxxxxxxxxxxxxxxxxx@example.com (another organization)
+
+
+  enter to confirm · esc to exit

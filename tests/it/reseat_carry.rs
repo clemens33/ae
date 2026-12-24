@@ -1158,12 +1158,14 @@ sub paint_consent {
     my ($frame, $witness) = @_;
     $frame =~ s/\r?\n/\r\n/g;
     print "\e[H\e[2J", $frame;
+    $witness = 'This session belongs to another organization'
+        if $frame =~ /^  This session belongs to another organization\r?$/m;
     drawn($witness);
 }
 my @rows = split(/\n/, read_raw("$root/consent-frame"), -1);
-my @options = grep { $rows[$_] =~ /^(?:    |  $glyph )(?:Exit Claude Code|Change login|Copy to )/ } 0..$#rows;
+my @options = grep { $rows[$_] =~ /^(?:    |  $glyph )(?:Exit Claude Code|Change login|Copy to |Continue, and don't ask again for )/ } 0..$#rows;
 my ($selection) = grep { $rows[$options[$_]] =~ /^  $glyph / } 0..$#options;
-die 'fixture options' unless @options == 3;
+die 'fixture options' unless @options == 3 || @options == 4;
 $selection = -1 unless defined $selection;
 my $receipt = "$root/consent-received";
 open(my $input, '>', $receipt) or die;
@@ -1203,7 +1205,11 @@ while (1) {
             if ($pending =~ s/^\e(?:\[|O)B//) {
                 next if $answered || $mode eq 'stay';
                 $rows[$options[$selection]] =~ s/^  $glyph /    /;
-                $selection = ($selection + 1) % 3;
+                $selection = ($selection + 1) % scalar(@options);
+                $selection = 3 if $mode eq 'org-jump' && $selection == 1;
+                if ($mode eq 'org-edit' && $selection == 1) {
+                    $rows[$options[3]] =~ s/don't ask again/do not ask again/ or die 'fourth option';
+                }
                 $rows[$options[$selection]] =~ s/^    /  $glyph /;
                 if ($mode eq 'restart-tool' && $selection == 1) {
                     # Keep the pane and the exact dialog state. The original process
@@ -1850,6 +1856,100 @@ fn consent2354_live_drift_and_the_unmeasured_org_shape_hold_even_when_listed() {
         assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
         assert_consent_receipt_empty(&receipt);
         assert!(!rig.events().contains("account-copy-reserved"));
+    }
+}
+
+const ORG_TO_TEAM: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-claude-to-mic-80col.txt");
+const ORG_TO_MAX: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-mic-to-claude-80col.txt");
+const ORG_NEVER: &str = "Continue, and don't ask again for ";
+
+#[test]
+#[allow(
+    clippy::expect_used,
+    reason = "the measured resume must contain the dialog rule"
+)]
+fn orgform_an_authorized_move_confirms_only_copy_from_the_first_three_options() {
+    // Replay the dialog alone in the rig. The refresh reader gets the entire resume.
+    let resume = include_str!("../fixtures/claude-copy-session/claude-2.1.358-resume-99col.txt");
+    let wide = &resume[resume.find("────").expect("dialog rule")..];
+    for (tag, frame, selected, wire) in [
+        (
+            "org-exit",
+            ORG_TO_TEAM,
+            "Exit Claude Code",
+            &b"\x1b[B\x1b[B\r"[..],
+        ),
+        ("org-login", ORG_TO_MAX, "Change login", &b"\x1b[B\r"[..]),
+        ("org-copy", wide, "Copy to ", &b"\r"[..]),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, COPY_PAIR, false);
+        let receipt = consent_on_resume_frame(&rig, &copy_selection(frame, selected), "normal");
+        let (code, out, err) = reseat(&rig, "fake-claude-b");
+        assert_eq!(code, Some(0), "{tag}: {out}\n{err}");
+        assert!(out.contains("conversation copied"));
+        assert!(!format!("{out}\n{err}").contains("@example.com"));
+        assert_authorized_copy(
+            &rig,
+            (&pane, "spawned.0", "scout", ID),
+            &receipt,
+            wire,
+            None,
+        );
+    }
+}
+
+#[test]
+fn orgform_the_permanent_choice_and_unproven_moves_get_no_reservation_or_key() {
+    for (tag, frame, allowed) in [
+        (
+            "org-fourth",
+            copy_selection(ORG_TO_TEAM, ORG_NEVER),
+            COPY_PAIR,
+        ),
+        ("org-unlisted", ORG_TO_MAX.to_owned(), COPY_TARGET),
+        (
+            "org-reword",
+            ORG_TO_TEAM.replace("don't ask again", "do not ask again"),
+            COPY_PAIR,
+        ),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, allowed, false);
+        let receipt = consent_on_resume_frame(&rig, &frame, "normal");
+        assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
+        assert_consent_receipt_empty(&receipt);
+        assert!(!rig.events().contains("account-copy-reserved"));
+    }
+}
+
+#[test]
+fn orgform_a_jump_to_four_or_a_changed_fourth_option_stops_the_keys() {
+    for (tag, mode, shown) in [
+        (
+            "org-jump",
+            "org-jump",
+            "❯ Continue, and don't ask again for ",
+        ),
+        (
+            "org-edit",
+            "org-edit",
+            "Continue, and do not ask again for ",
+        ),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, COPY_PAIR, false);
+        let receipt = consent_on_resume_frame(&rig, ORG_TO_MAX, mode);
+        assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
+        assert_eq!(consent_wire(&receipt), b"\x1b[B", "only the first Down");
+        let frame = rig.capture(&pane);
+        assert!(frame.contains(shown), "{frame}");
+        assert!(rig.events().contains("account-copy-failed"));
     }
 }
 

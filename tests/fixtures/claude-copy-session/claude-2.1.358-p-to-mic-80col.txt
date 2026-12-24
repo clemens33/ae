@@ -1,0 +1,13 @@
+────────────────────────────────────────────────────────────────────────────────
+  This session belongs to another account
+
+  Started as    another account
+  Logged in as  userxxxxxxxxxxxxxxxxx@example.com (Example Data Processing Co)
+
+  ❯ Exit Claude Code
+    Change login
+    Copy to userxxxxxxxxxxxxxxxxx@example.com (Example Data Processing Co) and
+    continue
+
+
+  enter to confirm · esc to exit
