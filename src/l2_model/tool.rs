@@ -2570,6 +2570,15 @@ impl ToolKind {
         matches!(self, Self::Agy | Self::Muse)
     }
 
+    /// Whether a plain capture proves this harness's own live composer drawn
+    /// (`deliver::region::composer_drawn`, or `clipped` under a long draft), so
+    /// the dialog watch reads an unknown frame over it as no dialog: only claude,
+    /// measured. Codex's composer needs its style, which a plain capture loses.
+    #[must_use]
+    pub(crate) const fn plain_composer_proved(self) -> bool {
+        matches!(self, Self::Claude)
+    }
+
     /// Whether ae reads this harness's background task rows under its limit
     /// stop and the vendor's own reset above it (`watchdog::muse_background_tasks`,
     /// `watchdog::muse_limit_reset`), so a refusal names the task and a limit
