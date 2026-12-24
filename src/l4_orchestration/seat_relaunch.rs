@@ -655,6 +655,16 @@ pub(crate) fn observe_identity(target: &Target, agent_bin: &str, walk_now: bool)
 /// its journal record and the overviews.
 pub(crate) use crate::watchdog::CONSENT_STOP;
 
+/// What a start whose pane no read could capture says, in its report and its
+/// journal record. It names no dialog, because ae saw none.
+pub(crate) const UNVERIFIED_START: &str = "unverified start";
+
+/// Whether `text` reports a start ae made and then held for the human: at the
+/// account-consent dialog, or unverified.
+pub(crate) fn names_held_start(text: &str) -> bool {
+    text.contains(CONSENT_STOP) || text.contains(UNVERIFIED_START)
+}
+
 /// Rounds of the read a started seat gets for the account-consent dialog. A
 /// pane that draws the same idle frame on two reads in a row, or any other human
 /// prompt, ends it early; Claude 2.1.354 drew the dialog before its first
@@ -666,31 +676,34 @@ const CONSENT_POLL: Duration = Duration::from_millis(250);
 /// the bounded read after a move ae made, before any turn is delivered. Only
 /// Claude draws the dialog; a steady idle frame — the same capture, read by
 /// the frame grammar as waiting at an empty input box, on two reads in a row —
-/// ends the read early.
-pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> bool {
+/// ends the read early. `None` when every read failed to capture the pane, so
+/// ae never saw the start.
+pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> Option<bool> {
     if !crate::watchdog::draws_account_prompt(tool) || !deliver::prompt_row(Some(tool)) {
-        return false;
+        return Some(false);
     }
     let input = tool.adapter().input;
     let mut composer: Option<String> = None;
+    let mut captured = false;
     for round in 0..CONSENT_READS {
         let (capture, read) =
             deliver::prompt_hold(&target.server, &target.pane, input.model, Some(tool));
         if let deliver::PromptRead::Drawn(prompt) = read {
-            return prompt.kind == crate::watchdog::DialogKind::AccountSession;
+            return Some(prompt.kind == crate::watchdog::DialogKind::AccountSession);
         }
+        captured |= capture.is_some();
         let drawn = capture.filter(|frame| {
             crate::harness_state::classify(frame, tool) == crate::harness_state::HarnessState::Idle
         });
         if drawn.is_some() && drawn == composer {
-            return false;
+            return Some(false);
         }
         composer = drawn;
         if round + 1 < CONSENT_READS {
             std::thread::sleep(CONSENT_POLL);
         }
     }
-    false
+    captured.then_some(false)
 }
 
 /// The store a recorded `config_home.<slot>` row names, without its
@@ -721,7 +734,8 @@ pub(crate) fn consent_hold(target: &Target, from_store: &str, to: &str) -> Strin
 pub(crate) enum Consent {
     /// No account-consent dialog was drawn.
     Clear,
-    /// The dialog holds for the human: the report line.
+    /// The dialog, or a start ae could not see, holds for the human: the
+    /// report line.
     Held(String),
     /// The allow-listed copy answered it: the note the success line carries.
     Copied(String),
@@ -815,7 +829,7 @@ fn allowed(
 /// and `carried` the conversation the move carried and the launch generation
 /// it minted, which the copy is bound to. A move that carried none (a
 /// relaunch, or one that kept or seeded its conversation) never copies: its
-/// dialog holds.
+/// dialog holds. A start no read could see holds too, before any key or turn.
 pub(crate) fn after_start(
     dir: &Path,
     target: &Target,
@@ -825,8 +839,16 @@ pub(crate) fn after_start(
     actor: &str,
     carried: Option<(&str, &str)>,
 ) -> Consent {
-    if !consent_drawn(target, tool) {
-        return Consent::Clear;
+    match consent_drawn(target, tool) {
+        Some(true) => {}
+        Some(false) => return Consent::Clear,
+        None => {
+            return Consent::Held(format!(
+                "{UNVERIFIED_START}: {} (pane {}, slot {}); ae could not read the pane after \
+                 the start and sent it nothing more; look at pane {}",
+                target.agent, target.pane, target.slot, target.pane
+            ));
+        }
     }
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
     let row = |key: &str| crate::lifecycle::meta_value(&bytes, &format!("{key}.{}", target.slot));

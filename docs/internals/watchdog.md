@@ -927,7 +927,9 @@ block it returns `Due::Declined(<why>)`, and the naming appends "auto_trust did 
 never answers it. A move ae made (reseat, relaunch, resume or the automatic leg) that starts at it
 stops there: the command exits 3 and says
 "stopped at the account-consent dialog", which `ae brief` and `ae list` show while the latch
-stands. Only `[workspace] account_copy` (GLOBAL config only, default empty: never by default) lets
+stands. A reseat, a relaunch or the automatic leg whose every read of the pane fails after the
+start is held too, with exit 3 and no key or turn, but it says "unverified start", only in the
+command's output and the journal: no dialog, no latch and no lead notice. Only `[workspace] account_copy` (GLOBAL config only, default empty: never by default) lets
 a reseat or the automatic leg that carried the conversation answer it (a relaunch and a resume
 always hold), and only when ALL of these hold: the whole measured form is drawn, every row at its
 measured place; ae made the move;

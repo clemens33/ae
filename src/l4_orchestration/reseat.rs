@@ -933,8 +933,9 @@ pub(crate) enum Ended {
     /// conversation.
     Moved { fate: Fate },
     /// The seat runs its new profile, but its tool stopped at the
-    /// account-consent dialog only the human may answer: the move is
-    /// committed and NOT successful, and nothing retries it.
+    /// account-consent dialog only the human may answer, or ae could not read
+    /// the pane after the start: the move is committed and NOT successful, and
+    /// nothing retries it.
     Held,
     /// Nothing of the seat changed, for the named cause, decided where it was
     /// refused. A transient one ([`CauseClass::transient`]) may pass on a retry.
