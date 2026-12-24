@@ -4477,7 +4477,13 @@ pub(crate) fn seat_pack(
         })
         .map(meta::RosterEntry::reference)
         .collect();
-    let memo = store::open(dir).memo_bytes();
+    // Classified, so a node that is no file reads as unreadable and never as
+    // a session without notes.
+    let memo = match store::open(dir).memo_source() {
+        store::SourceRead::Ready(bytes) => Some(bytes),
+        store::SourceRead::Absent => Some(Vec::new()),
+        store::SourceRead::Invalid(_) | store::SourceRead::Unreadable(_) => None,
+    };
     let inputs = seatpack::Inputs {
         session: entry.name.clone(),
         session_id: meta::session_id_in(dir),
@@ -4507,7 +4513,7 @@ pub(crate) fn seat_pack(
         container,
         events,
         topics: brief::topic_lines(memo.as_deref().unwrap_or_default(), now, None),
-        memo_readable: memo.is_ok(),
+        memo_readable: memo.is_some(),
         git: pack_git(entry, home),
         first_message: first_message_for(dir, &row.slot),
         last_turns: last_turns_for(entry, dir, row, home, now),
@@ -4515,7 +4521,57 @@ pub(crate) fn seat_pack(
         // `requests --verify`, read-only, over one read of each journal.
         owner_answers: console::relay_verify::owner_answers(dir, now),
     };
-    Ok(seatpack::pack(&inputs))
+    let gathered = seatpack::Gathered {
+        bodies: stored_bodies(dir, seatpack::open_request_files(&inputs)),
+        lead_pair: meta.layout() == Some("lead-pair"),
+        memo: memo.unwrap_or_default(),
+    };
+    Ok(seatpack::pack_with(&inputs, &gathered))
+}
+
+/// The stored text of each request [`seatpack::open_request_files`] named. The
+/// record is agent-written: only the name ae gives that request's body is
+/// opened, from a recorded `messages` directory, and it is opened in THIS
+/// session's own real `messages/`, never where the record points. The
+/// directory is judged once per pack: whoever could swap it in between already
+/// writes into the session folder as the same user.
+fn stored_bodies(
+    dir: &std::path::Path,
+    wanted: Vec<requests::Request>,
+) -> Vec<(String, seatpack::StoredBody)> {
+    let messages = dir.join("messages");
+    let real = store::prove_real_directory(&messages).is_ok();
+    let owned = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    wanted
+        .into_iter()
+        .map(|want| {
+            let id = owned(&want.id);
+            let recorded = std::path::PathBuf::from(owned(&want.body_file));
+            let path = recorded
+                .file_name()
+                .and_then(|name| name.to_str())
+                .filter(|_| real && recorded.parent().is_some_and(|at| at.ends_with("messages")))
+                .filter(|name| console::body_nonce(&id, &owned(&want.kind), name).is_some())
+                .map(|name| messages.join(name));
+            (
+                id,
+                path.map_or(seatpack::StoredBody::Unreadable, stored_body),
+            )
+        })
+        .collect()
+}
+
+/// One stored body, read without following a link and only up to the chat's cap.
+fn stored_body(path: std::path::PathBuf) -> seatpack::StoredBody {
+    let cap = reply::CONSOLE_BODY_CAP as u64;
+    match store::read_nofollow_capped(&path, cap) {
+        Ok(store::SourceRead::Ready(bytes)) => match String::from_utf8(bytes) {
+            Ok(text) => seatpack::StoredBody::Text(path, text),
+            Err(_) => seatpack::StoredBody::Unreadable,
+        },
+        Ok(_) => seatpack::StoredBody::Unreadable,
+        Err(store::Oversized) => seatpack::StoredBody::Oversized(path, cap),
+    }
 }
 
 /// What git says about the seat's work tree, through the doors the pack uses.

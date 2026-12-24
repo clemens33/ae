@@ -32,6 +32,18 @@ pub(crate) fn is_assignment(word: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+/// `text` as one shell word: itself when a shell reads every byte literally,
+/// else [`shell_quote`]d.
+#[must_use]
+pub fn shell_word(text: &str) -> String {
+    let literal = |byte: u8| byte.is_ascii_alphanumeric() || b"_-./+=:,@%".contains(&byte);
+    if !text.is_empty() && text.bytes().all(literal) {
+        text.to_owned()
+    } else {
+        shell_quote(text)
+    }
+}
+
 /// The POSIX single-quoted form of `text` — safe in any shell word position.
 #[must_use]
 pub fn shell_quote(text: &str) -> String {
@@ -478,6 +490,16 @@ mod tests {
         assert_eq!(shell_quote(""), "''");
         assert_eq!(shell_quote("a b$c`d\\e"), "'a b$c`d\\e'");
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn shell_word_quotes_only_what_a_shell_would_not_read_literally() {
+        for literal in ["/h/.ae/sessions/s1/memo", "a-b_c.d+e=f:g,h@i%j"] {
+            assert_eq!(shell_word(literal), literal);
+        }
+        for text in ["", "/h/a b/memo", "a;b", "$HOME", "it's", "~x", "a*"] {
+            assert_eq!(shell_word(text), shell_quote(text), "{text:?}");
+        }
     }
 
     #[test]
