@@ -1806,45 +1806,65 @@ fn consent2354_live_drift_and_the_unmeasured_org_shape_hold_even_when_listed() {
     }
 }
 
-#[test]
-fn consent2354_failed_navigation_or_unproven_after_key_never_reports_success() {
-    for (tag, mode, wire) in [
-        ("copy-stay", "stay", &b"\x1b[B\x1b[B"[..]),
-        ("copy-changes", "drift", &b"\x1b[B\x1b[B"[..]),
-        ("copy-remains", "remain", &b"\x1b[B\x1b[B\r"[..]),
-        ("copy-vanishes", "vanish", &b"\x1b[B\x1b[B\r"[..]),
-        ("copy-start-change", "replace-start", &b"\x1b[B\x1b[B\r"[..]),
-        (
-            "copy-conversation-change",
-            "replace-conversation",
-            &b"\x1b[B\x1b[B\r"[..],
-        ),
-    ] {
-        let rig = Rig::new(tag);
-        let pane = dead_seat(&rig);
-        consent_clients(&rig, COPY_PAIR, false);
-        let receipt = consent_on_resume_frame(&rig, CONSENT2354, mode);
-        assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
-        let entered = consent_wire(&receipt);
-        // A fail-closed implementation may stop after the first unsuccessful
-        // Down. It may never press Enter on the wrong or drifted option.
-        if mode == "stay" {
-            assert!(entered == b"\x1b[B" || entered == wire, "{entered:?}");
-        } else {
-            assert_eq!(entered, wire, "{tag}");
-        }
-        let journal = rig.events();
-        assert!(
-            journal.contains("\"action\":\"account-copy-failed\""),
-            "{journal}"
-        );
-        assert_eq!(
-            journal
-                .matches("\"action\":\"account-copy-reserved\"")
-                .count(),
-            1
-        );
+fn copy_navigation_fails_closed(tag: &str, mode: &str, wire: &[u8]) {
+    let rig = Rig::new(tag);
+    let pane = dead_seat(&rig);
+    consent_clients(&rig, COPY_PAIR, false);
+    let receipt = consent_on_resume_frame(&rig, CONSENT2354, mode);
+    assert_copy_held(&rig, &pane, &receipt, &reseat(&rig, "fake-claude-b"));
+    let entered = consent_wire(&receipt);
+    // A fail-closed implementation may stop after the first unsuccessful
+    // Down. It may never press Enter on the wrong or drifted option.
+    if mode == "stay" {
+        assert!(entered == b"\x1b[B" || entered == wire, "{entered:?}");
+    } else {
+        assert_eq!(entered, wire, "{tag}");
     }
+    let journal = rig.events();
+    assert!(
+        journal.contains("\"action\":\"account-copy-failed\""),
+        "{journal}"
+    );
+    assert_eq!(
+        journal
+            .matches("\"action\":\"account-copy-reserved\"")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn consent2354_navigation_stay_never_reports_success() {
+    copy_navigation_fails_closed("copy-stay", "stay", &b"\x1b[B\x1b[B"[..]);
+}
+
+#[test]
+fn consent2354_navigation_drift_never_reports_success() {
+    copy_navigation_fails_closed("copy-changes", "drift", &b"\x1b[B\x1b[B"[..]);
+}
+
+#[test]
+fn consent2354_navigation_remain_never_reports_success() {
+    copy_navigation_fails_closed("copy-remains", "remain", &b"\x1b[B\x1b[B\r"[..]);
+}
+
+#[test]
+fn consent2354_navigation_vanish_never_reports_success() {
+    copy_navigation_fails_closed("copy-vanishes", "vanish", &b"\x1b[B\x1b[B\r"[..]);
+}
+
+#[test]
+fn consent2354_navigation_start_change_never_reports_success() {
+    copy_navigation_fails_closed("copy-start-change", "replace-start", &b"\x1b[B\x1b[B\r"[..]);
+}
+
+#[test]
+fn consent2354_navigation_conversation_change_never_reports_success() {
+    copy_navigation_fails_closed(
+        "copy-conversation-change",
+        "replace-conversation",
+        &b"\x1b[B\x1b[B\r"[..],
+    );
 }
 
 // Journal and capture witnesses at the external tmux boundary. All other
