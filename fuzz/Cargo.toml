@@ -790,3 +790,10 @@ path = "fuzz_targets/policy_files.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "claude_witness"
+path = "fuzz_targets/claude_witness.rs"
+test = false
+doc = false
+bench = false

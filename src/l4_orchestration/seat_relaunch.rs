@@ -693,6 +693,56 @@ pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> boo
     false
 }
 
+/// Which conversation the just-started seat in `target`, which resumed
+/// `expected`, opened, once its tool stands at an idle, empty box; `None` for a
+/// tool that keeps no record of its running process.
+pub(crate) fn opened(
+    dir: &Path,
+    target: &Target,
+    tool: crate::tool::ToolKind,
+    expected: &str,
+) -> Option<crate::forkid::Opened> {
+    if !crate::watchdog::draws_account_prompt(tool) {
+        return None;
+    }
+    let mut last = crate::forkid::Opened::Unchecked;
+    for round in 0..CONSENT_READS {
+        let (capture, read) = deliver::prompt_hold(
+            &target.server,
+            &target.pane,
+            tool.adapter().input.model,
+            Some(tool),
+        );
+        let ready = !matches!(read, deliver::PromptRead::Drawn(_))
+            && capture.is_some_and(|frame| {
+                crate::harness_state::classify(&frame, tool)
+                    == crate::harness_state::HarnessState::Idle
+            });
+        if ready {
+            let seat = (target.pane.as_str(), target.slot.as_str());
+            last = crate::forkid::opened_in(dir, &target.server, seat, ready, expected);
+            if last != crate::forkid::Opened::Unchecked {
+                break;
+            }
+        }
+        if round + 1 < CONSENT_READS {
+            std::thread::sleep(CONSENT_POLL);
+        }
+    }
+    Some(last)
+}
+
+/// What a report adds on the conversation its start opened.
+pub(crate) fn opened_note(opened: Option<&crate::forkid::Opened>) -> String {
+    match opened {
+        None | Some(crate::forkid::Opened::Expected) => String::new(),
+        Some(crate::forkid::Opened::Copied(id)) => format!(", goes on as its copy {id}"),
+        Some(crate::forkid::Opened::Unchecked) => {
+            ", ae could not check which conversation it opened".to_owned()
+        }
+    }
+}
+
 /// The store a recorded `config_home.<slot>` row names, without its
 /// `implicit:` grammar; empty when none is recorded.
 pub(crate) fn recorded_store(row: &str) -> &str {
@@ -924,6 +974,10 @@ fn finish(
         writeln!(err, "{line}")?;
         return Ok(crate::orchestrator_autostart::NEEDS_HUMAN);
     }
+    // Asked before any turn: a running turn shows no idle box.
+    let opened = crate::launch::id_probeable(&proven.id_before)
+        .then(|| opened(dir, target, tool, &proven.id_before))
+        .flatten();
     let prompt = crate::launch::initial_prompt_for(tool, dir, &target.slot);
     let turn = if prompt.is_empty()
         || !crate::session_launch::launch_turn_is_pasted(tool, resuming_seat)
@@ -946,7 +1000,17 @@ fn finish(
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
     let id_after =
         crate::lifecycle::meta_value(&bytes, &format!("harness_session.{}", target.slot));
-    let conversation = conversation_word(&proven.id_before, &id_after);
+    let went_on = matches!(opened, Some(crate::forkid::Opened::Copied(_)));
+    let conversation = if went_on {
+        "exact"
+    } else {
+        conversation_word(&proven.id_before, &id_after)
+    };
+    let checked = if conversation == "exact" {
+        opened_note(opened.as_ref())
+    } else {
+        String::new()
+    };
     // Only a slot that reads `pending` NOW needs capturing: `_run`'s own
     // in-pane fallback may have cleared it after the pre-exec read.
     if tool.adapter().capture.is_needed() && id_after == crate::launch::PENDING {
@@ -981,7 +1045,7 @@ fn finish(
         Consent::Clear | Consent::Held(_) => "",
     };
     let line = format!(
-        "relaunched {} (pane {}, slot {}): {conversation}{turn_note}{copied}",
+        "relaunched {} (pane {}, slot {}): {conversation}{checked}{turn_note}{copied}",
         target.agent, target.pane, target.slot
     );
     record(dir, actor, target, &line);

@@ -2911,6 +2911,9 @@ fn retire_proven_seat(
             return Ok(None);
         }
     };
+    if !resolved.is_empty() {
+        crate::forkid::settle_pane(dir, &facts.server, resolved, &proven.slot);
+    }
     let meta = crate::session::read_meta(dir).ok();
     let retired_identity = meta.as_ref().and_then(|meta| {
         meta.roster()

@@ -956,6 +956,36 @@ fn a_kept_tool_is_refused_in_the_words_of_its_cause() {
 }
 
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the fixture writes and reads its own scratch files"
+)]
+fn a_line_that_joined_since_stays_when_the_strict_record_goes_back() {
+    let dir = std::env::temp_dir().join(format!("ae-refresh-joined-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a session directory");
+    let path = crate::run::must_resume_marker(&dir, "main");
+    let joined = |line: &str| {
+        let held = std::fs::read(&path).unwrap_or_default();
+        std::fs::write(&path, facts::with_line(&held, line)).expect("another writer");
+    };
+    let held = || std::fs::read(&path).expect("a record");
+
+    std::fs::write(&path, "c0 tok\n").expect("an older line");
+    let staged = Strict::stage(&dir, "main", "c1 tok").expect("room");
+    joined("c2 tok");
+    staged.restore(&dir).expect("it goes back");
+    assert_eq!(held(), b"c0 tok\nc2 tok\n", "only this run's own line goes");
+
+    // This run added nothing, so it takes nothing back.
+    let staged = Strict::stage(&dir, "main", "c0 tok").expect("it stands already");
+    joined("c3 tok");
+    staged.restore(&dir).expect("it goes back");
+    assert_eq!(held(), b"c0 tok\nc2 tok\nc3 tok\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_strict_record_gains_one_line_and_goes_back_byte_for_byte() {
     let dir = std::env::temp_dir().join(format!("ae-refresh-strict-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

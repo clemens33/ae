@@ -127,7 +127,16 @@ pub(super) fn refresh(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Answer<u8> {
-    let seat = match seat::place(root, ask, bound) {
+    let place = || {
+        let seat = seat::place(root, ask, bound)?;
+        let at = &seat.target;
+        match crate::forkid::settle_pane(&seat.dir, &at.server, &at.pane, &at.slot) {
+            // The seat was read before the copy was recorded.
+            crate::forkid::Verdict::Moved(_) => seat::place(root, ask, bound),
+            _ => Ok(seat),
+        }
+    };
+    let seat = match place() {
         Ok(seat) => seat,
         Err(refused) => return super::refuse(&refused, err),
     };
@@ -408,30 +417,34 @@ impl<S: Site> LastWord<'_, S> {
     }
 }
 
-/// The strict resume record ([`crate::run::must_resume_marker`]) with the line
-/// of this seat added, and what stood there before.
+/// The strict resume record ([`crate::run::must_resume_marker`]) with `line` of
+/// this seat added, what stood there before and what was written. Every change
+/// holds the meta lock, because the record of a copy adds its line under it.
 struct Strict {
     path: std::path::PathBuf,
-    before: Option<Vec<u8>>,
+    line: String,
+    before: Vec<u8>,
+    staged: Vec<u8>,
 }
 
 impl Strict {
     fn stage(dir: &Path, slot: &str, line: &str) -> Result<Self, String> {
         let path = crate::run::must_resume_marker(dir, slot);
-        let before = match store::read_nofollow_capped(&path, crate::run::MUST_RESUME_CAP) {
-            Ok(store::SourceRead::Absent) => None,
-            Ok(store::SourceRead::Ready(bytes)) => Some(bytes),
-            Ok(store::SourceRead::Invalid(why) | store::SourceRead::Unreadable(why)) => {
-                return Err(format!("{} cannot be used ({why})", path.display()));
-            }
-            Err(store::Oversized) => return Err(format!("{} is too long", path.display())),
-        };
-        let next = facts::with_line(before.as_deref().unwrap_or_default(), line);
-        if u64::try_from(next.len()).unwrap_or(u64::MAX) > crate::run::MUST_RESUME_CAP {
+        let held = meta::lock(dir).map_err(|why| format!("the meta lock is held: {why}"))?;
+        let before = Self::read(&path)?;
+        let staged = facts::with_line(&before, line);
+        if u64::try_from(staged.len()).unwrap_or(u64::MAX) > crate::run::MUST_RESUME_CAP {
             return Err(format!("{} has no room for one line more", path.display()));
         }
-        let strict = Self { path, before };
-        match strict.put(dir, Some(&next)) {
+        let strict = Self {
+            path,
+            line: line.to_owned(),
+            before,
+            staged,
+        };
+        let put = strict.put(dir, &strict.staged);
+        drop(held);
+        match put {
             Ok(()) => Ok(strict),
             Err(why) => Err(match strict.restore(dir) {
                 Ok(()) => why.to_string(),
@@ -440,20 +453,44 @@ impl Strict {
         }
     }
 
-    fn put(&self, dir: &Path, bytes: Option<&[u8]>) -> std::io::Result<()> {
-        match bytes {
-            Some(bytes) => store::publish_private(&self.path, bytes)?,
-            None => match std::fs::remove_file(&self.path) {
+    fn read(path: &Path) -> Result<Vec<u8>, String> {
+        match store::read_nofollow_capped(path, crate::run::MUST_RESUME_CAP) {
+            Ok(store::SourceRead::Absent) => Ok(Vec::new()),
+            Ok(store::SourceRead::Ready(bytes)) => Ok(bytes),
+            Ok(store::SourceRead::Invalid(why) | store::SourceRead::Unreadable(why)) => {
+                Err(format!("{} cannot be used ({why})", path.display()))
+            }
+            Err(store::Oversized) => Err(format!("{} is too long", path.display())),
+        }
+    }
+
+    fn put(&self, dir: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        if bytes.is_empty() {
+            match std::fs::remove_file(&self.path) {
                 Err(why) if why.kind() != std::io::ErrorKind::NotFound => return Err(why),
                 _ => {}
-            },
+            }
+        } else {
+            store::publish_private(&self.path, bytes)?;
         }
         crate::reseat::sync_dir(dir)
     }
 
+    /// Put back what stood there, or take only this run's line out of a record
+    /// that somebody else changed since.
     fn restore(&self, dir: &Path) -> Result<(), String> {
-        self.put(dir, self.before.as_deref())
-            .map_err(|why| format!("{} was not put back: {why}", self.path.display()))
+        if self.before == self.staged {
+            return Ok(());
+        }
+        let not = |why: String| format!("{} was not put back: {why}", self.path.display());
+        let _held = meta::lock(dir).map_err(|why| not(why.to_string()))?;
+        let held = Self::read(&self.path).map_err(not)?;
+        let next = if held == self.staged {
+            self.before.clone()
+        } else {
+            facts::without_line(&held, &self.line)
+        };
+        self.put(dir, &next).map_err(|why| not(why.to_string()))
     }
 }
 

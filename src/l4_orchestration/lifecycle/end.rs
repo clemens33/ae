@@ -2239,7 +2239,11 @@ fn end_locked(
     if let Some(note) = crate::migrate::session_noted(&dir, name) {
         writeln!(err, "{note}")?;
     }
-    let bytes = meta::read_bytes(&dir).unwrap_or_default();
+    let mut bytes = meta::read_bytes(&dir).unwrap_or_default();
+    if let ServerSelector::Positive(sel) = server_of(&bytes) {
+        super::settle_seats(&dir, &ServerId::Selected(sel), name);
+        bytes = meta::read_bytes(&dir).unwrap_or_default();
+    }
 
     // ══ THE INVARIANT: ae NEVER deletes session state unless
     //    (a) the target was positively identified on ITS OWN recorded server

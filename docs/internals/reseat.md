@@ -310,6 +310,31 @@ and `config_home_base` to the target account instead, in that same replacement â
 a published conversation whose store no row names is the window that would let a
 later reader resolve it in the home the seat just left.
 
+### The conversation a live Claude seat works in
+
+Claude's own answer to its account question makes a copy with a new id, and so
+does `/branch`. `src/l3_services/forkid.rs` finds the conversation a seat works
+in from three facts, never from a guess: the tool's process, proven under the
+seat's pane; Claude's record of that process
+(`<config home>/sessions/<pid>.json`), which must name the same pid, start,
+directory and, on Linux, pid namespace; and the first conversation row of the
+file it names, whose `forkedFrom` must lead back to the recorded id over at most
+16 copies. `settle` then records the copy under the meta lock: the strict resume
+line first, then the id with the old one as a predecessor, the instructions proof
+of the same start, and one `session-id-replaced` row. A conversation that does not
+lead back is named and changes nothing, and a missing fact proves nothing.
+
+The watchdog asks once per cycle after it proved the start. A reseat, a refresh,
+a stop, an end and a retire ask before they stop the tool. A reseat records the
+copy and moves it in the same call; only a copy that appears after that look, and
+before the stop, refuses the move with nothing stopped, and the next call moves it. After a start the
+report says `kept` or `carried` only for the conversation the process names, and
+otherwise that ae could not check it.
+
+Named residuals. The change of the id at a copy was measured on macOS; on Linux
+only the form of the record was. A copy made after the last look before a stop,
+and one made by a tool that was killed while no watchdog ran, stay unseen.
+
 `Kept` touches none of the four and leaves the account rows as they are: the
 same tool in the same account resumes the same conversation.
 
@@ -1077,7 +1102,9 @@ read in the leg and again by the move under the lifecycle lock:
    conversation not in its store, a store it cannot probe or read, and a profile
    edited to another tool all refuse before anything is exec'd, so the pane stays
    at its shell. Nothing removes the record: a launch id is minted once, so a line
-   naming no current launch binds nothing.
+   naming no current launch binds nothing. A copy that `forkid` records adds a line
+   of its own; when the record is full, it gives up older lines of the same launch,
+   never the one of the replaced id and never one of another launch.
 
 **The model guard.** `[workspace] auto_reseat_orchestrator = off | same-model | on`
 (default `same-model`, global only) says what an automatic move may do to the

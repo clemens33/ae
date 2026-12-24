@@ -2400,6 +2400,16 @@ struct SeatCapture {
     pins: crate::model_drift::Pins,
 }
 
+/// Record, for each Claude seat of the live session `name`, the copy its tool
+/// went on in, while the tool still runs to prove it.
+pub(crate) fn settle_seats(dir: &Path, server: &ServerId, name: &str) {
+    for pane in transport::observe_watch_panes(server, name).unwrap_or_default() {
+        if let Some(slot) = pane.slot.as_deref() {
+            crate::forkid::settle_pane(dir, server, &pane.pane_id, slot);
+        }
+    }
+}
+
 /// Read every observable seat's pane text and launch guard. Writes nothing.
 /// The second list names each seat the cut cannot cover: a missing pane or a
 /// missing launch guard. A tool whose live model ae cannot observe is the
@@ -2618,6 +2628,7 @@ fn stop_one(
     // observation happens HERE, with the panes still alive and the lifecycle
     // lock held. Best-effort: every uncovered seat and every failure warns and
     // the stop proceeds.
+    settle_seats(&dir, &server, name);
     warn_uncovered_models(name, observe_models_before_stop(&dir, &server, name), err)?;
     if expect.is_none() {
         let outcome = kill_under_lock(&server, name, &session_id, None, out, err)?;

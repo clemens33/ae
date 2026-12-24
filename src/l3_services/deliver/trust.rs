@@ -234,6 +234,7 @@ fn read(seat: &Seat<'_>) -> Frame {
 /// The seat an allow-listed account-consent answer is for, and the facts the
 /// move proved before it: the client names (never an account identity), the
 /// conversation the move carried, and the session the start is bound to.
+#[derive(Clone, Copy)]
 pub(crate) struct CopySeat<'a> {
     pub(crate) dir: &'a std::path::Path,
     pub(crate) server: &'a crate::inventory::ServerId,
@@ -506,6 +507,14 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return CopyAnswer::Held(why);
     }
+    // No key unless the tool's own record names the carried conversation: a copy
+    // that ae could not record afterwards would lose the seat's newest work.
+    let at = (seat.pane, seat.slot);
+    if crate::forkid::opened_in(seat.dir, seat.server, at, true, seat.conversation)
+        != crate::forkid::Opened::Expected
+    {
+        return CopyAnswer::Held("ae cannot read which conversation the tool works in".to_owned());
+    }
     if let Err(why) = same_start(seat, &start).and_then(|()| reserve_copy(seat, &start)) {
         return CopyAnswer::Held(why);
     }
@@ -535,10 +544,21 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
             continue;
         };
         if copy_ready(&frame, seat.tool) {
-            if let Err(why) = same_start(seat, &start) {
+            // The copy is a conversation of its own, and only its record makes
+            // this answer one: the watchdog may have written it first.
+            let opened =
+                crate::forkid::opened_in(seat.dir, seat.server, at, true, seat.conversation);
+            let crate::forkid::Opened::Copied(id) = opened else {
+                return failed("after the Enter: ae could not record which conversation it opened");
+            };
+            let now = CopySeat {
+                conversation: &id,
+                ..*seat
+            };
+            if let Err(why) = same_start(&now, &start) {
                 return failed(&format!("after the Enter: {why}"));
             }
-            let summary = format!("{} -> {}: copy and continue", seat.from, seat.to);
+            let summary = format!("{} -> {}: copy and continue as {id}", seat.from, seat.to);
             return match copy_row(seat, &start, COPY_DONE, &summary) {
                 Ok(()) => CopyAnswer::Copied,
                 Err(why) => failed(&format!("the copy was not journaled ({why})")),

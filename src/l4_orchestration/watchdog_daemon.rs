@@ -3208,6 +3208,7 @@ impl Cycle<'_> {
                 .and_then(|((table, pid), (launch, bin))| {
                     crate::autotrust::start_of(table, pid, (&slot, launch), bin)
                 });
+            self.follow_copy(start.as_deref(), &slot, &pane.pane_id);
             // A failure keyed to a start, read against the one proven now.
             let failed_elsewhere = alerts.unreachable()
                 && alerts

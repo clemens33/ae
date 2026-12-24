@@ -74,6 +74,9 @@ mod agylimit_reason_spec;
 #[path = "reseat/agylimit_spec.rs"]
 mod agylimit_spec;
 #[cfg(test)]
+#[path = "reseat/copy_race_tests.rs"]
+mod copy_race_tests;
+#[cfg(test)]
 #[path = "reseat/frozen_stop_tests.rs"]
 mod frozen_stop_tests;
 #[cfg(test)]
@@ -1818,6 +1821,27 @@ fn stop_running_tool(
         return Ok(Stop::Refused(CauseClass::UnknownFrame));
     }
 
+    // WHERE IT WORKS, asked before the caller spends its last word: a copy the
+    // human confirmed since the records were read is recorded now, and what the
+    // caller prepared names the conversation before it.
+    match crate::forkid::settle_pane(dir, &target.server, &target.pane, &target.slot) {
+        crate::forkid::Verdict::Moved(id) => {
+            writeln!(
+                err,
+                "Error: '{}' has just gone on in conversation {id}, a copy of the one it \
+                 recorded. ae records the copy now, and nothing was stopped. Run the command again.",
+                target.agent
+            )?;
+            return Ok(Stop::Refused(CauseClass::Other));
+        }
+        crate::forkid::Verdict::Other(id) => writeln!(
+            err,
+            "note: '{}' works in conversation {id}, which is no copy of the one it records; \
+             it comes back on the recorded one.",
+            target.agent
+        )?,
+        crate::forkid::Verdict::Same | crate::forkid::Verdict::Unknown => {}
+    }
     // The caller's last word under every lock: the effort leg reserves here.
     if !hook() {
         return Ok(Stop::Refused(CauseClass::Other));
@@ -2672,7 +2696,14 @@ fn move_seat(
         return Ok(Ended::Refused(CauseClass::Lock));
     };
     // What the records say NOW, under the lock: the stop reads the working copy
-    // from it, and the audit line reads the conversation the predecessor holds.
+    // from it, and the audit line reads the conversation the predecessor holds,
+    // which is the copy the running tool went on in, if it did.
+    crate::forkid::settle_pane(
+        &seat.dir,
+        &seat.target.server,
+        &seat.target.pane,
+        &seat.target.slot,
+    );
     let locked = crate::meta::read_bytes(&seat.dir).unwrap_or_default();
     let prepared = prepare(ask, &seat, &locked, err)?;
     let mut at = Record {
@@ -3923,7 +3954,7 @@ fn copy(
                 // decide, and the source is untouched either way.
                 writeln!(
                     out,
-                    "carried conversation {} from {} to {}{}",
+                    "copied the files of conversation {} from {} to {}{}",
                     plan.id(),
                     from.display(),
                     to.display(),
@@ -4406,11 +4437,23 @@ fn finish(
     let Some(copied) = consent(dir, target, tool, at, (&parsed.profile, launch), err)? else {
         return Ok(Ended::Held);
     };
-    let seed = if at.carry == Carried::Kept
-        && !resume_fell_back(dir, target, seed, at, Some(change), out, err)?
-    {
+    let resumed = matches!(
+        at.carry,
+        Carried::Kept | Carried::Yes | Carried::Archived { .. }
+    );
+    let opened = resumed
+        .then(|| crate::seat_relaunch::opened(dir, target, tool, at.prior))
+        .flatten();
+    let mut note = crate::seat_relaunch::opened_note(opened.as_ref());
+    let went_on = matches!(opened, Some(crate::forkid::Opened::Copied(_)));
+    let kept = format!("{change}{note}");
+    let seed = if at.carry != Carried::Kept {
+        seed
+    } else if went_on || !resume_fell_back(dir, target, seed, at, Some(&kept), out, err)? {
         None
     } else {
+        // It opened no conversation it was asked for, and that is said.
+        note.clear();
         seed
     };
     // The tool's OWN launch turn first, where its adapter has one: codex's
@@ -4493,7 +4536,7 @@ fn finish(
         format!(", launch turn {launch_word}")
     };
     let line = format!(
-        "{MOVED}{} (pane {}, slot {}) to {}{launch_note}{seed_note}{copied}",
+        "{MOVED}{} (pane {}, slot {}) to {}{launch_note}{seed_note}{note}{copied}",
         target.agent, target.pane, target.slot, parsed.profile
     );
     record(dir, at, target, &line, Mentions::Conversation);

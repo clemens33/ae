@@ -8,6 +8,8 @@ use super::{
     entry_mut, enumerate_adoption, menu_open_expired, overlay_current_rank, procs, theme, tmux,
     transport, watch_segment, window_agents_line,
 };
+use crate::meta::RecordedConfigHome;
+use crate::tool::ToolKind;
 
 impl Cycle<'_> {
     /// Rewrite the LAYOUT when the look has moved under it.
@@ -419,6 +421,22 @@ impl Cycle<'_> {
             .find(|entry| entry.slot == slot)
             .and_then(|entry| entry.profile.clone())
             .unwrap_or_default()
+    }
+
+    /// Record the copy the seat in `slot` went on in, when Claude's record of
+    /// the tool started as `start` names another conversation than the roster.
+    pub(super) fn follow_copy(&self, start: Option<&str>, slot: &str, pane: &str) {
+        let pid = start.and_then(|start| start.rsplit(':').next()?.parse().ok());
+        let entry = self.roster.iter().find(|entry| entry.slot == slot);
+        if let (Some(pid), Some(entry)) = (pid, entry)
+            && let RecordedConfigHome::Path(store) | RecordedConfigHome::Implicit(store) =
+                &entry.config_home
+            && entry.binary.as_deref().map(ToolKind::from_binary_name) == Some(ToolKind::Claude)
+            && let Some(recorded) = entry.harness_session.as_deref()
+            && crate::forkid::differs(store, pid, recorded)
+        {
+            crate::forkid::settle_pane(self.meta_dir, self.server, pane, slot);
+        }
     }
 
     pub(super) fn agent_bin(&self, slot: &str) -> Option<String> {

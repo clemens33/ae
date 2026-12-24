@@ -701,7 +701,7 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
 /// The `session-id-replaced` action: an authoritative capture put a different
 /// conversation id where a live one was recorded. The journal keeps the old
 /// and the new id, because the meta keeps only the predecessor list.
-pub(crate) const SESSION_ID_REPLACED_ACTION: &str = "session-id-replaced";
+pub(crate) const SESSION_ID_REPLACED_ACTION: &str = crate::forkid::REPLACED;
 
 /// Journal one live-id replacement. Best effort and after the meta lock: the
 /// record explains a move that already happened and gates nothing.

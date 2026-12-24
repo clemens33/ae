@@ -951,14 +951,17 @@ pub(crate) fn run_ps(argv: &crate::procs::PsArgv) -> (bool, String) {
 /// and failed (`Some((false, _))`, as for a pid that is gone).
 pub(crate) fn run_ps_observed(argv: &crate::procs::PsArgv) -> Option<(bool, String)> {
     // `LC_ALL=C` so a start identity (`lstart=`) reads the same under any locale.
-    spawn(
-        "ps",
-        argv.as_args(),
-        &[("LC_ALL", "C")],
-        Streams::Captured,
-        None,
-    )
-    .map(|output| {
+    run_ps_in(argv, &[("LC_ALL", "C")])
+}
+
+/// [`run_ps_observed`] with every time in UTC, which no time zone and no change
+/// of the clock's offset moves ([`crate::procs::utc_birth`]).
+pub(crate) fn run_ps_utc(argv: &crate::procs::PsArgv) -> Option<(bool, String)> {
+    run_ps_in(argv, &[("LC_ALL", "C"), ("TZ", "UTC0")])
+}
+
+fn run_ps_in(argv: &crate::procs::PsArgv, env: &[(&str, &str)]) -> Option<(bool, String)> {
+    spawn("ps", argv.as_args(), env, Streams::Captured, None).map(|output| {
         (
             output.status.success(),
             String::from_utf8_lossy(&output.stdout).into_owned(),

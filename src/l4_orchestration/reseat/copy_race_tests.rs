@@ -1,0 +1,62 @@
+//! A copy that a human confirms after the reseat read where the seat works and
+//! before the kill: the stop records it and stops nothing.
+use super::{CauseClass, Parsed, Route, Stop, StopPolicy, Target, stop_running_tool};
+use crate::forkid::pane_spec::{NEW, OLD, Seat};
+
+#[test]
+fn a_copy_that_appears_right_before_the_kill_refuses_once_with_nothing_stopped() {
+    let seat = Seat::new("forkrace");
+    let dir = seat.tmux.path("state");
+    let target = Target {
+        agent: "lead".to_owned(),
+        slot: "main".to_owned(),
+        pane: seat.tmux.pane.clone(),
+        server: seat.tmux.server.clone(),
+    };
+    // The empty pane proves no idle box, so the hand's flag carries the frame:
+    // the flag never carries a conversation.
+    let parsed = Parsed {
+        session: "s".to_owned(),
+        agent: "lead".to_owned(),
+        profile: "other".to_owned(),
+        client: None,
+        tier: None,
+        implicit: false,
+        stop: StopPolicy::Unknown,
+        route: Route::Manual,
+        bound: None,
+        long_limit: None,
+        expect: None,
+        ended: std::cell::RefCell::default(),
+    };
+    // The records as the reseat read them, then the copy.
+    let locked = crate::meta::read_bytes(&dir).expect("the meta");
+    seat.works_in(NEW);
+    assert!(seat.records(OLD));
+    let mut asked = 0;
+    let mut stop = || {
+        let mut err = Vec::new();
+        let mut last_word = || {
+            asked += 1;
+            false
+        };
+        let ended = stop_running_tool(&dir, &target, &locked, &parsed, &mut last_word, &mut err)
+            .expect("a stream");
+        assert!(matches!(ended, Stop::Refused(CauseClass::Other)));
+        (String::from_utf8(err).expect("words"), asked)
+    };
+
+    let (said, asked) = stop();
+    assert!(
+        said.contains(NEW) && said.contains("nothing was stopped"),
+        "{said}"
+    );
+    assert_eq!(asked, 0, "before the caller spends its last word");
+    assert!(seat.records(NEW));
+    assert!(seat.lives());
+
+    // The next call reaches the caller's last word, which refuses here.
+    let (said, asked) = stop();
+    assert_eq!((said.as_str(), asked), ("", 1));
+    assert!(seat.lives());
+}

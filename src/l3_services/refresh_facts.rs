@@ -305,6 +305,15 @@ pub(crate) fn with_line(before: &[u8], line: &str) -> Vec<u8> {
     next
 }
 
+/// The strict record `held` without `line`, whose other lines stay.
+pub(crate) fn without_line(held: &[u8], line: &str) -> Vec<u8> {
+    held.split_inclusive(|byte| *byte == b'\n')
+        .filter(|held| held.strip_suffix(b"\n").unwrap_or(held) != line.as_bytes())
+        .flatten()
+        .copied()
+        .collect()
+}
+
 /// Whether the newest record in `events` of start `start`
 /// (`<slot>:<launch>:<pid>:<identity>`) says that it resumed conversation `id`
 /// exactly.
@@ -940,12 +949,12 @@ pub fn proves_compaction(tool: ToolKind, id: &str, appended: &[u8]) -> bool {
         })
 }
 
-fn parsed(row: &[u8]) -> Option<Value> {
+pub(crate) fn parsed(row: &[u8]) -> Option<Value> {
     crate::json::parse_verbatim(std::str::from_utf8(row).ok()?).ok()
 }
 
 /// The value of `key`, when `row` is an object that has it exactly once.
-fn only<'a>(row: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn only<'a>(row: &'a Value, key: &str) -> Option<&'a Value> {
     let Value::Obj(members) = row else {
         return None;
     };
@@ -956,7 +965,7 @@ fn only<'a>(row: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
-fn only_str<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn only_str<'a>(row: &'a Value, key: &str) -> Option<&'a str> {
     only(row, key).and_then(Value::as_str)
 }
 
