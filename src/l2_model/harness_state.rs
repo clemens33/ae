@@ -327,9 +327,28 @@ fn claude_shells(capture: &str) -> Option<String> {
     claude_below(capture)?
         .into_iter()
         .filter(|row| row.starts_with(['⏵', '⏸']))
-        .flat_map(|row| row.split(" · "))
-        .find(|part| count_of(part).is_some_and(|rest| matches!(rest, "shell" | "shells")))
+        .find_map(claude_shell_cell)
         .map(str::to_owned)
+}
+
+/// Only the last cell can be cut. In a narrow pane Claude can leave just
+/// the separator after the mode, even before the first digit fits.
+fn claude_shell_cell(row: &str) -> Option<&str> {
+    let cut = row.strip_suffix(" ·");
+    let Some((before, last)) = cut.unwrap_or(row).rsplit_once(" · ") else {
+        // After the key hint, the separator introduces another hint.
+        return cut
+            .filter(|mode| !mode.ends_with(" (shift+tab to cycle)"))
+            .map(|_| "shell cell cut");
+    };
+    if let Some(whole) = before
+        .split(" · ")
+        .find(|part| count_of(part).is_some_and(|rest| matches!(rest, "shell" | "shells")))
+    {
+        return Some(whole);
+    }
+    let suffix = last.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    (suffix != last && " shells".starts_with(suffix)).then_some(last)
 }
 
 /// The non-blank rows under Claude's input box, trimmed, or `None` without one.
