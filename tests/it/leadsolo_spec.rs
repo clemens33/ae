@@ -51,14 +51,17 @@ my $spin = "\xe2\x9c\xb3";
 my $done = "\xe2\x9c\xbb";
 my $ellipsis = "\xe2\x80\xa6";
 my $dot = "\xc2\xb7";
+my $down = "\xe2\x86\x93";
 sub state_now {
     my $b = (-e "$dir/$tag.busy") ? 1 : 0;
     my $d = (-e "$dir/$tag.draft") ? 1 : 0;
     my $t = (-e "$dir/$tag.trust") ? 1 : 0;
-    return "$b$d$t";
+    my $s = (-e "$dir/$tag.shell") ? "s" : "";
+    return "$b$d$t$s";
 }
 sub draw {
-    my ($b, $d, $t) = split(//, shift);
+    my $code = shift;
+    my ($b, $d, $t, $s) = split(//, $code);
     print "\e[H\e[2J\e[?2004h";
     if ($t) {
         print "Do you trust the contents of this project?\r\n";
@@ -68,6 +71,8 @@ sub draw {
     } else {
         if ($b) {
             print "$spin Thinking$ellipsis (3s $dot esc to interrupt)\r\n";
+        } elsif ($s) {
+            print "$done Fake $dot done (0s) $dot 1 shell still running\r\n";
         } else {
             print "$done Fake $dot done (0s)\r\n";
         }
@@ -75,10 +80,13 @@ sub draw {
         print $d ? "\e[1m$caret\e[0m\xc2\xa0half a sentence\r\n" : "\e[1m$caret\e[0m\xc2\xa0\r\n";
         print "$bar\r\n";
         print "  $brain Opus 5.5 (high)  fake\r\n";
-        print "  $chev$chev bypass permissions on\r\n";
+        # The colours are the vendor's (shellmark/shell1-fullscreen-2.1.357-80x24.esc).
+        print $s
+            ? "  \e[38;5;211m$chev$chev bypass permissions on\e[38;5;248m $dot \e[38;5;44m1 shell\e[38;5;248m $dot $down to manage\e[39m\r\n"
+            : "  $chev$chev bypass permissions on\r\n";
     }
     open(my $fh, '>', "$dir/$tag.drawn") or die;
-    print $fh "$b$d$t\n";
+    print $fh "$code\n";
     close($fh);
 }
 my $shown = state_now();
@@ -94,6 +102,39 @@ while (1) {
         last if !defined($n) || $n == 0;
     }
 }
+"#;
+
+/// The cell of the vendor's mode row while one background shell runs.
+const SHELL_CELL: &str = " · 1 shell · ↓ to manage";
+
+/// A pass-through `tmux` that starts the colead's background shell on the first
+/// call made while the launch holds the session's lifecycle lock. The drop asks
+/// its first check before that lock and its second one under it, so the shell
+/// starts between the two. The call goes on only once the pane shows the shell.
+const SHELL_UNDER_LOCK_TMUX: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use Fcntl qw(:flock);
+my $tmux = "__TMUX__";
+my $receipt = "__FRAMES__/shell-under-lock";
+if (!-e $receipt && open(my $lock, '+<', "__LOCK__")) {
+    if (!flock($lock, LOCK_EX | LOCK_NB)) {
+        open(my $shell, '>', "__FRAMES__/colead.shell") or die "start the shell: $!";
+        close($shell) or die "start the shell: $!";
+        my $shown = 0;
+        for (1 .. 1200) {
+            my $screen = `'$tmux' -u -S '__SOCK__' capture-pane -p -t '__PANE__'`;
+            if ($screen =~ /__CELL__/) { $shown = 1; last; }
+            select(undef, undef, undef, 0.025);
+        }
+        die "the pane never showed the shell" if !$shown;
+        open(my $seen, '>', $receipt) or die "receipt: $!";
+        close($seen) or die "receipt: $!";
+    }
+    close($lock);
+}
+exec {$tmux} $tmux, @ARGV;
+die "exec tmux: $!";
 "#;
 
 const OPENCODE_FAKE_SCRIPT: &str = r#"#!/usr/bin/perl
@@ -567,6 +608,57 @@ impl SessRig {
         flag("trust", trust);
         let code = format!("{}{}{}", u8::from(busy), u8::from(draft), u8::from(trust));
         self.wait_drawn("colead", &code);
+    }
+
+    /// A pair whose colead declared `done` and shows an empty box, in a window
+    /// wide enough for the vendor's whole mode row.
+    fn plant_finished_pair(&self, session: &str) -> String {
+        let pane = self.plant_pair(session);
+        let (ok, out) = self.tmux(&["resize-window", "-t", &pane, "-x", "200", "-y", "50"]);
+        assert!(ok, "{out}");
+        // Drawn again at the new width.
+        self.set_colead_frame(true, false, false);
+        self.set_colead_frame(false, false, false);
+        self.declare_as(session, &pane, &["done", "finished"]);
+        pane
+    }
+
+    /// Start the colead's background shell and wait until its pane shows it.
+    fn start_colead_shell(&self, pane: &str) {
+        std::fs::write(self.frames.join("colead.shell"), b"1").expect("set shell flag");
+        self.wait_drawn("colead", "000s");
+        let deadline = Instant::now() + PANE_WAIT;
+        loop {
+            let (_, screen) = self.tmux(&["capture-pane", "-p", "-t", pane]);
+            if screen.contains(SHELL_CELL) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no shell cell:\n{screen}");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// Put [`SHELL_UNDER_LOCK_TMUX`] first on the launch's PATH. Returns the
+    /// receipt it leaves once the shell started under the lifecycle lock.
+    fn start_shell_under_lock(&self, session: &str, pane: &str) -> PathBuf {
+        let real = ae::doctor::resolve_on_path("tmux").expect("real tmux");
+        let lock = self
+            .state
+            .join("sessions")
+            .join(format!(".lifecycle.{session}.lock"));
+        let wrapper = self.bin.join("tmux");
+        let body = SHELL_UNDER_LOCK_TMUX
+            .replace("__TMUX__", &real.display().to_string())
+            .replace("__FRAMES__", &self.frames.display().to_string())
+            .replace("__LOCK__", &lock.display().to_string())
+            .replace("__SOCK__", &self.sock.display().to_string())
+            .replace("__PANE__", pane)
+            .replace("__CELL__", SHELL_CELL);
+        std::fs::write(&wrapper, body).expect("write tmux wrapper");
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
+            .expect("executable wrapper");
+        super::warm::script(&wrapper);
+        self.frames.join("shell-under-lock")
     }
 
     fn plant_pair(&self, session: &str) -> String {
@@ -1839,6 +1931,54 @@ fn drop_outside_idle_off_diagonals_and_y_bypass_on_live_fixture() {
     assert_eq!(code, Some(0), "{out}\n{err}");
     assert!(!busy_rig.pane_alive(&b_pane));
     assert!(!busy_rig.meta("dropbusyy").contains("seat.worker.0="));
+}
+
+#[test]
+fn drop_outside_refuses_a_finished_colead_whose_background_shell_runs() {
+    let rig = SessRig::new("drop-shell");
+    let pane = rig.plant_finished_pair("dropshell");
+    rig.start_colead_shell(&pane);
+    let (meta, events) = (rig.meta("dropshell"), rig.events_raw("dropshell"));
+
+    let (code, out, err) = rig.run(&["dropshell", "--solo", "--no-attach"]);
+    assert_ne!(code, Some(0), "dropped a running shell: {out}\n{err}");
+    assert!(err.contains("background work"), "{err}");
+    assert!(err.contains("-y"), "{err}");
+    assert!(err.contains("Nothing was dropped."), "{err}");
+    assert!(rig.pane_alive(&pane));
+    assert_eq!(rig.meta("dropshell"), meta);
+    assert_eq!(rig.events_raw("dropshell"), events);
+}
+
+#[test]
+fn drop_outside_with_y_takes_a_finished_colead_whose_background_shell_runs() {
+    let rig = SessRig::new("drop-shell-y");
+    let pane = rig.plant_finished_pair("dropshelly");
+    rig.start_colead_shell(&pane);
+
+    let (code, out, err) = rig.run(&["dropshelly", "--solo", "-y", "--no-attach"]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert!(!rig.pane_alive(&pane));
+    assert!(!rig.meta("dropshelly").contains("seat.worker.0="));
+}
+
+#[test]
+fn drop_outside_stops_when_a_background_shell_starts_after_the_first_check() {
+    let rig = SessRig::new("drop-shell-late");
+    let pane = rig.plant_finished_pair("dropshelllate");
+    let (meta, events) = (rig.meta("dropshelllate"), rig.events_raw("dropshelllate"));
+    let receipt = rig.start_shell_under_lock("dropshelllate", &pane);
+
+    let (code, out, err) = rig.run(&["dropshelllate", "--solo", "--no-attach"]);
+    // The receipt proves that the first check passed: only a launch whose drop
+    // was agreed takes the lock and calls tmux under it.
+    assert!(receipt.exists(), "no call under the lock: {out}\n{err}");
+    assert_ne!(code, Some(0), "dropped a running shell: {out}\n{err}");
+    assert!(err.contains("background work"), "{err}");
+    assert!(err.contains("Nothing was dropped."), "{err}");
+    assert!(rig.pane_alive(&pane));
+    assert_eq!(rig.meta("dropshelllate"), meta);
+    assert_eq!(rig.events_raw("dropshelllate"), events);
 }
 
 #[test]
