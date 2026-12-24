@@ -82,6 +82,23 @@ impl Proof {
         &self.episode
     }
 
+    /// A proof that names only `episode`, for tests of the journal rows a
+    /// start's reference keys.
+    #[cfg(test)]
+    pub(crate) fn sample(episode: &str) -> Self {
+        Self {
+            name: String::new(),
+            episode: episode.to_owned(),
+            pid: 0,
+            folder: PathBuf::new(),
+            folderless: false,
+            kind: Kind::Trust,
+            variant: TrustVariant::Plain,
+            block: String::new(),
+            wrapped: None,
+        }
+    }
+
     /// Whether `sighting` is the block this proof was made for: the same
     /// variant, a folder drawn the same way (or no folder row, as before) and,
     /// for a settings block, the same raw warning text.

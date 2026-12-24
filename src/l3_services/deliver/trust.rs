@@ -637,4 +637,62 @@ mod tests {
             "the move named no launch or store"
         );
     }
+
+    /// Every copy row and the reservation carry the start's own reference:
+    /// only a reservation of that same start spends it, and neither a key row
+    /// of the start nor another start's reservation does.
+    #[test]
+    fn copy_rows_and_the_reservation_carry_the_start_reference() {
+        let dir = std::path::PathBuf::from(format!(
+            "/tmp/ae-trust-copy-reference-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let server = crate::inventory::ServerId::Ambient;
+        let seat = super::CopySeat {
+            dir: &dir,
+            server: &server,
+            session: "s",
+            pane: "%0",
+            agent: "lead",
+            slot: "main",
+            tool: "claude",
+            actor: "watchdog",
+            from: "claude",
+            to: "claude-mic",
+            conversation: "c1",
+            launch: "g1",
+            store: "/s",
+        };
+        let bound = |episode: &str| super::Bound {
+            proof: crate::autotrust::Proof::sample(episode),
+            pane_pid: 1,
+            session_id: "u-1".to_owned(),
+        };
+        let (start, other) = (bound("main:g1:7"), bound("main:g0:6"));
+        assert_eq!(start.episode(), "main:g1:7");
+        super::copy_row(&seat, &start, super::COPY_KEY, "Down sent").expect("key row");
+        assert_eq!(super::reserve_copy(&seat, &other), Ok(()));
+        assert_eq!(super::reserve_copy(&seat, &start), Ok(()));
+        assert_eq!(
+            super::reserve_copy(&seat, &start),
+            Err("this start already spent its answer".to_owned())
+        );
+        let source = crate::store::open(&dir).events_source().complete();
+        let events = crate::autotrust::ledger(source).expect("journal");
+        let rows: Vec<_> = events
+            .iter()
+            .map(|event| (event.action.as_str(), event.reference.as_deref()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (super::COPY_KEY, Some("main:g1:7")),
+                (super::COPY_RESERVED, Some("main:g0:6")),
+                (super::COPY_RESERVED, Some("main:g1:7")),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
