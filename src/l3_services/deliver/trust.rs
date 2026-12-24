@@ -614,7 +614,7 @@ fn answer_confirm(
 /// Prove the start unchanged, re-check client input, press `key`, and journal
 /// it before anything else.
 fn copy_key(seat: &CopySeat<'_>, start: &Bound, key: Key) -> Result<(), String> {
-    witnessed(seat)?;
+    witnessed(seat).or_else(|why| same_start(seat, start).and(Err(why)))?;
     same_start(seat, start)?;
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return Err(why);
