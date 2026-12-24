@@ -302,7 +302,11 @@ A seat whose screen ae cannot read opens a dialog-stuck episode in its own journ
 (`dialog-stuck`, [events](../internals/events.md#actions)), and the change pulse names each open
 episode of another session first, once per episode, as
 `dialog: <session>:<agent> pane <pane> profile <profile> cause <cause> frame <frame> episode <id> — inspect: ae @<session> peek <agent>; hand it to the owner`.
-A page shows at most its line cap of them, and the rest stay owed to the next pulse. ae sends
+A page shows at most its line cap of them, and the rest stay owed to the next pulse. On a Claude
+seat whose checked screen the delivery grammar proves to draw its live composer, whole or clipped
+by a long draft (`deliver::region::composer_drawn`, `clipped`), busy or not, the streak of unknown
+readings and the declared bound open nothing, and that proof closes an open episode of those two
+causes on the same start (`recovered`). A refusal cause still opens there and stands. ae sends
 no key to that pane and has no answer route for it yet. The orchestrator reads the DIALOG STUCK rule in the
 `OPERATING RULES` section of its launch text (`src/l3_services/render.rs`): inspect the seat
 with `peek`, hand it to the owner, never type or press anything in its pane. The orchestrator seat cannot hear its
