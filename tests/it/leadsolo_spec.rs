@@ -1974,6 +1974,7 @@ fn drop_outside_stops_when_a_background_shell_starts_after_the_first_check() {
     // was agreed takes the lock and calls tmux under it.
     assert!(receipt.exists(), "no call under the lock: {out}\n{err}");
     assert_ne!(code, Some(0), "dropped a running shell: {out}\n{err}");
+    assert!(err.contains("no longer proven idle"), "{err}");
     assert!(err.contains("background work"), "{err}");
     assert!(err.contains("Nothing was dropped."), "{err}");
     assert!(rig.pane_alive(&pane));
