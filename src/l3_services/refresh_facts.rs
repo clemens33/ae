@@ -724,15 +724,13 @@ fn claude_status(row: &str) -> bool {
 }
 
 /// Whether `rows` are Codex's status line: the model, the directory, at most
-/// one branch and its two measured counts. A narrow pane wraps it after a `/`
-/// or a `-` of the directory, beside a `·` or at a space of a count (measured
-/// 2026-12-22, 0.179.0, and 2026-12-23, 0.179.0 and 0.180.0), so a row that
-/// joins anywhere else is another one.
+/// one branch and its two measured counts. A narrow pane wraps it beside a `·`,
+/// at a space of a count, after a `/` or a `-` of the directory (measured
+/// 2026-12-22, 0.179.0, and 2026-12-23, 0.179.0 and 0.180.0) and after a `-` of
+/// the branch (measured 2026-12-24). A wrap after a `-` of the model or a `/` of
+/// the branch is assumed, not measured. A row that joins anywhere else is
+/// another one: no count holds either sign, so none is left there.
 fn codex_status(rows: &[&str]) -> bool {
-    let in_path = |line: &str| {
-        line.split_once(" · ")
-            .is_some_and(|(_, dir)| dir.starts_with(['~', '/']) && !dir.contains(" · "))
-    };
     let context = |part: &str| percent(part, "Context ", "% used");
     let weekly = |part: &str| percent(part, "weekly ", "% left");
     let in_count = |line: &str, row: &str| {
@@ -743,7 +741,7 @@ fn codex_status(rows: &[&str]) -> bool {
     };
     let mut line = String::new();
     for row in rows {
-        let joins = line.is_empty() || line.ends_with('/') || line.ends_with('-') && in_path(&line);
+        let joins = line.is_empty() || line.ends_with(['/', '-']);
         if line.ends_with('·') || !line.is_empty() && row.starts_with('·') || in_count(&line, row)
         {
             line.push(' ');
