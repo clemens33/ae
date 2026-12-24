@@ -8111,6 +8111,7 @@ mod tests {
             "ae-quota-feed 1\nscope /k/.claude.json\nreceived 999\nwindow session 1 4070908800\n";
         let foreign = good.replace("/k/", "/other/");
         let mut budget = Budget::new();
+        let allowance = super::FEED_CAP + 1;
         let len = |text: &str| u64::try_from(text.len()).unwrap_or(u64::MAX);
         let (cut, broken) = (Err(Status::Truncated), Err(Status::ReadError));
         assert_eq!(charged(Some(b"damaged"), &mut budget), (broken, 7));
@@ -8124,16 +8125,19 @@ mod tests {
         );
         // The capped read takes one byte past the cap to see an oversized
         // record, so that byte is charged too, however long the file is.
-        assert_eq!(charged(Some(&[b'x'; 4096]), &mut budget), (broken, 1025));
+        assert_eq!(
+            charged(Some(&[b'x'; 2 * super::feed::RECORD_MAX]), &mut budget),
+            (broken, allowance)
+        );
         assert_eq!(charged(None, &mut budget), (Ok(0), 0));
-        budget.bytes_left = 1025;
+        budget.bytes_left = allowance;
         assert_eq!(
             charged(Some(good.as_bytes()), &mut budget),
             (Ok(1), len(good))
         );
-        budget.bytes_left = 1024;
+        budget.bytes_left = allowance - 1;
         assert_eq!(charged(Some(good.as_bytes()), &mut budget), (cut, 0));
-        budget.bytes_left = 1025;
+        budget.bytes_left = allowance;
         budget.max_elapsed = std::time::Duration::ZERO;
         assert_eq!(charged(Some(good.as_bytes()), &mut budget).0, cut);
         let _ = std::fs::remove_dir_all(&root);
