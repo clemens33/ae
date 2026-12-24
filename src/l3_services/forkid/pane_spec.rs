@@ -169,9 +169,10 @@ fn a_live_pane_moves_to_the_copy_its_own_tool_names() {
         (seat.settle(), seat.opened()),
         (Verdict::Same, Opened::Expected)
     );
-    assert!(!differs(&seat.home, seat.process.pid, OLD));
+    assert_eq!(differs(&seat.home, seat.process.pid, OLD), None);
     seat.works_in(NEW);
-    assert!(differs(&seat.home, seat.process.pid, OLD));
+    let other = differs(&seat.home, seat.process.pid, OLD);
+    assert_eq!(other.as_deref(), Some(NEW));
     assert!(seat.records(OLD));
     assert_eq!(seat.opened(), Opened::Copied(NEW.to_owned()));
     assert!(seat.records(NEW));
@@ -260,7 +261,7 @@ fn only_plain_bounded_files_are_read() {
     std::fs::rename(seat.record(), &aside).expect("aside");
     std::os::unix::fs::symlink(&aside, seat.record()).expect("a link");
     assert_eq!(world.record(pid), None, "a linked record");
-    assert!(!differs(&seat.home, pid, OLD));
+    assert_eq!(differs(&seat.home, pid, OLD), None);
     std::fs::remove_file(seat.record()).expect("the link");
     let cap = usize::try_from(RECORD_CAP).expect("a size");
     std::fs::write(seat.record(), vec![b' '; cap]).expect("at the cap");
