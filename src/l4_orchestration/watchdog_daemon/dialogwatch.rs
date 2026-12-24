@@ -3,7 +3,7 @@
 //!
 //! Every session's own watchdog samples its own seats ([`Cycle::dialog_seat`])
 //! and keeps the episode in its own journal ([`crate::dialog`]): it opens
-//! after three consecutive unknown readings of one start of a modelled tool,
+//! after three consecutive unknown readings of one start of a Claude seat,
 //! on a dispatched or automatic reseat refused for that unknown frame, past
 //! the seat's declared bound, or on the first reading when the orchestrator's
 //! own queued self-reseat is held on it. Where the checked screen of a Claude
@@ -190,10 +190,10 @@ fn start_of(token: &str) -> Option<Start> {
     })
 }
 
-/// Whether the tool draws a frame a grammar models: only such a tool's
-/// unknown readings count toward the streak.
+/// Whether the tool's unknown readings count toward the streak: the adapter
+/// table's [`crate::tool::ToolKind::unknown_streak_counts`], Claude only.
 fn modelled(tool: crate::tool::ToolKind) -> bool {
-    tool.input_model() != crate::tool::InputModel::Unmodelled && !tool.limit_screen_scanned()
+    tool.unknown_streak_counts()
 }
 
 /// Whether the checked plain `screen` draws a Claude seat's live composer:
