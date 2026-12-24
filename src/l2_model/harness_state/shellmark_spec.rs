@@ -126,6 +126,9 @@ fn shellmark_claude_idle_row_of_a_narrow_pane_is_no_running_work() {
     // its separator, and the key hint before it is no shell cell.
     let fresh = idle.replace(mode, &format!("{mode} (shift+tab to cycle) ·"));
     assert_eq!(background_work(&fresh, ToolKind::Claude), None);
+    // Derived: a last cell that counts something else is no shell cell.
+    let tasks = idle.replace(mode, &format!("{mode} · 2 tasks"));
+    assert_eq!(background_work(&tasks, ToolKind::Claude), None);
 }
 
 #[test]
@@ -205,6 +208,9 @@ fn shellmark_transcript_draft_and_done_text_are_not_live_markers() {
         "› Ask Codex to do anything",
         &format!("› {}", CODEX_ROW.trim()),
     );
+    // Derived: prose in the place of the measured row. Only a count is a marker.
+    let codex_prose = plain_text(codex!("codex-background-terminal-0.180.0-80x30"))
+        .replace(CODEX_ROW.trim(), "The background terminal has ended.");
     assert_ne!(claude_draft, claude);
     assert_ne!(codex_draft, codex);
     for (tool, frame) in [
@@ -216,6 +222,7 @@ fn shellmark_transcript_draft_and_done_text_are_not_live_markers() {
         (ToolKind::Claude, done_only),
         (ToolKind::Codex, format!("{CODEX_ROW}\n\n{codex}")),
         (ToolKind::Codex, codex_draft),
+        (ToolKind::Codex, codex_prose),
     ] {
         assert_eq!(background_work(&frame, tool), None, "{frame}");
     }
