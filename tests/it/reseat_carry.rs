@@ -1170,7 +1170,22 @@ open(my $input, '>', $receipt) or die;
 close($input);
 open(my $start, '>', "$root/consent-start") or die; print $start "$$\n"; close($start);
 open(my $startmeta, '>:raw', "$root/consent-meta-start") or die; print $startmeta read_raw($meta); close($startmeta);
-paint_consent(join("\n", @rows), 'This session belongs to another account');
+sub paint_start_frame {
+    my ($stage) = @_;
+    if ($stage eq 'splash') {
+        paint_consent('fixture startup splash', 'fixture startup splash');
+    } elsif ($stage eq 'dialog') {
+        paint_consent(join("\n", @rows), 'This session belongs to another account');
+    } elsif ($stage eq 'idle-a' || $stage eq 'idle-b') {
+        my $frame = read_raw("$root/consent-idle");
+        $frame =~ s/\[redacted live transcript\]/fixture $stage/ or die 'startup fixture idle marker';
+        paint_consent($frame, "fixture $stage");
+    } else {
+        die 'startup fixture stage';
+    }
+}
+my $initial = $mode eq 'read-window' ? 'splash' : $mode eq 'steady-idle' ? 'idle-a' : 'dialog';
+paint_start_frame($initial);
 my $pending = '';
 my $answered = 0;
 while (1) {
@@ -1217,6 +1232,11 @@ while (1) {
             }
             substr($pending, 0, 1, '');
         }
+    }
+    if (-e "$root/consent-start-frame") {
+        my $stage = read_raw("$root/consent-start-frame");
+        unlink "$root/consent-start-frame" or die 'startup fixture request';
+        paint_start_frame($stage);
     }
     if (-e "$root/consent-repaint-exit") {
         unlink "$root/consent-repaint-exit";
@@ -1873,7 +1893,7 @@ fn consent2354_navigation_conversation_change_never_reports_success() {
 const COPY_TRACE_TMUX: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
-use Time::HiRes qw(time);
+use Time::HiRes qw(CLOCK_MONOTONIC clock_gettime time);
 my $root = '__ROOT__'; my $pane = '__PANE__'; my $real = '__TMUX__';
 my $glyph = "\xe2\x9d\xaf";
 sub read_raw { open(my $f, '<:raw', $_[0]) or return ''; local $/; return <$f> // ''; }
@@ -1883,12 +1903,62 @@ sub capture {
     binmode($p, ':raw'); local $/; my $got = <$p> // '';
     close($p) or exit 1; return $got;
 }
+# Only the dialog has a time gate. The other frames follow the reads, so
+# a slow runner cannot skip the splash or either of the two idle composers.
+sub startup_capture {
+    my @seen = read_raw("$root/copy-trace") =~ /^startup read ([-a-z]+)$/mg;
+    my $first = "$root/consent-first-read";
+    my $stage = 'idle-a';
+    if (-e "$root/copy-read-window") {
+        my $elapsed = @seen ? clock_gettime(CLOCK_MONOTONIC) - read_raw($first) : 0;
+        $stage = @seen < 2 ? 'splash'
+            : @seen == 2 ? 'idle-a'
+            : @seen == 3 || $elapsed < 0.5 ? 'idle-b'
+            : 'dialog';
+        if (@seen && $stage ne $seen[-1]) {
+            my $request = "$root/consent-start-frame";
+            open(my $next, '>', "$request.tmp") or die 'startup fixture stage request';
+            print $next $stage;
+            close($next) or die 'startup fixture stage request';
+            rename("$request.tmp", $request) or die 'startup fixture publish stage';
+        }
+    }
+    my %witness = (
+        'splash' => 'fixture startup splash',
+        'idle-a' => 'fixture idle-a',
+        'idle-b' => 'fixture idle-b',
+        'dialog' => 'This session belongs to another account',
+    );
+    my $deadline = clock_gettime(CLOCK_MONOTONIC) + 10;
+    my $frame = capture();
+    while (index($frame, $witness{$stage}) < 0 && clock_gettime(CLOCK_MONOTONIC) < $deadline) {
+        select undef, undef, undef, 0.01;
+        $frame = capture();
+    }
+    if (index($frame, $witness{$stage}) < 0) {
+        append("startup fixture: $stage was not drawn");
+        die "startup fixture: $stage was not drawn";
+    }
+    if (!@seen) {
+        open(my $stamp, '>', $first) or die 'startup fixture first read';
+        print $stamp clock_gettime(CLOCK_MONOTONIC);
+        close($stamp) or die 'startup fixture first read';
+    }
+    append("startup read $stage");
+    print $frame;
+    exit 0;
+}
 my $owned = grep { $_ eq "$root/sock" } @ARGV;
 my $ours = $owned && (grep { $_ eq $pane } @ARGV);
 if ($owned && -e "$root/consent-received" && -e "$root/copy-client-input" && (grep { $_ eq 'list-clients' } @ARGV)) {
     append('recent human input');
     print '/dev/fixture-input | __SESSION__ | ', $pane, ' | ', int(time()), "\n";
     exit 0;
+}
+if ($ours && (-e "$root/copy-read-window" || -e "$root/copy-steady-idle")
+    && (grep { $_ eq 'capture-pane' } @ARGV) && (grep { $_ eq '-e' } @ARGV)
+    && !(grep { $_ eq '-40' } @ARGV)) {
+    startup_capture();
 }
 if ($ours && -e "$root/consent-received" && (grep { $_ eq 'capture-pane' } @ARGV) && !(grep { $_ eq '-40' } @ARGV)) {
     my $frame = capture();
@@ -1973,6 +2043,37 @@ fn copy_trace_reseat(rig: &Rig, pane: &str, mode: &str) -> (Option<i32>, String,
         String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+#[test]
+fn consent2354_waits_for_a_dialog_until_the_composer_is_steady() {
+    for mode in ["read-window", "steady-idle"] {
+        let rig = Rig::new(mode);
+        let pane = dead_seat(&rig);
+        consent_clients(&rig, "", false);
+        let receipt = consent_on_resume_frame(&rig, CONSENT2354, mode);
+        let result = copy_trace_reseat(&rig, &pane, mode);
+        let trace = std::fs::read_to_string(rig.scratch.join("copy-trace"))
+            .unwrap_or_else(|why| panic!("startup fixture capture trace: {why}; {result:?}"));
+        assert!(!trace.contains("startup fixture:"), "{trace}");
+        let frames: Vec<_> = trace
+            .lines()
+            .filter_map(|row| row.strip_prefix("startup read "))
+            .collect();
+        if mode == "read-window" {
+            assert_copy_held(&rig, &pane, &receipt, &result);
+            assert_consent_receipt_empty(&receipt);
+            assert_eq!(frames, ["splash", "splash", "idle-a", "idle-b", "dialog"]);
+        } else {
+            assert_eq!(result.0, Some(0), "{result:?}");
+            assert!(result.1.contains("carried conversation"), "{result:?}");
+            assert_eq!(
+                frames,
+                ["idle-a", "idle-a"],
+                "the steady composer ended the read"
+            );
+        }
+    }
 }
 
 #[test]
