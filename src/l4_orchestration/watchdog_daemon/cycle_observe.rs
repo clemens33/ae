@@ -1627,8 +1627,6 @@ mod tests {
         let mut agents = Vec::new();
         for (slot, name, alive) in [("main", "lead", true), ("worker.0", "colead", false)] {
             meta = format!("{meta}seat.{slot}={name}\nprofile.{slot}=p\nagent_bin.{slot}=claude\n");
-            let due = Due::seen(None, id, name, Class::Stale, 1).render();
-            std::fs::write(files::due_path(&dir, slot), due).expect("an old debt");
             agents.push(AgentEntry {
                 name: name.to_owned(),
                 alive: Some(alive),
@@ -1636,10 +1634,17 @@ mod tests {
             });
         }
         std::fs::write(dir.join("meta"), meta).expect("a meta");
-        for (session, way) in [
-            ("work", "ae work --resume"),
-            ("orchestrator", "rename the session first"),
+        // `ae refresh` takes a stale seat of either session, and no unknown one.
+        for (session, class, way) in [
+            ("work", Class::Stale, "ae refresh work lead"),
+            ("orchestrator", Class::Stale, "ae refresh orchestrator lead"),
+            ("work", Class::Unknown, "ae work --resume"),
+            ("orchestrator", Class::Unknown, "rename the session first"),
         ] {
+            for (slot, name) in [("main", "lead"), ("worker.0", "colead")] {
+                let due = Due::seen(None, id, name, class, 1).render();
+                std::fs::write(files::due_path(&dir, slot), due).expect("an old debt");
+            }
             let mut entry = SessionEntry::new(session, Status::Running);
             entry.agents.clone_from(&agents);
             let told = super::told_debts(&entry, &dir, 10_000);

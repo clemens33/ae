@@ -4645,8 +4645,9 @@ mod tests {
 
     /// The Instructions tab prints one block per audience, so the section a
     /// seat reads is split by audience: rule 1 under every seat, rule 2 under
-    /// the lead pair and under the orchestrator, none under workers, and the
-    /// generic core and cards stay as they were.
+    /// the lead pair and under the orchestrator, the refresh rule under the
+    /// orchestrator alone, none under workers, and the generic core and cards
+    /// stay as they were.
     #[test]
     fn the_tab_carries_the_operating_rules_of_each_audience() {
         let (record, meta) = orchestrator_record("op-tab");
@@ -4655,18 +4656,20 @@ mod tests {
             .iter()
             .map(|rule| (rule.audience, rule.operating.as_str()))
             .collect();
+        let orchestrator = format!("{TEAMS} {REFRESH}");
         assert_eq!(
             table,
             [
                 (Audience::Every, BRIDGED),
                 (Audience::Workers, ""),
                 (Audience::LeadPair, TEAMS),
-                (Audience::Orchestrator, TEAMS),
+                (Audience::Orchestrator, orchestrator.as_str()),
             ]
         );
         for rule in &rules {
             assert!(!rule.text.contains("BRIDGED CHATS"), "{}", rule.text);
             assert!(!rule.text.contains("ae teams resolve"), "{}", rule.text);
+            assert!(!rule.text.contains("ae refresh"), "{}", rule.text);
         }
     }
 }
