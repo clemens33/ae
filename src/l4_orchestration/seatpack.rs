@@ -1225,10 +1225,10 @@ fn request_texts(summary: String, stored: Option<&StoredBody>) -> [String; 3] {
         }
         Some(StoredBody::Text(path, whole)) if !neutralise(whole).trim().is_empty() => {
             let size = whole.len().to_string();
-            let full: String = neutralise(whole.trim_end_matches('\n'))
-                .split('\n')
-                .map(|line| format!("    {line}\n"))
-                .collect();
+            let mut full = String::new();
+            for line in neutralise(whole.trim_end_matches('\n')).split('\n') {
+                let _ = writeln!(full, "    {line}");
+            }
             let bare = note("is not shown here", size.clone(), path);
             // A text no longer than the line that would stand for it always
             // stays, so no upgrade later gives room back to a budget already

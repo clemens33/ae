@@ -32,8 +32,9 @@ pub(crate) fn is_assignment(word: &str) -> bool {
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// `text` as one shell word: itself when a shell reads every byte literally,
-/// else [`shell_quote`]d.
+/// A path or a session name as one shell word: itself when it holds only bytes a
+/// shell reads as written inside such a word, else [`shell_quote`]d. Not for
+/// other text: a leading `=` (zsh) or a `name=value` shape stays unquoted.
 #[must_use]
 pub fn shell_word(text: &str) -> String {
     let literal = |byte: u8| byte.is_ascii_alphanumeric() || b"_-./+=:,@%".contains(&byte);
