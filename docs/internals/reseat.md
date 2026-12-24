@@ -190,8 +190,10 @@ Then, under `.lifecycle.<session>.lock`:
    Claude and Codex mark running background work themselves, and one reader
    (`harness_state::background_work`) names it from one place per tool: the
    `N shell` or `N shells` cell of Claude's mode row, and the `N background
-   terminal(s) running` row directly over Codex's box. The words in a done row, the
-   transcript or a draft decide nothing. The marker is asked after the Busy checks,
+   terminal(s) running` row directly over Codex's box. A cut Claude shell cell
+   also counts at the end of the row, even if only the separator `·` follows
+   the mode. The words in a done row, the transcript or a draft decide nothing.
+   The marker is asked after the Busy checks,
    so a busy seat with `1 shell` is refused as `busy`, and only under a policy that
    lets an idle or a quiet frame stop: `StopPolicy::Limit` keeps its own refusal.
    There a marker on EITHER reading refuses the stop as `background-task`, names
