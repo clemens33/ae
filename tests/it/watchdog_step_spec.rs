@@ -486,7 +486,7 @@ const _: fn(&Path, &str) -> Stepper = Stepper::new;
 // P1 dialog notice: the daemon observes real fake tool processes on its private
 // socket. The fake codex screen is deliberately outside every frame grammar.
 const DIALOG_SESSION: &str = "d1410a00-1111-4111-8111-111111111111";
-const DIALOG_CODEX: &str = "d1410a01-1111-4111-8111-111111111111";
+const DIALOG_SCOUT: &str = "d1410a01-1111-4111-8111-111111111111";
 const DIALOG_AGY: &str = "d1410a02-1111-4111-8111-111111111111";
 const DIALOG_CLAUDE: &str = "d1410a03-1111-4111-8111-111111111111";
 // sha256 of the entire nonblank visible frame, "fake agent is starting".
@@ -495,7 +495,7 @@ const DIALOG_HASH: &str = "c7264603b2c91c7091086d3191f1bbf1fb3dcd61d63fa2b042828
 fn dialog_rig(tag: &str) -> Rig {
     let rig = fixture(tag);
     let meta = format!(
-        "{}session_id={DIALOG_SESSION}\nlaunch_id.spawned.0={DIALOG_CODEX}\n\
+        "{}session_id={DIALOG_SESSION}\nlaunch_id.spawned.0={DIALOG_SCOUT}\n\
          launch_id.spawned.1={DIALOG_AGY}\nlaunch_id.spawned.2={DIALOG_CLAUDE}\n",
         rig.meta()
     );
@@ -521,6 +521,44 @@ fn dialog_rows(rig: &Rig, action: &str) -> Vec<ae::events::Event> {
         .collect()
 }
 
+fn dialog_unreadable_claude(rig: &Rig) {
+    // Replay the opaque startup frame with Claude so this control still
+    // uses an eligible streak and the same independent frame hash.
+    fs::copy(rig.scratch.join("codex.pl"), rig.scratch.join("claude.pl"))
+        .expect("opaque Claude fixture frame");
+}
+
+fn dialog_role_main(rig: &Rig, tool: &str) {
+    let overlay = rig.scratch.join("orchestrator.config");
+    fs::write(&overlay, "[workspace]\nquota = off\n").expect("seat overlay");
+    let meta = rig
+        .meta()
+        .replace(
+            "profile.main=fake-opencode",
+            &format!("profile.main=fake-{tool}"),
+        )
+        .replace("agent_bin.main=opencode", &format!("agent_bin.main={tool}"));
+    fs::write(
+        rig.dir.join("meta"),
+        format!(
+            "{meta}meta_agent=true\nlocal_config={}\nlaunch_id.main={DIALOG_SCOUT}\n",
+            overlay.display()
+        ),
+    )
+    .expect("proved role, not the literal session name");
+}
+
+fn dialog_owner_rows(rig: &Rig) -> Vec<ae::events::Event> {
+    dialog_rows(rig, "chat")
+        .into_iter()
+        .filter(|row| {
+            row.summary
+                .as_deref()
+                .is_some_and(|text| text.starts_with("dialog stuck: "))
+        })
+        .collect()
+}
+
 fn check_dialog_open(rig: &Rig, pane: &str, pid: u32) -> String {
     let rows = dialog_rows(rig, "dialog-stuck");
     let [row] = rows.as_slice() else {
@@ -535,9 +573,9 @@ fn check_dialog_open(rig: &Rig, pane: &str, pid: u32) -> String {
     let summary = row.summary.as_deref().expect("metadata-only summary");
     for member in [
         "cause=unknown-3".to_owned(),
-        format!("start=spawned.0:{DIALOG_CODEX}:{pid}"),
+        format!("start=spawned.0:{DIALOG_SCOUT}:{pid}"),
         format!("frame={DIALOG_HASH}"),
-        "profile=fake-codex".to_owned(),
+        "profile=fake-claude".to_owned(),
     ] {
         assert!(
             summary.split_whitespace().any(|word| word == member),
@@ -559,7 +597,6 @@ fn dialoganswer_three_unknown_observations_open_one_episode_and_restart_keeps_it
     use ae::tool::ToolKind;
 
     let rig = dialog_rig("dialogstreak");
-    let pane = rig.seat("spawned.0", "scout", "codex");
     let agy = rig.seat("spawned.1", "blind", "agy");
     super::autoreseat::prepare_limitstop_playback(
         &rig,
@@ -567,12 +604,16 @@ fn dialoganswer_three_unknown_observations_open_one_episode_and_restart_keeps_it
         include_str!("../fixtures/claude-limit-menu/claude-limit-menu-39col.txt"),
     );
     let claude = rig.seat("spawned.2", "known", "claude");
-    let pid = rig.tool_pid(&pane, "codex").expect("live modelled tool");
+    // The limit playback is already running. A separate Claude start now
+    // uses the same opaque startup frame that the Codex fake supplied.
+    dialog_unreadable_claude(&rig);
+    let pane = rig.seat("spawned.0", "scout", "claude");
+    let pid = rig.tool_pid(&pane, "claude").expect("live modelled tool");
     assert!(rig.tool_pid(&agy, "agy").is_some());
     assert!(rig.tool_pid(&claude, "claude").is_some());
     assert_eq!(rig.capture(&pane).trim(), "fake agent is starting");
     assert_eq!(
-        classify(&rig.capture(&pane), ToolKind::Codex),
+        classify(&rig.capture(&pane), ToolKind::Claude),
         HarnessState::Unknown
     );
     assert_eq!(
@@ -617,8 +658,9 @@ fn dialoganswer_three_unknown_observations_open_one_episode_and_restart_keeps_it
 #[test]
 fn dialoganswer_a_new_tool_start_does_not_inherit_the_old_unknown_streak() {
     let rig = dialog_rig("dialognewstart");
-    let pane = rig.seat("spawned.0", "scout", "codex");
-    let first = rig.tool_pid(&pane, "codex").expect("first start");
+    dialog_unreadable_claude(&rig);
+    let pane = rig.seat("spawned.0", "scout", "claude");
+    let first = rig.tool_pid(&pane, "claude").expect("first start");
     let mut daemon = Daemon::start(&rig, "dialognew");
     let mut stepper = Stepper::new(&rig.sock, "dialognew");
     stepper.ready();
@@ -633,8 +675,8 @@ fn dialoganswer_a_new_tool_start_does_not_inherit_the_old_unknown_streak() {
         dialog_rows(&rig, "dialog-stuck").is_empty(),
         "no running tool"
     );
-    rig.start(&pane, "spawned.0", "codex");
-    let second = rig.tool_pid(&pane, "codex").expect("successor start");
+    rig.start(&pane, "spawned.0", "claude");
+    let second = rig.tool_pid(&pane, "claude").expect("successor start");
     assert_ne!(first, second);
     stepper.step();
     assert!(
@@ -654,32 +696,11 @@ fn dialoganswer_a_new_tool_start_does_not_inherit_the_old_unknown_streak() {
 #[test]
 fn dialoganswer_proved_role_main_notices_owner_once_and_reopens_on_new_start() {
     let rig = dialog_rig("dialogowner");
-    let overlay = rig.scratch.join("orchestrator.config");
-    fs::write(&overlay, "[workspace]\nquota = off\n").expect("seat overlay");
-    let meta = rig
-        .meta()
-        .replace("profile.main=fake-opencode", "profile.main=fake-codex")
-        .replace("agent_bin.main=opencode", "agent_bin.main=codex");
-    fs::write(
-        rig.dir.join("meta"),
-        format!(
-            "{meta}meta_agent=true\nlocal_config={}\nlaunch_id.main={DIALOG_CODEX}\n",
-            overlay.display()
-        ),
-    )
-    .expect("proved role, not the literal session name");
-    rig.start(&rig.main_pane, "main", "codex");
+    dialog_role_main(&rig, "claude");
+    dialog_unreadable_claude(&rig);
+    rig.start(&rig.main_pane, "main", "claude");
     assert_eq!(rig.capture(&rig.main_pane).trim(), "fake agent is starting");
-    let owner_rows = || {
-        dialog_rows(&rig, "chat")
-            .into_iter()
-            .filter(|row| {
-                row.summary
-                    .as_deref()
-                    .is_some_and(|text| text.starts_with("dialog stuck: "))
-            })
-            .collect::<Vec<_>>()
-    };
+    let owner_rows = || dialog_owner_rows(&rig);
     let mut daemon = Daemon::start(&rig, "dialogowner1");
     let mut steps = Stepper::new(&rig.sock, "dialogowner1");
     steps.ready();
@@ -690,7 +711,7 @@ fn dialoganswer_proved_role_main_notices_owner_once_and_reopens_on_new_start() {
     assert_eq!(opened.len(), 1);
     let episode = opened[0].reference.as_deref().expect("episode");
     let text = format!(
-        "dialog stuck: {} lead pane {} profile fake-codex cause unknown-3 frame {DIALOG_HASH} episode {episode} — no orchestrator can answer it; inspect: ae @{} peek lead; never type in that pane",
+        "dialog stuck: {} lead pane {} profile fake-claude cause unknown-3 frame {DIALOG_HASH} episode {episode} — no orchestrator can answer it; inspect: ae @{} peek lead; never type in that pane",
         rig.session, rig.main_pane, rig.session
     );
     let rows = owner_rows();
@@ -711,7 +732,7 @@ fn dialoganswer_proved_role_main_notices_owner_once_and_reopens_on_new_start() {
     assert_eq!(owner_rows().len(), 1, "restart preserves receipt");
     rig.kill_tools(&rig.main_pane);
     steps.step();
-    rig.start(&rig.main_pane, "main", "codex");
+    rig.start(&rig.main_pane, "main", "claude");
     steps.steps(5);
     let rows = owner_rows();
     assert_eq!(rows.len(), 2, "new episode is told again");
@@ -729,16 +750,18 @@ fn dialoganswer_watchdog_clears_the_open_episode_on_recovery_or_a_new_start() {
         if why == "recovered" {
             super::autoreseat::prepare_limitstop_playback(
                 &rig,
-                "codex",
+                "claude",
                 "What do you want to do?\nUnrecognized vendor screen\n",
             );
+        } else {
+            dialog_unreadable_claude(&rig);
         }
-        let pane = rig.seat("spawned.0", "scout", "codex");
+        let pane = rig.seat("spawned.0", "scout", "claude");
         assert_eq!(
-            classify(&rig.capture(&pane), ToolKind::Codex),
+            classify(&rig.capture(&pane), ToolKind::Claude),
             HarnessState::Unknown
         );
-        let first = rig.tool_pid(&pane, "codex").expect("first start");
+        let first = rig.tool_pid(&pane, "claude").expect("first start");
         let mut daemon = Daemon::start(&rig, "dialogclose");
         let mut steps = Stepper::new(&rig.sock, "dialogclose");
         steps.ready();
@@ -752,14 +775,14 @@ fn dialoganswer_watchdog_clears_the_open_episode_on_recovery_or_a_new_start() {
         if why == "recovered" {
             fs::write(
                 rig.scratch.join("limitstop-before.txt"),
-                include_str!("../fixtures/harness-state/codex-idle-112x20.txt"),
+                include_str!("../fixtures/harness-state/claude-idle-167x40.txt"),
             )
             .expect("draw the known idle frame in the same process");
-            while classify(&rig.capture(&pane), ToolKind::Codex) != HarnessState::Idle {
+            while classify(&rig.capture(&pane), ToolKind::Claude) != HarnessState::Idle {
                 assert!(Instant::now() < deadline, "idle frame was not drawn");
                 std::thread::sleep(Duration::from_millis(50));
             }
-            assert_eq!(rig.tool_pid(&pane, "codex"), Some(first));
+            assert_eq!(rig.tool_pid(&pane, "claude"), Some(first));
         } else {
             rig.kill_tools(&pane);
             steps.step();
@@ -771,13 +794,13 @@ fn dialoganswer_watchdog_clears_the_open_episode_on_recovery_or_a_new_start() {
             // decision: the sampled start change must itself close the old episode.
             let line = format!(
                 "{} {}",
-                ae::launch::shell_quote(&rig.scratch.join("tools/codex").display().to_string()),
-                ae::launch::shell_quote(&rig.scratch.join("codex.pl").display().to_string()),
+                ae::launch::shell_quote(&rig.scratch.join("tools/claude").display().to_string()),
+                ae::launch::shell_quote(&rig.scratch.join("claude.pl").display().to_string()),
             );
             assert!(rig.tmux(&["send-keys", "-t", &pane, &line, "Enter"]).0);
             let deadline = Instant::now() + BOUND;
             loop {
-                if let Some(pid) = rig.tool_pid(&pane, "codex")
+                if let Some(pid) = rig.tool_pid(&pane, "claude")
                     && pid != first
                     && rig.scratch.join(format!("drawn.{pid}")).is_file()
                     && rig.capture(&pane).trim() == "fake agent is starting"
@@ -1073,5 +1096,176 @@ fn dialoganswer_a_scrolled_human_draft_never_opens_an_episode() {
         ),
     ] {
         drawn_claude_never_opens(tag, capture, "bypass permissions on");
+    }
+}
+
+fn dialog_codex_draft(rig: &Rig) -> u32 {
+    use ae::dialog::{Reading, reading};
+    use ae::harness_state::{Release, classify_seat};
+    use ae::tool::ToolKind;
+
+    let frame = include_str!("../fixtures/codex-composer/codex-typed-short-0.174.0-80x30.esc");
+    let marker = "› fix the bug";
+    dialog_role_main(rig, "codex");
+    super::autoreseat::prepare_limitstop_playback(rig, "codex", frame);
+    let playback = rig.scratch.join("codex.pl");
+    let script = fs::read_to_string(&playback).expect("existing playback fixture");
+    fs::write(playback, script.replace("What do you want to do?", marker))
+        .expect("readiness marker in the measured draft");
+    let pane = &rig.main_pane;
+    assert!(
+        rig.tmux(&["resize-window", "-t", pane, "-x", "80", "-y", "30"])
+            .0
+    );
+    rig.start(pane, "main", "codex");
+    assert!(rig.tmux(&["clear-history", "-t", pane]).0);
+    let screen = rig.capture(pane);
+    assert!(
+        screen.contains(marker),
+        "the held Codex draft remains visible"
+    );
+    for release in [Release::Unproven, Release::Current("0.174.0".into())] {
+        let state = classify_seat(&screen, ToolKind::Codex, &release);
+        assert_eq!(
+            reading(Some(&screen), state, "codex"),
+            Reading::Unknown,
+            "SETUP: the healthy draft reads unknown"
+        );
+    }
+    rig.tool_pid(pane, "codex").expect("running Codex")
+}
+
+#[test]
+fn dialoganswer_codex_unknown_draft_opens_no_streak_episode_or_owner_notice() {
+    let rig = dialog_rig("dialogcodexdraft");
+    let pid = dialog_codex_draft(&rig);
+    let screen = rig.capture(&rig.main_pane);
+    let mut daemon = Daemon::start(&rig, "dialog-codex-draft");
+    let mut steps = Stepper::new(&rig.sock, "dialog-codex-draft");
+    steps.ready();
+    steps.steps(4);
+    assert_eq!(rig.tool_pid(&rig.main_pane, "codex"), Some(pid));
+    assert_eq!(rig.capture(&rig.main_pane), screen, "draft stays held");
+    assert!(
+        dialog_rows(&rig, "dialog-stuck").is_empty(),
+        "five unknown Codex draft readings must open no episode"
+    );
+    assert!(dialog_owner_rows(&rig).is_empty(), "no owner notice");
+    assert!(daemon.stop().success());
+}
+
+// Feed the same external journal facts that the real fold already accepts.
+// The stepped watchdog must write the episode and the owner notice itself.
+fn dialog_codex_cause(rig: &Rig, pid: u32, cause: &str) {
+    use ae::json::Value;
+    use std::io::Write as _;
+
+    let declared = "2026-12-22T06:00:00Z";
+    let due = "2026-12-22T06:01:00Z";
+    let target = |ts: &str, action: &str, reference: &str, summary: &str| {
+        Value::obj([
+            ("ts", Value::str(ts)),
+            ("actor", Value::str("watchdog")),
+            ("action", Value::str(action)),
+            ("target", Value::str("lead")),
+            ("target_slot", Value::str("main")),
+            ("target_session", Value::str(&rig.session)),
+            ("target_session_id", Value::str(DIALOG_SESSION)),
+            ("target_pane", Value::str(&rig.main_pane)),
+            ("ref", Value::str(reference)),
+            ("summary", Value::str(summary)),
+        ])
+    };
+    let rows = if cause == "reseat-refused" {
+        [
+            target(
+                declared,
+                "conversation-new",
+                &format!("main:{DIALOG_SCOUT}:{pid} - pending"),
+                "start chose pending",
+            ),
+            target(
+                due,
+                "auto-reseat-held",
+                "attempt-1",
+                "unknown-frame: held: frame unreadable",
+            ),
+        ]
+    } else {
+        [
+            Value::obj([
+                ("ts", Value::str(declared)),
+                ("actor", Value::str("lead")),
+                ("actor_slot", Value::str("main")),
+                ("actor_session", Value::str(&rig.session)),
+                ("actor_session_id", Value::str(DIALOG_SESSION)),
+                ("action", Value::str("state")),
+                ("ref", Value::str("working")),
+                ("quiet_until", Value::str(due)),
+                ("summary", Value::str("test job, see its exit file")),
+            ]),
+            target(due, "quiet-expired", "expired", "the bound expired"),
+        ]
+    };
+    let mut journal = fs::OpenOptions::new()
+        .append(true)
+        .open(rig.dir.join("events.jsonl"))
+        .expect("seat journal");
+    for row in rows {
+        writeln!(journal, "{row}").expect("append fixture row");
+    }
+}
+
+#[test]
+fn dialoganswer_codex_unknown_draft_retains_refusal_and_past_bound() {
+    for cause in ["reseat-refused", "past-bound"] {
+        let rig = dialog_rig(&format!("dialogcodex{cause}"));
+        let pid = dialog_codex_draft(&rig);
+        let screen = rig.capture(&rig.main_pane);
+        let mut daemon = Daemon::start(&rig, "dialog-codex-cause");
+        let mut steps = Stepper::new(&rig.sock, "dialog-codex-cause");
+        steps.ready();
+        assert!(dialog_rows(&rig, "dialog-stuck").is_empty());
+        assert!(dialog_owner_rows(&rig).is_empty());
+        dialog_codex_cause(&rig, pid, cause);
+        steps.step();
+        let opened = dialog_rows(&rig, "dialog-stuck");
+        let [open] = opened.as_slice() else {
+            panic!("a Codex {cause} episode opens on the second reading: {opened:?}");
+        };
+        let expected = format!("cause={cause} start=main:{DIALOG_SCOUT}:{pid} ");
+        assert!(
+            open.summary
+                .as_deref()
+                .is_some_and(|text| text.starts_with(&expected)),
+            "{open:?}"
+        );
+        assert_eq!(open.target_pane.as_deref(), Some(rig.main_pane.as_str()));
+        let notices = dialog_owner_rows(&rig);
+        let [notice] = notices.as_slice() else {
+            panic!("one owner notice for {cause}: {notices:?}");
+        };
+        assert!(open.reference.is_some());
+        assert_eq!(notice.reference, open.reference);
+        assert_eq!(rig.tool_pid(&rig.main_pane, "codex"), Some(pid));
+        assert_eq!(rig.capture(&rig.main_pane), screen, "same held draft");
+        assert!(daemon.stop().success());
+    }
+}
+
+#[test]
+fn dialoganswer_codex_recognized_dialog_readers_still_win() {
+    use ae::dialog::{Reading, reading};
+    use ae::harness_state::{HarnessState, classify};
+    use ae::tool::ToolKind;
+
+    for screen in [
+        include_str!("../fixtures/codex-trust/codex-trust-modal-80x24.txt"),
+        include_str!("../fixtures/dialogseat/codex-0.171.0-login-120x40.txt"),
+        include_str!("../fixtures/codex-warning/startup-80.txt"),
+    ] {
+        let state = classify(screen, ToolKind::Codex);
+        assert_eq!(state, HarnessState::Unknown);
+        assert_eq!(reading(Some(screen), state, "codex"), Reading::Dialog);
     }
 }
