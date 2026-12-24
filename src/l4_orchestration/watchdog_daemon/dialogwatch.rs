@@ -6,11 +6,11 @@
 //! after three consecutive unknown readings of one start of a modelled tool,
 //! on a dispatched or automatic reseat refused for that unknown frame, past
 //! the seat's declared bound, or on the first reading when the orchestrator's
-//! own queued self-reseat is held on it. A Claude seat whose live composer is
-//! drawn waits for input: the streak and the bound never open there, and only
-//! a refusal does. A known frame of the same start closes it (`recovered`), as
-//! a drawn composer closes a streak or bound episode; another start closes it
-//! too (`boundary`).
+//! own queued self-reseat is held on it. Where the checked screen of a Claude
+//! seat proves its live composer drawn or clipped, busy or not, the streak and
+//! the bound never open, and only a refusal does. A known frame of the same
+//! start closes it (`recovered`), as that proof closes a streak or bound
+//! episode; another start closes it too (`boundary`).
 //!
 //! The notice is one per episode. An ordinary seat's episode reaches the
 //! orchestrator through its change pulse. The orchestrator seat itself cannot
