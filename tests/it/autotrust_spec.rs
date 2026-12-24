@@ -4933,6 +4933,66 @@ fn consent_other_lead(rig: &Rig, session: &str) -> PathBuf {
 }
 
 #[test]
+fn orgform_an_ordinary_main_at_consent_tells_the_orchestrator_and_skips_other_leads() {
+    let mut rig = Rig::new("consent-main", "claude", "normal");
+    let project = consent_other_lead(&rig, "project");
+    let orch = consent_other_lead(&rig, "control");
+    let path = rig.root.join("sessions/control/meta");
+    write(&path, format!("{}meta_agent=true\n", text(&path)));
+    rig.repaint(CONSENT_MAX);
+    rig.start_stepped();
+    rig.prompt_cycle_closed();
+    rig.wait_five_cycles();
+    assert_eq!(rig.count("account-consent-notice"), 1);
+    assert_eq!(consent_notice_count(&orch), 1, "the orchestration seat");
+    assert_eq!(consent_notice_count(&project), 0, "an unrelated project");
+    assert!(rig.wire().is_empty());
+    assert!(
+        !rig.events().iter().any(|row| row.action == "chat"
+            && row.target.as_deref().is_none_or(str::is_empty)
+            && row
+                .summary
+                .as_deref()
+                .is_some_and(|s| s.contains(CONSENT_STOP))),
+        "no consent broadcast: {:?}",
+        rig.events()
+    );
+}
+
+#[test]
+fn orgform_a_held_worker_in_the_orchestrator_session_tells_its_own_main() {
+    let mut rig = Rig::new("consent-orch-worker", "claude", "normal");
+    rig.repaint(CONSENT_MAX);
+    let (main, _, _) = consent_notice_recipients(&rig);
+    rig.replace_meta("meta_agent", "true");
+    let project = consent_other_lead(&rig, "project");
+    rig.start_stepped();
+    rig.wait_five_cycles();
+    assert_eq!(rig.count("account-consent-notice"), 1);
+    assert_eq!(
+        consent_notice_count(&main),
+        1,
+        "local main must hear about scout"
+    );
+    assert_eq!(
+        consent_notice_count(&project),
+        0,
+        "no broadcast to another project"
+    );
+    assert!(rig.wire().is_empty());
+    assert!(
+        !rig.events().iter().any(|row| row.action == "chat"
+            && row.target.as_deref().is_none_or(str::is_empty)
+            && row
+                .summary
+                .as_deref()
+                .is_some_and(|s| s.contains(CONSENT_STOP))),
+        "no consent broadcast: {:?}",
+        rig.events()
+    );
+}
+
+#[test]
 fn consent2354_held_orchestrator_tells_each_reachable_lead_and_the_owner_channel_once() {
     let mut rig = Rig::new("copy-orch-notice", "claude", "normal");
     rig.tmux(&[

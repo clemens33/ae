@@ -11141,6 +11141,63 @@ fn demo_cycle<'a>(dir: &'a Path, helper: &'a SendHelper, server: &'a ServerId) -
     }
 }
 
+/// Drive an orchestrator naming without a sweep observation. The reservation
+/// itself is addressed to the seat and does not discharge the owner notice.
+#[test]
+fn orgform_an_orchestrator_without_a_sweep_line_books_one_owner_chat() {
+    let seat = HeldSeat::new("consent-owner", false);
+    let dir = seat.scratch.0.join("sessions/demo");
+    std::fs::create_dir_all(&dir).expect("private session");
+    std::fs::write(
+        dir.join("events.jsonl"),
+        "{\"ts\":\"2026-10-11T00:00:00Z\",\"actor\":\"ae:launch\",\"action\":\"launch\"}\n",
+    )
+    .expect("initial journal");
+    let cycle = demo_cycle(&dir, &seat.helper, &seat.server);
+    let observed = Observation {
+        start: Some("tool-start".to_owned()),
+        human_prompt: Some(crate::watchdog::HumanPrompt {
+            kind: crate::watchdog::DialogKind::AccountSession,
+            question: "This session belongs to another account".to_owned(),
+            ..prompt()
+        }),
+        ..seen()
+    };
+    assert!(observed.sweep.is_none());
+    let on = super::Acting {
+        seen: &observed,
+        ..seat.acting(&[])
+    };
+    let naming = Effect::Emit {
+        action: "human-prompt",
+        summary: "account dialog".to_owned(),
+    };
+    for _ in 0..2 {
+        cycle
+            .apply(&naming, &on, &mut PaneState::default(), &mut Vec::new())
+            .expect("name the held seat");
+    }
+    let rows = read_events(&dir);
+    let actions: Vec<_> = rows
+        .iter()
+        .filter(|row| matches!(row.action.as_str(), "chat" | "account-consent-notice"))
+        .map(|row| row.action.as_str())
+        .collect();
+    assert_eq!(actions, ["account-consent-notice", "chat"], "{rows:?}");
+    let line = rows
+        .iter()
+        .find(|row| row.action == "chat")
+        .expect("owner line");
+    assert_eq!(line.actor, "watchdog");
+    assert!(line.target.as_deref().is_none_or(str::is_empty));
+    assert_eq!(line.reference.as_deref(), Some("main:tool-start:b0"));
+    assert!(
+        line.summary
+            .as_deref()
+            .is_some_and(|text| text.contains("stopped at the account-consent dialog"))
+    );
+}
+
 /// T2 (#145): the fleet-overview prompt books its OWN action, never the
 /// idle nudge's, so a changed overview cannot lapse the orchestrator's
 /// `done` (the walk's table pins that the action ends no state).
