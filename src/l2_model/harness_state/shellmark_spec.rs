@@ -202,17 +202,20 @@ fn taskcell_claude_lone_agent_needs_the_live_block_below_the_mode_row() {
     for raw in [
         taskcell!("agent-2.1.358-120x40"),
         taskcell!("agent-2.1.358-38x40"),
+        taskcell!("agent-custom-2.1.358-120x40"),
     ] {
         let frame = plain_text(raw);
-        for kind in ["general-purpose", "claude"] {
-            let named = frame.replace("◯ general-purpose", &format!("◯ {kind}"));
-            assert_eq!(
-                background_work(&named, ToolKind::Claude).as_deref(),
-                Some("background agent"),
-                "{named}"
-            );
-        }
-        for missing in ["⏺ main", "◯ general-purpose"] {
+        assert_eq!(
+            classify(&frame, ToolKind::Claude),
+            HarnessState::Unknown,
+            "{frame}"
+        );
+        assert_eq!(
+            background_work(&frame, ToolKind::Claude).as_deref(),
+            Some("background agent"),
+            "{frame}"
+        );
+        for missing in ["⏺ main", "◯ "] {
             assert!(frame.contains(missing));
             let incomplete = frame.replace(missing, "");
             assert_eq!(
@@ -222,6 +225,51 @@ fn taskcell_claude_lone_agent_needs_the_live_block_below_the_mode_row() {
             );
         }
     }
+}
+
+#[test]
+fn taskcell_claude_chooser_and_open_agent_keep_the_hold_until_return_to_main() {
+    for raw in [
+        taskcell!("agent-cursor-main-2.1.358-120x40"),
+        taskcell!("agent-cursor-child-2.1.358-120x40"),
+        taskcell!("agent-open-2.1.358-120x40"),
+        taskcell!("agent-open-ended-2.1.358-120x40"),
+    ] {
+        let frame = plain_text(raw);
+        assert_eq!(
+            background_work(&frame, ToolKind::Claude).as_deref(),
+            Some("background agent"),
+            "{frame}"
+        );
+    }
+    let returned = plain_text(taskcell!("agent-return-main-2.1.358-120x40"));
+    assert_eq!(background_work(&returned, ToolKind::Claude), None);
+}
+
+#[test]
+fn taskcell_claude_one_of_two_agents_finishing_keeps_the_hold() {
+    for raw in [
+        taskcell!("agents-two-2.1.358-120x40"),
+        taskcell!("agents-one-ended-2.1.358-120x40"),
+    ] {
+        let frame = plain_text(raw);
+        assert_eq!(
+            background_work(&frame, ToolKind::Claude).as_deref(),
+            Some("background agent"),
+            "{frame}"
+        );
+    }
+}
+
+/// At 31 columns a finished agent's hint looks exactly like a cut work cell.
+#[test]
+fn taskcell_claude_bare_separator_after_the_mode_holds_even_after_completion() {
+    let frame = plain_text(taskcell!("agent-ended-2.1.358-31x40"));
+    let marker = background_work(&frame, ToolKind::Claude);
+    assert!(
+        marker.as_deref().is_some_and(|text| text.contains("cut")),
+        "{frame}"
+    );
 }
 
 #[test]
@@ -239,6 +287,8 @@ fn taskcell_claude_finished_agent_leaves_only_a_hint_even_when_cut() {
             "{frame}"
         );
     }
+    let ellipsis = plain_text(taskcell!("agent-ended-2.1.358-32x40"));
+    assert_eq!(background_work(&ellipsis, ToolKind::Claude), None);
     let ended = plain_text(taskcell!("agent-ended-2.1.358-120x40"));
     let transcript = format!("  ⏺ main\n  ◯ claude  Wait for timer  6s\n{ended}");
     assert_eq!(background_work(&transcript, ToolKind::Claude), None);
