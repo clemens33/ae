@@ -783,6 +783,7 @@ impl Cycle<'_> {
             let left = crate::autoreseat::left_profiles(events, self.session, slot, agent);
             let left_on_headroom =
                 crate::autoreseat::left_on_headroom(events, self.session, slot, agent);
+            let limits = crate::autoreseat::left_limits(events, self.session, slot, agent);
             let latched =
                 crate::autoreseat::latched_identities(&self.roster, events, self.session, slot);
             let pair = crate::autoreseat::leg::pair_of(
@@ -797,13 +798,14 @@ impl Cycle<'_> {
             };
             let bar = auto.headroom_at.filter(|_| !limited);
             let choose = |among: &[(String, crate::autoreseat::Provenance)]| {
-                let judged = crate::autoreseat::leg::candidates(
+                let judged = crate::autoreseat::leg::move_candidates(
                     among,
                     |to| crate::reseat::resolved(self.meta_dir, to),
                     (&left, &left_on_headroom),
                     quota.last_observation.as_ref(),
                     &latched,
                     now,
+                    &limits,
                 );
                 crate::autoreseat::choose_seat(&auto, route, &judged, now, bar, pair.as_ref())
             };
@@ -909,16 +911,18 @@ impl Cycle<'_> {
         let left = crate::autoreseat::left_profiles(events, self.session, slot, agent);
         let left_on_headroom =
             crate::autoreseat::left_on_headroom(events, self.session, slot, agent);
+        let limits = crate::autoreseat::left_limits(events, self.session, slot, agent);
         let latched =
             crate::autoreseat::latched_identities(&self.roster, events, self.session, slot);
         // `quota = off` holds no observation here: `QuotaCarry::clear_held`.
-        let judged = crate::autoreseat::leg::candidates(
+        let judged = crate::autoreseat::leg::move_candidates(
             &list,
             |to| crate::reseat::resolved(self.meta_dir, to),
             (&left, &left_on_headroom),
             quota.last_observation.as_ref(),
             &latched,
             now,
+            &limits,
         );
         // The pair guard forecasts what the legs will choose (#305).
         let pair = crate::autoreseat::leg::pair_of(

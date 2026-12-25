@@ -1007,16 +1007,71 @@ fn model_of_command(command: &str) -> super::Model {
 pub(crate) fn candidates(
     list: &[(String, Provenance)],
     resolve: impl Fn(&str) -> Option<Resolved>,
-    (left, left_on_headroom): (&[(String, Timestamp)], &[String]),
+    left: (&[(String, Timestamp)], &[String]),
     quota: Option<&crate::quota::Observation>,
     latched: &[crate::quota::RecordedIdentity],
     now: i64,
 ) -> Vec<Candidate> {
+    // Automatic returns have their own bound (MAX_RETURNS).
+    move_candidates(list, resolve, left, quota, latched, now, &[])
+}
+
+/// A pair proves its login directly. A bare name needs a single source
+/// across its tool's quota groups. Two unknown logins never prove an alias.
+fn login_source<'a>(
+    profile: &str,
+    resolved: &'a Resolved,
+    groups: &'a [crate::quota::Group],
+) -> Option<&'a Path> {
+    if let Some(identity) = &resolved.identity {
+        return (identity.tool == resolved.tool).then_some(identity.source.as_path());
+    }
+    let mut sources = groups
+        .iter()
+        .filter(|group| group.tool == resolved.tool && reads_account(group, profile, None))
+        .filter_map(|group| group.source.as_deref());
+    let source = sources.next()?;
+    sources.all(|other| other == source).then_some(source)
+}
+
+/// For five hours from the limit row, no quota reading proves relief.
+/// The feed can have room while the vendor still refuses this model.
+pub(crate) fn move_candidates(
+    list: &[(String, Provenance)],
+    resolve: impl Fn(&str) -> Option<Resolved>,
+    (left, left_on_headroom): (&[(String, Timestamp)], &[String]),
+    quota: Option<&crate::quota::Observation>,
+    latched: &[crate::quota::RecordedIdentity],
+    now: i64,
+    limits: &[(String, Timestamp)],
+) -> Vec<Candidate> {
     let groups = quota.map_or(&[][..], |seen| seen.groups.as_slice());
+    let left_at = |name: &str| {
+        left.iter()
+            .find(|(taken, _)| taken == name)
+            .map(|(_, at)| at.epoch())
+    };
+    let held: Vec<_> = limits
+        .iter()
+        .filter(|(_, key)| now < key.epoch().saturating_add(5 * 3600))
+        .filter_map(|(name, _)| Some((name, left_at(name)?, resolve(name))))
+        .collect();
     list.iter()
         .map(|(profile, provenance)| {
             let resolved = resolve(profile);
             let pin = resolved.as_ref().and_then(|found| found.pin.as_deref());
+            let limited = held.iter().find_map(|(name, at, previous)| {
+                if *name == profile {
+                    return Some(*at);
+                }
+                let old = previous.as_ref()?;
+                let new = resolved.as_ref()?;
+                (pin.is_some()
+                    && old.pin == new.pin
+                    && old.tool == new.tool
+                    && login_source(name, old, groups)? == login_source(profile, new, groups)?)
+                .then_some(*at)
+            });
             // Every reading of the candidate's account, rollouts together: one
             // that does not bind its model family is no reading of it.
             let identity = resolved.as_ref().and_then(|found| found.identity.as_ref());
@@ -1035,10 +1090,12 @@ pub(crate) fn candidates(
                         .any(|seat| seat.tool == group.tool && &seat.source == *source)
                 }),
                 // Per account and window the newest usable reading rules; one
-                // account's reading never supersedes another's.
+                // account's reading never supersedes another's. While a limit
+                // holds, pass the departure with no eligible relief readings.
                 windows: super::current(
                     accounts
                         .iter()
+                        .filter(|_| limited.is_none())
                         .flat_map(|(group, source)| {
                             group
                                 .rows
@@ -1061,11 +1118,8 @@ pub(crate) fn candidates(
                 .into_iter()
                 .map(|(_, window)| window)
                 .collect(),
-                left_at: left
-                    .iter()
-                    .find(|(taken, _)| taken == profile)
-                    .map(|(_, at)| at.epoch()),
-                left_on_headroom: left_on_headroom.iter().any(|taken| taken == profile),
+                left_at: limited.or_else(|| left_at(profile)),
+                left_on_headroom: limited.is_none() && left_on_headroom.contains(profile),
                 model: super::Model {
                     pin: pin.map(str::to_owned),
                     tool: resolved.as_ref().map(|found| found.tool),
@@ -2029,13 +2083,19 @@ pub(crate) fn run(
     };
     let left = super::left_profiles(&events, &argv.session, &argv.slot, &agent);
     let left_on_headroom = super::left_on_headroom(&events, &argv.session, &argv.slot, &agent);
-    let judged = candidates(
+    let limits = if homeward {
+        Vec::new()
+    } else {
+        super::left_limits(&events, &argv.session, &argv.slot, &agent)
+    };
+    let judged = move_candidates(
         &list,
         |to| crate::reseat::resolved(dir, to),
         (&left, &left_on_headroom),
         quota.as_ref(),
         &latched,
         now.epoch(),
+        &limits,
     );
     // The pair as this leg reads it, under the seat's lock (#305).
     let pair = pair_of(dir, &bytes, meta.roster(), told.1, &argv.slot);
@@ -3297,13 +3357,15 @@ pub(crate) fn trigger(
     // Read only once the plan reaches the chooser.
     let gather = |list: &[String], left: (&[(String, Timestamp)], &[String])| {
         let latched = super::latched_identities(meta.roster(), &events, own_session, slot);
-        let judged = candidates(
+        let limits = super::left_limits(&events, own_session, slot, &row.name);
+        let judged = move_candidates(
             &listed(dir, &bytes, row, list),
             |to| crate::reseat::resolved(dir, to),
             left,
             observed(),
             &latched,
             now.epoch(),
+            &limits,
         );
         unlisted.set(judged.is_empty());
         judged

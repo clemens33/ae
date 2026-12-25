@@ -809,14 +809,27 @@ in `src/l4_orchestration/autoreseat.rs`, the legs in `src/l4_orchestration/autor
 `auto_reseat_at`, and the `[auto_reseat]` map; see
 [Configuration](../getting-started/config.md).
 
-One episode is the journal suffix starting at the first `limit` the watchdog
-booked for a seat after its newest `alert-cleared` or `spawn`; its KEY is that
-record's timestamp. A `reseat` record is no boundary, because the move itself
-writes one before its outcome. Every record of the path carries the key as its
-`ref`, except `auto-reseat-done`, whose `ref` is the profile the seat LEFT —
-the next episode's chooser reads that row. A restarted daemon re-books `limit`
-for the same key: the fold ignores a second `limit` while the episode stands,
-so the key survives the restart.
+The first `limit` after a seat's newest `alert-cleared` or `spawn` opens an
+episode. Its timestamp is the key that attempts carry as their `ref`. The key
+survives a watchdog restart. A `reseat` alone changes nothing because the move
+writes it before its outcome. The `ref` of `auto-reseat-done` names the profile
+the seat left, so the next chooser can exclude it while its limit stands.
+
+After `auto-reseat-done`, the first successful read decides. A clean pane
+releases the limit and requests a quota refresh, even after a watchdog restart
+or a return from death.
+Other seats can then use the healthy login. A failed capture leaves the latch
+alone. If the new login already shows a limit, the watchdog records it once
+without an intervening clear.
+
+That row opens a fresh episode only if its `ref` names a valid tool start of
+this seat different from the opener's start. A proven start also qualifies
+when the opener had no `ref`. The watchdog names the start for a drawn menu
+or a new quote. It compares the trimmed vendor text before the dialog rule
+in both the saved and the live quote. If the resumed transcript repeats the
+seat's last limit text without a menu, or the watchdog cannot prove the start,
+the row has no `ref` and starts no second move. Both rules apply to the
+orchestrator and ordinary seats.
 
 **A near reset waits.** A limit episode with no attempt open is left to the watchdog's limit
 wake ([Watchdog](watchdog.md)) instead of moving while its carried binding reset is SHORT (every
@@ -1010,10 +1023,17 @@ window places a tier — below critical first, then unknown, then critical. A
 window scoped to another model family binds no one else, while a pinless
 candidate stays bound. Another seat of the session still on its limit passes
 over the candidate's account — the moving seat's own latch is left out, because
-its limit may bind only its model family. A profile the seat left on its limit
-waits for a window read after the move that proves relief: a usable reading
-below critical, or a reset that has passed. Residual, named not fixed: a capped
-account with no usable window reads Unknown.
+its limit may bind only its model family.
+
+For five hours from the opening `limit` row, the chooser excludes the profile
+this seat left at that limit. The feed can show room while the vendor still
+refuses the model. The same wait applies to aliases only when the chooser
+can prove the same login and model. Other seats, moves ordered by a person
+and automatic returns home keep their own rules. After five hours the profile
+still needs a window read after the move that proves relief. A usable reading
+below critical or a reset that has passed can prove it. A reading that still
+shows critical usage keeps the profile out. A capped account with no usable
+window reads Unknown.
 
 Every writer of the path's records — the daemon, the trigger and the leg —
 takes the seat's lock WITHOUT waiting, and takes it BEFORE the journal is
@@ -1585,8 +1605,9 @@ a headroom episode no attempt is moving. An `auto-reseat-refused` or
 the seat, and a move closes both whatever its `ref`; an outcome under a key
 neither holds closes nothing. A limit episode closed `refused` or `failed`
 waits out its cooldown (and is then due again, up to its third closing), a
-closed headroom one for its re-arm; a `done`, or a spent limit episode, waits
-for its `alert-cleared` and a fresh `limit`. The
+closed headroom one for its re-arm. A spent limit episode waits for
+`alert-cleared` and a fresh `limit`. After a `done`, a new start can also
+open an episode as described [above](#automatic-reseat). The
 kind a profile was left on is the kind of the attempt that moved it, judged when
 that attempt was journaled, so an opener booked in the same second afterwards
 cannot relabel the move.
