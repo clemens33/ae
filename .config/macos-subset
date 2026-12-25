@@ -55,6 +55,7 @@ module waiton_spec  # ProcessTable
 module watchdog_glue  # TmuxClient
 module watchdog_spacing_spec  # ProcessTable
 module watchdog_step  # ProcessTable
+module watchdog_step_spec  # TmuxClient
 
 test orchexec_charter_spec::desklive_nudge::spawnwin_recovery_withholds_enter_if_the_pane_dies_after_the_final_capture
 test deliver::web_send_spec::busy_send_spec::codex_admit_spec::the_measured_0178_persistent_footer_keeps_the_draft_and_sends_one_enter

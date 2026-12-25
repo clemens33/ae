@@ -2036,12 +2036,16 @@ fn secondmove_draw_row(seat: &LimitSeat) {
 
 fn secondmove_draw_row_of(seat: &LimitSeat, drawn: &str) {
     let rig = &seat.rig;
-    // Without the vendor's own armed resume, which would hold any move.
+    // Without the vendor's own armed resume, which would hold any move, and on the
+    // model that this seat's profile pins: ae holds a move off any other model.
+    let drawn = drawn.replace("Opus 5.5", "Opus 5");
     let mut frame = String::new();
     for row in drawn.lines().filter(|row| {
         !row.contains("Usage limit reached") && !row.contains("Continuing automatically")
     }) {
-        frame.push_str(row);
+        // The capture pads some rows to the pane's width. A longer notice put in such a
+        // row would wrap and draw a blank row that no real frame has.
+        frame.push_str(row.trim_end_matches(' '));
         frame.push('\n');
     }
     let clear = rig.scratch.join("limitstop-clear");
