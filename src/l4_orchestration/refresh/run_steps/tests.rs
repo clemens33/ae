@@ -56,6 +56,8 @@ struct Scripted {
     disk: Disk,
     /// Whether the tool records the compaction that it was sent.
     records: bool,
+    seen: Observation,
+    probed: Cell<Option<bool>>,
     /// The spend policy of now.
     spend: Option<&'static str>,
     /// Whether the seat's context only points to that policy.
@@ -118,6 +120,8 @@ impl Scripted {
             restart: Restart::Resumes,
             disk: Disk::Writes,
             records: true,
+            seen: Observation::Idle,
+            probed: Cell::new(None),
             spend: None,
             worker: false,
             asked: None,
@@ -349,6 +353,7 @@ impl Site for Scripted {
         exact: crate::tracked::Exact<'_>,
         rest: &mut dyn FnMut() -> bool,
         last_word: &mut dyn FnMut() -> bool,
+        recorded: &mut dyn FnMut() -> bool,
     ) -> Answer<OneSeat> {
         let found = Resolved {
             pane: self.pane.to_owned(),
@@ -376,10 +381,11 @@ impl Site for Scripted {
                 "{{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"sessionId\":\"{ID}\"}}\n"
             ));
         }
+        self.probed.set(Some(recorded()));
         if let Some(disturb) = &self.compacted {
             disturb(self);
         }
-        Ok(OneSeat::Watched(Observation::Idle))
+        Ok(OneSeat::Watched(self.seen.clone()))
     }
 
     fn texts(&self) -> Result<SeatTexts, Failed> {
@@ -1033,4 +1039,140 @@ fn the_strict_record_gains_one_line_and_goes_back_byte_for_byte() {
     std::fs::create_dir(&path).expect("a directory");
     assert!(stage().is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn boundary() -> String {
+    format!("{{\"type\":\"system\",\"subtype\":\"compact_boundary\",\"sessionId\":\"{ID}\"}}\n")
+}
+
+#[test]
+fn the_refresh_asks_about_only_whole_new_rows_after_its_own_dispatch() {
+    let site = Scripted::new("cursor");
+    site.append(&boundary());
+    let read = || Baseline::read(ToolKind::Claude, ID, &site.transcript).expect("a full reading");
+    let before = read();
+    let mut scan = before.clone();
+    assert!(!recorded(&site, &before, &mut scan), "old boundary");
+    site.append("{\"type\":\"user\"}\n");
+    assert!(!recorded(&site, &before, &mut scan));
+    assert_eq!(scan, read(), "retire the rows that were already read");
+    let checkpoint = scan.clone();
+    let row = boundary();
+    site.append(row.trim_end());
+    assert!(!recorded(&site, &before, &mut scan));
+    assert_eq!(
+        scan, checkpoint,
+        "never pass the start of an unfinished row"
+    );
+    site.append("\n");
+    assert!(recorded(&site, &before, &mut scan));
+    assert!(holds_record(&site, &before).expect("original proof"));
+}
+
+#[test]
+fn a_probe_never_spends_the_budget_of_the_full_read_twice() {
+    use std::os::unix::fs::FileExt as _;
+    let site = Scripted::new("total");
+    let before = Baseline::read(ToolKind::Claude, ID, &site.transcript).expect("baseline");
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&site.transcript)
+        .expect("private store");
+    let mut scan = before.clone();
+    // Two sparse extents, each inside the limit. The question must decline
+    // the second one because the proof still starts at the original offset.
+    let gap = 33_u64 * 1024 * 1024;
+    file.write_all_at(b"\n", gap).expect("first extent");
+    assert!(!recorded(&site, &before, &mut scan));
+    assert_eq!(
+        scan,
+        before
+            .advanced(ToolKind::Claude, ID, &site.transcript)
+            .expect("first whole row")
+    );
+    file.write_all_at(b"\n", 2 * gap).expect("second extent");
+    file.write_all_at(boundary().as_bytes(), 2 * gap + 1)
+        .expect("past the total");
+
+    assert!(!recorded(&site, &before, &mut scan));
+}
+
+#[test]
+fn a_refresh_supplies_a_live_probe_and_checks_the_file_again_after_the_watch() {
+    let mut site = Scripted::new("watchwire");
+    site.asked = Some(Box::new(|site| site.append(&boundary())));
+    site.records = false;
+    assert_eq!(failed(site.run().1).0, Fault::NoCompactionRecord);
+    assert_eq!(
+        site.probed.get(),
+        Some(false),
+        "the checkpoint predates dispatch"
+    );
+
+    let mut site = Scripted::new("watchlost");
+    site.compacted = Some(Box::new(|site| {
+        std::fs::write(&site.transcript, "").expect("lose the proof after the probe");
+    }));
+    assert_eq!(failed(site.run().1).0, Fault::NoCompactionRecord);
+    assert_eq!(site.probed.get(), Some(true));
+    assert_eq!(site.held(), Some(site.proof(NEW, TEXT)));
+}
+
+#[test]
+fn an_unobserved_end_names_the_record_and_the_guard_but_never_publishes() {
+    for (tag, reason, has_record) in [
+        ("guardlost", "relaunched", true),
+        ("viewer", "viewer mismatch", true),
+        ("slow", "timeout", true),
+        ("silent", "timeout", false),
+    ] {
+        let mut site = Scripted::new(tag);
+        site.records = has_record;
+        site.seen = Observation::unobserved(reason);
+        let (did, ended) = site.run();
+        let (why, detail, after) = failed(ended);
+        assert!(detail.contains(reason), "{detail}");
+        assert_eq!(after, After::Resumed);
+        if has_record {
+            assert_eq!(why, Fault::NotIdle);
+            assert!(
+                detail.contains("the conversation file has a new compaction record"),
+                "{detail}"
+            );
+            assert!(detail.contains("did not see the seat at rest"), "{detail}");
+            assert!(
+                !detail.contains("its conversation is compacted"),
+                "{detail}"
+            );
+        } else {
+            assert_eq!(why, Fault::NoCompactionRecord);
+            assert_eq!(detail, Observation::unobserved(reason).word());
+        }
+        assert_eq!(site.probed.get(), Some(has_record));
+        assert_eq!(site.held(), Some(site.proof(NEW, TEXT)));
+        assert_eq!(did.last().map(String::as_str), Some("failed"));
+        assert!(site.rows().iter().all(|row| row[0] != "done"));
+        assert!(
+            site.rows()
+                .iter()
+                .any(|row| row[0] == "failed" && row[3].contains(reason))
+        );
+    }
+}
+
+#[test]
+fn a_broken_store_keeps_the_reason_the_watch_ended_beside_the_file_error() {
+    let mut site = Scripted::new("badwatch");
+    site.seen = Observation::unobserved("relaunched");
+    site.compacted = Some(Box::new(|site| {
+        std::fs::write(&site.transcript, "").expect("cut transcript");
+    }));
+    let (why, detail, after) = failed(site.run().1);
+    assert_eq!((why, after), (Fault::NoCompactionRecord, After::Resumed));
+    assert!(
+        detail.contains("relaunched") && detail.contains("replaced or cut"),
+        "{detail}"
+    );
+    assert_eq!(site.held(), Some(site.proof(NEW, TEXT)));
+    assert!(site.rows().iter().all(|row| row[0] != "done"));
 }
