@@ -962,3 +962,45 @@ fn carrylogin_a_damaged_copy_field_voids_the_whole_continuation_row() {
         assert_eq!(read("owed", "carried", &field), None, "{case}");
     }
 }
+
+/// The row that the real move wrote loses its copy field before the question
+/// comes. Without a proven source login nobody but the human may answer it,
+/// also when the rest still reads as a row from before the field.
+#[test]
+fn carrylogin_a_late_account_question_over_a_damaged_row_stays_the_humans() {
+    for (tag, whole_field_lost) in [("clcut", false), ("clbare", true)] {
+        let night = Night::moved(
+            tag,
+            Play {
+                stages: "idle,account,confirm,ready",
+                ..ANSWERED
+            },
+        );
+        let rig = &night.seat.rig;
+        let row = rig.meta_row("reseat_continuation.main");
+        let bare = format!("owed:carried:{}", rig.meta_row("launch_id.main"));
+        let field = row.strip_prefix(&bare).unwrap_or_default();
+        assert!(
+            field.starts_with(":[") && field.ends_with(&format!(r#""{CARRIED}"]"#)),
+            "{tag}: the move records its copy: {row}"
+        );
+        let damaged = if whole_field_lost {
+            bare
+        } else {
+            let half = field.get(..field.len() / 2).expect("plain fixture paths");
+            format!("{bare}{half}")
+        };
+        rebind(rig, "reseat_continuation.main", &damaged);
+        let meta = fs::read(rig.dir.join("meta")).expect("damaged meta");
+        assert_eq!(
+            ae::meta::reseat_continuation(&meta).is_some(),
+            whole_field_lost,
+            "{tag}: only the bare row still reads: {damaged}"
+        );
+        night.go("account");
+        let mut watch = night.watch(tag);
+        watch.steps.steps(5);
+        night.assert_held("", 0);
+        assert_eq!(night.stage(), "account", "{tag}");
+    }
+}
