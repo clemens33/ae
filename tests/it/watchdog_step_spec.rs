@@ -2265,7 +2265,8 @@ fn secondmove_the_orchestrator_follows_limits_that_stand_from_the_first_frame() 
 }
 
 /// S4 keeps the guard of S2: the new start draws the old row again under the same
-/// watchdog, so no row names that start and no second move starts.
+/// watchdog, so the limit is booked again once, without that start, and no second
+/// move starts.
 #[test]
 fn secondmove_the_old_row_in_the_new_start_of_a_watched_move_starts_none() {
     let seat = secondmove_always_limited("secondmovewatched", false);
@@ -2284,11 +2285,12 @@ fn secondmove_the_old_row_in_the_new_start_of_a_watched_move_starts_none() {
     );
     steps.steps(4);
     let limits = seat.limits();
-    assert!(!limits.is_empty(), "{}", seat.said());
-    for again in &limits[1..] {
-        assert_eq!(again.summary, limits[0].summary, "SETUP: the same text");
-        assert_eq!(secondmove_ref(again), None, "{again:?}");
-    }
+    let [first, again] = limits.as_slice() else {
+        panic!("one row for each start: {}", seat.said());
+    };
+    assert_eq!(seat.releases(), 0, "SETUP: no read was ever clean");
+    assert_eq!(again.summary, first.summary, "the same text");
+    assert_eq!(secondmove_ref(again), None, "{again:?}");
     assert_eq!(
         seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(),
         1,
