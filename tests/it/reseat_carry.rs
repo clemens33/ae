@@ -4556,6 +4556,10 @@ fn one_publication(tags: [&str; 2], ahead: Option<usize>) {
             ]
         })
     };
+    one_winner(cases);
+}
+
+fn one_winner(cases: [(&Rig, std::process::Output); 2]) {
     assert_eq!(
         cases.iter().filter(|(_, r)| r.status.success()).count(),
         1,
