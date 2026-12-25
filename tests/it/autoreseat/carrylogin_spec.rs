@@ -49,7 +49,8 @@ const BOUND: Duration = Duration::from_secs(180);
 // answer leaves a screen, and so does the file `carry-go`, which stands for
 // time that passes or for a key that no living ae can account for. After the
 // last one, `ready`, the rig's ordinary idle fake takes over and logs what it
-// is sent. `carry-outcome` says which conversation it then works in.
+// is sent. `carry-outcome` says which conversation it then works in. A lost
+// record lies ready in `carry-record`, for a test that lets it appear late.
 const PLAYBACK: &str = r##"use strict;
 use warnings;
 require Cwd;
@@ -91,7 +92,8 @@ if ($^O eq 'linux') {
 my $cwd = Cwd::getcwd();
 $cwd =~ s/(["\\])/\\$1/g;
 sub carry_publish {
-    carry_put($record, qq|{"pid":$$,"procStart":"$born","pidDomain":"$domain","kind":"interactive","cwd":"$cwd","sessionId":"$_[0]"}\n|);
+    my ($id, $path) = @_;
+    carry_put($path // $record, qq|{"pid":$$,"procStart":"$born","pidDomain":"$domain","kind":"interactive","cwd":"$cwd","sessionId":"$id"}\n|);
 }
 my $settled = 0;
 sub carry_settle {
@@ -99,7 +101,10 @@ sub carry_settle {
     if ($outcome eq 'copy' || $outcome eq 'lost') {
         carry_put("$project/__COPIED__.jsonl", qq|{"type":"user","sessionId":"__COPIED__","forkedFrom":{"sessionId":"$resume","messageUuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}}\n|);
         carry_publish('__COPIED__') if $outcome eq 'copy';
-        unlink $record or die 'lost record' if $outcome eq 'lost';
+        if ($outcome eq 'lost') {
+            carry_publish('__COPIED__', "$root/carry-record");
+            unlink $record or die 'lost record';
+        }
     } elsif ($outcome eq 'stranger') {
         carry_put("$project/__STRANGER__.jsonl", qq|{"type":"user","sessionId":"__STRANGER__"}\n|);
         carry_publish('__STRANGER__');
@@ -459,10 +464,15 @@ impl Night {
 
     /// How many owner-channel lines name this pane after the copy reservation.
     fn owner_lines_after_the_reservation(&self) -> usize {
+        self.owner_lines_after("account-copy-reserved")
+    }
+
+    /// How many owner-channel lines name this pane after the first `action` row.
+    fn owner_lines_after(&self, action: &str) -> usize {
         let pane = &self.seat.rig.main_pane;
         records(&self.seat.rig)
             .iter()
-            .skip_while(|event| event.action != "account-copy-reserved")
+            .skip_while(|event| event.action != action)
             .filter(|event| {
                 event.actor == "watchdog"
                     && event.action == "chat"
@@ -473,6 +483,25 @@ impl Night {
                         .is_some_and(|text| text.contains(pane.as_str()))
             })
             .count()
+    }
+
+    /// The fleet overview reached the seat, so the held turn blocks no sweep.
+    fn swept(&self) -> bool {
+        self.seat
+            .records("sweep-nudge")
+            .iter()
+            .any(|event| event.unverifiable.is_none())
+    }
+
+    /// Claude's record of the copy appears only now.
+    fn publish_the_late_record(&self) {
+        let rig = &self.seat.rig;
+        let pid = rig
+            .tool_pid(&rig.main_pane, "claude")
+            .expect("the seat that works in the copy");
+        let record = rig.scratch.join(format!("home-b/sessions/{pid}.json"));
+        assert!(!record.exists(), "no record so far");
+        fs::rename(self.file("carry-record"), record).expect("the late record");
     }
 }
 
@@ -770,12 +799,24 @@ fn carrylogin_a_crash_after_the_copy_key_holds_the_idle_seat_and_is_named_once()
     night.go("confirm");
     night.go("ready");
     held_and_named_once(&night, "cl-gone");
+    held_turn_blocks_no_sweep(&night, "cl-gone-c", "account-copy-reserved");
+    night.assert_held("", 1);
+}
+
+/// The seat was named once. The turn stays held, and the fleet overview goes on.
+fn held_turn_blocks_no_sweep(night: &Night, channel: &str, since: &str) {
+    let mut watch = night.watch(channel);
+    night.until(&mut watch, "the owner line and the sweep", || {
+        night.owner_lines_after(since) > 0 && night.swept()
+    });
+    watch.steps.steps(3);
+    assert_eq!(night.owner_lines_after(since), 1, "{}", night.report());
 }
 
 // ---- rulings 3 and 9: only the conversation is a proof ---------------------
 
 /// Every key landed and the composer is idle, but nothing proves the copy.
-fn landed_without_proof(tag: &str, outcome: &'static str) {
+fn landed_without_proof(tag: &str, outcome: &'static str) -> Night {
     let night = Night::moved(
         tag,
         Play {
@@ -788,6 +829,8 @@ fn landed_without_proof(tag: &str, outcome: &'static str) {
     watch.steps.steps(5);
     night.assert_held(&format!("{TRUST_KEYS}{COPY_KEYS}"), 1);
     assert_eq!(night.seat.rig.meta_row("harness_session.main"), CARRIED);
+    drop(watch);
+    night
 }
 
 #[test]
@@ -803,12 +846,15 @@ fn carrylogin_landed_copy_keys_into_a_foreign_conversation_give_no_turn() {
 /// The live child is a real fork, but of another conversation.
 #[test]
 fn carrylogin_landed_copy_keys_into_a_fork_of_another_parent_give_no_turn() {
-    landed_without_proof("clfork", "foreign-fork");
+    let night = landed_without_proof("clfork", "foreign-fork");
+    held_turn_blocks_no_sweep(&night, "cl-fork-b", "account-copy-reserved");
+    night.assert_held(&format!("{TRUST_KEYS}{COPY_KEYS}"), 1);
 }
 
-/// The first Enter chose one login and the second question names another.
+/// The first Enter chose one login and the second question names another. ae
+/// presses nothing more, and the turn follows once a person has answered.
 #[test]
-fn carrylogin_a_confirmation_for_another_login_gets_no_key_and_no_turn() {
+fn carrylogin_a_confirmation_for_another_login_waits_for_the_person() {
     let night = Night::moved(
         "clconfirm",
         Play {
@@ -822,8 +868,68 @@ fn carrylogin_a_confirmation_for_another_login_gets_no_key_and_no_turn() {
     });
     watch.steps.steps(5);
     let first = "account:Down\naccount:Down\naccount:Enter\n";
-    night.assert_held(&format!("{TRUST_KEYS}{first}"), 1);
+    let keys = format!("{TRUST_KEYS}{first}");
+    night.assert_held(&keys, 1);
     assert_eq!(night.stage(), "confirm");
+    assert_eq!(night.count("account-copy-failed"), 1, "{}", night.report());
+    let lines = night.owner_lines_after_the_reservation();
+    assert_eq!(lines, 1, "one owner line: {}", night.report());
+
+    night.go("ready");
+    night.until(&mut watch, "the turn after the person's answer", || {
+        night.continued()
+    });
+    watch.steps.steps(3);
+    night.assert_continued(COPIED);
+    assert_eq!(night.keys(), keys, "ae pressed nothing more");
+    let lines = night.owner_lines_after_the_reservation();
+    assert_eq!(lines, 1, "no second owner line: {}", night.report());
+}
+
+/// ae's own answer ended without a proof and was journaled as failed. After
+/// one more failed look and then `looks` further ones the record appears.
+fn late_record_releases_the_turn(tag: &str, looks: u64, lines: usize) {
+    let night = Night::moved(
+        tag,
+        Play {
+            outcome: "lost",
+            ..ANSWERED
+        },
+    );
+    let keys = format!("{TRUST_KEYS}{COPY_KEYS}");
+    let mut watch = night.watch(tag);
+    night.until(&mut watch, "the failed copy", || {
+        night.count("account-copy-failed") == 1
+    });
+    watch.steps.step();
+    night.assert_held(&keys, 1);
+    let named = night.owner_lines_after_the_reservation();
+    assert_eq!(named, 0, "one failed look says nothing: {}", night.report());
+    watch.steps.steps(looks);
+    night.assert_held(&keys, 1);
+    let named = night.owner_lines_after_the_reservation();
+    assert_eq!(named, lines, "before the record: {}", night.report());
+
+    night.publish_the_late_record();
+    night.until(&mut watch, "the turn after the late proof", || {
+        night.continued()
+    });
+    watch.steps.steps(3);
+    night.assert_continued(COPIED);
+    assert_eq!(night.keys(), keys, "{}", night.report());
+    assert_eq!(night.count("account-copy-reserved"), 1);
+    let named = night.owner_lines_after_the_reservation();
+    assert_eq!(named, lines, "after the record: {}", night.report());
+}
+
+#[test]
+fn carrylogin_a_late_fork_record_releases_the_held_turn_once() {
+    late_record_releases_the_turn("cllaterec", 4, 1);
+}
+
+#[test]
+fn carrylogin_one_failed_look_before_the_proof_tells_the_owner_nothing() {
+    late_record_releases_the_turn("clonelook", 0, 0);
 }
 
 #[test]
@@ -839,6 +945,9 @@ fn carrylogin_a_trust_answer_that_opens_a_foreign_conversation_gives_no_turn() {
     let mut watch = night.watch("cl-foreign");
     night.until(&mut watch, "the trust answer", || night.stage() == "ready");
     watch.steps.steps(5);
+    night.assert_held(TRUST_KEYS, 0);
+    drop(watch);
+    held_turn_blocks_no_sweep(&night, "cl-foreign-b", "auto-trust");
     night.assert_held(TRUST_KEYS, 0);
 }
 
