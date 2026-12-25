@@ -13592,3 +13592,487 @@ fn dialoganswer_only_the_typed_unknown_hold_without_a_draft_arms_the_early_trigg
         assert!(!super::dialogwatch::held_unknown(other, true), "{other:?}");
     }
 }
+
+// -- limitseen: the orchestrator main at a usage limit -------------------------
+// Frozen acceptance. Expected outcomes come from the rulings of the slice: the
+// orchestrator main books and clears a limit like an ordinary seat; the order is
+// death, human prompt, limit, sweep; one limit episode is one durable event.
+
+const LIMITSEEN_MENU: &str = include_str!(
+    "../../../tests/fixtures/claude-limit-menu/claude-limit-menu-fable-2026-12-25-180col.txt"
+);
+
+/// The December menu as the cycle's own readers see it, on an ordinary seat.
+fn limitseen_menu() -> Observation {
+    Observation {
+        hash: quiet_hash(LIMITSEEN_MENU),
+        throttle: crate::watchdog::throttle_class(LIMITSEEN_MENU, "claude"),
+        limit_notice: crate::watchdog::limit_notice(LIMITSEEN_MENU, "claude"),
+        human_prompt: crate::watchdog::human_prompt_class(LIMITSEEN_MENU, "claude"),
+        ..seen()
+    }
+}
+
+/// The same reading on the orchestrator main.
+fn limitseen_main(sweep: SweepObservation, seen: Observation) -> Observation {
+    Observation {
+        sweep: Some(sweep),
+        ..seen
+    }
+}
+
+fn limitseen_due() -> SweepObservation {
+    SweepObservation::new(at(1_000), None)
+}
+
+/// Every state the sweep can be in when the limit is drawn.
+fn limitseen_sweeps() -> [(&'static str, SweepObservation); 5] {
+    let recent = Some(at(990));
+    [
+        ("due", limitseen_due()),
+        ("not due", limitseen_due().with_overview(true, None, recent)),
+        (
+            "missing overview",
+            limitseen_due().with_overview(false, None, None),
+        ),
+        (
+            "changed needs",
+            limitseen_due()
+                .with_overview(true, None, recent)
+                .with_needs_changed(true),
+        ),
+        (
+            "wedged",
+            limitseen_due().with_overview(true, Some(at(0)), Some(at(0))),
+        ),
+    ]
+}
+
+fn limitseen_count(effects: &[Effect], wanted: &Effect) -> usize {
+    effects.iter().filter(|effect| *effect == wanted).count()
+}
+
+/// Rulings 1 and 2: whatever the sweep owes, the December menu is one `limit`
+/// event with the vendor's words, exactly an ordinary seat's, and no sweep text.
+#[test]
+fn limitseen_the_orchestrator_books_the_december_menu_once_like_an_ordinary_seat() {
+    let on = Knobs::default();
+    assert_eq!(on.sweep.sweep_secs, 300, "the cadence of the incident");
+    let off = Knobs {
+        sweep: crate::watchdog::SweepKnobs {
+            sweep_secs: 0,
+            ..crate::watchdog::SweepKnobs::default()
+        },
+        ..Knobs::default()
+    };
+    // The seat acknowledges an overview with `done`, so both states are usual.
+    for quiet in [None, Some(QuietKind::Done)] {
+        let menu = Observation {
+            quiet,
+            declared_age_secs: 180,
+            ..limitseen_menu()
+        };
+        assert_eq!(menu.throttle, Some(Throttle::LimitReached));
+        assert!(menu.human_prompt.is_none(), "{:?}", menu.human_prompt);
+        let ordinary = account(&PaneState::default(), &menu, &on);
+        assert_eq!(ordinary.verdict, Verdict::Limit);
+        let events = emitted(&ordinary.effects);
+        let [("limit", summary)] = events.as_slice() else {
+            panic!("an ordinary seat books one limit: {events:?}");
+        };
+        assert!(
+            summary.starts_with("vendor usage limit reached")
+                && summary.contains("You've hit your Fable limit · resets Dec 28 at 3am"),
+            "{summary}"
+        );
+        for (state, sweep) in limitseen_sweeps() {
+            for (cadence, knobs) in [("on", &on), ("off", &off)] {
+                let label = format!("{state}, sweep {cadence}, {quiet:?}");
+                let main = limitseen_main(sweep, menu.clone());
+                let first = account(&PaneState::default(), &main, knobs);
+                assert_eq!(first.verdict, Verdict::Limit, "{label}");
+                assert_eq!(first.effects, ordinary.effects, "{label}");
+                let later = Observation {
+                    now_epoch: main.now_epoch + 60,
+                    declared_age_secs: 240,
+                    ..main
+                };
+                let second = account(&first.next, &later, knobs);
+                assert_eq!(second.verdict, Verdict::Limit, "{label}: it stands");
+                assert!(second.effects.is_empty(), "{label}: {:?}", second.effects);
+            }
+        }
+    }
+}
+
+/// Ruling 2 under a declaration NEWER than the limit: still no second event and
+/// no sweep text while the limit is drawn.
+#[test]
+fn limitseen_a_declaration_after_the_limit_brings_no_sweep_text_back() {
+    let knobs = Knobs::default();
+    let main = limitseen_main(limitseen_due(), limitseen_menu());
+    let first = account(&PaneState::default(), &main, &knobs);
+    let declared = Observation {
+        now_epoch: main.now_epoch + 120,
+        quiet: Some(QuietKind::Done),
+        declared_age_secs: 10,
+        ..main
+    };
+    let later = account(&first.next, &declared, &knobs);
+    assert!(actions(&later.effects).is_empty(), "{:?}", later.effects);
+    assert_eq!(limitseen_count(&later.effects, &Effect::SweepNudge), 0);
+}
+
+/// Ruling 1, the clear, and ruling 5: one retraction and one quota pass, and the
+/// sweep goes on in that cycle as if the limit had never been.
+#[test]
+fn limitseen_the_limit_clears_once_and_the_sweep_goes_on() {
+    let knobs = Knobs::default();
+    for (state, sweep) in limitseen_sweeps() {
+        let first = account(
+            &PaneState::default(),
+            &limitseen_main(sweep, limitseen_menu()),
+            &knobs,
+        );
+        assert_eq!(actions(&first.effects), ["limit"], "{state}: latched");
+        let free = limitseen_main(sweep, seen());
+        let never = account(&PaneState::default(), &free, &knobs);
+        assert!(
+            matches!(never.verdict, Verdict::Meta(_)),
+            "{state}: control"
+        );
+
+        let cleared = account(&first.next, &free, &knobs);
+        assert_eq!(cleared.verdict, never.verdict, "{state}");
+        assert_eq!(
+            emitted(&cleared.effects)
+                .iter()
+                .filter(|(action, summary)| *action == "alert-cleared"
+                    && summary.starts_with("usage limit cleared"))
+                .count(),
+            1,
+            "{state}: {:?}",
+            cleared.effects
+        );
+        assert_eq!(
+            limitseen_count(&cleared.effects, &Effect::QuotaRefresh),
+            1,
+            "{state}"
+        );
+        // Beside the release, the cycle is the sweep's own cycle, whole.
+        let sweep_part: Vec<&Effect> = cleared
+            .effects
+            .iter()
+            .filter(|effect| {
+                **effect != Effect::QuotaRefresh
+                    && !matches!(effect, Effect::Emit { summary, .. }
+                        if summary.starts_with("usage limit cleared"))
+            })
+            .collect();
+        assert_eq!(
+            sweep_part,
+            never.effects.iter().collect::<Vec<_>>(),
+            "{state}"
+        );
+        assert_eq!(
+            cleared.next.sweep, never.next.sweep,
+            "{state}: the limit moved no clock of the sweep"
+        );
+        assert_eq!(cleared.next.limit_since, None, "{state}");
+
+        let after = account(&cleared.next, &free, &knobs);
+        assert_eq!(limitseen_count(&after.effects, &Effect::QuotaRefresh), 0);
+        assert!(
+            !emitted(&after.effects)
+                .iter()
+                .any(|(_, summary)| summary.starts_with("usage limit cleared")),
+            "{state}: one release"
+        );
+    }
+}
+
+/// Ruling 6: a failed capture and the shell of a move in flight keep the latched
+/// limit before the sweep. Without a latch both leave the sweep as it was.
+#[test]
+fn limitseen_a_failed_capture_and_a_shell_in_flight_keep_the_limit_before_the_sweep() {
+    let knobs = Knobs::default();
+    let main = |seen: Observation| limitseen_main(limitseen_due(), seen);
+    let first = account(&PaneState::default(), &main(limitseen_menu()), &knobs);
+    let since = first.next.limit_since;
+    assert!(since.is_some(), "latched");
+
+    let failed = main(Observation {
+        capture_ok: false,
+        ..seen()
+    });
+    let shell = main(Observation {
+        is_dead: true,
+        descendancy: Descendancy::Absent,
+        auto_in_flight: Some(crate::autoreseat::Trigger::Limit),
+        ..seen()
+    });
+    let starting = main(Observation {
+        auto_in_flight: Some(crate::autoreseat::Trigger::Limit),
+        ..seen()
+    });
+    for (label, frame) in [
+        ("failed capture", &failed),
+        ("shell in flight", &shell),
+        ("start in flight", &starting),
+    ] {
+        let mut state = first.next.clone();
+        for _ in 0..2 {
+            let held = account(&state, frame, &knobs);
+            assert_eq!(held.verdict, Verdict::Limit, "{label}");
+            assert!(held.effects.is_empty(), "{label}: {:?}", held.effects);
+            assert_eq!(held.next.limit_since, since, "{label}: the latch holds");
+            assert!(!held.next.dead_latched, "{label}: no death");
+            state = held.next;
+        }
+        let released = account(&state, &main(seen()), &knobs);
+        assert!(matches!(released.verdict, Verdict::Meta(_)), "{label}");
+        assert_eq!(actions(&released.effects), ["alert-cleared"], "{label}");
+    }
+    // Control: nothing latched and no limit move, so the sweep decides.
+    let headroom = main(Observation {
+        auto_in_flight: Some(crate::autoreseat::Trigger::Headroom),
+        ..seen()
+    });
+    for frame in [&failed, &headroom] {
+        let swept = account(&PaneState::default(), frame, &knobs);
+        assert!(matches!(swept.verdict, Verdict::Meta(_)), "{swept:?}");
+        assert_eq!(swept.effects, [Effect::SweepNudge]);
+    }
+}
+
+/// Ruling 3: death, then the human prompt, then the limit, then the sweep.
+#[test]
+fn limitseen_the_order_is_death_human_prompt_limit_sweep() {
+    let knobs = Knobs::default();
+    let limited = limitseen_main(limitseen_due(), limitseen_menu());
+    let dying = Observation {
+        is_dead: true,
+        descendancy: Descendancy::Absent,
+        human_prompt: Some(prompt()),
+        ..limited.clone()
+    };
+    let dead = account(&PaneState::default(), &dying, &knobs);
+    assert_eq!(dead.verdict, Verdict::Dead);
+    assert_eq!(actions(&dead.effects), ["alert"], "no limit, no prompt");
+    assert_eq!(limitseen_count(&dead.effects, &Effect::SweepNudge), 0);
+
+    let prompted = Observation {
+        human_prompt: Some(prompt()),
+        ..limited.clone()
+    };
+    let mut state = PaneState::default();
+    let mut named = Vec::new();
+    for _ in 0..3 {
+        let held = account(&state, &prompted, &knobs);
+        assert_eq!(held.verdict, Verdict::HumanPrompt, "the prompt is first");
+        assert_eq!(limitseen_count(&held.effects, &Effect::SweepNudge), 0);
+        named.extend(actions(&held.effects).into_iter().map(str::to_owned));
+        state = held.next;
+    }
+    assert_eq!(named, ["human-prompt"], "one naming and no limit behind it");
+
+    let next = account(&state, &limited, &knobs);
+    assert_eq!(next.verdict, Verdict::Limit, "then the limit");
+    let mut booked = actions(&next.effects);
+    booked.sort_unstable();
+    assert_eq!(booked, ["human-prompt-cleared", "limit"]);
+    assert_eq!(limitseen_count(&next.effects, &Effect::SweepNudge), 0);
+
+    let free = account(&next.next, &limitseen_main(limitseen_due(), seen()), &knobs);
+    assert!(matches!(free.verdict, Verdict::Meta(_)), "then the sweep");
+    assert_eq!(limitseen_count(&free.effects, &Effect::SweepNudge), 1);
+}
+
+/// Ruling 5: a transient throttle is no limit, and the sweep still outranks it.
+#[test]
+fn limitseen_a_transient_throttle_leaves_the_sweep_as_it_was() {
+    let throttled = limitseen_main(
+        limitseen_due(),
+        Observation {
+            throttle: Some(Throttle::Throttled),
+            ..seen()
+        },
+    );
+    let swept = account(&PaneState::default(), &throttled, &Knobs::default());
+    assert_eq!(swept.verdict, Verdict::Meta(SweepVerdict::MetaStarting));
+    assert_eq!(swept.effects, [Effect::SweepNudge]);
+}
+
+/// Ruling 1, the reset: a passed reset earns the orchestrator the ordinary
+/// seat's one wake.
+#[test]
+fn limitseen_a_passed_reset_wakes_the_orchestrator_like_an_ordinary_seat() {
+    let knobs = Knobs::default();
+    let reset = seen().now_epoch - super::LIMIT_WAKE_GRACE_SECS - 1;
+    let menu = Observation {
+        limit_reset: Some(crate::autoreseat::LimitReset {
+            at: reset,
+            short: true,
+        }),
+        ..limitseen_menu()
+    };
+    let ordinary = account(&PaneState::default(), &menu, &knobs);
+    assert_eq!(
+        limitseen_count(&ordinary.effects, &Effect::LimitWake { reset }),
+        1
+    );
+    let main = limitseen_main(limitseen_due(), menu);
+    let booked = account(&PaneState::default(), &main, &knobs);
+    assert_eq!(booked.effects, ordinary.effects);
+}
+
+/// One seat of a session whose journal is real: each cycle reads the journal,
+/// accounts the pane and applies the effects, in the daemon's own order. The
+/// carry is the daemon's memory, so a fresh one is a restarted daemon.
+struct LimitseenSeat {
+    agent: &'static str,
+    slot: &'static str,
+    sweep: Option<SweepObservation>,
+    carry: PaneState,
+}
+
+impl LimitseenSeat {
+    fn both() -> [Self; 2] {
+        [
+            Self {
+                agent: "orchestrator",
+                slot: "main",
+                sweep: Some(limitseen_due()),
+                carry: PaneState::default(),
+            },
+            Self {
+                agent: "scout",
+                slot: "spawned.0",
+                sweep: None,
+                carry: PaneState::default(),
+            },
+        ]
+    }
+
+    fn restart(&mut self) {
+        self.carry = PaneState::default();
+    }
+
+    fn cycle(&mut self, dir: &Path, pane: Observation) {
+        let helper = SendHelper::for_session(dir);
+        let server = ServerId::Ambient;
+        let seen = Observation {
+            sweep: self.sweep,
+            ..pane
+        };
+        let events = read_events(dir);
+        let booked = account(&self.carry, &seen, &Knobs::default());
+        self.carry = booked.next;
+        // The status line of a real tmux server is not this test's subject.
+        let effects: Vec<Effect> = booked
+            .effects
+            .into_iter()
+            .filter(|effect| !matches!(effect, Effect::Notify(_)))
+            .collect();
+        let on = super::Acting {
+            agent: self.agent,
+            slot: self.slot,
+            pane: "%0",
+            seen: &seen,
+            events: &events,
+            overview: None,
+        };
+        demo_cycle(dir, &helper, &server)
+            .apply_booked(&effects, &on, &mut self.carry, &mut false, &mut Vec::new())
+            .expect("a failed journal write never stops the cycle");
+    }
+
+    fn rows(&self, dir: &Path, action: &str) -> usize {
+        read_events(dir)
+            .iter()
+            .filter(|event| {
+                event.action == action
+                    && crate::watchdog::event_is_addressed_to(event, "demo", self.slot, self.agent)
+            })
+            .count()
+    }
+}
+
+/// Rulings 4 and 7: a first sight whose write failed is written in the next
+/// cycle that can write, by the same daemon or by a restarted one, and once.
+#[test]
+fn limitseen_a_failed_limit_write_is_repeated_until_it_lands_once() {
+    for restarts in [false, true] {
+        for mut seat in LimitseenSeat::both() {
+            let label = format!("{}, restart {restarts}", seat.agent);
+            let scratch = Scratch::new(&format!("limitseen-{}-{restarts}", seat.agent));
+            let dir = &scratch.0;
+            // A directory at the journal's name refuses every append.
+            let journal = dir.join("events.jsonl");
+            std::fs::create_dir(&journal).expect("an unwritable journal");
+            seat.cycle(dir, limitseen_menu());
+            seat.cycle(dir, limitseen_menu());
+            std::fs::remove_dir(&journal).expect("the journal is writable again");
+            assert_eq!(seat.rows(dir, "limit"), 0, "{label}: nothing landed yet");
+            if restarts {
+                seat.restart();
+            }
+            seat.cycle(dir, limitseen_menu());
+            assert_eq!(seat.rows(dir, "limit"), 1, "{label}: written again");
+            seat.cycle(dir, limitseen_menu());
+            assert_eq!(seat.rows(dir, "limit"), 1, "{label}: once");
+            if restarts {
+                seat.restart();
+                seat.cycle(dir, limitseen_menu());
+                assert_eq!(seat.rows(dir, "limit"), 1, "{label}: still one episode");
+            }
+            seat.cycle(dir, seen());
+            assert_eq!(seat.rows(dir, "alert-cleared"), 1, "{label}: released");
+            seat.cycle(dir, limitseen_menu());
+            assert_eq!(seat.rows(dir, "limit"), 2, "{label}: a new episode");
+        }
+    }
+}
+
+/// Ruling 7 names one event for one EPISODE: another seat's limit, a cleared
+/// one and one that a completed move ended never swallow a seat's own event.
+#[test]
+fn limitseen_a_restart_joins_only_the_seats_own_open_episode() {
+    let scratch = Scratch::new("limitseen-episodes");
+    let dir = &scratch.0;
+    let mut seats = LimitseenSeat::both();
+    for _ in 0..2 {
+        for seat in &mut seats {
+            seat.restart();
+            seat.cycle(dir, limitseen_menu());
+        }
+    }
+    for seat in &seats {
+        assert_eq!(seat.rows(dir, "limit"), 1, "{}: its own one", seat.agent);
+    }
+    // The first seat is released, and the second one stays at its limit.
+    seats[0].cycle(dir, seen());
+    for seat in &mut seats {
+        seat.restart();
+        seat.cycle(dir, limitseen_menu());
+    }
+    assert_eq!(seats[0].rows(dir, "limit"), 2, "released, then a new one");
+    assert_eq!(seats[1].rows(dir, "limit"), 1, "never released");
+    // A move ends the episode with no release row when the daemon that saw the
+    // old account is gone. The next limit is the new account's.
+    let main = &mut seats[0];
+    demo_cycle(dir, &SendHelper::for_session(dir), &ServerId::Ambient)
+        .emit(
+            crate::autoreseat::DONE_ACTION,
+            main.agent,
+            "to other, carried",
+            &mut Vec::new(),
+        )
+        .expect("the move is recorded");
+    main.restart();
+    main.cycle(dir, limitseen_menu());
+    assert_eq!(main.rows(dir, "limit"), 3, "the new account's own limit");
+    main.restart();
+    main.cycle(dir, limitseen_menu());
+    assert_eq!(main.rows(dir, "limit"), 3, "and once");
+}
