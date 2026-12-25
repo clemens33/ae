@@ -1981,6 +1981,18 @@ fn a_forgotten_draft_protects_no_silent_seat() {
     assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
 }
 
+/// The seat lived fifty minutes ago, so only the waiting request brings the question.
+#[test]
+fn a_draft_does_not_hide_a_request_that_waits_for_thirty_minutes() {
+    let (rig, id) = stands_with_a_draft("idle-draft-request", 60 * 60);
+    adds(&rig, 50 * 60, ROLE, "state", r#","ref":"working""#);
+    owner_asked(&rig, 31 * 60);
+    let mut watch = first_cycle_asks(&rig);
+    cycles_restart(&rig, &mut watch, 3);
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
 #[test]
 fn a_watchdog_without_a_cause_to_act_only_does_its_cycles() {
     let (rig, _) = silent("idle-cycle-off");
