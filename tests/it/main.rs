@@ -250,6 +250,8 @@ mod quota_muse_spec;
 mod quota_pace_history_spec;
 mod quota_view_spec;
 mod reader;
+#[path = "../../src/main.rs"]
+mod real_main;
 mod recovery_ladder_spec;
 mod redact_spec;
 mod refusal_rig;
@@ -274,6 +276,7 @@ mod reseat_carry;
 mod reseat_cover_spec;
 mod reseat_headroom_spec;
 mod reseatround_spec;
+mod restartlock_spec;
 mod restore;
 mod restore_spec;
 mod retiredeliv_spec;
