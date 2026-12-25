@@ -16,9 +16,9 @@
 use super::app_writer_spec::Rig;
 use super::cli::{OwnedChild, ae};
 use super::peerrestart_spec::{
-    OLD, QUESTION, RAW, ROLE, age_files, age_start, arm, conversation, facts, hold_lifecycle,
-    journal, live, opened, plain, private, restart, role_dir, role_pane, row, rows, run, said,
-    shim, signal, started, stop_role, summary, tool_lives, tool_pid, waits_at_the_lock,
+    OLD, QUESTION, RAW, ROLE, age_files, age_start, arm, break_store, conversation, facts,
+    hold_lifecycle, journal, live, opened, plain, private, restart, role_dir, role_pane, row, rows,
+    run, said, shim, signal, started, stop_role, summary, tool_lives, tool_pid, waits_at_the_lock,
 };
 use super::relay_chat_spec::{Out, wait_for, words};
 use super::watchdog_step::Stepper;
@@ -26,7 +26,7 @@ use ae::autoupgrade::Policy;
 use ae::events::Event;
 use ae::orchestrator::idle::{
     ACTOR, Cause, Due, Facts, NEW_CONVERSATION, NO_RESUME, Pane, QUESTION_ACTION, Session, Step,
-    Watch, decide, policy,
+    Watch, decide, limit_reset, policy,
 };
 use ae::time::Timestamp;
 use ae::watchdog::{LimitStanding, limit_notice, limit_standing};
@@ -49,6 +49,15 @@ const LIMIT_ROW: &str = include_str!("../fixtures/harness-state/claude-limit-ech
 /// A question of the vendor after a resume, under a limit row of long ago.
 const LIMIT_ROW_AND_QUESTION: &str =
     include_str!("../fixtures/claude-copy-session/claude-2.1.358-resume-99col.txt");
+/// Codex names its reset with a date, wrapped onto the next row.
+const CODEX_LIMIT: &str = "\
+■ You\u{2019}ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more
+credits or try again at Sep 26th, 2026 10:11 AM.
+
+
+› Ask Codex to do anything
+
+  gpt-6-astra medium · ~/projects/ae · main · Context 51% used";
 /// Minute zero of every world.
 const ZERO: i64 = 1_766_700_000;
 
@@ -134,7 +143,8 @@ impl World {
             "console:local",
             "ask",
             &format!(
-                r#","target":"orchestrator","ref":"ae-ask","actor_session":"orchestrator","target_slot":"main","target_session":"orchestrator","target_session_id":"{UUID}","summary":"How far is it?""#
+                r#","target":"orchestrator","ref":"ae-ask-{}","actor_session":"orchestrator","target_slot":"main","target_session":"orchestrator","target_session_id":"{UUID}","summary":"How far is it?""#,
+                self.minute
             ),
         );
     }
@@ -263,14 +273,18 @@ impl World {
         self.starts += 1;
         self.pane_id += 1;
         self.created = self.minute;
-        if self.pane.is_none() {
+        // As for a peer, only the restart of a live seat has this outcome.
+        let outcome = if self.pane.is_some() {
+            r#","outcome":"restarted""#
+        } else {
             self.pane = Some(Pane::Idle);
-        }
+            ""
+        };
         self.session_start(actor, reference);
         self.add(
             actor,
             RESULT,
-            &format!(r#","target":"orchestrator","ref":"{reference}","outcome":"restarted""#),
+            &format!(r#","target":"orchestrator","ref":"{reference}"{outcome}"#),
         );
     }
 
@@ -576,6 +590,96 @@ fn a_limit_whose_reset_time_has_passed_holds_nothing() {
     );
 }
 
+/// The hold counts from the latest of the last sign of life, the start and the
+/// oldest unanswered request.
+#[test]
+fn a_limit_without_a_readable_reset_holds_for_five_hours() {
+    let two_requests = vec![200, 260];
+    for (life, asks, from) in [(0, vec![], 0), (20, vec![], 20), (0, two_requests, 200)] {
+        let mut world = World::new();
+        if life > 0 {
+            world.quiet(life);
+            world.life();
+        }
+        world.due_at(life + 165, Step::Question, Cause::Silent);
+        world.pane = Some(Pane::Limit(None));
+        for minute in asks {
+            world.quiet(minute - world.minute);
+            world.owner_asks();
+        }
+        world.quiet(from + 299 - world.minute);
+        let found = world.next(17);
+        assert!(
+            found.is_some_and(|(minute, step, cause)| {
+                minute <= from + 316 && (step, cause) == (Step::Restart, Cause::Silent)
+            }),
+            "five hours after minute {from}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn the_reset_of_a_limit_is_read_from_the_vendors_words() {
+    let utc = |text: &str| Timestamp::parse(text).expect("a time");
+    let afternoon = LIMIT_ROW.replace("12am", "3pm");
+    let new_year = LIMIT.replace("Dec 23", "Jan 2");
+    for (screen, bin, since, offset, reset) in [
+        // Limited at 7:35 in the morning: 12am is the midnight that follows.
+        (
+            LIMIT_ROW,
+            "claude",
+            "2026-12-20T06:35:00Z",
+            3600,
+            "2026-12-20T23:00:00Z",
+        ),
+        // Half an hour after a midnight it is the next one.
+        (
+            LIMIT_ROW,
+            "claude",
+            "2026-12-20T23:30:00Z",
+            3600,
+            "2026-12-21T23:00:00Z",
+        ),
+        (
+            afternoon.as_str(),
+            "claude",
+            "2026-12-20T10:00:00Z",
+            -18_000,
+            "2026-12-20T20:00:00Z",
+        ),
+        (
+            LIMIT,
+            "claude",
+            "2026-12-21T10:00:00Z",
+            3600,
+            "2026-12-22T23:00:00Z",
+        ),
+        (
+            new_year.as_str(),
+            "claude",
+            "2026-12-30T10:00:00Z",
+            3600,
+            "2027-01-01T23:00:00Z",
+        ),
+        (
+            CODEX_LIMIT,
+            "codex",
+            "2026-09-25T10:00:00Z",
+            7200,
+            "2026-09-26T08:11:00Z",
+        ),
+    ] {
+        assert_eq!(
+            limit_reset(screen, bin, utc(since), offset),
+            Some(utc(reset)),
+            "{bin} since {since}"
+        );
+    }
+    let unknown = LIMIT_ROW.replace("12am", "soon");
+    let since = utc("2026-12-20T06:35:00Z");
+    assert_eq!(limit_reset(&unknown, "claude", since, 3600), None);
+}
+
 #[test]
 fn a_frame_that_ae_cannot_read_does_not_hold() {
     let mut world = World::new();
@@ -813,6 +917,26 @@ fn an_automatic_restart_that_died_after_its_stop_is_repaired() {
     world.stop("human");
     world.pane = None;
     world.quiet(400);
+}
+
+/// A repaired crash says nothing about the conversation: the first start that
+/// hangs after it still resumes, however many crashes there were.
+#[test]
+fn a_repaired_crash_is_no_attempt_toward_a_new_conversation() {
+    for crashes in [1, 2] {
+        let mut world = World::new();
+        world.quiet(50);
+        for crash in 1..=crashes {
+            world.pane = None;
+            world.sees_nothing_due();
+            world.due_at(50 + 15 * crash, Step::Start, Cause::Absent);
+        }
+        world.pane = Some(Pane::Blocked);
+        world.sees_nothing_due();
+        let from = world.minute;
+        world.due_at(from + 15, Step::Restart, Cause::Blocked);
+        world.due_at(from + 30, Step::RestartNew, Cause::Blocked);
+    }
 }
 
 /// The stop belongs to the order, whoever gave it: nobody wanted the orchestrator
@@ -1354,6 +1478,101 @@ fn a_limit_that_stands_at_the_last_look_stops_nothing() {
         });
         tool_lives(&rig, 2, "the limited seat");
     }
+}
+
+/// [`LIMIT_ROW`] with the reset `named`, in the zone of the tmux server.
+fn limit_until(named: &str) -> String {
+    let frame = LIMIT_ROW
+        .replace("12am", named)
+        .replace(" (Europe/Berlin)", "");
+    assert!(limit_stands(&frame), "SETUP: this limit stands");
+    frame
+}
+
+/// The seat stands at `frame` since `secs` and left a question of a quarter of an
+/// hour ago unanswered.
+fn unanswered_at(tag: &str, frame: &str, secs: i64) -> (Rig, String) {
+    let (rig, id) = conversation(tag);
+    stands_at(&rig, frame, secs);
+    let out = takes(&rig, Step::Question, Cause::Silent);
+    let count = rows(&rig, QUESTION_ACTION).len();
+    assert_eq!(count, 1, "SETUP: the question: {}", words(&out));
+    age_files(&rig, QUARTER);
+    (rig, id)
+}
+
+/// The leg reads the same journal as the decision: it neither ends the hold early
+/// nor refuses the restart when the five hours are over.
+#[test]
+fn the_leg_counts_the_five_hours_of_an_unreadable_reset_from_the_journal() {
+    let (rig, id) = unanswered_at("idle-five-hours", &limit_until("soon"), 301 * 60);
+    let kept = fs::read_to_string(journal(&rig)).expect("the journal");
+    let asked = Timestamp::from_epoch(Timestamp::now().epoch() - 600);
+    let uuid = row(&rig, "session_id");
+    let ask = format!(
+        "{{\"ts\":\"{asked}\",\"actor\":\"console:local\",\"action\":\"ask\",\"target\":\"{ROLE}\",\"ref\":\"ae-ask\",\"actor_session\":\"{ROLE}\",\"target_slot\":\"main\",\"target_session\":\"{ROLE}\",\"target_session_id\":\"{uuid}\",\"summary\":\"How far is it?\",\"schema_version\":1}}\n"
+    );
+    fs::write(journal(&rig), format!("{kept}{ask}")).expect("the owner's request");
+    untouched(&rig, "a request of ten minutes ago", || {
+        takes(&rig, Step::Restart, Cause::Silent)
+    });
+    fs::write(journal(&rig), kept).expect("the journal without the request");
+    let out = takes(&rig, Step::Restart, Cause::Silent);
+    restarted_by_ae(&rig, 1, &out);
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+/// The full hour before the last one lies after the start of the seat, so it has
+/// passed and is not the one of tomorrow.
+#[test]
+fn the_leg_restarts_when_a_reset_without_a_date_has_passed() {
+    let probe = Rig::new("idle-hour");
+    let hour = probe.tmux(&["display-message", "-p", "%H"]);
+    let hour: u32 = hour.trim().parse().expect("SETUP: the local hour");
+    let passed = (hour + 23) % 24;
+    let half = if passed < 12 { "am" } else { "pm" };
+    let named = format!("{}{half}", (passed + 11) % 12 + 1);
+    let (rig, id) = unanswered_at("idle-undated", &limit_until(&named), HOURS);
+    let out = takes(&rig, Step::Restart, Cause::Silent);
+    restarted_by_ae(&rig, 1, &out);
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+/// A strict record allows only its conversation, and that one is gone. The second
+/// attempt gives it up instead of refusing for ever.
+#[test]
+fn a_crashed_seat_that_cannot_resume_gets_a_new_conversation_at_the_second_attempt() {
+    let (rig, id) = silent("idle-strict");
+    break_store(&rig);
+    fs::write(
+        ae::run::must_resume_marker(&role_dir(&rig), "main"),
+        format!("{id} {}\n", row(&rig, "launch_id.main")),
+    )
+    .expect("the strict resume record");
+    rig.tmux(&["kill-session", "-t", "=orchestrator"]);
+    assert_eq!(absence(&rig), Some(Step::Start), "the crash is due");
+    let out = takes(&rig, Step::Start, Cause::Absent);
+    assert!(live(&rig).is_none(), "it cannot resume: {}", words(&out));
+    let refused = rows(&rig, RESULT).pop().expect("the first result");
+    assert_eq!(refused.outcome.as_deref(), Some(NO_RESUME));
+
+    assert_eq!(absence(&rig), Some(Step::Start), "it is due again");
+    let out = takes(&rig, Step::Start, Cause::Absent);
+    let last = tool_lives(&rig, 2, "the second attempt");
+    assert!(
+        last.starts_with("new ") && !last.contains(&id),
+        "a new conversation: {last}: {}",
+        words(&out)
+    );
+    let order = rows(&rig, ORDER).pop().expect("the last order");
+    assert_eq!(order.outcome.as_deref(), Some(NEW_CONVERSATION));
+    let result = rows(&rig, RESULT).pop().expect("the last result");
+    assert!(summary(&result).contains(&id), "the result names it");
+    let told = rows(&rig, "chat")
+        .into_iter()
+        .filter(|row| row.reference == order.reference)
+        .any(|row| row.actor.starts_with("ae:") && summary(&row).contains(&id));
+    assert!(told, "the notice names the lost conversation");
 }
 
 #[test]

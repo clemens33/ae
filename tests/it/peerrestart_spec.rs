@@ -1463,7 +1463,7 @@ fn goes_on_in(rig: &Rig, id: &str, from: &str) {
 
 /// ae cannot read whether the store holds the conversation: its directory is a
 /// link to itself, which no permission of the test's user can read around.
-fn break_store(rig: &Rig) {
+pub(super) fn break_store(rig: &Rig) {
     let projects = rig.root.join("claude-home/projects");
     fs::rename(&projects, rig.root.join("claude-home/away")).expect("move the store");
     std::os::unix::fs::symlink("projects", &projects).expect("an unreadable store");
