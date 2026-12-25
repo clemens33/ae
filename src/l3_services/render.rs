@@ -2005,8 +2005,13 @@ mod tests {
             Some((2, "global".to_owned()))
         );
         assert_eq!(win(&[]), None);
+        // The owner rules name the Workspace instructions too, so the marker of
+        // the block decides, and the unmasked launch proves that marker.
+        let block = " --- Workspace instructions: ";
+        let shown = context_document(&dir, "s", "/w", "main", &[global.clone(), local.clone()]);
+        assert!(shown.contains(&format!("{block}last")), "{shown}");
         let masked = context_document(&dir, "s", "/w", "main", &[global, local, empty]);
-        assert!(!masked.contains("Workspace instructions"), "{masked}");
+        assert!(!masked.contains(block), "{masked}");
     }
 
     /// The seat prompt proof reads what the launch reads: for every text, the
@@ -2295,7 +2300,7 @@ mod tests {
         }
         assert!(
             flat(&worker).contains(
-                "For behavior changes, demonstrate the required failing test before fixing;"
+                "For behavior changes, demonstrate the required failing test before fixing."
             ),
             "{worker}"
         );

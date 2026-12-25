@@ -52,7 +52,7 @@ const HOUR: i64 = 3_600;
 const RULING_Q1: &str = "Confirmed ruling needed: 1. keep slice B local | 2. escalate to owner (recommend 1 because scope is local; details: .local/needsorchb/q1.md)";
 const RULING_Q2: &str = "Unconfirmed ruling needed: 1. keep slice B local | 2. escalate to owner (recommend 1 because scope is local; details: .local/needsorchb/q2.md)";
 
-const INTERIM_CLAUSE: &str = "An interim ruling may settle one decision you put to the human or to the orchestrator only when the act stays local to this session (your tree, its local non-default branches, your own seats); decline it for a push, a merge to a default branch, a release, a tag or an act in another session.";
+const INTERIM_CLAUSE: &str = "An ORCHESTRATOR RULING (interim) is the orchestrator's own decision. It settles one decision you put to the human or to the orchestrator when the act stays local to this session (your tree, its local non-default branches, your own seats), never a push, a merge to a default branch, a release, a tag or an act in another session.";
 const LEAD_SPELLING: &str = "Put such a decision to the orchestrator with `state waiting-agent --on @orchestrator '<decision, numbered options, recommendation, path to detail>'`. Its interim-ruling relay ends the wait; an unanswered one reaches the human at the ordinary ceiling.";
 
 struct Fixture {
