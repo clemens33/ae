@@ -18,17 +18,20 @@ use super::cli::{OwnedChild, ae};
 use super::peerrestart_spec::{
     OLD, QUESTION, RAW, ROLE, age_files, age_start, arm, break_store, conversation, facts,
     hold_lifecycle, journal, live, opened, plain, private, restart, role_dir, role_pane, row, rows,
-    run, said, shim, signal, started, stop_role, summary, tool_lives, tool_pid, waits_at_the_lock,
+    run, said, screen, shim, shows, signal, started, stop_role, summary, tool_lives, tool_pid,
+    waits_at_the_lock,
 };
 use super::relay_chat_spec::{Out, wait_for, words};
 use super::watchdog_step::Stepper;
 use ae::autoupgrade::Policy;
 use ae::events::Event;
+use ae::harness_state::{HarnessState, classify, has_human_draft};
 use ae::orchestrator::idle::{
     ACTOR, Cause, Due, Facts, NEW_CONVERSATION, NO_RESUME, Pane, QUESTION_ACTION, Session, Step,
     Watch, decide, limit_reset, policy,
 };
 use ae::time::Timestamp;
+use ae::tool::ToolKind;
 use ae::watchdog::{LimitStanding, limit_notice, limit_standing};
 use std::fs;
 use std::io::Write as _;
@@ -58,6 +61,10 @@ credits or try again at Sep 26th, 2026 10:11 AM.
 › Ask Codex to do anything
 
   gpt-6-astra medium · ~/projects/ae · main · Context 51% used";
+/// A turn runs and a second message waits: the box is not empty.
+const QUEUED: &str = include_str!("../fixtures/claude-composer/claude-queued-busy-2.1.330.esc");
+/// The last turn is done and the person left text in the box.
+const DRAFT: &str = include_str!("../fixtures/dialoganswer-false-stuck/draft-clearhint-above.txt");
 /// Minute zero of every world.
 const ZERO: i64 = 1_766_700_000;
 
@@ -1100,15 +1107,35 @@ fn unanswered(tag: &str) -> (Rig, String) {
 
 /// A row that the main seat itself writes now.
 fn answers(rig: &Rig) {
+    adds(
+        rig,
+        0,
+        ROLE,
+        "state",
+        r#","ref":"working","summary":"I am here""#,
+    );
+}
+
+/// The owner asked the orchestrator something `ago` seconds ago.
+fn owner_asked(rig: &Rig, ago: i64) {
+    let uuid = row(rig, "session_id");
+    let more = format!(
+        r#","target":"{ROLE}","ref":"ae-ask","actor_session":"{ROLE}","target_slot":"main","target_session":"{ROLE}","target_session_id":"{uuid}","summary":"How far is it?""#
+    );
+    adds(rig, ago, "console:local", "ask", &more);
+}
+
+/// One more journal row, dated `ago` seconds ago.
+fn adds(rig: &Rig, ago: i64, actor: &str, action: &str, more: &str) {
+    let ts = Timestamp::from_epoch(Timestamp::now().epoch() - ago);
     let line = format!(
-        "{{\"ts\":\"{}\",\"actor\":\"{ROLE}\",\"action\":\"state\",\"ref\":\"working\",\"summary\":\"I am here\",\"schema_version\":1}}\n",
-        Timestamp::now()
+        "{{\"ts\":\"{ts}\",\"actor\":\"{actor}\",\"action\":\"{action}\"{more},\"schema_version\":1}}\n"
     );
     fs::File::options()
         .append(true)
         .open(journal(rig))
         .and_then(|mut file| file.write_all(line.as_bytes()))
-        .expect("the answer");
+        .expect("one more row");
 }
 
 /// The orchestrator runs with `frame` on its screen since `secs`, when a lead
@@ -1507,12 +1534,7 @@ fn unanswered_at(tag: &str, frame: &str, secs: i64) -> (Rig, String) {
 fn the_leg_counts_the_five_hours_of_an_unreadable_reset_from_the_journal() {
     let (rig, id) = unanswered_at("idle-five-hours", &limit_until("soon"), 301 * 60);
     let kept = fs::read_to_string(journal(&rig)).expect("the journal");
-    let asked = Timestamp::from_epoch(Timestamp::now().epoch() - 600);
-    let uuid = row(&rig, "session_id");
-    let ask = format!(
-        "{{\"ts\":\"{asked}\",\"actor\":\"console:local\",\"action\":\"ask\",\"target\":\"{ROLE}\",\"ref\":\"ae-ask\",\"actor_session\":\"{ROLE}\",\"target_slot\":\"main\",\"target_session\":\"{ROLE}\",\"target_session_id\":\"{uuid}\",\"summary\":\"How far is it?\",\"schema_version\":1}}\n"
-    );
-    fs::write(journal(&rig), format!("{kept}{ask}")).expect("the owner's request");
+    owner_asked(&rig, 600);
     untouched(&rig, "a request of ten minutes ago", || {
         takes(&rig, Step::Restart, Cause::Silent)
     });
@@ -1850,6 +1872,112 @@ fn an_old_limit_row_does_not_hold_the_restart_of_a_blocked_seat() {
     stands_at(&rig, &frame, QUARTER);
     let mut watch = watchdog(&rig, &rig.tool.dir, true);
     cycles_restart(&rig, &mut watch, 2);
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+/// [`QUEUED`] when its turn has run for `minutes`.
+fn queued(minutes: u64) -> String {
+    let time = format!("Ruminating… ({minutes}m 5s · ↓ 3.0k tokens)");
+    let frame = QUEUED.replace("Ruminating…", &time);
+    assert!(frame.contains(&time), "SETUP: the row of the turn");
+    frame
+}
+
+/// The turn goes on under the queued message and draws its new time.
+fn turn_goes_on(rig: &Rig, minutes: u64) {
+    shows(rig, &queued(minutes), &format!("({minutes}m 5s"));
+    let drawn = screen(rig);
+    assert_eq!(
+        classify(&drawn, ToolKind::Claude),
+        HarnessState::Unknown,
+        "SETUP: the queued message hides the turn: {drawn}"
+    );
+}
+
+/// Each of `cycles` cycles finds the turn further on, and none orders a restart.
+fn works_through(rig: &Rig, watch: &mut Watchdog, cycles: u64) {
+    for cycle in 1..=cycles {
+        turn_goes_on(rig, cycle * 5);
+        watch.stepper.step();
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(own_orders(rig), 0, "the running turn protects the seat");
+}
+
+fn first_cycle_asks(rig: &Rig) -> Watchdog {
+    let watch = watchdog(rig, &rig.tool.dir, true);
+    wait_for("the question", || {
+        fs::read_to_string(journal(rig)).is_ok_and(|text| text.contains(QUESTION_ACTION))
+    });
+    watch
+}
+
+#[test]
+fn a_start_that_works_under_a_queued_message_is_blocked_only_when_it_stands_still() {
+    let (rig, id) = conversation("idle-queued-start");
+    stands_at(&rig, &queued(0), QUARTER);
+    let mut watch = watchdog(&rig, &rig.tool.dir, true);
+    works_through(&rig, &mut watch, 4);
+    // The last of these cycles saw the turn move, and ten awake minutes follow it.
+    cycles_restart(&rig, &mut watch, 2);
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 0, "without a question");
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+/// The owner writes during a long turn. Half an hour later comes the question, and
+/// its grace ends in minute 46.
+#[test]
+fn a_request_during_a_long_turn_restarts_the_seat_only_when_the_turn_stands_still() {
+    let (rig, id) = conversation("idle-queued-request");
+    stands_at(&rig, &queued(0), 60 * 60);
+    adds(&rig, 50 * 60, ROLE, "state", r#","ref":"working""#);
+    owner_asked(&rig, 31 * 60);
+    let mut watch = first_cycle_asks(&rig);
+    works_through(&rig, &mut watch, 4);
+    cycles_restart(&rig, &mut watch, 0);
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+#[test]
+fn a_turn_under_a_queued_message_protects_no_seat_after_three_silent_hours() {
+    let (rig, id) = conversation("idle-queued-hours");
+    stands_at(&rig, &queued(0), HOURS);
+    let mut watch = first_cycle_asks(&rig);
+    // The first of these sees the question, and ten awake minutes follow it.
+    works_through(&rig, &mut watch, 3);
+    turn_goes_on(&rig, 20);
+    cycles_restart(&rig, &mut watch, 0);
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+/// The orchestrator stands idle since `secs` with a person's text in its box.
+fn stands_with_a_draft(tag: &str, secs: i64) -> (Rig, String) {
+    let (rig, id) = conversation(tag);
+    stands_at(&rig, DRAFT, secs);
+    wait_for("the draft", || {
+        has_human_draft(&screen(&rig), ToolKind::Claude)
+    });
+    (rig, id)
+}
+
+#[test]
+fn a_draft_in_an_idle_box_is_no_blocked_start() {
+    let (rig, _) = stands_with_a_draft("idle-draft-start", QUARTER);
+    let mut watch = watchdog(&rig, &rig.tool.dir, true);
+    watch.stepper.steps(4);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(own_orders(&rig), 0, "the person may still write");
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 0, "nor is it silent");
+}
+
+#[test]
+fn a_forgotten_draft_protects_no_silent_seat() {
+    let (rig, id) = stands_with_a_draft("idle-draft-hours", HOURS);
+    let mut watch = first_cycle_asks(&rig);
+    // The grace of the question counts, not the one of a blocked start.
+    cycles_restart(&rig, &mut watch, 3);
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
     assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
 }
 

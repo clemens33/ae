@@ -1818,7 +1818,7 @@ fn a_copy_that_ae_records_on_the_way_is_resumed_by_the_one_restart() {
 }
 
 /// What the pane of the orchestrator shows, read as ae reads it.
-fn screen(rig: &Rig) -> String {
+pub(super) fn screen(rig: &Rig) -> String {
     let pane = row(rig, "main_pane");
     rig.tmux(&[
         "capture-pane",
@@ -1834,7 +1834,7 @@ fn screen(rig: &Rig) -> String {
 }
 
 /// The running tool draws `frame`, whose last rows hold `end`.
-fn shows(rig: &Rig, frame: &str, end: &str) {
+pub(super) fn shows(rig: &Rig, frame: &str, end: &str) {
     let (next, file) = (rig.root.join("screen.next"), rig.root.join("screen"));
     fs::write(&next, frame).expect("the next screen");
     fs::rename(&next, &file).expect("tell the tool");
