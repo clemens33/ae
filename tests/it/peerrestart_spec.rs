@@ -1858,43 +1858,45 @@ fn shows_turn(rig: &Rig) {
     );
 }
 
-/// The words of the one whole command that a refusal hands the lead, between
-/// backquotes. A shell reads them, as it does when the lead repeats the command.
+/// The words of the one whole command that a refusal hands the lead. It stands
+/// between backquotes or ends the refusal. A shell reads it, as it does when the lead
+/// repeats it.
 fn to_repeat(line: &str) -> Vec<String> {
-    assert_eq!(
-        line.matches("ae orchestrator --restart").count(),
-        1,
-        "one command: {line}"
-    );
-    let from = line
-        .find("`ae orchestrator --restart ")
-        .unwrap_or_else(|| panic!("a command between backquotes: {line}"));
-    let command = &line[from + 1..];
-    let command = &command[..command.rfind('`').expect("the closing backquote")];
-    let tail = command.strip_prefix("ae ").expect("the program");
+    const COMMAND: &str = "ae orchestrator --restart ";
+    assert_eq!(line.matches(COMMAND).count(), 1, "one command: {line}");
+    let (before, tail) = line.split_once(COMMAND).expect("the command");
+    let tail = if before.ends_with('`') {
+        &tail[..tail.rfind('`').expect("the closing backquote")]
+    } else {
+        let tail = tail.trim_end();
+        let tail = tail.strip_suffix("Nothing was changed.").unwrap_or(tail);
+        tail.trim_end_matches(['.', ' '])
+    };
     let read = helper(Path::new("/bin/sh"))
         .args(["-c", &format!("printf '%s\\n' {tail}")])
         .output()
         .expect("the shell reads the command");
-    assert!(read.status.success(), "a shell reads it: {command}");
-    String::from_utf8(read.stdout)
-        .expect("plain words")
-        .lines()
+    assert!(read.status.success(), "a shell reads it: {line}");
+    let words = String::from_utf8(read.stdout).expect("plain words");
+    [ROLE, "--restart"]
+        .into_iter()
+        .chain(words.lines())
         .map(ToOwned::to_owned)
         .collect()
 }
 
 /// A refusal that names exactly the `flags` this restart needs, in the one command
-/// that carries the reason `why` on. Returns that command.
+/// that carries the reason `why` on, in any order. Returns that command.
 fn asks_for(out: &Out, why: &str, flags: &[&str]) -> Vec<String> {
     let line = refused(out);
     let command = to_repeat(line);
-    assert_eq!(
-        command.get(..4).unwrap_or_default(),
-        [ROLE, "--restart", "--reason", why],
-        "the same order: {line}"
-    );
-    let mut named: Vec<&str> = command[4..].iter().map(String::as_str).collect();
+    let mut named: Vec<&str> = command[2..].iter().map(String::as_str).collect();
+    let at = named
+        .iter()
+        .position(|word| *word == "--reason")
+        .unwrap_or_else(|| panic!("the reason is repeated: {line}"));
+    let reason: Vec<&str> = named.drain(at..named.len().min(at + 2)).collect();
+    assert_eq!(reason, ["--reason", why], "the same order: {line}");
     named.sort_unstable();
     assert_eq!(named, flags, "the flags of this restart: {line}");
     command
@@ -2137,7 +2139,7 @@ fn forget_conversation(rig: &Rig, known: Option<&str>) {
 #[test]
 fn one_refusal_names_every_flag_that_the_restart_needs() {
     for (cause, turn) in [("pending", true), ("store", false), ("other", true)] {
-        let (rig, _) = conversation(&format!("peer-both-{cause}"));
+        let (rig, id) = conversation(&format!("peer-both-{cause}"));
         age_start(&rig, OLD);
         match cause {
             "pending" => forget_conversation(&rig, Some("pending")),
@@ -2162,7 +2164,12 @@ fn one_refusal_names_every_flag_that_the_restart_needs() {
         }
         succeeded(&repeat(&rig, &rig.tool.pane, &command));
         let last = tool_lives(&rig, 2, cause);
-        assert!(last.starts_with("new "), "{cause}: opened as {last}");
+        if cause == "other" {
+            // Only the live conversation is given up. ae can read the recorded one.
+            assert_eq!(last, format!("resume {id}"), "{cause}");
+        } else {
+            assert!(last.starts_with("new "), "{cause}: opened as {last}");
+        }
     }
 }
 
