@@ -4716,7 +4716,11 @@ fn broken_choice_caller(tag: &str, stamp: &str) {
     untouched(
         &rig,
         &pane,
-        "only the lead, the colead or a shell outside ae",
+        if stamp.is_empty() {
+            "Error: this pane carries the ae slot worker.0 but no agent name, so ae cannot tell who asks. Run it from a shell outside ae. Nothing was changed."
+        } else {
+            "only the lead, the colead or a shell outside ae"
+        },
         || {
             rig.run_top(
                 &worker,

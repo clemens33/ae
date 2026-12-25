@@ -684,7 +684,8 @@ struct Caller {
 /// session — the boundary `relaunch` draws, for the same reason. A plain shell
 /// carries no stamp and may reseat any session, because the human is who this
 /// verb is for: the moment a lead's own quota dies, no agent of that session
-/// can run anything.
+/// can run anything. A pane with ONE of the two stamps is neither, so it is
+/// refused: ae's own `_watchdog` and `_events` panes carry only a name.
 fn caller_of(session: &str, stamped: &mut String) -> Result<Caller, String> {
     let pane = crate::doors::calling_pane_id();
     let Some((viewer, _)) = crate::observe_calling_pane().require()? else {
@@ -693,11 +694,25 @@ fn caller_of(session: &str, stamped: &mut String) -> Result<Caller, String> {
             display: String::new(),
         });
     };
-    let display = viewer.agent.clone().unwrap_or_default();
-    *stamped = viewer.slot.clone().unwrap_or_default();
-    let Some(slot) = viewer.slot.clone().filter(|slot| !slot.is_empty()) else {
-        return Ok(Caller { pane, display });
+    let half = |what: String| {
+        let next = "Run it from a shell outside ae. Nothing was changed.";
+        let line = format!("Error: this pane carries {what}, so ae cannot tell who asks. {next}");
+        Err(line)
     };
+    let name = viewer.agent.clone().unwrap_or_default();
+    let slot = viewer.slot.clone().unwrap_or_default();
+    let display = match (name.is_empty(), slot.is_empty()) {
+        (true, true) => {
+            return Ok(Caller {
+                pane,
+                display: name,
+            });
+        }
+        (true, false) => return half(format!("the ae slot {slot} but no agent name")),
+        (false, true) => return half(format!("the agent name {name} but no ae slot")),
+        (false, false) => name,
+    };
+    stamped.clone_from(&slot);
     match viewer.session.as_deref() {
         Some(name) if name == session => Ok(Caller { pane, display }),
         Some(name) => Err(format!(
@@ -1621,14 +1636,14 @@ fn record_unknown_frame(
 
 /// The one line a Busy refusal adds for a hand at the command line, without
 /// the flag, when the watchdog's fresh witness names exactly this frame, pane
-/// and tool start: the same move, `profile@client` kept, with the flag.
+/// and tool start: the same move as typed, with the flag.
 fn frozen_hint(parsed: &Parsed, target: &Target) -> String {
-    let using = using(parsed);
     format!(
         "The watchdog judged its screen frozen: if no turn really runs in pane {}, \
-         `ae reseat {} {} --using {using} --stop-unknown` stops it. That witness proves no \
-         hang, and a running turn whose screen stays still would stop too.",
-        target.pane, parsed.session, target.agent
+         `{} --stop-unknown` stops it. That witness proves no hang, and a running turn whose \
+         screen stays still would stop too.",
+        target.pane,
+        owner_command(parsed)
     )
 }
 
@@ -1909,11 +1924,9 @@ fn stop_running_tool(
             writeln!(
                 err,
                 "Error: frame not proven ({why}{gap}) — once its box is empty and its background \
-                 task may end, run: ae reseat {} {} --using {} --stop-unknown — a stop would end \
-                 the task '{}' runs in pane {}. Nothing was reseated.",
-                parsed.session,
-                target.agent,
-                aimed(parsed),
+                 task may end, run: {} --stop-unknown — a stop would end the task '{}' runs in \
+                 pane {}. Nothing was reseated.",
+                owner_command(parsed),
                 agent_bin,
                 target.pane
             )?;
@@ -1921,17 +1934,15 @@ fn stop_running_tool(
         }
         writeln!(
             err,
-            "Error: frame not proven ({why}) — once its box is empty and {}, run: ae reseat {} {} \
-             --using {} --stop-unknown — ae cannot read '{}'s frame in pane {}, so it cannot tell \
-             a running turn from an idle box. Nothing was reseated.",
+            "Error: frame not proven ({why}) — once its box is empty and {}, run: {} \
+             --stop-unknown — ae cannot read '{}'s frame in pane {}, so it cannot tell a running \
+             turn from an idle box. Nothing was reseated.",
             if limited {
                 "the limit line is its newest row"
             } else {
                 "no turn runs"
             },
-            parsed.session,
-            target.agent,
-            aimed(parsed),
+            owner_command(parsed),
             agent_bin,
             target.pane
         )?;
@@ -1997,9 +2008,9 @@ fn stop_running_tool(
                     writeln!(
                         err,
                         "Error: background task not proven at the stop ({why}) — once its box is \
-                         empty and its background task may end, run: ae reseat {} {} --using {} \
-                         --stop-unknown — nothing was stopped. Nothing was reseated.",
-                        parsed.session, target.agent, parsed.profile
+                         empty and its background task may end, run: {} --stop-unknown — nothing \
+                         was stopped. Nothing was reseated.",
+                        owner_command(parsed)
                     )?;
                     return Ok(Stop::Refused(CauseClass::BackgroundTask));
                 }
@@ -2485,18 +2496,10 @@ fn using(parsed: &Parsed) -> String {
     )
 }
 
-/// The destination a stop's refusal repeats, with a conversation a person named.
-fn aimed(parsed: &Parsed) -> String {
-    match &parsed.ended.borrow().choice {
-        Some(word) => using(parsed) + &word.flag(),
-        None => parsed.profile.clone(),
-    }
-}
-
-/// PURE: the reseat the owner runs instead of a refused orchestrator move,
-/// each argv word kept literally: bare where it is a plain name, else
-/// single-quoted, because the words reach here before any is known to name a
-/// session, a seat or a profile. A tier flag rides along, and a tier-only
+/// PURE: the reseat a refusal gives back to repeat, each argv word kept
+/// literally: bare where it is a plain name, else single-quoted, because the
+/// words reach here before any is known to name a session, a seat or a
+/// profile. A caller's extra flag goes last, where the notice cuts. A tier flag rides along, and a tier-only
 /// command (no `--using`) stays one: a bare replay would change no tier.
 fn owner_command(parsed: &Parsed) -> String {
     command(parsed, parsed.ended.borrow().choice.as_ref())
@@ -3897,6 +3900,17 @@ struct Travel {
     marker: PathBuf,
 }
 
+/// PURE: what a move says when it cannot keep `prior`. A choice says nothing
+/// here: it starts the named conversation or none, never a fresh one.
+fn unkept_line(chosen: bool, prior: &str, why: &str) -> Option<String> {
+    (!chosen).then(|| {
+        format!(
+            "could not keep conversation {prior} ({why}) — moving it on a fresh conversation \
+             with its seed pack instead"
+        )
+    })
+}
+
 /// DOES THE CONVERSATION TRAVEL? The keep probe and what it says, the marker
 /// proven writable, then the copy and what it says — in that order.
 fn conversation(
@@ -3934,11 +3948,9 @@ fn conversation(
                 Carried::Kept
             } else {
                 let why = format!("not in its store at {}", account.path.display());
-                writeln!(
-                    out,
-                    "could not keep conversation {prior} ({why}) — moving it on a fresh \
-                     conversation with its seed pack instead"
-                )?;
+                if let Some(line) = unkept_line(prepared.choice.is_some(), prior, &why) {
+                    writeln!(out, "{line}")?;
+                }
                 Carried::Seeded(why)
             },
         ),
@@ -4954,6 +4966,19 @@ mod tier_guard_tests;
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn only_a_move_without_a_choice_can_announce_a_fresh_conversation() {
+        let line = "could not keep conversation old-id (missing transcript) — moving it on a fresh conversation with its seed pack instead";
+        assert_eq!(
+            super::unkept_line(false, "old-id", "missing transcript").as_deref(),
+            Some(line)
+        );
+        assert_eq!(
+            super::unkept_line(true, "old-id", "missing transcript"),
+            None
+        );
+    }
 
     /// The typed unknown-frame row is due only for the dispatched route with
     /// both readings unknown and captured: every other route, a known or an
