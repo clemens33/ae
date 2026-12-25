@@ -3097,7 +3097,13 @@ mod tests {
                                 hint: "enter to confirm · esc to cancel",
                                 trailer: 0,
                                 measured: "claude 2.1.354",
-                                home: None,
+                                home: Some(HomeTrust {
+                                    at: 0,
+                                    access: "This is your home folder, so Yes lasts for this session only. \
+                                             Files here can run code without asking. Learn more",
+                                    hooks: "",
+                                    loads: "",
+                                }),
                                 compact: false,
                                 wrap: None,
                                 folder: FolderAt::UnderQuestion,
