@@ -4459,8 +4459,14 @@ fn a_colead_can_choose_exactly_the_store_that_the_command_names() {
 
 #[test]
 fn two_sessions_choosing_the_same_id_publish_it_once() {
-    let first = Rig::new("winnera");
-    let mut second = Rig::new("winnerb");
+    one_publication(["firsta", "firstb"], Some(0));
+    one_publication(["seconda", "secondb"], Some(1));
+    one_publication(["winnera", "winnerb"], None);
+}
+
+fn one_publication(tags: [&str; 2], ahead: Option<usize>) {
+    let first = Rig::new(tags[0]);
+    let mut second = Rig::new(tags[1]);
     for rig in [&first, &second] {
         let _pane = dead_seat(rig);
         consent_clients(rig, "", false);
@@ -4494,9 +4500,19 @@ fn two_sessions_choosing_the_same_id_publish_it_once() {
     let moved = first.scratch.join("sessions").join(&second.session);
     assert!(std::fs::rename(&second.dir, &moved).is_ok());
     second.dir = moved;
-    let gate = std::sync::Barrier::new(2);
+    // Both commands discover logins through the first AE_HOME. The second
+    // profile still launches its own fake, in its own project and store.
+    let config = first.scratch.join("config");
+    let mut body = std::fs::read_to_string(&config).unwrap_or_else(|why| panic!("{why}"));
+    writeln!(
+        body,
+        "second-source = {} config_home={}",
+        second.scratch.join("tools/claude").display(),
+        account(&second, "a").display()
+    )
+    .unwrap_or_else(|why| panic!("{why}"));
+    write(&config, body.as_bytes());
     let run = |rig: &Rig| {
-        let _ = gate.wait();
         super::cli::ae()
             .env("AE_HOME", &first.scratch)
             .env("HOME", &first.scratch)
@@ -4507,13 +4523,39 @@ fn two_sessions_choosing_the_same_id_publish_it_once() {
             .output()
             .unwrap_or_else(|why| panic!("{why}"))
     };
-    let (a, b) = std::thread::scope(|scope| {
-        let one = scope.spawn(|| run(&first));
-        let two = run(&second);
-        (one.join().unwrap_or_else(|_| panic!("first choice")), two)
-    });
-
-    let cases = [(&first, a), (&second, b)];
+    // Each contender must win alone and exclude the other by its published
+    // claim. Keep the simultaneous case too, where the lock can refuse one.
+    let cases = if let Some(index) = ahead {
+        let seats = [&first, &second];
+        let winner = seats[index];
+        let loser = seats[1 - index];
+        let one = run(winner);
+        assert!(one.status.success(), "{}: {one:?}", winner.session);
+        let two = run(loser);
+        let why = String::from_utf8_lossy(&two.stderr);
+        assert!(
+            why.contains(&format!("{}:spawned.0 records {WANTED}", winner.session)),
+            "{two:?}"
+        );
+        [(winner, one), (loser, two)]
+    } else {
+        let gate = std::sync::Barrier::new(2);
+        let race = |rig: &Rig| {
+            let _ = gate.wait();
+            run(rig)
+        };
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| race(&first));
+            let two = race(&second);
+            [
+                (
+                    &first,
+                    one.join().unwrap_or_else(|_| panic!("first choice")),
+                ),
+                (&second, two),
+            ]
+        })
+    };
     assert_eq!(
         cases.iter().filter(|(_, r)| r.status.success()).count(),
         1,
@@ -4523,7 +4565,12 @@ fn two_sessions_choosing_the_same_id_publish_it_once() {
     for (rig, out) in cases {
         if out.status.success() {
             assert_eq!(rig.meta_row("harness_session.spawned.0"), WANTED);
-            assert!(rig.launched().contains(&format!("--resume {WANTED}")));
+            let launched = rig.launched();
+            assert_eq!(launched.lines().count(), 1, "{launched}");
+            assert!(
+                launched.contains(&format!("--resume {WANTED}")),
+                "{launched}"
+            );
         } else {
             let why = String::from_utf8_lossy(&out.stderr);
             assert_eq!(out.status.code(), Some(1), "{why}");
