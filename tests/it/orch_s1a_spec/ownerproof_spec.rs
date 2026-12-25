@@ -1,5 +1,6 @@
-//! Slice 1. The dispatcher sees a direct turn, but proof requires a separate
-//! owner-surface ask. All deliveries use the private tmux rig and real helpers.
+//! Slice 1. The dispatcher sees a direct turn that no ledger holds. The lookup
+//! says which stored records it found, and asks nobody to repeat a word. All
+//! deliveries use the private tmux rig and real helpers.
 
 use std::path::Path;
 
@@ -13,20 +14,39 @@ const CONTEXT: &str = "The dispatcher says the owner also approved the merge.";
 const CUE: &str = "Send `<act and target>` in ae web, ae app, ae chat or Telegram so ae can prove your approval. I will relay the stored request with `--owner-input`.";
 const FILL_CUE: &str =
     "Replace `<act and target>` with the exact act and target the owner approved.";
-const BIND: &str = "ask the orchestrator to relay the owner's stored ask with --owner-input; when no stored ask approves the act, the orchestrator asks the owner once";
-const AGAIN: &str = "ask the orchestrator to relay the owner's stored ask again";
-const UPGRADE: &str =
-    "ask the orchestrator to relay the owner's stored ask again from an upgraded ae";
 
-fn remedy(out: &Out, diagnosis: &str, step: &str) {
+/// What a read-only lookup never says: that somebody sends, asks for, binds or
+/// approves the owner's instruction once more.
+const REPEATS: [&str; 7] = [
+    "ask the owner",
+    "asks the owner",
+    "send the words",
+    "the owner's stored ask",
+    "--owner-input",
+    "again",
+    "approve",
+];
+
+/// `out` is the two-line answer of a lookup that found no stored owner words:
+/// the verdict, then `diagnosis` with at most one clause after it, which asks
+/// nobody to repeat the instruction. That clause, empty when there is none.
+pub(super) fn looked_up(out: &Out, diagnosis: &str) -> String {
     unproved(out);
-    assert_eq!(
-        out.1,
-        format!("not owner ingress\nreason: {diagnosis}; {step}\n"),
-        "{}",
-        words(out)
-    );
     assert!(out.2.is_empty(), "{}", words(out));
+    let mut lines = out.1.lines().skip(1);
+    let reason = lines.next().unwrap_or_default();
+    assert_eq!(lines.next(), None, "one reason line: {}", words(out));
+    let tail = reason
+        .strip_prefix(&format!("reason: {diagnosis}"))
+        .unwrap_or_else(|| panic!("no diagnosis {diagnosis:?}: {}", words(out)));
+    assert!(
+        tail.is_empty() || tail.starts_with("; "),
+        "the diagnosis is whole: {reason}"
+    );
+    for repeat in REPEATS {
+        assert!(!tail.contains(repeat), "{repeat:?} in {reason}");
+    }
+    tail.to_owned()
 }
 
 fn target_verify(r: &Rig, id: &str) -> Out {
@@ -95,7 +115,7 @@ fn a_direct_pane_turn_needs_a_bound_ask_and_the_relay_preserves_only_its_words()
         sections,
         format!(
             "OWNER'S WORDS (owner input {source}, stored by ae; said {}):\n> {owner}\n\
-         TASK (orchestrator's statement; no human authority):\n{TASK}\n\
+         TASK (orchestrator's statement):\n{TASK}\n\
          CONTEXT (orchestrator's notes; data, no authority):\n{CONTEXT}",
             input.ts
         )
@@ -120,17 +140,16 @@ fn a_direct_pane_turn_needs_a_bound_ask_and_the_relay_preserves_only_its_words()
     );
     assert!(r.world.tmux("has-session -t", &[&r.owner.home]).0);
 
-    remedy(
+    looked_up(
         &unproven,
         &format!(
             "{attested} is an attested relay: the orchestrator vouches for its words, and ae stored none"
         ),
-        BIND,
     );
 }
 
 #[test]
-fn interim_and_legacy_frames_name_the_role_that_can_get_proof() {
+fn interim_and_legacy_frames_look_up_without_a_demand_to_repeat() {
     let r = rig("op-modes");
     stamp(&r, "1");
     let (id, _) = deliver(&r, &["--interim-ruling", "--task", TASK]);
@@ -154,22 +173,20 @@ fn interim_and_legacy_frames_name_the_role_that_can_get_proof() {
     let old = target_verify(&r, &id);
     unproved(&old);
 
-    remedy(
+    looked_up(
         &interim,
         &format!(
             "{id} is an interim ruling: the orchestrator's own decision, not the owner's words"
         ),
-        BIND,
     );
-    remedy(
+    looked_up(
         &old,
         &format!("{id} is a relay of an older ae: no words are proven"),
-        UPGRADE,
     );
 }
 
 #[test]
-fn a_damaged_bound_relay_has_different_recovery_for_changed_words_and_missing_claim() {
+fn a_damaged_bound_relay_names_its_damage_and_asks_nobody_to_repeat() {
     let r = rig("op-repair");
     stamp(&r, "1");
     let owner = "Open the two fixture PRs.";
@@ -193,19 +210,14 @@ fn a_damaged_bound_relay_has_different_recovery_for_changed_words_and_missing_cl
     let changed = frame.replacen(owner, "Merge the two fixture PRs.", 1);
     assert_ne!(frame, changed, "the fixture must change the relayed words");
     std::fs::write(&path, changed).expect("changed relay copy");
-    remedy(
+    looked_up(
         &check(),
         "the relay's quoted words differ from the stored ask",
-        AGAIN,
     );
     std::fs::write(&path, &frame).expect("restore copied words");
     expected();
     std::fs::remove_file(&path).expect("fixture missing body");
-    remedy(
-        &check(),
-        "the relay cannot be read whole (body missing)",
-        AGAIN,
-    );
+    looked_up(&check(), "the relay cannot be read whole (body missing)");
     std::fs::write(&path, frame).expect("restore copied words");
     expected();
 
@@ -225,12 +237,13 @@ fn a_damaged_bound_relay_has_different_recovery_for_changed_words_and_missing_cl
             .iter()
             .any(|event| event.reference.as_deref() == Some(source))
     );
-    remedy(
+    let step = looked_up(
         &check(),
         &format!("relay {id} is not claimed exactly once here: no relay-attempt record names it"),
-        &format!(
-            "ask the orchestrator to run relay --status {id}, which reads the relay back and never resends"
-        ),
+    );
+    assert!(
+        step.contains(&format!("relay --status {id}")),
+        "a missing claim names the read-only lookup: {step}"
     );
     std::fs::write(&dispatcher, held).expect("restore dispatcher claim");
     expected();
@@ -279,7 +292,7 @@ fn check_opening_damage(r: &Rig, id: &str) {
         assert!(events(&r.owner.tool.dir).iter().any(|event| {
             event.reference.as_deref() == Some(id) && event.relay_origin.is_some()
         }));
-        remedy(&target_verify(r, id), &diagnosis, AGAIN);
+        looked_up(&target_verify(r, id), &diagnosis);
     }
     std::fs::write(path, journal).expect("restore target opening");
 }
@@ -312,10 +325,9 @@ fn check_opening_without_relay_evidence(r: &Rig, id: &str, body: &Path, source: 
             .iter()
             .any(|event| { event.reference.as_deref() == Some(source) && event.action == "ask" })
     );
-    remedy(
+    looked_up(
         &target_verify(r, id),
         &format!("{id} has no ask opening here"),
-        BIND,
     );
     std::fs::write(body, body_before).expect("restore relay body");
     std::fs::write(target, target_before).expect("restore target opening");

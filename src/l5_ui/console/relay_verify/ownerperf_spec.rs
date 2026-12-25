@@ -1015,8 +1015,15 @@ fn prove_cli_output_keeps_existing_format_for_direct_bound_and_refused() {
         run(&target.dir, &refused_id, &mut out).expect("write"),
         EXIT_FAILED
     );
-    assert_eq!(
-        String::from_utf8(out).expect("utf8"),
-        "not owner ingress\nreason: the relay's quoted words differ from the stored ask; ask the orchestrator to relay the owner's stored ask again\n"
+    let refused = String::from_utf8(out).expect("utf8");
+    assert!(
+        refused.starts_with(
+            "not owner ingress\nreason: the relay's quoted words differ from the stored ask"
+        ),
+        "{refused}"
     );
+    assert_eq!(refused.lines().count(), 2, "{refused}");
+    for repeat in ["the owner's stored ask", "ask the owner", "again"] {
+        assert!(!refused.contains(repeat), "{repeat:?} in {refused}");
+    }
 }

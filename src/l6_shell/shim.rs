@@ -474,6 +474,19 @@ mod tests {
         assert_eq!(argv, ["_relay", "/s/orchestrator", "work:lead", "ship it"]);
     }
 
+    /// The lookup reads records. Its help promises no proof, so no reader takes
+    /// a missing record for a missing permission.
+    #[test]
+    fn requests_help_describes_the_verify_lookup_as_a_record() {
+        let usage = lookup("requests").expect("requests is a helper").usage;
+        assert!(
+            usage.contains("\n       requests --verify <request-id>\n"),
+            "{usage}"
+        );
+        assert!(!usage.contains("prove"), "{usage}");
+        assert!(usage.contains("record"), "{usage}");
+    }
+
     #[test]
     fn quota_is_a_session_derived_read_only_helper() {
         let helper = lookup("quota").expect("quota is a helper");

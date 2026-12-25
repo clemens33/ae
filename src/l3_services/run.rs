@@ -4267,6 +4267,71 @@ mod tests {
         );
     }
 
+    /// Whether a start goes on after its context row was written, in either
+    /// shape the writer may answer: an optional refusal, or none at all.
+    trait GoesOn {
+        fn goes_on(self) -> bool;
+    }
+
+    impl GoesOn for std::io::Result<Option<String>> {
+        fn goes_on(self) -> bool {
+            matches!(self, Ok(None))
+        }
+    }
+
+    impl GoesOn for std::io::Result<()> {
+        fn goes_on(self) -> bool {
+            self.is_ok()
+        }
+    }
+
+    /// A resume that hands its conversation no new context turn says so. That
+    /// is news about the instructions the seat holds, never about a relay.
+    #[test]
+    fn a_resume_without_a_context_turn_says_so_and_names_no_relay() {
+        let plan = |proof| Plan {
+            mode: Mode::Create,
+            tool: ToolKind::Unknown,
+            clear: false,
+            unset: Vec::new(),
+            set: Vec::new(),
+            argv: vec!["/usr/bin/env".to_owned()],
+            config_home_row: None,
+            config_home_base_row: None,
+            config_home_notice: None,
+            model_notice: None,
+            resume_notice: None,
+            fresh: None,
+            resume_dir: None,
+            effort: None,
+            effort_notice: None,
+            variant_notice: None,
+            launch: None,
+            refusal: None,
+            reference: None,
+            birth: None,
+            context_stamp: ContextStart {
+                proof,
+                ..ContextStart::default()
+            },
+        };
+        let said = |proof| {
+            let mut err = Vec::new();
+            withheld_notice("main", &plan(proof), &mut err).expect("a notice");
+            String::from_utf8(err).expect("utf-8")
+        };
+        let withheld = said(ContextProof::Withheld);
+        assert_eq!(withheld.lines().count(), 1, "{withheld}");
+        assert!(
+            withheld.contains("seat main") && withheld.contains("no new context turn"),
+            "{withheld}"
+        );
+        assert!(!withheld.contains("relay"), "{withheld}");
+        for proof in [ContextProof::Unstamped, ContextProof::Stamp(1)] {
+            assert_eq!(said(proof), "", "{proof:?}");
+        }
+    }
+
     #[test]
     #[allow(
         clippy::disallowed_methods,
@@ -4306,9 +4371,10 @@ mod tests {
         };
         let go = |start: ContextStart| {
             let mut err = Vec::new();
-            let refused =
-                stamp_context(&dir, "main", &start, &mut err).expect("never in the start's way");
-            assert_eq!(refused, None, "a healthy meta never refuses a start");
+            assert!(
+                stamp_context(&dir, "main", &start, &mut err).goes_on(),
+                "a healthy meta never refuses a start"
+            );
             String::from_utf8(err).expect("utf-8")
         };
 
@@ -4352,7 +4418,7 @@ mod tests {
         clippy::disallowed_methods,
         reason = "the fixture builds and inspects a real session directory"
     )]
-    fn a_stamp_that_cannot_be_cleared_stops_the_start_and_an_unstamped_seat_goes_on() {
+    fn a_context_row_that_cannot_be_cleared_is_said_once_and_the_start_goes_on() {
         let dir = std::env::temp_dir().join(format!("ae-run-context-ro-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch");
@@ -4372,58 +4438,47 @@ mod tests {
         // clear cannot happen while the meta stays readable.
         let held = crate::store::open(&dir).meta_lock();
         std::fs::create_dir(&held).expect("a lock that cannot be opened");
-        // A row the relay gate admits stops the start; a row it already refuses
-        // (absent, empty, zero, bogus, doubled) holds every relay without help.
-        for (rows, stops) in [
-            ("context.main=1\n", true),
-            ("context.main=2\n", true),
-            ("context.main=\n", false),
-            ("context.main=0\n", false),
-            ("context.main=bogus\n", false),
-            ("context.main=1\ncontext.main=1\n", false),
-            ("context.main\n", false),
-            ("", false),
-        ] {
-            std::fs::write(dir.join("meta"), format!("{base}{rows}")).expect("meta");
+        // Whatever the row says, the start goes on with one plain line about it.
+        let goes_on = |proof, state: &str| {
             let mut err = Vec::new();
-            let refusal = stamp_context(&dir, "main", &start(ContextProof::Withheld), &mut err);
-            let refusal = refusal.expect("said on err, never an io failure");
+            let went = stamp_context(&dir, "main", &start(proof), &mut err).goes_on();
             let said = String::from_utf8(err).expect("utf-8");
-            if stops {
-                let why = refusal.unwrap_or_else(|| panic!("{rows:?} went on: {said}"));
-                assert!(why.contains("could not clear context.main"), "{why}");
-                assert!(why.contains("must not reach it"), "{why}");
-                assert_eq!(said, "", "the refusal is the start's own message");
-            } else {
-                assert_eq!(refusal, None, "{rows:?}: {said}");
-                assert!(said.contains("launching anyway"), "{rows:?}: {said}");
-            }
+            assert!(went, "{state} stopped the start: {said}");
+            assert_eq!(said.lines().count(), 1, "{state}: one notice: {said}");
             assert!(
-                std::fs::read_to_string(dir.join("meta"))
-                    .expect("meta")
-                    .starts_with(base)
+                said.contains("context.main") && said.contains("launching anyway"),
+                "{state}: {said}"
             );
+            assert!(!said.contains("relay"), "{state}: {said}");
+        };
+        for rows in [
+            "context.main=1\n",
+            "context.main=2\n",
+            "context.main=\n",
+            "context.main=0\n",
+            "context.main=bogus\n",
+            "context.main=1\ncontext.main=1\n",
+            "context.main\n",
+            "",
+        ] {
+            let meta = format!("{base}{rows}");
+            for proof in [
+                ContextProof::Withheld,
+                ContextProof::Unstamped,
+                ContextProof::Stamp(1),
+            ] {
+                std::fs::write(dir.join("meta"), &meta).expect("meta");
+                goes_on(proof, &format!("{proof:?} over {rows:?}"));
+                assert_eq!(
+                    std::fs::read_to_string(dir.join("meta")).expect("meta"),
+                    meta
+                );
+            }
         }
-        // A start that DOES hand the context goes on when its write fails: the
-        // gate keeps refusing the seat until a later start records it.
-        std::fs::write(dir.join("meta"), base).expect("meta");
-        let mut err = Vec::new();
-        let refusal = stamp_context(&dir, "main", &start(ContextProof::Stamp(1)), &mut err);
-        assert_eq!(refusal.expect("io"), None);
-        assert!(
-            String::from_utf8(err)
-                .expect("utf-8")
-                .contains("launching anyway")
-        );
-        // An unreadable meta stops a start that must clear.
+        // So does a start whose meta cannot be read to say.
         std::fs::remove_file(dir.join("meta")).expect("remove");
         std::fs::create_dir(dir.join("meta")).expect("a meta that cannot be read");
-        let mut err = Vec::new();
-        let refusal = stamp_context(&dir, "main", &start(ContextProof::Unstamped), &mut err);
-        assert!(
-            refusal.expect("io").is_some(),
-            "unreadable state fails closed"
-        );
+        goes_on(ContextProof::Unstamped, "an unreadable meta");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
