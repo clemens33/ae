@@ -32,6 +32,10 @@ const COPIED: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
 const STRANGER: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const NEWER: &str = "99999999-9999-4999-8999-999999999999";
 
+/// The login that the measured frames copy to, and one that nobody asked for.
+const LOGIN: &str = "userxxxxxxxxxxxxxxxxx@example.com";
+const OTHER_LOGIN: &str = "otherxxxxxxxxxxxxxxxx@example.com";
+
 const BOTH: &str = "copy-source, copy-target";
 /// The head of the one turn that a moved seat is owed.
 const TURN: &str = "auto reseat moved you";
@@ -98,6 +102,9 @@ sub carry_settle {
         unlink $record or die 'lost record' if $outcome eq 'lost';
     } elsif ($outcome eq 'stranger') {
         carry_put("$project/__STRANGER__.jsonl", qq|{"type":"user","sessionId":"__STRANGER__"}\n|);
+        carry_publish('__STRANGER__');
+    } elsif ($outcome eq 'foreign-fork') {
+        carry_put("$project/__STRANGER__.jsonl", qq|{"type":"user","sessionId":"__STRANGER__","forkedFrom":{"sessionId":"__PARENT__","messageUuid":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"}}\n|);
         carry_publish('__STRANGER__');
     }
 }
@@ -199,6 +206,8 @@ struct Play {
     outcome: &'static str,
     auto_trust: &'static str,
     account_copy: &'static str,
+    /// The login that the second question of the copy names.
+    confirms: &'static str,
 }
 
 const ANSWERED: Play = Play {
@@ -206,6 +215,7 @@ const ANSWERED: Play = Play {
     outcome: "copy",
     auto_trust: "on",
     account_copy: BOTH,
+    confirms: LOGIN,
 };
 
 /// One stepped watchdog. The daemon ends first, while it waits between two
@@ -479,6 +489,9 @@ fn stage_the_play(rig: &Rig, play: Play, account: &str) {
         ),
     )
     .expect("trust policy");
+    assert_eq!(account.matches("Copy to ").count(), 1);
+    assert!(account.contains(LOGIN), "{account}");
+    assert_eq!(CONFIRM.matches(LOGIN).count(), 1, "{CONFIRM}");
     let work = rig.meta_row("work_dir");
     for (name, body) in [
         (
@@ -486,7 +499,7 @@ fn stage_the_play(rig: &Rig, play: Play, account: &str) {
             TRUST.replace("/private/tmp/scratch-dialog-0000/work", &work),
         ),
         ("carry-account", account.to_owned()),
-        ("carry-confirm", CONFIRM.to_owned()),
+        ("carry-confirm", CONFIRM.replace(LOGIN, play.confirms)),
         ("carry-permission", PERMISSION.to_owned()),
         ("carry-stages", play.stages.to_owned()),
         ("carry-outcome", play.outcome.to_owned()),
@@ -508,6 +521,7 @@ fn install_playback(rig: &Rig, work: &str) {
             .replace("__CARRIED__", CARRIED)
             .replace("__COPIED__", COPIED)
             .replace("__STRANGER__", STRANGER)
+            .replace("__PARENT__", NEWER)
             .replace("__KEY__", &ae::carry::project_key(work.as_ref())),
     )
     .expect("vendor playback");
@@ -640,16 +654,31 @@ fn changed_after_trust(tag: &str, change: impl Fn(&Rig)) {
     assert_eq!(night.stage(), "account");
 }
 
-#[test]
-fn carrylogin_a_login_taken_off_the_list_after_trust_is_not_copied_to() {
-    changed_after_trust("clpolicy", |rig| {
+/// The owner leaves only `listed` in `account_copy` after the trust answer.
+fn only_listed_after_trust(tag: &str, listed: &str) {
+    changed_after_trust(tag, |rig| {
         let config = rig.scratch.join("config");
         let text = fs::read_to_string(&config).expect("fixture config");
         let row = format!("account_copy = {BOTH}\n");
         assert_eq!(text.matches(&row).count(), 1);
-        fs::write(config, text.replace(&row, "account_copy = copy-source\n"))
-            .expect("the owner's new policy");
+        fs::write(
+            config,
+            text.replace(&row, &format!("account_copy = {listed}\n")),
+        )
+        .expect("the owner's new policy");
     });
+}
+
+#[test]
+fn carrylogin_a_login_taken_off_the_list_after_trust_is_not_copied_to() {
+    only_listed_after_trust("clpolicy", "copy-source");
+}
+
+/// The seat runs on the target now, so only the record of the move can say
+/// which login the conversation leaves.
+#[test]
+fn carrylogin_a_source_login_taken_off_the_list_after_trust_is_not_copied_from() {
+    only_listed_after_trust("clsource", "copy-target");
 }
 
 /// The obligation names the old launch. It never answers for a newer one.
@@ -769,6 +798,32 @@ fn carrylogin_landed_copy_keys_with_no_record_of_the_conversation_give_no_turn()
 #[test]
 fn carrylogin_landed_copy_keys_into_a_foreign_conversation_give_no_turn() {
     landed_without_proof("clother", "stranger");
+}
+
+/// The live child is a real fork, but of another conversation.
+#[test]
+fn carrylogin_landed_copy_keys_into_a_fork_of_another_parent_give_no_turn() {
+    landed_without_proof("clfork", "foreign-fork");
+}
+
+/// The first Enter chose one login and the second question names another.
+#[test]
+fn carrylogin_a_confirmation_for_another_login_gets_no_key_and_no_turn() {
+    let night = Night::moved(
+        "clconfirm",
+        Play {
+            confirms: OTHER_LOGIN,
+            ..ANSWERED
+        },
+    );
+    let mut watch = night.watch("cl-confirm");
+    night.until(&mut watch, "the second question", || {
+        night.stage() == "confirm"
+    });
+    watch.steps.steps(5);
+    let first = "account:Down\naccount:Down\naccount:Enter\n";
+    night.assert_held(&format!("{TRUST_KEYS}{first}"), 1);
+    assert_eq!(night.stage(), "confirm");
 }
 
 #[test]
