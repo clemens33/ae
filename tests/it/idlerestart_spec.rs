@@ -16,10 +16,10 @@
 use super::app_writer_spec::Rig;
 use super::cli::{OwnedChild, ae};
 use super::peerrestart_spec::{
-    OLD, QUESTION, RAW, ROLE, SHELL, SHELL_ROW, TURN, age_files, age_start, arm, break_store,
-    codex, conversation, conversation_of, facts, hold_lifecycle, journal, live, opened, plain,
-    private, restart, role_dir, role_pane, row, rows, run, said, screen, shim, shows, signal,
-    started, stop_role, summary, tool_lives, tool_pid, waits_at_the_lock,
+    OLD, QUESTION, ROLE, SHELL, SHELL_ROW, TURN, age_files, age_start, arm, break_store, codex,
+    conversation, conversation_of, facts, hold_lifecycle, journal, live, opened, plain, private,
+    restart, role_dir, role_pane, row, rows, run, said, screen, shim, shows, signal, stop_role,
+    summary, tool_lives, tool_pid, waits_at_the_lock,
 };
 use super::relay_chat_spec::{Out, wait_for, words};
 use super::watchdog_step::Stepper;
@@ -1753,10 +1753,15 @@ fn untouched(rig: &Rig, why: &str, act: impl FnOnce() -> Out) {
 /// The question reaches the main seat as one short turn, and only once.
 #[test]
 fn the_question_is_journaled_and_typed_to_the_main_seat() {
-    let rig = Rig::new("idle-question");
+    let (rig, _) = silent("idle-question");
+    let drawn = screen(&rig);
+    assert_eq!(
+        occupancy(&drawn, InputModel::BorderDelimited),
+        Occupancy::Idle,
+        "SETUP: an empty box: {drawn}"
+    );
     let typed = rig.root.join("typed");
-    let rig = started(rig, &RAW.replace("/dev/null", &typed.display().to_string()));
-    age_start(&rig, HOURS);
+    fs::write(&typed, "").expect("let the tool record its input");
     let out = takes(&rig, Step::Question, Cause::Silent);
     let asked = rows(&rig, QUESTION_ACTION);
     assert_eq!(asked.len(), 1, "one question row: {}", words(&out));
@@ -1770,6 +1775,13 @@ fn the_question_is_journaled_and_typed_to_the_main_seat() {
         asked[0].reference.as_deref().is_some_and(|id| id != "-"),
         "a ref of its own"
     );
+    let told = rows(&rig, QUESTION_RESULT_ACTION);
+    assert_eq!(told.len(), 1, "one result: {}", words(&out));
+    assert_eq!(told[0].outcome.as_deref(), Some(DELIVERED), "it was typed");
+    // The tool reads its input a moment later. The last key is Enter.
+    wait_for("the typed turn", || {
+        fs::read_to_string(&typed).is_ok_and(|text| text.ends_with('\r'))
+    });
     let text = fs::read_to_string(&typed).expect("the typed turn");
     let lower = text.to_lowercase();
     assert!(
