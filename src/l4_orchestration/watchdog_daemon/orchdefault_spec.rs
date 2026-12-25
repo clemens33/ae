@@ -327,29 +327,49 @@ impl Drop for Root {
     }
 }
 
-/// What ae forecasts for the limited orchestrator, whose profile `source` runs
-/// `claude-opus-5` with the words `own`. Its one possible candidate `other` runs
-/// `claude-sonnet-5` with the words `others` on another login. No row maps them.
+/// [`forecast_among`] with one possible candidate: `source` has the words `own`, and
+/// `other` runs `claude-sonnet-5` with the words `others` on another login.
 fn forecast(rows: &str, own: &str, others: &str) -> Option<String> {
+    let other = format!("claude-sonnet-5{others}");
+    forecast_among(rows, own, &[("other", "home-b", &other, "10")])
+}
+
+/// What ae forecasts for the limited orchestrator, whose profile `source` runs
+/// `claude-opus-5` with the words `own` on the login `home-a`. `profiles` follow it in
+/// the config: a name, a login, the model with its words, and the percent used that the
+/// login reads. No `[auto_reseat]` row maps them.
+fn forecast_among(rows: &str, own: &str, profiles: &[(&str, &str, &str, &str)]) -> Option<String> {
     let root = Root(std::env::temp_dir().join(format!("ae-orchdefault-{}", std::process::id())));
-    let config = root.0.join("config");
+    std::fs::create_dir_all(root.0.join("home-a")).expect("the seat's login");
+    let dir = std::fs::canonicalize(&root.0).expect("canonical scratch");
+    let config = dir.join("config");
     let command = |login: &str, words: &str| {
-        let home = root.0.join(login);
+        let home = dir.join(login);
         std::fs::create_dir_all(&home).expect("a login");
         format!(
             "CLAUDE_CONFIG_DIR={} claude --model {words}",
             home.display()
         )
     };
-    let source = command("home-a", &format!("claude-opus-5{own}"));
-    let other = command("home-b", &format!("claude-sonnet-5{others}"));
-    let text = format!(
-        "[profiles]\nsource = {source}\nother = {other}\n[workspace]\nquota = on\n{rows}\n"
+    let mut text = format!(
+        "[profiles]\nsource = {}\n",
+        command("home-a", &format!("claude-opus-5{own}"))
     );
+    let mut groups = Vec::new();
+    for (name, login, words, used) in profiles {
+        text.push_str(name);
+        text.push_str(" = ");
+        text.push_str(&command(login, words));
+        text.push('\n');
+        groups.push(reading(name, &dir.join(login), used));
+    }
+    text.push_str("[workspace]\nquota = on\n");
+    text.push_str(rows);
+    text.push('\n');
     std::fs::write(&config, &text).expect("config");
     // The launch record proves the model, so `same-model` refuses the model alone.
     std::fs::write(
-        root.0.join("meta"),
+        dir.join("meta"),
         format!(
             "session={SESSION}\nconfig={}\nmeta_agent=true\nseat.main={AGENT}\n\
              profile.main=source\nagent_bin.main=claude\nlaunch_id.main=L1\n\
@@ -359,11 +379,11 @@ fn forecast(rows: &str, own: &str, others: &str) -> Option<String> {
         ),
     )
     .expect("meta");
-    let helper = SendHelper::for_session(&root.0);
+    let helper = SendHelper::for_session(&dir);
     let server = crate::inventory::ServerId::Ambient;
     let cycle = Cycle {
         knobs: Knobs::default(),
-        meta_dir: &root.0,
+        meta_dir: &dir,
         helper: &helper,
         server: &server,
         session: SESSION,
@@ -374,7 +394,7 @@ fn forecast(rows: &str, own: &str, others: &str) -> Option<String> {
             profile: Some("source".to_owned()),
             client: RecordedClient::Missing,
             harness_session: None,
-            config_home: RecordedConfigHome::Missing,
+            config_home: RecordedConfigHome::Path(dir.join("home-a")),
             config_home_base: RecordedConfigHomeBase::Missing,
             binary: Some("claude".to_owned()),
             work_dir: crate::meta::RecordedWorkDir::Missing,
@@ -389,7 +409,43 @@ fn forecast(rows: &str, own: &str, others: &str) -> Option<String> {
         started: None,
         settled: None,
     };
-    cycle.auto_deadline(&QuotaCarry::default(), &[], ("main", AGENT), NOW)
+    let quota = QuotaCarry {
+        last_observation: Some(crate::quota::Observation {
+            groups,
+            rendered: Vec::new(),
+            home: None,
+            now: NOW,
+        }),
+        ..QuotaCarry::default()
+    };
+    cycle.auto_deadline(&quota, &[], ("main", AGENT), NOW)
+}
+
+/// The fresh weekly reading of the login `home` that `profile` runs on.
+fn reading(profile: &str, home: &std::path::Path, used: &str) -> crate::quota::Group {
+    crate::quota::Group {
+        profiles: vec![profile.to_owned()],
+        tool: crate::tool::ToolKind::Claude,
+        home: None,
+        source: Some(home.join(".claude.json")),
+        clients: Vec::new(),
+        rollout: None,
+        owner: None,
+        rows: vec![crate::quota::Row {
+            bucket: "weekly_all".to_owned(),
+            qualifier: None,
+            window_minutes: Some(10_080),
+            used_percent: Some(used.to_owned()),
+            resets_at: Some(NOW + 100_000),
+            observed_at: Some(NOW - 30),
+            status: crate::quota::Status::Fresh,
+        }],
+        hint: None,
+        summary: None,
+        policy: crate::quota::Policy::default(),
+        notes: Vec::new(),
+        plan: None,
+    }
 }
 
 /// A missing effort flag is a differing effort level, on either side. The same
@@ -417,4 +473,37 @@ fn orchdefault_a_missing_effort_flag_still_makes_a_sibling() {
     }
     let flagged = forecast("", "", " --effort medium --dangerously-skip-permissions");
     assert!(!moves(&flagged), "a permission flag: {flagged:?}");
+}
+
+/// Two destinations may be taken, and the sibling is always listed first. A healthy
+/// twin wins, also over a sibling on the seat's own login, which is the smaller step.
+/// A critical twin comes after a healthy sibling.
+#[test]
+fn orchdefault_a_twin_goes_first_and_a_critical_one_last() {
+    for (login, twin_used, sibling_used, chosen) in [
+        ("home-c", "10", "10", "twin"),
+        ("home-a", "10", "10", "twin"),
+        ("home-c", "97", "10", "sibling"),
+        ("home-c", "97", "97", "twin"),
+    ] {
+        let sibling = (
+            "sibling",
+            login,
+            "claude-sonnet-5 --effort medium",
+            sibling_used,
+        );
+        let twin = ("twin", "home-b", "claude-opus-5 --effort high", twin_used);
+        let said = |profiles: &[_]| forecast_among("", " --effort high", profiles);
+        let moves = |line: Option<String>, to: &str| {
+            line.is_some_and(|line| line.starts_with(&format!("ae will move one to {to},")))
+        };
+        // Alone, each may be taken: only the ranking decides between them.
+        assert!(moves(said(&[sibling]), "sibling"), "{login} {sibling_used}");
+        assert!(moves(said(&[twin]), "twin"), "{twin_used}");
+        let both = said(&[sibling, twin]);
+        assert!(
+            moves(both.clone(), chosen),
+            "{login} {twin_used} {sibling_used}: {both:?}"
+        );
+    }
 }
