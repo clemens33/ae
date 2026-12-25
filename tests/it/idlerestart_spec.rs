@@ -736,27 +736,39 @@ fn a_screen_that_cannot_be_read_restarts_nothing_and_ends_the_grace() {
 }
 
 /// A strict record allows only its conversation, and that one is lost: the second
-/// repair of a hanging start must launch.
+/// repair must launch, for a hanging start as for a silent seat.
 #[test]
-fn a_refused_resume_of_a_hanging_start_leads_to_a_new_conversation() {
-    let mut world = World::shows(Pane::Blocked);
-    world.sees_nothing_due();
-    let found = world.next(15);
-    assert_eq!(found, Some((15, Step::Restart, Cause::Blocked)));
-    // The leg journaled its order and stopped nothing.
-    "refused".clone_into(&mut world.basis);
-    world.order(ACTOR, "refused", false, "blocked");
-    world.add(
-        ACTOR,
-        RESULT,
-        &format!(r#","target":"orchestrator","ref":"refused","outcome":"{NO_RESUME}""#),
-    );
-    world.sees_nothing_due();
-    let found = world.next(40);
-    assert!(
-        matches!(found, Some((30..=31, Step::RestartNew, Cause::Blocked))),
-        "the next repair takes a new conversation: {found:?}"
-    );
+fn a_refused_resume_of_a_lost_conversation_leads_to_a_new_one() {
+    for (pane, cause, due) in [
+        (Pane::Blocked, Cause::Blocked, 15),
+        (Pane::Idle, Cause::Silent, 180),
+    ] {
+        let mut world = World::shows(pane);
+        world.sees_nothing_due();
+        if cause == Cause::Silent {
+            world.due_at(165, Step::Question, cause);
+        }
+        let found = world.next(15);
+        assert_eq!(found, Some((due, Step::Restart, cause)));
+        // The leg journaled its order and stopped nothing.
+        "refused".clone_into(&mut world.basis);
+        world.order(ACTOR, "refused", false, cause.word());
+        world.add(
+            ACTOR,
+            RESULT,
+            &format!(
+                r#","target":"orchestrator","ref":"refused","reason":"old","outcome":"{NO_RESUME}""#
+            ),
+        );
+        world.sees_nothing_due();
+        let found = world.after_questions();
+        assert!(
+            found.is_some_and(|(minute, step, why)| {
+                (due + 15..=due + 30).contains(&minute) && (step, why) == (Step::RestartNew, cause)
+            }),
+            "the next repair takes a new conversation: {found:?}"
+        );
+    }
 }
 
 #[test]
@@ -2729,57 +2741,88 @@ fn an_absent_seat_without_a_proven_start_stays_down_and_is_told_once() {
     }
 }
 
-/// The strict record allows only a conversation that is lost.
-fn hangs_with_a_lost_strict_record(tag: &str) -> (Rig, String) {
-    let (rig, _) = conversation(tag);
-    stands_at(&rig, QUESTION, QUARTER);
-    let id = row(&rig, "harness_session.main");
-    break_store(&rig);
+/// The strict record allows only the running conversation, and its file is gone.
+/// Returns its id.
+fn loses_its_conversation(rig: &Rig) -> String {
+    let id = row(rig, "harness_session.main");
+    let [store, away] = stores(rig);
+    fs::rename(store, away).expect("the store is gone");
     fs::write(
-        ae::run::must_resume_marker(&role_dir(&rig), "main"),
-        format!("{id} {}\n", row(&rig, "launch_id.main")),
+        ae::run::must_resume_marker(&role_dir(rig), "main"),
+        format!("{id} {}\n", row(rig, "launch_id.main")),
     )
     .expect("the strict resume record");
-    (rig, id)
+    id
 }
 
-#[test]
-fn the_second_repair_of_a_hanging_start_with_a_lost_conversation_launches() {
-    let (rig, id) = hangs_with_a_lost_strict_record("idle-hang-lost");
-    let before = facts(&rig);
-    let mut watch = watchdog(&rig, &rig.tool.dir, true);
-    let first = result_comes(&rig, &mut watch, 1, 4);
-    assert_eq!(first.outcome.as_deref(), Some(NO_RESUME), "{first:?}");
-    assert_eq!(facts(&rig).stops, before.stops, "it was not stopped");
-    let second = result_comes(&rig, &mut watch, 2, 5);
-    assert_eq!(second.outcome.as_deref(), Some("restarted"), "{second:?}");
-    let last = tool_lives(&rig, 3, "the second repair");
-    assert!(
-        last.starts_with("new ") && !last.contains(&id),
-        "a new conversation: {last}"
-    );
-    let mut told = rows(&rig, "chat");
-    told.retain(|row| row.actor.starts_with("ae:") && row.reference == second.reference);
-    assert!(
-        told.iter().any(|row| summary(row).contains(&id)),
-        "the notice names the lost one: {told:?}"
-    );
+/// Where the tool keeps its conversations, and where a test puts them away.
+fn stores(rig: &Rig) -> [PathBuf; 2] {
+    ["projects", "away"].map(|name| rig.root.join("claude-home").join(name))
 }
 
-/// Between the two repairs the store came back, so nothing is lost.
+/// A start that hangs at a prompt, and an idle seat that does not answer.
 #[test]
-fn a_conversation_that_can_be_read_again_is_not_given_up() {
-    let (rig, _) = hangs_with_a_lost_strict_record("idle-hang-found");
-    takes(&rig, Step::Restart, Cause::Blocked);
-    let refused = rows(&rig, RESULT).pop().expect("the first result");
-    assert_eq!(refused.outcome.as_deref(), Some(NO_RESUME));
-    let projects = rig.root.join("claude-home/projects");
-    fs::remove_file(&projects).expect("remove the broken link");
-    fs::rename(rig.root.join("claude-home/away"), projects).expect("the store is back");
-    let before = facts(&rig);
-    takes(&rig, Step::RestartNew, Cause::Blocked);
-    assert_eq!(facts(&rig).stops, before.stops, "nothing was stopped");
-    tool_lives(&rig, 2, "the seat with its conversation");
+fn the_second_repair_of_a_seat_with_a_lost_conversation_launches() {
+    for (tag, hangs) in [("idle-hang-lost", true), ("idle-silent-lost", false)] {
+        let (rig, _) = conversation(tag);
+        if hangs {
+            stands_at(&rig, QUESTION, QUARTER);
+        } else {
+            age_start(&rig, HOURS);
+        }
+        let id = loses_its_conversation(&rig);
+        let (before, starts) = (facts(&rig), opened(&rig).len());
+        let mut watch = if hangs {
+            watchdog(&rig, &rig.tool.dir, true)
+        } else {
+            first_cycle_asks(&rig, FIVE_MINUTES, DELIVERED)
+        };
+        let first = result_comes(&rig, &mut watch, 1, 6);
+        assert_eq!(first.outcome.as_deref(), Some(NO_RESUME), "{first:?}");
+        assert_eq!(first.reason.as_deref(), Some(id.as_str()), "the lost one");
+        assert_eq!(facts(&rig).stops, before.stops, "{tag}: it was not stopped");
+        let second = result_comes(&rig, &mut watch, 2, 6);
+        assert_eq!(second.outcome.as_deref(), Some("restarted"), "{second:?}");
+        let last = tool_lives(&rig, starts + 1, tag);
+        assert!(
+            last.starts_with("new ") && !last.contains(&id),
+            "{tag}: a new conversation: {last}"
+        );
+        let mut told = rows(&rig, "chat");
+        told.retain(|row| row.actor.starts_with("ae:") && row.reference == second.reference);
+        assert!(
+            told.iter().any(|row| summary(row).contains(&id)),
+            "{tag}: the notice names the lost one: {told:?}"
+        );
+    }
+}
+
+/// Between the two repairs the store came back, or ae cannot read it any more.
+/// Neither proves that the conversation is lost.
+#[test]
+fn a_conversation_that_is_not_proven_lost_is_not_given_up() {
+    for (tag, back) in [("idle-hang-found", true), ("idle-hang-unread", false)] {
+        let (rig, _) = conversation(tag);
+        stands_at(&rig, QUESTION, QUARTER);
+        loses_its_conversation(&rig);
+        takes(&rig, Step::Restart, Cause::Blocked);
+        let refused = rows(&rig, RESULT).pop().expect("the first result");
+        assert_eq!(refused.outcome.as_deref(), Some(NO_RESUME), "{tag}");
+        let [store, away] = stores(&rig);
+        if back {
+            fs::rename(away, store).expect("the store is back");
+        } else {
+            std::os::unix::fs::symlink("projects", store).expect("an unreadable store");
+        }
+        let before = facts(&rig);
+        takes(&rig, Step::RestartNew, Cause::Blocked);
+        assert_eq!(
+            facts(&rig).stops,
+            before.stops,
+            "{tag}: nothing was stopped"
+        );
+        tool_lives(&rig, 2, tag);
+    }
 }
 
 /// Without a strict record a start whose conversation ae never learned begins
