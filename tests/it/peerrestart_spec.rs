@@ -1562,6 +1562,45 @@ fn a_start_without_a_running_tool_is_a_failure_that_the_next_call_repairs() {
     }
 }
 
+/// On a loaded host the shell of the new pane is slow. It runs the start only when
+/// the first call has already reported that no tool runs. From then on the tool is
+/// there, and its start is protected like every other.
+#[test]
+fn a_tool_that_came_up_after_the_failure_was_told_is_not_stopped_again() {
+    let (rig, _) = conversation("peer-late-tool");
+    let second = colead(&rig);
+    age_start(&rig, OLD);
+    let (slow, shell) = (rig.root.join("slow"), shim(&rig).join("shell"));
+    executable(
+        &shell,
+        &format!(
+            "#!/bin/sh\nwhile [ -e '{}' ]; do sleep 0.05; done\nexec /bin/sh\n",
+            slow.display()
+        ),
+    );
+    let run_shell = format!("exec '{}'", shell.display());
+    rig.tmux(&["set-option", "-g", "default-command", &run_shell]);
+    fs::write(&slow, "").expect("hold the shell of the next pane");
+    let born = Instant::now();
+    brings_no_tool(&rig, &["--reason", WHY]);
+
+    fs::remove_file(&slow).expect("release the shell");
+    wait_for("the late tool", || opened(&rig).len() == 2);
+    tool_lives(&rig, 2, "SETUP: the late tool");
+    let (before, pid) = (facts(&rig), tool_pid(&rig));
+    let out = restart(&rig, &second, OTHER_WHY);
+    let line = refused(&out);
+    let spent = i64::try_from(born.elapsed().as_secs()).expect("a short test");
+    assert!(
+        tells_duration(line, 180 - spent - 1, 180),
+        "between {} and 180 seconds are left: {line}",
+        180 - spent - 1
+    );
+    assert_eq!(facts(&rig), before, "nothing was stopped");
+    tool_lives(&rig, 2, "the late tool");
+    assert_eq!(tool_pid(&rig), pid, "the same tool");
+}
+
 #[test]
 fn the_owners_restart_without_a_running_tool_is_a_failure_too() {
     let (rig, _) = conversation("peer-owner-no-tool");
