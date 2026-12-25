@@ -812,6 +812,13 @@ survives a watchdog restart. A `reseat` alone changes nothing because the move
 writes it before its outcome. The `ref` of `auto-reseat-done` names the profile
 the seat left, so the next chooser can exclude it while its limit stands.
 
+An automatic orchestrator move can stop at an account question and record
+`auto-reseat-failed`. If the watchdog later proves a fork of the carried
+conversation, it records `auto-reseat-done` once before the continuation.
+It checks the launch and the journal under the seat lock, including after a
+restart. The original limit time still determines when the old profile becomes
+eligible again.
+
 After `auto-reseat-done`, the first successful read decides. A clean pane
 releases the limit and requests a quota refresh, even after a watchdog restart
 or a return from death.

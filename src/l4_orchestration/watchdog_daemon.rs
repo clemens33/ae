@@ -2934,6 +2934,7 @@ impl Cycle<'_> {
         // sensor (#283) needs them, every other reader takes the projection.
         let stat_table = procs::stat_snapshot();
         let table = procs::plain_table(stat_table.as_deref());
+        self.finish_copy(&observed, err)?;
         let events = read_events(self.meta_dir);
         after_snapshot();
         let suspended = crate::watchdog::Suspensions::read(&events);

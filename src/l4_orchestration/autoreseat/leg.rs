@@ -131,9 +131,8 @@ pub(crate) fn outcome(
         ),
         Ended::Refused(class) if class.transient() => (HELD_ACTION, key.to_owned(), quoted(class)),
         Ended::Refused(class) => (REFUSED_ACTION, key.to_owned(), quoted(class)),
-        // A committed move held for the human, at the consent dialog or as an
-        // unverified start, closes its attempt like a failure: no success, and
-        // nothing retries it. Its own line says which, never a guess.
+        // A held start closes its attempt like a failure. Only fresh proof
+        // of a carried fork can later complete a move held at consent.
         Ended::Failed => (FAILED_ACTION, key.to_owned(), quoted(CauseClass::Other)),
         Ended::Held => (
             FAILED_ACTION,
@@ -147,6 +146,47 @@ pub(crate) fn outcome(
             ),
         ),
     }
+}
+
+/// A failed consent check belongs to this launch only between its watchdog
+/// seat publication and the next attempt or completion. A human move breaks
+/// that link. Read under the same seat lock as the leg that wrote the result.
+pub(crate) fn copy_completion_due(
+    events: &[crate::events::Event],
+    (session, slot, agent): (&str, &str, &str),
+    launch: &str,
+) -> bool {
+    let mut held = false;
+    for row in events
+        .iter()
+        .rev()
+        .filter(|row| super::addressed(row, session, slot, agent))
+    {
+        let watchdog = row.actor == WATCHDOG_ACTOR;
+        match row.action.as_str() {
+            super::SPAWN_ACTION => return false,
+            super::RESEAT_ACTION if !watchdog => return false,
+            crate::taskrec::SEAT_LAUNCH => {
+                return held
+                    && watchdog
+                    && row
+                        .birth
+                        .as_ref()
+                        .and_then(|raw| raw.text("seat_launch").ok().flatten())
+                        .as_deref()
+                        == Some(launch);
+            }
+            DONE_ACTION | ATTEMPT_ACTION if watchdog => return false,
+            FAILED_ACTION if watchdog => {
+                held |= row
+                    .summary
+                    .as_deref()
+                    .is_some_and(|text| text.contains(crate::watchdog::CONSENT_STOP));
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The summary of the hold the daemon names for `reason` in an episode with
@@ -1511,14 +1551,7 @@ fn serves_origin(row: &crate::meta::RosterEntry, origin: &str) -> bool {
 /// the seat records a well-formed client, its bare profile otherwise (#296
 /// follow-up 4). Whether that pair still passes the gate is judged once, by
 /// the return, never here.
-pub(crate) fn left_ref(profile: &str, client: &crate::meta::RecordedClient) -> String {
-    match client {
-        crate::meta::RecordedClient::Label(label) => format!("{profile}@{label}"),
-        crate::meta::RecordedClient::Missing | crate::meta::RecordedClient::Invalid => {
-            profile.to_owned()
-        }
-    }
-}
+pub(crate) use crate::meta::left_ref;
 
 /// Whether one of the origin's `accounts` proves no room whatever its windows
 /// read: a spend cap on it with a usable window, or another seat of the

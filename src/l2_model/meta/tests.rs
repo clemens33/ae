@@ -1365,6 +1365,7 @@ fn a_carried_main_move_keeps_both_store_rows_and_the_original_id_across_a_claim(
         assert_eq!(
             copy,
             Some(super::ContinuationCopy {
+                left: "fable5@cc-work".to_owned(),
                 from: "/home/x/.claude".to_owned(),
                 to: "/path:with,delimiters".to_owned(),
                 conversation: "11111111-1111-4111-8111-111111111111".to_owned(),
