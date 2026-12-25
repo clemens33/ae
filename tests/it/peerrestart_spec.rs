@@ -2225,6 +2225,9 @@ fn a_running_claude_turn_behind_a_filled_box_is_not_stopped() {
     age_start(&rig, OLD);
     let before = facts(&rig);
     let draft = typed(&turning(TURN, "(1s"), "and then\nwrite it to a file");
+    let mode = "⏵⏵ bypass permissions on";
+    assert_eq!(draft.matches(mode).count(), 1, "SETUP: one mode row");
+    let plan = draft.replace(mode, "⏸ plan mode on");
     for (why, frame, end) in [
         (
             "a queued message",
@@ -2235,6 +2238,11 @@ fn a_running_claude_turn_behind_a_filled_box_is_not_stopped() {
             "a draft of two rows",
             draft.as_str(),
             "bypass permissions on (shift+tab to cycle) · esc to interrupt",
+        ),
+        (
+            "a draft in plan mode",
+            plan.as_str(),
+            "⏸ plan mode on (shift+tab to cycle) · esc to interrupt",
         ),
     ] {
         shows(&rig, frame, end);
@@ -2260,6 +2268,21 @@ fn a_running_codex_turn_behind_a_draft_is_not_stopped() {
         "SETUP: one hint row"
     );
     let unhinted = rows.join("\n");
+    // Codex words its status row freely.
+    let word = "Working\u{1b}[0m";
+    assert_eq!(pasted.matches(word).count(), 1, "SETUP: one status word");
+    let reworded = pasted.replace(word, "Looking at the code.\u{1b}[0m");
+    // The tool can draw a detail row below it.
+    let status = " to interrupt)\u{1b}[0m\n";
+    assert_eq!(pasted.matches(status).count(), 1, "SETUP: one status row");
+    let detailed = pasted
+        .replace(word, "Compacting context\u{1b}[0m")
+        .replace(status, &format!("{status}  └ Making room to continue.\n"));
+    // The preview of queued messages stands between the status row and the box.
+    let queued = include_str!("../fixtures/codex-composer/codex-queued-0.174.0-80x30.esc");
+    let empty = "\u{1b}[2mAsk Codex to do anything";
+    assert_eq!(queued.matches(empty).count(), 1, "SETUP: one empty box");
+    let queued = queued.replace(empty, "and then write it to a file");
     for (why, frame, end) in [
         (
             "a pasted draft",
@@ -2270,6 +2293,21 @@ fn a_running_codex_turn_behind_a_draft_is_not_stopped() {
             "a draft without the hint to queue it",
             unhinted.as_str(),
             "GPT-6.2-Sol high · ~/projects/workspace/ae",
+        ),
+        (
+            "another status word",
+            reworded.as_str(),
+            "GPT-6.2-Sol high · ~/projects/workspace/ae",
+        ),
+        (
+            "a detail row below the status row",
+            detailed.as_str(),
+            "GPT-6.2-Sol high · ~/projects/workspace/ae",
+        ),
+        (
+            "queued messages above the draft",
+            queued.as_str(),
+            "GPT-6.2-Sol high · /private/tmp/cs.eUA3FS/p",
         ),
         (
             "a draft of many rows",
