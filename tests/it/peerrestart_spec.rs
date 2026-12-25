@@ -40,7 +40,7 @@ pub(super) const QUESTION: &str =
     include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-team-80x24.txt");
 /// A running turn of Claude and of Codex, and an idle Claude with a shell in the
 /// background, as the real tools draw them. [`turning`] lets the turns go on.
-const TURN: &str =
+pub(super) const TURN: &str =
     include_str!("../fixtures/harness-state/unknownframe/A-B-busy-fullscreen-2.1.353-80x23.txt");
 const CODEX_TURN: &str = include_str!("../fixtures/harness-state/codex-busy-280x40.txt");
 pub(super) const SHELL: &str =
@@ -1385,9 +1385,15 @@ fn install_claude(tool: &Path) {
 
 /// A running orchestrator with a recorded conversation, and that id.
 pub(super) fn conversation(tag: &str) -> (Rig, String) {
+    conversation_of(tag, "claude")
+}
+
+/// The same for the tool `name`, which must name its conversations as Claude does.
+pub(super) fn conversation_of(tag: &str, name: &str) -> (Rig, String) {
     let rig = Rig::new(tag);
     let root = rig.root.clone();
-    let (tool, script) = (root.join("bin/claude"), root.join("bin/claude.pl"));
+    let bin = root.join("bin");
+    let (tool, script) = (bin.join(name), bin.join(format!("{name}.pl")));
     executable(
         &script,
         &CLAUDE
