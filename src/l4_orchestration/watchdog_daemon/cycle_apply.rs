@@ -305,6 +305,7 @@ impl Cycle<'_> {
         } = effect
             && on.seen.sweep.is_some()
             && let Some(prompt) = &on.seen.human_prompt
+            && !self.held_copy_notice(on)
         {
             self.tell_held_prompt(on, super::accounting::prompt_identity(prompt), summary, err)?;
         }

@@ -914,6 +914,12 @@ every complete shape of every layout and answers the first whole block, so a str
 header above the live block cannot mask it; with no whole block the first shape is named. The adapter's measured
 release is 2.1.354 (display only).
 
+Claude 2.1.358 adds a home-folder sentence to this layout. The four captures in
+`tests/fixtures/claude-trust/claude-home-trust-2.1.358-*.txt` show one paragraph.
+ae compares the complete home sentence, including its wrapped last row at 60 columns.
+The sentence beginning “Files here can run code” must still occupy its own row.
+No capture shows settings or hooks in this layout. Extra rows hold for the human.
+
 The raw warning text rides in `TrustSighting::block`, so both reads and the read after the arrow
 must show the same body. Every proof of `autotrust::due` above still holds; the config home is not consulted. A
 home-folder Yes lasts one claude session, so every new or reseated seat in `HOME` is answered
@@ -935,13 +941,13 @@ block it returns `Due::Declined(<why>)`, and the naming appends "auto_trust did 
 **The account-consent dialog** (claude 2.1.353, the 2.1.354 Max and Team layouts:
 `This session belongs to another account`, and the 2.1.358 organization form: `This session
 belongs to another organization`, both cells an address, the login with its organization, and a
-fourth option `Continue, and don't ask again for …` after the copy) is named whichever option is selected, and the watchdog
-never answers it. Claude breaks the login cell and the options between words where the pane ends
+fourth option `Continue, and don't ask again for …` after the copy) is recognized whichever option is selected.
+Claude breaks the login cell and the options between words where the pane ends
 (measured from 60 to 220 columns), so ae reads them as whole words over their rows. A titled
 conversation may draw its title rule directly under the hint: ae takes that one row only when it
 is as wide as the block's own rule. After the start of a move ae looks for the dialog 20 times,
-250 ms apart, and ends early on two equal idle frames. A move ae made (reseat, relaunch, resume or the automatic leg) that starts at it
-stops there: the command exits 3 and says
+250 ms apart, and ends early on two equal idle frames. If the dialog holds after this check,
+the command exits 3 and says
 "stopped at the account-consent dialog", which `ae brief` and `ae list` show while the latch
 stands. A reseat, a relaunch or the automatic leg whose every read of the pane fails after the
 start is held too, with exit 3 and no key or turn, but it says "unverified start", only in the
@@ -961,15 +967,38 @@ confirms it. ae then presses Down until `Copy to … and continue` is selected (
 first form), proving each step with two equal reads of the same block, then Enter. Claude 2.1.358
 may then ask "Copy this session to <login>?": only when it names the same login and selects
 Go Back, ae presses one Up, proves Continue with two equal reads and presses Enter; any other
-second question holds, and the watchdog names a resting one for a human. ae writes
-`account-copy` only when two equal reads show an empty, idle composer under the same start and
-conversation. The journal names the two clients, never an account identity. A listed
+second question holds, and the watchdog names a resting one for a human.
+Two equal reads must then show an empty, idle composer or a complete measured trust block.
+ae writes `account-copy` only after it proves that the same start opened a fork of the carried conversation and records that fork.
+The journal names the two clients, never an account identity. A listed
 name that no global `[clients]` row declares is an `ae doctor` warning and never matches.
 `consentnotice.rs` tells the session's lead pair and every orchestrator session once per episode
 (reservation `account-consent-notice`, before any byte, referenced by the proven start and the
 seat's newest boundary), naming the seat's spawner; a refused recipient is booked
 (`account-consent-undelivered` when the delivery itself books nothing) and not retried. A held orchestrator tells every other reachable session's lead and the
 owner channel. The ready frames after both copies are measured (2.1.358).
+
+**A carried automatic move of the orchestrator** may encounter these questions in either order.
+With `auto_trust` on, the watchdog can answer a late account question while the move still owes its continuation.
+A complete account form can replace trust immediately. Each answer has its own reservation and proof.
+Before each copy key, ae checks both global clients again and proves the launch, pane, session, store and carried conversation.
+After the answer, a new observation decides whether the seat can receive the turn.
+
+The move can append one field to `reseat_continuation.main` after the launch ID.
+For example, `owed:carried:<launch>:["/a:x,y","implicit:/b","<conversation>"]` binds both recorded stores and the original conversation ID.
+The field is a compact JSON array of three strings, at most 32 KiB.
+Claim and reopen preserve it. An old row without this field permits no account answer.
+A malformed field invalidates the entire row.
+
+On restart the watchdog checks the journal under the pane lock. It never repeats a reserved copy.
+After two consecutive failed watchdog observations, ae names the pane once per launch on the owner channel.
+Reads during the answer do not count. A standing account question keeps its human-prompt event and verdict.
+After the notice the watchdog retries on each idle cycle with no other delivery booked.
+The held turn no longer blocks the sweep, charter, rules or another move.
+A bare reservation or a foreign conversation cannot release the turn, even with an idle composer.
+After `account-copy-failed`, fresh proof of a fork of the carried conversation can still release the one owed turn.
+The reservation and result must name the same tool start. A later Claude process in the same pane and launch can prove the fork.
+When no copy was attempted, an unchecked resume retains the usual continuation path.
 
 **codex's Warnings panel**, under the same switch. `tool::PanelSpec` carries the measured panel
 (codex-cli 0.163.0, `tests/fixtures/codex-warning/`): the title `Warnings` or

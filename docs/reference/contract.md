@@ -702,6 +702,7 @@ auto_trust = on           # answer a seat's own measured folder-trust modal once
 account_copy =             # empty by default, so ae never answers the account-consent dialog; e.g.
                            # claude, claude-p: after a move ae made between two LISTED global clients,
                            # ae selects "Copy to … and continue" on the whole measured form; global only
+                           # An automatic move of the orchestrator also requires auto_trust = on for this copy.
 opencode_go_key_file = ~/.config/opencode/go-usage.key  # 0600 key file; ae quota shows opencode-go/* windows; global only
 copilot_token_file = ~/.credentials/copilot  # 0600 token file; display-only premium allowance; global only
 muse_quota = off           # on: ae quota asks Muse once per 30 min (a model call, ~32K input tokens) for its allowance; global only

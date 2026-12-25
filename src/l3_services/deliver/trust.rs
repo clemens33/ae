@@ -85,7 +85,10 @@ pub(crate) fn answer_trust(seat: &Seat<'_>, ask: Ask, err: &mut impl Write) -> T
     }
     for _ in 0..GONE_READS {
         std::thread::sleep(FRAME_GAP);
-        if matches!(read(seat), Frame::Clear) {
+        if matches!(
+            (ask, read(seat)),
+            (_, Frame::Clear) | (Ask::Trust, Frame::Account)
+        ) {
             return autotrust::finished(seat, &proof, &drawn, err)
                 .map_or_else(TrustAnswer::Failed, TrustAnswer::Trusted);
         }
@@ -217,16 +220,24 @@ enum Frame {
     Clear,
     /// The measured trust block.
     Trust(TrustSighting),
+    /// A whole account form replaced trust. Its answer needs its own proof.
+    Account,
     /// Another prompt, or a failed capture — proof of nothing, gone included.
     Neither,
 }
 
 fn read(seat: &Seat<'_>) -> Frame {
-    let Some(frame) = crate::transport::capture_pane(seat.server, seat.pane) else {
+    let Some((frame, true)) = crate::transport::capture_pane_checked(seat.server, seat.pane) else {
         return Frame::Neither;
     };
     match crate::watchdog::answer_prompt(&frame, seat.tool) {
         None => Frame::Clear,
+        Some(found)
+            if found.kind == crate::watchdog::DialogKind::AccountSession
+                && crate::watchdog::account_form(&frame, seat.tool).is_some() =>
+        {
+            Frame::Account
+        }
         Some(found) => found.trust.map_or(Frame::Neither, Frame::Trust),
     }
 }
@@ -273,8 +284,7 @@ impl CopySeat<'_> {
 /// What the allow-listed copy did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CopyAnswer {
-    /// The dialog is gone and the same start draws an empty, idle composer on
-    /// the same conversation; the copy is journaled.
+    /// The dialog is gone and the same start opened a proven, recorded fork.
     Copied,
     /// No key was sent: the dialog holds for the human, for this reason.
     Held(String),
@@ -359,11 +369,24 @@ fn same_start(seat: &CopySeat<'_>, start: &Bound) -> Result<(), String> {
 
 /// No key unless the tool's own record names the carried conversation: a copy
 /// that ae could not record afterwards would lose the seat's newest work.
-fn witnessed(seat: &CopySeat<'_>) -> Result<(), String> {
+fn witnessed(
+    seat: &CopySeat<'_>,
+    start: &Bound,
+    authorized: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    if !authorized(start.episode()) {
+        return Err("the move no longer authorizes this account copy".to_owned());
+    }
     let at = (seat.pane, seat.slot);
     crate::forkid::may_copy(seat.dir, seat.server, at, seat.conversation)
         .then_some(())
         .ok_or_else(|| "ae cannot read which conversation the tool works in".to_owned())
+}
+
+/// Reject lossy captures. Distinct login cells can otherwise compare equal.
+fn copy_frame(seat: &CopySeat<'_>) -> Option<String> {
+    let (frame, strict) = crate::transport::capture_screen_checked(seat.server, seat.pane)?;
+    strict.then_some(frame)
 }
 
 /// Two captures `FRAME_GAP` apart, byte-equal, of the whole measured
@@ -372,11 +395,9 @@ fn copy_pair(seat: &CopySeat<'_>, settle: bool) -> Result<crate::watchdog::Accou
     if settle {
         std::thread::sleep(FRAME_GAP);
     }
-    let read =
-        || crate::transport::capture_screen(seat.server, seat.pane, crate::tmux::Styling::Plain);
-    let first = read().ok_or("the pane could not be read")?;
+    let first = copy_frame(seat).ok_or("the pane could not be read")?;
     std::thread::sleep(FRAME_GAP);
-    let second = read().ok_or("the pane could not be read")?;
+    let second = copy_frame(seat).ok_or("the pane could not be read")?;
     if first != second {
         return Err("the account-consent dialog moved between two reads".to_owned());
     }
@@ -490,10 +511,11 @@ fn reserve_copy(seat: &CopySeat<'_>, start: &Bound) -> Result<(), String> {
 /// and followed by two equal reads of the same form with the next option
 /// selected, and Enter. A second question that copies to the same login and
 /// selects Go Back gets one Up, two equal reads on Continue and Enter. Last,
-/// two equal reads of an empty, idle composer on the same start. Every key is
+/// two equal reads of an idle composer or a measured trust block, and proof
+/// that the same start opened a fork of the carried conversation. Every key is
 /// journaled before the next; anything unproven after the reservation fails
 /// closed and the dialog holds for the human.
-pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
+pub(crate) fn answer_copy(seat: &CopySeat<'_>, authorized: &dyn Fn(&str) -> bool) -> CopyAnswer {
     let Some(_held) = super::lock_target(seat.dir, seat.pane, Duration::ZERO) else {
         return CopyAnswer::Held("another delivery holds the pane".to_owned());
     };
@@ -516,7 +538,7 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return CopyAnswer::Held(why);
     }
-    if let Err(why) = witnessed(seat)
+    if let Err(why) = witnessed(seat, &start, authorized)
         .and_then(|()| same_start(seat, &start))
         .and_then(|()| reserve_copy(seat, &start))
     {
@@ -526,10 +548,9 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
         let _ = copy_row(seat, &start, COPY_FAILED, why);
         CopyAnswer::Failed(why.to_owned())
     };
+    let press = |key| copy_key(seat, &start, key, authorized);
     for next in form.selected + 1..=form.copy {
-        if let Err(why) =
-            copy_key(seat, &start, Key::Down).and_then(|()| copy_step(seat, &form, next, true))
-        {
+        if let Err(why) = press(Key::Down).and_then(|()| copy_step(seat, &form, next, true)) {
             return failed(&why);
         }
     }
@@ -537,7 +558,7 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
     if let Err(why) = copy_step(seat, &form, form.copy, false) {
         return failed(&why);
     }
-    if let Err(why) = copy_key(seat, &start, Key::Enter) {
+    if let Err(why) = press(Key::Enter) {
         return failed(&why);
     }
     // A tool may ask a second question before it copies (2.1.358): answered
@@ -573,7 +594,7 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
             continue;
         }
         if let Some(question) = crate::watchdog::copy_confirm(&frame, seat.tool) {
-            if let Err(why) = answer_confirm(seat, &start, &form, &question) {
+            if let Err(why) = answer_confirm(seat, &form, &question, press) {
                 return failed(&format!("at the second question: {why}"));
             }
             confirmed = true;
@@ -588,9 +609,9 @@ pub(crate) fn answer_copy(seat: &CopySeat<'_>) -> CopyAnswer {
 /// no further key.
 fn answer_confirm(
     seat: &CopySeat<'_>,
-    start: &Bound,
     form: &crate::watchdog::AccountForm,
     question: &crate::watchdog::CopyConfirm,
+    press: impl Fn(Key) -> Result<(), String>,
 ) -> Result<(), String> {
     if question.login != form.login {
         return Err("it names another login".to_owned());
@@ -598,7 +619,7 @@ fn answer_confirm(
     if question.selected != 1 {
         return Err("it does not select Go Back".to_owned());
     }
-    copy_key(seat, start, Key::Up)?;
+    press(Key::Up)?;
     let now = steady_frame(seat)
         .and_then(|frame| crate::watchdog::copy_confirm(&frame, seat.tool))
         .ok_or("no steady measured second question is drawn")?;
@@ -608,13 +629,18 @@ fn answer_confirm(
     if now.selected != 0 {
         return Err("the selection is not on Continue".to_owned());
     }
-    copy_key(seat, start, Key::Enter)
+    press(Key::Enter)
 }
 
 /// Prove the start unchanged, re-check client input, press `key`, and journal
 /// it before anything else.
-fn copy_key(seat: &CopySeat<'_>, start: &Bound, key: Key) -> Result<(), String> {
-    witnessed(seat).or_else(|why| same_start(seat, start).and(Err(why)))?;
+fn copy_key(
+    seat: &CopySeat<'_>,
+    start: &Bound,
+    key: Key,
+    authorized: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    witnessed(seat, start, authorized).or_else(|why| same_start(seat, start).and(Err(why)))?;
     same_start(seat, start)?;
     if let Some(why) = held(super::recently_viewed(seat.server, seat.pane)) {
         return Err(why);
@@ -634,12 +660,15 @@ fn copy_key(seat: &CopySeat<'_>, start: &Bound, key: Key) -> Result<(), String> 
     }
 }
 
-/// The tool's empty, idle frame: no human prompt, and the frame grammar reads
-/// it as waiting at an empty input box, never a running turn or a draft.
+/// A whole trust block may follow the copy before the composer appears.
+/// Either frame still needs the independent fork proof. Trust itself is
+/// answered only by the normal trust path on a subsequent observation.
 fn copy_ready(frame: &str, agent_bin: &str) -> bool {
-    crate::watchdog::answer_prompt(frame, agent_bin).is_none()
-        && crate::harness_state::classify(frame, crate::tool::ToolKind::from_binary_name(agent_bin))
-            == crate::harness_state::HarnessState::Idle
+    if let Some(prompt) = crate::watchdog::answer_prompt(frame, agent_bin) {
+        return prompt.trust.is_some();
+    }
+    crate::harness_state::classify(frame, crate::tool::ToolKind::from_binary_name(agent_bin))
+        == crate::harness_state::HarnessState::Idle
 }
 
 /// Two equal reads `FRAME_GAP` apart, each after a gap; the frame, or `None`
@@ -647,7 +676,7 @@ fn copy_ready(frame: &str, agent_bin: &str) -> bool {
 fn steady_frame(seat: &CopySeat<'_>) -> Option<String> {
     let read = || {
         std::thread::sleep(FRAME_GAP);
-        crate::transport::capture_screen(seat.server, seat.pane, crate::tmux::Styling::Plain)
+        copy_frame(seat)
     };
     let first = read()?;
     let second = read()?;

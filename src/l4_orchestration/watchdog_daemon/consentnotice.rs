@@ -109,6 +109,9 @@ impl Cycle<'_> {
             for (dir, session, lead) in self.other_sessions(false) {
                 self.tell_main(&dir, &session, &lead, &text, err);
             }
+            if self.held_copy_notice(on) {
+                return;
+            }
             let Some(events) = ledger(self.meta_dir) else {
                 return self.untold(("owner channel", on.slot), "the journal is unreadable", err);
             };

@@ -958,12 +958,229 @@ pub(crate) fn after_start(
         from: &source,
         to: &destination,
     };
-    match crate::deliver::trust::answer_copy(&seat) {
+    let automatic = actor == crate::watchdog::WATCHDOG_ACTOR
+        && target.slot == crate::watchdog::MAIN_SLOT
+        && crate::meta::meta_agent_role(&bytes) != crate::meta::MetaAgentRole::Absent
+        && !crate::meta::requested_continuation(&bytes, launch);
+    match deliver::trust::answer_copy(&seat, &|_| copy_allowed(&seat, from_row, automatic)) {
         crate::deliver::trust::CopyAnswer::Copied => {
             Consent::Copied(format!(", conversation copied ({source} -> {destination})"))
         }
         crate::deliver::trust::CopyAnswer::Held(why)
         | crate::deliver::trust::CopyAnswer::Failed(why) => hold(Some(&why)),
+    }
+}
+
+/// Re-resolve both stores against the global file before the reservation
+/// and each key. Both the initial check and a late watchdog answer of an
+/// automatic main move also need the same unclaimed continuation.
+fn copy_allowed(seat: &deliver::trust::CopySeat<'_>, from: &str, automatic: bool) -> bool {
+    let tool = crate::tool::ToolKind::from_binary_name(seat.tool);
+    if automatic {
+        let global = crate::config::global_config_of(seat.dir);
+        let Ok(bytes) = crate::meta::read_bytes(seat.dir) else {
+            return false;
+        };
+        let Some((owed, Some(copy))) = crate::meta::continuation_record(&bytes) else {
+            return false;
+        };
+        if !crate::config::global_auto_trust(global.as_deref()).answers()
+            || crate::meta::requested_continuation(&bytes, seat.launch)
+            || owed.phase != crate::meta::ContinuationPhase::Owed
+            || owed.launch != seat.launch
+            || recorded_store(&copy.from) != recorded_store(from)
+            || copy.to != seat.store
+            || copy.conversation != seat.conversation
+        {
+            return false;
+        }
+    }
+    copy_clients(seat.dir, (from, seat.store), tool)
+        .1
+        .is_ok_and(|(source, target)| source == seat.from && target == seat.to)
+}
+
+/// What the watchdog may do with the continuation after a carried move.
+pub(crate) enum CarriedTurn {
+    Ready,
+    Wait,
+    Held(&'static str),
+}
+
+/// A reservation spends the answer for this move even if the tool restarts.
+/// Only one result for the reservation's start, slot and pane ends the
+/// attempt. The live tool can have a new pid by the time it proves the fork. A
+/// failed result permits a later fork proof, never another answer. A bare
+/// reservation has no such result and cannot release the turn.
+/// A key or failure without a reservation is also a reason to hold.
+fn copy_spent(
+    events: &[crate::events::Event],
+    seat: &crate::autotrust::Seat<'_>,
+    launch: &str,
+) -> Result<bool, &'static str> {
+    use deliver::trust::{COPY_DONE, COPY_FAILED, COPY_KEY, COPY_RESERVED};
+    const UNPROVED: &str = "the account copy was reserved but its result is unproven";
+    let prefix = format!("{}:{launch}:", seat.slot);
+    let mut reserved = None;
+    let mut ended = false;
+    for event in events.iter().filter(|event| {
+        matches!(
+            event.action.as_str(),
+            COPY_RESERVED | COPY_KEY | COPY_FAILED | COPY_DONE
+        ) && event
+            .reference
+            .as_deref()
+            .is_some_and(|id| id.starts_with(&prefix))
+    }) {
+        let start = event.reference.as_deref().ok_or(UNPROVED)?;
+        if event.actor != crate::watchdog::WATCHDOG_ACTOR
+            || reserved.is_some_and(|original| original != start)
+            || event.target_slot.value() != Some(seat.slot)
+            || event.target_pane.as_deref() != Some(seat.pane)
+            || ended
+        {
+            return Err(UNPROVED);
+        }
+        match event.action.as_str() {
+            COPY_RESERVED if reserved.is_none() => {
+                let pid = start.strip_prefix(&prefix).ok_or(UNPROVED)?;
+                if !pid
+                    .parse::<u32>()
+                    .is_ok_and(|id| id > 0 && id.to_string() == pid)
+                {
+                    return Err(UNPROVED);
+                }
+                reserved = Some(start);
+            }
+            COPY_KEY if reserved.is_some() => {}
+            COPY_DONE | COPY_FAILED if reserved.is_some() => ended = true,
+            _ => return Err(UNPROVED),
+        }
+    }
+    if reserved.is_some() && !ended {
+        return Err(UNPROVED);
+    }
+    Ok(ended)
+}
+
+/// The launch row, never the current profile, supplies the source of a late
+/// answer. Re-read it with the policy even between two steps of the dialog.
+fn late_copy(
+    seat: &crate::autotrust::Seat<'_>,
+    agent: &str,
+    owed: &crate::meta::ReseatContinuation,
+    copy: &crate::meta::ContinuationCopy,
+    start: &str,
+) {
+    let tool = crate::tool::ToolKind::from_binary_name(seat.tool);
+    let (_, Ok((from, to))) = copy_clients(seat.dir, (&copy.from, &copy.to), tool) else {
+        return;
+    };
+    let target = deliver::trust::CopySeat {
+        dir: seat.dir,
+        server: seat.server,
+        session: seat.session,
+        pane: seat.pane,
+        agent,
+        slot: seat.slot,
+        tool: seat.tool,
+        actor: crate::watchdog::WATCHDOG_ACTOR,
+        from: &from,
+        to: &to,
+        conversation: &copy.conversation,
+        launch: &owed.launch,
+        store: &copy.to,
+    };
+    let authorized = |episode: &str| episode == start && copy_allowed(&target, &copy.from, true);
+    if authorized(start) {
+        // Even success owes a fresh cycle: the next frame may be trust.
+        // A spent answer is reconciled from the journal, also after a crash.
+        let _ = deliver::trust::answer_copy(&target, &authorized);
+    }
+}
+
+/// Reconcile a carried launch before its owed turn. A missing `frame` means
+/// the cycle saw an account question and cannot send a turn. The send-lock keeps a
+/// copy still answering from looking like a crash. Drop it before calling
+/// the answerer, which takes that lock and reserves under the journal lock.
+pub(crate) fn carried_turn(
+    seat: &crate::autotrust::Seat<'_>,
+    agent: &str,
+    owed: &crate::meta::ReseatContinuation,
+    start: Option<&str>,
+    frame: Option<crate::harness_state::HarnessState>,
+    events: &[crate::events::Event],
+    after_notice: bool,
+) -> CarriedTurn {
+    use CarriedTurn::{Held, Ready, Wait};
+    let Ok(bytes) = crate::meta::read_bytes(seat.dir) else {
+        return Wait;
+    };
+    let Some((_, binding)) =
+        crate::meta::continuation_record(&bytes).filter(|(row, _)| row == owed)
+    else {
+        return Wait;
+    };
+    let at = (seat.pane, seat.slot);
+    let Some(copy) = binding else {
+        // A legacy row can still deliver its ordinary turn, never a copy.
+        match copy_spent(events, seat, &owed.launch) {
+            Ok(false) if !after_notice && frame.is_some() => {}
+            Ok(false) => return Wait,
+            Ok(true) => return Held("the recorded copy has no original conversation to check"),
+            Err(reason) => return Held(reason),
+        }
+        if let Some(recorded) = crate::meta::sole_value(&bytes, "harness_session.main")
+            .and_then(|id| std::str::from_utf8(id).ok())
+            && let Opened::Elsewhere(_) =
+                crate::forkid::opened_in(seat.dir, seat.server, at, recorded)
+        {
+            return Held("the tool opened a different conversation");
+        }
+        return Ready;
+    };
+    let Some(lock) = deliver::lock_target(seat.dir, seat.pane, Duration::ZERO) else {
+        return Wait;
+    };
+    let journal = crate::store::open(seat.dir).events_source().complete();
+    let Ok(records) = crate::autotrust::ledger(journal) else {
+        return Held("the account copy journal cannot be read");
+    };
+    let spent = match copy_spent(&records, seat, &owed.launch) {
+        Ok(false) if after_notice => return Wait,
+        Ok(done) => done,
+        Err(reason) => return Held(reason),
+    };
+    if crate::meta::sole_value(&bytes, "config_home.main") != Some(copy.to.as_bytes()) {
+        return Held("the destination store changed");
+    }
+    let Some(frame) = frame else {
+        drop(lock);
+        if spent {
+            return Held("the account copy still needs confirmation");
+        }
+        if let Some(start) = start {
+            late_copy(seat, agent, owed, &copy, start);
+        }
+        return Wait;
+    };
+    if frame != crate::harness_state::HarnessState::Idle {
+        return Wait;
+    }
+    let opened = crate::forkid::opened_in(seat.dir, seat.server, at, &copy.conversation);
+    match (spent, opened) {
+        (_, Opened::Copied(_)) | (false, Opened::Expected) => Ready,
+        (_, Opened::Elsewhere(_)) => Held("the tool opened a different conversation"),
+        (true, _) => Held("the tool cannot prove the recorded copy"),
+        (false, Opened::Unchecked) => {
+            if crate::meta::sole_value(&bytes, "harness_session.main")
+                == Some(copy.conversation.as_bytes())
+            {
+                Ready
+            } else {
+                Held("the recorded conversation changed")
+            }
+        }
     }
 }
 

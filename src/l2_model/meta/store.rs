@@ -17,12 +17,21 @@ use super::{
     STEER_CHECK, STEER_CHECK_PREFIX, STEER_FAMILY, STEER_OFF_PREFIX, STEER_OFF_START_PREFIX,
     STEER_START_PREFIX, SeatMove, ServerSelector, SteerRow, TIER_PREFIX, VERSION_PREFIX,
     VERSION_START_PREFIX, VOICE_PREFIX, claims_effort, effort_claims, effort_identity, first_value,
-    is_observed_row_value, meta_agent_role, prior_with, raw_key, raw_lines, read_bytes,
-    reseat_continuation, sole_value,
+    is_observed_row_value, meta_agent_role, prior_with, raw_key, raw_lines, read_bytes, sole_value,
 };
 
-fn continuation_value(phase: ContinuationPhase, fate: ContinuationFate, launch: &str) -> String {
-    format!("{}:{}:{launch}", phase.word(), fate.word())
+fn continuation_value(
+    phase: ContinuationPhase,
+    fate: ContinuationFate,
+    launch: &str,
+    copy: Option<&super::ContinuationCopy>,
+) -> String {
+    let mut row = format!("{}:{}:{launch}", phase.word(), fate.word());
+    if let Some(copy) = copy {
+        row.push(':');
+        row.push_str(&copy.field());
+    }
+    row
 }
 
 /// Apply one transition under the same lock as launch publication. Only the
@@ -39,32 +48,41 @@ pub(crate) fn advance_reseat_continuation(
     };
     let changed = std::cell::Cell::new(false);
     rewrite_under_lock(dir, |current| {
-        if expected.phase != from
-            || reseat_continuation(current.as_bytes()).as_ref() != Some(expected)
-        {
+        let (owed, copy) = super::continuation_record(current.as_bytes())?;
+        if expected.phase != from || &owed != expected {
             return None;
         }
-        let value = to.map(|phase| continuation_value(phase, expected.fate, &expected.launch));
+        let value = to
+            .map(|phase| continuation_value(phase, expected.fate, &expected.launch, copy.as_ref()));
         changed.set(true);
         Some(rewritten(current, RESEAT_CONTINUATION, value.as_deref()))
     })?;
     Ok(changed.get())
 }
 
-fn moved_continuation(text: &str, move_to: &SeatMove<'_>) -> Option<String> {
+fn moved_continuation(text: &str, move_to: &SeatMove<'_>, requested: bool) -> Option<String> {
     if !move_to.orchestrator_continuation || meta_agent_role(text.as_bytes()) != MetaAgentRole::Role
     {
         return None;
     }
-    let fate = match move_to.conversation {
-        Conversation::Carried { .. } => ContinuationFate::Carried,
-        Conversation::Kept => ContinuationFate::Kept,
+    let (fate, copy) = match move_to.conversation {
+        Conversation::Carried { config_home, .. } => {
+            let tool = crate::tool::ToolKind::from_binary_name(move_to.binary);
+            let copy = if !requested && crate::watchdog::draws_account_prompt(tool) {
+                super::ContinuationCopy::for_move(text.as_bytes(), config_home)
+            } else {
+                None
+            };
+            (ContinuationFate::Carried, copy)
+        }
+        Conversation::Kept => (ContinuationFate::Kept, None),
         Conversation::Fresh { .. } | Conversation::Chosen { .. } => return None,
     };
     Some(continuation_value(
         ContinuationPhase::Owed,
         fate,
         move_to.launch_id,
+        copy.as_ref(),
     ))
 }
 
@@ -138,7 +156,7 @@ pub(crate) fn reseated_from(
         (format!("{CHAT_STYLE_PREFIX}{slot}"), None),
     ];
     if slot == crate::watchdog::MAIN_SLOT {
-        let continuation = moved_continuation(text, move_to);
+        let continuation = moved_continuation(text, move_to, requested);
         let origin = continuation
             .as_ref()
             .filter(|_| requested)
