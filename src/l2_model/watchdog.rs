@@ -262,7 +262,8 @@ const CLAUDE_LIMIT_MENU: Menu = Menu {
 /// block conservatively, and [`account_form`], which proves the whole measured
 /// form an allow-listed move may answer. The title (one of `titles`) sits under
 /// a full-width rule of ONE of its `rules` glyphs, and the `hint`, read without
-/// ASCII case, is the capture's last non-blank row.
+/// ASCII case, is the capture's last non-blank row but for the title rule of a
+/// titled conversation ([`hint_last`]).
 struct AccountPrompt {
     /// The account form's title, then the organization form's.
     titles: &'static [&'static str],
@@ -332,7 +333,7 @@ const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
     ],
     confirm_options: ["Continue", "Go Back"],
     confirm_hint: "enter to confirm · esc to cancel",
-    window: 16,
+    window: 20,
 };
 
 /// The widest a notice is quoted in a journal summary or a Notify line.
@@ -1723,7 +1724,7 @@ fn account_for(agent_bin: &str) -> Option<&'static AccountPrompt> {
 }
 
 /// A live account-session block at the BOTTOM of a capture: the hint the last
-/// non-blank row, a title of the spec's under the block's own rule. `drawn`
+/// row ([`hint_last`]), a title of the spec's under the block's own rule. `drawn`
 /// holds the non-blank rows between title and hint, untrimmed.
 struct AccountBlock<'a> {
     spec: &'static AccountPrompt,
@@ -1734,15 +1735,32 @@ struct AccountBlock<'a> {
     rows: Vec<&'a str>,
 }
 
+/// The bottom rows of `buf` up to the hint, and the one row a titled
+/// conversation draws directly under it. The caller must prove that row as the
+/// title rule of the block it finds; it never counts as a row of the question.
+fn hint_last<'a>(
+    buf: &'a str,
+    spec: &AccountPrompt,
+    is_hint: impl Fn(&str) -> bool,
+) -> Option<(Vec<&'a str>, Option<&'a str>)> {
+    let mut rows = bottom_window(buf, spec.window + 1)?;
+    let below = if is_hint(rows.last()?) {
+        None
+    } else {
+        rows.pop()
+    };
+    let rows = rows.split_off(rows.len().saturating_sub(spec.window));
+    is_hint(rows.last()?).then_some((rows, below))
+}
+
 fn account_block<'a>(buf: &'a str, agent_bin: &str) -> Option<AccountBlock<'a>> {
     let spec = account_for(agent_bin)?;
-    let rows = bottom_window(buf, spec.window)?;
-    let hint = rows.len().checked_sub(1)?;
-    if !rows[hint].trim().eq_ignore_ascii_case(spec.hint) {
-        return None;
-    }
+    let (rows, below) = hint_last(buf, spec, |row| row.trim().eq_ignore_ascii_case(spec.hint))?;
+    let hint = rows.len() - 1;
     let title = (1..hint).find(|&at| {
-        spec.titles.contains(&rows[at].trim()) && menu_rule(rows[at - 1], &rows[at..], spec.rules)
+        spec.titles.contains(&rows[at].trim())
+            && menu_rule(rows[at - 1], &rows[at..], spec.rules)
+            && below.is_none_or(|row| crate::harness_state::claude_title_rule(row, rows[at - 1]))
     })?;
     Some(AccountBlock {
         spec,
@@ -1942,22 +1960,22 @@ pub(crate) struct CopyConfirm {
     pub(crate) body: String,
 }
 
-/// The second question's block at the BOTTOM of `buf`: the hint the last
-/// non-blank row, a title row opening with the question under the block's own
+/// The second question's block at the BOTTOM of `buf`: the hint the last row
+/// ([`hint_last`]), a title row opening with the question under the block's own
 /// full-width rule. Every row from the rule to the hint.
 fn confirm_block<'a>(
     buf: &'a str,
     agent_bin: &str,
 ) -> Option<(&'static AccountPrompt, Vec<&'a str>)> {
     let spec = account_for(agent_bin)?;
-    let rows = bottom_window(buf, spec.window)?;
-    let hint = rows.len().checked_sub(1)?;
-    if at_indent(rows[hint], spec.indent) != Some(spec.confirm_hint) {
-        return None;
-    }
+    let (rows, below) = hint_last(buf, spec, |row| {
+        at_indent(row, spec.indent) == Some(spec.confirm_hint)
+    })?;
+    let hint = rows.len() - 1;
     let title = (1..hint).find(|&at| {
         at_indent(rows[at], spec.indent).is_some_and(|row| row.starts_with(spec.confirm))
             && menu_rule(rows[at - 1], &rows[at..], spec.rules)
+            && below.is_none_or(|row| crate::harness_state::claude_title_rule(row, rows[at - 1]))
     })?;
     Some((spec, rows[title - 1..=hint].to_vec()))
 }

@@ -659,8 +659,11 @@ pub(crate) use crate::watchdog::CONSENT_STOP;
 /// Rounds of the read a started seat gets for the account-consent dialog. A
 /// pane that draws the same idle frame on two reads in a row, or any other human
 /// prompt, ends it early; Claude 2.1.354 drew the dialog before its first
-/// composer in every capture.
-const CONSENT_READS: u32 = 8;
+/// composer in every capture, and 2.1.358 half a second after the start of a
+/// conversation of 50 MB. The rest is for a machine under load.
+const CONSENT_READS: u32 = 20;
+/// Looks at what an idle tool opened, after [`consent_drawn`] waited for it.
+const OPENED_READS: u32 = 8;
 const CONSENT_POLL: Duration = Duration::from_millis(250);
 
 /// Whether the just-started seat in `target` drew the account-consent dialog:
@@ -681,7 +684,8 @@ pub(crate) fn consent_drawn(target: &Target, tool: crate::tool::ToolKind) -> boo
             return prompt.kind == crate::watchdog::DialogKind::AccountSession;
         }
         let drawn = capture.filter(|frame| {
-            crate::harness_state::classify(frame, tool) == crate::harness_state::HarnessState::Idle
+            crate::harness_state::classify(&deliver::printed_rows(frame), tool)
+                == crate::harness_state::HarnessState::Idle
         });
         if drawn.is_some() && drawn == composer {
             return false;
@@ -705,13 +709,14 @@ pub(crate) fn opened(
     let expected = expected.filter(|_| crate::watchdog::draws_account_prompt(tool))?;
     let model = tool.adapter().input.model;
     let mut last = Opened::Unchecked;
-    for round in 0..CONSENT_READS {
+    for round in 0..OPENED_READS {
         if round > 0 {
             std::thread::sleep(CONSENT_POLL);
         }
         let (capture, read) = deliver::prompt_hold(&target.server, &target.pane, model, Some(tool));
         let idle = |frame: &String| {
-            crate::harness_state::classify(frame, tool) == crate::harness_state::HarnessState::Idle
+            crate::harness_state::classify(&deliver::printed_rows(frame), tool)
+                == crate::harness_state::HarnessState::Idle
         };
         if matches!(read, deliver::PromptRead::Drawn(_)) || !capture.as_ref().is_some_and(idle) {
             continue;

@@ -2814,7 +2814,7 @@ impl VoiceGate {
 
 /// `frame` as the plain rows `capture-pane -p` prints: a styled capture goes
 /// through [`region::plain_text`], a plain one passes as it is.
-fn printed_rows(frame: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn printed_rows(frame: &str) -> std::borrow::Cow<'_, str> {
     if frame.contains('\u{1b}') {
         std::borrow::Cow::Owned(region::plain_text(frame))
     } else {
