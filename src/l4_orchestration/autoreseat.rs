@@ -834,8 +834,10 @@ pub fn settings_in(file: &Path, text: &str) -> Settings {
                 settled.notes.extend(note.clone());
                 settled.floor_note = note;
             }
-            let (mode, note) =
-                parse_orchestrator(switch, read(ORCHESTRATOR_KEY), times(ORCHESTRATOR_KEY));
+            let (mode, note) = match (read(ORCHESTRATOR_KEY), times(ORCHESTRATOR_KEY)) {
+                (Ok(None), Ok(0)) if switch == Switch::Orchestrator => (OrchestratorMove::On, None),
+                (raw, count) => parse_orchestrator(raw, count),
+            };
             settled.orchestrator.mode = mode;
             settled.notes.extend(note.clone());
             settled.orchestrator.note = note;
@@ -878,9 +880,8 @@ fn parse_floor(
     (FloorSetting::Unusable(detail), Some(note))
 }
 
-/// Only the absent switch defaults to `on`. A typo always keeps the same model.
+/// The policy for a written switch. An absent or unusable value keeps the same model.
 fn parse_orchestrator(
-    switch: Switch,
     raw: Result<Option<String>, String>,
     times: Result<usize, String>,
 ) -> (OrchestratorMove, Option<String>) {
@@ -893,7 +894,6 @@ fn parse_orchestrator(
         (Ok(_), Ok(times)) if times > 1 => {
             unusable(format!("{ORCHESTRATOR_KEY} is set {times} times"))
         }
-        (Ok(None), _) if switch == Switch::Orchestrator => (OrchestratorMove::On, None),
         (Ok(None), _) => (OrchestratorMove::SameModel, None),
         (Ok(Some(raw)), _) => match raw.trim() {
             "off" => (OrchestratorMove::Off, None),
