@@ -1109,8 +1109,10 @@ pub(crate) fn entropy() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::harness_state::{FrameReading, HarnessState};
     use crate::inventory::ServerId;
     use crate::tmux::{ObservedViewer, OptionReading};
+    use std::cell::Cell;
 
     const ID: &str = "ae-20260917T120000Z-abcdef01";
     const TO: &str = "cl:lead";
@@ -1215,7 +1217,8 @@ mod tests {
                 last_word: &mut last_word,
             };
             let mut err = Vec::new();
-            let ended = run_one(&root, "runone", "run", one, &mut err).expect("an outcome");
+            let ended =
+                run_one(&root, "runone", "run", one, &mut || false, &mut err).expect("an outcome");
             let said = String::from_utf8_lossy(&err).into_owned();
             assert!(matches!(ended, OneSeat::NotDispatched(_)), "{said}");
             assert_eq!(*asked.borrow(), vec![pane.clone(); passes + 1], "{said}");
@@ -1574,7 +1577,6 @@ mod tests {
 
     #[test]
     fn a_sample_that_finishes_at_or_past_the_ceiling_is_never_accepted() {
-        use crate::harness_state::{FrameReading, HarnessState};
         let start = Instant::now();
         let frame = |row: &str| FrameReading {
             state: HarnessState::Idle,
@@ -1593,6 +1595,7 @@ mod tests {
                     sampled += 1;
                     Sample::Frame(Some(frame("new")))
                 },
+                None,
             );
             (end, sampled)
         };
@@ -1631,5 +1634,106 @@ mod tests {
         let refs = open_refs(&states, "main", crate::events::SessionKey::new("s", UUID));
         let ids: Vec<&[u8]> = refs.iter().map(|found| found.bytes).collect();
         assert_eq!(ids, [b"ae-to".as_slice(), b"ae-by".as_slice()]);
+    }
+
+    fn clock_row(state: HarnessState, text: &str) -> FrameReading {
+        FrameReading {
+            state,
+            current: Some(text.to_owned()),
+        }
+    }
+
+    /// The first look is at 2 s. Each wait adds two seconds, even after
+    /// evidence arrived. Count the waits too: a late check must not sleep again.
+    fn run_clock(
+        at: Option<u64>,
+        cost: u64,
+        mut draw: impl FnMut(u64) -> Sample,
+    ) -> (Observation, u64, u64) {
+        let start = Instant::now();
+        let clock = Cell::new(0);
+        let mut asks = 0_u64;
+        let mut waits = 0_u64;
+        let mut probe = || {
+            asks += 1;
+            let tick = clock.get();
+            clock.set(tick + cost);
+            at.is_some_and(|when| tick >= when)
+        };
+        let observed = watch_until(
+            Watch::new(Some(clock_row(HarnessState::Idle, "before"))).expect("baseline"),
+            start + Duration::from_mins(10),
+            || start + Duration::from_secs(clock.get()),
+            || {
+                waits += 1;
+                clock.set(clock.get() + 2);
+            },
+            || draw(clock.get()),
+            at.map(|_| &mut probe as &mut dyn FnMut() -> bool),
+        );
+        assert_eq!(clock.get(), waits * 2 + cost * asks);
+        (observed, clock.get(), asks)
+    }
+
+    #[test]
+    fn only_a_refresh_with_a_new_record_spends_at_most_two_more_minutes_looking() {
+        let timeout = Observation::unobserved(seatcompact::TIMEOUT);
+        for pending in [
+            Sample::Frame(Some(clock_row(HarnessState::Idle, "before"))),
+            Sample::Frame(Some(clock_row(HarnessState::Busy, "after"))),
+            Sample::Frame(None),
+            Sample::Blind,
+        ] {
+            assert_eq!(
+                run_clock(Some(6), 0, |_| pending.clone()),
+                (timeout.clone(), 126, 3),
+                "{pending:?}"
+            );
+        }
+        assert_eq!(
+            run_clock(Some(598), 0, |_| Sample::Blind),
+            (timeout.clone(), 600, 299)
+        );
+        assert_eq!(
+            run_clock(Some(602), 0, |_| Sample::Blind),
+            (timeout.clone(), 600, 299)
+        );
+        assert_eq!(run_clock(None, 0, |_| Sample::Blind), (timeout, 600, 0));
+    }
+
+    #[test]
+    fn the_clock_is_checked_after_the_probe_before_another_wait() {
+        for cost in [598, 601] {
+            assert_eq!(
+                run_clock(Some(2), cost, |_| Sample::Blind),
+                (Observation::unobserved(seatcompact::TIMEOUT), cost + 2, 1)
+            );
+        }
+    }
+
+    #[test]
+    fn a_record_never_supplies_a_frame_or_overrules_a_guard() {
+        let idle = || Sample::Frame(Some(clock_row(HarnessState::Idle, "new")));
+        let result = run_clock(
+            Some(2),
+            0,
+            |tick| if tick == 4 { Sample::Blind } else { idle() },
+        );
+        assert_eq!(result, (Observation::Idle, 8, 1));
+        for stop in [
+            seatcompact::RELAUNCHED,
+            seatcompact::GUARD_UNAVAILABLE,
+            "viewer mismatch",
+        ] {
+            let end = Observation::unobserved(stop);
+            let result = run_clock(Some(2), 0, |tick| {
+                if tick == 2 {
+                    idle()
+                } else {
+                    Sample::Ended(end.clone())
+                }
+            });
+            assert_eq!(result, (end, 4, 1));
+        }
     }
 }
