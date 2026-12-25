@@ -350,7 +350,7 @@ fn orphanask_live_target_keeps_todays_withdraw_and_no_other_seat_closes_orphaned
 }
 
 #[test]
-fn orphanask_auto_reseat_moves_past_gone_and_archived_asks_and_reviews() {
+fn orphanask_auto_reseat_moves_past_gone_archived_and_live_asks_and_reviews() {
     let seat = SeatRig::new("oagone", true, "fake-claude-b");
     let rig = &seat.rig;
     archive_dir(&rig.scratch, "arch", U_ARCH);
@@ -390,7 +390,13 @@ fn orphanask_auto_reseat_moves_past_gone_and_archived_asks_and_reviews() {
         "old-name",
         OTHER,
     ));
-    live_seat.held("in flight");
+    // Ruling of 2026-12-25 (moveowed): an open request to a live session holds
+    // no automatic move either.
+    let receipt = live_seat.attempt();
+    let live_rig = &live_seat.rig;
+    assert_eq!(receipt.0, Some(0), "{receipt:?}\n{}", live_rig.events());
+    assert_eq!(live_rig.meta_row("profile.main"), "fake-claude-b");
+    assert_eq!(live_rig.meta_row("harness_session.main"), CARRIED);
 }
 
 #[test]
