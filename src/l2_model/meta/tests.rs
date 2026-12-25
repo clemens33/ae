@@ -1341,6 +1341,44 @@ fn carrying<'a>(profile: &'a str, binary: &'a str, home: &'a str) -> super::Seat
 }
 
 #[test]
+fn a_carried_main_move_keeps_both_store_rows_and_the_original_id_across_a_claim() {
+    let before = format!("{}meta_agent=true\n", seated());
+    let mut next = carrying("cc-work", "claude", "/path:with,delimiters");
+    next.launch_id = "b72543cb-c102-45c6-a4f6-81950a066560";
+    next.orchestrator_continuation = true;
+    let dir = Scratch::new("carried-account");
+    let moved = super::reseated(&before, "main", &next);
+    std::fs::write(dir.0.join("meta"), &moved).expect("published seat");
+    for (phase, step) in [
+        (
+            super::ContinuationPhase::Owed,
+            super::ContinuationStep::Claim,
+        ),
+        (
+            super::ContinuationPhase::Claimed,
+            super::ContinuationStep::Reopen,
+        ),
+    ] {
+        let text = super::read_bytes(&dir.0).expect("seat");
+        let (row, copy) = super::continuation_record(&text).expect("current launch");
+        assert_eq!(row.phase, phase);
+        assert_eq!(
+            copy,
+            Some(super::ContinuationCopy {
+                from: "/home/x/.claude".to_owned(),
+                to: "/path:with,delimiters".to_owned(),
+                conversation: "11111111-1111-4111-8111-111111111111".to_owned(),
+            })
+        );
+        assert!(super::advance_reseat_continuation(&dir.0, &row, step).expect("transition"));
+    }
+    assert_eq!(
+        super::read_bytes(&dir.0).expect("reopened"),
+        moved.as_bytes(),
+    );
+}
+
+#[test]
 fn a_requested_move_binds_its_origin_to_the_launch_it_started() {
     const NEW: &str = "b72543cb-c102-45c6-a4f6-81950a066560";
     let before = format!(
