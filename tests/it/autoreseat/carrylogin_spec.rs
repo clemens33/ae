@@ -52,6 +52,7 @@ const BOUND: Duration = Duration::from_secs(180);
 // last one, `ready`, the rig's ordinary idle fake takes over and logs what it
 // is sent. `carry-outcome` says which conversation it then works in. A lost
 // record lies ready in `carry-record`, for a test that lets it appear late.
+// A resume of the copy itself is a person's restart: no question, only a record.
 const PLAYBACK: &str = r##"use strict;
 use warnings;
 require Cwd;
@@ -69,7 +70,7 @@ sub carry_log {
     print $f $_[0], "\n"; close($f) or die;
 }
 my ($resume) = map { $ARGV[$_ + 1] } grep { $ARGV[$_] eq '--resume' } 0 .. $#ARGV;
-die 'resume id' unless defined $resume && $resume eq '__CARRIED__';
+die 'resume id' unless defined $resume && ($resume eq '__CARRIED__' || $resume eq '__COPIED__');
 my @stages = split(/,/, carry_read("$root/carry-stages"));
 my $outcome = carry_read("$root/carry-outcome");
 my $home = "$root/home-b";
@@ -173,6 +174,11 @@ sub carry_move {
     carry_show();
 }
 mkdir "$home/sessions" unless -d "$home/sessions";
+if ($resume eq '__COPIED__') {
+    # A person started Claude again, on the copy. It asks nothing more.
+    carry_publish($resume) if $outcome eq 'copy';
+    return 1;
+}
 carry_publish($resume);
 carry_enter($stages[0]);
 my $pending = '';
@@ -521,6 +527,37 @@ impl Night {
         let record = rig.scratch.join(format!("home-b/sessions/{pid}.json"));
         assert!(!record.exists(), "no record so far");
         fs::rename(self.file("carry-record"), record).expect("the late record");
+    }
+
+    /// A person ends Claude and starts it again in the same pane, on the copy.
+    /// The launch stays. With `recorded`, Claude's record proves the new start.
+    fn restart_by_hand(&self, recorded: bool) {
+        let rig = &self.seat.rig;
+        let old = rig
+            .tool_pid(&rig.main_pane, "claude")
+            .expect("the old tool");
+        let outcome = if recorded { "copy" } else { "lost" };
+        fs::write(self.file("carry-outcome"), outcome).expect("the restart's outcome");
+        // The tool is a child of the pane's shell, as in a production seat.
+        let command = format!(
+            "exec env AE_HOME={} HOME={} /bin/sh -c '{} {} --resume {COPIED}; exec /bin/sh'",
+            rig.scratch.display(),
+            rig.scratch.join("home").display(),
+            rig.scratch.join("tools/claude").display(),
+            rig.scratch.join("claude.pl").display(),
+        );
+        let work = rig.meta_row("work_dir");
+        let pane = rig.main_pane.as_str();
+        let respawn = ["respawn-pane", "-k", "-t", pane, "-c", &work, &command];
+        assert!(rig.tmux(&respawn).0, "{command}");
+        let end = Instant::now() + crate::support::SETUP_WAIT;
+        while rig
+            .tool_pid(pane, "claude")
+            .is_none_or(|pid| pid == old || !self.file(&format!("drawn.{pid}")).exists())
+        {
+            assert!(Instant::now() < end, "no new start: {}", self.report());
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
 
@@ -907,26 +944,31 @@ fn carrylogin_a_confirmation_for_another_login_waits_for_the_person() {
     assert_eq!(lines, 1, "no second owner line: {}", night.report());
 }
 
-/// ae's own answer ended without a proof and was journaled as failed. After
-/// one more failed look the record appears, or only after a `second` one, which
-/// is the one that tells the owner.
-fn late_record_releases_the_turn(tag: &str, second: bool) {
-    let night = Night::moved(
-        tag,
-        Play {
-            outcome: "lost",
-            ..ANSWERED
-        },
-    );
-    let keys = format!("{TRUST_KEYS}{COPY_KEYS}");
-    let mut watch = night.watch(tag);
-    night.until(&mut watch, "the failed copy", || {
+/// Every key lands and Claude's record is gone.
+const LOST: Play = Play {
+    outcome: "lost",
+    ..ANSWERED
+};
+
+/// ae's own answer ended without a proof and was journaled as failed. The next
+/// cycle finds no proof either, and that says nothing to the owner yet.
+fn one_failed_look(night: &Night, watch: &mut Watch) {
+    night.until(watch, "the failed copy", || {
         night.count("account-copy-failed") == 1
     });
     watch.steps.step();
-    night.assert_held(&keys, 1);
+    night.assert_held(&format!("{TRUST_KEYS}{COPY_KEYS}"), 1);
     let named = night.owner_lines_after_the_reservation();
     assert_eq!(named, 0, "one failed look says nothing: {}", night.report());
+}
+
+/// After one failed look the record appears, or only after a `second` one, which
+/// is the one that tells the owner.
+fn late_record_releases_the_turn(tag: &str, second: bool) {
+    let night = Night::moved(tag, LOST);
+    let keys = format!("{TRUST_KEYS}{COPY_KEYS}");
+    let mut watch = night.watch(tag);
+    one_failed_look(&night, &mut watch);
     let lines = usize::from(second);
     if second {
         for look in ["the second failed look", "a later failed look"] {
@@ -957,6 +999,55 @@ fn carrylogin_a_late_fork_record_releases_the_held_turn_once() {
 #[test]
 fn carrylogin_one_failed_look_before_the_proof_tells_the_owner_nothing() {
     late_record_releases_the_turn("clonelook", false);
+}
+
+/// The failed copy is named, then a person starts Claude again on the copy: the
+/// same launch and pane, a new process. The finished attempt of the old start
+/// holds nothing, so only the proof decides about the turn, and the fleet
+/// overview runs in both cases, alone or together with the turn.
+fn restart_after_the_owner_line(tag: &str, recorded: bool) {
+    let night = Night::moved(tag, LOST);
+    let mut watch = night.watch(tag);
+    one_failed_look(&night, &mut watch);
+    let before = night.seat.rig.received().len();
+    watch.steps.step();
+    let named = night.owner_lines_after_the_reservation();
+    assert_eq!(named, 1, "the owner line stands: {}", night.report());
+
+    night.restart_by_hand(recorded);
+    let keys = format!("{TRUST_KEYS}{COPY_KEYS}");
+    if recorded {
+        night.until(&mut watch, "the turn and the overview", || {
+            let received = night.seat.rig.received();
+            night.continued()
+                && received
+                    .get(before..)
+                    .is_some_and(|late| late.contains(ae::watchdog::OVERVIEW_TRAILER))
+        });
+        watch.steps.steps(3);
+        night.assert_continued(COPIED);
+    } else {
+        night.until(&mut watch, "a sweep after the owner line", || {
+            night.swept_after_the_owner_line("account-copy-reserved")
+        });
+        watch.steps.steps(3);
+        night.assert_held(&keys, 1);
+        assert_eq!(night.seat.rig.meta_row("harness_session.main"), CARRIED);
+    }
+    assert_eq!(night.keys(), keys, "{}", night.report());
+    assert_eq!(night.count("account-copy-reserved"), 1);
+    let named = night.owner_lines_after_the_reservation();
+    assert_eq!(named, 1, "no second owner line: {}", night.report());
+}
+
+#[test]
+fn carrylogin_a_restart_by_hand_on_the_proven_copy_gives_the_one_turn() {
+    restart_after_the_owner_line("clhand", true);
+}
+
+#[test]
+fn carrylogin_a_restart_by_hand_without_a_proof_gives_no_turn_and_the_sweep_runs() {
+    restart_after_the_owner_line("clhandno", false);
 }
 
 #[test]
