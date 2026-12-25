@@ -146,6 +146,7 @@ mod honestwords_spec;
     reason = "the frozen spec uses expect in its fixtures and its bytes stay as nav froze them"
 )]
 mod hy_policy_spec;
+mod idlerestart_spec;
 mod imgpaste_spec;
 mod init;
 mod install;
