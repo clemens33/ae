@@ -450,6 +450,7 @@ fn reading(profile: &str, home: &std::path::Path, used: &str) -> crate::quota::G
 
 /// A missing effort flag is a differing effort level, on either side. The same
 /// profiles give no move under a written `same-model` or a written `all`.
+/// The seat's own model at another level counts on another login only.
 #[test]
 fn orchdefault_a_missing_effort_flag_still_makes_a_sibling() {
     let moves = |said: &Option<String>| {
@@ -469,6 +470,17 @@ fn orchdefault_a_missing_effort_flag_still_makes_a_sibling() {
         ] {
             let said = forecast(rows, own, others);
             assert_eq!(moves(&said), taken, "{rows:?} {own:?} {others:?}: {said:?}");
+        }
+    }
+    // The seat's own model at another effort level: a way out on another login alone.
+    for (own, words) in [
+        (" --effort high", "claude-opus-5 --effort medium"),
+        (" --effort high", "claude-opus-5"),
+        ("", "claude-opus-5 --effort medium"),
+    ] {
+        for (login, taken) in [("home-b", true), ("home-a", false)] {
+            let said = forecast_among("", own, &[("other", login, words, "10")]);
+            assert_eq!(moves(&said), taken, "{login} {own:?} {words:?}: {said:?}");
         }
     }
     let flagged = forecast("", "", " --effort medium --dangerously-skip-permissions");
