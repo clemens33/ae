@@ -236,6 +236,37 @@ additive keys as unknown data.
 | `session-notice-failed` | watchdog (notice leg) | That attempt failed, `<kind> <reason>`: `storage`, `busy`, `paste`, `refused`, or `meta-unread` (the goal could not be read, nothing pasted). Same `ref`. |
 | `session-notice-gave-up` | watchdog (notice leg) | The third failure of one kind since its source, on the third failed attempt's `ref`, `<kind> <launch_id>`; booked by a later leg if lost, never with a paste. Nothing more until a newer source. |
 
+## Orchestrator restarts
+
+The orchestrator's journal records each order as `orchestrator-restart` and
+its outcome as `orchestrator-restart-result` with the same `ref`. An owner's
+order uses the source input id. A peer order names the caller as
+`<session>:<seat>` at the start of its summary, followed by the reason.
+Its `ts` is the UTC second of the order. The peer forms of `ref` are
+
+- `peer:<session uuid>:<server pid>:<server start>:<$session id>:<session created>:<order uuid>` for a live orchestrator.
+- `peer:stopped:<order uuid>` for a stopped orchestrator.
+
+The live form uses the orchestrator's uuid and tmux's `#{pid}`,
+`#{start_time}`, `#{session_id}` (including `$`) and `#{session_created}`.
+Both times are epoch seconds. Each order has a fresh uuid. The newest order
+for that live start claims it until its matching result or 180 seconds,
+whichever comes first. Future timestamps do not block a restart. The stop
+checks the claim again while it holds both the lifecycle lock and the journal
+lock. A missing or replaced claim cannot authorize a stop.
+
+A damaged or unfinished row can hide an order. It blocks admission unless
+a readable row over 180 seconds old follows it or the journal's last write
+is over 180 seconds old or in the future. After admission the stop checks
+for new damage after its own order.
+
+The result of a successful peer restart of a live seat has `outcome=restarted`.
+The `chat` notice by `ae:restart` counts these results in the last hour.
+If the session starts but ae cannot prove the tool runs, the result records
+`outcome=no-tool:peer:<session uuid>:<server pid>:<server start>:<$session id>:<session created>:`
+for the **new** start. An immediate retry checks that order's tool again
+under both locks. A tool that started late gets the usual age protection.
+
 ## Session notices
 
 `src/l4_orchestration/session_notice.rs` owns them. The pure fold judges each seat in journal ORDER: its

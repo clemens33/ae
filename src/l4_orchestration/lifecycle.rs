@@ -2408,19 +2408,38 @@ pub(crate) fn settle_seats(
     name: &str,
     err: &mut impl Write,
 ) -> io::Result<()> {
+    settle_for_stop(dir, server, name, err).map(drop)
+}
+
+/// A restart also needs the live main conversation that settlement could
+/// not put in the record. A successfully recorded copy is read from meta.
+fn settle_for_stop(
+    dir: &Path,
+    server: &ServerId,
+    name: &str,
+    err: &mut impl Write,
+) -> io::Result<Option<String>> {
+    use crate::forkid::Verdict;
+    let mut other = None;
     for pane in transport::observe_watch_panes(server, name).unwrap_or_default() {
-        if let Some(slot) = pane.slot.as_deref()
-            && let crate::forkid::Verdict::Unsettled(id) =
-                crate::forkid::settle_pane(dir, server, &pane.pane_id, slot)
-        {
+        let Some(slot) = pane.slot.as_deref() else {
+            continue;
+        };
+        let verdict = crate::forkid::settle_pane(dir, server, &pane.pane_id, slot);
+        if let Verdict::Unsettled(id) = &verdict {
             writeln!(
                 err,
                 "warning: seat {slot} works in conversation {id}, which ae could not record — \
                  its next start opens the one before."
             )?;
         }
+        if slot == "main"
+            && let Verdict::Unsettled(id) | Verdict::Other(id) = verdict
+        {
+            other = Some(id);
+        }
     }
-    Ok(())
+    Ok(other)
 }
 
 /// Read every observable seat's pane text and launch guard. Writes nothing.
