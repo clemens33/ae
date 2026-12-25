@@ -258,3 +258,25 @@ fn a_reseat_waits_for_the_first_conversation_row_after_clear() {
     );
     assert!(!said.contains("nothing was stopped"), "{said}");
 }
+
+#[test]
+fn a_live_record_in_a_blank_pane_is_not_yet_a_report_of_a_resume() {
+    let seat = Seat::new("forkblank");
+    let dir = seat.tmux.path("state");
+    let target = Target {
+        agent: "lead".to_owned(),
+        slot: "main".to_owned(),
+        pane: seat.tmux.pane.clone(),
+        server: seat.tmux.server.clone(),
+    };
+    seat.works_in(NEW);
+    assert_eq!(
+        crate::seat_relaunch::opened(&dir, &target, crate::tool::ToolKind::Claude, Some(OLD)),
+        Some(crate::forkid::Opened::Unchecked)
+    );
+    assert!(seat.records(OLD));
+    assert_eq!(
+        crate::forkid::settle_pane(&dir, &target.server, &target.pane, "main"),
+        crate::forkid::Verdict::Moved(NEW.to_owned())
+    );
+}

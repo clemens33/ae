@@ -464,6 +464,54 @@ fn follow(told: &mut Told, now: Told, settle: impl FnOnce() -> Verdict) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_live_start_of_the_named_slot_leads_the_cycle_to_the_copy() {
+        use super::super::{Cycle, Knobs, SeatLaunch, SendHelper};
+        use crate::forkid::pane_spec::{NEW, OLD, Seat};
+
+        let seat = Seat::new("forkcycle");
+        seat.works_in(NEW);
+        let dir = seat.tmux.path("state");
+        let text = crate::meta::read_bytes(&dir).expect("the seat");
+        let meta = crate::meta::Meta::parse(std::str::from_utf8(&text).expect("fixture text"));
+        let roster = meta.roster().to_vec();
+        let launch = crate::lifecycle::meta_value(&text, "launch_id.main");
+        let helper = SendHelper::for_session(&dir);
+        let cycle = Cycle {
+            knobs: Knobs {
+                quota_aware: false,
+                ..Knobs::default()
+            },
+            meta_dir: &dir,
+            helper: &helper,
+            server: &seat.tmux.server,
+            session: "current",
+            goal: None,
+            roster,
+            local_config: None,
+            lead_pair: false,
+            fleet_order: crate::theme::FleetOrder::EMPTY,
+            auto: crate::autoreseat::settings(None),
+            auto_trust: crate::config::AutoTrust::Off,
+            meta_agent: false,
+            launch_ids: vec![("main".to_owned(), SeatLaunch::Id(launch.clone()))],
+            started: None,
+            settled: None,
+        };
+        let pane = &seat.tmux.pane;
+        let pid = seat
+            .tmux
+            .must(&["display-message", "-p", "-t", pane, "#{pane_pid}"]);
+        let start = format!("main:{launch}:{}", pid.trim());
+        let mut told = Some((start.clone(), NEW.to_owned()));
+        cycle.follow_copy(&mut told, None, "main", pane);
+        assert!(told.is_none());
+        cycle.follow_copy(&mut told, Some(&start), "absent", pane);
+        assert!(seat.records(OLD));
+        cycle.follow_copy(&mut told, Some(&start), "main", pane);
+        assert!(seat.records(NEW));
+    }
+
     use super::follow;
     use crate::forkid::Verdict;
 

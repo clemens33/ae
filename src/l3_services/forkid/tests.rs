@@ -119,6 +119,7 @@ fn the_linux_record_counts_ticks_and_the_darwin_record_names_a_utc_date() {
         rig.dir.display()
     );
     let read = |s: &str| named(s.as_bytes(), process, &rig.dir);
+    assert_eq!(read(&data.replace("linux:", "foreign:")), None);
     assert_eq!(read(&data).as_deref(), Some(NEW));
     assert_eq!(read(&data.replace("24857997", "24857998")), None);
     assert_eq!(
@@ -792,4 +793,62 @@ fn a_different_publisher_winning_during_discovery_keeps_its_choice() {
     assert_eq!(rig.meta(), winner);
     assert!(!rig.guard().exists());
     assert!(!rig.events().contains("session-id-replaced"));
+}
+
+#[test]
+fn the_two_read_budgets_are_in_bytes() {
+    assert_eq!(super::RECORD_CAP, 65_536);
+    assert_eq!(super::HEAD, 8_388_608);
+}
+
+#[test]
+fn neither_an_unknown_domain_nor_tick_zero_proves_a_birth() {
+    let rig = Rig::new();
+    let sample = SAMPLE.replace(MASK, rig.dir.to_str().expect("work dir"));
+    assert_eq!(
+        named(sample.as_bytes(), TOOL, &rig.dir).as_deref(),
+        Some(NEW)
+    );
+    assert_eq!(
+        named(
+            sample.replace("darwin", "foreign").as_bytes(),
+            TOOL,
+            &rig.dir
+        ),
+        None
+    );
+    assert_eq!(super::ticks("1"), Some(1));
+    assert_eq!(super::ticks("0"), None);
+}
+
+#[test]
+fn a_valid_leaf_cannot_make_a_pending_source_an_id() {
+    assert_eq!(judge("pending", NEW, |_| Parent::None), Verdict::Unknown);
+}
+
+#[test]
+fn the_expected_id_alone_does_not_prove_a_resume_when_publication_failed() {
+    let rig = Rig::new();
+    fs::create_dir(rig.guard()).expect("no file can be staged here");
+    assert_eq!(
+        super::observed(&rig.seat(), &rig, NEW),
+        Some(Opened::Unchecked)
+    );
+    assert!(
+        rig.meta()
+            .contains(&format!("harness_session.main={OLD}\n"))
+    );
+}
+
+#[test]
+fn the_last_byte_fits_without_retiring_an_earlier_copy() {
+    let rig = Rig::new();
+    let line = format!("{NEW} {LAUNCH}\n");
+    let mut before = format!("{OLD} {LAUNCH}\n{NEXT} {LAUNCH}\n");
+    before.push_str(&"x".repeat(512 - before.len() - line.len() - 1));
+    before.push('\n');
+    fs::write(rig.guard(), &before).expect("one line free");
+    assert_eq!(settle(&rig.seat(), &rig), Verdict::Moved(NEW.to_owned()));
+    before.push_str(&line);
+    assert_eq!(fs::read_to_string(rig.guard()).expect("all lines"), before);
 }

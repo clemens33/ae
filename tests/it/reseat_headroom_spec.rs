@@ -1410,6 +1410,12 @@ fn phase2_a_declared_pick_keeps_phase1_record_bytes() {
         booked(&rig, DONE_ACTION)[0].summary.as_deref(),
         Some("to fake-twin, unchecked (headroom 95% weekly_all 7d)"),
     );
+    until(&rig, || rig.received().contains("auto reseat moved you"));
+    let received = rig.received();
+    assert!(
+        received.contains("auto reseat moved you to another account of the same tool"),
+        "{received}"
+    );
 }
 
 #[test]
@@ -1863,6 +1869,12 @@ fn phase2_a_same_account_sibling_can_escape_a_different_models_window() {
     .expect("model-scoped fixture");
     let pane = family_source(&rig);
     family_move(&rig, &pane, false, "fake-sibling", "");
+    until(&rig, || rig.received().contains("auto reseat moved you"));
+    let received = rig.received();
+    assert!(
+        received.contains("auto reseat moved you to another model or effort of the same tool"),
+        "{received}"
+    );
 }
 
 #[test]

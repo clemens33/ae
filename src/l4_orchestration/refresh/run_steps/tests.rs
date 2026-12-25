@@ -1006,6 +1006,17 @@ fn the_strict_record_gains_one_line_and_goes_back_byte_for_byte() {
     assert_eq!(held().as_deref(), Some(&b"c0 old"[..]));
 
     let cap = usize::try_from(crate::run::MUST_RESUME_CAP).expect("a small cap");
+    let mut prefix = vec![b'x'; cap - b"c1 tok\n".len() - 1];
+    prefix.push(b'\n');
+    std::fs::write(&path, &prefix).expect("one line free");
+    let exact = stage().expect("the last byte fits");
+    assert_eq!(held(), Some([prefix, b"c1 tok\n".to_vec()].concat()));
+    exact.put(&dir, &[]).expect("removed");
+    exact.put(&dir, &[]).expect("already absent");
+    std::fs::create_dir(&path).expect("a directory in its place");
+    assert!(exact.put(&dir, &[]).is_err());
+    std::fs::remove_dir(&path).expect("remove the directory");
+
     for bytes in [vec![b'x'; cap], vec![b'x'; cap + 1]] {
         std::fs::write(&path, &bytes).expect("a full record");
         assert!(stage().is_err());
