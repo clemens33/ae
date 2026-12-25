@@ -2018,10 +2018,13 @@ fn a_draft_does_not_hide_a_request_that_waits_for_thirty_minutes() {
     assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
 }
 
+/// A seat read as idle, blocked or merely at work would be restarted here.
 #[test]
-fn a_start_that_stands_at_a_codex_service_wait_is_not_blocked() {
+fn a_request_that_waits_at_a_codex_service_wait_restarts_nothing() {
     let rig = codex("idle-service-wait");
-    age_start(&rig, QUARTER);
+    age_start(&rig, 60 * 60);
+    adds(&rig, 50 * 60, ROLE, "state", r#","ref":"working""#);
+    owner_asked(&rig, 31 * 60);
     shows(&rig, SERVICE_WAIT, "the response is ready.");
     let drawn = screen(&rig);
     assert_eq!(
@@ -2029,9 +2032,11 @@ fn a_start_that_stands_at_a_codex_service_wait_is_not_blocked() {
         HarnessState::CodexServiceWait,
         "SETUP: the menu of the vendor: {drawn}"
     );
-    let mut watch = watchdog(&rig, &rig.tool.dir, true);
-    watch.stepper.steps(4);
+    let mut watch = first_cycle_asks(&rig);
+    // The grace of the question ends in the fourth of these.
+    watch.stepper.steps(5);
     std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
     assert_eq!(own_orders(&rig), 0, "the vendor still works on the request");
 }
 
