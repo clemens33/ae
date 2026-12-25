@@ -114,7 +114,7 @@ const NEEDLES: [&str; 6] = [
     "run_autoupgrade_detached",
     "spawn_detached(",
 ];
-const CENSUS: [(&str, [usize; 6]); 28] = [
+const CENSUS: [(&str, [usize; 6]); 29] = [
     ("src/l2_model/archive/retained.rs", [0, 1, 0, 0, 0, 0]),
     ("src/l4_orchestration/autoreseat/leg.rs", [1, 0, 0, 0, 0, 1]),
     ("src/l3_services/autoupgrade.rs", [0, 0, 2, 0, 2, 0]),
@@ -130,6 +130,13 @@ const CENSUS: [(&str, [usize; 6]); 28] = [
     (
         "src/l4_orchestration/orchestrator_autostart.rs",
         [1, 0, 0, 0, 0, 0],
+    ),
+    // Reviewed (idlerestart): the watchdog starts its own core as the leg, whose
+    // fixed argv `session_launch/capture.rs` mints; the watching session's
+    // directory in it selects the state root.
+    (
+        "src/l4_orchestration/orchestrator/idle.rs",
+        [1, 0, 0, 0, 0, 1],
     ),
     ("src/l4_orchestration/seat_relaunch.rs", [1, 0, 0, 0, 0, 0]),
     ("src/l4_orchestration/session_launch.rs", [1, 0, 0, 0, 0, 0]),
