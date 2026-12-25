@@ -1198,8 +1198,9 @@ pub struct Seat<'a> {
     pub profile: &'a str,
     /// The session is an orchestrator's. Only its main seat may move, under the
     /// same rules as every other main seat, and the leg adds the orchestrator's
-    /// own guards: the conversation must travel, and nothing may be in flight
-    /// to or from it.
+    /// own guards: the conversation must travel, chat admission must be free
+    /// and the journal must be readable. Only a move the seat requested
+    /// itself waits for open exchanges.
     pub orchestrator: bool,
 }
 

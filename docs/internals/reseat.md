@@ -1134,24 +1134,31 @@ read in the leg and again by the move under the lifecycle lock:
    store must hold the conversation; a failed copy or a missing transcript sends the
    seat back on its OLD profile, resuming the same conversation (`hold_back`), and
    the move refuses. No path seeds an orchestrator.
-2. **Nothing is in flight.** `leg::orchestrator_in_flight` holds
-   `busy: held: a request, relay or owner reply to the orchestrator is in flight`
-   while the session chat's admission lock is held (an owner send, a relay, or
-   another move), while a Pending ask or review is addressed to the seat or was
-   opened by it (a role-opened request is bound to the launch a move replaces,
-   docs/reference/contract.md), while a relay it claimed has no `relay-result`, or
-   while the journal cannot be read whole: an unreadable journal, a node that is
-   not a regular file or one line that is not an event holds too, because a
-   request ae cannot read is no proof that none is open.
-   The move takes the chat's admission lock without waiting before the stop and
-   holds it until the new tool has started; `relay` takes the same lock from before
-   its claim to its result, so a relay and a move never overlap. The journal is read
-   once more under the pane's send-lock, before the idle frames. Agent deliveries
-   that arrive while the pane is at its shell are refused as dead and told to
-   re-send, as for every seat. Residual: a crash between a relay's claim and its
-   result leaves an unmatched `relay-attempt`, which `relay --status` never closes;
-   the hold then stays until a human settles the relay (`relay --status <id>`) and
-   moves the seat by hand with `ae reseat`.
+2. **The chat is free and the journal is readable.** The daemon and the leg
+   probe the chat admission lock without waiting (`leg::move_admission`).
+   A send in progress holds the move. The hold names the age of the move
+   episode, measured from its opening record. Before the stop, the move takes
+   the lock again and holds it until the new tool has started. A relay holds
+   the same lock from before its claim through its result.
+   The daemon, the leg and the move under both the admission and pane send
+   locks require a whole journal (`leg::orchestrator_ledger`). An unreadable
+   file, a nonregular node, a torn last record or a malformed event holds
+   the move. The episode's one owner notice names the problem and gives
+   the manual command when a destination resolves.
+
+   Open requests in either direction and a relay claim without a result
+   impose no wait on an automatic move. ae leaves them open and repeats
+   nothing. The continuation tells the seat to read the ledger first and
+   check for earlier effects at the destination before acting. It lists
+   each nonempty group in journal order (`leg::push_open_exchanges`).
+
+   - Owner chat requests keep their reply id across the move.
+   - The new launch breaks [agent request bindings](../reference/contract.md#key-invariants).
+     For incoming requests, the seat sends a plain message and the asker withdraws the request.
+   - For requests the seat opened, it checks the target before asking again
+     and asks only if it still needs the answer.
+   - For a relay without a result, the seat checks the target. A crash after
+     the claim can leave the outcome unknown even after the relay took effect.
 3. **The start resumes or does not happen.** Under the lifecycle lock and before
    the stop, the move mints the successor's launch id and stages
    `must_resume.<slot>` atomically with two lines, `<conversation> <current launch>`
@@ -1191,9 +1198,9 @@ the orchestrator. It only narrows `auto_reseat = all`.
 - One owner notice per episode, whatever refused the move
   (`Cycle::orchestrator_stays`, `AutoAct::Stays`, `leg::tell_stays`). The daemon is
   the only teller of a transient hold of the orchestrator: the leg and the trigger
-  say nothing when they find a busy request, an observed choice or no move through
+  say nothing when they find a busy chat, an observed choice or no move through
   a race with it, and neither does the late gate's `orchestrator-changed` hold. A
-  no-move or a request in flight closes the attempt as a hold
+  no-move or a send in flight closes the attempt as a hold
   (`orchestrator-stays`), which gives an OPEN attempt back however often it comes
   (the trigger's hold before admission opens none and refunds none) and makes the
   key wait `POLICY_HOLD_WAIT_SECS` before its next ADMISSION, so a policy that
@@ -1201,8 +1208,8 @@ the orchestrator. It only narrows `auto_reseat = all`.
   wait is no part of the due time: the daemon's next verdict tells the owner once
   with the full body, whatever the key's cooldown says. Every refusal or hold of
   the orchestrator's move that stops nothing and may pass is such a hold too, its
-  diagnostic kept: the leg's early holds (a request in flight, no candidate, a
-  standing choice), the gate's refusals under the lock (a request that began after
+  diagnostic kept: the leg's early holds (a send in flight, no candidate, a
+  standing choice), the gate's refusals under the lock (a send that began after
   the early check, a candidate that no longer keeps the conversation) and the
   move's own refusals before the stop (everything `prepare` refuses, a carry
   Check included). Real failures after the stop keep their per-attempt record.
@@ -1226,7 +1233,7 @@ the orchestrator. It only narrows `auto_reseat = all`.
   of what the seat was set to run. When a
   move is due (a usage limit past its grace, or the account at the threshold)
   and the policy produces none (`off`, nothing configured, an unproven model,
-  only other models, a same-model candidate with no room, a request in flight,
+  only other models, a same-model candidate with no room, a send in flight,
   no candidate keeping the conversation), the daemon decides BEFORE it triggers
   and opens no attempt, so no retry is spent and a candidate that becomes usable
   moves the seat the next cycle. The notice is one targetless watchdog `chat`
@@ -1255,7 +1262,11 @@ nothing written. Any model the
 tool runs is allowed: the automatic-only checks (the observed-choice guard, the
 floor and the model guard above) do not apply to a requested move, and the
 seam is `reseat::Route` — `Automatic` gates those, `Requested` and `Automatic`
-both take the orchestrator guards above.
+both take the orchestrator guards above. A requested move also waits for
+incoming requests, requests the seat opened unless their target session
+is proven gone, and relay claims without a result. The trigger checks
+`leg::orchestrator_in_flight`. The move checks `leg::orchestrator_exchange`
+under both locks. A manual move still skips these guards.
 
 Under `.lifecycle.<session>.lock` it re-reads the binding and writes ONE file,
 `<session dir>/reseat-request` (temp, fsync, rename, 0600), and journals
