@@ -1311,11 +1311,16 @@ fn carrylogin_a_late_account_question_over_a_damaged_row_stays_the_humans() {
 
 /// The login that the next limit may still use.
 const THIRD: &str = "fake-claude-c";
+/// Ages in seconds of the limit row that opened the first move: ten minutes
+/// inside the five hours that keep the login out, and one minute past them.
+const INSIDE: i64 = 17_400;
+const PAST: i64 = 18_060;
 
 /// A limit moved the orchestrator off the profile `left`, which names its
 /// client when the seat recorded one. The leg ended at the open account
 /// question, because the owner had not listed the new login. Now it is listed.
-fn failed_at_the_question(tag: &str, outcome: &'static str, left: &str) -> Night {
+/// The limit row is `age` seconds old, and the attempt began just now.
+fn failed_at_the_question(tag: &str, outcome: &'static str, left: &str, age: i64) -> Night {
     let play = Play {
         stages: "account,confirm,ready",
         outcome,
@@ -1330,7 +1335,8 @@ fn failed_at_the_question(tag: &str, outcome: &'static str, left: &str) -> Night
     }
     quota(&rig.scratch.join("home-a"), 2);
     rig.mark_limited(&rig.main_pane);
-    let key = night.seat.open_attempt("limit", "usage limit");
+    let key = night.seat.open_episode("limit", "usage limit", age);
+    night.seat.append_attempt(key);
     let receipt = night.seat.run_attempt(key);
     night.assert_moved(&receipt);
     // The limit belongs to the login that was left, also in the pane's history.
@@ -1395,8 +1401,8 @@ fn list_three_logins(rig: &Rig) {
 
 /// The watchdog answers the open question and proves the copy. The move is then
 /// completed once, and a new watchdog does not complete it again.
-fn completed_late(tag: &str, left: &str) -> Night {
-    let night = failed_at_the_question(tag, "copy", left);
+fn completed_late(tag: &str, left: &str, age: i64) -> Night {
+    let night = failed_at_the_question(tag, "copy", left, age);
     let mut first = night.watch(tag);
     night.until(&mut first, "the continued copy", || night.continued());
     first.steps.step();
@@ -1408,20 +1414,20 @@ fn completed_late(tag: &str, left: &str) -> Night {
     night
 }
 
-/// The late done ends the first limit. So a limit of the new start opens its own
-/// episode, and the login left on the first one stays out, whatever it reads.
-#[test]
-fn carrylogin_after_a_late_done_the_next_limit_moves_on_and_not_back() {
-    let night = completed_late("clnext", SOURCE);
+/// The late done ends the first limit, whose row is `age` seconds old. So a
+/// limit of the new start opens its own episode, and that one moves the seat to
+/// `to`. The login left is declared first and reads well since the done.
+fn next_limit_after_a_late_done(tag: &str, age: i64, to: &str) {
+    let night = completed_late(tag, SOURCE, age);
     let rig = &night.seat.rig;
     let done = night.seat.records(DONE_ACTION)[0].ts.epoch();
     while Timestamp::now().epoch() <= done {
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Read after the move, so only its limit keeps the login out.
+    // Read after the done, so only the age of its limit can keep the login out.
     quota(&rig.scratch.join("home-a"), 2);
     rig.mark_limited(&rig.main_pane);
-    let mut watch = night.watch("cl-next");
+    let mut watch = night.watch(&format!("{tag}-limit"));
     night.until(&mut watch, "the second move", || {
         night.seat.records(DONE_ACTION).len() == 2
     });
@@ -1435,19 +1441,30 @@ fn carrylogin_after_a_late_done_the_next_limit_moves_on_and_not_back() {
         limit.map(|ts| ts.to_string()),
         "the second move belongs to the second limit: {report}"
     );
-    assert_eq!(rig.meta_row("profile.main"), THIRD, "{report}");
+    assert_eq!(rig.meta_row("profile.main"), to, "{report}");
+}
+
+#[test]
+fn carrylogin_after_a_late_done_the_next_limit_moves_on_and_not_back() {
+    next_limit_after_a_late_done("clnext", INSIDE, THIRD);
+}
+
+/// The five hours count from the limit row, never from the late done.
+#[test]
+fn carrylogin_a_late_done_starts_no_new_five_hours_for_the_login_left() {
+    next_limit_after_a_late_done("clpast", PAST, SOURCE);
 }
 
 #[test]
 fn carrylogin_a_late_done_names_the_client_of_the_seat_that_was_left() {
-    completed_late("clclient", &format!("{SOURCE}@copy-source"));
+    completed_late("clclient", &format!("{SOURCE}@copy-source"), INSIDE);
 }
 
 /// An unproven copy completes nothing. Then the record appears, and the old
 /// watchdog dies between its done and the turn: the new one only sends the turn.
 #[test]
 fn carrylogin_a_late_done_from_before_a_crash_is_not_written_again() {
-    let night = failed_at_the_question("clcrash", "lost", SOURCE);
+    let night = failed_at_the_question("clcrash", "lost", SOURCE, INSIDE);
     let mut first = night.watch("cl-crash");
     night.until(&mut first, "the failed copy", || {
         night.count("account-copy-failed") == 1
@@ -1472,7 +1489,7 @@ fn carrylogin_a_late_done_from_before_a_crash_is_not_written_again() {
 
 #[test]
 fn carrylogin_a_foreign_conversation_after_a_failed_move_writes_no_done() {
-    let night = failed_at_the_question("clnodone", "stranger", SOURCE);
+    let night = failed_at_the_question("clnodone", "stranger", SOURCE, INSIDE);
     let mut watch = night.watch("cl-nodone");
     night.until(&mut watch, "the owner line", || {
         night.owner_lines_after_the_reservation() == 1
