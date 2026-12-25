@@ -1513,7 +1513,7 @@ fn brings_no_tool(rig: &Rig, tail: &[&str]) -> [String; 3] {
     let mut child = command(rig, Some(&rig.tool.pane), &restart_words(tail))
         .spawn()
         .expect("private ae");
-    let until = Instant::now() + Duration::from_secs(60);
+    let until = Instant::now() + Duration::from_mins(1);
     while matches!(child.try_wait(), Ok(None)) {
         assert!(Instant::now() < until, "the wait for the tool is bounded");
         std::thread::sleep(Duration::from_millis(20));
