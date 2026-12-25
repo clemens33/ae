@@ -1583,6 +1583,201 @@ fn limitseen_the_orchestrator_books_one_limit_per_episode_across_a_restart() {
     let _ = daemon.stop();
 }
 
+/// Leave the seat's name, slot and login, and take the orchestrator's role away.
+fn limitseen_ordinary(rig: &Rig) {
+    let mut meta = String::new();
+    for line in rig.meta().lines() {
+        if !["meta_agent=", "local_config=", "sweep_sec="]
+            .iter()
+            .any(|key| line.starts_with(key))
+        {
+            meta.push_str(line);
+            meta.push('\n');
+        }
+    }
+    fs::write(rig.dir.join("meta"), meta).expect("an ordinary main seat");
+}
+
+/// The attention reason that `ae list` gives the main seat.
+fn limitseen_listed(rig: &Rig) -> Option<String> {
+    let pane = rig.main_pane.as_str();
+    let (code, out, err) = rig.run_top(pane, &["list", "--all", "--json"]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let fleet = ae::json::parse(&out).expect("list JSON");
+    let rows = |value: Option<&ae::json::Value>| match value {
+        Some(ae::json::Value::Arr(rows)) => rows.clone(),
+        other => panic!("no such list: {other:?} in {out}"),
+    };
+    let sessions = rows(fleet.get("sessions"));
+    let session = sessions
+        .iter()
+        .find(|row| row.get_str("name") == Some(rig.session.as_str()))
+        .expect("the listed session");
+    let agents = rows(session.get("agents"));
+    let main = agents
+        .iter()
+        .find(|row| row.get_str("name") == Some("orchestrator"))
+        .expect("the listed main seat");
+    main.get_str("reason").map(str::to_owned)
+}
+
+/// Rulings L1a and L1b: a limit that stands across a new session start is booked
+/// again, because `ae list` reads nothing older than the start; a restarted
+/// watchdog alone books nothing; and a clean read after a restart releases it.
+#[test]
+fn limitseen_a_new_session_start_lists_the_standing_limit_again() {
+    for (tag, ordinary) in [("limitseenstart", false), ("limitseenstartord", true)] {
+        let seat = limitseen_seat(tag, "quota = off\nauto_reseat = off");
+        let rig = &seat.rig;
+        if ordinary {
+            limitseen_ordinary(rig);
+        }
+        let watch = |step: &str, wanted: usize| {
+            let channel = format!("{tag}-{step}");
+            let mut daemon = Daemon::start_at(rig, &channel, &seat.home);
+            let mut steps = Stepper::new(&rig.sock, &channel);
+            steps.ready();
+            steps.steps(2);
+            assert_eq!(seat.limits().len(), wanted, "{channel}: {}", seat.said());
+            let _ = daemon.stop();
+        };
+        watch("first", 1);
+        assert_eq!(limitseen_listed(rig).as_deref(), Some("limit"), "{tag}");
+
+        // The session starts anew, a second after that row at the earliest.
+        let booked = seat.limits()[0].ts.epoch();
+        let deadline = Instant::now() + BOUND;
+        while ae::time::Timestamp::now().epoch() <= booked {
+            assert!(Instant::now() < deadline, "the clock stands still");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let started = ae::time::Timestamp::now().epoch();
+        let meta = rig.meta();
+        assert!(!meta.contains("\nstarted="), "SETUP: one start row");
+        fs::write(rig.dir.join("meta"), format!("{meta}started={started}\n"))
+            .expect("a new session start");
+        assert_ne!(
+            limitseen_listed(rig).as_deref(),
+            Some("limit"),
+            "SETUP: {tag}: the older row is out of view"
+        );
+        watch("started", 2);
+        assert_eq!(limitseen_listed(rig).as_deref(), Some("limit"), "{tag}");
+        watch("restarted", 2);
+        assert_eq!(seat.releases(), 0, "{}", seat.said());
+
+        let clear = rig.scratch.join("limitstop-clear");
+        fs::write(&clear, "").expect("the vendor lifts the limit");
+        wait_dialog_claude_frame(rig, &rig.main_pane, "Usage restored");
+        watch("clean", 2);
+        assert_eq!(seat.releases(), 1, "one release: {}", seat.said());
+        fs::remove_file(&clear).expect("the next limit");
+        wait_dialog_claude_frame(rig, &rig.main_pane, "enter to confirm");
+        watch("again", 3);
+        assert_eq!(seat.releases(), 1, "{}", seat.said());
+    }
+}
+
+/// Attach one real client: a notice is drawn only for an attached client, and
+/// the server's message log keeps what was drawn.
+fn limitseen_viewer(rig: &Rig) {
+    let attach = format!(
+        "exec env -u TMUX tmux -S '{}' attach-session -t '={}'",
+        rig.sock.display(),
+        rig.session
+    );
+    assert!(
+        rig.tmux(&["new-session", "-d", "-s", "viewer", &attach]).0,
+        "a viewer"
+    );
+    let target = format!("={}", rig.session);
+    let deadline = Instant::now() + BOUND;
+    while rig
+        .tmux(&["list-clients", "-t", &target, "-F", "#{client_tty}"])
+        .1
+        .trim()
+        .is_empty()
+    {
+        assert!(Instant::now() < deadline, "no client attached");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Ruling L2: while the journal refuses the row, the human reads one notice, not
+/// one for each cycle; and the row that lands at last brings no second one.
+fn limitseen_told_once(rig: &Rig, channel: &str, home: &Path, notice: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let told = || {
+        rig.tmux(&["show-messages"])
+            .1
+            .lines()
+            .filter(|line| line.contains(" message: [ae watchdog] ") && line.contains(notice))
+            .count()
+    };
+    let journal = rig.dir.join("events.jsonl");
+    let mode = |bits: u32| {
+        fs::set_permissions(&journal, fs::Permissions::from_mode(bits)).expect("journal mode");
+    };
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&journal)
+        .expect("a journal");
+    mode(0o444);
+    assert!(
+        fs::OpenOptions::new().append(true).open(&journal).is_err(),
+        "SETUP: this user cannot append, so neither can the daemon"
+    );
+    limitseen_viewer(rig);
+    let mut daemon = Daemon::start_at(rig, channel, home);
+    let mut steps = Stepper::new(&rig.sock, channel);
+    steps.ready();
+    assert_eq!(told(), 1, "{channel}: told at first sight");
+    steps.steps(3);
+    assert_eq!(told(), 1, "{channel}: not again while writes fail");
+    assert!(dialog_rows(rig, "limit").is_empty(), "nothing can land yet");
+    mode(0o644);
+    steps.steps(2);
+    assert_eq!(dialog_rows(rig, "limit").len(), 1, "{}", rig.events());
+    assert_eq!(told(), 1, "{channel}: the row that lands tells nothing new");
+    let _ = daemon.stop();
+}
+
+#[test]
+fn limitseen_a_usage_limit_is_told_once_while_its_write_fails() {
+    for (tag, ordinary) in [("limitseentold", false), ("limitseentoldord", true)] {
+        let seat = limitseen_seat(tag, "quota = off\nauto_reseat = off");
+        if ordinary {
+            limitseen_ordinary(&seat.rig);
+        }
+        limitseen_told_once(&seat.rig, tag, &seat.home, "hit its vendor usage limit");
+    }
+}
+
+#[test]
+fn limitseen_an_account_block_is_told_once_while_its_write_fails() {
+    const BLOCK: &str =
+        include_str!("../fixtures/vendorblock/opencode-copilot-quota-100x30.raw.txt");
+    let rig = fixture("limitseenblock");
+    super::autoreseat::prepare_limitstop_playback(&rig, "opencode", BLOCK);
+    rig.seat_rows("spawned.0", "scout", "opencode", "opencode");
+    let pane = rig.new_pane("spawned.0", "scout");
+    assert!(
+        rig.tmux(&["resize-window", "-t", &pane, "-x", "100", "-y", "31"])
+            .0
+    );
+    rig.start(&pane, "spawned.0", "opencode");
+    wait_dialog_claude_frame(&rig, &pane, "exceeded your monthly quota");
+    let drawn = rig.capture(&pane);
+    assert!(
+        ae::watchdog::limit_notice(&drawn, "opencode").is_some(),
+        "SETUP: the block is read from the live pane:\n{drawn}"
+    );
+    let home = rig.scratch.clone();
+    limitseen_told_once(&rig, "limitseen-block", &home, "hit a vendor account block");
+}
+
 /// The write of the first sight fails, and the watchdog restarts before it can
 /// be repeated: the next daemon writes the event, and no later one repeats it.
 #[test]
