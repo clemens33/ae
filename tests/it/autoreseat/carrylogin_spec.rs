@@ -28,6 +28,8 @@ const CONFIRM: &str =
 const ORGANIZATION: &str =
     include_str!("../../fixtures/claude-copy-session/claude-2.1.358-claude-to-mic-80col.txt");
 const PERMISSION: &str = include_str!("../../fixtures/dialoganswer-false-stuck/permission.txt");
+const LIMIT_MENU: &str =
+    include_str!("../../fixtures/claude-limit-menu/claude-limit-menu-fable-2026-12-25-180col.txt");
 
 /// The copy that Claude makes, and a conversation that is no copy of ours.
 const COPIED: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
@@ -620,6 +622,7 @@ fn stage_the_play(rig: &Rig, play: Play, account: &str) {
         ("carry-account", account.to_owned()),
         ("carry-confirm", CONFIRM.replace(LOGIN, play.confirms)),
         ("carry-permission", PERMISSION.to_owned()),
+        ("carry-menu", LIMIT_MENU.to_owned()),
         ("carry-stages", play.stages.to_owned()),
         ("carry-outcome", play.outcome.to_owned()),
         ("carry-keys", String::new()),
@@ -1316,17 +1319,18 @@ const THIRD: &str = "fake-claude-c";
 const INSIDE: i64 = 17_400;
 const PAST: i64 = 18_060;
 
+/// The account question comes first, and the new login is not listed yet.
+const UNLISTED: Play = Play {
+    stages: "account,confirm,ready",
+    account_copy: "copy-source",
+    ..ANSWERED
+};
+
 /// A limit moved the orchestrator off the profile `left`, which names its
 /// client when the seat recorded one. The leg ended at the open account
 /// question, because the owner had not listed the new login. Now it is listed.
 /// The limit row is `age` seconds old, and the attempt began just now.
-fn failed_at_the_question(tag: &str, outcome: &'static str, left: &str, age: i64) -> Night {
-    let play = Play {
-        stages: "account,confirm,ready",
-        outcome,
-        account_copy: "copy-source",
-        ..ANSWERED
-    };
+fn failed_at_the_question(tag: &str, play: Play, left: &str, age: i64) -> Night {
     let night = Night::staged(tag, play, &account_frame());
     let rig = &night.seat.rig;
     if let Some((_, client)) = left.split_once('@') {
@@ -1402,7 +1406,7 @@ fn list_three_logins(rig: &Rig) {
 /// The watchdog answers the open question and proves the copy. The move is then
 /// completed once, and a new watchdog does not complete it again.
 fn completed_late(tag: &str, left: &str, age: i64) -> Night {
-    let night = failed_at_the_question(tag, "copy", left, age);
+    let night = failed_at_the_question(tag, UNLISTED, left, age);
     let mut first = night.watch(tag);
     night.until(&mut first, "the continued copy", || night.continued());
     first.steps.step();
@@ -1464,7 +1468,11 @@ fn carrylogin_a_late_done_names_the_client_of_the_seat_that_was_left() {
 /// watchdog dies between its done and the turn: the new one only sends the turn.
 #[test]
 fn carrylogin_a_late_done_from_before_a_crash_is_not_written_again() {
-    let night = failed_at_the_question("clcrash", "lost", SOURCE, INSIDE);
+    let play = Play {
+        outcome: "lost",
+        ..UNLISTED
+    };
+    let night = failed_at_the_question("clcrash", play, SOURCE, INSIDE);
     let mut first = night.watch("cl-crash");
     night.until(&mut first, "the failed copy", || {
         night.count("account-copy-failed") == 1
@@ -1489,7 +1497,11 @@ fn carrylogin_a_late_done_from_before_a_crash_is_not_written_again() {
 
 #[test]
 fn carrylogin_a_foreign_conversation_after_a_failed_move_writes_no_done() {
-    let night = failed_at_the_question("clnodone", "stranger", SOURCE, INSIDE);
+    let play = Play {
+        outcome: "stranger",
+        ..UNLISTED
+    };
+    let night = failed_at_the_question("clnodone", play, SOURCE, INSIDE);
     let mut watch = night.watch("cl-nodone");
     night.until(&mut watch, "the owner line", || {
         night.owner_lines_after_the_reservation() == 1
@@ -1498,4 +1510,63 @@ fn carrylogin_a_foreign_conversation_after_a_failed_move_writes_no_done() {
     night.assert_held(COPY_KEYS, 1);
     let done = night.seat.records(DONE_ACTION);
     assert!(done.is_empty(), "{}", night.report());
+}
+
+/// N2a: the new login is at its own limit from its first screen after the copy,
+/// so no turn came before. The done of the first move does not wait for one: it
+/// stands before that limit is booked, and the limit opens the second move.
+fn limit_before_the_first_turn(tag: &str, stages: &'static str) {
+    let play = Play { stages, ..UNLISTED };
+    let night = failed_at_the_question(tag, play, SOURCE, INSIDE);
+    let rig = &night.seat.rig;
+    if stages.ends_with("ready") {
+        // The ordinary fake then draws the limit row over its empty box.
+        fs::write(night.file("__LIMIT__"), "").expect("the limit of the new login");
+    } else {
+        assert!(ae::watchdog::limit_menu_idle(LIMIT_MENU, "claude"));
+    }
+    let pid = rig
+        .tool_pid(&rig.main_pane, "claude")
+        .expect("the new tool");
+    let start = format!("main:{}:{pid}", rig.meta_row("launch_id.main"));
+    let mut watch = night.watch(tag);
+    night.until(&mut watch, "the second move", || {
+        night.seat.records(DONE_ACTION).len() == 2
+    });
+
+    let report = night.report();
+    let journal = records(rig);
+    let at = |action: &str| journal.iter().position(|event| event.action == action);
+    let limit = journal.iter().position(|event| {
+        event.action == "limit" && event.reference.as_deref() == Some(start.as_str())
+    });
+    assert!(limit.is_some(), "a limit of the new start: {report}");
+    assert!(at(FAILED_ACTION) < at(DONE_ACTION), "{report}");
+    assert!(at(DONE_ACTION) < limit, "the done comes first: {report}");
+    if let Some(turn) = at(NOTICE_ACTION) {
+        assert!(at(DONE_ACTION) < Some(turn), "{report}");
+    }
+    let done = night.seat.records(DONE_ACTION);
+    assert_eq!(done[0].reference.as_deref(), Some(SOURCE), "{report}");
+    let attempts = night.seat.records(ATTEMPT_ACTION);
+    assert_eq!(attempts.len(), 2, "{report}");
+    assert_eq!(
+        attempts[1].reference,
+        limit
+            .and_then(|row| journal.get(row))
+            .map(|event| event.ts.to_string()),
+        "the second move belongs to that limit: {report}"
+    );
+    assert_eq!(rig.meta_row("profile.main"), THIRD, "{report}");
+    assert_eq!(night.keys(), COPY_KEYS, "no key in the menu: {report}");
+}
+
+#[test]
+fn carrylogin_a_limit_menu_before_the_first_turn_follows_the_late_done() {
+    limit_before_the_first_turn("clmenu", "account,confirm,menu");
+}
+
+#[test]
+fn carrylogin_a_limit_row_before_the_first_turn_follows_the_late_done() {
+    limit_before_the_first_turn("clrow", "account,confirm,ready");
 }
