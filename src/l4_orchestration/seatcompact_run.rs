@@ -25,6 +25,8 @@ pub(crate) const SEAT_SETTLE: Duration = Duration::from_mins(1);
 const WAIT_POLL: Duration = Duration::from_secs(2);
 /// The observation's polling budget: checked between samples, never a wall.
 const OBSERVE_CEILING: Duration = Duration::from_mins(10);
+/// How long a refresh looks for the idle frame once the record is there.
+const RECORDED_CEILING: Duration = Duration::from_mins(2);
 /// The R13 actor namespace this verb opens checkpoint requests as.
 const ACTOR_PREFIX: &str = "ae:seats:";
 /// The skip word for a checkpoint that never closed.
@@ -95,7 +97,7 @@ pub(crate) fn run(
             actor: &actor,
         };
         let mut seat = run_seat(who, caller.as_ref(), entry, None, err)?;
-        let dispatched = settle_seat(&storage, who, &run, &mut seat)?;
+        let dispatched = settle_seat(&storage, who, &run, &mut seat, None)?;
         seat.elapsed = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
         outcomes.push(seat);
         if dispatched && index + 1 < total {
@@ -132,6 +134,9 @@ struct Who<'a> {
     actor: &'a str,
 }
 
+/// Asks whether the vendor recorded the compaction; only a refresh can.
+type Recorded<'a> = Option<&'a mut dyn FnMut() -> bool>;
+
 /// Record the turn of `seat`, and watch the seat when it was dispatched.
 /// Returns whether it was.
 fn settle_seat(
@@ -139,6 +144,7 @@ fn settle_seat(
     who: Who<'_>,
     run: &str,
     seat: &mut SeatOutcome,
+    recorded: Recorded<'_>,
 ) -> Result<bool> {
     append(
         storage,
@@ -155,7 +161,7 @@ fn settle_seat(
     )?;
     let dispatched = matches!(seat.outcome, Outcome::Dispatched { .. });
     if dispatched {
-        watch_dispatched(storage, who.dir, who.actor, run, who.name, seat)?;
+        watch_dispatched(storage, who.dir, who.actor, run, who.name, seat, recorded)?;
     }
     Ok(dispatched)
 }
@@ -188,12 +194,13 @@ pub(crate) struct One<'a> {
 }
 
 /// Checkpoint and compact the seat `one` for the refresh `run`, spawned or not.
-/// The caller holds [`LOCK_NAME`].
+/// The caller holds [`LOCK_NAME`]. A yes of `recorded` only shortens the watch.
 pub(crate) fn run_one(
     root: &Path,
     name: &str,
     run: &str,
     one: One<'_>,
+    recorded: &mut dyn FnMut() -> bool,
     err: &mut impl Write,
 ) -> Result<OneSeat> {
     let slot = one.slot;
@@ -211,7 +218,7 @@ pub(crate) fn run_one(
         actor: &actor,
     };
     let mut seat = run_seat(who, None, entry, Some(one), err)?;
-    if settle_seat(&store::open(&dir), who, run, &mut seat)? {
+    if settle_seat(&store::open(&dir), who, run, &mut seat, Some(recorded))? {
         let seen = seat
             .observation
             .unwrap_or_else(|| Observation::unobserved(seatcompact::BASELINE_UNKNOWN));
@@ -234,10 +241,11 @@ fn watch_dispatched(
     run: &str,
     name: &str,
     seat: &mut SeatOutcome,
+    recorded: Recorded<'_>,
 ) -> Result<()> {
     let seen = seat.watched.take().map_or_else(
         || Observation::unobserved(seatcompact::BASELINE_UNKNOWN),
-        |watched| observe(dir, &watched),
+        |watched| observe(dir, &watched, recorded),
     );
     append(
         storage,
@@ -594,7 +602,7 @@ fn post_proof(
 /// Watch one dispatched seat until two new idle frames, a guard, or the
 /// ceiling. A tool whose frame is not modelled, a guard the baseline could
 /// not take and a baseline no grammar recognized end at once.
-fn observe(dir: &Path, watched: &Watched) -> Observation {
+fn observe(dir: &Path, watched: &Watched, recorded: Recorded<'_>) -> Observation {
     if !crate::harness_state::observable(watched.tool) {
         return Observation::unobserved(seatcompact::FRAME_NOT_MODELLED);
     }
@@ -620,18 +628,21 @@ fn observe(dir: &Path, watched: &Watched) -> Observation {
         Instant::now,
         || std::thread::sleep(WAIT_POLL),
         || sample(dir, watched, hold, rows),
+        recorded,
     )
 }
 
 /// Feed samples until the watch ends or the ceiling passes. The ceiling is
 /// read after every wait AND after every sample, so a sample that finished
-/// at or past it is never accepted, however idle it read.
+/// at or past it is never accepted, however idle it read. After a yes of
+/// `recorded` at most [`RECORDED_CEILING`] is left, and never more than before.
 fn watch_until(
     mut watch: Watch,
-    ceiling: Instant,
+    mut ceiling: Instant,
     mut now: impl FnMut() -> Instant,
     mut wait: impl FnMut(),
     mut sample: impl FnMut() -> Sample,
+    mut recorded: Recorded<'_>,
 ) -> Observation {
     loop {
         wait();
@@ -644,6 +655,13 @@ fn watch_until(
         }
         if let Some(end) = watch.feed(taken) {
             return end;
+        }
+        if recorded.as_mut().is_some_and(|ask| ask()) {
+            recorded = None;
+            ceiling = ceiling.min(now() + RECORDED_CEILING);
+        }
+        if now() >= ceiling {
+            break;
         }
     }
     Observation::unobserved(seatcompact::TIMEOUT)
