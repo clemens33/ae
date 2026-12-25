@@ -104,10 +104,14 @@ impl Cycle<'_> {
         let (mut body, summary) = if requested {
             crate::reseat::request::continuation(fate)
         } else {
-            leg::continuation(fate)
+            leg::orchestrator_continuation(fate)
         };
         if owed.phase == ContinuationPhase::Claimed {
             return self.settle_claimed(owed, &summary, on, err);
+        }
+        if !requested {
+            let seat = (self.session, on.slot, on.agent);
+            leg::push_open_exchanges(&mut body, self.meta_dir, seat, &owed.launch, on.events);
         }
         // A joined overview never carries the change pulse: it is booked under
         // the set already told, so a pending pulse stays due for its own turn.

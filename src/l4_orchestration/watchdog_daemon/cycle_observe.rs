@@ -681,7 +681,8 @@ impl Cycle<'_> {
     /// its account reads at the threshold) and the rules produce none, for any
     /// reason: the policy is `off`, nothing is configured, the running model is
     /// not proven, only other models are listed, a same-model candidate is
-    /// refused, no candidate keeps the conversation, or a request is in flight.
+    /// refused, no candidate keeps the conversation, a send is in flight or
+    /// the journal cannot be read whole.
     /// `None` when no move is due or one is permitted; the human's own observed
     /// choice that holds it is a reason like the rest, and its `observed-choice`
     /// hold is journaled by the act that tells it. Decided
@@ -811,6 +812,7 @@ impl Cycle<'_> {
                 &bytes,
                 (self.session, slot, agent),
                 list.clone(),
+                now,
             ) {
                 Ok(kept) => {
                     let choice = choose(&kept);

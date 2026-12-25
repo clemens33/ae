@@ -232,9 +232,7 @@ const RETURN_OFF_CHAIN: &str = "held: the seat is no longer on its automatic cha
 /// A return's hold: the leg ran before the episode's grace had passed.
 const RETURN_EARLY: &str = "held: the return is not due yet";
 
-/// An orchestrator's hold: a tracked exchange with its seat is still open, so
-/// a move now would strand it (the reply would reach a shell, or answer a
-/// launch the move replaced).
+/// A move the orchestrator requested itself waits for open exchanges.
 pub(crate) const IN_FLIGHT: &str =
     "held: a request, relay or owner reply to the orchestrator is in flight";
 
@@ -243,8 +241,8 @@ pub(crate) const IN_FLIGHT: &str =
 pub(crate) const NO_KEEPER: &str = "held: no candidate keeps the orchestrator's conversation";
 
 /// What is still in flight to or from the seat at `slot` of an orchestrator
-/// session, or `None` when nothing is. Read in the leg before a choice and
-/// again by the move under its locks, so the two judge by one rule:
+/// session, or `None` when nothing is. The seat's own queued move checks
+/// this before claiming its request and again under the move's locks:
 ///
 /// 1. a send the session's chat has admitted and not finished (its admission
 ///    lock is held; a lock ae cannot even try is in flight too);
@@ -440,22 +438,60 @@ pub(crate) fn records_launch(bytes: &[u8], slot: &str) -> bool {
     !crate::lifecycle::meta_value(bytes, &format!("launch_id.{slot}")).is_empty()
 }
 
-/// The candidates an orchestrator's seat may take, or the hold that keeps it
-/// where it is: nothing may be in flight ([`orchestrator_in_flight`]), and only
-/// a candidate on which ae can resume the SAME conversation is kept
-/// ([`crate::reseat::travels`]).
+/// Take chat admission without waiting. An automatic move names how long
+/// the episode has stood, even after a restart. The seat's own request
+/// (`None`) keeps its existing refusal.
+pub(crate) fn move_admission(
+    dir: &Path,
+    (session, slot, agent): (&str, &str, &str),
+    automatic_at: Option<i64>,
+) -> Result<std::fs::File, String> {
+    let admission = crate::store::open(dir).console_admission_now();
+    admission.map_err(|why| {
+        let busy = why.kind() == io::ErrorKind::WouldBlock;
+        let what = if busy {
+            "the chat is admitting a send".to_owned()
+        } else {
+            format!("the chat admission lock is not free ({why})")
+        };
+        let Some(now) = automatic_at else {
+            return format!("{IN_FLIGHT} ({what})");
+        };
+        if !busy {
+            return format!("held: {what}");
+        }
+        // The leg can already have an attempt (including a return). Before
+        // the daemon opens one, a drawn limit outranks headroom. A prior
+        // move can leave its completed limit in the fold until it clears.
+        let events = crate::watchdog_daemon::read_events(dir);
+        let path = super::fold_path(&events, session, slot, agent);
+        let limit = path
+            .limit
+            .filter(|open| open.terminal != Some(super::Outcome::Done));
+        let age = super::flying_any(&[limit.as_ref(), path.headroom.as_ref(), path.back.as_ref()])
+            .or(limit)
+            .or(path.headroom)
+            .map(|episode| now.saturating_sub(episode.key.epoch()));
+        format!(
+            "held: {what} (in flight, episode age {})",
+            crate::time::age(age)
+        )
+    })
+}
+
+/// An automatic move waits for an active send and requires a readable
+/// ledger. Open exchanges travel as instructions in the continuation.
+/// Only candidates that resume the SAME conversation pass.
 pub(crate) fn orchestrator_list(
     dir: &Path,
     bytes: &[u8],
     (session, slot, agent): (&str, &str, &str),
     list: Vec<(String, Provenance)>,
+    now: i64,
 ) -> Result<Vec<(String, Provenance)>, (CauseClass, String)> {
-    if let Some(what) = orchestrator_in_flight(dir, (session, slot, agent)) {
-        return Err((
-            CauseClass::Busy,
-            CauseClass::Busy.lead(&format!("{IN_FLIGHT} ({what})")),
-        ));
-    }
+    let busy = |what: String| (CauseClass::Busy, CauseClass::Busy.lead(&what));
+    drop(move_admission(dir, (session, slot, agent), Some(now)).map_err(busy)?);
+    orchestrator_ledger(dir).map_err(busy)?;
     let kept: Vec<(String, Provenance)> = list
         .into_iter()
         .filter(|(name, _)| crate::reseat::travels(dir, bytes, slot, name).is_ok())
@@ -1953,17 +1989,21 @@ pub(crate) fn run(
         }
     };
     // THE ORCHESTRATOR'S OWN GUARDS, past every rule it shares with other
-    // seats: nothing in flight, and a candidate that keeps its conversation.
+    // seats: a free chat, a readable ledger and a conversation that travels.
     let eligible = match eligible {
-        Ok(list) if orchestrator => {
-            orchestrator_list(dir, &bytes, (&argv.session, &argv.slot, &agent), list)
-        }
+        Ok(list) if orchestrator => orchestrator_list(
+            dir,
+            &bytes,
+            (&argv.session, &argv.slot, &agent),
+            list,
+            now.epoch(),
+        ),
         other => other,
     };
     let list = match eligible {
         Ok(list) => list,
         Err((class, summary)) => {
-            // Whatever stops the orchestrator's move before it is chosen (a request in
+            // Whatever stops the orchestrator's move before it is chosen (a send in
             // flight, no candidate, a standing choice) is no failed move: its hold
             // gives its attempt back and the key waits before trying again, the
             // diagnostic kept.
@@ -2674,15 +2714,117 @@ pub(crate) const CONTINUE: &str = "and your conversation came with you. Restore 
 /// The continuation turn for `fate`, and the summary its record carries, which
 /// names it among the notices.
 pub(crate) fn continuation(fate: super::Fate) -> (String, String) {
+    continuation_with(fate, CONTINUE)
+}
+
+fn continuation_with(fate: super::Fate, instructions: &str) -> (String, String) {
     let word = fate.word();
     let moved = match fate {
         super::Fate::Kept | super::Fate::Unchecked { kept: true } => "another model or effort",
         _ => "another account",
     };
     (
-        format!("auto reseat moved you to {moved} of the same tool, {CONTINUE}"),
+        format!("auto reseat moved you to {moved} of the same tool, {instructions}"),
         format!("continuation turn after an automatic {word} reseat"),
     )
+}
+
+/// The automatic orchestrator turn before its open exchanges and overview.
+pub(crate) fn orchestrator_continuation(fate: super::Fate) -> (String, String) {
+    continuation_with(
+        fate,
+        "and your conversation came with you. Restore your state first.\n\
+         Read the ledger first (requests inbox, requests mine).\n\
+         Before you do an act, check at its destination whether it already happened.\n\
+         Re-declare your state and check the session memo and brief (memo read, ae brief). \
+         Resume only authorized outstanding work. Keep genuine waits and parked scope.",
+    )
+}
+
+/// The new launch breaks agent bindings in both directions. External asks
+/// keep their id, and an unanswered relay claim says nothing about whether
+/// its destination performed the act.
+pub(crate) fn push_open_exchanges(
+    body: &mut String,
+    dir: &Path,
+    (session, slot, agent): (&str, &str, &str),
+    launch: &str,
+    events: &[crate::events::Event],
+) {
+    let id = crate::meta::session_id_in(dir);
+    let key = crate::events::SessionKey::new(session, &id);
+    // The fold orders by timestamp. Walk the journal itself so clock
+    // changes cannot reorder the surviving openings or the relay claims.
+    let open: std::collections::HashSet<_> = crate::session::open_requests(events, key)
+        .into_iter()
+        .map(std::ptr::from_ref)
+        .collect();
+    let mut owner = Vec::new();
+    let mut incoming = Vec::new();
+    let mut outgoing = Vec::new();
+    let mut relays = Vec::new();
+    let mut seen_relays = std::collections::HashSet::new();
+    for event in events {
+        // Only a minted id may enter the pasted instructions.
+        let Some(reference) = event
+            .reference
+            .as_deref()
+            .filter(|id| crate::tracked::is_request_id(id))
+        else {
+            continue;
+        };
+        if open.contains(&std::ptr::from_ref(event)) {
+            if crate::watchdog::event_is_addressed_to_in(event, key, slot, agent) {
+                if crate::tracked::is_external(&event.actor) {
+                    owner.push(reference);
+                } else if event.target_launch_id.value() != Some(launch) {
+                    incoming.push(reference);
+                }
+            } else if crate::watchdog::event_is_actor_in(event, key, slot, agent)
+                && event.actor_launch_id.value() != Some(launch)
+            {
+                outgoing.push(reference);
+            }
+        } else if event.action == crate::relay::ATTEMPT
+            && crate::watchdog::event_is_actor_in(event, key, slot, agent)
+            && seen_relays.insert(reference)
+            && !crate::relay::claimed(events, reference, &id)
+                .is_ok_and(|claim| claim.outcome.is_some())
+        {
+            relays.push(reference);
+        }
+    }
+    for (head, ids, advice) in [
+        (
+            "Owner requests to answer under the same id",
+            owner,
+            "Answer each one under its id.",
+        ),
+        (
+            "Agent requests you can no longer answer under their id",
+            incoming,
+            "Send the answer as a plain message; the asker withdraws the request.",
+        ),
+        (
+            "Requests you opened whose answer can no longer arrive",
+            outgoing,
+            "Look at the target first; ask again only if you still need the answer.",
+        ),
+        (
+            "Relays with an unknown result",
+            relays,
+            "Check at the target; never repeat one blindly.",
+        ),
+    ] {
+        if !ids.is_empty() {
+            body.push('\n');
+            body.push_str(head);
+            body.push_str(": ");
+            body.push_str(&ids.join(", "));
+            body.push_str(". ");
+            body.push_str(advice);
+        }
+    }
 }
 
 /// The watchdog owns the orchestrator's durable turn; other seats get the
