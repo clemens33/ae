@@ -131,6 +131,20 @@ impl SeatRig {
             .expect("append fixture journal row");
     }
 
+    /// Appends a row that is not one event. The return value names the line
+    /// where it stands: ae writes rows of its own before it.
+    fn damage_journal(&self) -> String {
+        const DAMAGED: &str = "not one event";
+        self.append(DAMAGED);
+        let index = self
+            .rig
+            .events()
+            .lines()
+            .position(|line| line == DAMAGED)
+            .expect("the damaged row is in the journal");
+        format!("journal line {} ", index + 1)
+    }
+
     fn records(&self, action: &str) -> Vec<Event> {
         records(&self.rig)
             .into_iter()
@@ -1694,15 +1708,15 @@ fn moveowed_the_daemon_moves_as_soon_as_the_send_in_progress_ends() {
 #[test]
 fn moveowed_an_unreadable_journal_still_holds_the_leg() {
     let seat = SeatRig::new("mobadleg", true, "fake-claude-b");
-    seat.append("not one event");
-    seat.held("journal line 1");
+    let damaged = seat.damage_journal();
+    seat.held(&damaged);
 }
 
 #[test]
 fn moveowed_an_unreadable_journal_is_told_once_with_a_command_that_works() {
     let seat = SeatRig::new("mobaddog", true, "fake-claude-b");
     let rig = &seat.rig;
-    seat.append("not one event");
+    let damaged = seat.damage_journal();
     owner_asks(&seat, "console:local", OWNER_ASK);
     assert!(
         watch_until(rig, || !not_moved_notices(&seat).is_empty()
@@ -1718,7 +1732,7 @@ fn moveowed_an_unreadable_journal_is_told_once_with_a_command_that_works() {
     seat.assert_unmoved();
     let notices = not_moved_notices(&seat);
     assert_eq!(notices.len(), 1, "one notice: {notices:?}");
-    assert!(notices[0].contains("journal line 1"), "{notices:?}");
+    assert!(notices[0].contains(&damaged), "{notices:?}");
     let command = format!(
         "ae reseat {} {} --using fake-claude-b",
         rig.session, seat.name
