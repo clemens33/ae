@@ -956,7 +956,11 @@ fn config_draws_all_documented_keys_and_launch_session_global_default_provenance
         ("done_confirmations", "4", "launch"),
         ("fleet_order", "gamma-fleet", "global"),
         ("restore", "off", "global"),
-        ("auto_reseat", "off", "default"),
+        (
+            "auto_reseat",
+            "orchestrator only at a usage limit",
+            "default",
+        ),
         ("auto_reseat_sessions", "(every session)", "default"),
         ("auto_reseat_grace_secs", "600", "default"),
         ("auto_reseat_at", "95", "default"),
