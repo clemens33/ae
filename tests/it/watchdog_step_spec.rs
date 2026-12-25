@@ -2500,3 +2500,65 @@ fn secondmove_a_login_left_for_headroom_keeps_the_rule_of_today() {
     );
     secondmove_moves_again(&seat, "secondmove-room", "fake-claude-b");
 }
+
+/// N1, whole: the moved orchestrator resumes on login b, whose transcript shows the
+/// old limit row over an idle box. Then login b draws its own menu in the same
+/// start, with no clean read before it: one more limit row that names the start, and
+/// a second move under it. The menu stands for what the owed turn brings; this
+/// playback draws nothing that it is sent, so the turn itself is not judged here.
+#[test]
+fn nightlimit_the_orchestrator_moves_again_when_a_menu_follows_the_old_row() {
+    let seat = secondmove_always_limited("nightlimitorch", true);
+    secondmove_draw_row(&seat);
+    let rig = &seat.rig;
+    let done = || seat.rows(ae::autoreseat::DONE_ACTION).len();
+    let mut daemon = Daemon::start_at(rig, "nightlimit-orch", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "nightlimit-orch");
+    steps.ready();
+    let moved = steps.step_until(|| done() == 1);
+    assert!(moved.is_some(), "SETUP: the first move: {}", seat.said());
+    wait_dialog_claude_frame(rig, &rig.main_pane, "bypass permissions on");
+    let successor = rig
+        .tool_pid(&rig.main_pane, "claude")
+        .expect("the resumed tool");
+    assert_ne!(successor, seat.pid, "SETUP: a start of its own");
+    steps.steps(4);
+    let limits = seat.limits();
+    let [first, redrawn] = limits.as_slice() else {
+        panic!("SETUP: one row for each start: {}", seat.said());
+    };
+    assert_eq!(redrawn.summary, first.summary, "SETUP: the old text");
+    assert_eq!(secondmove_ref(redrawn), None, "SETUP: {redrawn:?}");
+    assert_eq!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(), 1);
+
+    // The running tool goes from the row to the menu with no other frame between.
+    let staged = rig.scratch.join("nightlimit-menu.txt");
+    fs::write(&staged, LIMITSEEN_FRAME).expect("the menu frame");
+    fs::rename(&staged, rig.scratch.join("limitstop-before.txt")).expect("draw the menu");
+    wait_dialog_claude_frame(rig, &rig.main_pane, "enter to confirm");
+    assert_eq!(
+        rig.tool_pid(&rig.main_pane, "claude"),
+        Some(successor),
+        "SETUP: the same start"
+    );
+    let live = format!("main:{}:{successor}", rig.meta_row("launch_id.main"));
+    let booked = steps.step_until(|| seat.limits().len() > 2);
+    assert!(booked.is_some(), "the menu is no limit: {}", seat.said());
+    let limits = seat.limits();
+    assert_eq!(limits.len(), 3, "{}", seat.said());
+    assert_eq!(secondmove_ref(&limits[2]), Some(live.as_str()));
+
+    let again = steps.step_until(|| done() == 2);
+    assert!(again.is_some(), "no second move: {}", seat.said());
+    let attempts = seat.rows(ae::autoreseat::ATTEMPT_ACTION);
+    assert_eq!(attempts.len(), 2, "{}", seat.said());
+    assert_eq!(
+        attempts[1].reference.as_deref(),
+        Some(limits[2].ts.to_string().as_str()),
+        "the second move belongs to the menu's own limit"
+    );
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-c");
+    assert_eq!(rig.meta_row("harness_session.main"), LIMITSEEN_CONVERSATION);
+    assert_eq!(seat.releases(), 0, "SETUP: no read was ever clean");
+    let _ = daemon.stop();
+}
