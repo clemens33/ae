@@ -686,7 +686,11 @@ const KEYS: [(&str, &str, Scope); 22] = [
     ("quota_every_secs", "300", Scope::Pinned),
     ("idle_nudge_secs", "300", Scope::Pinned),
     ("done_confirmations", "2", Scope::Pinned),
-    ("auto_reseat", "off", Scope::GlobalOnly),
+    (
+        "auto_reseat",
+        "orchestrator only at a usage limit",
+        Scope::GlobalOnly,
+    ),
     ("auto_reseat_sessions", "(every session)", Scope::GlobalOnly),
     ("auto_reseat_grace_secs", "600", Scope::GlobalOnly),
     ("auto_reseat_at", "95", Scope::GlobalOnly),
@@ -807,10 +811,11 @@ impl ConfigPlan {
     /// session > global > default` for a pinned key, `session > global >
     /// default` for a layered one, the current global alone for a global-only
     /// one; a file `read` lacks declares nothing.
-    pub(crate) fn view(&self, read: &BTreeMap<PathBuf, Entries>) -> ConfigView {
-        let overlay_entries = self.overlay.as_ref().and_then(|file| read.get(file));
-        let global_entries = read.get(&self.global);
-        let current_entries = read.get(&self.current);
+    pub(crate) fn view(&self, read: &BTreeMap<PathBuf, Option<Entries>>) -> ConfigView {
+        let entries = |file: &PathBuf| read.get(file).and_then(Option::as_ref);
+        let overlay_entries = self.overlay.as_ref().and_then(entries);
+        let global_entries = entries(&self.global);
+        let current_entries = entries(&self.current);
         let rows = KEYS
             .iter()
             .map(|(key, default, scope)| match scope {
@@ -819,6 +824,9 @@ impl ConfigPlan {
                     None => layered_row(key, default, overlay_entries, global_entries),
                 },
                 Scope::Layered => layered_row(key, default, overlay_entries, global_entries),
+                Scope::GlobalOnly if *key == "auto_reseat" && current_entries.is_none() => {
+                    row(key, "off".to_owned(), ConfigSource::Default, true)
+                }
                 Scope::GlobalOnly => {
                     let (value, source) = current_entries
                         .and_then(|entries| declared(entries, key))
@@ -1054,12 +1062,12 @@ fn declared(entries: &BTreeMap<String, Option<String>>, key: &str) -> Option<Str
 }
 
 /// The `[workspace]` entries `file` declares, from its `read`, last wins. A
-/// missing file is no entries; anything else unreadable names the file and
-/// the reason.
-fn workspace_entries(file: &Path, read: FileRead) -> Result<Entries, String> {
+/// missing file leaves auto reseat off even though an empty file enables
+/// the orchestrator's limit move.
+fn workspace_entries(file: &Path, read: FileRead) -> Result<Option<Entries>, String> {
     let text = read.map_err(|why| format!("{}: {why}", file.display()))?;
     let Some(text) = text else {
-        return Ok(BTreeMap::new());
+        return Ok(None);
     };
     let entries = crate::config::section_entries(file, &text, "workspace")
         .map_err(|why| format!("{}: {}", file.display(), why.escape_debug()))?;
@@ -1067,7 +1075,7 @@ fn workspace_entries(file: &Path, read: FileRead) -> Result<Entries, String> {
     for entry in entries {
         last.insert(entry.key, entry.value);
     }
-    Ok(last)
+    Ok(Some(last))
 }
 
 #[cfg(test)]

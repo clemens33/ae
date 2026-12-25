@@ -607,12 +607,16 @@ fn quota_feed_rows(facts: &Facts, out: &mut Report) {
     }
 }
 
+const ORCHESTRATOR_ONLY: &str = "skipped (auto_reseat orchestrator only at a usage limit)";
+
 /// What `ae doctor` knows about auto reseat's cover: a profile has it when a
 /// candidate leaves its own account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReseatCover {
     /// `[workspace] auto_reseat` is off, so nothing is judged.
     Off,
+    /// The default judges no other seat's cover.
+    Orchestrator,
     /// Every `[profiles]` entry, in config order.
     Judged(Vec<crate::autoreseat::ProfileCover>),
 }
@@ -622,6 +626,8 @@ pub enum ReseatCover {
 pub enum ReseatFloor {
     /// `[workspace] auto_reseat` is off, so nothing is judged.
     Off,
+    /// The default moves no leads.
+    Orchestrator,
     /// The floor as written and what the config said about it.
     Judged {
         /// `auto_reseat_lead_floor` as judged.
@@ -646,7 +652,12 @@ fn reseat_floor_rows(floor: &ReseatFloor, out: &mut Report) {
         notes,
     } = floor
     else {
-        out.push(Level::Ok, LABEL, "skipped (auto_reseat off)");
+        let why = if *floor == ReseatFloor::Orchestrator {
+            ORCHESTRATOR_ONLY
+        } else {
+            "skipped (auto_reseat off)"
+        };
+        out.push(Level::Ok, LABEL, why);
         return;
     };
     for note in notes {
@@ -680,6 +691,10 @@ fn reseat_cover_rows(cover: &ReseatCover, out: &mut Report) {
         Candidate,
     }
     let found = match cover {
+        ReseatCover::Orchestrator => {
+            out.push(Level::Ok, LABEL, ORCHESTRATOR_ONLY);
+            return;
+        }
         ReseatCover::Off => {
             out.push(Level::Ok, LABEL, "skipped (auto_reseat off)");
             return;
@@ -1036,12 +1051,18 @@ fn reseat_cover_facts(
     settings: &crate::autoreseat::Settings,
     home: Option<&Path>,
 ) -> ReseatCover {
+    if settings.switch == crate::autoreseat::Switch::Orchestrator {
+        return ReseatCover::Orchestrator;
+    }
     crate::autoreseat::leg::covers(identity, settings, home)
         .map_or(ReseatCover::Off, ReseatCover::Judged)
 }
 
 /// The lead floor as the global file writes it, judged as the watchdog reads it.
 fn reseat_floor_facts(settings: &crate::autoreseat::Settings) -> ReseatFloor {
+    if settings.switch == crate::autoreseat::Switch::Orchestrator {
+        return ReseatFloor::Orchestrator;
+    }
     if settings.switch == crate::autoreseat::Switch::Off {
         return ReseatFloor::Off;
     }

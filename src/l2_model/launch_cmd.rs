@@ -579,6 +579,27 @@ pub(crate) fn family_skeleton(
     tool: ToolKind,
     account: Account,
 ) -> Option<(Vec<String>, Option<String>)> {
+    family_parts(cmd, tool, account, None)
+}
+
+/// The orchestrator's fallback compares the same words as a model follow,
+/// allowing another login and an effort flag on just one side.
+pub(crate) fn sibling_skeleton(cmd: &str, tool: ToolKind) -> Option<Vec<String>> {
+    let effort = match effort_in(cmd, tool) {
+        Ok((_, flag, _)) => Some(flag),
+        Err(EffortRefusal::Absent | EffortRefusal::Unsupported) => None,
+        Err(_) => return None,
+    };
+    let (words, pin) = family_parts(cmd, tool, Account::Drop, effort.as_ref())?;
+    pin.map(|_| words)
+}
+
+fn family_parts(
+    cmd: &str,
+    tool: ToolKind,
+    account: Account,
+    effort: Option<&EffortFlag>,
+) -> Option<(Vec<String>, Option<String>)> {
     let command = lex_simple_command(cmd).ok()?;
     let flag = match sole_model_flag(&command, tool) {
         Ok(flag) if flag.value.is_empty() => return None,
@@ -601,6 +622,9 @@ pub(crate) fn family_skeleton(
         .cloned()
         .collect();
     for (index, value) in command.word_values.iter().enumerate() {
+        if effort.is_some_and(|level| index == level.flag || index == level.value) {
+            continue;
+        }
         match &flag {
             Some(flag) if flag.value_index == Some(index) => {}
             Some(flag) if flag.index == index => parts.push(flag.name.to_owned()),

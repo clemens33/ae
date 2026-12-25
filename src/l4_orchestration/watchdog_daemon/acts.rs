@@ -182,7 +182,11 @@ pub(super) fn auto_acts_with(
         // A seat its own account presses is the headroom path's: it goes home
         // only with no headroom episode at all (#305).
         let pressed = headroom.is_some();
-        let found = if homeward_only {
+        let found = if settings.switch == crate::autoreseat::Switch::Orchestrator {
+            // Neither an exhausted start nor an old headroom or return episode
+            // can stand in for the orchestrator's limit.
+            limit.filter(|open| seat.limited || open.open.is_some())
+        } else if homeward_only {
             match flying {
                 Some(open) => (open.trigger == Trigger::Return).then_some(open),
                 None if pressed => None,
