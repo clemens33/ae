@@ -5717,6 +5717,13 @@ fn conversation_list_stops_at_sixteen_links_and_prints_each_member_of_a_loop_onc
         .replace(ID, first)
         .replace(WANTED, ID);
     write(&transcript(&rig, "a", ID), recorded.as_bytes());
+    // Hop 17 reaches the common parent (hop 1) in sixteen links.
+    expected += &list_entry(
+        &rig,
+        &parent,
+        COPY_SOURCE,
+        "copy of 55555555-5555-4555-8555-000000000016, no own turn seen",
+    );
     assert_eq!(
         list_sheet(&rig),
         format!(
