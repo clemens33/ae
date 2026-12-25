@@ -14,6 +14,7 @@ use crate::cli::OwnedChild;
 use crate::seat_relaunch::Rig;
 use crate::watchdog_step::Stepper;
 use ae::autoreseat::NOTICE_ACTION;
+use ae::events::Event;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -467,30 +468,48 @@ impl Night {
         self.owner_lines_after("account-copy-reserved")
     }
 
+    /// Whether `event` is an owner-channel line that names this pane.
+    fn names_the_seat(&self, event: &Event) -> bool {
+        let pane = &self.seat.rig.main_pane;
+        event.actor == "watchdog"
+            && event.action == "chat"
+            && event.target.as_deref().is_none_or(str::is_empty)
+            && event
+                .summary
+                .as_deref()
+                .is_some_and(|text| text.contains(pane.as_str()))
+    }
+
     /// How many owner-channel lines name this pane after the first `action` row.
     fn owner_lines_after(&self, action: &str) -> usize {
-        let pane = &self.seat.rig.main_pane;
         records(&self.seat.rig)
             .iter()
             .skip_while(|event| event.action != action)
-            .filter(|event| {
-                event.actor == "watchdog"
-                    && event.action == "chat"
-                    && event.target.as_deref().is_none_or(str::is_empty)
-                    && event
-                        .summary
-                        .as_deref()
-                        .is_some_and(|text| text.contains(pane.as_str()))
-            })
+            .filter(|event| self.names_the_seat(event))
             .count()
     }
 
-    /// The fleet overview reached the seat, so the held turn blocks no sweep.
-    fn swept(&self) -> bool {
-        self.seat
-            .records("sweep-nudge")
+    /// After the owner line that follows the first `action` row, the journal
+    /// holds a fleet overview that verifiably reached this very seat.
+    fn swept_after_the_owner_line(&self, action: &str) -> bool {
+        records(&self.seat.rig)
             .iter()
-            .any(|event| event.unverifiable.is_none())
+            .skip_while(|event| event.action != action)
+            .skip_while(|event| !self.names_the_seat(event))
+            .any(|event| {
+                event.action == "sweep-nudge"
+                    && event.unverifiable.is_none()
+                    && event
+                        .summary
+                        .as_deref()
+                        .is_none_or(|text| !text.starts_with("[unconfirmed]"))
+                    && ae::watchdog::event_is_addressed_to(
+                        event,
+                        &self.seat.rig.session,
+                        "main",
+                        self.seat.name,
+                    )
+            })
     }
 
     /// Claude's record of the copy appears only now.
@@ -806,8 +825,8 @@ fn carrylogin_a_crash_after_the_copy_key_holds_the_idle_seat_and_is_named_once()
 /// The seat was named once. The turn stays held, and the fleet overview goes on.
 fn held_turn_blocks_no_sweep(night: &Night, channel: &str, since: &str) {
     let mut watch = night.watch(channel);
-    night.until(&mut watch, "the owner line and the sweep", || {
-        night.owner_lines_after(since) > 0 && night.swept()
+    night.until(&mut watch, "a sweep after the owner line", || {
+        night.swept_after_the_owner_line(since)
     });
     watch.steps.steps(3);
     assert_eq!(night.owner_lines_after(since), 1, "{}", night.report());
@@ -840,7 +859,9 @@ fn carrylogin_landed_copy_keys_with_no_record_of_the_conversation_give_no_turn()
 
 #[test]
 fn carrylogin_landed_copy_keys_into_a_foreign_conversation_give_no_turn() {
-    landed_without_proof("clother", "stranger");
+    let night = landed_without_proof("clother", "stranger");
+    held_turn_blocks_no_sweep(&night, "cl-other-b", "account-copy-reserved");
+    night.assert_held(&format!("{TRUST_KEYS}{COPY_KEYS}"), 1);
 }
 
 /// The live child is a real fork, but of another conversation.
@@ -887,8 +908,9 @@ fn carrylogin_a_confirmation_for_another_login_waits_for_the_person() {
 }
 
 /// ae's own answer ended without a proof and was journaled as failed. After
-/// one more failed look and then `looks` further ones the record appears.
-fn late_record_releases_the_turn(tag: &str, looks: u64, lines: usize) {
+/// one more failed look the record appears, or only after a `second` one, which
+/// is the one that tells the owner.
+fn late_record_releases_the_turn(tag: &str, second: bool) {
     let night = Night::moved(
         tag,
         Play {
@@ -905,10 +927,15 @@ fn late_record_releases_the_turn(tag: &str, looks: u64, lines: usize) {
     night.assert_held(&keys, 1);
     let named = night.owner_lines_after_the_reservation();
     assert_eq!(named, 0, "one failed look says nothing: {}", night.report());
-    watch.steps.steps(looks);
-    night.assert_held(&keys, 1);
-    let named = night.owner_lines_after_the_reservation();
-    assert_eq!(named, lines, "before the record: {}", night.report());
+    let lines = usize::from(second);
+    if second {
+        for look in ["the second failed look", "a later failed look"] {
+            watch.steps.step();
+            night.assert_held(&keys, 1);
+            let named = night.owner_lines_after_the_reservation();
+            assert_eq!(named, 1, "{look}: {}", night.report());
+        }
+    }
 
     night.publish_the_late_record();
     night.until(&mut watch, "the turn after the late proof", || {
@@ -924,12 +951,12 @@ fn late_record_releases_the_turn(tag: &str, looks: u64, lines: usize) {
 
 #[test]
 fn carrylogin_a_late_fork_record_releases_the_held_turn_once() {
-    late_record_releases_the_turn("cllaterec", 4, 1);
+    late_record_releases_the_turn("cllaterec", true);
 }
 
 #[test]
 fn carrylogin_one_failed_look_before_the_proof_tells_the_owner_nothing() {
-    late_record_releases_the_turn("clonelook", 0, 0);
+    late_record_releases_the_turn("clonelook", false);
 }
 
 #[test]
