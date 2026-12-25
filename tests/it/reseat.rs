@@ -2281,13 +2281,7 @@ while (-d $root && !-e "$root/__EXIT__") { select(undef, undef, undef, 0.05); }
     }
 }
 
-fn check_repeat(tag: &str, tail: &[&str]) {
-    let rig = Rig::new(tag);
-    let pane = rig.seat(
-        "worker.1",
-        "w1",
-        if tail == ["--fast"] { "codex" } else { "grok" },
-    );
+fn spare_client(rig: &Rig, recorded: bool) {
     let config = rig.scratch.join("config");
     let body =
         std::fs::read_to_string(&config).unwrap_or_else(|why| panic!("fixture profiles: {why}"));
@@ -2298,6 +2292,26 @@ fn check_repeat(tag: &str, tail: &[&str]) {
     );
     assert!(std::fs::create_dir(rig.scratch.join("spare")).is_ok());
     assert!(std::fs::write(config, body).is_ok());
+    if recorded {
+        let home = std::fs::canonicalize(rig.scratch.join("spare"))
+            .unwrap_or_else(|why| panic!("spare client home: {why}"));
+        let meta = format!(
+            "{}client.worker.1=spare\nconfig_home.worker.1={}\n",
+            rig.meta(),
+            home.display()
+        );
+        assert!(std::fs::write(rig.dir.join("meta"), meta).is_ok());
+    }
+}
+
+fn check_repeat(tag: &str, tail: &[&str]) {
+    let rig = Rig::new(tag);
+    let pane = rig.seat(
+        "worker.1",
+        "w1",
+        if tail == ["--fast"] { "codex" } else { "grok" },
+    );
+    spare_client(&rig, tail == ["--fast"]);
     let mut args = vec!["reseat", &rig.session, "w1"];
     args.extend_from_slice(tail);
     let (code, out, err) = rig.run_top(&rig.main_pane, &args);
@@ -2336,6 +2350,7 @@ fn the_unread_frame_keeps_the_bare_profile() {
 #[test]
 fn a_frozen_hint_repeats_the_tier_alone() {
     let (rig, pane, pid, path) = frozen_reseat_fixture("frtier");
+    spare_client(&rig, true);
     let start = format!("worker.1:{FROZEN_RESEAT_LAUNCH}:{pid}");
     let digest = frozen_reseat_digest(FROZEN_RESEAT_FRAME);
     let at = ae::time::Timestamp::now().epoch();
