@@ -831,6 +831,19 @@ const CLAUDE_MODAL_FRAMES: &[(&str, &str)] = &modal_frames![
     "claude-copy-session/claude-2.1.354-account-team-120x40.txt",
     "claude-copy-session/claude-2.1.354-account-team-80x24.txt",
     "claude-copy-session/claude-2.1.354-external-imports-120x40.txt",
+    "claude-copy-session/claude-2.1.358-resume-99col.txt",
+    "claude-copy-session/claude-2.1.358-p-to-mic-80col.txt",
+    "claude-copy-session/claude-2.1.358-p-to-claude-80col.txt",
+    "claude-copy-session/claude-2.1.358-mic-to-p-80col.txt",
+    "claude-copy-session/claude-2.1.358-mic-to-claude-80col.txt",
+    "claude-copy-session/claude-2.1.358-claude-to-p-80col.txt",
+    "claude-copy-session/claude-2.1.358-claude-to-mic-80col.txt",
+    "claude-copy-session/claude-2.1.358-80col-copy.txt",
+    "claude-copy-session/claude-2.1.358-80col-continue.txt",
+    "claude-copy-session/claude-2.1.358-80col-back.txt",
+    "claude-copy-session/claude-2.1.358-120col-copy.txt",
+    "claude-copy-session/claude-2.1.358-120col-continue.txt",
+    "claude-copy-session/claude-2.1.358-120col-back.txt",
     "claude-copy-session/claude-copy-session-account-2026-12-21-80col.txt",
     "claude-limit-menu/claude-limit-menu-2026-12-21-39col.txt",
     "claude-limit-menu/claude-limit-menu-39col.txt",
@@ -949,6 +962,16 @@ fn dialoganswer_real_claude_modals_never_prove_a_drawn_composer() {
 #[test]
 fn dialoganswer_healthy_claude_frames_prove_a_drawn_composer() {
     for (tag, capture) in [
+        (
+            "80col ready after copy",
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-ready.txt"),
+        ),
+        (
+            "120col ready after copy",
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-ready.txt"
+            ),
+        ),
         (
             "no status",
             include_str!("../../tests/fixtures/dialoganswer-false-stuck/idle-no-status.txt"),
