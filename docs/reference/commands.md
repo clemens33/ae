@@ -1210,10 +1210,11 @@ started and reports the time left. If another lead already claimed that
 start, ae names the caller and the time of the order. An unfinished claim
 expires after three minutes. A stopped session can start immediately.
 
-Before stopping a live seat, ae records a proven copy of the conversation
-and checks that the tool can resume the recorded id. If that check fails or
-the tool is in a different conversation, the seat stays live. Add
-`--new-conversation` to accept the loss. This also releases a strict resume
+Before stopping a live seat, ae records any proven copy of the conversation.
+If the recorded id is missing or `pending`, ae starts a new conversation and
+tells the owner. Otherwise, ae checks that the tool can resume the recorded
+id. If that check fails or the tool is in a different conversation, the seat
+stays live. Add `--new-conversation` to accept the loss. This releases a strict resume
 requirement for that conversation and launch once the seat has stopped.
 A stopped seat can start fresh unless a strict resume still applies.
 An unusable work directory, config home or strict record needs repair first.

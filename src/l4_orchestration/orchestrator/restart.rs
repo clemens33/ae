@@ -528,12 +528,15 @@ impl Target {
         }
         let id = &plan.conversation;
         let peer = matches!(source, Source::Peer { .. });
-        if peer && let Some(other) = other {
+        let recorded = !id.is_empty() && id != crate::launch::PENDING;
+        if peer
+            && recorded
+            && let Some(other) = other
+        {
             return Err(format!(
                 "the live conversation {other} differs from the recorded {id}. Use --new-conversation to accept its loss"
             ));
         }
-        let recorded = !id.is_empty() && id != crate::launch::PENDING;
         if (plan.strict.is_some() || (live && peer && recorded))
             && let Some(gap) = &plan.gap
         {
@@ -612,8 +615,8 @@ impl Target {
                 );
             }
         };
-        let launched = launcher.start(&self.name, &self.uuid, reference, plan.strict);
-        let mut result = self.finish(order.source, reference, launched, &plan.conversation);
+        let attempt = launcher.start(&self.name, &self.uuid, reference, plan.strict);
+        let mut result = self.finish(order.source, reference, attempt, &plan.conversation);
         if self.live.is_some() {
             if !owner {
                 result
