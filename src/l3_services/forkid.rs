@@ -98,6 +98,25 @@ pub(crate) enum Verdict {
     Unknown,
 }
 
+impl Verdict {
+    /// Why a refresh may not end this tool: it resumes the recorded conversation.
+    pub(crate) fn unproven(&self) -> Option<String> {
+        match self {
+            Self::Same | Self::Moved(_) => None,
+            Self::Other(id) => Some(format!(
+                "it works in conversation {id}, which is no copy of the recorded one; a refresh would resume the recorded one and leave that work"
+            )),
+            Self::Unsettled(id) => Some(format!(
+                "it works in conversation {id}, and ae could not prove or record it as a copy of the recorded one; try again in a few seconds"
+            )),
+            Self::Unknown => Some(
+                "ae could not check which conversation it works in, and a refresh could leave newer work; try again in a few seconds, or let it save its state and compact it by hand"
+                    .to_owned(),
+            ),
+        }
+    }
+}
+
 /// The verdict on a process in `named`, followed back to `recorded`.
 pub(crate) fn judge(
     recorded: &str,
