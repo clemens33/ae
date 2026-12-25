@@ -1174,3 +1174,29 @@ fn neither_orchestrator_route_can_make_the_persons_choice() {
         assert!(seat.records("reseat-request").is_empty());
     }
 }
+
+#[test]
+fn a_slot_alone_cannot_cancel_the_queued_request() {
+    let seat = fixture("oshalf", true);
+    queue(&seat, DESTINATION);
+    let rig = &seat.rig;
+    let caller = rig.new_pane("worker.0", "");
+    let path = rig.dir.join(REQUEST);
+    let prior = fs::read(&path).unwrap_or_else(|why| panic!("queued request: {why}"));
+    assert!(!prior.is_empty());
+    let pid = rig.tool_pid(&rig.main_pane, "claude");
+    assert!(pid.is_some());
+    let before = (rig.meta(), rig.events(), rig.launched());
+    let result = rig.run_top(&caller, &["reseat", &rig.session, seat.name, "--cancel"]);
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert_eq!(
+        result.2.trim_end(),
+        "Error: this pane carries the ae slot worker.0 but no agent name, so ae cannot tell who asks. Run it from a shell outside ae. Nothing was changed."
+    );
+    assert_eq!(
+        fs::read(path).unwrap_or_else(|why| panic!("request still queued: {why}")),
+        prior
+    );
+    assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), pid);
+    assert_eq!(before, (rig.meta(), rig.events(), rig.launched()));
+}

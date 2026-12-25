@@ -3897,6 +3897,18 @@ struct Travel {
     marker: PathBuf,
 }
 
+/// PURE: what a move says when it cannot keep `prior`. A choice says nothing
+/// here: it starts the named conversation or none, never a fresh one.
+fn unkept_line(chosen: bool, prior: &str, why: &str) -> Option<String> {
+    let _ = chosen;
+    Some({
+        format!(
+            "could not keep conversation {prior} ({why}) — moving it on a fresh conversation \
+             with its seed pack instead"
+        )
+    })
+}
+
 /// DOES THE CONVERSATION TRAVEL? The keep probe and what it says, the marker
 /// proven writable, then the copy and what it says — in that order.
 fn conversation(
@@ -3934,11 +3946,9 @@ fn conversation(
                 Carried::Kept
             } else {
                 let why = format!("not in its store at {}", account.path.display());
-                writeln!(
-                    out,
-                    "could not keep conversation {prior} ({why}) — moving it on a fresh \
-                     conversation with its seed pack instead"
-                )?;
+                if let Some(line) = unkept_line(prepared.choice.is_some(), prior, &why) {
+                    writeln!(out, "{line}")?;
+                }
                 Carried::Seeded(why)
             },
         ),
@@ -4954,6 +4964,19 @@ mod tier_guard_tests;
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    #[test]
+    fn only_a_move_without_a_choice_can_announce_a_fresh_conversation() {
+        let line = "could not keep conversation old-id (missing transcript) — moving it on a fresh conversation with its seed pack instead";
+        assert_eq!(
+            super::unkept_line(false, "old-id", "missing transcript").as_deref(),
+            Some(line)
+        );
+        assert_eq!(
+            super::unkept_line(true, "old-id", "missing transcript"),
+            None
+        );
+    }
 
     /// The typed unknown-frame row is due only for the dispatched route with
     /// both readings unknown and captured: every other route, a known or an
