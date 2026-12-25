@@ -825,11 +825,14 @@ without an intervening clear.
 That row opens a fresh episode only if its `ref` names a valid tool start of
 this seat different from the opener's start. A proven start also qualifies
 when the opener had no `ref`. The watchdog names the start for a drawn menu
-or a new quote. It compares the trimmed vendor text before the dialog rule
-in both the saved and the live quote. If the resumed transcript repeats the
+or a new quote. It compares the vendor notice in both quotes, ignoring hints,
+the prompt and the dialog rule. A clipped notice that matches the beginning
+of the other quote counts as the same notice. If the resumed transcript repeats the
 seat's last limit text without a menu, or the watchdog cannot prove the start,
-the row has no `ref` and starts no second move. Both rules apply to the
-orchestrator and ordinary seats.
+the row has no `ref` and starts no second move. If a proven start then shows
+a menu or different vendor text, the watchdog records that limit once with
+its start, even without a clean read between the two frames. This applies
+to the orchestrator and ordinary seats across watchdog restarts.
 
 **A near reset waits.** A limit episode with no attempt open is left to the watchdog's limit
 wake ([Watchdog](watchdog.md)) instead of moving while its carried binding reset is SHORT (every
