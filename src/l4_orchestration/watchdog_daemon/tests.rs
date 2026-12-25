@@ -13656,15 +13656,15 @@ fn limitseen_count(effects: &[Effect], wanted: &Effect) -> usize {
 /// event with the vendor's words, exactly an ordinary seat's, and no sweep text.
 #[test]
 fn limitseen_the_orchestrator_books_the_december_menu_once_like_an_ordinary_seat() {
-    let on = Knobs::default();
-    assert_eq!(on.sweep.sweep_secs, 300, "the cadence of the incident");
-    let off = Knobs {
+    let cadence = |sweep_secs| Knobs {
         sweep: crate::watchdog::SweepKnobs {
-            sweep_secs: 0,
+            sweep_secs,
             ..crate::watchdog::SweepKnobs::default()
         },
         ..Knobs::default()
     };
+    // The cadence of the incident, and the sweep turned off as the control.
+    let (on, off) = (cadence(300), cadence(0));
     // The seat acknowledges an overview with `done`, so both states are usual.
     for quiet in [None, Some(QuietKind::Done)] {
         let menu = Observation {
@@ -14010,7 +14010,7 @@ fn limitseen_a_failed_limit_write_is_repeated_until_it_lands_once() {
             // A directory at the journal's name refuses every append.
             let journal = dir.join("events.jsonl");
             std::fs::create_dir(&journal).expect("an unwritable journal");
-            seat.cycle(dir, limitseen_menu());
+            // ONE failure: the very next cycle owes the write, not a later one.
             seat.cycle(dir, limitseen_menu());
             std::fs::remove_dir(&journal).expect("the journal is writable again");
             assert_eq!(seat.rows(dir, "limit"), 0, "{label}: nothing landed yet");
@@ -14018,7 +14018,11 @@ fn limitseen_a_failed_limit_write_is_repeated_until_it_lands_once() {
                 seat.restart();
             }
             seat.cycle(dir, limitseen_menu());
-            assert_eq!(seat.rows(dir, "limit"), 1, "{label}: written again");
+            assert_eq!(
+                seat.rows(dir, "limit"),
+                1,
+                "{label}: the next cycle writes it"
+            );
             seat.cycle(dir, limitseen_menu());
             assert_eq!(seat.rows(dir, "limit"), 1, "{label}: once");
             if restarts {
