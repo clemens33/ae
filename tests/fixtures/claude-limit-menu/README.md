@@ -66,3 +66,19 @@ the footer folder name is sanitized to `project`.
 **Load-bearing:** the limit row counts only in the footer under the bare empty box
 with footer furniture only and no running turn; the same words above the box,
 a draft in the box, or a footer with no box book nothing.
+
+## The 2026-12-25 dialog of the orchestrator
+
+`claude-limit-menu-fable-2026-12-25-180col.txt` holds the 11 bottom rows that an
+orchestrator seat (Claude Code 2.1.35x, about 180 columns) showed for six hours on
+2026-12-25. The rows were rebuilt from the written incident account, not copied
+from a capture: the wording and the indents are the account's, the rule is drawn
+at 180 columns, and the rows above the notice are not known.
+
+| Row | Meaning |
+|---|---|
+| `⎿  You've hit your Fable limit · resets Dec 28 at 3am (Europe/Vienna)` | the vendor's notice, naming one model |
+| `Use your limit reset to reset it now: …` | a second notice row |
+| 180 × `▔` | the dialog's own full-width rule |
+| `What do you want to do?`, a blank row, options 1 to 4 | the dialog, with a fourth option `Upgrade your plan` |
+| `enter to confirm · esc to cancel` | the key hint, the LAST non-blank row |
