@@ -195,6 +195,10 @@ pub struct Knobs {
     pub sweep: SweepKnobs,
     /// Seconds between best-effort Telegram bridge revives.
     pub tg_supervise_secs: u64,
+    /// `--awake-step-secs`, a test knob that counts only beside a step channel:
+    /// each cycle moves the orchestrator watch's awake clock on by this many
+    /// seconds. Zero reads the monotonic clock, as every public watchdog does.
+    pub awake_step_secs: u64,
 }
 
 /// Seconds between two verdict cycles when no `--interval` says otherwise.
@@ -218,6 +222,7 @@ impl Default for Knobs {
             quiet_panes_per_cycle: 2,
             sweep: SweepKnobs::default(),
             tg_supervise_secs: 120,
+            awake_step_secs: 0,
         }
     }
 }

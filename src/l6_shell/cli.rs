@@ -1883,6 +1883,7 @@ fn watchdog_knobs(
             "--sweep-retry-max" => knobs.sweep.retry_max = count(value)?,
             // The deferred Telegram revive's cadence.
             "--tg-supervise-secs" => knobs.tg_supervise_secs = number(value)?,
+            "--awake-step-secs" => knobs.awake_step_secs = number(value)?,
             "--step-channel" if crate::tmux::is_wake_channel(value) => step = Some(value.clone()),
             "--step-channel" => return Err(value.clone()),
             _ => return Err(flag.clone()),
