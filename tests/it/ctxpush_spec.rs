@@ -684,7 +684,34 @@ fn an_orchestrator_with_current_charter_gets_the_full_current_core_render() {
     let (_watchdog, mut stepper) = start_watchdog(&rig, &global);
     stepper.ready();
     expect_stale(&rig, &["lead"]);
+    // A lead takes its turn in any declared state. The orchestrator does not:
+    // on the same idle frame, working holds its turn until it declares done.
+    let stamps = || {
+        read(&meta)
+            .lines()
+            .filter(|line| line.starts_with("instructions") || line.starts_with("charter"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let held = stamps();
+    assert!(
+        !held.iter().any(|line| line.contains("_pending.")),
+        "no claim at the start: {held:?}"
+    );
     let before = receipt(&rig, "");
+    assert_eq!(before, (String::new(), 0), "an undeclared seat got a turn");
+    declare_for(&rig, &rig.tool.pane, "working");
+    assert_eq!(
+        classify(&rig.screen(&rig.tool.pane), ToolKind::Codex),
+        HarnessState::Idle
+    );
+    stepper.step();
+    assert_eq!(receipt(&rig, ""), before, "a working seat got a turn");
+    assert!(rows(&rig, "charter-update").is_empty());
+    assert!(rows(&rig, ACTION).is_empty());
+    assert_eq!(stamps(), held, "no claim and no stamp while it works");
+    expect_stale(&rig, &["lead"]);
+
     declare_for(&rig, &rig.tool.pane, "done");
     stepper.step();
     let charter = rows(&rig, "charter-update");
