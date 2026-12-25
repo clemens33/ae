@@ -529,6 +529,18 @@ pub(super) fn at_limit(prior: &PaneState, seen: &Observation) -> bool {
     limited(prior, seen) || seen.auto_in_flight == Some(crate::autoreseat::Trigger::Limit)
 }
 
+/// A clear read or a completed move ends the latch. Keep the spent mark so
+/// a second hit on the same reset cannot wake the seat twice.
+pub(super) fn clear_limit(state: &mut PaneState) {
+    state.limit_since = None;
+    state.limit_start = None;
+    state.limit_menu = false;
+    state.limit_unwritten = None;
+    state.limit_reset = None;
+    state.limit_wake_attempts = 0;
+    state.limit_armed = None;
+}
+
 /// A clean reading releases both an in-memory and a journal-only episode.
 pub(super) fn limit_release() -> [Effect; 2] {
     [
@@ -552,6 +564,7 @@ fn book_limit(
     if next.limit_since.is_none() {
         next.limit_since = Some(seen.now_epoch);
         let cell = seen.limit_notice.as_deref();
+        next.limit_start = cell.and(seen.start.as_ref()).cloned();
         if let Some((kind, binary)) = cell.and_then(crate::watchdog::blocked::classify) {
             let tool = crate::tool::ToolKind::from_binary_name(binary);
             book_block(&mut effects, kind, tool, cell.unwrap_or_default());
@@ -928,7 +941,7 @@ fn clear_death_latch(
         });
         effects.push(Effect::Notify("is BACK — process resumed".to_owned()));
     }
-    Some(PaneState {
+    let mut cleared = PaneState {
         dead_latched: false,
         prev_hash: None,
         last_hash_change: None,
@@ -936,16 +949,13 @@ fn clear_death_latch(
         nudge_count: 0,
         undelivered_streak: 0,
         throttle_streak: 0,
-        limit_since: None,
-        limit_unwritten: None,
-        limit_reset: None,
-        limit_wake_attempts: 0,
-        limit_armed: None,
         human_prompt_streak: 0,
         proof_frame: None,
         task_since: None,
         ..next.clone()
-    })
+    };
+    clear_limit(&mut cleared);
+    Some(cleared)
 }
 
 /// Account for one pane in one cycle — the branch order, and the only place
@@ -1164,13 +1174,7 @@ fn account_ordinary(
 
     let held_limit = at_limit(prior, seen);
     if prior.limit_since.is_some() && !held_limit {
-        next.limit_since = None;
-        next.limit_unwritten = None;
-        // The episode's reset leaves with it; the spent mark stays, so a
-        // re-hit on the same reset is not woken twice.
-        next.limit_reset = None;
-        next.limit_wake_attempts = 0;
-        next.limit_armed = None;
+        clear_limit(&mut next);
         effects.extend(limit_release());
     }
     if sweeping && held_limit {
