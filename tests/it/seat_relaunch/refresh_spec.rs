@@ -57,8 +57,39 @@ fn set_row(path: &Path, key: &str, value: &str) {
     fs::write(path, next).expect("fixture row");
 }
 
+// The fake is a real interpreter under the pane. Its process birth, namespace
+// and working directory belong to it, even when the OS reuses a pid.
+const PROCESS_FILE: &str = r#"
+if ($kind eq 'claude') {
+    require Cwd;
+    my ($domain, $born);
+    if ($^O eq 'linux') {
+        open(my $stat, '<', "/proc/$$/stat") or die 'stat';
+        my $line = <$stat>;
+        close($stat);
+        $line =~ s/^.*\) // or die 'stat comm';
+        $born = (split / /, $line)[19];
+        $domain = 'linux::' . (readlink("/proc/$$/ns/pid") or die 'namespace');
+    } else {
+        local $ENV{TZ} = 'UTC0';
+        local $ENV{LC_ALL} = 'C';
+        $domain = 'darwin';
+        $born = `/bin/ps -p $$ -o lstart=`;
+        $born =~ s/^\s+|\s+$//g;
+        die 'birth' unless length $born;
+    }
+    my $cwd = Cwd::getcwd();
+    $cwd =~ s/(["\\])/\\$1/g;
+    my $file = "__ROOT__/home-a/sessions/$$.json";
+    open(my $tmp, '>:raw', "$file.tmp") or die 'scratch process';
+    print $tmp qq|{"pid":$$,"procStart":"$born","pidDomain":"$domain","kind":"interactive","cwd":"$cwd","sessionId":"__ID__"}\n|;
+    close($tmp) or die 'close record';
+    rename("$file.tmp", $file) or die 'publish record';
+}
+"#;
+
 /// The same paste/Enter receiver the existing seatcompact integration uses.
-/// Change only its argv setup, the two frame drawings and the receipts. The
+/// The Claude receiver also publishes the witness of its own process. The
 /// fixture never calls product logic to manufacture a compaction verdict.
 fn prepare_fake(rig: &Rig, tool: &str) {
     let root = rig.scratch.display();
@@ -95,6 +126,10 @@ my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) =
         return;
     }}"#
     );
+    let record = PROCESS_FILE
+        .replace("__ROOT__", &root.to_string())
+        .replace("__ID__", CONVERSATION);
+    let setup = format!("{setup}{record}");
     let script = FAKE_TUI
         .replace(
             "my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) = @ARGV;",
@@ -234,6 +269,9 @@ impl RefreshRig {
         fs::write(&config, format!("{contents}watchdog = false\nchat = off\nquota = off\nauto_upgrade = off\nauto_trust = off\nversion_probe = off\n[prompt]\ninstructions = \"{A}\"\n")).expect("fixture config");
         let work = root.join("work");
         prepare_meta(&rig, &root, slot, tool, profile);
+        if tool == "claude" {
+            fs::create_dir_all(account.join("sessions")).expect("private Claude witnesses");
+        }
         prepare_fake(&rig, tool);
         crate::warm::perl(&root.join("tools").join(tool));
         let start = format!(
@@ -382,7 +420,15 @@ impl RefreshRig {
     fn start_refresh(&self, caller: Option<&str>, tail: &[&str]) -> OwnedChild {
         let mut argv = vec!["refresh", self.rig.session.as_str()];
         argv.extend(tail);
-        self.command(caller, &argv)
+        let mut command = self.command(caller, &argv);
+        let shim = self.rig.scratch.join("between-looks");
+        if shim.join("tmux").is_file() {
+            command.env(
+                "PATH",
+                format!("{}:{}", shim.display(), crate::cli::shadowed_path()),
+            );
+        }
+        command
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -436,6 +482,10 @@ impl RefreshRig {
     }
 
     fn refuse(&self, caller: Option<&str>, tail: &[&str], reason: &str) {
+        self.refusal(caller, tail, reason);
+    }
+
+    fn refusal(&self, caller: Option<&str>, tail: &[&str], reason: &str) -> String {
         let before = self.rig.received();
         let id = self.id();
         let strict = fs::read(ae::run::must_resume_marker(&self.rig.dir, &self.slot)).ok();
@@ -494,6 +544,7 @@ impl RefreshRig {
                 .any(|row| row.get_str("action") == Some("seat-refresh")),
             "refusal before stopping writes no refresh row"
         );
+        detail.to_owned()
     }
 }
 
@@ -1133,4 +1184,148 @@ fn refresh_config_changes_after_checkpoint_keep_instructions_stale_even_after_co
         fixture.status()
     );
     assert_eq!(compact_receipts(&fixture), 1, "one compaction attempt");
+}
+
+const SECOND_ID: &str = "44444444-5555-4666-8777-888888888888";
+
+/// Only the refresh command sees this tmux. Its first screen read lies
+/// between the admission look and the locked stop. The swap is atomic and
+/// consumes its source, so later reads cannot perform it again.
+fn between_looks(fixture: &RefreshRig, record: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = crate::cli::shadowed_path();
+    let real = std::env::split_paths(&path)
+        .map(|p| p.join("tmux"))
+        .find(|p| p.is_file())
+        .expect("real tmux");
+    let dir = fixture.rig.scratch.join("between-looks");
+    fs::create_dir(&dir).expect("private tmux shim");
+    let shim = dir.join("tmux");
+    let script = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my $record = '__FILE__';
+if ((grep { $_ eq 'capture-pane' } @ARGV) && -e "$record.next") {
+    rename("$record.next", $record) or die 'change at first reading';
+    open(my $mark, '>', "$record.changed") or die 'mark change';
+    close($mark) or die 'finish marker';
+}
+exec '__REAL__', @ARGV or die 'tmux';
+"#;
+    fs::write(
+        &shim,
+        script
+            .replace("__FILE__", &record.display().to_string())
+            .replace("__REAL__", &real.display().to_string()),
+    )
+    .expect("tmux wrapper");
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("executable wrapper");
+    crate::warm::script(&shim);
+    PathBuf::from(format!("{}.changed", record.display()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Witness {
+    Same,
+    Other,
+    Unknown,
+    Unsettled,
+}
+
+fn live_witness(tag: &str, first: Witness, second: Witness) {
+    use Witness::{Other, Same, Unknown, Unsettled};
+    let fixture = RefreshRig::new(tag, "claude", "main");
+    fixture.stale();
+    let record = fixture
+        .rig
+        .scratch
+        .join("home-a/sessions")
+        .join(format!("{}.json", fixture.initial_pid));
+    let same = read(&record);
+    assert!(same.contains(CONVERSATION));
+    let other = same.replace(CONVERSATION, SECOND_ID);
+    let sibling = fixture
+        .transcript
+        .with_file_name(format!("{SECOND_ID}.jsonl"));
+    if [first, second].contains(&Other) {
+        fs::write(
+            &sibling,
+            read(&fixture.transcript).replace(CONVERSATION, SECOND_ID),
+        )
+        .expect("a full first user row under the unrelated id");
+    }
+    let bytes = |look| match look {
+        Same => same.as_str(),
+        Other | Unsettled => other.as_str(),
+        Unknown => "{}\n",
+    };
+    fs::write(&record, bytes(first)).expect("admission witness");
+    fs::write(record.with_extension("json.next"), bytes(second)).expect("next witness");
+    let changed = between_looks(&fixture, &record);
+    if first == Unknown && second == Same {
+        let (child, pid) = refresh_dispatch(&fixture, None, &[]);
+        assert!(
+            changed.is_file(),
+            "we really replaced the unreadable file before stop"
+        );
+        conclude(&fixture, child, pid, "human");
+        return;
+    }
+    let detail = fixture.refusal(None, &[], "seat");
+    let early = matches!(first, Other | Unsettled);
+    assert_eq!(
+        changed.is_file(),
+        !early,
+        "{first:?} then {second:?}: {detail}"
+    );
+    assert_eq!(read(&record), bytes(if early { first } else { second }));
+    match if early { first } else { second } {
+        Unknown => {
+            assert!(
+                detail.contains("could not check which conversation it works in"),
+                "{detail}"
+            );
+            assert!(
+                detail.contains("try again in a few seconds")
+                    && detail.contains("compact it by hand"),
+                "{detail}"
+            );
+        }
+        Other => assert!(
+            detail.contains(SECOND_ID) && detail.contains("no copy of the recorded one"),
+            "{detail}"
+        ),
+        Unsettled => assert!(detail.contains(SECOND_ID), "{detail}"),
+        Same => panic!("a known conversation should pass"),
+    }
+}
+
+#[test]
+fn refresh_keeps_the_first_proof_of_unrelated_work_even_if_the_witness_then_disappears() {
+    live_witness("rfother", Witness::Other, Witness::Unknown);
+}
+
+#[test]
+fn refresh_does_not_stop_a_claude_whose_witness_disappears_under_the_locks() {
+    live_witness("rflost", Witness::Same, Witness::Unknown);
+}
+
+#[test]
+fn refresh_refuses_an_unrelated_conversation_first_seen_at_the_locked_stop() {
+    live_witness("rfchanged", Witness::Same, Witness::Other);
+}
+
+#[test]
+fn refresh_cannot_stop_a_claude_that_never_proved_its_conversation() {
+    live_witness("rfunknown", Witness::Unknown, Witness::Unknown);
+}
+
+#[test]
+fn refresh_still_keeps_a_possible_copy_without_a_readable_origin_at_the_stop() {
+    live_witness("rfunclear", Witness::Same, Witness::Unsettled);
+}
+
+#[test]
+fn an_unreadable_first_look_may_recover_at_the_locked_stop() {
+    live_witness("rfrecovers", Witness::Unknown, Witness::Same);
 }
