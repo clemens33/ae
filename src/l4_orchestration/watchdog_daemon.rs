@@ -3360,10 +3360,11 @@ impl Cycle<'_> {
                     )
                     .map(|sweep| sweep.with_turn_running(harness.frame.is_busy())),
                 own_work: outstanding.of(Seat::new(self.session, &slot, agent)),
-                auto_in_flight: if crate::autoreseat::in_flight(
+                auto_in_flight: if crate::autoreseat::limit_in_flight(
                     &self.auto,
                     &events,
                     (self.session, &slot, agent),
+                    self.meta_agent,
                     now,
                 ) {
                     Some(crate::autoreseat::Trigger::Limit)

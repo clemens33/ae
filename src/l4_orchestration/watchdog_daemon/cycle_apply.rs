@@ -1616,7 +1616,7 @@ impl Cycle<'_> {
         unlatched: bool,
         now: i64,
     ) -> Option<crate::autoreseat::leg::HomeRead> {
-        if self.auto.switch == crate::autoreseat::Switch::Off || !unlatched {
+        if !self.auto.switch.explicitly_enabled() || !unlatched {
             return None;
         }
         let row = self.roster.iter().find(|entry| entry.slot == slot)?;
@@ -1637,7 +1637,7 @@ impl Cycle<'_> {
         now: i64,
     ) -> crate::autoreseat::Room {
         let observed = quota.last_observation.as_ref();
-        let on = self.auto.switch != crate::autoreseat::Switch::Off;
+        let on = self.auto.switch.explicitly_enabled();
         let auto = self.auto.seat_view(self.lead_pair, slot);
         match (on, self.roster.iter().find(|entry| entry.slot == slot)) {
             (true, Some(entry)) => match auto.headroom_at {
