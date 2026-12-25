@@ -1618,6 +1618,16 @@ pub fn run(
     effort_floor_rows(&global, local.as_deref(), &mut document);
     profile_successor_rows(&global, local.as_deref(), &mut document);
     orchestrator_wake_rows(root, &global, &mut document);
+    if let crate::autoupgrade::Policy::Invalid(why) = crate::orchestrator::idle::policy(&global) {
+        document.push(
+            Level::Warn,
+            "workspace.auto_restart_orchestrator",
+            &format!(
+                "automatic restart is off. Expected on or off, got {}",
+                why.escape_debug()
+            ),
+        );
+    }
     account_copy_rows(&global, &mut document);
     variant_rows(&facts.profiles, &mut document);
     append_autoupgrade_status(crate::shape::current(), &mut document);
