@@ -158,6 +158,10 @@ impl SeatRig {
 
     fn attempt_for(&self, trigger: &str, summary: &str) -> (Option<i32>, String, String) {
         let key = self.open_attempt(trigger, summary);
+        self.run_attempt(key)
+    }
+
+    fn run_attempt(&self, key: Timestamp) -> (Option<i32>, String, String) {
         self.attempt_command(key)
             .output()
             .map(|out| {
@@ -171,17 +175,28 @@ impl SeatRig {
     }
 
     fn open_attempt(&self, trigger: &str, summary: &str) -> Timestamp {
-        let key = Timestamp::from_epoch(Timestamp::now().epoch() - 1);
-        for (action, extra) in [
-            (trigger, format!(r#","summary":"{summary}""#)),
-            (ATTEMPT_ACTION, format!(r#","ref":"{key}""#)),
-        ] {
-            self.append(&format!(
-                r#"{{"ts":"{key}","actor":"watchdog","action":"{action}","target":"{}","target_slot":"main","target_session":"{}"{extra}}}"#,
-                self.name, self.rig.session,
-            ));
-        }
+        let key = self.open_episode(trigger, summary, 1);
+        self.append_attempt(key);
         key
+    }
+
+    /// The record that opens an episode, written as `age` seconds old.
+    fn open_episode(&self, trigger: &str, summary: &str, age: i64) -> Timestamp {
+        let key = Timestamp::from_epoch(Timestamp::now().epoch() - age);
+        self.append(&format!(
+            r#"{{"ts":"{key}","actor":"watchdog","action":"{trigger}","target":"{}","target_slot":"main","target_session":"{}","summary":"{summary}"}}"#,
+            self.name, self.rig.session,
+        ));
+        key
+    }
+
+    /// The attempt of the episode `key`, started one second ago.
+    fn append_attempt(&self, key: Timestamp) {
+        let started = Timestamp::from_epoch(Timestamp::now().epoch() - 1);
+        self.append(&format!(
+            r#"{{"ts":"{started}","actor":"watchdog","action":"{ATTEMPT_ACTION}","target":"{}","target_slot":"main","target_session":"{}","ref":"{key}"}}"#,
+            self.name, self.rig.session,
+        ));
     }
 
     fn attempt_command(&self, key: Timestamp) -> super::super::cli::Runner {
@@ -809,6 +824,10 @@ fn orchreseat_watchdog_skips_a_fresh_candidate_and_carries_the_main_conversation
     );
 
     await_carried_continuation(&seat);
+    let turn = continuation_turn(&seat);
+    for group in [OWNER_GROUP, AGENT_GROUP, OPENED_GROUP, RELAY_GROUP] {
+        assert_eq!(group_line(&turn, group), None, "nothing is open: {turn}");
+    }
     assert_eq!(rig.meta_row("profile.main"), "fake-claude-b");
     assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
     assert_ne!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
@@ -979,31 +998,11 @@ fn record_pending_owner_request(seat: &SeatRig) {
     );
 }
 
-#[test]
-fn orchreseat_holds_a_pending_owner_chat_request() {
-    let seat = SeatRig::new("orask", true, "fake-claude-b");
-    record_pending_owner_request(&seat);
-    seat.held("in flight");
-}
-
 fn record_relay_claim(seat: &SeatRig) {
     seat.append(&format!(
         r#"{{"ts":"{}","actor":"orchestrator","actor_slot":"main","actor_session":"{}","actor_session_id":"{SESSION}","actor_launch_id":"{CARRIED}","action":"relay-attempt","target":"project","target_slot":"main","target_session":"project","target_session_id":"{OTHER}","target_session_uuid":"{OTHER}","ref":"{RELAY}","relay_mode":"interim","summary":"Relay the owner's request"}}"#,
         Timestamp::now(), seat.rig.session,
     ));
-}
-
-#[test]
-fn orchreseat_holds_a_claimed_relay_without_a_result() {
-    let seat = SeatRig::new("orrelay", true, "fake-claude-b");
-    record_relay_claim(&seat);
-    assert_eq!(
-        ae::relay::claimed(&records(&seat.rig), RELAY, SESSION)
-            .expect("fixture relay claim")
-            .outcome,
-        None
-    );
-    seat.held("in flight");
 }
 
 #[test]
@@ -1060,40 +1059,6 @@ fn orchreseat_does_not_change_the_normal_main_seats_fresh_move() {
     assert_eq!(seat.rig.meta_row("profile.main"), "fake-opencode");
     assert!(seat.rig.tool_pid(&seat.rig.main_pane, "opencode").is_some());
     assert_eq!(seat.records(DONE_ACTION).len(), 1, "{}", seat.rig.events());
-}
-
-#[test]
-fn orchreseat_holds_an_owner_request_opened_by_its_main_seat() {
-    const OWNER: &str = "telegram:42";
-    let seat = SeatRig::new("orownreply", true, "fake-claude-b");
-    let asks = seat
-        .rig
-        .run(ae::cli::ASK, &[OWNER, "Please choose a direction."]);
-    assert_eq!(asks.0, Some(0), "{asks:?}");
-    let id = asks.1.trim();
-    assert!(
-        ae::requests::states(seat.rig.events().as_bytes())
-            .iter()
-            .any(|request| {
-                request.id == id.as_bytes()
-                    && request.from == ae::tracked::ORCHESTRATOR_DISPLAY.as_bytes()
-                    && request.to == OWNER.as_bytes()
-                    && request.status == ae::requests::Status::Pending
-            }),
-        "fixture opened a pending request to the owner: {}",
-        seat.rig.events()
-    );
-    assert!(
-        records(&seat.rig).iter().any(|event| {
-            event.action == "ask"
-                && event.reference.as_deref() == Some(id)
-                && event.actor_slot.value() == Some("main")
-                && event.actor_session_id.value() == Some(SESSION)
-                && event.actor_launch_id.value() == Some(CARRIED)
-        }),
-        "the opening binds the orchestrator's current launch"
-    );
-    seat.held("in flight");
 }
 
 #[test]
@@ -1229,6 +1194,571 @@ fn orchreseat_strict_resume_cannot_exec_a_fresh_tool_after_a_store_gap() {
             "{tag}: {stderr}"
         );
     }
+}
+
+// Slice moveowed, frozen. The orchestrator reaches a limit and nobody is there
+// to answer for it, so no open exchange holds an AUTOMATIC move:
+//
+// 1. no pending request holds it, in neither direction, and there is no waiting
+//    time. Everything stays open in the ledger; ae closes and repeats nothing;
+// 2. a relay without a result does not hold it either. Only a held admission
+//    lock, a send in progress, does. The hold is named with its age, counted from
+//    the record that opened the episode, as `time::age` words it;
+// 3. the continuation turn names every open id in the group that is true for it.
+//    Each group is one line: its head below, the ids in journal order separated
+//    by ", ", a full stop, and what to do. An empty group is left out;
+// 4. an unreadable journal still holds, with one owner notice;
+// 5. a move ordered by a person or by the seat itself keeps its own rule.
+//
+// What decides a group is `tracked::check_request_binding`: an EXTERNAL asker
+// (the owner's chats) is never bound to a launch, so its request stays
+// answerable. A request between the role and an agent is bound to both launches,
+// and the move replaces one. An ask the role sent to an owner's chat records no
+// target binding, so no answer is ever admitted under its id. A relay opens in
+// the TARGET's ledger as the owner's own ask and stays answerable: once it has
+// its result it is no open item of the orchestrator.
+const OWNER_GROUP: &str = "Owner requests to answer under the same id: ";
+const AGENT_GROUP: &str = "Agent requests you can no longer answer under their id: ";
+const OPENED_GROUP: &str = "Requests you opened whose answer can no longer arrive: ";
+const RELAY_GROUP: &str = "Relays with an unknown result: ";
+
+const TELEGRAM_ASK: &str = "ae-20260925T100002Z-0000a001";
+const ANSWERED_ASK: &str = "ae-20260925T100003Z-0000a002";
+const WORKER_ASK: &str = "ae-20260925T100004Z-0000a003";
+const WORKER_REVIEW: &str = "ae-20260925T100005Z-0000a004";
+const LIVE_ASK: &str = "ae-20260925T100006Z-0000a005";
+const GONE_REVIEW: &str = "ae-20260925T100007Z-0000a006";
+const INNER_ASK: &str = "ae-20260925T100008Z-0000a007";
+const DONE_RELAY: &str = "ae-20260925T100009Z-0000a008";
+const GONE: &str = "22222222-2222-4222-8222-222222222222";
+const WORKER_LAUNCH: &str = "33333333-3333-4333-8333-333333333333";
+const OWNER_CHAT: &str = "telegram:42";
+
+/// The words after `head` on its one line of `turn`, or `None` without it.
+fn group_line<'t>(turn: &'t str, head: &str) -> Option<&'t str> {
+    let mut lines = turn.lines().filter_map(|line| line.strip_prefix(head));
+    let found = lines.next();
+    assert_eq!(lines.next(), None, "one line for {head:?}: {turn}");
+    found
+}
+
+/// `turn` names exactly `ids` under `head`, and tells what to do with them.
+fn assert_group(turn: &str, head: &str, ids: &[&str], advice: &[&str]) {
+    let line = group_line(turn, head).unwrap_or_else(|| panic!("no {head:?} in: {turn}"));
+    let (named, rest) = line.split_once('.').expect("the ids end in a full stop");
+    assert_eq!(
+        named.split(", ").collect::<Vec<_>>(),
+        ids,
+        "{head:?}: {turn}"
+    );
+    let rest = rest.to_lowercase();
+    for words in advice {
+        assert!(rest.contains(words), "{head:?} lacks {words:?}: {turn}");
+    }
+}
+
+/// The whole text of the one continuation turn the daemon delivered.
+fn continuation_turn(seat: &SeatRig) -> String {
+    let sent = seat.records(ae::autoreseat::NOTICE_ACTION);
+    assert_eq!(sent.len(), 1, "one turn: {}", seat.rig.events());
+    let path = sent[0].body_file.as_deref().expect("the stored turn");
+    fs::read_to_string(path).expect("the stored turn is readable")
+}
+
+/// A seat whose resumed tool shows a pasted turn, so the daemon can prove it.
+fn continuing_seat(tag: &str) -> SeatRig {
+    let rig = Rig::new(tag);
+    pin_profile(&rig, "fake-claude-a", "claude-opus-5");
+    pin_profile(&rig, "fake-claude-b", "claude-opus-5");
+    show_carried_continuation_pastes(&rig);
+    SeatRig::with_rig(rig, true, "fake-claude-b")
+}
+
+/// The seat's half of an exchange, bound to its launch before the move.
+fn role_half(seat: &SeatRig, side: &str) -> String {
+    format!(
+        r#""{side}":"{}","{side}_slot":"main","{side}_session":"{}","{side}_session_id":"{SESSION}","{side}_launch_id":"{CARRIED}""#,
+        seat.name, seat.rig.session,
+    )
+}
+
+/// The half of the worker in the orchestrator's own session.
+fn worker_half(seat: &SeatRig, side: &str) -> String {
+    format!(
+        r#""{side}":"scout","{side}_slot":"spawned.0","{side}_session":"{}","{side}_session_id":"{SESSION}","{side}_launch_id":"{WORKER_LAUNCH}""#,
+        seat.rig.session,
+    )
+}
+
+/// The recipient's half in another session.
+fn peer_half(session: &str, uuid: &str) -> String {
+    format!(
+        r#""target":"worker","target_slot":"main","target_session":"{session}","target_session_id":"{uuid}","target_launch_id":"tok-{session}""#
+    )
+}
+
+fn open_exchange(seat: &SeatRig, action: &str, id: &str, actor: &str, target: &str) {
+    seat.append(&format!(
+        r#"{{"ts":"{}",{actor},"action":"{action}",{target},"ref":"{id}","summary":"Open exchange"}}"#,
+        Timestamp::now(),
+    ));
+    assert_pending(seat, id);
+}
+
+fn owner_asks(seat: &SeatRig, chat: &str, id: &str) {
+    let actor = format!(r#""actor":"{chat}""#);
+    open_exchange(seat, "ask", id, &actor, &role_half(seat, "target"));
+}
+
+fn worker_opens(seat: &SeatRig, action: &str, id: &str) {
+    open_exchange(
+        seat,
+        action,
+        id,
+        &worker_half(seat, "actor"),
+        &role_half(seat, "target"),
+    );
+}
+
+fn seat_opens(seat: &SeatRig, action: &str, id: &str, target: &str) {
+    open_exchange(seat, action, id, &role_half(seat, "actor"), target);
+}
+
+/// The session `live` that an open ask of the seat still reaches.
+fn live_peer(seat: &SeatRig) {
+    let dir = seat.rig.scratch.join("sessions/live");
+    fs::create_dir_all(&dir).expect("live peer directory");
+    fs::write(
+        dir.join("meta"),
+        format!("session=live\nsession_id={OTHER}\n"),
+    )
+    .expect("live peer metadata");
+}
+
+fn request_status(seat: &SeatRig, id: &str) -> Option<ae::requests::Status> {
+    ae::requests::states(seat.rig.events().as_bytes())
+        .into_iter()
+        .find(|request| request.id == id.as_bytes())
+        .map(|request| request.status)
+}
+
+fn assert_pending(seat: &SeatRig, id: &str) {
+    assert_eq!(
+        request_status(seat, id),
+        Some(ae::requests::Status::Pending),
+        "{id}: {}",
+        seat.rig.events()
+    );
+}
+
+/// The exchange `id` holds its opening and nothing else: not closed by ae, and
+/// not repeated.
+fn assert_only_opened(seat: &SeatRig, id: &str) {
+    let rows: Vec<String> = records(&seat.rig)
+        .into_iter()
+        .filter(|event| {
+            event.reference.as_deref() == Some(id)
+                && matches!(
+                    event.action.as_str(),
+                    "ask"
+                        | "review"
+                        | "accept"
+                        | "reply"
+                        | "cancel"
+                        | "relay-attempt"
+                        | "relay-result"
+                )
+        })
+        .map(|event| event.action)
+        .collect();
+    assert_eq!(rows.len(), 1, "{id} was touched: {rows:?}");
+}
+
+fn assert_carried(seat: &SeatRig) {
+    let rig = &seat.rig;
+    assert_eq!(seat.records(DONE_ACTION).len(), 1, "{}", rig.events());
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-b");
+    assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
+    assert_ne!(
+        rig.meta_row("launch_id.main"),
+        CARRIED,
+        "the move minted a new launch, so the bindings really changed"
+    );
+    assert_ne!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
+}
+
+/// The leg, its gate under the locks and its last read before the stop.
+#[test]
+fn moveowed_no_open_exchange_holds_an_automatic_move_and_ae_touches_none() {
+    for (tag, limit) in [("molimit", true), ("moheadroom", false)] {
+        let seat = SeatRig::new(tag, true, "fake-claude-b");
+        let rig = &seat.rig;
+        live_peer(&seat);
+        owner_asks(&seat, "console:local", OWNER_ASK);
+        worker_opens(&seat, "ask", WORKER_ASK);
+        seat_opens(&seat, "ask", LIVE_ASK, &peer_half("live", OTHER));
+        seat_opens(&seat, "review", INNER_ASK, &worker_half(&seat, "target"));
+        record_relay_claim(&seat);
+        assert_eq!(
+            ae::relay::claimed(&records(rig), RELAY, SESSION)
+                .expect("fixture relay claim")
+                .outcome,
+            None
+        );
+
+        let receipt = if limit {
+            quota(&rig.scratch.join("home-a"), 2);
+            rig.mark_limited(&rig.main_pane);
+            seat.attempt_for("limit", "usage limit")
+        } else {
+            seat.attempt()
+        };
+        assert_eq!(receipt.0, Some(0), "{tag}: {receipt:?}\n{}", rig.events());
+        assert_carried(&seat);
+        for id in [OWNER_ASK, WORKER_ASK, LIVE_ASK, INNER_ASK] {
+            assert_pending(&seat, id);
+            assert_only_opened(&seat, id);
+        }
+        assert_only_opened(&seat, RELAY);
+    }
+}
+
+/// The daemon judges the same rule before it opens an attempt, and its one
+/// continuation turn names what the moved seat finds open.
+#[test]
+fn moveowed_the_continuation_turn_names_every_open_id_in_its_true_group() {
+    let seat = continuing_seat("mogroups");
+    let rig = &seat.rig;
+    live_peer(&seat);
+    owner_asks(&seat, "console:local", OWNER_ASK);
+    worker_opens(&seat, "ask", WORKER_ASK);
+    owner_asks(&seat, OWNER_CHAT, TELEGRAM_ASK);
+    worker_opens(&seat, "review", WORKER_REVIEW);
+    seat_opens(&seat, "ask", LIVE_ASK, &peer_half("live", OTHER));
+    seat_opens(&seat, "review", GONE_REVIEW, &peer_half("gone", GONE));
+    seat_opens(&seat, "ask", INNER_ASK, &worker_half(&seat, "target"));
+    let asked = rig.run(ae::cli::ASK, &[OWNER_CHAT, "Please choose a direction."]);
+    assert_eq!(asked.0, Some(0), "{asked:?}");
+    let chat_ask = asked.1.trim().to_owned();
+    assert_pending(&seat, &chat_ask);
+    record_relay_claim(&seat);
+    // Closed before the move: neither may be named as open.
+    owner_asks(&seat, "console:local", ANSWERED_ASK);
+    seat.append(&format!(
+        r#"{{"ts":"{}",{},"action":"reply","target":"console:local","ref":"{ANSWERED_ASK}","summary":"Done"}}"#,
+        Timestamp::now(),
+        role_half(&seat, "actor"),
+    ));
+    assert_eq!(
+        request_status(&seat, ANSWERED_ASK),
+        Some(ae::requests::Status::Replied)
+    );
+    for (action, extra) in [
+        ("relay-attempt", r#""relay_mode":"interim""#),
+        ("relay-result", r#""outcome":"sent""#),
+    ] {
+        seat.append(&format!(
+            r#"{{"ts":"{}",{},"action":"{action}",{},"ref":"{DONE_RELAY}",{extra}}}"#,
+            Timestamp::now(),
+            role_half(&seat, "actor"),
+            peer_half("live", OTHER),
+        ));
+    }
+
+    await_carried_continuation(&seat);
+    assert_carried(&seat);
+    let turn = continuation_turn(&seat);
+    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK, TELEGRAM_ASK], &[]);
+    assert_group(
+        &turn,
+        AGENT_GROUP,
+        &[WORKER_ASK, WORKER_REVIEW],
+        &["plain message", "withdraw"],
+    );
+    assert_group(
+        &turn,
+        OPENED_GROUP,
+        &[LIVE_ASK, GONE_REVIEW, INNER_ASK, chat_ask.as_str()],
+        &["look at the target first", "only when you still need it"],
+    );
+    assert_group(
+        &turn,
+        RELAY_GROUP,
+        &[RELAY],
+        &["check at the target", "never repeat"],
+    );
+    for closed in [ANSWERED_ASK, DONE_RELAY] {
+        assert!(!turn.contains(closed), "{closed} is not open: {turn}");
+    }
+    let words = turn.to_lowercase();
+    for warning in ["read the ledger first", "already happened"] {
+        assert!(words.contains(warning), "missing {warning:?}: {turn}");
+    }
+    assert!(
+        !words.contains("send no request again"),
+        "it contradicts the advice for the requests it opened: {turn}"
+    );
+    for id in [
+        OWNER_ASK,
+        TELEGRAM_ASK,
+        WORKER_ASK,
+        WORKER_REVIEW,
+        LIVE_ASK,
+        GONE_REVIEW,
+        INNER_ASK,
+        chat_ask.as_str(),
+    ] {
+        assert_pending(&seat, id);
+        assert_only_opened(&seat, id);
+    }
+    assert_only_opened(&seat, RELAY);
+}
+
+/// The advice of the first two groups is true: the moved seat answers the owner
+/// under the same id, cannot answer the agent under its id, and that agent can
+/// withdraw its request itself.
+#[test]
+fn moveowed_the_moved_seat_answers_the_owner_once_and_the_agent_can_withdraw() {
+    let seat = continuing_seat("moanswer");
+    let rig = &seat.rig;
+    owner_asks(&seat, "console:local", OWNER_ASK);
+    worker_opens(&seat, "ask", WORKER_ASK);
+    await_carried_continuation(&seat);
+    assert_carried(&seat);
+    let turn = continuation_turn(&seat);
+    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK], &[]);
+    assert_group(&turn, AGENT_GROUP, &[WORKER_ASK], &["withdraw"]);
+    for empty in [OPENED_GROUP, RELAY_GROUP] {
+        assert_eq!(group_line(&turn, empty), None, "an empty group: {turn}");
+    }
+
+    let answered = rig.run(ae::cli::REPLY, &[OWNER_ASK, "The answer after the move."]);
+    assert_eq!(answered.0, Some(0), "{answered:?}");
+    assert_eq!(
+        request_status(&seat, OWNER_ASK),
+        Some(ae::requests::Status::Replied)
+    );
+    let replies = records(rig)
+        .into_iter()
+        .filter(|event| event.action == "reply" && event.reference.as_deref() == Some(OWNER_ASK))
+        .count();
+    assert_eq!(replies, 1, "{}", rig.events());
+
+    // The worker joins only now, so the daemon never judged its idle pane.
+    rig.seat_rows("spawned.0", "scout", "claude", "claude");
+    fs::write(
+        rig.dir.join("meta"),
+        format!("{}launch_id.spawned.0={WORKER_LAUNCH}\n", rig.meta()),
+    )
+    .expect("the worker's launch");
+    let worker = rig.new_pane("spawned.0", "scout");
+    let refused = rig.run(ae::cli::REPLY, &[WORKER_ASK, "Too late."]);
+    assert_ne!(refused.0, Some(0), "{refused:?}");
+    assert!(refused.2.contains("seat binding changed"), "{refused:?}");
+    assert_pending(&seat, WORKER_ASK);
+
+    let withdrawn = super::super::cli::ae()
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env("TMUX_PANE", &worker)
+        .env("AE_HOME", &rig.scratch)
+        .env_remove("AE_SENDER_OVERRIDE")
+        .arg(ae::cli::WITHDRAW)
+        .arg(&rig.dir)
+        .args([WORKER_ASK, "Answered by a plain message."])
+        .output()
+        .expect("the worker's withdraw runs");
+    assert!(withdrawn.status.success(), "{withdrawn:?}");
+    assert_eq!(
+        request_status(&seat, WORKER_ASK),
+        Some(ae::requests::Status::Cancelled)
+    );
+}
+
+/// Seconds since the episode opened: 6 minutes, with 55 s for a slow host.
+const HELD_FOR: i64 = 365;
+
+#[test]
+fn moveowed_a_send_in_progress_holds_and_names_the_hold_with_its_age() {
+    let seat = SeatRig::new("molockleg", true, "fake-claude-b");
+    let rig = &seat.rig;
+    quota(&rig.scratch.join("home-a"), 2);
+    rig.mark_limited(&rig.main_pane);
+    record_relay_claim(&seat);
+    let _sending = ae::store::open(&rig.dir)
+        .console_admission_now()
+        .expect("a send in progress owns the admission");
+    let key = seat.open_episode("limit", "usage limit", HELD_FOR);
+    seat.append_attempt(key);
+    let receipt = seat.run_attempt(key);
+    seat.assert_held(&receipt, "the chat is admitting a send");
+    seat.assert_reason(&[HELD_ACTION], "6m");
+    assert_only_opened(&seat, RELAY);
+}
+
+/// The owner's chat lines about the due move that ae did not make.
+fn not_moved_notices(seat: &SeatRig) -> Vec<String> {
+    records(&seat.rig)
+        .into_iter()
+        .filter(|event| {
+            event.action == "chat" && event.actor == "watchdog" && event.target.is_none()
+        })
+        .filter_map(|event| event.summary)
+        .filter(|summary| summary.contains("not moved"))
+        .collect()
+}
+
+#[test]
+fn moveowed_the_daemon_moves_as_soon_as_the_send_in_progress_ends() {
+    let seat = SeatRig::new("molockdog", true, "fake-claude-b");
+    let rig = &seat.rig;
+    record_relay_claim(&seat);
+    seat.open_episode(
+        "auto-reseat-headroom",
+        "headroom 96% weekly_all 7d",
+        HELD_FOR,
+    );
+    let sending = ae::store::open(&rig.dir)
+        .console_admission_now()
+        .expect("a send in progress owns the admission");
+    assert!(
+        watch_until(rig, || !not_moved_notices(&seat).is_empty()
+            || !seat.records(DONE_ACTION).is_empty()),
+        "{}\n{}",
+        rig.events(),
+        daemon_err(rig)
+    );
+    seat.assert_unmoved();
+    let notices = not_moved_notices(&seat);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    for part in ["the chat is admitting a send", "6m"] {
+        assert!(notices[0].contains(part), "missing {part:?}: {notices:?}");
+    }
+
+    drop(sending);
+    assert!(
+        watch_until(rig, || !seat.records(DONE_ACTION).is_empty()),
+        "the free lock did not release the move:\n{}\n{}",
+        rig.events(),
+        daemon_err(rig)
+    );
+    assert_carried(&seat);
+    assert_only_opened(&seat, RELAY);
+}
+
+#[test]
+fn moveowed_an_unreadable_journal_still_holds_the_leg() {
+    let seat = SeatRig::new("mobadleg", true, "fake-claude-b");
+    seat.append("not one event");
+    seat.held("journal line 1");
+}
+
+#[test]
+fn moveowed_an_unreadable_journal_is_told_once_with_a_command_that_works() {
+    let seat = SeatRig::new("mobaddog", true, "fake-claude-b");
+    let rig = &seat.rig;
+    seat.append("not one event");
+    owner_asks(&seat, "console:local", OWNER_ASK);
+    assert!(
+        watch_until(rig, || !not_moved_notices(&seat).is_empty()
+            || !seat.records(DONE_ACTION).is_empty()),
+        "{}\n{}",
+        rig.events(),
+        daemon_err(rig)
+    );
+    let restart = Instant::now();
+    assert!(watch_until(rig, || {
+        restart.elapsed() >= Duration::from_secs(4)
+    }));
+    seat.assert_unmoved();
+    let notices = not_moved_notices(&seat);
+    assert_eq!(notices.len(), 1, "one notice: {notices:?}");
+    assert!(notices[0].contains("journal line 1"), "{notices:?}");
+    let command = format!(
+        "ae reseat {} {} --using fake-claude-b",
+        rig.session, seat.name
+    );
+    assert!(notices[0].contains(&command), "{notices:?}");
+
+    // A person's move never asked the journal, and still does not.
+    let moved = super::super::cli::ae()
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env_remove("TMUX_PANE")
+        .env("AE_HOME", &rig.scratch)
+        .env("HOME", rig.scratch.join("home"))
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .args(command.split_ascii_whitespace().skip(1))
+        .output()
+        .expect("the printed command runs through ae");
+    assert!(moved.status.success(), "{moved:?}");
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-b");
+    assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
+    assert_pending(&seat, OWNER_ASK);
+}
+
+/// The seat's own request keeps the strict rule. Its pending requests are
+/// pinned by `orchself_spec` and `orphanask_leg_spec`; this is the relay.
+#[test]
+fn moveowed_the_seats_own_request_still_waits_for_a_relay_without_a_result() {
+    let seat = SeatRig::new("moself", true, "fake-claude-b");
+    let rig = &seat.rig;
+    configure_from(rig, "off", "fake-claude-a", "fake-claude");
+    let queued = rig.run_top(
+        &rig.main_pane,
+        &[
+            "reseat",
+            &rig.session,
+            seat.name,
+            "--using",
+            "fake-claude-b",
+        ],
+    );
+    assert_eq!(queued.0, Some(0), "{queued:?}");
+    record_relay_claim(&seat);
+    let (created, pane) = rig.tmux(&[
+        "new-window",
+        "-d",
+        "-t",
+        &rig.session,
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "sleep",
+        "180",
+    ]);
+    assert!(created, "{pane}");
+    let pane = pane.trim();
+    assert!(
+        rig.tmux(&["set-option", "-p", "-t", pane, "@ae_agent", "_watchdog"])
+            .0
+    );
+    let start = Instant::now();
+    assert!(watch_until_from(rig, Some(pane), || {
+        start.elapsed() >= Duration::from_secs(5)
+    }));
+    seat.assert_unmoved();
+    assert!(
+        rig.dir.join("reseat-request").is_file(),
+        "the request still waits: {}",
+        rig.events()
+    );
+
+    // The control: the same daemon and request move once the relay ended.
+    seat.append(&format!(
+        r#"{{"ts":"{}",{},"action":"relay-result",{},"ref":"{RELAY}","outcome":"sent"}}"#,
+        Timestamp::now(),
+        role_half(&seat, "actor"),
+        peer_half("project", OTHER),
+    ));
+    assert!(
+        watch_until_from(rig, Some(pane), || {
+            rig.meta_row("profile.main") == "fake-claude-b"
+                && seat.records("self-reseat-done").len() == 1
+        }),
+        "{}\n{}",
+        rig.events(),
+        daemon_err(rig)
+    );
+    assert_eq!(rig.meta_row("harness_session.main"), CARRIED);
 }
 
 #[path = "orchself_spec.rs"]
