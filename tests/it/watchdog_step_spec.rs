@@ -2828,14 +2828,14 @@ fn defaultlogin_the_notice_replaces_a_row_that_exists() {
     defaultlogin_allows(&seat, "defaultlogin-replaced", (old, rows[0]), 1);
 }
 
-/// A row that is keyed twice or that ae cannot read is repaired first: the notice says
-/// that and prints no row.
+/// A row that is keyed twice, even when the last one lists both logins, or that ae cannot
+/// read allows nothing and is repaired first: the notice says that and prints no row.
 #[test]
 fn defaultlogin_the_notice_asks_to_repair_a_broken_row() {
     for (tag, broken) in [
         (
             "defaultlogintwice",
-            "account_copy = login-a\naccount_copy = login-b",
+            "account_copy = login-a\naccount_copy = login-a, login-b",
         ),
         ("defaultloginbroken", "account_copy login-a, login-b"),
     ] {

@@ -623,6 +623,8 @@ fn defaultlogin_a_derived_profile_crosses_only_between_two_listed_clients() {
         (Some("login-a"), false),
         (Some("login-b"), false),
         (Some("login-a, login-c"), false),
+        // Keyed twice: no consent, although the last row lists both.
+        (Some("login-a\naccount_copy = login-a, login-b"), false),
         (Some("login-b, login-a"), true),
     ] {
         for profile in [TWIN, SIBLING] {
