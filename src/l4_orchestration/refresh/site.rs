@@ -103,6 +103,7 @@ pub(super) trait Site {
         exact: Exact<'_>,
         rest: &mut dyn FnMut() -> bool,
         last_word: &mut dyn FnMut() -> bool,
+        recorded: &mut dyn FnMut() -> bool,
     ) -> Answer<OneSeat> {
         let seat = self.seat();
         let one = One {
@@ -112,7 +113,8 @@ pub(super) trait Site {
             rest,
             last_word,
         };
-        crate::seatcompact_run::run_one(root, &seat.session, run, one, &mut std::io::sink())
+        let sink = &mut std::io::sink();
+        crate::seatcompact_run::run_one(root, &seat.session, run, one, recorded, sink)
     }
 
     /// The texts a start would hand the seat now.

@@ -3368,8 +3368,8 @@ What it does, in order:
    A resume that cannot find the conversation starts nothing.
 3. It asks the seat to save its state (reply and memo, as `ae compact` does), waits about a minute at most
    for the end of that turn, and compacts it. A seat that is not idle by then is not compacted.
-4. It waits for the tool's own compaction record in the conversation file. Only then does ae record
-   the seat's instructions as current.
+4. It waits until the seat is idle again, at most two minutes longer once the tool's own compaction
+   record is in the conversation file. Only with both does ae record the seat's instructions as current.
 
 **Refused.** The one line `ae refresh: refused (<category>): <why>` with exit 1 means that nothing was
 stopped or changed.
@@ -3378,7 +3378,7 @@ stopped or changed.
 |---|---|
 | `caller` | the command runs in a seat that may not run it, or its caller cannot be proved |
 | `uuid` | `--expect-uuid` is missing for the orchestrator, or is not the session's uuid |
-| `seat` | no such session or seat, no running tool in its pane, or the orchestrator's own seat |
+| `seat` | no such session or seat, no running tool in its pane, the orchestrator's own seat, or a Claude Code seat that ae cannot prove to work in its recorded conversation |
 | `compact-lock`, `turn-lock` | another refresh or `ae compact` runs; the watchdog hands the seat an update |
 | `watchdog` | the running watchdog does not take the turn lock (restart it), the session's helpers belong to another ae (run `ae upgrade`), ae cannot prove which process it is, or one starts right now |
 | `no-conversation`, `overflow`, `proof`, `current` | no conversation to resume; too many texts reached it, so it needs a fresh conversation; the proof is damaged or of another start; nothing to do |
@@ -3394,7 +3394,10 @@ case. Each step has a `seat-refresh` row in the session's journal (`ae brief`, `
 row is named in the report, and the next run names a run that ended without a result.
 `ae refresh: refreshed, but the journal is incomplete`, also with exit 1, means that the seat is current
 and only its last row is missing: do not run the command again. The last line of a refresh also says
-when the seat's spend policy, which a worker reads through a pointer, is not verified.
+when the seat's spend policy, which a worker reads through a pointer, is not verified. `not-idle` with a
+new compaction record means that the tool recorded a compaction, but ae did not see the seat at rest.
+`not-ready` can name the account question that Claude Code asks at a start. Answer it in the pane, then
+repeat the refresh: ae follows a copy that it can prove, and refuses otherwise.
 
 ## `ae reseat <session> <agent> --using <profile[@client]> [--stop-unknown]`
 

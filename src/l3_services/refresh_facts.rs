@@ -851,6 +851,11 @@ impl Baseline {
         })
     }
 
+    /// Whether [`Self::compacted`] still reads as far as `now`.
+    pub(crate) fn reads_to(&self, now: &Self) -> bool {
+        now.offset.saturating_sub(self.offset) <= APPENDED
+    }
+
     /// Whether the file, which must now be found at `path`, got a row since
     /// that proves a compaction of conversation `id`.
     ///

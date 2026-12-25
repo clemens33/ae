@@ -1975,6 +1975,14 @@ fn stop_running_tool(
         writeln!(err, "Error: '{who}' works in conversation {late}. {next}")?;
         return Ok(Stop::Refused(CauseClass::Other));
     }
+    // A refresh can wait: it ends no Claude whose conversation ae did not prove.
+    if policy == StopPolicy::Idle
+        && tool.names_its_conversation()
+        && let Some(why) = works.unproven()
+    {
+        writeln!(err, "Error: '{who}' was not stopped: {why}.")?;
+        return Ok(Stop::Refused(CauseClass::Other));
+    }
     if let Verdict::Other(id) = works {
         let next = if parsed.ended.borrow().choice.is_some() {
             "which no record names after this move"
