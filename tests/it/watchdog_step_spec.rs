@@ -1823,3 +1823,348 @@ fn limitseen_a_failed_limit_write_survives_a_watchdog_restart() {
     seat.assert_untyped();
     let _ = daemon.stop();
 }
+
+// secondmove, frozen acceptance: a seat that a completed move brought here, whose
+// `alert-cleared` nobody wrote because the watchdog was down, reaches its next
+// limit. The journal of that first move is the setup; every later row is the
+// product's own.
+
+/// The start that the first limit named: gone since the move.
+const SECONDMOVE_OLD_START: &str = "main:44444444-4444-4444-8444-444444444444:4242";
+/// Real 2.1.296 limit furniture: a limit drawn as a row over an empty box.
+const SECONDMOVE_ROW_FRAME: &str =
+    include_str!("../fixtures/harness-state/claude-limit-2.1.296-180x50.txt");
+
+/// A login whose reading of `fetched` shows 2 percent.
+fn secondmove_login(rig: &Rig, login: &str, fetched: i64) {
+    let home = rig.scratch.join(login);
+    fs::create_dir_all(&home).expect("a login");
+    let resets = ae::time::Timestamp::from_epoch(fetched + 86_400);
+    fs::write(
+        home.join(".claude.json"),
+        format!(
+            r#"{{"cachedUsageUtilization":{{"fetchedAtMs":{},"utilization":{{"limits":[{{"kind":"weekly_all","group":"weekly_all","percent":2,"resets_at":"{resets}","scope":null}}]}}}}}}"#,
+            fetched * 1_000,
+        ),
+    )
+    .expect("a login reading");
+}
+
+/// A seat on login a that left login b on a limit, at the drawn December menu.
+/// Login b was read before that move only, so it is still at its limit. `third`
+/// declares login c, with room, after b.
+fn secondmove_seat(tag: &str, orchestrator: bool, third: bool) -> LimitSeat {
+    let mut seat = limitseen_seat(
+        tag,
+        "auto_reseat = all\nauto_reseat_at = 95\nauto_reseat_grace_secs = 0",
+    );
+    let rig = &seat.rig;
+    let now = ae::time::Timestamp::now().epoch();
+    secondmove_login(rig, "home-b", now - 600);
+    let config = rig.scratch.join("config");
+    let mut text = String::new();
+    for line in fs::read_to_string(&config).expect("the route").lines() {
+        // The unpinned profile is no candidate of this test.
+        if line.starts_with("fake-claude = ") {
+            continue;
+        }
+        text.push_str(line);
+        if third && line == "fake-claude-a = fake-claude-b" {
+            text.push_str(", fake-claude-c");
+        }
+        text.push('\n');
+        if third && line.starts_with("fake-claude-b = ") {
+            text.push_str(
+                &line
+                    .replace("fake-claude-b", "fake-claude-c")
+                    .replace("home-b", "home-c"),
+            );
+            text.push('\n');
+        }
+    }
+    fs::write(&config, text).expect("the three logins");
+    if third {
+        secondmove_login(rig, "home-c", now);
+        let carried = seat.carried.to_str().expect("plain fixture path");
+        seat.carried = carried.replace("home-b", "home-c").into();
+    }
+    if !orchestrator {
+        let mut meta = String::new();
+        for line in rig.meta().lines() {
+            if !["meta_agent=", "local_config=", "sweep_sec="]
+                .iter()
+                .any(|key| line.starts_with(key))
+            {
+                meta.push_str(line);
+                meta.push('\n');
+            }
+        }
+        fs::write(rig.dir.join("meta"), meta).expect("an ordinary main seat");
+    }
+    seat
+}
+
+/// The words the product journals for a limit whose notice is `cell`.
+fn secondmove_words(cell: &str) -> String {
+    format!(
+        "{} — waits for a reset or a re-login: {cell}",
+        ae::events::LIMIT_USAGE
+    )
+}
+
+/// The journal of the first move, off login b, with no release: its limit
+/// quoted `cell`.
+fn secondmove_first_move(seat: &LimitSeat, cell: &str) {
+    use std::io::Write as _;
+
+    let now = ae::time::Timestamp::now().epoch();
+    let stamp = |ago: i64| ae::time::Timestamp::from_epoch(now - ago).to_string();
+    let key = stamp(900);
+    let mut journal = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(seat.rig.dir.join("events.jsonl"))
+        .expect("the journal");
+    for (ago, action, reference, summary) in [
+        (
+            900,
+            "limit",
+            SECONDMOVE_OLD_START,
+            secondmove_words(cell).as_str(),
+        ),
+        (
+            890,
+            ae::autoreseat::ATTEMPT_ACTION,
+            key.as_str(),
+            "to fake-claude-a",
+        ),
+        (
+            300,
+            ae::autoreseat::DONE_ACTION,
+            "fake-claude-b",
+            "to fake-claude-a, carried",
+        ),
+    ] {
+        writeln!(
+            journal,
+            r#"{{"ts":"{}","actor":"watchdog","action":"{action}","target":"orchestrator","ref":"{reference}","summary":"{summary}"}}"#,
+            stamp(ago)
+        )
+        .expect("a journal row");
+    }
+    assert_eq!(seat.limits().len(), 1, "SETUP: {}", seat.rig.events());
+    assert_eq!(seat.rows(ae::autoreseat::DONE_ACTION).len(), 1);
+}
+
+/// The notice that the seat's pane shows now.
+fn secondmove_cell(seat: &LimitSeat) -> String {
+    let frame = seat.rig.capture(&seat.rig.main_pane);
+    ae::watchdog::limit_notice(&frame, "claude").expect("SETUP: a drawn limit")
+}
+
+/// The `ref` of a row, an empty one read as none.
+fn secondmove_ref(row: &ae::events::Event) -> Option<&str> {
+    row.reference.as_deref().filter(|value| !value.is_empty())
+}
+
+/// The second limit, whole: the row names the live start, the next cycle starts
+/// a second move under that row's own key, and login b is passed over.
+fn secondmove_moves_again(seat: &LimitSeat, channel: &str) {
+    let rig = &seat.rig;
+    let mut daemon = Daemon::start_at(rig, channel, &seat.home);
+    let mut steps = Stepper::new(&rig.sock, channel);
+    steps.ready();
+    let limits = seat.limits();
+    let [_, limit] = limits.as_slice() else {
+        panic!("the first cycle writes the second limit: {}", seat.said());
+    };
+    let live = format!("main:{LIMITSEEN_CONVERSATION}:{}", seat.pid);
+    assert_eq!(secondmove_ref(limit), Some(live.as_str()), "{limit:?}");
+
+    steps.step();
+    let attempts = seat.rows(ae::autoreseat::ATTEMPT_ACTION);
+    let [_, attempt] = attempts.as_slice() else {
+        panic!("the next cycle starts the second move: {}", seat.said());
+    };
+    assert_eq!(
+        attempt.reference.as_deref(),
+        Some(limit.ts.to_string().as_str()),
+        "the second move belongs to the second limit"
+    );
+    let moved = steps.step_until(|| seat.rows(ae::autoreseat::DONE_ACTION).len() == 2);
+    assert!(moved.is_some(), "no second move: {}", seat.said());
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-c");
+    assert_eq!(rig.meta_row("harness_session.main"), LIMITSEEN_CONVERSATION);
+    assert_eq!(
+        fs::read_to_string(&seat.carried).expect("the carried transcript"),
+        LIMITSEEN_FACT,
+        "the same conversation goes on"
+    );
+    assert_eq!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(), 2);
+    let _ = daemon.stop();
+}
+
+/// S1 and S2: the menu is drawn live, so it names the start although its text is
+/// exactly the one that the first limit quoted.
+#[test]
+fn secondmove_an_ordinary_seat_moves_again_from_the_same_menu_after_a_done() {
+    let seat = secondmove_seat("secondmoveord", false, true);
+    secondmove_first_move(&seat, &secondmove_cell(&seat));
+    secondmove_moves_again(&seat, "secondmove-ord");
+}
+
+/// Ruling 5: the orchestrator follows the same rule.
+#[test]
+fn secondmove_the_orchestrator_moves_again_from_the_same_menu_after_a_done() {
+    let seat = secondmove_seat("secondmoveorch", true, true);
+    secondmove_first_move(&seat, &secondmove_cell(&seat));
+    secondmove_moves_again(&seat, "secondmove-orch");
+}
+
+/// Draw the limit as a row, no menu, in the running limited tool.
+fn secondmove_draw_row(seat: &LimitSeat) {
+    let rig = &seat.rig;
+    // Without the vendor's own armed resume, which would hold any move.
+    let mut frame = String::new();
+    for row in SECONDMOVE_ROW_FRAME.lines().filter(|row| {
+        !row.contains("Usage limit reached") && !row.contains("Continuing automatically")
+    }) {
+        frame.push_str(row);
+        frame.push('\n');
+    }
+    let clear = rig.scratch.join("limitstop-clear");
+    fs::write(&clear, "").expect("close the menu");
+    wait_dialog_claude_frame(rig, &rig.main_pane, "Usage restored");
+    fs::write(rig.scratch.join("limitstop-frame.txt"), frame).expect("the row frame");
+    fs::remove_file(&clear).expect("draw the row");
+    wait_dialog_claude_frame(rig, &rig.main_pane, "bypass permissions on");
+    let drawn = rig.capture(&rig.main_pane);
+    assert!(!ae::watchdog::limit_menu_idle(&drawn, "claude"), "{drawn}");
+    assert_eq!(
+        ae::watchdog::limit_standing(&drawn, "claude"),
+        ae::watchdog::LimitStanding::Stands,
+        "SETUP: nothing but the start decides whether this seat may move:\n{drawn}"
+    );
+}
+
+/// S2: the resumed tool draws the old row again. A fresh watchdog books it, but
+/// it names no start, and no second move starts.
+#[test]
+fn secondmove_the_old_limit_row_drawn_again_starts_no_second_move() {
+    let seat = secondmove_seat("secondmoveold", false, true);
+    secondmove_draw_row(&seat);
+    secondmove_first_move(&seat, &secondmove_cell(&seat));
+    let rig = &seat.rig;
+    let mut daemon = Daemon::start_at(rig, "secondmove-old", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "secondmove-old");
+    steps.ready();
+    steps.steps(3);
+    let limits = seat.limits();
+    let [old, again] = limits.as_slice() else {
+        panic!("one row for the redrawn limit: {}", seat.said());
+    };
+    assert_eq!(old.summary, again.summary, "SETUP: the same text");
+    assert_eq!(secondmove_ref(again), None, "{again:?}");
+    assert_eq!(
+        seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(),
+        1,
+        "{}",
+        seat.said()
+    );
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-a");
+    assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
+    let _ = daemon.stop();
+}
+
+/// The other side of S2, on the very same frame: a row whose text differs from
+/// the seat's newest one names the start, and the seat moves again.
+#[test]
+fn secondmove_another_limit_row_after_a_done_moves_the_seat_again() {
+    let seat = secondmove_seat("secondmovenew", false, true);
+    secondmove_draw_row(&seat);
+    secondmove_first_move(
+        &seat,
+        "You've hit your weekly limit · resets Dec 24 at 3am (Europe/Vienna)",
+    );
+    secondmove_moves_again(&seat, "secondmove-new");
+}
+
+/// Ruling 4 for an ordinary seat: login b is still at its limit and nothing else
+/// is declared, so the second limit is refused once and nothing moves.
+#[test]
+fn secondmove_an_ordinary_seat_with_no_usable_profile_is_refused_once() {
+    let seat = secondmove_seat("secondmovenone", false, false);
+    secondmove_first_move(&seat, &secondmove_cell(&seat));
+    let rig = &seat.rig;
+    let mut daemon = Daemon::start_at(rig, "secondmove-none", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "secondmove-none");
+    steps.ready();
+    steps.steps(3);
+    let limits = seat.limits();
+    let [_, limit] = limits.as_slice() else {
+        panic!("one second limit: {}", seat.said());
+    };
+    let refusals = seat.rows(ae::autoreseat::REFUSED_ACTION);
+    let [refused] = refusals.as_slice() else {
+        panic!("one refusal: {}", seat.said());
+    };
+    assert_eq!(
+        refused.reference.as_deref(),
+        Some(limit.ts.to_string().as_str())
+    );
+    assert!(
+        refused
+            .summary
+            .as_deref()
+            .is_some_and(|text| text.contains("no usable candidate: fake-claude-b")),
+        "{refused:?}"
+    );
+    assert_eq!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(), 1);
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-a");
+    assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
+    let _ = daemon.stop();
+}
+
+/// Ruling 4 for the orchestrator: the move is held, no attempt is spent, and the
+/// owner reads one notice for the second limit, across a watchdog restart too.
+#[test]
+fn secondmove_the_orchestrator_with_no_usable_profile_tells_the_owner_once() {
+    let seat = secondmove_seat("secondmovestay", true, false);
+    secondmove_first_move(&seat, &secondmove_cell(&seat));
+    let rig = &seat.rig;
+    let notices = || {
+        dialog_rows(rig, "chat")
+            .into_iter()
+            .filter(|row| {
+                row.summary
+                    .as_deref()
+                    .is_some_and(|text| text.contains("orchestrator stays"))
+            })
+            .collect::<Vec<_>>()
+    };
+    for channel in ["secondmove-stay-1", "secondmove-stay-2"] {
+        let mut daemon = Daemon::start_at(rig, channel, &seat.home);
+        let mut steps = Stepper::new(&rig.sock, channel);
+        steps.ready();
+        steps.steps(3);
+        let limits = seat.limits();
+        let [_, limit] = limits.as_slice() else {
+            panic!("{channel}: one second limit: {}", seat.said());
+        };
+        let told = notices();
+        let [notice] = told.as_slice() else {
+            panic!("{channel}: one owner notice: {}", seat.said());
+        };
+        assert_eq!(
+            notice.reference.as_deref(),
+            Some(limit.ts.to_string().as_str()),
+            "{channel}: it belongs to the second limit"
+        );
+        let _ = daemon.stop();
+    }
+    assert_eq!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(), 1);
+    assert!(seat.rows(ae::autoreseat::REFUSED_ACTION).is_empty());
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-a");
+    assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
+    seat.assert_untyped();
+}
