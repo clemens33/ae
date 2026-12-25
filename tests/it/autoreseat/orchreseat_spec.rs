@@ -1205,9 +1205,9 @@ fn orchreseat_strict_resume_cannot_exec_a_fresh_tool_after_a_store_gap() {
 //    lock, a send in progress, does. The hold is named with its age, counted from
 //    the record that opened the episode, as `time::age` words it;
 // 3. the continuation turn names every open id in the group that is true for it.
-//    Each group is one line: its head below, the ids in journal order, and what
-//    to do. An empty group is left out. Only the heads, the ids and their order
-//    are fixed; the advice is judged by what it asks for, not by its phrasing;
+//    Each group is one line: its head, the ids in journal order and its advice.
+//    An empty group is left out. Two warnings stand for every act. The heads,
+//    the advice and the warnings are fixed word for word below;
 // 4. an unreadable journal still holds, with one owner notice;
 // 5. a move ordered by a person or by the seat itself keeps its own rule.
 //
@@ -1222,6 +1222,15 @@ const OWNER_GROUP: &str = "Owner requests to answer under the same id: ";
 const AGENT_GROUP: &str = "Agent requests you can no longer answer under their id: ";
 const OPENED_GROUP: &str = "Requests you opened whose answer can no longer arrive: ";
 const RELAY_GROUP: &str = "Relays with an unknown result: ";
+
+const OWNER_ADVICE: &str = "Answer each one under its id.";
+const AGENT_ADVICE: &str = "Send the answer as a plain message; the asker withdraws the request.";
+const OPENED_ADVICE: &str =
+    "Look at the target first; ask again only if you still need the answer.";
+const RELAY_ADVICE: &str = "Check at the target; never repeat one blindly.";
+const LEDGER_WARNING: &str = "Read the ledger first (requests inbox, requests mine).";
+const ACT_WARNING: &str =
+    "Before you do an act, check at its destination whether it already happened.";
 
 const TELEGRAM_ASK: &str = "ae-20260925T100002Z-0000a001";
 const ANSWERED_ASK: &str = "ae-20260925T100003Z-0000a002";
@@ -1243,62 +1252,26 @@ fn group_line<'t>(turn: &'t str, head: &str) -> Option<&'t str> {
     found
 }
 
-/// Words that turn the verb after them around, in the same clause.
-const TURNS: &[&str] = &[
-    "not", "never", "no", "cannot", "without", "skip", "before", "until", "unless",
-];
-
-/// Whether one sentence of `text` holds a word of each set in `about` and, in
-/// one of its clauses, a verb of `verbs` that is asked for (`asked`) or ruled
-/// out. Two turns cancel out: "never act without checking" asks for the check.
-/// Words count by their beginning, so "check" covers "checking".
-fn says(text: &str, asked: bool, verbs: &[&str], about: &[&[&str]]) -> bool {
-    let begins = |word: &str, any: &[&str]| any.iter().any(|start| word.starts_with(start));
-    let text = text.to_lowercase().replace("n't", " not");
-    text.split(['.', '!', ';', '\n']).any(|sentence| {
-        let words = |part: &str| -> Vec<String> {
-            part.split(|c: char| !c.is_alphanumeric())
-                .filter(|word| !word.is_empty())
-                .map(str::to_owned)
-                .collect()
-        };
-        let all = words(sentence);
-        about
-            .iter()
-            .all(|any| all.iter().any(|word| begins(word, any)))
-            && sentence.split([',', ':', '(', ')', '—']).any(|clause| {
-                let mut plain = true;
-                words(clause).iter().any(|word| {
-                    if begins(word, verbs) {
-                        return plain == asked;
-                    }
-                    plain ^= TURNS.contains(&word.as_str());
-                    false
-                })
-            })
-    })
-}
-
-const CHECK: &[&str] = &["check", "look", "verify", "confirm", "read"];
-const TARGET: &[&str] = &["target", "destination", "recipient"];
-
-fn asks_to_read_the_ledger_first(text: &str) -> bool {
-    says(text, true, CHECK, &[&["ledger"], &["first", "before"]])
-}
-
-fn asks_to_check_for_a_past_act(text: &str) -> bool {
-    says(text, true, CHECK, &[&["already"]])
-}
-
-/// `turn` names exactly `ids`, in this order, on the line of `head`: the advice.
-fn assert_group<'t>(turn: &'t str, head: &str, ids: &[&str]) -> &'t str {
+/// The line of `head` in `turn` names exactly `ids`, in this order, and ends
+/// with `advice`.
+fn assert_group(turn: &str, head: &str, ids: &[&str], advice: &str) {
     let line = group_line(turn, head).unwrap_or_else(|| panic!("no {head:?} in: {turn}"));
-    let named: Vec<&str> = line
+    let named = line
+        .strip_suffix(advice)
+        .unwrap_or_else(|| panic!("{head:?} does not end with {advice:?}: {turn}"));
+    let named: Vec<&str> = named
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .filter(|word| word.starts_with("ae-2"))
+        .filter(|word| !word.is_empty())
         .collect();
     assert_eq!(named, ids, "{head:?}: {turn}");
-    line
+}
+
+/// Each warning stands once in `turn`, the ledger before the act.
+fn assert_warnings(turn: &str) {
+    for warning in [LEDGER_WARNING, ACT_WARNING] {
+        assert_eq!(turn.matches(warning).count(), 1, "{warning:?}: {turn}");
+    }
+    assert!(turn.find(LEDGER_WARNING) < turn.find(ACT_WARNING), "{turn}");
 }
 
 /// What each finished bracketed paste in `input` gives the tool to read: its own
@@ -1336,46 +1309,6 @@ fn continuation_turn(seat: &SeatRig) -> String {
     turns.retain(|text| text.trim_end() == stored.trim_end());
     assert_eq!(turns.len(), 1, "sent: {stored}\nreceived: {input:?}");
     turns.remove(0)
-}
-
-/// The checks above bite: this judges them, not the product.
-#[test]
-fn moveowed_the_receipt_checks_refuse_a_cut_paste_and_a_reversed_warning() {
-    let scratch = super::super::cli::OwnedScratch::root("rl", "mochecks").keep();
-    fs::create_dir_all(scratch.join("messages")).expect("message directory");
-    let turn = format!("⟦ae:msg from watchdog⟧\nGo on.\n{OWNER_GROUP}{OWNER_ASK}.");
-    fs::write(scratch.join("messages/a.txt"), &turn).expect("stored turn");
-    let whole = format!("\x1b[200~{}\x1b[201~\r", turn.replace('\n', "\r"));
-    let pointer = "\x1b[200~⟦ae:msg from watchdog⟧[-] LONG BODY 9000 B in your session dir: messages/a.txt — read it first ⟧-⟧\x1b[201~\r";
-    for good in [whole.as_str(), pointer] {
-        assert_eq!(pasted_texts(good, &scratch), [turn.as_str()], "{good:?}");
-    }
-    let unfinished = whole.replace("\x1b[201~", "");
-    assert!(pasted_texts(&unfinished, &scratch).is_empty());
-    let cut = whole.replace(OWNER_ASK, "");
-    assert_ne!(pasted_texts(&cut, &scratch), [turn.as_str()]);
-    fs::remove_dir_all(&scratch).expect("own scratch removed");
-
-    for good in [
-        "Check whether an act already happened before you do it.",
-        "Never repeat an act without checking that it has not already happened.",
-        "Before you act, verify that it was not already done.",
-    ] {
-        assert!(asks_to_check_for_a_past_act(good), "{good}");
-    }
-    for bad in [
-        "Skip the check whether an act already happened.",
-        "Do not check whether an act already happened.",
-        "You don't need to check whether it already happened.",
-        "Act without checking whether it already happened.",
-        "An act may have already happened.",
-    ] {
-        assert!(!asks_to_check_for_a_past_act(bad), "{bad}");
-    }
-    assert!(asks_to_read_the_ledger_first("Read the ledger first."));
-    assert!(!asks_to_read_the_ledger_first(
-        "Do not read the ledger first."
-    ));
 }
 
 /// A seat whose resumed tool shows a pasted turn, so the daemon can prove it.
@@ -1536,43 +1469,6 @@ fn moveowed_no_open_exchange_holds_an_automatic_move_and_ae_touches_none() {
     }
 }
 
-/// An agent's request gets its answer as a message, and its asker withdraws it.
-fn assert_agent_advice(line: &str) {
-    let send = ["send", "answer", "reply", "tell", "write"];
-    assert!(says(line, true, &send, &[&["message"]]), "{line}");
-    assert!(says(line, true, &["withdraw"], &[]), "{line}");
-}
-
-/// The target may have acted already, and only an open need is asked again.
-fn assert_opened_advice(line: &str) {
-    assert!(says(line, true, CHECK, &[TARGET]), "{line}");
-    let words = line.to_lowercase();
-    assert!(
-        ["again", "repeat"].iter().any(|word| words.contains(word)) && words.contains("need"),
-        "ask again only when it is still needed: {line}"
-    );
-}
-
-fn assert_relay_advice(line: &str) {
-    assert!(says(line, true, CHECK, &[TARGET]), "{line}");
-    assert!(
-        says(line, false, &["repeat", "send", "resend"], &[]),
-        "no blind repeat: {line}"
-    );
-}
-
-/// The two warnings stand for every act, so a group's own advice is not one.
-fn assert_general_warnings(turn: &str) {
-    let heads = [OWNER_GROUP, AGENT_GROUP, OPENED_GROUP, RELAY_GROUP];
-    let general: Vec<&str> = turn
-        .lines()
-        .filter(|line| !heads.iter().any(|head| line.starts_with(head)))
-        .collect();
-    let general = general.join("\n");
-    assert!(asks_to_read_the_ledger_first(&general), "{turn}");
-    assert!(asks_to_check_for_a_past_act(&general), "{turn}");
-}
-
 /// The daemon judges the same rule before it opens an attempt, and its one
 /// continuation turn names what the moved seat finds open.
 #[test]
@@ -1618,22 +1514,20 @@ fn moveowed_the_continuation_turn_names_every_open_id_in_its_true_group() {
     await_carried_continuation(&seat);
     assert_carried(&seat);
     let turn = continuation_turn(&seat);
-    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK, TELEGRAM_ASK]);
-    assert_agent_advice(assert_group(
+    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK, TELEGRAM_ASK], OWNER_ADVICE);
+    assert_group(
         &turn,
         AGENT_GROUP,
         &[WORKER_ASK, WORKER_REVIEW],
-    ));
-    assert_opened_advice(assert_group(
-        &turn,
-        OPENED_GROUP,
-        &[LIVE_ASK, GONE_REVIEW, INNER_ASK, chat_ask.as_str()],
-    ));
-    assert_relay_advice(assert_group(&turn, RELAY_GROUP, &[RELAY]));
+        AGENT_ADVICE,
+    );
+    let opened = [LIVE_ASK, GONE_REVIEW, INNER_ASK, chat_ask.as_str()];
+    assert_group(&turn, OPENED_GROUP, &opened, OPENED_ADVICE);
+    assert_group(&turn, RELAY_GROUP, &[RELAY], RELAY_ADVICE);
     for closed in [ANSWERED_ASK, DONE_RELAY] {
         assert!(!turn.contains(closed), "{closed} is not open: {turn}");
     }
-    assert_general_warnings(&turn);
+    assert_warnings(&turn);
     assert!(
         !turn.to_lowercase().contains("send no request again"),
         "it contradicts the advice for the requests it opened: {turn}"
@@ -1666,8 +1560,9 @@ fn moveowed_the_moved_seat_answers_the_owner_once_and_the_agent_can_withdraw() {
     await_carried_continuation(&seat);
     assert_carried(&seat);
     let turn = continuation_turn(&seat);
-    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK]);
-    assert_agent_advice(assert_group(&turn, AGENT_GROUP, &[WORKER_ASK]));
+    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK], OWNER_ADVICE);
+    assert_group(&turn, AGENT_GROUP, &[WORKER_ASK], AGENT_ADVICE);
+    assert_warnings(&turn);
     for empty in [OPENED_GROUP, RELAY_GROUP] {
         assert_eq!(group_line(&turn, empty), None, "an empty group: {turn}");
     }
