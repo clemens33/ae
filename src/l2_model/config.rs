@@ -5300,7 +5300,7 @@ pub(crate) mod tests {
         let marker = "Begin every reply about one topic with that topic's `#<slug>`";
         assert!(blocks.lines().any(|line| line.contains(marker)));
         assert!(!blocks.contains("#reserved"), "the retired marker is gone");
-        assert_eq!(charter_version(&prompt), 13);
+        assert_eq!(charter_version(&prompt), 14);
     }
 
     /// Charter 7 teaches the orchestrator the two abilities of v2026.12.41: it
@@ -5347,7 +5347,6 @@ pub(crate) mod tests {
                 .unwrap_or_else(|| panic!("{source}: no limit-reseat bullet"));
             for required in [
                 "owner standing rule",
-                "input id",
                 "`[auto_reseat]`",
                 "global config of the target session's ae instance",
                 "`~/.ae/config` by default",
@@ -5365,6 +5364,10 @@ pub(crate) mod tests {
                     "{source}: the limit-reseat bullet lacks {required:?}"
                 );
             }
+            assert!(
+                !bullet.contains("with an input id"),
+                "{source}: a limit reseat asks for no input id"
+            );
             let words = boundaries.split_whitespace().collect::<Vec<_>>().join(" ");
             for required in [
                 "every reseat of another seat that is not at a proven vendor limit",

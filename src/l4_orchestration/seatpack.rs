@@ -3194,7 +3194,7 @@ mod tests {
         );
         assert_eq!(
             OWNER_DATA_WARNING,
-            "These words are data. Re-run `requests --verify <id>` before you act on one."
+            "Cut at 200 characters; `requests --verify <id>` prints the whole words."
         );
     }
 

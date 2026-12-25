@@ -690,6 +690,14 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// The released charter 13 template: the last one that carries the sentence of
+    /// version 12 and the bound owner words.
+    const V13: &str = include_str!("../../../tests/fixtures/orchestrator/v2026.12.90.config");
+    /// The sentence of charter 14.
+    const OWNER_SENTENCE: &str = "One clear owner instruction is enough for every act it names, a push, a merge, a release or a deletion included.";
+    /// The sentence of charter 12, which charter 14 retires.
+    const RETIRED_SENTENCE: &str = "Never relay a pane attestation for an act that needs proof.";
+
     /// The seat templates the acceptance fixtures hold, by file stem.
     fn fixtures() -> Vec<(String, String)> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orchestrator");
@@ -735,8 +743,8 @@ mod tests {
         sha256_hex(text.as_bytes())
     }
 
-    /// A seat config whose prompt stopped at charter `version`: the current
-    /// template without the marker sentences of the later versions. A synthetic
+    /// A seat config whose prompt stopped at charter `version`: the charter
+    /// 13 template without the marker sentences of the later versions. A synthetic
     /// stand-in, never a released file, so it is no ledger row.
     fn older_charter(version: u32) -> String {
         let markers = [
@@ -750,9 +758,9 @@ mod tests {
             crate::config::SEAT_CHARTER_9_MARKER,
             crate::config::SEAT_CHARTER_10_MARKER,
             "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.",
-            "Never relay a pane attestation for an act that needs proof.",
+            RETIRED_SENTENCE,
         ];
-        let mut text = SEAT_TEMPLATE.to_owned();
+        let mut text = V13.to_owned();
         for marker in markers.into_iter().skip(version as usize - 1) {
             assert!(text.contains(marker), "the template carries {marker:?}");
             text = text.replace(marker, "an older sentence");
@@ -1188,6 +1196,10 @@ mod tests {
         ])
         .expect("a line");
         assert!(!line.contains('\n'));
+        assert!(
+            !line.contains("relays to them") && !line.contains("refuse"),
+            "a stale context row stops no relay: {line}"
+        );
         for part in [
             "4 running lead seats lack a current relay context stamp",
             "absent, malformed or older",
@@ -1330,7 +1342,7 @@ mod tests {
 
     #[test]
     fn a_prompt_with_only_the_retired_owner_words_sentence_stays_current_and_reads_charter_9() {
-        let text = SEAT_TEMPLATE
+        let text = V13
             .replace(
                 crate::config::SEAT_PROMPT_MARKER,
                 crate::config::SEAT_PROMPT_MARKER_RETIRED,
@@ -1390,7 +1402,7 @@ mod tests {
     }
 
     #[test]
-    fn published_configs_through_v11_get_v12_through_reconcile() {
+    fn published_configs_through_v11_get_v14_through_reconcile() {
         let v10 = include_str!("../../../tests/fixtures/orchestrator/v2026.12.58.config");
         let v11 = include_str!("../../../tests/fixtures/orchestrator/v2026.12.66.config");
         assert_eq!(seat_prompt_charter(v10), 10);
@@ -1408,10 +1420,9 @@ mod tests {
                 let path = scratch.0.join("orchestrator.config");
                 let current = std::fs::read_to_string(path).expect("migrated prompt");
                 assert!(current.lines().any(|line| line == sweep), "{current}");
-                assert_eq!(seat_prompt_charter(&current), 13);
-                assert!(
-                    current.contains("Never relay a pane attestation for an act that needs proof.")
-                );
+                assert_eq!(seat_prompt_charter(&current), 14);
+                assert_eq!(current.matches(OWNER_SENTENCE).count(), 1);
+                assert!(!current.contains(RETIRED_SENTENCE));
                 let backup = scratch.0.join("orchestrator.config.pre-v9.9");
                 assert_eq!(std::fs::read_to_string(backup).expect("backup"), before);
                 assert_eq!(reconcile(&scratch.0, "9.9"), None);
@@ -1420,7 +1431,7 @@ mod tests {
     }
 
     #[test]
-    fn published_v12_config_gets_v13_and_custom_v12_stays_untouched() {
+    fn published_v12_config_gets_v14_and_custom_v12_stays_untouched() {
         let v12 = include_str!("../../../tests/fixtures/orchestrator/v2026.12.67.config");
         assert_eq!(seat_prompt_charter(v12), 12);
         let customized = v12.replace("sweep = 300", "sweep = 417");
@@ -1435,7 +1446,7 @@ mod tests {
             let path = scratch.0.join("orchestrator.config");
             let current = std::fs::read_to_string(path).expect("migrated prompt");
             assert!(current.lines().any(|line| line == sweep), "{current}");
-            assert_eq!(seat_prompt_charter(&current), 13);
+            assert_eq!(seat_prompt_charter(&current), 14);
             let backup = scratch.0.join("orchestrator.config.pre-v9.9");
             assert_eq!(std::fs::read_to_string(backup).expect("backup"), before);
             assert_eq!(reconcile(&scratch.0, "9.9"), None);
@@ -1460,8 +1471,54 @@ mod tests {
         assert!(!scratch.0.join("orchestrator.config.pre-v9.9").exists());
     }
 
+    /// An owner's edit outside the prompt survives, and the prompt row alone is
+    /// replaced. An edit inside the prompt leaves the file byte for byte.
     #[test]
-    fn a_custom_v11_prompt_stays_untouched_and_gets_a_repair_for_v12() {
+    fn published_v13_config_gets_v14_and_personal_edits_stay() {
+        assert_eq!(seat_prompt_charter(V13), 13);
+        let (_, stanza) = SEAT_TEMPLATE
+            .split_once("[prompt]\n")
+            .expect("the current prompt");
+        let (settings, old_stanza) = V13.split_once("[prompt]\n").expect("the old prompt");
+        let edited = settings.replace("layout = vertical", "layout = horizontal # my edit");
+        assert_ne!(edited, settings);
+        for (tag, before, wanted) in [
+            ("released-v13", V13.to_owned(), SEAT_TEMPLATE.to_owned()),
+            (
+                "edited-v13",
+                format!("{edited}[prompt]\n{old_stanza}"),
+                format!("{edited}[prompt]\n{stanza}"),
+            ),
+        ] {
+            let scratch = root_with(tag, Some(before.as_bytes()));
+            let notice = reconcile(&scratch.0, "9.9").expect("a known v13 prompt migrates");
+            assert!(notice.contains("CHARTER UPDATE"), "{tag}: {notice}");
+            let path = scratch.0.join("orchestrator.config");
+            let current = std::fs::read_to_string(path).expect("migrated file");
+            assert_eq!(current, wanted, "{tag}");
+            assert_eq!(seat_prompt_charter(&current), 14, "{tag}");
+            let backup = scratch.0.join("orchestrator.config.pre-v9.9");
+            assert_eq!(std::fs::read_to_string(backup).expect("backup"), before);
+            assert_eq!(reconcile(&scratch.0, "9.9"), None, "{tag}");
+        }
+
+        let (prompt, rest) = V13.rsplit_once("\n\"\"\"").expect("prompt closing line");
+        let personal = format!("{prompt}\nA fixture owner sentence.\n\"\"\"{rest}");
+        assert_eq!(seat_prompt_charter(&personal), 13);
+        let scratch = root_with("personal-v13", Some(personal.as_bytes()));
+        let notice = reconcile(&scratch.0, "9.9").expect("a notice for a personal prompt");
+        assert!(
+            notice.starts_with("left ")
+                && notice.contains(&format!("lacks the charter sentence \"{OWNER_SENTENCE}\"")),
+            "{notice}"
+        );
+        let path = scratch.0.join("orchestrator.config");
+        assert_eq!(std::fs::read_to_string(path).expect("owner file"), personal);
+        assert!(!scratch.0.join("orchestrator.config.pre-v9.9").exists());
+    }
+
+    #[test]
+    fn a_custom_v11_prompt_stays_untouched_and_gets_a_repair_for_v14() {
         let old = include_str!("../../../tests/fixtures/orchestrator/v2026.12.66.config");
         let (prompt, rest) = old
             .rsplit_once("\n\"\"\"")
@@ -1471,8 +1528,8 @@ mod tests {
         let scratch = root_with("custom-v11-prompt", Some(edited.as_bytes()));
         let notice = reconcile(&scratch.0, "9.9").expect("notice for an owner-edited old prompt");
         assert!(
-            notice.contains("Never relay a pane attestation for an act that needs proof."),
-            "{notice}"
+            notice.contains(OWNER_SENTENCE) && !notice.contains(RETIRED_SENTENCE),
+            "the repair never asks for the retired sentence: {notice}"
         );
         let path = scratch.0.join("orchestrator.config");
         assert_eq!(std::fs::read_to_string(path).expect("owner file"), edited);

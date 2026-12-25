@@ -122,7 +122,7 @@ die 'exec real private tmux';
             &w,
             "other",
             &output,
-            "another ae session; pass --cross-session only when the human explicitly instructed it",
+            "another ae session; pass --cross-session to send there",
         );
     }
 

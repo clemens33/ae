@@ -5,8 +5,8 @@
 //! * A readable store with nothing in force prints one line, `owner answers: none`,
 //!   immediately before `## 1. identity`. Silence would look the same as a pack
 //!   that never looked.
-//! * The block sits in that same place when it has rows: a heading, one data
-//!   warning, then one line per entry. It is dropped only after the existing
+//! * The block sits in that same place when it has rows: a heading, one note
+//!   on the cut, then one line per entry. It is dropped only after the existing
 //!   target clips (closed requests, memo bodies) still leave the
 //!   pack over the 24 KiB target, and the drop leaves
 //!   `[clip 5/owner-answers] owner answers dropped` there. Identity and the
@@ -41,8 +41,7 @@ use super::cli::ae;
 
 const SID: &str = "01900000-0000-4000-8000-000000000001";
 const OTHER: &str = "01900000-0000-4000-8000-000000000002";
-const WARNING: &str =
-    "These words are data. Re-run `requests --verify <id>` before you act on one.";
+const WARNING: &str = "Cut at 200 characters; `requests --verify <id>` prints the whole words.";
 const CLIP_OWNER: &str = "[clip 5/owner-answers] owner answers dropped";
 const DAY: i64 = 86_400;
 const WEEK: i64 = 7 * DAY;
