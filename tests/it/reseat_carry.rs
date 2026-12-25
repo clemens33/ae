@@ -3509,16 +3509,28 @@ fn forkid_a_changed_launch_after_publication_keeps_the_copy_and_fails_the_answer
     assert!(!log.contains(r#""action":"account-copy""#), "{log}");
 }
 
-// Move 3: the coloured upper rule resets to the default foreground at the
-// composer. Exercise tmux -e itself, including the reset before the glyph.
+// A wide pane can put the rule's reset on the last line of the rule.
+// Colour the mark itself so tmux -e starts the composer with SGR at any width.
+fn copytitle_coloured(frame: &str) -> String {
+    frame.replace("\n❯", "\n\x1b[38;5;246m❯\x1b[39m")
+}
+
+fn copytitle_assert_coloured(rig: &Rig, pane: &str) {
+    let (ok, frame) = rig.tmux(&["capture-pane", "-e", "-p", "-t", pane]);
+    assert!(
+        ok && frame
+            .lines()
+            .any(|row| row.starts_with('\x1b') && row.contains("m❯")),
+        "{frame:?}"
+    );
+}
+
 #[test]
 fn copytitle_a_coloured_ready_pane_reports_the_copy_that_it_opened() {
     let rig = Rig::new("colourcopy");
     let pane = dead_seat(&rig);
     let receipt = fork_dialog(&rig, "move");
-    let ready = READY_ACCOUNT
-        .replace(" ready (Branch) ─\n❯", " ready (Branch) ─\n\x1b[39m❯")
-        .replace("──── ready (Branch)", "\x1b[38;5;244m──── ready (Branch)");
+    let ready = copytitle_coloured(READY_ACCOUNT);
     write(&rig.scratch.join("consent-idle"), ready.as_bytes());
     let result = reseat(&rig, "fake-claude-b");
     assert_eq!(result.0, Some(0), "{result:?}");
@@ -3530,13 +3542,7 @@ fn copytitle_a_coloured_ready_pane_reports_the_copy_that_it_opened() {
         None,
     );
     assert_fork_recorded(&rig, &rig.meta_row("launch_id.spawned.0"));
-    let (ok, frame) = rig.tmux(&["capture-pane", "-e", "-p", "-t", &pane]);
-    assert!(
-        ok && frame
-            .lines()
-            .any(|row| row.starts_with('\x1b') && row.contains("m❯")),
-        "{frame:?}"
-    );
+    copytitle_assert_coloured(&rig, &pane);
     let proof = format!(
         "carried, goes on as its copy {FORK_CHILD}, conversation copied ({COPY_SOURCE} -> {COPY_TARGET})"
     );
@@ -3650,10 +3656,7 @@ fn copytitle_the_thirteenth_read_catches_the_question_but_two_equal_coloured_com
             write(&rig.scratch.join("copy-late"), b"yes");
         } else {
             let frame = include_str!("../fixtures/harness-state/claude-idle-167x40.txt");
-            let styled = frame
-                .replace("\n────", "\n\x1b[38;5;244m────")
-                .replace("\n❯", "\n\x1b[39m❯");
-            assert!(styled.contains("\x1b[39m❯"));
+            let styled = copytitle_coloured(frame);
             write(&rig.scratch.join("consent-idle"), styled.as_bytes());
         }
         let result = copy_trace_reseat(&rig, &pane, mode);
@@ -3674,6 +3677,7 @@ fn copytitle_the_thirteenth_read_catches_the_question_but_two_equal_coloured_com
             assert!(frames.starts_with(&["splash"; 12]), "{trace}");
             assert_eq!(frames.get(12), Some(&"dialog"), "{trace}");
         } else {
+            copytitle_assert_coloured(&rig, &pane);
             assert_consent_receipt_empty(&receipt);
             assert_eq!(
                 frames,
