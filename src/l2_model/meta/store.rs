@@ -147,7 +147,14 @@ pub(crate) fn reseated_from(
         rows.push((RESEAT_ORIGIN.to_owned(), origin));
     }
     match &move_to.conversation {
-        Conversation::Fresh { id, capture_floor } => {
+        Conversation::Fresh { id, .. } | Conversation::Chosen { id, .. } => {
+            // A chosen conversation brings its account, and no floor: the
+            // recorded one dates the conversation that was replaced.
+            let (floor, chosen) = match &move_to.conversation {
+                Conversation::Fresh { capture_floor, .. } => (Some(capture_floor), None),
+                Conversation::Chosen { store, .. } => (None, Some(*store)),
+                _ => (None, None),
+            };
             let value = |key: &str| crate::lifecycle::meta_value(text.as_bytes(), key);
             let old_id = value(&format!("{HARNESS_SESSION_PREFIX}{slot}"));
             let old_binary = value(&format!("{ROSTER_BIN_PREFIX}{slot}"));
@@ -157,13 +164,14 @@ pub(crate) fn reseated_from(
             // first start. A PAIR successor's account is already proven, and it
             // is published HERE, with the client that selects it.
             let pair = move_to.pair.as_ref();
+            let store = chosen.or(pair.map(|pair| (pair.config_home, pair.config_home_base)));
             rows.push((
                 format!("{CONFIG_HOME_PREFIX}{slot}"),
-                pair.map(|pair| pair.config_home.to_owned()),
+                store.map(|(home, _)| home.to_owned()),
             ));
             rows.push((
                 format!("{CONFIG_HOME_BASE_PREFIX}{slot}"),
-                pair.and_then(|pair| pair.config_home_base.map(str::to_owned)),
+                store.and_then(|(_, base)| base.map(str::to_owned)),
             ));
             rows.push((
                 format!("{HARNESS_SESSION_PREFIX}{slot}"),
@@ -171,7 +179,7 @@ pub(crate) fn reseated_from(
             ));
             rows.push((
                 format!("capture_floor.{slot}"),
-                Some(capture_floor.to_string()),
+                floor.map(ToString::to_string),
             ));
             // A fresh conversation has been handed no context yet: the stamp
             // of the setup that left is no claim about it. `_run` records its
@@ -181,7 +189,8 @@ pub(crate) fn reseated_from(
             // keep: a seat whose id never resolved has nothing to hand on, and
             // `prior_with` refuses an id it cannot judge rather than recording
             // a guess.
-            if let Some(row) = prior_with(&priors, &old_id, &old_binary) {
+            let same = chosen.is_some() && old_id == **id;
+            if let Some(row) = prior_with(&priors, &old_id, &old_binary).filter(|_| !same) {
                 rows.push((format!("{HARNESS_SESSION_PRIOR_PREFIX}{slot}"), Some(row)));
             }
         }
@@ -204,7 +213,7 @@ pub(crate) fn reseated_from(
                 config_home_base.map(str::to_owned),
             ));
         }
-        Conversation::Kept | Conversation::Chosen { .. } => {}
+        Conversation::Kept => {}
     }
     // A pair's client is written AFTER the removal above, so whatever rows the
     // seat had collapse to exactly one. Its account is in this same replacement

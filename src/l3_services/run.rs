@@ -2725,7 +2725,7 @@ pub(crate) fn conversation_file(
 }
 
 /// Where Claude keeps the transcript of conversation `id` started in `work_dir`.
-fn claude_transcript(home: &Path, work_dir: &Path, id: &str) -> PathBuf {
+pub(crate) fn claude_transcript(home: &Path, work_dir: &Path, id: &str) -> PathBuf {
     home.join("projects")
         .join(crate::carry::project_key(work_dir))
         .join(format!("{id}.jsonl"))

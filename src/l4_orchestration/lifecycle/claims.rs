@@ -72,6 +72,11 @@ impl Others {
     /// with no meta or an unreadable one, and a meta [`unjudgeable`] finds
     /// wanting are UNPROVABLE: nothing shows their rows name no id.
     pub(super) fn scan(root: &Path, ended: &str) -> Self {
+        Self::read(root, ended, meta::named_conversations)
+    }
+
+    /// [`Self::scan`], of the conversations that `of` finds in each meta.
+    fn read(root: &Path, ended: &str, of: fn(&[u8]) -> Vec<(String, String)>) -> Self {
         let mut others = Self {
             judged: Vec::new(),
             doubt: None,
@@ -103,9 +108,7 @@ impl Others {
             if let Some(state) = state {
                 others.doubt_session(&name, state);
             }
-            others
-                .judged
-                .push((name, meta::named_conversations(&bytes)));
+            others.judged.push((name, of(&bytes)));
         }
         others
     }
@@ -140,17 +143,30 @@ impl Others {
 /// The other seat, by session and slot, that records `id` as its present
 /// conversation; `but` is the asking seat. An error names a session whose
 /// records could not be judged.
-#[allow(
-    dead_code,
-    reason = "seam of the named choice: its reseat is not wired yet"
-)]
 pub(crate) fn recorded_elsewhere(
     root: &Path,
     id: &str,
     but: (&str, &str),
 ) -> Result<Option<(String, String)>, String> {
-    let _ = (root, id, but);
-    Err("not built".to_owned())
+    let mut others = Others::read(root, "", present);
+    for (session, named) in &mut others.judged {
+        named.retain(|(slot, _)| (session.as_str(), slot.as_str()) != but);
+    }
+    match others.verdict(id) {
+        Verdict::Free => Ok(None),
+        Verdict::Named { session, slot } => Ok(Some((session, slot))),
+        Verdict::Unprovable(why) => Err(why),
+    }
+}
+
+/// The conversations that the seats of a meta work in now, without priors.
+fn present(bytes: &[u8]) -> Vec<(String, String)> {
+    let mut named = meta::named_conversations(bytes);
+    named.retain(|(slot, id)| {
+        let now = super::meta_value(bytes, &format!("harness_session.{slot}"));
+        now.eq_ignore_ascii_case(id)
+    });
+    named
 }
 
 /// Why a UTF-8 meta cannot show that it names no conversation, if it cannot.

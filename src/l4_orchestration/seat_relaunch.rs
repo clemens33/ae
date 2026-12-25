@@ -778,8 +778,9 @@ pub(crate) enum Consent {
     Copied(String),
 }
 
-/// One GLOBAL `[clients]` row: its label, its tool and its canonical store.
-type GlobalClient = (String, crate::tool::ToolKind, std::path::PathBuf);
+/// One GLOBAL `[clients]` row: its label, its tool and its canonical store,
+/// `None` where ae cannot name one.
+pub(crate) type GlobalClient = (String, crate::tool::ToolKind, Option<std::path::PathBuf>);
 
 /// The global client of `tool` a recorded store row belongs to: the one
 /// GLOBAL `[clients]` row, of any tool, whose store is the same canonical
@@ -792,12 +793,14 @@ fn global_client(
     tool: crate::tool::ToolKind,
 ) -> Option<String> {
     let store = canonical(Path::new(recorded_store(row)))?;
-    let mut owners = clients.iter().filter(|(_, _, path)| *path == store);
+    let mut owners = clients
+        .iter()
+        .filter(|(_, _, path)| path.as_ref() == Some(&store));
     let (label, owner, _) = owners.next()?;
     (owners.next().is_none() && *owner == tool).then(|| label.clone())
 }
 
-fn canonical(path: &Path) -> Option<std::path::PathBuf> {
+pub(crate) fn canonical(path: &Path) -> Option<std::path::PathBuf> {
     if !path.is_absolute() {
         return None;
     }
@@ -818,24 +821,30 @@ fn copy_clients(
     tool: crate::tool::ToolKind,
 ) -> (Option<String>, Result<(String, String), String>) {
     let global = crate::config::global_config_of(dir);
-    let clients: Vec<GlobalClient> = match crate::config::read_identity(global.as_deref(), None) {
+    let clients = global_clients(global.as_deref());
+    let from = global_client(&clients, from_row, tool);
+    let policy = crate::config::global_account_copy(global.as_deref());
+    let decided = allowed(&policy, from.clone(), global_client(&clients, to_row, tool));
+    (from, decided)
+}
+
+/// Every GLOBAL `[clients]` row.
+pub(crate) fn global_clients(global: Option<&Path>) -> Vec<GlobalClient> {
+    match crate::config::read_identity(global, None) {
         Ok(config) => {
             let home = crate::doors::home();
             config
                 .clients
                 .iter()
-                .filter_map(|(label, client)| {
-                    let store = crate::config::client_store(label, client, home.as_deref())?;
-                    Some((label.clone(), client.tool, canonical(&store)?))
+                .map(|(label, client)| {
+                    let store = crate::config::client_store(label, client, home.as_deref());
+                    let store = store.and_then(|store| canonical(&store));
+                    (label.clone(), client.tool, store)
                 })
                 .collect()
         }
         Err(_) => Vec::new(),
-    };
-    let from = global_client(&clients, from_row, tool);
-    let policy = crate::config::global_account_copy(global.as_deref());
-    let decided = allowed(&policy, from.clone(), global_client(&clients, to_row, tool));
-    (from, decided)
+    }
 }
 
 /// The allow-list's verdict on a source and a target client.

@@ -255,6 +255,7 @@ Usage:
                          Run it from a shell outside every seat. It takes up to 16 min
   ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]
   ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]
+  ae reseat <session> <agent> --conversation <id>[@<login>] [--using <profile[@client]>] [--stop-unknown]
                          Move ONE seat to another profile in place: same slot, pane, name
                          and records. Another account of the same tool keeps the whole
                          conversation; across tools the successor is handed ae's account
@@ -267,6 +268,9 @@ Usage:
                          --fast / --no-fast run the seat at its client's Fast mode or
                          standard tier from its next start on (today codex only); without
                          --using the seat keeps its profile and account.
+                         --conversation starts the seat on exactly that Claude
+                         conversation or on nothing; ae does not check how it is
+                         related to the one the seat leaves
   ae reboot [-f] [--keep-history] [--digest-only] [name]
                          Hand this session over to a fresh one: freeze the roster, archive
                          the memory, end it, and relaunch the same agents against that

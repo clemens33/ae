@@ -3448,6 +3448,34 @@ no argv, and `ae list` shows ` · fast (inactive: <tool>)`. A duplicate or unrea
 the seat's start by name until it is fixed or removed in the session meta. The orchestrator's
 queued self-reseat refuses a tier flag and names the owner's command instead.
 
+**A named conversation.** Claude's account question and `/branch` copy a conversation under a new
+id, so work can lie in a conversation that the seat does not record. `--conversation` names the one
+to go on with, by its whole id:
+
+```bash
+ae reseat my-feature colead --conversation 3f0c…e1            # the recorded profile and account
+ae reseat my-feature colead --conversation 3f0c…e1@cc-work --using opus55x
+```
+
+ae starts the seat on exactly that conversation or on nothing. It never chooses one itself, by time,
+by login or by what was opened last. `<login>` is the label of a Claude `[clients]` row of the GLOBAL
+config, or the path of the default store when no row has it. It is needed only when several logins
+hold a file of that id, or when ae cannot look into one of them; the refusal prints one command for
+each. A conversation of another login is
+copied to the login of the start, and the source stays as it is.
+
+Before anything is stopped ae proves that one file of that id lies in the seat's project directory,
+that its first conversation row carries the id, that no other seat of any session records it now, and
+that the login of the start holds no other file of that id. A session record ae cannot judge refuses
+too. ae does **not** check how the two conversations are related: the output says so and names the one
+the seat leaves, which stays on disk and in the seat's predecessor list. When Claude recorded a copy
+that ae sees only at this command, the command refuses once and asks you to run it again.
+
+A failure past the stop starts neither the old conversation nor a new one. The seat stays at its shell,
+and the output gives the command to run again. The flag takes a shell outside ae, the lead or the
+colead of the session, and is given once. It takes no `--fast` or `--no-fast`, and the orchestrator seat never names a
+conversation. A stopped session is resumed first.
+
 **It does the full round.** A seat whose tool is still running is stopped where it
 stands and then moved: same pane id, same pane stamps, same scrollback, the shell left
 idle in the session's recorded working copy. A seat whose tool is already gone takes

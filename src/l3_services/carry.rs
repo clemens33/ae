@@ -198,10 +198,6 @@ pub(crate) struct Crossing {
 
 impl Crossing {
     /// Whether the Copy after this Check would move a target file aside.
-    #[allow(
-        dead_code,
-        reason = "seam of the named choice: its reseat is not wired yet"
-    )]
     pub(crate) fn would_archive(&self) -> bool {
         !self.proof.is_empty()
     }
@@ -224,6 +220,8 @@ impl Crossing {
 /// Every archive decision one Check made: the ONLY ones a Copy may act on.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct Proof {
+    /// The transcript itself, by its whole path, when a [`Mode::Pin`] asked.
+    source: Option<Print>,
     /// The target transcript, a strict byte prefix of the source when checked.
     stale: Option<Print>,
     /// Every target sidecar file that held other bytes than the source's.
@@ -251,7 +249,7 @@ struct Print {
 
 /// The identity half of a [`Print`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
+pub(crate) struct Stamp {
     dev: u64,
     ino: u64,
     len: u64,
@@ -357,10 +355,6 @@ pub(crate) enum Mode<'a> {
     Check,
     /// A Check for a conversation a person named: its proof holds the source
     /// too, and the Copy after it takes those very bytes or nothing.
-    #[allow(
-        dead_code,
-        reason = "seam of the named choice: its reseat is not wired yet"
-    )]
     Pin,
     /// Write, archiving exactly what this Check proved — or nothing at all.
     Copy(&'a Proof),
@@ -422,7 +416,18 @@ fn carry(plan: &Plan, mode: Mode<'_>, aside: &mut Aside) -> Result<Crossing, Ref
     } else {
         Kind::Unreadable
     };
+    let pins = match mode {
+        Mode::Check => false,
+        Mode::Pin => true,
+        Mode::Copy(checked) => checked.source.is_some(),
+    };
+    let before = (pins && node == Node::File)
+        .then(|| stamp(&source_file))
+        .transpose()?;
     let bytes = read_regular(&source_file, node).map_err(|why| Refusal::new(kind, why))?;
+    let source = before
+        .map(|before| print(&source_file, before, &bytes))
+        .transpose()?;
     // THE TARGET PROJECT DIRECTORY, before anything is put in it. `under`
     // refuses a link at every level, so this also proves the two components
     // above it.
@@ -433,6 +438,7 @@ fn carry(plan: &Plan, mode: Mode<'_>, aside: &mut Aside) -> Result<Crossing, Ref
     let (target_file, node) = under(&plan.to, &transcript)?;
     let held = held(&target_file, node, &bytes)?;
     let mut proof = Proof {
+        source,
         stale: match &held {
             Held::Stale(print) => Some(print.clone().within(&plan.to)?),
             Held::Missing | Held::Same => None,
@@ -538,6 +544,12 @@ fn sidecars<'a>(project: &[&'a str; 2], id: &'a str) -> Vec<Vec<&'a str>> {
 /// The first account-relative path two proofs disagree on, or `None` when
 /// they are the same decisions about the same nodes.
 fn drift<'a>(now: &'a Proof, checked: &'a Proof) -> Option<&'a Path> {
+    if now.source != checked.source {
+        return checked
+            .source
+            .as_ref()
+            .map(|print| print.relative.as_path());
+    }
     if now.stale != checked.stale {
         return now
             .stale
@@ -977,6 +989,14 @@ fn lstat(path: &Path) -> Result<Option<std::fs::Metadata>, String> {
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(why) => Err(format!("could not read {} ({why})", path.display())),
     }
+}
+
+/// Which regular file `path` is right now, with no link between it and `root`.
+pub(crate) fn pinned(root: &Path, path: &Path) -> Result<Stamp, String> {
+    let below = path.strip_prefix(root).map_err(|why| why.to_string())?;
+    let parts: Vec<&OsStr> = below.iter().collect();
+    under(root, &parts)?;
+    stamp(path)
 }
 
 /// What `path` is, without following it.

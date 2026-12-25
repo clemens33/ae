@@ -74,6 +74,8 @@ mod agylimit_reason_spec;
 #[cfg(test)]
 #[path = "reseat/agylimit_spec.rs"]
 mod agylimit_spec;
+#[path = "reseat/choice.rs"]
+mod choice;
 #[cfg(test)]
 #[path = "reseat/copy_race_tests.rs"]
 mod copy_race_tests;
@@ -93,7 +95,7 @@ mod muse_gap_tests;
 pub mod request;
 
 /// The usage line.
-pub const RESEAT_USAGE: &str = "Usage: ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]\n  ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]";
+pub const RESEAT_USAGE: &str = "Usage: ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]\n  ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]\n  ae reseat <session> <agent> --conversation <id>[@<login>] [--using <profile[@client]>] [--stop-unknown]";
 
 /// The event action a reseat records, whatever its outcome.
 pub(crate) const RESEAT_ACTION: &str = "reseat";
@@ -255,6 +257,12 @@ pub(crate) struct Reported {
     /// ([`parse`]), the one caller a Busy refusal may name `--stop-unknown`
     /// to. Every other route builds this by default and stays `false`.
     pub(crate) cli: bool,
+    /// An INPUT too: the conversation that `--conversation` names.
+    pub(crate) choice: Option<choice::Word>,
+    /// The slot stamped on the pane that runs a choice, empty outside ae.
+    pub(crate) slot: String,
+    /// Past the stop and before the publication: whether a tool was stopped.
+    pub(crate) left: Option<bool>,
 }
 
 /// A limit episode's automatic move, as its stop reads it to end a seat's
@@ -303,6 +311,7 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
     let mut profile = String::new();
     let mut stop = StopPolicy::Proven;
     let mut tier = None;
+    let mut choice = None;
     let mut words = tail.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
@@ -317,6 +326,12 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
                 };
                 profile.clone_from(value);
             }
+            "--conversation" => {
+                choice::word(words.next().map_or("", String::as_str), &mut choice)?;
+            }
+            flag if flag.starts_with("--conversation=") => {
+                choice::word(&flag["--conversation=".len()..], &mut choice)?;
+            }
             flag if flag.starts_with("--using=") => {
                 flag["--using=".len()..].clone_into(&mut profile);
             }
@@ -329,7 +344,10 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
     let [session, agent] = names.as_slice() else {
         return Err(RESEAT_USAGE.to_owned());
     };
-    if profile.is_empty() && tier.is_none() {
+    if choice.is_some() && tier.is_some() {
+        return Err("Error: --conversation takes no --fast or --no-fast.".to_owned());
+    }
+    if profile.is_empty() && tier.is_none() && choice.is_none() {
         return Err("Error: reseat needs --using <profile>.".to_owned());
     }
     // A tier-only move names no profile: [`recorded_profile`] fills in the one
@@ -349,6 +367,7 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
             expect: None,
             ended: std::cell::RefCell::new(Reported {
                 cli: true,
+                choice,
                 ..Reported::default()
             }),
         });
@@ -375,6 +394,7 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
         expect: None,
         ended: std::cell::RefCell::new(Reported {
             cli: true,
+            choice,
             ..Reported::default()
         }),
     })
@@ -403,6 +423,8 @@ enum Carried {
     Kept,
     /// The tool was to resume it, and works in another conversation.
     Elsewhere,
+    /// A person named this conversation, which was `copied` or lies there.
+    Chosen { copied: bool },
 }
 
 impl Carried {
@@ -417,6 +439,7 @@ impl Carried {
                 dir.display()
             ),
             Self::Seeded(why) => format!("{} ({why})", Fate::Seeded.word()),
+            Self::Chosen { .. } => "chosen".to_owned(),
             Self::Yes | Self::Kept | Self::Elsewhere => self.fate().word().to_owned(),
         }
     }
@@ -425,8 +448,8 @@ impl Carried {
     /// verb journals it in.
     const fn fate(&self) -> Fate {
         match self {
-            Self::Yes | Self::Archived { .. } => Fate::Carried,
-            Self::Kept => Fate::Kept,
+            Self::Yes | Self::Archived { .. } | Self::Chosen { copied: true } => Fate::Carried,
+            Self::Kept | Self::Chosen { copied: false } => Fate::Kept,
             Self::Elsewhere => Fate::Elsewhere,
             Self::No | Self::Seeded(_) => Fate::Seeded,
         }
@@ -438,7 +461,7 @@ impl Carried {
     /// say the opposite of what happened. Every other arm really did leave one.
     fn field(&self) -> &'static str {
         match self {
-            Self::Yes | Self::Archived { .. } | Self::Kept => "conversation",
+            Self::Yes | Self::Archived { .. } | Self::Kept | Self::Chosen { .. } => "conversation",
             Self::No | Self::Seeded(_) | Self::Elsewhere => "prior",
         }
     }
@@ -662,7 +685,7 @@ struct Caller {
 /// carries no stamp and may reseat any session, because the human is who this
 /// verb is for: the moment a lead's own quota dies, no agent of that session
 /// can run anything.
-fn caller_of(session: &str) -> Result<Caller, String> {
+fn caller_of(session: &str, stamped: &mut String) -> Result<Caller, String> {
     let pane = crate::doors::calling_pane_id();
     let Some((viewer, _)) = crate::observe_calling_pane().require()? else {
         return Ok(Caller {
@@ -671,6 +694,7 @@ fn caller_of(session: &str) -> Result<Caller, String> {
         });
     };
     let display = viewer.agent.clone().unwrap_or_default();
+    *stamped = viewer.slot.clone().unwrap_or_default();
     let Some(slot) = viewer.slot.clone().filter(|slot| !slot.is_empty()) else {
         return Ok(Caller { pane, display });
     };
@@ -1887,7 +1911,11 @@ fn stop_running_tool(
                 "Error: frame not proven ({why}{gap}) — once its box is empty and its background \
                  task may end, run: ae reseat {} {} --using {} --stop-unknown — a stop would end \
                  the task '{}' runs in pane {}. Nothing was reseated.",
-                parsed.session, target.agent, parsed.profile, agent_bin, target.pane
+                parsed.session,
+                target.agent,
+                aimed(parsed),
+                agent_bin,
+                target.pane
             )?;
             return Ok(Stop::Refused(CauseClass::BackgroundTask));
         }
@@ -1903,7 +1931,7 @@ fn stop_running_tool(
             },
             parsed.session,
             target.agent,
-            parsed.profile,
+            aimed(parsed),
             agent_bin,
             target.pane
         )?;
@@ -1937,7 +1965,11 @@ fn stop_running_tool(
         return Ok(Stop::Refused(CauseClass::Other));
     }
     if let Verdict::Other(id) = works {
-        let next = "no copy of the recorded one, which it opens now";
+        let next = if parsed.ended.borrow().choice.is_some() {
+            "which no record names after this move"
+        } else {
+            "no copy of the recorded one, which it opens now"
+        };
         writeln!(err, "note: '{who}' works in conversation {id}, {next}.")?;
     }
     // The caller's last word under every lock: the effort leg reserves here.
@@ -2136,7 +2168,7 @@ pub(crate) fn run(
     };
     let mut parsed = parsed;
     recorded_profile(root, &mut parsed);
-    let caller = caller_of(&parsed.session);
+    let caller = caller_of(&parsed.session, &mut parsed.ended.borrow_mut().slot);
     Ok(
         match run_parsed(root, world, &parsed, caller, now, &mut || true, out, err)? {
             Ended::Moved { .. } => 0,
@@ -2199,7 +2231,7 @@ fn cancel_as_owner(
             return Ok(EXIT_USAGE);
         }
     };
-    let refusal = match caller_of(session) {
+    let refusal = match caller_of(session, &mut String::new()) {
         Err(line) => Some(line),
         Ok(caller) => owner_cancel_refusal(&caller).map(str::to_owned),
     };
@@ -2382,6 +2414,15 @@ pub(crate) fn run_as_orchestrator(
     };
     // The owner replays the command as typed: a tier-only move stays one.
     let owner = owner_command(&parsed);
+    if parsed.ended.borrow().choice.is_some() {
+        let who =
+            "the orchestrator seat never names a conversation — the owner runs, in the owner's";
+        writeln!(
+            err,
+            "Error: {who} own terminal: {owner}. Nothing was changed."
+        )?;
+        return Ok(EXIT_USAGE);
+    }
     recorded_profile(root, &mut parsed);
     if parsed.stop != StopPolicy::Proven {
         writeln!(
@@ -2444,18 +2485,34 @@ fn using(parsed: &Parsed) -> String {
     )
 }
 
+/// The destination a stop's refusal repeats, with a conversation a person named.
+fn aimed(parsed: &Parsed) -> String {
+    match &parsed.ended.borrow().choice {
+        Some(word) => using(parsed) + &word.flag(),
+        None => parsed.profile.clone(),
+    }
+}
+
 /// PURE: the reseat the owner runs instead of a refused orchestrator move,
 /// each argv word kept literally: bare where it is a plain name, else
 /// single-quoted, because the words reach here before any is known to name a
 /// session, a seat or a profile. A tier flag rides along, and a tier-only
 /// command (no `--using`) stays one: a bare replay would change no tier.
 fn owner_command(parsed: &Parsed) -> String {
+    command(parsed, parsed.ended.borrow().choice.as_ref())
+}
+
+/// [`owner_command`], for the conversation `named`.
+fn command(parsed: &Parsed, named: Option<&choice::Word>) -> String {
     let mut line = format!(
         "ae reseat {} {}",
         pasteable(&parsed.session),
         pasteable(&parsed.agent)
     );
-    if !parsed.profile.is_empty() {
+    if let Some(word) = named {
+        line.push_str(&word.flag());
+    }
+    if !parsed.profile.is_empty() && !parsed.implicit {
         line.push_str(" --using ");
         line.push_str(&pasteable(&using(parsed)));
     }
@@ -2745,7 +2802,10 @@ fn run_parsed(
         now,
     };
     match move_seat(&ask, caller, hook, out, err) {
-        Ok(ended) | Err(Halt::End(ended)) => Ok(ended),
+        Ok(ended) | Err(Halt::End(ended)) => {
+            choice::left(parsed, ended, err)?;
+            Ok(ended)
+        }
         Err(Halt::Io(why)) => Err(why),
     }
 }
@@ -2796,8 +2856,7 @@ fn move_seat(
     // What the records say NOW, under the lock: the stop reads the working copy
     // from it, and the audit line reads the conversation the predecessor holds,
     // which is the copy the running tool went on in, if it did.
-    let at = &seat.target;
-    crate::forkid::settle_pane(&seat.dir, &at.server, &at.pane, &at.slot);
+    choice::settle(ask, &seat, err)?;
     let locked = crate::meta::read_bytes(&seat.dir).unwrap_or_default();
     let prepared = prepare(ask, &seat, &locked, err)?;
     let mut at = Record {
@@ -2817,6 +2876,9 @@ fn move_seat(
         ))
         .to_owned(),
     };
+    if let Some(choice) = &prepared.choice {
+        at.from_store = choice.home.display().to_string();
+    }
     // The orchestrator's move of another session's seat stages its strict
     // resume record at the stop's LAST WORD — past the frame proof, under every
     // lock, before the kill — so a refused stop leaves the seat's records as
@@ -2851,6 +2913,7 @@ fn move_seat(
         broke,
         err,
     )?;
+    choice::published(ask.parsed, prepared.choice, out)?;
     let started =
         crate::seat_relaunch::start(&seat.dir, &seat.target, &after, ask.now, RESEAT_VERB, err)?;
     // PAST THE LOCK before any readiness wait: a gated turn blocks up to 45s,
@@ -2944,6 +3007,11 @@ fn admit<'w>(
     let dir = crate::inventory::Roots::under(ask.root)
         .sessions()
         .join(&parsed.session);
+    if choice::stopped(parsed, &dir) {
+        let (is, then) = ("The session is stopped: run ae", "first, then the command.");
+        writeln!(err, "{is} {} {then}", pasteable(&parsed.session))?;
+        return Err(refused);
+    }
     let caller = match caller {
         Ok(caller) => caller,
         Err(line) => {
@@ -3087,6 +3155,7 @@ fn destination(
     if recorded == parsed.profile
         && same_client(parsed.client.as_deref(), &seated.client)
         && !tier_moves
+        && parsed.ended.borrow().choice.is_none()
     {
         return Err(match parsed.client.as_deref() {
             None => format!(
@@ -3232,6 +3301,8 @@ struct Prepared {
     /// What the carry Check proved, kept for the copy: `None` when no carry
     /// was asked of it.
     checked: Option<crate::carry::Crossing>,
+    /// The conversation a person named, which `prior` then holds.
+    choice: Option<choice::Chosen>,
 }
 
 impl Prepared {
@@ -3293,8 +3364,8 @@ fn tier_guard(
     }
     writeln!(
         err,
-        "Error: '{}' would run '{}' on another account than the one it records — a tier-only \
-         reseat keeps the account, so nothing was stopped or reseated. Name the destination with \
+        "Error: '{}' would run '{}' on another account than the one it records — a reseat \
+         without --using keeps it, so nothing was stopped or reseated. Name the destination with \
          --using to move accounts.",
         seat.target.agent, seat.from
     )?;
@@ -3464,6 +3535,9 @@ fn prepare(
     let (target, moving) = (&seat.target, &seat.moving);
     requested_guard(ask, seat, locked, err)?;
     blocked_guard(ask, seat, locked, err)?;
+    if let Some(prepared) = choice::prepare(ask, seat, locked, err)? {
+        return Ok(prepared);
+    }
     // THE ONE AUTOMATIC GATE, under the lock and before anything is checked,
     // copied or stopped: the persisted record at this read decides. A later
     // observation written under the meta lock alone is not seen (named residual).
@@ -3585,6 +3659,7 @@ fn prepare(
         successor,
         keeping,
         checked,
+        choice: None,
     })
 }
 
@@ -3781,8 +3856,11 @@ fn stop_and_prove_dead(
         Stop::NotRunning => false,
     };
     let broke = past_the_stop(stopped);
+    ask.parsed.ended.borrow_mut().left = Some(stopped);
     let Some(before) = crate::seat_relaunch::prove_dead(dir, target, RESEAT_VERB, err)? else {
-        if let Some(line) = stopped_unmoved(stopped, &seat.entry.name, target, &seat.from) {
+        if ask.parsed.ended.borrow().choice.is_none()
+            && let Some(line) = stopped_unmoved(stopped, &seat.entry.name, target, &seat.from)
+        {
             writeln!(err, "{line}")?;
         }
         return Err(Halt::End(broke));
@@ -3834,7 +3912,14 @@ fn conversation(
     // Asked here, past the dead proof and before anything is removed, so a
     // refusal costs only the reading. Every arm that does not carry leaves the
     // rest of the move exactly as it was.
-    let plan = carry_plan(locked, &target.slot, moving, prior, &before.work_dir);
+    let plan = match &prepared.choice {
+        Some(choice) if !choice.unmoved() => {
+            writeln!(err, "Error: the file of conversation {prior} changed.")?;
+            return Err(Halt::End(broke));
+        }
+        Some(choice) => choice.plan(moving, &before.work_dir),
+        None => carry_plan(locked, &target.slot, moving, prior, &before.work_dir),
+    };
     // A conversation to keep must still be in the tool's own store, asked by
     // the probe `_run` resumes with, keyed by the seat's recorded working copy.
     // When it is not, the move seeds and says what it could not keep.
@@ -3887,7 +3972,14 @@ fn conversation(
         None => kept.unwrap_or(Carried::No),
         Some(plan) => copy(
             &plan,
-            (prepared.checked.as_ref(), strict),
+            (
+                prepared.checked.as_ref(),
+                match (&prepared.choice, strict) {
+                    (Some(_), _) => "nothing is started",
+                    (None, true) => "it goes back on its old profile instead",
+                    (None, false) => "moving it on a fresh conversation with its seed pack instead",
+                },
+            ),
             &target.agent,
             out,
             err,
@@ -3912,11 +4004,17 @@ fn conversation(
                 Carried::Seeded(why) => why.clone(),
                 _ => "the destination store does not hold it".to_owned(),
             };
+            if prepared.choice.is_some() {
+                writeln!(err, "Error: conversation {prior} cannot start ({why}).")?;
+                return Err(Halt::End(broke));
+            }
             return Err(hold_back(seat, before, prior, &why, err)?);
         }
     }
+    let copied = carried.fate() == Fate::Carried;
+    let chosen = prepared.choice.as_ref();
     Ok(Travel {
-        carried,
+        carried: chosen.map_or(carried, |_| Carried::Chosen { copied }),
         planned,
         keep_on,
         marker,
@@ -3944,7 +4042,10 @@ fn stage_guard(
     let target = &seat.target;
     let current = crate::lifecycle::meta_value(locked, &format!("launch_id.{}", target.slot));
     let refused = Halt::End(Ended::Refused(CauseClass::Other));
-    if current.is_empty() || conversation.is_empty() {
+    // The seat as it is holds another conversation than a choice moves it to.
+    let held = crate::lifecycle::meta_value(locked, &format!("harness_session.{}", target.slot));
+    let held = if held.is_empty() { conversation } else { &held };
+    if (current.is_empty() && held == conversation) || conversation.is_empty() {
         writeln!(
             err,
             "Error: '{}' records no launch or conversation to guard — nothing was stopped or \
@@ -3953,7 +4054,7 @@ fn stage_guard(
         )?;
         return Err(refused);
     }
-    let record = format!("{conversation} {current}\n{conversation} {successor}\n");
+    let record = format!("{held} {current}\n{conversation} {successor}\n");
     let marker = crate::run::must_resume_marker(&seat.dir, &target.slot);
     // `publish_private` fsyncs the record before its rename, and the directory
     // is synced after it, before anything is stopped or cleared: a reboot never
@@ -4022,12 +4123,11 @@ fn hold_back(
     Ok(refused)
 }
 
-/// The carry's COPY, with the proof its Check left, and what it says. A
-/// `strict` copy (an orchestrator's) never falls back to a fresh conversation,
-/// so its failure says the seat goes back instead.
+/// The carry's COPY, with the proof its Check left, and what it says. One that
+/// fails says what the move does `instead`.
 fn copy(
     plan: &crate::carry::Plan,
-    (checked, strict): (Option<&crate::carry::Crossing>, bool),
+    (checked, instead): (Option<&crate::carry::Crossing>, &str),
     agent: &str,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -4084,15 +4184,10 @@ fn copy(
                 writeln!(
                     err,
                     "note: '{agent}' could not carry conversation {} from {} to {} ({why}) — \
-                 {}.",
+                 {instead}.",
                     plan.id(),
                     from.display(),
-                    to.display(),
-                    if strict {
-                        "it goes back on its old profile instead"
-                    } else {
-                        "moving it on a fresh conversation with its seed pack instead"
-                    }
+                    to.display()
                 )?;
                 Carried::Seeded(why.to_string())
             }
@@ -4113,7 +4208,7 @@ fn build_seed(
     broke: Ended,
     err: &mut impl Write,
 ) -> Result<Option<String>, Halt> {
-    if travel.carried.fate() == Fate::Carried {
+    if travel.carried.fate() == Fate::Carried || matches!(travel.carried, Carried::Chosen { .. }) {
         return Ok(None);
     }
     let pack = match crate::seat_pack(
@@ -4237,7 +4332,9 @@ fn publish_move(
             config_home: &account.row,
             config_home_base: account.base.as_deref(),
         });
-    let conversation = if crate::launch::takes_launch_session_id(moving.tool) {
+    let conversation = if matches!(carried, Carried::Chosen { .. }) {
+        prior.to_owned()
+    } else if crate::launch::takes_launch_session_id(moving.tool) {
         crate::launch::generate_uuid()
     } else {
         crate::launch::PENDING.to_owned()
@@ -4417,6 +4514,10 @@ fn seat_conversation<'a>(
 ) -> crate::meta::Conversation<'a> {
     match (carried, account) {
         (Carried::Kept, _) => crate::meta::Conversation::Kept,
+        (Carried::Chosen { .. }, Some(account)) => crate::meta::Conversation::Chosen {
+            id,
+            store: (&account.row, account.base.as_deref()),
+        },
         (Carried::Yes | Carried::Archived { .. }, Some(account)) => {
             crate::meta::Conversation::Carried {
                 config_home: &account.row,
@@ -4500,7 +4601,7 @@ fn consent(
         (at.from, &at.from_store),
         profile,
         actor,
-        matches!(at.carry, Carried::Yes | Carried::Archived { .. }).then_some((at.prior, launch)),
+        (at.carry.fate() == Fate::Carried).then_some((at.prior, launch)),
     ) {
         crate::seat_relaunch::Consent::Held(line) => {
             record(dir, at, target, &line, Mentions::Conversation);
@@ -4621,7 +4722,11 @@ fn finish(
         launch_turn.map_or((true, ""), crate::seat_relaunch::turn_verdict);
     // A seat that was handed no seed has no seed verdict to report, and says
     // what it DID instead: the conversation came with it.
-    let went = crate::seat_relaunch::spoken(at.carry.fate().word(), opened.as_ref());
+    let went = match at.carry {
+        Carried::Chosen { .. } => format!("conversation {} chosen", at.prior),
+        _ => at.carry.fate().word().to_owned(),
+    };
+    let went = crate::seat_relaunch::spoken(&went, opened.as_ref());
     let (seed_ok, seed_note) = seed_turn.map_or((true, format!(", {went}")), |turn| {
         let (ok, word) = crate::seat_relaunch::turn_verdict(turn);
         (ok, format!(", seed {word}"))

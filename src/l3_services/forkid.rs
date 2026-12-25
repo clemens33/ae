@@ -373,12 +373,17 @@ impl World for Pane<'_> {
     fn head(&self, id: &str) -> Option<Vec<u8>> {
         let tool = ToolKind::from_binary_name(self.binary);
         let path = crate::run::conversation_file(tool, id, &self.store, &self.work_dir).ok()?;
-        let file = crate::store::open_regular(&path).ok()?;
-        let len = file.metadata().ok()?.len().min(HEAD);
-        let mut bytes = vec![0; usize::try_from(len).ok()?];
-        file.read_exact_at(&mut bytes, 0).ok()?;
-        Some(bytes)
+        head(&path)
     }
+}
+
+/// The first bytes of the conversation file at `path`.
+pub(crate) fn head(path: &Path) -> Option<Vec<u8>> {
+    let file = crate::store::open_regular(path).ok()?;
+    let len = file.metadata().ok()?.len().min(HEAD);
+    let mut bytes = vec![0; usize::try_from(len).ok()?];
+    file.read_exact_at(&mut bytes, 0).ok()?;
+    Some(bytes)
 }
 
 /// [`settled`] for the seat in `slot`; an unrecorded conversation is named.

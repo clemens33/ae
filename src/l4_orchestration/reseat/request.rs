@@ -435,7 +435,9 @@ fn checked(
     }
     // The queued request names a profile and nothing else: a tier it would
     // drop is refused here, with the command that carries it as typed.
-    if let Some((_, flag)) = parsed.tier {
+    let named = parsed.ended.borrow().choice.is_some();
+    let named = named.then_some("--conversation");
+    if let Some(flag) = named.or(parsed.tier.map(|(_, flag)| flag)) {
         writeln!(
             err,
             "Error: a queued reseat does not carry {flag} — the owner runs, from a shell outside \

@@ -31,7 +31,7 @@ consulted at all — a stopped session diagnoses a typo exactly as a running one
 does, and a live seat is only reached at the dead proof.
 
 1. the argv: `<session> <agent> --using <profile[@client]> [--stop-unknown]`,
-   either flag anywhere; `profile@client` splits once at `@` (the grammar a
+   either flag anywhere, or `--conversation <id>[@<login>]` with or without `--using`; `profile@client` splits once at `@` (the grammar a
    launch `--seat` and a spawn share), and a malformed value is refused naming it;
 2. the session, in the world the caller already enumerated;
 3. the caller rule: a pane ae STAMPED may reseat only its own session; an
@@ -42,7 +42,8 @@ does, and a live seat is only reached at the dead proof.
    record, or a BARE profile on a seat that records a usable client label,
    which returns it to the profile's own account (the one named exception to
    "a bare reseat behaves as before"). A bare profile on a seat with no client
-   row, or one whose row ae cannot read, is refused as `already runs`;
+   row, or one whose row ae cannot read, is refused as `already runs`. A named
+   conversation is a move of its own and passes;
 6. the profile resolves — bare: the same resolution `run::read_seat` makes for a
    seat with no client override, so a profile accepted here is one `_run` can
    launch. No tool-class judgement: a reseat accepts exactly the profiles a
@@ -332,7 +333,8 @@ the named id changes: `/clear` makes such a conversation (2.1.358; for under a
 second its file has no conversation row yet, and a reseat then holds). A reseat, a refresh,
 a stop, an end and a retire ask before they stop the tool. A reseat records the
 copy and moves it in the same call; only a copy that appears after that look, and
-before the stop, refuses the move with nothing stopped, and the next call moves it. After a start the
+before the stop, refuses the move with nothing stopped, and the next call moves it. A named
+conversation is the exception: a copy its own look records refuses it once. After a start the
 report says `kept` or `carried` only for the conversation the process names, and
 otherwise that ae could not check it. A Claude that writes no such record makes
 that start up to about two seconds longer.
@@ -341,10 +343,38 @@ Named residuals. The change of the id at a copy was measured on macOS; on Linux
 only the form of the record was. A copy made after the last look before a stop,
 and one made by a tool that was killed while no watchdog ran, stay unseen.
 
+### A conversation a person names (`reseat::choice`)
+
+`--conversation <id>[@<login>]` is the only way to a conversation the records do not lead to. ae
+proves the file and nothing about its family. In order, under the lifecycle lock and before the stop:
+
+1. `settle`: the calling pane has neither stamp, or its slot and its name stand together in the row of
+   the lead or the colead; a damaged pair of stamps refuses; and the seat records a Claude
+   conversation; then the look every move takes, which refuses when it records a copy, because the
+   person chose without knowing it;
+2. the start is Claude on an account ae can name;
+3. `<state root>/sessions/.conversation-choice.lock`, held until the move is published, so two choices
+   of one id cannot both find it unclaimed;
+4. the one login of `global_clients` and the default store that has the file. A login ae cannot name or
+   look into refuses a choice that names no login, because it may hold the file too;
+5. the file itself, a regular one with no link between it and the login's store (`carry::pinned`), and
+   its first conversation row, read as `forkid::parent` reads it: `Unclear` refuses;
+6. `claims::recorded_elsewhere`: the present conversation of every seat of every session. A predecessor
+   is no claim. A record that cannot be judged refuses;
+7. another login: the carry's Check as `Mode::Pin`, whose proof holds the source by inode, size, time
+   and bytes, so the Copy takes exactly that file. A target that differs, or that the Copy would
+   archive, refuses.
+
+Past the stop the path is walked again and the file's inode, size and time are compared once more. No failure there restarts the
+old conversation or falls back to a seed. The strict resume record names the replaced conversation for
+the present launch and the chosen one for the next, so a start between the two opens neither by guess.
+`meta::Conversation::Chosen` publishes the id with its account rows and the replaced id as a
+predecessor in one replacement, and removes `capture_floor` and `context`, which date the replaced one.
+
 `Kept` touches none of the four and leaves the account rows as they are: the
 same tool in the same account resumes the same conversation.
 
-All three arms WRITE `profile`, `agent_bin` and `launch_id`, and REMOVE `launch_time`
+All four arms WRITE `profile`, `agent_bin` and `launch_id`, and REMOVE `launch_time`
 (it would date a launch that has not happened), `observed_model` and its pin
 (they would read as drift the moment the new tool answers, and a second account
 of one tool may well serve a different one), and `client` (a launch's
@@ -364,7 +394,7 @@ as the `_run` snapshot, so an overlay cannot swap either name. The reseat
 record's `from` and `to` spell `profile@client` wherever a client applies
 (human text only; `profile.<slot>` stays bare).
 
-All three arms also REMOVE every `effort.<slot>` line, bare, damaged and CR-ended
+All four arms also REMOVE every `effort.<slot>` line, bare, damaged and CR-ended
 ones included: a quota-driven effort record belongs to the setup that is
 leaving, and the `reseat` record resets the seat's effort fold in the journal.
 Before that removal is published, `meta::publish_seat_move` journals the
