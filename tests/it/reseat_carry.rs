@@ -4047,11 +4047,12 @@ fn the_answer_is_a_named_file_and_never_a_guess_or_a_path_to_open() {
         untouched(&rig, &pane, &format!("{WANTED} lies in 2 logins"), || {
             let result = pick(&rig, WANTED);
             for name in [COPY_SOURCE, COPY_TARGET] {
+                let command = format!(
+                    "ae reseat {} scout --conversation {WANTED}@{name}",
+                    rig.session
+                );
                 assert!(
-                    result.2.contains(&format!(
-                        "ae reseat {} scout --conversation {WANTED}@{name}",
-                        rig.session
-                    )),
+                    result.2.lines().any(|line| line.trim_start() == command),
                     "{result:?}"
                 );
             }
