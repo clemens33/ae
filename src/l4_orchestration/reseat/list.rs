@@ -62,17 +62,15 @@ pub(super) fn sheet(root: &Path, parsed: &Parsed) -> Result<String, String> {
         if let Parent::Of(up) = &file.parent {
             let _ = write!(text, ", copy of {up}");
         }
-        let turns = file
-            .turns
-            .map(|(first, last)| (minute(first), minute(last)));
-        let _ = match turns {
-            _ if file.parent == Parent::Unclear => writeln!(text, ", recorded, no file found"),
-            None => write!(text, ", no own turn seen"),
-            Some((first, last)) => write!(text, ", own turns {first} to {last}"),
+        let end = if mine { ", recorded" } else { "" };
+        let _ = match file.turns {
+            _ if file.parent == Parent::Unclear => writeln!(text, "{end}, no file found"),
+            None => writeln!(text, ", no own turn seen{end}"),
+            Some((first, last)) => {
+                let (first, last) = (minute(first), minute(last));
+                writeln!(text, ", own turns {first} to {last}{end}")
+            }
         };
-        if file.parent != Parent::Unclear {
-            text += if mine { ", recorded\n" } else { "\n" };
-        }
         if !mine {
             let login = Some(login);
             let _ = writeln!(text, "      {}", command(parsed, Some(&Word { id, login })));
