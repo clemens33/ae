@@ -7173,8 +7173,6 @@ mod tests {
             wide.replace(&fourth, ""),
             wide.replace(&fourth, &format!("{fourth}\n    Another option")),
             wide.replace("don't ask again", "do not ask again"),
-            wide.replace(" →\n    ", " → "),
-            wide.replace(" →\n    ", "\n    → "),
             wide.replace(" →\n    ", " →\n   "),
             wide.replace(" →\n    ", " →\n\n    "),
             wide.replace(&format!("for {ADDRESS}"), &format!("for {other}")),
@@ -7190,7 +7188,6 @@ mod tests {
                 &format!("Copy to {target}"),
                 &format!("Copy to {other}{COMPANY}"),
             ),
-            wide.replace(" and continue", "\n    and continue"),
             wide.replace(" and continue", " and\n   continue"),
             wide.replace("    Change login", "  ❯ Change login"),
             wide.replace("❯ Exit", "  Exit"),
@@ -7208,6 +7205,96 @@ mod tests {
         ] {
             assert_ne!(bad, wide);
             assert!(super::account_form(&bad, "claude").is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn copytitle_the_organization_question_at_every_measured_width() {
+        // Claude Code 2.1.358, org-73-first breaks before the arrow, org-76-first
+        // before "and continue", org-138-first fits the whole fourth option.
+        // Replay the masked login, Copy and final choice with their measured breaks.
+        let address = "otherxxxxxxxxxxxxxxxx@example.com";
+        let org = "(Exampleorganizationna Corp)";
+        let login = format!("{address} {org}");
+        let cell = format!("{address}\n  {org}");
+        let split = format!("{address} (Exampleorganizationna\n  Corp)");
+        let copy = format!("{login} and continue");
+        let last = format!("{address} → {login}");
+        let arrow = format!("{address} →\n    {login}");
+        for width in [
+            60, 66, 70, 73, 75, 76, 80, 85, 90, 95, 99, 100, 105, 109, 110, 115, 120, 125, 130,
+            132, 135, 138, 140, 145, 150, 160, 167, 180, 200, 220,
+        ] {
+            let logged = match width {
+                60..=73 => &cell,
+                75 | 76 => &split,
+                _ => &login,
+            };
+            let third = match width {
+                60 | 66 => format!("{address}\n    {org} and continue"),
+                70..=75 => format!("{address} (Exampleorganizationna\n    Corp) and continue"),
+                76 => format!("{login}\n    and continue"),
+                80 | 85 => format!("{login} and\n    continue"),
+                _ => copy.clone(),
+            };
+            let tail = match width {
+                60 => format!("\n    {address} →\n    {address}\n    {org}"),
+                66 => format!("\n    {address} →\n    {address} (Exampleorganizationna\n    Corp)"),
+                70 => format!("\n    {arrow}"),
+                73 => format!(" {address}\n    → {login}"),
+                75..=105 => format!(" {arrow}"),
+                109..=130 => format!(" {address} → {address}\n    {org}"),
+                132 | 135 => format!(" {address} → {address} (Exampleorganizationna\n    Corp)"),
+                _ => format!(" {last}"),
+            };
+            let rule = "─".repeat(width);
+            let title = format!("{} copytest two ─", "─".repeat(width - 15));
+            let frame = format!(
+                "{rule}\n  This session belongs to another organization\n\n  Started as    {address}\n  Logged in as  {logged}\n\n  ❯ Exit Claude Code\n    Change login\n    Copy to {third}\n    Continue, and don't ask again for{tail}\n\n\n  enter to confirm · esc to exit\n{title}"
+            );
+            assert!(
+                claude(&frame).is_some_and(|p| p.kind == super::DialogKind::AccountSession),
+                "{width}: {frame}"
+            );
+            let Some(form) = super::account_form(&frame, "claude") else {
+                panic!("{width}: {frame}")
+            };
+            assert_eq!((form.selected, form.copy), (0, 2));
+            assert_eq!(form.login, login);
+            if width == 60 {
+                let marked = frame
+                    .replace("❯ Exit Claude Code", "  Exit Claude Code")
+                    .replace("    Continue, and", "  ❯ Continue, and");
+                assert!(
+                    super::account_form(&marked, "claude")
+                        .is_some_and(|f| f.selected == 3 && f.copy == 2)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn copytitle_the_fourth_option_keeps_every_word_in_order_at_a_break() {
+        let first = include_str!(
+            "../../tests/fixtures/claude-copy-session/copytitle-org-short-120-first-copy.txt"
+        );
+        for bad in [
+            "otherxxxxxxxxxxxxxxxx@exam\n    ple.com (Exampleorganizationna Corp)",
+            "otherxxxxxxxxxxxxxxxx@example.com\n\n    (Exampleorganizationna Corp)",
+            "otherxxxxxxxxxxxxxxxx@example.com\n    extra (Exampleorganizationna Corp)",
+            "otherxxxxxxxxxxxxxxxx@example.com\n    (Exampleorganizationna)",
+            "otherxxxxxxxxxxxxxxxx@example.com\n   (Exampleorganizationna Corp)",
+            "otherxxxxxxxxxxxxxxxx@example.com\n  ❯ (Exampleorganizationna Corp)",
+        ] {
+            let changed = first.replace(
+                "→ otherxxxxxxxxxxxxxxxx@example.com\n    (Exampleorganizationna Corp)",
+                &format!("→ {bad}"),
+            );
+            assert_ne!(first, changed);
+            assert!(
+                super::account_form(&changed, "claude").is_none(),
+                "{changed}"
+            );
         }
     }
 

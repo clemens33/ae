@@ -1236,7 +1236,9 @@ if ($scenario eq 'other-ready') {
 my @rows = split(/\n/, read_raw("$root/consent-frame"), -1);
 my @options = grep { $rows[$_] =~ /^(?:    |  $glyph )(?:Exit Claude Code|Change login|Copy to |Continue, and don't ask again for )/ } 0..$#rows;
 my ($selection) = grep { $rows[$options[$_]] =~ /^  $glyph / } 0..$#options;
-die 'fixture options' unless @options == 3 || @options == 4;
+# An unapproved resume can open directly on the second question.
+my $back = !@options && (grep { /^    Continue$/ } @rows) && (grep { /^  $glyph Go Back$/ } @rows);
+die 'fixture options' unless $back || @options == 3 || @options == 4;
 $selection = -1 unless defined $selection;
 my $receipt = "$root/consent-received";
 open(my $input, '>', $receipt) or die;
@@ -1248,7 +1250,7 @@ sub paint_start_frame {
     if ($stage eq 'splash') {
         paint_consent('fixture startup splash', 'fixture startup splash');
     } elsif ($stage eq 'dialog') {
-        paint_consent(join("\n", @rows), 'This session belongs to another account');
+        paint_consent(join("\n", @rows), $back ? 'Copy this session to ' : 'This session belongs to another account');
     } elsif ($stage eq 'idle-a' || $stage eq 'idle-b') {
         my $frame = read_raw("$root/consent-idle");
         $frame =~ s/\[redacted live transcript\]/fixture $stage/ or die 'startup fixture idle marker';
@@ -1259,7 +1261,7 @@ sub paint_start_frame {
 }
 my $initial = $mode eq 'read-window' ? 'splash' : $mode eq 'steady-idle' ? 'idle-a' : 'dialog';
 paint_start_frame($initial);
-my $phase = 0;
+my $phase = $back ? 1 : 0;
 my $pending = '';
 my $answered = 0;
 while (1) {
@@ -3644,47 +3646,101 @@ fn copytitle_without_authority_each_titled_question_holds_with_no_input() {
     }
 }
 
+const COPYTITLE_WIDE: &str =
+    include_str!("../fixtures/claude-copy-session/copytitle-org-138-first.txt");
+
 #[test]
-fn copytitle_the_thirteenth_read_catches_the_question_but_two_equal_coloured_composers_end_early() {
-    for mode in ["read-window", "steady-idle"] {
-        let rig = Rig::new(mode);
-        let pane = dead_seat(&rig);
-        let late = mode == "read-window";
-        consent_clients(&rig, if late { COPY_PAIR } else { "" }, false);
-        let receipt = consent_on_resume_frame(&rig, CONSENT2354, mode);
-        if late {
-            write(&rig.scratch.join("copy-late"), b"yes");
-        } else {
-            let frame = include_str!("../fixtures/harness-state/claude-idle-167x40.txt");
-            let styled = copytitle_coloured(frame);
-            write(&rig.scratch.join("consent-idle"), styled.as_bytes());
-        }
-        let result = copy_trace_reseat(&rig, &pane, mode);
-        let trace = std::fs::read_to_string(rig.scratch.join("copy-trace")).unwrap_or_default();
-        let frames: Vec<_> = trace
-            .lines()
-            .filter_map(|line| line.strip_prefix("startup read "))
-            .collect();
-        assert_eq!(result.0, Some(0), "{mode}: {result:?}\n{trace}");
-        if late {
-            assert_authorized_copy(
-                &rig,
-                (&pane, "spawned.0", "scout", ID),
-                &receipt,
-                b"\x1b[B\x1b[B\r",
-                None,
-            );
-            assert!(frames.starts_with(&["splash"; 12]), "{trace}");
-            assert_eq!(frames.get(12), Some(&"dialog"), "{trace}");
-        } else {
-            copytitle_assert_coloured(&rig, &pane);
-            assert_consent_receipt_empty(&receipt);
-            assert_eq!(
-                frames,
-                ["idle-a", "idle-a", "idle-a"],
-                "two consent reads and one report: {trace}"
-            );
-            assert!(!result.1.contains("could not check"), "{result:?}");
-        }
+fn copytitle_the_permanent_fourth_choice_gets_no_reservation_and_no_key() {
+    let rig = Rig::new("ctnever");
+    let pane = dead_seat(&rig);
+    assert!(
+        rig.tmux(&["resize-window", "-t", &pane, "-x", "138", "-y", "40"])
+            .0
+    );
+    consent_clients(&rig, COPY_PAIR, false);
+    let frame = copy_selection(COPYTITLE_WIDE, ORG_NEVER);
+    assert!(frame.contains("❯ Continue, and don't ask again for "));
+    let receipt = consent_on_resume_frame(&rig, &frame, "normal");
+    let result = reseat(&rig, "fake-claude-b");
+    assert_copy_held(&rig, &pane, &receipt, &result);
+    assert_consent_receipt_empty(&receipt);
+    assert!(!rig.events().contains("account-copy-reserved"));
+}
+
+#[test]
+fn copytitle_a_whole_fourth_choice_still_takes_only_two_downs_to_copy() {
+    let rig = Rig::new("ctwhole");
+    let pane = dead_seat(&rig);
+    assert!(
+        rig.tmux(&["resize-window", "-t", &pane, "-x", "138", "-y", "40"])
+            .0
+    );
+    let receipt = orgform_resume(
+        &rig,
+        COPYTITLE_WIDE,
+        include_str!("../fixtures/claude-copy-session/copytitle-org-short-120-second.txt"),
+        include_str!("../fixtures/claude-copy-session/copytitle-org-short-120-second-continue.txt"),
+        READY_ORG,
+    );
+    let result = reseat(&rig, "fake-claude-b");
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert_authorized_copy(
+        &rig,
+        (&pane, "spawned.0", "scout", ID),
+        &receipt,
+        b"\x1b[B\x1b[B\r\x1b[A\r",
+        None,
+    );
+}
+
+#[test]
+fn copytitle_the_thirteenth_read_catches_the_question() {
+    copytitle_startup("read-window");
+}
+
+#[test]
+fn copytitle_two_equal_coloured_composers_end_early() {
+    copytitle_startup("steady-idle");
+}
+
+fn copytitle_startup(mode: &str) {
+    let rig = Rig::new(mode);
+    let pane = dead_seat(&rig);
+    let late = mode == "read-window";
+    consent_clients(&rig, if late { COPY_PAIR } else { "" }, false);
+    let receipt = consent_on_resume_frame(&rig, CONSENT2354, mode);
+    if late {
+        write(&rig.scratch.join("copy-late"), b"yes");
+    } else {
+        let frame = include_str!("../fixtures/harness-state/claude-idle-167x40.txt");
+        let styled = copytitle_coloured(frame);
+        write(&rig.scratch.join("consent-idle"), styled.as_bytes());
+    }
+    let result = copy_trace_reseat(&rig, &pane, mode);
+    let trace = std::fs::read_to_string(rig.scratch.join("copy-trace")).unwrap_or_default();
+    let frames: Vec<_> = trace
+        .lines()
+        .filter_map(|line| line.strip_prefix("startup read "))
+        .collect();
+    assert_eq!(result.0, Some(0), "{mode}: {result:?}\n{trace}");
+    if late {
+        assert_authorized_copy(
+            &rig,
+            (&pane, "spawned.0", "scout", ID),
+            &receipt,
+            b"\x1b[B\x1b[B\r",
+            None,
+        );
+        assert!(frames.starts_with(&["splash"; 12]), "{trace}");
+        assert_eq!(frames.get(12), Some(&"dialog"), "{trace}");
+    } else {
+        copytitle_assert_coloured(&rig, &pane);
+        assert_consent_receipt_empty(&receipt);
+        assert_eq!(
+            frames,
+            ["idle-a", "idle-a", "idle-a"],
+            "two consent reads and one report: {trace}"
+        );
+        assert!(!result.1.contains("could not check"), "{result:?}");
     }
 }
