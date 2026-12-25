@@ -126,9 +126,122 @@ fn shellmark_claude_idle_row_of_a_narrow_pane_is_no_running_work() {
     // its separator, and the key hint before it is no shell cell.
     let fresh = idle.replace(mode, &format!("{mode} (shift+tab to cycle) ·"));
     assert_eq!(background_work(&fresh, ToolKind::Claude), None);
-    // Derived: a last cell that counts something else is no shell cell.
-    let tasks = idle.replace(mode, &format!("{mode} · 2 tasks"));
-    assert_eq!(background_work(&tasks, ToolKind::Claude), None);
+}
+
+macro_rules! taskcell {
+    ($name:literal) => {
+        include_str!(concat!(
+            "../../../tests/fixtures/harness-state/taskcell/",
+            $name,
+            ".esc"
+        ))
+    };
+}
+
+#[test]
+fn taskcell_claude_names_the_drawn_count_even_when_an_agent_block_follows() {
+    for (raw, cell) in [
+        (taskcell!("monitor-2.1.358-120x40"), "1 monitor"),
+        (taskcell!("monitor-2.1.358-38x40"), "1 monit"),
+        (
+            taskcell!("shell-monitor-2.1.358-120x40"),
+            "1 shell, 1 monitor",
+        ),
+        (taskcell!("shell-monitor-2.1.358-47x40"), "1 shell, 1 monit"),
+        (
+            taskcell!("agent-shell-2.1.358-120x40"),
+            "2 background tasks",
+        ),
+        (taskcell!("agent-shell-2.1.358-38x40"), "2 backg"),
+    ] {
+        let frame = plain_text(raw);
+        assert_eq!(
+            background_work(&frame, ToolKind::Claude).as_deref(),
+            Some(cell),
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn taskcell_claude_finished_turn_with_a_monitor_still_accepts_messages() {
+    for raw in [
+        taskcell!("monitor-2.1.358-120x40"),
+        taskcell!("shell-monitor-2.1.358-120x40"),
+    ] {
+        let frame = plain_text(raw);
+        assert_eq!(
+            classify(&frame, ToolKind::Claude),
+            HarnessState::Idle,
+            "{frame}"
+        );
+    }
+}
+
+#[test]
+fn taskcell_claude_keeps_unknown_counts_and_ignores_them_outside_the_mode_row() {
+    let idle = plain_text(claude!("shell-none-fullscreen-2.1.357-39x24"));
+    let mode = "⏵⏵ bypass permissions on";
+    for cell in ["2 tasks", "4 background tasks", "1 m", "2 b"] {
+        let row = format!("{mode} · {cell}");
+        let marked = idle.replace(mode, &row);
+        assert_eq!(
+            background_work(&marked, ToolKind::Claude).as_deref(),
+            Some(cell),
+            "{row}"
+        );
+        assert_eq!(
+            background_work(&format!("{row}\n{idle}"), ToolKind::Claude),
+            None
+        );
+    }
+}
+
+#[test]
+fn taskcell_claude_lone_agent_needs_the_live_block_below_the_mode_row() {
+    for raw in [
+        taskcell!("agent-2.1.358-120x40"),
+        taskcell!("agent-2.1.358-38x40"),
+    ] {
+        let frame = plain_text(raw);
+        for kind in ["general-purpose", "claude"] {
+            let named = frame.replace("◯ general-purpose", &format!("◯ {kind}"));
+            assert_eq!(
+                background_work(&named, ToolKind::Claude).as_deref(),
+                Some("background agent"),
+                "{named}"
+            );
+        }
+        for missing in ["⏺ main", "◯ general-purpose"] {
+            assert!(frame.contains(missing));
+            let incomplete = frame.replace(missing, "");
+            assert_eq!(
+                background_work(&incomplete, ToolKind::Claude),
+                None,
+                "{incomplete}"
+            );
+        }
+    }
+}
+
+#[test]
+fn taskcell_claude_finished_agent_leaves_only_a_hint_even_when_cut() {
+    for raw in [
+        taskcell!("agent-ended-2.1.358-120x40"),
+        taskcell!("agent-ended-2.1.358-62x40"),
+        taskcell!("agent-ended-2.1.358-51x40"),
+    ] {
+        let frame = plain_text(raw);
+        assert_eq!(background_work(&frame, ToolKind::Claude), None, "{frame}");
+        assert_eq!(
+            classify(&frame, ToolKind::Claude),
+            HarnessState::Idle,
+            "{frame}"
+        );
+    }
+    let ended = plain_text(taskcell!("agent-ended-2.1.358-120x40"));
+    let transcript = format!("  ⏺ main\n  ◯ claude  Wait for timer  6s\n{ended}");
+    assert_eq!(background_work(&transcript, ToolKind::Claude), None);
 }
 
 #[test]
