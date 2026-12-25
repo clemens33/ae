@@ -3457,6 +3457,24 @@ ae reseat my-feature colead --conversation 3f0c…e1            # the recorded p
 ae reseat my-feature colead --conversation 3f0c…e1@cc-work --using opus55x
 ```
 
+`ae reseat my-feature colead --conversation list` shows which ones there are:
+
+```text
+my-feature:colead records 11111111-1111-4111-8111-111111111111 (login cc). Its family, by last own turn, oldest first, UTC:
+  11111111-1111-4111-8111-111111111111  login cc, own turns 2026-12-19T10:12Z to 2026-12-21T17:55Z, recorded
+  33333333-3333-4333-8333-333333333333  login cc-work, copy of 11111111-1111-4111-8111-111111111111, own turns 2026-12-21T18:02Z to 2026-12-23T09:40Z
+      ae reseat my-feature colead --conversation 33333333-3333-4333-8333-333333333333@cc-work
+A command keeps the recorded profile. Add --using <profile[@client]> to start in another login.
+The times are information. ae chooses none.
+```
+
+The list only reads: it moves no seat, changes no record and takes no other flag. A shell outside ae
+and every seat of the session may ask for it, also for a stopped session or a seat whose tool is
+gone. It looks in the same logins as `--conversation <id>`, for the seat's working copy. An own turn
+is one that was not copied from the parent; ae looks for it in the first and the last 8 MiB of a
+file. A file ae cannot judge stands there as `not read`, and a login or a file it could not reach as
+`incomplete`. Copies more than 16 links away are not shown.
+
 ae starts the seat on exactly that conversation or on nothing. It never chooses one itself, by time,
 by login or by what was opened last. `<login>` is the label of a Claude `[clients]` row of the GLOBAL
 config, or the path of the default store when no row has it. It is needed only when several logins

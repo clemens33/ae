@@ -345,6 +345,15 @@ Named residuals. The change of the id at a copy was measured on macOS; on Linux
 only the form of the record was. A copy made after the last look before a stop,
 and one made by a tool that was killed while no watchdog ran, stay unseen.
 
+### The list of the family (`reseat::list`)
+
+`--conversation list` ends after the caller check: no lock, no settle, no stop and no record.
+`forkid::family::read` lists the seat's project directory in each login of `choice::logins`, takes only
+regular files named by a canonical id, and reads each until its first conversation row is there. Two
+conversations are of one family when both lead to one common id over at most 16 parents. Two files of
+one id that name different parents prove neither and are `not read`. One look reads at most 512 MB for
+at most 5 s. Past that it says `incomplete` and calls no file missing or unread.
+
 ### A conversation a person names (`reseat::choice`)
 
 `--conversation <id>[@<login>]` is the only way to a conversation the records do not lead to. ae

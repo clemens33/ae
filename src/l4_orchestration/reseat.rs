@@ -85,6 +85,8 @@ mod frozen_stop_tests;
 #[cfg(test)]
 #[path = "reseat/limitmuse_spec.rs"]
 mod limitmuse_spec;
+#[path = "reseat/list.rs"]
+mod list;
 #[cfg(test)]
 #[path = "reseat/long_limit_tests.rs"]
 mod long_limit_tests;
@@ -95,7 +97,7 @@ mod muse_gap_tests;
 pub mod request;
 
 /// The usage line.
-pub const RESEAT_USAGE: &str = "Usage: ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]\n  ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]\n  ae reseat <session> <agent> --conversation <id>[@<login>] [--using <profile[@client]>] [--stop-unknown]";
+pub const RESEAT_USAGE: &str = "Usage: ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]\n  ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]\n  ae reseat <session> <agent> --conversation <id>[@<login>] [--using <profile[@client]>] [--stop-unknown]\n  ae reseat <session> <agent> --conversation list";
 
 /// The event action a reseat records, whatever its outcome.
 pub(crate) const RESEAT_ACTION: &str = "reseat";
@@ -344,6 +346,11 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
     let [session, agent] = names.as_slice() else {
         return Err(RESEAT_USAGE.to_owned());
     };
+    if choice.as_ref().is_some_and(choice::Word::lists)
+        && (tier.is_some() || !profile.is_empty() || stop == StopPolicy::Unknown)
+    {
+        return Err("Error: --conversation list takes no other flag.".to_owned());
+    }
     if choice.is_some() && tier.is_some() {
         return Err("Error: --conversation takes no --fast or --no-fast.".to_owned());
     }
@@ -2180,6 +2187,13 @@ pub(crate) fn run(
     let mut parsed = parsed;
     recorded_profile(root, &mut parsed);
     let caller = caller_of(&parsed.session, &mut parsed.ended.borrow_mut().slot);
+    let word = parsed.ended.borrow().choice.clone();
+    if word.is_some_and(|word| word.lists()) {
+        return match caller.and_then(|_| list::sheet(root, &parsed)) {
+            Ok(text) => write!(out, "{text}").map(|()| 0),
+            Err(line) => writeln!(err, "{line}").map(|()| EXIT_FAILED),
+        };
+    }
     Ok(
         match run_parsed(root, world, &parsed, caller, now, &mut || true, out, err)? {
             Ended::Moved { .. } => 0,

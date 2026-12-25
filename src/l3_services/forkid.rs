@@ -10,6 +10,8 @@ use crate::tool::ToolKind;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod family;
+
 /// The journal action of a replaced conversation id.
 pub(crate) const REPLACED: &str = "session-id-replaced";
 /// The most a record of a running process may hold; the measured one has 700 bytes.

@@ -256,6 +256,7 @@ Usage:
   ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]
   ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]
   ae reseat <session> <agent> --conversation <id>[@<login>] [--using <profile[@client]>] [--stop-unknown]
+  ae reseat <session> <agent> --conversation list
                          Move ONE seat to another profile in place: same slot, pane, name
                          and records. Another account of the same tool keeps the whole
                          conversation; across tools the successor is handed ae's account

@@ -14,19 +14,28 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The value of `--conversation`: the id, and the login that holds it.
+/// What ae says of a seat that no conversation can be named for.
+pub(super) const NONE_RECORDED: &str =
+    "records no conversation of Claude, so --conversation cannot name one for it";
+
+/// The value of `--conversation`: the id, and the login that holds it; or the
+/// word [`LIST`], which is no id, alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Word {
-    id: String,
-    login: Option<String>,
+    pub(super) id: String,
+    pub(super) login: Option<String>,
 }
+
+/// The value that asks for the list of conversations and moves nothing.
+const LIST: &str = "list";
 
 /// Read `value` into `named`, which no earlier flag may have filled.
 pub(super) fn word(value: &str, named: &mut Option<Word>) -> Result<(), String> {
     let (id, login) = value
         .split_once('@')
         .map_or((value, None), |(id, login)| (id, Some(login.to_owned())));
-    if !crate::archive::is_canonical_uuid(id) || login.as_deref() == Some("") {
+    let known = value == LIST || crate::archive::is_canonical_uuid(id);
+    if !known || login.as_deref() == Some("") {
         return Err("Error: --conversation needs <id> or <id>@<login>.".to_owned());
     }
     let id = id.to_owned();
@@ -37,6 +46,10 @@ pub(super) fn word(value: &str, named: &mut Option<Word>) -> Result<(), String> 
 }
 
 impl Word {
+    pub(super) fn lists(&self) -> bool {
+        self.id == LIST
+    }
+
     /// The flag as a command repeats it.
     pub(super) fn flag(&self) -> String {
         let login = self.login.iter().map(|login| format!("@{login}"));
@@ -98,7 +111,7 @@ pub(super) fn published(
 
 /// The name and the store of every global login of `tool`, and of the default
 /// one; `None` for a store that ae cannot name.
-fn logins(dir: &Path, tool: ToolKind) -> Vec<(String, Option<PathBuf>)> {
+pub(super) fn logins(dir: &Path, tool: ToolKind) -> Vec<(String, Option<PathBuf>)> {
     let mut logins: Vec<(String, Option<PathBuf>)> =
         global_clients(crate::config::global_config_of(dir).as_deref())
             .into_iter()
@@ -295,8 +308,7 @@ pub(super) fn settle(ask: &Ask<'_>, seat: &Admitted<'_>, err: &mut impl Write) -
         && !(ToolKind::from_binary_name(&row(&before, "agent_bin")).names_its_conversation()
             && crate::archive::is_canonical_uuid(&recorded(&before)))
     {
-        let why = "records no conversation of Claude, so --conversation cannot name one for it";
-        format!("'{}' {why}", at.agent)
+        format!("'{}' {NONE_RECORDED}", at.agent)
     } else {
         crate::forkid::settle_pane(dir, &at.server, &at.pane, &at.slot);
         let now = recorded(&bytes());
