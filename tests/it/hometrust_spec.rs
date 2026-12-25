@@ -11,6 +11,8 @@ use super::{Rig, fs, write};
 use ae::watchdog::{HumanPrompt, TrustVariant, human_prompt_class};
 
 const WIDE: &str = include_str!("../fixtures/claude-trust/claude-home-trust-2.1.358-120x40.txt");
+/// The home sentence wraps here.
+const NARROW: &str = include_str!("../fixtures/claude-trust/claude-home-trust-2.1.358-60x40.txt");
 const FRAMES: [(&str, &str); 4] = [
     ("120x40", WIDE),
     (
@@ -21,11 +23,7 @@ const FRAMES: [(&str, &str); 4] = [
         "80x24",
         include_str!("../fixtures/claude-trust/claude-home-trust-2.1.358-80x24.txt"),
     ),
-    // The home sentence wraps here.
-    (
-        "60x40",
-        include_str!("../fixtures/claude-trust/claude-home-trust-2.1.358-60x40.txt"),
-    ),
+    ("60x40", NARROW),
 ];
 const PROBE: &str = "/tmp/claude-home-trust-probe";
 const HOME_ROW: &str = " This is your home folder, so Yes lasts for this session only.\n";
@@ -80,6 +78,10 @@ fn hometrust_a_changed_or_untitled_home_block_authorizes_no_answer() {
         (
             "reworded",
             swap(WIDE, "for this session only.", "for every session."),
+        ),
+        (
+            "reworded in the wrapped rest",
+            swap(NARROW, "\n only.\n", "\n forever.\n"),
         ),
         (
             "swapped",
