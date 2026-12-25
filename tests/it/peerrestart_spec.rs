@@ -35,6 +35,9 @@ const WHY: &str = "the seat hangs at an unknown dialog";
 const OTHER_WHY: &str = "no answer to three deliveries";
 /// A conversation that ae never recorded.
 const ELSEWHERE: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+/// A question of the vendor, as the real tool draws it at a start.
+const QUESTION: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-team-80x24.txt");
 /// The start of a journal row that no reader can parse.
 const DAMAGED: &str = "{\"ts\":\"damaged";
 
@@ -90,7 +93,8 @@ exec {$real} $real, @args or die $!;
 
 /// The tool `claude`, run by a copy of perl with that name. It keeps a transcript
 /// and a record of its process as Claude does, and logs which conversation each
-/// start opened. The file `turn` moves it to another conversation, as a person can.
+/// start opened. The file `turn` moves it to another conversation, as a person can,
+/// and it draws the file `question` in place of its input box.
 const CLAUDE: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
@@ -143,9 +147,15 @@ transcript($id, '') if $how eq 'new';
 works_in($id);
 my $border = "\xe2\x94\x80" x 400;
 print "\e[?2004h\e[H\e[2J";
-print "fake agent transcript\r\n";
-print "\e[1m\xe2\x9d\xaf\e[0m\xc2\xa0\r\n$border\r\n";
-print "  fake-model  ~/x\r\n";
+if (open(my $question, '<:raw', "$root/question")) {
+    local $/;
+    (my $frame = <$question>) =~ s/\r?\n/\r\n/g;
+    print $frame;
+} else {
+    print "fake agent transcript\r\n";
+    print "\e[1m\xe2\x9d\xaf\e[0m\xc2\xa0\r\n$border\r\n";
+    print "  fake-model  ~/x\r\n";
+}
 put("$root/tool-pid", $$);
 open(my $log, '>>', "$root/opened") or die $!;
 print $log "$how $id\n";
@@ -1180,20 +1190,29 @@ fn a_late_caller_leaves_another_start_with_the_same_tmux_id_alone() {
     wakes_up_refused(&rig, late);
 }
 
-/// The caller, the one result row and the owner's notice all hear that the
-/// restart failed and what it cost.
-fn failure_is_told(rig: &Rig, out: &Out) {
+/// The caller, the last result row and the owner's last notice all hear that the
+/// restart failed. Returns the three texts.
+fn failure_is_told(rig: &Rig, out: &Out) -> [String; 3] {
     let results = rows(rig, "orchestrator-restart-result");
-    assert_eq!(results.len(), 1, "one result row");
-    let told = notices(rig);
-    let notice = told.last().expect("the notice");
-    for text in [summary(&results[0]), &words(out), notice] {
+    let result = summary(results.last().expect("a result row")).to_owned();
+    let notice = notices(rig).pop().expect("the notice");
+    let texts = [words(out), result, notice];
+    for text in &texts {
         assert!(
             text.to_lowercase().contains("fail"),
             "the failure is told: {text}"
         );
+    }
+    texts
+}
+
+/// As [`failure_is_told`], for a lead's restart of a running orchestrator.
+fn failure_and_loss_are_told(rig: &Rig, out: &Out) {
+    let texts = failure_is_told(rig, out);
+    for text in &texts {
         names_lost_work(text);
     }
+    let notice = &texts[2];
     assert!(
         names(rig, notice, "lead") && notice.contains(WHY),
         "who and why: {notice}"
@@ -1209,7 +1228,9 @@ fn a_failed_restart_is_told_once_and_the_next_call_repairs_it() {
     let out = restart(&rig, &rig.tool.pane, WHY);
     assert_eq!(out.0, Some(1), "the start failed: {}", words(&out));
     assert!(live(&rig).is_none(), "SETUP: stopped and not started");
-    failure_is_told(&rig, &out);
+    failure_and_loss_are_told(&rig, &out);
+    let results = rows(&rig, "orchestrator-restart-result");
+    assert_eq!(results.len(), 1, "one result row");
     assert_eq!(notices(&rig).len(), before.notices + 1, "one notice");
 
     fs::remove_file(shim(&rig).join("fail-new")).expect("tmux works again");
@@ -1320,6 +1341,23 @@ fn accept_new_conversation(rig: &Rig) -> Out {
 
 fn tool_pid(rig: &Rig) -> String {
     fs::read_to_string(rig.root.join("tool-pid")).expect("the pid of the fake Claude")
+}
+
+/// The tool lives in the pane that ae recorded: tmux itself names the program in
+/// front there. It is the tool's start number `count`, and its log says how that
+/// start opened, which is returned.
+fn tool_lives(rig: &Rig, count: usize, why: &str) -> String {
+    let pane = row(rig, "main_pane");
+    let front = "#{session_name}|#{pane_current_command}";
+    let read = rig.tmux(&["display-message", "-p", "-t", &pane, front]);
+    assert_eq!(
+        read.trim(),
+        format!("{ROLE}|claude"),
+        "{why}: the tool in the recorded pane {pane}"
+    );
+    wait_for("the log of the tool's start", || opened(rig).len() == count);
+    assert!(signal("-0", &tool_pid(rig)), "{why}: that start still runs");
+    opened(rig).pop().expect("the last start")
 }
 
 /// The live tool goes on in the conversation `id`. It is a copy of `from`, or
@@ -1434,87 +1472,167 @@ fn an_accepted_loss_leaves_a_running_tool_despite_a_strict_resume_line() {
             format!("{id} {}\n", row(&rig, "launch_id.main")),
         )
         .expect("the strict resume line");
-        let before = opened(&rig).len();
+        let count = opened(&rig).len() + 1;
         succeeded(&accept_new_conversation(&rig));
-        wait_for("the tool of the new start", || {
-            opened(&rig).len() == before + 1
-        });
-        let last = opened(&rig).pop().expect("the new start");
+        let last = tool_lives(&rig, count, &format!("running {running}"));
         assert!(
             last.starts_with("new ") && !last.contains(&id),
             "running {running}: a new conversation: {last}"
         );
-        assert!(
-            signal("-0", &tool_pid(&rig)),
-            "running {running}: the tool runs"
-        );
     }
 }
 
-/// The tool's file is there and its interpreter is not, so the session stands and
-/// its pane never runs the tool. That start protects nothing: another lead's call
-/// right behind it brings the tool up.
-#[test]
-fn a_start_without_a_running_tool_is_a_failure_that_the_next_call_repairs() {
-    let (rig, _) = conversation("peer-no-tool");
-    let second = colead(&rig);
-    age_start(&rig, OLD);
+/// The tool's file is there and its interpreter is not, so a session stands and its
+/// pane never runs the tool.
+fn break_tool(rig: &Rig) {
     let tool = rig.root.join("bin/claude");
     fs::remove_file(&tool).expect("remove the tool");
     fs::write(&tool, "#!/nonexistent/interpreter\n").expect("a tool that cannot run");
     fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("executable fixture");
-    let before = facts(&rig);
-    let out = restart(&rig, &rig.tool.pane, WHY);
+}
+
+fn mend_tool(rig: &Rig) {
+    let tool = rig.root.join("bin/claude");
+    fs::remove_file(&tool).expect("remove the broken tool");
+    install_claude(&tool);
+}
+
+/// A restart with the broken tool ends in a bounded time and is no success: the
+/// caller hears that the session stands without its tool, and the next call.
+fn brings_no_tool(rig: &Rig, tail: &[&str]) -> Out {
+    let count = opened(rig).len();
+    let mut child = command(rig, Some(&rig.tool.pane), &restart_words(tail))
+        .spawn()
+        .expect("private ae");
+    let until = Instant::now() + Duration::from_secs(60);
+    while matches!(child.try_wait(), Ok(None)) {
+        assert!(Instant::now() < until, "the wait for the tool is bounded");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = said(&child.wait_with_output().expect("private ae output"));
     assert_eq!(out.0, Some(1), "no tool runs: {}", words(&out));
-    let failed = facts(&rig);
-    assert_eq!(failed.stops, before.stops + 1, "SETUP: it was stopped");
     assert!(
-        failed.live.is_some() && failed.live != before.live && opened(&rig).len() == 1,
-        "SETUP: a new session stands without its tool"
+        live(rig).is_some() && opened(rig).len() == count,
+        "SETUP: a session stands without its tool"
     );
-    failure_is_told(&rig, &out);
-    let text = words(&out);
+    let text = &failure_is_told(rig, &out)[0];
     assert!(
-        text.contains("the session stands without")
-            && text.contains("running tool")
-            && !text.contains("is stopped"),
+        text.contains("the session stands without a running tool") && !text.contains("is stopped"),
         "the session stands: {text}"
     );
     assert!(
         text.contains("ae orchestrator --restart"),
         "the next call is named: {text}"
     );
+    out
+}
 
-    fs::remove_file(&tool).expect("remove the broken tool");
-    install_claude(&tool);
-    succeeded(&restart(&rig, &second, OTHER_WHY));
-    wait_for("the tool of the second call", || opened(&rig).len() == 2);
-    assert!(signal("-0", &tool_pid(&rig)), "the tool runs");
+/// A start without a tool protects nothing: another lead's call right behind it
+/// brings the tool up.
+#[test]
+fn a_start_without_a_running_tool_is_a_failure_that_the_next_call_repairs() {
+    let (rig, _) = conversation("peer-no-tool");
+    let second = colead(&rig);
+    for running in [true, false] {
+        if running {
+            age_start(&rig, OLD);
+        } else {
+            stop_role(&rig);
+        }
+        let (before, count) = (live(&rig), opened(&rig).len());
+        break_tool(&rig);
+        let out = brings_no_tool(&rig, &["--reason", WHY]);
+        assert_ne!(live(&rig), before, "SETUP: running {running}: a new start");
+        if running {
+            failure_and_loss_are_told(&rig, &out);
+        }
+        mend_tool(&rig);
+        succeeded(&restart(&rig, &second, OTHER_WHY));
+        tool_lives(&rig, count + 1, &format!("running {running}"));
+    }
 }
 
 #[test]
-fn a_missing_work_directory_is_refused_before_the_stop() {
-    let (rig, id) = conversation("peer-no-dir");
+fn the_owners_restart_without_a_running_tool_is_a_failure_too() {
+    let (rig, _) = conversation("peer-owner-no-tool");
+    let id = owner_input(&rig, "restart the orchestrator");
+    break_tool(&rig);
+    brings_no_tool(&rig, &["--owner-input", &id]);
+    mend_tool(&rig);
+    succeeded(&restart(&rig, &rig.tool.pane, WHY));
+    tool_lives(&rig, 2, "the lead's call behind it");
+}
+
+#[test]
+fn a_tool_that_stands_at_a_question_of_its_vendor_counts_as_started() {
+    let (rig, _) = conversation("peer-question");
     age_start(&rig, OLD);
-    let dir = row(&rig, "work_dir");
-    assert!(dir.ends_with("/work"), "SETUP: the role's directory: {dir}");
-    fs::rename(work_dir(&rig), rig.root.join("moved")).expect("move the directory away");
-    let before = facts(&rig);
-    for out in [
-        restart(&rig, &rig.tool.pane, WHY),
-        accept_new_conversation(&rig),
-    ] {
-        assert_eq!(out.0, Some(1), "refused: {}", words(&out));
-        assert!(out.2.contains(&dir), "the cause: {}", words(&out));
-        assert!(
-            !out.2.contains("--new-conversation"),
-            "a flag that does not help is not advised: {}",
-            words(&out)
-        );
-        assert_eq!(facts(&rig), before, "the live turn was not stopped");
+    fs::write(rig.root.join("question"), QUESTION).expect("the vendor's question");
+    succeeded(&restart(&rig, &rig.tool.pane, WHY));
+    tool_lives(&rig, 2, "at the question");
+    let screen = rig.tmux(&["capture-pane", "-p", "-t", &row(&rig, "main_pane")]);
+    assert!(
+        screen.contains("This session belongs to another account"),
+        "SETUP: the question is still drawn: {screen}"
+    );
+}
+
+/// Make the start impossible for `cause`, whatever conversation it opens. Returns
+/// the words by which a refusal names that cause.
+fn spoil(rig: &Rig, cause: &str) -> String {
+    let set = |key: &str, value: &str| {
+        ae::meta::rewrite(&role_dir(rig), key, Some(value)).expect("the role's record");
+    };
+    match cause {
+        "work-dir" => {
+            let dir = row(rig, "work_dir");
+            assert!(dir.ends_with("/work"), "SETUP: the role's directory: {dir}");
+            fs::rename(work_dir(rig), rig.root.join("moved")).expect("move the directory away");
+            dir
+        }
+        // The conversation lives in a default home that now leads elsewhere.
+        "home" => {
+            let kept = row(rig, "config_home.main");
+            set("config_home.main", &format!("implicit:{kept}"));
+            set("config_home_base.main", &rig.root.display().to_string());
+            kept
+        }
+        "home-row" => {
+            set("config_home.main", "no absolute path");
+            "config_home".to_owned()
+        }
+        "strict-record" => {
+            let record = ae::run::must_resume_marker(&role_dir(rig), "main");
+            fs::create_dir(record).expect("a record that cannot be read");
+            "must_resume.main".to_owned()
+        }
+        _ => unreachable!("no such cause: {cause}"),
     }
-    assert!(signal("-0", &tool_pid(&rig)), "the tool still runs");
-    assert_eq!(opened(&rig), [format!("new {id}")], "no other start");
+}
+
+#[test]
+fn a_start_that_must_fail_is_refused_before_the_stop_with_and_without_the_flag() {
+    for cause in ["work-dir", "home", "home-row", "strict-record"] {
+        let (rig, _) = conversation(&format!("peer-{cause}"));
+        age_start(&rig, OLD);
+        let named = spoil(&rig, cause);
+        let before = facts(&rig);
+        for tail in [
+            &["--reason", WHY] as &[&str],
+            &["--reason", WHY, "--new-conversation"],
+        ] {
+            let out = run(&rig, Some(&rig.tool.pane), &restart_words(tail));
+            let text = words(&out);
+            assert_eq!(out.0, Some(1), "{cause} {tail:?}: refused: {text}");
+            assert!(text.contains(&named), "{cause} {tail:?}: why: {text}");
+            assert!(
+                !text.contains("--new-conversation"),
+                "{cause} {tail:?}: a flag that does not help is not advised: {text}"
+            );
+            assert_eq!(facts(&rig), before, "{cause} {tail:?}: nothing was stopped");
+        }
+        tool_lives(&rig, 1, cause);
+    }
 }
 
 /// The last result row and the last notice name the conversation that was live.
@@ -1546,6 +1664,7 @@ fn a_tool_in_another_conversation_is_stopped_only_when_a_lead_accepts_it() {
     }
     succeeded(&accept_new_conversation(&rig));
     assert_ne!(live(&rig), before.live, "the orchestrator restarted");
+    tool_lives(&rig, 2, "the accepted restart");
     live_conversation_is_told(&rig);
 }
 
@@ -1558,8 +1677,8 @@ fn a_copy_that_ae_records_on_the_way_is_resumed_by_the_one_restart() {
     goes_on_in(&rig, ELSEWHERE, &id);
     let before = facts(&rig);
     succeeded(&restart(&rig, &rig.tool.pane, WHY));
-    wait_for("the resumed copy", || opened(&rig).len() == 2);
-    assert_eq!(opened(&rig)[1], format!("resume {ELSEWHERE}"));
+    let last = tool_lives(&rig, 2, "the copy");
+    assert_eq!(last, format!("resume {ELSEWHERE}"));
     assert_eq!(row(&rig, "harness_session.main"), ELSEWHERE);
     let after = facts(&rig);
     assert_eq!(after.stops, before.stops + 1, "one stop");
@@ -1573,9 +1692,13 @@ fn a_running_seat_without_a_known_conversation_restarts_and_the_owner_is_told() 
         age_start(&rig, OLD);
         ae::meta::rewrite(&role_dir(&rig), "harness_session.main", known)
             .expect("the recorded conversation");
+        let (told, count) = (notices(&rig).len(), opened(&rig).len());
         succeeded(&restart(&rig, &rig.tool.pane, WHY));
-        let told = notices(&rig);
-        let notice = told.last().expect("the notice").to_lowercase();
+        let last = tool_lives(&rig, count + 1, &format!("{known:?}"));
+        assert!(last.starts_with("new "), "{known:?}: opened as {last}");
+        let notices = notices(&rig);
+        assert_eq!(notices.len(), told + 1, "{known:?}: a notice of its own");
+        let notice = notices[told].to_lowercase();
         assert!(
             notice.contains("new conversation") || notice.contains("fresh conversation"),
             "{known:?}: a new conversation started: {notice}"
@@ -1667,15 +1790,40 @@ fn owner_input(rig: &Rig, text: &str) -> String {
     origin.request_id()
 }
 
-/// `child` has looked at the orchestrator and goes for the lifecycle lock: `count`
-/// orders are written, or it had three seconds, or it is over.
-fn waits_for_the_lock(rig: &Rig, child: &mut OwnedChild, count: usize) {
-    let late = Instant::now() + Duration::from_secs(3);
-    while rows(rig, "orchestrator-restart").len() != count
-        && Instant::now() < late
-        && matches!(child.try_wait(), Ok(None))
-    {
-        std::thread::sleep(Duration::from_millis(10));
+/// Whether the process `pid` has the file `path` open, by the kernel's own list.
+fn has_open(pid: u32, path: &Path) -> bool {
+    if Path::new("/proc/self/fd").exists() {
+        return fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|mut entries| {
+            entries.any(|entry| {
+                entry.is_ok_and(|entry| fs::read_link(entry.path()).is_ok_and(|at| at == path))
+            })
+        });
+    }
+    let listed = helper_by_name("/usr/sbin/lsof")
+        .args(["-a", "-p", &pid.to_string(), "-Fn"])
+        .output()
+        .expect("SETUP: a list of open files");
+    String::from_utf8_lossy(&listed.stdout).contains(&*path.to_string_lossy())
+}
+
+/// `child` waits at the lifecycle lock, which another process holds: it keeps the
+/// lock file open, in five looks in a row.
+fn waits_at_the_lock(rig: &Rig, child: &mut OwnedChild) {
+    let lock = fs::canonicalize(rig.root.join("sessions/.lifecycle.orchestrator.lock"))
+        .expect("the lifecycle lock");
+    let until = Instant::now() + Duration::from_secs(10);
+    let mut looks = 0;
+    while looks < 5 {
+        assert!(
+            Instant::now() < until && matches!(child.try_wait(), Ok(None)),
+            "SETUP: the caller never waited at the lifecycle lock"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        looks = if has_open(child.id(), &lock) {
+            looks + 1
+        } else {
+            0
+        };
     }
 }
 
@@ -1690,6 +1838,7 @@ fn the_owners_restart_stops_a_tool_in_another_conversation_and_names_it() {
     succeeded(&run(&rig, Some(&rig.tool.pane), &tail));
     let after = live(&rig);
     assert!(after.is_some() && after != before, "it was restarted");
+    tool_lives(&rig, 2, "the owner's restart");
     live_conversation_is_told(&rig);
 }
 
@@ -1706,7 +1855,7 @@ fn the_owners_restart_starts_an_orchestrator_that_died_before_the_lock() {
     )
     .spawn()
     .expect("the owner's restart");
-    waits_for_the_lock(&rig, &mut child, 1);
+    waits_at_the_lock(&rig, &mut child);
     rig.tmux(&["kill-session", "-t", "=orchestrator"]);
     drop(lock);
     let out = said(&child.wait_with_output().expect("the owner's restart ends"));
@@ -1731,7 +1880,7 @@ fn the_second_lead_at_a_stopped_orchestrator_hears_that_it_already_runs() {
     let mut lost = command(&rig, Some(&second), &tail)
         .spawn()
         .expect("the second lead");
-    waits_for_the_lock(&rig, &mut lost, 2);
+    waits_at_the_lock(&rig, &mut lost);
     fs::remove_file(&held).expect("release the first lead");
 
     succeeded(&said(&won.wait_with_output().expect("the first lead ends")));
