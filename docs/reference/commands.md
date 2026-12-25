@@ -1198,6 +1198,38 @@ detached Stop owner while preserving state, worktree and conversations. Resume
 the canonical seat with `ae orchestrator --no-attach`; after a rename, use the
 exact recorded name, for example `ae renamed --no-attach`.
 
+### `ae orchestrator --restart --reason '<why>' [--new-conversation]`
+
+The lead or colead of any other session can restart the orchestrator or start
+it if stopped. Give a nonempty reason. The command needs no owner message,
+watchdog or bridge. It works even during a turn or at a dialog.
+**A running turn and any unsent draft are lost when the session stops.**
+
+For a live session, ae refuses during the first three minutes after it
+started and reports the time left. If another lead already claimed that
+start, ae names the caller and the time of the order. An unfinished claim
+expires after three minutes. A stopped session can start immediately.
+
+Before stopping a live seat, ae records a proven copy of the conversation
+and checks that the tool can resume the recorded id. If that check fails or
+the tool is in a different conversation, the seat stays live. Add
+`--new-conversation` to accept the loss. This also releases a strict resume
+requirement for that conversation and launch once the seat has stopped.
+A stopped seat can start fresh unless a strict resume still applies.
+An unusable work directory, config home or strict record needs repair first.
+
+The orchestrator's journal records the order and result. One chat notice
+names the caller, reason and outcome, including a failed restart or the old
+id when the tool starts a fresh conversation. From the second peer restart
+in 60 minutes the notice counts successful restarts of a live session.
+If ae trimmed the journal within that hour, the count can be lower.
+There is no hourly limit.
+Exit `0` means ae verified a running tool in the main pane, even if the tool
+shows a vendor question. Exit `1` means refusal or failure. If the session
+failed to start or still has no verified tool after 20 seconds, a lead can
+retry at once. If the tool started late, the three-minute rule applies.
+Exit `2` means incorrect usage.
+
 ### `ae orchestrator --restart --owner-input <id>`
 
 An agent seat of another session carries out the owner's order to restart the
@@ -1218,9 +1250,11 @@ carry it cannot order twice. The spent record is
 a caller that is not a correlated agent seat, a pane of the orchestrator's own
 session, an unproven or spent input, or an unproven seat. The orchestrator
 journal holds `orchestrator-restart` and `orchestrator-restart-result` rows that
-cite the owner ask. The restart sends no key or text into a pane and clears no
+cite the owner ask. Both owner paths keep a strict resume requirement. If
+the tool cannot meet it, ae refuses before the stop and tells the owner in
+chat how a lead can accept the loss. The restart sends no key or text into a pane and clears no
 draft: **an unsent draft in the orchestrator's composer is lost**. Exit `0`
-once the seat runs again, `1` with `ae: restart REFUSED — …` (nothing changed) or
+once ae verifies the running tool, `1` with `ae: restart REFUSED — …` or
 `ae: restart FAILED — …`, `2` for any other form. The owner's own order from the
 phone is [`/orchestrator restart`](telegram.md#restarting-the-orchestrator).
 

@@ -1,19 +1,24 @@
-//! The orchestrator seat's restart, on the owner's own order alone: from the
-//! phone, or from an agent seat that cites the owner's stored words. It stops
-//! the seat's session when it runs and starts it from its record. It sends no
-//! key and no text into a pane and clears no draft: a restart ends the pane,
-//! and an unsent draft goes with it.
+//! The orchestrator's restart on an owner order or a lead's reason. A peer
+//! claims one live start in the journal. Both paths stop only the exact
+//! start observed and use the same unattended resume of the stopped role.
 
 use std::fmt::{self, Write as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use crate::conversation::{Record, Start};
+use crate::events::{Cursor, Event, EventLog};
 use crate::inventory::ServerId;
 use crate::lifecycle::{self, bound};
 use crate::meta::{self, ServerSelector};
+use crate::store::{self, SourceRead};
 use crate::telegram::bridge::Census;
 use crate::telegram::inbound::{Recover, Restart, Restarted};
-use crate::tmux::StopProbe;
+use crate::time::Timestamp;
+use crate::tmux::{SessionStamp, StopProbe};
+use crate::{procs, transport};
 
 /// The opening row of one order, in the seat's own journal.
 const ORDERED_ACTION: &str = "orchestrator-restart";
@@ -21,8 +26,8 @@ const ORDERED_ACTION: &str = "orchestrator-restart";
 /// What the order came to, in the same journal.
 const RESULT_ACTION: &str = "orchestrator-restart-result";
 
-/// The reason the stop records.
-const REASON: &str = "the owner ordered a restart";
+/// A new start and a peer's claim are each protected for three minutes.
+const PROTECTION: i64 = 180;
 
 /// What an order allows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,8 +44,14 @@ pub(crate) trait Launcher: Send + Sync {
     fn ready(&self) -> Result<(), String>;
 
     /// Start the stopped session `name`, proven to be `uuid` under its
-    /// lifecycle lock, on the owner input `input`.
-    fn start(&self, name: &str, uuid: &str, input: &str) -> Result<(), String>;
+    /// lifecycle lock, with the order's reference.
+    fn start(
+        &self,
+        name: &str,
+        uuid: &str,
+        input: &str,
+        retire: Option<(String, String)>,
+    ) -> Result<(), String>;
 }
 
 /// The whole owner words that order a restart, and the one act each names.
@@ -78,13 +89,23 @@ pub(crate) fn seat_act(id: &str, words: &str) -> Result<Act, String> {
     })
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    Owner {
+        input: &'a str,
+        request: &'a str,
+    },
+    Peer {
+        caller: &'a str,
+        reason: &'a str,
+        allow_new: bool,
+    },
+}
+
 /// One order and who gave it.
 pub(crate) struct Order<'a> {
     pub(crate) act: Act,
-    /// The owner input that gave it: each row's `ref`.
-    pub(crate) input: &'a str,
-    /// The id the asker named it by, in the reply and in each row.
-    pub(crate) request: &'a str,
+    pub(crate) source: Source<'a>,
     /// Who asked, as one observation placed the caller.
     pub(crate) asker: &'a bound::Seen,
     /// The asking seat's session uuid; an order never restarts its asker's
@@ -121,7 +142,153 @@ pub(crate) fn refused(why: &str) -> Restarted {
 struct Target {
     name: String,
     uuid: String,
-    running: bool,
+    dir: PathBuf,
+    live: Option<SessionStamp>,
+}
+
+/// One result row. A refusal before a peer's stop needs no owner alert.
+struct ResultRow {
+    reply: Restarted,
+    outcome: String,
+    tell: bool,
+}
+
+impl ResultRow {
+    fn failed(text: String, tell: bool) -> Self {
+        Self {
+            reply: Restarted { done: false, text },
+            outcome: String::new(),
+            tell,
+        }
+    }
+}
+
+/// The launch id survives a resume. The live tmux stamp does not.
+fn claim_prefix(stamp: &SessionStamp) -> String {
+    format!(
+        "peer:{}:{}:{}:{}:{}:",
+        stamp.uuid, stamp.server.pid, stamp.server.start, stamp.session.id, stamp.session.created
+    )
+}
+
+/// Only a gap that could hide a fresh order makes the journal unusable.
+/// A later row or the file's last write bounds its age from below.
+fn current_claim(
+    dir: &Path,
+    source: SourceRead,
+    prefix: &str,
+    now: Timestamp,
+    mine: Option<&str>,
+) -> Result<(Option<Event>, Option<String>), String> {
+    let bytes = match source {
+        SourceRead::Absent => return Ok((None, None)),
+        SourceRead::Ready(bytes) => bytes,
+        SourceRead::Invalid(why) | SourceRead::Unreadable(why) => {
+            return Err(format!(
+                "ae cannot read the journal ({why}). Repair the journal and retry"
+            ));
+        }
+    };
+    let mut claim: Option<Event> = None;
+    let failed = format!("no-tool:{prefix}");
+    let mut unstarted = None;
+    let mut gap = false;
+    for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+        if line.trim_ascii().is_empty() {
+            continue;
+        }
+        let Some(row) = line
+            .strip_suffix(b"\n")
+            .and_then(|line| std::str::from_utf8(line).ok())
+            .and_then(|line| Event::parse_line(line).ok())
+        else {
+            gap = true;
+            continue;
+        };
+        let age = row.ts.seconds_until(now);
+        if age > PROTECTION {
+            gap = false;
+        }
+        if row.action == RESULT_ACTION && row.outcome.as_deref() == Some(failed.as_str()) {
+            unstarted.clone_from(&row.reference);
+        }
+        if row.action == ORDERED_ACTION
+            && row
+                .reference
+                .as_deref()
+                .is_some_and(|id| id.starts_with(prefix))
+        {
+            // We checked all earlier gaps under the journal lock before
+            // appending this order. That append changed the file's mtime.
+            if row.reference.as_deref() == mine {
+                gap = false;
+            }
+            claim = (0..PROTECTION).contains(&age).then_some(row);
+        } else if row.action == RESULT_ACTION
+            && claim
+                .as_ref()
+                .is_some_and(|order| order.reference == row.reference)
+        {
+            // A refused stop releases its own order, never a later peer's.
+            claim = None;
+        }
+    }
+    if gap
+        && store::node_meta(&store::open(dir).events_path())
+            .is_ok_and(|meta| !(0..=PROTECTION).contains(&now.epoch().saturating_sub(meta.mtime())))
+    {
+        gap = false;
+    }
+    if gap {
+        return Err("a damaged or incomplete journal row could hide a restart order. Retry after three minutes or repair the journal".to_owned());
+    }
+    Ok((claim, unstarted))
+}
+
+/// Admission requires no fresh claim. A stop requires our own fresh claim.
+fn check_claim(
+    target: &Target,
+    stamp: &SessionStamp,
+    source: SourceRead,
+    mine: Option<&str>,
+) -> Result<(), String> {
+    let now = Timestamp::now();
+    let (current, unstarted) = current_claim(&target.dir, source, &claim_prefix(stamp), now, mine)?;
+    let claim = current.as_ref();
+    if claim.and_then(|row| row.reference.as_deref()) != mine {
+        if let Some(row) = claim {
+            let who = row
+                .summary
+                .as_deref()
+                .and_then(|text| text.split_whitespace().next())
+                .unwrap_or(&row.actor);
+            return Err(format!(
+                "{} ordered this restart at {}",
+                crate::fleetfeed::clean(who, crate::fleetfeed::TEXT_CAP),
+                row.ts
+            ));
+        }
+        return Err("this order no longer owns the restart".to_owned());
+    }
+    let created = stamp
+        .session
+        .created
+        .parse::<i64>()
+        .map_err(|_| "ae cannot prove the age of this start".to_owned())?;
+    let age = now.epoch().saturating_sub(created);
+    // A tool can appear after the proof timed out. Repeat the check for
+    // that exact order, including under both locks just before the stop.
+    if (0..PROTECTION).contains(&age)
+        && unstarted
+            .as_deref()
+            .is_none_or(|reference| target.tool_start(reference).is_some())
+    {
+        let left = PROTECTION.saturating_sub(age);
+        return Err(format!(
+            "the orchestrator just started, retry in {left} seconds"
+        ));
+    }
+    Ok(())
 }
 
 impl Target {
@@ -149,111 +316,411 @@ impl Target {
         let server = ServerId::Selected(selector);
         // The resume's own absence proof, which also reads a seat a host reboot
         // stopped; anything short of it must prove the live session whole.
-        let running = match crate::session_launch::resume_absence(&server, &name, &dir).0 {
-            StopProbe::Absent => false,
+        let live = match crate::session_launch::resume_absence(&server, &name, &dir).0 {
+            StopProbe::Absent => None,
             StopProbe::Present | StopProbe::Unknown => {
                 match bound::prove(&dir, &name, &uuid, "restart") {
-                    bound::Proof::Proven { .. } => true,
-                    bound::Proof::Absent { .. } => false,
+                    bound::Proof::Proven { stamp, .. } => Some(stamp),
+                    bound::Proof::Absent { .. } => None,
                     bound::Proof::Refused(why) => return Err(why),
                 }
             }
         };
-        if running && order.act == Act::Start {
+        if live.is_some() && order.act == Act::Start {
             return Err(
                 "the orchestrator is running, and these words only start a stopped one".to_owned(),
             );
         }
-        Ok(Self {
+        let target = Self {
             name,
             uuid,
-            running,
-        })
+            dir,
+            live,
+        };
+        if let (Some(stamp), Source::Peer { .. }) = (&target.live, order.source) {
+            // A second lead must see the order even while the first holds
+            // the journal through the kill. The locked decision follows.
+            check_claim(
+                &target,
+                stamp,
+                store::open(&target.dir).events_source().complete(),
+                None,
+            )?;
+        }
+        Ok(target)
     }
 
-    /// Journal the order, act, and journal what it came to.
-    fn carry_out(&self, root: &Path, launcher: &dyn Launcher, order: &Order<'_>) -> Restarted {
-        let how = if self.running {
+    /// Record the order under the same journal lock that decides the claim.
+    fn book(&self, order: &Order<'_>) -> Result<String, String> {
+        let how = if self.live.is_some() {
             "stop then start"
         } else {
             "start"
         };
-        let ordered = format!("request {}: {how} ordered by the owner", order.request);
-        if let Err(why) = self.journal(root, order, ORDERED_ACTION, &ordered) {
-            return refused(&format!("the order could not be journaled ({why})"));
-        }
-        let mut restarted = self.act(root, launcher, order);
-        let came_to = format!("request {}: {}", order.request, restarted.text);
-        if let Err(why) = self.journal(root, order, RESULT_ACTION, &came_to) {
-            let _ = write!(
-                restarted.text,
-                "\nWarning: ae could not record the result ({why})."
-            );
-        }
-        restarted
-    }
-
-    fn journal(
-        &self,
-        root: &Path,
-        order: &Order<'_>,
-        action: &str,
-        summary: &str,
-    ) -> Result<(), String> {
-        let row = order
-            .asker
-            .row((&self.name, &self.uuid), action, order.input, summary);
-        crate::store::open(&lifecycle::sessions_dir(root).join(&self.name))
-            .append_event(&row)
-            .map_err(|why| why.to_string())
-    }
-
-    /// The stop, when it runs, and the start. Nothing starts after a stop that
-    /// is not proven.
-    fn act(&self, root: &Path, launcher: &dyn Launcher, order: &Order<'_>) -> Restarted {
-        let Self { name, uuid, .. } = self;
-        if self.running {
-            match bound::owner_stop(root, (name, uuid), order.asker, REASON) {
-                Ok(()) => {}
-                Err(bound::Unstopped::Refused(why)) => return refused(&why),
-                Err(bound::Unstopped::Unproven(why)) => {
-                    return Restarted {
-                        done: false,
-                        text: format!(
-                            "ae: restart FAILED — the stop ran and ae cannot prove the \
-                             orchestrator stopped, so nothing was started: {why}"
-                        ),
-                    };
-                }
-            }
-        }
-        let request = order.request;
-        let (done, text) = match launcher.start(name, uuid, order.input) {
-            Ok(()) if self.running => (
-                true,
-                format!(
-                    "Orchestrator restarted ({request}): session '{name}' was stopped and started \
-                     again from its record. Any unsent draft in its composer is lost."
-                ),
+        let (reference, summary) = match order.source {
+            Source::Owner { input, request } => (
+                input.to_owned(),
+                format!("request {request}: {how} ordered by the owner"),
             ),
-            Ok(()) => (
-                true,
-                format!(
-                    "Orchestrator started ({request}): session '{name}' was stopped and runs again."
-                ),
-            ),
-            Err(why) => {
-                let was = if self.running { "was" } else { "is" };
+            Source::Peer { caller, reason, .. } => {
+                let prefix = self
+                    .live
+                    .as_ref()
+                    .map_or_else(|| "peer:stopped:".to_owned(), claim_prefix);
                 (
-                    false,
-                    format!(
-                        "ae: restart FAILED — the orchestrator {was} stopped and the start failed: \
-                         {why}"
-                    ),
+                    prefix + &crate::launch::generate_uuid(),
+                    format!("{caller} ordered {how} because {reason}"),
                 )
             }
         };
-        Restarted { done, text }
+        store::open(&self.dir)
+            .append_event_decided(|source| {
+                let separate = source.unterminated();
+                if let (Some(stamp), Source::Peer { .. }) = (&self.live, order.source) {
+                    check_claim(self, stamp, source, None)?;
+                }
+                let mut row = order.asker.row(
+                    (&self.name, &self.uuid),
+                    ORDERED_ACTION,
+                    &reference,
+                    &summary,
+                    "",
+                );
+                if separate {
+                    row.insert(0, '\n');
+                }
+                Ok::<_, String>(row)
+            })
+            .map_err(|why| format!("the order could not be journaled ({why})"))??;
+        Ok(reference)
+    }
+
+    /// Journal the result and the one notice together. Only proven restarts
+    /// of live seats count. A journal trim can lower this informational count.
+    fn carry_out(&self, root: &Path, launcher: &dyn Launcher, order: &Order<'_>) -> Restarted {
+        let reference = match self.book(order) {
+            Ok(id) => id,
+            Err(why) => return refused(&why),
+        };
+        let ResultRow {
+            mut reply,
+            outcome,
+            tell,
+        } = self.act(root, launcher, order, &reference);
+        let store = store::open(&self.dir);
+        let summary = match order.source {
+            Source::Owner { request, .. } => format!("request {request}: {}", reply.text),
+            Source::Peer { .. } => reply.text.clone(),
+        };
+        let mut result = order.asker.row(
+            (&self.name, &self.uuid),
+            RESULT_ACTION,
+            &reference,
+            &summary,
+            &outcome,
+        );
+        if tell {
+            let now = Timestamp::now();
+            let mut text = match order.source {
+                Source::Owner { .. } => summary,
+                Source::Peer { caller, reason, .. } => {
+                    format!("{caller} ordered a restart because {reason}. {summary}")
+                }
+            };
+            if matches!(order.source, Source::Peer { .. }) {
+                let count = self
+                    .rows()
+                    .iter()
+                    .filter(|row| {
+                        row.action == RESULT_ACTION
+                            && row.outcome.as_deref() == Some("restarted")
+                            && (0..3600).contains(&row.ts.seconds_until(now))
+                    })
+                    .count()
+                    + usize::from(outcome == "restarted");
+                if count >= 2 {
+                    let _ = write!(text, " {count} peer restarts in the last 60 minutes.");
+                }
+            }
+            result.push_str(&crate::tracked::chat_line_for(
+                now,
+                "ae:restart",
+                "",
+                &reference,
+                &text,
+            ));
+        }
+        if let Err(why) = store.append_event(&result) {
+            let _ = write!(
+                reply.text,
+                "\nWarning: ae could not record the result ({why})."
+            );
+        }
+        reply
+    }
+
+    fn rows(&self) -> Vec<Event> {
+        EventLog::parse_bytes(
+            &store::open(&self.dir).complete_records(),
+            Cursor::default(),
+        )
+        .events
+    }
+
+    /// The pane command journals its choice before exec and keeps its pid
+    /// through exec. Require that pid under the recorded main pane, past ae
+    /// itself. This works for scripts as well as native tools, at any dialog.
+    fn tool_start(&self, reference: &str) -> Option<Record> {
+        let rows = self.rows();
+        let ordered = rows.iter().rposition(|row| {
+            row.action == ORDERED_ACTION && row.reference.as_deref() == Some(reference)
+        })?;
+        let choice = rows[ordered + 1..]
+            .iter()
+            .rev()
+            .filter(|row| row.target_slot.value() == Some("main"))
+            .find_map(crate::conversation::decode)?
+            .ok()?;
+        let bytes = meta::read_bytes(&self.dir).ok()?;
+        let launch = lifecycle::meta_value(&bytes, "launch_id.main");
+        let pane = lifecycle::meta_value(&bytes, "main_pane");
+        let ServerSelector::Positive(selector) = lifecycle::server_of(&bytes) else {
+            return None;
+        };
+        let root = transport::observe_pane_probe(&ServerId::Selected(selector), &pane)?.pid?;
+        let pid = choice
+            .start_key
+            .strip_prefix(&format!("main:{launch}:"))?
+            .parse::<u32>()
+            .ok()?;
+        let running = procs::stat_snapshot()?;
+        let (process, state) = running.iter().find(|(row, _)| row.pid == pid)?;
+        let name = Path::new(&process.comm).file_name()?.to_str()?;
+        if state.is_empty()
+            || state.starts_with(['Z', 'X'])
+            || matches!(name, "ae" | "ae-dev" | crate::shape::CORE)
+            || (pid != root
+                && procs::lineage(&procs::plain_table(Some(&running))?, root, pid)
+                    != procs::Lineage::Under)
+        {
+            return None;
+        }
+        Some(choice)
+    }
+
+    /// Check the launch itself before advising a flag that can only waive
+    /// conversation loss. An owner order never waives a strict resume.
+    fn prepare(
+        &self,
+        source: Source<'_>,
+        live: bool,
+        other: Option<&str>,
+    ) -> Result<crate::run::RestartPlan, String> {
+        let mut plan = crate::run::prepare_restart(&self.dir)?;
+        if matches!(
+            source,
+            Source::Peer {
+                allow_new: true,
+                ..
+            }
+        ) {
+            return Ok(plan);
+        }
+        let id = &plan.conversation;
+        let peer = matches!(source, Source::Peer { .. });
+        if peer && let Some(other) = other {
+            return Err(format!(
+                "the live conversation {other} differs from the recorded {id}. Use --new-conversation to accept its loss"
+            ));
+        }
+        let recorded = !id.is_empty() && id != crate::launch::PENDING;
+        if (plan.strict.is_some() || (live && peer && recorded))
+            && let Some(gap) = &plan.gap
+        {
+            let untouched = if live {
+                " The running turn was not touched."
+            } else {
+                ""
+            };
+            return Err(format!(
+                "ae cannot resume conversation {id} because {gap}.{untouched} Any lead can run ae orchestrator --restart --reason <why> --new-conversation"
+            ));
+        }
+        plan.strict = None;
+        Ok(plan)
+    }
+
+    /// The lifecycle lock covers settlement, the proof of the settled id,
+    /// the final claim check and the kill. The owner may find the seat gone.
+    fn stop(
+        &self,
+        root: &Path,
+        order: &Order<'_>,
+        reference: &str,
+    ) -> Result<(crate::run::RestartPlan, Option<String>), bound::Unstopped> {
+        let owner = matches!(order.source, Source::Owner { .. });
+        let mut prepared = None;
+        if let Some(stamp) = &self.live {
+            let reason = match order.source {
+                Source::Peer { reason, .. } => reason,
+                Source::Owner { .. } => "the owner ordered a restart",
+            };
+            bound::owner_stop(
+                root,
+                &self.name,
+                stamp,
+                order.asker,
+                reason,
+                owner,
+                |hold, other| {
+                    let plan = self.prepare(order.source, true, other.as_deref())?;
+                    if !owner {
+                        check_claim(self, stamp, hold.read(), Some(reference))?;
+                    }
+                    prepared = Some((plan, other));
+                    Ok(())
+                },
+            )?;
+        }
+        if let Some(ready) = prepared {
+            return Ok(ready);
+        }
+        self.prepare(order.source, false, None)
+            .map(|plan| (plan, None))
+            .map_err(bound::Unstopped::Refused)
+    }
+
+    fn act(
+        &self,
+        root: &Path,
+        launcher: &dyn Launcher,
+        order: &Order<'_>,
+        reference: &str,
+    ) -> ResultRow {
+        let owner = matches!(order.source, Source::Owner { .. });
+        let (plan, other) = match self.stop(root, order, reference) {
+            Ok(ready) => ready,
+            Err(bound::Unstopped::Refused(why)) => {
+                return ResultRow::failed(format!("ae: restart REFUSED — {why}."), owner);
+            }
+            Err(bound::Unstopped::Unproven(why)) => {
+                return ResultRow::failed(
+                    format!(
+                        "ae: restart FAILED — the stop ran and ae cannot prove the orchestrator stopped, so nothing was started: {why}"
+                    ),
+                    true,
+                );
+            }
+        };
+        let launched = launcher.start(&self.name, &self.uuid, reference, plan.strict);
+        let mut result = self.finish(order.source, reference, launched, &plan.conversation);
+        if self.live.is_some() {
+            if !owner {
+                result
+                    .reply
+                    .text
+                    .push_str(" Any running turn and unsent draft are lost.");
+            } else if result.reply.done {
+                result
+                    .reply
+                    .text
+                    .push_str(" Any unsent draft in its composer is lost.");
+            }
+        }
+        if let Some(live) = other {
+            let _ = write!(
+                result.reply.text,
+                " The live conversation {live} could not be kept."
+            );
+            result.tell = true;
+        }
+        result
+    }
+
+    fn success(&self, source: Source<'_>, old: &str, choice: &Record) -> ResultRow {
+        let (request, peer) = match source {
+            Source::Owner { request, .. } => (request, false),
+            Source::Peer { caller, .. } => (caller, true),
+        };
+        let verb = if self.live.is_some() {
+            "restarted"
+        } else {
+            "started"
+        };
+        let mut text = format!(
+            "Orchestrator {verb} ({request}). Session '{}' runs again.",
+            self.name
+        );
+        let mut tell = peer;
+        if old.is_empty() || old == crate::launch::PENDING {
+            text.push_str(" A new conversation started.");
+        } else if matches!(choice.start, Start::New | Start::Lost(_)) {
+            let _ = write!(text, " A new conversation started instead of {old}.");
+            tell = true;
+        } else if choice.start == Start::Unproven || choice.id != old {
+            let _ = write!(text, " ae cannot confirm that conversation {old} resumed.");
+        }
+        let outcome = if self.live.is_some() && peer {
+            "restarted"
+        } else {
+            ""
+        };
+        ResultRow {
+            reply: Restarted { done: true, text },
+            outcome: outcome.to_owned(),
+            tell,
+        }
+    }
+
+    /// A vendor question can give a nonzero launch status even though the
+    /// tool runs. Conversely, a started tmux session alone is no success.
+    fn finish(
+        &self,
+        source: Source<'_>,
+        reference: &str,
+        launched: Result<(), String>,
+        old: &str,
+    ) -> ResultRow {
+        let proof = bound::prove(&self.dir, &self.name, &self.uuid, "restart");
+        let reason = launched
+            .err()
+            .unwrap_or_else(|| "the start could not be verified".to_owned());
+        let stamp = match proof {
+            bound::Proof::Proven { stamp, .. } => stamp,
+            bound::Proof::Absent { .. } => {
+                return ResultRow::failed(
+                    format!(
+                        "ae: restart FAILED — the orchestrator is stopped. A second call can start it at once. The start failed because {reason}."
+                    ),
+                    true,
+                );
+            }
+            bound::Proof::Refused(why) => {
+                return ResultRow::failed(
+                    format!("ae: restart FAILED — ae cannot verify the session ({why}). {reason}"),
+                    true,
+                );
+            }
+        };
+        let rows = self.rows();
+        let start = rows.iter().rev().find(|row| row.action == "session-start");
+        if start.and_then(|row| row.reference.as_deref()) != Some(reference) {
+            return ResultRow::failed("ae: the orchestrator already runs.".to_owned(), false);
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until {
+            if let Some(choice) = self.tool_start(reference) {
+                return self.success(source, old, &choice);
+            }
+            std::thread::sleep(
+                Duration::from_millis(100).min(until.saturating_duration_since(Instant::now())),
+            );
+        }
+        ResultRow {
+            reply: Restarted { done: false, text: "ae: restart FAILED — the session stands without a running tool that ae can verify. Any lead can retry at once with ae orchestrator --restart --reason <why>.".to_owned() },
+            outcome: format!("no-tool:{}", claim_prefix(&stamp)),
+            tell: true,
+        }
     }
 }
 
@@ -288,8 +755,10 @@ impl Recover for Phone {
         let asker = bound::observe(&self.root, &bound::Caller::Outside);
         let order = Order {
             act: Act::Restart,
-            input: &order.input_id,
-            request: &order.input_id,
+            source: Source::Owner {
+                input: &order.input_id,
+                request: &order.input_id,
+            },
             asker: &asker,
             own: None,
         };
@@ -318,7 +787,13 @@ mod tests {
             panic!("an unproven seat was readied")
         }
 
-        fn start(&self, _name: &str, _uuid: &str, _input: &str) -> Result<(), String> {
+        fn start(
+            &self,
+            _name: &str,
+            _uuid: &str,
+            _input: &str,
+            _retire: Option<(String, String)>,
+        ) -> Result<(), String> {
             panic!("an unproven seat was started")
         }
     }

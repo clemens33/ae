@@ -204,7 +204,10 @@ pub(super) fn run(
     }
     // Both streams are buffered, so the dispatch result is settled before
     // anything reaches a caller whose stream may be closed.
-    let guards = Guards { approved };
+    let mut guards = Guards {
+        approved,
+        check: &mut |_, _| Ok(()),
+    };
     let (mut held_out, mut held_err) = (Vec::new(), Vec::new());
     let who = super::Stopper {
         actor: fleet_actor(seen.provenance.actor, observed),
@@ -213,7 +216,7 @@ pub(super) fn run(
     let Ran { code, .. } = stopped(
         (root, &dir),
         request,
-        (&guards, &who),
+        (&mut guards, &who),
         proof,
         seen.provenance,
         &mut held_out,
@@ -314,14 +317,17 @@ fn stop_dispatch(
     }
 }
 
-/// What the bound stop may waive once the caller and its owner words are
-/// proved.
-struct Guards {
-    /// The orchestrator seat cited stored owner words that name `stop` and
-    /// this session: a seat that declares working, waiting-agent or blocked
+type Check<'a> = dyn FnMut(&EventsHold, Option<String>) -> Result<(), String> + 'a;
+
+/// What a bound stop may waive and what must still hold before its kill.
+struct Guards<'a> {
+    /// An admitted orchestrator restart or stored owner words that name
+    /// this stop: a seat that declares working, waiting-agent or blocked
     /// does not refuse (G3). Any other declared value, a doubtful roster or an
     /// unreadable journal still does.
     approved: bool,
+    /// A peer restart must still own its order under both locks.
+    check: &'a mut Check<'a>,
 }
 
 /// How far a bound stop came.
@@ -351,7 +357,7 @@ impl Ran {
 fn stopped(
     (root, dir): (&Path, &Path),
     request: &Request<'_>,
-    (guards, who): (&Guards, &super::Stopper),
+    (guards, who): (&mut Guards<'_>, &super::Stopper),
     proof: Proof,
     provenance: Provenance,
     out: &mut impl Write,
@@ -371,7 +377,7 @@ fn stopped(
     };
     let bound = Bound::new(name, uuid, provenance);
     let mut held_err = Vec::new();
-    super::settle_seats(dir, &server, name, &mut held_err)?;
+    let other = super::settle_for_stop(dir, &server, name, &mut held_err)?;
     let captured = match capture_models(dir, &server, name) {
         Ok((captures, gaps)) => {
             for gap in gaps {
@@ -391,7 +397,9 @@ fn stopped(
             return Ok(Ran::before(EXIT_FAILED));
         }
     };
-    if let Err(line) = seats_idle(dir, name, &hold, guards.approved, STOP.word) {
+    if let Err(line) = seats_idle(dir, name, &hold, guards.approved, STOP.word)
+        .and_then(|()| (guards.check)(&hold, other))
+    {
         writeln!(err, "Error: {line}. Nothing was stopped.")?;
         return Ok(Ran::before(EXIT_FAILED));
     }
@@ -458,7 +466,7 @@ fn stopped(
 fn already_stopped(
     dir: &Path,
     bound: &Bound<'_>,
-    guards: &Guards,
+    guards: &Guards<'_>,
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let name = bound.name;
@@ -703,8 +711,9 @@ impl Seen {
         action: &str,
         reference: &str,
         summary: &str,
+        outcome: &str,
     ) -> String {
-        Bound::new(name, uuid, self.provenance.clone()).row(action, reference, summary)
+        Bound::new(name, uuid, self.provenance.clone()).row(action, reference, summary, outcome)
     }
 }
 
@@ -716,19 +725,20 @@ pub(crate) enum Unstopped {
     Unproven(String),
 }
 
-/// The stop inside the orchestrator seat's restart. The owner ordered it, so it
-/// waives what a seat's cited owner words waive (G3): a seat that declares
-/// working, waiting-agent or blocked does not refuse. A target that is already
-/// stopped is left as it is.
+/// A restart waives busy declarations (G3) only for the exact start the
+/// caller observed. A replacement can keep both the name and the uuid.
 ///
 /// # Errors
 ///
 /// [`Unstopped`], saying whether the kill was sent.
 pub(crate) fn owner_stop(
     root: &Path,
-    (name, uuid): (&str, &str),
+    name: &str,
+    expected: &SessionStamp,
     asker: &Seen,
     reason: &str,
+    start_if_absent: bool,
+    mut check: impl FnMut(&EventsHold, Option<String>) -> Result<(), String>,
 ) -> Result<(), Unstopped> {
     let Ok(_guard) = lock(root, name) else {
         return Err(Unstopped::Refused(format!(
@@ -736,11 +746,18 @@ pub(crate) fn owner_stop(
         )));
     };
     let dir = sessions_dir(root).join(name);
-    let proof = match prove(&dir, name, uuid, "restart") {
-        Proof::Refused(line) => return Err(Unstopped::Refused(line)),
-        Proof::Absent { .. } => return Ok(()),
-        proven @ Proof::Proven { .. } => proven,
-    };
+    let uuid = expected.uuid.as_str();
+    let proof = prove(&dir, name, uuid, "restart");
+    match &proof {
+        Proof::Proven { stamp, .. } if stamp == expected => {}
+        Proof::Absent { .. } if start_if_absent => return Ok(()),
+        Proof::Refused(line) => return Err(Unstopped::Refused(line.clone())),
+        _ => {
+            return Err(Unstopped::Refused(format!(
+                "the observed start of '{name}' changed"
+            )));
+        }
+    }
     let request = Request {
         name,
         uuid,
@@ -755,7 +772,13 @@ pub(crate) fn owner_stop(
     let ran = stopped(
         (root, &dir),
         &request,
-        (&Guards { approved: true }, &who),
+        (
+            &mut Guards {
+                approved: true,
+                check: &mut check,
+            },
+            &who,
+        ),
         proof,
         asker.provenance.clone(),
         &mut out,
@@ -873,11 +896,11 @@ impl<'a> Bound<'a> {
     /// target's uuid in `target_session_id` and `target_session_uuid`, and the
     /// caller's proved facts or its named gap.
     fn event_line(&self, action: &str, summary: &str) -> String {
-        self.row(action, "", summary)
+        self.row(action, "", summary, "")
     }
 
     /// [`Bound::event_line`] naming `reference`.
-    fn row(&self, action: &str, reference: &str, summary: &str) -> String {
+    fn row(&self, action: &str, reference: &str, summary: &str, outcome: &str) -> String {
         let fields = EventFields {
             target_session_id: self.uuid,
             target_session_uuid: self.uuid,
@@ -896,7 +919,11 @@ impl<'a> Bound<'a> {
                 "",
             )
         };
-        crate::tracked::event_line(&fields.with_caller(self.caller.triple.as_ref()))
+        crate::tracked::event_line_with(
+            &fields.with_caller(self.caller.triple.as_ref()),
+            "",
+            &[("outcome", outcome)],
+        )
     }
 }
 
