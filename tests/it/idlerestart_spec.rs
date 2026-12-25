@@ -25,7 +25,7 @@ use super::relay_chat_spec::{Out, wait_for, words};
 use super::watchdog_step::Stepper;
 use ae::autoupgrade::Policy;
 use ae::events::Event;
-use ae::harness_state::{HarnessState, classify, has_human_draft};
+use ae::harness_state::{HarnessState, classify};
 use ae::orchestrator::idle::{
     ACTOR, Cause, Due, Facts, NEW_CONVERSATION, NO_RESUME, Pane, QUESTION_ACTION, Session, Step,
     Watch, decide, limit_reset, policy,
@@ -1976,29 +1976,48 @@ fn a_turn_under_a_queued_message_protects_no_seat_after_three_silent_hours() {
     assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
 }
 
-/// The orchestrator stands idle since `secs` with a person's text in its box.
-fn stands_with_a_draft(tag: &str, secs: i64) -> (Rig, String) {
+/// The orchestrator stands idle since `secs` with a person's text in its box, as
+/// `frame` shows it.
+fn stands_with_a_draft(tag: &str, frame: &str, secs: i64) -> (Rig, String) {
     let (rig, id) = conversation(tag);
-    stands_at(&rig, DRAFT, secs);
+    stands_at(&rig, frame, secs);
     wait_for("the draft", || {
-        has_human_draft(&screen(&rig), ToolKind::Claude)
+        let drawn = screen(&rig);
+        drawn.contains("a synthetic draft") && drawn.contains("(shift+tab to cycle)")
     });
     (rig, id)
 }
 
+/// [`DRAFT`] with a second row, on a seat without a status line of its own.
+fn draft_of_two_rows() -> String {
+    let mut lines: Vec<&str> = DRAFT.lines().collect();
+    let all = lines.len();
+    lines.retain(|line| !line.contains('🧠'));
+    assert_eq!(lines.len() + 1, all, "SETUP: one status line");
+    let at = lines.iter().rposition(|line| line.starts_with('❯'));
+    lines.insert(at.expect("SETUP: a box") + 1, "  and its second row");
+    lines.join("\n")
+}
+
 #[test]
 fn a_draft_in_an_idle_box_is_no_blocked_start() {
-    let (rig, _) = stands_with_a_draft("idle-draft-start", QUARTER);
-    let mut watch = watchdog(&rig, &rig.tool.dir, true);
-    watch.stepper.steps(4);
-    std::thread::sleep(Duration::from_secs(2));
-    assert_eq!(own_orders(&rig), 0, "the person may still write");
-    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 0, "nor is it silent");
+    for (tag, frame) in [
+        ("idle-draft-start", DRAFT.to_owned()),
+        ("idle-draft-rows", draft_of_two_rows()),
+    ] {
+        let (rig, _) = stands_with_a_draft(tag, &frame, QUARTER);
+        let mut watch = watchdog(&rig, &rig.tool.dir, true);
+        watch.stepper.steps(4);
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(own_orders(&rig), 0, "{tag}: the person may still write");
+        let asked = rows(&rig, QUESTION_ACTION).len();
+        assert_eq!(asked, 0, "{tag}: nor is it silent");
+    }
 }
 
 #[test]
 fn a_forgotten_draft_protects_no_silent_seat() {
-    let (rig, id) = stands_with_a_draft("idle-draft-hours", HOURS);
+    let (rig, id) = stands_with_a_draft("idle-draft-hours", DRAFT, HOURS);
     let mut watch = first_cycle_asks(&rig);
     // The grace of the question counts, not the one of a blocked start.
     cycles_restart(&rig, &mut watch, 3);
@@ -2009,7 +2028,7 @@ fn a_forgotten_draft_protects_no_silent_seat() {
 /// The seat lived fifty minutes ago, so only the waiting request brings the question.
 #[test]
 fn a_draft_does_not_hide_a_request_that_waits_for_thirty_minutes() {
-    let (rig, id) = stands_with_a_draft("idle-draft-request", 60 * 60);
+    let (rig, id) = stands_with_a_draft("idle-draft-request", DRAFT, 60 * 60);
     adds(&rig, 50 * 60, ROLE, "state", r#","ref":"working""#);
     owner_asked(&rig, 31 * 60);
     let mut watch = first_cycle_asks(&rig);
