@@ -1834,14 +1834,14 @@ pub(crate) struct AccountForm {
 /// blank row, `Started as` and `Logged in as` with their cells, a blank row,
 /// the options in order with exactly one `❯ ` marker and `  ` on the others,
 /// the copy option naming the login cell and ending as measured, two blank
-/// rows and the hint, every row at its measured indent. An option or the login
-/// cell may break between two words, the next row at the text's own column.
-/// The account form names no source and draws three options.
+/// rows and the hint, every row at its measured indent. The login cell and an
+/// option that names it may break between two words, the next row at the
+/// text's own column. The account form names no source and draws three options.
 /// The organization form names an address in both cells, the login with its
 /// parenthesized organization, and draws a fourth option after the copy:
 /// "don't ask again" for the `Started as` address, the arrow and the login
 /// cell. Any extra, missing, reworded, re-indented or re-selected row, and a
-/// break inside a word, is `None`.
+/// break inside a word or in one of the first two options, is `None`.
 #[must_use]
 pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     let block = account_block(buf, agent_bin)?;
@@ -1860,7 +1860,10 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     let started = at_indent(rows.get(3)?, spec.indent)?.strip_prefix(spec.started)?;
     let mut gap = 4;
     let logged = joined_rows(rows, &mut gap, spec.indent)?;
-    let logged = logged.strip_prefix(spec.logged)?;
+    // A marker there would be a second selection.
+    let logged = logged
+        .strip_prefix(spec.logged)
+        .filter(|cell| !cell.contains(spec.selected))?;
     if !blank(rows.get(2)?) || !blank(rows.get(gap)?) {
         return None;
     }
@@ -1902,9 +1905,11 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
             Some(head) => *head,
             None => never.as_str(),
         };
-        // Claude breaks an option between two words, by the pane's width; the
-        // next row goes on at the option text's column.
-        let mut rest = whole.strip_prefix(text)?;
+        // Claude breaks an option that names a login between two words, by the
+        // pane's width; the next row goes on at the option text's column.
+        let mut rest = whole
+            .strip_prefix(text)
+            .filter(|rest| index >= copy || rest.is_empty())?;
         while !rest.is_empty() {
             let row = options.get(at)?.trim_end().strip_prefix(spec.indent)?;
             rest = rest
