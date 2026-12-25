@@ -309,10 +309,10 @@ $SIG{HUP}=\&cleanup; $SIG{TERM}=\&cleanup; $SIG{INT}=\&cleanup;
 sub state {
   my $live=$effort;
   if (open(my $fh,'<',"$root/live-effort")) { $live=<$fh>; chomp($live); close($fh); }
-  return join(':',map {-e "$root/$_" ? 1:0} qw(__BUSY__ __LIMIT__ __DRAFT__ __BACKGROUND__)).":$live";
+  return join(':',map {-e "$root/$_" ? 1:0} qw(__BUSY__ __LIMIT__ __DRAFT__ __BACKGROUND__ __SHELL__)).":$live";
 }
 sub draw {
-  my ($busy,$limit,$draft,$background,$live)=split(':',shift);
+  my ($busy,$limit,$draft,$background,$shell,$live)=split(':',shift);
   if ($background && !$kid) { $kid=fork(); if (!$kid) { setsid(); exec '/bin/sh','-c','sleep 120; :'; exit 1; } }
   if (!$background && $kid) { kill 'TERM',-$kid; waitpid($kid,0); $kid=0; }
   my $bar='─' x 60; my $out="\e[H\e[2J";
@@ -320,7 +320,7 @@ sub draw {
     $out .= $busy ? "✳ Thinking… (3s · esc to interrupt)\r\n" : "✻ Fake · done (0s)\r\n";
     $out .= "⎿  You've hit your session limit · resets 3pm\r\n" if $limit;
     $out .= "$bar\r\n❯ ".($draft ? 'half a sentence':'')."\r\n$bar\r\n";
-    $out .= "  🧠 $model ($live)  📁 work\r\n  ⏵⏵ bypass permissions on\r\n";
+    $out .= "  🧠 $model ($live)  📁 work\r\n  ⏵⏵ bypass permissions on".($shell ? ' · 1 shell':'')."\r\n";
   } else {
     $out .= $busy ? "• Working (3s · esc to interrupt)\r\n" : "• ok\r\n";
     $out .= "You've hit your usage limit\r\n" if $limit;
@@ -818,6 +818,66 @@ fn background_shell_holds_once_without_spending_then_idle_can_restart() {
     );
     std::fs::remove_file(rig.scratch.join("__BACKGROUND__")).expect("background finishes");
     until(rig, || records(rig, "effort-applied").len() == 1);
+}
+
+/// Slice reviewsmall, C4. Only the frame shows the background shell, so the leg
+/// comes as far as the stop, and the stop refuses. ae runs this restart itself, on
+/// the profile that the seat already has. A command in the refusal must therefore
+/// restart the seat when a person runs it. A refusal without a command says what
+/// to do, and then ae's own next try succeeds.
+#[test]
+fn reviewsmall_the_effort_stop_prints_no_command_that_cannot_work() {
+    const ENDS: &str = "background work still runs";
+    let seat = setup("effshellcmd", "claude", "xhigh", "auto_effort = on");
+    let rig = &seat.rig;
+    std::fs::write(rig.scratch.join("__SHELL__"), "").expect("the shell cell");
+    until(rig, || rig.capture(&rig.main_pane).contains("· 1 shell"));
+    quota(&seat, 95.0, 0.0);
+    let pid = rig.tool_pid(&rig.main_pane, seat.tool);
+    let ep = open_episode(&seat, false);
+    let deadline = Instant::now() + DIRECT_LEG_WAIT;
+    let refusal = loop {
+        let output = invoke_effort(&seat, ep);
+        unchanged(&seat, pid);
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        if let Some(line) = said.lines().find(|line| line.contains(ENDS)) {
+            break line.to_owned();
+        }
+        assert!(Instant::now() < deadline, "no refusal: {said}");
+        std::thread::sleep(DIRECT_LEG_GAP);
+    };
+    assert!(refusal.contains("1 shell"), "{refusal}");
+    assert!(refusal.contains("end the background work"), "{refusal}");
+
+    let Some((_, rest)) = refusal.split_once("run: ") else {
+        for part in ["ae reseat", "--stop-unknown"] {
+            assert!(!refusal.contains(part), "half a command: {refusal}");
+        }
+        std::fs::remove_file(rig.scratch.join("__SHELL__")).expect("the shell ends");
+        until(rig, || !rig.capture(&rig.main_pane).contains("1 shell"));
+        reserve_same_episode(&seat, ep);
+        return;
+    };
+    let command = rest
+        .split_once(" — ")
+        .and_then(|(command, _)| command.strip_prefix("ae "))
+        .unwrap_or_else(|| panic!("no whole command: {refusal}"));
+    let output = super::cli::ae()
+        .args(command.split_ascii_whitespace())
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env("HOME", rig.scratch.join("home"))
+        .env("AE_HOME", &rig.scratch)
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .env_remove("TMUX_PANE")
+        .env_remove("AE_SENDER_OVERRIDE")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .output()
+        .expect("the printed command runs through ae");
+    assert!(output.status.success(), "ae {command}: {output:?}");
+    let now = rig.tool_pid(&rig.main_pane, seat.tool);
+    assert!(now.is_some() && now != pid, "ae {command} restarts it");
+    assert_eq!(rig.meta_row("harness_session.main"), CONV);
 }
 
 #[test]

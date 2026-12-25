@@ -569,9 +569,14 @@ impl Night {
     /// The launch stays. With `recorded`, Claude's record proves the new start.
     fn restart_by_hand(&self, recorded: bool) {
         let rig = &self.seat.rig;
-        let old = rig
-            .tool_pid(&rig.main_pane, "claude")
-            .expect("the old tool");
+        let old = rig.tool_pid(&rig.main_pane, "claude");
+        assert!(old.is_some(), "the old tool");
+        self.start_on_the_copy(old, recorded);
+    }
+
+    /// Claude runs on the copy in the seat's pane, and `old` runs there no more.
+    fn start_on_the_copy(&self, old: Option<u32>, recorded: bool) {
+        let rig = &self.seat.rig;
         let outcome = if recorded { "copy" } else { "lost" };
         fs::write(self.file("carry-outcome"), outcome).expect("the restart's outcome");
         // The tool is a child of the pane's shell, as in a production seat.
@@ -589,7 +594,7 @@ impl Night {
         let end = Instant::now() + crate::support::SETUP_WAIT;
         while rig
             .tool_pid(pane, "claude")
-            .is_none_or(|pid| pid == old || !self.file(&format!("drawn.{pid}")).exists())
+            .is_none_or(|pid| Some(pid) == old || !self.file(&format!("drawn.{pid}")).exists())
         {
             assert!(Instant::now() < end, "no new start: {}", self.report());
             std::thread::sleep(Duration::from_millis(20));
@@ -1570,3 +1575,6 @@ fn carrylogin_a_limit_menu_before_the_first_turn_follows_the_late_done() {
 fn carrylogin_a_limit_row_before_the_first_turn_follows_the_late_done() {
     limit_before_the_first_turn("clrow", "account,confirm,ready");
 }
+
+#[path = "reviewsmall_spec.rs"]
+mod reviewsmall_spec;

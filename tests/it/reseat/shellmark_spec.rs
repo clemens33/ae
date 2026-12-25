@@ -122,3 +122,84 @@ fn shellmark_codex_running_terminal_refuses_until_it_ends() {
         include_str!("../../fixtures/codex-composer/codex-background-ended-0.180.0-80x30.esc"),
     );
 }
+
+// ---- slice reviewsmall, C6: the background refusal gives back the whole move
+
+/// A move away from a `tool` whose background work runs, with a client or a tier.
+/// The refusal repeats the command as it was typed, with the flag. That command
+/// then makes the same move, to the ordinary fake Codex.
+fn refusal_repeats(tag: &str, tool: &str, frame: &str, marker: &str, tail: &[&str]) -> Rig {
+    let rig = Rig::new(tag);
+    let script = rig.scratch.join(format!("{tool}.pl"));
+    let ordinary = fs::read_to_string(&script).expect("the ordinary fake");
+    fs::write(rig.scratch.join("running"), frame).expect("running capture");
+    fs::write(
+        &script,
+        REPLAY
+            .replace("__ROOT__", &rig.scratch.display().to_string())
+            .replace("__MARKER__", marker),
+    )
+    .expect("vendor frame replay");
+    super::spare_client(&rig, false);
+    rig.seat_rows("spawned.0", "scout", tool, tool);
+    let pane = rig.new_pane("spawned.0", "scout");
+    assert!(
+        rig.tmux(&["resize-window", "-t", &pane, "-x", "80", "-y", "40"])
+            .0
+    );
+    rig.start(&pane, "spawned.0", tool);
+    let pid = rig.tool_pid(&pane, tool).expect("running predecessor");
+    // Only the next start reads the script again.
+    fs::write(&script, ordinary).expect("the successor's fake");
+
+    let mut args = vec!["reseat", &rig.session, "scout"];
+    args.extend_from_slice(tail);
+    let (code, out, err) = rig.run_top(&rig.main_pane, &args);
+    assert_eq!(code, Some(1), "out={out} err={err}");
+    assert!(err.contains("background work still runs"), "{err}");
+    assert_eq!(rig.tool_pid(&pane, tool), Some(pid), "{err}");
+    let expected = format!("ae {} --stop-unknown", args.join(" "));
+    let printed = err
+        .split_once("run: ")
+        .and_then(|(_, rest)| rest.split_once(" — "))
+        .map(|(command, _)| command);
+    assert_eq!(printed, Some(expected.as_str()), "{err}");
+
+    let repeat: Vec<&str> = expected.split(' ').skip(1).collect();
+    // The fake Codex draws no composer, so its first turn may stay unsent and
+    // the exit code says so. Only the move itself is judged here.
+    let (_, out, err) = rig.run_top(&rig.main_pane, &repeat);
+    let next = rig.tool_pid(&pane, "codex");
+    assert!(
+        next.is_some() && next != Some(pid),
+        "{expected}: out={out} err={err}"
+    );
+    assert_eq!(rig.meta_row("profile.spawned.0"), "fake-codex");
+    rig
+}
+
+#[test]
+fn reviewsmall_the_background_refusal_repeats_the_client() {
+    let rig = refusal_repeats(
+        "bgclient",
+        "claude",
+        include_str!("../../fixtures/harness-state/shellmark/shell1-fullscreen-2.1.357-80x24.esc"),
+        "1 shell · ↓ to manage",
+        &["--using", "fake-codex@spare"],
+    );
+    assert_eq!(rig.meta_row("client.spawned.0"), "spare");
+}
+
+#[test]
+fn reviewsmall_the_background_refusal_repeats_the_tier_alone() {
+    let rig = refusal_repeats(
+        "bgtier",
+        "codex",
+        include_str!("../../fixtures/codex-composer/codex-background-terminal-0.180.0-80x30.esc"),
+        "1 background terminal running",
+        &["--fast"],
+    );
+    assert_eq!(rig.meta_row("tier.spawned.0"), "fast");
+    let argv = rig.launched();
+    assert!(argv.contains("-c service_tier=priority"), "{argv}");
+}
