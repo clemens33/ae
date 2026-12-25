@@ -364,6 +364,8 @@ struct Plan<'a> {
     map: Option<&'a str>,
     /// The seat records the login that it runs on.
     recorded: bool,
+    /// The seat's slot: `main` is the orchestrator, any other an ordinary seat.
+    slot: &'a str,
 }
 
 const LISTED: Plan<'static> = Plan {
@@ -378,6 +380,7 @@ const LISTED: Plan<'static> = Plan {
     ],
     map: None,
     recorded: true,
+    slot: "main",
 };
 
 /// The global config of `plan` with its logins under `dir`, and what each login reads.
@@ -425,7 +428,7 @@ fn written(dir: &std::path::Path, plan: &Plan<'_>) -> (String, Vec<crate::quota:
     (text, groups)
 }
 
-/// What ae forecasts for the limited orchestrator, whose profile `source` runs
+/// What ae forecasts for the limited seat, whose profile `source` runs
 /// `claude-opus-5` on the login `home-a`.
 fn forecast_with(plan: &Plan<'_>) -> Option<String> {
     let root = Root(std::env::temp_dir().join(format!("ae-orchdefault-{}", std::process::id())));
@@ -435,14 +438,21 @@ fn forecast_with(plan: &Plan<'_>) -> Option<String> {
     let (text, groups) = written(&dir, plan);
     std::fs::write(&config, &text).expect("config");
     // The launch record proves the model, so `same-model` refuses the model alone.
+    let slot = plan.slot;
+    let orchestrator = slot == "main";
     std::fs::write(
         dir.join("meta"),
         format!(
-            "session={SESSION}\nconfig={}\nmeta_agent=true\nseat.main={AGENT}\n\
-             profile.main=source\nagent_bin.main=claude\nlaunch_id.main=L1\n\
-             launched.main=main:L1:42\nlaunched_model.main=claude-opus-5\n\
-             launched_effort.main=-\n",
-            config.display()
+            "session={SESSION}\nconfig={}\n{}seat.{slot}={AGENT}\n\
+             profile.{slot}=source\nagent_bin.{slot}=claude\nlaunch_id.{slot}=L1\n\
+             launched.{slot}={slot}:L1:42\nlaunched_model.{slot}=claude-opus-5\n\
+             launched_effort.{slot}=-\n",
+            config.display(),
+            if orchestrator {
+                "meta_agent=true\n"
+            } else {
+                ""
+            },
         ),
     )
     .expect("meta");
@@ -456,7 +466,7 @@ fn forecast_with(plan: &Plan<'_>) -> Option<String> {
         session: SESSION,
         goal: None,
         roster: vec![RosterEntry {
-            slot: "main".to_owned(),
+            slot: slot.to_owned(),
             name: AGENT.to_owned(),
             profile: Some("source".to_owned()),
             client: RecordedClient::Missing,
@@ -475,7 +485,7 @@ fn forecast_with(plan: &Plan<'_>) -> Option<String> {
         fleet_order: crate::theme::FleetOrder::EMPTY,
         auto: settings_in(&config, &text),
         auto_trust: crate::config::AutoTrust::Off,
-        meta_agent: true,
+        meta_agent: orchestrator,
         launch_ids: Vec::new(),
         started: None,
         settled: None,
@@ -489,7 +499,7 @@ fn forecast_with(plan: &Plan<'_>) -> Option<String> {
         }),
         ..QuotaCarry::default()
     };
-    cycle.auto_deadline(&quota, &[], ("main", AGENT), NOW)
+    cycle.auto_deadline(&quota, &[], (slot, AGENT), NOW)
 }
 
 /// The fresh weekly reading of the login `home` that `profile` runs on.
@@ -679,7 +689,7 @@ fn defaultlogin_an_unproven_login_counts_as_another_one() {
 }
 
 /// The rule takes the crossing alone away: a profile on the seat's own login, one that
-/// the owner's map names, and every written `auto_reseat = all` need no `account_copy`.
+/// the owner's map names, and every written `auto_reseat` need no `account_copy`.
 #[test]
 fn defaultlogin_every_other_way_out_stays_open() {
     let nothing = Plan {
@@ -701,12 +711,20 @@ fn defaultlogin_every_other_way_out_stays_open() {
         moves_to(mapped.as_ref(), "sibling"),
         "a map row: {mapped:?}"
     );
-    let all = forecast_with(&Plan {
-        rows: "auto_reseat = all",
-        profiles: &[TWIN],
-        ..nothing
-    });
-    assert!(moves_to(all.as_ref(), "twin"), "a written switch: {all:?}");
+    // A written `on` moves no orchestrator, so its control is an ordinary seat.
+    for (rows, slot) in [
+        ("auto_reseat = all", "main"),
+        ("auto_reseat = all", "spawned.0"),
+        ("auto_reseat = on", "spawned.0"),
+    ] {
+        let said = forecast_with(&Plan {
+            rows,
+            profiles: &[TWIN],
+            slot,
+            ..nothing
+        });
+        assert!(moves_to(said.as_ref(), "twin"), "{rows} {slot}: {said:?}");
+    }
     // A map row speaks for the profile that it names and for no derived one.
     let spent = ("spent", "home-c", "claude-opus-5 --effort high", "100");
     for (copy, taken) in [(LISTED.copy, true), (None, false)] {

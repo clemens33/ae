@@ -85,6 +85,7 @@ impl<'a> Daemon<'a> {
             .env("AE_HOME", &rig.scratch)
             .env("CONFIG_FILE", rig.scratch.join("config"))
             .env("AE_TEST_QUOTA_TRACE", rig.scratch.join("step-trace"))
+            .env("AE_TEST_APP_READ_GATE", rig.scratch.join("read-gate"))
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
             .env_remove("CLAUDE_CONFIG_DIR")
@@ -2633,11 +2634,13 @@ fn defaultlogin_clients(rig: &Rig, logins: &[&str]) {
     let config = rig.scratch.join("config");
     let mut text = String::from("[clients]\n");
     for login in logins {
+        let home = scratch.join(format!("home-{login}"));
+        fs::create_dir_all(&home).expect("a declared login");
         writeln!(
             text,
             "login-{login} = {} config_home={}",
             scratch.join("tools/claude").display(),
-            scratch.join(format!("home-{login}")).display()
+            home.display()
         )
         .expect("a client");
     }
@@ -2645,13 +2648,15 @@ fn defaultlogin_clients(rig: &Rig, logins: &[&str]) {
     fs::write(&config, text).expect("the clients");
 }
 
-/// The limited orchestrator moved onto login b and kept its conversation.
-fn defaultlogin_moved(seat: &LimitSeat) {
+/// The orchestrator moved onto login b at its limit number `count`, by one attempt, and
+/// kept its conversation.
+fn defaultlogin_moved(seat: &LimitSeat, count: usize) {
     let rig = &seat.rig;
     let limits = seat.limits();
+    assert_eq!(limits.len(), count, "{}", seat.said());
     let attempts = seat.rows(ae::autoreseat::ATTEMPT_ACTION);
-    let ([limit], [attempt]) = (limits.as_slice(), attempts.as_slice()) else {
-        panic!("one limit and one attempt: {}", seat.said());
+    let ([.., limit], [attempt]) = (limits.as_slice(), attempts.as_slice()) else {
+        panic!("a limit and one attempt: {}", seat.said());
     };
     assert_eq!(
         attempt.reference.as_deref(),
@@ -2690,7 +2695,7 @@ fn orchdefault_the_orchestrator_moves_without_any_switch() {
         steps.ready();
         let moved = steps.step_until(|| !seat.rows(ae::autoreseat::DONE_ACTION).is_empty());
         assert!(moved.is_some(), "{tag}: no move: {}", seat.said());
-        defaultlogin_moved(&seat);
+        defaultlogin_moved(&seat, 1);
         let _ = daemon.stop();
     }
 }
@@ -2735,44 +2740,124 @@ fn defaultlogin_stays(seat: &LimitSeat, tag: &str) -> String {
     defaultlogin_told(rig).remove(0)
 }
 
+/// Every `account_copy` row that the notice prints, from the key to the end of its last
+/// whole name, however the row is spaced.
+fn defaultlogin_rows(told: &str) -> Vec<&str> {
+    let label = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_');
+    told.match_indices("account_copy")
+        .filter_map(|(at, key)| {
+            let row = &told[at..];
+            let value = row[key.len()..].trim_start().strip_prefix('=')?;
+            let mut end = row.len() - value.len();
+            loop {
+                let name = row[end..].trim_start();
+                let rest = name.trim_start_matches(label);
+                end = row.len() - rest.len();
+                match rest.strip_prefix(',') {
+                    Some(next) => end = row.len() - next.len(),
+                    None => return Some(&row[..end]),
+                }
+            }
+        })
+        .collect()
+}
+
+/// The owner puts `row` in the place of `old`, and the orchestrator moves at its limit
+/// number `count`.
+fn defaultlogin_allows(seat: &LimitSeat, channel: &str, (old, row): (&str, &str), count: usize) {
+    let rig = &seat.rig;
+    let config = rig.scratch.join("config");
+    let text = fs::read_to_string(&config).expect("the config");
+    assert_eq!(text.matches(old).count(), 1, "SETUP: {text}");
+    fs::write(&config, text.replace(old, row)).expect("the owner's row");
+    let mut daemon = Daemon::start_at(rig, channel, &seat.home);
+    let mut steps = Stepper::new(&rig.sock, channel);
+    steps.ready();
+    let moved = steps.step_until(|| !seat.rows(ae::autoreseat::DONE_ACTION).is_empty());
+    assert!(moved.is_some(), "no move: {}", seat.said());
+    defaultlogin_moved(seat, count);
+    let _ = daemon.stop();
+}
+
 /// The one way out crosses to a login that the owner never allowed: the seat stays, and
-/// the one notice of the limit holds the row that allows it. That very row, written
-/// into the config, starts the move.
+/// the one notice of each limit holds the row that allows it. That very row, written into
+/// the config, starts the move.
 #[test]
 fn defaultlogin_the_notice_names_the_row_that_allows_the_other_login() {
     let seat = orchdefault_seat("defaultlogintold", "", false);
     let rig = &seat.rig;
     defaultlogin_clients(rig, &["a", "b"]);
     let told = defaultlogin_stays(&seat, "defaultlogin-told");
-    let row = "account_copy = login-a, login-b";
-    assert_eq!(told.matches(row).count(), 1, "{told}");
+    let rows = defaultlogin_rows(&told);
+    assert_eq!(rows, ["account_copy = login-a, login-b"], "{told}");
 
-    let config = rig.scratch.join("config");
-    let text = fs::read_to_string(&config).expect("the config");
-    assert_eq!(text.matches("[workspace]\n").count(), 1, "SETUP: {text}");
-    fs::write(
-        &config,
-        text.replace("[workspace]\n", &format!("[workspace]\n{row}\n")),
-    )
-    .expect("the owner's row");
-    let mut daemon = Daemon::start_at(rig, "defaultlogin-allowed", &seat.home);
-    let mut steps = Stepper::new(&rig.sock, "defaultlogin-allowed");
+    // The limit ends and the next one starts: one more notice, in the same session.
+    let mut daemon = Daemon::start_at(rig, "defaultlogin-next", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "defaultlogin-next");
     steps.ready();
-    let moved = steps.step_until(|| !seat.rows(ae::autoreseat::DONE_ACTION).is_empty());
-    assert!(moved.is_some(), "no move: {}", seat.said());
-    defaultlogin_moved(&seat);
+    let clear = rig.scratch.join("limitstop-clear");
+    fs::write(&clear, "").expect("the vendor lifts the limit");
+    wait_dialog_claude_frame(rig, &rig.main_pane, "Usage restored");
+    steps.steps(2);
+    assert_eq!(seat.releases(), 1, "SETUP: {}", seat.said());
+    assert_eq!(defaultlogin_told(rig).len(), 1, "{}", seat.said());
+    fs::remove_file(&clear).expect("the next limit");
+    wait_dialog_claude_frame(rig, &rig.main_pane, "enter to confirm");
+    steps.steps(4);
+    assert_eq!(seat.limits().len(), 2, "SETUP: {}", seat.said());
+    let again = defaultlogin_told(rig);
+    assert_eq!(again.len(), 2, "{}", seat.said());
+    assert_eq!(defaultlogin_rows(&again[1]), rows, "{}", again[1]);
     let _ = daemon.stop();
+
+    let row = format!("[workspace]\n{}\n", rows[0]);
+    defaultlogin_allows(&seat, "defaultlogin-allowed", ("[workspace]\n", &row), 2);
+}
+
+/// A row that exists is replaced and never doubled: the notice prints the whole new one,
+/// the listed names in their order and then the missing one.
+#[test]
+fn defaultlogin_the_notice_replaces_a_row_that_exists() {
+    let old = "account_copy = spare, login-b";
+    let seat = orchdefault_seat("defaultloginreplace", old, false);
+    defaultlogin_clients(&seat.rig, &["a", "b"]);
+    let told = defaultlogin_stays(&seat, "defaultlogin-replace");
+    let rows = defaultlogin_rows(&told);
+    assert_eq!(rows, ["account_copy = spare, login-b, login-a"], "{told}");
+    assert!(told.to_lowercase().contains("replace"), "{told}");
+    defaultlogin_allows(&seat, "defaultlogin-replaced", (old, rows[0]), 1);
+}
+
+/// A row that is keyed twice or that ae cannot read is repaired first: the notice says
+/// that and prints no row.
+#[test]
+fn defaultlogin_the_notice_asks_to_repair_a_broken_row() {
+    for (tag, broken) in [
+        (
+            "defaultlogintwice",
+            "account_copy = login-a\naccount_copy = login-b",
+        ),
+        ("defaultloginbroken", "account_copy login-a, login-b"),
+    ] {
+        let seat = orchdefault_seat(tag, broken, false);
+        defaultlogin_clients(&seat.rig, &["a", "b"]);
+        let told = defaultlogin_stays(&seat, tag);
+        assert!(defaultlogin_rows(&told).is_empty(), "{tag}: {told}");
+        assert!(told.contains("account_copy"), "{tag}: {told}");
+        assert!(told.to_lowercase().contains("repair"), "{tag}: {told}");
+    }
 }
 
 /// No row helps, so the one notice prints none: ae cannot prove the name of a login that
-/// no `[clients]` row declares and says that, or the other login is spent as well.
+/// no `[clients]` row declares and says that, or the other login is spent as well. The
+/// client `login-c` runs on neither login, so its name could only be a guess.
 #[test]
 fn defaultlogin_the_notice_prints_no_row_that_would_not_help() {
     for (tag, clients, spent) in [
-        ("defaultloginnotarget", &["a"][..], false),
-        ("defaultloginnosource", &["b"], false),
-        ("defaultloginnoname", &[], false),
-        ("defaultloginspent", &["a", "b"], true),
+        ("defaultloginnotarget", &["a", "c"][..], false),
+        ("defaultloginnosource", &["b", "c"], false),
+        ("defaultloginnoname", &["c"], false),
+        ("defaultloginspent", &["a", "b", "c"], true),
     ] {
         let seat = orchdefault_seat(tag, "", false);
         let rig = &seat.rig;
@@ -2785,8 +2870,112 @@ fn defaultlogin_the_notice_prints_no_row_that_would_not_help() {
             fs::write(&login, full).expect("a spent login");
         }
         let told = defaultlogin_stays(&seat, tag);
-        assert!(!told.contains("account_copy ="), "{tag}: {told}");
-        assert_eq!(told.contains("[clients]"), !spent, "{tag}: {told}");
+        assert!(defaultlogin_rows(&told).is_empty(), "{tag}: {told}");
+        for words in ["cannot prove", "[clients]"] {
+            assert_eq!(told.contains(words), !spent, "{tag}: {words}: {told}");
+        }
+        for name in ["a", "b", "c"] {
+            assert!(
+                (name != "c" && clients.contains(&name))
+                    || !told.contains(&format!("login-{name}")),
+                "{tag}: a guessed login-{name}: {told}"
+            );
+        }
+    }
+}
+
+/// Change the one line of the config that starts with `key`.
+fn defaultlogin_rewrite(rig: &Rig, key: &str, change: impl Fn(&str) -> String) {
+    let config = rig.scratch.join("config");
+    let mut text = String::new();
+    let mut changed = 0;
+    for line in fs::read_to_string(&config).expect("the config").lines() {
+        if line.starts_with(key) {
+            let new = change(line);
+            assert_ne!(new, line, "SETUP: {key}");
+            text.push_str(&new);
+            changed += 1;
+        } else {
+            text.push_str(line);
+        }
+        text.push('\n');
+    }
+    assert_eq!(changed, 1, "SETUP: one row {key}: {text}");
+    fs::write(&config, text).expect("the changed config");
+}
+
+/// The owner's consent holds at the choice and is gone before the copy: the row lost the
+/// other login, or the chosen profile runs on a third one now. Nothing is stopped or
+/// copied, and the journal names the reason once.
+#[test]
+fn defaultlogin_a_consent_that_ends_after_the_choice_copies_nothing() {
+    const GATE: &str = "@auto-reseat-pair";
+    let consent = "account_copy = login-a, login-b";
+    for (tag, key, from, to) in [
+        ("defaultloginrevoked", "account_copy = ", ", login-b", ""),
+        ("defaultlogintarget", "fake-claude-b = ", "home-b", "home-c"),
+    ] {
+        let seat = orchdefault_seat(tag, consent, false);
+        let rig = &seat.rig;
+        defaultlogin_clients(rig, &["a", "b", "c"]);
+        let gate = rig.scratch.join("read-gate");
+        fs::create_dir(&gate).expect("the private gate");
+        fs::write(gate.join(GATE), "").expect("hold the leg after its choice");
+        let mut daemon = Daemon::start_at(rig, tag, &seat.home);
+        let mut steps = Stepper::new(&rig.sock, tag);
+        steps.ready();
+        let tried = steps.step_until(|| !seat.rows(ae::autoreseat::ATTEMPT_ACTION).is_empty());
+        assert!(tried.is_some(), "{tag}: SETUP: no attempt: {}", seat.said());
+        let held = || {
+            fs::read_to_string(gate.join("trace"))
+                .is_ok_and(|trace| trace.lines().any(|line| line == format!("held {GATE}")))
+        };
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !held() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(held(), "{tag}: SETUP: no choice: {}", seat.said());
+        defaultlogin_rewrite(rig, key, |line| line.replace(from, to));
+        fs::remove_file(gate.join(GATE)).expect("release the leg");
+
+        let ended = || {
+            [
+                ae::autoreseat::HELD_ACTION,
+                ae::autoreseat::REFUSED_ACTION,
+                ae::autoreseat::FAILED_ACTION,
+                ae::autoreseat::DONE_ACTION,
+            ]
+            .into_iter()
+            .flat_map(|action| seat.rows(action))
+            .collect::<Vec<_>>()
+        };
+        let closed = steps.step_until(|| !ended().is_empty());
+        assert!(closed.is_some(), "{tag}: no ending: {}", seat.said());
+        steps.steps(3);
+        let rows = ended();
+        let [row] = rows.as_slice() else {
+            panic!("{tag}: one ending: {}", seat.said());
+        };
+        assert!(
+            [ae::autoreseat::HELD_ACTION, ae::autoreseat::REFUSED_ACTION]
+                .contains(&row.action.as_str())
+                && row
+                    .summary
+                    .as_deref()
+                    .is_some_and(|text| text.contains("account_copy")),
+            "{tag}: {row:?}"
+        );
+        assert!(defaultlogin_told(rig).len() <= 1, "{tag}: {}", seat.said());
+        assert_eq!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(), 1);
+        assert_eq!(rig.meta_row("profile.main"), "fake-claude-a");
+        assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
+        assert!(!seat.carried.exists(), "{tag}: a copy in login b");
+        assert!(
+            !rig.scratch.join("home-c/projects").exists(),
+            "{tag}: a copy in login c"
+        );
+        seat.assert_untyped();
+        let _ = daemon.stop();
     }
 }
 
