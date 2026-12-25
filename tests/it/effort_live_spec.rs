@@ -504,7 +504,7 @@ fn records(rig: &Rig, action: &str) -> Vec<Event> {
 }
 
 fn watch(seat: &Seat) -> super::cli::OwnedChild {
-    watch_with_path(seat, None)
+    watch_with_path(seat, probe::lag(&seat.rig).as_deref())
 }
 
 fn watch_with_path(seat: &Seat, path: Option<&std::ffi::OsStr>) -> super::cli::OwnedChild {
@@ -1558,3 +1558,6 @@ mod spawned;
 
 #[path = "effort_floor_spec.rs"]
 mod floors;
+
+#[path = "effort_probe_spec.rs"]
+mod probe;
