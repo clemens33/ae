@@ -1217,9 +1217,12 @@ the conversation. If a lead must accept a loss, ae refuses and prints one
 command with the same reason and all the flags that the restart needs.
 
 - `--interrupt` accepts the loss of a running turn or background work that
-  ae sees in the main pane. A dialog, a usage limit, a dead tool or an
-  unreadable screen needs no such flag. A Codex turn that the watchdog
-  confirms is frozen also needs no such flag.
+  ae sees in the main pane. A current usage limit needs no `--interrupt`,
+  even with a background shell running. An old limit notice alone does
+  not count. The restart result says that the stop loses any running turn,
+  background work and unsent draft. A dialog, a dead tool,
+  an unreadable screen or a Codex turn that the watchdog confirms is frozen
+  also needs no such flag.
 - `--new-conversation` accepts the loss of the live conversation if the
   recorded id is missing or `pending`, ae cannot prove it can resume that
   id, or the tool is in another conversation. If the recorded conversation
@@ -2910,8 +2913,13 @@ with one heading line followed by the whole current render. The lead's heading s
 the order to keep the orchestrator running. If it stops, fails to answer or writes nothing
 for hours, the lead checks its window or `ae list` once. Unless someone stopped it deliberately
 or it reached a usage limit, the lead immediately runs `ae orchestrator --restart --reason '<why>'`
-without asking. At a usage limit, ae can move the seat if automatic moves are enabled
+without asking. If ae refuses, the lead adds `--interrupt` only after observing that the
+turn makes no progress. The lead adds `--new-conversation` only when ae says it cannot
+keep the old conversation. After the restart, the lead tells the owner what was lost.
+
+At a usage limit, ae can move the seat if automatic moves are enabled
 and the [orchestrator checks](../internals/reseat.md#auto-reseat-and-the-orchestrator) pass.
+If the limit still applies after 15 minutes, the lead tells the owner.
 
 Both headings tell the seat to read the body fully and
 adopt it silently, keep its current task and declared state, and not re-ask the owner or answer a

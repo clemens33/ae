@@ -11,8 +11,10 @@ orchestrator's main seat to another profile at a usage limit. Other seats
 stay where they are. Set `auto_reseat = off` under `[workspace]` to disable
 automatic moves. A missing global config file also keeps them off.
 
-By default, ae can choose a profile on the same login. To let ae derive a
-destination on another login, list both global clients in `[workspace]`
+By default, ae can change the orchestrator's model and effort level even
+on the same login. Set `auto_reseat_orchestrator = same-model` under
+`[workspace]` to prevent that move. To let ae derive a destination on
+another login, list both global clients in `[workspace]`
 `account_copy`. You can also name a destination explicitly in the
 [`[auto_reseat]` map](getting-started/config.md#auto-reseat).
 
