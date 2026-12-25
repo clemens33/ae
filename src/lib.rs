@@ -2527,7 +2527,11 @@ fn seat_restart(
     let asker = bound::observe_as(&root, &caller, Some(bound::Class::Other));
     let id = match request {
         RestartRequest::Owner(id) => id,
-        RestartRequest::Peer { reason, allow_new } => {
+        RestartRequest::Peer {
+            reason,
+            interrupt,
+            allow_new,
+        } => {
             let caller = restart_peer(&root, &record, &own, &seat).ok_or_else(|| who.to_owned())?;
             return Ok(restart::run(
                 &root,
@@ -2538,6 +2542,7 @@ fn seat_restart(
                     source: Source::Peer {
                         caller: &caller,
                         reason: &reason,
+                        interrupt,
                         allow_new,
                     },
                     asker: &asker,

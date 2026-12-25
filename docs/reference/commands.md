@@ -1198,25 +1198,36 @@ detached Stop owner while preserving state, worktree and conversations. Resume
 the canonical seat with `ae orchestrator --no-attach`; after a rename, use the
 exact recorded name, for example `ae renamed --no-attach`.
 
-### `ae orchestrator --restart --reason '<why>' [--new-conversation]`
+### `ae orchestrator --restart --reason '<why>' [--interrupt] [--new-conversation]`
 
 The lead or colead of any other session can restart the orchestrator or start
 it if stopped. Give a nonempty reason. The command needs no owner message,
-watchdog or bridge. It works even during a turn or at a dialog.
-**A running turn and any unsent draft are lost when the session stops.**
+watchdog or bridge. ae reads the calling pane from the environment, so
+another process of the same user can claim a lead's pane and the check
+provides no security boundary.
 
 For a live session, ae refuses during the first three minutes after it
 started and reports the time left. If another lead already claimed that
 start, ae names the caller and the time of the order. An unfinished claim
 expires after three minutes. A stopped session can start immediately.
 
-Before stopping a live seat, ae records any proven copy of the conversation.
-If the recorded id is missing or `pending`, ae starts a new conversation and
-tells the owner. Otherwise, ae checks that the tool can resume the recorded
-id. If that check fails or the tool is in a different conversation, the seat
-stays live. Add `--new-conversation` to accept the loss. This releases a strict resume
-requirement for that conversation and launch once the seat has stopped.
-A stopped seat can start fresh unless a strict resume still applies.
+**A stop loses any running turn, background work and unsent draft.**
+Before the stop, ae checks the main pane and records any proven copy of
+the conversation. If a lead must accept a loss, ae refuses and prints one
+command with the same reason and all the flags that the restart needs.
+
+- `--interrupt` accepts the loss of a running turn or background work that
+  ae sees in the main pane. A dialog, a usage limit, a dead tool or an
+  unreadable screen needs no such flag. A Codex turn that the watchdog
+  confirms is frozen also needs no such flag.
+- `--new-conversation` accepts the loss of the live conversation if the
+  recorded id is missing or `pending`, ae cannot prove it can resume that
+  id, or the tool is in another conversation. If the recorded conversation
+  can resume, ae still resumes it. The flag releases a strict resume
+  requirement for that conversation and launch once the seat has stopped.
+
+A stopped seat can start fresh without a flag unless a strict resume still
+applies. The notice tells the owner when a new conversation starts.
 An unusable work directory, config home or strict record needs repair first.
 
 The orchestrator's journal records the order and result. One chat notice
