@@ -23,12 +23,29 @@ impl Cycle<'_> {
         quota_refresh: &mut bool,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
-        for effect in effects {
-            if matches!(effect, Effect::QuotaRefresh) {
-                *quota_refresh = true;
-                continue;
+        if !state.dead_latched
+            && let Some(summary) = state.limit_unwritten.take()
+        {
+            self.record_limit(on, state, &summary, err)?;
+        }
+        let release = self
+            .missed_limit_release(on, state, effects)
+            .then(super::accounting::limit_release);
+        let mut pending = release.iter().flatten().chain(effects).peekable();
+        while let Some(effect) = pending.next() {
+            match effect {
+                Effect::QuotaRefresh => *quota_refresh = true,
+                Effect::Emit {
+                    action: "limit",
+                    summary,
+                } => {
+                    if !self.record_limit(on, state, summary, err)? {
+                        // Only the adjacent limit notice belongs to this write.
+                        let _ = pending.next_if(|next| matches!(next, Effect::Notify(_)));
+                    }
+                }
+                _ => self.apply(effect, on, state, err)?,
             }
-            self.apply(effect, on, state, err)?;
         }
         Ok(())
     }
