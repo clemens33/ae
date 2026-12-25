@@ -50,14 +50,14 @@ pub(crate) enum LaunchCaller {
     Seat(PaneIdentity),
     /// The proved orchestrator seat, whose launch its audit records.
     Orchestrator(Dispatcher),
-    /// The orchestrator's restart on the owner's own order, built only once
-    /// that order is proven: `pane` the agent seat that carries it out, `None`
-    /// for the phone, and `input` the owner input that gave it.
-    OwnerRestart {
+    /// An admitted restart of the orchestrator. Only the phone has no pane.
+    Restart {
         /// The asking seat.
         pane: Option<PaneIdentity>,
-        /// The owner input id.
+        /// The owner input id or peer order reference.
         input: String,
+        /// The exact conversation and launch whose loss the peer accepted.
+        retire: Option<(String, String)>,
     },
     /// The child of `ae reboot`: the pane that asked ended with the session
     /// it rebooted. `archive` is the archive the child inherits.
@@ -108,7 +108,7 @@ pub(crate) enum LaunchRoute {
     Reboot,
     /// The orchestrator seat's own launch (S1).
     Dispatch,
-    /// The orchestrator's restart on the owner's order.
+    /// The orchestrator's restart on an owner or peer order.
     Recovery,
 }
 
@@ -521,15 +521,18 @@ impl<'a> Facts<'a> {
                 }),
                 ..none
             },
-            LaunchCaller::OwnerRestart {
+            LaunchCaller::Restart {
                 pane: Some(seat),
                 input,
+                ..
             } => Self {
                 actor: seat_actor(seat),
                 reference: input,
                 ..Self::pane(seat)
             },
-            LaunchCaller::OwnerRestart { pane: None, input } => Self {
+            LaunchCaller::Restart {
+                pane: None, input, ..
+            } => Self {
                 actor: "human".to_owned(),
                 gap: "the owner's order from the phone",
                 reference: input,
@@ -650,16 +653,18 @@ mod tests {
     #[test]
     fn a_start_the_owner_ordered_cites_that_input_from_a_seat_and_from_the_phone() {
         let seat = pane(Some("lead"), Some("main.0"));
-        let from_seat = LaunchCaller::OwnerRestart {
+        let from_seat = LaunchCaller::Restart {
             pane: Some(seat.clone()),
             input: "ae-input".to_owned(),
+            retire: None,
         };
         let facts = Facts::of(&from_seat);
         assert_eq!(facts.actor, seat_actor(&seat));
         assert_eq!((facts.reference, facts.slot), ("ae-input", "main.0"));
-        let from_phone = LaunchCaller::OwnerRestart {
+        let from_phone = LaunchCaller::Restart {
             pane: None,
             input: "tg:7".to_owned(),
+            retire: None,
         };
         let facts = Facts::of(&from_phone);
         assert_eq!((facts.actor.as_str(), facts.reference), ("human", "tg:7"));

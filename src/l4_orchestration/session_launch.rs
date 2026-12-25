@@ -1258,6 +1258,14 @@ fn launch(
                         return Ok(EXIT_FAILED);
                     }
                 }
+                if let LaunchCaller::Restart {
+                    retire: Some(line), ..
+                } = caller.who
+                    && let Err(why) = crate::run::retire_strict(&dir, line)
+                {
+                    writeln!(err, "Error: {why}. Nothing was resumed.")?;
+                    return Ok(EXIT_FAILED);
+                }
             }
             // The picker's row: the session's own record and its absence on the
             // recorded server are re-read below, under the lifecycle lock, by

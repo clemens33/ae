@@ -23,7 +23,7 @@ use crate::tmux::{
 
 /// `--help`, verbatim.
 pub const USAGE: &str = "\
-Usage: ae orchestrator [--popup|--settings --client <name> | --quota-dialog --client <name> --client-pid <pid> --server-pid <pid> --server-start <epoch> --session-id <$id> | --attach | --no-attach | --inside-tmux | --no-autostart | --restart --owner-input <id>]
+Usage: ae orchestrator [--popup|--settings --client <name> | --quota-dialog --client <name> --client-pid <pid> --server-pid <pid> --server-start <epoch> --session-id <$id> | --attach | --no-attach | --inside-tmux | --no-autostart | --restart --owner-input <id> | --restart --reason <why> [--new-conversation]]
 
 Bare `ae orchestrator` starts or reattaches the orchestrator seat from its
 dedicated config under ae's state home. With `--popup --client`, pick a live
@@ -55,6 +55,12 @@ Open it with prefix a on an ae-owned server.
 Sessions on another tmux server are absent: tmux cannot switch a client across
 servers, and the picker reads only the calling server.
 
+With `--restart --reason <why>`, a lead or colead of another session can
+restart the orchestrator after three minutes or start it immediately if
+stopped. A running turn and an unsent draft are lost. If ae cannot prove
+the recorded conversation can resume, the live seat stays up unless you
+add `--new-conversation` to accept a fresh conversation.
+
 With `--restart --owner-input <id>`, an agent seat of another session carries
 out the owner's order: it restarts the orchestrator seat, or starts a stopped
 one. The id is a request the seat's session holds that `requests --verify`
@@ -73,7 +79,7 @@ pub(crate) mod restart;
 const RESTART_FLAG: &str = "--restart";
 
 /// What the restart form says to any other tail.
-pub(crate) const RESTART_USAGE: &str = "Usage: ae orchestrator --restart --owner-input <id>";
+pub(crate) const RESTART_USAGE: &str = "Usage: ae orchestrator --restart --reason <why> [--new-conversation]\n       ae orchestrator --restart --owner-input <id>";
 
 /// Whether the tail is the seat's restart form, decided by its first word.
 pub(crate) fn is_restart(tail: &[String]) -> bool {
@@ -88,6 +94,30 @@ pub(crate) fn restart_input(tail: &[String]) -> Option<&str> {
         }
         _ => None,
     }
+}
+
+pub(crate) enum RestartRequest<'a> {
+    Owner(&'a str),
+    Peer { reason: String, allow_new: bool },
+}
+
+/// Keep the two authorities separate. Only a peer can accept a fresh start.
+pub(crate) fn restart_request(tail: &[String]) -> Option<RestartRequest<'_>> {
+    if let Some(id) = restart_input(tail) {
+        return Some(RestartRequest::Owner(id));
+    }
+    let (words, allow_new) = match tail {
+        [words @ .., flag] if flag == "--new-conversation" => (words, true),
+        _ => (tail, false),
+    };
+    let [restart, key, why] = words else {
+        return None;
+    };
+    if restart != RESTART_FLAG || key != "--reason" {
+        return None;
+    }
+    let reason = crate::fleetfeed::clean(why, crate::fleetfeed::TEXT_CAP);
+    (!reason.is_empty()).then_some(RestartRequest::Peer { reason, allow_new })
 }
 
 /// The canonical orchestrator session name.
