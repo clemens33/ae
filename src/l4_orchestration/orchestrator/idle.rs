@@ -147,6 +147,21 @@ pub fn policy(_global: &Path) -> Policy {
     Policy::Disabled
 }
 
+/// The reset time that a standing limit on `screen` names for the tool
+/// `agent_bin`, or `None` when ae cannot read one. A clock time without a date is
+/// its first occurrence after `since`, the latest of the last sign of life, the
+/// start of the seat and the oldest unanswered request to it. `offset` is the
+/// local zone, in seconds east of UTC.
+#[must_use]
+pub fn limit_reset(
+    _screen: &str,
+    _agent_bin: &str,
+    _since: Timestamp,
+    _offset: i64,
+) -> Option<Timestamp> {
+    None
+}
+
 /// What is due after this look, if anything.
 pub fn decide(_facts: &Facts<'_>, _watch: &mut Watch) -> Option<Due> {
     None
