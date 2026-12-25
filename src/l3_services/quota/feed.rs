@@ -855,7 +855,7 @@ mod tests {
                 &[&by("a", clock), &limits(None, Some((used, WEEK)))],
             );
             let seen = login.seen(NOW + at);
-            assert_eq!(seen, [shown.clone()], "clock {clock}, {used} %");
+            assert_eq!(seen, std::slice::from_ref(shown), "clock {clock}, {used} %");
         }
 
         let login = Login::new("silent");
