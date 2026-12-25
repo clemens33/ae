@@ -2557,6 +2557,10 @@ sub capture {
 # a slow runner cannot skip the splash or either of the two idle composers.
 sub startup_capture {
     my @seen = read_raw("$root/copy-trace") =~ /^startup read ([-a-z]+)$/mg;
+    # After the fake receives Enter, the report reads the real pane below.
+    # Waiting for the old question here would stall each report capture.
+    return if -e "$root/copy-late" && @seen && $seen[-1] eq 'dialog'
+        && read_raw("$root/consent-received") =~ /[\r\n]/;
     my $first = "$root/consent-first-read";
     my $stage = 'idle-a';
     if (-e "$root/copy-read-window") {
@@ -3733,6 +3737,8 @@ fn copytitle_startup(mode: &str) {
         );
         assert!(frames.starts_with(&["splash"; 12]), "{trace}");
         assert_eq!(frames.get(12), Some(&"dialog"), "{trace}");
+        assert!(!trace.contains("startup fixture:"), "{trace}");
+        assert!(trace.lines().any(|line| line == "read Idle"), "{trace}");
     } else {
         copytitle_assert_coloured(&rig, &pane);
         assert_consent_receipt_empty(&receipt);
