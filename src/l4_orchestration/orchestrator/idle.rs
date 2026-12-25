@@ -23,6 +23,7 @@ use crate::watchdog::MAIN_SLOT;
 use crate::{deliver, lifecycle, meta, procs, tracked, transport, watchdog};
 
 const GRACE: Duration = Duration::from_mins(15);
+const PROTECT: Duration = Duration::from_mins(180);
 const QUIET: i64 = 165 * 60;
 const FOLLOW_UP: i64 = 10 * 60;
 const UNANSWERED: i64 = 30 * 60;
@@ -46,13 +47,14 @@ pub const REFUSED: &str = "refused";
 pub const NEW_CONVERSATION: &str = "new-conversation";
 
 /// `outcome` of an `orchestrator-restart-result` that was refused because the
-/// recorded conversation cannot be resumed or is not the live one.
+/// required conversation cannot resume. On a live seat this requires
+/// positive evidence of loss.
 pub const NO_RESUME: &str = "no-resume";
 
 /// What the main pane shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pane {
-    /// The tool waits for a turn, possibly with an unsent human draft.
+    /// The tool waits for a turn.
     Idle,
     /// The tool waits with text in its drawn input box.
     Draft,
@@ -62,13 +64,15 @@ pub enum Pane {
     Unreadable,
     /// Proven working, with a digest of the visible frame.
     Working(String),
+    /// A turn and a visible background job. A still frame cannot prove
+    /// that the job has stopped.
+    WorkingBackground(String),
     /// A proven usage limit and the reset time it names.
     Limit(Option<Timestamp>),
     /// The menu of Codex while its vendor makes a request wait. Its text is fixed
     /// and it closes by itself.
     CodexServiceWait,
-    /// Anything else of a running tool: a vendor prompt, a wait for a copy or a
-    /// resume, a frame ae cannot read.
+    /// A vendor prompt, copy or resume wait, or an unrecognized visible frame.
     Blocked,
     /// The pane is dead or stands at a shell.
     Dead,
@@ -110,9 +114,14 @@ pub struct Watch {
     start: String,
     boundary: Option<Timestamp>,
     life: Option<Timestamp>,
+    marks: usize,
+    since: Duration,
+    unreadable: Option<Duration>,
+    refused: Option<(String, Duration)>,
     absence: Option<String>,
     frame: Option<String>,
     question: Option<(String, Duration)>,
+    pending: Option<(String, Duration)>,
     fault: Option<(Cause, Duration)>,
 }
 
@@ -182,6 +191,18 @@ pub struct Due {
     pub frame: String,
 }
 
+impl Due {
+    /// The pane states must also match. Beyond the protection interval a
+    /// changing clock in a running turn cannot keep a silent seat alive.
+    fn agrees(&self, seen: &Self, elapsed: Duration) -> bool {
+        self.step == seen.step
+            && self.cause == seen.cause
+            && self.basis == seen.basis
+            && self.start == seen.start
+            && (self.frame == seen.frame || elapsed >= PROTECT)
+    }
+}
+
 /// The global `[workspace] auto_restart_orchestrator` ruling.
 #[must_use]
 pub fn policy(global: &Path) -> Policy {
@@ -231,6 +252,9 @@ fn incoming(row: &Event, facts: &Facts<'_>) -> bool {
 struct History<'a> {
     basis: Option<&'a str>,
     question: Option<&'a Event>,
+    delivery: Option<&'a Event>,
+    marks: usize,
+    starts: Starts<'a>,
     life: Option<Timestamp>,
     first: Option<Timestamp>,
     boundary: Option<Timestamp>,
@@ -243,75 +267,128 @@ struct History<'a> {
     spoke: bool,
 }
 
+/// Only consecutive proven resumes of the same conversation can implicate
+/// that conversation. A repair of an absent session breaks the chain.
+#[derive(Default)]
+struct Starts<'a> {
+    current: Option<&'a str>,
+    resumed: Option<&'a str>,
+    previous: Option<&'a str>,
+    lost: Option<&'a str>,
+    refusal: Option<&'a Event>,
+}
+
+impl Starts<'_> {
+    fn repeated(&self) -> Option<&str> {
+        self.resumed.filter(|id| self.previous == Some(*id))
+    }
+}
+
+fn journal_proof(rows: &[Event], uuid: &str, now: Timestamp) -> Result<(), &'static str> {
+    if rows.iter().any(|row| row.ts > now) {
+        return Err("the orchestrator journal has a future timestamp; check the clock");
+    }
+    if !rows
+        .iter()
+        .rev()
+        .find(|row| row.action == "session-start")
+        .is_some_and(|row| {
+            row.target_session_id.value() == Some(uuid)
+                && row
+                    .target_session_uuid
+                    .as_deref()
+                    .is_none_or(|id| id == uuid)
+        })
+    {
+        return Err("the journal lacks a session-start for this orchestrator uuid");
+    }
+    Ok(())
+}
+
+fn hanging(order: &Event) -> bool {
+    matches!(order.reason.as_deref(), Some("blocked" | "dead"))
+}
+
 impl<'a> History<'a> {
     fn read(facts: &Facts<'a>) -> Self {
         let mut history = Self::default();
         let mut intent: Option<&Event> = None;
-        let mut restart_stop = false;
-        for row in facts.rows.iter().filter(|row| row.ts <= facts.now) {
-            let reference = row.reference.as_deref();
+        let mut stopping = None;
+        let mut hung = None;
+        for row in facts.rows {
+            let reference = row.reference.as_deref().filter(|id| !id.is_empty());
             let automatic = row.actor == ACTOR;
+            let order =
+                intent.filter(|order| reference.is_some() && order.reference == row.reference);
             match row.action.as_str() {
                 "session-start" => {
-                    if !automatic {
-                        history = Self {
-                            basis: history.basis,
-                            ..Self::default()
-                        };
-                    }
-                    history.first.get_or_insert(row.ts);
-                    history.boundary = Some(row.ts);
-                    history.no_resume = false;
-                    history.spoke = false;
-                    history.question = None;
-                    history.stopped = false;
+                    let linked = automatic && reference.is_some() && stopping == reference;
+                    history.started(row, if linked { hung.take() } else { None });
+                    stopping = None;
+                    hung = None;
                     intent = None;
-                    restart_stop = false;
                 }
                 lifecycle::STOP_REQUEST_ACTION | "end-request" => {
-                    // Bound stops cite their order. A legacy request has
-                    // only its actor and the order's three-minute lifetime.
-                    restart_stop = row.action == lifecycle::STOP_REQUEST_ACTION
-                        && intent.take().is_some_and(|order| {
-                            order.actor == row.actor
-                                && match reference {
-                                    Some(id) => order.reference.as_deref() == Some(id),
-                                    None => (0..180).contains(&order.ts.seconds_until(row.ts)),
-                                }
-                        });
-                    history.stopped = !restart_stop;
-                    // Count the stop, even if its leg dies before the start.
-                    // Repairing an absent session spends no live restart.
-                    if restart_stop && automatic {
+                    // Only an explicit link to an open order authorizes repair.
+                    let restart = order.filter(|order| {
+                        row.action == lifecycle::STOP_REQUEST_ACTION && order.actor == row.actor
+                    });
+                    stopping = restart.and(reference);
+                    history.stopped = restart.is_none();
+                    hung = None;
+                    if let Some(order) = restart
+                        && automatic
+                    {
+                        if !history.spoke && hanging(order) {
+                            hung = history.starts.resumed.take();
+                        }
                         history.attempt(row.ts);
                     }
+                    intent = None;
                 }
                 lifecycle::STOP_RESULT_ACTION | "end-result" => {
-                    history.stopped = row.action == "end-result"
-                        || (!restart_stop && crate::restore::is_clean_stop(row));
-                    restart_stop = false;
+                    if row.action == "end-result" || reference.is_none() || stopping != reference {
+                        history.stopped =
+                            row.action == "end-result" || crate::restore::is_clean_stop(row);
+                        stopping = None;
+                        intent = None;
+                    }
                 }
                 crate::taskrec::SEAT_LAUNCH | crate::reseat::RESEAT_ACTION | "relaunch"
                     if row.target_slot.value() == Some(MAIN_SLOT)
                         || row.target.as_deref() == Some(facts.main) =>
                 {
                     history.boundary = Some(row.ts);
+                    history.marks += 1;
+                    history.starts = Starts::default();
                     history.spoke = false;
                     history.question = None;
                 }
                 QUESTION_ACTION if automatic => {
                     history.basis = reference;
                     history.question = Some(row);
+                    history.delivery = None;
+                }
+                QUESTION_RESULT_ACTION
+                    if automatic
+                        && reference.is_some()
+                        && history
+                            .question
+                            .is_some_and(|ask| ask.reference == row.reference) =>
+                {
+                    history.delivery = Some(row);
                 }
                 ORDERED_ACTION => {
                     history.basis = reference;
                     intent = Some(row);
                 }
-                RESULT_ACTION if intent.is_some_and(|order| order.reference == row.reference) => {
-                    intent = None;
-                    if automatic && row.outcome.as_deref() == Some(NO_RESUME) {
-                        history.attempt(row.ts);
-                        history.no_resume = true;
+                RESULT_ACTION => {
+                    history.result(row, order);
+                    if order.is_some() {
+                        intent = None;
+                    }
+                    if stopping == reference {
+                        stopping = None;
                     }
                 }
                 "chat"
@@ -321,13 +398,8 @@ impl<'a> History<'a> {
                     history.last_notice = Some(row.ts);
                 }
                 _ if main_seat(&row.actor, &row.actor_slot, &row.actor_session_id, facts) => {
-                    history.life = Some(row.ts);
-                    history.spoke = true;
-                    history.asked = None;
-                    history.question = None;
-                    history.attempts = 0;
-                    history.no_resume = false;
-                    history.last_attempt = None;
+                    history.lived(row.ts);
+                    hung = None;
                 }
                 _ if incoming(row, facts) => {
                     history.asked.get_or_insert(row.ts);
@@ -336,6 +408,74 @@ impl<'a> History<'a> {
             }
         }
         history
+    }
+
+    fn lived(&mut self, at: Timestamp) {
+        self.life = Some(at);
+        self.marks += 1;
+        self.spoke = true;
+        self.asked = None;
+        self.question = None;
+        self.starts = Starts::default();
+        self.attempts = 0;
+        self.no_resume = false;
+        self.last_attempt = None;
+    }
+
+    fn started(&mut self, row: &'a Event, previous: Option<&'a str>) {
+        if row.actor != ACTOR {
+            *self = Self {
+                basis: self.basis,
+                marks: self.marks,
+                ..Self::default()
+            };
+        }
+        self.marks += 1;
+        self.first.get_or_insert(row.ts);
+        self.boundary = Some(row.ts);
+        self.no_resume = false;
+        self.spoke = false;
+        self.question = None;
+        self.stopped = false;
+        self.starts = Starts {
+            current: row.reference.as_deref(),
+            previous,
+            ..Starts::default()
+        };
+    }
+
+    fn result(&mut self, row: &'a Event, order: Option<&'a Event>) {
+        let reason = row.reason.as_deref().filter(|id| !id.is_empty());
+        if self.starts.current.is_some()
+            && self.starts.current == row.reference.as_deref()
+            && matches!(row.outcome.as_deref(), None | Some("restarted"))
+        {
+            self.starts.resumed = reason;
+        }
+        // A fresh start refused before the stop uses up the old loss
+        // evidence. If the store came back, try the old id next time.
+        if order.is_some_and(|order| {
+            order.actor == ACTOR && order.outcome.as_deref() == Some(NEW_CONVERSATION)
+        }) && self.starts.refusal.is_some()
+        {
+            self.starts.lost = None;
+            self.starts.refusal = None;
+            self.no_resume = false;
+        }
+        if row.actor == ACTOR
+            && row.outcome.as_deref() == Some(NO_RESUME)
+            && let Some(order) = order
+        {
+            self.attempt(row.ts);
+            self.no_resume = true;
+            if order.actor == ACTOR
+                && reason.is_some()
+                && (hanging(order) || matches!(order.reason.as_deref(), Some("silent" | "working")))
+            {
+                self.starts.lost = reason;
+                self.starts.refusal = Some(order);
+            }
+        }
     }
 
     fn attempt(&mut self, at: Timestamp) {
@@ -364,12 +504,36 @@ impl<'a> History<'a> {
             cause,
             basis: self.basis.unwrap_or("-").to_owned(),
             start: facts.session.key().to_owned(),
-            frame: "-".to_owned(),
+            frame: match &facts.session {
+                Session::Live {
+                    pane: Pane::Working(frame) | Pane::WorkingBackground(frame),
+                    ..
+                } if step != Step::Question => frame.clone(),
+                _ => "-".to_owned(),
+            },
         }
     }
 }
 
 impl Session {
+    fn state(&self) -> &'static str {
+        let Self::Live { pane, .. } = self else {
+            return "absent";
+        };
+        match pane {
+            Pane::Idle => "idle",
+            Pane::Draft => "draft",
+            Pane::Working(_) => "working",
+            Pane::WorkingBackground(_) => "working-background",
+            Pane::Background => "background",
+            Pane::Blocked => "blocked",
+            Pane::Dead => "dead",
+            Pane::CodexServiceWait => "service-wait",
+            Pane::Limit(_) => "limit",
+            Pane::Unreadable => "unreadable",
+        }
+    }
+
     fn key(&self) -> &str {
         match self {
             Self::Live { start, .. } => start,
@@ -379,20 +543,72 @@ impl Session {
 }
 
 impl Watch {
+    /// The detached leg inherits only the observed interval for this
+    /// cause. A different fault needs its own continuous observation.
+    fn for_leg(facts: &Facts<'_>, due: &Due) -> Self {
+        let mut before = Self::default();
+        let _ = decide(facts, &mut before);
+        if due.step == Step::Question || due.cause != Cause::Silent {
+            before.question = None;
+        }
+        if due.cause == Cause::Silent {
+            before.fault = None;
+        }
+        before
+    }
+
     fn bind(&mut self, facts: &Facts<'_>, history: &History<'_>) {
         if self.uuid != facts.uuid
             || self.start != facts.session.key()
             || self.boundary != history.boundary
             || self.life != history.life
+            || self.marks != history.marks
         {
             *self = Self {
                 uuid: facts.uuid.to_owned(),
                 start: facts.session.key().to_owned(),
                 boundary: history.boundary,
                 life: history.life,
+                marks: history.marks,
+                since: facts.awake,
                 ..Self::default()
             };
         }
+    }
+
+    fn readable(&mut self, pane: &Pane, awake: Duration) -> bool {
+        if *pane == Pane::Unreadable {
+            self.unreadable.get_or_insert(awake);
+            self.question = None;
+            self.refused = None;
+            self.pending = None;
+            self.frame = None;
+            self.fault = None;
+            return false;
+        }
+        if self.unreadable.take().is_some() {
+            self.since = awake;
+        }
+        true
+    }
+
+    fn progress(&mut self, pane: &Pane, protected: bool) -> bool {
+        let previous = self.frame.take();
+        if let Pane::Working(frame) = pane {
+            let changed = previous.as_ref() != Some(frame);
+            self.frame = Some(frame.clone());
+            if changed && protected {
+                self.fault = None;
+            }
+            return changed;
+        }
+        if previous.is_some() {
+            self.fault = None;
+        }
+        matches!(
+            pane,
+            Pane::CodexServiceWait | Pane::Background | Pane::WorkingBackground(_)
+        )
     }
 
     /// Keep a separate continuous observation for the question and fault.
@@ -404,12 +620,16 @@ impl Watch {
             .is_some_and(|(_, since)| now.saturating_sub(since) >= GRACE)
     }
 
-    fn unanswered(&mut self, question: Option<&Event>, now: Duration) -> bool {
+    fn timed(
+        timer: &mut Option<(String, Duration)>,
+        question: Option<&Event>,
+        now: Duration,
+    ) -> bool {
         let key = question.and_then(|row| row.reference.as_deref());
-        if self.question.as_ref().map(|(id, _)| id.as_str()) != key {
-            self.question = key.map(|id| (id.to_owned(), now));
+        if timer.as_ref().map(|(id, _)| id.as_str()) != key {
+            *timer = key.map(|id| (id.to_owned(), now));
         }
-        self.question
+        timer
             .as_ref()
             .is_some_and(|(_, since)| now.saturating_sub(*since) >= GRACE)
     }
@@ -417,6 +637,10 @@ impl Watch {
 
 /// What is due after this look, if anything.
 pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
+    if journal_proof(facts.rows, facts.uuid, facts.now).is_err() {
+        *watch = Watch::default();
+        return None;
+    }
     let history = History::read(facts);
     watch.bind(facts, &history);
     let awake = facts.awake;
@@ -434,33 +658,46 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
             .waited((!history.stopped).then_some(Cause::Absent), awake)
             .then(|| history.due(facts, Step::Start, Cause::Absent));
     };
+    if !watch.readable(pane, awake) {
+        return None;
+    }
+    let protected = awake.saturating_sub(watch.since) < PROTECT;
     let silent = history.since(facts).seconds_until(facts.now);
     let boundary = history.boundary.unwrap_or(*created);
     let no_turn = !history.spoke;
     let question = history
         .question
         .filter(|row| row.reason.as_deref().is_none_or(|id| id == start));
-    let unanswered = watch.unanswered(question, awake);
-    // The service wait resumes by itself and has no changing counter.
-    let mut progress = matches!(pane, Pane::CodexServiceWait);
-    let previous = watch.frame.take();
-    if let Pane::Working(frame) = pane {
-        progress = previous.as_ref() != Some(frame);
-        watch.frame = Some(frame.clone());
-        if progress {
-            watch.fault = None;
-        }
+    let delivery = history.delivery.and_then(|row| row.outcome.as_deref());
+    let delivered = question.filter(|_| delivery == Some(DELIVERED));
+    let unanswered = Watch::timed(&mut watch.question, delivered, awake);
+    let pending = question.filter(|_| history.delivery.is_none());
+    // A leg can disappear between booking the question and recording its
+    // outcome. A stale booking permits another attempt, never a stop.
+    let stale = Watch::timed(&mut watch.pending, pending, awake);
+    let refused = question.is_some() && delivery == Some(REFUSED);
+    let same_obstacle = history
+        .delivery
+        .and_then(|row| row.reason.as_deref())
+        .map_or(!matches!(pane, Pane::Idle), |state| {
+            state == facts.session.state()
+        });
+    // A strict resume failed without a stop. Observe the same silent
+    // seat or the same fault for another full grace before trying again.
+    let refusal = history.starts.refusal;
+    if watch.refused.as_ref().map(|(id, _)| id.as_str())
+        != refusal.and_then(|order| order.reference.as_deref())
+    {
+        watch.fault = None;
     }
-    let fault = match pane {
-        Pane::Dead => Some(Cause::Dead),
-        Pane::Blocked | Pane::Working(_) if no_turn => Some(Cause::Blocked),
-        _ => None,
-    };
+    let waited = Watch::timed(&mut watch.refused, refusal, awake);
+    let progress = watch.progress(pane, protected);
+    let fault = fault_of(pane, no_turn);
     let fast = watch.waited(fault, awake);
     let after = history
         .last_attempt
         .map(|at| at.max(boundary).seconds_until(facts.now));
-    if history.attempts >= 2 && after.is_some_and(|age| age < MAX_WAIT) {
+    if (history.attempts >= 2 && protected) || (refusal.is_some() && !waited) {
         return None;
     }
     let limited = match pane {
@@ -470,11 +707,16 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         }
         _ => false,
     };
-    if fast || unanswered {
-        if limited || (progress && silent < MAX_WAIT) {
+    let silent_retry = refusal.is_some_and(|order| order.reason.as_deref() == Some("silent"));
+    if fast || silent_retry || unanswered || (refused && same_obstacle && !protected) {
+        if limited || (progress && protected) {
             return None;
         }
-        let step = if history.attempts == 1 {
+        let repeated = fast
+            && no_turn
+            && matches!(pane, Pane::Blocked | Pane::Dead)
+            && history.starts.repeated().is_some();
+        let step = if repeated || history.starts.lost.is_some() {
             Step::RestartNew
         } else {
             Step::Restart
@@ -489,8 +731,18 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         age >= FOLLOW_UP && (fault.is_none() || progress)
     });
     // A crash repair can inherit hours of silence. Give its tool time to start.
-    (question.is_none() && ask && boundary.seconds_until(facts.now) >= FOLLOW_UP)
+    ((question.is_none() || refused || stale)
+        && ask
+        && boundary.seconds_until(facts.now) >= FOLLOW_UP)
         .then(|| history.due(facts, Step::Question, Cause::Silent))
+}
+
+fn fault_of(pane: &Pane, no_turn: bool) -> Option<Cause> {
+    match pane {
+        Pane::Dead => Some(Cause::Dead),
+        Pane::Blocked | Pane::Working(_) if no_turn => Some(Cause::Blocked),
+        _ => None,
+    }
 }
 
 /// Only this process knows how much awake time it observed. A fresh process
@@ -501,6 +753,7 @@ pub(crate) struct Monitor {
     last: Option<Duration>,
     advanced: Duration,
     watch: Watch,
+    warning: Option<String>,
 }
 
 impl Monitor {
@@ -528,6 +781,7 @@ impl Monitor {
         self.last = Some(awake);
         if !global.is_some_and(enabled) {
             self.watch = Watch::default();
+            self.warning = None;
             return;
         }
         let Some(root) = dir.parent().and_then(Path::parent) else {
@@ -536,12 +790,38 @@ impl Monitor {
         let result = observe(root, census, dir, None).and_then(|seen| {
             let Some(seat) = seen else {
                 self.watch = Watch::default();
+                self.warning = None;
                 return Ok(());
             };
-            if let Some(due) = decide(&seat.facts(awake), &mut self.watch) {
+            let facts = seat.facts(awake);
+            let due = decide(&facts, &mut self.watch);
+            if let Some(since) = self.watch.unreadable {
+                if awake.saturating_sub(since) >= Duration::from_mins(30) {
+                    self.warn(
+                        dir,
+                        "unreadable orchestrator pane for 30 awake minutes",
+                        err,
+                    );
+                }
+                return Ok(());
+            }
+            self.warning = None;
+            if let Some(due) = due {
                 let exe = crate::shape::resolved_exe().ok_or("cannot locate the watchdog core")?;
-                let argv = crate::session_launch::capture::idle_argv(dir, &due)
-                    .ok_or("cannot address the watching session")?;
+                let state = if due.step == Step::Question {
+                    "-"
+                } else {
+                    seat.session.state()
+                };
+                let elapsed = awake.saturating_sub(self.watch.since);
+                let argv = crate::session_launch::capture::idle_argv(
+                    dir,
+                    &due,
+                    state,
+                    elapsed.as_secs(),
+                    self.watch.marks,
+                )
+                .ok_or("cannot address the watching session")?;
                 if !transport::spawn_detached(&exe, &argv) {
                     return Err("cannot start the detached orchestrator check".to_owned());
                 }
@@ -550,7 +830,18 @@ impl Monitor {
         });
         if let Err(why) = result {
             self.watch = Watch::default();
-            let _ = writeln!(err, "ae: watchdog: orchestrator check skipped: {why}");
+            self.warn(dir, &why, err);
+        }
+    }
+
+    fn warn(&mut self, dir: &Path, why: &str, err: &mut impl Write) {
+        if self.warning.as_deref() != Some(why) {
+            self.warning = Some(why.to_owned());
+            let session = dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            crate::watchdog_daemon::record_idle_skip(dir, session, why, err);
         }
     }
 }
@@ -562,7 +853,7 @@ fn enabled(global: &Path) -> bool {
 /// One missing or malformed line could be a sign of life or a manual stop.
 fn journal(source: &SourceRead) -> Result<Vec<Event>, String> {
     let bytes = match source {
-        SourceRead::Absent => return Ok(Vec::new()),
+        SourceRead::Absent => return Err("missing orchestrator journal".to_owned()),
         SourceRead::Ready(bytes) => bytes,
         SourceRead::Invalid(why) | SourceRead::Unreadable(why) => return Err(why.clone()),
     };
@@ -627,6 +918,7 @@ fn observe(
         Some(held) => journal(held)?,
         None => journal(&store::open(&target.dir).events_source())?,
     };
+    journal_proof(&rows, &target.uuid, Timestamp::now())?;
     let mut seat = Seat {
         rows,
         target,
@@ -674,21 +966,39 @@ fn observe(
 fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pane {
     let server = &seat.server;
     let bin = seat.bin.as_str();
-    let cmd = &pane.current_command;
-    if transport::observe_pane_dead(server, &pane.pane_id) == Some(true)
-        || (procs::command_is_shell(cmd)
-            && pane.pane_pid.is_some_and(|pid| {
-                watchdog::classify_dead(
-                    cmd,
-                    procs::observed_descendancy(procs::snapshot().as_deref(), (pid, bin), cmd),
-                )
-            }))
-    {
-        return Pane::Dead;
+    match transport::observe_pane_dead(server, &pane.pane_id) {
+        Some(true) => return Pane::Dead,
+        Some(false) => {}
+        None => return Pane::Unreadable,
     }
-    let Some((screen, true)) = transport::capture_screen_checked(server, &pane.pane_id) else {
-        return Pane::Blocked;
+    let Some(probe) = transport::observe_pane_probe(server, &pane.pane_id) else {
+        return Pane::Unreadable;
     };
+    let Some(pid) = probe
+        .pid
+        .filter(|&pid| Some(pid) == pane.pane_pid && !probe.command.is_empty())
+    else {
+        return Pane::Unreadable;
+    };
+    let cmd = probe.command.as_str();
+    if !procs::name_matches(cmd, bin) {
+        let walk = procs::observed_descendancy(procs::snapshot().as_deref(), (pid, bin), cmd);
+        if watchdog::classify_dead(cmd, walk) {
+            return Pane::Dead;
+        }
+        if !crate::seat_relaunch::identity_proven(cmd, bin, walk) {
+            return Pane::Unreadable;
+        }
+    }
+    // Read the limit, dialog, turn and background activity from one frame.
+    // The peer path's main_work would take another capture.
+    let Some(styled) =
+        transport::capture_screen(server, &pane.pane_id, crate::tmux::Styling::Escapes)
+            .filter(|text| !text.contains(char::REPLACEMENT_CHARACTER))
+    else {
+        return Pane::Unreadable;
+    };
+    let screen = deliver::region::plain_text(&styled);
     let tool = ToolKind::from_binary_name(bin);
     if restart::standing_limit(&screen, bin) {
         let reset = match bin {
@@ -704,44 +1014,46 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
         };
         return Pane::Limit(reset);
     }
-    if watchdog::human_prompt_class(&screen, bin).is_some() {
+    let background = harness_state::background_work(&screen, tool).is_some();
+    if !background && watchdog::human_prompt_class(&screen, bin).is_some() {
         return Pane::Blocked;
     }
     // A queued message can look like a draft. Prove the turn first.
     if restart::running_turn(&screen, bin) {
-        return if tool == ToolKind::Codex && harness_state::codex_service_wait(&screen) {
+        return if background {
+            Pane::WorkingBackground(crate::dialog::frame_hash(&screen))
+        } else if tool == ToolKind::Codex && harness_state::codex_service_wait(&screen) {
             Pane::CodexServiceWait
         } else {
             Pane::Working(crate::dialog::frame_hash(&screen))
         };
     }
+    if background {
+        return Pane::Background;
+    }
     match harness_state::classify(&screen, tool) {
         HarnessState::Idle => Pane::Idle,
         HarnessState::Unknown
-            if (tool.plain_composer_proved()
+            if tool.plain_composer_proved()
                 && deliver::region::occupancy(&screen, tool.input_model())
-                    == deliver::region::Occupancy::Idle)
-                || drawn_draft(server, &pane.pane_id, tool) =>
+                    == deliver::region::Occupancy::Idle =>
         {
             Pane::Idle
         }
+        HarnessState::Unknown if drawn_draft(&styled, tool) => Pane::Draft,
         _ => Pane::Blocked,
     }
 }
 
 /// Read the content and the box from the same styled capture. A selected
 /// menu option can look occupied, even directly under a rule.
-fn drawn_draft(server: &ServerId, pane: &str, tool: ToolKind) -> bool {
-    let Some(styled) = transport::capture_screen(server, pane, crate::tmux::Styling::Escapes)
-    else {
-        return false;
-    };
-    if deliver::region::occupancy(&styled, tool.input_model())
+fn drawn_draft(styled: &str, tool: ToolKind) -> bool {
+    if deliver::region::occupancy(styled, tool.input_model())
         != deliver::region::Occupancy::Occupied
     {
         return false;
     }
-    let plain = deliver::region::plain_text(&styled);
+    let plain = deliver::region::plain_text(styled);
     match tool {
         ToolKind::Claude => {
             let rows = harness_state::claude_rows(&plain);
@@ -871,6 +1183,10 @@ pub(crate) struct Leg<'a> {
     pub(super) watcher: &'a str,
     uuid: &'a str,
     due: Due,
+    state: &'a str,
+    elapsed: Duration,
+    replace: Option<&'a str>,
+    lost: bool,
     before: Watch,
     fresh: bool,
     pub(super) reason: String,
@@ -880,6 +1196,53 @@ pub(crate) struct Leg<'a> {
 impl Leg<'_> {
     pub(super) fn fresh(&self) -> bool {
         self.fresh
+    }
+
+    pub(super) fn cause(&self) -> &'static str {
+        if self.due.cause == Cause::Blocked && self.state == "working" {
+            "working"
+        } else {
+            self.due.cause.word()
+        }
+    }
+
+    pub(super) fn loss(&self) -> &'static str {
+        match self.state {
+            "draft" => " Unsent text in the input box was lost.",
+            "background" => " Running background work and any unsent text were lost.",
+            "working-background" => {
+                " The running turn, background work and any unsent text were lost."
+            }
+            "working" | "service-wait" => " The running turn and any unsent text were lost.",
+            "blocked" => " The restart closed the unresponsive screen or prompt.",
+            "limit" => {
+                " The restart closed the usage limit screen after its wait expired. Any unsent text was lost."
+            }
+            _ => "",
+        }
+    }
+
+    /// Settlement may have recovered or changed the conversation since the
+    /// order was booked. Never spend the permission on a different one.
+    pub(super) fn authorize_new(
+        &self,
+        plan: &crate::run::RestartPlan,
+        other: Option<&str>,
+    ) -> Result<(), String> {
+        if self.due.step == Step::Start {
+            return Ok(());
+        }
+        let exact = self.replace == Some(plan.conversation.as_str()) && other.is_none();
+        let eligible = if self.lost {
+            plan.strict.is_some() && plan.lost
+        } else {
+            plan.gap.is_none() || plan.lost || (plan.unprobed && plan.strict.is_none())
+        };
+        if exact && eligible {
+            Ok(())
+        } else {
+            Err("the conversation is no longer proven to prevent this start".to_owned())
+        }
     }
 
     /// The caller holds the journal lock. For the last check before a kill
@@ -915,9 +1278,14 @@ impl Leg<'_> {
                 .ok_or("the restart order disappeared")?;
             seat.rows.remove(at);
         }
-        let facts = seat.facts(GRACE);
-        if decide(&facts, &mut self.before.clone()).as_ref() != Some(&self.due)
-            || (self.due.step == Step::Start && self.fresh != History::read(&facts).no_resume)
+        let facts = seat.facts(self.elapsed);
+        let history = History::read(&facts);
+        if (self.due.step != Step::Question && self.state != facts.session.state())
+            || decide(&facts, &mut self.before.clone())
+                .is_none_or(|due| !self.due.agrees(&due, self.elapsed))
+            || (self.due.step == Step::Start && self.fresh != history.no_resume)
+            || (self.due.step == Step::RestartNew
+                && self.replace != history.starts.lost.or_else(|| history.starts.repeated()))
         {
             return Err("the orchestrator or the reason for recovery changed".to_owned());
         }
@@ -956,19 +1324,8 @@ impl Leg<'_> {
             held.append_event(&line).map_err(|why| why.to_string())?;
             seat
         };
-        // Never hold either lock during delivery. Even a refusal leaves the
-        // question standing. At a recognized prompt, type nothing at all.
-        if matches!(
-            seat.session,
-            Session::Live {
-                pane: Pane::Dead | Pane::Limit(_),
-                ..
-            }
-        ) || transport::capture_screen_checked(&seat.server, &seat.pane)
-            .is_some_and(|(screen, _)| watchdog::human_prompt_class(&screen, &seat.bin).is_some())
-        {
-            return Ok(());
-        }
+        // Never hold either lock during delivery. Only a proven submit
+        // starts the grace, even when the delivery call itself succeeded.
         let request = deliver::Request {
             dir: &target.dir,
             server: &seat.server,
@@ -985,10 +1342,45 @@ impl Leg<'_> {
             defer: Duration::from_secs(2),
             composed: crate::tool::Composed::NONE,
         };
-        if let Ok(Some(guard)) = tracked::admit_leg(&request, (MAIN_SLOT, &seat.launch), err) {
-            let _ = deliver::deliver_checked(&request, Some(&guard), false, err);
-        }
-        Ok(())
+        let outcome = if matches!(
+            seat.session,
+            Session::Live {
+                pane: Pane::Idle | Pane::Working(_) | Pane::WorkingBackground(_) | Pane::Background,
+                ..
+            }
+        ) && let Ok(Some(guard)) =
+            tracked::admit_leg(&request, (MAIN_SLOT, &seat.launch), err)
+            && let Ok(Ok(delivery)) = deliver::deliver_checked(&request, Some(&guard), false, err)
+            && delivery.verification == deliver::DeliveryVerification::Verified
+        {
+            DELIVERED
+        } else {
+            REFUSED
+        };
+        let fields = tracked::EventFields {
+            target_session_id: &target.uuid,
+            target_pane: &seat.pane,
+            ..tracked::EventFields::new(
+                Timestamp::now(),
+                ACTOR,
+                QUESTION_RESULT_ACTION,
+                &seat.main,
+                &reference,
+                "",
+                self.watcher,
+                MAIN_SLOT,
+                &target.name,
+                outcome,
+                "",
+            )
+        };
+        store::open(&target.dir)
+            .append_event(&tracked::event_line_with(
+                &fields,
+                "",
+                &[("outcome", outcome), ("reason", seat.session.state())],
+            ))
+            .map_err(|why| why.to_string())
     }
 }
 
@@ -997,20 +1389,24 @@ impl Leg<'_> {
 pub(crate) fn still_wanted(
     dir: &Path,
     global: Option<&Path>,
+    uuid: &str,
     reference: &str,
 ) -> Result<(), String> {
     if !global.is_some_and(enabled) {
         return Err("automatic orchestrator recovery is off".to_owned());
     }
     let rows = journal(&store::open(dir).events_source())?;
+    journal_proof(&rows, uuid, Timestamp::now())?;
     for row in rows.iter().rev() {
         match row.action.as_str() {
             ORDERED_ACTION if row.actor == ACTOR && row.reference.as_deref() == Some(reference) => {
                 return Ok(());
             }
-            ORDERED_ACTION | "session-start" | "end-request" | "end-result" => break,
+            ORDERED_ACTION | RESULT_ACTION | "session-start" | "end-request" | "end-result" => {
+                break;
+            }
             lifecycle::STOP_REQUEST_ACTION | lifecycle::STOP_RESULT_ACTION
-                if row.actor != ACTOR =>
+                if row.actor != ACTOR || row.reference.as_deref() != Some(reference) =>
             {
                 break;
             }
@@ -1020,21 +1416,7 @@ pub(crate) fn still_wanted(
     Err("the automatic order was superseded".to_owned())
 }
 
-fn carry_out<L: restart::Launcher>(
-    root: &Path,
-    global: &Path,
-    census: Census,
-    tail: &[String],
-    resume: impl FnOnce(&str, bool) -> L,
-    err: &mut impl Write,
-) -> Result<(), String> {
-    let [path, step, cause, basis, start, frame, _state, _awake_secs] = tail else {
-        return Err("invalid orchestrator check".to_owned());
-    };
-    if !enabled(global) {
-        return Ok(());
-    }
-    let dir = Path::new(path);
+fn watching<'a>(root: &Path, dir: &'a Path) -> Result<&'a str, String> {
     let watcher = dir
         .file_name()
         .and_then(|name| name.to_str())
@@ -1046,6 +1428,36 @@ fn carry_out<L: restart::Launcher>(
     if meta::meta_agent_role(&bytes) == meta::MetaAgentRole::Role {
         return Err("the orchestrator cannot watch itself".to_owned());
     }
+    Ok(watcher)
+}
+
+fn carry_out<L: restart::Launcher>(
+    root: &Path,
+    global: &Path,
+    census: Census,
+    tail: &[String],
+    resume: impl FnOnce(&str, bool) -> L,
+    err: &mut impl Write,
+) -> Result<(), String> {
+    let [
+        path,
+        step,
+        cause,
+        basis,
+        start,
+        frame,
+        state,
+        awake_secs,
+        marks @ ..,
+    ] = tail
+    else {
+        return Err("invalid orchestrator check".to_owned());
+    };
+    if !enabled(global) {
+        return Ok(());
+    }
+    let dir = Path::new(path);
+    let watcher = watching(root, dir)?;
     let Some(seat) = observe(root, census, dir, None)? else {
         return Ok(());
     };
@@ -1066,21 +1478,35 @@ fn carry_out<L: restart::Launcher>(
         start: start.clone(),
         frame: frame.clone(),
     };
-    let mut before = Watch::default();
-    let _ = decide(&facts, &mut before);
-    // Transfer only the timer the watching process actually timed. A
-    // different fault needs its own continuous observation.
-    if step == Step::Question || cause != Cause::Silent {
-        before.question = None;
+    let elapsed = Duration::from_secs(awake_secs.parse().map_err(|_| "invalid awake time")?);
+    // The cycle includes the number of main-seat rows and starts. A late
+    // row can have the same timestamp and leave the order reference intact.
+    if marks.len() > 1
+        || marks
+            .first()
+            .is_some_and(|count| count.parse::<usize>() != Ok(history.marks))
+        || facts.session.state() == "unreadable"
+        || (step != Step::Question && state != facts.session.state())
+        || !due.agrees(&history.due(&facts, step, cause), elapsed)
+        || (matches!(step, Step::Restart | Step::RestartNew) && elapsed < GRACE)
+    {
+        let why = "the orchestrator pane, start or recovery evidence changed";
+        crate::watchdog_daemon::record_idle_skip(dir, watcher, why, err);
+        return Err(why.to_owned());
     }
-    if cause == Cause::Silent {
-        before.fault = None;
-    }
+    let before = Watch::for_leg(&facts, &due);
     let quiet = step == Step::Start
         && history
             .last_notice
             .is_some_and(|at| at.seconds_until(facts.now) < MAX_WAIT);
     let fault = match cause {
+        Cause::Silent
+            if history
+                .delivery
+                .is_some_and(|row| row.outcome.as_deref() == Some(REFUSED)) =>
+        {
+            "could not receive the health check"
+        }
         Cause::Silent => "has not answered the health check",
         Cause::Dead => "has lost its tool",
         Cause::Blocked => "has not finished starting",
@@ -1097,6 +1523,10 @@ fn carry_out<L: restart::Launcher>(
         watcher,
         uuid: facts.uuid,
         due,
+        state,
+        elapsed: elapsed.max(GRACE),
+        replace: history.starts.lost.or_else(|| history.starts.repeated()),
+        lost: history.starts.lost.is_some(),
         before,
         fresh: step == Step::RestartNew || (step == Step::Start && history.no_resume),
         quiet,

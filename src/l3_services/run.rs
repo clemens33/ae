@@ -486,6 +486,11 @@ fn exact_resume(seat: &Seat, mode: Mode, probe: Option<Probe>) -> Result<(), Str
 pub(crate) struct RestartPlan {
     pub(crate) conversation: String,
     pub(crate) gap: Option<String>,
+    /// Only positive absence in the original tool permits a lost-id repair.
+    pub(crate) lost: bool,
+    /// The original tool needs no store probe for a normal launch with this
+    /// id, either on its first start or with a recorded-id-only adapter.
+    pub(crate) unprobed: bool,
     pub(crate) strict: Option<(String, String)>,
 }
 
@@ -513,6 +518,12 @@ pub(crate) fn prepare_restart(dir: &Path) -> Result<RestartPlan, String> {
     let held = crate::refresh_facts::strict_record(dir, slot)?;
     Ok(RestartPlan {
         gap: exact_resume(&seat, mode, probe).err(),
+        lost: seat.tool == seat.recorded_tool
+            && matches!(probe, Some(Probe::NotFound | Probe::NoId)),
+        unprobed: seat.tool == seat.recorded_tool
+            && (mode == Mode::Create
+                || (probe == Some(Probe::Unprobed)
+                    && seat.tool.adapter().resume.probe == StoreProbe::RecordedId)),
         strict: strict_line(&held, &seat).then(|| (seat.harness_session.clone(), seat.launch_id)),
         conversation: seat.harness_session,
     })
