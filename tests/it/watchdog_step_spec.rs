@@ -2625,18 +2625,29 @@ fn orchdefault_seat(tag: &str, rows: &str, mapped: bool) -> LimitSeat {
     seat
 }
 
-/// No `auto_reseat` row and no `[auto_reseat]` map: the limited orchestrator moves onto
-/// the profile that differs in model, effort level and login alone, keeps its
-/// conversation, and passes over the one that adds a permission flag.
-#[test]
-fn orchdefault_the_orchestrator_moves_without_any_switch() {
-    let seat = orchdefault_seat("orchdefaultmove", "", false);
+/// Declare these logins in `[clients]`, login a as `login-a`.
+fn defaultlogin_clients(rig: &Rig, logins: &[&str]) {
+    use std::fmt::Write as _;
+
+    let scratch = fs::canonicalize(&rig.scratch).expect("canonical scratch");
+    let config = rig.scratch.join("config");
+    let mut text = String::from("[clients]\n");
+    for login in logins {
+        writeln!(
+            text,
+            "login-{login} = {} config_home={}",
+            scratch.join("tools/claude").display(),
+            scratch.join(format!("home-{login}")).display()
+        )
+        .expect("a client");
+    }
+    text.push_str(&fs::read_to_string(&config).expect("the profiles under test"));
+    fs::write(&config, text).expect("the clients");
+}
+
+/// The limited orchestrator moved onto login b and kept its conversation.
+fn defaultlogin_moved(seat: &LimitSeat) {
     let rig = &seat.rig;
-    let mut daemon = Daemon::start_at(rig, "orchdefault-move", &seat.home);
-    let mut steps = Stepper::new(&rig.sock, "orchdefault-move");
-    steps.ready();
-    let moved = steps.step_until(|| !seat.rows(ae::autoreseat::DONE_ACTION).is_empty());
-    assert!(moved.is_some(), "no move: {}", seat.said());
     let limits = seat.limits();
     let attempts = seat.rows(ae::autoreseat::ATTEMPT_ACTION);
     let ([limit], [attempt]) = (limits.as_slice(), attempts.as_slice()) else {
@@ -2659,7 +2670,124 @@ fn orchdefault_the_orchestrator_moves_without_any_switch() {
         fs::read_to_string(&seat.carried).expect("the carried transcript"),
         LIMITSEEN_FACT
     );
+}
+
+/// No `auto_reseat` row: the limited orchestrator moves onto the profile that differs in
+/// model, effort level and login alone, keeps its conversation, and passes over the one
+/// that adds a permission flag. The owner allowed the other login, by `account_copy` or
+/// by a row of the `[auto_reseat]` map.
+#[test]
+fn orchdefault_the_orchestrator_moves_without_any_switch() {
+    for (tag, rows, mapped) in [
+        ("orchdefaultmove", "account_copy = login-a, login-b", false),
+        ("defaultloginmap", "", true),
+    ] {
+        let seat = orchdefault_seat(tag, rows, mapped);
+        let rig = &seat.rig;
+        defaultlogin_clients(rig, &["a", "b"]);
+        let mut daemon = Daemon::start_at(rig, tag, &seat.home);
+        let mut steps = Stepper::new(&rig.sock, tag);
+        steps.ready();
+        let moved = steps.step_until(|| !seat.rows(ae::autoreseat::DONE_ACTION).is_empty());
+        assert!(moved.is_some(), "{tag}: no move: {}", seat.said());
+        defaultlogin_moved(&seat);
+        let _ = daemon.stop();
+    }
+}
+
+/// The chat rows that tell the owner of a move that ae did not make.
+fn defaultlogin_told(rig: &Rig) -> Vec<String> {
+    dialog_rows(rig, "chat")
+        .into_iter()
+        .filter(|row| row.actor == "watchdog" && row.target.is_none())
+        .filter_map(|row| row.summary)
+        .filter(|text| text.contains("not moved"))
+        .collect()
+}
+
+/// Two watchdogs watch one limit: no move starts, and the owner reads one notice.
+fn defaultlogin_stays(seat: &LimitSeat, tag: &str) -> String {
+    let rig = &seat.rig;
+    for turn in ["1", "2"] {
+        let channel = format!("{tag}-{turn}");
+        let mut daemon = Daemon::start_at(rig, &channel, &seat.home);
+        let mut steps = Stepper::new(&rig.sock, &channel);
+        steps.ready();
+        steps.steps(3);
+        assert_eq!(seat.limits().len(), 1, "{channel}: {}", seat.said());
+        assert_eq!(
+            defaultlogin_told(rig).len(),
+            1,
+            "{channel}: {}",
+            seat.said()
+        );
+        let _ = daemon.stop();
+    }
+    assert!(
+        seat.rows(ae::autoreseat::ATTEMPT_ACTION).is_empty(),
+        "{}",
+        seat.said()
+    );
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-a");
+    assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
+    assert!(!seat.carried.exists(), "nothing reached the other login");
+    seat.assert_untyped();
+    defaultlogin_told(rig).remove(0)
+}
+
+/// The one way out crosses to a login that the owner never allowed: the seat stays, and
+/// the one notice of the limit holds the row that allows it. That very row, written
+/// into the config, starts the move.
+#[test]
+fn defaultlogin_the_notice_names_the_row_that_allows_the_other_login() {
+    let seat = orchdefault_seat("defaultlogintold", "", false);
+    let rig = &seat.rig;
+    defaultlogin_clients(rig, &["a", "b"]);
+    let told = defaultlogin_stays(&seat, "defaultlogin-told");
+    let row = "account_copy = login-a, login-b";
+    assert_eq!(told.matches(row).count(), 1, "{told}");
+
+    let config = rig.scratch.join("config");
+    let text = fs::read_to_string(&config).expect("the config");
+    assert_eq!(text.matches("[workspace]\n").count(), 1, "SETUP: {text}");
+    fs::write(
+        &config,
+        text.replace("[workspace]\n", &format!("[workspace]\n{row}\n")),
+    )
+    .expect("the owner's row");
+    let mut daemon = Daemon::start_at(rig, "defaultlogin-allowed", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "defaultlogin-allowed");
+    steps.ready();
+    let moved = steps.step_until(|| !seat.rows(ae::autoreseat::DONE_ACTION).is_empty());
+    assert!(moved.is_some(), "no move: {}", seat.said());
+    defaultlogin_moved(&seat);
     let _ = daemon.stop();
+}
+
+/// No row helps, so the one notice prints none: ae cannot prove the name of a login that
+/// no `[clients]` row declares and says that, or the other login is spent as well.
+#[test]
+fn defaultlogin_the_notice_prints_no_row_that_would_not_help() {
+    for (tag, clients, spent) in [
+        ("defaultloginnotarget", &["a"][..], false),
+        ("defaultloginnosource", &["b"], false),
+        ("defaultloginnoname", &[], false),
+        ("defaultloginspent", &["a", "b"], true),
+    ] {
+        let seat = orchdefault_seat(tag, "", false);
+        let rig = &seat.rig;
+        defaultlogin_clients(rig, clients);
+        if spent {
+            let login = rig.scratch.join("home-b/.claude.json");
+            let text = fs::read_to_string(&login).expect("the reading of login b");
+            let full = text.replace(r#""percent":2,"#, r#""percent":100,"#);
+            assert_ne!(full, text, "SETUP: login b is spent");
+            fs::write(&login, full).expect("a spent login");
+        }
+        let told = defaultlogin_stays(&seat, tag);
+        assert!(!told.contains("account_copy ="), "{tag}: {told}");
+        assert_eq!(told.contains("[clients]"), !spent, "{tag}: {told}");
+    }
 }
 
 /// The controls of the move, on the same profiles: a written `auto_reseat = off` leaves
