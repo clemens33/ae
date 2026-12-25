@@ -4252,7 +4252,7 @@ fn cross_session_helpers_refuse_without_authority() {
         assert_eq!(
             refused.2,
             format!(
-                "ae: {} to {canonical} (typed {typed}) REFUSED — another ae session; pass --cross-session only when the human explicitly instructed it\n",
+                "ae: {} to {canonical} (typed {typed}) REFUSED — another ae session; pass --cross-session to send there\n",
                 helper.trim_start_matches('_')
             )
         );
@@ -4345,7 +4345,7 @@ fn a_cross_session_flag_after_the_recipient_is_refused_naming_its_position() {
         assert_eq!(
             refused.2,
             format!(
-                "ae: {name} to {canonical} (typed {typed}) REFUSED — another ae session; --cross-session counts only before the recipient: {name} --cross-session {typed} …, and only when the human explicitly instructed it\n"
+                "ae: {name} to {canonical} (typed {typed}) REFUSED — another ae session; --cross-session counts only before the recipient: {name} --cross-session {typed} …\n"
             ),
             "{helper} {argv:?}"
         );
@@ -4554,7 +4554,7 @@ fn boundary_follows_the_actual_caller_not_the_helper_path() {
     assert_eq!(
         refused.2,
         format!(
-            "ae: send to {canonical} (typed worker) REFUSED — another ae session; pass --cross-session only when the human explicitly instructed it\n"
+            "ae: send to {canonical} (typed worker) REFUSED — another ae session; pass --cross-session to send there\n"
         )
     );
     assert_eq!(fx.events().len(), target_before, "target ledger changed");

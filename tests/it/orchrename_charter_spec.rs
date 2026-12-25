@@ -21,7 +21,8 @@ use std::process::Stdio;
 const HEAD: &str = "CHARTER UPDATE (ae ";
 const MARKER: &str = "You are the owner's chief of staff across the ae fleet";
 const OVERLAY_LINE: &str = "The waiting-user fixture sentence comes from the running seat overlay.";
-const TEMPLATE: &str = include_str!("../../contrib/aeorchestrator/orchestrator.config");
+/// The released charter 13 template: it carries every older charter sentence.
+const TEMPLATE: &str = include_str!("../fixtures/orchestrator/v2026.12.90.config");
 /// The charter sentences of versions 3, 4, 5, 6, 7, 8 and 9, which an older prompt lacks.
 const LATER_MARKERS: [&str; 7] = [
     "never end a session whose seats hold or wait for a build or test lane claim",
@@ -37,7 +38,7 @@ const IDLE: &str = "• Fixture finished";
 const PLACEHOLDER: &str = "Ask Codex to do anything";
 const FOOTER: &str = "  gpt-6-sol high · ~/x";
 
-/// A synthetic overlay that teaches charter `version` (2 or 3): the current
+/// A synthetic overlay that teaches charter `version` (2 or 3): the charter 13
 /// template without the sentences of the later versions.
 fn older_charter(version: usize) -> String {
     let mut overlay = TEMPLATE.to_owned();
@@ -268,7 +269,7 @@ fn assert_delivery(rig: &Rig) {
         .lines()
         .find_map(|line| line.strip_prefix("charter.main="))
         .expect("charter version stamp");
-    assert_eq!(stamp, "13", "{meta}");
+    assert_eq!(stamp, "14", "{meta}");
     assert!(
         meta.lines()
             .any(|line| line == "charter_launch.main=tok-rig")

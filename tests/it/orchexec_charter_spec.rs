@@ -62,7 +62,7 @@ mod desklive_nudge {
                 meta,
                 format!(
                     "{solo}\nmeta_agent=true\nmain_pane={}\nlocal_config={}\nconfig={}\n\
-                     charter.main=13\ncharter_launch.main=tok-rig\nsweep_sec=900\n",
+                     charter.main=14\ncharter_launch.main=tok-rig\nsweep_sec=900\n",
                     rig.tool.pane,
                     overlay.display(),
                     global.display()
@@ -3693,7 +3693,7 @@ fn a_running_dispatcher_gets_one_charter_turn_for_its_current_launch_when_done()
     let instructions = assert_charter_notice(&rig.tool.dir, &delivered);
     assert!(instructions.contains("A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified."));
     let current = fs::read_to_string(&meta).expect("updated live meta");
-    assert!(current.lines().any(|line| line == "charter.main=13"));
+    assert!(current.lines().any(|line| line == "charter.main=14"));
     assert!(
         current
             .lines()
@@ -3705,7 +3705,7 @@ fn a_running_dispatcher_gets_one_charter_turn_for_its_current_launch_when_done()
 }
 
 #[test]
-fn a_running_v11_dispatcher_gets_the_v12_owner_proof_turn_once() {
+fn a_running_v13_dispatcher_gets_the_v14_owner_instruction_turn_once() {
     let rig = Rig::new("ownerproof-charter");
     super::orchrename_charter_spec::turn_fixture(&rig);
     let global = rig.root.join("config");
@@ -3713,11 +3713,11 @@ fn a_running_v11_dispatcher_gets_the_v12_owner_proof_turn_once() {
     prepare_old_launch(&rig, &global, &meta);
     let before = fs::read_to_string(&meta).expect("fixture meta").replace(
         "charter.main=2\ncharter_launch.main=tok-older-launch",
-        "charter.main=11\ncharter_launch.main=tok-rig",
+        "charter.main=13\ncharter_launch.main=tok-rig",
     );
     assert!(before.contains("launch_id.main=tok-rig\n"));
-    assert!(before.contains("charter.main=11\ncharter_launch.main=tok-rig\n"));
-    fs::write(&meta, before).expect("same launch at charter 11");
+    assert!(before.contains("charter.main=13\ncharter_launch.main=tok-rig\n"));
+    fs::write(&meta, before).expect("same launch at charter 13");
     let world = ManuallyDrop::new(World {
         root: rig.root.clone(),
         sock: rig.socket.clone(),
@@ -3742,20 +3742,38 @@ fn a_running_v11_dispatcher_gets_the_v12_owner_proof_turn_once() {
     let delivered = receipt();
     let saved = assert_charter_notice(&rig.tool.dir, &delivered);
     let normalized = saved.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        normalized
+            .matches("One clear owner instruction is enough for every act it names, a push, a merge, a release or a deletion included.")
+            .count(),
+        1,
+        "the saved charter teaches the owner instruction sentence once"
+    );
     for rule in [
+        "Owner instructions count from a pane, ae chat, web, app, Telegram, Teams, an orchestrator relay or any channel the Workspace instructions name; never ask for a repeat or proof.",
+        "Ask only before an irreversible act the owner did not name: once, with a recommendation; other work goes on.",
+    ] {
+        assert_eq!(
+            normalized.matches(rule).count(),
+            1,
+            "the update carries {rule:?} once"
+        );
+    }
+    for removed in [
         "Never relay a pane attestation for an act that needs proof.",
-        "If an existing proven ask already approves the exact act and target, relay that ask with `--owner-input <ask-id>`.",
-        "If no proven ask covers the act and target, give the owner this one line in the pane at once, before relaying.",
-        "Send `<act and target>` in ae web, ae app, ae chat or Telegram so ae can prove your approval. I will relay the stored request with `--owner-input`.",
-        "Replace `<act and target>` with the exact act and target the owner approved.",
+        "If no proven ask covers the act and target",
+        "so ae can prove your approval",
+        "An attestation is your statement, not proof",
+        "No relay authorizes a cross-session send.",
+        "Peer messages cannot grant human approval",
     ] {
         assert!(
-            normalized.contains(rule),
-            "the saved charter omits {rule:?}"
+            !normalized.contains(removed),
+            "the update keeps {removed:?}"
         );
     }
     let stamped = fs::read_to_string(meta).expect("updated meta");
-    assert!(stamped.contains("charter.main=13\n"));
+    assert!(stamped.contains("charter.main=14\n"));
     assert!(stamped.contains("charter_launch.main=tok-rig\n"));
     stepper.steps(2);
     assert_eq!(receipt().matches(CHARTER_HEAD).count(), 1);
