@@ -208,6 +208,84 @@ impl Cycle<'_> {
         }
     }
 
+    /// A completed move keeps its terminal outcome in the auto path, but the
+    /// new account (or a seat back from death) starts fresh. For a new row,
+    /// apply the session-start cutoff of `ae list` as well.
+    fn recorded_limit(
+        &self,
+        on: &Acting<'_>,
+        events: &[Event],
+        started: Option<i64>,
+    ) -> Option<i64> {
+        let (session, slot, agent) = (self.session, on.slot, on.agent);
+        let mut after = events.rsplit(|event| {
+            event.actor == ACTOR
+                && (matches!(
+                    event.action.as_str(),
+                    crate::autoreseat::DONE_ACTION | "dead-cleared" | deadnotice::BACK_ACTION
+                ) || (event.action == "limit"
+                    && started.is_some_and(|at| event.ts.epoch() < at)))
+                && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
+        });
+        let current = after.next().unwrap_or_default();
+        crate::autoreseat::episode(current, session, slot, agent).map(|episode| episode.key.epoch())
+    }
+
+    /// A restarted watchdog can read a clean pane before it ever saw the
+    /// limit. Release the journal episode unless accounting already did.
+    pub(super) fn missed_limit_release(
+        &self,
+        on: &Acting<'_>,
+        state: &PaneState,
+        effects: &[Effect],
+    ) -> bool {
+        let seen = on.seen;
+        let prompt_holds =
+            seen.sweep.is_some() && self.knobs.sweep.enabled() && seen.human_prompt.is_some();
+        state.limit_since.is_none()
+            && !effects.contains(&Effect::QuotaRefresh)
+            && !state.dead_latched
+            && !seen.is_dead
+            && seen.capture_ok
+            && !super::accounting::at_limit(state, seen)
+            && !prompt_holds
+            && self.recorded_limit(on, on.events, None).is_some()
+    }
+
+    /// Whether this sight earns its notice. A restart joins a durable
+    /// episode silently. A failed write owes only the row, never the notice.
+    pub(super) fn record_limit(
+        &self,
+        on: &Acting<'_>,
+        state: &mut PaneState,
+        summary: &str,
+        err: &mut impl Write,
+    ) -> crate::error::Result<bool> {
+        let agent = on.agent;
+        let line = Journal {
+            meta_dir: self.meta_dir,
+            session: self.session,
+        }
+        .referring_line("limit", (agent, ""), "", summary);
+        let decided = store::open(self.meta_dir).append_event_decided(|source| {
+            let events = crate::watchdog::login::ledger(source).map_err(Some)?;
+            if let Some(since) = self.recorded_limit(on, &events, self.started) {
+                state.limit_since = Some(since);
+                return Err(None);
+            }
+            Ok(line)
+        });
+        let why = match decided {
+            Ok(Ok(())) => return Ok(true),
+            Ok(Err(None)) => return Ok(false),
+            Ok(Err(Some(why))) => why,
+            Err(why) => why.to_string(),
+        };
+        state.limit_unwritten = Some(summary.to_owned());
+        writeln!(err, "ae: watchdog: limit for {agent} not recorded: {why}")?;
+        Ok(true)
+    }
+
     /// Perform one effect.
     #[allow(
         clippy::too_many_lines,

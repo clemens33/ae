@@ -325,6 +325,9 @@ pub struct PaneState {
     /// against. Its ONE release is a cycle judged at all that no longer shows
     /// the notice: it retracts the verdict, requests recovery.
     pub limit_since: Option<i64>,
+    /// The first sight's summary while its journal write is owed. Retry the
+    /// row alone, keeping the latch and the notice already shown.
+    pub limit_unwritten: Option<String>,
     /// The latched episode's binding reset, as the newest fresh reading named
     /// it. Carried because the reading itself goes unknown the moment the
     /// reset passes; a cycle with no reading never clears it, the release and
