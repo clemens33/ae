@@ -1230,7 +1230,12 @@ or its reset time passes. When the tool gives just a clock time, ae uses
 its next occurrence after the latest of the seat start, the last sign of
 life and the oldest unanswered request. If ae cannot read the reset time,
 the hold ends five hours after that same point.
-Changing work in progress protects the seat for up to 180 silent minutes.
+
+A running turn whose display changes protects the seat for up to 180
+silent minutes, even with a queued message or draft. The Codex service
+wait gets the same protection while its menu stays still. An idle draft
+follows the normal question and grace period. A numbered choice such as
+`❯ 1. Resume` counts as a dialog even when a draft starts that way.
 After two automatic restarts, ae restarts a running session at most once
 every three hours until the main seat writes again or someone starts it manually.
 

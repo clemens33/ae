@@ -339,6 +339,23 @@ fn frozen(
     seat.start == Some(first.as_str()) && reseat::frozen_stop(&witness, seat, reads, tool).is_ok()
 }
 
+/// The first input row and the closing rule of Claude's drawn box. A wrapped
+/// draft can quote a rule and a mode row. Only the rows below the last rule
+/// belong to the footer.
+pub(super) fn claude_box(rows: &[&str]) -> Option<(usize, usize)> {
+    let lower = rows.iter().rposition(|row| {
+        harness_state::claude_border(row.trim())
+            || harness_state::claude_scroll_border(row.trim(), '↓')
+    })?;
+    let upper = rows[..lower].iter().rposition(|row| {
+        harness_state::claude_border(row.trim_end())
+            || harness_state::claude_scroll_border(row.trim_end(), '↑')
+    })?;
+    (rows[upper + 1].starts_with('❯')
+        || harness_state::claude_scroll_border(rows[upper].trim_end(), '↑'))
+    .then_some((upper + 1, lower))
+}
+
 /// Read under the stop locks. A declaration or the last screen of a dead
 /// tool cannot prove work. A usage limit still allows recovery with a shell.
 fn main_work(dir: &Path) -> Option<&'static str> {

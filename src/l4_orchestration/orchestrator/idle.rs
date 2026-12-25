@@ -13,10 +13,12 @@ use std::time::{Duration, Instant};
 use super::restart::{self, ORDERED_ACTION, RESULT_ACTION, Target};
 use crate::autoupgrade::Policy;
 use crate::events::{Cursor, Event, EventLog, RoutingMember};
+use crate::harness_state::{self, HarnessState};
 use crate::inventory::ServerId;
 use crate::store::{self, SourceRead};
 use crate::telegram::bridge::Census;
 use crate::time::Timestamp;
+use crate::tool::ToolKind;
 use crate::watchdog::MAIN_SLOT;
 use crate::{deliver, lifecycle, meta, procs, tracked, transport, watchdog};
 
@@ -43,7 +45,7 @@ pub const NO_RESUME: &str = "no-resume";
 /// What the main pane shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pane {
-    /// Proven idle: the tool waits for a turn.
+    /// The tool waits for a turn, possibly with an unsent human draft.
     Idle,
     /// Proven working, with a digest of the visible frame.
     Working(String),
@@ -423,7 +425,8 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         .question
         .filter(|row| row.reason.as_deref().is_none_or(|id| id == start));
     let unanswered = watch.unanswered(question, awake);
-    let mut progress = false;
+    // The service wait resumes by itself and has no changing counter.
+    let mut progress = matches!(pane, Pane::CodexServiceWait);
     let previous = watch.frame.take();
     if let Pane::Working(frame) = pane {
         progress = previous.as_ref() != Some(frame);
@@ -653,7 +656,6 @@ fn observe(
 }
 
 fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pane {
-    use crate::harness_state::{self, HarnessState};
     let server = &seat.server;
     let bin = seat.bin.as_str();
     let cmd = &pane.current_command;
@@ -671,7 +673,7 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
     let Some((screen, true)) = transport::capture_screen_checked(server, &pane.pane_id) else {
         return Pane::Blocked;
     };
-    let tool = crate::tool::ToolKind::from_binary_name(bin);
+    let tool = ToolKind::from_binary_name(bin);
     if restart::standing_limit(&screen, bin) {
         let reset = match bin {
             "muse" => limit_reset(&screen, bin, created, 0),
@@ -689,17 +691,72 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
     if watchdog::human_prompt_class(&screen, bin).is_some() {
         return Pane::Blocked;
     }
+    // A queued message can look like a draft. Prove the turn first.
+    if restart::running_turn(&screen, bin) {
+        return if tool == ToolKind::Codex && harness_state::codex_service_wait(&screen) {
+            Pane::CodexServiceWait
+        } else {
+            Pane::Working(crate::dialog::frame_hash(&screen))
+        };
+    }
     match harness_state::classify(&screen, tool) {
         HarnessState::Idle => Pane::Idle,
-        HarnessState::Busy => Pane::Working(crate::dialog::frame_hash(&screen)),
         HarnessState::Unknown
-            if tool.plain_composer_proved()
+            if (tool.plain_composer_proved()
                 && deliver::region::occupancy(&screen, tool.input_model())
-                    == deliver::region::Occupancy::Idle =>
+                    == deliver::region::Occupancy::Idle)
+                || drawn_draft(server, &pane.pane_id, tool) =>
         {
             Pane::Idle
         }
-        HarnessState::Unknown | HarnessState::CodexServiceWait => Pane::Blocked,
+        _ => Pane::Blocked,
+    }
+}
+
+/// Read the content and the box from the same styled capture. A selected
+/// menu option can look occupied, even directly under a rule.
+fn drawn_draft(server: &ServerId, pane: &str, tool: ToolKind) -> bool {
+    let Some(styled) = transport::capture_screen(server, pane, crate::tmux::Styling::Escapes)
+    else {
+        return false;
+    };
+    if deliver::region::occupancy(&styled, tool.input_model())
+        != deliver::region::Occupancy::Occupied
+    {
+        return false;
+    }
+    let plain = deliver::region::plain_text(&styled);
+    match tool {
+        ToolKind::Claude => {
+            let rows = harness_state::claude_rows(&plain);
+            restart::claude_box(&rows).is_some_and(|(prompt, lower)| {
+                !watchdog::numbered(rows[prompt], '❯')
+                    && !rows[lower + 1..]
+                        .iter()
+                        .any(|row| row.trim_start().starts_with('❯'))
+            })
+        }
+        ToolKind::Codex => {
+            let Some(prompt) = harness_state::codex_prompt_line(&plain) else {
+                return false;
+            };
+            let rows: Vec<_> = plain.lines().map(str::to_owned).collect();
+            let Some([input, below @ ..]) = rows.get(prompt..) else {
+                return false;
+            };
+            if watchdog::numbered(input, '›') {
+                return false;
+            }
+            harness_state::ruled_end(&rows, prompt).is_some()
+                || below
+                    .iter()
+                    .rfind(|row| !deliver::region::is_furniture(row))
+                    .is_some_and(|row| {
+                        harness_state::codex_footer(row.trim())
+                            || row.trim_start().starts_with("tab to queue message")
+                    })
+        }
+        _ => false,
     }
 }
 
