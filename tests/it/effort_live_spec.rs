@@ -571,6 +571,11 @@ fn until(rig: &Rig, condition: impl Fn() -> bool) {
     );
 }
 
+/// Wait until two whole watchdog cycles have ended. A cycle writes its
+/// `observed` line after the quota pass, BEFORE its pane reads and its effort
+/// step, so a line proves only the cycle before it: the second new line proves
+/// one whole cycle and the third proves two. An unspent seat needs both: the
+/// first opens the episode, and only the second can name, hold or start a step.
 fn sweeps(rig: &Rig) {
     let observed = || {
         std::fs::read_to_string(rig.scratch.join("effort-quota-trace"))
@@ -580,7 +585,21 @@ fn sweeps(rig: &Rig) {
             .count()
     };
     let before = observed();
-    until(rig, || observed() >= before + 2);
+    until(rig, || observed() >= before + 3);
+}
+
+/// Prove that two whole cycles spent nothing on the main seat. The second cycle
+/// only STARTS a detached leg, which reserves about a second later. The leg
+/// holds the seat's lock from its start to its end, so a free lock means that a
+/// started leg has ended. Only for a seat that expects no leg: a leg never waits
+/// for this lock, so the probe could turn an expected one away. Limit: a leg
+/// that has not taken the lock by the third `observed` line is missed.
+fn stays_unspent(seat: &Seat, pid: Option<u32>) {
+    let rig = &seat.rig;
+    sweeps(rig);
+    let lock = ae::autoreseat::lock_path(&rig.dir, "main");
+    until(rig, || ae::store::lock(&lock, Duration::ZERO).is_ok());
+    unchanged(seat, pid);
 }
 
 fn unchanged(seat: &Seat, pid: Option<u32>) {
@@ -789,8 +808,7 @@ fn absent_off_busy_draft_and_drawn_limit_never_reserve_or_stop() {
         quota(&seat, 99.0, 99.0);
         let pid = rig.tool_pid(&rig.main_pane, seat.tool);
         let _daemon = watch(&seat);
-        sweeps(rig);
-        unchanged(&seat, pid);
+        stays_unspent(&seat, pid);
     }
 }
 
@@ -944,8 +962,14 @@ fn missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts() {
         quota(&seat, 95.0, 0.0);
         let pid = rig.tool_pid(&rig.main_pane, seat.tool);
         let _daemon = watch(&seat);
-        sweeps(rig);
-        unchanged(&seat, pid);
+        if !inversion {
+            until(rig, || {
+                records(rig, "effort-held")
+                    .iter()
+                    .any(|event| event.summary.as_deref() == Some("no-twin"))
+            });
+        }
+        stays_unspent(&seat, pid);
         if inversion {
             let log = format!(
                 "{}\n{}",
@@ -993,8 +1017,7 @@ fn effective_manual_reset_credit_owns_pressure_and_an_unanswered_inbound_holds()
         quota(&seat, 95.0, 0.0);
         let pid = rig.tool_pid(&rig.main_pane, seat.tool);
         let _daemon = watch(&seat);
-        sweeps(rig);
-        unchanged(&seat, pid);
+        stays_unspent(&seat, pid);
     }
 }
 
@@ -1078,8 +1101,7 @@ fn another_accounts_hot_weekly_window_cannot_move_the_seat() {
     std::fs::write(path, text).expect("two-account config");
     let pid = rig.tool_pid(&rig.main_pane, seat.tool);
     let _daemon = watch(&seat);
-    sweeps(rig);
-    unchanged(&seat, pid);
+    stays_unspent(&seat, pid);
 }
 
 // Addendum r3: receipt identity, stale detached work and honest crash wording.
