@@ -334,38 +334,105 @@ fn forecast(rows: &str, own: &str, others: &str) -> Option<String> {
     forecast_among(rows, own, &[("other", "home-b", &other, "10")])
 }
 
-/// What ae forecasts for the limited orchestrator, whose profile `source` runs
-/// `claude-opus-5` with the words `own` on the login `home-a`. `profiles` follow it in
-/// the config: a name, a login, the model with its words, and the percent used that the
-/// login reads. No `[auto_reseat]` row maps them.
-fn forecast_among(rows: &str, own: &str, profiles: &[(&str, &str, &str, &str)]) -> Option<String> {
-    let root = Root(std::env::temp_dir().join(format!("ae-orchdefault-{}", std::process::id())));
-    std::fs::create_dir_all(root.0.join("home-a")).expect("the seat's login");
-    let dir = std::fs::canonicalize(&root.0).expect("canonical scratch");
-    let config = dir.join("config");
-    let command = |login: &str, words: &str| {
+/// [`forecast_with`] where every login is a client that `account_copy` lists.
+fn forecast_among(rows: &str, own: &str, profiles: &[Profile<'_>]) -> Option<String> {
+    forecast_with(&Plan {
+        rows,
+        own,
+        profiles,
+        ..LISTED
+    })
+}
+
+/// A name, a login, the model with its words, and the percent used that the login reads.
+type Profile<'a> = (&'a str, &'a str, &'a str, &'a str);
+
+/// One config and one seat to forecast for.
+#[derive(Clone, Copy)]
+struct Plan<'a> {
+    /// Further `[workspace]` rows.
+    rows: &'a str,
+    /// The words of the seat's own profile after its model.
+    own: &'a str,
+    /// The profiles that follow the seat's own.
+    profiles: &'a [Profile<'a>],
+    /// The `account_copy` row, if any.
+    copy: Option<&'a str>,
+    /// The `[clients]` rows: a name and its login.
+    clients: &'a [(&'a str, &'a str)],
+    /// The one `[auto_reseat]` row, if any.
+    map: Option<&'a str>,
+    /// The seat records the login that it runs on.
+    recorded: bool,
+}
+
+const LISTED: Plan<'static> = Plan {
+    rows: "",
+    own: " --effort high",
+    profiles: &[],
+    copy: Some("login-a, login-b, login-c"),
+    clients: &[
+        ("login-a", "home-a"),
+        ("login-b", "home-b"),
+        ("login-c", "home-c"),
+    ],
+    map: None,
+    recorded: true,
+};
+
+/// The global config of `plan` with its logins under `dir`, and what each login reads.
+fn written(dir: &std::path::Path, plan: &Plan<'_>) -> (String, Vec<crate::quota::Group>) {
+    use std::fmt::Write as _;
+
+    let home = |login: &str| {
         let home = dir.join(login);
         std::fs::create_dir_all(&home).expect("a login");
-        format!(
-            "CLAUDE_CONFIG_DIR={} claude --model {words}",
+        home
+    };
+    let mut text = String::from("[clients]\n");
+    for (name, login) in plan.clients {
+        writeln!(
+            text,
+            "{name} = claude config_home={}",
+            home(login).display()
+        )
+        .expect("a client");
+    }
+    text.push_str("[profiles]\n");
+    let own = format!("claude-opus-5{}", plan.own);
+    let mut groups = Vec::new();
+    for (name, login, words, used) in
+        std::iter::once(&("source", "home-a", own.as_str(), "")).chain(plan.profiles)
+    {
+        let home = home(login);
+        writeln!(
+            text,
+            "{name} = CLAUDE_CONFIG_DIR={} claude --model {words}",
             home.display()
         )
-    };
-    let mut text = format!(
-        "[profiles]\nsource = {}\n",
-        command("home-a", &format!("claude-opus-5{own}"))
-    );
-    let mut groups = Vec::new();
-    for (name, login, words, used) in profiles {
-        text.push_str(name);
-        text.push_str(" = ");
-        text.push_str(&command(login, words));
-        text.push('\n');
-        groups.push(reading(name, &dir.join(login), used));
+        .expect("a profile");
+        if !used.is_empty() {
+            groups.push(reading(name, &home, used));
+        }
     }
-    text.push_str("[workspace]\nquota = on\n");
-    text.push_str(rows);
-    text.push('\n');
+    writeln!(text, "[workspace]\nquota = on\n{}", plan.rows).expect("the workspace");
+    if let Some(copy) = plan.copy {
+        writeln!(text, "account_copy = {copy}").expect("the allow-list");
+    }
+    if let Some(map) = plan.map {
+        writeln!(text, "[auto_reseat]\n{map}").expect("the map");
+    }
+    (text, groups)
+}
+
+/// What ae forecasts for the limited orchestrator, whose profile `source` runs
+/// `claude-opus-5` on the login `home-a`.
+fn forecast_with(plan: &Plan<'_>) -> Option<String> {
+    let root = Root(std::env::temp_dir().join(format!("ae-orchdefault-{}", std::process::id())));
+    std::fs::create_dir_all(&root.0).expect("scratch");
+    let dir = std::fs::canonicalize(&root.0).expect("canonical scratch");
+    let config = dir.join("config");
+    let (text, groups) = written(&dir, plan);
     std::fs::write(&config, &text).expect("config");
     // The launch record proves the model, so `same-model` refuses the model alone.
     std::fs::write(
@@ -394,7 +461,11 @@ fn forecast_among(rows: &str, own: &str, profiles: &[(&str, &str, &str, &str)]) 
             profile: Some("source".to_owned()),
             client: RecordedClient::Missing,
             harness_session: None,
-            config_home: RecordedConfigHome::Path(dir.join("home-a")),
+            config_home: if plan.recorded {
+                RecordedConfigHome::Path(dir.join("home-a"))
+            } else {
+                RecordedConfigHome::Missing
+            },
             config_home_base: RecordedConfigHomeBase::Missing,
             binary: Some("claude".to_owned()),
             work_dir: crate::meta::RecordedWorkDir::Missing,
@@ -517,5 +588,134 @@ fn orchdefault_a_twin_goes_first_and_a_critical_one_last() {
             moves(both.clone(), chosen),
             "{login} {twin_used} {sibling_used}: {both:?}"
         );
+    }
+}
+
+/// The forecast names `name`, with its kinship after a comma when ae derived it.
+fn moves_to(said: Option<&String>, name: &str) -> bool {
+    said.and_then(|line| line.strip_prefix("ae will move one to "))
+        .and_then(|line| line.strip_prefix(name))
+        .is_some_and(|rest| rest.starts_with([',', ' ']))
+}
+
+const TWIN: Profile<'static> = ("twin", "home-b", "claude-opus-5 --effort high", "10");
+const SIBLING: Profile<'static> = ("sibling", "home-b", "claude-sonnet-5 --effort medium", "10");
+/// The same sibling on the seat's own login.
+const NEAR: Profile<'static> = ("near", "home-a", "claude-sonnet-5 --effort medium", "10");
+
+/// Without an `auto_reseat` row a derived profile on another login counts only when
+/// `account_copy` lists the client of both logins, whatever the orchestrator row says.
+#[test]
+fn defaultlogin_a_derived_profile_crosses_only_between_two_listed_clients() {
+    for (copy, taken) in [
+        (None, false),
+        (Some(""), false),
+        (Some("login-a"), false),
+        (Some("login-b"), false),
+        (Some("login-a, login-c"), false),
+        (Some("login-b, login-a"), true),
+    ] {
+        for profile in [TWIN, SIBLING] {
+            for rows in ["", "auto_reseat_orchestrator = on"] {
+                let profiles = [profile];
+                let said = forecast_with(&Plan {
+                    rows,
+                    profiles: &profiles,
+                    copy,
+                    ..LISTED
+                });
+                assert_eq!(
+                    moves_to(said.as_ref(), profile.0),
+                    taken,
+                    "{copy:?} {rows:?} {}: {said:?}",
+                    profile.0
+                );
+            }
+        }
+        let said = forecast_with(&Plan {
+            rows: "auto_reseat_orchestrator = same-model",
+            profiles: &[TWIN],
+            copy,
+            ..LISTED
+        });
+        assert_eq!(moves_to(said.as_ref(), "twin"), taken, "{copy:?}: {said:?}");
+    }
+}
+
+/// The names in `account_copy` prove nothing about a login that no client declares,
+/// that two clients declare, or that the seat does not record.
+#[test]
+fn defaultlogin_an_unproven_login_counts_as_another_one() {
+    let own = ("login-a", "home-a");
+    let other = ("login-b", "home-b");
+    let spare = ("login-c", "home-a");
+    for (label, clients, taken) in [
+        ("both declared", &[own, other][..], true),
+        ("no client", &[], false),
+        ("the target undeclared", &[own], false),
+        ("the source undeclared", &[other], false),
+        ("the source declared twice", &[own, other, spare], false),
+    ] {
+        let said = forecast_with(&Plan {
+            profiles: &[TWIN],
+            clients,
+            ..LISTED
+        });
+        assert_eq!(moves_to(said.as_ref(), "twin"), taken, "{label}: {said:?}");
+    }
+    // The seat records no login: even a profile on `home-a` may be another one.
+    for (recorded, taken) in [(true, true), (false, false)] {
+        let said = forecast_with(&Plan {
+            profiles: &[NEAR],
+            recorded,
+            ..LISTED
+        });
+        assert_eq!(
+            moves_to(said.as_ref(), "near"),
+            taken,
+            "{recorded}: {said:?}"
+        );
+    }
+}
+
+/// The rule takes the crossing alone away: a profile on the seat's own login, one that
+/// the owner's map names, and every written `auto_reseat = all` need no `account_copy`.
+#[test]
+fn defaultlogin_every_other_way_out_stays_open() {
+    let nothing = Plan {
+        copy: None,
+        clients: &[],
+        ..LISTED
+    };
+    let near = forecast_with(&Plan {
+        profiles: &[TWIN, NEAR],
+        ..nothing
+    });
+    assert!(moves_to(near.as_ref(), "near"), "its own login: {near:?}");
+    let mapped = forecast_with(&Plan {
+        profiles: &[SIBLING],
+        map: Some("source = sibling"),
+        ..nothing
+    });
+    assert!(
+        moves_to(mapped.as_ref(), "sibling"),
+        "a map row: {mapped:?}"
+    );
+    let all = forecast_with(&Plan {
+        rows: "auto_reseat = all",
+        profiles: &[TWIN],
+        ..nothing
+    });
+    assert!(moves_to(all.as_ref(), "twin"), "a written switch: {all:?}");
+    // A map row speaks for the profile that it names and for no derived one.
+    let spent = ("spent", "home-c", "claude-opus-5 --effort high", "100");
+    for (copy, taken) in [(LISTED.copy, true), (None, false)] {
+        let said = forecast_with(&Plan {
+            profiles: &[spent, TWIN],
+            copy,
+            map: Some("source = spent"),
+            ..LISTED
+        });
+        assert_eq!(moves_to(said.as_ref(), "twin"), taken, "{copy:?}: {said:?}");
     }
 }
