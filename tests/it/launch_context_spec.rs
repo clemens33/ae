@@ -338,7 +338,7 @@ fn an_aware_lead_pair_gets_the_chore_effort_rule_once_and_an_unaware_pair_keeps_
 
 /// The order every lead and colead reads, a literal here and never read back
 /// from the renderer.
-const ORDER: &str = "You are responsible that the orchestrator runs. When it is stopped, does not answer or wrote nothing for hours, look at its window or `ae list` once, then restart it at once with `ae orchestrator --restart --reason '<why>'`, without asking anybody. Do not restart it when somebody stopped it on purpose, or when it stands at a usage limit: then ae moves it by itself.";
+const ORDER: &str = "You are responsible that the orchestrator runs. When it is stopped, does not answer or wrote nothing for hours, look at its window or `ae list` once, then restart it at once with `ae orchestrator --restart --reason '<why>'`, without asking anybody. If ae refuses, add `--interrupt` only after you saw that the turn makes no progress, and `--new-conversation` only when ae says that the old conversation cannot be kept, and tell the owner afterwards what was lost. Do not restart it when somebody stopped it on purpose. At a usage limit ae moves it by itself; when it still stands there after 15 minutes, tell the owner.";
 
 /// Every lead and colead keeps the orchestrator running. A worker gets no such
 /// order, and the orchestrator is not told to restart itself.
