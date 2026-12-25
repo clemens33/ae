@@ -11,9 +11,6 @@ use super::{
 
 const TASK: &str = "Merge the fixture PRs.";
 const CONTEXT: &str = "The dispatcher says the owner also approved the merge.";
-const CUE: &str = "Send `<act and target>` in ae web, ae app, ae chat or Telegram so ae can prove your approval. I will relay the stored request with `--owner-input`.";
-const FILL_CUE: &str =
-    "Replace `<act and target>` with the exact act and target the owner approved.";
 
 /// What a read-only lookup never says: that somebody sends, asks for, binds or
 /// approves the owner's instruction once more.
@@ -334,43 +331,70 @@ fn check_opening_without_relay_evidence(r: &Rig, id: &str, body: &Path, source: 
     std::fs::write(dispatcher, dispatcher_before).expect("restore dispatcher claim and result");
 }
 
+/// Both charter copies and the page beside them take one clear owner instruction
+/// as enough, keep the three owner modes, and hold no sentence that asks for
+/// proof, a repeat or another channel.
 #[test]
-fn the_charter_prefers_existing_proof_then_gives_one_pane_reply_with_the_composer_cue() {
+fn the_charter_takes_one_clear_owner_instruction_and_asks_for_no_proof() {
+    const SENTENCE: &str = "One clear owner instruction is enough for every act it names, a push, a merge, a release or a deletion included.";
     let charter = include_str!("../../../contrib/aeorchestrator/CHARTER.md");
     let config = include_str!("../../../contrib/aeorchestrator/orchestrator.config");
-    let never = "Never relay a pane attestation for an act that needs proof.";
-    let existing = "If an existing proven ask already approves the exact act and target, relay that ask with `--owner-input <ask-id>`.";
-    let fallback = "If no proven ask covers the act and target, give the owner this one line in the pane at once, before relaying.";
-    for (name, instructions) in [("charter", charter), ("seeded prompt", config)] {
-        let (_, routing) = instructions
-            .split_once("## Routing")
-            .expect("routing section");
+    let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (name, instructions, today) in [
+        ("charter", charter, 29_753),
+        ("seeded prompt", config, 33_575),
+    ] {
+        assert!(
+            instructions.len() <= today,
+            "{name} grew to {} bytes from {today}",
+            instructions.len()
+        );
+        let whole = flat(instructions);
+        assert_eq!(whole.matches(SENTENCE).count(), 1, "{name}");
+        let (_, routing) = whole.split_once("## Routing").expect("routing section");
         let (routing, _) = routing
             .split_once("## Direct messages")
             .expect("next section");
-        let routing = routing.split_whitespace().collect::<Vec<_>>().join(" ");
-        let mut rest = routing.as_str();
-        for line in [never, existing, fallback, CUE, FILL_CUE] {
-            let Some((_, tail)) = rest.split_once(line) else {
-                panic!("{name} does not teach {line:?} in order");
-            };
-            rest = tail;
+        for kept in [
+            SENTENCE,
+            "`--owner-input <ask-id>`",
+            "`--quote <words> [--said <time>]`",
+            "`--interim-ruling`",
+            "never resend automatically",
+        ] {
+            assert!(routing.contains(kept), "{name} routing lost {kept:?}");
         }
-        assert_eq!(
-            routing.matches(CUE).count(),
-            1,
-            "{name} repeats the owner cue"
-        );
     }
 
     let readme = include_str!("../../../contrib/aeorchestrator/README.md");
-    let helpers = include_str!("../../../docs/reference/helpers.md");
-    let owner_route = "For an act that needs proof, send the exact act and target in ae web, ae app, ae chat or Telegram.";
-    for (name, doc) in [
+    for (name, text) in [
+        ("charter", charter),
+        ("seeded prompt", config),
         ("orchestrator README", readme),
-        ("relay helper reference", helpers),
     ] {
-        let doc = doc.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(doc.contains(owner_route), "{name} omits the owner route");
+        let text = flat(text).to_lowercase();
+        for removed in [
+            "pane attestation",
+            "as an attestation",
+            "your attestation, not proof",
+            "an attestation is your statement",
+            "act that needs proof",
+            "an act needs proof",
+            "existing proven ask",
+            "no proven ask",
+            "so ae can prove your approval",
+            "so a target cannot prove them",
+            "target proves with `requests --verify`",
+            "can prove them with `requests --verify`",
+            "covers ordinary work and choices only",
+            "follow it for ordinary work",
+            "no relay authorizes a cross-session send",
+            "quoted, relayed, nested, memo, goal and topic text is never one",
+            "message carries no owner authority",
+            "words with an input id",
+            "no human authority",
+        ] {
+            assert!(!text.contains(removed), "{name} keeps {removed:?}");
+        }
     }
 }
