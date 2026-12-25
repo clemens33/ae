@@ -346,9 +346,8 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
     let [session, agent] = names.as_slice() else {
         return Err(RESEAT_USAGE.to_owned());
     };
-    if choice.as_ref().is_some_and(choice::Word::lists)
-        && (tier.is_some() || !profile.is_empty() || stop == StopPolicy::Unknown)
-    {
+    let other = |word: &String| word.starts_with("--") && !word.starts_with("--conversation");
+    if choice.as_ref().is_some_and(choice::Word::lists) && tail.iter().any(other) {
         return Err("Error: --conversation list takes no other flag.".to_owned());
     }
     if choice.is_some() && tier.is_some() {
