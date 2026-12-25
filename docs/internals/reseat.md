@@ -802,7 +802,7 @@ The watchdog moves a seat PROVEN stuck on its vendor usage limit the same way,
 through the same verb: the only difference is who types it. The decisions live
 in `src/l4_orchestration/autoreseat.rs`, the legs in `src/l4_orchestration/autoreseat/leg.rs`, the daemon step in
 `src/l4_orchestration/watchdog_daemon/cycle_apply.rs::Cycle::auto_reseat`. The config is `[workspace] auto_reseat`
-(`off` by default), `auto_reseat_sessions`, `auto_reseat_grace_secs`,
+(by default, only the orchestrator main at a usage limit), `auto_reseat_sessions`, `auto_reseat_grace_secs`,
 `auto_reseat_at`, and the `[auto_reseat]` map; see
 [Configuration](../getting-started/config.md).
 
@@ -887,7 +887,7 @@ Nothing here is remembered outside the journal: the fold is the same after a
 restart. A headroom episode is not retried.
 
 The candidates are the `[auto_reseat]` row, then the seat's own family —
-`autoreseat::listed`, which `leg::listed` feeds from the session's identity
+`autoreseat::listed_with`, which `leg::listed_for` feeds from the session's identity
 config, the seat's recorded profile through its recorded client, and the store
 its meta records. ONE comparer decides the family: `launch_cmd::family_skeleton`
 reduces a command to every word but its model flag's value, under `Drop` without
@@ -916,7 +916,7 @@ uncovered. A tool ae cannot name, or a store it cannot prove, is never proof:
 the verdict is `Unproven`, and says whether the profile's OWN account or a
 CANDIDATE's is the one in doubt. `leg::covers` judges every `[profiles]` key
 (a key whose command does not lex is `Unproven`, scope `?`), and only while the
-switch is on; with `auto_reseat = off` there is no verdict and no nudge. The
+switch is explicitly `on` or `all`. Otherwise there is no verdict and no nudge. The
 verdict is read in three places and nowhere is it a gate: `ae doctor`'s
 `reseat-cover` row, one WARN row per account scope; and ONE stderr line from
 `ae spawn` and `ae reseat --using` (`leg::cover_warning`) naming the target
@@ -939,8 +939,8 @@ derived siblings the row can therefore under-promise for a lead with a floor. It
 never judges the floor per seat, so a declared off-account candidate whose model
 a lead floor refuses still reads as an exit. A seat-aware warning is not built.
 
-NO SEAT TAKES A DERIVED SIBLING UNASKED (#309). Part B extends part A to every
-seat: `leg::listed` turns each derived sibling of a seat that is NOT a lead into
+Under a written `on` or `all` (#309), `leg::listed_for` turns each
+derived sibling of a seat that is NOT a lead into
 `Provenance::BarredSibling(Step)` (spelled `derived sibling`), and
 `passed_over` returns `Skip::BarredSibling` (`a seat never changes model
 unasked`) ahead of every quota rule. Nothing turns it back into a candidate: the
@@ -950,7 +950,7 @@ floor judges lead seats only. A declared row, a derived twin and a manual
 `auto_reseat_lead_at` and the pair guard use) marks the seat; no model ranking
 exists, so any derived move to another model could land a lead on a weaker one,
 and a `Kept` sibling outranks a twin on another account. The bar sits at the one
-seat-aware reader of the list, `leg::listed`: for a lead seat it turns each
+seat-aware reader of the list, `leg::listed_for`: for a lead seat it turns each
 derived sibling into `Provenance::LeadSibling(Step)` (spelled `derived sibling`
 as before) and leaves the list's membership and order alone. The chooser's
 `passed_over` then returns `Skip::LeadSibling` for it ahead of every quota rule,
@@ -1016,7 +1016,7 @@ same-model destination and a return to the re-proven chain origin stay exempt.
 `ae doctor` prints a `reseat-floor` row: the floor and its tier-row count, or one
 WARN per unusable value or ignored/conflicting row (`Settings::floor_notes`).
 
-The chooser takes the first usable candidate of the best tier, in listed order —
+With a written switch the chooser takes the first usable candidate of the best tier, in listed order —
 and every declared candidate outranks every derived one: a declared candidate on
 a worse tier still wins over a fresh twin, and an operator who wants the family
 first changes the row. Among derived candidates a critical one ranks last; the
@@ -1144,8 +1144,17 @@ is a hold, every other class a refusal. `ae reseat` itself prints its messages u
 
 ### Auto reseat and the orchestrator
 
-The orchestrator's seat is a `main` seat: it moves only under `auto_reseat = all`,
-on the same thresholds, grace, idle proof and candidate list as every main seat.
+When a readable global config omits `auto_reseat`, only the proven orchestrator
+main can move, and only on a usage limit. Neither an exhausted start nor a
+headroom or return episode starts a move. A missing file keeps all moves off.
+Under this default, `auto_reseat_orchestrator = on` permits derived siblings.
+`launch_cmd::sibling_skeleton` ignores the model value, the login and one
+valid effort setting, even if only one command has it. Every other word must
+match. Healthy candidates precede critical ones. Within each group, declared
+profiles precede twins, then siblings. Step, tier and config order break ties.
+
+With `auto_reseat = all` the orchestrator moves on the same thresholds,
+grace, idle proof and candidate list as every main seat.
 In the canonical seat's layout (`vertical`, from the seat template) it is no lead
 pair, so the global `auto_reseat_at` applies, not `auto_reseat_lead_at`. Any other
 seat of an orchestrator session never moves (`Ineligible::Orchestrator`). Three guards are its own, each
@@ -1204,9 +1213,10 @@ read in the leg and again by the move under the lifecycle lock:
    never the one of the replaced id and never one of another launch.
 
 **The model guard.** `[workspace] auto_reseat_orchestrator = off | same-model | on`
-(default `same-model`, global only) says what an automatic move may do to the
+(global only) says what an automatic move may do to the
 orchestrator's main seat, the seat of the meta session whose role row marks it
-the orchestrator. It only narrows `auto_reseat = all`.
+the orchestrator. The policy defaults to `on` when `auto_reseat` is absent
+and to `same-model` with `auto_reseat = all`.
 
 - `same-model` is a stamp in `autoreseat::choose_seat`, so the leg (limit and
   headroom), the trigger, the return and the forecast all obey it. A candidate

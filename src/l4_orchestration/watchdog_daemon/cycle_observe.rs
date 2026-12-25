@@ -712,8 +712,9 @@ impl Cycle<'_> {
         let (room, reset, limited) = due;
         if !self.meta_agent
             || slot != "main"
-            || self.auto.switch != crate::autoreseat::Switch::All
-            || !(limited || matches!(room, Room::Crossed(_)))
+            || !(limited
+                || (self.auto.switch == crate::autoreseat::Switch::All
+                    && matches!(room, Room::Crossed(_))))
         {
             return None;
         }
@@ -751,7 +752,7 @@ impl Cycle<'_> {
         };
         let off = stance == Some(Stance::Off);
         let auto = auto.staged(stance);
-        let list = crate::autoreseat::leg::listed(self.meta_dir, &bytes, row, declared);
+        let list = crate::autoreseat::leg::listed_for(&auto, self.meta_dir, &bytes, row, declared);
         // The profile `ae reseat` can read, the first listed: a row naming a
         // deleted profile is no manual move.
         let by_hand = list
@@ -904,7 +905,8 @@ impl Cycle<'_> {
             return None;
         }
         let bytes = crate::meta::read_bytes(self.meta_dir).unwrap_or_default();
-        let list = crate::autoreseat::leg::listed(self.meta_dir, &bytes, row, declared);
+        let list =
+            crate::autoreseat::leg::listed_for(&self.auto, self.meta_dir, &bytes, row, declared);
         if list.is_empty() {
             return None;
         }
@@ -988,7 +990,7 @@ impl Cycle<'_> {
             .find(|row| row.slot == slot)
             .is_some_and(|row| {
                 let bytes = crate::meta::read_bytes(self.meta_dir).unwrap_or_default();
-                crate::autoreseat::leg::derivable(self.meta_dir, &bytes, row)
+                crate::autoreseat::leg::derivable(&self.auto, self.meta_dir, &bytes, row)
             })
     }
 

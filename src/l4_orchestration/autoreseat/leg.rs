@@ -562,22 +562,34 @@ pub(crate) const fn ineligible_summary(why: Ineligible) -> &'static str {
     }
 }
 
-/// The seat's candidates, `declared` then derived from its own family by
-/// [`super::listed`], read as a move of it reads them: the session's identity
-/// config, the seat's recorded profile through its recorded client, and the
-/// store the seat RECORDS — never a model it was followed to. A config or a
-/// seat command ae cannot read derives nothing. Every seat keeps its derived
-/// siblings on the list, so the chooser names them (#309): a seat that is not
-/// a lead as [`Provenance::BarredSibling`], which nothing takes; a lead-pair
-/// seat ([`super::lead_seat`]) as [`Provenance::LeadSibling`], which only its
-/// floor may judge, and it marks a declared candidate on the seat's own model
-/// [`Provenance::DeclaredTwin`] (the lead floor exempts it).
-pub(crate) fn listed(
+#[cfg(test)]
+fn listed(
     dir: &Path,
     bytes: &[u8],
     seat: &crate::meta::RosterEntry,
     declared: &[String],
 ) -> Vec<(String, Provenance)> {
+    listed_for(&Settings::off(Vec::new()), dir, bytes, seat, declared)
+}
+
+/// The seat's candidates, `declared` then derived from its own family by
+/// [`super::listed`], read as a move of it reads them: the session's identity
+/// config, the seat's recorded profile through its recorded client, and the
+/// store the seat RECORDS — never a model it was followed to. A config or a
+/// seat command ae cannot read derives nothing. Every seat keeps its derived
+/// siblings on the list, so the chooser names them (#309). Outside the
+/// orchestrator default a non-lead marks them [`Provenance::BarredSibling`], a lead-pair
+/// seat ([`super::lead_seat`]) as [`Provenance::LeadSibling`], which only its
+/// floor may judge, and it marks a declared candidate on the seat's own model
+/// [`Provenance::DeclaredTwin`] (the lead floor exempts it).
+pub(crate) fn listed_for(
+    settings: &Settings,
+    dir: &Path,
+    bytes: &[u8],
+    seat: &crate::meta::RosterEntry,
+    declared: &[String],
+) -> Vec<(String, Provenance)> {
+    let siblings = settings.allows_siblings() && is_orchestrator_main(bytes, &seat.slot);
     let home = crate::doors::home();
     let home = home.as_deref();
     let derived = crate::reseat::identity_config(dir, bytes)
@@ -612,7 +624,7 @@ pub(crate) fn listed(
                 raw,
                 tool,
             };
-            let list = super::listed(declared, (profile, &own), &profiles);
+            let list = super::listed_with(declared, (profile, &own), &profiles, siblings);
             // The declared candidates on the very model the seat pins, both read.
             let same: Vec<String> = declared
                 .iter()
@@ -633,9 +645,10 @@ pub(crate) fn listed(
             .collect();
         (plain, Vec::new())
     });
-    // No seat changes model on its own (#309): its derived siblings stay
-    // listed, so the chooser names them, but are never taken. A seat that is
-    // not a lead never takes one; a lead takes one only under its floor.
+    if siblings {
+        return list;
+    }
+    // On the explicit switches only a lead under its floor can take a sibling.
     let lead_pair = crate::lifecycle::meta_value(bytes, "layout") == "lead-pair";
     if !super::lead_seat(lead_pair, &seat.slot) {
         return list
@@ -721,7 +734,7 @@ pub(crate) fn covers(
     settings: &Settings,
     home: Option<&Path>,
 ) -> Option<Vec<ProfileCover>> {
-    if settings.switch == Switch::Off {
+    if !settings.switch.explicitly_enabled() {
         return None;
     }
     let profiles = shapes(cfg, home);
@@ -785,7 +798,7 @@ pub(crate) fn cover_warning_through(
     command: &crate::config::ResolvedCommand,
     home: Option<&Path>,
 ) -> Option<String> {
-    if settings.switch == Switch::Off {
+    if !settings.switch.explicitly_enabled() {
         return None;
     }
     let Some((words, pin, tool)) = skeleton(command) else {
@@ -1622,8 +1635,13 @@ pub(crate) fn return_changed(
 
 /// Whether a seat its `[auto_reseat]` row names nothing for still has a move:
 /// a candidate of its own family, or a held choice the trigger will name.
-pub(crate) fn derivable(dir: &Path, bytes: &[u8], row: &crate::meta::RosterEntry) -> bool {
-    !listed(dir, bytes, row, &[]).is_empty()
+pub(crate) fn derivable(
+    settings: &Settings,
+    dir: &Path,
+    bytes: &[u8],
+    row: &crate::meta::RosterEntry,
+) -> bool {
+    !listed_for(settings, dir, bytes, row, &[]).is_empty()
         || crate::run::observed_standing(dir, &row.slot).is_some()
 }
 
@@ -1674,7 +1692,7 @@ pub(crate) fn reachable(
 ) -> bool {
     match super::eligible(settings, seat) {
         Ok(_) => true,
-        Err(Ineligible::Unmapped) => derivable(dir, bytes, row),
+        Err(Ineligible::Unmapped) => derivable(settings, dir, bytes, row),
         Err(_) => false,
     }
 }
@@ -2025,6 +2043,10 @@ pub(crate) fn run(
             super::HoldReason::Login.record(),
         )),
         Err(why) if why != Ineligible::Unmapped => Err((why.class(), ineligible_record(why))),
+        _ if settings.switch == Switch::Orchestrator && found.trigger != Trigger::Limit => Err((
+            CauseClass::Ineligible,
+            CauseClass::Ineligible.lead("held: only a usage limit moves the orchestrator"),
+        )),
         _ if homeward => match &home_now {
             None => Err((CauseClass::Other, CauseClass::Other.lead(RETURN_OFF_CHAIN))),
             Some(_) if early => Err((CauseClass::Other, CauseClass::Other.lead(RETURN_EARLY))),
@@ -2047,7 +2069,7 @@ pub(crate) fn run(
             Some(back) => Ok(vec![(back.home.origin.clone(), Provenance::Declared)]),
         },
         declared => {
-            let list = listed(dir, &bytes, seat, declared.unwrap_or_default());
+            let list = listed_for(&settings, dir, &bytes, seat, declared.unwrap_or_default());
             if list.is_empty() {
                 Err(observed_ending(dir, &argv.slot).map_or_else(
                     || {
@@ -2444,6 +2466,9 @@ pub(crate) fn plan_paired(
         Err(Ineligible::Unmapped) => &[],
         Err(why) => return Plan::Decline(format!("not eligible ({why:?})")),
     };
+    if settings.switch == Switch::Orchestrator && !sight.limited {
+        return Plan::Decline("no usage limit is drawn".to_owned());
+    }
     let limit = super::episode(events, seat.session, seat.slot, seat.agent);
     let headroom = super::headroom_episode(events, seat.session, seat.slot, seat.agent);
     let back = super::return_episode(events, seat.session, seat.slot, seat.agent);
@@ -2597,6 +2622,11 @@ pub(crate) fn plan_refused_return(
 /// A return's eligibility: a seat no rule admits declines; a row naming
 /// nothing is no bar, since the origin is the return's candidate.
 fn return_ineligible(settings: &Settings, seat: &Seat<'_>) -> Option<Plan> {
+    if settings.switch == Switch::Orchestrator {
+        return Some(Plan::Decline(
+            "not eligible for automatic return".to_owned(),
+        ));
+    }
     match super::eligible(settings, seat) {
         Ok(_) | Err(Ineligible::Unmapped) => None,
         Err(why) => Some(Plan::Decline(format!("not eligible ({why:?})"))),
@@ -3392,7 +3422,7 @@ pub(crate) fn trigger(
         let latched = super::latched_identities(meta.roster(), &events, own_session, slot);
         let limits = super::left_limits(&events, own_session, slot, &row.name);
         let judged = move_candidates(
-            &listed(dir, &bytes, row, list),
+            &listed_for(&settings, dir, &bytes, row, list),
             |to| crate::reseat::resolved(dir, to),
             left,
             observed(),

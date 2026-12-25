@@ -785,9 +785,10 @@ re-read every cycle, so a mark written while the daemon runs counts.
 counter, never through it, and only with a seat in auto reseat's reach. The quota pass drops urgent seats from both recipient
 sets before it books anything, and the effort step reads them as limited.
 
-With `auto_reseat` absent or `off`, the path is inert: the daemon books no
-auto-reseat record, takes no seat lock, execs no leg, and `alert-cleared`
-behaves exactly as without the feature.
+When a readable global config omits `auto_reseat`, only the orchestrator main
+may move, and only at a proven usage limit. With `auto_reseat = off` or no
+global file, the daemon books no auto-reseat record, takes no seat lock and
+runs no leg. The `alert-cleared` rule stays unchanged.
 
 ## Seat unreachable: refused deliveries (F9)
 
