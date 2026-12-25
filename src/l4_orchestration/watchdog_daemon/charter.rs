@@ -1,7 +1,7 @@
 //! The orchestrator seat's charter update (D5): one turn that hands a running
 //! seat its current rendered instructions when its launch holds an older
 //! charter or another render. The lead-role seats of every other session get
-//! the same turn from [`context`].
+//! their own instructions turn from [`context`].
 
 use super::{Cycle, Event, Journal, SeatLaunch, Write, tmux};
 use crate::deliver::{Delivered, DeliveryVerification, Failure, Stage};
@@ -437,7 +437,7 @@ fn attempt<W: Write>(
         seat.launch
     );
     let text = charter_body(&rendered);
-    let compose = || late_render(&render, &wanted, sight, &text);
+    let compose = || late_render(&render, &wanted, sight, Turn::Charter, &text);
     let receipt = deliver(&reference, &compose, err)?;
     if let Err(why) = settle(
         journal.meta_dir,
@@ -471,11 +471,12 @@ fn late_render(
     render: &impl Fn() -> Option<String>,
     wanted: &str,
     sight: &impl Sight,
+    turn: Turn,
     text: &str,
 ) -> Option<String> {
     render()
         .is_some_and(|now| crate::run::instructions_fingerprint(&now) == wanted)
-        .then(|| late_compose(sight, Turn::Charter, text))
+        .then(|| late_compose(sight, turn, text))
         .flatten()
 }
 /// What the charter step reads of the seat, fresh at each call: once at the
@@ -501,13 +502,12 @@ enum Frame {
     Unread,
 }
 
-/// Which turn a seat is asked to take. Both wait for a positively idle frame;
-/// for a tool whose frame ae cannot read they differ.
+/// Which turn a seat is asked to take at both admission checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Turn {
-    /// The charter update, and the instructions update of a lead-role seat:
-    /// never on a frame ae cannot read, because `ae list` and `ae brief` show
-    /// the owed render as stale instructions with the recovery command instead.
+    /// An ordinary lead or colead needs only a positively idle frame.
+    Instructions,
+    /// The orchestrator must also declare `done` or `waiting-user`.
     Charter,
     /// The owner rules update: after `done` on a frame ae cannot read, as
     /// documented, because its checked delivery still refuses a draft or a
@@ -521,20 +521,24 @@ fn late_compose(sight: &impl Sight, turn: Turn, text: &str) -> Option<String> {
     admits(sight, turn).then(|| text.to_owned())
 }
 
-/// Whether the seat takes `turn` now, from one fresh declaration read and,
-/// when the declaration allows a turn at all, one fresh frame read.
+/// Only the orchestrator's turns need a declaration. Check it before spending
+/// a pane capture on a turn the declaration would hold.
 fn admits(sight: &impl Sight, turn: Turn) -> bool {
+    if turn == Turn::Instructions {
+        return eligible(None, sight.frame(), turn);
+    }
     let declared = sight.declared();
     matches!(declared.as_deref(), Some("done" | "waiting-user"))
         && eligible(declared.as_deref(), sight.frame(), turn)
 }
 
-/// Whether a seat that declared `declared` and shows `frame` may get `turn`:
-/// `done` or `waiting-user` on a positively idle frame, and for the rules turn
-/// also `done` on a frame ae cannot read.
+/// A held frame blocks every turn. Only a rules update can reach a tool
+/// whose frame ae cannot read, and only after `done`.
 fn eligible(declared: Option<&str>, frame: Frame, turn: Turn) -> bool {
     match frame {
-        Frame::Idle => matches!(declared, Some("done" | "waiting-user")),
+        Frame::Idle => {
+            turn == Turn::Instructions || matches!(declared, Some("done" | "waiting-user"))
+        }
         Frame::Unread => turn == Turn::Rules && declared == Some("done"),
         Frame::Held => false,
     }

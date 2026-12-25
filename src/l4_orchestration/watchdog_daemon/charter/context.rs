@@ -1,7 +1,7 @@
 //! The instructions update of a lead-role seat: one turn that hands a running
 //! `main` seat, or the `worker.0` seat of a lead pair, its whole current render
 //! when that render is not what its launch confirmed holding. It reuses the
-//! charter step's admission gates, delivery and typed receipt, and keeps the
+//! charter step's frame checks, delivery and typed receipt, and keeps the
 //! launch's confirmed stamp (`instructions.<slot>`) apart from its uncertain
 //! record (`instructions_pending.<slot>`).
 
@@ -60,7 +60,8 @@ impl Cycle<'_> {
                 meta_dir: self.meta_dir,
                 session: self.session,
             };
-            let Some((first, _)) = render_or_note(self.meta_dir, slot, &sight, Turn::Charter, err)?
+            let Some((first, _)) =
+                render_or_note(self.meta_dir, slot, &sight, Turn::Instructions, err)?
             else {
                 continue;
             };
@@ -154,7 +155,10 @@ const fn summary(receipt: Receipt) -> &'static str {
 fn head() -> String {
     head_line(
         HEAD,
-        "your session instructions changed since this launch.",
+        &format!(
+            "{} your session instructions changed since this launch.",
+            crate::render::ORCHESTRATOR_DUTY
+        ),
         "The text below replaces your session instructions; an OWNER STANDING RULES block you hold stays in force.",
     )
 }
@@ -165,8 +169,8 @@ fn head() -> String {
 /// lock or a capture first). The seat must [`admits`] the turn at this early
 /// read. Then the render-scoped claim is taken, and `deliver` composes the turn
 /// through a closure that reads the render and `sight` again (the late gate):
-/// a render that changed, or a seat that turned busy or changed its
-/// declaration, gets nothing pasted. The receipt settles the claim: a landed
+/// the render must still match and the frame must still be idle, regardless
+/// of the seat's declaration. The receipt settles the claim: a landed
 /// turn becomes the confirmed stamp and closes the launch's older uncertainty,
 /// an unconfirmed one keeps its claim, and a refusal before submit releases it
 /// and records nothing. A delivery that fails settles as an unconfirmed one
@@ -185,7 +189,7 @@ pub(super) fn attempt<W: Write>(
     let wanted = crate::run::instructions_fingerprint(&rendered);
     let owed = crate::meta::read_bytes(journal.meta_dir)
         .is_ok_and(|meta| crate::meta::instructions_owed(&meta, seat.slot, &seat.launch, &wanted));
-    if !owed || !admits(sight, Turn::Charter) {
+    if !owed || !admits(sight, Turn::Instructions) {
         return Ok(false);
     }
     // Held until the claim is settled: a refresh of the seat holds it from
@@ -222,7 +226,7 @@ pub(super) fn attempt<W: Write>(
     let text = format!("{}\n\n{rendered}", head());
     let compose = || {
         (crate::policy::files::proved_start(journal.meta_dir, seat.slot) == start)
-            .then(|| late_render(&render, &wanted, sight, &text))
+            .then(|| late_render(&render, &wanted, sight, Turn::Instructions, &text))
             .flatten()
     };
     let delivered = deliver(&reference, &compose, err);

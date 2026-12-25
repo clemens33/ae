@@ -93,6 +93,16 @@ guard test fails otherwise. A named instance's lines carry its name and give no 
 they send the owner to that instance's own `ae` command, for `ae list` too. The automatic upgrade (`ae _autoupgrade`)
 writes these lines to the upgrade log only, so the relay refusal is what an owner sees there.
 
+### Running leads and coleads
+
+When an upgrade changes the instructions for a lead or colead, the watchdog compares
+the new text with the fingerprint recorded for that seat. It sends an
+[instructions update](reference/commands.md#instructions-update) once per change,
+even if the seat declared `working` or has never declared a state. Before the claim
+and again before the paste, ae must see an idle tool, an empty input box and no prompt.
+The saved body starts with the order to keep the orchestrator running.
+This update leaves the relay context stamp unchanged.
+
 ### Running lead seats without a relay context stamp
 
 A lead seat's `context.<slot>` row records the version of the relay context turn its conversation

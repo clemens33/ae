@@ -2879,21 +2879,30 @@ The bound is read from the journal, so a restarted watchdog keeps it and never w
 When the render a running seat would get now differs from the render its launch holds, the
 watchdog can hand the seat the current text without a restart. Only the `main` seat of a lead
 session, the `worker.0` seat of a lead pair and the orchestrator seat qualify. Workers and spawned
-seats get no update turn: `ae list` marks them with the way back. The watchdog
-never restarts a pane and never pastes into a busy one. It sends a turn only when all of these
-hold:
+seats get no update turn. `ae list` marks them with the way back.
+The watchdog checks these conditions before it sends a turn.
 
-- The seat runs Claude Code or Codex and has declared `done` or `waiting-user`.
-- ae reads its input box as idle before the claim and again just before the paste.
+- The seat runs Claude Code or Codex. A lead seat takes the turn in any declared state,
+  or in none. The orchestrator takes it only after `done` or `waiting-user`.
+- Before the claim and again just before the paste, ae must see an empty input box,
+  no known prompt and an idle tool. A draft, a dialog, a busy tool or an unreadable
+  screen holds the turn.
 - The cycle is not settling, and the orchestrator owes no reseat continuation.
 - The current render can be produced. A render that a start of the seat would refuse sends nothing
   and claims nothing. While the seat would otherwise take the turn, each cycle writes one line to
   the watchdog's error stream:
   `ae: watchdog: no instructions update for <slot>: its current render is refused (<reason>)`.
 
-A lead seat gets `INSTRUCTIONS UPDATE (ae <version>)` (action `instructions-update`); the
-orchestrator gets its `CHARTER UPDATE (ae <version>)` turn. Each is a pointer to a saved body: one
-head line, then the whole current render. The head line tells the seat to read the body fully and
+A lead seat gets `INSTRUCTIONS UPDATE (ae <version>)` (action `instructions-update`).
+The orchestrator gets its `CHARTER UPDATE (ae <version>)` turn. Each points to a saved body
+with one heading line followed by the whole current render. The lead's heading starts with
+the order to keep the orchestrator running. If it stops, fails to answer or writes nothing
+for hours, the lead checks its window or `ae list` once. Unless someone stopped it deliberately
+or it reached a usage limit, the lead immediately runs `ae orchestrator --restart --reason '<why>'`
+without asking. At a usage limit, ae can move the seat if automatic moves are enabled
+and the [orchestrator checks](../internals/reseat.md#auto-reseat-and-the-orchestrator) pass.
+
+Both headings tell the seat to read the body fully and
 adopt it silently, keep its current task and declared state, and not re-ask the owner or answer a
 closed question. An `OWNER STANDING RULES` block the seat holds stays in force. A cycle sends at
 most one update turn.
