@@ -904,3 +904,61 @@ fn carrylogin_with_auto_trust_off_the_trust_question_stays_the_humans() {
     assert_eq!(night.count("auto-trust-reserved"), 0);
     assert_eq!(night.stage(), "trust");
 }
+
+// ---- the durable record of the copy ----------------------------------------
+
+/// The continuation row can name the stores and the conversation of its copy.
+/// A damaged field voids the whole row: a turn without a proven source is not
+/// the row that was written. Rows from before the field stay readable.
+#[test]
+fn carrylogin_a_damaged_copy_field_voids_the_whole_continuation_row() {
+    let read = |phase: &str, fate: &str, field: &str| {
+        let text = format!(
+            "meta_agent=true\nlaunch_id.main={NEWER}\nreseat_continuation.main={phase}:{fate}:{NEWER}{field}\n"
+        );
+        ae::meta::reseat_continuation(text.as_bytes())
+    };
+    let whole = format!(r#":["/a:x,y","implicit:/b","{CARRIED}"]"#);
+    for (word, phase) in [
+        ("owed", ae::meta::ContinuationPhase::Owed),
+        ("claimed", ae::meta::ContinuationPhase::Claimed),
+    ] {
+        let row = Some(ae::meta::ReseatContinuation {
+            launch: NEWER.to_owned(),
+            fate: ae::meta::ContinuationFate::Carried,
+            phase,
+        });
+        assert_eq!(read(word, "carried", ""), row, "{word}: an old row");
+        assert_eq!(read(word, "carried", &whole), row, "{word}: a whole field");
+    }
+    assert!(read("owed", "kept", "").is_some(), "an old kept row");
+    assert_eq!(
+        read("owed", "kept", &whole),
+        None,
+        "a kept move copies nothing"
+    );
+    let long = "x".repeat(40_000);
+    for (case, field) in [
+        ("empty", ":".to_owned()),
+        (
+            "cut",
+            r#":["/a:x,y","implicit:/b","22222222-2222"#.to_owned(),
+        ),
+        ("two strings", r#":["/a","/b"]"#.to_owned()),
+        ("four strings", format!(r#":["/a","/b","{CARRIED}","/c"]"#)),
+        ("no string", format!(r#":["/a",1,"{CARRIED}"]"#)),
+        ("a relative source", format!(r#":["a","/b","{CARRIED}"]"#)),
+        (
+            "a relative target",
+            format!(r#":["/a","implicit:b","{CARRIED}"]"#),
+        ),
+        ("one store twice", format!(r#":["/a","/a","{CARRIED}"]"#)),
+        ("a control", format!(r#":["/a\u0007","/b","{CARRIED}"]"#)),
+        ("no conversation id", r#":["/a","/b","latest"]"#.to_owned()),
+        ("another spelling", format!(r#":["/a", "/b", "{CARRIED}"]"#)),
+        ("too long", format!(r#":["/{long}","/b","{CARRIED}"]"#)),
+        ("one more field", format!("{whole}:extra")),
+    ] {
+        assert_eq!(read("owed", "carried", &field), None, "{case}");
+    }
+}
