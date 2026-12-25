@@ -14,8 +14,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = whole.collect();
     let stdout = std::io::stdout();
     let mut out = stdout.lock();
-    let stderr = std::io::stderr();
-    let mut err = stderr.lock();
+    let mut err = std::io::stderr();
 
     match ae::run_program(program.as_deref(), &args, &mut out, &mut err) {
         Ok(code) => ExitCode::from(code),
