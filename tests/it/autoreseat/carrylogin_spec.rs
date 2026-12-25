@@ -47,7 +47,7 @@ const TRUST_KEYS: &str = "trust:Down\ntrust:Enter\n";
 const COPY_KEYS: &str = "account:Down\naccount:Down\naccount:Enter\nconfirm:Up\nconfirm:Enter\n";
 
 /// One whole answer of two questions takes about 40 s of settled reads.
-const BOUND: Duration = Duration::from_secs(180);
+const BOUND: Duration = Duration::from_mins(3);
 
 // The resumed Claude. `carry-stages` lists its screens in order. The right
 // answer leaves a screen, and so does the file `carry-go`, which stands for
@@ -56,7 +56,7 @@ const BOUND: Duration = Duration::from_secs(180);
 // is sent. `carry-outcome` says which conversation it then works in. A lost
 // record lies ready in `carry-record`, for a test that lets it appear late.
 // A resume of the copy itself is a person's restart: no question, only a record.
-const PLAYBACK: &str = r##"use strict;
+const PLAYBACK: &str = r#"use strict;
 use warnings;
 require Cwd;
 my $root = '__ROOT__';
@@ -212,7 +212,7 @@ while ($stage ne 'ready') {
     }
 }
 1;
-"##;
+"#;
 
 /// What the seat's Claude plays after the move, and what the owner allows.
 #[derive(Clone, Copy)]
