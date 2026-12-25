@@ -69,7 +69,7 @@ fn moved_continuation(text: &str, move_to: &SeatMove<'_>, requested: bool) -> Op
         Conversation::Carried { config_home, .. } => {
             let tool = crate::tool::ToolKind::from_binary_name(move_to.binary);
             let copy = if !requested && crate::watchdog::draws_account_prompt(tool) {
-                super::ContinuationCopy::for_move(text.as_bytes(), config_home)
+                super::ContinuationCopy::for_move(text, config_home)
             } else {
                 None
             };

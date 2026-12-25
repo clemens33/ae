@@ -334,6 +334,15 @@ pub enum RecordedClient {
     Invalid,
 }
 
+/// The profile left by a move, including a recorded client override. The
+/// immediate outcome and the continuation must name the same chain root.
+pub(crate) fn left_ref(profile: &str, client: &RecordedClient) -> String {
+    match client {
+        RecordedClient::Label(label) => format!("{profile}@{label}"),
+        RecordedClient::Missing | RecordedClient::Invalid => profile.to_owned(),
+    }
+}
+
 impl RosterEntry {
     /// The DISPLAY ref this agent is known by in the ledger and on panes.
     #[must_use]
@@ -801,10 +810,11 @@ pub struct ReseatContinuation {
     pub phase: ContinuationPhase,
 }
 
-/// The move's own stores and the conversation it carried. Only a carried
+/// The profile left, the stores and the conversation carried. Only a carried
 /// continuation with these facts can authorize a late account answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ContinuationCopy {
+    pub(crate) left: String,
     pub(crate) from: String,
     pub(crate) to: String,
     pub(crate) conversation: String,
