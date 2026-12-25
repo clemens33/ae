@@ -283,6 +283,9 @@ pub const INSTALL: &str = "_install";
 /// The detached installed-only automatic release check.
 pub const AUTOUPGRADE: &str = "_autoupgrade";
 
+/// The detached leg of one step a watchdog decided for the orchestrator.
+pub const ORCHESTRATOR_IDLE: &str = "_orchestrator-idle";
+
 /// A statusline's pipe into ae: `_quota-feed`, the payload on stdin. Answered
 /// above the gate's refusal text by [`crate::run`], silent on every path.
 pub const QUOTA_FEED: &str = "_quota-feed";
@@ -894,6 +897,11 @@ pub enum Request {
         /// Must be empty; the checker accepts no caller-controlled input.
         tail: Vec<String>,
     },
+    /// `_orchestrator-idle <watching session dir> <step> <cause> <basis> <start>`.
+    OrchestratorIdle {
+        /// The whole tail, validated by [`crate::orchestrator::idle::run`].
+        tail: Vec<String>,
+    },
     /// `_shims-render <session-dir>` — republish one session's helper shims.
     ShimsRender {
         /// The session directory.
@@ -1045,6 +1053,9 @@ impl Request {
                 tail: tail.to_vec(),
             },
             AUTOUPGRADE => Self::Autoupgrade {
+                tail: tail.to_vec(),
+            },
+            ORCHESTRATOR_IDLE => Self::OrchestratorIdle {
                 tail: tail.to_vec(),
             },
             SHIMS_RENDER => Self::parse_dir_tail(SHIMS_RENDER, tail, |dir, tail| {
@@ -1642,6 +1653,7 @@ impl Request {
             | Self::CheckDeps { .. }
             | Self::Install { .. }
             | Self::Autoupgrade { .. }
+            | Self::OrchestratorIdle { .. }
             | Self::ShimsRender { .. }
             | Self::Run { .. }
             | Self::State { .. }
@@ -1789,6 +1801,7 @@ impl Request {
             | Self::CheckDeps { .. }
             | Self::Install { .. }
             | Self::Autoupgrade { .. }
+            | Self::OrchestratorIdle { .. }
             | Self::LaunchCandidate(_)
             | Self::List(_)
             | Self::ListEnded
