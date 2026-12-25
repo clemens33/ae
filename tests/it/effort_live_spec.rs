@@ -856,6 +856,7 @@ fn reviewsmall_the_effort_stop_prints_no_command_that_cannot_work() {
         std::fs::remove_file(rig.scratch.join("__SHELL__")).expect("the shell ends");
         until(rig, || !rig.capture(&rig.main_pane).contains("1 shell"));
         reserve_same_episode(&seat, ep);
+        restarted_on_its_conversation(&seat, pid);
         return;
     };
     let command = rest
@@ -875,9 +876,24 @@ fn reviewsmall_the_effort_stop_prints_no_command_that_cannot_work() {
         .output()
         .expect("the printed command runs through ae");
     assert!(output.status.success(), "ae {command}: {output:?}");
-    let now = rig.tool_pid(&rig.main_pane, seat.tool);
-    assert!(now.is_some() && now != pid, "ae {command} restarts it");
+    restarted_on_its_conversation(&seat, pid);
+}
+
+/// A reservation alone is no restart: a new tool runs in the seat, and it resumed
+/// the conversation of the one with `old`.
+fn restarted_on_its_conversation(seat: &Seat, old: Option<u32>) {
+    let rig = &seat.rig;
+    until(rig, || {
+        let now = rig.tool_pid(&rig.main_pane, seat.tool);
+        // The new process writes its own argv a moment after it appears.
+        now.is_some() && now != old && rig.launched().lines().count() == 2
+    });
     assert_eq!(rig.meta_row("harness_session.main"), CONV);
+    let launched = rig.launched();
+    assert!(
+        launched.lines().all(|argv| argv.contains(CONV)),
+        "both starts resume it: {launched}"
+    );
 }
 
 #[test]
