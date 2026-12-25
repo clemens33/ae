@@ -14276,3 +14276,75 @@ fn secondmove_the_orchestrators_limit_names_its_start_unless_the_text_is_old() {
     let [orchestrator, _] = LimitseenSeat::both();
     secondmove_names_the_start(orchestrator);
 }
+
+/// S4 refined: after a completed move, the first clean read of the new start ends
+/// the limit with one release, so other seats may use the new login again. The
+/// watchdog may restart before that read, and a failed capture releases nothing.
+#[test]
+fn secondmove_a_clean_read_after_a_done_frees_the_new_login_once() {
+    for restarts in [false, true] {
+        for mut seat in LimitseenSeat::both() {
+            let label = format!("{}, restart {restarts}", seat.agent);
+            let scratch = Scratch::new(&format!("secondmove-free-{}-{restarts}", seat.agent));
+            let dir = &scratch.0;
+            let login = dir.join("new-login");
+            std::fs::create_dir(&login).expect("the new login");
+            let roster = [codex_seat(
+                seat.slot,
+                seat.agent,
+                login.to_str().expect("plain fixture path"),
+            )];
+            let new_login = crate::quota::recorded_identity(&roster[0]).expect("an identity");
+            // What a move of another seat keeps away from.
+            let kept_from_others = || {
+                crate::autoreseat::latched_identities(
+                    &roster,
+                    &read_events(dir),
+                    "demo",
+                    "spawned.9",
+                )
+            };
+            let start =
+                |pid: u32| format!("{}:33333333-3333-4333-8333-333333333333:{pid}", seat.slot);
+            let (old, new) = (start(701), start(702));
+            let clean = Observation {
+                start: Some(new),
+                ..seen()
+            };
+            let unread = Observation {
+                capture_ok: false,
+                ..clean.clone()
+            };
+
+            seat.cycle(dir, secondmove_drawn(Some(&old), SECONDMOVE_OLD));
+            demo_cycle(dir, &SendHelper::for_session(dir), &ServerId::Ambient)
+                .emit(
+                    crate::autoreseat::DONE_ACTION,
+                    seat.agent,
+                    "to other, carried",
+                    &mut Vec::new(),
+                )
+                .expect("the move is recorded");
+            for _ in 0..2 {
+                if restarts {
+                    seat.restart();
+                }
+                seat.cycle(dir, unread.clone());
+                assert_eq!(seat.rows(dir, "alert-cleared"), 0, "{label}: not read");
+                assert_eq!(kept_from_others(), [new_login.clone()], "{label}: not read");
+            }
+            if restarts {
+                seat.restart();
+            }
+            for _ in 0..3 {
+                seat.cycle(dir, clean.clone());
+                assert_eq!(seat.rows(dir, "alert-cleared"), 1, "{label}: one release");
+                assert!(kept_from_others().is_empty(), "{label}: usable again");
+            }
+            seat.restart();
+            seat.cycle(dir, clean);
+            assert_eq!(seat.rows(dir, "alert-cleared"), 1, "{label}: still one");
+            assert_eq!(seat.rows(dir, "limit"), 1, "{label}: no new limit");
+        }
+    }
+}
