@@ -12,6 +12,17 @@ use super::{
 };
 use super::{DeathEpisode, deadnotice, left_overview};
 
+/// A wrapped vendor cell can include the rule above Claude's dialog, even
+/// in an older journal. Compare the quote before either measured rule.
+fn limit_quote(summary: &str) -> &str {
+    let summary = summary.trim();
+    let quote = summary
+        .strip_prefix(crate::events::LIMIT_USAGE)
+        .and_then(|tail| tail.split_once(": "))
+        .map_or(summary, |(_, cell)| cell);
+    quote.split(['─', '▔']).next().unwrap_or_default().trim()
+}
+
 impl Cycle<'_> {
     /// The RESOLVED quiet suppression for one pane: `done` while its episode
     /// is live, a wait until the human's own input in the pane ends it. A wait
@@ -208,15 +219,46 @@ impl Cycle<'_> {
         }
     }
 
-    /// A completed move keeps its terminal outcome in the auto path, but the
-    /// new account (or a seat back from death) starts fresh. For a new row,
-    /// apply the session-start cutoff of `ae list` as well.
-    fn recorded_limit(
+    /// The seat's limits and completed moves, newest first in journal order.
+    /// A move and the next limit can share a timestamp.
+    fn limit_history<'a>(
         &self,
-        on: &Acting<'_>,
+        events: &'a [Event],
+        slot: &str,
+        agent: &str,
+    ) -> impl Iterator<Item = &'a Event> {
+        events.iter().rev().filter(move |event| {
+            event.actor == ACTOR
+                && matches!(
+                    event.action.as_str(),
+                    "limit" | crate::autoreseat::DONE_ACTION
+                )
+                && crate::watchdog::event_is_addressed_to(event, self.session, slot, agent)
+        })
+    }
+
+    /// A limit drawn after a move gets its own first sight without a release.
+    /// A failed write already spent that sight and owes just the retry.
+    pub(super) fn clear_moved_limit(
+        &self,
+        state: &mut PaneState,
         events: &[Event],
-        started: Option<i64>,
-    ) -> Option<i64> {
+        slot: &str,
+        agent: &str,
+    ) {
+        if state.limit_since.is_some()
+            && state.limit_unwritten.is_none()
+            && self
+                .limit_history(events, slot, agent)
+                .next()
+                .is_some_and(|event| event.action == crate::autoreseat::DONE_ACTION)
+        {
+            super::accounting::clear_limit(state);
+        }
+    }
+
+    /// A move, a return from death or a new session allows a new limit row.
+    fn recorded_limit(&self, on: &Acting<'_>, events: &[Event]) -> Option<i64> {
         let (session, slot, agent) = (self.session, on.slot, on.agent);
         let mut after = events.rsplit(|event| {
             event.actor == ACTOR
@@ -224,7 +266,7 @@ impl Cycle<'_> {
                     event.action.as_str(),
                     crate::autoreseat::DONE_ACTION | "dead-cleared" | deadnotice::BACK_ACTION
                 ) || (event.action == "limit"
-                    && started.is_some_and(|at| event.ts.epoch() < at)))
+                    && self.started.is_some_and(|at| event.ts.epoch() < at)))
                 && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
         });
         let current = after.next().unwrap_or_default();
@@ -249,7 +291,8 @@ impl Cycle<'_> {
             && seen.capture_ok
             && !super::accounting::at_limit(state, seen)
             && !prompt_holds
-            && self.recorded_limit(on, on.events, None).is_some()
+            // Match latched_identities even after a move or a death.
+            && crate::autoreseat::episode(on.events, self.session, on.slot, on.agent).is_some()
     }
 
     /// Whether this sight earns its notice. A restart joins a durable
@@ -262,18 +305,31 @@ impl Cycle<'_> {
         err: &mut impl Write,
     ) -> crate::error::Result<bool> {
         let agent = on.agent;
-        let line = Journal {
+        let journal = Journal {
             meta_dir: self.meta_dir,
             session: self.session,
-        }
-        .referring_line("limit", (agent, ""), "", summary);
+        };
         let decided = store::open(self.meta_dir).append_event_decided(|source| {
             let events = crate::watchdog::login::ledger(source).map_err(Some)?;
-            if let Some(since) = self.recorded_limit(on, &events, self.started) {
+            if let Some(since) = self.recorded_limit(on, &events) {
                 state.limit_since = Some(since);
                 return Err(None);
             }
-            Ok(line)
+            // A resumed transcript can redraw the previous notice. Only a
+            // menu or a change in the recorded quote proves a fresh sight.
+            let redraw = !state.limit_menu
+                && self
+                    .limit_history(&events, on.slot, agent)
+                    .find(|event| event.action == "limit")
+                    .and_then(|event| event.summary.as_deref())
+                    .is_some_and(|last| {
+                        limit_quote(last)
+                            == limit_quote(&crate::state::summary_for("limit", summary))
+                    });
+            let start = crate::autoreseat::limit_start(on.slot, state.limit_start.as_deref())
+                .filter(|_| !redraw)
+                .unwrap_or_default();
+            Ok(journal.referring_line("limit", (agent, ""), start, summary))
         });
         let why = match decided {
             Ok(Ok(())) => return Ok(true),

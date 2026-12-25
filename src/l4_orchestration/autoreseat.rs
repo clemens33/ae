@@ -11,13 +11,12 @@
 //!
 //! # The episode
 //!
-//! One episode is the journal suffix that starts at the first `limit` the
-//! watchdog booked for a seat after the seat's newest `alert-cleared` or
-//! `spawn`. Its KEY is that `limit` record's timestamp: a daemon restart books
-//! `limit` again without an `alert-cleared`, so the key survives the restart. A
-//! `reseat` record is no boundary, because the move itself writes one before
-//! its outcome. Every record this path writes carries the key as its `ref`,
-//! except `auto-reseat-done`, whose `ref` is the profile the seat LEFT.
+//! The first `limit` after `alert-cleared` or `spawn` opens an episode keyed
+//! by that record's timestamp. A completed move also lets a different tool
+//! start open an episode without a clear. The opener's `ref` names the start
+//! when proven. A `reseat` alone changes nothing because the move writes it
+//! before its outcome. Attempts name the key and `auto-reseat-done` names
+//! the profile the seat LEFT.
 //!
 //! A limit move that is REFUSED or FAILED closes a ROUND, not the episode: after
 //! [`RETRY_COOLDOWN_SECS`] from that closing the seat, still latched, is due
@@ -1936,15 +1935,16 @@ pub fn return_episode(events: &[Event], session: &str, slot: &str, agent: &str) 
 /// because a seat has one auto reseat path: an outcome under the live key of
 /// any — or a move, whatever its ref — closes every episode still open
 /// beside it. An outcome under a key none holds closes nothing. A closed
-/// limit episode waits for its `alert-cleared`, a closed headroom one for its
-/// re-arm, before a new one opens. A limit or return episode closed `refused`
+/// limit episode waits for its `alert-cleared` or, after a move, a limit of
+/// another start. A closed headroom episode waits for its re-arm.
+/// A limit or return episode closed `refused`
 /// or `failed` is the exception: its next attempt or closing, journaled after
 /// its cooldown under the same key, opens a new round ([`Episode::cooled`]).
-fn fold_path(events: &[Event], session: &str, slot: &str, agent: &str) -> Pair {
+fn fold_path<'a>(events: &'a [Event], session: &str, slot: &str, agent: &str) -> Pair<'a> {
     let mut path = Pair::default();
     for event in events {
         if addressed(event, session, slot, agent) {
-            path.step(event);
+            path.step(event, slot);
         }
     }
     path
@@ -1974,19 +1974,25 @@ fn episodes(
     (path.limit, path.headroom)
 }
 
+/// A limit can name only a complete tool start of its own slot.
+pub(crate) fn limit_start<'a>(slot: &str, start: Option<&'a str>) -> Option<&'a str> {
+    start.filter(|key| key.split(':').next() == Some(slot) && crate::conversation::start_key(key))
+}
+
 /// The episodes of a seat's one auto reseat path while its journal is folded.
 #[derive(Default)]
-struct Pair {
+struct Pair<'a> {
     limit: Option<Episode>,
+    limit_start: Option<&'a str>,
     headroom: Option<Episode>,
     back: Option<Episode>,
 }
 
-impl Pair {
+impl<'a> Pair<'a> {
     /// Fold one record addressed to the seat: a `spawn` starts the path anew,
     /// a `reseat` anyone but the watchdog journaled is a choice and ends a
     /// return, and every other record but the watchdog's is not this path's.
-    fn step(&mut self, event: &Event) {
+    fn step(&mut self, event: &'a Event, slot: &str) {
         if event.action == SPAWN_ACTION {
             *self = Self::default();
         } else if event.actor != WATCHDOG_ACTOR {
@@ -1994,13 +2000,13 @@ impl Pair {
                 self.back = None;
             }
         } else {
-            self.fold(event);
+            self.fold(event, slot);
         }
     }
 
     /// Fold one watchdog record addressed to the seat. A cooled round reopens
     /// first, so the live key an outcome closes by is the reopened one.
-    fn fold(&mut self, event: &Event) {
+    fn fold(&mut self, event: &'a Event, slot: &str) {
         for open in [self.limit.as_mut(), self.back.as_mut()]
             .into_iter()
             .flatten()
@@ -2010,9 +2016,20 @@ impl Pair {
             }
         }
         match event.action.as_str() {
-            CLEARED_ACTION => self.limit = None,
+            CLEARED_ACTION => {
+                self.limit = None;
+                self.limit_start = None;
+            }
             LIMIT_ACTION => {
-                self.limit.get_or_insert_with(|| Episode::opened(event.ts));
+                let start = limit_start(slot, event.reference.as_deref());
+                if self.limit.as_ref().is_none_or(|open| {
+                    open.terminal == Some(Outcome::Done)
+                        && start.is_some()
+                        && start != self.limit_start
+                }) {
+                    self.limit = Some(Episode::opened(event.ts));
+                    self.limit_start = start;
+                }
                 self.supersede();
             }
             HEADROOM_ACTION => {
@@ -2180,6 +2197,17 @@ pub fn left_on_headroom(events: &[Event], session: &str, slot: &str, agent: &str
         .collect()
 }
 
+/// The profiles this seat left on a proven limit and the opening row of each
+/// limit. A later reading or a daemon restart cannot move that timestamp.
+pub(crate) fn left_limits(
+    events: &[Event],
+    session: &str,
+    slot: &str,
+    agent: &str,
+) -> Vec<(String, Timestamp)> {
+    walk(events, session, slot, agent).limits
+}
+
 /// An untouched chain of automatic moves: the seat stands where auto reseat
 /// put it, and nobody chose otherwise since.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2229,6 +2257,7 @@ pub fn returns_since(
 #[derive(Default)]
 struct Walk {
     left: Vec<(String, Timestamp, Trigger)>,
+    limits: Vec<(String, Timestamp)>,
     chain: Option<Chain>,
     returns: Vec<Timestamp>,
 }
@@ -2239,6 +2268,7 @@ fn walk(events: &[Event], session: &str, slot: &str, agent: &str) -> Walk {
     // The kind of the newest attempt, judged when it was journaled: a later
     // opener under the same second cannot change which move it was.
     let mut attempted: Option<Trigger> = None;
+    let mut limit_key = None;
     // A watchdog move awaiting its done: the kind it was attempted as, and the
     // chain that stood before it.
     let mut moving: Option<(Option<Trigger>, Option<Chain>)> = None;
@@ -2246,10 +2276,11 @@ fn walk(events: &[Event], session: &str, slot: &str, agent: &str) -> Walk {
         if !addressed(event, session, slot, agent) {
             continue;
         }
-        path.step(event);
+        path.step(event, slot);
         if event.action == SPAWN_ACTION {
             out = Walk::default();
             attempted = None;
+            limit_key = None;
             moving = None;
             continue;
         }
@@ -2274,13 +2305,22 @@ fn walk(events: &[Event], session: &str, slot: &str, agent: &str) -> Walk {
                     .reference
                     .as_deref()
                     .and_then(|reference| path.owning(reference));
+                limit_key = owner
+                    .as_ref()
+                    .filter(|found| found.trigger == Trigger::Limit)
+                    .map(|found| found.key);
                 attempted = Some(owner.map_or(Trigger::Limit, |found| found.trigger));
             }
             DONE_ACTION if watchdog => {
                 let kind = attempted.take();
+                let opened = limit_key.take();
                 if let Some(profile) = event.reference.as_deref()
                     && kind != Some(Trigger::Return)
                 {
+                    if let Some(key) = opened {
+                        out.limits.retain(|(taken, _)| taken != profile);
+                        out.limits.push((profile.to_owned(), key));
+                    }
                     out.left.retain(|(taken, _, _)| taken != profile);
                     out.left
                         .push((profile.to_owned(), event.ts, kind.unwrap_or(Trigger::Limit)));

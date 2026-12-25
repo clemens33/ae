@@ -322,9 +322,13 @@ pub struct PaneState {
     pub throttle_streak: u32,
     /// The usage-limit latch, as the epoch of the episode's FIRST sight — the
     /// instant of its one `limit` record, which a quiet declaration is judged
-    /// against. Its ONE release is a cycle judged at all that no longer shows
-    /// the notice: it retracts the verdict, requests recovery.
+    /// against. A clean read releases it. A completed move drops it even if
+    /// the next account already shows a limit.
     pub limit_since: Option<i64>,
+    /// Keep a retry tied to the first sight's tool start and menu, even when
+    /// the next capture fails or the pane has changed.
+    pub limit_start: Option<String>,
+    pub limit_menu: bool,
     /// The first sight's summary while its journal write is owed. Retry the
     /// row alone, keeping the latch and the notice already shown.
     pub limit_unwritten: Option<String>,
@@ -3135,6 +3139,9 @@ impl Cycle<'_> {
             let identity = quiet_hash(&format!("{slot}\n{agent}"));
             let carried = entry_mut(&mut carry.panes, &pane.pane_id);
             restore_idle(carried, &pane.observed, identity);
+            if capture_ok && throttle == Some(Throttle::LimitReached) {
+                self.clear_moved_limit(carried, &events, &slot, agent);
+            }
             let launch = launch_id_for(&self.launch_ids, &slot);
             let (done_progress, done_proof) = crate::watchdog::done_progress_proof(
                 &events,
@@ -3426,6 +3433,22 @@ impl Cycle<'_> {
             );
             // This cycle's run outlives any reset accounting made of the rest.
             booked.next.frozen = frozen;
+            // The quoted row can sit above a live menu on the same frame.
+            if booked.effects.iter().any(|effect| {
+                matches!(
+                    effect,
+                    Effect::Emit {
+                        action: "limit",
+                        ..
+                    }
+                )
+            }) {
+                booked.next.limit_menu = crate::watchdog::menu_notice(
+                    &capture,
+                    agent_bin.as_deref().unwrap_or_default(),
+                )
+                .is_some();
+            }
             if seen.sweep.is_some()
                 && let Some(owed) = continuation.take()
             {

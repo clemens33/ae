@@ -2183,7 +2183,7 @@ fn option_text(row: &str, selected: char) -> &str {
 /// dropped so the quote does not move with the cursor, joined and projected
 /// through the one menu-text cutter — the reset time option 2 carries is the
 /// part a human needs.
-fn menu_notice(buf: &str, agent_bin: &str) -> Option<String> {
+pub(crate) fn menu_notice(buf: &str, agent_bin: &str) -> Option<String> {
     let menu = menu_for(agent_bin)?;
     let dialog = limit_menu(buf, menu)?;
     let cell = dialog.rows[dialog.title + 1..dialog.hint]
