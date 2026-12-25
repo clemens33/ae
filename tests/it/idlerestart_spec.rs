@@ -2067,20 +2067,33 @@ fn a_draft_in_an_idle_box_of_codex_is_no_blocked_start() {
 /// for a person, and no draft may be read into its selected row.
 #[test]
 fn a_start_that_hangs_at_an_unknown_dialog_is_restarted() {
-    let (rig, id) = conversation("idle-unknown-dialog");
-    stands_at(&rig, UNKNOWN_DIALOG, QUARTER);
-    wait_for("the dialog", || screen(&rig).contains("enter to continue"));
-    let drawn = screen(&rig);
+    // Without its title the selected row stands where the first row of a draft does.
+    let title = "  This conversation was copied from another account\n\n";
+    let untitled = UNKNOWN_DIALOG.replace(title, "");
     assert!(
-        human_prompt_class(&drawn, "claude").is_none()
-            && classify(&drawn, ToolKind::Claude) == HarnessState::Unknown,
-        "SETUP: ae does not know this dialog: {drawn}"
+        untitled.contains("─\n❯ 1. Resume the copy\n"),
+        "SETUP: the rule lies directly above the selected row"
     );
-    // The first cycle sees the dialog, and ten awake minutes follow it.
-    let mut watch = watchdog(&rig, &rig.tool.dir, true);
-    cycles_restart(&rig, &mut watch, 2);
-    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 0, "without a question");
-    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+    for (tag, frame) in [
+        ("idle-unknown-dialog", UNKNOWN_DIALOG),
+        ("idle-untitled-dialog", untitled.as_str()),
+    ] {
+        let (rig, id) = conversation(tag);
+        stands_at(&rig, frame, QUARTER);
+        wait_for("the dialog", || screen(&rig).contains("enter to continue"));
+        let drawn = screen(&rig);
+        assert!(
+            human_prompt_class(&drawn, "claude").is_none()
+                && classify(&drawn, ToolKind::Claude) == HarnessState::Unknown,
+            "SETUP: ae does not know this dialog: {drawn}"
+        );
+        // The first cycle sees the dialog, and ten awake minutes follow it.
+        let mut watch = watchdog(&rig, &rig.tool.dir, true);
+        cycles_restart(&rig, &mut watch, 2);
+        let asked = rows(&rig, QUESTION_ACTION).len();
+        assert_eq!(asked, 0, "{tag}: without a question");
+        assert_eq!(tool_lives(&rig, 3, tag), format!("resume {id}"));
+    }
 }
 
 #[test]
