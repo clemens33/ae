@@ -118,8 +118,8 @@ fn assert_unverified(
     assert_no_input(&trace);
     assert_eq!(
         trace.lines().skip(2).collect::<Vec<_>>(),
-        ["read-failed"; 8],
-        "all eight reads fail, and the caller stops observing: {trace}"
+        ["read-failed"; 20],
+        "all 20 reads fail, and the caller stops observing: {trace}"
     );
 
     let output = format!("{out}\n{err}");
