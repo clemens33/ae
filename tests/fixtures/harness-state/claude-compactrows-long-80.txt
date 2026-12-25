@@ -1,0 +1,45 @@
+
+
+❯ Read every file below the folder a-folder-with-a-long-name-for-the-width-test
+  with the Read tool, each one whole. They are
+  a-folder-with-a-long-name-for-the-width-test/another-folder-below-it-with-a-l
+  ong-name/first-note-with-a-long-name.md and a-folder-with-a-long-name-for-the
+  -width-test/another-folder-below-it-with-a-long-name/second note with blanks
+  in its name.md. Then load the skills caveman, tdd, diagnose, scope and viz
+  with the Skill tool, but do not follow them. Then reply with the word ready
+  and nothing else.
+
+  Read 2 files
+
+⏺ Skill(caveman)
+  ⎿  Loaded skill
+
+⏺ Skill(tdd)
+  ⎿  Loaded skill
+
+⏺ Skill(diagnose)
+  ⎿  Loaded skill
+
+⏺ Skill(scope)
+  ⎿  Loaded skill
+
+⏺ Skill(viz)
+  ⎿  Loaded skill
+
+⏺ [09:26] ready
+
+✻ Crunched for 5s · done 9:26 AM
+
+❯ /compact
+  ⎿  Compacted (ctrl+o to see full summary)
+  ⎿  Referenced file a-folder-with-a-long-name-for-the-width-test/another-folder
+     -below-it-with-a-long-name/second note with blanks in its name.md
+  ⎿  Referenced file a-folder-with-a-long-name-for-the-width-test/another-folder
+     -below-it-with-a-long-name/first-note-with-a-long-name.md
+  ⎿  Skills restored (viz, scope, diagnose, tdd, caveman)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (medium)  📁 xxxxxxxxxxxxxxx  🌿 main  ctx 0%  $0.00  cache wa…
+  ⏵⏵ accept edits on (shift+tab to cycle)

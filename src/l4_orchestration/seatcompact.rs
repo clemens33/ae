@@ -1125,6 +1125,22 @@ mod tests {
     }
 
     #[test]
+    fn compactrows_a_changed_restored_frame_still_needs_two_idle_looks() {
+        let read = |screen| crate::harness_state::read_frame(screen, crate::tool::ToolKind::Claude);
+        let few = include_str!("../../tests/fixtures/harness-state/claude-compactrows-few-80.txt");
+        let files =
+            include_str!("../../tests/fixtures/harness-state/claude-compactrows-files-80.txt");
+        let mut watch = Watch::new(read(few)).expect("the original frame");
+        for screen in [few, few, files, few, files] {
+            assert_eq!(watch.feed(Sample::Frame(read(screen))), None);
+        }
+        assert_eq!(
+            watch.feed(Sample::Frame(read(files))),
+            Some(Observation::Idle)
+        );
+    }
+
+    #[test]
     fn only_two_consecutive_new_idle_frames_prove_idle() {
         let baseline = frame(HarnessState::Idle, Some(BEFORE));
         let mut watch = Watch::new(Some(baseline)).expect("a recognized baseline");

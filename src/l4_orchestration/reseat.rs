@@ -5625,6 +5625,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn compactrows_an_older_limit_gets_the_same_stop_proof_with_or_without_restored_files() {
+        let prior = "❯ old turn\n  ⎿  You've hit your session limit · resets 3pm\n\n";
+        let compact = |frame: &str| {
+            let (_, tail) = frame.split_once("❯ /compact").expect("measured echo");
+            // Synthetic short pane: put the old cell inside the last 20 rows
+            // without moving it into the restored block.
+            let (block, lower) = tail.split_once("\n─").expect("the upper border");
+            format!("{prior}❯ /compact{}\n─{lower}", block.trim_end())
+        };
+        let plain = compact(include_str!(
+            "../../tests/fixtures/harness-state/claude-compactrows-small-80.txt"
+        ));
+        let files = compact(include_str!(
+            "../../tests/fixtures/harness-state/claude-compactrows-few-80.txt"
+        ));
+        let proven = |frame| {
+            assert!(crate::watchdog::limit_rows(frame, "claude").is_some());
+            super::limit_proven(frame, "claude", super::ToolKind::Claude)
+        };
+        assert!(proven(&plain));
+        assert_eq!(proven(&plain), proven(&files));
+    }
+
     /// The limit proof reads ONE capture two ways, and each half is pinned on
     /// its own: the vendor's own limit row, and the tool's own grammar
     /// recognising its input box — which it does only while the box is empty.

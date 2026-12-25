@@ -1,0 +1,45 @@
+
+⏺ Skill(tdd)
+  ⎿  Loaded skill
+
+⏺ Skill(diagnose)
+  ⎿  Loaded skill
+
+⏺ Skill(scope)
+  ⎿  Loaded skill
+
+⏺ Skill(viz)
+  ⎿  Loaded skill
+
+⏺ Skill(adr)
+  ⎿  Loaded skill
+
+⏺ Skill(arch-docs)
+  ⎿  Loaded skill
+
+⏺ Skill(code-review)
+  ⎿  Loaded skill
+
+⏺ Skill(security-review)
+  ⎿  Loaded skill · 5 tools allowed
+
+⏺ Skill(test-audit)
+  ⎿  Loaded skill
+
+⏺ Skill(manage-skills)
+  ⎿  Loaded skill
+
+⏺ [09:30] ready
+
+✻ Worked for 6s · done 9:30 AM
+
+❯ /compact
+  ⎿  Compacted (ctrl+o to see full summary)
+  ⎿  Skills restored (manage-skills, test-audit, security-review, code-review,
+     arch-docs, adr, viz, scope, diagnose, tdd, caveman)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (medium)  📁 xxxxxxxxxxxxxxxxxxxxx  🌿 main  ctx 0%  $0.00  ca…
+  ⏵⏵ accept edits on (shift+tab to cycle)

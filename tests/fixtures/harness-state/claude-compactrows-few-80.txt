@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /tmp/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Read the three files short1.md, short2.md and short3.md in this folder with
+  the Read tool, each one whole. Then reply with the word ready and nothing
+  else.
+
+  Read 3 files
+
+⏺ [09:25] ready
+
+✻ Brewed for 2s · done 9:25 AM
+
+❯ /compact
+  ⎿  Compacted (ctrl+o to see full summary)
+  ⎿  Referenced file short3.md
+  ⎿  Referenced file short2.md
+  ⎿  Referenced file short1.md
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (medium)  📁 xxxxxxxxxxxxxx  🌿 main  ctx 0%  $0.00  cache war…
+  ⏵⏵ accept edits on (shift+tab to cycle)

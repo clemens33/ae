@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /tmp/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ First load the skill caveman with the Skill tool. Then read all eight files
+  note1.md to note8.md in this folder with the Read tool, each one whole. Then
+  reply with the word ready and nothing else.
+
+⏺ Skill(caveman)
+  ⎿  Loaded skill
+
+  Read 8 files
+
+⏺ [09:26] ready
+
+  Caveat: note2, note3, note4 and note6 came back cut off mid-file (at about
+  line 221 to 293). I have not read those four whole. Tell me if you want the
+  rest of them read in parts.
+
+✻ Churned for 7s · done 9:26 AM
+
+❯ /compact
+  ⎿  Compacted (ctrl+o to see full summary)
+  ⎿  Referenced file note8.md
+  ⎿  Referenced file note7.md
+  ⎿  Referenced file note6.md
+  ⎿  Referenced file note5.md
+  ⎿  Referenced file note4.md
+  ⎿  Skills restored (caveman)
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (medium)  📁 xxxxxxxxxxxxxxxx  🌿 main  ctx 0%  $0.00  cache w…
+  ⏵⏵ accept edits on (shift+tab to cycle)

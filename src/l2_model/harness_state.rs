@@ -4435,6 +4435,157 @@ mod tests {
         prompt.is_some_and(|at| claude_input_frame(&lines, at))
     }
 
+    // Claude Code 2.1.358, tmux plain captures after /compact. Directory,
+    // project and spend cells masked in place. Keep physical blanks and NBSP.
+    const FEW: &str =
+        include_str!("../../tests/fixtures/harness-state/claude-compactrows-few-80.txt");
+    const PLAIN: &str =
+        include_str!("../../tests/fixtures/harness-state/claude-compactrows-small-80.txt");
+    const FIRST: &str = "  ⎿ \u{a0}Compacted (ctrl+o to see full summary)";
+    const FILE_ROW: &str = "  ⎿ \u{a0}Referenced file short3.md";
+    const SKILL_ROW: &str = "  ⎿ \u{a0}Skills restored (caveman)";
+
+    fn compactrows_idle(screen: &str, nearest: &str) {
+        let reading = read_frame(screen, ToolKind::Claude).expect("a Claude box");
+        assert_eq!(reading.current.as_deref(), Some(nearest), "{screen}");
+        assert_eq!(reading.state, HarnessState::Idle, "{screen}");
+        assert_eq!(
+            classify(screen, ToolKind::Claude),
+            HarnessState::Idle,
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn compactrows_the_nearest_row_survives_the_restored_files_and_skills() {
+        for (screen, nearest) in [
+            (FEW, "⎿  Referenced file short1.md"),
+            (
+                include_str!("../../tests/fixtures/harness-state/claude-compactrows-files-80.txt"),
+                "⎿  Skills restored (caveman)",
+            ),
+            (
+                include_str!("../../tests/fixtures/harness-state/claude-compactrows-files-120.txt"),
+                "⎿  Skills restored (caveman)",
+            ),
+            (
+                include_str!("../../tests/fixtures/harness-state/claude-compactrows-long-80.txt"),
+                "⎿  Skills restored (viz, scope, diagnose, tdd, caveman)",
+            ),
+            (
+                include_str!("../../tests/fixtures/harness-state/claude-compactrows-skills-80.txt"),
+                "⎿  Skills restored (caveman)",
+            ),
+            (PLAIN, ROW),
+            (
+                include_str!("../../tests/fixtures/harness-state/claude-compactrows-small-120.txt"),
+                ROW,
+            ),
+        ] {
+            compactrows_idle(screen, nearest);
+        }
+        let plain_spaces = FEW.replace('\u{a0}', " ");
+        compactrows_idle(&plain_spaces, "⎿  Referenced file short1.md");
+    }
+
+    #[test]
+    fn compactrows_skills_can_wrap_until_the_close() {
+        let screen =
+            include_str!("../../tests/fixtures/harness-state/claude-compactrows-manyskills-80.txt");
+        compactrows_idle(
+            screen,
+            "arch-docs, adr, viz, scope, diagnose, tdd, caveman)",
+        );
+    }
+
+    fn compactrows_unknown(block: &str) {
+        let screen = swap_once(PLAIN, FIRST, block);
+        let reading = read_frame(&screen, ToolKind::Claude).expect("still an empty composer");
+        assert_eq!(reading.state, HarnessState::Unknown, "{block}");
+        assert_eq!(
+            classify(&screen, ToolKind::Claude),
+            HarnessState::Unknown,
+            "{block}"
+        );
+    }
+
+    #[test]
+    fn compactrows_requires_the_whole_block_in_order_with_nothing_between() {
+        for block in [
+            FILE_ROW.to_owned(),
+            format!(" {FIRST}\n{FILE_ROW}"),
+            format!("{FIRST} extra\n{FILE_ROW}"),
+            format!("{}\n{FILE_ROW}", FIRST.replace("summary", "transcript")),
+            format!("{FIRST}\n\n{FILE_ROW}"),
+            format!("{FIRST}\n{FILE_ROW}\n\n{SKILL_ROW}"),
+            format!("{FIRST}\n{SKILL_ROW}\n{FILE_ROW}"),
+            format!("{FIRST}\n{SKILL_ROW}\n{SKILL_ROW}"),
+            format!("{FIRST}\n     leftover"),
+            format!("{FIRST}\n{SKILL_ROW}\n     leftover"),
+            format!("{FIRST}\n{FILE_ROW}\n    four"),
+            format!("{FIRST}\n{FILE_ROW}\n      six"),
+            format!("{FIRST}\n{FILE_ROW}\n     ⎿  Unknown"),
+            format!("{FIRST}\n{FILE_ROW}\n     ✻ Worked for 1s · done 9:00 AM\n{FILE_ROW}"),
+            format!("{FIRST}\n{FILE_ROW}\n     ✶ Reading… (2s)\n{FILE_ROW}"),
+            format!("{FIRST}\n  ⎿  Referenced file"),
+            format!("{FIRST}\n  ⎿  Skills restored ()"),
+            format!("{FIRST}\n  ⎿  Skills restored (open"),
+            format!("{FIRST}\n  ⎿  Skills restored ((extra))"),
+            format!("{FIRST}\n  ⎿  Skills restored (one) extra"),
+            format!("{FIRST}\n  ⎿  Skills restored (one,\n     two)\n     three"),
+            format!(" {FIRST}\n {FILE_ROW}"),
+            format!("{FIRST}\n {FILE_ROW}"),
+            format!("{FIRST}\n{}", FILE_ROW.trim_start()),
+        ] {
+            compactrows_unknown(&block);
+        }
+        for row in ["another turn", "  ⎿  Recalled file x", "✶ Reading… (2s)"] {
+            compactrows_unknown(&format!("{FIRST}\n{row}\n{FILE_ROW}"));
+            compactrows_unknown(&format!("{FIRST}\n{FILE_ROW}\n{row}\n{SKILL_ROW}"));
+        }
+        compactrows_unknown(&format!("{FIRST}\n{FILE_ROW}\nanother turn"));
+    }
+
+    #[test]
+    fn compactrows_a_more_recent_turn_or_an_occupied_box_still_wins() {
+        // Five spaces here would make this a continuation of the file name.
+        let foreign = swap_once(FEW, "file short1.md", "file short1.md\nnot familiar");
+        let row = read_frame(&foreign, ToolKind::Claude).expect("an input frame");
+        assert_eq!(row.current.as_deref(), Some("not familiar"));
+        assert_eq!(row.state, HarnessState::Unknown);
+        for (last, state) in [
+            ("✶ Reading… (2s)", HarnessState::Busy),
+            ("✶ Thinking… (2s)", HarnessState::Busy),
+            ("✻ Worked for 1s · done 9:00 AM", HarnessState::Idle),
+        ] {
+            for indent in ["", "     "] {
+                let frame = swap_once(
+                    FEW,
+                    "file short1.md",
+                    &format!("file short1.md\n{indent}{last}"),
+                );
+                let reading = read_frame(&frame, ToolKind::Claude).expect("an input frame");
+                assert_eq!(reading.current.as_deref(), Some(last));
+                assert_eq!(reading.state, state);
+            }
+        }
+        for screen in [
+            swap_once(FEW, "❯\u{a0}", "❯ draft"),
+            swap_once(FEW, "❯\u{a0}", "❯\u{a0}\n  1. Continue\n  2. Cancel"),
+            swap_once(FEW, "accept edits on", "esc to interrupt"),
+        ] {
+            assert_eq!(
+                classify(&screen, ToolKind::Claude),
+                HarnessState::Unknown,
+                "{screen}"
+            );
+        }
+        // Replace the last blank, directly above the upper border.
+        let (above, below) = FEW.rsplit_once("\n\n─").expect("blank over the box");
+        let voice = format!("{above}\n     ⏺ REC · tap to send\n─{below}");
+        assert_eq!(classify(&voice, ToolKind::Claude), HarnessState::Busy);
+    }
+
     #[test]
     fn a_compacted_frame_with_a_passing_footer_is_idle() {
         let capture = bypass(COMPACTED);
