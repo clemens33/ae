@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.105] - 2026-12-25
+Release proof: hp whole receipt of bb177a77a9417cbdd423099a9e08e2e4a860eca0
+- Freeze the tests for a titled account question and a coloured ready pane
+- Freeze the tests for a late question and for the size of the question window
+- Freeze the coloured pane at the prompt mark itself
+- Freeze the account question at every measured pane width
+- Freeze the refusals of a second marker and of a split fixed option
+- Read a titled account question and judge a coloured pane by its printed rows
+- Read the cells and options of the account question as whole words
+- Describe how the account question breaks its rows and draws a title
+- Refuse a marker in the login cell and a break in a fixed option
+
 ## [v2026.12.104] - 2026-12-24
 Release proof: hp whole receipt of ca20d03e4c9d6d87cc2d2da2d3523fff81c9e16d
 - Add the seams for the conversation a live Claude seat works in
