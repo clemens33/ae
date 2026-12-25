@@ -13958,7 +13958,8 @@ impl LimitseenSeat {
         self.carry = PaneState::default();
     }
 
-    fn cycle(&mut self, dir: &Path, pane: Observation) {
+    /// One cycle; what it judged and what it decided to do.
+    fn cycle(&mut self, dir: &Path, pane: Observation) -> (Verdict, Vec<Effect>) {
         let helper = SendHelper::for_session(dir);
         let server = ServerId::Ambient;
         let seen = Observation {
@@ -13968,6 +13969,7 @@ impl LimitseenSeat {
         let events = read_events(dir);
         let booked = account(&self.carry, &seen, &Knobs::default());
         self.carry = booked.next;
+        let decided = (booked.verdict, booked.effects.clone());
         // The status line of a real tmux server is not this test's subject.
         let effects: Vec<Effect> = booked
             .effects
@@ -13985,6 +13987,7 @@ impl LimitseenSeat {
         demo_cycle(dir, &helper, &server)
             .apply_booked(&effects, &on, &mut self.carry, &mut false, &mut Vec::new())
             .expect("a failed journal write never stops the cycle");
+        decided
     }
 
     fn rows(&self, dir: &Path, action: &str) -> usize {
@@ -14035,6 +14038,94 @@ fn limitseen_a_failed_limit_write_is_repeated_until_it_lands_once() {
             seat.cycle(dir, limitseen_menu());
             assert_eq!(seat.rows(dir, "limit"), 2, "{label}: a new episode");
         }
+    }
+}
+
+/// Ruling L1a: the watchdog that saw the limit is gone, and the next one reads a
+/// clean pane. It books the one release that is owed, so the next limit is new.
+#[test]
+fn limitseen_a_clean_read_after_a_restart_releases_the_open_episode_once() {
+    for mut seat in LimitseenSeat::both() {
+        let agent = seat.agent;
+        let scratch = Scratch::new(&format!("limitseen-stale-{agent}"));
+        let dir = &scratch.0;
+        seat.restart();
+        seat.cycle(dir, seen());
+        assert_eq!(
+            seat.rows(dir, "alert-cleared"),
+            0,
+            "{agent}: nothing is owed"
+        );
+        seat.cycle(dir, limitseen_menu());
+        // No reading, and a limit move in flight, are no clean read.
+        for (label, pane) in [
+            (
+                "failed capture",
+                Observation {
+                    capture_ok: false,
+                    ..seen()
+                },
+            ),
+            (
+                "limit move in flight",
+                Observation {
+                    auto_in_flight: Some(crate::autoreseat::Trigger::Limit),
+                    ..seen()
+                },
+            ),
+        ] {
+            seat.restart();
+            seat.cycle(dir, pane);
+            assert_eq!(seat.rows(dir, "alert-cleared"), 0, "{agent}: {label}");
+        }
+        for label in ["the first clean read", "a later one"] {
+            seat.restart();
+            for _ in 0..2 {
+                seat.cycle(dir, seen());
+                assert_eq!(seat.rows(dir, "alert-cleared"), 1, "{agent}: {label}");
+            }
+        }
+        seat.cycle(dir, limitseen_menu());
+        assert_eq!(seat.rows(dir, "limit"), 2, "{agent}: a new episode");
+        assert_eq!(seat.rows(dir, "alert-cleared"), 1, "{agent}");
+    }
+}
+
+/// Ruling L2: a failed write keeps the latch, so a failed capture right after it
+/// is still the limit and brings no sweep text; the row lands once it can.
+#[test]
+fn limitseen_a_failed_write_then_a_failed_capture_keeps_the_limit() {
+    for mut seat in LimitseenSeat::both() {
+        let agent = seat.agent;
+        let scratch = Scratch::new(&format!("limitseen-latch-{agent}"));
+        let dir = &scratch.0;
+        let journal = dir.join("events.jsonl");
+        std::fs::create_dir(&journal).expect("an unwritable journal");
+        let unread = Observation {
+            capture_ok: false,
+            ..seen()
+        };
+        for (label, pane) in [
+            ("first sight", limitseen_menu()),
+            ("failed capture", unread.clone()),
+            ("failed again", unread),
+            ("seen again", limitseen_menu()),
+        ] {
+            let (verdict, effects) = seat.cycle(dir, pane);
+            assert_eq!(verdict, Verdict::Limit, "{agent}: {label}");
+            assert!(
+                !effects.contains(&Effect::SweepNudge),
+                "{agent}: {label}: {effects:?}"
+            );
+        }
+        std::fs::remove_dir(&journal).expect("the journal is writable again");
+        for _ in 0..2 {
+            let (verdict, _) = seat.cycle(dir, limitseen_menu());
+            assert_eq!(verdict, Verdict::Limit, "{agent}");
+            assert_eq!(seat.rows(dir, "limit"), 1, "{agent}: written once");
+        }
+        seat.cycle(dir, seen());
+        assert_eq!(seat.rows(dir, "alert-cleared"), 1, "{agent}: one release");
     }
 }
 
