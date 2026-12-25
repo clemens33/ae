@@ -31,10 +31,10 @@ use ae::orchestrator::idle::{
 use ae::time::Timestamp;
 use std::fs;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const UUID: &str = "57312825-3a2c-42df-bd5a-d48f53ee729f";
 const OTHER: &str = "0642abb5-088d-420f-a0c9-d07fc1dbeeb0";
@@ -450,6 +450,29 @@ fn another_pane_starts_the_grace_again() {
     world.due_at(190, Step::Restart, Cause::Silent);
 }
 
+/// The same fault in another pane is a fault of its own, even one minute before
+/// the old one was due.
+#[test]
+fn another_pane_with_the_same_fault_gets_fifteen_minutes_of_its_own() {
+    for (pane, cause) in [
+        (Pane::Idle, Cause::Silent),
+        (Pane::Blocked, Cause::Blocked),
+        (Pane::Dead, Cause::Dead),
+    ] {
+        let mut world = World::shows(pane);
+        if cause == Cause::Silent {
+            world.due_at(165, Step::Question, cause);
+        }
+        world.sees_nothing_due();
+        world.quiet(14);
+        world.pane_id = 77;
+        world.sees_nothing_due();
+        let switched = world.minute;
+        world.quiet(14);
+        world.due_at(switched + 15, Step::Restart, cause);
+    }
+}
+
 #[test]
 fn a_restart_by_a_lead_begins_a_new_episode() {
     let mut world = World::new();
@@ -658,9 +681,13 @@ fn work_that_waits_for_thirty_minutes_brings_the_question_early() {
     let ask = format!(
         r#","target":"orchestrator","ref":"ae-1","target_slot":"main","target_session":"orchestrator","target_session_id":"{UUID}","actor_session":"elsewhere","actor_session_id":"{OTHER}""#
     );
+    let dispatch = format!(
+        r#","target":"orchestrator:orchestrator","ref":"dispatch-1","actor_slot":"main","actor_session":"elsewhere","actor_session_id":"{OTHER}","target_session":"orchestrator","target_session_id":"{UUID}","target_session_uuid":"{UUID}""#
+    );
     for (actor, action, more) in [
         ("console:local", "ask", ask.as_str()),
         ("lead", "ask", ask.as_str()),
+        ("lead", "dispatch-request", dispatch.as_str()),
         ("watchdog", "delivery-abandoned", abandoned),
     ] {
         let mut world = World::new();
@@ -676,6 +703,32 @@ fn work_that_waits_for_thirty_minutes_brings_the_question_early() {
         );
         world.carry_out(Step::Question);
         world.due_at(85, Step::Restart, Cause::Silent);
+    }
+}
+
+#[test]
+fn work_for_another_seat_brings_no_early_question() {
+    let helper = format!(
+        r#","target":"scout","ref":"ae-2","target_slot":"spawned.0","target_session":"orchestrator","target_session_id":"{UUID}""#
+    );
+    // The main seat of another session has the same name and slot.
+    let elsewhere = format!(
+        r#","target":"orchestrator","ref":"ae-3","target_slot":"main","target_session":"elsewhere","target_session_id":"{OTHER}""#
+    );
+    for more in [helper, elsewhere] {
+        for action in ["ask", "dispatch-request"] {
+            let mut world = World::new();
+            world.quiet(39);
+            world.life();
+            world.quiet(1);
+            world.add("console:local", action, &more);
+            let found = world.next(200);
+            assert_eq!(
+                found,
+                Some((204, Step::Question, Cause::Silent)),
+                "{action}{more} is not for the main seat"
+            );
+        }
     }
 }
 
@@ -754,6 +807,49 @@ fn an_automatic_restart_that_died_after_its_stop_is_repaired() {
     world.stop("human");
     world.pane = None;
     world.quiet(400);
+}
+
+/// The stop belongs to the order, whoever gave it: nobody wanted the orchestrator
+/// to stay down. A plain stop after such a restart is another matter.
+#[test]
+fn a_stop_under_a_restart_order_is_no_order_to_stay_stopped() {
+    // The owner's phone, a seat of another session, and ae itself.
+    for actor in ["human", "ae:stop", ACTOR] {
+        let mut world = World::new();
+        world.quiet(50);
+        "failed".clone_into(&mut world.basis);
+        world.order(actor, "failed", false);
+        world.stop(actor);
+        world.add(
+            actor,
+            RESULT,
+            r#","target":"orchestrator","ref":"failed","summary":"ae: restart FAILED""#,
+        );
+        world.pane = None;
+        world.sees_nothing_due();
+        world.quiet(14);
+        world.due_at(65, Step::Start, Cause::Absent);
+
+        world.quiet(5);
+        world.stop("human");
+        world.pane = None;
+        world.quiet(400);
+    }
+}
+
+#[test]
+fn the_start_of_an_absent_session_is_outside_the_three_hour_cap() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.due_at(180, Step::Restart, Cause::Silent);
+    world.due_at(190, Step::Question, Cause::Silent);
+    world.due_at(205, Step::RestartNew, Cause::Silent);
+    for minute in [220, 235, 250] {
+        world.pane = None;
+        world.sees_nothing_due();
+        world.quiet(14);
+        world.due_at(minute, Step::Start, Cause::Absent);
+    }
 }
 
 #[test]
@@ -896,10 +992,15 @@ fn stands_at(rig: &Rig, frame: &str, secs: i64) {
     age_start(rig, secs);
 }
 
-/// The last restart was one automatic order of the watching session, told once.
-/// Returns the text of its result.
-fn restarted_by_ae(rig: &Rig, orders: usize, out: &Out) -> String {
+/// The leg carried out the automatic restart number `orders`, see [`one_restart`].
+fn restarted_by_ae(rig: &Rig, orders: usize, out: &Out) -> [String; 2] {
     assert_eq!(out.0, Some(0), "it is carried out: {}", words(out));
+    one_restart(rig, orders)
+}
+
+/// The last restart was one automatic order of the watching session, told once.
+/// Returns the texts of its result row and of the owner's notice.
+fn one_restart(rig: &Rig, orders: usize) -> [String; 2] {
     let own = |action: &str| {
         let mut found = rows(rig, action);
         found.retain(|row| row.actor == ACTOR);
@@ -921,18 +1022,26 @@ fn restarted_by_ae(rig: &Rig, orders: usize, out: &Out) -> String {
         notice.contains(&rig.home) && notice.to_lowercase().contains("restarted"),
         "who acted and the result: {notice}"
     );
-    format!("{}\n{notice}", summary(&result))
+    [summary(&result).to_owned(), notice.to_owned()]
 }
 
-/// The names of the transcripts below `dir`.
-fn transcripts(dir: &Path, found: &mut Vec<String>) {
-    for entry in fs::read_dir(dir).expect("the store").flatten() {
-        if entry.path().is_dir() {
-            transcripts(&entry.path(), found);
-        } else {
-            found.push(entry.file_name().to_string_lossy().into_owned());
+/// The files of the conversation `id` in the tool's store, with their bytes.
+fn transcripts(rig: &Rig, id: &str) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut open = vec![rig.root.join("claude-home/projects")];
+    while let Some(dir) = open.pop() {
+        for path in fs::read_dir(&dir).expect("the store").flatten() {
+            let path = path.path();
+            if path.is_dir() {
+                open.push(path);
+            } else if path.to_string_lossy().contains(id) {
+                let bytes = fs::read(&path).expect("a transcript");
+                found.push((path, bytes));
+            }
         }
     }
+    found.sort();
+    found
 }
 
 /// What the decision makes of the real journal when the orchestrator is absent
@@ -1030,10 +1139,10 @@ fn the_restart_resumes_the_conversation_and_is_told_once() {
     let (rig, id) = unanswered("idle-restart");
     let (before, uuid) = (facts(&rig), row(&rig, "session_id"));
     let out = takes(&rig, Step::Restart, Cause::Silent);
-    let text = restarted_by_ae(&rig, 1, &out);
+    let [_, notice] = restarted_by_ae(&rig, 1, &out);
     assert!(
-        text.to_lowercase().contains("silent") || text.contains("no sign of life"),
-        "why ae acted: {text}"
+        notice.to_lowercase().contains("silent") || notice.contains("no sign of life"),
+        "why ae acted: {notice}"
     );
     let after = facts(&rig);
     assert_ne!(after.live, before.live, "it is another start");
@@ -1134,25 +1243,20 @@ fn a_start_that_hangs_twice_gets_another_conversation() {
     assert_eq!(tool_lives(&rig, 3, "the first one"), format!("resume {id}"));
 
     age_start(&rig, QUARTER);
+    let old = transcripts(&rig, &id);
+    assert_eq!(old.len(), 1, "SETUP: the old conversation is readable");
     let out = takes(&rig, Step::RestartNew, Cause::Blocked);
-    let text = restarted_by_ae(&rig, 2, &out);
+    let [result, notice] = restarted_by_ae(&rig, 2, &out);
     let last = tool_lives(&rig, 4, "the second one");
     assert!(
         last.starts_with("new ") && !last.contains(&id),
         "another conversation: {last}"
     );
-    assert!(
-        text.matches(&id).count() >= 2,
-        "the result and the notice name the old conversation: {text}"
-    );
+    assert!(result.contains(&id), "the result names it: {result}");
+    assert!(notice.contains(&id), "the notice names it: {notice}");
     let order = rows(&rig, ORDER).pop().expect("the last order");
     assert_eq!(order.outcome.as_deref(), Some(NEW_CONVERSATION));
-    let mut kept = Vec::new();
-    transcripts(&rig.root.join("claude-home/projects"), &mut kept);
-    assert!(
-        kept.iter().any(|name| name.contains(&id)),
-        "the old conversation stays on disk: {kept:?}"
-    );
+    assert_eq!(transcripts(&rig, &id), old, "the old files are untouched");
 }
 
 #[test]
@@ -1222,6 +1326,45 @@ fn a_crashed_session_is_started_and_a_stopped_one_is_left_alone() {
     untouched(&rig, "stopped on purpose", || {
         takes(&rig, Step::Start, Cause::Absent)
     });
+}
+
+/// The rows that a real failed restart of a lead leaves behind.
+#[test]
+fn a_failed_restart_of_a_lead_is_repaired() {
+    let (rig, id) = silent("idle-lead-failed");
+    arm(&rig, "fail-new");
+    let out = restart(&rig, &rig.tool.pane, "it hangs");
+    assert_eq!(out.0, Some(1), "SETUP: no start: {}", words(&out));
+    assert!(live(&rig).is_none(), "SETUP: the orchestrator is stopped");
+    fs::remove_file(shim(&rig).join("fail-new")).expect("tmux works again");
+    assert_eq!(absence(&rig), Some(Step::Start), "the absence is due");
+    let out = takes(&rig, Step::Start, Cause::Absent);
+    assert!(live(&rig).is_some(), "it runs again: {}", words(&out));
+    assert_eq!(tool_lives(&rig, 2, "the repair"), format!("resume {id}"));
+}
+
+/// Every crash is repaired, and the owner hears of the loop once in three hours.
+#[test]
+fn a_loop_of_crashes_gives_one_notice_in_three_hours() {
+    let (rig, _) = silent("idle-crash-loop");
+    let told = || {
+        let orders = rows(&rig, ORDER);
+        rows(&rig, "chat")
+            .iter()
+            .filter(|row| row.actor.starts_with("ae:"))
+            .filter(|row| orders.iter().any(|order| order.reference == row.reference))
+            .count()
+    };
+    for (starts, notices) in [(2, 1), (3, 1), (4, 2)] {
+        if starts == 4 {
+            age_files(&rig, HOURS);
+        }
+        rig.tmux(&["kill-session", "-t", "=orchestrator"]);
+        let out = takes(&rig, Step::Start, Cause::Absent);
+        tool_lives(&rig, starts, "a start after a crash");
+        assert_eq!(rows(&rig, RESULT).len(), starts - 1, "{}", words(&out));
+        assert_eq!(told(), notices, "the notices after start {starts}");
+    }
 }
 
 #[test]
@@ -1298,6 +1441,14 @@ struct Watchdog {
     stepper: Stepper,
 }
 
+/// How long the tests wait for a restart that a cycle started: it stops, starts
+/// and proves the tool.
+const RESTART_BOUND: Duration = Duration::from_mins(1);
+
+/// Each cycle of [`watchdog`] is five awake minutes for its watch of the
+/// orchestrator, so every cycle looks and three of them are the grace.
+const FIVE_MINUTES: &str = "300";
+
 fn watchdog(rig: &Rig, dir: &Path, on: bool) -> Watchdog {
     // A killed daemon's waiter stays on its channel, so each has one of its own.
     static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -1307,6 +1458,7 @@ fn watchdog(rig: &Rig, dir: &Path, on: bool) -> Watchdog {
         .arg(dir)
         .args(["--interval", "1", "--idle-nudge-secs", "0"])
         .args(["--tg-supervise-secs", "0", "--step-channel", &channel])
+        .args(["--awake-step-secs", FIVE_MINUTES])
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     if on {
@@ -1338,10 +1490,56 @@ fn the_watchdog_of_another_session_asks_in_its_first_cycle_and_only_once() {
     wait_for("the question", || {
         fs::read_to_string(journal(&rig)).is_ok_and(|text| text.contains(QUESTION_ACTION))
     });
-    watch.stepper.steps(3);
-    std::thread::sleep(Duration::from_secs(1));
+    watch.stepper.steps(2);
+    std::thread::sleep(Duration::from_secs(2));
     assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
     tool_lives(&rig, 1, "a question stops nothing");
+}
+
+/// The orders that ae's own watchdog gave.
+fn own_orders(rig: &Rig) -> usize {
+    let mut orders = rows(rig, ORDER);
+    orders.retain(|order| order.actor == ACTOR);
+    orders.len()
+}
+
+/// The next cycle starts the restart, and nobody but the watchdog has a hand in
+/// it. Before that, `quiet` cycles order nothing.
+fn cycles_restart(rig: &Rig, watch: &mut Watchdog, quiet: u64) {
+    watch.stepper.steps(quiet);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(own_orders(rig), 0, "the grace is not over");
+    watch.stepper.step();
+    let until = Instant::now() + RESTART_BOUND;
+    while !rows(rig, RESULT).iter().any(|row| row.actor == ACTOR) {
+        assert!(Instant::now() < until, "the cycle restarts the seat");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    one_restart(rig, 1);
+}
+
+#[test]
+fn the_cycles_of_a_watchdog_restart_a_seat_that_does_not_answer() {
+    let (rig, id) = silent("idle-cycle-silent");
+    let mut watch = watchdog(&rig, &rig.tool.dir, true);
+    wait_for("the question", || {
+        fs::read_to_string(journal(&rig)).is_ok_and(|text| text.contains(QUESTION_ACTION))
+    });
+    // The first of these sees the question, and ten awake minutes follow it.
+    cycles_restart(&rig, &mut watch, 3);
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
+    assert_eq!(tool_lives(&rig, 2, "the restart"), format!("resume {id}"));
+}
+
+#[test]
+fn the_cycles_of_a_watchdog_restart_a_seat_that_hangs_at_a_prompt() {
+    let (rig, id) = conversation("idle-cycle-blocked");
+    stands_at(&rig, QUESTION, QUARTER);
+    // The first cycle sees the prompt, and ten awake minutes follow it.
+    let mut watch = watchdog(&rig, &rig.tool.dir, true);
+    cycles_restart(&rig, &mut watch, 2);
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 0, "without a question");
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
 }
 
 #[test]
