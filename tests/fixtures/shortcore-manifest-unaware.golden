@@ -26,8 +26,8 @@ Both run the same helper against `shortcore-golden-7f3a`. The short form takes c
 session names only, so a session named before that grammar is reachable by its
 absolute path alone — which is why the path is what an exact command carries.
 What the short form does NOT do is
-say who you are: your identity is still the pane you are typing in, so naming a
-session buys you no authority in it and `--cross-session` still applies. A bare
+say who you are: your identity is still the pane you are typing in, and
+`--cross-session` still applies. A bare
 helper name (`send colead …`, no path and no `@`) is refused — it has no session
 to derive. When another agent hands you an exact reply command, run it VERBATIM;
 do not rewrite it into either spelling.
@@ -256,8 +256,8 @@ An open ask or review blocks retirement, even after `accept`. Have the worker re
 ## Cross-session
 
 Inspection helpers may target another ae session directly. Delivery helpers
-`send`, `ask`, `review`, and `interrupt` require `--cross-session`, which means
-the human explicitly instructed the delivery. A `reply` to a cross-session
+`send`, `ask`, `review`, and `interrupt` require `--cross-session`, for work that
+an owner instruction covers. A `reply` to a cross-session
 request needs no flag because the request id proves the conversation is open:
 ```bash
 {{DIR}}/peek @other-session:claude:lead 20

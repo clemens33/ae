@@ -11,7 +11,8 @@ use super::o2guard_p2_spec::{received, uuid_of};
 use super::relay_chat_spec::{Rig, events, words};
 use std::fs;
 
-const TEMPLATE: &str = include_str!("../../contrib/aeorchestrator/orchestrator.config");
+/// The released charter 13 template: it carries the bound owner words.
+const TEMPLATE: &str = include_str!("../fixtures/orchestrator/v2026.12.90.config");
 /// The charter sentences of versions 2 to 5: an overlay without them carries
 /// the bound owner words and nothing newer.
 const CHARTER_MARKERS: [&str; 4] = [
@@ -25,7 +26,7 @@ const CHARTER_MARKERS: [&str; 4] = [
 fn a_charter_1_dispatcher_overlay_with_the_owner_words_can_still_relay() {
     let rig = Rig::dispatcher("execlegacy");
     let config = rig.world.root.join("orchestrator.config");
-    // Synthetic: the current template without every later charter sentence.
+    // Synthetic: the charter 13 template without every later charter sentence.
     let older = CHARTER_MARKERS
         .iter()
         .fold(TEMPLATE.to_owned(), |text, marker| {

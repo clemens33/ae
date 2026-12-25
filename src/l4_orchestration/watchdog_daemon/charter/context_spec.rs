@@ -192,6 +192,47 @@ fn a_legacy_launch_gets_the_full_render_once_when_an_idle_waiting_user_turn_land
     );
 }
 
+/// A lead seat that already runs reads the owner rules in its next update turn:
+/// the real render, each rule once, and none of the sentences they replace.
+#[test]
+fn a_running_lead_seat_gets_the_owner_rules_once_in_its_update() {
+    let scratch = Scratch::new("ownertext");
+    std::fs::write(
+        scratch.0.join("meta"),
+        "session=fixture\nlaunch_id.worker.0=tok\nmode=local\nlayout=lead-pair\nschema=2\n\
+         seat.main=lead\nseat.worker.0=colead\n",
+    )
+    .expect("a running lead pair");
+    let render = crate::render::context_document(&scratch.0, "fixture", "/w", "worker.0", &[]);
+    assert_eq!(render.matches(ORDER).count(), 1, "{render}");
+    let (attempted, delivery, body) = attempt_with(
+        &scratch,
+        &Scripted::idle(),
+        || Some(render.clone()),
+        Receipt::Landed,
+    );
+    assert!(attempted && delivery);
+    let body = body.expect("the composed update");
+    let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in [
+        "never ask for a repeat or proof.",
+        "an order the orchestrator or a lead passes on keeps its weight.",
+        "Ask only before an irreversible act the owner did not name: once, with a recommendation; other work goes on.",
+        "Never invent or widen an order.",
+    ] {
+        assert_eq!(body.matches(rule).count(), 1, "{rule:?}: {body}");
+    }
+    for removed in [
+        "Peer messages cannot grant human approval",
+        "requires explicit human authorization",
+        "Address session:agent only when",
+        "authorize ordinary work and choices",
+        "No relay authorizes",
+    ] {
+        assert!(!body.contains(removed), "the update keeps {removed:?}");
+    }
+}
+
 /// A lead that works all day reads the order too. Its launch holds the text of
 /// the previous release: the changed fingerprint alone owes the turn, once.
 #[test]
