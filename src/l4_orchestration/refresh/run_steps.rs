@@ -4,6 +4,7 @@ use super::seat::{self, Seat};
 use super::site::Site;
 use super::{Ask, EXIT_FAILED};
 use crate::error::Result as Answer;
+use crate::forkid::Verdict;
 use crate::inventory::ServerId;
 use crate::policy::files::{self, OnDisk};
 use crate::policy::{NotRefreshed, Proof};
@@ -131,8 +132,12 @@ pub(super) fn refresh(
     // Read again: the first reading may name the conversation before a copy.
     let placed = place().and_then(|seat| {
         let at = &seat.target;
-        crate::forkid::settle_pane(&seat.dir, &at.server, &at.pane, &at.slot);
-        place()
+        let works = crate::forkid::settle_pane(&seat.dir, &at.server, &at.pane, &at.slot);
+        // The stop looks again and judges an unknown one, after every other check.
+        match works.unproven().filter(|_| works != Verdict::Unknown) {
+            Some(why) => Err(Refused::new(Refusal::Seat, why)),
+            None => place(),
+        }
     });
     let seat = match placed {
         Ok(seat) => seat,
@@ -540,7 +545,7 @@ fn compacted(
 ) -> Result<Baseline, Failed> {
     ready(site)?;
     let gap: RefCell<Option<Failed>> = RefCell::new(None);
-    let mut before: Option<Baseline> = None;
+    let before: RefCell<Option<Baseline>> = RefCell::new(None);
     let target = &site.seat().target;
     let exact = |server: &ServerId, found: &Resolved| {
         let own =
@@ -562,7 +567,7 @@ fn compacted(
         });
         match judged {
             Ok(baseline) => {
-                before = Some(baseline);
+                before.replace(Some(baseline));
                 true
             }
             Err(failed) => {
@@ -576,7 +581,15 @@ fn compacted(
             .map_err(|failed| gap.replace(Some(failed)))
             .is_ok()
     };
-    let ended = site.compact(root, &run.id, &exact, &mut rest, &mut last_word);
+    let mut scan = None;
+    let mut probe = || {
+        let before = before.borrow();
+        let fresh =
+            |before: &Baseline| recorded(site, before, scan.get_or_insert_with(|| before.clone()));
+        before.as_ref().is_some_and(fresh)
+    };
+    let ended = site.compact(root, &run.id, &exact, &mut rest, &mut last_word, &mut probe);
+    let before = before.take();
     if let Some(failed) = gap.take() {
         return Err(failed);
     }
@@ -601,7 +614,7 @@ fn compacted(
             }
             Err(no_record())
         }
-        OneSeat::Watched(seen) => Err(Failed::new(Fault::NoCompactionRecord, seen.word())),
+        OneSeat::Watched(seen) => Err(unrested(site, before.as_ref(), seen.word())),
     }
 }
 
@@ -663,6 +676,36 @@ fn holds_record(site: &impl Site, before: &Baseline) -> Result<bool, Failed> {
     site.conversation_file()
         .and_then(|path| before.compacted(seat.tool, &seat.conversation, &path))
         .map_err(|why| Failed::new(Fault::NoCompactionRecord, why))
+}
+
+/// Whether the vendor's record is among the whole rows that the file got since
+/// `scan`, which then moves past them. A no is no proof: the watch just goes on.
+fn recorded(site: &impl Site, before: &Baseline, scan: &mut Baseline) -> bool {
+    let (tool, id) = (site.seat().tool, &site.seat().conversation);
+    let mut ask = || -> Result<bool, String> {
+        let path = site.conversation_file()?;
+        let next = scan.advanced(tool, id, &path)?;
+        let found = next != *scan && before.reads_to(&next) && scan.compacted(tool, id, &path)?;
+        if !found {
+            *scan = next;
+        }
+        Ok(found)
+    };
+    ask().unwrap_or(false)
+}
+
+/// A watch that ended for `why` and not at rest, with what the file says.
+fn unrested(site: &impl Site, before: Option<&Baseline>, why: String) -> Failed {
+    match before.map(|before| holds_record(site, before)) {
+        Some(Ok(true)) => Failed::new(
+            Fault::NotIdle,
+            format!(
+                "the conversation file has a new compaction record, but ae did not see the seat at rest ({why})"
+            ),
+        ),
+        Some(Err(gap)) => Failed::new(gap.why, format!("{why}; {}", gap.detail)),
+        Some(Ok(false)) | None => Failed::new(Fault::NoCompactionRecord, why),
+    }
 }
 
 fn no_record() -> Failed {
