@@ -576,7 +576,14 @@ fn compacted(
             .map_err(|failed| gap.replace(Some(failed)))
             .is_ok()
     };
-    let ended = site.compact(root, &run.id, &exact, &mut rest, &mut last_word);
+    let ended = site.compact(
+        root,
+        &run.id,
+        &exact,
+        &mut rest,
+        &mut last_word,
+        &mut || false,
+    );
     if let Some(failed) = gap.take() {
         return Err(failed);
     }
@@ -663,6 +670,11 @@ fn holds_record(site: &impl Site, before: &Baseline) -> Result<bool, Failed> {
     site.conversation_file()
         .and_then(|path| before.compacted(seat.tool, &seat.conversation, &path))
         .map_err(|why| Failed::new(Fault::NoCompactionRecord, why))
+}
+
+#[cfg(test)]
+fn recorded(_: &impl Site, _: &Baseline, _: &mut Baseline) -> bool {
+    false
 }
 
 fn no_record() -> Failed {

@@ -194,6 +194,7 @@ pub(crate) fn run_one(
     name: &str,
     run: &str,
     one: One<'_>,
+    _recorded: &mut dyn FnMut() -> bool,
     err: &mut impl Write,
 ) -> Result<OneSeat> {
     let slot = one.slot;
@@ -620,6 +621,7 @@ fn observe(dir: &Path, watched: &Watched) -> Observation {
         Instant::now,
         || std::thread::sleep(WAIT_POLL),
         || sample(dir, watched, hold, rows),
+        None,
     )
 }
 
@@ -632,6 +634,7 @@ fn watch_until(
     mut now: impl FnMut() -> Instant,
     mut wait: impl FnMut(),
     mut sample: impl FnMut() -> Sample,
+    _recorded: Option<&mut dyn FnMut() -> bool>,
 ) -> Observation {
     loop {
         wait();
