@@ -3674,6 +3674,13 @@ fn prepare(
             writeln!(err, "Error: {why}")?;
             return Err(Halt::End(Ended::Refused(CauseClass::OrchestratorChanged)));
         }
+        let login = (seat.to.as_str(), moving.tool, moving.account.as_ref());
+        if crate::autoreseat::leg::orchestrator_login_changed(&global, locked, &target.slot, login)
+        {
+            let why = "ae cannot prove account_copy consent. Nothing was stopped.";
+            writeln!(err, "Error: {why}")?;
+            return Err(Halt::End(Ended::Refused(CauseClass::OrchestratorChanged)));
+        }
         login_gate(ask, seat, target, locked, err)?;
     }
     let prior = crate::lifecycle::meta_value(locked, &format!("harness_session.{}", target.slot));

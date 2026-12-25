@@ -206,9 +206,10 @@ Then, under `.lifecycle.<session>.lock`:
    nothing. The marker is asked after the Busy checks,
    so a busy seat with `1 shell` is refused as `busy`, and only under a policy that
    lets an idle or a quiet frame stop: `StopPolicy::Limit` keeps its own refusal.
-   There a marker on EITHER reading refuses the stop as `background-task`, names
-   the marker and gives both ways out: end the work, or the same command with
-   `--stop-unknown`, which kills it. A limit proven on both readings and
+   A marker on either reading makes ae refuse the stop as `background-task`.
+   The refusal names the marker and advises you to end the work. Except on an
+   effort or refresh restart in place, it also gives the command with
+   `--stop-unknown`. This flag ends the running work. A limit proven on both readings and
    `--stop-unknown` stop as before. `classify` does not read the marker, so an
    idle seat with a shell still takes messages. A headroom move holds on it once
    per episode (`Frame::Background`), and a queued request of the orchestrator waits.
@@ -1144,9 +1145,9 @@ seat's persisted observed model or effort choice stands), `pair-provider` (no
 usable candidate keeps the seat's review pair on two proven providers),
 `pair-changed` (under the lifecycle lock the chosen destination no longer does),
 `floor-changed` (under the lifecycle lock the lead floor no longer lets the chosen
-destination pass), `orchestrator-changed` (under the lifecycle lock `auto_reseat` or
-`auto_reseat_orchestrator`, read again, no longer lets the chosen destination
-pass the orchestrator), `orchestrator-stays` (the leg, judging again, finds no
+destination pass), `orchestrator-changed` (under the lifecycle lock the switch,
+model policy or login permission no longer allows the destination),
+`orchestrator-stays` (the leg, judging again, finds no
 move for the orchestrator), `login-suspected` (a suspected login expiry stands
 on the seat) and `other` (the rest, and the give-up hold of a spent limit episode). `busy`,
 `lock`, `observed-choice`, `pair-changed`, `floor-changed`, `orchestrator-changed`, `orchestrator-stays` and `login-suspected` are transient classes: their record
@@ -1162,6 +1163,21 @@ Under this default, `auto_reseat_orchestrator = on` permits derived siblings.
 valid effort setting, even if only one command has it. Every other word must
 match. Healthy candidates precede critical ones. Within each group, declared
 profiles precede twins, then siblings. Step, tier and config order break ties.
+
+Only in this default, `leg::listed_for` requires a derived twin or sibling
+to share the recorded login or have permission to change logins. A profile
+named in the source profile's `[auto_reseat]` row already has that permission.
+An unknown login counts as different. A change requires a unique global
+`[clients]` name for each store and one valid global `[workspace]` row
+listing both names in `account_copy`. The client definitions and permission
+come from the same config read.
+
+The watchdog checks whether a candidate would otherwise pass travel, model
+and quota checks. Only when login permission alone prevents a move does the
+episode's one owner notice explain how to grant it. Under the lifecycle lock,
+`leg::orchestrator_login_changed` checks the locked source and the actual
+destination again before the stop. The carry uses `moving.account` and the
+start uses the same resolved command, even if the profile changes meanwhile.
 
 With `auto_reseat = all` the orchestrator moves on the same thresholds,
 grace, idle proof and candidate list as every main seat.

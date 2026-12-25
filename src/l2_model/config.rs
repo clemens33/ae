@@ -2486,7 +2486,7 @@ pub fn workspace_key_in(file: &Path, text: &str, key: &str) -> Result<Option<Str
 /// # Errors
 ///
 /// The text is outside the shared line grammar.
-fn workspace_key_occurrences(
+pub(crate) fn workspace_key_occurrences(
     file: &Path,
     text: &str,
     key: &str,
@@ -2667,6 +2667,17 @@ pub struct AccountCopy {
 }
 
 impl AccountCopy {
+    pub(crate) fn from_value(value: &str) -> Self {
+        Self {
+            listed: value
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+
     /// Whether `client` is listed.
     #[must_use]
     pub fn lists(&self, client: &str) -> bool {
@@ -2700,14 +2711,7 @@ pub fn global_account_copy(global: Option<&Path>) -> AccountCopy {
         return AccountCopy::default();
     };
     match read_global_workspace_key(file, "account_copy") {
-        Ok(Some(value)) => AccountCopy {
-            listed: value
-                .split(',')
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        },
+        Ok(Some(value)) => AccountCopy::from_value(&value),
         _ => AccountCopy::default(),
     }
 }

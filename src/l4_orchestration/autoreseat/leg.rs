@@ -574,8 +574,8 @@ fn listed(
 /// [`super::listed`], read as a move of it reads them: the session's identity
 /// config, the seat's recorded profile through its recorded client, and the
 /// store the seat RECORDS — never a model it was followed to. A config or a
-/// seat command ae cannot read derives nothing. Every seat keeps its derived
-/// siblings on the list, so the chooser names them (#309). Outside the
+/// seat command ae cannot read derives nothing. The default removes derived
+/// profiles that lack consent to change login. Outside the
 /// orchestrator default a non-lead marks them [`Provenance::BarredSibling`], a lead-pair
 /// seat ([`super::lead_seat`]) as [`Provenance::LeadSibling`], which only its
 /// floor may judge, and it marks a declared candidate on the seat's own model
@@ -586,6 +586,24 @@ pub(crate) fn listed_for(
     bytes: &[u8],
     seat: &crate::meta::RosterEntry,
     declared: &[String],
+) -> Vec<(String, Provenance)> {
+    let mut holds = std::collections::BTreeMap::new();
+    let mut list = listed_with_holds(settings, dir, bytes, seat, declared, &mut holds);
+    if !holds.is_empty() {
+        list.retain(|(name, _)| !holds.contains_key(name));
+    }
+    list
+}
+
+/// The stay notice also needs the candidates that would work if the owner
+/// allowed the login. Only the notice may judge the list before those holds.
+pub(crate) fn listed_with_holds(
+    settings: &Settings,
+    dir: &Path,
+    bytes: &[u8],
+    seat: &crate::meta::RosterEntry,
+    declared: &[String],
+    holds: &mut std::collections::BTreeMap<String, String>,
 ) -> Vec<(String, Provenance)> {
     let siblings = settings.allows_siblings() && is_orchestrator_main(bytes, &seat.slot);
     let home = crate::doors::home();
@@ -604,14 +622,10 @@ pub(crate) fn listed_for(
             )
             .ok()?;
             let (words, pin, tool) = skeleton(&command)?;
-            let store = match (tool.adapter().config_home_env, &seat.config_home) {
-                (None, _) => Store::Shared,
-                (
-                    Some(_),
-                    crate::meta::RecordedConfigHome::Path(path)
-                    | crate::meta::RecordedConfigHome::Implicit(path),
-                ) => Store::Proven(path.clone()),
-                (Some(_), _) => Store::Unknown,
+            let store = if tool.adapter().config_home_env.is_none() {
+                Store::Shared
+            } else {
+                recorded_home(seat).map_or(Store::Unknown, |path| Store::Proven(path.to_owned()))
             };
             let profiles = shapes(&cfg, home);
             let raw = command.as_str().to_owned();
@@ -623,6 +637,20 @@ pub(crate) fn listed_for(
                 tool,
             };
             let list = super::listed_with(declared, (profile, &own), &profiles, siblings);
+            if settings.switch == Switch::Orchestrator && list.len() > declared.len() {
+                let clients = crate::seat_relaunch::client_stores(&settings.orchestrator.clients);
+                for (name, _) in list.iter().skip(declared.len()) {
+                    let (_, candidate) = profiles.iter().find(|(key, _)| key == name)?;
+                    let target = match &candidate.store {
+                        Store::Proven(path) => Some(path.as_path()),
+                        _ => None,
+                    };
+                    if let Some(why) = login_hold(settings, &clients, seat, candidate.tool, target)
+                    {
+                        holds.insert(name.clone(), why);
+                    }
+                }
+            }
             // The declared candidates on the very model the seat pins, both read.
             let same: Vec<String> = declared
                 .iter()
@@ -669,6 +697,69 @@ pub(crate) fn listed_for(
             (name, barred)
         })
         .collect()
+}
+
+fn recorded_home(seat: &crate::meta::RosterEntry) -> Option<&Path> {
+    match &seat.config_home {
+        crate::meta::RecordedConfigHome::Path(path)
+        | crate::meta::RecordedConfigHome::Implicit(path) => Some(path),
+        _ => None,
+    }
+}
+
+/// Compare the seat's recorded login with the actual destination. An
+/// unproven login never counts as the same one, even when both are unknown.
+fn login_hold(
+    settings: &Settings,
+    clients: &[crate::seat_relaunch::GlobalClient],
+    seat: &crate::meta::RosterEntry,
+    tool: crate::tool::ToolKind,
+    target: Option<&Path>,
+) -> Option<String> {
+    let running =
+        crate::tool::ToolKind::from_binary_name(seat.binary.as_deref().unwrap_or_default());
+    let source = recorded_home(seat);
+    if running == tool
+        && tool.is_known()
+        && (tool.adapter().config_home_env.is_none() || (source.is_some() && source == target))
+    {
+        return None;
+    }
+    let client = |path: Option<&Path>, kind| {
+        crate::seat_relaunch::global_client(clients, path?.to_str()?, kind)
+    };
+    settings
+        .orchestrator
+        .copy
+        .hold(client(source, running), client(target, tool))
+}
+
+/// The destination resolved for the move may have changed since the choice.
+/// Check its actual store against the locked seat and the current global file.
+pub(crate) fn orchestrator_login_changed(
+    settings: &Settings,
+    locked: &[u8],
+    slot: &str,
+    (name, tool, target): (&str, crate::tool::ToolKind, Option<&crate::reseat::Account>),
+) -> bool {
+    if settings.switch != Switch::Orchestrator || !is_orchestrator_main(locked, slot) {
+        return false;
+    }
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(locked));
+    let Some(seat) = meta.roster().iter().find(|row| row.slot == slot) else {
+        return true;
+    };
+    if seat
+        .profile
+        .as_deref()
+        .and_then(|profile| settings.candidates(profile))
+        .is_some_and(|declared| declared.iter().any(|key| key == name))
+    {
+        return false;
+    }
+    let clients = crate::seat_relaunch::client_stores(&settings.orchestrator.clients);
+    let path = target.map(|account| account.path.as_path());
+    login_hold(settings, &clients, seat, tool, path).is_some()
 }
 
 /// Whether two profiles pin the very same model: both pins READ, byte-equal,

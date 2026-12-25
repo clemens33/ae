@@ -801,7 +801,7 @@ pub(crate) type GlobalClient = (String, crate::tool::ToolKind, Option<std::path:
 /// path, and that row's tool is `tool`. A store no row declares, one two rows
 /// share, or one another tool's row owns has no client. A project overlay
 /// never takes part, so it cannot rebind an allowed name to another store.
-fn global_client(
+pub(crate) fn global_client(
     clients: &[GlobalClient],
     row: &str,
     tool: crate::tool::ToolKind,
@@ -845,24 +845,26 @@ fn copy_clients(
 /// Every GLOBAL `[clients]` row.
 pub(crate) fn global_clients(global: Option<&Path>) -> Vec<GlobalClient> {
     match crate::config::read_identity(global, None) {
-        Ok(config) => {
-            let home = crate::doors::home();
-            config
-                .clients
-                .iter()
-                .map(|(label, client)| {
-                    let store = crate::config::client_store(label, client, home.as_deref());
-                    let store = store.and_then(|store| canonical(&store));
-                    (label.clone(), client.tool, store)
-                })
-                .collect()
-        }
+        Ok(config) => client_stores(&config.clients),
         Err(_) => Vec::new(),
     }
 }
 
+/// Canonical stores for the global client rows from one config read.
+pub(crate) fn client_stores(clients: &[(String, crate::config::Client)]) -> Vec<GlobalClient> {
+    let home = crate::doors::home();
+    clients
+        .iter()
+        .map(|(label, client)| {
+            let store = crate::config::client_store(label, client, home.as_deref());
+            let store = store.and_then(|store| canonical(&store));
+            (label.clone(), client.tool, store)
+        })
+        .collect()
+}
+
 /// The allow-list's verdict on a source and a target client.
-fn allowed(
+pub(crate) fn allowed(
     policy: &crate::config::AccountCopy,
     from: Option<String>,
     to: Option<String>,
