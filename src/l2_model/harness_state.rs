@@ -307,54 +307,91 @@ pub fn classify(capture: &str, tool: ToolKind) -> HarnessState {
 }
 
 /// The marker the tool itself draws while background work of the seat runs, as
-/// a refusal names it: Claude's `1 shell`, Codex's `1 background terminal
-/// running`. Ending the tool ends that work, so a proof before a stop asks here.
-/// [`classify`] does not: an idle seat with a shell still takes messages.
+/// a refusal names it: Claude's `1 shell` or `2 background tasks`, Codex's
+/// `1 background terminal running`. Ending the tool ends that work, so a proof
+/// before a stop asks here. [`classify`] does not: an idle seat with a shell
+/// still takes messages.
 ///
-/// One place per tool decides: Claude's mode row under the box, Codex's row
-/// directly over it. The same words anywhere else are the transcript or a draft.
+/// One place per tool decides: Claude's mode row under the box with the agent
+/// block below it, Codex's row directly over the box. The same words anywhere
+/// else are the transcript or a draft.
 #[must_use]
 pub(crate) fn background_work(capture: &str, tool: ToolKind) -> Option<String> {
     match tool.refresh_reads() {
-        RefreshReads::ModeRow => claude_shells(capture),
+        RefreshReads::ModeRow => claude_work(capture),
         RefreshReads::StatusLine => codex_terminals(capture),
         RefreshReads::None => None,
     }
 }
 
-/// The cell of Claude's mode row that counts its running shells.
-fn claude_shells(capture: &str) -> Option<String> {
-    claude_below(capture)?
-        .into_iter()
+/// What Claude draws under its box for running background work: the cell of its
+/// mode row that counts it, as drawn, or else the block that lists its agents.
+/// A lone agent has no count, and with the block selected the mode row is gone.
+fn claude_work(capture: &str) -> Option<String> {
+    let rows = claude_rows(capture);
+    // The cursor of a selected block is a `❯` too, but no border follows it.
+    let last = rows.iter().rposition(|row| claude_border(row.trim()))?;
+    let under = claude_under(&rows, claude_prompt(&rows[..last])?)?;
+    under
+        .iter()
         .filter(|row| row.starts_with(['⏵', '⏸']))
-        .find_map(claude_shell_cell)
+        .find_map(|row| claude_count_cell(row))
+        .or_else(|| claude_agents(&under).then_some("background agent"))
         .map(str::to_owned)
 }
 
-/// Only the last cell can be cut. In a narrow pane Claude can leave just
-/// the separator after the mode, even before the first digit fits.
-fn claude_shell_cell(row: &str) -> Option<&str> {
+/// Whether `under` holds the block Claude draws while an agent runs: a row for
+/// `main` and one per agent. The marks swap when the owner opens an agent's
+/// view, and the type of an agent is free text, so neither tells an agent. An
+/// ended agent leaves the block, and the block goes with the last one.
+fn claude_agents(under: &[&str]) -> bool {
+    let names: Vec<&str> = under
+        .iter()
+        .map(|row| row.strip_prefix('❯').map_or(*row, str::trim_start))
+        .filter_map(|row| row.strip_prefix("⏺ ").or_else(|| row.strip_prefix("◯ ")))
+        .collect();
+    names.len() > 1
+        && names
+            .iter()
+            .any(|name| name.split_whitespace().next() == Some("main"))
+}
+
+/// The cell after the mode that starts with a count, whatever it counts: no
+/// known hint starts with one, and an unknown word is work rather than a hint.
+/// In a narrow pane Claude cuts the last cell, and can leave just the separator
+/// after the mode, even before the first digit fits.
+fn claude_count_cell(row: &str) -> Option<&str> {
     let cut = row.strip_suffix(" ·");
-    let Some((before, last)) = cut.unwrap_or(row).rsplit_once(" · ") else {
+    let Some((_, cells)) = cut.unwrap_or(row).split_once(" · ") else {
         // After the key hint, the separator introduces another hint.
         return cut
             .filter(|mode| !mode.ends_with(" (shift+tab to cycle)"))
-            .map(|_| "shell cell cut");
+            .map(|_| "background count cut");
     };
-    if let Some(whole) = before
+    cells
         .split(" · ")
-        .find(|part| count_of(part).is_some_and(|rest| matches!(rest, "shell" | "shells")))
-    {
-        return Some(whole);
-    }
-    let suffix = last.trim_start_matches(|ch: char| ch.is_ascii_digit());
-    (suffix != last && " shells".starts_with(suffix)).then_some(last)
+        // Claude can draw a hint at the right edge, a gap after the last cell.
+        .map(|cell| cell.split_once("  ").map_or(cell, |(head, _)| head))
+        .find(|cell| {
+            let rest = cell.trim_start_matches(|ch: char| ch.is_ascii_digit());
+            rest != *cell && (rest.is_empty() || rest.starts_with(' '))
+        })
 }
 
 /// The non-blank rows under Claude's input box, trimmed, or `None` without one.
 pub(crate) fn claude_below(capture: &str) -> Option<Vec<&str>> {
     let rows = claude_rows(capture);
-    let prompt = rows.iter().rposition(|row| row.starts_with('❯'))?;
+    claude_under(&rows, claude_prompt(&rows)?)
+}
+
+/// The last row that starts with Claude's prompt sign.
+fn claude_prompt(rows: &[&str]) -> Option<usize> {
+    rows.iter().rposition(|row| row.starts_with('❯'))
+}
+
+/// The non-blank rows, trimmed, under the border that closes the box whose
+/// prompt is at `prompt`.
+fn claude_under<'a>(rows: &[&'a str], prompt: usize) -> Option<Vec<&'a str>> {
     let lower = rows[prompt..]
         .iter()
         .position(|row| claude_border(row.trim()))?;
