@@ -7273,6 +7273,80 @@ mod tests {
         }
     }
 
+    const COPYTITLE_ACCOUNT: &str = include_str!(
+        "../../tests/fixtures/claude-copy-session/claude-2.1.358-claude-to-p-80col.txt"
+    );
+    const COPYTITLE_ORG: &str = include_str!(
+        "../../tests/fixtures/claude-copy-session/copytitle-org-short-120-first-copy.txt"
+    );
+
+    fn copytitle_refuse(original: &str, changed: &str) {
+        assert!(
+            super::account_form(original, "claude").is_some(),
+            "{original}"
+        );
+        assert_ne!(original, changed);
+        assert!(
+            super::account_form(changed, "claude").is_none(),
+            "{changed}"
+        );
+    }
+
+    #[test]
+    fn copytitle_a_second_marker_below_the_account_login_is_no_login() {
+        // Copy echoes the entire joined cell, so equality alone cannot refuse it.
+        let address = "otherxxxxxxxxxxxxx@example.com";
+        let marked = COPYTITLE_ACCOUNT
+            .replace(address, &format!("{address} ❯ Change login"))
+            .replacen(" ❯ Change login", "\n  ❯ Change login", 1);
+        assert_eq!(marked.matches("❯ Change login").count(), 2);
+        assert!(marked.contains("\n  ❯ Change login\n"));
+        copytitle_refuse(COPYTITLE_ACCOUNT, &marked);
+    }
+
+    #[test]
+    fn copytitle_a_second_marker_inside_the_company_is_no_login() {
+        // Both Copy and the permanent choice echo the parenthesized name.
+        let marked = COPYTITLE_ORG
+            .replace("(Exampleorganizationna Corp)", "(Team ❯ Change login)")
+            .replacen(" ❯ Change login", "\n  ❯ Change login", 1);
+        assert_eq!(marked.matches("❯ Change login").count(), 3);
+        assert!(marked.contains("\n  ❯ Change login)\n"));
+        copytitle_refuse(COPYTITLE_ORG, &marked);
+    }
+
+    #[test]
+    fn copytitle_exit_stays_whole_on_the_account_question() {
+        copytitle_refuse(
+            COPYTITLE_ACCOUNT,
+            &COPYTITLE_ACCOUNT.replace("Exit Claude Code", "Exit\n    Claude Code"),
+        );
+    }
+
+    #[test]
+    fn copytitle_exit_stays_whole_on_the_organization_question() {
+        copytitle_refuse(
+            COPYTITLE_ORG,
+            &COPYTITLE_ORG.replace("Exit Claude Code", "Exit\n    Claude Code"),
+        );
+    }
+
+    #[test]
+    fn copytitle_change_login_stays_whole_on_the_account_question() {
+        copytitle_refuse(
+            COPYTITLE_ACCOUNT,
+            &COPYTITLE_ACCOUNT.replace("Change login", "Change\n    login"),
+        );
+    }
+
+    #[test]
+    fn copytitle_change_login_stays_whole_on_the_organization_question() {
+        copytitle_refuse(
+            COPYTITLE_ORG,
+            &COPYTITLE_ORG.replace("Change login", "Change\n    login"),
+        );
+    }
+
     #[test]
     fn copytitle_the_fourth_option_keeps_every_word_in_order_at_a_break() {
         let first = include_str!(
