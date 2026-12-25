@@ -59,7 +59,7 @@ pub(crate) struct Target {
 }
 
 /// A detached argv minted ONLY by [`argv`], [`auto_reseat_argv`],
-/// [`self_reseat_argv`] and [`auto_effort_argv`], so the detached process door cannot be handed an
+/// [`self_reseat_argv`], [`idle_argv`] and [`auto_effort_argv`], so the detached process door cannot be handed an
 /// arbitrary command line.
 pub struct CaptureArgv(Vec<String>);
 
@@ -156,6 +156,20 @@ pub(crate) fn auto_reseat_argv(
 /// The hidden verb of the orchestrator's requested move, owned here beside
 /// its one spelling; the shell's [`crate::cli::SELF_RESEAT`] names it.
 pub(crate) const SELF_RESEAT: &str = "_self-reseat";
+
+/// One detached observation to act on, never a command supplied by a seat.
+pub(crate) const ORCHESTRATOR_IDLE: &str = "_orchestrator-idle";
+
+pub(crate) fn idle_argv(dir: &Path, due: &crate::orchestrator::idle::Due) -> Option<CaptureArgv> {
+    Some(CaptureArgv(vec![
+        ORCHESTRATOR_IDLE.to_owned(),
+        dir.to_str()?.to_owned(),
+        due.step.word().to_owned(),
+        due.cause.word().to_owned(),
+        due.basis.clone(),
+        due.start.clone(),
+    ]))
+}
 
 /// The spelling of the orchestrator's requested move: `_self-reseat <dir>
 /// main <id>`, the leg the watchdog's claim starts.

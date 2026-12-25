@@ -2360,6 +2360,8 @@ fn sort_stopped_rows(rows: &mut [orchestrator::PickerStopped]) {
 /// that carries the order out, `None` for the phone.
 struct RestartResume {
     pane: Option<relay::PaneIdentity>,
+    /// The watching session and whether the main seat must start fresh.
+    automatic: Option<(String, bool)>,
     /// The state root and config the order stops in, which the start must use
     /// whatever this process's environment says; `None` reads both from it.
     paths: Option<(std::path::PathBuf, std::path::PathBuf)>,
@@ -2369,6 +2371,7 @@ impl RestartResume {
     fn from_seat(seat: relay::PaneIdentity) -> Self {
         Self {
             pane: Some(seat),
+            automatic: None,
             paths: None,
         }
     }
@@ -2431,10 +2434,19 @@ impl orchestrator::restart::Launcher for RestartResume {
             },
             time::Timestamp::now().epoch() + session_menu::CONFIRM_WINDOW_SECS,
         );
-        let who = session_launch::LaunchCaller::Restart {
-            pane: self.pane.clone(),
-            input: input.to_owned(),
-            retire,
+        let who = if let Some((watcher, fresh)) = &self.automatic {
+            session_launch::LaunchCaller::Automatic {
+                watcher: watcher.clone(),
+                fresh: *fresh,
+                input: input.to_owned(),
+                retire,
+            }
+        } else {
+            session_launch::LaunchCaller::Restart {
+                pane: self.pane.clone(),
+                input: input.to_owned(),
+                retire,
+            }
         };
         let (mut out, mut said) = (Vec::new(), Vec::new());
         let code = session_launch::run_expected(
@@ -6611,7 +6623,21 @@ pub fn run_with(
         cli::Request::ShimsRender { dir, tail } => doctor::shims_render(dir, tail, err)?,
         cli::Request::Install { tail } => install::run(tail, out, err)?,
         cli::Request::Autoupgrade { tail } => autoupgrade::run(tail),
-        cli::Request::OrchestratorIdle { tail } => orchestrator::idle::run(tail, err)?,
+        cli::Request::OrchestratorIdle { tail } => with_state_root(err, |root, err| {
+            let global = doors::config_file(shape::current(), root);
+            orchestrator::idle::run(
+                root,
+                &global,
+                settings_menu::role_holder,
+                tail,
+                |watcher, fresh| RestartResume {
+                    pane: None,
+                    automatic: Some((watcher.to_owned(), fresh)),
+                    paths: Some((root.to_path_buf(), global.clone())),
+                },
+                err,
+            )
+        })?,
         cli::Request::Run {
             dir,
             slot,
@@ -6734,6 +6760,7 @@ pub fn run_with(
                 settings_menu::role_holder,
                 std::sync::Arc::new(RestartResume {
                     pane: None,
+                    automatic: None,
                     paths: Some((paths.ae_home.clone(), paths.config.clone())),
                 }),
             ));

@@ -1258,7 +1258,17 @@ fn launch(
                         return Ok(EXIT_FAILED);
                     }
                 }
+                if let LaunchCaller::Automatic { input, .. } = caller.who
+                    && let Err(why) =
+                        crate::orchestrator::idle::still_wanted(&dir, env.global.as_deref(), input)
+                {
+                    writeln!(err, "Error: {why}. Nothing was resumed.")?;
+                    return Ok(EXIT_FAILED);
+                }
                 if let LaunchCaller::Restart {
+                    retire: Some(line), ..
+                }
+                | LaunchCaller::Automatic {
                     retire: Some(line), ..
                 } = caller.who
                     && let Err(why) = crate::run::retire_strict(&dir, line)
@@ -1692,6 +1702,15 @@ fn build(
         Ok(launching) => launching,
         Err(line) => return rollback_launch(shape, &dir, &server, &line, err),
     };
+    // Only the second automatic recovery forces a fresh main conversation.
+    // _run mints the id, exactly as on a resume without a recorded id.
+    if matches!(caller.who, LaunchCaller::Automatic { fresh: true, .. })
+        && let Some(main) = launching
+            .iter_mut()
+            .find(|row| row.slot == crate::watchdog::MAIN_SLOT)
+    {
+        PENDING.clone_into(&mut main.session_id);
+    }
     if shape.resuming
         && let Err(line) = restore_spawned(
             at,
@@ -1758,7 +1777,8 @@ fn build(
     drop(lifecycle);
 
     // Rollback is unreachable past this point.
-    let chat = open_views(at, env, shape, (&main_pane, starts), err)?;
+    let recover = matches!(caller.who, LaunchCaller::Automatic { .. });
+    let chat = open_views(at, env, shape, (&main_pane, starts), recover, err)?;
     watch_trust(at, shape, &launching, &pending, err);
     deliver_and_settle(at, shape, pending, err)?;
 
@@ -2327,6 +2347,7 @@ fn open_views(
     env: &Env,
     shape: &Session,
     (main_pane, starts): (&str, crate::watchdog_lifecycle::Starts),
+    recover: bool,
     err: &mut impl Write,
 ) -> io::Result<Option<String>> {
     // ---- the monitor panes ----
@@ -2336,8 +2357,16 @@ fn open_views(
     // panes cannot orphan.
     let events_pane = ensure_events_pane(at.server, &shape.name, at.dir);
     if let Some(anchor) = &events_pane {
-        start_watchdog_pane(shape, at.dir, at.server, anchor, env.no_autostart, err)?;
-    } else if !env.no_autostart && watchdog_enabled_for_session(at.dir) {
+        start_watchdog_pane(
+            shape,
+            at.dir,
+            at.server,
+            anchor,
+            env.no_autostart,
+            recover,
+            err,
+        )?;
+    } else if !env.no_autostart && (recover || watchdog_enabled_for_session(at.dir)) {
         writeln!(
             err,
             "ae: the monitor window of '{}' could not be opened, so it has no watchdog; run ae watchdog start {}.",
@@ -2858,6 +2887,7 @@ fn start_watchdog_pane(
     server: &ServerId,
     anchor: &str,
     no_autostart: bool,
+    recover: bool,
     err: &mut impl Write,
 ) -> io::Result<()> {
     if no_autostart {
@@ -2872,7 +2902,7 @@ fn start_watchdog_pane(
         }
         return Ok(());
     }
-    if !watchdog_enabled_for_session(dir) {
+    if !recover && !watchdog_enabled_for_session(dir) {
         // Nothing will measure this session, so the cell a health segment would
         // fill says that instead of staying blank — a blank one reads like a
         // bar still filling in. The attention seed is already on the session
