@@ -2007,13 +2007,20 @@ mod relay_reason_rows {
     }
 
     #[test]
-    fn a26_a_seat_without_a_current_context_stamp_is_other() {
-        let work = Work::new("a26", &meta(&["context.main="], ""));
-        starts(
-            &refused(&work, stamped),
-            Other,
-            "target seat main carries no current context stamp; ",
-        );
+    fn a26_a_context_row_of_any_shape_holds_no_admitted_relay() {
+        for (name, slot) in [("boss", "main"), ("peer", "worker.0")] {
+            for value in [None, Some(""), Some("0"), Some("bogus")] {
+                let key = format!("context.{slot}=");
+                let row = value.map_or_else(String::new, |value| format!("{key}{value}\n"));
+                let work = Work::new("a26", &meta(&[&key], &row));
+                let admitted = admit_relay_with(&work.console(), &pair(), name, || Ok(()), stamped);
+                assert!(
+                    admitted.is_ok(),
+                    "{name} with {row:?}: {:?}",
+                    admitted.err()
+                );
+            }
+        }
     }
 
     #[test]

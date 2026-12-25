@@ -2,7 +2,7 @@
 
 use super::{
     ATTEMPT, Rig, Upgrade, context_recording_tool, events, meta, read, recorded_context, rig,
-    stamp_config, stamp_launch, words,
+    stamp, stamp_config, stamp_launch, words,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -123,7 +123,7 @@ fn repair_line(said: &str) -> &str {
 }
 
 #[test]
-fn edited_stale_overlay_is_preserved_and_upgrade_and_relay_share_the_repair() {
+fn edited_stale_overlay_is_preserved_by_upgrade_and_still_relays() {
     let r = rig("ocedited");
     let u = Upgrade::new(&r);
     let edited = SEPTEMBER.replace("You are the ae orchestrator:", "Owner's local prompt:");
@@ -146,49 +146,16 @@ fn edited_stale_overlay_is_preserved_and_upgrade_and_relay_share_the_repair() {
 
     let relay_path = r.world.root.join("orchestrator.config");
     fs::write(&relay_path, &edited).expect("same edited overlay for dispatcher");
-    let claims = || {
-        events(&r.caller.dir)
-            .iter()
-            .filter(|event| event.action == ATTEMPT)
-            .count()
-    };
-    let before = claims();
+    stamp(&r, "1");
     let out = r.relay("Fixture owner words.");
-    let refused = words(&out);
-    assert_ne!(out.0, Some(0), "{refused}");
-    assert!(out.1.is_empty(), "unexpected relay receipt: {refused}");
-    assert_eq!(claims(), before, "the refusal must precede a claim");
+    assert_eq!(out.0, Some(0), "{}", words(&out));
+    assert_eq!(r.asks().len(), 1, "the relay opens its one request");
     assert!(
-        r.asks().is_empty(),
-        "the refusal must not open a target request"
+        !words(&out).contains("seat prompt"),
+        "the overlay is the upgrade's news, not the relay's: {}",
+        words(&out)
     );
-    let relay_line = repair_line(&refused)
-        .strip_suffix(". Nothing was sent.")
-        .expect("standard relay refusal suffix");
-    let normalized = relay_line.replace(
-        r.world.root.to_str().expect("relay fixture root"),
-        u.state().to_str().expect("upgrade fixture root"),
-    );
-    let matching: String = upgrade_line
-        .chars()
-        .rev()
-        .zip(normalized.chars().rev())
-        .take_while(|(left, right)| left == right)
-        .map(|(ch, _)| ch)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    let saved = saved.to_str().expect("backup path");
-    assert!(
-        matching
-            .replace(saved, "")
-            .contains(path.to_str().expect("overlay path"))
-            && matching.contains(saved)
-            && matching.contains("ae stop orchestrator")
-            && matching.contains("ae orchestrator"),
-        "upgrade and relay must print the same complete repair: {upgrade_line}\n{normalized}",
-    );
+    assert_eq!(read(&relay_path), edited);
 }
 
 #[test]
@@ -366,14 +333,15 @@ fn drop_context(path: &Path, slots: &[&str]) {
     fs::write(path, stale).expect("model a pre-context launch");
 }
 
+/// Whatever the pane of the fixture tool then does with the delivery, neither
+/// lead seat is refused before the claim for the context row it lacks.
 #[test]
-fn relay_names_stop_resume_for_claude_and_fresh_conversation_for_muse() {
+fn a_relay_claims_both_lead_seats_that_lack_a_context_row() {
     let r = rig("ocroutes");
     let _ = stamp_config(&r, ["claude", "muse"]);
     stamp_launch(&r, &["orchcfg-target", "--no-attach"]);
     let dir = r.world.root.join("sessions/orchcfg-target");
     drop_context(&dir.join("meta"), &["main", "worker.0"]);
-    let before = events(&dir);
     for (seat, slot) in [("lead", "main"), ("colead", "worker.0")] {
         let target = format!("orchcfg-target:{seat}");
         let out = r.run(&[
@@ -384,33 +352,15 @@ fn relay_names_stop_resume_for_claude_and_fresh_conversation_for_muse() {
             "Fixture task.",
         ]);
         let said = words(&out);
-        assert_ne!(out.0, Some(0), "{said}");
+        assert!(!said.contains("context stamp"), "{seat}: {said}");
+        let id = out.1.lines().next().unwrap_or_default();
         assert!(
-            said.contains(&format!(
-                "target seat {slot} carries no current context stamp"
-            )),
-            "{said}"
-        );
-        if seat == "lead" {
-            assert!(
-                said.contains("ae stop orchcfg-target") && said.contains("ae orchcfg-target"),
-                "{said}"
-            );
-            assert!(
-                !said.contains("relaunch the target seat with a fresh conversation"),
-                "Claude resume keeps the conversation: {said}"
-            );
-        } else {
-            assert!(said.contains("fresh conversation"), "{said}");
-            assert!(
-                !said.contains("ae stop orchcfg-target"),
-                "Muse exact resume cannot restamp: {said}"
-            );
-        }
-        assert_eq!(
-            events(&dir),
-            before,
-            "the refusal must leave the target unchanged"
+            events(&r.caller.dir).iter().any(|event| {
+                event.action == ATTEMPT
+                    && event.reference.as_deref() == Some(id)
+                    && event.target_slot.value() == Some(slot)
+            }),
+            "{seat} was refused before its claim: {said}"
         );
     }
 }

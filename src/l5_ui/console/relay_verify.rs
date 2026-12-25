@@ -643,12 +643,32 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        FORCE_MAX, FORCE_SECS, Next, candidates, hold, in_force, opening_step, owner_answers,
-        owner_section, prove, run, scan, settled,
+        FORCE_MAX, FORCE_SECS, Next, candidates, hold, in_force, owner_answers, owner_section,
+        prove, run, scan, settled,
     };
     use crate::relay::{OwnerAsk, parse, sections};
     use crate::seatpack::{OwnerAnswer, OwnerAnswers};
     use crate::time::Timestamp;
+
+    /// The TASK line ae writes, and the one every earlier release wrote.
+    const NEW_TASK: &str = "TASK (orchestrator's statement):";
+    const OLD_TASK: &str = "TASK (orchestrator's statement; no human authority):";
+
+    /// What no line of a read-only lookup says: that somebody sends, asks for,
+    /// binds or approves the owner's instruction once more.
+    fn asks_nobody_to_repeat(line: &str) {
+        for repeat in [
+            "ask the owner",
+            "asks the owner",
+            "send the words",
+            "the owner's stored ask",
+            "--owner-input",
+            "again",
+            "approve",
+        ] {
+            assert!(!line.contains(repeat), "{repeat:?} in {line}");
+        }
+    }
 
     /// The bound owner section ae renders for `text`, as one relay carries it.
     fn rendered(text: &str, said: &str) -> String {
@@ -685,7 +705,8 @@ mod tests {
             "\n\n",
             "a\n\r\nb\r",
             "> quoted",
-            "TASK (orchestrator's statement; no human authority):",
+            NEW_TASK,
+            OLD_TASK,
         ] {
             let (id, time, words) = owner_section(&rendered(text, said))
                 .unwrap_or_else(|why| panic!("{text:?} read back as {why}"));
@@ -693,6 +714,31 @@ mod tests {
             assert_eq!(time, said);
             assert_eq!(words, text, "the quoted words are the stored words");
         }
+    }
+
+    #[test]
+    fn an_owner_section_of_this_and_of_an_earlier_release_reads_the_same() {
+        let head = "OWNER'S WORDS (owner input ae-20261119T120000Z-0000abcd, stored by ae; said 2026-11-19T10:15:23Z):";
+        let read = |task: &str| owner_section(&format!("{head}\n> a\n> b\n{task}\ngo"));
+        let want = Ok((
+            "ae-20261119T120000Z-0000abcd".to_owned(),
+            "2026-11-19T10:15:23Z".to_owned(),
+            "a\nb".to_owned(),
+        ));
+        assert_eq!(read(NEW_TASK), want);
+        assert_eq!(read(OLD_TASK), want);
+        for other in [
+            "TASK:",
+            "TASK (orchestrator's statement; owner approved):",
+            "TASK (orchestrator's statement): go",
+            "task (orchestrator's statement):",
+        ] {
+            assert!(read(other).is_err(), "{other:?}");
+        }
+        assert!(
+            rendered("a", "2026-11-19T10:15:23Z").contains(&format!("\n{NEW_TASK}\n")),
+            "ae writes the new line"
+        );
     }
 
     #[test]
@@ -734,12 +780,13 @@ mod tests {
             assert!(!step.contains(hostile), "{step}");
         }
         assert!(Next::Status.step("").contains("malformed"));
+        asks_nobody_to_repeat(&Next::Status.step(valid));
     }
 
     /// A session whose meta names no usable `session_id` refuses on one
-    /// reason line that tells the owner which row to check before a retry.
+    /// reason line that names the row to check, and asks nobody to repeat.
     #[test]
-    fn a_session_without_an_id_tells_the_owner_which_row_to_check() {
+    fn a_session_without_an_id_names_the_row_to_check() {
         let dir = Path::new("/nonexistent/ae-relay-verify-no-session");
         let mut out = Vec::new();
         let code = run(dir, "ae-20261119T120000Z-0000abcd", &mut out).expect("write");
@@ -755,7 +802,7 @@ mod tests {
         );
         assert!(reason.contains("meta file"), "{reason}");
         assert!(reason.contains("exactly one session_id row"), "{reason}");
-        assert!(reason.contains("verify again"), "{reason}");
+        asks_nobody_to_repeat(reason);
     }
 
     /// The instant every owner-answer fixture is judged against.
@@ -992,58 +1039,5 @@ mod tests {
         let shown = refusal.to_string();
         assert_eq!(shown, reason, "the restart path quotes the reason alone");
         assert!(!shown.contains(step), "{shown}");
-    }
-
-    /// One journal record for request `reference`, with a relay origin when
-    /// `relayed`.
-    fn record(action: &str, reference: &str, relayed: bool) -> crate::events::Event {
-        let origin = if relayed {
-            r#","relay_origin":"00000000-0000-4000-8000-000000000001","relay_mode":"bound""#
-        } else {
-            ""
-        };
-        crate::events::Event::parse_line(&format!(
-            r#"{{"ts":"2023-11-14T23:00:00Z","actor":"console:local","action":"{action}","target":"lead","ref":"{reference}"{origin}}}"#
-        ))
-        .expect("fixture record")
-    }
-
-    /// A refusal before the relay checks sends the orchestrator to relay again
-    /// only when a record of that same request still carries a relay origin.
-    /// A plain chat ask, or another request's relay, keeps the bind step.
-    #[test]
-    fn only_a_relay_record_of_the_same_request_makes_a_broken_opening_a_relay_again() {
-        let id = "ae-20261119T120000Z-0000abcd";
-        let other = "ae-20261119T120000Z-0000beef";
-        for (events, next, why) in [
-            (
-                vec![record("ask", id, true)],
-                Next::Again,
-                "its own relay opening",
-            ),
-            (
-                vec![record("reply", id, true)],
-                Next::Again,
-                "a relay record of it",
-            ),
-            (
-                vec![record("ask", id, false)],
-                Next::Bind,
-                "a plain chat ask",
-            ),
-            (
-                vec![record("ask", id, false), record("ask", other, true)],
-                Next::Bind,
-                "another request's relay",
-            ),
-            (
-                vec![record("ask", other, true)],
-                Next::Bind,
-                "no record of it",
-            ),
-            (Vec::new(), Next::Bind, "an empty journal"),
-        ] {
-            assert_eq!(opening_step(&events, id), next, "{why}");
-        }
     }
 }

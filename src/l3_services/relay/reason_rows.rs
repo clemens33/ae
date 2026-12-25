@@ -431,17 +431,22 @@ fn p18_a_caller_without_a_session_id_is_caller() {
     );
 }
 
+/// `prepare` admits `parsed` under `grant`: every proof before the claim holds.
+fn admits(grant: &Grant, parsed: &Parsed, why: &str) {
+    if let Err(reason) = prepare(grant, parsed, Timestamp::now(), 7) {
+        panic!("{why}: {reason:?}");
+    }
+}
+
 #[test]
-fn p19_a_stale_seat_prompt_is_other() {
-    let root = Root::new("p19");
-    let grant = root.orchestrator();
-    root.work(&[], "");
-    fs::write(root.0.join("orchestrator.config"), "[ae]\nx=1\n").expect("a seat file");
-    starts(
-        &refused(&grant, &parsed("work:boss")),
-        Other,
-        "the seat prompt in ",
-    );
+fn p19_a_seat_prompt_of_any_age_holds_no_relay() {
+    for (tag, file) in [("p19a", "[ae]\nx=1\n"), ("p19b", ""), ("p19c", "[prompt")] {
+        let root = Root::new(tag);
+        let grant = root.orchestrator();
+        root.work(&[], "");
+        fs::write(root.0.join("orchestrator.config"), file).expect("a seat file");
+        admits(&grant, &parsed("work:boss"), file);
+    }
 }
 
 /// What `prepare` refuses for target `raw` with the target meta `work`.
@@ -564,12 +569,17 @@ fn p31_a_seat_outside_the_lead_pair_is_target_missing() {
 }
 
 #[test]
-fn p32_a_seat_without_a_current_context_stamp_is_other() {
-    starts(
-        &targeted("p32", Some((&["context.main="], "")), "work:boss"),
-        Other,
-        "target seat main carries no current context stamp; ",
-    );
+fn p32_a_context_row_of_any_shape_holds_no_relay() {
+    for (seat, slot) in [("work:boss", "main"), ("work:peer", "worker.0")] {
+        for value in [None, Some(""), Some("0"), Some("bogus"), Some("4294967296")] {
+            let root = Root::new("p32");
+            let grant = root.orchestrator();
+            let key = format!("context.{slot}=");
+            let row = value.map_or_else(String::new, |value| format!("{key}{value}\n"));
+            root.work(&[&key], &row);
+            admits(&grant, &parsed(seat), &format!("{seat} with {row:?}"));
+        }
+    }
 }
 
 #[test]
