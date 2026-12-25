@@ -20,7 +20,7 @@ fn the_real_main_runs_beside_a_thread_that_prints() {
         return;
     }
     let worker = std::thread::spawn(|| {
-        let until = Instant::now() + Duration::from_secs(60);
+        let until = Instant::now() + Duration::from_mins(1);
         while !Path::new("go").exists() {
             if Instant::now() >= until {
                 return;
