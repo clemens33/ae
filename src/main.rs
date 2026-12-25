@@ -26,3 +26,7 @@ fn main() -> ExitCode {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/it/restartlock_main.rs"]
+mod restartlock_main;
