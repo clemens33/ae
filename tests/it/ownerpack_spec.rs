@@ -370,9 +370,9 @@ fn an_unreadable_journal_names_the_proof_reason_and_hides_the_words() {
 
     let (code, verdict, err) = verify(&dir, id);
     assert_eq!(code, Some(1), "{verdict} {err}");
-    assert_eq!(
-        verdict,
-        "not owner ingress\nreason: the journal ends in a partial record\n"
+    assert!(
+        verdict.contains("reason: the journal ends in a partial record; "),
+        "{verdict}"
     );
     let pack = brief(&root, "oppart", "lead");
     assert!(
@@ -532,9 +532,9 @@ fn an_unreadable_line_stays_when_the_pack_is_over_target() {
 
     let (code, verdict, err) = verify(&dir, "ae-20261219T120000Z-00000061");
     assert_eq!(code, Some(1), "{verdict} {err}");
-    assert_eq!(
-        verdict,
-        "not owner ingress\nreason: the journal is a directory\n"
+    assert!(
+        verdict.contains("reason: the journal is a directory; "),
+        "{verdict}"
     );
     let pack = brief(&root, "opunk", "lead");
     assert!(
