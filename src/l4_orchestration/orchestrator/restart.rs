@@ -370,6 +370,23 @@ pub(crate) fn standing_limit(capture: &str, agent_bin: &str) -> bool {
         || watchdog::limit_standing(capture, agent_bin) == watchdog::LimitStanding::Stands
 }
 
+/// The first input row and the closing rule of Claude's drawn box. A wrapped
+/// draft can quote a rule and a mode row. Only the rows below the last rule
+/// belong to the footer.
+pub(super) fn claude_box(rows: &[&str]) -> Option<(usize, usize)> {
+    let lower = rows.iter().rposition(|row| {
+        harness_state::claude_border(row.trim())
+            || harness_state::claude_scroll_border(row.trim(), '↓')
+    })?;
+    let upper = rows[..lower].iter().rposition(|row| {
+        harness_state::claude_border(row.trim_end())
+            || harness_state::claude_scroll_border(row.trim_end(), '↑')
+    })?;
+    (rows[upper + 1].starts_with('❯')
+        || harness_state::claude_scroll_border(rows[upper].trim_end(), '↑'))
+    .then_some((upper + 1, lower))
+}
+
 /// A queued message or draft can hide the empty prompt that the ordinary
 /// frame reader needs. Only the tool's own rows outside the box count.
 pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
@@ -380,25 +397,9 @@ pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
     match tool {
         ToolKind::Claude => {
             let rows = harness_state::claude_rows(capture);
-            // A wrapped draft can quote a rule and a mode row. Only the
-            // rows below the last rule belong to the footer.
-            let Some(lower) = rows.iter().rposition(|row| {
-                harness_state::claude_border(row.trim())
-                    || harness_state::claude_scroll_border(row.trim(), '↓')
-            }) else {
+            let Some((_, lower)) = claude_box(&rows) else {
                 return false;
             };
-            let Some(upper) = rows[..lower].iter().rposition(|row| {
-                harness_state::claude_border(row.trim_end())
-                    || harness_state::claude_scroll_border(row.trim_end(), '↑')
-            }) else {
-                return false;
-            };
-            if !rows[upper + 1].starts_with('❯')
-                && !harness_state::claude_scroll_border(rows[upper].trim_end(), '↑')
-            {
-                return false;
-            }
             rows[lower + 1..].iter().any(|row| {
                 row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt")
             })

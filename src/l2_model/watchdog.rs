@@ -2161,7 +2161,7 @@ fn wrapped_option(options: &[&str], at: usize, menu: &Menu) -> bool {
 }
 
 /// Whether a trimmed row opens a numbered option, selected or not.
-fn numbered(row: &str, selected: char) -> bool {
+pub(crate) fn numbered(row: &str, selected: char) -> bool {
     let row = row.strip_prefix(selected).unwrap_or(row).trim_start();
     let rest = row.trim_start_matches(|ch: char| ch.is_ascii_digit());
     rest.len() < row.len() && rest.starts_with(". ")
