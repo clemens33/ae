@@ -1208,43 +1208,68 @@ the global config. An invalid value also disables it and `ae doctor` names
 the value. A watchdog started with `AE_NO_AUTOSTART=1` skips the check.
 
 Any event the main seat writes, including a memo or state, proves life.
-After 165 silent minutes ae asks once for a one-line answer with the
+After 165 silent minutes ae asks for a one-line answer with the
 `state` helper. Unanswered work brings that question after 30 minutes.
-Even if the question cannot reach the pane, the journal records it.
-Each watchdog waits 15 awake minutes from its own first sight of that
-record. A different start or main pane gets a full grace period.
+The journal records the question and its delivery result separately.
+Each watchdog waits 15 awake minutes from when it first sees proof of
+delivery. If ae cannot confirm delivery, it retries. If delivery keeps
+failing for the same reason, ae waits for 180 observed awake minutes of
+silence before a restart. When the obstacle clears, ae asks again.
 
 If silence continues, ae restarts the whole session and tries to resume
 the recorded conversation. Recovery starts the orchestrator's own watchdog
 even if the session normally starts without one. **This ends any running
 turn and discards an unsent draft.** If the seat remains silent for
-another ten minutes or ae could not resume it, ae asks again.
-After the next grace period ae forces a **new conversation** and tells
-the owner which conversation it left on disk.
+another ten minutes, ae asks again. Silence alone does not make ae
+abandon a conversation.
 
 A blocked start or move with no sign of life, a dead pane or a tool that
-dropped to a shell gets 15 awake minutes without a question. A second
-blocked start goes straight to a fresh conversation. Only a usage limit
-that still stands holds a restart. The hold ends when the limit disappears
+dropped to a shell gets 15 awake minutes without a question. If two
+consecutive starts resume the same conversation and both block or die
+before the seat writes anything, ae starts a **new conversation**.
+A frozen turn does not count as a blocked start for this decision.
+If ae proves that a required conversation is missing, it leaves the
+live seat alone for another 15 awake minutes. It must prove the same
+loss again before it can start a new conversation. Without a strict
+resume requirement, a proven missing conversation permits a fresh start
+on the first repair. The notice names the old id.
+
+If the tool uses the recorded id without a store check, ae tries that id.
+If the store is unreadable or the profile now runs a different tool,
+ae leaves the live seat alone and tells the owner once.
+
+A usage limit holds a restart until the limit disappears
 or its reset time passes. When the tool gives just a clock time, ae uses
 its next occurrence after the latest of the seat start, the last sign of
 life and the oldest unanswered request. If ae cannot read the reset time,
 the hold ends five hours after that same point.
 
 A running turn whose display changes protects the seat for up to 180
-silent minutes, even with a queued message or draft. The Codex service
-wait gets the same protection while its menu stays still. An idle draft
-follows the normal question and grace period. A numbered choice such as
+observed awake minutes, even with a queued message or draft. Visible
+background work and the Codex service wait get the same protection
+even beside a frozen turn. Each watchdog starts the clock at
+zero and resets it at every start, pane change or sign of life.
+An idle draft follows the normal question path. A numbered choice such as
 `❯ 1. Resume` counts as a dialog even when a draft starts that way.
 After two automatic restarts, ae restarts a running session at most once
 every three hours until the main seat writes again or someone starts it manually.
+
+Before a stop, ae checks the session, journal and pane again. A new
+turn or a change in background activity cancels the stop. During the
+first 180 awake minutes, a change to a frozen turn also cancels it.
+An unreadable pane resets the wait. After 30 awake minutes the watchdog
+records the problem.
+A missing or damaged journal, no matching session start or a timestamp
+in the future also suspends recovery. The watching session records each
+problem once as `orchestrator-check-skipped`.
 
 If the session disappears, ae starts it after 15 awake minutes of observed
 absence. This also repairs a restart that stopped the session and failed
 to start it. A successful crash repair does not count toward the two
 restarts. If a required conversation cannot resume, the next repair starts
-a new conversation and names the old one. An explicit stop or end keeps
-the session down. After a repair, ae waits at least ten minutes before
+a new conversation and names the old one. ae does not delete the old
+conversation. An explicit stop or end keeps the session down.
+After a repair, ae waits at least ten minutes before
 asking a health question. Repeated crashes still get repaired every time.
 The owner gets at most one crash notice per three hours. A forced change
 of conversation always gets a notice.

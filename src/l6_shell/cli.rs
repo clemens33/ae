@@ -898,7 +898,7 @@ pub enum Request {
         tail: Vec<String>,
     },
     /// `_orchestrator-idle <watching session dir> <step> <cause> <basis> <start>
-    /// <frame> <state> <awake-secs>`.
+    /// <frame> <state> <awake-secs> [<main-rows-and-starts>]`.
     OrchestratorIdle {
         /// The whole tail, validated by [`crate::orchestrator::idle::run`].
         tail: Vec<String>,

@@ -160,7 +160,13 @@ pub(crate) const SELF_RESEAT: &str = "_self-reseat";
 /// One detached observation to act on, never a command supplied by a seat.
 pub(crate) const ORCHESTRATOR_IDLE: &str = "_orchestrator-idle";
 
-pub(crate) fn idle_argv(dir: &Path, due: &crate::orchestrator::idle::Due) -> Option<CaptureArgv> {
+pub(crate) fn idle_argv(
+    dir: &Path,
+    due: &crate::orchestrator::idle::Due,
+    state: &str,
+    awake_secs: u64,
+    marks: usize,
+) -> Option<CaptureArgv> {
     Some(CaptureArgv(vec![
         ORCHESTRATOR_IDLE.to_owned(),
         dir.to_str()?.to_owned(),
@@ -169,8 +175,9 @@ pub(crate) fn idle_argv(dir: &Path, due: &crate::orchestrator::idle::Due) -> Opt
         due.basis.clone(),
         due.start.clone(),
         due.frame.clone(),
-        "-".to_owned(),
-        "0".to_owned(),
+        state.to_owned(),
+        awake_secs.to_string(),
+        marks.to_string(),
     ]))
 }
 

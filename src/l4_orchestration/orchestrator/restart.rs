@@ -151,10 +151,18 @@ pub(super) struct Target {
     pub(super) live: Option<SessionStamp>,
 }
 
+/// A lost strict id permits a later retry. An uncertain resume never does.
+enum ResumeFailure {
+    Lost(String),
+    Unproven,
+}
+
 /// One result row. A refusal before a peer's stop needs no owner alert.
 struct ResultRow {
     reply: Restarted,
     outcome: String,
+    /// The proven resume, or the strict id a refused start could not resume.
+    conversation: String,
     tell: bool,
 }
 
@@ -163,6 +171,7 @@ impl ResultRow {
         Self {
             reply: Restarted { done: false, text },
             outcome: String::new(),
+            conversation: String::new(),
             tell,
         }
     }
@@ -622,6 +631,10 @@ impl Target {
                     &reference,
                     &summary,
                     outcome,
+                    match order.source {
+                        Source::Watchdog(leg) => leg.cause(),
+                        _ => "",
+                    },
                 );
                 if separate {
                     row.insert(0, '\n');
@@ -642,6 +655,7 @@ impl Target {
         let ResultRow {
             mut reply,
             outcome,
+            conversation,
             tell,
         } = self.act(root, launcher, order, &reference);
         let store = store::open(&self.dir);
@@ -656,6 +670,7 @@ impl Target {
             &reference,
             &summary,
             &outcome,
+            &conversation,
         );
         let quiet = matches!(order.source, Source::Watchdog(leg) if leg.quiet && !leg.fresh());
         if tell && !quiet {
@@ -755,21 +770,29 @@ impl Target {
         source: Source<'_>,
         live: bool,
         other: Option<&str>,
-        no_resume: &mut bool,
+        no_resume: &mut Option<String>,
     ) -> Result<crate::run::RestartPlan, String> {
         let mut plan = crate::run::prepare_restart(&self.dir)?;
         if let Source::Watchdog(leg) = source {
             if leg.fresh() {
+                leg.authorize_new(&plan, other)?;
                 return Ok(plan);
             }
             // The watchdog proves the fault under the stop locks. It first
             // tries to keep a known conversation, without any peer flags.
             let recorded =
                 !plan.conversation.is_empty() && plan.conversation != crate::launch::PENDING;
+            // Without a strict line, the launcher can use its normal choice
+            // for a proven miss or a tool that takes the recorded id as is.
+            if plan.strict.is_none() && other.is_none() && (plan.lost || plan.unprobed) {
+                return Ok(plan);
+            }
             if (recorded || plan.strict.is_some())
                 && let Some(loss) = conversation_loss(&plan, live, other)
             {
-                *no_resume = true;
+                if (!live || plan.lost) && plan.strict.is_some() && other.is_none() {
+                    *no_resume = Some(plan.conversation);
+                }
                 return Err(loss);
             }
         } else if let Source::Peer {
@@ -826,7 +849,7 @@ impl Target {
         root: &Path,
         order: &Order<'_>,
         reference: &str,
-        no_resume: &mut bool,
+        refusal: &mut Option<ResumeFailure>,
     ) -> Result<(crate::run::RestartPlan, Option<String>), bound::Unstopped> {
         let owner = matches!(order.source, Source::Owner { .. });
         let mut prepared = None;
@@ -844,7 +867,7 @@ impl Target {
                 (reference, reason),
                 owner,
                 |hold, other| {
-                    let mut gap = false;
+                    let mut gap = None;
                     let plan = self.prepare(order.source, true, other.as_deref(), &mut gap);
                     if !owner {
                         // A late tool can restore the three-minute protection.
@@ -853,8 +876,11 @@ impl Target {
                     }
                     if let Source::Watchdog(leg) = order.source {
                         leg.verify(self, &hold.read(), Some(reference))?;
+                        if plan.is_err() {
+                            *refusal =
+                                Some(gap.map_or(ResumeFailure::Unproven, ResumeFailure::Lost));
+                        }
                     }
-                    *no_resume = gap;
                     prepared = Some((plan?, other));
                     Ok(())
                 },
@@ -863,7 +889,10 @@ impl Target {
         if let Some(ready) = prepared {
             return Ok(ready);
         }
-        self.prepare(order.source, false, None, no_resume)
+        let mut gap = None;
+        let ready = self.prepare(order.source, false, None, &mut gap);
+        *refusal = gap.map(ResumeFailure::Lost);
+        ready
             .map(|plan| (plan, None))
             .map_err(bound::Unstopped::Refused)
     }
@@ -876,16 +905,23 @@ impl Target {
         reference: &str,
     ) -> ResultRow {
         let owner = matches!(order.source, Source::Owner { .. });
-        let mut no_resume = false;
+        let mut no_resume = None;
         let (plan, other) = match self.stop(root, order, reference, &mut no_resume) {
             Ok(ready) => ready,
             Err(bound::Unstopped::Refused(why)) => {
                 let mut row = ResultRow::failed(format!("ae: restart REFUSED — {why}."), owner);
-                if no_resume && matches!(order.source, Source::Watchdog(_)) {
-                    idle::NO_RESUME.clone_into(&mut row.outcome);
-                    // For a crash, reserve the one notice for the next
-                    // start, which reports the conversation it gave up.
-                    row.tell = self.live.is_some();
+                match no_resume {
+                    Some(ResumeFailure::Lost(id)) => {
+                        idle::NO_RESUME.clone_into(&mut row.outcome);
+                        row.conversation = id;
+                        // The next successful crash repair names the old id.
+                        row.tell = self.live.is_some();
+                    }
+                    Some(ResumeFailure::Unproven) => {
+                        "resume-unproven".clone_into(&mut row.outcome);
+                        row.tell = self.first_notice(&row.outcome);
+                    }
+                    None => {}
                 }
                 return row;
             }
@@ -921,7 +957,16 @@ impl Target {
         let attempt = launcher.start(&self.name, &self.uuid, reference, plan.strict);
         let mut result = self.finish(order.source, reference, attempt, &plan.conversation);
         if self.live.is_some() {
-            if !owner {
+            if let Source::Watchdog(leg) = order.source {
+                if !result.reply.done && crate::launch::id_probeable(&plan.conversation) {
+                    let _ = write!(
+                        result.reply.text,
+                        " Previous conversation: {}.",
+                        plan.conversation
+                    );
+                }
+                result.reply.text.push_str(leg.loss());
+            } else if !owner {
                 result
                     .reply
                     .text
@@ -963,9 +1008,14 @@ impl Target {
             text.push_str(" A new conversation started.");
         } else if matches!(choice.start, Start::New | Start::Lost(_)) {
             let _ = write!(text, " A new conversation started instead of {old}.");
+            if matches!(source, Source::Watchdog(_)) {
+                text.push_str(" ae did not delete the old conversation. You can resume it later if it is available.");
+            }
             tell = true;
         } else if choice.start == Start::Unproven || choice.id != old {
             let _ = write!(text, " ae cannot confirm that conversation {old} resumed.");
+        } else if matches!(source, Source::Watchdog(_)) {
+            let _ = write!(text, " ae resumed conversation {old}.");
         }
         let outcome = if self.live.is_some() && peer {
             "restarted"
@@ -975,8 +1025,30 @@ impl Target {
         ResultRow {
             reply: Restarted { done: true, text },
             outcome: outcome.to_owned(),
+            conversation: if matches!(choice.start, Start::Resumed | Start::Unproven) {
+                choice.id.clone()
+            } else {
+                String::new()
+            },
             tell,
         }
+    }
+
+    /// The claim remains exclusive until the result and notice are written.
+    fn first_notice(&self, outcome: &str) -> bool {
+        let Some(stamp) = &self.live else {
+            return false;
+        };
+        let prefix = claim_prefix(stamp);
+        !self.rows().iter().any(|row| {
+            row.action == RESULT_ACTION
+                && row.actor == idle::ACTOR
+                && row.outcome.as_deref() == Some(outcome)
+                && row
+                    .reference
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with(&prefix))
+        })
     }
 
     /// A vendor question can give a nonzero launch status even though the
@@ -1035,6 +1107,7 @@ impl Target {
         ResultRow {
             reply: Restarted { done: false, text: "ae: restart FAILED — the session stands without a running tool that ae can verify. Any lead can retry at once with ae orchestrator --restart --reason <why>.".to_owned() },
             outcome: format!("no-tool:{}", claim_prefix(&stamp)),
+            conversation: String::new(),
             tell: true,
         }
     }

@@ -4,6 +4,13 @@
 not only a binary swap, and the reasoning behind that is here rather than in
 [AGENTS.md](../AGENTS.md), which carries the rule and not the argument.
 
+## Automatic orchestrator recovery
+
+By default, the watchdog of another session can now restart a silent or
+stuck orchestrator and start one that crashed. A restart can interrupt
+work and discard unsent text. To disable [automatic recovery](reference/commands.md#automatic-orchestrator-recovery),
+set `auto_restart_orchestrator = off` under `[workspace]` in the global config.
+
 ## Automatic moves after an upgrade
 
 If your global config omits `auto_reseat`, the watchdog can now move the

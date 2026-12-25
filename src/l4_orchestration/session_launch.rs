@@ -1259,8 +1259,12 @@ fn launch(
                     }
                 }
                 if let LaunchCaller::Automatic { input, .. } = caller.who
-                    && let Err(why) =
-                        crate::orchestrator::idle::still_wanted(&dir, env.global.as_deref(), input)
+                    && let Err(why) = crate::orchestrator::idle::still_wanted(
+                        &dir,
+                        env.global.as_deref(),
+                        uuid,
+                        input,
+                    )
                 {
                     writeln!(err, "Error: {why}. Nothing was resumed.")?;
                     return Ok(EXIT_FAILED);
@@ -1702,7 +1706,7 @@ fn build(
         Ok(launching) => launching,
         Err(line) => return rollback_launch(shape, &dir, &server, &line, err),
     };
-    // Only the second automatic recovery forces a fresh main conversation.
+    // The automatic recovery proved it cannot keep the main conversation.
     // _run mints the id, exactly as on a resume without a recorded id.
     if matches!(caller.who, LaunchCaller::Automatic { fresh: true, .. })
         && let Some(main) = launching

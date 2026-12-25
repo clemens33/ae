@@ -731,8 +731,10 @@ impl Seen {
         reference: &str,
         summary: &str,
         outcome: &str,
+        reason: &str,
     ) -> String {
-        Bound::new(name, uuid, self.provenance.clone()).row(action, reference, summary, outcome)
+        Bound::new(name, uuid, self.provenance.clone())
+            .row_with_reason(action, reference, summary, outcome, reason)
     }
 }
 
@@ -921,6 +923,17 @@ impl<'a> Bound<'a> {
 
     /// [`Bound::event_line`] naming `reference`.
     fn row(&self, action: &str, reference: &str, summary: &str, outcome: &str) -> String {
+        self.row_with_reason(action, reference, summary, outcome, "")
+    }
+
+    fn row_with_reason(
+        &self,
+        action: &str,
+        reference: &str,
+        summary: &str,
+        outcome: &str,
+        reason: &str,
+    ) -> String {
         let fields = EventFields {
             target_session_id: self.uuid,
             target_session_uuid: self.uuid,
@@ -942,7 +955,7 @@ impl<'a> Bound<'a> {
         crate::tracked::event_line_with(
             &fields.with_caller(self.caller.triple.as_ref()),
             "",
-            &[("outcome", outcome)],
+            &[("outcome", outcome), ("reason", reason)],
         )
     }
 }
