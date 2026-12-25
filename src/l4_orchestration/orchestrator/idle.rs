@@ -49,6 +49,9 @@ pub enum Pane {
     Working(String),
     /// A proven usage limit and the reset time it names.
     Limit(Option<Timestamp>),
+    /// The menu of Codex while its vendor makes a request wait. Its text is fixed
+    /// and it closes by itself.
+    CodexServiceWait,
     /// Anything else of a running tool: a vendor prompt, a wait for a copy or a
     /// resume, a frame ae cannot read.
     Blocked,

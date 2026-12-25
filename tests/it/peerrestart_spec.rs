@@ -2182,7 +2182,7 @@ fn a_frozen_turn_needs_no_flag_and_a_moving_one_does() {
 
 /// A running orchestrator on the fake Codex. ae cannot know its conversation, so a
 /// restart accepts that loss throughout.
-fn codex(tag: &str) -> Rig {
+pub(super) fn codex(tag: &str) -> Rig {
     let rig = Rig::new(tag);
     let root = rig.root.clone();
     let (tool, script) = (root.join("bin/codex"), root.join("bin/codex.pl"));

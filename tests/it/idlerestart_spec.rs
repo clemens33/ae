@@ -16,7 +16,7 @@
 use super::app_writer_spec::Rig;
 use super::cli::{OwnedChild, ae};
 use super::peerrestart_spec::{
-    OLD, QUESTION, RAW, ROLE, age_files, age_start, arm, break_store, conversation, facts,
+    OLD, QUESTION, RAW, ROLE, age_files, age_start, arm, break_store, codex, conversation, facts,
     hold_lifecycle, journal, live, opened, plain, private, restart, role_dir, role_pane, row, rows,
     run, said, screen, shim, shows, signal, started, stop_role, summary, tool_lives, tool_pid,
     waits_at_the_lock,
@@ -65,6 +65,9 @@ credits or try again at Sep 26th, 2026 10:11 AM.
 const QUEUED: &str = include_str!("../fixtures/claude-composer/claude-queued-busy-2.1.330.esc");
 /// The last turn is done and the person left text in the box.
 const DRAFT: &str = include_str!("../fixtures/dialoganswer-false-stuck/draft-clearhint-above.txt");
+/// The vendor of Codex makes the request wait: a menu of fixed text.
+const SERVICE_WAIT: &str =
+    include_str!("../fixtures/harness-state/codex-service-wait-0.170.0-80w.txt");
 /// Minute zero of every world.
 const ZERO: i64 = 1_766_700_000;
 
@@ -874,6 +877,28 @@ fn proven_work_protects_the_seat_for_three_hours_and_no_longer() {
         matches!(found, Some((180..=181, Step::Restart, Cause::Silent))),
         "the protection ends: {found:?}"
     );
+}
+
+/// The screen stands still by design, so it protects without a change.
+#[test]
+fn a_codex_service_wait_protects_the_seat_for_three_hours_and_no_longer() {
+    for lived in [true, false] {
+        let mut world = World::shows(Pane::CodexServiceWait);
+        if lived {
+            world.life();
+            world.quiet(1);
+            world.owner_asks();
+            world.due_at(31, Step::Question, Cause::Silent);
+        } else {
+            world.due_at(165, Step::Question, Cause::Silent);
+        }
+        world.quiet(179 - world.minute);
+        let found = world.next(2);
+        assert!(
+            matches!(found, Some((180..=181, Step::Restart, _))),
+            "lived {lived}: the protection ends: {found:?}"
+        );
+    }
 }
 
 #[test]
@@ -1991,6 +2016,23 @@ fn a_draft_does_not_hide_a_request_that_waits_for_thirty_minutes() {
     cycles_restart(&rig, &mut watch, 3);
     assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
     assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+#[test]
+fn a_start_that_stands_at_a_codex_service_wait_is_not_blocked() {
+    let rig = codex("idle-service-wait");
+    age_start(&rig, QUARTER);
+    shows(&rig, SERVICE_WAIT, "the response is ready.");
+    let drawn = screen(&rig);
+    assert_eq!(
+        classify(&drawn, ToolKind::Codex),
+        HarnessState::CodexServiceWait,
+        "SETUP: the menu of the vendor: {drawn}"
+    );
+    let mut watch = watchdog(&rig, &rig.tool.dir, true);
+    watch.stepper.steps(4);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(own_orders(&rig), 0, "the vendor still works on the request");
 }
 
 #[test]
