@@ -200,8 +200,10 @@ Then, under `.lifecycle.<session>.lock`:
    the mode. A lone Claude agent has no count, and the mode row is gone while the
    owner selects or views an agent. Then the block under the box, a `main` row and
    one row per agent, each with `⏺` or `◯`, is the marker `background agent`. An
-   ended agent leaves the block. The words in a done row, the transcript or a
-   draft decide nothing. The marker is asked after the Busy checks,
+   ended agent leaves the block, but in its own open view it stays, and holds the
+   stop, until the owner returns to `main`. The block names the work before a bare
+   separator does. The words in a done row, the transcript or a draft decide
+   nothing. The marker is asked after the Busy checks,
    so a busy seat with `1 shell` is refused as `busy`, and only under a policy that
    lets an idle or a quiet frame stop: `StopPolicy::Limit` keeps its own refusal.
    There a marker on EITHER reading refuses the stop as `background-task`, names
