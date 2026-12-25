@@ -1643,7 +1643,7 @@ from its newest `spawn`. A watchdog `reseat` that moved the seat
 (`reseat::moved_seat`), closed by a LATER watchdog `auto-reseat-done` of a
 limit or headroom attempt, is one hop; the first hop's `done` names the ORIGIN
 (its `ref`: the profile left, or `profile@client` when the seat that left
-recorded a well-formed client, `leg::left_ref`) and its `ts` is `away_at`, and later hops keep
+recorded a well-formed client, `meta::left_ref`) and its `ts` is `away_at`, and later hops keep
 both. Any `reseat` journaled by anyone but the watchdog — a move, a stop, or one
 that only says the seat already uses that profile — ends the chain, and so does
 a `spawn` or a return's own `done`. A `done` with no moved `reseat` before it
