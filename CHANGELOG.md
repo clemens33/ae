@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.107] - 2026-12-25
+Release proof: hp whole receipt of fcf52c2f0d6e6410752cee7fd2204787b5e3bed7
+- Pin that a compacted Claude seat with restored files or skills reads idle
+- Read a compacted Claude seat with restored files or skills as idle
+- Refuse a blank skill name and a tab before a wrapped part
+- Pin the blank skill name and the tab before a wrapped part
+- Let the bracket check alone refuse a part behind a closed skills row
+
 ## [v2026.12.106] - 2026-12-25
 Release proof: hp whole receipt of d8edc4c7de5e27c922db8b444e4abc57aa593c30
 - Add the dialog stuck acceptance specs
