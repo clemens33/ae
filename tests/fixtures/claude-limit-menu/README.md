@@ -67,13 +67,12 @@ the footer folder name is sanitized to `project`.
 with footer furniture only and no running turn; the same words above the box,
 a draft in the box, or a footer with no box book nothing.
 
-## The 2026-12-25 dialog of the orchestrator
+## The dialog that names one model
 
-`claude-limit-menu-fable-2026-12-25-180col.txt` holds the 11 bottom rows that an
-orchestrator seat (Claude Code 2.1.35x, about 180 columns) showed for six hours on
-2026-12-25. The rows were rebuilt from the written incident account, not copied
-from a capture: the wording and the indents are the account's, the rule is drawn
-at 180 columns, and the rows above the notice are not known.
+`claude-limit-menu-fable-2026-12-25-180col.txt` holds the 11 bottom rows of a Claude
+Code 2.1.35x seat, about 180 columns wide. The rows were rebuilt from a written
+account, not copied from a capture: the wording and the indents are the account's,
+the rule is drawn at 180 columns, and the rows above the notice are not known.
 
 | Row | Meaning |
 |---|---|
