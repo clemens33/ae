@@ -2272,13 +2272,12 @@ fn claude_compacted(line: &str) -> bool {
 }
 
 /// Whether the newest output over the empty box of `rows` is the whole block
-/// Claude Code 2.1.358 draws when `/compact` restored files or skills (measured
-/// 2026-12-25, fixtures `claude-compactrows-*`): the exact compacted row, then
-/// file rows, then at most one skills row, with no blank row between them, while
-/// the mode row names no running turn. A wrapped part is indented by five and
-/// counts only behind a file row or a skills row whose bracket is still open.
-/// The limit: the same rows quoted at the same indent with nothing drawn below
-/// them read alike, as a quoted [`claude_compacted`] row does.
+/// Claude Code 2.1.358 draws when `/compact` restored files or skills (fixtures
+/// `claude-compactrows-*`): the exact compacted row, file rows, at most one
+/// skills row, no blank row between, and a mode row that names no running turn.
+/// A wrapped part is indented by five and counts only behind a file row or a
+/// skills row whose bracket is still open. The limit: the same rows quoted at
+/// the same indent as the newest output read alike, as [`claude_compacted`] does.
 fn claude_restored(rows: &[&str]) -> bool {
     const FILE: &str = "  ⎿  Referenced file ";
     let Some(prompt) = rows.iter().rposition(|row| normalized_row(row) == "❯") else {
@@ -2296,7 +2295,8 @@ fn claude_restored(rows: &[&str]) -> bool {
     let mut block: Vec<String> = Vec::new();
     for row in &above[head + 1..] {
         let part = row.strip_prefix("     ").filter(|part| {
-            !part.starts_with([' ', '⎿']) && !claude_spinner(part) && !claude_done(part)
+            let ink = !part.starts_with(|c: char| c.is_whitespace() || c == '⎿');
+            ink && !claude_spinner(part) && !claude_done(part)
         });
         match (part, block.last_mut()) {
             (Some(part), Some(last)) if last.starts_with(FILE) || !last.ends_with(')') => {
@@ -2308,7 +2308,7 @@ fn claude_restored(rows: &[&str]) -> bool {
     let skills = |row: &String| {
         row.strip_prefix("  ⎿  Skills restored (")
             .and_then(|names| names.strip_suffix(')'))
-            .is_some_and(|names| !names.is_empty() && !names.contains(['(', ')']))
+            .is_some_and(|names| !names.trim().is_empty() && !names.contains(['(', ')']))
     };
     let files = block.len() - usize::from(block.last().is_some_and(skills));
     !block.is_empty()
