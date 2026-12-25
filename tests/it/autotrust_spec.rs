@@ -5139,3 +5139,6 @@ fn copytitle_a_titled_question_latches_once_and_notifies_without_input() {
         consent_overviews(&rig, true);
     }
 }
+
+#[path = "hometrust_spec.rs"]
+mod hometrust_spec;

@@ -136,3 +136,16 @@ At 39 columns the lost row by pane height is: 26 or more none, 25 the rule, 24 t
 heading, 23 the folder row, 22 the first row of the question, 21 and fewer none. The
 default-config home block (no hooks, 20 rows from rule to hint) loses its folder row
 only in a pane 17 or 18 rows tall; it is not read without its folder row.
+
+## Claude 2.1.358 home-folder block in the heading-less layout
+
+Captured on macOS on 2026-12-25, started in the home folder, `capture-pane -p` at
+the named size. The home path is replaced by `/tmp/claude-home-trust-probe`. No other
+row is changed. Claude draws this block at every start in the home folder, because
+its Yes lasts for one session.
+
+`claude-home-trust-2.1.358-{120x40,180x50,80x24,60x40}.txt`: the 2.1.354 layout with one
+more sentence in its paragraph run. "This is your home folder, so Yes lasts for this
+session only." starts its own row directly above "Files here can run code without
+asking. Learn more", with no blank row between them. At 60 columns it wraps.
+The selection stands on `No, exit`.

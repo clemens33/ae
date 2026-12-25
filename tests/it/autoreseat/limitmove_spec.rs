@@ -481,3 +481,6 @@ fn dialoganswer_dispatched_unknown_refusal_records_the_judged_running_start_and_
     let received = fs::read(rig.scratch.join("limitstop-playback-received")).expect("key receipt");
     assert!(received.is_empty(), "P1 must not press a key");
 }
+
+#[path = "carrylogin_spec.rs"]
+mod carrylogin_spec;
