@@ -14287,6 +14287,151 @@ fn secondmove_the_orchestrators_limit_names_its_start_unless_the_text_is_old() {
     secondmove_names_the_start(orchestrator);
 }
 
+/// One cycle of [`LimitseenSeat::cycle`] with the steps that the daemon's loop
+/// takes around the accounting of a drawn limit; `menu` says a live menu is drawn.
+fn nightlimit_cycle(seat: &mut LimitseenSeat, dir: &Path, pane: &Observation, menu: bool) {
+    let helper = SendHelper::for_session(dir);
+    let server = ServerId::Ambient;
+    let cycle = demo_cycle(dir, &helper, &server);
+    let seen = Observation {
+        sweep: seat.sweep,
+        ..pane.clone()
+    };
+    let events = read_events(dir);
+    if seen.capture_ok && seen.throttle == Some(Throttle::LimitReached) {
+        cycle.clear_moved_limit(&mut seat.carry, &seen, menu, &events, seat.slot, seat.agent);
+    }
+    let booked = account(&seat.carry, &seen, &Knobs::default());
+    seat.carry = booked.next;
+    if booked.effects.iter().any(|effect| {
+        matches!(
+            effect,
+            Effect::Emit {
+                action: "limit",
+                ..
+            }
+        )
+    }) {
+        seat.carry.limit_menu = menu;
+    }
+    // The status line of a real tmux server is not this test's subject.
+    let effects: Vec<Effect> = booked
+        .effects
+        .into_iter()
+        .filter(|effect| !matches!(effect, Effect::Notify(_)))
+        .collect();
+    let on = super::Acting {
+        agent: seat.agent,
+        slot: seat.slot,
+        pane: "%0",
+        seen: &seen,
+        events: &events,
+        overview: None,
+    };
+    cycle
+        .apply_booked(&effects, &on, &mut seat.carry, &mut false, &mut Vec::new())
+        .expect("the cycle's effects");
+}
+
+/// N1: the resumed transcript shows the old limit row, booked without a start, and
+/// no read is clean before the new login draws its own limit. `drawn` is that
+/// limit: its start, its text and whether it is a menu. A `real` one is booked once
+/// more, names its start and lets the seat move again; any other changes nothing.
+fn nightlimit_after_the_old_row(
+    tag: &str,
+    (start, cell, menu): (Option<u32>, &str, bool),
+    real: bool,
+) {
+    for restarts in [false, true] {
+        for mut seat in LimitseenSeat::both() {
+            let label = format!("{tag}: {}, restart {restarts}", seat.agent);
+            let scratch = Scratch::new(&format!("nightlimit-{tag}-{}-{restarts}", seat.agent));
+            let dir = &scratch.0;
+            let (slot, agent) = (seat.slot, seat.agent);
+            let key = |pid: u32| format!("{slot}:33333333-3333-4333-8333-333333333333:{pid}");
+            let named = || -> Vec<Option<String>> {
+                read_events(dir)
+                    .into_iter()
+                    .filter(|event| {
+                        event.action == "limit"
+                            && crate::watchdog::event_is_addressed_to(event, "demo", slot, agent)
+                    })
+                    .map(|event| event.reference.filter(|value| !value.is_empty()))
+                    .collect()
+            };
+
+            let first = secondmove_drawn(Some(&key(701)), SECONDMOVE_OLD);
+            nightlimit_cycle(&mut seat, dir, &first, false);
+            demo_cycle(dir, &SendHelper::for_session(dir), &ServerId::Ambient)
+                .emit(
+                    crate::autoreseat::DONE_ACTION,
+                    agent,
+                    "to other, carried",
+                    &mut Vec::new(),
+                )
+                .expect("the move is recorded");
+            let redrawn = secondmove_drawn(Some(&key(702)), SECONDMOVE_OLD);
+            for _ in 0..2 {
+                nightlimit_cycle(&mut seat, dir, &redrawn, false);
+            }
+            let mut wanted = vec![Some(key(701)), None];
+            assert_eq!(named(), wanted, "{label}: SETUP: the old row, redrawn");
+
+            if restarts {
+                seat.restart();
+            }
+            let start = start.map(key);
+            let drawn = secondmove_drawn(start.as_deref(), cell);
+            if real {
+                wanted.push(start);
+            }
+            for _ in 0..3 {
+                nightlimit_cycle(&mut seat, dir, &drawn, menu);
+                assert_eq!(named(), wanted, "{label}");
+            }
+            seat.restart();
+            nightlimit_cycle(&mut seat, dir, &drawn, menu);
+            assert_eq!(named(), wanted, "{label}: a later watchdog adds nothing");
+            assert_eq!(seat.rows(dir, "alert-cleared"), 0, "{label}: never clean");
+
+            let episode = crate::autoreseat::episode(&read_events(dir), "demo", slot, agent)
+                .expect("a limit stands");
+            assert_eq!(
+                episode.terminal,
+                (!real).then_some(crate::autoreseat::Outcome::Done),
+                "{label}: only a real limit lets the seat move again"
+            );
+        }
+    }
+}
+
+#[test]
+fn nightlimit_a_menu_after_the_old_row_is_a_new_limit() {
+    for (tag, start) in [("menu", 702), ("menu-newer", 703)] {
+        nightlimit_after_the_old_row(tag, (Some(start), SECONDMOVE_OLD, true), true);
+    }
+}
+
+#[test]
+fn nightlimit_another_text_after_the_old_row_is_a_new_limit() {
+    for (tag, start) in [("text", 702), ("text-newer", 703)] {
+        nightlimit_after_the_old_row(tag, (Some(start), SECONDMOVE_NEW, false), true);
+    }
+}
+
+/// The control: the same text without a menu stays the old row, and a menu whose
+/// start is not proven is not booked again in every cycle.
+#[test]
+fn nightlimit_the_old_row_again_or_an_unproven_start_is_no_new_limit() {
+    for (tag, start, menu) in [
+        ("same", Some(702), false),
+        ("same-newer", Some(703), false),
+        ("unproven", None, true),
+    ] {
+        nightlimit_after_the_old_row(tag, (start, SECONDMOVE_OLD, menu), false);
+    }
+}
+
 /// One cycle of [`LimitseenSeat::cycle`] that says whether it asked for a fresh
 /// quota reading.
 fn secondmove_refreshes(seat: &mut LimitseenSeat, dir: &Path, pane: &Observation) -> bool {
