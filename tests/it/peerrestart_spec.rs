@@ -1,5 +1,5 @@
 //! Frozen acceptance of the peer restart: `ae orchestrator --restart --reason
-//! '<why>' [--new-conversation]` from the lead pair of any session.
+//! '<why>' [--interrupt] [--new-conversation]` from the lead pair of any session.
 //!
 //! Every test runs the public binary on a private tmux server, as the owner's
 //! restart spec does. Two things are fixtures. A `tmux` shim on `PATH` makes one
@@ -38,6 +38,17 @@ const ELSEWHERE: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 /// A question of the vendor, as the real tool draws it at a start.
 const QUESTION: &str =
     include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-team-80x24.txt");
+/// A running turn of Claude and of Codex, and an idle Claude with a shell in the
+/// background, as the real tools draw them. [`turning`] lets the turns go on.
+const TURN: &str =
+    include_str!("../fixtures/harness-state/unknownframe/A-B-busy-fullscreen-2.1.353-80x23.txt");
+const CODEX_TURN: &str = include_str!("../fixtures/harness-state/codex-busy-280x40.txt");
+const SHELL: &str =
+    include_str!("../fixtures/harness-state/shellmark/shell1-fullscreen-2.1.357-80x24.esc");
+/// The words that prove on a captured screen that its last rows are drawn.
+const TURN_ROW: &str = "(shift+tab to cycle) · esc to interrupt";
+const CODEX_ROW: &str = "gpt-5.6-sol xhigh · ~/projects/workspace/ae";
+const SHELL_ROW: &str = "bypass permissions on · 1 shell · ↓ to manage";
 /// The start of a journal row that no reader can parse.
 const DAMAGED: &str = "{\"ts\":\"damaged";
 
@@ -94,13 +105,13 @@ exec {$real} $real, @args or die $!;
 /// The tool `claude`, run by a copy of perl with that name. It keeps a transcript
 /// and a record of its process as Claude does, and logs which conversation each
 /// start opened. The file `turn` moves it to another conversation, as a person can,
-/// and it draws the file `question` in place of its input box.
+/// and it draws the file `question` in place of its input box. [`SCREEN`] draws.
 const CLAUDE: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
 use Cwd qw(getcwd);
 use File::Path qw(make_path);
-use Time::HiRes qw(sleep);
+use Time::HiRes qw(sleep time);
 my ($root, $home, $cwd) = ('__ROOT__', $ENV{CLAUDE_CONFIG_DIR}, getcwd());
 system("stty raw -echo 2>/dev/null");
 binmode(STDOUT, ':raw');
@@ -160,7 +171,9 @@ put("$root/tool-pid", $$);
 open(my $log, '>>', "$root/opened") or die $!;
 print $log "$how $id\n";
 close($log);
+__SCREEN__
 while (1) {
+    redraw();
     if (open(my $turn, '<', "$root/turn")) {
         my ($to, $from) = split(/ /, <$turn>);
         close($turn);
@@ -168,6 +181,56 @@ while (1) {
         works_in($to);
         unlink("$root/turn");
     }
+    sleep(0.05);
+}
+"#;
+
+/// What a fake tool does in each round of its loop. It draws the file `screen` once
+/// and takes it away. A row with `{T}` counts the seconds of a turn from then on, in
+/// one small write, so that no capture ever sees half a frame.
+const SCREEN: &str = r#"my ($row, $up, $since, $shown) = ('', 0, 0, 0);
+sub redraw {
+    if (open(my $file, '<:raw', "$root/screen")) {
+        local $/;
+        (my $frame = <$file>) =~ s/\r?\n\z//;
+        close($file);
+        ($row, $up, $since, $shown) = ('', 0, time(), 3);
+        my @rows = split(/\r?\n/, $frame, -1);
+        for my $at (0 .. $#rows) {
+            ($row, $up) = ($rows[$at], $#rows - $at) if $rows[$at] =~ /\{T\}/;
+        }
+        ($frame = join("\r\n", @rows)) =~ s/\{T\}/3/;
+        print "\e[0m\e[H\e[2J$frame";
+        unlink("$root/screen");
+    }
+    my $count = 3 + int(time() - $since);
+    if ($row ne '' && $count > $shown) {
+        (my $text = $row) =~ s/\{T\}/$count/;
+        print "\e7\e[${up}A\r$text\e8";
+        $shown = $count;
+    }
+}
+"#;
+
+/// The tool `codex`, run by a copy of perl with that name. It has no conversation
+/// that ae can read and draws only what [`SCREEN`] draws.
+const CODEX: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use Time::HiRes qw(sleep time);
+my $root = '__ROOT__';
+system("stty raw -echo 2>/dev/null");
+binmode(STDOUT, ':raw');
+$| = 1;
+__SCREEN__
+open(my $pid, '>', "$root/tool-pid") or die $!;
+print $pid $$;
+close($pid);
+open(my $log, '>>', "$root/opened") or die $!;
+print $log "codex\n";
+close($log);
+while (1) {
+    redraw();
     sleep(0.05);
 }
 "#;
@@ -333,8 +396,10 @@ fn started(rig: Rig, profile: &str) -> Rig {
     rig
 }
 
+/// An idle orchestrator whose conversation ae knows, so nothing but the reason is
+/// needed to restart it.
 fn plain(tag: &str) -> Rig {
-    started(Rig::new(tag), RAW)
+    conversation(tag).0
 }
 
 /// A recorded seat of the ordinary session in a pane of its own.
@@ -676,8 +741,12 @@ fn succeeded(out: &Out) {
 /// The loss a restart of a running seat brings, in words the owner can read. A
 /// clause that denies the loss is not that.
 fn names_lost_work(text: &str) {
+    names_lost(text, &["turn", "draft"]);
+}
+
+fn names_lost(text: &str, works: &[&str]) {
     let lower = text.to_lowercase();
-    for work in ["turn", "draft"] {
+    for &work in works {
         let clauses: Vec<&str> = lower
             .split(['.', ';', ':', '\u{2014}', '(', ')', '\n'])
             .filter(|clause| has_word(clause, &[work]) && has_word(clause, &["lost"]))
@@ -831,10 +900,15 @@ fn an_empty_or_missing_reason_is_a_usage_error() {
         &["--reason", "  "],
         &["--new-conversation"],
         &["--reason", "", "--new-conversation"],
+        &["--interrupt"],
+        &["--reason", "", "--interrupt"],
+        &["--interrupt", "--new-conversation"],
     ] {
         let out = run(&rig, Some(&rig.tool.pane), &restart_words(tail));
         assert_eq!(out.0, Some(2), "{tail:?}: {}", words(&out));
-        assert!(out.2.contains("--reason"), "{tail:?}: {}", words(&out));
+        for word in ["--reason", "--interrupt", "--new-conversation"] {
+            assert!(out.2.contains(word), "{tail:?}: {word}: {}", words(&out));
+        }
         assert_eq!(facts(&rig), before, "{tail:?}: nothing was stopped");
     }
     assert!(rows(&rig, "orchestrator-restart").is_empty(), "no order");
@@ -1312,7 +1386,9 @@ fn conversation(tag: &str) -> (Rig, String) {
     let (tool, script) = (root.join("bin/claude"), root.join("bin/claude.pl"));
     executable(
         &script,
-        &CLAUDE.replace("__ROOT__", &root.display().to_string()),
+        &CLAUDE
+            .replace("__SCREEN__", SCREEN)
+            .replace("__ROOT__", &root.display().to_string()),
     );
     install_claude(&tool);
     fs::create_dir_all(root.join("claude-home/projects")).expect("a conversation store");
@@ -1666,16 +1742,22 @@ fn a_start_that_must_fail_is_refused_before_the_stop_with_and_without_the_flag()
         age_start(&rig, OLD);
         let named = spoil(&rig, cause);
         let before = facts(&rig);
-        for tail in [
-            &["--reason", WHY] as &[&str],
-            &["--reason", WHY, "--new-conversation"],
-        ] {
+        let calls: [(bool, &[&str]); 4] = [
+            (false, &["--reason", WHY]),
+            (false, &["--reason", WHY, "--new-conversation"]),
+            (true, &["--reason", WHY]),
+            (true, &["--reason", WHY, "--interrupt"]),
+        ];
+        for (turn, tail) in calls {
+            if turn {
+                shows_turn(&rig);
+            }
             let out = run(&rig, Some(&rig.tool.pane), &restart_words(tail));
             let text = words(&out);
             assert_eq!(out.0, Some(1), "{cause} {tail:?}: refused: {text}");
             assert!(text.contains(&named), "{cause} {tail:?}: why: {text}");
             assert!(
-                !text.contains("--new-conversation"),
+                !text.contains("--new-conversation") && !text.contains("--interrupt"),
                 "{cause} {tail:?}: a flag that does not help is not advised: {text}"
             );
             assert_eq!(facts(&rig), before, "{cause} {tail:?}: nothing was stopped");
@@ -1734,24 +1816,432 @@ fn a_copy_that_ae_records_on_the_way_is_resumed_by_the_one_restart() {
     assert_eq!(after.starts, before.starts + 1, "one start");
 }
 
+/// What the pane of the orchestrator shows, read as ae reads it.
+fn screen(rig: &Rig) -> String {
+    let pane = row(rig, "main_pane");
+    rig.tmux(&[
+        "capture-pane",
+        "-p",
+        "-J",
+        "-S",
+        "-40",
+        "-E",
+        "-",
+        "-t",
+        &pane,
+    ])
+}
+
+/// The running tool draws `frame`, whose last rows hold `end`.
+fn shows(rig: &Rig, frame: &str, end: &str) {
+    let (next, file) = (rig.root.join("screen.next"), rig.root.join("screen"));
+    fs::write(&next, frame).expect("the next screen");
+    fs::rename(&next, &file).expect("tell the tool");
+    wait_for("the drawn screen", || {
+        !file.exists() && screen(rig).contains(end)
+    });
+}
+
+/// `frame` with the time of its turn, `(<time>`, counted by the tool.
+fn turning(frame: &str, time: &str) -> String {
+    assert_eq!(frame.matches(time).count(), 1, "SETUP: one time: {frame}");
+    frame.replace(time, "({T}s")
+}
+
+fn shows_turn(rig: &Rig) {
+    shows(rig, &turning(TURN, "(1s"), TURN_ROW);
+    let drawn = screen(rig);
+    assert_eq!(
+        ae::harness_state::classify(&drawn, ae::tool::ToolKind::Claude),
+        ae::harness_state::HarnessState::Busy,
+        "SETUP: a running turn: {drawn}"
+    );
+}
+
+/// The words of the one whole command that a refusal hands the lead, between
+/// backquotes. A shell reads them, as it does when the lead repeats the command.
+fn to_repeat(line: &str) -> Vec<String> {
+    assert_eq!(
+        line.matches("ae orchestrator --restart").count(),
+        1,
+        "one command: {line}"
+    );
+    let from = line
+        .find("`ae orchestrator --restart ")
+        .unwrap_or_else(|| panic!("a command between backquotes: {line}"));
+    let command = &line[from + 1..];
+    let command = &command[..command.rfind('`').expect("the closing backquote")];
+    let tail = command.strip_prefix("ae ").expect("the program");
+    let read = helper(Path::new("/bin/sh"))
+        .args(["-c", &format!("printf '%s\\n' {tail}")])
+        .output()
+        .expect("the shell reads the command");
+    assert!(read.status.success(), "a shell reads it: {command}");
+    String::from_utf8(read.stdout)
+        .expect("plain words")
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+/// A refusal that names exactly the `flags` this restart needs, in the one command
+/// that carries the reason `why` on. Returns that command.
+fn asks_for(out: &Out, why: &str, flags: &[&str]) -> Vec<String> {
+    let line = refused(out);
+    let command = to_repeat(line);
+    assert_eq!(
+        command.get(..4).unwrap_or_default(),
+        [ROLE, "--restart", "--reason", why],
+        "the same order: {line}"
+    );
+    let mut named: Vec<&str> = command[4..].iter().map(String::as_str).collect();
+    named.sort_unstable();
+    assert_eq!(named, flags, "the flags of this restart: {line}");
+    command
+}
+
+fn repeat(rig: &Rig, pane: &str, command: &[String]) -> Out {
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
+    run(rig, Some(pane), &command)
+}
+
+/// The last result row and the last notice of the orchestrator's restarts.
+fn last_told(rig: &Rig) -> [String; 2] {
+    let results = rows(rig, "orchestrator-restart-result");
+    [
+        summary(results.last().expect("a result row")).to_owned(),
+        notices(rig).pop().expect("a notice"),
+    ]
+}
+
+/// A reason that a shell reads as something else unless it is quoted.
+const HARD_WHY: &str = "it doesn't answer; \"$HOME\" is full";
+
+/// The refusal costs nothing: the same tool goes on, the owner hears nothing, and
+/// the other lead can repeat the printed command at once.
 #[test]
-fn a_running_seat_without_a_known_conversation_restarts_and_the_owner_is_told() {
-    let (rig, _) = conversation("peer-conv-pending");
-    for known in [Some("pending"), None] {
+fn a_running_turn_is_stopped_only_when_a_lead_accepts_its_loss() {
+    let (rig, id) = conversation("peer-turn");
+    let second = colead(&rig);
+    age_start(&rig, OLD);
+    shows_turn(&rig);
+    let (before, pid) = (facts(&rig), tool_pid(&rig));
+    let accepted = run(
+        &rig,
+        Some(&rig.tool.pane),
+        &restart_words(&["--reason", WHY, "--new-conversation"]),
+    );
+    assert!(
+        refused(&accepted).contains("--interrupt"),
+        "a new conversation accepts no lost turn: {}",
+        words(&accepted)
+    );
+    let out = restart(&rig, &rig.tool.pane, HARD_WHY);
+    let command = asks_for(&out, HARD_WHY, &["--interrupt"]);
+    assert!(has_word(&out.2, &["turn"]), "what runs: {}", out.2);
+    assert_eq!(facts(&rig), before, "nothing was stopped");
+    tool_lives(&rig, 1, "the refused restart");
+    assert_eq!(tool_pid(&rig), pid, "the same tool");
+
+    let out = repeat(&rig, &second, &command);
+    succeeded(&out);
+    assert_eq!(facts(&rig).stops, before.stops + 1, "one stop");
+    assert_eq!(tool_lives(&rig, 2, "accepted"), format!("resume {id}"));
+    names_lost_work(&words(&out));
+    for text in last_told(&rig) {
+        names_lost_work(&text);
+    }
+}
+
+#[test]
+fn background_work_is_stopped_only_when_a_lead_accepts_its_loss() {
+    let (rig, id) = conversation("peer-shell");
+    age_start(&rig, OLD);
+    shows(&rig, SHELL, SHELL_ROW);
+    let (before, pid) = (facts(&rig), tool_pid(&rig));
+    let out = restart(&rig, &rig.tool.pane, WHY);
+    let command = asks_for(&out, WHY, &["--interrupt"]);
+    assert!(
+        out.2.to_lowercase().contains("background"),
+        "what runs: {}",
+        out.2
+    );
+    assert_eq!(facts(&rig), before, "nothing was stopped");
+    tool_lives(&rig, 1, "the refused restart");
+    assert_eq!(tool_pid(&rig), pid, "the same tool");
+
+    let out = repeat(&rig, &rig.tool.pane, &command);
+    succeeded(&out);
+    assert_eq!(tool_lives(&rig, 2, "accepted"), format!("resume {id}"));
+    names_lost(&words(&out), &["background"]);
+    for text in last_told(&rig) {
+        names_lost(&text, &["background"]);
+    }
+}
+
+/// The caller found an idle seat and waits for another operation. What counts is
+/// the screen at its stop.
+#[test]
+fn a_turn_that_begins_while_the_restart_waits_at_the_lock_is_not_stopped() {
+    let rig = plain("peer-turn-late");
+    age_start(&rig, OLD);
+    let before = facts(&rig);
+    let lock = hold_lifecycle(&rig);
+    let mut child = command(
+        &rig,
+        Some(&rig.tool.pane),
+        &restart_words(&["--reason", WHY]),
+    )
+    .spawn()
+    .expect("the restart");
+    waits_at_the_lock(&rig, &mut child);
+    shows_turn(&rig);
+    drop(lock);
+    let out = said(&child.wait_with_output().expect("the restart ends"));
+    asks_for(&out, WHY, &["--interrupt"]);
+    assert_eq!(facts(&rig), before, "nothing was stopped");
+    tool_lives(&rig, 1, "the refused restart");
+}
+
+/// A limit, a dialog, a screen that ae cannot read and an idle one: the command is
+/// for these, and no flag stands in the way.
+#[test]
+fn a_screen_that_shows_no_running_work_needs_no_flag() {
+    let rig = plain("peer-screens");
+    for (count, (why, frame, end)) in (2..).zip([
+        (
+            "the limit menu",
+            include_str!("../fixtures/claude-limit-menu/claude-limit-menu-39col.txt"),
+            "Enter to confirm · Esc to cancel",
+        ),
+        (
+            "the limit after its menu",
+            include_str!(
+                "../fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
+            ),
+            "(shift+tab to cycle)",
+        ),
+        ("a dialog", QUESTION, "enter to confirm · esc to exit"),
+        (
+            "a screen of no known shape",
+            "loading 1 shell\nesc to interrupt\n",
+            "esc to interrupt",
+        ),
+        (
+            "ended background work",
+            include_str!(
+                "../fixtures/harness-state/shellmark/shell-ended-fullscreen-2.1.357-80x24.esc"
+            ),
+            "⏵⏵ bypass permissions on",
+        ),
+    ]) {
         age_start(&rig, OLD);
-        ae::meta::rewrite(&role_dir(&rig), "harness_session.main", known)
-            .expect("the recorded conversation");
-        let (told, count) = (notices(&rig).len(), opened(&rig).len());
-        succeeded(&restart(&rig, &rig.tool.pane, WHY));
-        let last = tool_lives(&rig, count + 1, &format!("{known:?}"));
+        shows(&rig, frame, end);
+        let out = restart(&rig, &rig.tool.pane, WHY);
+        assert_eq!(out.0, Some(0), "{why}: {}", words(&out));
+        tool_lives(&rig, count, why);
+    }
+}
+
+/// The last screen of a dead tool still shows its turn. Nothing runs there.
+#[test]
+fn a_dead_tool_behind_the_screen_of_its_turn_needs_no_flag() {
+    let rig = plain("peer-turn-dead");
+    age_start(&rig, OLD);
+    shows_turn(&rig);
+    assert!(signal("-KILL", &tool_pid(&rig)), "SETUP: kill the tool");
+    let pane = row(&rig, "main_pane");
+    let front = [
+        "display-message",
+        "-p",
+        "-t",
+        &pane,
+        "#{pane_current_command}",
+    ];
+    wait_for("the end of the tool", || {
+        rig.tmux(&front).trim() != "claude"
+    });
+    assert!(
+        live(&rig).is_some() && screen(&rig).contains(TURN_ROW),
+        "SETUP: the session stands with the old screen: {}",
+        screen(&rig)
+    );
+    succeeded(&restart(&rig, &rig.tool.pane, WHY));
+    tool_lives(&rig, 2, "after the dead tool");
+}
+
+/// The watchdog's witness says that the counter of this Codex turn stands still. ae
+/// cannot know the conversation of this tool, so its loss is accepted throughout.
+#[test]
+fn a_frozen_turn_needs_no_flag_and_a_moving_one_does() {
+    use ae::harness_state::{FrozenWitness, counted_busy, encode_frozen};
+
+    let rig = Rig::new("peer-frozen");
+    let root = rig.root.clone();
+    let (tool, script) = (root.join("bin/codex"), root.join("bin/codex.pl"));
+    executable(
+        &script,
+        &CODEX
+            .replace("__SCREEN__", SCREEN)
+            .replace("__ROOT__", &root.display().to_string()),
+    );
+    install_claude(&tool);
+    fs::create_dir_all(root.join("codex-home")).expect("a home of the tool");
+    let profile = format!(
+        "\"CODEX_HOME={} {} {}\"",
+        root.join("codex-home").display(),
+        tool.display(),
+        script.display()
+    );
+    let rig = started(rig, &profile);
+    wait_for("the first start", || opened(&rig).len() == 1);
+    age_start(&rig, OLD);
+    let before = facts(&rig);
+
+    shows(&rig, &turning(CODEX_TURN, "(5m 03s"), CODEX_ROW);
+    let drawn = screen(&rig);
+    assert!(
+        counted_busy(&drawn, ae::tool::ToolKind::Codex),
+        "SETUP: a counted turn: {drawn}"
+    );
+    let out = accept_new_conversation(&rig);
+    asks_for(&out, WHY, &["--interrupt", "--new-conversation"]);
+    assert_eq!(facts(&rig), before, "the moving turn was not stopped");
+
+    shows(&rig, CODEX_TURN, "(5m 03s • esc to interrupt)");
+    let drawn = screen(&rig);
+    assert!(
+        counted_busy(&drawn, ae::tool::ToolKind::Codex),
+        "SETUP: a counted turn: {drawn}"
+    );
+    let pane = row(&rig, "main_pane");
+    let witness = encode_frozen(&FrozenWitness {
+        pane: pane.clone(),
+        start: format!("main:{}:{}", row(&rig, "launch_id.main"), tool_pid(&rig)),
+        digest: ae::watchdog::capture_digest(&drawn),
+        observed: Timestamp::now().epoch(),
+    })
+    .expect("SETUP: a witness");
+    rig.tmux(&["set-option", "-p", "-t", &pane, "@ae_frozen", &witness]);
+    succeeded(&accept_new_conversation(&rig));
+    assert_ne!(live(&rig), before.live, "the frozen tool was replaced");
+}
+
+/// ae's record names no conversation, `pending` or no row at all.
+fn forget_conversation(rig: &Rig, known: Option<&str>) {
+    ae::meta::rewrite(&role_dir(rig), "harness_session.main", known)
+        .expect("the recorded conversation");
+}
+
+/// Whichever flag a lead gives first, one refusal is enough to learn the rest.
+#[test]
+fn one_refusal_names_every_flag_that_the_restart_needs() {
+    for (cause, turn) in [("pending", true), ("store", false), ("other", true)] {
+        let (rig, _) = conversation(&format!("peer-both-{cause}"));
+        age_start(&rig, OLD);
+        match cause {
+            "pending" => forget_conversation(&rig, Some("pending")),
+            "store" => break_store(&rig),
+            _ => goes_on_in(&rig, ELSEWHERE, "none"),
+        }
+        if turn {
+            shows_turn(&rig);
+        } else {
+            shows(&rig, SHELL, SHELL_ROW);
+        }
+        let before = facts(&rig);
+        let mut command = Vec::new();
+        for tail in [
+            &["--reason", WHY] as &[&str],
+            &["--reason", WHY, "--interrupt"],
+            &["--reason", WHY, "--new-conversation"],
+        ] {
+            let out = run(&rig, Some(&rig.tool.pane), &restart_words(tail));
+            command = asks_for(&out, WHY, &["--interrupt", "--new-conversation"]);
+            assert_eq!(facts(&rig), before, "{cause} {tail:?}: nothing was stopped");
+        }
+        succeeded(&repeat(&rig, &rig.tool.pane, &command));
+        let last = tool_lives(&rig, 2, cause);
+        assert!(last.starts_with("new "), "{cause}: opened as {last}");
+    }
+}
+
+/// A turn can end between the refusal and the next call, and nobody remembers an
+/// order of flags.
+#[test]
+fn the_flags_go_in_either_order_and_do_no_harm_on_an_idle_seat() {
+    let rig = plain("peer-flags");
+    for (count, flags) in (2..).zip([
+        &["--interrupt"] as &[&str],
+        &["--interrupt", "--new-conversation"],
+        &["--new-conversation", "--interrupt"],
+    ]) {
+        age_start(&rig, OLD);
+        let tail = [&["--reason", WHY][..], flags].concat();
+        let out = run(&rig, Some(&rig.tool.pane), &restart_words(&tail));
+        assert_eq!(out.0, Some(0), "{flags:?}: {}", words(&out));
+        tool_lives(&rig, count, &format!("{flags:?}"));
+    }
+}
+
+/// The newest notice says that a new conversation started.
+fn new_conversation_is_told(rig: &Rig, why: &str) {
+    let notice = notices(rig).pop().expect("a notice").to_lowercase();
+    assert!(
+        notice.contains("new conversation") || notice.contains("fresh conversation"),
+        "{why}: a new conversation started: {notice}"
+    );
+}
+
+#[test]
+fn a_running_seat_without_a_known_conversation_is_stopped_only_when_a_lead_accepts_it() {
+    let (rig, _) = conversation("peer-conv-pending");
+    for (count, known) in (2..).zip([Some("pending"), None]) {
+        age_start(&rig, OLD);
+        forget_conversation(&rig, known);
+        let before = facts(&rig);
+        let out = restart(&rig, &rig.tool.pane, WHY);
+        let command = asks_for(&out, WHY, &["--new-conversation"]);
+        assert!(has_word(&out.2, &["conversation"]), "why: {}", out.2);
+        assert_eq!(facts(&rig), before, "{known:?}: nothing was stopped");
+
+        succeeded(&repeat(&rig, &rig.tool.pane, &command));
+        let last = tool_lives(&rig, count, &format!("{known:?}"));
         assert!(last.starts_with("new "), "{known:?}: opened as {last}");
-        let notices = notices(&rig);
-        assert_eq!(notices.len(), told + 1, "{known:?}: a notice of its own");
-        let notice = notices[told].to_lowercase();
-        assert!(
-            notice.contains("new conversation") || notice.contains("fresh conversation"),
-            "{known:?}: a new conversation started: {notice}"
+        assert_eq!(
+            notices(&rig).len(),
+            before.notices + 1,
+            "{known:?}: a notice of its own"
         );
+        new_conversation_is_told(&rig, &format!("{known:?}"));
+    }
+}
+
+/// ae itself leaves the id of this tool pending, and its screen has no known shape.
+#[test]
+fn a_tool_whose_conversation_ae_never_learns_needs_the_same_acceptance() {
+    let rig = started(Rig::new("peer-conv-never"), RAW);
+    age_start(&rig, OLD);
+    let before = facts(&rig);
+    let out = restart(&rig, &rig.tool.pane, WHY);
+    let command = asks_for(&out, WHY, &["--new-conversation"]);
+    assert_eq!(facts(&rig), before, "nothing was stopped");
+    succeeded(&repeat(&rig, &rig.tool.pane, &command));
+    assert_ne!(live(&rig), before.live, "the orchestrator restarted");
+}
+
+#[test]
+fn a_stopped_seat_without_a_known_conversation_starts_and_the_owner_is_told() {
+    let (rig, _) = conversation("peer-conv-unknown");
+    for (count, known) in (2..).zip([Some("pending"), None]) {
+        stop_role(&rig);
+        forget_conversation(&rig, known);
+        let told = notices(&rig).len();
+        succeeded(&restart(&rig, &rig.tool.pane, WHY));
+        let last = tool_lives(&rig, count, &format!("{known:?}"));
+        assert!(last.starts_with("new "), "{known:?}: opened as {last}");
+        assert_eq!(notices(&rig).len(), told + 1, "{known:?}: one notice");
+        new_conversation_is_told(&rig, &format!("{known:?}"));
     }
 }
 
@@ -1900,6 +2390,34 @@ fn the_owners_restart_stops_a_tool_in_another_conversation_and_names_it() {
     live_conversation_is_told(&rig);
 }
 
+/// The owner's order carries no flags. A form with one spends nothing.
+#[test]
+fn the_owners_restart_needs_no_flag_for_running_work_or_an_unknown_conversation() {
+    for (tag, known) in [
+        ("peer-owner-turn", Some("pending")),
+        ("peer-owner-shell", None),
+    ] {
+        let (rig, _) = conversation(tag);
+        let id = owner_input(&rig, "restart the orchestrator");
+        forget_conversation(&rig, known);
+        if known.is_some() {
+            shows_turn(&rig);
+        } else {
+            shows(&rig, SHELL, SHELL_ROW);
+        }
+        let before = facts(&rig);
+        for flag in ["--interrupt", "--new-conversation"] {
+            let tail = restart_words(&["--owner-input", &id, flag]);
+            let out = run(&rig, Some(&rig.tool.pane), &tail);
+            assert_eq!(out.0, Some(2), "{tag} {flag}: {}", words(&out));
+        }
+        assert_eq!(facts(&rig), before, "{tag}: nothing was stopped");
+        let tail = restart_words(&["--owner-input", &id]);
+        succeeded(&run(&rig, Some(&rig.tool.pane), &tail));
+        tool_lives(&rig, 2, tag);
+    }
+}
+
 #[test]
 fn the_owners_restart_starts_an_orchestrator_that_died_before_the_lock() {
     let rig = plain("peer-owner-died");
@@ -1955,4 +2473,34 @@ fn the_second_lead_at_a_stopped_orchestrator_hears_that_it_already_runs() {
             .all(|notice| !notice.to_lowercase().contains("fail")),
         "no failure notice: {told:?}"
     );
+}
+
+#[test]
+fn the_help_and_the_reference_name_both_flags_and_the_limit_of_the_proof() {
+    let help = said(
+        &ae()
+            .args([ROLE, "--help"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("the help"),
+    );
+    let text = include_str!("../../docs/reference/commands.md");
+    let from = text
+        .find("\n### `ae orchestrator --restart --reason ")
+        .expect("the section of the lead's restart");
+    let section = &text[from + 1..];
+    let section = &section[..section.find("\n### ").expect("the next section")];
+    for (place, text) in [("help", words(&help).as_str()), ("reference", section)] {
+        for flag in ["--interrupt", "--new-conversation"] {
+            assert!(text.contains(flag), "{place}: {flag}");
+        }
+    }
+    let flat = section.split_whitespace().collect::<Vec<_>>().join(" ");
+    let sentence = flat
+        .split_inclusive(". ")
+        .find(|sentence| sentence.contains("security boundary"))
+        .unwrap_or_else(|| panic!("the limit of the proof: {flat}"));
+    for word in ["environment", "pane", "same user"] {
+        assert!(sentence.contains(word), "{word}: {sentence}");
+    }
 }
