@@ -8,13 +8,14 @@ not only a binary swap, and the reasoning behind that is here rather than in
 
 If your global config omits `auto_reseat`, the watchdog can now move the
 orchestrator's main seat to another profile at a usage limit. Other seats
-stay where they are. Set `auto_reseat = off` under `[workspace]` to disable
-automatic moves. A missing global config file also keeps them off.
+stay where they are. A missing global config file keeps automatic moves off.
 
 By default, ae can change the orchestrator's model and effort level even
-on the same login. Set `auto_reseat_orchestrator = same-model` under
-`[workspace]` to prevent that move. To let ae derive a destination on
-another login, list both global clients in `[workspace]`
+on the same login. Under `[workspace]`, `auto_reseat_orchestrator = same-model`
+keeps the model, but the effort level can still change. Set `auto_reseat = off`
+to stop all automatic moves.
+
+To let ae derive a destination on another login, list both global clients in `[workspace]`
 `account_copy`. You can also name a destination explicitly in the
 [`[auto_reseat]` map](getting-started/config.md#auto-reseat).
 
