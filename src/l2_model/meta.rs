@@ -801,6 +801,15 @@ pub struct ReseatContinuation {
     pub phase: ContinuationPhase,
 }
 
+/// The move's own stores and the conversation it carried. Only a carried
+/// continuation with these facts can authorize a late account answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ContinuationCopy {
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) conversation: String,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum ContinuationStep {
     Claim,

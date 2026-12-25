@@ -899,6 +899,20 @@ fn trust_variant(runs: &[&[&str]], spec: crate::tool::TrustSpec) -> Result<Trust
     let Some(home) = spec.home else {
         return Err(startup::first_difference(drawn, &plain, spec.compact));
     };
+    // The heading-less home block draws the plain sentence on its own
+    // row after the home sentence, which can wrap. Both share ONE run.
+    // There is no measured settings variant of this layout.
+    if spec.folder == crate::tool::FolderAt::UnderQuestion {
+        return match runs {
+            [rows]
+                if drawn == [home.access]
+                    && rows.last().map(|row| row.trim()) == spec.paragraphs.first().copied() =>
+            {
+                Ok(TrustVariant::Home)
+            }
+            _ => Err(startup::first_difference(drawn, &plain, false)),
+        };
+    }
     let mut bare = plain.clone();
     let Some(access) = bare.get_mut(home.at) else {
         return Err(startup::first_difference(drawn, &plain, spec.compact));
