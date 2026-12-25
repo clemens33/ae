@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 const CONTEXT: &str = "A fixture render.\nThe full second line stays in the saved body.";
 const CHANGED: &str = "A different fixture render.";
 const SILENT: &str = "Read the body fully and adopt it silently. Keep your current task and declared state. Do not re-ask the owner or answer a closed question.";
+/// The order every lead and colead reads, a literal here and never read back
+/// from the renderer.
+const ORDER: &str = "You are responsible that the orchestrator runs. When it is stopped, does not answer or wrote nothing for hours, look at its window or `ae list` once, then restart it at once with `ae orchestrator --restart --reason '<why>'`, without asking anybody. Do not restart it when somebody stopped it on purpose, or when it stands at a usage limit: then ae moves it by itself.";
 type Sample = (Option<&'static str>, Frame);
 const IDLE: Sample = (Some("done"), Frame::Idle);
 
@@ -93,13 +96,24 @@ fn attempt_with(
     render: impl Fn() -> Option<String>,
     receipt: Receipt,
 ) -> (bool, bool, Option<String>) {
+    attempt_for(("worker.0", "colead"), scratch, sight, render, receipt)
+}
+
+/// [`attempt_with`] for the seat `(slot, agent)`.
+fn attempt_for(
+    (slot, agent): (&'static str, &str),
+    scratch: &Scratch,
+    sight: &impl Sight,
+    render: impl Fn() -> Option<String>,
+    receipt: Receipt,
+) -> (bool, bool, Option<String>) {
     let journal = Journal {
         meta_dir: &scratch.0,
         session: "fixture",
     };
     let seat = Seat {
-        slot: "worker.0",
-        agent: "colead".to_owned(),
+        slot,
+        agent: agent.to_owned(),
         pane: "%1".to_owned(),
         launch: "tok".to_owned(),
         session_id: String::new(),
@@ -134,6 +148,24 @@ fn steady() -> Option<String> {
     Some(CONTEXT.to_owned())
 }
 
+/// How every instructions turn begins: its name, then the whole order.
+fn first_words() -> String {
+    format!(
+        "INSTRUCTIONS UPDATE (ae {}): {ORDER} ",
+        crate::shape::VERSION
+    )
+}
+
+/// Every state a seat can declare, and none.
+const STATES: [Option<&str>; 6] = [
+    Some("working"),
+    Some("waiting-agent"),
+    Some("blocked"),
+    None,
+    Some("done"),
+    Some("waiting-user"),
+];
+
 #[test]
 fn a_legacy_launch_gets_the_full_render_once_when_an_idle_waiting_user_turn_lands() {
     let scratch = Scratch::new("legacy");
@@ -147,7 +179,7 @@ fn a_legacy_launch_gets_the_full_render_once_when_an_idle_waiting_user_turn_land
     assert!(attempted && delivery);
     let body = body.expect("late compose returned the payload");
     let (head, render) = body.split_once('\n').expect("head followed by the render");
-    assert!(head.starts_with("INSTRUCTIONS UPDATE (ae ") && head.contains(SILENT));
+    assert!(head.starts_with(&first_words()) && head.contains(SILENT));
     assert_eq!(render.strip_prefix('\n').unwrap_or(render), CONTEXT);
     let expected_hash = crate::install::sha256_hex(CONTEXT.as_bytes());
     assert_eq!(
@@ -160,20 +192,99 @@ fn a_legacy_launch_gets_the_full_render_once_when_an_idle_waiting_user_turn_land
     );
 }
 
+/// A lead that works all day reads the order too. Its launch holds the text of
+/// the previous release: the changed fingerprint alone owes the turn, once.
 #[test]
-fn an_early_gate_requires_both_the_declaration_and_a_positive_idle_read() {
-    for (tag, bad) in [
-        ("held", (Some("done"), Frame::Held)),
-        ("unread", (Some("done"), Frame::Unread)),
-        ("working", (Some("working"), Frame::Idle)),
-        ("waiting-agent", (Some("waiting-agent"), Frame::Idle)),
-        ("undeclared", (None, Frame::Idle)),
+fn a_lead_that_holds_the_previous_text_gets_the_order_once_in_any_declared_state() {
+    for (slot, agent) in [("main", "lead"), ("worker.0", "colead")] {
+        for declared in STATES {
+            let case = format!("{agent}-{}", declared.unwrap_or("undeclared"));
+            let scratch = Scratch::new(&format!("leadnotice-{case}"));
+            let record = "session=fixture\nlaunch_id.main=tok\nlaunch_id.worker.0=tok\n\
+                          mode=local\nlayout=lead-pair\nschema=2\nseat.main=lead\n\
+                          seat.worker.0=colead\n";
+            std::fs::write(scratch.0.join("meta"), record).expect("a running lead pair");
+            let render = crate::render::context_document(&scratch.0, "fixture", "/w", slot, &[]);
+            assert_eq!(render.matches(ORDER).count(), 1, "{case}: {render}");
+            let previous = render.replace(&format!(" {ORDER}"), "");
+            let held = crate::install::sha256_hex(previous.as_bytes());
+            std::fs::write(
+                scratch.0.join("meta"),
+                format!("{record}instructions.{slot}=tok:{held}\n"),
+            )
+            .expect("the launch confirmed the previous text");
+            let sight = || Scripted::new((declared, Frame::Idle), (declared, Frame::Idle));
+            let turn = || {
+                attempt_for(
+                    (slot, agent),
+                    &scratch,
+                    &sight(),
+                    || Some(render.clone()),
+                    Receipt::Landed,
+                )
+            };
+            let (attempted, delivery, body) = turn();
+            assert!(attempted && delivery, "{case} got no turn");
+            let body = body.expect("the composed update");
+            assert!(body.starts_with(&first_words()), "{case}: {body}");
+            assert!(body.ends_with(&render), "{case}: the whole render follows");
+            assert_eq!(
+                crate::meta::instructions_held(&scratch.meta(), slot, "tok"),
+                Some(crate::install::sha256_hex(render.as_bytes()).as_str()),
+                "{case}"
+            );
+            assert_eq!(turn(), (false, false, None), "{case}: one turn only");
+        }
+    }
+}
+
+/// The declaration no longer holds the turn, so a change of it between the two
+/// reads does not either.
+#[test]
+fn a_new_declaration_on_an_idle_frame_does_not_hold_the_update() {
+    for (tag, early, late) in [
+        ("starts", Some("done"), Some("working")),
+        ("finishes", Some("working"), Some("done")),
+        ("declares", None, Some("working")),
     ] {
-        let scratch = Scratch::new(tag);
-        let before = scratch.meta();
-        let result = attempt_with(&scratch, &Scripted::new(bad, IDLE), steady, Receipt::Landed);
-        assert_eq!(result, (false, false, None), "{tag}");
-        assert_eq!(scratch.meta(), before, "{tag} never claims");
+        let scratch = Scratch::new(&format!("redeclared-{tag}"));
+        let sight = Scripted::new((early, Frame::Idle), (late, Frame::Idle));
+        let (attempted, delivery, body) = attempt_with(&scratch, &sight, steady, Receipt::Landed);
+        assert!(attempted && delivery && body.is_some(), "{tag}");
+    }
+}
+
+/// A running turn, a draft and a drawn dialog read `Held`. No declared state
+/// opens such a frame, nor one ae cannot read.
+#[test]
+fn an_early_gate_requires_a_positive_idle_read_in_every_declared_state() {
+    for declared in STATES {
+        for (frame, name) in [(Frame::Held, "held"), (Frame::Unread, "unread")] {
+            let tag = format!("{name}-{}", declared.unwrap_or("undeclared"));
+            let scratch = Scratch::new(&tag);
+            let before = scratch.meta();
+            let sight = Scripted::new((declared, frame), IDLE);
+            let result = attempt_with(&scratch, &sight, steady, Receipt::Landed);
+            assert_eq!(result, (false, false, None), "{tag}");
+            assert_eq!(scratch.meta(), before, "{tag} never claims");
+        }
+    }
+}
+
+/// The late read, just before the paste, holds the turn as the early one does.
+#[test]
+fn a_frame_that_stops_being_idle_before_the_paste_gets_nothing_in_every_state() {
+    for declared in STATES {
+        for (frame, name) in [(Frame::Held, "held"), (Frame::Unread, "unread")] {
+            let tag = format!("late-{name}-{}", declared.unwrap_or("undeclared"));
+            let scratch = Scratch::new(&tag);
+            let before = scratch.meta();
+            let sight = Scripted::new((declared, Frame::Idle), (declared, frame));
+            let (_, delivery, body) = attempt_with(&scratch, &sight, steady, Receipt::Landed);
+            assert!(delivery, "{tag}: the early idle gate was passed");
+            assert_eq!(body, None, "{tag}");
+            assert_eq!(scratch.meta(), before, "{tag} releases its claim");
+        }
     }
 }
 
