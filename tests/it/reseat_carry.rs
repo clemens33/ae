@@ -4895,3 +4895,199 @@ fn no_spelling_of_the_second_choice_can_replace_the_first() {
         }
     }
 }
+
+fn pick_with_private_home(rig: &Rig) -> (Option<i32>, String, String) {
+    let out = super::cli::ae()
+        .env("HOME", canonical_scratch(rig))
+        .env("AE_HOME", &rig.scratch)
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        .env_remove("AE_SENDER_OVERRIDE")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .args([
+            "reseat",
+            &rig.session,
+            "scout",
+            "--conversation",
+            WANTED,
+            "--stop-unknown",
+        ])
+        .output()
+        .unwrap_or_else(|why| panic!("pick from the private home: {why}"));
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn default_copy(rig: &Rig) -> PathBuf {
+    let store = canonical_scratch(rig).join(".claude");
+    let file = store
+        .join("projects")
+        .join(ae::carry::project_key(&work_dir(rig)))
+        .join(format!("{WANTED}.jsonl"));
+    write(&file, copy_rows(WANTED, 21).as_bytes());
+    store
+}
+
+#[test]
+fn the_default_login_alone_can_supply_the_named_conversation() {
+    let rig = Rig::new("pickhome");
+    let (_pane, _receipt) = at_question(&rig);
+    default_copy(&rig);
+    resume_default(&rig);
+}
+
+#[test]
+fn a_default_login_also_named_by_a_client_counts_once() {
+    let rig = Rig::new("pickalias");
+    let (_pane, _receipt) = at_question(&rig);
+    default_copy(&rig);
+    let config = rig.scratch.join("config");
+    let body = std::fs::read_to_string(&config).expect("fixture config");
+    let body = format!(
+        "{body}\nlocal-store = {}\n",
+        rig.scratch.join("tools/claude").display()
+    );
+    write(&config, body.as_bytes());
+    resume_default(&rig);
+}
+
+fn resume_default(rig: &Rig) {
+    successor(rig, "b", false);
+    let result = pick_with_private_home(rig);
+    assert_eq!(result.0, Some(0), "{result:?}");
+    chosen(rig, ID, "b", &result);
+    assert_eq!(
+        std::fs::read_to_string(transcript(rig, "b", WANTED)).expect("the carried file"),
+        copy_rows(WANTED, 21)
+    );
+    assert_consent_receipt_empty(&rig.scratch.join("choice-received"));
+}
+
+#[test]
+fn a_client_and_the_default_login_each_get_a_command_before_any_stop() {
+    let rig = Rig::new("pickboth");
+    let (pane, receipt) = at_question(&rig);
+    let store = default_copy(&rig);
+    write(
+        &transcript(&rig, "a", WANTED),
+        copy_rows(WANTED, 22).as_bytes(),
+    );
+    successor(&rig, "b", false);
+    untouched(&rig, &pane, &format!("{WANTED} lies in 2 logins"), || {
+        let result = pick_with_private_home(&rig);
+        for word in [
+            format!("{WANTED}@{COPY_SOURCE}"),
+            format!("'{WANTED}@{}'", store.display()),
+        ] {
+            let command = format!("ae reseat {} scout --conversation {word}", rig.session);
+            assert!(
+                result.2.lines().any(|line| line.trim_start() == command),
+                "{result:?}"
+            );
+        }
+        result
+    });
+    assert_consent_receipt_empty(&receipt);
+}
+
+#[test]
+fn the_only_login_may_itself_be_unreadable() {
+    let rig = Rig::new("pickblind");
+    let (pane, receipt) = at_question(&rig);
+    let blind = account(&rig, "blind");
+    write(&blind.join("projects"), b"not a directory");
+    let config = rig.scratch.join("config");
+    let body = std::fs::read_to_string(&config).expect("fixture config");
+    let body = format!(
+        "{body}\nblind = {} config_home={}\n",
+        rig.scratch.join("tools/claude").display(),
+        blind.display()
+    );
+    write(&config, body.as_bytes());
+    untouched(&rig, &pane, "cannot look into login blind", || {
+        let result = pick(&rig, WANTED);
+        let line = format!(
+            "ae reseat {} scout --conversation {WANTED}@blind",
+            rig.session
+        );
+        assert!(
+            result.2.lines().any(|row| row.trim_start() == line),
+            "{result:?}"
+        );
+        result
+    });
+    assert_consent_receipt_empty(&receipt);
+}
+
+#[test]
+fn a_claude_seat_with_a_pending_id_has_no_conversation_to_replace() {
+    let rig = Rig::new("pickpending");
+    let (pane, receipt) = at_question(&rig);
+    siblings(&rig);
+    let meta = rig.dir.join("meta");
+    let key = "harness_session.spawned.0";
+    let text = rig
+        .meta()
+        .replace(&format!("{key}={ID}"), &format!("{key}=pending"));
+    write(&meta, text.as_bytes());
+    assert_eq!(rig.meta_row(key), "pending");
+    untouched(&rig, &pane, "records no conversation of Claude", || {
+        local_pick(&rig, WANTED)
+    });
+    assert_consent_receipt_empty(&receipt);
+}
+
+#[test]
+fn a_codex_uuid_does_not_become_a_claude_conversation_on_a_profile_change() {
+    let rig = Rig::new("pickcodex");
+    let pane = rig.seat("spawned.0", "scout", "codex");
+    stamp_session(&rig);
+    siblings(&rig);
+    let key = "harness_session.spawned.0";
+    let mut body = String::new();
+    for row in rig
+        .meta()
+        .lines()
+        .filter(|row| !row.starts_with("harness_session.spawned.0="))
+    {
+        let _ = writeln!(body, "{row}");
+    }
+    let _ = writeln!(body, "{key}={ID}");
+    write(&rig.dir.join("meta"), body.as_bytes());
+    assert_eq!(rig.meta_row(key), ID);
+    let pid = rig.tool_pid(&pane, "codex");
+    assert!(pid.is_some());
+    let before = (rig.meta(), rig.launched(), rig.received());
+    let result = local_pick(&rig, WANTED);
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert!(
+        result.2.contains("records no conversation of Claude")
+            && result.2.contains("Nothing was stopped"),
+        "{result:?}"
+    );
+    assert_eq!(rig.tool_pid(&pane, "codex"), pid);
+    assert_eq!(before, (rig.meta(), rig.launched(), rig.received()));
+}
+
+#[test]
+fn an_unreadable_sidecar_is_no_proof_of_a_different_target() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let rig = Rig::new("pickclosed");
+    let (pane, receipt) = at_question(&rig);
+    siblings(&rig);
+    let closed = account(&rig, "a").join("tasks").join(WANTED);
+    write(&closed.join("task"), b"fixture");
+    let saved = std::fs::metadata(&closed).expect("tasks").permissions();
+    assert!(std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).is_ok());
+    untouched(&rig, &pane, &format!("ae could not read {WANTED}"), || {
+        let result = pick(&rig, WANTED);
+        assert!(std::fs::set_permissions(&closed, saved).is_ok());
+        assert!(!result.2.contains("holds another file"), "{result:?}");
+        result
+    });
+    assert_consent_receipt_empty(&receipt);
+}
