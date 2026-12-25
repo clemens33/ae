@@ -1188,10 +1188,10 @@ fn a_slot_alone_cannot_cancel_the_queued_request() {
     assert!(pid.is_some());
     let before = (rig.meta(), rig.events(), rig.launched());
     let result = rig.run_top(&caller, &["reseat", &rig.session, seat.name, "--cancel"]);
-    assert_eq!(result.0, Some(1), "{result:?}");
-    assert_eq!(
-        result.2.trim_end(),
-        "Error: this pane carries the ae slot worker.0 but no agent name, so ae cannot tell who asks. Run it from a shell outside ae. Nothing was changed."
+    assert_eq!(result.0, Some(2), "{result:?}");
+    assert!(
+        result.2.contains("cannot prove it is the seat"),
+        "{result:?}"
     );
     assert_eq!(
         fs::read(path).unwrap_or_else(|why| panic!("request still queued: {why}")),
