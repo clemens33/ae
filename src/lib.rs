@@ -6611,6 +6611,7 @@ pub fn run_with(
         cli::Request::ShimsRender { dir, tail } => doctor::shims_render(dir, tail, err)?,
         cli::Request::Install { tail } => install::run(tail, out, err)?,
         cli::Request::Autoupgrade { tail } => autoupgrade::run(tail),
+        cli::Request::OrchestratorIdle { tail } => orchestrator::idle::run(tail, err)?,
         cli::Request::Run {
             dir,
             slot,

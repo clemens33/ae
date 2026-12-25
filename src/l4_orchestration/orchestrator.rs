@@ -74,6 +74,7 @@ order is /orchestrator restart.
 
 ";
 
+pub mod idle;
 pub(crate) mod restart;
 
 /// The first word of the seat's restart form, which decides it.
