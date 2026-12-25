@@ -358,6 +358,8 @@ pub struct PaneState {
     pub sweep_prompt: Option<u64>,
     /// The launch whose continuation the helper last proved refused before paste.
     pub continuation_refused: Option<String>,
+    /// The carried launch whose last watchdog look failed to prove the copy.
+    pub copy_unproven: Option<String>,
     /// Consecutive nudges that did not land.
     pub undelivered_streak: u32,
     /// Consecutive cycles whose process snapshot was unusable.
@@ -2935,6 +2937,8 @@ impl Cycle<'_> {
         // The scheduled wake's schedule and zone, read once for the main seat.
         let plan = self.schedule_plan(wake, &events, &mut carry.sched, err)?;
         let mut continuation = self.read_reseat_obligation();
+        let mut held_copy = continuation
+            .take_if(|(owed, requested)| continuation::named_copy(&events, owed, *requested));
         let continuation_owed = continuation.is_some();
         // An owed continuation gets the seat's turn. Otherwise, the charter's
         // attempt owns the cycle and an unresolved charter names the remedy.
@@ -3438,6 +3442,16 @@ impl Cycle<'_> {
                     (settling, continuation_owed),
                 );
                 request_hold = self_hold.map(self_reseat::Hold::why);
+                // Retry a named copy only on a free idle cycle. Even a failed
+                // proof or a busy pane lock can then displace no other work.
+                if charter != charter::Charter::Attempted
+                    && seen.human_prompt.is_none()
+                    && seen.harness.frame == HarnessState::Idle
+                    && !booked.effects.iter().any(Effect::held_while_settling)
+                    && let Some(owed) = held_copy.take()
+                {
+                    continuation::book_from(&mut booked, &seen, owed, settling);
+                }
             }
             // The dialog-stuck pass: the same capture, frame and start, and
             // the typed self-reseat hold of this very cycle.

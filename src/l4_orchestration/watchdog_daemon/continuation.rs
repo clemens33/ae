@@ -13,6 +13,45 @@ use std::io::Write;
 /// The message words of the recovery's helper call, which reads none of them.
 const RECOVER_PLACEHOLDER: &str = "the recovery reads its text from the stored body";
 
+fn copy_reference(launch: &str) -> String {
+    format!("reseat-copy-held:{launch}")
+}
+
+/// Once named, a held copy competes for no turn. A claimed paste must still
+/// be reconciled in the ordinary order, even after an earlier copy notice.
+pub(super) fn named_copy(events: &[Event], owed: &ReseatContinuation, requested: bool) -> bool {
+    !requested
+        && owed.phase == ContinuationPhase::Owed
+        && owed.fate == ContinuationFate::Carried
+        && told(events, &copy_reference(&owed.launch))
+}
+
+/// The last attempt or result for this launch. Individual keys prove neither.
+fn copy_report<'a>(events: &'a [Event], launch: &str) -> Option<&'a Event> {
+    use crate::deliver::trust::{COPY_DONE, COPY_FAILED, COPY_RESERVED};
+    let prefix = format!("{MAIN_SLOT}:{launch}:");
+    let mut reports = events.iter().rev().filter(|event| {
+        event.actor == ACTOR
+            && matches!(
+                event.action.as_str(),
+                COPY_RESERVED | COPY_FAILED | COPY_DONE
+            )
+            && event.target_slot.value() == Some(MAIN_SLOT)
+            && event
+                .reference
+                .as_deref()
+                .is_some_and(|id| id.starts_with(&prefix))
+    });
+    let last = reports.next()?;
+    (last.action == COPY_RESERVED
+        || reports.any(|event| {
+            event.action == COPY_RESERVED
+                && event.reference == last.reference
+                && event.target_pane == last.target_pane
+        }))
+    .then_some(last)
+}
+
 /// The normal sweep still decides if an overview is due. The continuation
 /// owns its own delivery gate and uses the same turn when both are due.
 #[cfg(test)]
@@ -47,12 +86,17 @@ pub(super) fn book_from(
             .retain(|effect| *effect != Effect::SweepNudge);
         if settling
             || !seen.capture_ok
-            || seen.human_prompt.is_some()
+            || seen.human_prompt.as_ref().is_some_and(|prompt| {
+                requested
+                    || owed.fate != ContinuationFate::Carried
+                    || prompt.kind != crate::watchdog::DialogKind::AccountSession
+            })
             || seen.is_dead
             || booked.next.dead_latched
             || seen.harness.frame.is_busy()
             || seen.harness.human_draft
         {
+            booked.next.copy_unproven = None;
             return;
         }
         // When the sweep cadence is disabled, the ordinary ladder can book
@@ -108,6 +152,9 @@ impl Cycle<'_> {
         };
         if owed.phase == ContinuationPhase::Claimed {
             return self.settle_claimed(owed, &summary, on, err);
+        }
+        if !kept && !requested && !self.carried_ready(owed, on, state, err)? {
+            return Ok(());
         }
         if !requested {
             let seat = (self.session, on.slot, on.agent);
@@ -217,6 +264,88 @@ impl Cycle<'_> {
             self.tell_unknown_continuation(&claimed, on, err)?;
         }
         Ok(())
+    }
+
+    /// Only a still-held account copy shares the continuation's owner line.
+    /// Keep the ordinary line if the continuation cannot name this seat.
+    pub(super) fn held_copy_notice(&self, on: &Acting<'_>) -> bool {
+        let seen = on.seen;
+        if !self.meta_agent
+            || on.slot != MAIN_SLOT
+            || seen
+                .human_prompt
+                .as_ref()
+                .is_none_or(|prompt| prompt.kind != crate::watchdog::DialogKind::AccountSession)
+        {
+            return false;
+        }
+        let Some(launch) = super::launch_id_for(&self.launch_ids, MAIN_SLOT) else {
+            return false;
+        };
+        let Some(report) = copy_report(on.events, launch) else {
+            return false;
+        };
+        if report.action == crate::deliver::trust::COPY_DONE
+            || report.target_pane.as_deref() != Some(on.pane)
+        {
+            return false;
+        }
+        let Ok(bytes) = meta::read_bytes(self.meta_dir) else {
+            return false;
+        };
+        meta::reseat_continuation(&bytes).is_some_and(|owed| {
+            owed.launch == launch
+                && owed.phase == ContinuationPhase::Owed
+                && owed.fate == ContinuationFate::Carried
+                && !meta::requested_continuation(&bytes, launch)
+        }) && (told(on.events, &copy_reference(launch))
+            || (seen.sweep.is_some()
+                && seen.capture_ok
+                && !seen.is_dead
+                && !seen.harness.frame.is_busy()
+                && !seen.harness.human_draft))
+    }
+
+    /// Only an account question can reach this point through a prompt.
+    /// Its answer never authorizes a turn on that observation.
+    fn carried_ready(
+        &self,
+        owed: &ReseatContinuation,
+        on: &Acting<'_>,
+        state: &mut PaneState,
+        err: &mut impl Write,
+    ) -> crate::error::Result<bool> {
+        use crate::seat_relaunch::{CarriedTurn, carried_turn};
+        let tool = self.agent_bin(on.slot).unwrap_or_default();
+        let seat = self.trust_seat(on.slot, on.pane, &tool);
+        let prompt = on.seen.human_prompt.as_ref();
+        let frame = prompt.is_none().then_some(on.seen.harness.frame);
+        let prior = state.copy_unproven.take();
+        match carried_turn(
+            &seat,
+            on.agent,
+            owed,
+            on.seen.start.as_deref(),
+            frame,
+            on.events,
+            named_copy(on.events, owed, false),
+        ) {
+            CarriedTurn::Ready => Ok(prompt.is_none()),
+            CarriedTurn::Wait => Ok(false),
+            CarriedTurn::Held(reason) => {
+                state.copy_unproven = Some(owed.launch.clone());
+                if prior.as_ref() != Some(&owed.launch) {
+                    return Ok(false);
+                }
+                let reference = copy_reference(&owed.launch);
+                let message = format!(
+                    "{} (pane {}) is waiting after its move because {reason}. Check the login and conversation in that pane before continuing.",
+                    on.agent, on.pane
+                );
+                self.tell_continuation(owed, on, &reference, &message, err)?;
+                Ok(false)
+            }
+        }
     }
 
     /// A claimed continuation no row confirms: submit the exact text it left

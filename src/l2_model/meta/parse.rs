@@ -1626,18 +1626,96 @@ pub fn requested_continuation(text: &[u8], launch: &str) -> bool {
 /// main launch all agree. Missing, damaged and superseded rows confer no turn.
 #[must_use]
 pub fn reseat_continuation(text: &[u8]) -> Option<ReseatContinuation> {
+    continuation_record(text).map(|(owed, _)| owed)
+}
+
+/// One UTF-8 value, counting a bare key as a claim too.
+fn continuation_row<'a>(text: &'a [u8], key: &str) -> Option<&'a str> {
+    let mut claims = raw_lines(text).filter(|line| raw_key(line) == key.as_bytes());
+    let value = claims.next()?.get(key.len()..)?.strip_prefix(b"=")?;
+    if claims.next().is_some() {
+        return None;
+    }
+    std::str::from_utf8(value).ok()
+}
+
+impl super::ContinuationCopy {
+    const MAX_BYTES: usize = 32 * 1024;
+
+    /// The stores are `config_home` values. JSON keeps a colon or comma in
+    /// either path unambiguous. Only the writer's exact spelling is valid.
+    pub(super) fn field(&self) -> String {
+        use crate::json::Value;
+        Value::Arr(vec![
+            Value::str(&self.from),
+            Value::str(&self.to),
+            Value::str(&self.conversation),
+        ])
+        .render()
+    }
+
+    fn parse(field: &str) -> Option<Self> {
+        if field.len() > Self::MAX_BYTES {
+            return None;
+        }
+        let crate::json::Value::Arr(items) = crate::json::parse(field).ok()? else {
+            return None;
+        };
+        let [from, to, conversation] = items.as_slice() else {
+            return None;
+        };
+        let copy = Self::checked(from.as_str()?, to.as_str()?, conversation.as_str()?)?;
+        (copy.field() == field).then_some(copy)
+    }
+
+    fn checked(from: &str, to: &str, conversation: &str) -> Option<Self> {
+        let store = |row: &str| match RecordedConfigHome::parse(row) {
+            RecordedConfigHome::Path(path) | RecordedConfigHome::Implicit(path) => Some(path),
+            _ => None,
+        };
+        if store(from)? == store(to)? || !crate::archive::is_canonical_uuid(conversation) {
+            return None;
+        }
+        Some(Self {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            conversation: conversation.to_owned(),
+        })
+    }
+
+    /// Read the old store and id before the move replaces the seat's rows.
+    pub(super) fn for_move(text: &[u8], to: &str) -> Option<Self> {
+        let from = continuation_row(text, "config_home.main")?;
+        let conversation = continuation_row(text, "harness_session.main")?;
+        let copy = Self::checked(from, to, conversation)?;
+        (copy.field().len() <= Self::MAX_BYTES).then_some(copy)
+    }
+}
+
+/// An older row carries no copy authority. A damaged fourth field voids
+/// the entire obligation, including its right to deliver a turn.
+pub(crate) fn continuation_record(
+    text: &[u8],
+) -> Option<(ReseatContinuation, Option<super::ContinuationCopy>)> {
     if meta_agent_role(text) != MetaAgentRole::Role {
         return None;
     }
-    let row = std::str::from_utf8(sole_value(text, RESEAT_CONTINUATION)?).ok()?;
+    let row = continuation_row(text, RESEAT_CONTINUATION)?;
     let (phase, rest) = row.split_once(':')?;
-    let (fate, launch) = rest.split_once(':')?;
+    let (fate, rest) = rest.split_once(':')?;
+    let (launch, copy) = match rest.split_once(':') {
+        Some((launch, field)) if fate == "carried" => {
+            (launch, Some(super::ContinuationCopy::parse(field)?))
+        }
+        Some(_) => return None,
+        None => (rest, None),
+    };
     if !crate::archive::is_canonical_uuid(launch)
-        || sole_value(text, "launch_id.main") != Some(launch.as_bytes())
+        || continuation_row(text, "launch_id.main") != Some(launch)
     {
         return None;
     }
-    Some(ReseatContinuation {
+    let owed = ReseatContinuation {
         launch: launch.to_owned(),
         fate: match fate {
             "carried" => ContinuationFate::Carried,
@@ -1649,7 +1727,8 @@ pub fn reseat_continuation(text: &[u8]) -> Option<ReseatContinuation> {
             "claimed" => ContinuationPhase::Claimed,
             _ => return None,
         },
-    })
+    };
+    Some((owed, copy))
 }
 
 /// Reduce hostile raw metadata to its orchestrator-role claim.
