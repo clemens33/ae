@@ -43,12 +43,12 @@ pub(super) const QUESTION: &str =
 const TURN: &str =
     include_str!("../fixtures/harness-state/unknownframe/A-B-busy-fullscreen-2.1.353-80x23.txt");
 const CODEX_TURN: &str = include_str!("../fixtures/harness-state/codex-busy-280x40.txt");
-const SHELL: &str =
+pub(super) const SHELL: &str =
     include_str!("../fixtures/harness-state/shellmark/shell1-fullscreen-2.1.357-80x24.esc");
 /// The words that prove on a captured screen that its last rows are drawn.
 const TURN_ROW: &str = "(shift+tab to cycle) · esc to interrupt";
 const CODEX_ROW: &str = "gpt-5.6-sol xhigh · ~/projects/workspace/ae";
-const SHELL_ROW: &str = "bypass permissions on · 1 shell · ↓ to manage";
+pub(super) const SHELL_ROW: &str = "bypass permissions on · 1 shell · ↓ to manage";
 /// The start of a journal row that no reader can parse.
 const DAMAGED: &str = "{\"ts\":\"damaged";
 
@@ -80,7 +80,8 @@ if (open(my $file, '<', "$dir/aged")) {
 }
 my $kill = grep { /kill-session/ } @args;
 my $make = grep { $_ eq 'new-session' } @args;
-for my $point (['kill', $kill], ['new', $make]) {
+my $read = grep { $_ eq 'capture-pane' } @args;
+for my $point (['kill', $kill], ['new', $make], ['capture', $read]) {
     my ($name, $hit) = @$point;
     next unless $hit;
     if (unlink("$dir/crash-$name")) {
