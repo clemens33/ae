@@ -7135,6 +7135,42 @@ mod tests {
     }
 
     #[test]
+    fn orgform_neither_half_alone_proves_the_wrapped_copy_option() {
+        let frame =
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-copy.txt");
+        let control = super::account_form(frame, "claude").expect("measured wrapped copy");
+        assert_eq!(control.selected, control.copy);
+        let join = " and\n    continue\n";
+        assert_eq!(frame.matches(join).count(), 1);
+        for half in [" and\n    reconsider\n", " or\n    continue\n"] {
+            let changed = frame.replace(join, half);
+            assert_eq!(changed.lines().count(), frame.lines().count());
+            assert!(
+                super::account_form(&changed, "claude").is_none(),
+                "{changed}"
+            );
+        }
+    }
+
+    #[test]
+    fn orgform_a_second_question_needs_a_login_starting_at_the_first_cell() {
+        let frame =
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-120col-back.txt");
+        let control = super::copy_confirm(frame, "claude").expect("measured second question");
+        let address = "userxxxxxxxxxxxxxxxxx@example.com";
+        assert_eq!(control.login, address);
+        assert_eq!(frame.matches(address).count(), 1);
+        for login in ["", " userxxxxxxxxxxxxxxxxx@example.com"] {
+            let changed = frame.replace(address, login);
+            assert_ne!(changed, frame);
+            assert!(
+                super::copy_confirm(&changed, "claude").is_none(),
+                "{changed}"
+            );
+        }
+    }
+
+    #[test]
     fn orgform_all_four_account_routes_keep_the_three_option_proof() {
         for frame in [
             include_str!(

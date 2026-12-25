@@ -3794,6 +3794,33 @@ mod tests {
     }
 
     #[test]
+    fn orgform_a_copy_notice_needs_one_address_and_at_most_one_nonblank_organization() {
+        assert!(super::claude_address("user@example.com"));
+        assert!(super::claude_login("user@example.com"));
+        assert!(super::claude_login(
+            "user@example.com (Example Data Services Firm)"
+        ));
+        for cell in [
+            "user@example.com ()",
+            "user@example.com (  )",
+            "user@example.com (A(B)",
+            "user@example.com (A)B)",
+        ] {
+            assert!(!super::claude_login(cell), "{cell}");
+        }
+        for address in [
+            "@example.com",
+            "user@",
+            "a@b@c",
+            "a b@example.com",
+            "user@exam ple.com",
+        ] {
+            assert!(!super::claude_address(address), "{address}");
+            assert!(!super::claude_login(address), "{address}");
+        }
+    }
+
+    #[test]
     fn orgform_the_measured_idle_compaction_still_proves_rest() {
         let frame = unknownframe_capture!("C-idle-live-classic-2.1.353-80x23.txt");
         assert_eq!(classify(frame, ToolKind::Claude), HarnessState::Idle);
