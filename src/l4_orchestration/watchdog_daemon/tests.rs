@@ -14432,6 +14432,132 @@ fn nightlimit_the_old_row_again_or_an_unproven_start_is_no_new_limit() {
     }
 }
 
+/// `frame` without the hint rows that Claude draws under a limit notice.
+fn nightlimit_unhinted(frame: &str) -> String {
+    frame
+        .lines()
+        .filter(|row| {
+            let row = row.trim_start();
+            !row.starts_with("Use your limit reset") && !row.starts_with("/usage-credits")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// N1a: `old` and `redrawn` quote one notice, so no start is named and no move is
+/// due, whichever of them the new start shows. A different notice is a new limit.
+fn nightlimit_one_notice(tag: &str, old: &str, redrawn: &str) {
+    let other = old
+        .replace("resets 1am", "resets 4pm")
+        .replace("Dec 28 at 3am", "Dec 29 at 3am");
+    assert_ne!(old, redrawn, "{tag}: SETUP: two drawings");
+    assert_ne!(old, other, "{tag}: SETUP: a different notice");
+    for restarts in [false, true] {
+        for mut seat in LimitseenSeat::both() {
+            let label = format!("{tag}: {}, restart {restarts}", seat.agent);
+            let scratch = Scratch::new(&format!("nighthint-{tag}-{}-{restarts}", seat.agent));
+            let dir = &scratch.0;
+            let (slot, agent) = (seat.slot, seat.agent);
+            let key = |pid: u32| format!("{slot}:33333333-3333-4333-8333-333333333333:{pid}");
+            let judged = || {
+                let events = read_events(dir);
+                let ended = crate::autoreseat::episode(&events, "demo", slot, agent)
+                    .expect("a limit stands")
+                    .terminal;
+                let named: Vec<Option<String>> = events
+                    .into_iter()
+                    .filter(|event| event.action == "limit")
+                    .map(|event| event.reference.filter(|value| !value.is_empty()))
+                    .collect();
+                (named, ended)
+            };
+            let done = Some(crate::autoreseat::Outcome::Done);
+
+            let first = secondmove_drawn(Some(&key(701)), old);
+            nightlimit_cycle(&mut seat, dir, &first, false);
+            demo_cycle(dir, &SendHelper::for_session(dir), &ServerId::Ambient)
+                .emit(
+                    crate::autoreseat::DONE_ACTION,
+                    agent,
+                    "to other, carried",
+                    &mut Vec::new(),
+                )
+                .expect("the move is recorded");
+            for cell in [redrawn, old, redrawn] {
+                let drawn = secondmove_drawn(Some(&key(702)), cell);
+                for _ in 0..2 {
+                    nightlimit_cycle(&mut seat, dir, &drawn, false);
+                }
+                assert_eq!(
+                    judged(),
+                    (vec![Some(key(701)), None], done),
+                    "{label}: the old notice, drawn as {cell:?}"
+                );
+                if restarts {
+                    seat.restart();
+                }
+            }
+            let drawn = secondmove_drawn(Some(&key(702)), &other);
+            for _ in 0..2 {
+                nightlimit_cycle(&mut seat, dir, &drawn, false);
+            }
+            assert_eq!(
+                judged(),
+                (vec![Some(key(701)), None, Some(key(702))], None),
+                "{label}: a different notice"
+            );
+        }
+    }
+}
+
+#[test]
+fn nightlimit_a_hint_row_that_comes_or_goes_is_no_new_limit() {
+    let read = |frame: &str| {
+        crate::watchdog::limit_notice(frame, "claude").expect("SETUP: a drawn limit notice")
+    };
+    // The transcript keeps the notice of the menu, not the menu.
+    let (fable, _) = LIMITSEEN_MENU.split_once('▔').expect("the menu's rule");
+    let waiting =
+        include_str!("../../../tests/fixtures/harness-state/claude-limit-2.1.296-180x50.txt");
+    let cancelled = include_str!(
+        "../../../tests/fixtures/harness-state/claude-limit-cancelled-2.1.296-180x50.txt"
+    );
+    // So long a notice that the reading's own cut falls inside the hint's head.
+    let long = waiting.replace("Europe/Berlin", &format!("Europe/{}", "x".repeat(100)));
+    assert!(
+        read(&long).ends_with(") Use you…"),
+        "SETUP: cut inside the hint: {}",
+        read(&long)
+    );
+    // The next row of the transcript directly under the notice.
+    let echoed = format!("  ⎿  {SECONDMOVE_OLD}\n❯ ping 1\n");
+
+    for (tag, one, two) in [
+        ("fable", read(fable), read(&nightlimit_unhinted(fable))),
+        (
+            "fable-menu",
+            read(LIMITSEEN_MENU),
+            read(&nightlimit_unhinted(fable)),
+        ),
+        (
+            "waiting",
+            read(waiting),
+            read(&nightlimit_unhinted(waiting)),
+        ),
+        (
+            "cancelled",
+            read(cancelled),
+            read(&nightlimit_unhinted(cancelled)),
+        ),
+        ("one-hint-more", read(waiting), read(cancelled)),
+        ("cut", read(&long), read(&nightlimit_unhinted(&long))),
+        ("prompt", read(&echoed), read(&nightlimit_unhinted(waiting))),
+    ] {
+        nightlimit_one_notice(tag, &one, &two);
+        nightlimit_one_notice(&format!("{tag}-reversed"), &two, &one);
+    }
+}
+
 /// One cycle of [`LimitseenSeat::cycle`] that says whether it asked for a fresh
 /// quota reading.
 fn secondmove_refreshes(seat: &mut LimitseenSeat, dir: &Path, pane: &Observation) -> bool {

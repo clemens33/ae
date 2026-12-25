@@ -2086,8 +2086,17 @@ fn secondmove_the_row_of_an_old_menu_drawn_alone_starts_no_second_move() {
         ),
     );
     let alone = secondmove_cell(&seat);
-    let (vendor, rule) = menu.split_once('▔').expect("SETUP: the quoted rule");
-    assert_eq!(vendor.trim(), alone, "SETUP: one vendor text, then {rule}");
+    // A notice is projected to ASCII, one `?` for each other character, and the rule
+    // is wider than the notice may be, so the quote ends in `?` and the cut's `…`.
+    let rule = menu
+        .strip_prefix(alone.as_str())
+        .and_then(|rest| rest.strip_prefix(' '))
+        .and_then(|rest| rest.strip_suffix('…'))
+        .expect("SETUP: one vendor text, then the cut rule");
+    assert!(
+        !rule.is_empty() && rule.chars().all(|drawn| drawn == '?'),
+        "SETUP: the projected rule: {menu}"
+    );
     secondmove_first_move(&seat, &menu);
     secondmove_stays_on_the_old_limit(&seat, "secondmove-rule");
 }
