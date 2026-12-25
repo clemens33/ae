@@ -2141,31 +2141,12 @@ fn a_dead_tool_behind_the_screen_of_its_turn_needs_no_flag() {
     tool_lives(&rig, 2, "after the dead tool");
 }
 
-/// The watchdog's witness says that the counter of this Codex turn stands still. ae
-/// cannot know the conversation of this tool, so its loss is accepted throughout.
+/// The watchdog's witness says that the counter of this Codex turn stands still.
 #[test]
 fn a_frozen_turn_needs_no_flag_and_a_moving_one_does() {
     use ae::harness_state::{FrozenWitness, counted_busy, encode_frozen};
 
-    let rig = Rig::new("peer-frozen");
-    let root = rig.root.clone();
-    let (tool, script) = (root.join("bin/codex"), root.join("bin/codex.pl"));
-    executable(
-        &script,
-        &CODEX
-            .replace("__SCREEN__", SCREEN)
-            .replace("__ROOT__", &root.display().to_string()),
-    );
-    install_claude(&tool);
-    fs::create_dir_all(root.join("codex-home")).expect("a home of the tool");
-    let profile = format!(
-        "\"CODEX_HOME={} {} {}\"",
-        root.join("codex-home").display(),
-        tool.display(),
-        script.display()
-    );
-    let rig = started(rig, &profile);
-    wait_for("the first start", || opened(&rig).len() == 1);
+    let rig = codex("peer-frozen");
     age_start(&rig, OLD);
     let before = facts(&rig);
 
@@ -2196,6 +2177,205 @@ fn a_frozen_turn_needs_no_flag_and_a_moving_one_does() {
     rig.tmux(&["set-option", "-p", "-t", &pane, "@ae_frozen", &witness]);
     succeeded(&accept_new_conversation(&rig));
     assert_ne!(live(&rig), before.live, "the frozen tool was replaced");
+}
+
+/// A running orchestrator on the fake Codex. ae cannot know its conversation, so a
+/// restart accepts that loss throughout.
+fn codex(tag: &str) -> Rig {
+    let rig = Rig::new(tag);
+    let root = rig.root.clone();
+    let (tool, script) = (root.join("bin/codex"), root.join("bin/codex.pl"));
+    executable(
+        &script,
+        &CODEX
+            .replace("__SCREEN__", SCREEN)
+            .replace("__ROOT__", &root.display().to_string()),
+    );
+    install_claude(&tool);
+    fs::create_dir_all(root.join("codex-home")).expect("a home of the tool");
+    let profile = format!(
+        "\"CODEX_HOME={} {} {}\"",
+        root.join("codex-home").display(),
+        tool.display(),
+        script.display()
+    );
+    let rig = started(rig, &profile);
+    wait_for("the first start", || opened(&rig).len() == 1);
+    rig
+}
+
+/// The box row of Claude's `frame` holds `draft`, whose further rows are indented as
+/// the tool draws them.
+fn typed(frame: &str, draft: &str) -> String {
+    let mut rows: Vec<&str> = frame.lines().collect();
+    let at = rows
+        .iter()
+        .rposition(|row| row.starts_with('❯'))
+        .expect("SETUP: a box");
+    let text = format!("❯\u{a0}{}", draft.replace('\n', "\n  "));
+    rows[at] = &text;
+    rows.join("\n")
+}
+
+/// The tool draws an empty box only when nothing waits there. A queued message or a
+/// draft hides no turn.
+#[test]
+fn a_running_claude_turn_behind_a_filled_box_is_not_stopped() {
+    let rig = plain("peer-draft-turn");
+    age_start(&rig, OLD);
+    let before = facts(&rig);
+    let draft = typed(&turning(TURN, "(1s"), "and then\nwrite it to a file");
+    for (why, frame, end) in [
+        (
+            "a queued message",
+            include_str!("../fixtures/claude-composer/claude-queued-busy-2.1.330.esc"),
+            "auto mode on (shift+tab to cycle) · esc to interrupt",
+        ),
+        (
+            "a draft of two rows",
+            draft.as_str(),
+            "bypass permissions on (shift+tab to cycle) · esc to interrupt",
+        ),
+    ] {
+        shows(&rig, frame, end);
+        let out = restart(&rig, &rig.tool.pane, WHY);
+        assert_eq!(out.0, Some(1), "{why}: refused: {}", words(&out));
+        asks_for(&out, WHY, &["--interrupt"]);
+        assert_eq!(facts(&rig), before, "{why}: nothing was stopped");
+    }
+    tool_lives(&rig, 1, "the refused restarts");
+}
+
+#[test]
+fn a_running_codex_turn_behind_a_draft_is_not_stopped() {
+    let rig = codex("peer-codex-draft");
+    age_start(&rig, OLD);
+    let before = facts(&rig);
+    for (why, frame, end) in [
+        (
+            "a pasted draft",
+            include_str!("../fixtures/codex-composer/codex-working-draft-0.174.0-80x30.esc"),
+            "GPT-6.2-Sol high · ~/projects/workspace/ae",
+        ),
+        (
+            "a draft of many rows",
+            include_str!("../fixtures/codex-composer/codex-working-draft-framed-0.180.0-80x30.esc"),
+            "GPT-6.2 Sol high · /00000/",
+        ),
+    ] {
+        shows(&rig, frame, end);
+        let out = accept_new_conversation(&rig);
+        assert_eq!(out.0, Some(1), "{why}: refused: {}", words(&out));
+        asks_for(&out, WHY, &["--interrupt", "--new-conversation"]);
+        assert_eq!(facts(&rig), before, "{why}: nothing was stopped");
+    }
+}
+
+/// The words of a running turn prove one only where Claude itself draws them, in the
+/// mode row below its box.
+#[test]
+fn the_words_of_a_claude_turn_elsewhere_on_the_screen_need_no_flag() {
+    let idle = include_str!(
+        "../fixtures/harness-state/unknownframe/A-B-idle-fullscreen-2.1.353-80x23.txt"
+    );
+    let mode = "⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt";
+    let quoted: Vec<&str> = TURN.lines().skip(18).collect();
+    assert!(
+        quoted[0].starts_with('─') && quoted[quoted.len() - 1].contains(mode),
+        "SETUP: a whole box of a running turn: {quoted:?}"
+    );
+    let choice = "    Change login\n";
+    assert_eq!(QUESTION.matches(choice).count(), 1, "SETUP: a choice");
+    let rig = plain("peer-draft-words");
+    for (count, (why, frame, end)) in (2..).zip([
+        (
+            "the transcript quotes a box",
+            format!("{}\n\n{}", quoted.join("\n"), typed(idle, "what is this?")),
+            "❯\u{a0}what is this?",
+        ),
+        (
+            "the draft holds the mode row",
+            typed(idle, &format!("what is this?\n{mode}")),
+            mode,
+        ),
+        (
+            "a dialog holds the mode row",
+            QUESTION.replace(choice, &format!("{choice}  {mode}\n")),
+            "enter to confirm · esc to exit",
+        ),
+    ]) {
+        age_start(&rig, OLD);
+        shows(&rig, &frame, end);
+        assert!(screen(&rig).contains(mode), "SETUP: {why}");
+        let out = restart(&rig, &rig.tool.pane, WHY);
+        assert_eq!(out.0, Some(0), "{why}: {}", words(&out));
+        tool_lives(&rig, count, why);
+    }
+}
+
+/// For Codex the place is the row directly above its box.
+#[test]
+fn the_words_of_a_codex_turn_elsewhere_on_the_screen_need_no_flag() {
+    let working = "• Working (19s • esc to interrupt)";
+    let rule = "─".repeat(80);
+    let foot = "  GPT-6.2-Sol high · ~/projects/workspace/ae · main";
+    let rig = codex("peer-codex-words");
+    for (why, frame, end) in [
+        (
+            "the transcript quotes the row",
+            format!(
+                "{working}\n\n• That row was a quote.\n\n{rule}\n› fix the bug\n{rule}\n{foot}"
+            ),
+            foot,
+        ),
+        (
+            "the draft holds the row",
+            format!("• Done.\n\n{rule}\n› what is this?\n  {working}\n  fix it\n{rule}\n{foot}"),
+            foot,
+        ),
+        (
+            "a dialog holds the row",
+            format!(
+                "  Would you like to run the following command?\n\n{working}\n\
+                 › 1. Yes, proceed (y)\n  2. No (esc)\n\n\
+                 \x20 Press enter to confirm or esc to cancel"
+            ),
+            "Press enter to confirm or esc to cancel",
+        ),
+    ] {
+        age_start(&rig, OLD);
+        shows(&rig, &frame, end);
+        assert!(screen(&rig).contains(working), "SETUP: {why}");
+        let (before, count) = (live(&rig), opened(&rig).len());
+        let out = accept_new_conversation(&rig);
+        assert_eq!(out.0, Some(0), "{why}: {}", words(&out));
+        assert_ne!(live(&rig), before, "{why}: the orchestrator restarted");
+        wait_for("the next start", || opened(&rig).len() == count + 1);
+    }
+}
+
+/// The newest turn ended at its limit, so nothing is lost, whatever the mode row says.
+#[test]
+fn a_limit_that_stands_needs_no_flag_even_with_the_words_of_a_turn() {
+    use ae::watchdog::{LimitStanding, limit_standing};
+
+    let rig = plain("peer-limit-mode");
+    age_start(&rig, OLD);
+    let rule = "─".repeat(80);
+    let status = TURN.lines().skip(21).collect::<Vec<_>>().join("\n");
+    shows(
+        &rig,
+        &format!("{LIMITED}\n\n{rule}\n❯\u{a0}\n{rule}\n{LIMIT_FOOTER}\n{status}"),
+        TURN_ROW,
+    );
+    let drawn = screen(&rig);
+    assert_eq!(
+        limit_standing(&drawn, "claude"),
+        LimitStanding::Stands,
+        "SETUP: a limit that stands: {drawn}"
+    );
+    succeeded(&restart(&rig, &rig.tool.pane, WHY));
+    tool_lives(&rig, 2, "the restart at the limit");
 }
 
 /// ae's record names no conversation, `pending` or no row at all.
