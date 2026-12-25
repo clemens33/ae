@@ -79,8 +79,34 @@ if (open(my $file, '<', "$dir/aged")) {
         s/\#\{session_created\}/$older/g for @args;
     }
 }
-# The counter of a turn stands still until ae asks for the watchdog's witness.
-unlink("$dir/still") if grep { /\@ae_frozen/ } @args;
+# A tmux that still names the last process of a dead pane, in ae's probe alone.
+if (open(my $file, '<', "$dir/dead-pid")) {
+    my $pid = <$file> // '';
+    close($file);
+    if ($args[-1] eq '#{pane_pid} | #{pane_current_command}') {
+        $args[-1] = "#{?pane_dead,$pid,#{pane_pid}} | #{?pane_dead,claude,#{pane_current_command}}";
+    }
+}
+# The counter of a turn stands still until ae asks for the watchdog's witness. ae gets
+# the witness only when the pane shows another count.
+if ($args[-1] eq '@ae_frozen' && -e "$dir/still") {
+    my ($verb) = grep { $args[$_] eq 'show-options' } 0 .. $#args;
+    my @capture = (@args[0 .. $verb - 1], 'capture-pane', '-p', '-t', $args[-2]);
+    my $frame = sub {
+        open(my $read, '-|', $real, @capture) or die $!;
+        local $/;
+        return <$read> // '';
+    };
+    my $first = $frame->();
+    unlink("$dir/still");
+    for (1 .. 200) {
+        if ($frame->() ne $first) {
+            open(my $file, '>', "$dir/moved") or die $!;
+            last;
+        }
+        sleep(0.05);
+    }
+}
 sub held {
     my ($name) = @_;
     my $owner = getppid();
@@ -2555,13 +2581,20 @@ fn a_dead_tool_behind_the_screen_of_its_turn_needs_no_flag() {
 }
 
 /// tmux keeps the screen of a dead pane under `remain-on-exit`. Here the tool was the
-/// pane's own program, so its turn is the last thing the pane shows.
+/// pane's own program, so its turn is the last thing the pane shows. The shim lets the
+/// probe name the dead process, so only the proof that the pane is dead speaks for it.
 #[test]
 fn a_dead_pane_that_still_shows_a_turn_needs_no_flag() {
+    use ae::harness_state::{HarnessState, classify};
+    use ae::{inventory::ServerId, meta::Selector};
+
     let (rig, id) = conversation("peer-pane-dead");
     age_start(&rig, OLD);
     let (pane, bin) = (row(&rig, "main_pane"), rig.root.join("bin"));
-    rig.tmux(&["set-option", "-w", "-t", &pane, "remain-on-exit", "on"]);
+    // Without a format, tmux adds no line of its own to the kept screen.
+    for (option, value) in [("remain-on-exit", "on"), ("remain-on-exit-format", "")] {
+        rig.tmux(&["set-option", "-w", "-t", &pane, option, value]);
+    }
     let home = format!(
         "CLAUDE_CONFIG_DIR={}",
         rig.root.join("claude-home").display()
@@ -2581,13 +2614,26 @@ fn a_dead_pane_that_still_shows_a_turn_needs_no_flag() {
     ]);
     wait_for("the tool as the pane's program", || opened(&rig).len() == 2);
     shows_turn(&rig);
-    assert!(signal("-KILL", &tool_pid(&rig)), "SETUP: kill the tool");
+    let pid = tool_pid(&rig);
+    assert!(signal("-KILL", &pid), "SETUP: kill the tool");
     let dead = ["display-message", "-p", "-t", &pane, "#{pane_dead}"];
     wait_for("the dead pane", || rig.tmux(&dead).trim() == "1");
-    assert!(
-        screen(&rig).contains(TURN_ROW),
-        "SETUP: the dead pane shows the turn: {}",
-        screen(&rig)
+    let kept = screen(&rig);
+    assert_eq!(
+        classify(&kept, ae::tool::ToolKind::Claude),
+        HarnessState::Busy,
+        "SETUP: the dead pane shows a running turn: {kept}"
+    );
+    fs::write(shim(&rig).join("dead-pid"), &pid).expect("name the dead process");
+    let server = ServerId::Selected(Selector::Socket(rig.socket.clone()));
+    let probe = private(helper(&shim(&rig).join("tmux")), &rig, None)
+        .args(ae::tmux::pane_probe_args(&server, &pane))
+        .output()
+        .expect("the probe through the shim");
+    assert_eq!(
+        String::from_utf8_lossy(&probe.stdout).trim(),
+        format!("{pid} | claude"),
+        "SETUP: ae's probe names the dead process"
     );
     succeeded(&restart(&rig, &rig.tool.pane, WHY));
     tool_lives(&rig, 3, "after the dead pane");
@@ -2610,8 +2656,8 @@ fn witnessed(rig: &Rig, drawn: &str) {
 
 /// The counter of this Codex turn moves, so the restart would stop running work. The
 /// witness is right about the pane, the tool and the first frame that ae reads: the
-/// counter stands still until ae asks for the witness. So only the second frame speaks
-/// for the turn.
+/// counter stands still until ae asks for the witness, and ae gets it when the pane
+/// shows another count. So only the second frame speaks for the turn.
 #[test]
 fn a_moving_counted_turn_is_not_stopped_without_the_flag() {
     use ae::harness_state::counted_busy;
@@ -2634,8 +2680,8 @@ fn a_moving_counted_turn_is_not_stopped_without_the_flag() {
     );
     let out = accept_new_conversation(&rig);
     assert!(
-        !shim(&rig).join("still").exists(),
-        "SETUP: ae read the witness, and the counter went on"
+        shim(&rig).join("moved").exists(),
+        "SETUP: the counter went on before ae got the witness"
     );
     asks_for(&out, WHY, &["--interrupt", "--new-conversation"]);
     assert_eq!(facts(&rig), before, "the moving turn was not stopped");
