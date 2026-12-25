@@ -57,7 +57,7 @@ pub const HELPERS: [Helper; 29] = [
     },
     Helper {
         name: "relay",
-        usage: "Usage: relay <session[:agent]> (--owner-input <ask-id> | --quote <words> [--said <time>] | --interim-ruling) --task <text> [--context <text>]\n       relay --status <request-id>\nRelay the owner's words, bound to an ask in this session or attested, or an interim ruling, with a task, from an orchestrator session as one tracked ask, or read one back.\n",
+        usage: "Usage: relay <session[:agent]> (--owner-input <ask-id> | --quote <words> [--said <time>] | --interim-ruling) --task <text> [--context <text>]\n       relay --status <request-id>\nSend one tracked ask from the orchestrator or read its status. Include the owner's stored ask, a quote or an interim ruling with the task.\n",
         entry: crate::cli::RELAY,
         prefix: &[],
     },
@@ -93,7 +93,7 @@ pub const HELPERS: [Helper; 29] = [
     },
     Helper {
         name: "requests",
-        usage: "Usage: requests [mine|inbox|all] [--limit N]\n       requests --verify <request-id>\nInspect tracked request state, or prove that a request carries the human's own words.\n",
+        usage: "Usage: requests [mine|inbox|all] [--limit N]\n       requests --verify <request-id>\nInspect tracked request state or look up the stored record of the owner's words.\n",
         entry: crate::cli::REQUESTS,
         prefix: &[],
     },

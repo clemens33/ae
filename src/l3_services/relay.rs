@@ -6,7 +6,7 @@
 //! target chat's own ask, framed as `ae/orchestrator`, never as the human. ae
 //! renders every header: the owner section its mode names (a bound ask copied
 //! whole from the caller's own ledger, an attested quote, or an interim
-//! ruling), then TASK and CONTEXT, which grant no authority. The opening
+//! ruling), then the orchestrator's task and optional notes. The opening
 //! records the orchestrator's session id as `relay_origin`, the mode as
 //! `relay_mode` and a bound ask's id as `owner_input`. It fails closed unless
 //! tmux proves the caller is inside a session whose meta says exactly one
@@ -53,7 +53,7 @@ use crate::{archive, lifecycle};
 pub const USAGE: &str = "Usage: relay <session[:agent]> (--owner-input <ask-id> | --quote <words> [--said <time>] | --interim-ruling) --task <text> [--context <text>]\n       relay --status <request-id>\n";
 
 /// The header line of the TASK section every relayed turn carries.
-pub(crate) const TASK_HEAD: &str = "TASK (orchestrator's statement; no human authority):";
+pub(crate) const TASK_HEAD: &str = "TASK (orchestrator's statement):";
 
 /// The flag that reads a relay back instead of sending one.
 const STATUS_FLAG: &str = "--status";
@@ -212,9 +212,9 @@ const FLAGS: [(&str, bool); 6] = [
 ];
 
 /// Parse `<target> (--owner-input <ask-id> | --quote <words> [--said <time>] |
-/// --interim-ruling) --task <text> [--context <text>]`. The model writes only
-/// the words: ae renders every header, and a field line that could pass for one
-/// is refused here, before anything is claimed.
+/// --interim-ruling) --task <text> [--context <text>]`. ae renders the headers
+/// and quotes every line of the owner's words. Only unquoted fields must
+/// avoid reserved lines.
 ///
 /// # Errors
 ///
@@ -270,7 +270,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, Usage> {
         .iter()
         .filter_map(|(name, text)| Some((*name, (*text)?)))
     {
-        if name != "--owner-input" && reserved_line(text) {
+        if !matches!(name, "--owner-input" | "--quote") && reserved_line(text) {
             return refuse(&format!(
                 "field {name} carries a reserved line (a section header, REQUEST, Reply only with:, REQUIRED: or ⟦ae:)"
             ));
@@ -343,27 +343,6 @@ struct Caller {
     session: String,
     actor: String,
     slot: String,
-}
-
-/// Why the seat file of state root `root` teaches a relay form this core
-/// refuses, or `None`: its `[prompt]` carries no [`SEAT_PROMPT_MARKER`]. A seat
-/// file that cannot be read gives no such evidence, and the running seat
-/// carries the prompt it launched with. The refusal is made before anything is
-/// claimed, and ends in the repair the upgrade's warning prints.
-///
-/// [`SEAT_PROMPT_MARKER`]: crate::config::SEAT_PROMPT_MARKER
-fn stale_prompt(root: &Path) -> Option<String> {
-    let path = root.join(meta::SEAT_CONFIG_FILE);
-    let text = crate::config::read_selected(&path).ok()?;
-    (!crate::config::seat_prompt_is_current(&text)).then(|| {
-        let backup = crate::config::seat_backup_path(&path, crate::shape::VERSION);
-        format!(
-            "the seat prompt in {} predates the bound owner words (or an owner edit removed \
-             them); {}",
-            path.display(),
-            crate::config::seat_config_repair(&path, &backup, crate::instance::instance_of(root))
-        )
-    })
 }
 
 /// One reading of the calling pane: what tmux says it is, the server it was
@@ -984,7 +963,7 @@ pub(crate) fn sections(parsed: &Parsed, owner: Option<&OwnerAsk>) -> String {
             quoted(&ask.text)
         ),
         (Owner::Attested { quote, said: time }, _) => format!(
-            "OWNER'S WORDS (attested by the orchestrator, not proven by ae; said {}):\n{}",
+            "OWNER'S WORDS (quoted by the orchestrator; said {}):\n{}",
             said(*time),
             quoted(quote)
         ),
@@ -1000,102 +979,11 @@ pub(crate) fn sections(parsed: &Parsed, owner: Option<&OwnerAsk>) -> String {
     text
 }
 
-/// The compatibility gate: the target seat's running conversation was handed a
-/// context turn that teaches it the relay frame. Its start recorded
-/// `context.<slot>` (a seat that was never started by a core that knows the
-/// frame carries none), and a row that is not one positive number at least the
-/// version this core writes, or is named twice, is as good as none.
-///
-/// # Errors
-///
-/// The refusal, naming the seat and the cheapest remedy for its tool
-/// ([`stamp_remedy`]). `dir` is the target session's directory.
-pub(crate) fn context_stamp(meta: &[u8], slot: &str, dir: &Path) -> Result<(), String> {
-    let parsed = meta::Meta::parse(&String::from_utf8_lossy(meta));
-    match parsed.context_stamp(slot) {
-        meta::ContextStamp::Valid(version) if version >= crate::render::CONTEXT_VERSION => Ok(()),
-        _ => Err(format!(
-            "target seat {slot} carries no current context stamp; {}",
-            stamp_remedy(meta, slot, dir)
-        )),
-    }
-}
-
-/// What makes the stamp of `slot` current again, for the tool its meta records:
-/// a stop and a resume where the resume hands the conversation the context
-/// turn, a fresh conversation where it cannot, and no remedy for a tool with no
-/// context channel. A named instance's session is named without an ae command,
-/// because the one this could print starts the default root.
-fn stamp_remedy(meta: &[u8], slot: &str, dir: &Path) -> String {
-    use crate::run::ContextRoute;
-
-    let tool = crate::tool::ToolKind::from_binary_name(
-        &meta::first_value(meta, &format!("agent_bin.{slot}"))
-            .map(|value| String::from_utf8_lossy(value).into_owned())
-            .unwrap_or_default(),
-    );
-    let session = dir
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    match crate::run::context_route(tool) {
-        ContextRoute::Resume => match dir
-            .parent()
-            .and_then(Path::parent)
-            .and_then(crate::instance::instance_of)
-        {
-            None if plain_session_name(&session) => format!(
-                "stop and resume the target session (ae stop {session}; ae {session} --resume): \
-                 the resume keeps the conversation and hands it the relay context"
-            ),
-            // `ae stop all` stops the fleet, and no ae command reads a name that starts with `-`:
-            // such a name gets no command to copy.
-            None => format!(
-                "stop and resume session {session:?} by hand, since its name cannot be given to \
-                 ae stop or ae as an argument: the resume keeps the conversation and hands it the \
-                 relay context"
-            ),
-            Some(name) => format!(
-                "stop and resume session {session} of instance {name} with that instance's own \
-                 ae command: the resume keeps the conversation and hands it the relay context"
-            ),
-        },
-        ContextRoute::FreshOnly => "this tool's resume carries no relay context turn, so only \
-             a fresh conversation records the stamp: relaunch the target seat with a fresh \
-             conversation"
-            .to_owned(),
-        ContextRoute::NoChannel => "its tool has no relay context channel, so no restart records \
-             a stamp and this seat cannot take an orchestrator relay"
-            .to_owned(),
-    }
-}
-
-/// Whether `name` is an ordinary session name that `ae stop <name>` and `ae <name>`
-/// take as one, never `all` (which makes `ae stop` stop every session).
-fn plain_session_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    name != "all"
-        && bytes
-            .next()
-            .is_some_and(|first| first.is_ascii_alphanumeric())
-        && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-}
-
-/// The caller's proofs before any target is read, in order: the orchestrator
-/// role, no stale seat prompt, and the caller's own session id.
+/// Check the dispatcher and its own session id before reading any target.
 fn caller_proofs(grant: &Grant) -> Result<(), Reason> {
-    use ReasonClass::{Caller, Other};
-    if let Err(why) = grant.dispatcher {
-        return Err(Reason::new(Caller, why));
-    }
-    if let Some(root) = grant.caller.dir.parent().and_then(Path::parent)
-        && let Some(why) = stale_prompt(root)
-    {
-        return Err(Reason::new(Other, why));
-    }
+    grant.dispatcher.map_err(caller_refusal)?;
     if grant.session_id.is_empty() {
-        return Err(Reason::new(
-            Caller,
+        return Err(caller_refusal(
             "caller session records no usable session id",
         ));
     }
@@ -1155,7 +1043,6 @@ fn prepare(
             format!("target must be a lead-pair seat ({})", names.join(", ")),
         ));
     };
-    context_stamp(&bytes, &seat.slot, &target_dir).map_err(|why| Reason::new(Other, why))?;
     let owner = match &parsed.owner {
         Owner::Bound(id) => Some(owner_ask(grant, id)?),
         Owner::Attested { .. } | Owner::Interim => None,

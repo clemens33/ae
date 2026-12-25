@@ -1,5 +1,5 @@
-//! `requests --verify <id>`: whether request `id`, as this session holds it,
-//! carries the human's own words, read-only and from stored records alone.
+//! `requests --verify <id>` reports what this session's stored records show
+//! about the origin of a request. The lookup gives no permission.
 //!
 //! Two shapes read as `owner ingress`. An ask this session's own chat opened
 //! (`ae chat`, Telegram or `ae web`: actor `console:local`, no relay keys,
@@ -11,7 +11,7 @@
 //! dispatcher; and the words quoted in this session's stored relay equal the
 //! words stored there, byte for byte, with the same time. Everything else reads
 //! `not owner ingress` with its reason: an attested quote, an interim ruling, a
-//! relay of an older ae, an unknown mode, an imported ask, a changed copy, an
+//! relay without a mode, an unknown mode, an imported ask, a changed copy, an
 //! ask for another session id.
 //!
 //! [`owner_answers`] runs that one proof over the asks a session's journal holds and
@@ -68,7 +68,12 @@ pub fn run(dir: &Path, id: &str, out: &mut impl Write) -> io::Result<u8> {
             Ok(0)
         }
         Err(refusal) => {
-            let line: String = format!("{}; {}", refusal.why, refusal.next.step(id))
+            let mut reason = refusal.why;
+            if let Some(next) = refusal.next {
+                reason.push_str("; ");
+                reason.push_str(&next.step(id));
+            }
+            let line: String = reason
                 .chars()
                 .map(|c| if c.is_control() { ' ' } else { c })
                 .collect();
@@ -78,16 +83,18 @@ pub fn run(dir: &Path, id: &str, out: &mut impl Write) -> io::Result<u8> {
     }
 }
 
-/// Why request `id` is not owner ingress, and the one next step of the role
-/// that can get proof. The target seat reads it, so the step names whom that
-/// seat asks. Its [`Display`](std::fmt::Display) is the reason alone, for a
-/// caller that names its own step.
+/// Why the record did not establish owner ingress. Only the CLI adds a hint
+/// when there is a specific record to check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Refusal {
-    /// The failing check, in its own words.
     why: String,
-    /// What the target seat can do next.
-    next: Next,
+    next: Option<Next>,
+}
+
+impl From<String> for Refusal {
+    fn from(why: String) -> Self {
+        Self { why, next: None }
+    }
 }
 
 impl std::fmt::Display for Refusal {
@@ -96,25 +103,13 @@ impl std::fmt::Display for Refusal {
     }
 }
 
-/// The one next step a refusal names.
+/// A record the reader can inspect after a failed lookup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Next {
-    /// No stored owner words stand behind the request: the orchestrator binds
-    /// the owner's stored ask, or asks the owner once for one.
-    Bind,
-    /// A relay that an ae older than the relay modes wrote.
-    Upgrade,
-    /// A bound relay, or its opening here, is damaged or does not match the
-    /// stored ask: the orchestrator relays the stored ask again.
-    Again,
     /// The orchestrator's own claim of the relay does not read back.
     Status,
-    /// The owner's own chat ask here cannot be read whole.
-    Resend,
     /// This session's meta names no one usable `session_id`.
     Identity,
-    /// This session's own journal cannot be read whole.
-    Journal,
 }
 
 impl Next {
@@ -123,33 +118,15 @@ impl Next {
     /// the caller's argument and a journal that may be hostile.
     fn step(self, id: &str) -> String {
         match self {
-            Self::Bind => "ask the orchestrator to relay the owner's stored ask with \
-                           --owner-input; when no stored ask approves the act, the orchestrator \
-                           asks the owner once"
-                .to_owned(),
-            Self::Upgrade => {
-                "ask the orchestrator to relay the owner's stored ask again from an upgraded ae"
-                    .to_owned()
-            }
-            Self::Again => "ask the orchestrator to relay the owner's stored ask again".to_owned(),
             Self::Status if tracked::is_request_id(id) => format!(
-                "ask the orchestrator to run relay --status {id}, which reads the relay back and \
-                 never resends"
+                "the orchestrator can run relay --status {id}, which reads the relay without resending"
             ),
-            Self::Status => "the request id is malformed, so no command names it: ask the \
-                             orchestrator to read its relay back with relay --status and the \
-                             relay's own request id"
-                .to_owned(),
-            Self::Resend => "ask the owner to send the words again in ae web, ae app, ae chat or \
-                             Telegram"
-                .to_owned(),
-            Self::Identity => "ask the owner to check that this session's meta file holds exactly \
-                               one session_id row, then verify again"
-                .to_owned(),
-            Self::Journal => "ask the owner to repair the problem the reason names in this \
-                              session's events.jsonl, then verify again; a partial last record \
-                              that a writer is still finishing needs only a retry"
-                .to_owned(),
+            Self::Status => {
+                "the request id is malformed, so relay --status needs the original id".to_owned()
+            }
+            Self::Identity => {
+                "check that this session's meta file holds exactly one session_id row".to_owned()
+            }
         }
     }
 }
@@ -158,18 +135,8 @@ impl Next {
 fn refuse(next: Next, why: impl Into<String>) -> Refusal {
     Refusal {
         why: why.into(),
-        next,
+        next: Some(next),
     }
-}
-
-/// The step of a refusal made before the relay checks: an opening that still
-/// carries a relay origin is a damaged relay, relayed again; any other has no
-/// stored owner words behind it.
-fn opening_step(events: &[Event], id: &str) -> Next {
-    let relayed = events
-        .iter()
-        .any(|event| event.reference.as_deref() == Some(id) && event.relay_origin.is_some());
-    if relayed { Next::Again } else { Next::Bind }
 }
 
 /// The journal of the session at `dir`, read strictly and without a lock.
@@ -325,13 +292,13 @@ fn hold(held: &mut Vec<OwnerAnswer>, answer: OwnerAnswer) {
 ///
 /// # Errors
 ///
-/// Why it is not the owner's own words, and the next step.
+/// Why the record did not establish owner ingress.
 pub(crate) fn prove(dir: &Path, id: &str) -> Result<Proof, Refusal> {
     let session_id = meta::session_id_in(dir);
     if session_id.is_empty() {
         return Err(refuse(Next::Identity, NO_SESSION_ID));
     }
-    let events = journal(dir).map_err(|why| refuse(Next::Journal, why))?;
+    let events = journal(dir)?;
     let own = Own {
         dir,
         id: &session_id,
@@ -353,23 +320,16 @@ struct Own<'a> {
 /// ones [`prove`] makes.
 fn proof(own: &Own<'_>, id: &str, holders: &mut Holders) -> Result<Proof, Refusal> {
     let events = own.events;
-    let ask = the_opening(events, id).map_err(|why| refuse(opening_step(events, id), why))?;
+    let ask = the_opening(events, id)?;
     if ask.actor != tracked::CONSOLE_SINK {
-        return Err(refuse(
-            opening_step(events, id),
-            format!("{id} was not opened by the console"),
-        ));
+        return Err(format!("{id} was not opened by the console").into());
     }
     if ask.target_session_id.value() != Some(own.id) {
-        return Err(refuse(
-            opening_step(events, id),
-            format!("{id} is not addressed to this session id"),
-        ));
+        return Err(format!("{id} is not addressed to this session id").into());
     }
     let target = ask.target.clone().unwrap_or_default();
     let Some(origin) = ask.relay_origin.as_deref() else {
-        let owner =
-            source_ask(own.dir, events, id, own.id).map_err(|why| refuse(Next::Resend, why))?;
+        let owner = source_ask(own.dir, events, id, own.id)?;
         return Ok(Proof {
             origin: owner.origin,
             holding: own
@@ -394,31 +354,20 @@ fn proof(own: &Own<'_>, id: &str, holders: &mut Holders) -> Result<Proof, Refusa
 /// The refusal of the relay opening `ask` of request `id` by its mode: none
 /// for a bound relay, whose words the checks after it prove.
 fn unproven_mode(ask: &Event, id: &str) -> Option<Refusal> {
-    let (next, why) = match ask.relay_mode.as_deref() {
+    let why = match ask.relay_mode.as_deref() {
         Some("bound") => return None,
-        Some("attested") => (
-            Next::Bind,
-            format!(
-                "{id} is an attested relay: the orchestrator vouches for its words, and ae stored \
-                 none"
-            ),
+        Some("attested") => format!(
+            "{id} is an attested relay: the orchestrator vouches for its words, and ae stored none"
         ),
-        Some("interim") => (
-            Next::Bind,
-            format!(
-                "{id} is an interim ruling: the orchestrator's own decision, not the owner's words"
-            ),
+        Some("interim") => format!(
+            "{id} is an interim ruling: the orchestrator's own decision, not the owner's words"
         ),
-        Some(mode) => (
-            Next::Bind,
-            format!("{id} is a relay in the unknown mode {mode:?}: its words are not proven"),
-        ),
-        None => (
-            Next::Upgrade,
-            format!("{id} is a relay of an older ae: no words are proven"),
-        ),
+        Some(mode) => {
+            format!("{id} is a relay in the unknown mode {mode:?}: its words are not proven")
+        }
+        None => format!("{id} is a relay of an older ae: no words are proven"),
     };
-    Some(refuse(next, why))
+    Some(why.into())
 }
 
 /// The proof of the bound relay `id`, whose opening `ask` this session `own`
@@ -435,30 +384,20 @@ fn bound(
     let (dir, events) = (own.dir, own.events);
     let target = ask.target.clone().unwrap_or_default();
     let Some(cited) = ask.owner_input.as_deref().filter(|cited| !cited.is_empty()) else {
-        return Err(refuse(
-            Next::Again,
-            format!("{id} is a bound relay that cites no ask"),
-        ));
+        return Err(format!("{id} is a bound relay that cites no ask").into());
     };
     let (copy_id, copy_time, copy_words) = match super::relay_body(dir, ask) {
-        Body::Whole(sections) => {
-            owner_section(&sections).map_err(|why| refuse(Next::Again, why))?
-        }
+        Body::Whole(sections) => owner_section(&sections)?,
         gap => {
-            return Err(refuse(
-                Next::Again,
-                format!(
-                    "the relay cannot be read whole ({})",
-                    super::lane::body_gap(&gap).unwrap_or_default()
-                ),
-            ));
+            return Err(format!(
+                "the relay cannot be read whole ({})",
+                super::lane::body_gap(&gap).unwrap_or_default()
+            )
+            .into());
         }
     };
     if copy_id != cited {
-        return Err(refuse(
-            Next::Again,
-            format!("the relay's words cite {copy_id}, not {cited}"),
-        ));
+        return Err(format!("the relay's words cite {copy_id}, not {cited}").into());
     }
     let holder = holders.of(dir, origin)?;
     let held = holder.events.as_slice();
@@ -473,38 +412,27 @@ fn bound(
                 && event.owner_input.as_deref() == Some(cited)
         });
     if !bound_claim {
-        return Err(refuse(
-            Next::Again,
-            format!("the dispatcher's claim of {id} is not a bound relay citing {cited}"),
-        ));
+        return Err(
+            format!("the dispatcher's claim of {id} is not a bound relay citing {cited}").into(),
+        );
     }
     if claim.target_uuid != own.id {
-        return Err(refuse(
-            Next::Again,
-            format!("the dispatcher claimed {id} for another session id"),
-        ));
+        return Err(format!("the dispatcher claimed {id} for another session id").into());
     }
-    let claimed_opening =
-        opening(events, id, origin, &claim).map_err(|why| refuse(Next::Again, why))?;
-    if claimed_opening.is_none() {
-        return Err(refuse(
-            Next::Again,
-            format!("{id} is not the claimed relay's opening"),
-        ));
+    if opening(events, id, origin, &claim)?.is_none() {
+        return Err(format!("{id} is not the claimed relay's opening").into());
     }
     let source = source_ask(&holder.dir, held, cited, origin)
-        .map_err(|why| refuse(Next::Bind, format!("the dispatcher's ledger: {why}")))?;
+        .map_err(|why| format!("the dispatcher's ledger: {why}"))?;
     if source.text != copy_words {
-        return Err(refuse(
-            Next::Again,
-            "the relay's quoted words differ from the stored ask",
-        ));
+        return Err("the relay's quoted words differ from the stored ask"
+            .to_owned()
+            .into());
     }
     if source.said.to_string() != copy_time {
-        return Err(refuse(
-            Next::Again,
-            "the relay's time differs from the stored ask",
-        ));
+        return Err("the relay's time differs from the stored ask"
+            .to_owned()
+            .into());
     }
     Ok(Proof {
         origin: source.origin,
@@ -550,7 +478,7 @@ impl Holders {
 /// The dispatcher of the canonical session id `origin` and its journal, or the
 /// refusal that each relay citing it gets.
 fn read_holder(dir: &Path, origin: &str) -> Result<Holder, Refusal> {
-    let (name, holder_dir) = dispatcher(dir, origin).map_err(|why| refuse(Next::Again, why))?;
+    let (name, holder_dir) = dispatcher(dir, origin)?;
     let events = journal(&holder_dir)
         .map_err(|why| refuse(Next::Status, format!("the dispatcher's journal: {why}")))?;
     Ok(Holder {
@@ -587,6 +515,7 @@ fn dispatcher(dir: &Path, origin: &str) -> Result<(String, std::path::PathBuf), 
 fn owner_section(sections: &str) -> Result<(String, String, String), String> {
     const HEAD: &str = "OWNER'S WORDS (owner input ";
     const MID: &str = ", stored by ae; said ";
+    const LEGACY_TASK_HEAD: &str = "TASK (orchestrator's statement; no human authority):";
     let refuse = |why: &str| Err(format!("the relay's owner section is not ae's own: {why}"));
     let mut lines = logical_lines(sections).into_iter();
     let (first, separator) = lines.next().unwrap_or(("", ""));
@@ -612,7 +541,7 @@ fn owner_section(sections: &str) -> Result<(String, String, String), String> {
             break;
         }
     }
-    if quoted.is_empty() || task.map(|(line, _)| line) != Some(TASK_HEAD) {
+    if quoted.is_empty() || !matches!(task, Some((TASK_HEAD | LEGACY_TASK_HEAD, _))) {
         return refuse("no quoted words before TASK");
     }
     // The last quoted line's separator is the LF ae writes before TASK, not
