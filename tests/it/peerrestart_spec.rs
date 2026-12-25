@@ -1190,11 +1190,22 @@ fn a_late_caller_leaves_another_start_with_the_same_tmux_id_alone() {
     wakes_up_refused(&rig, late);
 }
 
-/// The caller, the last result row and the owner's last notice all hear that the
-/// restart failed. Returns the three texts.
-fn failure_is_told(rig: &Rig, out: &Out) -> [String; 3] {
+/// How many result rows and notices there are.
+fn told(rig: &Rig) -> (usize, usize) {
     let results = rows(rig, "orchestrator-restart-result");
-    let result = summary(results.last().expect("a result row")).to_owned();
+    (results.len(), notices(rig).len())
+}
+
+/// The caller, one new result row and one new notice since `before` all hear that
+/// the restart failed. Returns the three texts.
+fn failure_is_told(rig: &Rig, out: &Out, before: (usize, usize)) -> [String; 3] {
+    assert_eq!(
+        told(rig),
+        (before.0 + 1, before.1 + 1),
+        "one result row and one notice for this call"
+    );
+    let results = rows(rig, "orchestrator-restart-result");
+    let result = summary(&results[before.0]).to_owned();
     let notice = notices(rig).pop().expect("the notice");
     let texts = [words(out), result, notice];
     for text in &texts {
@@ -1206,10 +1217,10 @@ fn failure_is_told(rig: &Rig, out: &Out) -> [String; 3] {
     texts
 }
 
-/// As [`failure_is_told`], for a lead's restart of a running orchestrator.
-fn failure_and_loss_are_told(rig: &Rig, out: &Out) {
-    let texts = failure_is_told(rig, out);
-    for text in &texts {
+/// The three texts of a lead's failed restart of a running orchestrator also name
+/// the lost work, and the notice says who and why.
+fn loss_is_told(rig: &Rig, texts: &[String; 3]) {
+    for text in texts {
         names_lost_work(text);
     }
     let notice = &texts[2];
@@ -1223,15 +1234,12 @@ fn failure_and_loss_are_told(rig: &Rig, out: &Out) {
 fn a_failed_restart_is_told_once_and_the_next_call_repairs_it() {
     let rig = plain("peer-failed");
     age_start(&rig, OLD);
-    let before = facts(&rig);
+    let before = told(&rig);
     arm(&rig, "fail-new");
     let out = restart(&rig, &rig.tool.pane, WHY);
     assert_eq!(out.0, Some(1), "the start failed: {}", words(&out));
     assert!(live(&rig).is_none(), "SETUP: stopped and not started");
-    failure_and_loss_are_told(&rig, &out);
-    let results = rows(&rig, "orchestrator-restart-result");
-    assert_eq!(results.len(), 1, "one result row");
-    assert_eq!(notices(&rig).len(), before.notices + 1, "one notice");
+    loss_is_told(&rig, &failure_is_told(&rig, &out, before));
 
     fs::remove_file(shim(&rig).join("fail-new")).expect("tmux works again");
     let out = restart(&rig, &rig.tool.pane, OTHER_WHY);
@@ -1499,8 +1507,9 @@ fn mend_tool(rig: &Rig) {
 
 /// A restart with the broken tool ends in a bounded time and is no success: the
 /// caller hears that the session stands without its tool, and the next call.
-fn brings_no_tool(rig: &Rig, tail: &[&str]) -> Out {
-    let count = opened(rig).len();
+/// Returns the texts of the failure.
+fn brings_no_tool(rig: &Rig, tail: &[&str]) -> [String; 3] {
+    let (count, before) = (opened(rig).len(), told(rig));
     let mut child = command(rig, Some(&rig.tool.pane), &restart_words(tail))
         .spawn()
         .expect("private ae");
@@ -1515,7 +1524,8 @@ fn brings_no_tool(rig: &Rig, tail: &[&str]) -> Out {
         live(rig).is_some() && opened(rig).len() == count,
         "SETUP: a session stands without its tool"
     );
-    let text = &failure_is_told(rig, &out)[0];
+    let texts = failure_is_told(rig, &out, before);
+    let text = &texts[0];
     assert!(
         text.contains("the session stands without a running tool") && !text.contains("is stopped"),
         "the session stands: {text}"
@@ -1524,7 +1534,7 @@ fn brings_no_tool(rig: &Rig, tail: &[&str]) -> Out {
         text.contains("ae orchestrator --restart"),
         "the next call is named: {text}"
     );
-    out
+    texts
 }
 
 /// A start without a tool protects nothing: another lead's call right behind it
@@ -1541,10 +1551,10 @@ fn a_start_without_a_running_tool_is_a_failure_that_the_next_call_repairs() {
         }
         let (before, count) = (live(&rig), opened(&rig).len());
         break_tool(&rig);
-        let out = brings_no_tool(&rig, &["--reason", WHY]);
+        let texts = brings_no_tool(&rig, &["--reason", WHY]);
         assert_ne!(live(&rig), before, "SETUP: running {running}: a new start");
         if running {
-            failure_and_loss_are_told(&rig, &out);
+            loss_is_told(&rig, &texts);
         }
         mend_tool(&rig);
         succeeded(&restart(&rig, &second, OTHER_WHY));
@@ -1707,7 +1717,8 @@ fn a_running_seat_without_a_known_conversation_restarts_and_the_owner_is_told() 
 }
 
 /// Old rows before the damage prove nothing about the damaged one. An old row
-/// behind it does, and so does an old write time of the journal.
+/// behind it does, and so does a write time of the journal that is old or lies in
+/// the future.
 #[test]
 fn a_damaged_row_blocks_only_while_it_could_hide_a_fresh_claim() {
     let rig = plain("peer-damaged");
@@ -1717,7 +1728,15 @@ fn a_damaged_row_blocks_only_while_it_could_hide_a_fresh_claim() {
     fs::write(journal(&rig), format!("{DAMAGED}\n{old}")).expect("damage the journal");
     let first = live(&rig);
     succeeded(&restart(&rig, &rig.tool.pane, WHY));
-    assert_ne!(live(&rig), first, "an old row follows the damage");
+    let next = live(&rig);
+    assert_ne!(next, first, "an old row follows the damage");
+
+    age_start(&rig, OLD);
+    let old = fs::read_to_string(journal(&rig)).expect("the journal");
+    fs::write(journal(&rig), format!("{old}{DAMAGED}\n")).expect("damage the journal");
+    age_file(&journal(&rig), -3600, server);
+    succeeded(&restart(&rig, &rig.tool.pane, WHY));
+    assert_ne!(live(&rig), next, "a write time in the future");
 
     // A closed row, and one left unfinished as a crash does.
     for end in ["\n", ""] {
