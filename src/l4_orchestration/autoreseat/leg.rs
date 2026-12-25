@@ -4925,6 +4925,64 @@ mod tests {
         assert!(skip(&reset).is_empty(), "its window reset after it left");
     }
 
+    /// S6: for five hours from its limit row, a limit keeps out every name of the
+    /// login and model that hit it, although a later reading shows room. Another
+    /// model of that login, and a login that nothing proves, stay candidates.
+    #[test]
+    fn a_limit_keeps_out_each_name_of_its_login_and_model_for_five_hours() {
+        let mut unproven = account(&["unproven"], "/a", plain(), Vec::new());
+        unproven.source = None;
+        let quota = observed(vec![
+            account(
+                &["left", "alias", "other-model"],
+                "/a",
+                plain(),
+                vec![row(None, "10", 60, 3600)],
+            ),
+            unproven,
+        ]);
+        let resolve = |profile: &str| {
+            let model = if profile == "other-model" {
+                "opus"
+            } else {
+                "fable"
+            };
+            Some(Resolved {
+                pin: Some(model.to_owned()),
+                tool: crate::tool::ToolKind::Claude,
+                identity: None,
+                block: None,
+            })
+        };
+        // The move was done five minutes ago, whatever the age of its limit.
+        let left = [("left".to_owned(), Timestamp::from_epoch(NOW - 300))];
+        let (within, after) = (5 * 3600 - 60, 5 * 3600 + 60);
+        for (name, limit_age, usable) in [
+            ("alias", within, false),
+            ("other-model", within, true),
+            ("unproven", within, true),
+            ("alias", after, true),
+        ] {
+            let limits = [("left".to_owned(), Timestamp::from_epoch(NOW - limit_age))];
+            let judged = move_candidates(
+                &declared(&words(&[name])),
+                resolve,
+                (&left, &[]),
+                Some(&quota),
+                &[],
+                NOW,
+                &limits,
+            );
+            let choice = choose(&judged, NOW);
+            assert_eq!(
+                choice.pick.map(|(to, _)| to),
+                usable.then(|| name.to_owned()),
+                "{name}, {limit_age} s after the limit: {:?}",
+                choice.skipped
+            );
+        }
+    }
+
     #[test]
     fn the_first_sight_line_names_the_target_and_the_grace_or_why_nothing_is_usable() {
         let to = |tier| crate::autoreseat::Choice {
