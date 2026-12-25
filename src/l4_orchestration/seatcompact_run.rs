@@ -656,12 +656,14 @@ fn watch_until(
         if let Some(end) = watch.feed(taken) {
             return end;
         }
-        if recorded.as_mut().is_some_and(|ask| ask()) {
-            recorded = None;
-            ceiling = ceiling.min(now() + RECORDED_CEILING);
-        }
-        if now() >= ceiling {
-            break;
+        if let Some(ask) = recorded.as_mut() {
+            if ask() {
+                recorded = None;
+                ceiling = ceiling.min(now() + RECORDED_CEILING);
+            }
+            if now() >= ceiling {
+                break;
+            }
         }
     }
     Observation::unobserved(seatcompact::TIMEOUT)

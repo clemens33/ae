@@ -133,8 +133,10 @@ pub(super) fn refresh(
     let placed = place().and_then(|seat| {
         let at = &seat.target;
         let works = crate::forkid::settle_pane(&seat.dir, &at.server, &at.pane, &at.slot);
-        // The stop looks again and judges an unknown one, after every other check.
-        match works.unproven().filter(|_| works != Verdict::Unknown) {
+        // The stop looks again and judges an unknown one, after every other check;
+        // one of them names a seat that records no conversation.
+        let judged = works != Verdict::Unknown && crate::launch::id_probeable(&seat.conversation);
+        match works.unproven().filter(|_| judged) {
             Some(why) => Err(Refused::new(Refusal::Seat, why)),
             None => place(),
         }
