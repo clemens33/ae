@@ -1314,9 +1314,9 @@ fn pasted_texts(input: &str, dir: &Path) -> Vec<String> {
 /// The one continuation turn as the moved tool RECEIVED it: the whole text the
 /// journal says ae sent, and not a generic or a cut one.
 fn continuation_turn(seat: &SeatRig) -> String {
-    let sent = seat.records(ae::autoreseat::NOTICE_ACTION);
-    assert_eq!(sent.len(), 1, "one turn: {}", seat.rig.events());
-    let path = sent[0].body_file.as_deref().expect("the stored turn");
+    let notices = seat.records(ae::autoreseat::NOTICE_ACTION);
+    assert_eq!(notices.len(), 1, "one turn: {}", seat.rig.events());
+    let path = notices[0].body_file.as_deref().expect("the stored turn");
     let stored = fs::read_to_string(path).expect("the stored turn is readable");
     let input = seat.rig.received();
     let mut turns = pasted_texts(&input, &seat.rig.dir);
