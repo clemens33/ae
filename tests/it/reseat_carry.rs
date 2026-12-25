@@ -4566,7 +4566,12 @@ fn one_publication(tags: [&str; 2], ahead: Option<usize>) {
         if out.status.success() {
             assert_eq!(rig.meta_row("harness_session.spawned.0"), WANTED);
             let launched = rig.launched();
-            assert_eq!(launched.lines().count(), 1, "{launched}");
+            // The prompt spans many lines. The fake writes one cwd per launch.
+            let starts = launched
+                .lines()
+                .filter(|line| line.starts_with("cwd="))
+                .count();
+            assert_eq!(starts, 1, "{launched}");
             assert!(
                 launched.contains(&format!("--resume {WANTED}")),
                 "{launched}"
