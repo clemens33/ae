@@ -168,6 +168,9 @@ pub(crate) fn idle_argv(dir: &Path, due: &crate::orchestrator::idle::Due) -> Opt
         due.cause.word().to_owned(),
         due.basis.clone(),
         due.start.clone(),
+        due.frame.clone(),
+        "-".to_owned(),
+        "0".to_owned(),
     ]))
 }
 

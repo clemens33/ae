@@ -35,6 +35,13 @@ pub const ACTOR: &str = "watchdog";
 /// The question row in the orchestrator's journal. Its `ref` is new each time.
 pub const QUESTION_ACTION: &str = "orchestrator-question";
 
+/// The delivery verdict, with the reference of the question it answers.
+pub const QUESTION_RESULT_ACTION: &str = "orchestrator-question-result";
+/// The tool accepted the question.
+pub const DELIVERED: &str = "delivered";
+/// The question could not be proven delivered.
+pub const REFUSED: &str = "refused";
+
 /// `outcome` of an `orchestrator-restart` order that forces a new conversation.
 pub const NEW_CONVERSATION: &str = "new-conversation";
 
@@ -47,6 +54,12 @@ pub const NO_RESUME: &str = "no-resume";
 pub enum Pane {
     /// The tool waits for a turn, possibly with an unsent human draft.
     Idle,
+    /// The tool waits with text in its drawn input box.
+    Draft,
+    /// Background work is visible on the main seat.
+    Background,
+    /// The screen or the observation of running work failed.
+    Unreadable,
     /// Proven working, with a digest of the visible frame.
     Working(String),
     /// A proven usage limit and the reset time it names.
@@ -165,6 +178,8 @@ pub struct Due {
     pub cause: Cause,
     pub basis: String,
     pub start: String,
+    /// The working frame seen by the watcher, or `-` for any other state.
+    pub frame: String,
 }
 
 /// The global `[workspace] auto_restart_orchestrator` ruling.
@@ -349,6 +364,7 @@ impl<'a> History<'a> {
             cause,
             basis: self.basis.unwrap_or("-").to_owned(),
             start: facts.session.key().to_owned(),
+            frame: "-".to_owned(),
         }
     }
 }
@@ -1012,7 +1028,7 @@ fn carry_out<L: restart::Launcher>(
     resume: impl FnOnce(&str, bool) -> L,
     err: &mut impl Write,
 ) -> Result<(), String> {
-    let [path, step, cause, basis, start] = tail else {
+    let [path, step, cause, basis, start, frame, _state, _awake_secs] = tail else {
         return Err("invalid orchestrator check".to_owned());
     };
     if !enabled(global) {
@@ -1048,6 +1064,7 @@ fn carry_out<L: restart::Launcher>(
         cause,
         basis: basis.clone(),
         start: start.clone(),
+        frame: frame.clone(),
     };
     let mut before = Watch::default();
     let _ = decide(&facts, &mut before);
