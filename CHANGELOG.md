@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.108] - 2026-12-25
+Release proof: hp whole receipt of a32ab7543d6b737806948e81687ea1611a34e49e; repeated 3 times after one failure: Linux ae::it effort_live_spec::missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts
+- Prove what a named conversation asks of each login and each seat
+- Repeat a refused reseat as it was typed, and refuse a pane with one stamp
+
 ## [v2026.12.107] - 2026-12-25
 Release proof: hp whole receipt of fcf52c2f0d6e6410752cee7fd2204787b5e3bed7
 - Pin that a compacted Claude seat with restored files or skills reads idle
