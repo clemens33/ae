@@ -2576,21 +2576,42 @@ fn nightlimit_the_orchestrator_moves_again_when_a_menu_follows_the_old_row() {
     let _ = daemon.stop();
 }
 
-/// The limited orchestrator with these `[workspace]` rows, no word about
-/// `auto_reseat` beside them, and one candidate: the other login on another model.
-fn orchdefault_seat(tag: &str, rows: &str) -> LimitSeat {
+/// The limited orchestrator with these `[workspace]` rows. The other login holds two
+/// profiles on another model and effort level: `fake-claude-free`, listed first and
+/// with one more permission flag, and `fake-claude-b`, which differs from the seat's
+/// profile in nothing else. Only a `mapped` seat has an `[auto_reseat]` row.
+fn orchdefault_seat(tag: &str, rows: &str, mapped: bool) -> LimitSeat {
     let seat = limitseen_seat(tag, &format!("auto_reseat_grace_secs = 0\n{rows}"));
     let config = seat.rig.scratch.join("config");
     let mut text = String::new();
     for line in fs::read_to_string(&config).expect("the route").lines() {
-        if line.starts_with("fake-claude-b = ") {
-            text.push_str(&line.replace("claude-opus-5", "claude-sonnet-5"));
+        if line == "[auto_reseat]" && !mapped {
+            break;
+        }
+        let pinned = "--model claude-opus-5\"";
+        if line.starts_with("fake-claude-a = ") && line.ends_with(pinned) {
+            text.push_str(&line.replace(pinned, "--model claude-opus-5 --effort high\""));
+        } else if line.starts_with("fake-claude-b = ") {
+            let other = line.replace(pinned, "--model claude-sonnet-5 --effort medium\"");
+            let free = other
+                .replace("fake-claude-b = ", "fake-claude-free = ")
+                .replace(" --model", " --dangerously-skip-permissions --model");
+            text.push_str(&free);
+            text.push('\n');
+            text.push_str(&other);
         } else {
             text.push_str(line);
         }
         text.push('\n');
     }
-    assert!(text.contains("--model claude-sonnet-5"), "SETUP: {text}");
+    for (words, count) in [
+        ("--model claude-opus-5 --effort high\"", 1),
+        ("--model claude-sonnet-5 --effort medium\"", 2),
+        ("--dangerously-skip-permissions", 1),
+        ("[auto_reseat]", usize::from(mapped)),
+    ] {
+        assert_eq!(text.matches(words).count(), count, "SETUP: {words}: {text}");
+    }
     assert_eq!(
         text.lines()
             .filter(|line| line.starts_with("auto_reseat ="))
@@ -2598,15 +2619,16 @@ fn orchdefault_seat(tag: &str, rows: &str) -> LimitSeat {
         usize::from(rows.starts_with("auto_reseat =")),
         "SETUP: only the row under test: {text}"
     );
-    fs::write(&config, text).expect("a candidate on another model");
+    fs::write(&config, text).expect("the profiles under test");
     seat
 }
 
-/// No `auto_reseat` row: the limited orchestrator moves onto another model and
-/// keeps its conversation.
+/// No `auto_reseat` row and no `[auto_reseat]` map: the limited orchestrator moves onto
+/// the profile that differs in model, effort level and login alone, keeps its
+/// conversation, and passes over the one that adds a permission flag.
 #[test]
 fn orchdefault_the_orchestrator_moves_without_any_switch() {
-    let seat = orchdefault_seat("orchdefaultmove", "");
+    let seat = orchdefault_seat("orchdefaultmove", "", false);
     let rig = &seat.rig;
     let mut daemon = Daemon::start_at(rig, "orchdefault-move", &seat.home);
     let mut steps = Stepper::new(&rig.sock, "orchdefault-move");
@@ -2638,16 +2660,23 @@ fn orchdefault_the_orchestrator_moves_without_any_switch() {
     let _ = daemon.stop();
 }
 
-/// The controls of the move: a written `auto_reseat = off` leaves the orchestrator
-/// where it is in silence, and a written `auto_reseat_orchestrator = off` tells the
-/// owner once, with the command, that the due move stays undone.
+/// The controls of the move, on the same profiles: a written `auto_reseat = off` leaves
+/// the orchestrator where it is in silence, a written `all` takes no other model
+/// without a map, and a written `auto_reseat_orchestrator = off` tells the owner once,
+/// with the command, that the due move stays undone.
 #[test]
-fn orchdefault_a_written_off_keeps_the_orchestrator_where_it_is() {
-    for (tag, rows, notices) in [
-        ("orchdefaultoff", "auto_reseat = off", 0),
-        ("orchdefaultstay", "auto_reseat_orchestrator = off", 1),
+fn orchdefault_a_written_row_keeps_the_orchestrator_where_it_is() {
+    for (tag, rows, mapped, notices) in [
+        ("orchdefaultoff", "auto_reseat = off", false, Some(0)),
+        ("orchdefaultall", "auto_reseat = all", false, None),
+        (
+            "orchdefaultstay",
+            "auto_reseat_orchestrator = off",
+            true,
+            Some(1),
+        ),
     ] {
-        let seat = orchdefault_seat(tag, rows);
+        let seat = orchdefault_seat(tag, rows, mapped);
         let rig = &seat.rig;
         let told = || {
             dialog_rows(rig, "chat")
@@ -2662,16 +2691,19 @@ fn orchdefault_a_written_off_keeps_the_orchestrator_where_it_is() {
         steps.ready();
         steps.steps(4);
         assert_eq!(seat.limits().len(), 1, "{tag}: {}", seat.said());
-        assert_eq!(told().len(), notices, "{tag}: {}", seat.said());
-        let command = format!(
-            "ae reseat {} orchestrator --using fake-claude-b",
-            rig.session
-        );
-        assert!(
-            told().iter().all(|text| text.contains(&command)),
-            "{tag}: {:?}",
-            told()
-        );
+        // What a written `all` says of a seat with no candidate is not this test's.
+        if let Some(notices) = notices {
+            assert_eq!(told().len(), notices, "{tag}: {}", seat.said());
+            let command = format!(
+                "ae reseat {} orchestrator --using fake-claude-b",
+                rig.session
+            );
+            assert!(
+                told().iter().all(|text| text.contains(&command)),
+                "{tag}: {:?}",
+                told()
+            );
+        }
         assert!(
             seat.rows(ae::autoreseat::ATTEMPT_ACTION).is_empty(),
             "{tag}: {}",
