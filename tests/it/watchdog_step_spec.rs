@@ -1326,18 +1326,20 @@ fn limitseen_route(rig: &Rig, policy: &str) {
 /// The recorded main seat is the orchestrator of its session, on login a, with a
 /// known conversation and the sweep of the incident.
 fn limitseen_role(rig: &Rig, work: &Path) {
+    use std::fmt::Write as _;
+
     let overlay = rig.scratch.join("orchestrator.config");
     fs::write(&overlay, LIMITSEEN_CHARTER).expect("seat charter");
     let mut meta = String::new();
     for line in rig.meta().lines() {
         let key = line.split_once('=').map_or(line, |(key, _)| key);
-        meta.push_str(&match key {
-            "seat.main" => "seat.main=orchestrator".to_owned(),
-            "profile.main" => "profile.main=fake-claude-a".to_owned(),
-            "agent_bin.main" => "agent_bin.main=claude".to_owned(),
-            "work_dir" => format!("work_dir={}", work.display()),
-            _ => line.to_owned(),
-        });
+        match key {
+            "seat.main" => meta.push_str("seat.main=orchestrator"),
+            "profile.main" => meta.push_str("profile.main=fake-claude-a"),
+            "agent_bin.main" => meta.push_str("agent_bin.main=claude"),
+            "work_dir" => write!(meta, "work_dir={}", work.display()).expect("the work directory"),
+            _ => meta.push_str(line),
+        }
         meta.push('\n');
     }
     fs::write(
@@ -1932,15 +1934,15 @@ fn secondmove_history(seat: &LimitSeat, opener: (&str, &str, &str), ages: [i64; 
 
     let now = ae::time::Timestamp::now().epoch();
     let stamp = |ago: i64| ae::time::Timestamp::from_epoch(now - ago).to_string();
-    let [opened, attempted, done] = ages;
-    let key = stamp(opened);
+    let [started, attempted, done] = ages;
+    let key = stamp(started);
     let mut journal = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(seat.rig.dir.join("events.jsonl"))
         .expect("the journal");
     for (ago, action, reference, summary) in [
-        (opened, opener.0, opener.1, opener.2),
+        (started, opener.0, opener.1, opener.2),
         (
             attempted,
             ae::autoreseat::ATTEMPT_ACTION,
