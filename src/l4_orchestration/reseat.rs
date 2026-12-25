@@ -2187,8 +2187,8 @@ pub(crate) fn run(
     let mut parsed = parsed;
     recorded_profile(root, &mut parsed);
     let caller = caller_of(&parsed.session, &mut parsed.ended.borrow_mut().slot);
-    let word = parsed.ended.borrow().choice.clone();
-    if word.is_some_and(|word| word.lists()) {
+    let named = parsed.ended.borrow().choice.clone();
+    if named.is_some_and(|named| named.lists()) {
         return match caller.and_then(|_| list::sheet(root, &parsed)) {
             Ok(text) => write!(out, "{text}").map(|()| 0),
             Err(line) => writeln!(err, "{line}").map(|()| EXIT_FAILED),
