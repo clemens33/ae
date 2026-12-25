@@ -24,6 +24,7 @@ use super::peerrestart_spec::{
 use super::relay_chat_spec::{Out, wait_for, words};
 use super::watchdog_step::Stepper;
 use ae::autoupgrade::Policy;
+use ae::deliver::region::{Occupancy, occupancy};
 use ae::events::Event;
 use ae::harness_state::{HarnessState, classify};
 use ae::orchestrator::idle::{
@@ -31,8 +32,8 @@ use ae::orchestrator::idle::{
     Watch, decide, limit_reset, policy,
 };
 use ae::time::Timestamp;
-use ae::tool::ToolKind;
-use ae::watchdog::{LimitStanding, limit_notice, limit_standing};
+use ae::tool::{InputModel, ToolKind};
+use ae::watchdog::{LimitStanding, human_prompt_class, limit_notice, limit_standing};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -65,6 +66,21 @@ credits or try again at Sep 26th, 2026 10:11 AM.
 const QUEUED: &str = include_str!("../fixtures/claude-composer/claude-queued-busy-2.1.330.esc");
 /// The last turn is done and the person left text in the box.
 const DRAFT: &str = include_str!("../fixtures/dialoganswer-false-stuck/draft-clearhint-above.txt");
+/// A dialog that no reader knows. Its selected row starts like the input box and it
+/// lies between two rules.
+const UNKNOWN_DIALOG: &str = "\
+❯ Reply with the word ok.
+
+⏺ ok
+
+────────────────────────────────────────────────────────────────────────────────
+  This conversation was copied from another account
+
+❯ 1. Resume the copy
+  2. Start a new conversation
+  3. Exit
+────────────────────────────────────────────────────────────────────────────────
+  ↑/↓ to choose · enter to continue";
 /// The vendor of Codex makes the request wait: a menu of fixed text.
 const SERVICE_WAIT: &str =
     include_str!("../fixtures/harness-state/codex-service-wait-0.170.0-80w.txt");
@@ -2013,6 +2029,58 @@ fn a_draft_in_an_idle_box_is_no_blocked_start() {
         let asked = rows(&rig, QUESTION_ACTION).len();
         assert_eq!(asked, 0, "{tag}: nor is it silent");
     }
+}
+
+#[test]
+fn a_draft_in_an_idle_box_of_codex_is_no_blocked_start() {
+    for (tag, frame) in [
+        (
+            "idle-codex-row",
+            include_str!("../fixtures/codex-composer/codex-typed-short-0.174.0-80x30.esc"),
+        ),
+        (
+            "idle-codex-rows",
+            include_str!("../fixtures/codex-composer/codex-idle-draft-framed-0.180.0-80x30.esc"),
+        ),
+    ] {
+        let rig = codex(tag);
+        let pane = role_pane(&rig);
+        rig.tmux(&["resize-window", "-t", &pane, "-x", "80", "-y", "40"]);
+        age_start(&rig, QUARTER);
+        shows(&rig, frame, "warnings · f2 to view");
+        let drawn = rig.tmux(&["capture-pane", "-p", "-e", "-t", &pane]);
+        assert_eq!(
+            occupancy(&drawn, InputModel::StyleDelimited),
+            Occupancy::Occupied,
+            "SETUP: the delivery reads a draft: {drawn}"
+        );
+        let mut watch = watchdog(&rig, &rig.tool.dir, true);
+        watch.stepper.steps(4);
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(own_orders(&rig), 0, "{tag}: the person may still write");
+        let asked = rows(&rig, QUESTION_ACTION).len();
+        assert_eq!(asked, 0, "{tag}: nor is it silent");
+    }
+}
+
+/// The dialog of a copy or a resume that a new version of the tool brings: it waits
+/// for a person, and no draft may be read into its selected row.
+#[test]
+fn a_start_that_hangs_at_an_unknown_dialog_is_restarted() {
+    let (rig, id) = conversation("idle-unknown-dialog");
+    stands_at(&rig, UNKNOWN_DIALOG, QUARTER);
+    wait_for("the dialog", || screen(&rig).contains("enter to continue"));
+    let drawn = screen(&rig);
+    assert!(
+        human_prompt_class(&drawn, "claude").is_none()
+            && classify(&drawn, ToolKind::Claude) == HarnessState::Unknown,
+        "SETUP: ae does not know this dialog: {drawn}"
+    );
+    // The first cycle sees the dialog, and ten awake minutes follow it.
+    let mut watch = watchdog(&rig, &rig.tool.dir, true);
+    cycles_restart(&rig, &mut watch, 2);
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 0, "without a question");
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
 }
 
 #[test]
