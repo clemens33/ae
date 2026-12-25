@@ -332,18 +332,22 @@ fn claude_work(capture: &str) -> Option<String> {
     // The cursor of a selected block is a `❯` too, but no border follows it.
     let last = rows.iter().rposition(|row| claude_border(row.trim()))?;
     let under = claude_under(&rows, claude_prompt(&rows[..last])?)?;
-    under
-        .iter()
-        .filter(|row| row.starts_with(['⏵', '⏸']))
+    let modes = || under.iter().filter(|row| row.starts_with(['⏵', '⏸']));
+    modes()
         .find_map(|row| claude_count_cell(row))
         .or_else(|| claude_agents(&under).then_some("background agent"))
+        .or_else(|| {
+            modes()
+                .any(|row| claude_count_cut(row))
+                .then_some("background count cut")
+        })
         .map(str::to_owned)
 }
 
 /// Whether `under` holds the block Claude draws while an agent runs: a row for
 /// `main` and one per agent. The marks swap when the owner opens an agent's
 /// view, and the type of an agent is free text, so neither tells an agent. An
-/// ended agent leaves the block, and the block goes with the last one.
+/// ended agent leaves the block, at the latest when the owner returns to `main`.
 fn claude_agents(under: &[&str]) -> bool {
     let names: Vec<&str> = under
         .iter()
@@ -358,16 +362,9 @@ fn claude_agents(under: &[&str]) -> bool {
 
 /// The cell after the mode that starts with a count, whatever it counts: no
 /// known hint starts with one, and an unknown word is work rather than a hint.
-/// In a narrow pane Claude cuts the last cell, and can leave just the separator
-/// after the mode, even before the first digit fits.
+/// In a narrow pane Claude cuts the last cell.
 fn claude_count_cell(row: &str) -> Option<&str> {
-    let cut = row.strip_suffix(" ·");
-    let Some((_, cells)) = cut.unwrap_or(row).split_once(" · ") else {
-        // After the key hint, the separator introduces another hint.
-        return cut
-            .filter(|mode| !mode.ends_with(" (shift+tab to cycle)"))
-            .map(|_| "background count cut");
-    };
+    let (_, cells) = row.strip_suffix(" ·").unwrap_or(row).split_once(" · ")?;
     cells
         .split(" · ")
         // Claude can draw a hint at the right edge, a gap after the last cell.
@@ -376,6 +373,13 @@ fn claude_count_cell(row: &str) -> Option<&str> {
             let rest = cell.trim_start_matches(|ch: char| ch.is_ascii_digit());
             rest != *cell && (rest.is_empty() || rest.starts_with(' '))
         })
+}
+
+/// Whether a narrow pane left just the separator after the mode, before even
+/// the first digit fits. After the key hint, it introduces another hint.
+fn claude_count_cut(row: &str) -> bool {
+    row.strip_suffix(" ·")
+        .is_some_and(|mode| !mode.contains(" · ") && !mode.ends_with(" (shift+tab to cycle)"))
 }
 
 /// The non-blank rows under Claude's input box, trimmed, or `None` without one.
