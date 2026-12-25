@@ -367,6 +367,80 @@ pub(crate) fn standing_limit(capture: &str, agent_bin: &str) -> bool {
         || watchdog::limit_standing(capture, agent_bin) == watchdog::LimitStanding::Stands
 }
 
+/// A queued message or draft can hide the empty prompt that the ordinary
+/// frame reader needs. Only the tool's own rows outside the box count.
+pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
+    let tool = ToolKind::from_binary_name(agent_bin);
+    if harness_state::classify(capture, tool).is_busy() {
+        return true;
+    }
+    match tool {
+        ToolKind::Claude => {
+            let rows = harness_state::claude_rows(capture);
+            // A wrapped draft can quote a rule and a mode row. Only the
+            // rows below the last rule belong to the footer.
+            let Some(lower) = rows.iter().rposition(|row| {
+                harness_state::claude_border(row.trim())
+                    || harness_state::claude_scroll_border(row.trim(), '↓')
+            }) else {
+                return false;
+            };
+            let Some(upper) = rows[..lower].iter().rposition(|row| {
+                harness_state::claude_border(row.trim_end())
+                    || harness_state::claude_scroll_border(row.trim_end(), '↑')
+            }) else {
+                return false;
+            };
+            if !rows[upper + 1].starts_with('❯')
+                && !harness_state::claude_scroll_border(rows[upper].trim_end(), '↑')
+            {
+                return false;
+            }
+            rows[lower + 1..].iter().any(|row| {
+                row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt")
+            })
+        }
+        ToolKind::Codex => {
+            let Some(prompt) = harness_state::codex_prompt_line(capture) else {
+                return false;
+            };
+            let rows: Vec<_> = capture.lines().map(str::to_owned).collect();
+            let Some(input) = rows.get(prompt) else {
+                return false;
+            };
+            let lower = harness_state::ruled_end(&rows, prompt);
+            // A matched pair of rules puts the upper one just before the prompt.
+            let top = prompt - usize::from(lower.is_some());
+            // Read past queued previews and status details as for an empty
+            // box. A clipped Working row directly over the box also counts.
+            let over = &rows[..top];
+            let working = harness_state::codex_ruled_turn(over, None)
+                .is_some_and(|frame| frame.state.is_busy())
+                || over
+                    .iter()
+                    .rfind(|row| !row.trim().is_empty())
+                    .is_some_and(|row| row.starts_with("• Working ("));
+            if !working {
+                return false;
+            }
+            if harness_state::has_human_draft(capture, tool) {
+                return true;
+            }
+            // The model footer can be clipped at the lower rule or replaced
+            // by a queue hint on older Codex. A dialog choice alone is no box.
+            input.trim() != "›"
+                && match lower {
+                    Some(end) => rows[end + 1..].iter().all(|row| row.trim().is_empty()),
+                    None => rows[prompt + 1..]
+                        .iter()
+                        .rfind(|row| !row.trim().is_empty())
+                        .is_some_and(|row| row.trim_start().starts_with("tab to queue message")),
+                }
+        }
+        _ => false,
+    }
+}
+
 /// Read under the stop locks. A declaration or the last screen of a dead
 /// tool cannot prove work. A usage limit still allows recovery with a shell.
 fn main_work(dir: &Path) -> Option<&'static str> {
@@ -391,13 +465,14 @@ fn main_work(dir: &Path) -> Option<&'static str> {
     let (frame, true) = transport::capture_pane_checked(&server, &pane)? else {
         return None;
     };
-    let tool = ToolKind::from_binary_name(&bin);
-    if harness_state::classify(&frame, tool).is_busy()
-        && !frozen(&server, &pane, &bytes, &bin, before, &frame)
-    {
+    if standing_limit(&frame, &bin) {
+        return None;
+    }
+    if running_turn(&frame, &bin) && !frozen(&server, &pane, &bytes, &bin, before, &frame) {
         return Some("a turn is running");
     }
-    (harness_state::background_work(&frame, tool).is_some() && !standing_limit(&frame, &bin))
+    harness_state::background_work(&frame, ToolKind::from_binary_name(&bin))
+        .is_some()
         .then_some("background work is running")
 }
 

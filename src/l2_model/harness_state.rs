@@ -1924,7 +1924,7 @@ fn rule_cells(row: &str) -> Option<usize> {
 /// [`HarnessState::Idle`], judged by `nearest`, unless the head row looks like a
 /// status row codex did not finish ([`codex_status_doubt`]) or input waits with
 /// no running row over it: neither proves a seat at rest.
-fn codex_ruled_turn(over: &[String], nearest: Option<&str>) -> Option<FrameReading> {
+pub(crate) fn codex_ruled_turn(over: &[String], nearest: Option<&str>) -> Option<FrameReading> {
     let mut waiting = false;
     let mut head = None;
     for row in over.iter().rev() {
