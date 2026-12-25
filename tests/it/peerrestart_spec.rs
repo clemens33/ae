@@ -14,7 +14,7 @@
 )]
 
 use super::app_writer_spec::Rig;
-use super::cli::{Runner, ae, helper_by_name};
+use super::cli::{OwnedChild, Runner, ae, helper, helper_by_name};
 use super::relay_chat_spec::{Out, events, wait_for, words};
 use ae::events::Event;
 use ae::time::Timestamp;
@@ -22,7 +22,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 const ROLE: &str = "orchestrator";
 const WHY: &str = "the seat hangs at an unknown dialog";
@@ -114,6 +114,39 @@ close($log);
 while (1) { sleep 1; }
 "#;
 
+/// Runs a program as its own child and says when the kernel reports that child
+/// stopped by a signal, which only a parent can wait for. It passes on the exit
+/// code, and it kills the child when the test itself is gone.
+const PARENT: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use POSIX qw(:sys_wait_h);
+use Time::HiRes qw(sleep);
+my ($dir, @argv) = @ARGV;
+my $owner = getppid();
+my $child = fork();
+die $! if !defined $child;
+if (!$child) { exec {$argv[0]} @argv or die $!; }
+sub tell_test {
+    my ($name, $text) = @_;
+    open(my $file, '>', "$dir/$name.next") or die $!;
+    print $file $text;
+    close($file) or die $!;
+    rename("$dir/$name.next", "$dir/$name") or die $!;
+}
+tell_test('late-pid', $child);
+while (1) {
+    my $seen = waitpid($child, WNOHANG | WUNTRACED);
+    if ($seen == $child) {
+        # `$?` cannot tell a stop from an exit: a child that ended is reaped now.
+        if (kill(0, $child)) { tell_test('late-stopped', $child); }
+        else { exit($? & 127 ? 99 : $? >> 8); }
+    }
+    kill('KILL', $child) if getppid() != $owner;
+    sleep(0.02);
+}
+"#;
+
 /// The fixture's shim directory.
 fn shim(rig: &Rig) -> PathBuf {
     rig.root.join("shim")
@@ -131,7 +164,14 @@ fn executable(path: &Path, body: &str) {
 }
 
 fn command(rig: &Rig, pane: Option<&str>, args: &[&str]) -> Runner {
-    let mut cmd = ae();
+    let mut cmd = private(ae(), rig, pane);
+    cmd.args(args);
+    cmd
+}
+
+/// `cmd` in the fixture's own state, on its tmux server and behind its shim, as
+/// typed in `pane`.
+fn private(mut cmd: Runner, rig: &Rig, pane: Option<&str>) -> Runner {
     let inherited = cmd
         .get_envs()
         .find(|(name, _)| *name == "PATH")
@@ -150,8 +190,7 @@ fn command(rig: &Rig, pane: Option<&str>, args: &[&str]) -> Runner {
         .env("AE_TMUX_SERVER", &rig.socket)
         .env("AE_NO_AUTOSTART", "1")
         .env("AE_SEND_DEFER_SEC", "1")
-        .current_dir(&rig.root)
-        .args(args);
+        .current_dir(&rig.root);
     if let Some(pane) = pane {
         cmd.env("TMUX", format!("{},0,0", rig.socket.display()))
             .env("TMUX_PANE", pane);
@@ -200,6 +239,13 @@ fn started(rig: Rig, profile: &str) -> Rig {
             .replace("__DIR__", &shim(&rig).display().to_string())
             .replace("__REAL__", &real.display().to_string()),
     );
+    executable(&shim(&rig).join("parent"), PARENT);
+    // `older` keeps the second in which the tmux server started, so nothing that
+    // it must age may be written in that second.
+    let server = server_start(&rig);
+    wait_for("a second after the server's start", || {
+        Timestamp::now().epoch() > server
+    });
     let config = format!(
         "[profiles]\nidle = \"/bin/sleep 600\"\nseat = {profile}\n\n\
          [roster]\nlead = idle\norchestrator = seat\n\n\
@@ -325,9 +371,19 @@ fn stop_role(rig: &Rig) {
     assert!(live(rig).is_none(), "SETUP: the role is stopped");
 }
 
+/// When the private tmux server started. It is young, never ages, and a claim may
+/// name it to tell one server from another.
+fn server_start(rig: &Rig) -> i64 {
+    rig.tmux(&["display-message", "-p", "#{start_time}"])
+        .trim()
+        .parse()
+        .expect("SETUP: the server's start time")
+}
+
 /// `text` with each time that the running test wrote moved `secs` back: an ISO
-/// 8601 second, an epoch second or an epoch millisecond.
-fn older(text: &str, secs: u64) -> String {
+/// 8601 second, an epoch second or an epoch millisecond. The epoch `server` is
+/// not such a time.
+fn older(text: &str, secs: u64, server: i64) -> String {
     let now = Timestamp::now().epoch();
     let secs = i64::try_from(secs).expect("a small age");
     let near = |at: i64| now.abs_diff(at) <= NEAR;
@@ -354,6 +410,7 @@ fn older(text: &str, secs: u64) -> String {
             if unit > 0
                 && !tail.starts_with(char::is_alphanumeric)
                 && let Ok(at) = number.parse::<i64>()
+                && at != server
                 && near(at / unit)
             {
                 out.push_str(&(at - secs * unit).to_string());
@@ -369,56 +426,73 @@ fn older(text: &str, secs: u64) -> String {
     out
 }
 
-fn age_dir(rig: &Rig, dir: &Path, secs: u64) {
+/// The regular files below `dir` that ae keeps, without the fixture's own ones
+/// and without the ordinary session's. A helper is a link to the shared core and
+/// is never one of them.
+fn files(rig: &Rig, dir: &Path) -> Vec<PathBuf> {
     let fixture = [
         shim(rig),
         rig.root.join("bin"),
         rig.root.join("claude-home"),
         rig.tool.dir.clone(),
     ];
-    for entry in fs::read_dir(dir).expect("fixture directory") {
-        let path = entry.expect("fixture entry").path();
+    let mut found = Vec::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return found;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
         let Ok(kind) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if kind.is_dir() && !fixture.contains(&path) {
-            age_dir(rig, &path, secs);
+        if kind.is_file() {
+            found.push(path);
+        } else if kind.is_dir() && !fixture.contains(&path) {
+            found.extend(files(rig, &path));
         }
-        // A helper is a link to the shared core and is never written through.
-        if !kind.is_file() || kind.permissions().readonly() || kind.len() > 1 << 20 {
-            continue;
-        }
-        let written = kind.modified().expect("a modification time");
-        if let Ok(text) = fs::read_to_string(&path) {
-            let aged = older(&text, secs);
-            if aged != text {
-                fs::write(&path, aged).expect("write the older times");
-            }
-        }
-        let recent = SystemTime::now()
-            .duration_since(written)
-            .is_ok_and(|age| age.as_secs() <= NEAR);
-        let time = if recent {
-            written - Duration::from_secs(secs)
-        } else {
-            written
-        };
-        fs::File::options()
-            .append(true)
-            .open(&path)
-            .and_then(|file| file.set_modified(time))
-            .expect("set the older modification time");
     }
+    found.sort();
+    found
+}
+
+fn age_file(path: &Path, secs: u64, server: i64) {
+    let kind = fs::metadata(path).expect("a kept file");
+    if kind.permissions().readonly() || kind.len() > 1 << 20 {
+        return;
+    }
+    let written = kind.modified().expect("a modification time");
+    if let Ok(text) = fs::read_to_string(path) {
+        let aged = older(&text, secs, server);
+        if aged != text {
+            fs::write(path, aged).expect("write the older times");
+        }
+    }
+    let recent = SystemTime::now()
+        .duration_since(written)
+        .is_ok_and(|age| age.as_secs() <= NEAR);
+    let time = if recent {
+        written - Duration::from_secs(secs)
+    } else {
+        written
+    };
+    fs::File::options()
+        .append(true)
+        .open(path)
+        .and_then(|file| file.set_modified(time))
+        .expect("set the older modification time");
 }
 
 /// Everything ae wrote in the last minutes was written `secs` earlier, such as
 /// a claim, a journal row or a start time. The tmux session keeps its age.
 fn age_files(rig: &Rig, secs: u64) {
-    age_dir(rig, &rig.root, secs);
+    let server = server_start(rig);
+    for path in files(rig, &rig.root) {
+        age_file(&path, secs, server);
+    }
 }
 
-/// The running orchestrator started `secs` earlier, for tmux and in ae's files.
-fn age_start(rig: &Rig, secs: u64) {
+/// The tmux session of the orchestrator was created `secs` earlier and keeps its
+/// id. ae's files keep their times.
+fn age_tmux(rig: &Rig, secs: u64) {
     let id = live(rig).expect("SETUP: a running role to age");
     let path = shim(rig).join("aged");
     let before = fs::read_to_string(&path)
@@ -429,6 +503,11 @@ fn age_start(rig: &Rig, secs: u64) {
         })
         .unwrap_or_default();
     fs::write(path, format!("{id} {}\n", before + secs)).expect("age the tmux session");
+}
+
+/// The running orchestrator started `secs` earlier, for tmux and in ae's files.
+fn age_start(rig: &Rig, secs: u64) {
+    age_tmux(rig, secs);
     age_files(rig, secs);
 }
 
@@ -442,14 +521,61 @@ fn has_word(text: &str, wanted: &[&str]) -> bool {
         .any(|word| wanted.contains(&word))
 }
 
-/// Whether `text` holds a clock time such as `09:00`.
-fn has_clock(text: &str) -> bool {
-    text.as_bytes().windows(5).any(|five| {
-        five[2] == b':'
-            && [0, 1, 3, 4]
-                .iter()
-                .all(|&at: &usize| five[at].is_ascii_digit())
-    })
+/// Whether `line` holds the UTC clock time, `09:00` or `09:00:55`, of a second
+/// from `from` to `to`.
+fn tells_time(line: &str, from: i64, to: i64) -> bool {
+    line.split(|c: char| !c.is_ascii_digit() && c != ':')
+        .map(|piece| piece.trim_matches(':'))
+        .filter(|clock| matches!(clock.len(), 5 | 8) && clock.find(':') == Some(2))
+        .any(|clock| {
+            (from..=to).any(|at| {
+                let iso = Timestamp::from_epoch(at).to_string();
+                iso.get(11..).is_some_and(|time| time.starts_with(clock))
+            })
+        })
+}
+
+/// The durations `line` names, such as `119 s` or `1 min 59 s`: each its
+/// seconds and the smallest unit it is written in.
+fn durations(line: &str) -> Vec<(i64, i64)> {
+    let mut found: Vec<(i64, i64)> = Vec::new();
+    let mut number = None;
+    let mut joined = false;
+    for token in line.split_whitespace() {
+        let word = token.trim_matches(|c: char| !c.is_alphanumeric());
+        let digits = word.chars().take_while(char::is_ascii_digit).count();
+        let (value, unit) = word.split_at(digits);
+        let value = value.parse::<i64>().ok().or(number.take());
+        if digits > 0 && unit.is_empty() {
+            number = value;
+            continue;
+        }
+        let unit = match unit {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            _ => 0,
+        };
+        let Some(value) = value.filter(|_| unit > 0) else {
+            joined = joined && word == "and";
+            continue;
+        };
+        match found.last_mut() {
+            Some(last) if joined && last.1 > unit => {
+                *last = (last.0 + value * unit, unit);
+            }
+            _ => found.push((value * unit, unit)),
+        }
+        joined = token.ends_with(char::is_alphanumeric);
+    }
+    found
+}
+
+/// Whether `line` names a duration from `low` to `high` seconds, rounded up or
+/// down in the unit it is written in.
+fn tells_duration(line: &str, low: i64, high: i64) -> bool {
+    durations(line)
+        .iter()
+        .any(|&(secs, unit)| secs > low - unit && secs < high + unit)
 }
 
 /// A refusal of the act itself: exit 1, not a usage error, in one line.
@@ -469,13 +595,47 @@ fn succeeded(out: &Out) {
     assert_eq!(out.0, Some(0), "the restart is carried out: {}", words(out));
 }
 
-/// The loss a restart of a running seat brings, in words the owner can read.
+/// The loss a restart of a running seat brings, in words the owner can read. A
+/// clause that denies the loss is not that.
 fn names_lost_work(text: &str) {
-    let text = text.to_lowercase();
-    assert!(
-        text.contains("turn") && text.contains("draft") && text.contains("lost"),
-        "the running turn and the unsent draft are lost: {text}"
-    );
+    let lower = text.to_lowercase();
+    for work in ["turn", "draft"] {
+        let clauses: Vec<&str> = lower
+            .split(['.', ';', ':', '\u{2014}', '(', ')', '\n'])
+            .filter(|clause| has_word(clause, &[work]) && has_word(clause, &["lost"]))
+            .collect();
+        assert!(!clauses.is_empty(), "the {work} is lost: {text}");
+        for clause in clauses {
+            assert!(
+                !has_word(
+                    clause,
+                    &[
+                        "no", "not", "never", "none", "nothing", "without", "neither", "nor"
+                    ]
+                ),
+                "the loss of the {work} is not denied: {text}"
+            );
+        }
+    }
+}
+
+/// The reason of a refusal for the conversation: ae cannot read its store.
+fn names_unreadable_store(text: &str) {
+    let lower = text.to_lowercase();
+    let place = ["store", "transcript"]
+        .iter()
+        .any(|word| lower.contains(word));
+    let failure = [
+        "cannot read",
+        "cannot be read",
+        "could not read",
+        "could not be read",
+        "not readable",
+        "unreadable",
+    ]
+    .iter()
+    .any(|word| lower.contains(word));
+    assert!(place && failure, "the store failure is named: {text}");
 }
 
 /// The loss of the conversation `id`, and that a new one runs instead.
@@ -510,11 +670,14 @@ fn restart_by(rig: &Rig, pane: &str, name: &str) {
         "the order row holds the caller and the reason: {:?}",
         orders[0]
     );
-    assert_eq!(
-        rows(rig, "orchestrator-restart-result").len(),
-        1,
-        "one result row"
+    let results = rows(rig, "orchestrator-restart-result");
+    assert_eq!(results.len(), 1, "one result row");
+    let result = summary(&results[0]);
+    assert!(
+        result.to_lowercase().contains("restarted"),
+        "the result row says the result: {result}"
     );
+    names_lost_work(result);
 
     let told = notices(rig);
     assert_eq!(told.len(), 1, "one notice: {told:?}");
@@ -617,24 +780,21 @@ fn a_stopped_orchestrator_starts_at_once_however_young_its_last_start_is() {
 
 #[test]
 fn a_young_start_is_refused_with_the_time_left_until_three_minutes_are_over() {
+    let born = Instant::now();
     let rig = plain("peer-young");
-    let mut left = Vec::new();
-    for more in [60, 60] {
-        age_start(&rig, more);
+    for left in [120, 60] {
+        age_start(&rig, 60);
         let before = facts(&rig);
         let out = restart(&rig, &rig.tool.pane, WHY);
-        let line = refused(&out).to_owned();
+        let line = refused(&out);
+        let spent = i64::try_from(born.elapsed().as_secs()).expect("a short test");
         assert!(
-            line.contains(|c: char| c.is_ascii_digit()),
-            "the time left: {line}"
+            tells_duration(line, left - spent - 1, left),
+            "between {} and {left} seconds are left: {line}",
+            left - spent - 1
         );
         assert_eq!(facts(&rig), before, "nothing was stopped");
-        left.push(line);
     }
-    assert_ne!(
-        left[0], left[1],
-        "the time left at 60 seconds is not the time left at 120 seconds"
-    );
     age_start(&rig, 65);
     let before = facts(&rig);
     let out = restart(&rig, &rig.tool.pane, WHY);
@@ -651,6 +811,7 @@ fn a_second_lead_is_told_who_ordered_the_restart_and_when() {
     age_start(&rig, OLD);
     let before = facts(&rig);
     arm(&rig, "hold-kill");
+    let from = Timestamp::now().epoch();
     let first = command(
         &rig,
         Some(&rig.tool.pane),
@@ -660,6 +821,7 @@ fn a_second_lead_is_told_who_ordered_the_restart_and_when() {
     .expect("the first lead");
     let held = shim(&rig).join("held-kill");
     wait_for("the first lead inside its stop", || held.exists());
+    let to = Timestamp::now().epoch();
 
     let out = restart(&rig, &second, OTHER_WHY);
     let line = refused(&out).to_owned();
@@ -668,7 +830,12 @@ fn a_second_lead_is_told_who_ordered_the_restart_and_when() {
         "the first stop is still open: {line}"
     );
     assert!(names(&rig, &line, "lead"), "who ordered it: {line}");
-    assert!(has_clock(&line), "when it was ordered: {line}");
+    assert!(
+        tells_time(&line, from, to),
+        "when it was ordered, {} to {}: {line}",
+        Timestamp::from_epoch(from),
+        Timestamp::from_epoch(to)
+    );
 
     fs::remove_file(&held).expect("release the first lead");
     succeeded(&said(&first.wait_with_output().expect("the first lead")));
@@ -713,86 +880,231 @@ fn a_crash_between_stop_and_start_does_not_block_the_next_call() {
     assert_eq!(row(&rig, "session_id"), role, "the same role session");
 }
 
+/// Caller A claims the running start and ae dies before the stop. Returns the
+/// seconds in which A gave its order.
+fn unfinished_claim(rig: &Rig, pane: &str, why: &str) -> (i64, i64) {
+    let id = live(rig);
+    arm(rig, "crash-kill");
+    let from = Timestamp::now().epoch();
+    let crashed = restart(rig, pane, why);
+    let to = Timestamp::now().epoch();
+    assert_eq!(crashed.0, None, "SETUP: killed: {}", words(&crashed));
+    assert_eq!(live(rig), id, "SETUP: the start survived the crash");
+    (from, to)
+}
+
 #[test]
 fn an_unfinished_claim_blocks_a_running_start_for_three_minutes_only() {
     let rig = plain("peer-crash-kill");
     let second = colead(&rig);
     age_start(&rig, OLD);
     let id = live(&rig);
-    arm(&rig, "crash-kill");
-    let crashed = restart(&rig, &rig.tool.pane, WHY);
-    assert_eq!(crashed.0, None, "SETUP: killed: {}", words(&crashed));
-    assert_eq!(live(&rig), id, "SETUP: the start survived the crash");
-
+    let (from, to) = unfinished_claim(&rig, &rig.tool.pane, WHY);
     let before = facts(&rig);
-    let out = restart(&rig, &second, OTHER_WHY);
-    let line = refused(&out);
-    assert!(names(&rig, line, "lead"), "who claimed it: {line}");
-    assert_eq!(facts(&rig), before, "nothing was stopped");
-
-    age_files(&rig, EXPIRED);
+    for age in [0, 120] {
+        age_files(&rig, age);
+        let ago = i64::try_from(age).expect("a small age");
+        let out = restart(&rig, &second, OTHER_WHY);
+        let line = refused(&out);
+        assert!(names(&rig, line, "lead"), "{age} s: who claimed it: {line}");
+        assert!(
+            tells_time(line, from - ago, to - ago),
+            "{age} s: when it was claimed, {} to {}: {line}",
+            Timestamp::from_epoch(from - ago),
+            Timestamp::from_epoch(to - ago)
+        );
+        assert_eq!(facts(&rig), before, "{age} s: nothing was stopped");
+    }
+    age_files(&rig, EXPIRED - 120);
     let out = restart(&rig, &second, OTHER_WHY);
     succeeded(&out);
     assert_ne!(live(&rig), id, "the expired claim blocks nothing");
 }
 
-/// A stalls between its claim and its stop, its claim expires and B restarts
-/// the orchestrator. The stop of A was meant for the start that B replaced.
+/// A new tmux server counts its session ids from the beginning, so an equal id
+/// with another creation time is another start.
 #[test]
-fn a_caller_that_wakes_up_late_leaves_the_newer_start_alone() {
-    let rig = plain("peer-late");
+fn a_claim_does_not_block_another_start_with_the_same_tmux_id() {
+    let rig = plain("peer-same-id");
     let second = colead(&rig);
     age_start(&rig, OLD);
-    let before = facts(&rig);
+    unfinished_claim(&rig, &rig.tool.pane, WHY);
+    let id = live(&rig);
+    age_tmux(&rig, OLD);
+    let out = restart(&rig, &second, OTHER_WHY);
+    succeeded(&out);
+    assert_ne!(live(&rig), id, "the claim was for another start");
+}
+
+/// Caller A, stopped by a signal behind its claim. However the test ends, A
+/// ends too and is reaped.
+struct Stalled {
+    /// The parent of A, which exits with A's code.
+    parent: Option<OwnedChild>,
+    pid: String,
+}
+
+impl Stalled {
+    fn wake(mut self) -> Out {
+        assert!(signal("-CONT", &self.pid), "SETUP: wake caller A");
+        let parent = self.parent.take().expect("caller A");
+        said(&parent.wait_with_output().expect("caller A ends"))
+    }
+}
+
+impl Drop for Stalled {
+    fn drop(&mut self) {
+        if let Some(parent) = self.parent.take() {
+            // KILL also ends a stopped process, and the parent then reaps it.
+            if signal("-KILL", &self.pid) {
+                let _ = parent.wait_with_output();
+            }
+        }
+    }
+}
+
+fn signal(name: &str, pid: &str) -> bool {
+    !pid.is_empty()
+        && helper_by_name("kill")
+            .args([name, pid])
+            .status()
+            .is_ok_and(|status| status.success())
+}
+
+/// Whether the lead has claimed the start, by the evidence that the next caller
+/// reads. The rulings do not fix its place, so it is an order row that names the
+/// lead or a new file that names the lead's session.
+fn claimed(rig: &Rig, before: &[PathBuf]) -> bool {
+    let row = rows(rig, "orchestrator-restart")
+        .iter()
+        .any(|order| names(rig, summary(order), "lead"));
+    row || files(rig, &rig.root).iter().any(|path| {
+        !before.contains(path)
+            && fs::read_to_string(path).is_ok_and(|text| text.contains(&rig.home))
+    })
+}
+
+/// Whether nobody holds one of ae's locks, apart from the lifecycle lock.
+fn locks_are_free(rig: &Rig) -> bool {
+    files(rig, &rig.root)
+        .iter()
+        .filter(|path| path.extension().is_some_and(|end| end == "lock"))
+        .filter(|path| !path.ends_with(".lifecycle.orchestrator.lock"))
+        .all(|path| {
+            fs::File::options()
+                .append(true)
+                .open(path)
+                .is_ok_and(|file| file.try_lock().is_ok())
+        })
+}
+
+/// Caller A holds the claim on an old start and stands before its stop: the
+/// test holds the lifecycle lock until A has claimed and the kernel reports it
+/// stopped. `second` is then told that the claim is A's, so the claim is proven
+/// and not assumed.
+fn stalled(rig: &Rig, second: &str) -> Stalled {
+    age_start(rig, OLD);
+    let before = facts(rig);
+    let kept = files(rig, &rig.root);
     let lock = fs::File::options()
         .append(true)
         .create(true)
         .open(rig.root.join("sessions/.lifecycle.orchestrator.lock"))
         .expect("the lifecycle lock");
     lock.lock().expect("hold the lifecycle lock");
-    let late = command(
-        &rig,
-        Some(&rig.tool.pane),
-        &restart_words(&["--reason", WHY]),
-    )
-    .spawn()
-    .expect("caller A");
-    wait_for("the order of caller A", || {
-        !rows(&rig, "orchestrator-restart").is_empty()
+
+    let mut parent = private(helper(&shim(rig).join("parent")), rig, Some(&rig.tool.pane));
+    parent
+        .arg(shim(rig))
+        .arg(ae().get_program())
+        .args(restart_words(&["--reason", WHY]));
+    let mut late = Stalled {
+        parent: Some(parent.spawn().expect("caller A")),
+        pid: String::new(),
+    };
+    let told = shim(rig).join("late-pid");
+    wait_for("caller A", || told.exists());
+    late.pid = fs::read_to_string(told).expect("the pid of caller A");
+    wait_for("the claim of caller A", || claimed(rig, &kept));
+    let stopped = shim(rig).join("late-stopped");
+    wait_for("caller A stopped by the signal and without a lock", || {
+        assert!(signal("-STOP", &late.pid), "SETUP: stop caller A");
+        wait_for("the stop of caller A", || stopped.exists());
+        if locks_are_free(rig) {
+            return true;
+        }
+        // A was inside a write. It goes on to its wait for the lifecycle lock.
+        fs::remove_file(&stopped).expect("forget this stop");
+        assert!(signal("-CONT", &late.pid), "SETUP: wake caller A");
+        false
     });
-    signal("-STOP", late.id());
-    std::thread::sleep(Duration::from_millis(200));
     drop(lock);
-    assert_eq!(facts(&rig), before, "SETUP: A stopped nothing yet");
-    age_files(&rig, EXPIRED);
 
-    let out = restart(&rig, &second, OTHER_WHY);
-    succeeded(&out);
-    let newer = facts(&rig);
-    assert_ne!(newer.live, before.live, "B restarted the orchestrator");
+    let out = restart(rig, second, OTHER_WHY);
+    assert!(
+        names(rig, refused(&out), "lead"),
+        "SETUP: the claim is A's: {}",
+        words(&out)
+    );
+    assert_eq!(facts(rig), before, "SETUP: A stopped nothing yet");
+    late
+}
 
-    signal("-CONT", late.id());
-    let out = said(&late.wait_with_output().expect("caller A ends"));
+/// A wakes up, reaches its check under the lifecycle lock, is refused and leaves
+/// the running start alone.
+fn wakes_up_refused(rig: &Rig, late: Stalled) {
+    let before = facts(rig);
+    assert!(before.live.is_some(), "SETUP: a running orchestrator");
+    let out = late.wake();
     assert_eq!(out.0, Some(1), "A is refused: {}", words(&out));
     assert!(
         !words(&out).contains("another lifecycle operation"),
         "SETUP: A must reach the check under the lock: {}",
         words(&out)
     );
-    let after = facts(&rig);
-    assert_eq!(after.live, newer.live, "the start of B survives");
-    assert_eq!(after.stops, newer.stops, "A stopped nothing");
-    assert_eq!(after.starts, newer.starts, "A started nothing");
+    let after = facts(rig);
+    assert_eq!(after.live, before.live, "the running start survives");
+    assert_eq!(after.stops, before.stops, "A stopped nothing");
+    assert_eq!(after.starts, before.starts, "A started nothing");
 }
 
-fn signal(name: &str, pid: u32) {
-    let done = helper_by_name("kill")
-        .args([name, &pid.to_string()])
-        .status();
-    assert!(
-        matches!(&done, Ok(status) if status.success()),
-        "SETUP: kill {name}: {done:?}"
-    );
+/// The claim of A expires and B restarts the orchestrator. The start of B is
+/// itself older than three minutes when A wakes up, so its age refuses nothing.
+#[test]
+fn a_late_caller_leaves_the_start_that_replaced_its_own_alone() {
+    let rig = plain("peer-late-start");
+    let second = colead(&rig);
+    let late = stalled(&rig, &second);
+    let id = live(&rig);
+    age_files(&rig, EXPIRED);
+    let out = restart(&rig, &second, OTHER_WHY);
+    succeeded(&out);
+    assert_ne!(live(&rig), id, "SETUP: B restarted the orchestrator");
+    age_start(&rig, OLD);
+    wakes_up_refused(&rig, late);
+}
+
+/// The claim of A expires, B claims the same start and dies before its stop. The
+/// start is the one A claimed and is old: only the claim is no longer A's.
+#[test]
+fn a_late_caller_that_lost_its_claim_leaves_the_same_start_alone() {
+    let rig = plain("peer-late-claim");
+    let second = colead(&rig);
+    let late = stalled(&rig, &second);
+    age_files(&rig, EXPIRED);
+    unfinished_claim(&rig, &second, OTHER_WHY);
+    wakes_up_refused(&rig, late);
+}
+
+/// The claim is still A's and the tmux id is the one A claimed. Only the
+/// creation time says that this is another start, and it is an old one.
+#[test]
+fn a_late_caller_leaves_another_start_with_the_same_tmux_id_alone() {
+    let rig = plain("peer-late-id");
+    let second = colead(&rig);
+    let late = stalled(&rig, &second);
+    age_tmux(&rig, OLD);
+    wakes_up_refused(&rig, late);
 }
 
 #[test]
@@ -804,6 +1116,15 @@ fn a_failed_restart_is_told_once_and_the_next_call_repairs_it() {
     let out = restart(&rig, &rig.tool.pane, WHY);
     assert_eq!(out.0, Some(1), "the start failed: {}", words(&out));
     assert!(live(&rig).is_none(), "SETUP: stopped and not started");
+    let results = rows(&rig, "orchestrator-restart-result");
+    assert_eq!(results.len(), 1, "one result row");
+    for text in [summary(&results[0]), &words(&out)] {
+        assert!(
+            text.to_lowercase().contains("fail"),
+            "the result row and the caller hear of the failure: {text}"
+        );
+        names_lost_work(text);
+    }
     let told = notices(&rig);
     assert_eq!(told.len(), before.notices + 1, "one notice: {told:?}");
     let notice = told.last().expect("the notice");
@@ -820,29 +1141,53 @@ fn a_failed_restart_is_told_once_and_the_next_call_repairs_it() {
     assert!(live(&rig).is_some(), "the orchestrator runs");
 }
 
+/// One restart after each of `ages`, every one allowed, and their notices.
+fn restarts(rig: &Rig, ages: &[u64]) -> Vec<String> {
+    for &age in ages {
+        age_start(rig, age);
+        let out = restart(rig, &rig.tool.pane, WHY);
+        succeeded(&out);
+    }
+    let told = notices(rig);
+    assert_eq!(told.len(), ages.len(), "one notice for each: {told:?}");
+    told
+}
+
+/// Whether a notice speaks of the last 60 minutes.
+fn counts(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.contains("60 min") || text.contains("hour")
+}
+
 #[test]
 fn a_notice_counts_the_peer_restarts_of_the_last_sixty_minutes_from_the_second_on() {
     let rig = plain("peer-count");
-    let hour = |text: &str| {
-        let text = text.to_lowercase();
-        text.contains("60 min") || text.contains("hour")
-    };
-    for age in [OLD, 3700, OLD] {
-        age_start(&rig, age);
-        let out = restart(&rig, &rig.tool.pane, WHY);
-        succeeded(&out);
-    }
-    let told = notices(&rig);
-    assert_eq!(told.len(), 3, "one notice for each restart: {told:?}");
-    assert!(!hour(&told[0]), "the first counts nothing: {}", told[0]);
+    let told = restarts(&rig, &[OLD, 3700, OLD]);
+    assert!(!counts(&told[0]), "the first counts nothing: {}", told[0]);
     assert!(
-        !hour(&told[1]),
+        !counts(&told[1]),
         "the first was more than 60 minutes ago: {}",
         told[1]
     );
     assert!(
-        hour(&told[2]) && has_word(&told[2], &["2", "two"]),
+        counts(&told[2]) && has_word(&told[2], &["2", "two"]),
         "two in the last 60 minutes: {}",
+        told[2]
+    );
+}
+
+#[test]
+fn a_third_restart_within_the_hour_is_allowed_and_counted() {
+    let rig = plain("peer-no-cap");
+    let told = restarts(&rig, &[OLD, OLD, OLD]);
+    assert!(
+        counts(&told[1]) && has_word(&told[1], &["2", "two"]),
+        "two in the last 60 minutes: {}",
+        told[1]
+    );
+    assert!(
+        counts(&told[2]) && has_word(&told[2], &["3", "three"]),
+        "three in the last 60 minutes: {}",
         told[2]
     );
 }
@@ -928,6 +1273,7 @@ fn a_running_turn_survives_when_its_conversation_cannot_be_proven() {
         "the reason and the way on: {}",
         words(&out)
     );
+    names_unreadable_store(&out.2);
     assert_eq!(facts(&rig), before, "the live turn was not stopped");
     assert_eq!(opened(&rig), [format!("new {id}")], "no other start");
     assert_eq!(row(&rig, "harness_session.main"), id);
