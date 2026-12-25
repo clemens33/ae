@@ -56,6 +56,9 @@ are verbatim after the R15 strip, never projected.
 
 `harness_state::classify` reads a Claude frame as `Idle` when the row nearest
 above its empty box is exactly `⎿  Compacted (ctrl+o to see full summary)`.
+Directly below that row Claude Code 2.1.358 may name what it restored: rows
+`⎿  Referenced file …`, then one `⎿  Skills restored (…)`, wrapped parts
+indented by five. Exactly such an unbroken block reads `Idle` too.
 That says the frame looks ready, never that compaction happened: a mid-turn
 auto-compaction may draw the same row (unmeasured), and a manual-mode footer
 (`⏸`) still reads `Unknown`. The watchdog and `ae reseat` read it the same way.

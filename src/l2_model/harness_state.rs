@@ -2133,6 +2133,7 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         Some(line) if claude_compacted(line) => HarnessState::Idle,
         None => HarnessState::Idle,
         _ if claude_rest_notice(&claude_rows(capture)) => HarnessState::Idle,
+        _ if claude_restored(&claude_rows(capture)) => HarnessState::Idle,
         _ => HarnessState::Unknown,
     };
     Some(FrameReading {
@@ -2268,6 +2269,51 @@ pub(crate) fn claude_done(line: &str) -> bool {
 /// reads the frame as ready, never as proof that compaction happened.
 fn claude_compacted(line: &str) -> bool {
     line == "⎿  Compacted (ctrl+o to see full summary)"
+}
+
+/// Whether the newest output over the empty box of `rows` is the whole block
+/// Claude Code 2.1.358 draws when `/compact` restored files or skills (measured
+/// 2026-12-25, fixtures `claude-compactrows-*`): the exact compacted row, then
+/// file rows, then at most one skills row, with no blank row between them, while
+/// the mode row names no running turn. A wrapped part is indented by five and
+/// counts only behind a file row or a skills row whose bracket is still open.
+/// The limit: the same rows quoted at the same indent with nothing drawn below
+/// them read alike, as a quoted [`claude_compacted`] row does.
+fn claude_restored(rows: &[&str]) -> bool {
+    const FILE: &str = "  ⎿  Referenced file ";
+    let Some(prompt) = rows.iter().rposition(|row| normalized_row(row) == "❯") else {
+        return false;
+    };
+    // The row above the prompt is the box's own top rule.
+    let above = rows[..prompt.saturating_sub(1)]
+        .join("\n")
+        .replace('\u{a0}', " ");
+    let above: Vec<&str> = above.trim_end().lines().map(str::trim_end).collect();
+    let compacted = |row: &&str| row.strip_prefix("  ").is_some_and(claude_compacted);
+    let Some(head) = above.iter().rposition(compacted) else {
+        return false;
+    };
+    let mut block: Vec<String> = Vec::new();
+    for row in &above[head + 1..] {
+        let part = row.strip_prefix("     ").filter(|part| {
+            !part.starts_with([' ', '⎿']) && !claude_spinner(part) && !claude_done(part)
+        });
+        match (part, block.last_mut()) {
+            (Some(part), Some(last)) if last.starts_with(FILE) || !last.ends_with(')') => {
+                last.push_str(part);
+            }
+            _ => block.push((*row).to_owned()),
+        }
+    }
+    let skills = |row: &String| {
+        row.strip_prefix("  ⎿  Skills restored (")
+            .and_then(|names| names.strip_suffix(')'))
+            .is_some_and(|names| !names.is_empty() && !names.contains(['(', ')']))
+    };
+    let files = block.len() - usize::from(block.last().is_some_and(skills));
+    !block.is_empty()
+        && block[..files].iter().all(|row| row.starts_with(FILE))
+        && !claude_interruptible(rows)
 }
 
 pub(crate) fn claude_chrome(line: &str) -> bool {
