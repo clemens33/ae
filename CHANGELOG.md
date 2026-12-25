@@ -2,6 +2,58 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.106] - 2026-12-25
+Release proof: hp whole receipt of d8edc4c7de5e27c922db8b444e4abc57aa593c30
+- Add the dialog stuck acceptance specs
+- Add the dialog stuck seam and orchestrator self acceptance specs
+- Register the dialog stuck spec module with compile stubs
+- Open a dialog stuck episode for an unreadable seat and tell the owner and the leads
+- Fix the dialog stuck fold, receipts and pulse per review; add the fuzz target and docs
+- Keep the test-only pulse page and inline the watchdog format arguments
+- Show an open dialog stuck episode as a need in ae brief
+- Teach the orchestrator the dialog stuck rule in its operating rules
+- Add the dialog stuck review and operating rule acceptance specs
+- List the dialog module in the layer map
+- Add the dialog stuck close path acceptance spec
+- Name the unknown frame row rule of a refused stop and pin its truth table
+- Pin the dialog stuck predicates the mutants left open
+- Pin the start identity and retire route rules, and wire the test censuses as closures
+- Pin that only the watchdog's own close of the seat ends the refusal window
+- Pin the recognized dialog, boundary close, open guard and open listing rules
+- Pin that the receipt spending a quiet bound is never the seat's write
+- Pin the lead text reason filter and the notice receipt source rules
+- Pin that a transient error row alone is a recognized dialog
+- Count the login watch's expired-login screen as a recognized dialog
+- Add the frozen drawn composer acceptance spec with compile seams
+- Never open a streak or bound episode over a drawn Claude composer
+- Document that a drawn Claude composer opens no streak or bound episode
+- Let the tool table name the harness whose plain capture proves its composer
+- Add the frozen spec that a held Codex draft opens no streak episode
+- Compare a held Codex draft screen without its trailing blank rows
+- Pin the orchestrator rules as Teams, Refresh, then Dialog
+- Count the unknown streak on Claude seats only
+- Format the merged orchestrator rule row
+- Hold the account-consent and external-imports frames in the modal census
+- Hold the organization-form and copy frames in the modal census
+- Hold the titled account-copy organization frames in the modal census
+- Test that only a Claude seat accepts the plain composer proof
+- Add the seams of a named choice of a conversation
+- Register the test module of the conversation family
+- Take the conversation family out of the named choice
+- Freeze the tests of the named choice of a conversation
+- Freeze the test that only a Claude seat takes a named conversation
+- Freeze the repeated command of a refused choice and the swap on every exit
+- Pin the login cell, the wrapped option and the second account question
+- Pin the limits, the refusals and the late looks of a followed copy
+- Freeze the tests of a damaged caller, an unseen login, a linked project and a second choice
+- Give the two headroom pins the helper that delivers their turn
+- Read every suggested command as a whole line
+- Let the late question of the fixture end with the Enter that answers it
+- Prove both orders of two sessions that choose the same conversation
+- Count the starts of the race by the line each start writes once
+- Judge the outcome of the race in its own function
+- Let a person name the conversation that a seat starts on
+
 ## [v2026.12.105] - 2026-12-25
 Release proof: hp whole receipt of bb177a77a9417cbdd423099a9e08e2e4a860eca0
 - Freeze the tests for a titled account question and a coloured ready pane
