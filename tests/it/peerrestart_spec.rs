@@ -2162,7 +2162,23 @@ fn a_dead_tool_behind_the_screen_of_its_turn_needs_no_flag() {
     tool_lives(&rig, 2, "after the dead tool");
 }
 
-/// The counter of this Codex turn moves, so the restart would stop running work.
+/// The watchdog's witness names this pane, this tool start and the frame `drawn`, now.
+fn witnessed(rig: &Rig, drawn: &str) {
+    use ae::harness_state::{FrozenWitness, encode_frozen};
+
+    let pane = row(rig, "main_pane");
+    let witness = encode_frozen(&FrozenWitness {
+        pane: pane.clone(),
+        start: format!("main:{}:{}", row(rig, "launch_id.main"), tool_pid(rig)),
+        digest: ae::watchdog::capture_digest(drawn),
+        observed: Timestamp::now().epoch(),
+    })
+    .expect("SETUP: a witness");
+    rig.tmux(&["set-option", "-p", "-t", &pane, "@ae_frozen", &witness]);
+}
+
+/// The counter of this Codex turn moves, so the restart would stop running work. The
+/// witness is right about the pane and the tool, so only the moving frame speaks for it.
 #[test]
 fn a_moving_counted_turn_is_not_stopped_without_the_flag() {
     use ae::harness_state::counted_busy;
@@ -2177,6 +2193,7 @@ fn a_moving_counted_turn_is_not_stopped_without_the_flag() {
         counted_busy(&drawn, ae::tool::ToolKind::Codex),
         "SETUP: a counted turn: {drawn}"
     );
+    witnessed(&rig, &drawn);
     let out = accept_new_conversation(&rig);
     asks_for(&out, WHY, &["--interrupt", "--new-conversation"]);
     assert_eq!(facts(&rig), before, "the moving turn was not stopped");
@@ -2185,7 +2202,7 @@ fn a_moving_counted_turn_is_not_stopped_without_the_flag() {
 /// The watchdog's witness says that the counter of this Codex turn stands still.
 #[test]
 fn a_frozen_turn_with_a_valid_witness_needs_no_flag() {
-    use ae::harness_state::{FrozenWitness, counted_busy, encode_frozen};
+    use ae::harness_state::counted_busy;
 
     let rig = idle_codex("peer-frozen");
     age_start(&rig, OLD);
@@ -2197,15 +2214,7 @@ fn a_frozen_turn_with_a_valid_witness_needs_no_flag() {
         counted_busy(&drawn, ae::tool::ToolKind::Codex),
         "SETUP: a counted turn: {drawn}"
     );
-    let pane = row(&rig, "main_pane");
-    let witness = encode_frozen(&FrozenWitness {
-        pane: pane.clone(),
-        start: format!("main:{}:{}", row(&rig, "launch_id.main"), tool_pid(&rig)),
-        digest: ae::watchdog::capture_digest(&drawn),
-        observed: Timestamp::now().epoch(),
-    })
-    .expect("SETUP: a witness");
-    rig.tmux(&["set-option", "-p", "-t", &pane, "@ae_frozen", &witness]);
+    witnessed(&rig, &drawn);
     succeeded(&accept_new_conversation(&rig));
     assert_ne!(live(&rig), before.live, "the frozen tool was replaced");
 }
