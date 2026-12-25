@@ -3544,7 +3544,8 @@ it pinned a profile this seat no longer runs. `--using` therefore takes a bare p
 **Who may run it.** A pane ae stamped is a seat, and a seat may reseat only inside its own
 session. A plain shell carries no stamp and may reseat any session — that caller is the
 point of the verb, because the moment a lead's own quota dies no agent of that session can
-run anything. A seat cannot reseat **itself**: the tool running the command is the one that
+run anything. A pane that carries only the agent name or only the slot is refused, because ae
+cannot tell who asks. A seat cannot reseat **itself**: the tool running the command is the one that
 would be replaced under it. The orchestrator seat is the one exception, as a request:
 `ae reseat <its session> <its agent> --using <profile[@client]>` from that seat runs the
 checks, refuses a profile its conversation cannot travel to, writes

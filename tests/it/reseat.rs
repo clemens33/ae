@@ -1395,6 +1395,18 @@ fn frozen_reseat_run(
     path: &std::ffi::OsStr,
     flag: bool,
 ) -> (Option<i32>, String, String) {
+    let mut tail = vec!["--using", "fake-opencode"];
+    if flag {
+        tail.push("--stop-unknown");
+    }
+    frozen_reseat_with(rig, path, &tail)
+}
+
+fn frozen_reseat_with(
+    rig: &Rig,
+    path: &std::ffi::OsStr,
+    tail: &[&str],
+) -> (Option<i32>, String, String) {
     std::fs::write(rig.scratch.join("frozen-reads"), "")
         .unwrap_or_else(|why| panic!("reset capture log: {why}"));
     let mut command = super::cli::ae();
@@ -1404,10 +1416,8 @@ fn frozen_reseat_run(
         .env("AE_HOME", &rig.scratch)
         .env_remove("AE_SENDER_OVERRIDE")
         .env("PATH", path)
-        .args(["reseat", &rig.session, "w1", "--using", "fake-opencode"]);
-    if flag {
-        command.arg("--stop-unknown");
-    }
+        .args(["reseat", &rig.session, "w1"])
+        .args(tail);
     let out = command
         .output()
         .unwrap_or_else(|why| panic!("reseat command: {why}"));
@@ -2268,5 +2278,196 @@ while (-d $root && !-e "$root/__EXIT__") { select(undef, undef, undef, 0.05); }
                 project_config
             );
         }
+    }
+}
+
+fn spare_client(rig: &Rig, recorded: bool) {
+    let config = rig.scratch.join("config");
+    let body =
+        std::fs::read_to_string(&config).unwrap_or_else(|why| panic!("fixture profiles: {why}"));
+    let body = format!(
+        "{body}\n[clients]\nspare = {} config_home={}\n[client_pairs]\nfake-codex = spare\n",
+        rig.scratch.join("tools/codex").display(),
+        rig.scratch.join("spare").display()
+    );
+    assert!(std::fs::create_dir(rig.scratch.join("spare")).is_ok());
+    assert!(std::fs::write(config, body).is_ok());
+    if recorded {
+        let home = std::fs::canonicalize(rig.scratch.join("spare"))
+            .unwrap_or_else(|why| panic!("spare client home: {why}"));
+        // The seat's own start recorded its account, and a reader takes the first row.
+        let old = [
+            "client.worker.1=",
+            "config_home.worker.1=",
+            "config_home_base.worker.1=",
+        ];
+        let mut meta = String::new();
+        for row in rig.meta().lines() {
+            if !old.iter().any(|key| row.starts_with(key)) {
+                let _ = writeln!(meta, "{row}");
+            }
+        }
+        let _ = writeln!(meta, "client.worker.1=spare");
+        let _ = writeln!(meta, "config_home.worker.1={}", home.display());
+        assert!(std::fs::write(rig.dir.join("meta"), meta).is_ok());
+    }
+}
+
+fn check_repeat(tag: &str, tail: &[&str]) {
+    let rig = Rig::new(tag);
+    let pane = rig.seat(
+        "worker.1",
+        "w1",
+        if tail == ["--fast"] { "codex" } else { "grok" },
+    );
+    spare_client(&rig, tail == ["--fast"]);
+    let mut args = vec!["reseat", &rig.session, "w1"];
+    args.extend_from_slice(tail);
+    let (code, out, err) = rig.run_top(&rig.main_pane, &args);
+    assert_eq!(code, Some(1), "{out} {err}");
+    assert!(err.contains("cannot read") && err.contains(&pane), "{err}");
+    let expected = format!("ae {} --stop-unknown", args.join(" "));
+    assert_eq!(
+        err.split_once("run: ")
+            .and_then(|(_, rest)| rest.split_once(" — "))
+            .map(|(line, _)| line),
+        Some(expected.as_str()),
+        "{err}"
+    );
+}
+
+#[test]
+fn the_unread_frame_repeats_the_client() {
+    check_repeat("againclient", &["--using", "fake-codex@spare"]);
+}
+
+#[test]
+fn the_unread_frame_repeats_the_profile_and_tier() {
+    check_repeat("againboth", &["--using", "fake-codex", "--fast"]);
+}
+
+#[test]
+fn the_unread_frame_repeats_the_tier_alone() {
+    check_repeat("againtier", &["--fast"]);
+}
+
+#[test]
+fn the_unread_frame_keeps_the_bare_profile() {
+    check_repeat("againplain", &["--using", "fake-opencode"]);
+}
+
+#[test]
+fn a_frozen_hint_repeats_the_tier_alone() {
+    let (rig, pane, pid, path) = frozen_reseat_fixture("frtier");
+    spare_client(&rig, true);
+    let start = format!("worker.1:{FROZEN_RESEAT_LAUNCH}:{pid}");
+    let digest = frozen_reseat_digest(FROZEN_RESEAT_FRAME);
+    let at = ae::time::Timestamp::now().epoch();
+    frozen_reseat_witness(
+        &rig,
+        &pane,
+        &format!("frozen1 {pane} {start} {digest:016x} {at}"),
+    );
+    let result = frozen_reseat_with(&rig, &path, &["--fast"]);
+    let err = frozen_reseat_refuses(&rig, &pane, pid, result);
+    let expected = format!("ae reseat {} w1 --fast --stop-unknown", rig.session);
+    let hint = err
+        .lines()
+        .find(|line| line.contains("judged its screen frozen"))
+        .unwrap_or_else(|| panic!("missing frozen hint: {err}"));
+    assert_eq!(hint.split('`').nth(1), Some(expected.as_str()), "{err}");
+}
+
+#[test]
+fn a_slot_alone_cannot_move_a_live_seat_of_this_session() {
+    let rig = Rig::new("halfslot");
+    let pane = rig.seat("worker.1", "w1", "grok");
+    let caller = rig.new_pane("worker.0", "");
+    let pid = rig.tool_pid(&pane, "grok");
+    assert!(pid.is_some());
+    let before = (rig.meta(), rig.events(), rig.launched());
+    let result = rig.run_top(
+        &caller,
+        &[
+            "reseat",
+            &rig.session,
+            "w1",
+            "--using",
+            "fake-opencode",
+            "--stop-unknown",
+        ],
+    );
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert_eq!(
+        result.2.trim_end(),
+        "Error: this pane carries the ae slot worker.0 but no agent name, so ae cannot tell who asks. Run it from a shell outside ae. Nothing was changed."
+    );
+    assert_eq!(rig.tool_pid(&pane, "grok"), pid);
+    assert_eq!(before, (rig.meta(), rig.events(), rig.launched()));
+}
+
+#[test]
+fn a_name_alone_cannot_move_a_seat_from_another_session() {
+    let rig = Rig::new("halfname");
+    let pane = rig.seat("worker.1", "w1", "grok");
+    let (ok, caller) = rig.tmux(&[
+        "new-session",
+        "-d",
+        "-s",
+        "other",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "/bin/sh",
+    ]);
+    assert!(ok, "{caller}");
+    let caller = caller.trim();
+    assert!(
+        rig.tmux(&["set-option", "-p", "-t", caller, "@ae_agent", "peer"])
+            .0
+    );
+    assert_eq!(rig.pane_fact(caller, "#{@ae_slot}"), "");
+    assert_eq!(rig.pane_fact(caller, "#{@ae_agent}"), "peer");
+    let pid = rig.tool_pid(&pane, "grok");
+    assert!(pid.is_some());
+    let before = (rig.meta(), rig.events(), rig.launched());
+    let result = rig.run_top(
+        caller,
+        &[
+            "reseat",
+            &rig.session,
+            "w1",
+            "--using",
+            "fake-opencode",
+            "--stop-unknown",
+        ],
+    );
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert_eq!(
+        result.2.trim_end(),
+        "Error: this pane carries the agent name peer but no ae slot, so ae cannot tell who asks. Run it from a shell outside ae. Nothing was changed."
+    );
+    assert_eq!(rig.tool_pid(&pane, "grok"), pid);
+    assert_eq!(before, (rig.meta(), rig.events(), rig.launched()));
+}
+
+#[test]
+fn a_shell_without_either_stamp_and_a_fully_stamped_caller_can_both_move_a_seat() {
+    for (tag, stamped) in [("nocaller", false), ("fullcaller", true)] {
+        let rig = Rig::new(tag);
+        let pane = rig.seat("worker.1", "w1", "grok");
+        rig.kill_tools(&pane);
+        let caller = if stamped {
+            rig.main_pane.clone()
+        } else {
+            rig.new_pane("", "")
+        };
+        let result = rig.run_top(
+            &caller,
+            &["reseat", &rig.session, "w1", "--using", "fake-opencode"],
+        );
+        assert_eq!(result.0, Some(0), "{result:?}");
+        assert_eq!(rig.meta_row("profile.worker.1"), "fake-opencode");
+        assert!(rig.tool_pid(&pane, "opencode").is_some());
     }
 }
