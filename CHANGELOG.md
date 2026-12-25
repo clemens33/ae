@@ -2,6 +2,130 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.109] - 2026-12-25
+Release proof: hp whole receipt of d041508dba085cf7e99c822162a33aeb7648f69b; repeated 3 times after one failure: Linux ae::it effort_live_spec::missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts
+- Test that a second thread can print while main runs
+- Lock stderr only while writing so a bridge worker can print during restart
+- Write the restart lock test limit in minutes
+- Capture Claude and Codex frames with background shells still running
+- Specify background-work markers in stop proofs
+- Specify marker stop refusal and quiet background holds
+- Refuse to stop a seat whose background work still runs
+- Keep the client and tier in the command that stops background work
+- Pin limit recovery after a background headroom refusal
+- Allow fixture expectations in the shell marker integration helper
+- Add the captures and failing tests of the Claude hint above the box
+- Read the Claude /clear hint directly above the input box
+- Pin the shell stop refusal with a Claude hint above the box
+- Add the captures and failing tests of a Claude shell cell cut by a narrow pane
+- Assert that a mode row without a cut cell is no running work at any width
+- Assert that a whole Claude shell cell before a lone separator is running work
+- Assert that a cut hint of an idle Claude seat is no running work
+- Recognize a Claude shell cell cut by a narrow pane
+- Assert that other counts and prose about a background terminal are no running work
+- Pin the rule that only an answer moves a held quota reading
+- Pin the start of an answer, the feed lock and the largest quota record
+- Pin an answer starting exactly at the held quota reading
+- Pin recovery from future quota readings at the clock skew bound
+- Keep idle statusline redraws from rolling back Claude quota
+- Add failing tests for a solo drop that ends running background work
+- Assert that the second idle check stops the late shell drop
+- Require confirmation for a solo drop when colead background work may still run
+- Specify held starts when successor panes cannot be read
+- Specify honest automatic held-start journal outcomes
+- Hold a restarted seat whose pane no read could capture
+- Expect 20 failed pane reads before a start is held
+- Compare the held window without a needless clone
+- Freeze acceptance tests for the orchestrator main at a usage limit
+- Require the repeat of a failed limit write in the very next cycle
+- Freeze tests for a stale limit episode and a limit write that keeps failing
+- Record a usage limit before the orchestrator sweep and retry a failed write
+- Freeze the acceptance tests for an orchestrator move past open exchanges
+- Judge the continuation turn by what the moved tool received
+- Pin the sentences of the continuation turn word for word
+- Let the orchestrator move automatically with open requests
+- Freeze the acceptance tests of the peer restart of the orchestrator
+- Isolate the causes in the acceptance tests of the peer restart
+- Add the acceptance tests of the review rulings to the peer restart
+- Test the damaged claim in a quiet journal and the owner's restart of another conversation
+- Prove the tool in its pane and the wait at the lock in the peer restart tests
+- Require a report of its own for each failed restart and test a journal time in the future
+- Test that a tool that came up late is protected from the next restart
+- Let leads and coleads restart the orchestrator with a reason
+- Freeze the acceptance tests for the login questions of a carried move
+- Cover the source login, a foreign fork and a changed confirmation
+- Pin the copy field of the continuation row and the home trust block
+- Hold a late account question over a damaged continuation row
+- Release a held turn on a late proof and keep the sweep running
+- Require the sweep after the owner line and the line at the second look
+- Give the held turn after a restart by hand on the proven copy
+- Answer both Claude login prompts after a carried orchestrator move
+- Freeze acceptance tests for a second limit after a completed move
+- Freeze tests for limits that stand from the first frame of a moved seat
+- Pin the seat of the newest limit row and of a valid start
+- Require the second limit row of a moved seat that draws the old text
+- Freeze tests for the release of a limit after a completed move
+- Test the limit text, the five hours and the release after a move
+- Test that a limit keeps out every name of its login and model
+- Move a seat again when its new login hits a usage limit
+- Test a real limit that follows the redrawn old limit row
+- Test the old limit notice with and without its hint row
+- Recognize a fresh limit after a moved seat redraws the old notice
+- Test that a copy proven late completes the move with the profile it left
+- Test that a late done starts no new five hours for the login that was left
+- Test that a limit before the first turn follows the late done
+- Complete a late conversation copy before booking the next limit
+- Allow an orchestrator restart when the conversation id is missing or pending
+- Choose the reseat continuation text in a separate helper
+- Expect the lookup verdict to end after its reason
+- Derive the damaged journal line from where the test wrote it
+- Correct the limit tests after the first joint run
+- Pin the orchestrator's move off a limit without a setting
+- Pin the move without a candidate map
+- Pin a missing effort flag as another effort level
+- Pin the ranking between a twin and a sibling
+- Pin a sibling on the same model and another login
+- Move the orchestrator off a usage limit by default
+- Rename a binding that clippy finds too similar
+- Fix two lints in the watchdog step tests
+- Write the carry login test constants the way clippy asks
+- Write the one-minute wait of the peer restart tests in minutes
+- Apply the orchestrator default when reading the workspace settings
+- Fix a lint in the orchestrator default tests
+- Point both reseat references to the owner of left_ref in meta
+- Freeze the acceptance tests for the order to keep the orchestrator running
+- Hold the charter turn of a working orchestrator on an idle frame
+- Tell leads to keep the orchestrator running whenever their input box is idle
+- Add acceptance tests for the smaller points of the merge review
+- Require the restarted tool after the effort refusal without a command
+- Bound continuation lists and correct journal reads and restart advice
+- Freeze Claude monitor, mixed task and agent frames before the stop proof changes
+- Pin agent selection, completion and the narrow task hint boundary
+- Count every kind of Claude background work before a stop
+- Name a visible Claude agent before a cut count
+- Pin the login limit of the orchestrator's default move
+- Pin the account_copy notice and the second consent check
+- Pin that a doubled account_copy row gives no consent
+- Require consent for a default orchestrator move to another login
+- Write the acceptance tests of a restart that asks before it ends running work
+- Expect the recorded conversation after the live one is given up
+- Test the restart with an old and a standing limit beside a running shell
+- Ask before a peer restart interrupts work or loses a conversation
+- Expect the restart flags and the wait at a usage limit in the order to the leads
+- Tell leads when to accept a restart that interrupts work or loses a conversation
+- Test that a restart sees a running turn behind a queued message or a draft
+- Test a running Codex turn behind a draft without the queue hint
+- Test every status row and the plan mode row of a turn behind a draft
+- Ask before a peer restart interrupts a turn behind a draft
+- Expect the settings to decide the move at a usage limit in the order to the leads
+- Clarify when ae moves a limited orchestrator and what same-model preserves
+- Name the shared helpers of the carried login tests in the Mac subset
+- Record the account of the seat in the test of the tier refusal
+- Use the tool adapter to read turns and limits before a restart
+- Move the standing limit tests beside the function they test
+- Accept the lookup verdict that names the next step after its reason
+- Hold the first watchdog cycle with a running turn in the crashed exposure test
+
 ## [v2026.12.108] - 2026-12-25
 Release proof: hp whole receipt of a32ab7543d6b737806948e81687ea1611a34e49e; repeated 3 times after one failure: Linux ae::it effort_live_spec::missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts
 - Prove what a named conversation asks of each login and each seat
