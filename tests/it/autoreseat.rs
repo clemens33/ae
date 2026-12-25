@@ -802,6 +802,27 @@ impl Cycles {
     }
 }
 
+/// Run ONE fresh daemon for whole cycles on a seat whose `limit` is journaled
+/// already, and require that it judged the seat at its limit itself: the state an
+/// earlier daemon left on the pane is taken away first. One episode is one `limit`
+/// row, so the verdict, not a second row, says that the daemon latched it.
+fn latched_by_a_fresh_daemon(rig: &Rig, pane: &str) {
+    let option = ae::theme::PANE_STATE_OPTION;
+    assert!(rig.tmux(&["set-option", "-p", "-u", "-t", pane, option]).0);
+    let state = || rig.tmux(&["show-options", "-pqv", "-t", pane, option]).1;
+    assert_eq!(state().trim(), "", "SETUP: no verdict stands");
+    let cycles = Cycles::default();
+    let watched = watch_until(rig, || cycles.finished(rig) >= CYCLES_AFTER_LIMIT);
+    assert!(watched, "{}\n{}", rig.events(), daemon_err(rig));
+    let verdict = state();
+    assert!(
+        verdict.contains("limit"),
+        "the fresh daemon holds the limit: {verdict:?}\n{}\n{}",
+        rig.events(),
+        daemon_err(rig)
+    );
+}
+
 /// The seat's records of the auto path, as `(action, ref)`.
 fn auto_path(rig: &Rig) -> Vec<(String, String)> {
     seat_records(rig)
@@ -1006,7 +1027,8 @@ fn with_the_switch_absent_or_off_a_limit_is_booked_and_released_as_it_always_was
 }
 
 /// A refusal ends the episode's auto path for good: a second daemon on the
-/// same journal books the limit again, and attempts and refuses nothing more.
+/// same journal latches the limit again without a second row for the same
+/// episode, and attempts and refuses nothing more.
 #[test]
 fn a_refused_episode_stays_refused_across_a_daemon_restart() {
     let rig = Rig::new("autorefuse");
@@ -1017,12 +1039,9 @@ fn a_refused_episode_stays_refused_across_a_daemon_restart() {
     let refused = watch_until(&rig, || booked(&rig, REFUSED_ACTION) == 1);
     assert!(refused, "{}\n{}", rig.events(), daemon_err(&rig));
 
-    let since = Instant::now();
-    let rebooked = watch_until(&rig, || {
-        booked(&rig, "limit") == 2 && since.elapsed() > Duration::from_secs(4)
-    });
+    latched_by_a_fresh_daemon(&rig, &pane);
 
-    assert!(rebooked, "{}\n{}", rig.events(), daemon_err(&rig));
+    assert_eq!(booked(&rig, "limit"), 1, "one episode: {}", rig.events());
     let key = seat_records(&rig)
         .iter()
         .find(|event| event.action == "limit")
@@ -1060,13 +1079,11 @@ fn an_attempt_in_flight_survives_a_daemon_restart_with_no_death_and_no_repeat() 
     journal_at(&rig, &key, ATTEMPT_ACTION, Some(&key));
     rig.kill_tools(&pane);
 
-    let since = Instant::now();
-    let watched = watch_until(&rig, || since.elapsed() > Duration::from_secs(5));
+    latched_by_a_fresh_daemon(&rig, &pane);
 
-    assert!(watched);
     assert_eq!(booked(&rig, "alert"), 0, "no death: {}", rig.events());
     assert_eq!(booked(&rig, "alert-cleared"), 0, "no release");
-    assert_eq!(booked(&rig, "limit"), 2, "the limit latched again");
+    assert_eq!(booked(&rig, "limit"), 1, "one episode: {}", rig.events());
     assert_eq!(auto_path(&rig), [(ATTEMPT_ACTION.to_owned(), key)]);
 }
 
