@@ -673,17 +673,13 @@ fn exec_between_facts(
     err: &mut impl Write,
 ) -> std::io::Result<std::io::Error> {
     record_start(dir, slot, plan, start, FactKind::StartAttempted, err)?;
-    let why = if let Some(refusal) = stamp_context(dir, slot, &plan.context_stamp, err)? {
-        std::io::Error::other(refusal)
-    } else {
-        stamp_instructions(dir, slot, &plan.context_stamp, err)?;
-        stamp_chat_style(dir, slot, &plan.context_stamp, err);
-        stamp_voice(dir, slot, plan, err)?;
-        let written = proof::record(dir, slot, &plan.context_stamp.launch_id, texts, err)?;
-        let why = exec(plan);
-        proof::undo(dir, slot, written, err)?;
-        why
-    };
+    stamp_context(dir, slot, &plan.context_stamp, err)?;
+    stamp_instructions(dir, slot, &plan.context_stamp, err)?;
+    stamp_chat_style(dir, slot, &plan.context_stamp, err);
+    stamp_voice(dir, slot, plan, err)?;
+    let written = proof::record(dir, slot, &plan.context_stamp.launch_id, texts, err)?;
+    let why = exec(plan);
+    proof::undo(dir, slot, written, err)?;
     if plan.mode == Mode::Create {
         let _ = std::fs::remove_file(marker);
     }
@@ -1132,9 +1128,8 @@ enum ContextProof {
     /// Not a lead-pair seat, or a tool with no context channel: no claim.
     #[default]
     Unstamped,
-    /// A lead-pair seat whose exact resume carries no new context turn: the
-    /// retained conversation is not proven to have it, so no stamp is
-    /// recorded and the start says how to get one.
+    /// An exact resume of a lead-pair seat carries no new context turn.
+    /// The start reports this and clears the context stamp.
     Withheld,
     /// The start sends the context turn; record this version.
     Stamp(u32),
@@ -1336,24 +1331,21 @@ fn stamp_voice(dir: &Path, slot: &str, plan: &Plan, err: &mut impl Write) -> std
     Ok(())
 }
 
-/// What a resume that keeps its old conversation without a new context turn
-/// says: the seat gets no stamp, and the remedy.
+/// Tell the seat when a resume keeps its conversation without a new context turn.
 fn withheld_notice(slot: &str, plan: &Plan, err: &mut impl Write) -> std::io::Result<()> {
     if plan.context_stamp.proof == ContextProof::Withheld {
         writeln!(
             err,
-            "ae: seat {slot}: this resume carries no new context turn, so no relay stamp is recorded; relaunch the seat with a fresh conversation to accept orchestrator relays"
+            "ae: seat {slot}: this resume carries no new context turn"
         )?;
         err.flush()?;
     }
     Ok(())
 }
 
-/// What this start hands the seat, for every role, once the relay stamp let
-/// the start go on: `ae list` and `ae brief` judge the seat's instructions by
-/// `instructions.<slot>`. Guarded by the launch id like the stamp. A miss is
-/// said and the start goes on: the seat then reads as unverified until a later
-/// start records it.
+/// Record what this start hands the seat, guarded by its launch id.
+/// `ae list` and `ae brief` read `instructions.<slot>`. A failed write warns
+/// and the seat reads as unverified until a later start records the row.
 fn stamp_instructions(
     dir: &Path,
     slot: &str,
@@ -1399,25 +1391,21 @@ fn stamp_chat_style(dir: &Path, slot: &str, start: &ContextStart, err: &mut impl
     }
 }
 
-/// The relay gate reads `context.<slot>`, so it says what THIS start handed
-/// the seat: the stamp, written just before the exec, or no stamp, when the
-/// start delivers no context turn — an old row from an earlier launch never
-/// outlives a start that did not teach its conversation. Guarded by the launch
-/// id this start carries, so a start that a later launch replaced changes
-/// nothing. A miss starts the seat anyway; the gate refuses it until a later
-/// start records the row.
+/// Record the context version this start hands the seat, or clear the row
+/// when the start sends no context turn. The launch id protects a replacement
+/// seat. A failed write leaves a warning and the start continues.
 fn stamp_context(
     dir: &Path,
     slot: &str,
     start: &ContextStart,
     err: &mut impl Write,
-) -> std::io::Result<Option<String>> {
+) -> std::io::Result<()> {
     let version = match start.proof {
         ContextProof::Stamp(version) => Some(version),
         ContextProof::Unstamped | ContextProof::Withheld => None,
     };
     if start.launch_id.is_empty() {
-        return Ok(None);
+        return Ok(());
     }
     let said = match crate::meta::set_context(dir, slot, &start.launch_id, version) {
         Ok(true) => {
@@ -1446,35 +1434,19 @@ fn stamp_context(
                     why.cause()
                 )?;
             }
-            return Ok(None);
+            return Ok(());
         }
         // Clearing a row of a seat this launch no longer owns is nobody's news.
-        Ok(false) if version.is_none() => return Ok(None),
+        Ok(false) if version.is_none() => return Ok(()),
         Ok(false) => "this launch no longer owns the seat".to_owned(),
         Err(why) => why.cause().to_string(),
     };
-    if version.is_none() {
-        // A clear that did not happen leaves whatever the row said. A row the
-        // relay gate would admit — or a meta that cannot be read to say — would
-        // let a relay reach a conversation this start gave no context turn:
-        // that start does not happen. A row the gate already refuses (absent,
-        // empty, damaged, older) holds every relay as it is, so the start
-        // goes on, as every start without a context channel does.
-        let claim = crate::meta::read_bytes(dir).map_or(true, |bytes| {
-            crate::relay::context_stamp(&bytes, slot, dir).is_ok()
-        });
-        if claim {
-            return Ok(Some(format!(
-                "could not clear context.{slot} ({said}); this start sends no context turn, so a relay must not reach it on the old stamp"
-            )));
-        }
-    }
+    let action = if version.is_some() { "record" } else { "clear" };
     writeln!(
         err,
-        "ae: could not update context.{slot} ({said}) — launching anyway; a relay to this seat refuses until a later start records it"
+        "ae: could not {action} context.{slot} ({said}) — launching anyway"
     )?;
-    err.flush()?;
-    Ok(None)
+    err.flush()
 }
 
 /// What this start says about a saved `OpenCode` variant that shadows the
@@ -2560,8 +2532,7 @@ fn compose(
     })
 }
 
-/// What makes the relay context stamp of a lead seat's tool current again, by
-/// what its restart records.
+/// Which starts can give the seat a new context turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ContextRoute {
     /// A stop and a resume keeps the conversation and hands it the context turn.
@@ -2573,8 +2544,7 @@ pub(crate) enum ContextRoute {
     NoChannel,
 }
 
-/// The [`ContextRoute`] of `tool`, the one answer behind the relay refusal and
-/// the upgrade notice.
+/// The [`ContextRoute`] of `tool` for instruction recovery and upgrade notices.
 pub(crate) fn context_route(tool: ToolKind) -> ContextRoute {
     if matches!(tool.adapter().launch.context, ContextChannel::None) {
         ContextRoute::NoChannel

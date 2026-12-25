@@ -944,8 +944,8 @@ fn resolve_refusal(why: &tracked::ResolveError) -> Reason {
 
 /// Under the target's locks, in order: `caller` re-proves the orchestrator,
 /// then the incarnation the relay claimed (meta, then the tmux stamp `stamp`
-/// reads on the recorded server), the lead pair read again with `seat` in it,
-/// and the seat's context stamp. Each refusal is classed where it is made.
+/// reads on the recorded server), then the lead pair with `seat` in it.
+/// Each refusal is classed where it is made.
 fn reprove_target(
     console: &Console,
     pair: &[Seat],
@@ -953,7 +953,7 @@ fn reprove_target(
     caller: impl FnOnce() -> Result<(), Reason>,
     stamp: impl FnOnce(&ServerId, &str) -> Option<String>,
 ) -> Result<(), Reason> {
-    use crate::tracked::ReasonClass::{Other, SessionReplaced, TargetMissing};
+    use crate::tracked::ReasonClass::{SessionReplaced, TargetMissing};
     caller()?;
     let bytes = meta::read_bytes(&console.dir)
         .map_err(|_| Reason::new(TargetMissing, "the target meta did not answer"))?;
@@ -975,16 +975,13 @@ fn reprove_target(
     }
     let seats = console.seats_classed()?;
     still(pair, Ok(seats)).map_err(|why| Reason::new(TargetMissing, why))?;
-    let Some(lead) = pair.iter().find(|lead| lead.name == seat) else {
+    if !pair.iter().any(|lead| lead.name == seat) {
         return Err(Reason::new(
             TargetMissing,
             format!("{seat} is no longer a lead-pair seat"),
         ));
-    };
-    // The stamp is the seat's own: a start that lost it between the proof
-    // and this lock leaves the same uuid and roster behind.
-    crate::relay::context_stamp(&bytes, &lead.slot, console.dir())
-        .map_err(|why| Reason::new(Other, why))
+    }
+    Ok(())
 }
 
 /// A console that takes input from its terminal.
