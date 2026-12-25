@@ -6,7 +6,8 @@
 //! third. The remaining corners are pinned by the render owner's own tests.
 //! The goldens were regenerated when the reserved-item category was dropped: only
 //! rule (8c) and the relay clauses of the chat turns changed, and the retired
-//! `[workspace]` reserved rows change no byte of either.
+//! `[workspace]` reserved rows change no byte of either. Rule (8c) then got the
+//! order to keep the orchestrator running, written into both lead goldens by hand.
 
 use ae::render::context_document;
 
@@ -333,4 +334,70 @@ fn an_aware_lead_pair_gets_the_chore_effort_rule_once_and_an_unaware_pair_keeps_
         assert!(!unaware.contains(AWARE), "{slot}");
         assert!(unaware.contains("Delegate execution by default under rule 9"));
     }
+}
+
+/// The order every lead and colead reads, a literal here and never read back
+/// from the renderer.
+const ORDER: &str = "You are responsible that the orchestrator runs. When it is stopped, does not answer or wrote nothing for hours, look at its window or `ae list` once, then restart it at once with `ae orchestrator --restart --reason '<why>'`, without asking anybody. Do not restart it when somebody stopped it on purpose, or when it stands at a usage limit: then ae moves it by itself.";
+
+/// Every lead and colead keeps the orchestrator running. A worker gets no such
+/// order, and the orchestrator is not told to restart itself.
+#[test]
+fn only_leads_and_coleads_are_ordered_to_keep_the_orchestrator_running() {
+    let scratch = super::cli::OwnedScratch::root("lctx", "keep-running");
+    let root = scratch.path();
+    let overlay = root.join("orchestrator.config");
+    assert!(std::fs::write(&overlay, "[workspace]\norchestrator = true\n").is_ok());
+    let solo = format!("{SOLO}seat.spawned.4=builder\n");
+    let pair = format!("{PAIR}seat.worker.1=builder\n");
+    let dispatcher = format!(
+        "{SOLO}layout=vertical\nmeta_agent=true\nlocal_config={}\n",
+        overlay.display()
+    );
+    for (role, name, slot, meta, ordered) in [
+        ("lead", "solo", "main", &solo, true),
+        ("spawned worker", "solo", "spawned.4", &solo, false),
+        ("pair lead", "pair", "main", &pair, true),
+        ("colead", "pair", "worker.0", &pair, true),
+        ("pair worker", "pair", "worker.1", &pair, false),
+        ("orchestrator", "dispatch", "main", &dispatcher, false),
+    ] {
+        for unaware in [false, true] {
+            let context = role_context(root, name, slot, meta, unaware);
+            assert_eq!(
+                context.contains("ORCHESTRATOR ROLE:"),
+                role == "orchestrator",
+                "{role}"
+            );
+            for part in [
+                ORDER,
+                "responsible that the orchestrator runs",
+                "without asking anybody",
+                "ae orchestrator --restart --reason",
+            ] {
+                assert_eq!(
+                    context.matches(part).count(),
+                    usize::from(ordered),
+                    "{role}: {part:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The page that names the conditions of the update turn tells the two seats
+/// apart.
+#[test]
+fn the_reference_says_which_declared_states_take_the_update_turn() {
+    let page = include_str!("../../docs/reference/commands.md");
+    let commands = page.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(commands.contains(
+        "A lead seat takes the turn in any declared state, or in none. The orchestrator takes it only after `done` or `waiting-user`."
+    ));
+    assert!(
+        !commands.contains(
+            "- The seat runs Claude Code or Codex and has declared `done` or `waiting-user`."
+        ),
+        "the older condition covered both seats"
+    );
 }

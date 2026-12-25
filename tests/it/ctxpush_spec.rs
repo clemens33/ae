@@ -25,6 +25,9 @@ const HEAD: &str = "INSTRUCTIONS UPDATE (ae ";
 const CHARTER_HEAD: &str = "CHARTER UPDATE (ae ";
 const CURRENT_CHARTER: u32 = 13;
 const SILENT: &str = "Read the body fully and adopt it silently. Keep your current task and declared state. Do not re-ask the owner or answer a closed question.";
+/// The order every lead and colead reads, a literal here and never read back
+/// from the renderer.
+const ORDER: &str = "You are responsible that the orchestrator runs. When it is stopped, does not answer or wrote nothing for hours, look at its window or `ae list` once, then restart it at once with `ae orchestrator --restart --reason '<why>'`, without asking anybody. Do not restart it when somebody stopped it on purpose, or when it stands at a usage limit: then ae moves it by itself.";
 const INITIAL: &str = "The opening configuration of the fixture.";
 const A: &str = "The first changed instructions of the fixture.";
 const B: &str = "The second changed instructions of the fixture.";
@@ -220,6 +223,12 @@ fn submitted_render(
         head.starts_with(heading) && head.contains(SILENT),
         "{head:?}"
     );
+    if heading == HEAD {
+        let first = format!("{HEAD}{}): {ORDER} ", ae::shape::VERSION);
+        assert!(head.starts_with(&first), "{head:?}");
+    } else {
+        assert!(!payload.contains(ORDER), "the order is for leads alone");
+    }
     assert!(
         head.contains("OWNER STANDING RULES") && head.contains("stays in force"),
         "{head:?}"
@@ -351,20 +360,91 @@ fn a_changed_render_reaches_each_idle_lead_once_and_a_landed_revert_is_owed() {
     assert_eq!(receipt(&rig, "").1, 1);
     assert_eq!(receipt(&rig, "peer-").1, 1);
 
+    // A colead that works gets each change too, one cycle after the main lead.
     declare_for(&rig, peer, "working");
     for prompt in [B, A] {
         let before = receipt(&rig, "");
+        let peer_before = receipt(&rig, "peer-");
         let before_count = rows(&rig, ACTION).len();
         write_prompt(&overlay, prompt);
         stepper.step();
         submitted_render(&rig, &before, "", HEAD, &render(&rig, "main", &overlay));
         assert_eq!(rows(&rig, ACTION).len(), before_count + 1);
+        assert_eq!(receipt(&rig, "peer-"), peer_before, "one turn per cycle");
         stepper.step();
-        assert_eq!(rows(&rig, ACTION).len(), before_count + 1);
+        submitted_render(
+            &rig,
+            &peer_before,
+            "peer-",
+            HEAD,
+            &render(&rig, "worker.0", &overlay),
+        );
+        assert_eq!(rows(&rig, ACTION).len(), before_count + 2);
+        stepper.step();
+        assert_eq!(rows(&rig, ACTION).len(), before_count + 2);
         assert_eq!(receipt(&rig, "").1, before.1 + 1);
-        assert_eq!(receipt(&rig, "peer-").1, 1);
+        assert_eq!(receipt(&rig, "peer-").1, peer_before.1 + 1);
     }
     expect_stale(&rig, &["lead", "colead"]);
+}
+
+/// The seat the owner's order is for: a lead that never declares `done`. Its
+/// launch holds the text of the previous release. A running turn and a draft
+/// hold the turn, an empty idle box takes it once in every other state.
+#[test]
+fn a_lead_that_never_declares_done_gets_the_order_once_at_an_empty_idle_box() {
+    const DRAFT: &str = "An unfinished owner draft of the fixture.";
+    let rig = Rig::new("ctx-never-done");
+    turn_fixture(&rig);
+    let overlay = solo_config(&rig);
+    let current = render(&rig, "main", &overlay);
+    assert_eq!(current.matches(ORDER).count(), 1, "{current}");
+    let previous = current.replace(&format!(" {ORDER}"), "");
+    seed_start(&rig, "main", "tok-rig", &previous);
+    let main = &rig.tool.pane;
+    readiness(&rig, main, "", true);
+    let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
+    stepper.ready();
+    stepper.step();
+    let empty = (String::new(), 0);
+    assert_eq!(receipt(&rig, ""), empty, "a running turn holds the update");
+
+    readiness(&rig, main, "", false);
+    rig.raw(main, DRAFT);
+    rig.wait(main, "a draft in the idle box", |screen| {
+        screen.contains(DRAFT)
+    });
+    stepper.step();
+    assert_eq!(receipt(&rig, ""), empty, "a draft holds the update");
+    assert!(rig.screen(main).contains(DRAFT), "the draft survives");
+    rig.key(main, "C-u");
+    rig.wait(main, "an empty idle box", |screen| {
+        !screen.contains(DRAFT) && classify(screen, ToolKind::Codex) == HarnessState::Idle
+    });
+    assert!(rows(&rig, ACTION).is_empty());
+
+    assert!(declarations(&rig).is_empty(), "the seat declared nothing");
+    stepper.step();
+    submitted_render(&rig, &empty, "", HEAD, &current);
+    assert_eq!(
+        recorded(&rig, "main", "tok-rig"),
+        Some(ae::install::sha256_hex(current.as_bytes()))
+    );
+    stepper.step();
+    assert_eq!(rows(&rig, ACTION).len(), 1, "one turn for one text");
+    assert_eq!(receipt(&rig, "").1, 1);
+
+    for (state, prompt) in [("working", A), ("waiting-agent", B), ("blocked", A)] {
+        declare_for(&rig, main, state);
+        let before = receipt(&rig, "");
+        let sent = rows(&rig, ACTION).len();
+        write_prompt(&overlay, prompt);
+        stepper.step();
+        submitted_render(&rig, &before, "", HEAD, &render(&rig, "main", &overlay));
+        stepper.step();
+        assert_eq!(rows(&rig, ACTION).len(), sent + 1, "{state}");
+        assert_eq!(receipt(&rig, "").1, before.1 + 1, "{state}");
+    }
 }
 
 #[test]
@@ -917,7 +997,9 @@ fn fresh_proof_survives_a_refusal_but_a_landed_turn_does_not_restore_it() {
     submitted_render(&rig, &before, "", HEAD, &render(&rig, "main", &overlay));
     assert!(command(&rig, &["list"]).contains("instructions stale"));
     assert!(command(&rig, &["brief", &rig.home]).contains("update sent, not proved adopted"));
+    // The seat runs a turn, so the return to the first text sends nothing.
     declare_for(&rig, main, "working");
+    readiness(&rig, main, "", true);
     write_prompt(&overlay, INITIAL);
     stepper.step();
     assert!(command(&rig, &["list"]).contains("instructions stale"));
@@ -1123,6 +1205,7 @@ fn a_possible_update_in_a_crashed_watchdog_is_not_erased_by_a_later_refusal() {
     assert_eq!(receipt(&rig, "").1, 0);
     drop(lock);
     declare_for(&rig, &rig.tool.pane, "working");
+    readiness(&rig, &rig.tool.pane, "", true);
     write_prompt(&overlay, INITIAL);
     stepper.step();
     assert!(command(&rig, &["list"]).contains("instructions stale"));
@@ -1133,7 +1216,9 @@ fn a_possible_update_in_a_crashed_watchdog_is_not_erased_by_a_later_refusal() {
 fn the_watchdog_repairs_damaged_debt_without_inventing_origin() {
     let rig = Rig::new("ctx-debt-damaged");
     turn_fixture(&rig);
-    let _overlay = solo_config(&rig);
+    let overlay = solo_config(&rig);
+    // The launch holds the current text, so no update turn joins the debt.
+    seed_start(&rig, "main", "tok-rig", &render(&rig, "main", &overlay));
     let due = rig.tool.dir.join("policy_due.main");
     let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
     stepper.ready();
@@ -1172,6 +1257,8 @@ fn failed_fresh_exec_with_the_old_launch_id_cannot_keep_its_origin() {
     expect_stale(&rig, &[]);
     let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
     stepper.ready();
+    // A running turn holds the update, so the debt alone is judged here.
+    readiness(&rig, &rig.tool.pane, "", true);
     write_prompt(&overlay, A);
     stepper.step();
     let due = rig.tool.dir.join("policy_due.main");
