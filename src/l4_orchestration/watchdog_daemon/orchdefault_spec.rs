@@ -42,8 +42,8 @@ fn asked(settings: &Settings, orchestrator: bool, slot: &str) -> Result<Vec<Stri
     eligible(settings, &seat).map(<[String]>::to_vec)
 }
 
-fn target() -> Result<Vec<String>, Ineligible> {
-    Ok(vec!["target".to_owned()])
+fn target() -> Vec<String> {
+    vec!["target".to_owned()]
 }
 
 #[test]
@@ -69,7 +69,7 @@ fn orchdefault_an_absent_row_moves_the_orchestrator_on_any_model() {
         ),
     ] {
         let settings = judged(rows);
-        assert_eq!(asked(&settings, true, "main"), target(), "{rows:?}");
+        assert_eq!(asked(&settings, true, "main"), Ok(target()), "{rows:?}");
         assert_eq!(settings.orchestrator.mode, mode, "{rows:?}");
         assert_eq!(settings.grace_secs, DEFAULT_GRACE_SECS, "{rows:?}");
         assert_eq!(settings.notes.len(), notes, "{:?}", settings.notes);
@@ -110,7 +110,7 @@ fn orchdefault_a_written_switch_reads_as_before() {
     }
     for (rows, main) in [
         ("auto_reseat = on", Err(Ineligible::Class)),
-        ("auto_reseat = all", target()),
+        ("auto_reseat = all", Ok(target())),
     ] {
         let settings = judged(rows);
         assert_eq!(asked(&settings, true, "main"), main, "{rows:?}");
@@ -141,12 +141,12 @@ fn orchdefault_no_other_seat_becomes_eligible() {
             "{orchestrator} {slot}: {found:?}"
         );
         if !orchestrator {
-            assert_eq!(asked(&all, false, slot), target(), "control: {slot}");
+            assert_eq!(asked(&all, false, slot), Ok(target()), "control: {slot}");
         }
     }
     // A written session list still limits the sessions.
     let named = |session: &str| judged(&format!("auto_reseat_sessions = {session}"));
-    assert_eq!(asked(&named(SESSION), true, "main"), target());
+    assert_eq!(asked(&named(SESSION), true, "main"), Ok(target()));
     assert_eq!(
         asked(&named("other"), true, "main"),
         Err(Ineligible::Session)
