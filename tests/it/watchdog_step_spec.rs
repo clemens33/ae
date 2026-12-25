@@ -61,6 +61,10 @@ struct Daemon<'a> {
 
 impl<'a> Daemon<'a> {
     fn start(rig: &'a Rig, channel: &str) -> Self {
+        Self::start_at(rig, channel, &rig.scratch)
+    }
+
+    fn start_at(rig: &'a Rig, channel: &str, home: &Path) -> Self {
         fs::write(rig.scratch.join("step-trace"), "").expect("fresh receipt file");
         let child = super::cli::ae()
             .arg(ae::cli::WATCHDOG_RUN)
@@ -77,7 +81,7 @@ impl<'a> Daemon<'a> {
                 "--tg-supervise-secs",
                 "0",
             ])
-            .env("HOME", &rig.scratch)
+            .env("HOME", home)
             .env("AE_HOME", &rig.scratch)
             .env("CONFIG_FILE", rig.scratch.join("config"))
             .env("AE_TEST_QUOTA_TRACE", rig.scratch.join("step-trace"))
@@ -1277,4 +1281,350 @@ fn dialoganswer_codex_recognized_dialog_readers_still_win() {
         assert_eq!(state, HarnessState::Unknown);
         assert_eq!(reading(Some(screen), state, "codex"), Reading::Dialog);
     }
+}
+
+// limitseen, frozen acceptance: the orchestrator main at the December limit menu,
+// its sweep on, under the real stepped daemon. No test here writes a `limit` or
+// an attempt: each row that is counted is the product's own.
+const LIMITSEEN_FRAME: &str =
+    include_str!("../fixtures/claude-limit-menu/claude-limit-menu-fable-2026-12-25-180col.txt");
+const LIMITSEEN_CHARTER: &str = include_str!("../../contrib/aeorchestrator/orchestrator.config");
+const LIMITSEEN_CONVERSATION: &str = "33333333-3333-4333-8333-333333333333";
+const LIMITSEEN_FACT: &str = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"The compass word is olive.\"}}\n";
+
+struct LimitSeat {
+    rig: Rig,
+    home: std::path::PathBuf,
+    carried: std::path::PathBuf,
+    pid: u32,
+}
+
+/// Both logins on one model, `policy` in the workspace section, and login b as the
+/// one declared candidate of login a.
+fn limitseen_route(rig: &Rig, policy: &str) {
+    let config = rig.scratch.join("config");
+    let mut text = String::new();
+    for line in fs::read_to_string(&config).expect("fixture config").lines() {
+        match line.strip_suffix('"') {
+            Some(command) if line.starts_with("fake-claude-") => {
+                text.push_str(command);
+                text.push_str(" --model claude-opus-5\"\n");
+            }
+            _ => {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+    }
+    fs::write(
+        &config,
+        format!("{text}{policy}\n[auto_reseat]\nfake-claude-a = fake-claude-b\n"),
+    )
+    .expect("the declared route");
+}
+
+/// The recorded main seat is the orchestrator of its session, on login a, with a
+/// known conversation and the sweep of the incident.
+fn limitseen_role(rig: &Rig, work: &Path) {
+    let overlay = rig.scratch.join("orchestrator.config");
+    fs::write(&overlay, LIMITSEEN_CHARTER).expect("seat charter");
+    let mut meta = String::new();
+    for line in rig.meta().lines() {
+        let key = line.split_once('=').map_or(line, |(key, _)| key);
+        meta.push_str(&match key {
+            "seat.main" => "seat.main=orchestrator".to_owned(),
+            "profile.main" => "profile.main=fake-claude-a".to_owned(),
+            "agent_bin.main" => "agent_bin.main=claude".to_owned(),
+            "work_dir" => format!("work_dir={}", work.display()),
+            _ => line.to_owned(),
+        });
+        meta.push('\n');
+    }
+    fs::write(
+        rig.dir.join("meta"),
+        format!(
+            "{meta}session_id={DIALOG_SESSION}\nlaunch_id.main={LIMITSEEN_CONVERSATION}\n\
+             harness_session.main={LIMITSEEN_CONVERSATION}\nmeta_agent=true\n\
+             local_config={}\nsweep_sec=300\n",
+            overlay.display()
+        ),
+    )
+    .expect("the proved role main");
+}
+
+/// The orchestrator main on login a, at the drawn menu, with login b declared as
+/// its one candidate on the same model. Both logins read 2 percent, so only the
+/// drawn limit can start a move. `policy` is the workspace's own rows.
+fn limitseen_seat(tag: &str, policy: &str) -> LimitSeat {
+    let rig = Rig::new(tag);
+    let scratch = fs::canonicalize(&rig.scratch).expect("canonical scratch");
+    let (work, home) = (scratch.join("work"), scratch.join("home"));
+    fs::create_dir_all(&home).expect("private home");
+    let project = ae::carry::project_key(&work);
+    let store = |login: &str| {
+        scratch
+            .join(login)
+            .join("projects")
+            .join(&project)
+            .join(format!("{LIMITSEEN_CONVERSATION}.jsonl"))
+    };
+    let source = store("home-a");
+    fs::create_dir_all(source.parent().expect("project directory")).expect("source store");
+    fs::create_dir_all(scratch.join("home-b")).expect("other login");
+    fs::write(&source, LIMITSEEN_FACT).expect("source transcript");
+    let now = ae::time::Timestamp::now().epoch();
+    for login in ["home-a", "home-b"] {
+        fs::write(
+            scratch.join(login).join(".claude.json"),
+            format!(
+                r#"{{"cachedUsageUtilization":{{"fetchedAtMs":{},"utilization":{{"limits":[{{"kind":"weekly_all","group":"weekly_all","percent":2,"resets_at":"{}","scope":null}}]}}}}}}"#,
+                now * 1_000,
+                ae::time::Timestamp::from_epoch(now + 86_400),
+            ),
+        )
+        .expect("a login with room");
+    }
+
+    limitseen_route(&rig, policy);
+    limitseen_role(&rig, &work);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ae"), rig.dir.join("send"))
+        .expect("the session's send");
+
+    let pane = rig.main_pane.as_str();
+    let work = work.to_str().expect("plain fixture path");
+    // As a launch does: the shell starts in the work directory with this root.
+    let shell = format!(
+        "exec env AE_HOME={} HOME={} /bin/sh",
+        rig.scratch.display(),
+        home.display()
+    );
+    for args in [
+        &[
+            "set-option",
+            "-t",
+            &rig.session,
+            "@ae_session_uuid",
+            DIALOG_SESSION,
+        ][..],
+        &["resize-window", "-t", pane, "-x", "180", "-y", "50"][..],
+        &["respawn-pane", "-k", "-t", pane, "-c", work, &shell][..],
+        &["set-option", "-p", "-t", pane, "@ae_agent", "orchestrator"][..],
+    ] {
+        assert!(rig.tmux(args).0, "{args:?}");
+    }
+    // Only this start draws the menu. A later start runs the ordinary fake.
+    let script = rig.scratch.join("claude.pl");
+    let ordinary = fs::read(&script).expect("ordinary Claude fake");
+    super::autoreseat::prepare_limitstop_playback(&rig, "claude", LIMITSEEN_FRAME);
+    rig.start(pane, "main", "claude");
+    fs::write(&script, ordinary).expect("the successor's fake");
+    wait_dialog_claude_frame(&rig, pane, "enter to confirm");
+    let frame = rig.capture(pane);
+    assert!(
+        frame.lines().any(|row| row == "▔".repeat(180)),
+        "the rule fills one row:\n{frame}"
+    );
+    assert!(ae::watchdog::limit_menu_idle(&frame, "claude"), "{frame}");
+    let pid = rig.tool_pid(pane, "claude").expect("the limited tool");
+    let seat = LimitSeat {
+        home,
+        carried: store("home-b"),
+        pid,
+        rig,
+    };
+    assert_eq!(seat.limits().len(), 0, "SETUP: no limit is journaled");
+    assert_eq!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(), 0);
+    seat
+}
+
+impl LimitSeat {
+    fn rows(&self, action: &str) -> Vec<ae::events::Event> {
+        dialog_rows(&self.rig, action)
+            .into_iter()
+            .filter(|row| {
+                ae::watchdog::event_is_addressed_to(row, &self.rig.session, "main", "orchestrator")
+            })
+            .collect()
+    }
+
+    fn limits(&self) -> Vec<ae::events::Event> {
+        self.rows("limit")
+    }
+
+    fn releases(&self) -> usize {
+        self.rows("alert-cleared")
+            .iter()
+            .filter(|row| {
+                row.summary
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("usage limit cleared"))
+            })
+            .count()
+    }
+
+    /// The limited tool got no byte: no sweep text, no other text and no key.
+    fn assert_untyped(&self) {
+        let typed = fs::read(self.rig.scratch.join("limitstop-playback-received"))
+            .expect("playback receipt");
+        assert!(typed.is_empty(), "{}", String::from_utf8_lossy(&typed));
+        assert!(self.rows("sweep-nudge").is_empty(), "{}", self.rig.events());
+    }
+
+    fn said(&self) -> String {
+        format!(
+            "{}\n{}",
+            self.rig.events(),
+            fs::read_to_string(self.rig.scratch.join("step-err")).unwrap_or_default()
+        )
+    }
+}
+
+/// The owner's night, whole: the first cycle writes the one limit, the next cycle
+/// starts the move, and the same conversation goes on under the other login.
+#[test]
+fn limitseen_the_orchestrator_moves_by_itself_from_the_december_menu() {
+    let seat = limitseen_seat(
+        "limitseenmove",
+        "auto_reseat = all\nauto_reseat_at = 95\nauto_reseat_grace_secs = 0",
+    );
+    let rig = &seat.rig;
+    let mut daemon = Daemon::start_at(rig, "limitseen-move", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "limitseen-move");
+    steps.ready();
+    let limits = seat.limits();
+    let [limit] = limits.as_slice() else {
+        panic!("the first cycle writes one limit: {}", seat.said());
+    };
+    assert_eq!(limit.actor, "watchdog");
+    assert!(
+        limit
+            .summary
+            .as_deref()
+            .is_some_and(|text| text.contains("You've hit your Fable limit")),
+        "{limit:?}"
+    );
+    assert!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).is_empty());
+    seat.assert_untyped();
+
+    steps.step();
+    let attempts = seat.rows(ae::autoreseat::ATTEMPT_ACTION);
+    let [attempt] = attempts.as_slice() else {
+        panic!("the next cycle starts the move: {}", seat.said());
+    };
+    assert_eq!(attempt.actor, "watchdog");
+    assert_eq!(
+        attempt.reference.as_deref(),
+        Some(limit.ts.to_string().as_str()),
+        "the move belongs to the limit that the daemon wrote"
+    );
+
+    let moved = steps.step_until(|| !seat.rows(ae::autoreseat::DONE_ACTION).is_empty());
+    assert!(moved.is_some(), "no move: {}", seat.said());
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-b");
+    assert_eq!(rig.meta_row("harness_session.main"), LIMITSEEN_CONVERSATION);
+    assert!(
+        rig.launched()
+            .contains(&format!("--resume {LIMITSEEN_CONVERSATION}")),
+        "{}",
+        rig.launched()
+    );
+    assert_eq!(
+        fs::read_to_string(&seat.carried).expect("the carried transcript"),
+        LIMITSEEN_FACT
+    );
+    let successor = rig.tool_pid(&rig.main_pane, "claude");
+    assert!(
+        successor.is_some_and(|pid| pid != seat.pid),
+        "{successor:?}"
+    );
+    assert_eq!(seat.limits().len(), 1, "{}", seat.said());
+    assert_eq!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(), 1);
+    let typed =
+        fs::read(rig.scratch.join("limitstop-playback-received")).expect("playback receipt");
+    assert!(typed.is_empty(), "the limited tool was never typed into");
+    let _ = daemon.stop();
+}
+
+/// Automatic moves off, sweep on: one event while the menu stands, across a
+/// restart of the watchdog too; one release; and a new event for a new limit.
+#[test]
+fn limitseen_the_orchestrator_books_one_limit_per_episode_across_a_restart() {
+    let seat = limitseen_seat("limitseenonce", "quota = off\nauto_reseat = off");
+    let rig = &seat.rig;
+    let mut daemon = Daemon::start_at(rig, "limitseen-once-1", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "limitseen-once-1");
+    steps.ready();
+    assert_eq!(seat.limits().len(), 1, "first sight: {}", seat.said());
+    steps.steps(2);
+    assert_eq!(seat.limits().len(), 1, "it stands: {}", seat.said());
+    let _ = daemon.stop();
+
+    let mut daemon = Daemon::start_at(rig, "limitseen-once-2", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "limitseen-once-2");
+    steps.ready();
+    steps.step();
+    assert_eq!(seat.limits().len(), 1, "restarted: {}", seat.said());
+    assert_eq!(seat.releases(), 0, "{}", seat.said());
+    seat.assert_untyped();
+
+    let clear = rig.scratch.join("limitstop-clear");
+    fs::write(&clear, "").expect("the vendor lifts the limit");
+    wait_dialog_claude_frame(rig, &rig.main_pane, "Usage restored");
+    steps.steps(2);
+    assert_eq!(seat.releases(), 1, "one release: {}", seat.said());
+    assert_eq!(seat.limits().len(), 1);
+
+    fs::remove_file(&clear).expect("the next limit");
+    wait_dialog_claude_frame(rig, &rig.main_pane, "enter to confirm");
+    steps.steps(2);
+    assert_eq!(seat.limits().len(), 2, "a new episode: {}", seat.said());
+    assert!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).is_empty());
+    assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
+    let _ = daemon.stop();
+}
+
+/// The write of the first sight fails, and the watchdog restarts before it can
+/// be repeated: the next daemon writes the event, and no later one repeats it.
+#[test]
+fn limitseen_a_failed_limit_write_survives_a_watchdog_restart() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let seat = limitseen_seat("limitseenwrite", "quota = off\nauto_reseat = off");
+    let rig = &seat.rig;
+    let journal = rig.dir.join("events.jsonl");
+    let mode = |bits: u32| {
+        fs::set_permissions(&journal, fs::Permissions::from_mode(bits)).expect("journal mode");
+    };
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&journal)
+        .expect("a journal");
+    mode(0o444);
+    assert!(
+        fs::OpenOptions::new().append(true).open(&journal).is_err(),
+        "SETUP: this user cannot append, so neither can the daemon"
+    );
+    for channel in ["limitseen-write-1", "limitseen-write-2"] {
+        let mut daemon = Daemon::start_at(rig, channel, &seat.home);
+        let mut steps = Stepper::new(&rig.sock, channel);
+        steps.ready();
+        steps.step();
+        assert_eq!(seat.limits().len(), 0, "nothing can land yet");
+        if channel == "limitseen-write-2" {
+            mode(0o644);
+            steps.step();
+            assert_eq!(seat.limits().len(), 1, "written again: {}", seat.said());
+            steps.steps(2);
+            assert_eq!(seat.limits().len(), 1, "once: {}", seat.said());
+        }
+        let _ = daemon.stop();
+    }
+    let mut daemon = Daemon::start_at(rig, "limitseen-write-3", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "limitseen-write-3");
+    steps.ready();
+    steps.step();
+    assert_eq!(seat.limits().len(), 1, "restarted: {}", seat.said());
+    seat.assert_untyped();
+    let _ = daemon.stop();
 }
