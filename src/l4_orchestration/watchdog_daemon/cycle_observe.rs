@@ -752,7 +752,15 @@ impl Cycle<'_> {
         };
         let off = stance == Some(Stance::Off);
         let auto = auto.staged(stance);
-        let list = crate::autoreseat::leg::listed_for(&auto, self.meta_dir, &bytes, row, declared);
+        let mut holds = std::collections::BTreeMap::new();
+        let list = crate::autoreseat::leg::listed_with_holds(
+            &auto,
+            self.meta_dir,
+            &bytes,
+            row,
+            declared,
+            &mut holds,
+        );
         // The profile `ae reseat` can read, the first listed: a row naming a
         // deleted profile is no manual move.
         let by_hand = list
@@ -798,8 +806,8 @@ impl Cycle<'_> {
                 seat_profile: &profile,
             };
             let bar = auto.headroom_at.filter(|_| !limited);
-            let choose = |among: &[(String, crate::autoreseat::Provenance)]| {
-                let judged = crate::autoreseat::leg::move_candidates(
+            let candidates = |among: &[(String, crate::autoreseat::Provenance)]| {
+                crate::autoreseat::leg::move_candidates(
                     among,
                     |to| crate::reseat::resolved(self.meta_dir, to),
                     (&left, &left_on_headroom),
@@ -807,8 +815,10 @@ impl Cycle<'_> {
                     &latched,
                     now,
                     &limits,
-                );
-                crate::autoreseat::choose_seat(&auto, route, &judged, now, bar, pair.as_ref())
+                )
+            };
+            let choose = |judged: &[crate::autoreseat::Candidate]| {
+                crate::autoreseat::choose_seat(&auto, route, judged, now, bar, pair.as_ref())
             };
             match crate::autoreseat::leg::orchestrator_list(
                 self.meta_dir,
@@ -818,17 +828,22 @@ impl Cycle<'_> {
                 now,
             ) {
                 Ok(kept) => {
-                    let choice = choose(&kept);
-                    // A move the chooser allows has no reason of its own.
-                    choice
-                        .pick
-                        .is_none()
-                        .then(|| crate::autoreseat::leg::passed_over_words(&choice))
+                    let mut judged = candidates(&kept);
+                    let choice = choose(&judged);
+                    // Recommend a change only if the login alone prevents a
+                    // move and there is no usable alternative on the list.
+                    match &choice.pick {
+                        None => Some(crate::autoreseat::leg::passed_over_words(&choice)),
+                        Some((name, _)) => holds.get(name).and_then(|why| {
+                            judged.retain(|candidate| !holds.contains_key(&candidate.profile));
+                            choose(&judged).pick.is_none().then(|| why.clone())
+                        }),
+                    }
                 }
                 // No candidate keeps the conversation: the model refusal of the
                 // whole list, where there is one, says more than the travel one.
                 Err((class, why)) => {
-                    let choice = choose(&list);
+                    let choice = choose(&candidates(&list));
                     Some(
                         if class == crate::autoreseat::CauseClass::NoCandidate
                             && crate::autoreseat::leg::guard_refused(&choice)

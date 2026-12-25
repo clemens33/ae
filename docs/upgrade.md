@@ -4,6 +4,22 @@
 not only a binary swap, and the reasoning behind that is here rather than in
 [AGENTS.md](../AGENTS.md), which carries the rule and not the argument.
 
+## Automatic moves after an upgrade
+
+If your global config omits `auto_reseat`, the watchdog can now move the
+orchestrator's main seat to another profile at a usage limit. Other seats
+stay where they are. Set `auto_reseat = off` under `[workspace]` to disable
+automatic moves. A missing global config file also keeps them off.
+
+By default, ae can choose a profile on the same login. To let ae derive a
+destination on another login, list both global clients in `[workspace]`
+`account_copy`. You can also name a destination explicitly in the
+[`[auto_reseat]` map](getting-started/config.md#auto-reseat).
+
+With `auto_reseat = all`, open requests no longer delay an automatic move.
+The watchdog waits for an active send to finish. The continuation tells
+the agent to check the journal before acting on open requests.
+
 ## The shape row
 
 Every session meta carries `meta_version=<N>`, written at launch. The current N is

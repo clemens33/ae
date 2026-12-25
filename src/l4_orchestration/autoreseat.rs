@@ -531,6 +531,82 @@ pub struct OrchestratorPolicy {
     pub note: Option<String>,
     /// Set only in a view of the orchestrator's main seat ([`Settings::staged`]).
     pub stance: Option<Stance>,
+    /// Only the default consults these rows, from the same global read.
+    clients: Vec<(String, crate::config::Client)>,
+    copy: CopyRow,
+}
+
+/// A missing row can be added. An ambiguous one must be repaired first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum CopyRow {
+    #[default]
+    Missing,
+    Listed(crate::config::AccountCopy),
+    Invalid,
+}
+
+impl CopyRow {
+    fn read(file: &Path, text: &str) -> Self {
+        match crate::config::workspace_key_occurrences(file, text, "account_copy").as_deref() {
+            Ok([]) => Self::Missing,
+            Ok([Ok(value)]) => {
+                let copy = crate::config::AccountCopy::from_value(value);
+                if copy
+                    .listed
+                    .iter()
+                    .all(|name| crate::config::is_agent_name(name))
+                {
+                    Self::Listed(copy)
+                } else {
+                    Self::Invalid
+                }
+            }
+            _ => Self::Invalid,
+        }
+    }
+
+    /// Why the default cannot cross these logins, and the complete row that
+    /// would permit it when both global names are known.
+    fn hold(&self, from: Option<String>, to: Option<String>) -> Option<String> {
+        let repair =
+            "repair the malformed or repeated account_copy row in global [workspace] first";
+        if from.is_none() || to.is_none() {
+            let missing = match (&from, &to) {
+                (Some(_), _) => "the target login",
+                (_, Some(_)) => "the source login",
+                _ => "either login",
+            };
+            let mut why = format!(
+                "ae cannot prove both global clients. No unique [clients] row identifies {missing}"
+            );
+            if matches!(self, Self::Invalid) {
+                why.push_str(". Please ");
+                why.push_str(repair);
+            }
+            return Some(why);
+        }
+        let (action, mut names) = match self {
+            Self::Invalid => return Some(repair.to_owned()),
+            Self::Missing => ("add", Vec::new()),
+            Self::Listed(policy) => {
+                if crate::seat_relaunch::allowed(policy, from.clone(), to.clone()).is_ok() {
+                    return None;
+                }
+                ("replace the account_copy row with", policy.listed.clone())
+            }
+        };
+        for name in from.into_iter().chain(to) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        Some(format!(
+            "this move would copy the conversation to another login. To allow it in global \
+             [workspace], {action} `account_copy = {}`. This also lets ae select Copy in \
+             Claude's account dialog after a manual move between listed clients",
+            names.join(", ")
+        ))
+    }
 }
 
 /// What the origin proof reads about a running orchestrator.
@@ -839,6 +915,12 @@ pub fn settings_in(file: &Path, text: &str) -> Settings {
                 (raw, count) => parse_orchestrator(raw, count),
             };
             settled.orchestrator.mode = mode;
+            if switch == Switch::Orchestrator {
+                settled.orchestrator.clients = crate::config::parse_identity_in(file, text)
+                    .map(|cfg| cfg.clients)
+                    .unwrap_or_default();
+                settled.orchestrator.copy = CopyRow::read(file, text);
+            }
             settled.notes.extend(note.clone());
             settled.orchestrator.note = note;
             if switch.explicitly_enabled() {
