@@ -2371,7 +2371,11 @@ fn a_frozen_hint_repeats_the_tier_alone() {
     let result = frozen_reseat_with(&rig, &path, &["--fast"]);
     let err = frozen_reseat_refuses(&rig, &pane, pid, result);
     let expected = format!("ae reseat {} w1 --fast --stop-unknown", rig.session);
-    assert_eq!(err.split('`').nth(1), Some(expected.as_str()), "{err}");
+    let hint = err
+        .lines()
+        .find(|line| line.contains("judged its screen frozen"))
+        .unwrap_or_else(|| panic!("missing frozen hint: {err}"));
+    assert_eq!(hint.split('`').nth(1), Some(expected.as_str()), "{err}");
 }
 
 #[test]
