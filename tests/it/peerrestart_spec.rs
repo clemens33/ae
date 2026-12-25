@@ -1475,7 +1475,9 @@ fn a_start_without_a_running_tool_is_a_failure_that_the_next_call_repairs() {
     failure_is_told(&rig, &out);
     let text = words(&out);
     assert!(
-        text.contains("without a running tool") && !text.contains("is stopped"),
+        text.contains("the session stands without")
+            && text.contains("running tool")
+            && !text.contains("is stopped"),
         "the session stands: {text}"
     );
     assert!(
@@ -1515,6 +1517,17 @@ fn a_missing_work_directory_is_refused_before_the_stop() {
     assert_eq!(opened(&rig), [format!("new {id}")], "no other start");
 }
 
+/// The last result row and the last notice name the conversation that was live.
+fn live_conversation_is_told(rig: &Rig) {
+    let results = rows(rig, "orchestrator-restart-result");
+    let result = summary(results.last().expect("a result row"));
+    let told = notices(rig);
+    let notice = told.last().expect("the notice");
+    for text in [result, notice] {
+        assert!(text.contains(ELSEWHERE), "the live conversation: {text}");
+    }
+}
+
 #[test]
 fn a_tool_in_another_conversation_is_stopped_only_when_a_lead_accepts_it() {
     let (rig, id) = conversation("peer-conv-other");
@@ -1533,13 +1546,7 @@ fn a_tool_in_another_conversation_is_stopped_only_when_a_lead_accepts_it() {
     }
     succeeded(&accept_new_conversation(&rig));
     assert_ne!(live(&rig), before.live, "the orchestrator restarted");
-    let results = rows(&rig, "orchestrator-restart-result");
-    let result = summary(results.last().expect("a result row"));
-    let told = notices(&rig);
-    let notice = told.last().expect("the notice");
-    for text in [result, notice] {
-        assert!(text.contains(ELSEWHERE), "the live conversation: {text}");
-    }
+    live_conversation_is_told(&rig);
 }
 
 /// Claude can go on in a copy of its conversation. ae records that copy itself on
@@ -1576,25 +1583,24 @@ fn a_running_seat_without_a_known_conversation_restarts_and_the_owner_is_told() 
     }
 }
 
-/// `end` closes the damaged row, or leaves it unfinished as a crash does.
+/// Old rows before the damage prove nothing about the damaged one. An old row
+/// behind it does, and so does an old write time of the journal.
 #[test]
 fn a_damaged_row_blocks_only_while_it_could_hide_a_fresh_claim() {
     let rig = plain("peer-damaged");
+    let server = server_start(&rig);
+    age_start(&rig, OLD);
+    let old = fs::read_to_string(journal(&rig)).expect("the journal");
+    fs::write(journal(&rig), format!("{DAMAGED}\n{old}")).expect("damage the journal");
+    let first = live(&rig);
+    succeeded(&restart(&rig, &rig.tool.pane, WHY));
+    assert_ne!(live(&rig), first, "an old row follows the damage");
+
+    // A closed row, and one left unfinished as a crash does.
     for end in ["\n", ""] {
         age_start(&rig, OLD);
         let old = fs::read_to_string(journal(&rig)).expect("the journal");
-        let role = role_pane(&rig);
-        let note = format!("a row before the damage {end:?}");
-        let declared = run(
-            &rig,
-            Some(&role),
-            &["@orchestrator", "state", "working", &note],
-        );
-        assert_eq!(declared.0, Some(0), "SETUP: {}", words(&declared));
-        let fresh = fs::read_to_string(journal(&rig)).expect("the journal");
-        assert!(fresh.len() > old.len(), "SETUP: a fresh readable row");
-        fs::write(journal(&rig), format!("{fresh}{DAMAGED}{end}")).expect("damage the journal");
-
+        fs::write(journal(&rig), format!("{old}{DAMAGED}{end}")).expect("damage the journal");
         let before = facts(&rig);
         let out = restart(&rig, &rig.tool.pane, WHY);
         let line = refused(&out).to_lowercase();
@@ -1606,9 +1612,9 @@ fn a_damaged_row_blocks_only_while_it_could_hide_a_fresh_claim() {
         );
         assert_eq!(facts(&rig), before, "{end:?}: nothing was stopped");
 
-        age_files(&rig, EXPIRED);
+        age_file(&journal(&rig), EXPIRED, server);
         succeeded(&restart(&rig, &rig.tool.pane, WHY));
-        assert_ne!(live(&rig), before.live, "{end:?}: an old row hides nothing");
+        assert_ne!(live(&rig), before.live, "{end:?}: an old write time");
     }
 }
 
@@ -1671,6 +1677,20 @@ fn waits_for_the_lock(rig: &Rig, child: &mut OwnedChild, count: usize) {
     {
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// The phone is often the owner's only way, so the owner's order goes on.
+#[test]
+fn the_owners_restart_stops_a_tool_in_another_conversation_and_names_it() {
+    let (rig, _) = conversation("peer-owner-other");
+    goes_on_in(&rig, ELSEWHERE, "none");
+    let id = owner_input(&rig, "restart the orchestrator");
+    let before = live(&rig);
+    let tail = restart_words(&["--owner-input", &id]);
+    succeeded(&run(&rig, Some(&rig.tool.pane), &tail));
+    let after = live(&rig);
+    assert!(after.is_some() && after != before, "it was restarted");
+    live_conversation_is_told(&rig);
 }
 
 #[test]
