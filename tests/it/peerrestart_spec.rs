@@ -185,6 +185,15 @@ while (1) {
         works_in($to);
         unlink("$root/turn");
     }
+    # Only a test that made this file wants to know what was typed.
+    if (-e "$root/typed") {
+        vec(my $ready = '', fileno(STDIN), 1) = 1;
+        if (select($ready, undef, undef, 0) > 0 && sysread(STDIN, my $bytes, 4096)) {
+            open(my $file, '>>:raw', "$root/typed") or die $!;
+            print $file $bytes;
+            close($file);
+        }
+    }
     sleep(0.05);
 }
 "#;
