@@ -1003,6 +1003,8 @@ fn copy_allowed(seat: &deliver::trust::CopySeat<'_>, from: &str, automatic: bool
 /// What the watchdog may do with the continuation after a carried move.
 pub(crate) enum CarriedTurn {
     Ready,
+    /// The live fork is proven. Its move may still need a completion record.
+    Copied,
     Wait,
     Held(&'static str),
 }
@@ -1099,6 +1101,28 @@ fn late_copy(
     }
 }
 
+/// The caller holds the pane lock. Prove a copy without answering a dialog
+/// or requiring a free composer. A bare reservation still proves nothing.
+pub(crate) fn proven_copy(
+    seat: &crate::autotrust::Seat<'_>,
+    owed: &crate::meta::ReseatContinuation,
+    events: &[crate::events::Event],
+) -> Option<crate::meta::ContinuationCopy> {
+    let bytes = crate::meta::read_bytes(seat.dir).ok()?;
+    let (row, binding) = crate::meta::continuation_record(&bytes)?;
+    let copy = binding?;
+    if row != *owed
+        || crate::meta::requested_continuation(&bytes, &owed.launch)
+        || crate::meta::sole_value(&bytes, "config_home.main") != Some(copy.to.as_bytes())
+    {
+        return None;
+    }
+    copy_spent(events, seat, &owed.launch).ok()?;
+    let at = (seat.pane, seat.slot);
+    let opened = crate::forkid::opened_in(seat.dir, seat.server, at, &copy.conversation);
+    matches!(opened, Opened::Copied(_)).then_some(copy)
+}
+
 /// Reconcile a carried launch before its owed turn. A missing `frame` means
 /// the cycle saw an account question and cannot send a turn. The send-lock keeps a
 /// copy still answering from looking like a crash. Drop it before calling
@@ -1169,7 +1193,8 @@ pub(crate) fn carried_turn(
     }
     let opened = crate::forkid::opened_in(seat.dir, seat.server, at, &copy.conversation);
     match (spent, opened) {
-        (_, Opened::Copied(_)) | (false, Opened::Expected) => Ready,
+        (_, Opened::Copied(_)) => CarriedTurn::Copied,
+        (false, Opened::Expected) => Ready,
         (_, Opened::Elsewhere(_)) => Held("the tool opened a different conversation"),
         (true, _) => Held("the tool cannot prove the recorded copy"),
         (false, Opened::Unchecked) => {

@@ -331,6 +331,13 @@ impl Cycle<'_> {
             named_copy(on.events, owed, false),
         ) {
             CarriedTurn::Ready => Ok(prompt.is_none()),
+            // A proof that arrived after the snapshot waits for the next
+            // cycle to record the completion before the turn.
+            CarriedTurn::Copied => Ok(!leg::copy_completion_due(
+                on.events,
+                (self.session, on.slot, on.agent),
+                &owed.launch,
+            )),
             CarriedTurn::Wait => Ok(false),
             CarriedTurn::Held(reason) => {
                 state.copy_unproven = Some(owed.launch.clone());
@@ -346,6 +353,77 @@ impl Cycle<'_> {
                 Ok(false)
             }
         }
+    }
+
+    /// Finish a leg held at consent before the cycle reads its journal.
+    /// The new login may already show a limit instead of an idle composer.
+    pub(super) fn finish_copy(
+        &self,
+        observed: &[crate::tmux::WatchPane],
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        use crate::autoreseat::{DONE_ACTION, lock_path};
+        use std::time::Duration;
+        let Some((owed, false)) = self.read_reseat_obligation() else {
+            return Ok(());
+        };
+        if owed.phase != ContinuationPhase::Owed || owed.fate != ContinuationFate::Carried {
+            return Ok(());
+        }
+        let mut mains = observed
+            .iter()
+            .filter(|pane| pane.slot.as_deref() == Some(MAIN_SLOT));
+        let (Some(pane), None) = (mains.next(), mains.next()) else {
+            return Ok(());
+        };
+        let Some(agent) = pane.agent.as_deref().filter(|name| !name.is_empty()) else {
+            return Ok(());
+        };
+        let lock = lock_path(self.meta_dir, MAIN_SLOT);
+        let Ok(_held) = crate::store::lock(&lock, Duration::ZERO) else {
+            return Ok(());
+        };
+        let Some(_send) = crate::deliver::lock_target(self.meta_dir, &pane.pane_id, Duration::ZERO)
+        else {
+            return Ok(());
+        };
+        let Ok(events) = leg::orchestrator_ledger(self.meta_dir) else {
+            return Ok(());
+        };
+        if !leg::copy_completion_due(&events, (self.session, MAIN_SLOT, agent), &owed.launch) {
+            return Ok(());
+        }
+        let tool = self.agent_bin(MAIN_SLOT).unwrap_or_default();
+        let seat = self.trust_seat(MAIN_SLOT, &pane.pane_id, &tool);
+        let Some(copy) = crate::seat_relaunch::proven_copy(&seat, &owed, &events) else {
+            return Ok(());
+        };
+        let Ok(bytes) = meta::read_bytes(self.meta_dir) else {
+            return Ok(());
+        };
+        if meta::requested_continuation(&bytes, &owed.launch)
+            || !meta::continuation_record(&bytes).is_some_and(|(current, binding)| {
+                current == owed && binding.as_ref() == Some(&copy)
+            })
+        {
+            return Ok(());
+        }
+        let journal = Journal {
+            meta_dir: self.meta_dir,
+            session: self.session,
+        };
+        if let Err(why) = journal.append_referring(
+            DONE_ACTION,
+            (agent, MAIN_SLOT),
+            &copy.left,
+            "carried, copy confirmed after account consent",
+        ) {
+            writeln!(
+                err,
+                "ae: watchdog: {DONE_ACTION} for {agent} not recorded: {why}"
+            )?;
+        }
+        Ok(())
     }
 
     /// A claimed continuation no row confirms: submit the exact text it left

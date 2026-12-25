@@ -985,8 +985,8 @@ Before each copy key, ae checks both global clients again and proves the launch,
 After the answer, a new observation decides whether the seat can receive the turn.
 
 The move can append one field to `reseat_continuation.main` after the launch ID.
-For example, `owed:carried:<launch>:["/a:x,y","implicit:/b","<conversation>"]` binds both recorded stores and the original conversation ID.
-The field is a compact JSON array of three strings, at most 32 KiB.
+For example, `owed:carried:<launch>:["fable5@cc-work","/a:x,y","implicit:/b","<conversation>"]` binds the profile left, both stores and the original conversation ID.
+The field is a compact JSON array of four strings, at most 32 KiB.
 Claim and reopen preserve it. An old row without this field permits no account answer.
 A malformed field invalidates the entire row.
 
