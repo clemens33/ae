@@ -385,10 +385,24 @@ const OFF: &str = "auto reseat stays off: ";
 pub enum Switch {
     /// Nothing moves.
     Off,
+    /// No row in the global file. Only the orchestrator main moves, at a limit.
+    Orchestrator,
     /// Fixed non-main seats and spawned seats move.
     On,
     /// The main seat moves too.
     All,
+}
+
+impl Switch {
+    /// Only a written `on` or `all` enables headroom, returns and profile checks.
+    pub(crate) const fn explicitly_enabled(self) -> bool {
+        matches!(self, Self::On | Self::All)
+    }
+
+    fn active_for(self, orchestrator: bool, slot: &str) -> bool {
+        self.explicitly_enabled()
+            || (self == Self::Orchestrator && orchestrator && slot == crate::watchdog::MAIN_SLOT)
+    }
 }
 
 /// What `auto_reseat_lead_at` says about the lead pair's headroom threshold.
@@ -481,7 +495,7 @@ pub enum Floor {
 // `leg::orchestrator_stance`.
 
 /// What `[workspace] auto_reseat_orchestrator` lets an automatic move do to the
-/// orchestrator's main seat. It only narrows `auto_reseat = all`.
+/// orchestrator's main seat under the default or `auto_reseat = all`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OrchestratorMove {
     /// Never moves automatically.
@@ -613,6 +627,11 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Only the orchestrator's limit fallback can derive another model.
+    fn allows_siblings(&self) -> bool {
+        self.switch == Switch::Orchestrator && self.orchestrator.mode == OrchestratorMove::On
+    }
+
     fn off(notes: Vec<String>) -> Self {
         Self {
             switch: Switch::Off,
@@ -791,11 +810,14 @@ pub fn settings_in(file: &Path, text: &str) -> Settings {
                 read("auto_reseat_grace_secs"),
                 crate::config::section_entries(file, text, "auto_reseat"),
             );
-            if settled.switch != Switch::Off {
-                let times = |key: &str| {
-                    crate::config::section_entries(file, text, "workspace")
-                        .map(|rows| rows.iter().filter(|row| row.key == key).count())
-                };
+            if settled.switch == Switch::Off {
+                return settled;
+            }
+            let times = |key: &str| {
+                crate::config::section_entries(file, text, "workspace")
+                    .map(|rows| rows.iter().filter(|row| row.key == key).count())
+            };
+            if switch.explicitly_enabled() {
                 let (at, note) = parse_headroom(read(HEADROOM_KEY), times(HEADROOM_KEY));
                 settled.headroom_at = at;
                 settled.notes.extend(note.clone());
@@ -811,11 +833,13 @@ pub fn settings_in(file: &Path, text: &str) -> Settings {
                 settled.floor = floor;
                 settled.notes.extend(note.clone());
                 settled.floor_note = note;
-                let (mode, note) =
-                    parse_orchestrator(read(ORCHESTRATOR_KEY), times(ORCHESTRATOR_KEY));
-                settled.orchestrator.mode = mode;
-                settled.notes.extend(note.clone());
-                settled.orchestrator.note = note;
+            }
+            let (mode, note) =
+                parse_orchestrator(switch, read(ORCHESTRATOR_KEY), times(ORCHESTRATOR_KEY));
+            settled.orchestrator.mode = mode;
+            settled.notes.extend(note.clone());
+            settled.orchestrator.note = note;
+            if switch.explicitly_enabled() {
                 settled.tiers = parse_tiers(
                     crate::config::section_entries(file, text, TIERS_SECTION),
                     &mut settled.notes,
@@ -854,10 +878,9 @@ fn parse_floor(
     (FloorSetting::Unusable(detail), Some(note))
 }
 
-/// `auto_reseat_orchestrator` as written. Absent is `same-model`; so is a value
-/// ae cannot use, with the one note that says so (a typo never frees the
-/// orchestrator to change model). A value is echoed escaped.
+/// Only the absent switch defaults to `on`. A typo always keeps the same model.
 fn parse_orchestrator(
+    switch: Switch,
     raw: Result<Option<String>, String>,
     times: Result<usize, String>,
 ) -> (OrchestratorMove, Option<String>) {
@@ -870,6 +893,7 @@ fn parse_orchestrator(
         (Ok(_), Ok(times)) if times > 1 => {
             unusable(format!("{ORCHESTRATOR_KEY} is set {times} times"))
         }
+        (Ok(None), _) if switch == Switch::Orchestrator => (OrchestratorMove::On, None),
         (Ok(None), _) => (OrchestratorMove::SameModel, None),
         (Ok(Some(raw)), _) => match raw.trim() {
             "off" => (OrchestratorMove::Off, None),
@@ -1153,7 +1177,8 @@ fn parse_switch(raw: Result<Option<String>, String>) -> Result<Switch, String> {
         .as_deref()
         .map(str::trim)
     {
-        None | Some("off") => Ok(Switch::Off),
+        None => Ok(Switch::Orchestrator),
+        Some("off") => Ok(Switch::Off),
         Some("on") => Ok(Switch::On),
         Some("all") => Ok(Switch::All),
         Some(other) => Err(format!(
@@ -1235,7 +1260,7 @@ impl Ineligible {
 ///
 /// The reason the seat is not eligible.
 pub fn eligible<'s>(settings: &'s Settings, seat: &Seat<'_>) -> Result<&'s [String], Ineligible> {
-    if settings.switch == Switch::Off {
+    if !settings.switch.active_for(seat.orchestrator, seat.slot) {
         return Err(Ineligible::Off);
     }
     if seat.orchestrator && SeatClass::of(seat.slot) != Some(SeatClass::Main) {
@@ -1263,7 +1288,7 @@ pub fn eligible<'s>(settings: &'s Settings, seat: &Seat<'_>) -> Result<&'s [Stri
 pub enum Kin {
     /// The seat's own setup on another, proven account.
     Twin,
-    /// The seat's own tool and flags, pinned to another model.
+    /// Another model, or a different effort on another login for the orchestrator.
     Sibling,
 }
 
@@ -1289,17 +1314,16 @@ pub enum Provenance {
     Derived(Kin, Step),
     /// A derived sibling the seat may not take: a lead-pair seat never changes
     /// model on its own (#309). It stays listed so the chooser names it
-    /// ([`Skip::LeadSibling`]); only `leg::listed` makes one.
+    /// ([`Skip::LeadSibling`]); only `leg::listed_for` makes one.
     LeadSibling(Step),
-    /// A derived sibling of a seat that is not a lead: no automatic move of
-    /// it ever changes model (#309 part B). It stays listed so the chooser
-    /// names it ([`Skip::BarredSibling`]); only `leg::listed` makes one, and
+    /// A derived sibling a non-lead may not take (#309 part B). It stays listed
+    /// so the chooser names it ([`Skip::BarredSibling`]); only `leg::listed_for` makes one, and
     /// nothing turns it back into a candidate.
     BarredSibling(Step),
     /// A declared candidate of a lead-pair seat whose profile pins the very
     /// model the seat's own profile pins, both read: no capability change, so
     /// the lead floor exempts it like a derived twin (#309). Only
-    /// `leg::listed` makes one; everywhere else it is [`Self::Declared`].
+    /// `leg::listed_for` makes one; everywhere else it is [`Self::Declared`].
     DeclaredTwin,
 }
 
@@ -1401,9 +1425,21 @@ impl Shape {
 #[must_use]
 pub fn listed(
     declared: &[String],
-    (profile, seat): (&str, &Shape),
+    seat: (&str, &Shape),
     profiles: &[(String, Shape)],
 ) -> Vec<(String, Provenance)> {
+    listed_with(declared, seat, profiles, false)
+}
+
+fn listed_with(
+    declared: &[String],
+    (profile, seat): (&str, &Shape),
+    profiles: &[(String, Shape)],
+    allow_effort_change: bool,
+) -> Vec<(String, Provenance)> {
+    let sibling = allow_effort_change
+        .then(|| crate::launch_cmd::sibling_skeleton(&seat.raw, seat.tool))
+        .flatten();
     let shape = |name: &str| {
         profiles
             .iter()
@@ -1417,19 +1453,25 @@ pub fn listed(
     let mut kept: Vec<&Shape> = declared.iter().filter_map(|name| shape(name)).collect();
     for kin in [Kin::Twin, Kin::Sibling] {
         for (name, candidate) in profiles {
-            let family = candidate.words == seat.words
-                && match kin {
-                    Kin::Twin => {
-                        candidate.pin == seat.pin
-                            && matches!(
-                                (&seat.store, &candidate.store),
-                                (Store::Proven(one), Store::Proven(two)) if one != two
-                            )
-                    }
-                    Kin::Sibling => {
-                        seat.pin.is_some() && candidate.pin.is_some() && candidate.pin != seat.pin
-                    }
-                };
+            let other_login = matches!(
+                (&seat.store, &candidate.store),
+                (Store::Proven(one), Store::Proven(two)) if one != two
+            );
+            let family = match kin {
+                Kin::Twin => {
+                    candidate.words == seat.words && candidate.pin == seat.pin && other_login
+                }
+                Kin::Sibling => {
+                    seat.pin.is_some()
+                        && candidate.pin.is_some()
+                        && (candidate.pin != seat.pin || (allow_effort_change && other_login))
+                        && (candidate.words == seat.words
+                            || (candidate.tool == seat.tool
+                                && sibling.is_some()
+                                && crate::launch_cmd::sibling_skeleton(&candidate.raw, seat.tool)
+                                    == sibling))
+                }
+            };
             let routed = candidate.tool.adapter().quota.plan;
             if !family
                 || routed.is_some_and(|plan| plan.routes(&candidate.raw))
@@ -2776,7 +2818,18 @@ pub(crate) fn marked_frame(frame: Frame, capture: &str, tool: ToolKind) -> Frame
 pub fn in_flight(
     settings: &Settings,
     events: &[Event],
+    seat: (&str, &str, &str),
+    now: i64,
+) -> bool {
+    limit_in_flight(settings, events, seat, false, now)
+}
+
+/// Only the watchdog supplies proof that this is the orchestrator session.
+pub(crate) fn limit_in_flight(
+    settings: &Settings,
+    events: &[Event],
     (session, slot, agent): (&str, &str, &str),
+    orchestrator: bool,
     now: i64,
 ) -> bool {
     // The attempt is judged before the pane, so no pane is read into it.
@@ -2786,7 +2839,7 @@ pub fn in_flight(
         client_input: None,
         login: false,
     };
-    settings.switch != Switch::Off
+    settings.switch.active_for(orchestrator, slot)
         && decide(
             episode(events, session, slot, agent).as_ref(),
             settings.grace_secs,
@@ -2804,7 +2857,7 @@ pub fn headroom_in_flight(
     (session, slot, agent): (&str, &str, &str),
     now: i64,
 ) -> bool {
-    settings.switch != Switch::Off
+    settings.switch.explicitly_enabled()
         && headroom_episode(events, session, slot, agent)
             .and_then(|found| found.open)
             .is_some_and(|started| now.saturating_sub(started.epoch()) < IN_FLIGHT_SECS)
@@ -2819,7 +2872,7 @@ pub fn return_in_flight(
     (session, slot, agent): (&str, &str, &str),
     now: i64,
 ) -> bool {
-    settings.switch != Switch::Off
+    settings.switch.explicitly_enabled()
         && return_episode(events, session, slot, agent)
             .and_then(|found| found.open.filter(|_| found.terminal.is_none()))
             .is_some_and(|started| now.saturating_sub(started.epoch()) < IN_FLIGHT_SECS)
@@ -3117,9 +3170,20 @@ pub fn choose_paired(
     room: Option<u8>,
     pair: Option<&PairGuard>,
 ) -> Choice {
-    let guarded = choose_guarded(candidates, now, room, pair, PairGuard::skip);
+    choose_in_order(candidates, now, room, pair, false)
+}
+
+fn choose_in_order(
+    candidates: &[Candidate],
+    now: i64,
+    room: Option<u8>,
+    pair: Option<&PairGuard>,
+    orchestrator: bool,
+) -> Choice {
+    let choose = |judge| choose_guarded(candidates, now, room, pair, judge, orchestrator);
+    let guarded = choose(PairGuard::skip);
     if guarded.pick.is_none() && pair.and_then(PairGuard::collapsed).is_some() {
-        return choose_guarded(candidates, now, room, pair, PairGuard::fallback_skip);
+        return choose(PairGuard::fallback_skip);
     }
     guarded
 }
@@ -3127,8 +3191,9 @@ pub fn choose_paired(
 /// [`choose_paired`] for a seat whose lead floor `settings` judge (#309): the
 /// ONE chooser every automatic route asks, so no route can bypass the floor.
 ///
-/// With no floor, or for a seat that is not a lead, it is [`choose_paired`]
-/// exactly (a lead seat's derived sibling stays barred, part A). With a floor
+/// The orchestrator default ranks healthy candidates before critical ones,
+/// then declared profiles, twins and siblings. For other seats without a
+/// floor this is [`choose_paired`] (a lead's sibling stays barred). With a floor
 /// on a lead-pair seat's [`Settings::seat_view`], the blanket sibling bar is
 /// replaced: every candidate that would change the model is judged by its
 /// model's tier ([`Settings::floor_refuses`]) and a refused one stays listed
@@ -3148,7 +3213,7 @@ pub fn choose_seat(
 ) -> Choice {
     let floored = settings.lead_seat && settings.floor != FloorSetting::None;
     if !floored && settings.orchestrator.stance.is_none() {
-        return choose_paired(judged, now, room, pair);
+        return choose_in_order(judged, now, room, pair, settings.allows_siblings());
     }
     let stamped: Vec<Candidate> = judged
         .iter()
@@ -3252,8 +3317,9 @@ fn choose_guarded(
     room: Option<u8>,
     pair: Option<&PairGuard>,
     judge: fn(&PairGuard, &str) -> Option<Skip>,
+    orchestrator: bool,
 ) -> Choice {
-    type Rank = (bool, bool, Option<Step>, Tier);
+    type Rank = (bool, bool, bool, Option<Step>, Tier);
     let mut skipped = Vec::new();
     let mut best: Option<(&Candidate, Rank)> = None;
     for candidate in candidates {
@@ -3287,12 +3353,16 @@ fn choose_guarded(
         }
         let tier = tier(&candidate.windows);
         let derived = candidate.provenance.step();
-        let rank = (
-            derived.is_some(),
-            derived.is_some() && tier == Tier::Critical,
-            derived,
-            tier,
-        );
+        // The default takes a healthy exit before any critical one. Within
+        // each group the declared row wins, then twins, then siblings.
+        let critical = tier == Tier::Critical;
+        let rank = if orchestrator {
+            let sibling = matches!(candidate.provenance, Provenance::Derived(Kin::Sibling, _));
+            (critical, derived.is_some(), sibling, derived, tier)
+        } else {
+            let family = derived.is_some();
+            (family, family && critical, false, derived, tier)
+        };
         if best.is_none_or(|(_, held)| rank < held) {
             best = Some((candidate, rank));
         }
@@ -3306,8 +3376,7 @@ fn choose_guarded(
 
 /// Why `candidate` cannot be taken now, if it cannot.
 ///
-/// A derived sibling the seat may not take (a lead's without its floor, any
-/// other seat's always) is never taken, whatever its account, step or quota.
+/// A barred sibling is never taken, whatever its account, step or quota.
 /// A profile the seat left on its limit waits for a window read after the move
 /// that proves relief — a usable reading below critical, or a reset that has
 /// passed — and for no usable reading after the move to still sit at critical:
