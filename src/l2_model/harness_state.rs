@@ -2292,6 +2292,8 @@ fn claude_restored(rows: &[&str]) -> bool {
     let Some(head) = above.iter().rposition(compacted) else {
         return false;
     };
+    // Each row with its wrapped parts. A part behind a closed skills row leaves
+    // that bracket among the names, which refuses the block.
     let mut block: Vec<String> = Vec::new();
     for row in &above[head + 1..] {
         let part = row.strip_prefix("     ").filter(|part| {
@@ -2299,9 +2301,7 @@ fn claude_restored(rows: &[&str]) -> bool {
             ink && !claude_spinner(part) && !claude_done(part)
         });
         match (part, block.last_mut()) {
-            (Some(part), Some(last)) if last.starts_with(FILE) || !last.ends_with(')') => {
-                last.push_str(part);
-            }
+            (Some(part), Some(last)) => last.push_str(part),
             _ => block.push((*row).to_owned()),
         }
     }
