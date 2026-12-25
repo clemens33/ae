@@ -273,9 +273,6 @@ struct AccountPrompt {
     options: &'static [&'static str],
     /// How the measured copy option's text ends.
     copy_tail: &'static str,
-    /// The measured wrap: the copy option's last word drawn alone on the
-    /// next row, at the option text's column, when the row is too narrow.
-    wrap: &'static str,
     hint: &'static str,
     /// The measured indent of every row of the block but the options' text.
     indent: &'static str,
@@ -286,8 +283,8 @@ struct AccountPrompt {
     /// never named.
     source: &'static str,
     /// The organization form's fourth option, the lasting "don't ask again"
-    /// choice: its text before the `Started as` address, and the arrow that
-    /// ends its first row; the `Logged in as` cell stands alone on the next.
+    /// choice: its text before the `Started as` address, and the arrow before
+    /// the `Logged in as` cell.
     never: &'static str,
     arrow: &'static str,
     /// Rows up from the last non-blank row the whole prompt must sit inside.
@@ -303,12 +300,12 @@ struct AccountPrompt {
 
 /// Claude Code's prompt on a conversation carried to another account, measured
 /// on 2.1.353 (80 columns, 2026-12-21: a `▔` rule) and 2.1.354 (2026-12-22:
-/// a Max login draws `▔`, a Team login `─` and names its organization, and at
-/// 80 columns the copy option wraps its closing `continue` onto its own row):
+/// a Max login draws `▔`, a Team login `─` and names its organization):
 /// the title, the two accounts, three options with `Exit Claude Code` selected,
-/// two blank rows and the hint — 13 rows. On 2.1.358 (2026-12-24, 80 and 99
+/// two blank rows and the hint — 13 rows. On 2.1.358 (2026-12-25, 60 to 220
 /// columns) the organization form names an address in both cells and adds a
-/// fourth option, broken after its arrow — 15 rows with the copy wrapped.
+/// fourth option. It breaks the login cell and the last two options between
+/// words where the pane ends — 18 rows at 60 columns, 13 from 140 on.
 const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
     titles: &[
         "This session belongs to another account",
@@ -318,7 +315,6 @@ const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
     selected: '❯',
     options: &["Exit Claude Code", "Change login", "Copy to "],
     copy_tail: " and continue",
-    wrap: "continue",
     hint: "enter to confirm · esc to exit",
     indent: "  ",
     started: "Started as    ",
@@ -1837,15 +1833,15 @@ pub(crate) struct AccountForm {
 /// then row for row the measured layout — one of the two measured titles, a
 /// blank row, `Started as` and `Logged in as` with their cells, a blank row,
 /// the options in order with exactly one `❯ ` marker and `  ` on the others,
-/// the copy option naming the login cell and ending as measured (on its own
-/// row, or with its closing word wrapped alone onto the very next row at the
-/// option text's column), two blank rows and the hint, every row at its
-/// measured indent. The account form names no source and draws three options.
+/// the copy option naming the login cell and ending as measured, two blank
+/// rows and the hint, every row at its measured indent. An option or the login
+/// cell may break between two words, the next row at the text's own column.
+/// The account form names no source and draws three options.
 /// The organization form names an address in both cells, the login with its
 /// parenthesized organization, and draws a fourth option after the copy:
-/// "don't ask again" for the `Started as` address and the arrow, then the
-/// login cell alone on the next row. Any extra, missing, reworded,
-/// re-indented, re-broken or re-selected row is `None`.
+/// "don't ask again" for the `Started as` address, the arrow and the login
+/// cell. Any extra, missing, reworded, re-indented or re-selected row, and a
+/// break inside a word, is `None`.
 #[must_use]
 pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     let block = account_block(buf, agent_bin)?;
@@ -1861,14 +1857,14 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     if at_indent(rows.get(1)?, spec.indent) != Some(block.title) {
         return None;
     }
-    let [gap, started, logged, gap2, options @ ..] = rows.get(2..)? else {
-        return None;
-    };
-    if !blank(gap) || !blank(gap2) {
+    let started = at_indent(rows.get(3)?, spec.indent)?.strip_prefix(spec.started)?;
+    let mut gap = 4;
+    let logged = joined_rows(rows, &mut gap, spec.indent)?;
+    let logged = logged.strip_prefix(spec.logged)?;
+    if !blank(rows.get(2)?) || !blank(rows.get(gap)?) {
         return None;
     }
-    let started = at_indent(started, spec.indent)?.strip_prefix(spec.started)?;
-    let logged = at_indent(logged, spec.indent)?.strip_prefix(spec.logged)?;
+    let options = rows.get(gap + 1..)?;
     let cells = if organization {
         logged.split_once(' ').is_some_and(|(login, company)| {
             crate::harness_state::claude_address(started)
@@ -1886,8 +1882,7 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
     }
     let copy = spec.options.len() - 1;
     let copy_text = format!("{}{logged}{}", spec.options[copy], spec.copy_tail);
-    let (opener, _) = copy_text.rsplit_once(' ')?;
-    let never = format!("{}{started}{}", spec.never, spec.arrow);
+    let never = format!("{}{started}{} {logged}", spec.never, spec.arrow);
     let selected_mark = format!("{} ", spec.selected);
     let mut selected = None;
     let mut at = 0;
@@ -1902,33 +1897,20 @@ pub(crate) fn account_form(buf: &str, agent_bin: &str) -> Option<AccountForm> {
         } else {
             row.strip_prefix("  ")?
         };
-        if text.starts_with(' ') {
-            return None;
-        }
         let whole = match spec.options.get(index) {
             Some(_) if index == copy => copy_text.as_str(),
             Some(head) => *head,
             None => never.as_str(),
         };
-        if index <= copy && text == whole {
-            continue;
-        }
-        // The measured breaks, the next row at the option text's column: the
-        // copy option's closing word alone, or the fourth option's login cell
-        // after the arrow, where it always breaks.
-        let wrapped = options
-            .get(at)?
-            .trim_end()
-            .strip_prefix(spec.indent)?
-            .strip_prefix("  ")?;
-        at += 1;
-        let measured = if index == copy {
-            text == opener && wrapped == spec.wrap
-        } else {
-            index > copy && text == whole && wrapped == logged
-        };
-        if !measured {
-            return None;
+        // Claude breaks an option between two words, by the pane's width; the
+        // next row goes on at the option text's column.
+        let mut rest = whole.strip_prefix(text)?;
+        while !rest.is_empty() {
+            let row = options.get(at)?.trim_end().strip_prefix(spec.indent)?;
+            rest = rest
+                .strip_prefix(' ')?
+                .strip_prefix(row.strip_prefix("  ")?)?;
+            at += 1;
         }
     }
     // Two blank rows, then the hint, and nothing else.
