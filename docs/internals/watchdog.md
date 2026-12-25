@@ -925,8 +925,12 @@ block it returns `Due::Declined(<why>)`, and the naming appends "auto_trust did 
 **The account-consent dialog** (claude 2.1.353, the 2.1.354 Max and Team layouts:
 `This session belongs to another account`, and the 2.1.358 organization form: `This session
 belongs to another organization`, both cells an address, the login with its organization, and a
-fourth option `Continue, and don't ask again for …` after the copy, broken after its arrow) is named whichever option is selected, and the watchdog
-never answers it. A move ae made (reseat, relaunch, resume or the automatic leg) that starts at it
+fourth option `Continue, and don't ask again for …` after the copy) is named whichever option is selected, and the watchdog
+never answers it. Claude breaks the login cell and the options between words where the pane ends
+(measured from 60 to 220 columns), so ae reads them as whole words over their rows. A titled
+conversation may draw its title rule directly under the hint: ae takes that one row only when it
+is as wide as the block's own rule. After the start of a move ae looks for the dialog 20 times,
+250 ms apart, and ends early on two equal idle frames. A move ae made (reseat, relaunch, resume or the automatic leg) that starts at it
 stops there: the command exits 3 and says
 "stopped at the account-consent dialog", which `ae brief` and `ae list` show while the latch
 stands. Only `[workspace] account_copy` (GLOBAL config only, default empty: never by default) lets
