@@ -1217,8 +1217,12 @@ fn a_possible_update_in_a_crashed_watchdog_is_not_erased_by_a_later_refusal() {
         original.replace("exposed=\n", &format!("exposed={revision}:kept\n")),
     )
     .expect("persist the exposure from an earlier attempt");
+    // The seat is owed A from the start, and the startup cycle runs before the
+    // lock is held. A running turn keeps that cycle from delivering it.
+    readiness(&rig, &rig.tool.pane, "", true);
     let (_watchdog, mut stepper) = start_watchdog(&rig, &rig.root.join("config"));
     stepper.ready();
+    assert_eq!(receipt(&rig, "").1, 0, "a running turn holds the update");
     declare_for(&rig, &rig.tool.pane, "done");
     let locks = rig.root.join("sessions/.locks");
     fs::create_dir_all(&locks).expect("private send locks");
@@ -1227,6 +1231,7 @@ fn a_possible_update_in_a_crashed_watchdog_is_not_erased_by_a_later_refusal() {
         Duration::ZERO,
     )
     .expect("the restarted watchdog cannot paste B");
+    readiness(&rig, &rig.tool.pane, "", false);
     stepper.step();
     assert!(read(&rig.root.join("charter-watchdog.err")).contains("the target lock is held"));
     assert_eq!(receipt(&rig, "").1, 0);
