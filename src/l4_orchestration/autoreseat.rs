@@ -4864,6 +4864,10 @@ mod tests {
             left_at: Some(5_000),
             ..candidate("sol6x", windows)
         };
+        // Past the five hours for which its limit alone keeps the profile out: from
+        // there on, only the readings decide.
+        let later = 5_000 + 5 * 3_600 + 1;
+        let pick = |candidates: &[Candidate]| choose(candidates, later).pick;
         for windows in [
             // Nothing read since the move, or only before it or in its second.
             Vec::new(),
@@ -4878,7 +4882,7 @@ mod tests {
                 window(100.0, true, 6_000, Status::Stale),
             ],
         ] {
-            let choice = choose(&[left(windows)], NOW);
+            let choice = choose(&[left(windows)], later);
             assert_eq!(choice.skipped, [("sol6x".to_owned(), Skip::LeftOnLimit)]);
         }
         let stale = left(vec![window(20.0, false, 6_000, Status::Stale)]);
