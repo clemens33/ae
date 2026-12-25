@@ -23,7 +23,7 @@ use crate::tmux::{
 
 /// `--help`, verbatim.
 pub const USAGE: &str = "\
-Usage: ae orchestrator [--popup|--settings --client <name> | --quota-dialog --client <name> --client-pid <pid> --server-pid <pid> --server-start <epoch> --session-id <$id> | --attach | --no-attach | --inside-tmux | --no-autostart | --restart --owner-input <id> | --restart --reason <why> [--new-conversation]]
+Usage: ae orchestrator [--popup|--settings --client <name> | --quota-dialog --client <name> --client-pid <pid> --server-pid <pid> --server-start <epoch> --session-id <$id> | --attach | --no-attach | --inside-tmux | --no-autostart | --restart --owner-input <id> | --restart --reason <why> [--interrupt] [--new-conversation]]
 
 Bare `ae orchestrator` starts or reattaches the orchestrator seat from its
 dedicated config under ae's state home. With `--popup --client`, pick a live
@@ -57,9 +57,10 @@ servers, and the picker reads only the calling server.
 
 With `--restart --reason <why>`, a lead or colead of another session can
 restart the orchestrator after three minutes or start it immediately if
-stopped. A running turn and an unsent draft are lost. If ae cannot prove
-the recorded conversation can resume, the live seat stays up unless you
-add `--new-conversation` to accept a fresh conversation.
+stopped. A stop loses any running turn, background work and unsent draft.
+If ae sees a turn or background work, add `--interrupt` to accept the loss.
+If ae cannot keep the live conversation, add `--new-conversation` to accept
+its loss. A stopped seat needs this flag only if a strict resume fails.
 
 With `--restart --owner-input <id>`, an agent seat of another session carries
 out the owner's order: it restarts the orchestrator seat, or starts a stopped
@@ -79,7 +80,7 @@ pub(crate) mod restart;
 const RESTART_FLAG: &str = "--restart";
 
 /// What the restart form says to any other tail.
-pub(crate) const RESTART_USAGE: &str = "Usage: ae orchestrator --restart --reason <why> [--new-conversation]\n       ae orchestrator --restart --owner-input <id>";
+pub(crate) const RESTART_USAGE: &str = "Usage: ae orchestrator --restart --reason <why> [--interrupt] [--new-conversation]\n       ae orchestrator --restart --owner-input <id>";
 
 /// Whether the tail is the seat's restart form, decided by its first word.
 pub(crate) fn is_restart(tail: &[String]) -> bool {
@@ -98,26 +99,41 @@ pub(crate) fn restart_input(tail: &[String]) -> Option<&str> {
 
 pub(crate) enum RestartRequest<'a> {
     Owner(&'a str),
-    Peer { reason: String, allow_new: bool },
+    Peer {
+        reason: String,
+        interrupt: bool,
+        allow_new: bool,
+    },
 }
 
-/// Keep the two authorities separate. Only a peer can accept a fresh start.
+/// Only a peer takes the loss flags, each at most once in either order.
 pub(crate) fn restart_request(tail: &[String]) -> Option<RestartRequest<'_>> {
     if let Some(id) = restart_input(tail) {
         return Some(RestartRequest::Owner(id));
     }
-    let (words, allow_new) = match tail {
-        [words @ .., flag] if flag == "--new-conversation" => (words, true),
-        _ => (tail, false),
-    };
-    let [restart, key, why] = words else {
+    let [restart, key, why, flags @ ..] = tail else {
         return None;
     };
-    if restart != RESTART_FLAG || key != "--reason" {
+    if restart != RESTART_FLAG
+        || key != "--reason"
+        || matches!(why.as_str(), "--interrupt" | "--new-conversation")
+    {
         return None;
     }
+    let (mut interrupt, mut allow_new) = (false, false);
+    for flag in flags {
+        match flag.as_str() {
+            "--interrupt" if !interrupt => interrupt = true,
+            "--new-conversation" if !allow_new => allow_new = true,
+            _ => return None,
+        }
+    }
     let reason = crate::fleetfeed::clean(why, crate::fleetfeed::TEXT_CAP);
-    (!reason.is_empty()).then_some(RestartRequest::Peer { reason, allow_new })
+    (!reason.is_empty()).then_some(RestartRequest::Peer {
+        reason,
+        interrupt,
+        allow_new,
+    })
 }
 
 /// The canonical orchestrator session name.

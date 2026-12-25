@@ -18,7 +18,8 @@ use crate::telegram::bridge::Census;
 use crate::telegram::inbound::{Recover, Restart, Restarted};
 use crate::time::Timestamp;
 use crate::tmux::{SessionStamp, StopProbe};
-use crate::{procs, transport};
+use crate::tool::ToolKind;
+use crate::{autotrust, harness_state, procs, reseat, tracked, transport, watchdog};
 
 /// The opening row of one order, in the seat's own journal.
 const ORDERED_ACTION: &str = "orchestrator-restart";
@@ -98,6 +99,7 @@ pub(crate) enum Source<'a> {
     Peer {
         caller: &'a str,
         reason: &'a str,
+        interrupt: bool,
         allow_new: bool,
     },
 }
@@ -289,6 +291,140 @@ fn check_claim(
         ));
     }
     Ok(())
+}
+
+/// A frozen counter excuses a busy frame only for the same live tool start
+/// and the same two strict captures that a manual reseat requires.
+fn frozen(
+    server: &ServerId,
+    pane: &str,
+    bytes: &[u8],
+    bin: &str,
+    before: (u32, Option<&[procs::Proc]>),
+    frame: &str,
+) -> bool {
+    let tool = ToolKind::from_binary_name(bin);
+    if !harness_state::counted_busy(frame, tool) {
+        return false;
+    }
+    let tracked::LaunchRow::Token(launch) = tracked::launch_row(bytes, "main") else {
+        return false;
+    };
+    let start = |pid, table: Option<&[procs::Proc]>| {
+        autotrust::start_of(table?, pid, ("main", launch), bin)
+    };
+    let Some(first) = start(before.0, before.1) else {
+        return false;
+    };
+    let Some(witness) = transport::observe_pane_frozen(server, pane) else {
+        return false;
+    };
+    std::thread::sleep(crate::deliver::FRAME_GAP);
+    let Some((second, true)) = transport::capture_pane_checked(server, pane) else {
+        return false;
+    };
+    let after = transport::observe_pane_probe(server, pane)
+        .and_then(|probe| probe.pid)
+        .and_then(|pid| start(pid, procs::snapshot().as_deref()));
+    let seat = reseat::FrozenSeat {
+        pane,
+        start: after.as_deref(),
+        now: Timestamp::now().epoch(),
+    };
+    let reads = [Some((frame, true)), Some((second.as_str(), true))];
+    seat.start == Some(first.as_str()) && reseat::frozen_stop(&witness, seat, reads, tool).is_ok()
+}
+
+/// A notice in the transcript can outlive the limit. Require the current
+/// Codex row or the tool's own proof that the limit still stands.
+pub(crate) fn standing_limit(capture: &str, agent_bin: &str) -> bool {
+    let tool = ToolKind::from_binary_name(agent_bin);
+    if tool == ToolKind::Codex {
+        // The live terminal status sits between the latest turn and the box.
+        // Omit just that row when asking which turn is current.
+        let without_status = harness_state::background_work(capture, tool).and_then(|cell| {
+            let prompt = harness_state::codex_prompt_line(capture)?;
+            let mut rows: Vec<_> = capture.lines().collect();
+            let at = rows
+                .get(..prompt)?
+                .iter()
+                .rposition(|row| row.trim_start().starts_with(&cell))?;
+            rows.remove(at);
+            Some(rows.join("\n"))
+        });
+        let frame = without_status.as_deref().unwrap_or(capture);
+        let Some(current) = harness_state::read_frame(frame, tool).and_then(|frame| frame.current)
+        else {
+            return false;
+        };
+        return watchdog::limit_rows(capture, agent_bin).is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row.trim().replace('\u{a0}', " ") == current)
+        });
+    }
+    watchdog::limit_menu_idle(capture, agent_bin)
+        || watchdog::limit_footer_idle(capture, agent_bin)
+        || watchdog::limit_standing(capture, agent_bin) == watchdog::LimitStanding::Stands
+}
+
+/// Read under the stop locks. A declaration or the last screen of a dead
+/// tool cannot prove work. A usage limit still allows recovery with a shell.
+fn main_work(dir: &Path) -> Option<&'static str> {
+    let bytes = meta::read_bytes(dir).ok()?;
+    let ServerSelector::Positive(selector) = lifecycle::server_of(&bytes) else {
+        return None;
+    };
+    let server = ServerId::Selected(selector);
+    let pane = lifecycle::meta_value(&bytes, "main_pane");
+    let bin = lifecycle::meta_value(&bytes, "agent_bin.main");
+    if pane.is_empty() || transport::observe_pane_dead(&server, &pane)? {
+        return None;
+    }
+    let probe = transport::observe_pane_probe(&server, &pane)?;
+    let pid = probe.pid?;
+    let table = procs::snapshot();
+    let before = (pid, table.as_deref());
+    let walk = procs::descendancy(table.as_deref(), pid, &bin);
+    if !crate::seat_relaunch::identity_proven(&probe.command, &bin, walk) {
+        return None;
+    }
+    let (frame, true) = transport::capture_pane_checked(&server, &pane)? else {
+        return None;
+    };
+    let tool = ToolKind::from_binary_name(&bin);
+    if harness_state::classify(&frame, tool).is_busy()
+        && !frozen(&server, &pane, &bytes, &bin, before, &frame)
+    {
+        return Some("a turn is running");
+    }
+    (harness_state::background_work(&frame, tool).is_some() && !standing_limit(&frame, &bin))
+        .then_some("background work is running")
+}
+
+/// A peer accepts losing the live conversation. The launcher can still
+/// resume the recorded one. A stopped seat enforces only a strict resume.
+fn conversation_loss(
+    plan: &crate::run::RestartPlan,
+    live: bool,
+    other: Option<&str>,
+) -> Option<String> {
+    let id = &plan.conversation;
+    if live {
+        if id.is_empty() || id == crate::launch::PENDING {
+            return Some("the conversation id is missing or pending".to_owned());
+        }
+        if let Some(other) = other {
+            return Some(format!(
+                "the live conversation {other} differs from the recorded {id}"
+            ));
+        }
+    }
+    if (live || plan.strict.is_some())
+        && let Some(gap) = &plan.gap
+    {
+        return Some(format!("ae cannot resume conversation {id} because {gap}"));
+    }
+    None
 }
 
 impl Target {
@@ -508,8 +644,8 @@ impl Target {
         Some(choice)
     }
 
-    /// Check the launch itself before advising a flag that can only waive
-    /// conversation loss. An owner order never waives a strict resume.
+    /// Check the launch itself before advising either flag. A peer needs
+    /// one repeatable command even when one loss was already accepted.
     fn prepare(
         &self,
         source: Source<'_>,
@@ -517,29 +653,40 @@ impl Target {
         other: Option<&str>,
     ) -> Result<crate::run::RestartPlan, String> {
         let mut plan = crate::run::prepare_restart(&self.dir)?;
-        if matches!(
-            source,
-            Source::Peer {
-                allow_new: true,
-                ..
-            }
-        ) {
-            return Ok(plan);
-        }
-        let id = &plan.conversation;
-        let peer = matches!(source, Source::Peer { .. });
-        let recorded = !id.is_empty() && id != crate::launch::PENDING;
-        if peer
-            && recorded
-            && let Some(other) = other
+        if let Source::Peer {
+            reason,
+            interrupt,
+            allow_new,
+            ..
+        } = source
         {
-            return Err(format!(
-                "the live conversation {other} differs from the recorded {id}. Use --new-conversation to accept its loss"
-            ));
-        }
-        if (plan.strict.is_some() || (live && peer && recorded))
+            let work = if live { main_work(&self.dir) } else { None };
+            let loss = conversation_loss(&plan, live, other);
+            if (work.is_some() && !interrupt) || (loss.is_some() && !allow_new) {
+                let mut command = format!(
+                    "ae orchestrator --restart --reason {}",
+                    crate::words::shell_quote(reason)
+                );
+                if work.is_some() {
+                    command.push_str(" --interrupt");
+                }
+                if loss.is_some() {
+                    command.push_str(" --new-conversation");
+                }
+                let risks = [work, loss.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" and ");
+                return Err(format!("{risks}. To accept the loss, run `{command}`"));
+            }
+            if allow_new {
+                return Ok(plan);
+            }
+        } else if plan.strict.is_some()
             && let Some(gap) = &plan.gap
         {
+            let id = &plan.conversation;
             let untouched = if live {
                 " The running turn was not touched."
             } else {
@@ -576,11 +723,13 @@ impl Target {
                 reason,
                 owner,
                 |hold, other| {
-                    let plan = self.prepare(order.source, true, other.as_deref())?;
+                    let plan = self.prepare(order.source, true, other.as_deref());
                     if !owner {
+                        // A late tool can restore the three-minute protection.
+                        // Check it last and report it before any loss flags.
                         check_claim(self, stamp, hold.read(), Some(reference))?;
                     }
-                    prepared = Some((plan, other));
+                    prepared = Some((plan?, other));
                     Ok(())
                 },
             )?;
@@ -622,7 +771,7 @@ impl Target {
                 result
                     .reply
                     .text
-                    .push_str(" Any running turn and unsent draft are lost.");
+                    .push_str(" Any running turn, background work and unsent draft are lost.");
             } else if result.reply.done {
                 result
                     .reply
@@ -856,5 +1005,74 @@ mod tests {
         let other = seat_act("id", "restart").expect_err("no order");
         assert!(other.contains("input id orders no restart"), "{other}");
         assert!(other.contains("'restart orchestrator'"), "{other}");
+    }
+}
+
+#[cfg(test)]
+mod standing_limit_tests {
+    use super::standing_limit;
+    use crate::harness_state::background_work;
+    use crate::sgr::plain_text;
+    use crate::tool::ToolKind;
+    use crate::watchdog::limit_rows;
+
+    /// A real frame: one finished turn and a background terminal that still runs.
+    const TERMINAL: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-background-terminal-0.180.0-80x30.esc"
+    );
+    /// The limit cell of Codex 0.156.1, wrapped here for 80 columns.
+    const LIMIT: [&str; 2] = [
+        "■ You’ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to",
+        "purchase more credits or try again at Sep 26th, 2026 10:11 AM.",
+    ];
+
+    /// [`TERMINAL`] with `block` as the last rows of its transcript, one blank row
+    /// over the row of the background terminal.
+    fn frame(block: &[&str]) -> String {
+        let plain = plain_text(TERMINAL);
+        let mut rows: Vec<&str> = plain.lines().collect();
+        let terminal = rows
+            .iter()
+            .position(|row| row.contains("1 background terminal running"))
+            .expect("SETUP: the row of the background terminal");
+        let first = terminal - 1 - block.len();
+        assert!(
+            rows[first..terminal]
+                .iter()
+                .all(|row| row.trim().is_empty()),
+            "SETUP: only blank rows are replaced: {plain}"
+        );
+        rows[first..terminal - 1].copy_from_slice(block);
+        let frame = rows.join("\n");
+        assert_eq!(
+            background_work(&frame, ToolKind::Codex).as_deref(),
+            Some("1 background terminal running"),
+            "SETUP: the terminal runs: {frame}"
+        );
+        assert!(
+            limit_rows(&frame, "codex").is_some(),
+            "SETUP: a limit is in view: {frame}"
+        );
+        frame
+    }
+
+    #[test]
+    fn a_codex_limit_that_stands_wins_over_a_background_terminal() {
+        let frame = frame(&LIMIT);
+        assert!(standing_limit(&frame, "codex"), "{frame}");
+    }
+
+    #[test]
+    fn an_old_codex_limit_row_does_not_hide_a_background_terminal() {
+        let [head, tail] = LIMIT;
+        let frame = frame(&[
+            head,
+            tail,
+            "",
+            "› RUNBG1",
+            "",
+            "• Synthetic reply from the local stub.",
+        ]);
+        assert!(!standing_limit(&frame, "codex"), "{frame}");
     }
 }
