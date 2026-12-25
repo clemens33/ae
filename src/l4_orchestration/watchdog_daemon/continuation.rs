@@ -143,13 +143,7 @@ impl Cycle<'_> {
     ) -> crate::error::Result<()> {
         // The row was written before the tool started, so it names no check.
         let kept = owed.fate == ContinuationFate::Kept;
-        let fate = Fate::Unchecked { kept };
-        // A requested move's continuation says it was the seat's own request.
-        let (mut body, summary) = if requested {
-            crate::reseat::request::continuation(fate)
-        } else {
-            leg::orchestrator_continuation(fate)
-        };
+        let (mut body, summary) = continuation_text(Fate::Unchecked { kept }, requested);
         if owed.phase == ContinuationPhase::Claimed {
             return self.settle_claimed(owed, &summary, on, err);
         }
@@ -519,6 +513,15 @@ impl Cycle<'_> {
             .tell_once(reference, message, err)?;
         }
         Ok(())
+    }
+}
+
+/// A requested move's continuation says it was the seat's own request.
+fn continuation_text(fate: Fate, requested: bool) -> (String, String) {
+    if requested {
+        crate::reseat::request::continuation(fate)
+    } else {
+        leg::orchestrator_continuation(fate)
     }
 }
 
