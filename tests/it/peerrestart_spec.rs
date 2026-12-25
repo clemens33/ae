@@ -2251,10 +2251,24 @@ fn a_running_codex_turn_behind_a_draft_is_not_stopped() {
     let rig = codex("peer-codex-draft");
     age_start(&rig, OLD);
     let before = facts(&rig);
+    let pasted = include_str!("../fixtures/codex-composer/codex-working-draft-0.174.0-80x30.esc");
+    let hint = " to queue message";
+    let rows: Vec<&str> = pasted.lines().filter(|row| !row.contains(hint)).collect();
+    assert_eq!(
+        rows.len() + 1,
+        pasted.lines().count(),
+        "SETUP: one hint row"
+    );
+    let unhinted = rows.join("\n");
     for (why, frame, end) in [
         (
             "a pasted draft",
-            include_str!("../fixtures/codex-composer/codex-working-draft-0.174.0-80x30.esc"),
+            pasted,
+            "GPT-6.2-Sol high · ~/projects/workspace/ae",
+        ),
+        (
+            "a draft without the hint to queue it",
+            unhinted.as_str(),
             "GPT-6.2-Sol high · ~/projects/workspace/ae",
         ),
         (
