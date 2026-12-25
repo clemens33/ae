@@ -140,7 +140,6 @@ fn refusal_repeats(tag: &str, tool: &str, frame: &str, marker: &str, tail: &[&st
             .replace("__MARKER__", marker),
     )
     .expect("vendor frame replay");
-    super::spare_client(&rig, false);
     rig.seat_rows("spawned.0", "scout", tool, tool);
     let pane = rig.new_pane("spawned.0", "scout");
     assert!(
@@ -148,6 +147,7 @@ fn refusal_repeats(tag: &str, tool: &str, frame: &str, marker: &str, tail: &[&st
             .0
     );
     rig.start(&pane, "spawned.0", tool);
+    super::spare_client(&rig, (tail == ["--fast"]).then_some("spawned.0"));
     let pid = rig.tool_pid(&pane, tool).expect("running predecessor");
     // Only the next start reads the script again.
     fs::write(&script, ordinary).expect("the successor's fake");

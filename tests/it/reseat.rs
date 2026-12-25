@@ -2283,7 +2283,10 @@ while (-d $root && !-e "$root/__EXIT__") { select(undef, undef, undef, 0.05); }
     }
 }
 
-fn spare_client(rig: &Rig, recorded: bool) {
+/// The client `spare`, and the seat in the slot `recorded` on its account. A move
+/// without `--using` needs that: the account of a plain profile follows `HOME`,
+/// and each `ae` run of the rig has a `HOME` of its own, unlike the pane.
+fn spare_client(rig: &Rig, recorded: Option<&str>) {
     let config = rig.scratch.join("config");
     let body =
         std::fs::read_to_string(&config).unwrap_or_else(|why| panic!("fixture profiles: {why}"));
@@ -2294,23 +2297,23 @@ fn spare_client(rig: &Rig, recorded: bool) {
     );
     assert!(std::fs::create_dir(rig.scratch.join("spare")).is_ok());
     assert!(std::fs::write(config, body).is_ok());
-    if recorded {
+    if let Some(slot) = recorded {
         let home = std::fs::canonicalize(rig.scratch.join("spare"))
             .unwrap_or_else(|why| panic!("spare client home: {why}"));
         // The seat's own start recorded its account, and a reader takes the first row.
         let old = [
-            "client.worker.1=",
-            "config_home.worker.1=",
-            "config_home_base.worker.1=",
+            format!("client.{slot}="),
+            format!("config_home.{slot}="),
+            format!("config_home_base.{slot}="),
         ];
         let mut meta = String::new();
         for row in rig.meta().lines() {
-            if !old.iter().any(|key| row.starts_with(key)) {
+            if !old.iter().any(|key| row.starts_with(key.as_str())) {
                 let _ = writeln!(meta, "{row}");
             }
         }
-        let _ = writeln!(meta, "client.worker.1=spare");
-        let _ = writeln!(meta, "config_home.worker.1={}", home.display());
+        let _ = writeln!(meta, "client.{slot}=spare");
+        let _ = writeln!(meta, "config_home.{slot}={}", home.display());
         assert!(std::fs::write(rig.dir.join("meta"), meta).is_ok());
     }
 }
@@ -2322,7 +2325,7 @@ fn check_repeat(tag: &str, tail: &[&str]) {
         "w1",
         if tail == ["--fast"] { "codex" } else { "grok" },
     );
-    spare_client(&rig, tail == ["--fast"]);
+    spare_client(&rig, (tail == ["--fast"]).then_some("worker.1"));
     let mut args = vec!["reseat", &rig.session, "w1"];
     args.extend_from_slice(tail);
     let (code, out, err) = rig.run_top(&rig.main_pane, &args);
@@ -2361,7 +2364,7 @@ fn the_unread_frame_keeps_the_bare_profile() {
 #[test]
 fn a_frozen_hint_repeats_the_tier_alone() {
     let (rig, pane, pid, path) = frozen_reseat_fixture("frtier");
-    spare_client(&rig, true);
+    spare_client(&rig, Some("worker.1"));
     let start = format!("worker.1:{FROZEN_RESEAT_LAUNCH}:{pid}");
     let digest = frozen_reseat_digest(FROZEN_RESEAT_FRAME);
     let at = ae::time::Timestamp::now().epoch();
