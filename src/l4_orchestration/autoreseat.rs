@@ -3909,6 +3909,10 @@ mod leadat_tests;
 mod orchguard_tests;
 
 #[cfg(test)]
+#[path = "autoreseat/secondmove_spec.rs"]
+mod secondmove_spec;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

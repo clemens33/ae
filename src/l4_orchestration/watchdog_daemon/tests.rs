@@ -14171,3 +14171,88 @@ fn limitseen_a_restart_joins_only_the_seats_own_open_episode() {
     main.cycle(dir, limitseen_menu());
     assert_eq!(main.rows(dir, "limit"), 3, "and once");
 }
+
+// -- secondmove: whose limit a `limit` row is ----------------------------------
+// Frozen acceptance. Rulings S1 and S2 of the slice: the row names the live start,
+// but never for a text that the seat's newest `limit` row quotes already. The
+// drawn menu, which always names it, is proven with the real daemon
+// (tests/it/watchdog_step_spec.rs).
+
+const SECONDMOVE_OLD: &str = "You've hit your weekly limit · resets 1am (Europe/Berlin)";
+const SECONDMOVE_NEW: &str = "You've hit your weekly limit · resets 4pm (Europe/Berlin)";
+
+/// A limit drawn as the tool's own row, no menu, under the start `start`.
+fn secondmove_drawn(start: Option<&str>, cell: &str) -> Observation {
+    Observation {
+        throttle: Some(Throttle::LimitReached),
+        limit_notice: Some(cell.to_owned()),
+        start: start.map(ToOwned::to_owned),
+        ..seen()
+    }
+}
+
+/// Each limit is the first sight of a fresh watchdog after a completed move, so
+/// each is one row; only what the row names is judged.
+fn secondmove_names_the_start(mut seat: LimitseenSeat) {
+    let scratch = Scratch::new(&format!("secondmove-{}", seat.agent));
+    let dir = &scratch.0;
+    // Another seat's row quotes the same text: it is not this seat's newest one.
+    let mut other = LimitseenSeat {
+        agent: "other",
+        slot: "spawned.9",
+        sweep: None,
+        carry: PaneState::default(),
+    };
+    other.cycle(dir, secondmove_drawn(None, SECONDMOVE_OLD));
+    assert_eq!(other.rows(dir, "limit"), 1, "SETUP: the other seat's row");
+
+    let start = |pid: u32| format!("{}:33333333-3333-4333-8333-333333333333:{pid}", seat.slot);
+    let (first, second, third, fourth) = (start(701), start(702), start(703), start(704));
+    let mut wanted: Vec<Option<String>> = Vec::new();
+    for (label, live, cell, named) in [
+        ("the first limit", Some(&first), SECONDMOVE_OLD, true),
+        ("the old text redrawn", Some(&second), SECONDMOVE_OLD, false),
+        ("another text", Some(&third), SECONDMOVE_NEW, true),
+        (
+            "only the newest row counts",
+            Some(&fourth),
+            SECONDMOVE_OLD,
+            true,
+        ),
+        ("no proven start", None, SECONDMOVE_NEW, false),
+    ] {
+        seat.restart();
+        let live = live.map(String::as_str);
+        seat.cycle(dir, secondmove_drawn(live, cell));
+        wanted.push(live.filter(|_| named).map(ToOwned::to_owned));
+        let named: Vec<Option<String>> = read_events(dir)
+            .into_iter()
+            .filter(|event| {
+                event.action == "limit"
+                    && crate::watchdog::event_is_addressed_to(event, "demo", seat.slot, seat.agent)
+            })
+            .map(|event| event.reference.filter(|value| !value.is_empty()))
+            .collect();
+        assert_eq!(named, wanted, "{}: {label}", seat.agent);
+        demo_cycle(dir, &SendHelper::for_session(dir), &ServerId::Ambient)
+            .emit(
+                crate::autoreseat::DONE_ACTION,
+                seat.agent,
+                "to other, carried",
+                &mut Vec::new(),
+            )
+            .expect("the move is recorded");
+    }
+}
+
+#[test]
+fn secondmove_an_ordinary_seats_limit_names_its_start_unless_the_text_is_old() {
+    let [_, ordinary] = LimitseenSeat::both();
+    secondmove_names_the_start(ordinary);
+}
+
+#[test]
+fn secondmove_the_orchestrators_limit_names_its_start_unless_the_text_is_old() {
+    let [orchestrator, _] = LimitseenSeat::both();
+    secondmove_names_the_start(orchestrator);
+}
