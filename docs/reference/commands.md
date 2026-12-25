@@ -3450,11 +3450,13 @@ What it does, in order:
    A resume that cannot find the conversation starts nothing.
 3. It asks the seat to save its state (reply and memo, as `ae compact` does), waits about a minute at most
    for the end of that turn, and compacts it. A seat that is not idle by then is not compacted.
-4. It waits until the seat is idle again, at most two minutes longer once the tool's own compaction
-   record is in the conversation file. Only with both does ae record the seat's instructions as current.
+4. It looks for up to ten minutes until the seat is idle again. Once it has read the tool's own
+   compaction record in the conversation file, at most two minutes of that are left. Only with both does
+   ae record the seat's instructions as current.
 
-**Refused.** The one line `ae refresh: refused (<category>): <why>` with exit 1 means that nothing was
-stopped or changed.
+**Refused.** The one line `ae refresh: refused (<category>): <why>` with exit 1 means that the
+tool was neither stopped nor started again. ae may have recorded the copy of the conversation that the
+tool provably works in.
 
 | Category | Meaning |
 |---|---|
