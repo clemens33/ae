@@ -4599,7 +4599,6 @@ fn bad_words(rig: &Rig) {
     for tail in [
         vec![],
         vec!["x"],
-        vec!["list"],
         vec!["AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"],
         vec![empty.as_str()],
         vec![WANTED, "--fast"],
@@ -5095,4 +5094,634 @@ fn an_unreadable_sidecar_is_no_proof_of_a_different_target() {
         result
     });
     assert_consent_receipt_empty(&receipt);
+}
+
+// The family list is a reading. Its oracle is the printed sheet, never a choice.
+const LIST_LAST: &str = "The times are information. ae chooses none.\n";
+const LIST_MOVE: &str = "A command keeps the recorded profile. Add --using <profile[@client]> to start in another login.\n";
+const LIST_STOP: &str = "The session is stopped: resume it first, then list again.\n";
+
+fn list_setup(tag: &str, live: bool) -> (Rig, String) {
+    let rig = Rig::new(tag);
+    let pane = if live {
+        running_seat(&rig)
+    } else {
+        dead_seat(&rig)
+    };
+    consent_clients(&rig, "", false);
+    assert!(std::fs::create_dir_all(canonical_scratch(&rig).join(".claude")).is_ok());
+    write(&transcript(&rig, "a", ID), copy_rows(ID, 1).as_bytes());
+    (rig, pane)
+}
+
+fn list_run(rig: &Rig, args: &[&str], pane: Option<&str>) -> (Option<i32>, String, String) {
+    let mut cmd = super::cli::ae();
+    if let Some(at) = pane {
+        cmd.env("TMUX", format!("{},0,0", rig.sock.display()))
+            .env("TMUX_PANE", at);
+    } else {
+        cmd.env_remove("TMUX").env_remove("TMUX_PANE");
+    }
+    let out = cmd
+        .env("HOME", canonical_scratch(rig))
+        .env("AE_HOME", &rig.scratch)
+        .env_remove("AE_SENDER_OVERRIDE")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .args(args)
+        .output()
+        .unwrap_or_else(|why| panic!("list {args:?}: {why}"));
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn list_sheet(rig: &Rig) -> String {
+    let result = list_run(
+        rig,
+        &["reseat", &rig.session, "scout", "--conversation", "list"],
+        None,
+    );
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert!(result.2.is_empty(), "{result:?}");
+    result.1
+}
+
+fn list_head(rig: &Rig) -> String {
+    format!(
+        "{}:scout records {ID} (login {COPY_SOURCE}). Its family, by last own turn, oldest first, UTC:\n",
+        rig.session
+    )
+}
+
+fn list_recorded() -> String {
+    format!(
+        "  {ID}  login {COPY_SOURCE}, own turns 2026-12-01T10:00Z to 2026-12-01T11:00Z, recorded\n"
+    )
+}
+
+fn list_entry(rig: &Rig, id: &str, login: &str, facts: &str) -> String {
+    format!(
+        "  {id}  login {login}, {facts}\n      ae reseat {} scout --conversation {id}@{login}\n",
+        rig.session
+    )
+}
+
+fn inherited_rows(id: &str) -> String {
+    let rows = copy_rows(id, 21);
+    let end = rows
+        .find(r#"{"type":"assistant""#)
+        .unwrap_or_else(|| panic!("fixture assistant"));
+    let system = format!(
+        r#"{{"type":"system","subtype":"local_command","sessionId":"{id}","timestamp":"2026-12-24T11:00:00.000Z"}}"#
+    );
+    format!("{}{system}\n{system}\n", &rows[..end])
+}
+
+#[test]
+fn conversation_list_reads_both_siblings_and_their_direct_children_without_a_move() {
+    let (rig, pane) = list_setup("lfam", true);
+    let session = rig.session.as_str();
+    let pid = rig.tool_pid(&pane, "claude");
+    assert!(pid.is_some());
+    let before = (rig.meta(), rig.events(), rig.launched(), rig.received());
+    let source = transcript(&rig, "a", ID);
+    let inherited = inherited_rows(WANTED);
+    write(&transcript(&rig, "b", WANTED), inherited.as_bytes());
+    write(
+        &transcript(&rig, "b", SIBLING),
+        copy_rows(SIBLING, 22).as_bytes(),
+    );
+    let grandchild = copy_rows(STRANGER, 23).replace(ID, WANTED);
+    write(&transcript(&rig, "a", STRANGER), grandchild.as_bytes());
+    // Touch the old file last. Its mtime cannot turn the two siblings into a chain.
+    let original = copy_rows(ID, 1);
+    write(&source, original.as_bytes());
+    let lock = rig
+        .scratch
+        .join("sessions")
+        .join(format!(".lifecycle.{session}.lock"));
+    let _held = ae::store::lock(&lock, std::time::Duration::ZERO)
+        .unwrap_or_else(|why| panic!("lifecycle free: {why}"));
+    let _choice = ae::store::lock(
+        &rig.scratch.join("sessions/.conversation-choice.lock"),
+        std::time::Duration::ZERO,
+    )
+    .unwrap_or_else(|why| panic!("choice free: {why}"));
+    let expected = format!(
+        "{}  {WANTED}  login {COPY_TARGET}, copy of {ID}, no own turn seen\n\
+        \x20     ae reseat {session} scout --conversation {WANTED}@{COPY_TARGET}\n\
+        {}  {SIBLING}  login {COPY_TARGET}, copy of {ID}, own turns 2026-12-22T10:00Z to 2026-12-22T11:00Z\n\
+        \x20     ae reseat {session} scout --conversation {SIBLING}@{COPY_TARGET}\n\
+        \x20 {STRANGER}  login {COPY_SOURCE}, copy of {WANTED}, own turns 2026-12-23T10:00Z to 2026-12-23T11:00Z\n\
+        \x20     ae reseat {session} scout --conversation {STRANGER}@{COPY_SOURCE}\n\
+        {LIST_MOVE}{LIST_LAST}",
+        list_head(&rig),
+        list_recorded()
+    );
+    assert_eq!(list_sheet(&rig), expected);
+    assert_eq!(rig.tool_pid(&pane, "claude"), pid);
+    assert_eq!(
+        before,
+        (rig.meta(), rig.events(), rig.launched(), rig.received())
+    );
+    assert_eq!(
+        std::fs::read(source).unwrap_or_else(|why| panic!("original: {why}")),
+        original.as_bytes()
+    );
+}
+
+#[test]
+fn conversation_list_walks_up_then_down_and_keeps_each_login_of_the_same_id() {
+    let (rig, _pane) = list_setup("lup", false);
+    let login = canonical_scratch(&rig).join(".claude");
+    let other = login
+        .join("projects")
+        .join(ae::carry::project_key(&work_dir(&rig)))
+        .join(format!("{ID}.jsonl"));
+    // Both stores of the recorded id name the same parent.
+    let child = copy_rows(WANTED, 21)
+        .replace(ID, STRANGER)
+        .replace(WANTED, ID);
+    for path in [other, transcript(&rig, "a", ID)] {
+        write(&path, child.as_bytes());
+    }
+    write(
+        &transcript(&rig, "b", STRANGER),
+        copy_rows(ID, 1).replace(ID, STRANGER).as_bytes(),
+    );
+    write(
+        &transcript(&rig, "b", SIBLING),
+        copy_rows(SIBLING, 22).replace(ID, STRANGER).as_bytes(),
+    );
+    let store = login.display();
+    let expected = format!(
+        "{}{}  {ID}  login {store}, copy of {STRANGER}, own turns 2026-12-21T10:00Z to 2026-12-21T11:00Z\n      ae reseat {} scout --conversation '{ID}@{store}'\n  {ID}  login {COPY_SOURCE}, copy of {STRANGER}, own turns 2026-12-21T10:00Z to 2026-12-21T11:00Z, recorded\n{}{LIST_MOVE}{LIST_LAST}",
+        list_head(&rig),
+        list_entry(
+            &rig,
+            STRANGER,
+            COPY_TARGET,
+            "own turns 2026-12-01T10:00Z to 2026-12-01T11:00Z"
+        ),
+        rig.session,
+        list_entry(
+            &rig,
+            SIBLING,
+            COPY_TARGET,
+            &format!("copy of {STRANGER}, own turns 2026-12-22T10:00Z to 2026-12-22T11:00Z")
+        )
+    );
+    assert_eq!(list_sheet(&rig), expected);
+}
+
+#[test]
+fn conversation_list_reads_the_edges_only_and_orders_before_rounding() {
+    let (rig, _pane) = list_setup("ledge", false);
+    let mut rows = inherited_rows(WANTED);
+    let _ = writeln!(
+        rows,
+        r#"{{"type":"user","sessionId":"{WANTED}","timestamp":"bad"}}"#
+    );
+    let _ = writeln!(
+        rows,
+        r#"{{"type":"user","sessionId":"{WANTED}","timestamp":"2026-12-19T10:12:07.000Z"}}"#
+    );
+    let _ = writeln!(
+        rows,
+        r#"{{"type":"assistant","sessionId":"{WANTED}","timestamp":"2026-12-19T11:00:04.900Z"}}"#
+    );
+    let _ = write!(
+        rows,
+        r#"{{"type":"user","sessionId":"{WANTED}","timestamp":"2026-12-25T10:12:07.000Z"}}"#
+    );
+    write(&transcript(&rig, "b", WANTED), rows.as_bytes());
+    let mut sooner = inherited_rows(SIBLING);
+    let _ = writeln!(
+        sooner,
+        r#"{{"type":"assistant","sessionId":"{SIBLING}","timestamp":"2026-12-19T11:00:04.100Z"}}"#
+    );
+    write(&transcript(&rig, "a", SIBLING), sooner.as_bytes());
+    let mut hidden = String::new();
+    let _ = writeln!(
+        hidden,
+        r#"{{"type":"assistant","sessionId":"{STRANGER}","timestamp":"2026-12-24T11:21:02.000Z"}}"#
+    );
+    let padded = format!(
+        "{}\n{}\n{}\n{}\n{}",
+        inherited_rows(STRANGER),
+        " ".repeat(8 * 1024 * 1024),
+        hidden,
+        " ".repeat(8 * 1024 * 1024),
+        inherited_rows(STRANGER)
+    );
+    write(&transcript(&rig, "a", STRANGER), padded.as_bytes());
+    let copy = format!("copy of {ID}, ");
+    let expected = format!(
+        "{}{}{}{}{}{LIST_MOVE}{LIST_LAST}",
+        list_head(&rig),
+        list_entry(
+            &rig,
+            STRANGER,
+            COPY_SOURCE,
+            &format!("{copy}no own turn seen")
+        ),
+        list_recorded(),
+        list_entry(
+            &rig,
+            SIBLING,
+            COPY_SOURCE,
+            &format!("{copy}own turns 2026-12-19T11:00Z to 2026-12-19T11:00Z")
+        ),
+        list_entry(
+            &rig,
+            WANTED,
+            COPY_TARGET,
+            &format!("{copy}own turns 2026-12-19T10:12Z to 2026-12-19T11:00Z")
+        )
+    );
+    assert_eq!(list_sheet(&rig), expected);
+}
+
+#[test]
+fn conversation_list_keeps_the_missing_record_and_refuses_to_guess_its_store() {
+    let (rig, _pane) = list_setup("labs", false);
+    assert!(std::fs::remove_file(transcript(&rig, "a", ID)).is_ok());
+    let bare = format!(
+        "{}  {ID}  login {COPY_SOURCE}, recorded, no file found\n",
+        list_head(&rig)
+    );
+    assert_eq!(list_sheet(&rig), format!("{bare}{LIST_LAST}"));
+    write(
+        &transcript(&rig, "b", WANTED),
+        inherited_rows(WANTED).as_bytes(),
+    );
+    let child = list_entry(
+        &rig,
+        WANTED,
+        COPY_TARGET,
+        &format!("copy of {ID}, no own turn seen"),
+    );
+    assert_eq!(
+        list_sheet(&rig),
+        format!("{bare}{child}{LIST_MOVE}{LIST_LAST}")
+    );
+    let cfg = rig.scratch.join("config");
+    let body = std::fs::read_to_string(&cfg).unwrap_or_default();
+    let mut kept = String::new();
+    for row in body.lines() {
+        if !row.starts_with(&format!("{COPY_SOURCE} = ")) {
+            let _ = writeln!(kept, "{row}");
+        }
+    }
+    write(&cfg, kept.as_bytes());
+    write(&transcript(&rig, "a", ID), copy_rows(ID, 1).as_bytes());
+    let head = list_head(&rig).replace(
+        &format!("login {COPY_SOURCE}"),
+        "a login that no global client names, not searched",
+    );
+    assert_eq!(
+        list_sheet(&rig),
+        format!("{head}{child}{LIST_MOVE}{LIST_LAST}")
+    );
+    assert!(std::fs::remove_file(transcript(&rig, "b", WANTED)).is_ok());
+    assert_eq!(list_sheet(&rig), format!("{head}{LIST_LAST}"));
+}
+
+#[test]
+fn conversation_list_shows_unread_ids_in_order_but_never_a_foreign_name() {
+    let (rig, _pane) = list_setup("lbad", false);
+    let cfg = rig.scratch.join("config");
+    let body = std::fs::read_to_string(&cfg).unwrap_or_default();
+    let extra = account(&rig, "unseen");
+    let blind = account(&rig, "blind");
+    assert!(std::os::unix::fs::symlink(&extra, &extra).is_ok());
+    write(&blind.join("projects"), b"file");
+    let tool = rig.scratch.join("tools/claude");
+    let tool = tool.display();
+    let body = format!(
+        "{body}\nz-unknown = {tool} config_home={}\na-blind = {tool} config_home={}\nz-alias = {tool} config_home={}\n",
+        extra.display(),
+        blind.display(),
+        account(&rig, "a").display()
+    );
+    write(&cfg, body.as_bytes());
+    let folder = transcript(&rig, "a", ID);
+    let project = folder.parent().unwrap_or_else(|| panic!("project"));
+    write(&project.join("private\u{1b}name.jsonl"), b"bad");
+    write(&project.join(format!("{WANTED}.txt")), b"other");
+    write(
+        &account(&rig, "a")
+            .join("projects/another")
+            .join(format!("{WANTED}.jsonl")),
+        copy_rows(WANTED, 21).as_bytes(),
+    );
+    assert!(std::os::unix::fs::symlink(&folder, transcript(&rig, "a", WANTED)).is_ok());
+    write(
+        &transcript(&rig, "a", SIBLING),
+        copy_rows(STRANGER, 21).as_bytes(),
+    );
+    write(&transcript(&rig, "b", SIBLING), b"bad\n");
+    write(
+        &transcript(&rig, "a", STRANGER),
+        b"{\"type\":\"session-owner\"}\n",
+    );
+    let expected = format!(
+        "{}{}  not read: {STRANGER} in login {COPY_SOURCE}\n  not read: {SIBLING} in login {COPY_SOURCE}\n  not read: {SIBLING} in login {COPY_TARGET}\n  incomplete: login z-unknown has no store that ae can name\n  incomplete: login a-blind cannot be listed\n{LIST_LAST}",
+        list_head(&rig),
+        list_recorded()
+    );
+    assert_eq!(list_sheet(&rig), expected);
+}
+
+#[test]
+fn conversation_list_names_twenty_unread_files_and_counts_the_rest() {
+    let (rig, _pane) = list_setup("lcap", false);
+    let mut expected = list_head(&rig) + &list_recorded();
+    for n in (1..=23).rev() {
+        let id = format!("88888888-8888-4888-8888-{n:012}");
+        write(&transcript(&rig, "a", &id), b"{\n");
+    }
+    for n in 1..=20 {
+        let _ = writeln!(
+            expected,
+            "  not read: 88888888-8888-4888-8888-{n:012} in login {COPY_SOURCE}"
+        );
+    }
+    assert_eq!(
+        list_sheet(&rig),
+        expected + "  not read: 3 more files\n" + LIST_LAST
+    );
+}
+
+#[test]
+fn conversation_list_conflicting_origins_do_not_turn_a_stranger_into_family() {
+    let (rig, _pane) = list_setup("ldiff", false);
+    write(
+        &transcript(&rig, "a", WANTED),
+        copy_rows(WANTED, 21).as_bytes(),
+    );
+    write(
+        &transcript(&rig, "b", WANTED),
+        copy_rows(WANTED, 22).replace(ID, STRANGER).as_bytes(),
+    );
+    write(
+        &transcript(&rig, "b", STRANGER),
+        copy_rows(ID, 1).replace(ID, STRANGER).as_bytes(),
+    );
+    assert_eq!(
+        list_sheet(&rig),
+        format!(
+            "{}{}  not read: {WANTED} in login {COPY_SOURCE}\n  not read: {WANTED} in login {COPY_TARGET}\n{LIST_LAST}",
+            list_head(&rig),
+            list_recorded()
+        )
+    );
+}
+
+#[test]
+fn conversation_list_is_available_to_a_peer_but_not_to_a_half_or_foreign_stamp() {
+    let (rig, _pane) = list_setup("lwho", false);
+    let peer = rig.new_pane("worker.0", "peer");
+    let args = ["reseat", &rig.session, "scout", "--conversation=list"];
+    let result = list_run(&rig, &args, Some(&peer));
+    assert_eq!(
+        result,
+        (
+            Some(0),
+            format!("{}{}{LIST_LAST}", list_head(&rig), list_recorded()),
+            String::new()
+        )
+    );
+    for (option, value, reason) in [
+        ("@ae_agent", "", "no agent name"),
+        ("@ae_agent", "peer", ""),
+        ("@ae_slot", "", "no ae slot"),
+    ] {
+        assert!(
+            rig.tmux(&["set-option", "-p", "-t", &peer, option, value])
+                .0
+        );
+        if !reason.is_empty() {
+            let (code, out, err) = list_run(&rig, &args, Some(&peer));
+            assert_eq!(code, Some(1), "{out} {err}");
+            assert!(
+                out.is_empty() && err.contains(reason) && !err.contains(ID),
+                "{out} {err}"
+            );
+        }
+    }
+    let (ok, foreign) = rig.tmux(&[
+        "new-session",
+        "-d",
+        "-s",
+        "rlforeign",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "exec /bin/sh",
+    ]);
+    assert!(ok, "{foreign}");
+    let foreign = foreign.trim();
+    for (key, value) in [
+        ("@ae_agent", "other"),
+        ("@ae_slot", "worker.1"),
+        ("@ae_session", "rlforeign"),
+    ] {
+        assert!(rig.tmux(&["set-option", "-p", "-t", foreign, key, value]).0);
+    }
+    let (code, out, err) = list_run(&rig, &args, Some(foreign));
+    assert_eq!(code, Some(1), "{out} {err}");
+    assert!(
+        out.is_empty() && err.contains("session only") && !err.contains(ID),
+        "{out} {err}"
+    );
+}
+
+#[test]
+fn conversation_list_survives_a_stop_and_prints_no_resume_in_place_of_the_list() {
+    let (rig, _pane) = list_setup("lstop", false);
+    let config = rig.scratch.join("config");
+    let cfg = std::fs::read_to_string(&config).unwrap_or_else(|why| panic!("config: {why}"));
+    write(
+        &config,
+        cfg.replace(
+            "[workspace]\n",
+            "[roster]\nlead = fake-opencode\n[workspace]\nwatchdog = false\nchat = off\n",
+        )
+        .as_bytes(),
+    );
+    finish_copy(&rig, &["stop", &rig.session]);
+    let before = (rig.meta(), rig.events(), rig.launched());
+    assert_eq!(
+        list_sheet(&rig),
+        format!(
+            "{}{}{LIST_STOP}{LIST_LAST}",
+            list_head(&rig),
+            list_recorded()
+        )
+    );
+    assert!(!rig.tmux(&["has-session", "-t", &rig.session]).0);
+    assert_eq!(before, (rig.meta(), rig.events(), rig.launched()));
+}
+
+#[test]
+fn conversation_list_rejects_move_flags_in_either_order() {
+    list_flags(&[
+        &["--using", "fake-claude-b"],
+        &["--using=fake-claude-b"],
+        &["--stop-unknown"],
+        &["--fast"],
+        &["--no-fast"],
+        &["--conversation", ID],
+        &["--conversation=list"],
+    ]);
+}
+
+#[test]
+fn conversation_list_leaves_cancel_on_its_own_route() {
+    list_flags(&[&["--cancel"]]);
+}
+
+fn list_flags(cases: &[&[&str]]) {
+    let (rig, _pane) = list_setup("lflags", false);
+    for &extras in cases {
+        let why = match extras[0] {
+            "--cancel" => {
+                "Error: --cancel takes no other flag. Usage: ae reseat <session> <agent> --cancel"
+            }
+            "--conversation" | "--conversation=list" => {
+                "Error: --conversation names one conversation, once."
+            }
+            _ => "Error: --conversation list takes no other flag.",
+        };
+        for reverse in [false, true] {
+            let mut args = vec!["reseat", rig.session.as_str(), "scout"];
+            if reverse {
+                args.extend_from_slice(extras);
+            }
+            args.extend(["--conversation", "list"]);
+            if !reverse {
+                args.extend_from_slice(extras);
+            }
+            let (status, out, err) = list_run(&rig, &args, None);
+            assert_eq!(status, Some(2), "{args:?} {err}");
+            assert!(out.is_empty(), "{out}");
+            let mut lines = err.lines();
+            assert_eq!(lines.next(), Some(why), "{args:?} {err}");
+            if extras[0] != "--cancel" {
+                assert!(
+                    lines
+                        .next()
+                        .is_some_and(|s| s.starts_with("Usage: ae reseat ")),
+                    "{err}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn conversation_list_names_each_missing_input_on_stderr() {
+    let (rig, _pane) = list_setup("lerr", false);
+    let session = rig.session.as_str();
+    let refuses = |name: &str, agent: &str, why: String| {
+        let got = list_run(
+            &rig,
+            &["reseat", name, agent, "--conversation", "list"],
+            None,
+        );
+        assert_eq!(got, (Some(1), String::new(), format!("Error: {why}\n")));
+    };
+    refuses(
+        "absent",
+        "scout",
+        "no session named 'absent' that ae could read.".to_owned(),
+    );
+    refuses(
+        session,
+        "ghost",
+        format!("'ghost' is no seat of '{session}'."),
+    );
+    refuses(
+        session,
+        "lead",
+        "'lead' records no conversation of Claude, so --conversation cannot name one for it."
+            .to_owned(),
+    );
+    let saved = rig.meta();
+    write(
+        &rig.dir.join("meta"),
+        saved
+            .replace(
+                &format!("harness_session.spawned.0={ID}"),
+                "harness_session.spawned.0=pending",
+            )
+            .as_bytes(),
+    );
+    refuses(
+        session,
+        "scout",
+        "'scout' records no conversation of Claude, so --conversation cannot name one for it."
+            .to_owned(),
+    );
+    let work = work_dir(&rig);
+    let gone = canonical_scratch(&rig).join("gone");
+    write(
+        &rig.dir.join("meta"),
+        saved
+            .replace(
+                &format!("work_dir={}", work.display()),
+                &format!("work_dir={}", gone.display()),
+            )
+            .as_bytes(),
+    );
+    refuses(
+        session,
+        "scout",
+        format!(
+            "'{session}' records its working copy at {} but it is gone — restore it, or end the session.",
+            gone.display()
+        ),
+    );
+}
+
+#[test]
+fn conversation_list_stops_at_sixteen_links_and_prints_each_member_of_a_loop_once() {
+    let (rig, _pane) = list_setup("llinks", false);
+    let mut parent = ID.to_owned();
+    let mut expected = String::new();
+    for hop in 1..=17 {
+        let id = format!("55555555-5555-4555-8555-{hop:012}");
+        write(
+            &transcript(&rig, "a", &id),
+            inherited_rows(&id).replace(ID, &parent).as_bytes(),
+        );
+        if hop <= 16 {
+            expected += &list_entry(
+                &rig,
+                &id,
+                COPY_SOURCE,
+                &format!("copy of {parent}, no own turn seen"),
+            );
+        }
+        parent = id;
+    }
+    assert_eq!(
+        list_sheet(&rig),
+        list_head(&rig) + &expected + &list_recorded() + LIST_MOVE + LIST_LAST
+    );
+    let first = "55555555-5555-4555-8555-000000000001";
+    let recorded = inherited_rows(WANTED)
+        .replace(ID, first)
+        .replace(WANTED, ID);
+    write(&transcript(&rig, "a", ID), recorded.as_bytes());
+    assert_eq!(
+        list_sheet(&rig),
+        format!(
+            "{}  {ID}  login {COPY_SOURCE}, copy of {first}, no own turn seen, recorded\n{expected}{LIST_MOVE}{LIST_LAST}",
+            list_head(&rig)
+        )
+    );
 }
