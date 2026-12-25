@@ -398,9 +398,9 @@ pub fn started_marker(dir: &Path, slot: &str) -> PathBuf {
 /// starts: lines of `<conversation id> <launch id>`, one for the seat before
 /// the move and one for its successor. While a line names the seat's recorded
 /// `harness_session.<slot>` and `launch_id.<slot>`, `_run` starts that
-/// conversation exactly or not at all ([`must_resume`]). Nothing removes it,
-/// [`clear_slot`] included: a launch id is minted once, so a line naming no
-/// current launch binds nothing.
+/// conversation exactly or not at all ([`must_resume`]). [`clear_slot`]
+/// keeps it because a line naming no current launch binds nothing. A peer
+/// accepting a fresh conversation can retire its exact line on the stopped role.
 #[must_use]
 pub fn must_resume_marker(dir: &Path, slot: &str) -> PathBuf {
     dir.join(format!("must_resume.{}", launch::safe_slot(slot)))
@@ -442,15 +442,29 @@ fn must_resume(
         Err(_) => return Err(unusable(&format!("longer than {MUST_RESUME_CAP} bytes"))),
     };
     let id = seat.harness_session.as_str();
-    let line = format!("{id} {}", seat.launch_id);
-    if id.is_empty()
-        || !held
-            .split(|byte| *byte == b'\n')
-            .any(|held| held == line.as_bytes())
-    {
+    if !strict_line(&held, seat) {
         return Ok(());
     }
-    let gap = match (mode, probe) {
+    exact_resume(seat, mode, probe).map_err(|gap| {
+        format!(
+            "seat {slot}: ae moved this seat to resume conversation {id}, and {gap} — refusing a \
+             fresh start; the pane stays at its shell. Restore the conversation and relaunch, or \
+             remove {} to start fresh",
+            marker.display()
+        )
+    })
+}
+
+fn strict_line(held: &[u8], seat: &Seat) -> bool {
+    let line = format!("{} {}", seat.harness_session, seat.launch_id);
+    !seat.harness_session.is_empty()
+        && held
+            .split(|byte| *byte == b'\n')
+            .any(|row| row == line.as_bytes())
+}
+
+fn exact_resume(seat: &Seat, mode: Mode, probe: Option<Probe>) -> Result<(), String> {
+    Err(match (mode, probe) {
         // The profile is re-read on every start: one edited to another harness
         // would probe a different store for the same id.
         _ if seat.tool != seat.recorded_tool => format!(
@@ -464,13 +478,62 @@ fn must_resume(
         (Mode::Resume, Some(Probe::Unprobed)) => "ae cannot probe its store".to_owned(),
         (Mode::Resume, Some(Probe::Unreadable)) => "its store cannot be read".to_owned(),
         (Mode::Resume, Some(Probe::NoId) | None) => "it has no usable id".to_owned(),
-    };
-    Err(format!(
-        "seat {slot}: ae moved this seat to resume conversation {id}, and {gap} — refusing a \
-         fresh start; the pane stays at its shell. Restore the conversation and relaunch, or \
-         remove {} to start fresh",
-        marker.display()
-    ))
+    })
+}
+
+/// The conversation after settlement, and the one strict line the restart
+/// can retire if the caller explicitly accepted a fresh conversation.
+pub(crate) struct RestartPlan {
+    pub(crate) conversation: String,
+    pub(crate) gap: Option<String>,
+    pub(crate) strict: Option<(String, String)>,
+}
+
+/// Read-only checks in the seat's working directory, never the caller's.
+/// Accepting a new conversation waives only the exact resume requirement.
+pub(crate) fn prepare_restart(dir: &Path) -> Result<RestartPlan, String> {
+    let slot = "main";
+    let mut seat = read_seat(dir, slot, None)?;
+    let mode = launch_mode(dir, slot);
+    let (_, identity) = launch_store(slot, &seat)?;
+    let probe = (mode == Mode::Resume).then(|| {
+        probe_in(
+            seat.tool,
+            &seat.harness_session,
+            &identity.effective,
+            Some(Path::new(&seat.work_dir)),
+        )
+    });
+    let exact = matches!(probe, Some(Probe::Found | Probe::Unprobed));
+    effort_on_resume(dir, slot, &mut seat, exact)?;
+    peel_env(crate::words::split_words(
+        seat.command.as_str(),
+        &env_lookup,
+    )?)?;
+    let held = crate::refresh_facts::strict_record(dir, slot)?;
+    Ok(RestartPlan {
+        gap: exact_resume(&seat, mode, probe).err(),
+        strict: strict_line(&held, &seat).then(|| (seat.harness_session.clone(), seat.launch_id)),
+        conversation: seat.harness_session,
+    })
+}
+
+/// Called only under the start's lifecycle lock on a proven stopped role.
+/// Recheck both identities under the lock that also protects a copy's line.
+pub(crate) fn retire_strict(dir: &Path, (id, launch): &(String, String)) -> Result<(), String> {
+    use crate::{meta, refresh_facts};
+    let _held = meta::lock(dir).map_err(|why| why.to_string())?;
+    let bytes = meta::read_bytes(dir).map_err(|why| why.to_string())?;
+    let held = refresh_facts::strict_record(dir, "main")?;
+    let kept = refresh_facts::without_line(&held, &format!("{id} {launch}"));
+    if kept == held
+        || meta::sole_value(&bytes, "harness_session.main") != Some(id.as_bytes())
+        || meta::sole_value(&bytes, "launch_id.main") != Some(launch.as_bytes())
+    {
+        return Err("the accepted strict resume record changed".to_owned());
+    }
+    meta::publish_beside(dir, &must_resume_marker(dir, "main"), &kept)
+        .map_err(|why| format!("ae could not retire the strict resume record ({why})"))
 }
 
 /// When any seat here last BECAME its tool, epoch seconds.
@@ -942,18 +1005,7 @@ fn build_with_snapshot(
     let ctx = texts.context;
     let rendered = instructions_fingerprint(&ctx);
     let reference = spawn_reference(dir, slot, &seat);
-    let current = crate::launch_cmd::config_home_resolution(&seat.command, seat.tool, &env_lookup);
-    let canonical_current = canonical_config_home(&current.home);
-    let canonical_base = canonical_config_home(&current.base);
-    let identity = config_home_identity(
-        slot,
-        &seat.config_home,
-        &seat.config_home_base,
-        current.explicit,
-        canonical_current,
-        canonical_base,
-    )?;
-    prove_implicit_store(slot, seat.tool, &identity)?;
+    let (current, identity) = launch_store(slot, &seat)?;
     let config_home_notice = config_home_notice(slot, &seat, mode, &identity);
     // ONE probe: the compose, the effort decision and the journaled choice
     // must agree on whether the recorded conversation is the one this launch keeps.
@@ -2257,6 +2309,25 @@ struct ConfigHomeIdentity {
     recorded_base: crate::meta::RecordedConfigHomeBase,
     new_row: Option<String>,
     new_base_row: Option<String>,
+}
+
+fn launch_store(
+    slot: &str,
+    seat: &Seat,
+) -> Result<(crate::launch_cmd::ConfigHomeResolution, ConfigHomeIdentity), String> {
+    let current = crate::launch_cmd::config_home_resolution(&seat.command, seat.tool, &env_lookup);
+    let canonical_current = canonical_config_home(&current.home);
+    let canonical_base = canonical_config_home(&current.base);
+    let identity = config_home_identity(
+        slot,
+        &seat.config_home,
+        &seat.config_home_base,
+        current.explicit,
+        canonical_current,
+        canonical_base,
+    )?;
+    prove_implicit_store(slot, seat.tool, &identity)?;
+    Ok((current, identity))
 }
 
 /// What a resume says when the config home the profile now names is not the
