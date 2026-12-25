@@ -17,6 +17,7 @@ use std::borrow::Cow;
 use crate::event_text::terminal_cells;
 use crate::sgr::{Fg, Segment};
 use crate::tool::{IdentitySpec, InputModel, PersistentFooter, RefreshReads, ToolKind};
+use crate::watchdog;
 
 /// What the current, positively recognized harness frame says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -304,6 +305,108 @@ pub struct FrameReading {
 #[must_use]
 pub fn classify(capture: &str, tool: ToolKind) -> HarnessState {
     read_frame(capture, tool).map_or(HarnessState::Unknown, |frame| frame.state)
+}
+
+/// A notice in the transcript can outlive the limit. Require the current
+/// Codex row or the tool's own proof that the limit still stands.
+pub(crate) fn standing_limit(capture: &str, agent_bin: &str) -> bool {
+    let tool = ToolKind::from_binary_name(agent_bin);
+    if tool.refresh_reads() == RefreshReads::StatusLine {
+        // The live terminal status sits between the latest turn and the box.
+        // Omit just that row when asking which turn is current.
+        let without_status = background_work(capture, tool).and_then(|cell| {
+            let prompt = codex_prompt_line(capture)?;
+            let mut rows: Vec<_> = capture.lines().collect();
+            let at = rows
+                .get(..prompt)?
+                .iter()
+                .rposition(|row| row.trim_start().starts_with(&cell))?;
+            rows.remove(at);
+            Some(rows.join("\n"))
+        });
+        let frame = without_status.as_deref().unwrap_or(capture);
+        let Some(current) = read_frame(frame, tool).and_then(|frame| frame.current) else {
+            return false;
+        };
+        return watchdog::limit_rows(capture, agent_bin).is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row.trim().replace('\u{a0}', " ") == current)
+        });
+    }
+    watchdog::limit_menu_idle(capture, agent_bin)
+        || watchdog::limit_footer_idle(capture, agent_bin)
+        || watchdog::limit_standing(capture, agent_bin) == watchdog::LimitStanding::Stands
+}
+
+/// A queued message or draft can hide the empty prompt that the ordinary
+/// frame reader needs. Only the tool's own rows outside the box count.
+pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
+    let tool = ToolKind::from_binary_name(agent_bin);
+    if classify(capture, tool).is_busy() {
+        return true;
+    }
+    match tool.refresh_reads() {
+        RefreshReads::ModeRow => {
+            let rows = claude_rows(capture);
+            // A wrapped draft can quote a rule and a mode row. Only the
+            // rows below the last rule belong to the footer.
+            let Some(lower) = rows.iter().rposition(|row| {
+                claude_border(row.trim()) || claude_scroll_border(row.trim(), '↓')
+            }) else {
+                return false;
+            };
+            let Some(upper) = rows[..lower].iter().rposition(|row| {
+                claude_border(row.trim_end()) || claude_scroll_border(row.trim_end(), '↑')
+            }) else {
+                return false;
+            };
+            if !rows[upper + 1].starts_with('❯')
+                && !claude_scroll_border(rows[upper].trim_end(), '↑')
+            {
+                return false;
+            }
+            rows[lower + 1..].iter().any(|row| {
+                row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt")
+            })
+        }
+        RefreshReads::StatusLine => {
+            let Some(prompt) = codex_prompt_line(capture) else {
+                return false;
+            };
+            let rows: Vec<_> = capture.lines().map(str::to_owned).collect();
+            let Some(input) = rows.get(prompt) else {
+                return false;
+            };
+            let lower = ruled_end(&rows, prompt);
+            // A matched pair of rules puts the upper one just before the prompt.
+            let top = prompt - usize::from(lower.is_some());
+            // Read past queued previews and status details as for an empty
+            // box. A clipped Working row directly over the box also counts.
+            let over = &rows[..top];
+            let working = codex_ruled_turn(over, None).is_some_and(|frame| frame.state.is_busy())
+                || over
+                    .iter()
+                    .rfind(|row| !row.trim().is_empty())
+                    .is_some_and(|row| row.starts_with("• Working ("));
+            if !working {
+                return false;
+            }
+            if has_human_draft(capture, tool) {
+                return true;
+            }
+            // The model footer can be clipped at the lower rule or replaced
+            // by a queue hint on older Codex. A dialog choice alone is no box.
+            input.trim() != "›"
+                && match lower {
+                    Some(end) => rows[end + 1..].iter().all(|row| row.trim().is_empty()),
+                    None => rows[prompt + 1..]
+                        .iter()
+                        .rfind(|row| !row.trim().is_empty())
+                        .is_some_and(|row| row.trim_start().starts_with("tab to queue message")),
+                }
+        }
+        RefreshReads::None => false,
+    }
 }
 
 /// The marker the tool itself draws while background work of the seat runs, as
