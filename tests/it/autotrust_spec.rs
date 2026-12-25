@@ -5113,3 +5113,29 @@ fn consent2354_held_orchestrator_tells_each_reachable_lead_and_the_owner_channel
     );
     assert!(rig.wire().is_empty());
 }
+
+#[test]
+fn copytitle_a_titled_question_latches_once_and_notifies_without_input() {
+    for (tag, frame) in [
+        (
+            "ctnotice1",
+            include_str!("../fixtures/claude-copy-session/copytitle-org-cut-80-first-copy.txt"),
+        ),
+        (
+            "ctnotice2",
+            include_str!("../fixtures/claude-copy-session/copytitle-org-short-120-second.txt"),
+        ),
+    ] {
+        let mut rig = Rig::new(tag, "claude", "normal");
+        rig.repaint(frame);
+        let (lead, orchestrator, _) = consent_notice_recipients(&rig);
+        rig.start_stepped();
+        rig.wait_five_cycles();
+        assert_eq!(rig.count("human-prompt"), 1, "{tag}");
+        assert_eq!(rig.count("account-consent-notice"), 1, "{tag}");
+        assert_eq!(consent_notice_count(&lead), 1);
+        assert_eq!(consent_notice_count(&orchestrator), 1);
+        assert!(rig.wire().is_empty());
+        consent_overviews(&rig, true);
+    }
+}

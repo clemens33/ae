@@ -7212,6 +7212,141 @@ mod tests {
     }
 
     #[test]
+    fn copytitle_a_title_cannot_supply_a_missing_proof_or_revive_a_transcript() {
+        let first =
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-copy.txt");
+        let back =
+            include_str!("../../tests/fixtures/claude-copy-session/claude-2.1.358-80col-back.txt");
+        let rule = "─".repeat(80);
+        let title = format!("{} Example ─", "─".repeat(70));
+        for frame in [first, back] {
+            let frame = frame.trim_end();
+            for tail in [
+                format!("─{title}"),
+                title.chars().skip(1).collect(),
+                format!("{title}\n{title}"),
+                format!("{title}\n❯"),
+                format!("transcript\n{title}"),
+                format!("\n{title}"),
+                format!("{} Example x", "─".repeat(70)),
+                format!("{}   ─", "─".repeat(76)),
+                format!("─── ↑{} Example ─", "─".repeat(65)),
+                format!("─── ↓{} Example ─", "─".repeat(65)),
+                format!("\n{title}\n  ⏵⏵ bypass permissions on"),
+                format!("─{} Example ─\n  status", "─".repeat(69)),
+                rule.clone(),
+            ] {
+                let capture = format!("{frame}\n{tail}\n\n");
+                assert!(claude(&capture).is_none(), "{capture}");
+                assert!(
+                    super::account_form(&capture, "claude").is_none(),
+                    "{capture}"
+                );
+                assert!(
+                    super::copy_confirm(&capture, "claude").is_none(),
+                    "{capture}"
+                );
+            }
+            // A rule of the right width elsewhere in the transcript is no witness.
+            let wrong = frame.replacen(&rule, &"─".repeat(81), 1);
+            let capture = format!("{rule}\n{wrong}\n{title}");
+            assert!(claude(&capture).is_none(), "{capture}");
+            assert!(
+                super::account_form(&capture, "claude").is_none(),
+                "{capture}"
+            );
+            assert!(
+                super::copy_confirm(&capture, "claude").is_none(),
+                "{capture}"
+            );
+        }
+    }
+
+    #[test]
+    fn copytitle_a_name_is_never_an_instruction_or_a_question() {
+        let first = include_str!(
+            "../../tests/fixtures/claude-copy-session/copytitle-org-cut-80-first-copy.txt"
+        );
+        let back = include_str!(
+            "../../tests/fixtures/claude-copy-session/copytitle-org-short-120-second.txt"
+        );
+        for (frame, hint) in [
+            (first, "enter to confirm · esc to exit"),
+            (back, "enter to confirm · esc to cancel"),
+        ] {
+            let (body, _) = frame.trim_end().rsplit_once('\n').unwrap_or_default();
+            let (without_hint, _) = body.rsplit_once('\n').unwrap_or_default();
+            let width = body.lines().next().unwrap_or_default().chars().count();
+            for label in [hint, "❯ Copy to test", "❯ Continue"] {
+                let rule = format!(
+                    "{} {label} ─",
+                    "─".repeat(width - label.chars().count() - 3)
+                );
+                let capture = format!("{without_hint}\n{rule}");
+                assert!(claude(&capture).is_none(), "{capture}");
+                assert!(super::account_form(&capture, "claude").is_none());
+                assert!(super::copy_confirm(&capture, "claude").is_none());
+            }
+            let cap = frame.replacen(&"─".repeat(width), &"▔".repeat(width), 1);
+            assert!(claude(&cap).is_none(), "{cap}");
+            assert!(super::account_form(&cap, "claude").is_none());
+            assert!(super::copy_confirm(&cap, "claude").is_none());
+        }
+    }
+
+    #[test]
+    fn copytitle_a_title_belongs_to_the_dialog_only_as_its_last_row() {
+        for (first, back) in [
+            (
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/copytitle-org-cut-80-first-copy.txt"
+                ),
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/copytitle-org-cut-80-second.txt"
+                ),
+            ),
+            (
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/copytitle-org-short-120-first-copy.txt"
+                ),
+                include_str!(
+                    "../../tests/fixtures/claude-copy-session/copytitle-org-short-120-second.txt"
+                ),
+            ),
+        ] {
+            for frame in [first, back] {
+                let Some(prompt) = claude(frame) else {
+                    panic!("{frame}")
+                };
+                assert_eq!(prompt.kind, super::DialogKind::AccountSession);
+                assert!(!prompt.question.contains("@example.com"));
+                assert!(!prompt.question.contains("copytest"));
+                assert!(prompt.trust.is_none() && !prompt.dismiss);
+            }
+            let Some(form) = super::account_form(first, "claude") else {
+                panic!("{first}")
+            };
+            let Some(confirm) = super::copy_confirm(back, "claude") else {
+                panic!("{back}")
+            };
+            assert_eq!(form.selected, 2);
+            assert_eq!(confirm.selected, 1);
+            assert_eq!(form.login, confirm.login);
+            for frame in [first, back] {
+                let (bare, _) = frame.trim_end().rsplit_once('\n').unwrap_or_default();
+                if let Some(plain) = super::account_form(bare, "claude") {
+                    assert_eq!(plain.body, form.body);
+                } else {
+                    assert!(
+                        super::copy_confirm(bare, "claude")
+                            .is_some_and(|plain| plain.body == confirm.body)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn orgform_the_second_question_binds_the_login_and_only_the_marker_may_move() {
         for (first, back, yes) in [
             (

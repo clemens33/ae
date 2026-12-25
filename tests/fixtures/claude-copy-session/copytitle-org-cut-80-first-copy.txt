@@ -1,0 +1,16 @@
+────────────────────────────────────────────────────────────────────────────────
+  This session belongs to another organization
+
+  Started as    otherxxxxxxxxxxxxxxxx@example.com
+  Logged in as  otherxxxxxxxxxxxxxxxx@example.com (Exampleorganizationna Corp)
+
+    Exit Claude Code
+    Change login
+  ❯ Copy to otherxxxxxxxxxxxxxxxx@example.com (Exampleorganizationna Corp) and
+    continue
+    Continue, and don't ask again for otherxxxxxxxxxxxxxxxx@example.com →
+    otherxxxxxxxxxxxxxxxx@example.com (Exampleorganizationna Corp)
+
+
+  enter to confirm · esc to exit
+ a long title of a throw away test conversation that is cut at the right end … ─

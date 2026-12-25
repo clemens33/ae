@@ -63,3 +63,14 @@ wraps before Firm. Both directory and branch labels now read sample.
 
 The 80-column ready fixture has fewer blank rows above the composer than the
 live pane. Its height is not a measurement.
+
+### Account questions with a conversation title (copytitle)
+
+Claude Code 2.1.358, 25 December 2026. The masked organization captures
+start at the dialog rule and stop at the title, omitting trailing blank rows.
+At 80 columns the title is cut. At 120 it fits. The first selection here is
+Copy. The second question starts on Go Back and one Up selects Continue.
+The account login drew a ▔ rule without a title. The account cases with a
+─ rule and a title are synthetic, using a measured title of the same width.
+The ready composer with a colour reset is a replay of the style transition
+on the measured plain composer, with a synthetic title and status.

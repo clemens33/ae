@@ -3505,3 +3505,132 @@ fn forkid_a_changed_launch_after_publication_keeps_the_copy_and_fails_the_answer
     );
     assert!(!log.contains(r#""action":"account-copy""#), "{log}");
 }
+
+// Move 3: the coloured upper rule resets to the default foreground at the
+// composer. Exercise tmux -e itself, including the reset before the glyph.
+#[test]
+fn copytitle_a_coloured_ready_pane_reports_the_copy_that_it_opened() {
+    let rig = Rig::new("colourcopy");
+    let pane = dead_seat(&rig);
+    let receipt = fork_dialog(&rig, "move");
+    let ready = READY_ACCOUNT
+        .replace(" ready (Branch) ─\n❯", " ready (Branch) ─\n\x1b[39m❯")
+        .replace("──── ready (Branch)", "\x1b[38;5;244m──── ready (Branch)");
+    write(&rig.scratch.join("consent-idle"), ready.as_bytes());
+    let result = reseat(&rig, "fake-claude-b");
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert_authorized_copy(
+        &rig,
+        (&pane, "spawned.0", "scout", ID),
+        &receipt,
+        b"\r\x1b[A\r",
+        None,
+    );
+    assert_fork_recorded(&rig, &rig.meta_row("launch_id.spawned.0"));
+    let (ok, frame) = rig.tmux(&["capture-pane", "-e", "-p", "-t", &pane]);
+    assert!(
+        ok && frame
+            .lines()
+            .any(|row| row.starts_with('\x1b') && row.contains("m❯")),
+        "{frame:?}"
+    );
+    let proof = format!(
+        "carried, goes on as its copy {FORK_CHILD}, conversation copied ({COPY_SOURCE} -> {COPY_TARGET})"
+    );
+    assert!(
+        result.1.lines().any(|line| line.ends_with(&proof)),
+        "{result:?}"
+    );
+    assert!(!result.1.contains("could not check"), "{result:?}");
+}
+
+// Claude Code 2.1.358. The organization rows are masked captures. The account
+// with this login showed a flat cap, so its titled variant is a shape test.
+fn copytitle_account(frame: &str, question: &str) -> String {
+    let title = question.trim_end().lines().next_back().unwrap_or_default();
+    let body = frame.trim_end().replace('▔', "─");
+    format!("{body}\n{title}\n")
+}
+
+#[test]
+fn copytitle_both_questions_with_their_own_title_are_answered_in_both_forms() {
+    for (tag, first, back, yes, idle) in [
+        (
+            "ctcut",
+            include_str!("../fixtures/claude-copy-session/copytitle-org-cut-80-first-copy.txt"),
+            include_str!("../fixtures/claude-copy-session/copytitle-org-cut-80-second.txt"),
+            include_str!(
+                "../fixtures/claude-copy-session/copytitle-org-cut-80-second-continue.txt"
+            ),
+            READY_ORG,
+        ),
+        (
+            "ctshort",
+            include_str!("../fixtures/claude-copy-session/copytitle-org-short-120-first-copy.txt"),
+            include_str!("../fixtures/claude-copy-session/copytitle-org-short-120-second.txt"),
+            include_str!(
+                "../fixtures/claude-copy-session/copytitle-org-short-120-second-continue.txt"
+            ),
+            READY_ORG,
+        ),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        let receipt = orgform_resume(&rig, first, back, yes, idle);
+        let result = reseat(&rig, "fake-claude-b");
+        assert_eq!(result.0, Some(0), "{tag}: {result:?}");
+        assert_authorized_copy(
+            &rig,
+            (&pane, "spawned.0", "scout", ID),
+            &receipt,
+            b"\r\x1b[A\r",
+            None,
+        );
+    }
+    let rig = Rig::new("ctacct");
+    let pane = dead_seat(&rig);
+    let titled = |frame| {
+        copytitle_account(
+            frame,
+            include_str!("../fixtures/claude-copy-session/copytitle-org-short-120-first-copy.txt"),
+        )
+    };
+    let receipt = orgform_resume(
+        &rig,
+        &titled(SECOND_ACCOUNT),
+        &titled(BACK_ACCOUNT),
+        &titled(CONTINUE_ACCOUNT),
+        READY_ACCOUNT,
+    );
+    let result = reseat(&rig, "fake-claude-b");
+    assert_eq!(result.0, Some(0), "{result:?}");
+    assert_authorized_copy(
+        &rig,
+        (&pane, "spawned.0", "scout", ID),
+        &receipt,
+        b"\r\x1b[A\r",
+        None,
+    );
+}
+
+#[test]
+fn copytitle_without_authority_each_titled_question_holds_with_no_input() {
+    for (tag, frame) in [
+        (
+            "ctfirst",
+            include_str!("../fixtures/claude-copy-session/copytitle-org-cut-80-first-copy.txt"),
+        ),
+        (
+            "ctback",
+            include_str!("../fixtures/claude-copy-session/copytitle-org-short-120-second.txt"),
+        ),
+    ] {
+        let rig = Rig::new(tag);
+        let pane = dead_seat(&rig);
+        let receipt = consent_on_resume_frame(&rig, frame, "normal");
+        let result = reseat(&rig, "fake-claude-b");
+        assert_copy_held(&rig, &pane, &receipt, &result);
+        assert_consent_receipt_empty(&receipt);
+        assert!(!rig.events().contains("account-copy-reserved"));
+    }
+}
