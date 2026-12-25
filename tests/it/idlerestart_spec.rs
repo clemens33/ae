@@ -2779,9 +2779,10 @@ fn a_frozen_turn_that_moved_on_since_the_cycle_is_not_stopped() {
 }
 
 /// The turn changes while the leg waits for the lock, after a first look that saw
-/// the frame of the cycle. Until 180 watched minutes that saves the seat. From then
-/// on it is enough that the seat still works, also when the frame changed before
-/// the first look. A shell beside the turn changes neither.
+/// the frame of the cycle. Until 180 watched minutes that saves the seat, and a
+/// shell beside the turn saves it even when the frame stands still. From then on
+/// it is enough that the seat still works, also when the frame changed before the
+/// first look.
 #[test]
 fn a_turn_that_changes_is_stopped_only_after_three_watched_hours() {
     let works: [(&str, &str, fn(&Rig, u64)); 2] = [
@@ -2795,6 +2796,9 @@ fn a_turn_that_changes_is_stopped_only_after_three_watched_hours() {
         let shown = hash(&rig);
         untouched(&rig, "minute 179", || {
             let seen = [shown.as_str(), state, "10740"];
+            if state == "working-background" {
+                return ends(leg_after(&rig, silent.0, silent.1, seen));
+            }
             between_the_looks(&rig, silent, seen, || {
                 goes_on(&rig, 2);
                 assert_ne!(shown, hash(&rig), "SETUP: another frame");
