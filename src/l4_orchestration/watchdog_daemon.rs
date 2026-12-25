@@ -3139,9 +3139,6 @@ impl Cycle<'_> {
             let identity = quiet_hash(&format!("{slot}\n{agent}"));
             let carried = entry_mut(&mut carry.panes, &pane.pane_id);
             restore_idle(carried, &pane.observed, identity);
-            if capture_ok && throttle == Some(Throttle::LimitReached) {
-                self.clear_moved_limit(carried, &events, &slot, agent);
-            }
             let launch = launch_id_for(&self.launch_ids, &slot);
             let (done_progress, done_proof) = crate::watchdog::done_progress_proof(
                 &events,
@@ -3299,7 +3296,7 @@ impl Cycle<'_> {
                 frozen.as_ref().filter(|_| decayed),
                 capture_at,
             );
-            let seen = Observation {
+            let mut seen = Observation {
                 now_epoch: now,
                 hash,
                 harness,
@@ -3387,15 +3384,22 @@ impl Cycle<'_> {
                         .then_some(crate::autoreseat::Trigger::Return)
                     })
                 },
-                // Forecast once, at the limit's first sight: the Notify that
-                // carries it is booked only then.
-                // A seat left to its reset's wake is never promised a move.
-                auto_deadline: (throttle == Some(Throttle::LimitReached)
-                    && carried.limit_since.is_none())
-                .then(|| self.auto_deadline(&carry.quota, &events, (&slot, agent), now))
-                .flatten()
-                .map(|line| waiting_forecast(agent, limit_reset, now).unwrap_or(line)),
+                auto_deadline: None,
             };
+            // The quoted row can sit above a live menu on the same frame.
+            let drawn = capture_ok && throttle == Some(Throttle::LimitReached);
+            let menu = drawn
+                && crate::watchdog::menu_notice(&capture, agent_bin.as_deref().unwrap_or_default())
+                    .is_some();
+            if drawn {
+                self.clear_moved_limit(carried, &seen, menu, &events, &slot, agent);
+                // Forecast only at first sight, after accounting for a redraw.
+                if carried.limit_since.is_none() {
+                    seen.auto_deadline = self
+                        .auto_deadline(&carry.quota, &events, (&slot, agent), now)
+                        .map(|line| waiting_forecast(agent, limit_reset, now).unwrap_or(line));
+                }
+            }
             let mut watch = logins
                 .iter()
                 .position(|(held, _)| *held == slot)
@@ -3433,7 +3437,6 @@ impl Cycle<'_> {
             );
             // This cycle's run outlives any reset accounting made of the rest.
             booked.next.frozen = frozen;
-            // The quoted row can sit above a live menu on the same frame.
             if booked.effects.iter().any(|effect| {
                 matches!(
                     effect,
@@ -3443,11 +3446,7 @@ impl Cycle<'_> {
                     }
                 )
             }) {
-                booked.next.limit_menu = crate::watchdog::menu_notice(
-                    &capture,
-                    agent_bin.as_deref().unwrap_or_default(),
-                )
-                .is_some();
+                booked.next.limit_menu = menu;
             }
             if seen.sweep.is_some()
                 && let Some(owed) = continuation.take()
