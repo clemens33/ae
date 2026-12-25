@@ -30,13 +30,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-const ROLE: &str = "orchestrator";
+pub(super) const ROLE: &str = "orchestrator";
 const WHY: &str = "the seat hangs at an unknown dialog";
 const OTHER_WHY: &str = "no answer to three deliveries";
 /// A conversation that ae never recorded.
 const ELSEWHERE: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 /// A question of the vendor, as the real tool draws it at a start.
-const QUESTION: &str =
+pub(super) const QUESTION: &str =
     include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-team-80x24.txt");
 /// A running turn of Claude and of Codex, and an idle Claude with a shell in the
 /// background, as the real tools draw them. [`turning`] lets the turns go on.
@@ -53,14 +53,15 @@ const SHELL_ROW: &str = "bypass permissions on · 1 shell · ↓ to manage";
 const DAMAGED: &str = "{\"ts\":\"damaged";
 
 /// A start that is old enough for a peer restart, with a wide margin.
-const OLD: i64 = 600;
+pub(super) const OLD: i64 = 600;
 /// Just over the three minutes that a young start or an unfinished claim blocks.
 const EXPIRED: i64 = 185;
 /// A time this close to now was written by the running test.
 const NEAR: u64 = 300;
 
 /// The seat without a conversation: a shell that only stays in its pane.
-const RAW: &str = r#""/bin/sh -c 'printf "> "; stty raw -echo; exec cat -u >/dev/null'""#;
+pub(super) const RAW: &str =
+    r#""/bin/sh -c 'printf "> "; stty raw -echo; exec cat -u >/dev/null'""#;
 
 const SHIM: &str = r##"#!/usr/bin/perl
 use strict;
@@ -269,11 +270,11 @@ while (1) {
 "#;
 
 /// The fixture's shim directory.
-fn shim(rig: &Rig) -> PathBuf {
+pub(super) fn shim(rig: &Rig) -> PathBuf {
     rig.root.join("shim")
 }
 
-fn arm(rig: &Rig, point: &str) {
+pub(super) fn arm(rig: &Rig, point: &str) {
     fs::write(shim(rig).join(point), "").expect("arm the tmux shim");
 }
 
@@ -292,7 +293,7 @@ fn command(rig: &Rig, pane: Option<&str>, args: &[&str]) -> Runner {
 
 /// `cmd` in the fixture's own state, on its tmux server and behind its shim, as
 /// typed in `pane`.
-fn private(mut cmd: Runner, rig: &Rig, pane: Option<&str>) -> Runner {
+pub(super) fn private(mut cmd: Runner, rig: &Rig, pane: Option<&str>) -> Runner {
     let inherited = cmd
         .get_envs()
         .find(|(name, _)| *name == "PATH")
@@ -322,7 +323,7 @@ fn private(mut cmd: Runner, rig: &Rig, pane: Option<&str>) -> Runner {
     cmd
 }
 
-fn said(output: &Output) -> Out {
+pub(super) fn said(output: &Output) -> Out {
     (
         output.status.code(),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -330,7 +331,7 @@ fn said(output: &Output) -> Out {
     )
 }
 
-fn run(rig: &Rig, pane: Option<&str>, args: &[&str]) -> Out {
+pub(super) fn run(rig: &Rig, pane: Option<&str>, args: &[&str]) -> Out {
     let child = command(rig, pane, args).spawn().expect("private ae");
     said(&child.wait_with_output().expect("private ae output"))
 }
@@ -340,13 +341,13 @@ fn restart_words<'a>(tail: &[&'a str]) -> Vec<&'a str> {
     [&[ROLE, "--restart"][..], tail].concat()
 }
 
-fn restart(rig: &Rig, pane: &str, why: &str) -> Out {
+pub(super) fn restart(rig: &Rig, pane: &str, why: &str) -> Out {
     run(rig, Some(pane), &restart_words(&["--reason", why]))
 }
 
 /// A running orchestrator on the tool `profile`, beside an ordinary session
 /// whose lead pair, worker and spawned seat are all recorded.
-fn started(rig: Rig, profile: &str) -> Rig {
+pub(super) fn started(rig: Rig, profile: &str) -> Rig {
     let real = std::env::var_os("PATH")
         .and_then(|path| {
             std::env::split_paths(&path)
@@ -398,7 +399,7 @@ fn started(rig: Rig, profile: &str) -> Rig {
 
 /// An idle orchestrator whose conversation ae knows, so nothing but the reason is
 /// needed to restart it.
-fn plain(tag: &str) -> Rig {
+pub(super) fn plain(tag: &str) -> Rig {
     conversation(tag).0
 }
 
@@ -433,25 +434,25 @@ fn work_dir(rig: &Rig) -> PathBuf {
     rig.root.join("work")
 }
 
-fn role_dir(rig: &Rig) -> PathBuf {
+pub(super) fn role_dir(rig: &Rig) -> PathBuf {
     rig.root.join("sessions").join(ROLE)
 }
 
-fn row(rig: &Rig, key: &str) -> String {
+pub(super) fn row(rig: &Rig, key: &str) -> String {
     let bytes = fs::read(role_dir(rig).join("meta")).expect("role meta");
     let value = ae::meta::first_value(&bytes, key).unwrap_or_default();
     String::from_utf8_lossy(value).into_owned()
 }
 
 /// The tmux id of the running orchestrator: a new start has a new one.
-fn live(rig: &Rig) -> Option<String> {
+pub(super) fn live(rig: &Rig) -> Option<String> {
     rig.tmux(&["list-sessions", "-F", "#{session_name}|#{session_id}"])
         .lines()
         .filter_map(|line| line.split_once('|'))
         .find_map(|(name, id)| (name == ROLE).then(|| id.to_owned()))
 }
 
-fn role_pane(rig: &Rig) -> String {
+pub(super) fn role_pane(rig: &Rig) -> String {
     let target = format!("={ROLE}:");
     let read = ["display-message", "-p", "-t", &target, "#{@ae_main_pane}"];
     let pane = rig.tmux(&read).trim().to_owned();
@@ -461,7 +462,7 @@ fn role_pane(rig: &Rig) -> String {
 
 /// The rows of `action`. Each row must be readable, apart from the damaged ones
 /// that a test wrote itself.
-fn rows(rig: &Rig, action: &str) -> Vec<Event> {
+pub(super) fn rows(rig: &Rig, action: &str) -> Vec<Event> {
     fs::read_to_string(journal(rig))
         .unwrap_or_default()
         .lines()
@@ -471,11 +472,11 @@ fn rows(rig: &Rig, action: &str) -> Vec<Event> {
         .collect()
 }
 
-fn journal(rig: &Rig) -> PathBuf {
+pub(super) fn journal(rig: &Rig) -> PathBuf {
     role_dir(rig).join("events.jsonl")
 }
 
-fn summary(event: &Event) -> &str {
+pub(super) fn summary(event: &Event) -> &str {
     event.summary.as_deref().unwrap_or_default()
 }
 
@@ -492,14 +493,14 @@ fn notices(rig: &Rig) -> Vec<String> {
 /// What a refusal must leave alone: the running start, and the counts of its
 /// starts, of its ordered stops and of the owner's notices.
 #[derive(Debug, PartialEq, Eq)]
-struct Facts {
-    live: Option<String>,
-    starts: usize,
-    stops: usize,
+pub(super) struct Facts {
+    pub(super) live: Option<String>,
+    pub(super) starts: usize,
+    pub(super) stops: usize,
     notices: usize,
 }
 
-fn facts(rig: &Rig) -> Facts {
+pub(super) fn facts(rig: &Rig) -> Facts {
     Facts {
         live: live(rig),
         starts: rows(rig, "session-start").len(),
@@ -508,7 +509,7 @@ fn facts(rig: &Rig) -> Facts {
     }
 }
 
-fn stop_role(rig: &Rig) {
+pub(super) fn stop_role(rig: &Rig) {
     let out = run(rig, None, &["stop", ROLE]);
     assert_eq!(out.0, Some(0), "SETUP: the role stops: {}", words(&out));
     assert!(live(rig).is_none(), "SETUP: the role is stopped");
@@ -626,7 +627,7 @@ fn age_file(path: &Path, secs: i64, server: i64) {
 
 /// Everything ae wrote in the last minutes was written `secs` earlier, such as
 /// a claim, a journal row or a start time. The tmux session keeps its age.
-fn age_files(rig: &Rig, secs: i64) {
+pub(super) fn age_files(rig: &Rig, secs: i64) {
     let server = server_start(rig);
     for path in files(rig, &rig.root) {
         age_file(&path, secs, server);
@@ -649,7 +650,7 @@ fn age_tmux(rig: &Rig, secs: i64) {
 }
 
 /// The running orchestrator started `secs` earlier, for tmux and in ae's files.
-fn age_start(rig: &Rig, secs: i64) {
+pub(super) fn age_start(rig: &Rig, secs: i64) {
     age_tmux(rig, secs);
     age_files(rig, secs);
 }
@@ -1114,7 +1115,7 @@ impl Drop for Stalled {
     }
 }
 
-fn signal(name: &str, pid: &str) -> bool {
+pub(super) fn signal(name: &str, pid: &str) -> bool {
     !pid.is_empty()
         && helper_by_name("kill")
             .args([name, pid])
@@ -1136,7 +1137,7 @@ fn claimed(rig: &Rig, before: &[PathBuf]) -> bool {
 }
 
 /// Hold the lock behind which ae stops and starts the orchestrator.
-fn hold_lifecycle(rig: &Rig) -> fs::File {
+pub(super) fn hold_lifecycle(rig: &Rig) -> fs::File {
     let lock = fs::File::options()
         .append(true)
         .create(true)
@@ -1380,7 +1381,7 @@ fn install_claude(tool: &Path) {
 }
 
 /// A running orchestrator with a recorded conversation, and that id.
-fn conversation(tag: &str) -> (Rig, String) {
+pub(super) fn conversation(tag: &str) -> (Rig, String) {
     let rig = Rig::new(tag);
     let root = rig.root.clone();
     let (tool, script) = (root.join("bin/claude"), root.join("bin/claude.pl"));
@@ -1410,7 +1411,7 @@ fn conversation(tag: &str) -> (Rig, String) {
 }
 
 /// Which conversation each start of the fake Claude opened, in order.
-fn opened(rig: &Rig) -> Vec<String> {
+pub(super) fn opened(rig: &Rig) -> Vec<String> {
     fs::read_to_string(rig.root.join("opened"))
         .unwrap_or_default()
         .lines()
@@ -1423,14 +1424,14 @@ fn accept_new_conversation(rig: &Rig) -> Out {
     run(rig, Some(&rig.tool.pane), &tail)
 }
 
-fn tool_pid(rig: &Rig) -> String {
+pub(super) fn tool_pid(rig: &Rig) -> String {
     fs::read_to_string(rig.root.join("tool-pid")).expect("the pid of the fake Claude")
 }
 
 /// The tool lives in the pane that ae recorded: tmux itself names the program in
 /// front there. It is the tool's start number `count`, and its log says how that
 /// start opened, which is returned.
-fn tool_lives(rig: &Rig, count: usize, why: &str) -> String {
+pub(super) fn tool_lives(rig: &Rig, count: usize, why: &str) -> String {
     let pane = row(rig, "main_pane");
     let front = "#{session_name}|#{pane_current_command}";
     let read = rig.tmux(&["display-message", "-p", "-t", &pane, front]);
@@ -2432,7 +2433,7 @@ fn has_open(pid: u32, path: &Path) -> bool {
 
 /// `child` waits at the lifecycle lock, which another process holds: it keeps the
 /// lock file open, in five looks in a row.
-fn waits_at_the_lock(rig: &Rig, child: &mut OwnedChild) {
+pub(super) fn waits_at_the_lock(rig: &Rig, child: &mut OwnedChild) {
     let lock = fs::canonicalize(rig.root.join("sessions/.lifecycle.orchestrator.lock"))
         .expect("the lifecycle lock");
     let until = Instant::now() + Duration::from_secs(10);

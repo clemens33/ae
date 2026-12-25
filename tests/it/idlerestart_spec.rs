@@ -1,0 +1,1372 @@
+//! Frozen acceptance of the orchestrator watch: the watchdog of any other session
+//! asks a silent orchestrator for a sign of life and restarts it when it stays
+//! silent, stands blocked, lost its tool or crashed.
+//!
+//! The first half judges the pure decision minute by minute over journal rows in
+//! the shapes ae writes. The second half runs the public binary on a private tmux
+//! server with the fixture of the peer restart, whose shim and file ages stand in
+//! for the hours; neither supplies a verdict.
+
+#![allow(
+    clippy::disallowed_methods,
+    clippy::expect_used,
+    reason = "acceptance owns its private state, shell and tmux effects"
+)]
+
+use super::app_writer_spec::Rig;
+use super::cli::{OwnedChild, ae};
+use super::peerrestart_spec::{
+    OLD, QUESTION, RAW, ROLE, age_files, age_start, arm, conversation, facts, hold_lifecycle,
+    journal, live, opened, plain, private, restart, role_dir, role_pane, row, rows, run, said,
+    shim, signal, started, stop_role, summary, tool_lives, tool_pid, waits_at_the_lock,
+};
+use super::relay_chat_spec::{Out, wait_for, words};
+use super::watchdog_step::Stepper;
+use ae::autoupgrade::Policy;
+use ae::events::Event;
+use ae::orchestrator::idle::{
+    ACTOR, Cause, Due, Facts, NEW_CONVERSATION, NO_RESUME, Pane, QUESTION_ACTION, Session, Step,
+    Watch, decide, policy,
+};
+use ae::time::Timestamp;
+use std::fs;
+use std::io::Write as _;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+const UUID: &str = "57312825-3a2c-42df-bd5a-d48f53ee729f";
+const OTHER: &str = "0642abb5-088d-420f-a0c9-d07fc1dbeeb0";
+const ORDER: &str = "orchestrator-restart";
+const RESULT: &str = "orchestrator-restart-result";
+/// A real frame of the tool at its usage limit, with the reset it names.
+const LIMIT: &str =
+    include_str!("../fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt");
+/// Minute zero of every world.
+const ZERO: i64 = 1_766_700_000;
+
+fn at(minute: i64) -> Timestamp {
+    Timestamp::from_epoch(ZERO + minute * 60)
+}
+
+/// One journal row; `more` is the rest of its members.
+fn event(minute: i64, actor: &str, action: &str, more: &str) -> Event {
+    let line = format!(
+        "{{\"ts\":\"{}\",\"actor\":\"{actor}\",\"action\":\"{action}\"{more},\"schema_version\":1}}",
+        at(minute)
+    );
+    Event::parse_line(&line).expect("a readable row")
+}
+
+/// The orchestrator as one watchdog sees it, a minute at a time.
+struct World {
+    rows: Vec<Event>,
+    /// The wall clock, in minutes.
+    minute: i64,
+    /// The minutes the machine was awake.
+    awake: u64,
+    created: i64,
+    starts: u32,
+    pane_id: u32,
+    /// The pane, or `None` for a session that does not run.
+    pane: Option<Pane>,
+    /// The pane works and its frame changes every minute.
+    changing: bool,
+    /// The newest question or order.
+    basis: String,
+    watch: Watch,
+}
+
+impl World {
+    /// Started by a person in minute zero, and idle.
+    fn new() -> Self {
+        let mut world = Self {
+            rows: Vec::new(),
+            minute: 0,
+            awake: 0,
+            created: 0,
+            starts: 1,
+            pane_id: 5,
+            pane: Some(Pane::Idle),
+            changing: false,
+            basis: "-".to_owned(),
+            watch: Watch::default(),
+        };
+        world.session_start("human", "start:1");
+        world
+    }
+
+    fn shows(pane: Pane) -> Self {
+        let mut world = Self::new();
+        world.pane = Some(pane);
+        world
+    }
+
+    fn add(&mut self, actor: &str, action: &str, more: &str) {
+        self.rows.push(event(self.minute, actor, action, more));
+    }
+
+    fn session_start(&mut self, actor: &str, reference: &str) {
+        self.add(
+            actor,
+            "session-start",
+            &format!(
+                r#","target":"orchestrator","ref":"{reference}","target_session":"orchestrator","target_session_id":"{UUID}""#
+            ),
+        );
+    }
+
+    /// A row the main seat writes with its state helper.
+    fn life(&mut self) {
+        self.add("orchestrator", "state", r#","ref":"working""#);
+    }
+
+    /// The owner asks the orchestrator something.
+    fn owner_asks(&mut self) {
+        self.add(
+            "console:local",
+            "ask",
+            &format!(
+                r#","target":"orchestrator","ref":"ae-ask","actor_session":"orchestrator","target_slot":"main","target_session":"orchestrator","target_session_id":"{UUID}","summary":"How far is it?""#
+            ),
+        );
+    }
+
+    fn start(&self) -> String {
+        format!(
+            "4242:{ZERO}:${}:{}:%{}",
+            self.starts,
+            ZERO + self.created * 60,
+            self.pane_id
+        )
+    }
+
+    /// One look now. A due step names the row and the start it was judged on.
+    fn look(&mut self) -> Option<Due> {
+        let start = self.start();
+        let pane = if self.changing {
+            Some(Pane::Working(format!("frame {}", self.minute)))
+        } else {
+            self.pane.clone()
+        };
+        let absent = pane.is_none();
+        let session = pane.map_or(Session::Absent, |pane| Session::Live {
+            created: at(self.created),
+            start: start.clone(),
+            pane,
+        });
+        let facts = Facts {
+            rows: &self.rows,
+            uuid: UUID,
+            main: "orchestrator",
+            now: at(self.minute),
+            awake: Duration::from_secs(self.awake * 60),
+            session,
+        };
+        let due = decide(&facts, &mut self.watch)?;
+        assert_eq!(due.basis, self.basis, "the row it was judged on: {due:?}");
+        let judged = if absent { "-" } else { start.as_str() };
+        assert_eq!(due.start, judged, "the start it was judged on: {due:?}");
+        Some(due)
+    }
+
+    fn sees_nothing_due(&mut self) {
+        let minute = self.minute;
+        assert_eq!(self.look(), None, "nothing is due in minute {minute}");
+    }
+
+    fn pass(&mut self) {
+        self.minute += 1;
+        self.awake += 1;
+    }
+
+    /// The first due step of the next `minutes`, with its minute.
+    fn next(&mut self, minutes: i64) -> Option<(i64, Step, Cause)> {
+        for _ in 0..minutes {
+            self.pass();
+            if let Some(due) = self.look() {
+                return Some((self.minute, due.step, due.cause));
+            }
+        }
+        None
+    }
+
+    /// `minutes` go by and nothing is due in any of them.
+    fn quiet(&mut self, minutes: i64) {
+        assert_eq!(self.next(minutes), None, "nothing is due");
+    }
+
+    /// Nothing is due until `step` is, in exactly `minute`. It is carried out, and
+    /// the same look again finds nothing more to do.
+    fn due_at(&mut self, minute: i64, step: Step, cause: Cause) {
+        let found = self.next(minute - self.minute + 30);
+        assert_eq!(found, Some((minute, step, cause)));
+        self.carry_out(step);
+    }
+
+    fn carry_out(&mut self, step: Step) {
+        let reference = format!("{}:{}", step.word(), self.rows.len());
+        self.basis.clone_from(&reference);
+        if step == Step::Question {
+            self.add(
+                ACTOR,
+                QUESTION_ACTION,
+                &format!(r#","target":"orchestrator","ref":"{reference}""#),
+            );
+        } else {
+            self.order(ACTOR, &reference, step == Step::RestartNew);
+            if self.pane.is_some() {
+                self.stop(ACTOR);
+            }
+            self.started(ACTOR, &reference);
+        }
+        self.sees_nothing_due();
+    }
+
+    fn order(&mut self, actor: &str, reference: &str, new: bool) {
+        let outcome = if new {
+            format!(r#","outcome":"{NEW_CONVERSATION}""#)
+        } else {
+            String::new()
+        };
+        self.add(
+            actor,
+            ORDER,
+            &format!(r#","target":"orchestrator","ref":"{reference}"{outcome}"#),
+        );
+    }
+
+    fn stop(&mut self, actor: &str) {
+        self.add(
+            actor,
+            "stop-request",
+            &format!(r#","target":"orchestrator","target_session_id":"{UUID}""#),
+        );
+        self.add(
+            actor,
+            "stop-result",
+            &format!(
+                r#","target":"orchestrator","target_session_id":"{UUID}","summary":"stopped: verified gone on its recorded server""#
+            ),
+        );
+    }
+
+    /// The start that carries out the order `reference`.
+    fn started(&mut self, actor: &str, reference: &str) {
+        self.starts += 1;
+        self.pane_id += 1;
+        self.created = self.minute;
+        if self.pane.is_none() {
+            self.pane = Some(Pane::Idle);
+        }
+        self.session_start(actor, reference);
+        self.add(
+            actor,
+            RESULT,
+            &format!(r#","target":"orchestrator","ref":"{reference}","outcome":"restarted""#),
+        );
+    }
+
+    /// A lead restarts the orchestrator with `ae orchestrator --restart`.
+    fn lead_restarts(&mut self) {
+        "peer:order".clone_into(&mut self.basis);
+        self.order("ae:stop", "peer:order", false);
+        self.stop("ae:stop");
+        self.started("ae:stop", "peer:order");
+    }
+
+    /// Carry out all that is due in the next `minutes` and return the restarts.
+    fn restarts(&mut self, minutes: i64) -> Vec<i64> {
+        let until = self.minute + minutes;
+        let mut found = Vec::new();
+        while let Some((minute, step, _)) = self.next(until - self.minute) {
+            if step != Step::Question {
+                found.push(minute);
+            }
+            self.carry_out(step);
+        }
+        found
+    }
+}
+
+#[test]
+fn a_question_is_due_after_165_silent_minutes_and_not_before() {
+    let mut world = World::new();
+    world.life();
+    world.quiet(164);
+    world.due_at(165, Step::Question, Cause::Silent);
+}
+
+#[test]
+fn every_row_of_the_main_seat_is_a_sign_of_life() {
+    let own = format!(
+        r#","actor_slot":"main","actor_session":"orchestrator","actor_session_id":"{UUID}""#
+    );
+    for (actor, action, more) in [
+        ("orchestrator", "state", r#","ref":"working""#),
+        ("orchestrator", "done", r#","summary":"handled""#),
+        ("orchestrator", "memo", r#","ref":"topic-a""#),
+        ("orchestrator", "chat", r#","actor_slot":"main""#),
+        ("orchestrator", "desk", r#","summary":"-D26""#),
+        ("orchestrator", "reply", own.as_str()),
+        ("orchestrator", "relay-attempt", own.as_str()),
+        (
+            "ae/orchestrator",
+            "send",
+            r#","target":"@other:lead","actor_session":"orchestrator","cross_session":true"#,
+        ),
+    ] {
+        let mut world = World::new();
+        world.quiet(100);
+        world.add(actor, action, more);
+        let found = world.next(200);
+        assert_eq!(
+            found,
+            Some((265, Step::Question, Cause::Silent)),
+            "{action} is a sign of life"
+        );
+    }
+}
+
+#[test]
+fn a_row_of_anybody_else_is_no_sign_of_life() {
+    let foreign = format!(
+        r#","target":"orchestrator","actor_slot":"main","actor_session":"elsewhere","actor_session_id":"{OTHER}""#
+    );
+    let helper = format!(r#","actor_slot":"spawned.0","actor_session_id":"{UUID}""#);
+    for (actor, action, more) in [
+        ("watchdog", "alert", r#","target":"orchestrator""#),
+        ("watchdog", "sweep-nudge", r#","target":"orchestrator""#),
+        ("ae:upgrade", "watchdog-start", ""),
+        ("ae:restart", "chat", ""),
+        ("telegram", "chat", ""),
+        ("lead", "reply", foreign.as_str()),
+        // A seat of another session can have the same name and slot.
+        ("orchestrator", "reply", foreign.as_str()),
+        ("scout", "state", helper.as_str()),
+    ] {
+        let mut world = World::new();
+        world.life();
+        world.quiet(100);
+        world.add(actor, action, more);
+        let found = world.next(200);
+        assert_eq!(
+            found,
+            Some((165, Step::Question, Cause::Silent)),
+            "{action} of {actor} is no sign of life"
+        );
+    }
+}
+
+#[test]
+fn a_row_dated_in_the_future_is_no_sign_of_life() {
+    let mut world = World::new();
+    world.life();
+    world
+        .rows
+        .push(event(9000, "orchestrator", "state", r#","ref":"working""#));
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.due_at(180, Step::Restart, Cause::Silent);
+}
+
+#[test]
+fn without_a_row_of_the_seat_the_silence_counts_from_the_start() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+
+    // A journal without a start row: the live tmux session tells its age.
+    let mut world = World::new();
+    world.rows.clear();
+    world.created = 20;
+    world.minute = 20;
+    world.due_at(185, Step::Question, Cause::Silent);
+}
+
+#[test]
+fn an_answer_ends_the_episode() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.quiet(10);
+    world.life();
+    world.quiet(164);
+    world.due_at(340, Step::Question, Cause::Silent);
+}
+
+#[test]
+fn fifteen_minutes_without_an_answer_bring_one_restart() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.quiet(14);
+    world.due_at(180, Step::Restart, Cause::Silent);
+    world.quiet(9);
+}
+
+#[test]
+fn a_grace_that_the_machine_slept_through_restarts_nothing() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.quiet(5);
+    world.minute += 600;
+    world.sees_nothing_due();
+    world.quiet(9);
+    world.due_at(780, Step::Restart, Cause::Silent);
+}
+
+#[test]
+fn a_new_watchdog_keeps_the_question_and_counts_its_own_grace() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.quiet(10);
+    world.watch = Watch::default();
+    world.sees_nothing_due();
+    world.quiet(14);
+    world.due_at(190, Step::Restart, Cause::Silent);
+}
+
+#[test]
+fn a_second_watchdog_finds_nothing_left_to_do() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    let mut second = Watch::default();
+    std::mem::swap(&mut world.watch, &mut second);
+    world.sees_nothing_due();
+    std::mem::swap(&mut world.watch, &mut second);
+    world.due_at(180, Step::Restart, Cause::Silent);
+    // Its own fifteen minutes on the old question are over as well.
+    world.awake += 1;
+    std::mem::swap(&mut world.watch, &mut second);
+    world.sees_nothing_due();
+}
+
+#[test]
+fn another_pane_starts_the_grace_again() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.quiet(10);
+    world.pane_id = 77;
+    world.sees_nothing_due();
+    world.quiet(14);
+    world.due_at(190, Step::Restart, Cause::Silent);
+}
+
+#[test]
+fn a_restart_by_a_lead_begins_a_new_episode() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.quiet(5);
+    world.lead_restarts();
+    world.sees_nothing_due();
+    world.quiet(164);
+    world.due_at(335, Step::Question, Cause::Silent);
+    world.due_at(350, Step::Restart, Cause::Silent);
+}
+
+#[test]
+fn a_second_round_forces_a_new_conversation() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.due_at(180, Step::Restart, Cause::Silent);
+    world.due_at(190, Step::Question, Cause::Silent);
+    world.due_at(205, Step::RestartNew, Cause::Silent);
+}
+
+#[test]
+fn a_refused_resume_leads_to_a_new_conversation() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    let found = world.next(15);
+    assert_eq!(found, Some((180, Step::Restart, Cause::Silent)));
+    // The leg journaled its order and stopped nothing.
+    "refused".clone_into(&mut world.basis);
+    world.order(ACTOR, "refused", false);
+    world.add(
+        ACTOR,
+        RESULT,
+        &format!(r#","target":"orchestrator","ref":"refused","outcome":"{NO_RESUME}""#),
+    );
+    world.sees_nothing_due();
+    let mut found = world.next(40);
+    if let Some((_, Step::Question, _)) = found {
+        world.carry_out(Step::Question);
+        found = world.next(40);
+    }
+    assert!(
+        matches!(found, Some((_, Step::RestartNew, Cause::Silent))),
+        "the next restart takes a new conversation: {found:?}"
+    );
+}
+
+#[test]
+fn after_the_second_restart_there_is_at_most_one_in_three_hours() {
+    let mut world = World::new();
+    let found = world.restarts(1000);
+    assert_eq!(&found[..2], &[180, 205], "the first two: {found:?}");
+    for pair in found[1..].windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!((180..=210).contains(&gap), "once in three hours: {found:?}");
+    }
+    assert!(found.len() >= 5, "ae does not give up: {found:?}");
+}
+
+#[test]
+fn a_sign_of_life_resets_the_steps() {
+    let mut world = World::new();
+    world.restarts(210);
+    world.life();
+    world.sees_nothing_due();
+    world.quiet(164);
+    world.due_at(375, Step::Question, Cause::Silent);
+    world.due_at(390, Step::Restart, Cause::Silent);
+}
+
+#[test]
+fn a_proven_limit_holds_the_restart_until_it_ends() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.pane = Some(Pane::Limit(None));
+    world.quiet(120);
+    world.pane = Some(Pane::Idle);
+    let found = world.next(16);
+    assert!(
+        matches!(found, Some((_, Step::Restart, Cause::Silent))),
+        "the hold ends with the limit: {found:?}"
+    );
+}
+
+#[test]
+fn a_limit_whose_reset_time_has_passed_holds_nothing() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.pane = Some(Pane::Limit(Some(at(300))));
+    world.quiet(134);
+    let found = world.next(17);
+    assert!(
+        matches!(found, Some((300..=316, Step::Restart, Cause::Silent))),
+        "the named reset ends the hold: {found:?}"
+    );
+}
+
+#[test]
+fn a_frame_that_ae_cannot_read_does_not_hold() {
+    let mut world = World::new();
+    world.quiet(5);
+    world.life();
+    world.pane = Some(Pane::Blocked);
+    world.due_at(170, Step::Question, Cause::Silent);
+    world.due_at(185, Step::Restart, Cause::Silent);
+}
+
+#[test]
+fn a_start_that_stays_blocked_is_restarted_without_a_question() {
+    let mut world = World::shows(Pane::Blocked);
+    world.sees_nothing_due();
+    world.quiet(14);
+    world.due_at(15, Step::Restart, Cause::Blocked);
+    // The second one in a row goes straight to a new conversation.
+    world.quiet(14);
+    world.due_at(30, Step::RestartNew, Cause::Blocked);
+    // The third one waits for the three hours.
+    let found = world.restarts(400);
+    assert!(
+        found.first().is_some_and(|minute| *minute >= 210),
+        "the third hang waits: {found:?}"
+    );
+    assert!(!found.is_empty(), "it is not given up");
+}
+
+#[test]
+fn a_blocked_move_counts_like_a_blocked_start() {
+    let moved = format!(
+        r#","target":"orchestrator","target_slot":"main","target_session":"orchestrator","target_session_id":"{UUID}""#
+    );
+    for action in ["seat-launch", "reseat"] {
+        let mut world = World::new();
+        world.quiet(10);
+        world.life();
+        world.quiet(10);
+        world.add("human", action, &moved);
+        world.pane = Some(Pane::Blocked);
+        world.sees_nothing_due();
+        world.quiet(14);
+        let found = world.next(5);
+        assert_eq!(
+            found,
+            Some((35, Step::Restart, Cause::Blocked)),
+            "blocked since the {action}"
+        );
+    }
+}
+
+#[test]
+fn a_seat_that_lived_since_its_start_is_not_a_blocked_start() {
+    let mut world = World::new();
+    world.quiet(3);
+    world.life();
+    world.pane = Some(Pane::Blocked);
+    world.quiet(164);
+}
+
+#[test]
+fn a_working_start_is_blocked_only_when_its_frame_stands_still() {
+    let mut world = World::new();
+    world.changing = true;
+    world.quiet(120);
+
+    let mut world = World::shows(Pane::Working("the same frame".to_owned()));
+    world.sees_nothing_due();
+    world.quiet(14);
+    world.due_at(15, Step::Restart, Cause::Blocked);
+}
+
+#[test]
+fn a_blocked_start_counts_only_awake_minutes_without_a_break() {
+    let mut world = World::shows(Pane::Blocked);
+    world.sees_nothing_due();
+    world.quiet(10);
+    world.minute += 90;
+    world.sees_nothing_due();
+    world.pane = Some(Pane::Idle);
+    world.quiet(1);
+    world.pane = Some(Pane::Blocked);
+    world.pass();
+    world.sees_nothing_due();
+    world.quiet(14);
+    world.due_at(117, Step::Restart, Cause::Blocked);
+}
+
+#[test]
+fn a_limit_holds_a_new_start_too() {
+    let mut world = World::shows(Pane::Limit(None));
+    world.quiet(100);
+}
+
+#[test]
+fn a_dead_tool_is_restarted_at_any_time_without_a_question() {
+    let mut world = World::new();
+    world.quiet(40);
+    world.life();
+    world.pane = Some(Pane::Dead);
+    world.sees_nothing_due();
+    world.quiet(14);
+    world.due_at(55, Step::Restart, Cause::Dead);
+}
+
+#[test]
+fn work_that_waits_for_thirty_minutes_brings_the_question_early() {
+    let abandoned = r#","target":"orchestrator","summary":"refused: target stayed busy""#;
+    let ask = format!(
+        r#","target":"orchestrator","ref":"ae-1","target_slot":"main","target_session":"orchestrator","target_session_id":"{UUID}","actor_session":"elsewhere","actor_session_id":"{OTHER}""#
+    );
+    for (actor, action, more) in [
+        ("console:local", "ask", ask.as_str()),
+        ("lead", "ask", ask.as_str()),
+        ("watchdog", "delivery-abandoned", abandoned),
+    ] {
+        let mut world = World::new();
+        world.quiet(39);
+        world.life();
+        world.quiet(1);
+        world.add(actor, action, more);
+        let found = world.next(60);
+        assert_eq!(
+            found,
+            Some((70, Step::Question, Cause::Silent)),
+            "the {action} of {actor} waits"
+        );
+        world.carry_out(Step::Question);
+        world.due_at(85, Step::Restart, Cause::Silent);
+    }
+}
+
+#[test]
+fn answered_work_brings_no_early_question() {
+    let mut world = World::new();
+    world.quiet(40);
+    world.owner_asks();
+    world.quiet(5);
+    world.life();
+    world.quiet(164);
+}
+
+#[test]
+fn proven_work_protects_the_seat_for_three_hours_and_no_longer() {
+    let mut world = World::new();
+    world.life();
+    world.changing = true;
+    world.quiet(1);
+    world.owner_asks();
+    world.due_at(31, Step::Question, Cause::Silent);
+    // The grace ends in minute 46, and the seat still works.
+    world.quiet(148);
+    let found = world.next(2);
+    assert!(
+        matches!(found, Some((180..=181, Step::Restart, Cause::Silent))),
+        "the protection ends: {found:?}"
+    );
+}
+
+#[test]
+fn a_crashed_session_is_started_after_fifteen_minutes_of_absence() {
+    let mut world = World::new();
+    // It was stopped once and started again, long before the crash.
+    world.stop("human");
+    world.session_start("human", "start:2");
+    world.quiet(50);
+    world.pane = None;
+    world.sees_nothing_due();
+    world.quiet(14);
+    world.due_at(65, Step::Start, Cause::Absent);
+}
+
+#[test]
+fn a_session_that_a_person_or_a_seat_stopped_stays_stopped() {
+    for actor in ["human", "ae:stop"] {
+        let mut world = World::new();
+        world.quiet(50);
+        world.stop(actor);
+        world.pane = None;
+        world.quiet(400);
+    }
+}
+
+#[test]
+fn an_automatic_restart_that_died_after_its_stop_is_repaired() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    let found = world.next(15);
+    assert_eq!(found, Some((180, Step::Restart, Cause::Silent)));
+    // The leg journaled its order, stopped the session and died.
+    "torn".clone_into(&mut world.basis);
+    world.order(ACTOR, "torn", false);
+    world.stop(ACTOR);
+    world.pane = None;
+    let torn = world.rows.clone();
+    world.sees_nothing_due();
+    world.quiet(14);
+    world.due_at(195, Step::Start, Cause::Absent);
+
+    // A person who stops it afterwards wins over the old order.
+    let mut world = World::new();
+    world.minute = 181;
+    world.basis = "torn".to_owned();
+    world.rows = torn;
+    world.stop("human");
+    world.pane = None;
+    world.quiet(400);
+}
+
+#[test]
+fn the_setting_is_on_unless_the_global_config_says_otherwise() {
+    let rig = Rig::new("idle-policy");
+    let file = rig.root.join("policy");
+    assert_eq!(policy(&file), Policy::Enabled, "no config at all");
+    for (text, on) in [
+        ("[workspace]\nchat = app\n", Some(true)),
+        ("[workspace]\nauto_restart_orchestrator = on\n", Some(true)),
+        (
+            "[workspace]\nauto_restart_orchestrator = off\n",
+            Some(false),
+        ),
+        ("[workspace]\nauto_restart_orchestrator = yes\n", None),
+        ("[workspace]\nauto_restart_orchestrator =\n", None),
+    ] {
+        fs::write(&file, text).expect("a global config");
+        let read = policy(&file);
+        let told = match read {
+            Policy::Enabled => Some(true),
+            Policy::Disabled => Some(false),
+            Policy::Invalid(_) => None,
+        };
+        assert_eq!(told, on, "{text}");
+    }
+}
+
+// The leg and the watchdog, on a private tmux server.
+
+/// Three hours and a minute.
+const HOURS: i64 = 181 * 60;
+const QUARTER: i64 = 16 * 60;
+
+/// The running start as [`Session::Live`] names it, with the age the shim gives it.
+fn start_of(rig: &Rig) -> String {
+    let id = live(rig).expect("SETUP: a running orchestrator");
+    let target = format!("={ROLE}:");
+    let format = "#{pid}|#{start_time}|#{session_created}";
+    let read = rig.tmux(&["display-message", "-p", "-t", &target, format]);
+    let parts: Vec<&str> = read.trim().split('|').collect();
+    let created: i64 = parts[2].parse().expect("SETUP: the creation time");
+    let aged = fs::read_to_string(shim(rig).join("aged"))
+        .ok()
+        .and_then(|line| {
+            let (of, secs) = line.trim().split_once(' ')?;
+            (of == id).then(|| secs.parse::<i64>().ok())?
+        })
+        .unwrap_or_default();
+    format!(
+        "{}:{}:{id}:{}:{}",
+        parts[0],
+        parts[1],
+        created - aged,
+        role_pane(rig)
+    )
+}
+
+/// The `ref` of the newest question or restart order.
+fn basis(rig: &Rig) -> String {
+    let text = fs::read_to_string(journal(rig)).unwrap_or_default();
+    text.lines()
+        .filter_map(|line| Event::parse_line(line).ok())
+        .filter(|event| event.action == QUESTION_ACTION || event.action == ORDER)
+        .filter_map(|event| event.reference)
+        .next_back()
+        .unwrap_or_else(|| "-".to_owned())
+}
+
+/// The leg as the watchdog of the session at `watching` starts it.
+fn leg_of(rig: &Rig, watching: &Path, tail: [&str; 4]) -> OwnedChild {
+    let mut cmd = private(ae(), rig, None);
+    cmd.arg("_orchestrator-idle")
+        .arg(watching)
+        .args(tail)
+        .env_remove("AE_NO_AUTOSTART");
+    cmd.spawn().expect("the leg")
+}
+
+fn leg(rig: &Rig, step: Step, cause: Cause) -> OwnedChild {
+    let start = if cause == Cause::Absent {
+        "-".to_owned()
+    } else {
+        start_of(rig)
+    };
+    let tail = [step.word(), cause.word(), &basis(rig), &start];
+    leg_of(rig, &rig.tool.dir, tail)
+}
+
+fn ends(child: OwnedChild) -> Out {
+    said(&child.wait_with_output().expect("the leg ends"))
+}
+
+fn takes(rig: &Rig, step: Step, cause: Cause) -> Out {
+    ends(leg(rig, step, cause))
+}
+
+/// An orchestrator that wrote nothing for three hours, and its conversation.
+fn silent(tag: &str) -> (Rig, String) {
+    let (rig, id) = conversation(tag);
+    age_start(&rig, HOURS);
+    (rig, id)
+}
+
+/// [`silent`], and it did not answer the question of a quarter of an hour ago.
+fn unanswered(tag: &str) -> (Rig, String) {
+    let (rig, id) = silent(tag);
+    let out = takes(&rig, Step::Question, Cause::Silent);
+    assert_eq!(
+        rows(&rig, QUESTION_ACTION).len(),
+        1,
+        "SETUP: the question: {}",
+        words(&out)
+    );
+    age_files(&rig, QUARTER);
+    (rig, id)
+}
+
+/// A row that the main seat itself writes now.
+fn answers(rig: &Rig) {
+    let line = format!(
+        "{{\"ts\":\"{}\",\"actor\":\"{ROLE}\",\"action\":\"state\",\"ref\":\"working\",\"summary\":\"I am here\",\"schema_version\":1}}\n",
+        Timestamp::now()
+    );
+    fs::File::options()
+        .append(true)
+        .open(journal(rig))
+        .and_then(|mut file| file.write_all(line.as_bytes()))
+        .expect("the answer");
+}
+
+/// The orchestrator runs with `frame` on its screen since `secs`, when a lead
+/// restarted it. Everything before that is older still.
+fn stands_at(rig: &Rig, frame: &str, secs: i64) {
+    fs::write(rig.root.join("question"), frame).expect("the vendor's frame");
+    age_start(rig, secs + OLD);
+    let out = restart(rig, &rig.tool.pane, "it must draw this frame");
+    assert_eq!(out.0, Some(0), "SETUP: the restart: {}", words(&out));
+    wait_for("the second start", || opened(rig).len() == 2);
+    age_start(rig, secs);
+}
+
+/// The last restart was one automatic order of the watching session, told once.
+/// Returns the text of its result.
+fn restarted_by_ae(rig: &Rig, orders: usize, out: &Out) -> String {
+    assert_eq!(out.0, Some(0), "it is carried out: {}", words(out));
+    let own = |action: &str| {
+        let mut found = rows(rig, action);
+        found.retain(|row| row.actor == ACTOR);
+        assert_eq!(found.len(), orders, "one {action} row each: {found:?}");
+        found.pop().expect("the last row")
+    };
+    let (order, result) = (own(ORDER), own(RESULT));
+    assert_eq!(order.reference, result.reference, "the result of its order");
+    assert_eq!(result.outcome.as_deref(), Some("restarted"));
+    assert!(
+        summary(&order).contains(&rig.home),
+        "the watching session is named: {order:?}"
+    );
+    let mut told = rows(rig, "chat");
+    told.retain(|row| row.actor.starts_with("ae:") && row.reference == order.reference);
+    assert_eq!(told.len(), 1, "one notice for the owner: {told:?}");
+    let notice = summary(&told[0]);
+    assert!(
+        notice.contains(&rig.home) && notice.to_lowercase().contains("restarted"),
+        "who acted and the result: {notice}"
+    );
+    format!("{}\n{notice}", summary(&result))
+}
+
+/// The names of the transcripts below `dir`.
+fn transcripts(dir: &Path, found: &mut Vec<String>) {
+    for entry in fs::read_dir(dir).expect("the store").flatten() {
+        if entry.path().is_dir() {
+            transcripts(&entry.path(), found);
+        } else {
+            found.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+}
+
+/// What the decision makes of the real journal when the orchestrator is absent
+/// for a quarter of an hour.
+fn absence(rig: &Rig) -> Option<Step> {
+    let text = fs::read_to_string(journal(rig)).expect("the journal");
+    let rows: Vec<Event> = text
+        .lines()
+        .map(|line| Event::parse_line(line).expect("a readable row"))
+        .collect();
+    let uuid = row(rig, "session_id");
+    let now = Timestamp::now().epoch();
+    let mut watch = Watch::default();
+    let mut look = |secs: u64| {
+        let ahead = i64::try_from(secs).expect("a short time");
+        let facts = Facts {
+            rows: &rows,
+            uuid: &uuid,
+            main: ROLE,
+            now: Timestamp::from_epoch(now + ahead),
+            awake: Duration::from_secs(secs),
+            session: Session::Absent,
+        };
+        decide(&facts, &mut watch).map(|due| due.step)
+    };
+    assert_eq!(look(0), None, "the first look never acts");
+    look(15 * 60)
+}
+
+fn untouched(rig: &Rig, why: &str, act: impl FnOnce() -> Out) {
+    let (before, questions) = (facts(rig), rows(rig, QUESTION_ACTION).len());
+    let out = act();
+    assert_eq!(facts(rig), before, "{why}: {}", words(&out));
+    assert_eq!(
+        rows(rig, QUESTION_ACTION).len(),
+        questions,
+        "{why}: no question"
+    );
+}
+
+/// The question reaches the main seat as one short turn, and only once.
+#[test]
+fn the_question_is_journaled_and_typed_to_the_main_seat() {
+    let rig = Rig::new("idle-question");
+    let typed = rig.root.join("typed");
+    let rig = started(rig, &RAW.replace("/dev/null", &typed.display().to_string()));
+    age_start(&rig, HOURS);
+    let out = takes(&rig, Step::Question, Cause::Silent);
+    let asked = rows(&rig, QUESTION_ACTION);
+    assert_eq!(asked.len(), 1, "one question row: {}", words(&out));
+    assert_eq!(asked[0].actor, ACTOR);
+    assert!(
+        summary(&asked[0]).contains(&rig.home),
+        "the watching session is named: {:?}",
+        asked[0]
+    );
+    assert!(
+        asked[0].reference.as_deref().is_some_and(|id| id != "-"),
+        "a ref of its own"
+    );
+    let text = fs::read_to_string(&typed).expect("the typed turn");
+    let lower = text.to_lowercase();
+    assert!(
+        lower.contains("health check") && lower.contains("state"),
+        "what it is and how to answer: {text}"
+    );
+
+    // The same decision a second time has lost its basis.
+    let start = start_of(&rig);
+    untouched(&rig, "a stale decision", || {
+        let tail = ["question", "silent", "-", &start];
+        ends(leg_of(&rig, &rig.tool.dir, tail))
+    });
+}
+
+#[test]
+fn a_question_that_cannot_be_delivered_still_leads_to_the_restart() {
+    let (rig, id) = conversation("idle-undelivered");
+    stands_at(&rig, QUESTION, HOURS);
+    let out = takes(&rig, Step::Question, Cause::Silent);
+    assert_eq!(
+        rows(&rig, QUESTION_ACTION).len(),
+        1,
+        "the row counts at a dialog: {}",
+        words(&out)
+    );
+    age_files(&rig, QUARTER);
+    let out = takes(&rig, Step::Restart, Cause::Silent);
+    restarted_by_ae(&rig, 1, &out);
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+#[test]
+fn the_restart_resumes_the_conversation_and_is_told_once() {
+    let (rig, id) = unanswered("idle-restart");
+    let (before, uuid) = (facts(&rig), row(&rig, "session_id"));
+    let out = takes(&rig, Step::Restart, Cause::Silent);
+    let text = restarted_by_ae(&rig, 1, &out);
+    assert!(
+        text.to_lowercase().contains("silent") || text.contains("no sign of life"),
+        "why ae acted: {text}"
+    );
+    let after = facts(&rig);
+    assert_ne!(after.live, before.live, "it is another start");
+    assert_eq!(after.starts, before.starts + 1, "one start");
+    assert_eq!(after.stops, before.stops + 1, "one stop");
+    assert!(
+        rows(&rig, "stop-request")
+            .last()
+            .is_some_and(|stop| stop.actor == ACTOR),
+        "the stop is the watchdog's, not a person's"
+    );
+    assert_eq!(row(&rig, "session_id"), uuid, "the same session");
+    assert_eq!(tool_lives(&rig, 2, "the restart"), format!("resume {id}"));
+}
+
+#[test]
+fn two_watchdogs_at_once_give_one_question_and_one_restart() {
+    let (rig, _) = silent("idle-two");
+    let legs = [(); 2].map(|()| leg(&rig, Step::Question, Cause::Silent));
+    for leg in legs {
+        ends(leg);
+    }
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
+
+    age_files(&rig, QUARTER);
+    let before = facts(&rig);
+    let legs = [(); 2].map(|()| leg(&rig, Step::Restart, Cause::Silent));
+    for leg in legs {
+        ends(leg);
+    }
+    let after = facts(&rig);
+    assert_eq!(after.stops, before.stops + 1, "one stop");
+    assert_eq!(after.starts, before.starts + 1, "one start");
+    assert_eq!(rows(&rig, ORDER).len(), 1, "one order");
+    tool_lives(&rig, 2, "the one restart");
+}
+
+#[test]
+fn an_answer_before_the_stop_saves_the_orchestrator() {
+    let (rig, _) = unanswered("idle-answer");
+    answers(&rig);
+    untouched(&rig, "an answer before the leg", || {
+        takes(&rig, Step::Restart, Cause::Silent)
+    });
+    tool_lives(&rig, 1, "the answered question");
+
+    // The leg already waits for the lifecycle lock when the answer comes.
+    let (rig, _) = unanswered("idle-late-answer");
+    let lock = hold_lifecycle(&rig);
+    untouched(&rig, "an answer at the last moment", || {
+        let mut child = leg(&rig, Step::Restart, Cause::Silent);
+        waits_at_the_lock(&rig, &mut child);
+        answers(&rig);
+        drop(lock);
+        ends(child)
+    });
+    tool_lives(&rig, 1, "the late answer");
+}
+
+#[test]
+fn a_decision_on_another_start_stops_nothing() {
+    let (rig, _) = unanswered("idle-other-start");
+    let judged = start_of(&rig);
+    let (server, pane) = judged.rsplit_once(':').expect("a pane");
+    let (server, created) = server.rsplit_once(':').expect("a creation time");
+    for other in [
+        format!("{server}:{created}:%99"),
+        format!("{server}:17:{pane}"),
+    ] {
+        untouched(&rig, "another start", || {
+            let tail = ["restart", "silent", &basis(&rig), &other];
+            ends(leg_of(&rig, &rig.tool.dir, tail))
+        });
+    }
+    tool_lives(&rig, 1, "the other start");
+}
+
+#[test]
+fn a_fault_that_is_gone_stops_nothing() {
+    let (rig, _) = silent("idle-fault-gone");
+    for cause in [Cause::Dead, Cause::Blocked] {
+        untouched(&rig, cause.word(), || takes(&rig, Step::Restart, cause));
+    }
+    untouched(&rig, "a session that runs", || {
+        takes(&rig, Step::Start, Cause::Absent)
+    });
+    tool_lives(&rig, 1, "the healthy seat");
+}
+
+/// The recorded conversation is readable and hangs again: only another
+/// conversation gets the seat out of it.
+#[test]
+fn a_start_that_hangs_twice_gets_another_conversation() {
+    let (rig, id) = conversation("idle-hang");
+    stands_at(&rig, QUESTION, QUARTER);
+    let out = takes(&rig, Step::Restart, Cause::Blocked);
+    restarted_by_ae(&rig, 1, &out);
+    assert_eq!(tool_lives(&rig, 3, "the first one"), format!("resume {id}"));
+
+    age_start(&rig, QUARTER);
+    let out = takes(&rig, Step::RestartNew, Cause::Blocked);
+    let text = restarted_by_ae(&rig, 2, &out);
+    let last = tool_lives(&rig, 4, "the second one");
+    assert!(
+        last.starts_with("new ") && !last.contains(&id),
+        "another conversation: {last}"
+    );
+    assert!(
+        text.matches(&id).count() >= 2,
+        "the result and the notice name the old conversation: {text}"
+    );
+    let order = rows(&rig, ORDER).pop().expect("the last order");
+    assert_eq!(order.outcome.as_deref(), Some(NEW_CONVERSATION));
+    let mut kept = Vec::new();
+    transcripts(&rig.root.join("claude-home/projects"), &mut kept);
+    assert!(
+        kept.iter().any(|name| name.contains(&id)),
+        "the old conversation stays on disk: {kept:?}"
+    );
+}
+
+#[test]
+fn a_dead_tool_is_restarted() {
+    let (rig, id) = silent("idle-dead");
+    let shell = role_pane(&rig);
+    let tool = tool_pid(&rig);
+    assert!(signal("-KILL", &tool), "SETUP: kill the tool");
+    wait_for("the end of the tool", || !signal("-0", &tool));
+    let front = "#{pane_current_command}";
+    let read = rig.tmux(&["display-message", "-p", "-t", &shell, front]);
+    assert_ne!(read.trim(), "claude", "SETUP: the pane lost its tool");
+    let out = takes(&rig, Step::Restart, Cause::Dead);
+    restarted_by_ae(&rig, 1, &out);
+    assert_eq!(tool_lives(&rig, 2, "the new tool"), format!("resume {id}"));
+}
+
+#[test]
+fn a_proven_limit_at_the_last_look_stops_nothing() {
+    let (rig, _) = conversation("idle-limit");
+    let reset = Timestamp::from_epoch(Timestamp::now().epoch() + 5 * 86_400).to_string();
+    let month: usize = reset[5..7].parse().expect("a month");
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let day = reset[8..10].trim_start_matches('0');
+    let frame = LIMIT.replace("Dec 23", &format!("{} {day}", months[month - 1]));
+    stands_at(&rig, &frame, HOURS);
+    takes(&rig, Step::Question, Cause::Silent);
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "SETUP: the question");
+    age_files(&rig, QUARTER);
+    untouched(&rig, "a proven limit", || {
+        takes(&rig, Step::Restart, Cause::Silent)
+    });
+    tool_lives(&rig, 2, "the limited seat");
+}
+
+#[test]
+fn a_crash_of_the_leg_after_its_stop_is_repaired_by_the_next_one() {
+    let (rig, id) = unanswered("idle-torn");
+    arm(&rig, "crash-new");
+    let out = takes(&rig, Step::Restart, Cause::Silent);
+    assert_ne!(out.0, Some(0), "SETUP: the leg died: {}", words(&out));
+    assert!(live(&rig).is_none(), "SETUP: the orchestrator is stopped");
+    assert_eq!(
+        rows(&rig, ORDER).len(),
+        1,
+        "the order stands before the stop"
+    );
+    assert_eq!(absence(&rig), Some(Step::Start), "the absence is due");
+    let out = takes(&rig, Step::Start, Cause::Absent);
+    assert!(live(&rig).is_some(), "it runs again: {}", words(&out));
+    assert_eq!(tool_lives(&rig, 2, "the repair"), format!("resume {id}"));
+}
+
+#[test]
+fn a_crashed_session_is_started_and_a_stopped_one_is_left_alone() {
+    let (rig, id) = silent("idle-crash");
+    rig.tmux(&["kill-session", "-t", "=orchestrator"]);
+    assert_eq!(absence(&rig), Some(Step::Start), "the crash is due");
+    let out = takes(&rig, Step::Start, Cause::Absent);
+    assert!(live(&rig).is_some(), "it runs again: {}", words(&out));
+    assert_eq!(tool_lives(&rig, 2, "the start"), format!("resume {id}"));
+
+    stop_role(&rig);
+    assert_eq!(absence(&rig), None, "a person stopped it");
+    untouched(&rig, "stopped on purpose", || {
+        takes(&rig, Step::Start, Cause::Absent)
+    });
+}
+
+#[test]
+fn the_restart_brings_a_new_watchdog_of_the_orchestrator() {
+    let (rig, _) = conversation("idle-both");
+    stands_at(&rig, QUESTION, QUARTER);
+    let out = run(&rig, None, &["watchdog", "start", ROLE]);
+    assert_eq!(out.0, Some(0), "SETUP: its watchdog: {}", words(&out));
+    let pid = || {
+        fs::read_to_string(role_dir(&rig).join(".watchdog.pid"))
+            .unwrap_or_default()
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    wait_for("the first watchdog", || signal("-0", &pid()));
+    let old = pid();
+    let out = takes(&rig, Step::Restart, Cause::Blocked);
+    restarted_by_ae(&rig, 1, &out);
+    tool_lives(&rig, 3, "the seat");
+    wait_for("the new watchdog", || pid() != old && signal("-0", &pid()));
+    wait_for("the end of the old watchdog", || !signal("-0", &old));
+}
+
+#[test]
+fn the_leg_does_nothing_when_the_setting_or_the_environment_forbids_it() {
+    let (rig, _) = silent("idle-off");
+    let config = rig.root.join("config");
+    let on = fs::read_to_string(&config).expect("the global config");
+    for value in ["off", "maybe"] {
+        let line = format!("[workspace]\nauto_restart_orchestrator = {value}\n");
+        fs::write(&config, on.replace("[workspace]\n", &line)).expect("the setting");
+        untouched(&rig, value, || takes(&rig, Step::Question, Cause::Silent));
+    }
+    fs::write(&config, &on).expect("the setting is absent");
+    untouched(&rig, "AE_NO_AUTOSTART=1", || {
+        let start = start_of(&rig);
+        let tail = ["question", "silent", "-", &start];
+        let mut cmd = private(ae(), &rig, None);
+        cmd.arg("_orchestrator-idle").arg(&rig.tool.dir).args(tail);
+        ends(cmd.spawn().expect("the leg"))
+    });
+    // The orchestrator's own watchdog never acts either.
+    untouched(&rig, "its own watchdog", || {
+        let start = start_of(&rig);
+        let tail = ["question", "silent", "-", &start];
+        ends(leg_of(&rig, &role_dir(&rig), tail))
+    });
+    takes(&rig, Step::Question, Cause::Silent);
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "control: it is due");
+}
+
+#[test]
+fn an_invalid_setting_is_named_by_the_doctor() {
+    let rig = plain("idle-doctor");
+    let config = rig.root.join("config");
+    let on = fs::read_to_string(&config).expect("the global config");
+    let doctor = || words(&run(&rig, None, &["doctor"]));
+    let names = |text: &str| {
+        text.lines()
+            .any(|line| line.contains("auto_restart_orchestrator") && line.contains("maybe"))
+    };
+    assert!(!names(&doctor()), "control: nothing to say");
+    let line = "[workspace]\nauto_restart_orchestrator = maybe\n";
+    fs::write(&config, on.replace("[workspace]\n", line)).expect("the setting");
+    let text = doctor();
+    assert!(names(&text), "the invalid value is named: {text}");
+}
+
+/// The watchdog of the session at `dir`, driven one cycle at a time.
+struct Watchdog {
+    _daemon: OwnedChild,
+    stepper: Stepper,
+}
+
+fn watchdog(rig: &Rig, dir: &Path, on: bool) -> Watchdog {
+    // A killed daemon's waiter stays on its channel, so each has one of its own.
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let channel = format!("idle-step-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let mut cmd = private(ae(), rig, None);
+    cmd.arg("_watchdog-run")
+        .arg(dir)
+        .args(["--interval", "1", "--idle-nudge-secs", "0"])
+        .args(["--tg-supervise-secs", "0", "--step-channel", &channel])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if on {
+        cmd.env_remove("AE_NO_AUTOSTART");
+    }
+    let daemon = cmd.spawn().expect("the watchdog");
+    let mut stepper = Stepper::new(&rig.socket, &channel);
+    stepper.ready();
+    Watchdog {
+        _daemon: daemon,
+        stepper,
+    }
+}
+
+/// The cycles go on, and no question comes from any of them. A leg that they
+/// started would have written its row by the end of the wait.
+fn asks_nothing(rig: &Rig, dir: &Path, on: bool, why: &str) {
+    let mut watch = watchdog(rig, dir, on);
+    watch.stepper.steps(2);
+    std::thread::sleep(Duration::from_secs(3));
+    let text = fs::read_to_string(journal(rig)).unwrap_or_default();
+    assert!(!text.contains(QUESTION_ACTION), "{why}");
+}
+
+#[test]
+fn the_watchdog_of_another_session_asks_in_its_first_cycle_and_only_once() {
+    let (rig, _) = silent("idle-cycle");
+    let mut watch = watchdog(&rig, &rig.tool.dir, true);
+    wait_for("the question", || {
+        fs::read_to_string(journal(&rig)).is_ok_and(|text| text.contains(QUESTION_ACTION))
+    });
+    watch.stepper.steps(3);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
+    tool_lives(&rig, 1, "a question stops nothing");
+}
+
+#[test]
+fn a_watchdog_without_a_cause_to_act_only_does_its_cycles() {
+    let (rig, _) = silent("idle-cycle-off");
+    asks_nothing(
+        &rig,
+        &role_dir(&rig),
+        true,
+        "the orchestrator's own watchdog",
+    );
+    asks_nothing(&rig, &rig.tool.dir, false, "AE_NO_AUTOSTART=1");
+
+    let kept = fs::read(journal(&rig)).expect("the journal");
+    let mut damaged = kept.clone();
+    damaged.extend_from_slice(b"{\"ts\":\"damaged\n");
+    fs::write(journal(&rig), damaged).expect("a damaged journal");
+    asks_nothing(&rig, &rig.tool.dir, true, "a damaged journal");
+
+    // No session holds the role.
+    let alone = Rig::new("idle-alone");
+    let config = "[workspace]\nchat = off\nquota = off\nauto_upgrade = off\n";
+    fs::write(alone.root.join("config"), config).expect("a private config");
+    fs::create_dir_all(shim(&alone)).expect("an empty shim");
+    let mut watch = watchdog(&alone, &alone.tool.dir, true);
+    watch.stepper.steps(2);
+    assert!(!role_dir(&alone).exists(), "no orchestrator was made");
+}
