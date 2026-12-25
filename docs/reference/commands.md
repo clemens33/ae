@@ -2759,8 +2759,8 @@ interrupt [--cross-session] <agent> [message]
 ```
 
 A target that resolves to another ae session is refused unless the leading
-`--cross-session` flag is present. Passing the flag states that the human
-explicitly instructed that delivery. Resolution happens first, so an unknown
+`--cross-session` flag is present. Use it for work an owner instruction covers,
+including an instruction a lead or the orchestrator passes on. Resolution happens first, so an unknown
 target keeps its normal resolution error. Successful cross-session deliveries
 write the same event to both session ledgers with `cross_session: true`.
 Outside tmux, the helper's own session is treated as the caller.
@@ -3041,8 +3041,8 @@ prompt names, then declares state, and the turn carries no owner authority.
 
 The seat is the owner's chief of staff: it runs the owner's ae work on the other sessions itself.
 Its `send`, `ask`, `review` and `interrupt` helpers reach `<session>:<agent>` directly, without
-`--cross-session`, rendered from `ae/orchestrator`; such a message carries no owner authority. For
-another session its ae admits six lifecycle forms: the start `ae <name> --no-attach`, the create
+`--cross-session`. The recipient sees `ae/orchestrator` as the sender. The seat uses `relay`
+for an owner instruction. For another session its ae admits six lifecycle forms: the start `ae <name> --no-attach`, the create
 `ae <name> --dir <path> --local|--copy|--worktree [--lead/--colead/--seat <profile>] --no-attach`,
 the bound resume `ae <name> --resume --no-attach --expect-uuid <uuid>`, the
 [bound rename](#the-bound-rename-ae-rename-old-new---expect-uuid-uuid)

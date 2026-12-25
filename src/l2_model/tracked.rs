@@ -110,8 +110,7 @@ impl Kind {
 /// A parsed argv: the target as typed, the body as `"$*"` joins it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parsed {
-    /// Whether the caller states that the human explicitly authorized a
-    /// cross-session delivery.
+    /// Whether the caller passed `--cross-session` before the target.
     pub cross_session: bool,
     /// The target name, pane id or `@session:agent`.
     pub target: String,
@@ -3082,11 +3081,11 @@ pub fn refuse_cross_session(
     );
     let refusal = if flag_typed_after_the_recipient(body) {
         format!(
-            "ae: {helper} to {canonical} (typed {typed_target}) REFUSED — another ae session; {CROSS_SESSION_FLAG} counts only before the recipient: {helper} {CROSS_SESSION_FLAG} {typed_target} …, and only when the human explicitly instructed it"
+            "ae: {helper} to {canonical} (typed {typed_target}) REFUSED — another ae session; {CROSS_SESSION_FLAG} counts only before the recipient: {helper} {CROSS_SESSION_FLAG} {typed_target} …"
         )
     } else {
         format!(
-            "ae: {helper} to {canonical} (typed {typed_target}) REFUSED — another ae session; pass --cross-session only when the human explicitly instructed it"
+            "ae: {helper} to {canonical} (typed {typed_target}) REFUSED — another ae session; pass {CROSS_SESSION_FLAG} to send there"
         )
     };
     let line = event_line(&EventFields {
