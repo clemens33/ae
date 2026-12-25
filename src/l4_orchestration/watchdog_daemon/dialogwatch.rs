@@ -644,6 +644,35 @@ mod tests {
         }
     }
 
+    /// The border belongs to the Claude adapter. A clipped draft can
+    /// prove occupancy even when its prompt has scrolled out of view.
+    #[test]
+    fn only_claude_accepts_plain_composer_evidence() {
+        let idle =
+            include_str!("../../../tests/fixtures/dialoganswer-false-stuck/idle-no-status.txt");
+        let draft = crate::sgr::plain_text(include_str!(
+            "../../../tests/fixtures/harness-state/claude-scrolled-above-2.1.337-80x24.esc"
+        ));
+        for (frame, screen) in [("idle", idle), ("clipped", draft.as_str())] {
+            for tool in [
+                ToolKind::Claude,
+                ToolKind::Codex,
+                ToolKind::Gemini,
+                ToolKind::Agy,
+                ToolKind::Grok,
+                ToolKind::Muse,
+                ToolKind::OpenCode,
+                ToolKind::Unknown,
+            ] {
+                assert_eq!(
+                    super::claude_composer_drawn(tool, screen),
+                    tool == ToolKind::Claude,
+                    "{tool:?} on {frame}"
+                );
+            }
+        }
+    }
+
     fn start(token: &str) -> Start {
         Start {
             start: token.to_owned(),
