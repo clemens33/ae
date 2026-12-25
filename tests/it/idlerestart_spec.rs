@@ -29,6 +29,7 @@ use ae::orchestrator::idle::{
     Watch, decide, policy,
 };
 use ae::time::Timestamp;
+use ae::watchdog::{LimitStanding, limit_notice, limit_standing};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,11 @@ const RESULT: &str = "orchestrator-restart-result";
 /// A real frame of the tool at its usage limit, with the reset it names.
 const LIMIT: &str =
     include_str!("../fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt");
+/// The same with the limit's own row above the box.
+const LIMIT_ROW: &str = include_str!("../fixtures/harness-state/claude-limit-echo-2.1.317.txt");
+/// A question of the vendor after a resume, under a limit row of long ago.
+const LIMIT_ROW_AND_QUESTION: &str =
+    include_str!("../fixtures/claude-copy-session/claude-2.1.358-resume-99col.txt");
 /// Minute zero of every world.
 const ZERO: i64 = 1_766_700_000;
 
@@ -984,7 +990,15 @@ fn answers(rig: &Rig) {
 /// The orchestrator runs with `frame` on its screen since `secs`, when a lead
 /// restarted it. Everything before that is older still.
 fn stands_at(rig: &Rig, frame: &str, secs: i64) {
-    fs::write(rig.root.join("question"), frame).expect("the vendor's frame");
+    // The new session is as wide as the captured pane, so that no row wraps.
+    let lines: Vec<&str> = frame
+        .lines()
+        .map(|line| line.trim_end_matches(' '))
+        .collect();
+    let width = lines.iter().map(|line| line.chars().count()).max();
+    let size = format!("{}x50", width.unwrap_or_default().max(80));
+    rig.tmux(&["set-option", "-g", "default-size", &size]);
+    fs::write(rig.root.join("question"), lines.join("\n")).expect("the vendor's frame");
     age_start(rig, secs + OLD);
     let out = restart(rig, &rig.tool.pane, "it must draw this frame");
     assert_eq!(out.0, Some(0), "SETUP: the restart: {}", words(&out));
@@ -1274,24 +1288,72 @@ fn a_dead_tool_is_restarted() {
     assert_eq!(tool_lives(&rig, 2, "the new tool"), format!("resume {id}"));
 }
 
-#[test]
-fn a_proven_limit_at_the_last_look_stops_nothing() {
-    let (rig, _) = conversation("idle-limit");
+/// `frame` with a reset in five days in place of `named`, so that no passed reset
+/// time can decide a test.
+fn resets_later(frame: &str, named: &str) -> String {
     let reset = Timestamp::from_epoch(Timestamp::now().epoch() + 5 * 86_400).to_string();
     let month: usize = reset[5..7].parse().expect("a month");
     let months = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     let day = reset[8..10].trim_start_matches('0');
-    let frame = LIMIT.replace("Dec 23", &format!("{} {day}", months[month - 1]));
-    stands_at(&rig, &frame, HOURS);
-    takes(&rig, Step::Question, Cause::Silent);
-    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "SETUP: the question");
-    age_files(&rig, QUARTER);
-    untouched(&rig, "a proven limit", || {
-        takes(&rig, Step::Restart, Cause::Silent)
-    });
-    tool_lives(&rig, 2, "the limited seat");
+    assert!(frame.contains(named), "SETUP: the frame names {named}");
+    let time = if named == "12am" { " at 12am" } else { "" };
+    frame.replace(named, &format!("{} {day}{time}", months[month - 1]))
+}
+
+/// [`LIMIT_ROW`] after the limit ended: the seat did another turn and rests, and
+/// the footer no longer tells of a limit.
+fn limit_of_long_ago() -> String {
+    let frame = resets_later(LIMIT_ROW, "12am");
+    let mut lines: Vec<&str> = frame.lines().collect();
+    lines.retain(|line| !line.contains("⚠ Usage limit") && !line.contains("Continuing auto"));
+    let rule = lines
+        .iter()
+        .position(|line| line.starts_with('─'))
+        .expect("SETUP: the rule above the box");
+    lines.splice(
+        rule..rule,
+        [
+            "❯ continue",
+            "",
+            "⏺ The work is done.",
+            "",
+            "✻ Baked for 3s · done 11:30 AM",
+            "",
+        ],
+    );
+    lines.join("\n")
+}
+
+/// Whether the limit on `frame` stands, by ae's reader of the rows after it. The
+/// row itself must still be on the screen.
+fn limit_stands(frame: &str) -> bool {
+    assert!(
+        limit_notice(frame, "claude").is_some(),
+        "SETUP: a limit row is drawn"
+    );
+    limit_standing(frame, "claude") == LimitStanding::Stands
+}
+
+#[test]
+fn a_limit_that_stands_at_the_last_look_stops_nothing() {
+    let row = resets_later(LIMIT_ROW, "12am");
+    assert!(limit_stands(&row), "SETUP: this limit stands");
+    for (tag, frame) in [
+        ("idle-limit", resets_later(LIMIT, "Dec 23")),
+        ("idle-limit-row", row),
+    ] {
+        let (rig, _) = conversation(tag);
+        stands_at(&rig, &frame, HOURS);
+        takes(&rig, Step::Question, Cause::Silent);
+        assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "SETUP: the question");
+        age_files(&rig, QUARTER);
+        untouched(&rig, "a limit that stands", || {
+            takes(&rig, Step::Restart, Cause::Silent)
+        });
+        tool_lives(&rig, 2, "the limited seat");
+    }
 }
 
 #[test]
@@ -1539,6 +1601,36 @@ fn the_cycles_of_a_watchdog_restart_a_seat_that_hangs_at_a_prompt() {
     let mut watch = watchdog(&rig, &rig.tool.dir, true);
     cycles_restart(&rig, &mut watch, 2);
     assert_eq!(rows(&rig, QUESTION_ACTION).len(), 0, "without a question");
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+/// The limit ended and its row is still on the screen. The row names a reset that
+/// lies ahead, so only what follows the row tells that it is old.
+#[test]
+fn an_old_limit_row_does_not_hold_the_restart_of_a_silent_seat() {
+    let frame = limit_of_long_ago();
+    assert!(!limit_stands(&frame), "SETUP: a turn followed the limit");
+    let (rig, id) = conversation("idle-old-limit");
+    stands_at(&rig, &frame, HOURS);
+    let mut watch = watchdog(&rig, &rig.tool.dir, true);
+    wait_for("the question", || {
+        fs::read_to_string(journal(&rig)).is_ok_and(|text| text.contains(QUESTION_ACTION))
+    });
+    cycles_restart(&rig, &mut watch, 3);
+    assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
+}
+
+#[test]
+fn an_old_limit_row_does_not_hold_the_restart_of_a_blocked_seat() {
+    let frame = resets_later(LIMIT_ROW_AND_QUESTION, "Dec 23");
+    assert!(
+        !limit_stands(&frame),
+        "SETUP: a question followed the limit"
+    );
+    let (rig, id) = conversation("idle-old-limit-prompt");
+    stands_at(&rig, &frame, QUARTER);
+    let mut watch = watchdog(&rig, &rig.tool.dir, true);
+    cycles_restart(&rig, &mut watch, 2);
     assert_eq!(tool_lives(&rig, 3, "the restart"), format!("resume {id}"));
 }
 
