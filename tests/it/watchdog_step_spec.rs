@@ -2575,3 +2575,110 @@ fn nightlimit_the_orchestrator_moves_again_when_a_menu_follows_the_old_row() {
     assert_eq!(seat.releases(), 0, "SETUP: no read was ever clean");
     let _ = daemon.stop();
 }
+
+/// The limited orchestrator with these `[workspace]` rows, no word about
+/// `auto_reseat` beside them, and one candidate: the other login on another model.
+fn orchdefault_seat(tag: &str, rows: &str) -> LimitSeat {
+    let seat = limitseen_seat(tag, &format!("auto_reseat_grace_secs = 0\n{rows}"));
+    let config = seat.rig.scratch.join("config");
+    let mut text = String::new();
+    for line in fs::read_to_string(&config).expect("the route").lines() {
+        if line.starts_with("fake-claude-b = ") {
+            text.push_str(&line.replace("claude-opus-5", "claude-sonnet-5"));
+        } else {
+            text.push_str(line);
+        }
+        text.push('\n');
+    }
+    assert!(text.contains("--model claude-sonnet-5"), "SETUP: {text}");
+    assert_eq!(
+        text.lines()
+            .filter(|line| line.starts_with("auto_reseat ="))
+            .count(),
+        usize::from(rows.starts_with("auto_reseat =")),
+        "SETUP: only the row under test: {text}"
+    );
+    fs::write(&config, text).expect("a candidate on another model");
+    seat
+}
+
+/// No `auto_reseat` row: the limited orchestrator moves onto another model and
+/// keeps its conversation.
+#[test]
+fn orchdefault_the_orchestrator_moves_without_any_switch() {
+    let seat = orchdefault_seat("orchdefaultmove", "");
+    let rig = &seat.rig;
+    let mut daemon = Daemon::start_at(rig, "orchdefault-move", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "orchdefault-move");
+    steps.ready();
+    let moved = steps.step_until(|| !seat.rows(ae::autoreseat::DONE_ACTION).is_empty());
+    assert!(moved.is_some(), "no move: {}", seat.said());
+    let limits = seat.limits();
+    let attempts = seat.rows(ae::autoreseat::ATTEMPT_ACTION);
+    let ([limit], [attempt]) = (limits.as_slice(), attempts.as_slice()) else {
+        panic!("one limit and one attempt: {}", seat.said());
+    };
+    assert_eq!(
+        attempt.reference.as_deref(),
+        Some(limit.ts.to_string().as_str()),
+        "the usage limit started the move"
+    );
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-b");
+    assert_eq!(rig.meta_row("harness_session.main"), LIMITSEEN_CONVERSATION);
+    assert!(
+        rig.launched()
+            .contains(&format!("--resume {LIMITSEEN_CONVERSATION}")),
+        "{}",
+        rig.launched()
+    );
+    assert_eq!(
+        fs::read_to_string(&seat.carried).expect("the carried transcript"),
+        LIMITSEEN_FACT
+    );
+    let _ = daemon.stop();
+}
+
+/// The controls of the move: a written `auto_reseat = off` leaves the orchestrator
+/// where it is in silence, and a written `auto_reseat_orchestrator = off` tells the
+/// owner once, with the command, that the due move stays undone.
+#[test]
+fn orchdefault_a_written_off_keeps_the_orchestrator_where_it_is() {
+    for (tag, rows, notices) in [
+        ("orchdefaultoff", "auto_reseat = off", 0),
+        ("orchdefaultstay", "auto_reseat_orchestrator = off", 1),
+    ] {
+        let seat = orchdefault_seat(tag, rows);
+        let rig = &seat.rig;
+        let told = || {
+            dialog_rows(rig, "chat")
+                .into_iter()
+                .filter(|row| row.actor == "watchdog" && row.target.is_none())
+                .filter_map(|row| row.summary)
+                .filter(|text| text.contains("not moved"))
+                .collect::<Vec<_>>()
+        };
+        let mut daemon = Daemon::start_at(rig, tag, &seat.home);
+        let mut steps = Stepper::new(&rig.sock, tag);
+        steps.ready();
+        steps.steps(4);
+        assert_eq!(seat.limits().len(), 1, "{tag}: {}", seat.said());
+        assert_eq!(told().len(), notices, "{tag}: {}", seat.said());
+        let command = format!(
+            "ae reseat {} orchestrator --using fake-claude-b",
+            rig.session
+        );
+        assert!(
+            told().iter().all(|text| text.contains(&command)),
+            "{tag}: {:?}",
+            told()
+        );
+        assert!(
+            seat.rows(ae::autoreseat::ATTEMPT_ACTION).is_empty(),
+            "{tag}: {}",
+            seat.said()
+        );
+        assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
+        assert_eq!(rig.meta_row("profile.main"), "fake-claude-a");
+        let _ = daemon.stop();
+    }
+}

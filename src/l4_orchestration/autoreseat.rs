@@ -4073,7 +4073,6 @@ mod tests {
 
     #[test]
     fn the_switch_is_off_on_or_all_and_anything_else_is_off_with_a_note() {
-        assert_eq!(parse_switch(Ok(None)), Ok(Switch::Off));
         assert_eq!(parse_switch(Ok(Some("off".into()))), Ok(Switch::Off));
         assert_eq!(parse_switch(Ok(Some("on".into()))), Ok(Switch::On));
         assert_eq!(parse_switch(Ok(Some(" all ".into()))), Ok(Switch::All));

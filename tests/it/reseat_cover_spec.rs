@@ -14,7 +14,7 @@ use std::path::PathBuf;
 struct Rig(super::cli::OwnedScratch);
 
 impl Rig {
-    /// A global config with `profiles`, and auto reseat on or off.
+    /// A global config with `profiles`, and auto reseat on or without its row.
     fn new(tag: &str, profiles: &str, on: bool) -> Self {
         let rig = Self(super::cli::OwnedScratch::root("rcv", tag));
         for dir in ["home", "state/sessions", "plain"] {
@@ -110,14 +110,18 @@ fn failures(report: &str) -> String {
 const SHARED: &str = "sp = muse --model spark\nwo = muse --model wonder\nso = codex --model sol\n";
 
 #[test]
-fn with_auto_reseat_off_the_row_reads_skipped() {
+fn without_an_auto_reseat_row_the_report_names_the_default() {
     let rig = Rig::new("off", SHARED, false);
     let (_, report) = rig.doctor();
     assert_eq!(
         cover_rows(&report),
-        [("OK".to_owned(), "skipped (auto_reseat off)".to_owned())],
+        [(
+            "OK".to_owned(),
+            "skipped (auto_reseat orchestrator only at a usage limit)".to_owned()
+        )],
         "{report}"
     );
+    assert!(!report.contains("auto_reseat off"), "{report}");
 }
 
 #[test]

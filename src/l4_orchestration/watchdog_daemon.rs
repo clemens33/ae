@@ -3944,6 +3944,10 @@ mod return_tests;
 #[path = "watchdog_daemon/orchcool_tests.rs"]
 mod orchcool_tests;
 
+#[cfg(test)]
+#[path = "watchdog_daemon/orchdefault_spec.rs"]
+mod orchdefault_spec;
+
 /// The rests between iterations, on a private server: a stepped rest waits
 /// for its step, an unstepped retry is one plain sleep.
 #[cfg(test)]
