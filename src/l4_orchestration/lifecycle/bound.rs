@@ -206,6 +206,7 @@ pub(super) fn run(
     // anything reaches a caller whose stream may be closed.
     let mut guards = Guards {
         approved,
+        restart: "",
         check: &mut |_, _| Ok(()),
     };
     let (mut held_out, mut held_err) = (Vec::new(), Vec::new());
@@ -326,6 +327,8 @@ struct Guards<'a> {
     /// does not refuse (G3). Any other declared value, a doubtful roster or an
     /// unreadable journal still does.
     approved: bool,
+    /// Only a stop within a restart names its order.
+    restart: &'a str,
     /// A peer restart must still own its order under both locks.
     check: &'a mut Check<'a>,
 }
@@ -410,7 +413,9 @@ fn stopped(
         ),
         &who.reason,
     );
-    if let Err(why) = hold.append_event(&bound.event_line(STOP_REQUEST_ACTION, &requested)) {
+    if let Err(why) =
+        hold.append_event(&bound.row(STOP_REQUEST_ACTION, guards.restart, &requested, ""))
+    {
         writeln!(
             err,
             "Error: ae could not record the stop request ({why}). Nothing was stopped."
@@ -430,7 +435,8 @@ fn stopped(
         super::feed_stopped(root, dir, name, who, &mut held_err);
     }
     let result = stop_summary(&outcome, &held_err);
-    if let Err(why) = hold.append_event(&bound.event_line(STOP_RESULT_ACTION, &result)) {
+    if let Err(why) = hold.append_event(&bound.row(STOP_RESULT_ACTION, guards.restart, &result, ""))
+    {
         let found = match &outcome {
             StopOutcome::Stopped => "was stopped",
             StopOutcome::AlreadyStopped => "is not running",
@@ -697,6 +703,19 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
+    /// An automatic restart has no calling pane or owner input.
+    pub(crate) fn watchdog(session: &str) -> Self {
+        Self {
+            class: Class::Other,
+            provenance: Provenance {
+                actor: crate::orchestrator::idle::ACTOR,
+                session: session.to_owned(),
+                triple: None,
+                gap: "",
+            },
+        }
+    }
+
     /// The actor the bound events record for this caller: `ae/orchestrator`
     /// for the proved seat, `human` outside tmux, else the neutral `ae:stop`.
     pub(crate) fn actor(&self) -> &'static str {
@@ -736,7 +755,7 @@ pub(crate) fn owner_stop(
     name: &str,
     expected: &SessionStamp,
     asker: &Seen,
-    reason: &str,
+    (reference, reason): (&str, &str),
     start_if_absent: bool,
     mut check: impl FnMut(&EventsHold, Option<String>) -> Result<(), String>,
 ) -> Result<(), Unstopped> {
@@ -775,6 +794,7 @@ pub(crate) fn owner_stop(
         (
             &mut Guards {
                 approved: true,
+                restart: reference,
                 check: &mut check,
             },
             &who,

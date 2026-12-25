@@ -284,7 +284,7 @@ pub const INSTALL: &str = "_install";
 pub const AUTOUPGRADE: &str = "_autoupgrade";
 
 /// The detached leg of one step a watchdog decided for the orchestrator.
-pub const ORCHESTRATOR_IDLE: &str = "_orchestrator-idle";
+pub const ORCHESTRATOR_IDLE: &str = crate::session_launch::capture::ORCHESTRATOR_IDLE;
 
 /// A statusline's pipe into ae: `_quota-feed`, the payload on stdin. Answered
 /// above the gate's refusal text by [`crate::run`], silent on every path.
@@ -1889,6 +1889,9 @@ fn watchdog_knobs(
             _ => return Err(flag.clone()),
         }
         rest = after;
+    }
+    if step.is_none() && flags.iter().any(|flag| flag == "--awake-step-secs") {
+        return Err("--awake-step-secs".to_owned());
     }
     Ok((knobs, step))
 }

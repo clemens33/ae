@@ -1,6 +1,7 @@
-//! The orchestrator's restart on an owner order or a lead's reason. A peer
-//! claims one live start in the journal. Both paths stop only the exact
-//! start observed and use the same unattended resume of the stopped role.
+//! The orchestrator's restart on an owner order, a lead's reason or a
+//! watchdog's observation. Peers and watchdogs share the same journal claim.
+//! Every path stops only the exact start observed and uses the same
+//! unattended resume of the stopped role.
 
 use std::fmt::{self, Write as _};
 use std::os::unix::fs::MetadataExt as _;
@@ -8,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::idle;
 use crate::conversation::{Record, Start};
 use crate::events::{Cursor, Event, EventLog};
 use crate::inventory::ServerId;
@@ -22,10 +24,10 @@ use crate::tool::ToolKind;
 use crate::{autotrust, harness_state, procs, reseat, tracked, transport, watchdog};
 
 /// The opening row of one order, in the seat's own journal.
-const ORDERED_ACTION: &str = "orchestrator-restart";
+pub(super) const ORDERED_ACTION: &str = "orchestrator-restart";
 
 /// What the order came to, in the same journal.
-const RESULT_ACTION: &str = "orchestrator-restart-result";
+pub(super) const RESULT_ACTION: &str = "orchestrator-restart-result";
 
 /// A new start and a peer's claim are each protected for three minutes.
 const PROTECTION: i64 = 180;
@@ -102,6 +104,7 @@ pub(crate) enum Source<'a> {
         interrupt: bool,
         allow_new: bool,
     },
+    Watchdog(&'a idle::Leg<'a>),
 }
 
 /// One order and who gave it.
@@ -141,11 +144,11 @@ pub(crate) fn refused(why: &str) -> Restarted {
 }
 
 /// The orchestrator's session, as proved before anything acts.
-struct Target {
-    name: String,
-    uuid: String,
-    dir: PathBuf,
-    live: Option<SessionStamp>,
+pub(super) struct Target {
+    pub(super) name: String,
+    pub(super) uuid: String,
+    pub(super) dir: PathBuf,
+    pub(super) live: Option<SessionStamp>,
 }
 
 /// One result row. A refusal before a peer's stop needs no owner alert.
@@ -505,10 +508,7 @@ fn conversation_loss(
 impl Target {
     /// The session the census proves, its identity as its record names it, and
     /// whether it runs. Every doubt is a refusal.
-    fn prove(root: &Path, census: Census, order: &Order<'_>) -> Result<Self, String> {
-        let name = census(root)
-            .map_err(|why| format!("the orchestrator seat cannot be proven ({why})"))?
-            .ok_or_else(|| "no session records the orchestrator role".to_owned())?;
+    pub(super) fn locate(root: &Path, name: String, own: Option<&str>) -> Result<Self, String> {
         let dir = lifecycle::sessions_dir(root).join(&name);
         let bytes = meta::read_bytes(&dir)
             .map_err(|_| format!("ae cannot read the metadata of '{name}'"))?;
@@ -516,7 +516,7 @@ impl Target {
             .map(|value| crate::archive::canonical_uuid(&String::from_utf8_lossy(value)))
             .filter(|value| !value.is_empty())
             .ok_or_else(|| format!("'{name}' records no single session uuid"))?;
-        if order.own == Some(uuid.as_str()) {
+        if own == Some(uuid.as_str()) {
             return Err("the orchestrator seat never restarts its own session".to_owned());
         }
         let ServerSelector::Positive(selector) = lifecycle::server_of(&bytes) else {
@@ -537,18 +537,27 @@ impl Target {
                 }
             }
         };
-        if live.is_some() && order.act == Act::Start {
-            return Err(
-                "the orchestrator is running, and these words only start a stopped one".to_owned(),
-            );
-        }
-        let target = Self {
+        Ok(Self {
             name,
             uuid,
             dir,
             live,
-        };
-        if let (Some(stamp), Source::Peer { .. }) = (&target.live, order.source) {
+        })
+    }
+
+    fn prove(root: &Path, census: Census, order: &Order<'_>) -> Result<Self, String> {
+        let name = census(root)
+            .map_err(|why| format!("the orchestrator seat cannot be proven ({why})"))?
+            .ok_or_else(|| "no session records the orchestrator role".to_owned())?;
+        let target = Self::locate(root, name, order.own)?;
+        if target.live.is_some() && order.act == Act::Start {
+            return Err(
+                "the orchestrator is running, and these words only start a stopped one".to_owned(),
+            );
+        }
+        if let (Some(stamp), Source::Peer { .. } | Source::Watchdog(_)) =
+            (&target.live, order.source)
+        {
             // A second lead must see the order even while the first holds
             // the journal through the kill. The locked decision follows.
             check_claim(
@@ -568,26 +577,42 @@ impl Target {
         } else {
             "start"
         };
+        let claimed = |caller: &str, reason: &str| {
+            let stopped = if matches!(order.source, Source::Watchdog(_)) {
+                "watchdog:stopped:"
+            } else {
+                "peer:stopped:"
+            };
+            let prefix = self
+                .live
+                .as_ref()
+                .map_or_else(|| stopped.to_owned(), claim_prefix);
+            (
+                prefix + &crate::launch::generate_uuid(),
+                format!("{caller} ordered {how} because {reason}"),
+            )
+        };
         let (reference, summary) = match order.source {
             Source::Owner { input, request } => (
                 input.to_owned(),
                 format!("request {request}: {how} ordered by the owner"),
             ),
-            Source::Peer { caller, reason, .. } => {
-                let prefix = self
-                    .live
-                    .as_ref()
-                    .map_or_else(|| "peer:stopped:".to_owned(), claim_prefix);
-                (
-                    prefix + &crate::launch::generate_uuid(),
-                    format!("{caller} ordered {how} because {reason}"),
-                )
-            }
+            Source::Peer { caller, reason, .. } => claimed(caller, reason),
+            Source::Watchdog(leg) => claimed(leg.watcher, &leg.reason),
         };
         store::open(&self.dir)
             .append_event_decided(|source| {
                 let separate = source.unterminated();
-                if let (Some(stamp), Source::Peer { .. }) = (&self.live, order.source) {
+                let mut outcome = "";
+                if let Source::Watchdog(leg) = order.source {
+                    leg.verify(self, &source, None)?;
+                    if leg.fresh() {
+                        outcome = idle::NEW_CONVERSATION;
+                    }
+                }
+                if let (Some(stamp), Source::Peer { .. } | Source::Watchdog(_)) =
+                    (&self.live, order.source)
+                {
                     check_claim(self, stamp, source, None)?;
                 }
                 let mut row = order.asker.row(
@@ -595,7 +620,7 @@ impl Target {
                     ORDERED_ACTION,
                     &reference,
                     &summary,
-                    "",
+                    outcome,
                 );
                 if separate {
                     row.insert(0, '\n');
@@ -622,6 +647,7 @@ impl Target {
         let summary = match order.source {
             Source::Owner { request, .. } => format!("request {request}: {}", reply.text),
             Source::Peer { .. } => reply.text.clone(),
+            Source::Watchdog(leg) => format!("{}. {}", leg.reason, reply.text),
         };
         let mut result = order.asker.row(
             (&self.name, &self.uuid),
@@ -630,10 +656,11 @@ impl Target {
             &summary,
             &outcome,
         );
-        if tell {
+        let quiet = matches!(order.source, Source::Watchdog(leg) if leg.quiet && !leg.fresh());
+        if tell && !quiet {
             let now = Timestamp::now();
             let mut text = match order.source {
-                Source::Owner { .. } => summary,
+                Source::Owner { .. } | Source::Watchdog(_) => summary,
                 Source::Peer { caller, reason, .. } => {
                     format!("{caller} ordered a restart because {reason}. {summary}")
                 }
@@ -644,6 +671,7 @@ impl Target {
                     .iter()
                     .filter(|row| {
                         row.action == RESULT_ACTION
+                            && row.actor != idle::ACTOR
                             && row.outcome.as_deref() == Some("restarted")
                             && (0..3600).contains(&row.ts.seconds_until(now))
                     })
@@ -726,9 +754,24 @@ impl Target {
         source: Source<'_>,
         live: bool,
         other: Option<&str>,
+        no_resume: &mut bool,
     ) -> Result<crate::run::RestartPlan, String> {
         let mut plan = crate::run::prepare_restart(&self.dir)?;
-        if let Source::Peer {
+        if let Source::Watchdog(leg) = source {
+            if leg.fresh() {
+                return Ok(plan);
+            }
+            // The watchdog proves the fault under the stop locks. It first
+            // tries to keep a known conversation, without any peer flags.
+            let recorded =
+                !plan.conversation.is_empty() && plan.conversation != crate::launch::PENDING;
+            if (recorded || plan.strict.is_some())
+                && let Some(loss) = conversation_loss(&plan, live, other)
+            {
+                *no_resume = true;
+                return Err(loss);
+            }
+        } else if let Source::Peer {
             reason,
             interrupt,
             allow_new,
@@ -782,6 +825,7 @@ impl Target {
         root: &Path,
         order: &Order<'_>,
         reference: &str,
+        no_resume: &mut bool,
     ) -> Result<(crate::run::RestartPlan, Option<String>), bound::Unstopped> {
         let owner = matches!(order.source, Source::Owner { .. });
         let mut prepared = None;
@@ -789,21 +833,27 @@ impl Target {
             let reason = match order.source {
                 Source::Peer { reason, .. } => reason,
                 Source::Owner { .. } => "the owner ordered a restart",
+                Source::Watchdog(leg) => leg.reason.as_str(),
             };
             bound::owner_stop(
                 root,
                 &self.name,
                 stamp,
                 order.asker,
-                reason,
+                (reference, reason),
                 owner,
                 |hold, other| {
-                    let plan = self.prepare(order.source, true, other.as_deref());
+                    let mut gap = false;
+                    let plan = self.prepare(order.source, true, other.as_deref(), &mut gap);
                     if !owner {
                         // A late tool can restore the three-minute protection.
                         // Check it last and report it before any loss flags.
                         check_claim(self, stamp, hold.read(), Some(reference))?;
                     }
+                    if let Source::Watchdog(leg) = order.source {
+                        leg.verify(self, &hold.read(), Some(reference))?;
+                    }
+                    *no_resume = gap;
                     prepared = Some((plan?, other));
                     Ok(())
                 },
@@ -812,7 +862,7 @@ impl Target {
         if let Some(ready) = prepared {
             return Ok(ready);
         }
-        self.prepare(order.source, false, None)
+        self.prepare(order.source, false, None, no_resume)
             .map(|plan| (plan, None))
             .map_err(bound::Unstopped::Refused)
     }
@@ -825,18 +875,46 @@ impl Target {
         reference: &str,
     ) -> ResultRow {
         let owner = matches!(order.source, Source::Owner { .. });
-        let (plan, other) = match self.stop(root, order, reference) {
+        let mut no_resume = false;
+        let (plan, other) = match self.stop(root, order, reference, &mut no_resume) {
             Ok(ready) => ready,
             Err(bound::Unstopped::Refused(why)) => {
-                return ResultRow::failed(format!("ae: restart REFUSED — {why}."), owner);
+                let mut row = ResultRow::failed(format!("ae: restart REFUSED — {why}."), owner);
+                if no_resume && matches!(order.source, Source::Watchdog(_)) {
+                    idle::NO_RESUME.clone_into(&mut row.outcome);
+                    // For a crash, reserve the one notice for the next
+                    // start, which reports the conversation it gave up.
+                    row.tell = self.live.is_some();
+                }
+                return row;
             }
             Err(bound::Unstopped::Unproven(why)) => {
-                return ResultRow::failed(
+                let mut row = ResultRow::failed(
                     format!(
                         "ae: restart FAILED — the stop ran and ae cannot prove the orchestrator stopped, so nothing was started: {why}"
                     ),
                     true,
                 );
+                if matches!(order.source, Source::Watchdog(_))
+                    && let Some(stamp) = &self.live
+                {
+                    let prefix = claim_prefix(stamp);
+                    let now = Timestamp::now();
+                    row.tell = !self.rows().iter().any(|previous| {
+                        previous.action == RESULT_ACTION
+                            && previous.actor == idle::ACTOR
+                            && previous.outcome.as_deref() == Some("stop-unproven")
+                            && previous
+                                .reference
+                                .as_deref()
+                                .is_some_and(|id| id.starts_with(&prefix))
+                            && (0..3 * 3600).contains(&previous.ts.seconds_until(now))
+                    });
+                    if row.tell {
+                        "stop-unproven".clone_into(&mut row.outcome);
+                    }
+                }
+                return row;
             }
         };
         let attempt = launcher.start(&self.name, &self.uuid, reference, plan.strict);
@@ -868,6 +946,7 @@ impl Target {
         let (request, peer) = match source {
             Source::Owner { request, .. } => (request, false),
             Source::Peer { caller, .. } => (caller, true),
+            Source::Watchdog(leg) => (leg.watcher, true),
         };
         let verb = if self.live.is_some() {
             "restarted"
@@ -912,8 +991,8 @@ impl Target {
         let reason = launched
             .err()
             .unwrap_or_else(|| "the start could not be verified".to_owned());
-        let stamp = match proof {
-            bound::Proof::Proven { stamp, .. } => stamp,
+        let (server, stamp) = match proof {
+            bound::Proof::Proven { server, stamp } => (server, stamp),
             bound::Proof::Absent { .. } => {
                 return ResultRow::failed(
                     format!(
@@ -933,6 +1012,15 @@ impl Target {
         let start = rows.iter().rev().find(|row| row.action == "session-start");
         if start.and_then(|row| row.reference.as_deref()) != Some(reference) {
             return ResultRow::failed("ae: the orchestrator already runs.".to_owned(), false);
+        }
+        if matches!(source, Source::Watchdog(_))
+            && crate::watchdog_lifecycle::await_running(&server, &self.name, &self.dir).is_none()
+        {
+            return ResultRow::failed(
+                "ae: the orchestrator session started, but ae cannot verify its new watchdog."
+                    .to_owned(),
+                true,
+            );
         }
         let until = Instant::now() + Duration::from_secs(20);
         while Instant::now() < until {

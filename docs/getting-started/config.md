@@ -45,6 +45,7 @@ quota_every_secs = 300
 idle_nudge_secs = 300
 done_confirmations = 2
 # auto_upgrade = on
+# auto_restart_orchestrator = on
 
 [prompt]
 instructions = "Always write tests. Prefer TypeScript."
@@ -391,6 +392,7 @@ Old seat files that still carry `[profiles]`/`[roster]` are ignored for identity
 | `orchestrator` | Mark this session as the fleet overview seat (`true`); grants its panes the `relay` helper into other sessions' chats | `false`       |
 | `sweep` | Persist this orchestrator's changed-overview minimum spacing in seconds (`0` disables; positive values below `60` become `60`) | `AE_WATCHDOG_SWEEP_SEC`, then `300` |
 | `auto_upgrade` | Let an installed ae quietly check for and apply strictly newer releases (`on` / `off`); global config only | `on` |
+| `auto_restart_orchestrator` | Allow another session's watchdog to [recover the orchestrator](../reference/commands.md#automatic-orchestrator-recovery) (`on` / `off`). Only the global file counts. An invalid value disables recovery and `ae doctor` names it. | `on` |
 | `fleet_order` | The order your sessions are drawn in on the fleet strip, and the sessions pinned to the top of the app's sidebar, as a comma-separated list of session names; global config only | creation order |
 | `restore` | Let bare `ae` resume the sessions a crashed tmux server held (`on` / `off`); global config only | `on` |
 | `orchestrator_autostart` | Starting ae from a terminal (bare `ae`, `ae app`, `ae <name>`) also starts or resumes the orchestrator seat when `[roster] orchestrator` is set (`on` / `off`); any other value starts nothing and is named once; global config only | `on` |

@@ -59,6 +59,13 @@ pub(crate) enum LaunchCaller {
         /// The exact conversation and launch whose loss the peer accepted.
         retire: Option<(String, String)>,
     },
+    /// The watchdog of another session restarts the orchestrator.
+    Automatic {
+        watcher: String,
+        input: String,
+        fresh: bool,
+        retire: Option<(String, String)>,
+    },
     /// The child of `ae reboot`: the pane that asked ended with the session
     /// it rebooted. `archive` is the archive the child inherits.
     Reboot {
@@ -535,6 +542,12 @@ impl<'a> Facts<'a> {
             } => Self {
                 actor: "human".to_owned(),
                 gap: "the owner's order from the phone",
+                reference: input,
+                ..none
+            },
+            LaunchCaller::Automatic { watcher, input, .. } => Self {
+                actor: crate::orchestrator::idle::ACTOR.to_owned(),
+                session: watcher,
                 reference: input,
                 ..none
             },

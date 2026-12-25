@@ -1198,6 +1198,53 @@ detached Stop owner while preserving state, worktree and conversations. Resume
 the canonical seat with `ae orchestrator --no-attach`; after a rename, use the
 exact recorded name, for example `ae renamed --no-attach`.
 
+### Automatic orchestrator recovery
+
+The watchdog of each other session checks the orchestrator at startup and
+every five minutes while awake. One such watchdog suffices. The orchestrator
+cannot recover itself. The check needs neither a bridge nor a lead.
+To disable it, set `auto_restart_orchestrator = off` under `[workspace]` in
+the global config. An invalid value also disables it and `ae doctor` names
+the value. A watchdog started with `AE_NO_AUTOSTART=1` skips the check.
+
+Any event the main seat writes, including a memo or state, proves life.
+After 165 silent minutes ae asks once for a one-line answer with the
+`state` helper. Unanswered work brings that question after 30 minutes.
+Even if the question cannot reach the pane, the journal records it.
+Each watchdog waits 15 awake minutes from its own first sight of that
+record. A different start or main pane gets a full grace period.
+
+If silence continues, ae restarts the whole session and tries to resume
+the recorded conversation. Recovery starts the orchestrator's own watchdog
+even if the session normally starts without one. **This ends any running
+turn and discards an unsent draft.** If the seat remains silent for
+another ten minutes or ae could not resume it, ae asks again.
+After the next grace period ae forces a **new conversation** and tells
+the owner which conversation it left on disk.
+
+A blocked start or move with no sign of life, a dead pane or a tool that
+dropped to a shell gets 15 awake minutes without a question. A second
+blocked start goes straight to a fresh conversation. Only a usage limit
+that still stands holds a restart. The hold ends when the limit disappears
+or its reset time passes. When the tool gives just a clock time, ae uses
+its next occurrence after the latest of the seat start, the last sign of
+life and the oldest unanswered request. If ae cannot read the reset time,
+the hold ends five hours after that same point.
+Changing work in progress protects the seat for up to 180 silent minutes.
+After two automatic restarts, ae restarts a running session at most once
+every three hours until the main seat writes again or someone starts it manually.
+
+If the session disappears, ae starts it after 15 awake minutes of observed
+absence. This also repairs a restart that stopped the session and failed
+to start it. A successful crash repair does not count toward the two
+restarts. If a required conversation cannot resume, the next repair starts
+a new conversation and names the old one. An explicit stop or end keeps
+the session down. After a repair, ae waits at least ten minutes before
+asking a health question. Repeated crashes still get repaired every time.
+The owner gets at most one crash notice per three hours. A forced change
+of conversation always gets a notice.
+Normal restart notices name the watching session, the silence and the result.
+
 ### `ae orchestrator --restart --reason '<why>' [--interrupt] [--new-conversation]`
 
 The lead or colead of any other session can restart the orchestrator or start

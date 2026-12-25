@@ -1552,6 +1552,9 @@ fn run_paced(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
+    if step.is_none() {
+        knobs.awake_step_secs = 0;
+    }
     let Ok(bytes) = crate::meta::read_bytes(meta_dir) else {
         writeln!(
             err,
@@ -1995,6 +1998,12 @@ struct Journal<'a> {
     session: &'a str,
 }
 
+/// A detached check has no terminal. Leave the reason where the
+/// watchdog that started the check logs its other observations.
+pub(crate) fn record_idle_skip(meta_dir: &Path, session: &str, why: &str, err: &mut impl Write) {
+    let _ = Journal { meta_dir, session }.record("orchestrator-check-skipped", ACTOR, why, err);
+}
+
 impl Journal<'_> {
     /// Append one watchdog event.
     fn record(
@@ -2181,6 +2190,8 @@ fn told_of(event: &Event) -> Option<&str> {
 
 /// Everything this daemon carries between cycles that is scoped to ONE SERVER.
 struct Carry {
+    /// What this watchdog has observed of the orchestrator while awake.
+    idle: crate::orchestrator::idle::Monitor,
     /// Per-pane history, keyed by `pane_id`.
     panes: Vec<(String, PaneState)>,
     /// The missing-pane debounce, keyed by roster slot.
@@ -2310,6 +2321,7 @@ struct StagedFleet {
 impl Carry {
     fn new() -> Self {
         Self {
+            idle: crate::orchestrator::idle::Monitor::default(),
             panes: Vec::new(),
             missing: Vec::new(),
             notices: Vec::new(),
@@ -3819,7 +3831,19 @@ impl Cycle<'_> {
             table.as_deref(),
             err,
         )
-        .inspect(|()| schedule_automatic_upgrade())
+        .inspect(|()| {
+            schedule_automatic_upgrade();
+            if !self.meta_agent {
+                carry.idle.tick(
+                    self.meta_dir,
+                    carry.dialog.census,
+                    carry.sched.config.as_deref(),
+                    clock.mono,
+                    self.knobs.awake_step_secs,
+                    err,
+                );
+            }
+        })
     }
 
     /// The cycle's last step: compose the strips in this session's look, then
