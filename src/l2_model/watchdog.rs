@@ -7347,6 +7347,42 @@ mod tests {
     }
 
     #[test]
+    fn copytitle_twenty_dialog_rows_fit_before_the_title_and_twenty_one_do_not() {
+        let first = include_str!(
+            "../../tests/fixtures/claude-copy-session/copytitle-org-cut-80-first-copy.txt"
+        );
+        let back = include_str!(
+            "../../tests/fixtures/claude-copy-session/copytitle-org-cut-80-second.txt"
+        );
+        for (frame, cell) in [
+            (first, "  Logged in as  "),
+            (back, "  Copy this session to "),
+        ] {
+            let (block, title) = frame.trim_end().rsplit_once('\n').unwrap_or_default();
+            let rows = block.lines().count();
+            for lines in [rows + 1, 17, 20, 21] {
+                // Synthetic extra wraps. A person still owns this question,
+                // even if its exact layout is outside the automatic grammar.
+                let wraps = "address\n  ".repeat(lines - rows);
+                let wider = block.replacen(cell, &format!("{cell}{wraps}"), 1);
+                assert_eq!(wider.lines().count(), lines);
+                for capture in [wider.clone(), format!("{wider}\n{title}")] {
+                    let prompt = claude(&capture);
+                    assert_eq!(
+                        prompt.as_ref().map(|p| &p.kind),
+                        (lines <= 20).then_some(&super::DialogKind::AccountSession),
+                        "{capture}"
+                    );
+                    if lines > 20 {
+                        assert!(super::account_form(&capture, "claude").is_none());
+                        assert!(super::copy_confirm(&capture, "claude").is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn orgform_the_second_question_binds_the_login_and_only_the_marker_may_move() {
         for (first, back, yes) in [
             (

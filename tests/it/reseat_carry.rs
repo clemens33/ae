@@ -2559,7 +2559,10 @@ sub startup_capture {
     my $stage = 'idle-a';
     if (-e "$root/copy-read-window") {
         my $elapsed = @seen ? clock_gettime(CLOCK_MONOTONIC) - read_raw($first) : 0;
-        $stage = @seen < 2 ? 'splash'
+        # Twelve gaps of 250 ms on an unloaded host. Count captures so
+        # that a long pause cannot put the question inside eight looks.
+        $stage = -e "$root/copy-late" ? (@seen < 12 ? 'splash' : 'dialog')
+            : @seen < 2 ? 'splash'
             : @seen == 2 ? 'idle-a'
             : @seen == 3 || $elapsed < 0.5 ? 'idle-b'
             : 'dialog';
@@ -3632,5 +3635,52 @@ fn copytitle_without_authority_each_titled_question_holds_with_no_input() {
         assert_copy_held(&rig, &pane, &receipt, &result);
         assert_consent_receipt_empty(&receipt);
         assert!(!rig.events().contains("account-copy-reserved"));
+    }
+}
+
+#[test]
+fn copytitle_the_thirteenth_read_catches_the_question_but_two_equal_coloured_composers_end_early() {
+    for mode in ["read-window", "steady-idle"] {
+        let rig = Rig::new(mode);
+        let pane = dead_seat(&rig);
+        let late = mode == "read-window";
+        consent_clients(&rig, if late { COPY_PAIR } else { "" }, false);
+        let receipt = consent_on_resume_frame(&rig, CONSENT2354, mode);
+        if late {
+            write(&rig.scratch.join("copy-late"), b"yes");
+        } else {
+            let frame = include_str!("../fixtures/harness-state/claude-idle-167x40.txt");
+            let styled = frame
+                .replace("\n────", "\n\x1b[38;5;244m────")
+                .replace("\n❯", "\n\x1b[39m❯");
+            assert!(styled.contains("\x1b[39m❯"));
+            write(&rig.scratch.join("consent-idle"), styled.as_bytes());
+        }
+        let result = copy_trace_reseat(&rig, &pane, mode);
+        let trace = std::fs::read_to_string(rig.scratch.join("copy-trace")).unwrap_or_default();
+        let frames: Vec<_> = trace
+            .lines()
+            .filter_map(|line| line.strip_prefix("startup read "))
+            .collect();
+        assert_eq!(result.0, Some(0), "{mode}: {result:?}\n{trace}");
+        if late {
+            assert_authorized_copy(
+                &rig,
+                (&pane, "spawned.0", "scout", ID),
+                &receipt,
+                b"\x1b[B\x1b[B\r",
+                None,
+            );
+            assert!(frames.starts_with(&["splash"; 12]), "{trace}");
+            assert_eq!(frames.get(12), Some(&"dialog"), "{trace}");
+        } else {
+            assert_consent_receipt_empty(&receipt);
+            assert_eq!(
+                frames,
+                ["idle-a", "idle-a", "idle-a"],
+                "two consent reads and one report: {trace}"
+            );
+            assert!(!result.1.contains("could not check"), "{result:?}");
+        }
     }
 }
