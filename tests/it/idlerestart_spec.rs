@@ -2778,31 +2778,37 @@ fn a_frozen_turn_that_moved_on_since_the_cycle_is_not_stopped() {
     );
 }
 
-/// The turn changes from the cycle to the first look and again before the last
-/// one. Until 180 watched minutes that saves the seat, and from then on it is
-/// enough that the seat still works. A shell beside the turn changes neither.
+/// The turn changes while the leg waits for the lock, after a first look that saw
+/// the frame of the cycle. Until 180 watched minutes that saves the seat. From then
+/// on it is enough that the seat still works, also when the frame changed before
+/// the first look. A shell beside the turn changes neither.
 #[test]
 fn a_turn_that_changes_is_stopped_only_after_three_watched_hours() {
     let works: [(&str, &str, fn(&Rig, u64)); 2] = [
         ("idle-long-turn", "working", turn_goes_on),
         ("idle-long-both", "working-background", turn_beside_a_shell),
     ];
+    let silent = (Step::Restart, Cause::Silent);
     for (tag, state, goes_on) in works {
-        let (rig, id) = unanswered(tag);
+        let (rig, _) = unanswered(&format!("{tag}-179"));
+        goes_on(&rig, 1);
+        let shown = hash(&rig);
+        untouched(&rig, "minute 179", || {
+            let seen = [shown.as_str(), state, "10740"];
+            between_the_looks(&rig, silent, seen, || {
+                goes_on(&rig, 2);
+                assert_ne!(shown, hash(&rig), "SETUP: another frame");
+            })
+        });
+        tool_lives(&rig, 1, "minute 179");
+
+        let (rig, id) = unanswered(&format!("{tag}-180"));
         goes_on(&rig, 1);
         let old = hash(&rig);
         goes_on(&rig, 2);
         assert_ne!(old, hash(&rig), "SETUP: another frame");
-        untouched(&rig, "minute 179", || {
-            let seen = [old.as_str(), state, "10740"];
-            ends(leg_after(&rig, Step::Restart, Cause::Silent, seen))
-        });
-        tool_lives(&rig, 1, "minute 179");
-
         let seen = [old.as_str(), state, "10800"];
-        let out = between_the_looks(&rig, (Step::Restart, Cause::Silent), seen, || {
-            goes_on(&rig, 3);
-        });
+        let out = between_the_looks(&rig, silent, seen, || goes_on(&rig, 3));
         let [_, notice] = restarted_by_ae(&rig, 1, &out);
         let notice = notice.to_lowercase();
         assert!(notice.contains("turn"), "{tag}: what was lost: {notice}");
