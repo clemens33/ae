@@ -1401,6 +1401,8 @@ fn phase2_a_declared_pick_keeps_phase1_record_bytes() {
     quota(&rig, "home-a", &[("weekly_all", 95.0)], 0);
     quota(&rig, "home-b", &[("weekly_all", 10.0)], 0);
     let pane = family_source(&rig);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ae"), rig.dir.join("send"))
+        .expect("fixture send link");
     family_move(&rig, &pane, false, "fake-twin", "");
     assert_eq!(
         booked(&rig, ATTEMPT_ACTION)[0].summary.as_deref(),
@@ -1868,6 +1870,8 @@ fn phase2_a_same_account_sibling_can_escape_a_different_models_window() {
     )
     .expect("model-scoped fixture");
     let pane = family_source(&rig);
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ae"), rig.dir.join("send"))
+        .expect("fixture send link");
     family_move(&rig, &pane, false, "fake-sibling", "");
     until(&rig, || rig.received().contains("auto reseat moved you"));
     let received = rig.received();
