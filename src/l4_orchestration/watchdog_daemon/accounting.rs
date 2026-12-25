@@ -552,6 +552,21 @@ pub(super) fn limit_release() -> [Effect; 2] {
     ]
 }
 
+/// Compare a live notice with the journal in the same form that we book it.
+pub(super) fn limit_summary(cell: Option<&str>) -> String {
+    if let Some(notice) = cell
+        && let Some(kind) = crate::watchdog::blocked::kind_of(notice)
+    {
+        let reason = crate::watchdog::blocked::reason_of(notice);
+        return format!("{} — {reason}", crate::events::limit_head(kind));
+    }
+    let quoted = cell.map(|cell| format!(": {cell}")).unwrap_or_default();
+    format!(
+        "{} — waits for a reset or a re-login{quoted}",
+        crate::events::LIMIT_USAGE
+    )
+}
+
 /// The usage-limit branch: throttling's nudge suppression, plus ONE durable
 /// `limit` event — the word `ae list` reads — and ONE named notice per
 /// episode, both at its first sight and both quoting the vendor's own cell.
@@ -565,18 +580,19 @@ fn book_limit(
         next.limit_since = Some(seen.now_epoch);
         let cell = seen.limit_notice.as_deref();
         next.limit_start = cell.and(seen.start.as_ref()).cloned();
+        effects.push(Effect::Emit {
+            action: "limit",
+            summary: limit_summary(cell),
+        });
         if let Some((kind, binary)) = cell.and_then(crate::watchdog::blocked::classify) {
             let tool = crate::tool::ToolKind::from_binary_name(binary);
-            book_block(&mut effects, kind, tool, cell.unwrap_or_default());
+            effects.push(Effect::BlockScope {
+                kind,
+                tool,
+                reason: crate::watchdog::blocked::reason_of(cell.unwrap_or_default()).to_owned(),
+            });
         } else {
             let quoted = cell.map(|cell| format!(": {cell}")).unwrap_or_default();
-            effects.push(Effect::Emit {
-                action: "limit",
-                summary: format!(
-                    "{} — waits for a reset or a re-login{quoted}",
-                    crate::events::LIMIT_USAGE
-                ),
-            });
             let forecast = seen
                 .auto_deadline
                 .as_deref()
@@ -601,28 +617,6 @@ fn book_limit(
         verdict: Verdict::Limit,
         moved: false,
     }
-}
-
-/// The records of a seat's first sight of an ACCOUNT BLOCK: the same `limit`
-/// word every reader already folds, a head that names the kind, the notice, and
-/// the one scope block the loop writes (and announces with the clear command
-/// it needs). No reset is read for it, so no wake is ever booked.
-fn book_block(
-    effects: &mut Vec<Effect>,
-    kind: crate::vendorblock::Kind,
-    tool: crate::tool::ToolKind,
-    notice: &str,
-) {
-    let reason = crate::watchdog::blocked::reason_of(notice);
-    effects.push(Effect::Emit {
-        action: "limit",
-        summary: format!("{} — {reason}", crate::events::limit_head(kind)),
-    });
-    effects.push(Effect::BlockScope {
-        kind,
-        tool,
-        reason: reason.to_owned(),
-    });
 }
 
 /// The grace a passed reset is given before its wake, for the vendor's clock.
