@@ -170,8 +170,10 @@ fn doctor_reads_the_real_state_root_and_reports_a_stopped_session_as_an_orphan()
         "doctor reports last-check availability: {stdout}"
     );
     assert!(
-        stdout.contains("OK    reseat-cover   skipped (auto_reseat off)"),
-        "auto reseat is off in this config, so no profile is judged: {stdout}"
+        stdout.contains(
+            "OK    reseat-cover   skipped (auto_reseat orchestrator only at a usage limit)"
+        ),
+        "this config has no auto_reseat row, so no profile is judged: {stdout}"
     );
     // The session is on disk and not running anywhere, which is the one thing
     // no running-scoped sensor can see.
