@@ -18,7 +18,7 @@ use crate::inventory::ServerId;
 use crate::store::{self, SourceRead};
 use crate::telegram::bridge::Census;
 use crate::time::Timestamp;
-use crate::tool::ToolKind;
+use crate::tool::{RefreshReads, ToolKind};
 use crate::watchdog::MAIN_SLOT;
 use crate::{deliver, lifecycle, meta, procs, tracked, transport, watchdog};
 
@@ -1001,16 +1001,15 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
     let screen = deliver::region::plain_text(&styled);
     let tool = ToolKind::from_binary_name(bin);
     if restart::standing_limit(&screen, bin) {
-        let reset = match bin {
-            "muse" => limit_reset(&screen, bin, created, 0),
-            "claude" | "codex" => {
+        let reset = match tool.refresh_reads() {
+            RefreshReads::None => limit_reset(&screen, bin, created, 0),
+            RefreshReads::ModeRow | RefreshReads::StatusLine => {
                 let anchor = History::read(&seat.facts(Duration::ZERO)).limit_anchor(created);
                 let zone = transport::observe_clock_zone(server, &seat.target.name);
                 watchdog::schedwake::zone_offset(zone.as_deref())
                     .ok()
                     .and_then(|offset| limit_reset(&screen, bin, anchor, offset))
             }
-            _ => None,
         };
         return Pane::Limit(reset);
     }
@@ -1022,7 +1021,9 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
     if restart::running_turn(&screen, bin) {
         return if background {
             Pane::WorkingBackground(crate::dialog::frame_hash(&screen))
-        } else if tool == ToolKind::Codex && harness_state::codex_service_wait(&screen) {
+        } else if tool.refresh_reads() == RefreshReads::StatusLine
+            && harness_state::codex_service_wait(&screen)
+        {
             Pane::CodexServiceWait
         } else {
             Pane::Working(crate::dialog::frame_hash(&screen))
@@ -1040,52 +1041,15 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
         {
             Pane::Idle
         }
-        HarnessState::Unknown if drawn_draft(&styled, tool) => Pane::Draft,
+        HarnessState::Unknown if drawn_draft(&styled, &screen, tool) => Pane::Draft,
         _ => Pane::Blocked,
     }
 }
 
-/// Read the content and the box from the same styled capture. A selected
-/// menu option can look occupied, even directly under a rule.
-fn drawn_draft(styled: &str, tool: ToolKind) -> bool {
-    if deliver::region::occupancy(styled, tool.input_model())
-        != deliver::region::Occupancy::Occupied
-    {
-        return false;
-    }
-    let plain = deliver::region::plain_text(styled);
-    match tool {
-        ToolKind::Claude => {
-            let rows = harness_state::claude_rows(&plain);
-            restart::claude_box(&rows).is_some_and(|(prompt, lower)| {
-                !watchdog::numbered(rows[prompt], '❯')
-                    && !rows[lower + 1..]
-                        .iter()
-                        .any(|row| row.trim_start().starts_with('❯'))
-            })
-        }
-        ToolKind::Codex => {
-            let Some(prompt) = harness_state::codex_prompt_line(&plain) else {
-                return false;
-            };
-            let rows: Vec<_> = plain.lines().map(str::to_owned).collect();
-            let Some([input, below @ ..]) = rows.get(prompt..) else {
-                return false;
-            };
-            if watchdog::numbered(input, '›') {
-                return false;
-            }
-            harness_state::ruled_end(&rows, prompt).is_some()
-                || below
-                    .iter()
-                    .rfind(|row| !deliver::region::is_furniture(row))
-                    .is_some_and(|row| {
-                        harness_state::codex_footer(row.trim())
-                            || row.trim_start().starts_with("tab to queue message")
-                    })
-        }
-        _ => false,
-    }
+/// Read the content and the box from the same styled capture.
+fn drawn_draft(styled: &str, plain: &str, tool: ToolKind) -> bool {
+    deliver::region::occupancy(styled, tool.input_model()) == deliver::region::Occupancy::Occupied
+        && harness_state::draft_box(plain, tool)
 }
 
 /// Read the reset of a standing limit in the server zone (`offset` seconds
@@ -1101,11 +1065,16 @@ pub fn limit_reset(
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let marker = match agent_bin {
-        "codex" => "try again at ",
-        "claude" => "resets ",
-        "muse" => return watchdog::muse_limit_reset(screen).map(Timestamp::from_epoch),
-        _ => return None,
+    let tool = ToolKind::from_binary_name(agent_bin);
+    let grammar = tool.refresh_reads();
+    let marker = match grammar {
+        RefreshReads::StatusLine => "try again at ",
+        RefreshReads::ModeRow => "resets ",
+        // A versioned process name is not the recorded launcher name.
+        RefreshReads::None if tool.background_tasks_read() && tool.as_str() == agent_bin => {
+            return watchdog::muse_limit_reset(screen).map(Timestamp::from_epoch);
+        }
+        RefreshReads::None => return None,
     };
     let cell = watchdog::limit_rows(screen, agent_bin)?.join(" ");
     let mut parts = cell.split_once(marker)?.1.split_whitespace();
@@ -1116,7 +1085,7 @@ pub fn limit_reset(
         let midnight = |year: i32, day: u8| {
             Timestamp::parse(&format!("{year:04}-{:02}-{day:02}T00:00:00Z", month + 1))
         };
-        if agent_bin == "codex" {
+        if grammar == RefreshReads::StatusLine {
             // Sep 26th, 2026 10:11 AM. The cell may span several rows.
             let day = day
                 .strip_suffix(',')?

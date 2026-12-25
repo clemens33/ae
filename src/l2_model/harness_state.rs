@@ -338,6 +338,20 @@ pub(crate) fn standing_limit(capture: &str, agent_bin: &str) -> bool {
         || watchdog::limit_standing(capture, agent_bin) == watchdog::LimitStanding::Stands
 }
 
+/// The first input row and the closing rule of Claude's drawn box. A wrapped
+/// draft can quote a rule and a mode row. Only the rows below the last rule
+/// belong to the footer.
+fn claude_box(rows: &[&str]) -> Option<(usize, usize)> {
+    let lower = rows
+        .iter()
+        .rposition(|row| claude_border(row.trim()) || claude_scroll_border(row.trim(), '↓'))?;
+    let upper = rows[..lower].iter().rposition(|row| {
+        claude_border(row.trim_end()) || claude_scroll_border(row.trim_end(), '↑')
+    })?;
+    (rows[upper + 1].starts_with('❯') || claude_scroll_border(rows[upper].trim_end(), '↑'))
+        .then_some((upper + 1, lower))
+}
+
 /// A queued message or draft can hide the empty prompt that the ordinary
 /// frame reader needs. Only the tool's own rows outside the box count.
 pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
@@ -348,23 +362,9 @@ pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
     match tool.refresh_reads() {
         RefreshReads::ModeRow => {
             let rows = claude_rows(capture);
-            // A wrapped draft can quote a rule and a mode row. Only the
-            // rows below the last rule belong to the footer.
-            let Some(lower) = rows.iter().rposition(|row| {
-                claude_border(row.trim()) || claude_scroll_border(row.trim(), '↓')
-            }) else {
+            let Some((_, lower)) = claude_box(&rows) else {
                 return false;
             };
-            let Some(upper) = rows[..lower].iter().rposition(|row| {
-                claude_border(row.trim_end()) || claude_scroll_border(row.trim_end(), '↑')
-            }) else {
-                return false;
-            };
-            if !rows[upper + 1].starts_with('❯')
-                && !claude_scroll_border(rows[upper].trim_end(), '↑')
-            {
-                return false;
-            }
             rows[lower + 1..].iter().any(|row| {
                 row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt")
             })
@@ -404,6 +404,39 @@ pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
                         .rfind(|row| !row.trim().is_empty())
                         .is_some_and(|row| row.trim_start().starts_with("tab to queue message")),
                 }
+        }
+        RefreshReads::None => false,
+    }
+}
+
+/// Check the box geometry after the styled capture proved it occupied.
+/// A selected menu option can look occupied, even directly under a rule.
+pub(crate) fn draft_box(plain: &str, tool: ToolKind) -> bool {
+    match tool.refresh_reads() {
+        RefreshReads::ModeRow => {
+            let rows = claude_rows(plain);
+            claude_box(&rows).is_some_and(|(prompt, lower)| {
+                !watchdog::numbered(rows[prompt], '❯')
+                    && !rows[lower + 1..]
+                        .iter()
+                        .any(|row| row.trim_start().starts_with('❯'))
+            })
+        }
+        RefreshReads::StatusLine => {
+            let Some(prompt) = codex_prompt_line(plain) else {
+                return false;
+            };
+            let rows: Vec<_> = plain.lines().map(str::to_owned).collect();
+            let Some([input, below @ ..]) = rows.get(prompt..) else {
+                return false;
+            };
+            if watchdog::numbered(input, '›') {
+                return false;
+            }
+            ruled_end(&rows, prompt).is_some()
+                || below.iter().rfind(|row| codex_ink(row)).is_some_and(|row| {
+                    codex_footer(row.trim()) || row.trim_start().starts_with("tab to queue message")
+                })
         }
         RefreshReads::None => false,
     }
@@ -1511,6 +1544,11 @@ struct CodexFrame {
     turn: Option<FrameReading>,
 }
 
+/// A row with more than blanks and dots from the idle starfield.
+fn codex_ink(row: &str) -> bool {
+    !crate::deliver::region::is_furniture(row)
+}
+
 /// Read `capture` as a codex frame — the one owner of how its rows are cut.
 /// A [`codex_ruled_frame`] is cut at its rules; any other capture by the
 /// blank-row layout's last two rows.
@@ -1532,7 +1570,7 @@ fn codex_frame(capture: &str) -> Option<CodexFrame> {
     }
     let mut lines: Vec<Cow<'_, str>> = clean_lines(capture)
         .into_iter()
-        .filter(|line| !crate::deliver::region::is_furniture(line))
+        .filter(|line| codex_ink(line))
         .collect();
     if lines
         .last()
