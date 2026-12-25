@@ -2301,3 +2301,79 @@ fn secondmove_the_old_row_in_the_new_start_of_a_watched_move_starts_none() {
     assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), successor);
     let _ = daemon.stop();
 }
+
+/// S4 refined: the watchdog books the limit, the move completes, and the new start
+/// is clean. Its first read releases the limit once, in the same watchdog or in one
+/// that started after the done row. The move's rows and its new launch are setup.
+fn secondmove_a_clean_start_is_released_once(tag: &str, orchestrator: bool) {
+    use std::io::Write as _;
+
+    for restarts in [false, true] {
+        let tag = format!("{tag}{}", u8::from(restarts));
+        let seat = secondmove_seat(&tag, orchestrator, false);
+        let rig = &seat.rig;
+        let mut daemon = Daemon::start_at(rig, &tag, &seat.home);
+        let mut steps = Stepper::new(&rig.sock, &tag);
+        steps.ready();
+        let limits = seat.limits();
+        let [limit] = limits.as_slice() else {
+            panic!("{tag}: the first cycle writes the limit: {}", seat.said());
+        };
+        assert!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).is_empty());
+
+        if restarts {
+            let _ = daemon.stop();
+        }
+        fs::write(rig.scratch.join("limitstop-clear"), "").expect("close the menu");
+        wait_dialog_claude_frame(rig, &rig.main_pane, "Usage restored");
+        let launch = |id: &str| format!("launch_id.main={id}\n");
+        let meta = rig.meta();
+        let moved = meta.replace(
+            &launch(LIMITSEEN_CONVERSATION),
+            &launch("55555555-5555-4555-8555-555555555555"),
+        );
+        assert_ne!(meta, moved, "SETUP: a start of its own");
+        fs::write(rig.dir.join("meta"), moved).expect("the new start");
+        let mut journal = fs::OpenOptions::new()
+            .append(true)
+            .open(rig.dir.join("events.jsonl"))
+            .expect("the journal");
+        let key = limit.ts.to_string();
+        for (action, reference) in [
+            (ae::autoreseat::ATTEMPT_ACTION, key.as_str()),
+            (ae::autoreseat::DONE_ACTION, "fake-claude-b"),
+        ] {
+            writeln!(
+                journal,
+                r#"{{"ts":"{}","actor":"watchdog","action":"{action}","target":"orchestrator","ref":"{reference}","summary":"to fake-claude-a, carried"}}"#,
+                ae::time::Timestamp::now()
+            )
+            .expect("a journal row");
+        }
+        assert_eq!(seat.releases(), 0, "SETUP: {}", seat.said());
+
+        if restarts {
+            let again = format!("{tag}-again");
+            daemon = Daemon::start_at(rig, &again, &seat.home);
+            steps = Stepper::new(&rig.sock, &again);
+            steps.ready();
+        } else {
+            steps.step();
+        }
+        assert_eq!(seat.releases(), 1, "{tag}: the first read: {}", seat.said());
+        steps.steps(2);
+        assert_eq!(seat.releases(), 1, "{tag}: once: {}", seat.said());
+        assert_eq!(seat.limits().len(), 1, "{tag}: {}", seat.said());
+        let _ = daemon.stop();
+    }
+}
+
+#[test]
+fn secondmove_an_ordinary_seats_clean_start_after_a_done_is_released_once() {
+    secondmove_a_clean_start_is_released_once("secondmovefreeord", false);
+}
+
+#[test]
+fn secondmove_the_orchestrators_clean_start_after_a_done_is_released_once() {
+    secondmove_a_clean_start_is_released_once("secondmovefreeorch", true);
+}
