@@ -403,10 +403,11 @@ Old seat files that still carry `[profiles]`/`[roster]` are ignored for identity
 | `motion`  | `off` freezes the working `●` at its accent colour   | `on`          |
 | `chat`    | `off` launches without the [chat](../chat.md) as the session's first window; `app` runs [`ae app`](../app.md) in that window instead; any value other than `on` / `off` / `app` opens the chat and prints one note. The orchestrator's own session never gets one | `on` |
 
-Set `orchestrator = true` only in the dedicated overview seat. It authorizes
-`relay`, whose chat ask the target seat reads as a message from `ae/orchestrator`, never as the
-human: ae renders it with the owner mode the seat names, and the target proves bound owner words
-with `requests --verify <id>`.
+Set `orchestrator = true` only in the dedicated overview seat. Its `relay`
+helper sends a chat ask from `ae/orchestrator`. A stored ask and an exact
+quote both carry the owner's instruction. The recipient can use
+`requests --verify <id>` to inspect the stored record.
+An interim ruling carries the orchestrator's own decision.
 
 `fleet_order` is how you choose where a session sits on the second status
 line, instead of taking the order tmux happened to create the sessions in —

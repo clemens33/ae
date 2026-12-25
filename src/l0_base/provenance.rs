@@ -2,9 +2,11 @@
 //! injects.
 //!
 //! The invariant: every turn ae itself puts into an agent's input carries a
-//! machine-readable marker on its FIRST line, and the ABSENCE of one is the
-//! human's signature (CORE authority text in `render/core.txt`). `relay`
-//! carries the human's instruction as a chat ask: `msg` from `human:chat`.
+//! machine-readable marker on its FIRST line. A marker identifies the route.
+//! Direct chat uses `msg` from `human:chat`. A relay uses `msg` from
+//! `ae/orchestrator`, as do the dispatcher's direct messages. An older relay
+//! can use the chat marker. The owner rules in `render/core.txt` apply to
+//! instructions on all these routes and to words typed directly in a pane.
 //!
 //! EMISSION and PRESENTATION are different facts, and only the first is this
 //! module's. ae emits the marker on line 1 of every turn it injects; a

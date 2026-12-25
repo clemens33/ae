@@ -1,5 +1,5 @@
 //! The seat's own `orchestrator.config` across a publish, and the running lead
-//! seats whose relay context stamp this core refuses.
+//! seats whose relay context stamp is missing or stale.
 //!
 //! **The ledger.** ae seeds `<state root>/orchestrator.config` from
 //! `contrib/aeorchestrator/orchestrator.config` once, and a later release that
@@ -16,7 +16,7 @@
 //! a release that changed only the `[workspace]` shares its prompt stanza with
 //! the current one, so the whole file is asked first), the current stanza
 //! (nothing to do), an earlier stanza (replace only the prompt row), a prompt
-//! that already teaches the bound owner words and the current charter (nothing
+//! that already teaches the owner rules and the current charter (nothing
 //! to do, owner edits kept), one that teaches the owner words but an older
 //! charter (leave the file, name the repair) or none of these (leave the file,
 //! name the repair).
@@ -35,7 +35,7 @@ use super::{SEAT_CONFIG_CAP, publish_reseed};
 use crate::config::{
     SEAT_CHARTER_3_MARKER, SEAT_CHARTER_4_MARKER, SEAT_CHARTER_5_MARKER, SEAT_CHARTER_6_MARKER,
     SEAT_CHARTER_7_MARKER, SEAT_CHARTER_8_MARKER, SEAT_CHARTER_9_MARKER, SEAT_CHARTER_10_MARKER,
-    SEAT_CHARTER_11_MARKER, SEAT_CHARTER_12_MARKER, SEAT_CHARTER_13_MARKER, SEAT_CHARTER_MARKER,
+    SEAT_CHARTER_11_MARKER, SEAT_CHARTER_13_MARKER, SEAT_CHARTER_14_MARKER, SEAT_CHARTER_MARKER,
     SEAT_CHARTER_VERSION, SEAT_TEMPLATE, seat_backup_path, seat_config_directory_repair,
     seat_config_repair, seat_prompt_charter, seat_prompt_is_current, seat_prompt_replaced,
     seat_prompt_stanza,
@@ -247,24 +247,27 @@ const LEDGER: &[Released] = &[
         file: "862c58691525637e5b94baa971bfea7222e5c3bee45ba749f251033a294254e0",
         stanza: Some("0e44ea824fe2cdc3495f5bc67d4577483affb071c2b01bc7a374f16e7c9c6810"),
     },
+    Released {
+        tag: "UNRELEASED",
+        file: "a18997b70b05c83b4e140e26f881d80e2bd1f8c3b17c7fe05031adae30ae3a4e",
+        stanza: Some("1a479b7644fd2fd5813ab9146800027151859a90f5038e8df48afd96dd68be51"),
+    },
 ];
 
 /// What a publish does with one seat config.
 #[derive(Debug, PartialEq, Eq)]
 enum Verdict {
-    /// The current template, or a prompt that already teaches the bound owner
-    /// words and the current charter: nothing to do and nothing to say.
+    /// The current template or a custom prompt that teaches the current charter.
     Compatible,
-    /// A prompt that teaches the bound owner words but an older charter, which
-    /// no released template wrote: the file stays as it is, the relay keeps
-    /// accepting it, and the repair is named.
+    /// A custom prompt with a known owner rule and an older charter. Leave
+    /// the file alone and name the first missing charter sentence.
     Charterless,
     /// Byte for byte an earlier template: the file becomes the current template.
     Whole(&'static str),
     /// An earlier template's prompt stanza: only the prompt row is replaced, and
     /// the text is the file with it.
     Stanza(&'static str, String),
-    /// A prompt without the bound owner words that no released template wrote.
+    /// A custom prompt without a known owner rule.
     Stale,
 }
 
@@ -311,7 +314,7 @@ fn classify_with(text: &str, ledger: &[Released]) -> Verdict {
 /// Bring the seat config of `root` to the current template as far as a publish
 /// of `version` may, and return the one line that says what happened, or `None`
 /// when there is nothing to say: no file, a current template, or a prompt that
-/// already teaches the bound owner words and the current charter. A prompt with
+/// already teaches the owner rules and the current charter. A prompt with
 /// the owner words and an older charter is left as it is and named with its
 /// repair. A file that is not a regular file, is
 /// over the cap or is not UTF-8 is left as it is and named with its repair, like
@@ -355,7 +358,8 @@ pub(super) fn reconcile(root: &Path, version: &str) -> Option<String> {
     let (new, what) = match classify(&text) {
         Verdict::Compatible => return None,
         Verdict::Charterless => {
-            // The sentence of the first charter version the prompt lacks.
+            // Version 14 replaces the sentence of 12, so a prompt at 11
+            // needs the same sentence as one at 13.
             let missing = match seat_prompt_charter(&text) {
                 0 | 1 => SEAT_CHARTER_MARKER,
                 2 => SEAT_CHARTER_3_MARKER,
@@ -367,19 +371,18 @@ pub(super) fn reconcile(root: &Path, version: &str) -> Option<String> {
                 8 => SEAT_CHARTER_9_MARKER,
                 9 => SEAT_CHARTER_10_MARKER,
                 10 => SEAT_CHARTER_11_MARKER,
-                11 => SEAT_CHARTER_12_MARKER,
-                _ => SEAT_CHARTER_13_MARKER,
+                12 => SEAT_CHARTER_13_MARKER,
+                _ => SEAT_CHARTER_14_MARKER,
             };
             return unchanged(&format!(
-                "its seat prompt keeps the bound owner words but lacks the charter sentence \
+                "its seat prompt lacks the charter sentence \
                  \"{missing}\", so the seat is not taught the current charter and its \
                  watchdog sends it no CHARTER UPDATE turn"
             ));
         }
         Verdict::Stale => {
             return unchanged(
-                "its seat prompt predates the bound owner words (or an owner edit removed \
-                 them) and the file matches no released template",
+                "its seat prompt has no known owner rule and the file matches no released template",
             );
         }
         Verdict::Whole(tag) => (
@@ -623,7 +626,7 @@ fn resume_how(seats: &StaleSeats) -> String {
 }
 
 /// The one line that names every seat in `stale`, across every root the publish
-/// swept, with what makes each seat relayable again, or `None` for no seat. One
+/// swept, with how to refresh each seat's stamp, or `None` for no seat. One
 /// entry per session, with a remedy for each affected slot, since the two lead
 /// seats of a pair can run different tools. A named instance's entries name no
 /// ae command, because the one this core could print starts the default root.
@@ -673,7 +676,7 @@ pub(super) fn context_notice(stale: &[StaleSeats]) -> Option<String> {
         .collect();
     Some(format!(
         "{count} running lead seat{plural} {verb} a current relay context stamp (the row is \
-         absent, malformed or older than version {}), so orchestrator relays to them refuse: {}",
+         absent, malformed or older than version {}). To refresh the stamp: {}",
         crate::render::CONTEXT_VERSION,
         entries.join(" | ")
     ))

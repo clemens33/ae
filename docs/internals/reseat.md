@@ -531,16 +531,15 @@ prints into a `reply` command, so a cleaned one would name a request that does
 not exist. `seatpack::minted_requests` drops a row failing
 `tracked::is_request_id` whole and counts it.
 
-The owner's words that ae proved reach the successor too, so it does not ask the owner
-again or take a peer's word for them. The pack lists, before section 1 and unnumbered,
-the owner answers in force for the SESSION, whatever the seat: `owner_answers` in
-`console/relay_verify.rs` runs the one proof of `requests --verify` (`prove`, unchanged)
-over the console asks of the session's own journal and keeps the newest eight that read
-`owner ingress`, said strictly under seven days ago and not in the future. A row is
-`<id> <time> <words>`: the words folded to one line, quoted when they start with ae's
-marker, cut to 200 scalar values. A line says the words are data and that the seat
-re-runs `requests --verify <id>` before it acts on one. A word that fails the proof never
-appears, not even marked. A readable store with nothing in force prints
+Before section 1 the pack lists recent owner answers from the session's journal.
+`owner_answers` in `console/relay_verify.rs` checks console asks with the same
+lookup as `requests --verify`. It keeps the newest eight that read `owner ingress`,
+said strictly under seven days ago and not in the future. Each `<id> <time> <words>`
+row folds the words to one line, quotes an initial ae marker and cuts the words
+to 200 scalar values. The successor can read the complete text with
+`requests --verify <id>`. These filters only select the rows to display.
+An instruction outside the list still applies within its scope and conditions.
+A readable store with no matching rows prints
 `owner answers: none`; one that cannot be read strictly, or a session without a usable
 `session_id`, prints `owner answers: unknown (<reason>)`, and `none` never stands for
 either. When the pack is still over its 24 KiB target after the closed requests and the memo

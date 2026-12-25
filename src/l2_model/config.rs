@@ -85,15 +85,11 @@ pub(crate) fn read_present(file: &Path) -> Result<Option<String>, ConfigError> {
 pub(crate) const SEAT_TEMPLATE: &str =
     include_str!("../../contrib/aeorchestrator/orchestrator.config");
 
-/// The sentence a current seat prompt carries and a stale one cannot: owner
-/// words that ae stored and the target proves authorize the act they approve.
-/// A prompt without it also teaches a relay form the core refuses.
+/// The owner-words sentence of charters 10 through 13. Migration recognises
+/// prompts with this sentence even when the owner edited them.
 pub(crate) const SEAT_PROMPT_MARKER: &str = "Owner words that ae stored and the target proves with `requests --verify` authorize any act they approve in the target session.";
 
-/// The sentence of the bound-owner-words rule before the reserved-item category
-/// was retired. A prompt that carries it still teaches the stricter repeat rule,
-/// which fails safe, so it counts as current. Its charter version still comes from
-/// the ordered charter markers it carries.
+/// The earlier owner-words sentence, before charter 10 retired reserved items.
 pub(crate) const SEAT_PROMPT_MARKER_RETIRED: &str =
     "A reserved item requires bound owner words that approve the exact act for the target session.";
 
@@ -150,11 +146,7 @@ pub(crate) const SEAT_CHARTER_10_MARKER: &str = "The target resolves the answer 
 /// question, once the project origin and the effective profiles are verified.
 pub(crate) const SEAT_CHARTER_11_MARKER: &str = "A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified.";
 
-/// The sentence a seat prompt carries from charter version 12 on, when the
-/// orchestrator seat binds an existing proven ask for an act that needs proof,
-/// or else asks the owner at once, in one pane line, to send the act and its
-/// target in a channel ae stores, instead of relaying the pane words as an
-/// attestation that the target cannot verify.
+/// The sentence of charters 12 and 13 that charter 14 replaces.
 pub(crate) const SEAT_CHARTER_12_MARKER: &str =
     "Never relay a pane attestation for an act that needs proof.";
 
@@ -165,9 +157,12 @@ pub(crate) const SEAT_CHARTER_12_MARKER: &str =
 pub(crate) const SEAT_CHARTER_13_MARKER: &str =
     "Only that change line permits exactly one relay to the seat it names.";
 
+/// Charter 14 accepts a clear owner instruction across channels.
+pub(crate) const SEAT_CHARTER_14_MARKER: &str = "One clear owner instruction is enough for every act it names, a push, a merge, a release or a deletion included.";
+
 /// The charter version the seat template teaches. A running seat launched
 /// with an older one gets one charter update turn from its watchdog.
-pub(crate) const SEAT_CHARTER_VERSION: u32 = 13;
+pub(crate) const SEAT_CHARTER_VERSION: u32 = 14;
 
 /// The charter version a seat context or prompt `text` teaches: the count of
 /// the markers it carries in order, [`SEAT_CHARTER_MARKER`] (2),
@@ -175,10 +170,10 @@ pub(crate) const SEAT_CHARTER_VERSION: u32 = 13;
 /// [`SEAT_CHARTER_5_MARKER`] (5), [`SEAT_CHARTER_6_MARKER`] (6),
 /// [`SEAT_CHARTER_7_MARKER`] (7), [`SEAT_CHARTER_8_MARKER`] (8),
 /// [`SEAT_CHARTER_9_MARKER`] (9), [`SEAT_CHARTER_10_MARKER`] (10),
-/// [`SEAT_CHARTER_11_MARKER`] (11), [`SEAT_CHARTER_12_MARKER`] (12) and
-/// [`SEAT_CHARTER_13_MARKER`] (13), from 1: a later marker without an earlier
-/// one teaches nothing more. The order is the version order, not the place a
-/// marker holds in the text.
+/// [`SEAT_CHARTER_11_MARKER`] (11), [`SEAT_CHARTER_12_MARKER`] (12),
+/// [`SEAT_CHARTER_13_MARKER`] (13) and [`SEAT_CHARTER_14_MARKER`] (14), from 1.
+/// Marker 14 also satisfies 12, the one sentence it replaces. All other
+/// predecessors must be present. Their position in the text does not matter.
 #[must_use]
 pub(crate) fn charter_version(text: &str) -> u32 {
     let markers = [
@@ -194,10 +189,12 @@ pub(crate) fn charter_version(text: &str) -> u32 {
         SEAT_CHARTER_11_MARKER,
         SEAT_CHARTER_12_MARKER,
         SEAT_CHARTER_13_MARKER,
+        SEAT_CHARTER_14_MARKER,
     ];
     let mut version = 1;
     for marker in markers {
-        if !text.contains(marker) {
+        let replaced = marker == SEAT_CHARTER_12_MARKER && text.contains(SEAT_CHARTER_14_MARKER);
+        if !replaced && !text.contains(marker) {
             break;
         }
         version += 1;
@@ -220,13 +217,14 @@ fn prompt_rows(text: &str) -> Vec<TextEntry> {
 
 /// Whether the seat config `config` carries the current prompt: the
 /// `prompt.instructions` a launch reads from it, the LAST row, teaches
-/// [`SEAT_PROMPT_MARKER`] or the retired [`SEAT_PROMPT_MARKER_RETIRED`],
-/// whatever else the owner added to it. A marker in a comment, in another key or
-/// in an overridden row proves nothing.
+/// [`SEAT_CHARTER_14_MARKER`] or either earlier owner-words sentence.
+/// A marker in a comment, in another key or in an overridden row proves nothing.
 #[must_use]
 pub(crate) fn seat_prompt_is_current(config: &str) -> bool {
     prompt_rows(config).pop().is_some_and(|row| {
-        row.value.contains(SEAT_PROMPT_MARKER) || row.value.contains(SEAT_PROMPT_MARKER_RETIRED)
+        row.value.contains(SEAT_CHARTER_14_MARKER)
+            || row.value.contains(SEAT_PROMPT_MARKER)
+            || row.value.contains(SEAT_PROMPT_MARKER_RETIRED)
     })
 }
 
@@ -300,10 +298,9 @@ pub(crate) fn seat_backup_path(path: &Path, version: &str) -> PathBuf {
         .unwrap_or_else(|| named(SEAT_BACKUP_NAMES))
 }
 
-/// The one repair for a seat config whose prompt an upgrade cannot replace,
-/// printed by the upgrade and by the relay refusal alike: move the file aside
-/// to `backup` without overwriting anything, then restart the seat, whose
-/// launch seeds the current template because the file is gone.
+/// The repair an upgrade prints for a seat config whose prompt it cannot
+/// replace. Move the file aside to `backup` without overwriting anything, then
+/// restart the seat. The launch seeds the current template.
 ///
 /// The default root's repair is one `sh -c` command. A name that exists in any
 /// form (file, directory, link, dangling link) when the command looks stops it

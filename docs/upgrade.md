@@ -102,22 +102,40 @@ its `CHARTER UPDATE` turn is subject to the same delivery conditions as version 
 wake turn (`⟦ae:wake <row>⟧` inside a watchdog peer turn) and retires the sentence that a timer never
 wakes the seat; its update turn is subject to the same delivery conditions. Charter version 9 teaches the maintenance turn: an
 overview turn that opens with `⟦ae:changes <n>⟧` names the fleet changes since the last one, and the seat
-updates its topics and desk with no owner authority; its update turn is subject to the same delivery conditions. Charter version 10 drops the reserved-item category: the prompt says that stored owner words which `requests --verify` proves authorize any act they approve, and a board answer `D<n> <option>` arrives with the item quoted in the relay TASK; its update turn is subject to the same delivery conditions. Charter version 11 lets the seat create an ordinary local session in one turn, without a second setup question, on the owner's direct request for one exact unused name once the project origin and effective profiles are verified; every unverified fact, a nonlocal mode and a rename alias keep their refusal or confirmation, and its update turn is subject to the same delivery conditions. Charter version 12 stops the seat from relaying pane words as an attestation for an act that needs proof: it relays an existing stored owner ask for that exact act and target with `--owner-input`, or else asks the owner at once, in one pane line, to send the act and target in ae web, ae app, ae chat or Telegram; its update turn is subject to the same delivery conditions. Charter version 13 lets a maintenance turn lead to one act: the change line `<session>:<agent> needs an orchestrator ruling: run ae brief <session>`, which a lead-pair seat earns with `state waiting-agent --on @orchestrator`, permits exactly one relay to that seat, an interim ruling on a local act or a stored owner answer, reported to the owner and recorded in memo `rulings`; the same words anywhere else and the overview line `waiting on you:` permit nothing; its update turn is subject to the same delivery conditions. The upgrade never stops or starts the seat. A prompt that already
-teaches the bound owner words and the current charter stays exactly as it is, owner edits included,
-and the upgrade says nothing. A prompt that teaches the bound owner words with an older charter also
-stays as it is, and the relay keeps accepting it, but it gets one warning line with the repair
-below, because its watchdog sends no `CHARTER UPDATE` turn. A custom prompt that still carries the earlier owner-words sentence (it begins "A reserved item requires bound owner words") counts as teaching the bound owner words, so the relay keeps accepting it and it is not a stale prompt. Its charter version still comes from the ordered charter markers it carries and can be below 9; the retired sentence only keeps it out of the stale class. Any other file, and a file that is not a
-regular file, is over 1 MiB or is not UTF-8, changes nothing and gets one warning line with the
-repair: one `sh -c` command that refuses an occupied backup name, moves the file aside and runs
-`ae stop orchestrator` and `ae orchestrator`, so the launch seeds the current template. A directory
-at that path gets a `mkdir` of the backup name and a `mv` into it, in place of the hard link a
-directory cannot take; `mkdir` fails for a name that exists, so nothing occupied is used as a
-container. The relay refusal for a stale seat prompt prints the same repair. A change to
+updates its topics and desk. Charter version 10 introduces the verbatim board item in the
+TASK for an answer such as `D<n> <option>`. Charter version 11 permits local session creation
+in one turn for one exact unused name after the project origin and effective profiles pass
+their checks. Charter version 12 introduced a stored-ask requirement that version 14 retires.
+Charter version 13 allows one relay in response to the maintenance line
+`<session>:<agent> needs an orchestrator ruling: run ae brief <session>`. The overview line
+`waiting on you:` alone triggers no relay.
+
+Charter version 14 accepts a clear owner instruction once, subject to its scope and conditions,
+including when a lead or the orchestrator passes it to another session. The orchestrator uses
+`--owner-input` for a stored ask and `--quote` for other owner words. The owner need not
+repeat an instruction. The watchdog uses the same delivery conditions as for earlier charters.
+The upgrade never stops or starts a seat.
+
+The upgrade preserves a personal prompt. A prompt with the current charter needs no repair.
+For an older one the upgrade gives one warning with a repair command. The new sentence counts
+for both versions 12 and 14, and all other earlier sentences must still be present. The
+watchdog sends no `CHARTER UPDATE` while the prompt lacks the current charter. At the next
+launch that delivers context, the shared owner rules take precedence over older proof or
+channel requirements in that prompt. A stale prompt does not block a relay.
+
+For an unrecognised prompt or a file that is irregular, larger than 1 MiB or not UTF-8,
+the upgrade also leaves the file alone and prints a repair. The `sh -c` command checks that
+the backup name is free, moves the file aside and runs `ae stop orchestrator` and
+`ae orchestrator`. The launch seeds the current template. For a directory the command uses
+`mkdir` to reserve the backup name and `mv` to move the directory into it. If the name
+exists, `mkdir` fails before the move.
+
+A change to
 `contrib/aeorchestrator/orchestrator.config` appends its row to the ledger in the same commit; a
 guard test fails otherwise. A named instance's lines carry its name and give no command of the default instance
 (`ae stop orchestrator`, `ae orchestrator`), because the one on the path starts the default root:
-they send the owner to that instance's own `ae` command, for `ae list` too. The automatic upgrade (`ae _autoupgrade`)
-writes these lines to the upgrade log only, so the relay refusal is what an owner sees there.
+they send the owner to that instance's own `ae` command, for `ae list` too. After an automatic upgrade (`ae _autoupgrade`),
+the warning and repair for an old prompt appear only in the upgrade log.
 
 ### Running leads and coleads
 
@@ -145,9 +163,8 @@ cannot go through both commands (`all`, which makes `ae stop` stop the whole fle
 starts with `-`, which neither command reads as a name, or one with a control character) is shown
 escaped, with "by hand" in place of a command. A named instance's entries read
 `instance <name>/<session>` and name no `ae` command. A tool with no context channel is not listed.
-The rows prove compatibility, not a transition: the line repeats on every upgrade while a seat
-stays stale, which also covers a fleet upgraded in stages. The relay
-refusal names the same remedy for its target's tool.
+The line repeats on each upgrade while a seat lacks a current stamp. The stamp records
+the context version for diagnosis. A missing, malformed or old stamp does not block a relay.
 
 An abort later than that names the sessions that did move rather than claiming none did.
 
