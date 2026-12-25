@@ -8,13 +8,14 @@
 //! as they like: every test judges the seat, never which of them pressed.
 
 use super::super::super::{link_send, rebind};
-use super::super::{pin_profile, show_carried_continuation_pastes};
+use super::super::{pin_profile, quota, show_carried_continuation_pastes};
 use super::{CARRIED, DESTINATION, FACT, SOURCE, SeatRig, fs, records};
 use crate::cli::OwnedChild;
 use crate::seat_relaunch::Rig;
 use crate::watchdog_step::Stepper;
-use ae::autoreseat::NOTICE_ACTION;
+use ae::autoreseat::{ATTEMPT_ACTION, DONE_ACTION, FAILED_ACTION, NOTICE_ACTION};
 use ae::events::Event;
+use ae::time::Timestamp;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -260,6 +261,14 @@ impl Night {
     }
 
     fn moved_with(tag: &str, play: Play, account: &str) -> Self {
+        let night = Self::staged(tag, play, account);
+        let receipt = night.seat.attempt();
+        night.assert_moved(&receipt);
+        night
+    }
+
+    /// The orchestrator before its move, with the play ready for the successor.
+    fn staged(tag: &str, play: Play, account: &str) -> Self {
         let rig = Rig::new(tag);
         pin_profile(&rig, SOURCE, "claude-opus-5");
         pin_profile(&rig, DESTINATION, "claude-opus-5");
@@ -286,8 +295,13 @@ impl Night {
                 .0
         );
         link_send(rig);
+        Self { seat, watcher }
+    }
 
-        let receipt = seat.attempt();
+    /// The leg committed the move and carried the conversation.
+    fn assert_moved(&self, receipt: &(Option<i32>, String, String)) {
+        let seat = &self.seat;
+        let rig = &seat.rig;
         assert_eq!(
             rig.meta_row("profile.main"),
             DESTINATION,
@@ -308,7 +322,6 @@ impl Night {
                 .is_some_and(|pid| pid != seat.pid),
             "the successor lives: {receipt:?}"
         );
-        Self { seat, watcher }
     }
 
     fn watch(&self, channel: &str) -> Watch {
@@ -406,7 +419,8 @@ impl Night {
                 .is_empty()
     }
 
-    /// Exactly one verified turn, for the launch of the move, in `conversation`.
+    /// Exactly one verified turn, for the launch of the move, in `conversation`,
+    /// and one completed move on the record, whoever proved it.
     fn assert_continued(&self, conversation: &str) {
         let rig = &self.seat.rig;
         let report = self.report();
@@ -427,6 +441,26 @@ impl Night {
             "{report}"
         );
         assert_eq!(self.turns(), 1, "one turn in the composer: {report}");
+        let done = self.seat.records(DONE_ACTION).len();
+        assert_eq!(done, 1, "one completed move: {report}");
+    }
+
+    /// The move that its leg called failed is completed: one done, after the
+    /// failure and before the turn, that names the profile it `left`.
+    fn assert_completed_late(&self, left: &str) {
+        self.assert_continued(COPIED);
+        let report = self.report();
+        assert_eq!(self.keys(), COPY_KEYS, "{report}");
+        let journal = records(&self.seat.rig);
+        let at = |action: &str| journal.iter().position(|event| event.action == action);
+        let done = at(DONE_ACTION).and_then(|row| journal.get(row));
+        assert_eq!(
+            done.and_then(|event| event.reference.as_deref()),
+            Some(left),
+            "{report}"
+        );
+        assert!(at(FAILED_ACTION) < at(DONE_ACTION), "{report}");
+        assert!(at(DONE_ACTION) < at(NOTICE_ACTION), "{report}");
     }
 
     /// Both questions were answered once, and the journal says so and no more.
@@ -1134,7 +1168,8 @@ fn carrylogin_with_auto_trust_off_the_trust_question_stays_the_humans() {
 
 // ---- the durable record of the copy ----------------------------------------
 
-/// The continuation row can name the stores and the conversation of its copy.
+/// The continuation row can name the profile left, the stores and the
+/// conversation of its copy.
 /// A damaged field voids the whole row: a turn without a proven source is not
 /// the row that was written. Rows from before the field stay readable.
 #[test]
@@ -1145,7 +1180,8 @@ fn carrylogin_a_damaged_copy_field_voids_the_whole_continuation_row() {
         );
         ae::meta::reseat_continuation(text.as_bytes())
     };
-    let whole = format!(r#":["/a:x,y","implicit:/b","{CARRIED}"]"#);
+    let whole = format!(r#":["fable5@cc-work","/a:x,y","implicit:/b","{CARRIED}"]"#);
+    let bare = format!(r#":["fable5","/a:x,y","implicit:/b","{CARRIED}"]"#);
     for (word, phase) in [
         ("owed", ae::meta::ContinuationPhase::Owed),
         ("claimed", ae::meta::ContinuationPhase::Claimed),
@@ -1157,6 +1193,7 @@ fn carrylogin_a_damaged_copy_field_voids_the_whole_continuation_row() {
         });
         assert_eq!(read(word, "carried", ""), row, "{word}: an old row");
         assert_eq!(read(word, "carried", &whole), row, "{word}: a whole field");
+        assert_eq!(read(word, "carried", &bare), row, "{word}: no client");
     }
     assert!(read("owed", "kept", "").is_some(), "an old kept row");
     assert_eq!(
@@ -1169,21 +1206,59 @@ fn carrylogin_a_damaged_copy_field_voids_the_whole_continuation_row() {
         ("empty", ":".to_owned()),
         (
             "cut",
-            r#":["/a:x,y","implicit:/b","22222222-2222"#.to_owned(),
+            r#":["fable5@cc-work","/a:x,y","implicit:/b","22222222-2222"#.to_owned(),
         ),
-        ("two strings", r#":["/a","/b"]"#.to_owned()),
-        ("four strings", format!(r#":["/a","/b","{CARRIED}","/c"]"#)),
-        ("no string", format!(r#":["/a",1,"{CARRIED}"]"#)),
-        ("a relative source", format!(r#":["a","/b","{CARRIED}"]"#)),
+        (
+            "three strings, without the profile left",
+            format!(r#":["/a:x,y","implicit:/b","{CARRIED}"]"#),
+        ),
+        (
+            "five strings",
+            format!(r#":["p","/a","/b","{CARRIED}","/c"]"#),
+        ),
+        ("no string", format!(r#":["p","/a",1,"{CARRIED}"]"#)),
+        ("no profile", format!(r#":["","/a","/b","{CARRIED}"]"#)),
+        (
+            "a client without a profile",
+            format!(r#":["@c","/a","/b","{CARRIED}"]"#),
+        ),
+        (
+            "an empty client",
+            format!(r#":["p@","/a","/b","{CARRIED}"]"#),
+        ),
+        (
+            "two clients",
+            format!(r#":["p@c@d","/a","/b","{CARRIED}"]"#),
+        ),
+        (
+            "no profile key",
+            format!(r#":["p q","/a","/b","{CARRIED}"]"#),
+        ),
+        (
+            "a relative source",
+            format!(r#":["p","a","/b","{CARRIED}"]"#),
+        ),
         (
             "a relative target",
-            format!(r#":["/a","implicit:b","{CARRIED}"]"#),
+            format!(r#":["p","/a","implicit:b","{CARRIED}"]"#),
         ),
-        ("one store twice", format!(r#":["/a","/a","{CARRIED}"]"#)),
-        ("a control", format!(r#":["/a\u0007","/b","{CARRIED}"]"#)),
-        ("no conversation id", r#":["/a","/b","latest"]"#.to_owned()),
-        ("another spelling", format!(r#":["/a", "/b", "{CARRIED}"]"#)),
-        ("too long", format!(r#":["/{long}","/b","{CARRIED}"]"#)),
+        (
+            "one store twice",
+            format!(r#":["p","/a","/a","{CARRIED}"]"#),
+        ),
+        (
+            "a control",
+            format!(r#":["p","/a\u0007","/b","{CARRIED}"]"#),
+        ),
+        (
+            "no conversation id",
+            r#":["p","/a","/b","latest"]"#.to_owned(),
+        ),
+        (
+            "another spelling",
+            format!(r#":["p", "/a", "/b", "{CARRIED}"]"#),
+        ),
+        ("too long", format!(r#":["p","/{long}","/b","{CARRIED}"]"#)),
         ("one more field", format!("{whole}:extra")),
     ] {
         assert_eq!(read("owed", "carried", &field), None, "{case}");
@@ -1230,4 +1305,180 @@ fn carrylogin_a_late_account_question_over_a_damaged_row_stays_the_humans() {
         night.assert_held("", 0);
         assert_eq!(night.stage(), "account", "{tag}");
     }
+}
+
+// ---- N2: a move whose copy is proven late is a completed move --------------
+
+/// The login that the next limit may still use.
+const THIRD: &str = "fake-claude-c";
+
+/// A limit moved the orchestrator off the profile `left`, which names its
+/// client when the seat recorded one. The leg ended at the open account
+/// question, because the owner had not listed the new login. Now it is listed.
+fn failed_at_the_question(tag: &str, outcome: &'static str, left: &str) -> Night {
+    let play = Play {
+        stages: "account,confirm,ready",
+        outcome,
+        account_copy: "copy-source",
+        ..ANSWERED
+    };
+    let night = Night::staged(tag, play, &account_frame());
+    let rig = &night.seat.rig;
+    if let Some((_, client)) = left.split_once('@') {
+        let meta = format!("{}client.main={client}\n", rig.meta());
+        fs::write(rig.dir.join("meta"), meta).expect("the seat's own client");
+    }
+    quota(&rig.scratch.join("home-a"), 2);
+    rig.mark_limited(&rig.main_pane);
+    let key = night.seat.open_attempt("limit", "usage limit");
+    let receipt = night.seat.run_attempt(key);
+    night.assert_moved(&receipt);
+    // The limit belongs to the login that was left, also in the pane's history.
+    fs::remove_file(night.file("__LIMIT__")).expect("the old limit");
+    assert!(rig.tmux(&["clear-history", "-t", &rig.main_pane]).0);
+
+    let report = night.report();
+    assert_eq!(night.stage(), "account", "{report}");
+    assert_eq!(night.keys(), "", "{report}");
+    let failed = night.seat.records(FAILED_ACTION);
+    assert_eq!(failed.len(), 1, "the leg gave up: {report}");
+    assert_eq!(failed[0].reference, Some(key.to_string()), "{report}");
+    assert!(night.seat.records(DONE_ACTION).is_empty(), "{report}");
+    let row = rig.meta_row("reseat_continuation.main");
+    assert!(
+        row.contains(&format!(r#":["{left}","#)),
+        "the row names the profile left: {row}"
+    );
+    list_three_logins(rig);
+    night
+}
+
+/// The owner lists both logins of the move for the copy. For the next limit the
+/// profile left is declared first, and a third login of the same model second.
+fn list_three_logins(rig: &Rig) {
+    let config = rig.scratch.join("config");
+    let mut text = String::new();
+    for line in fs::read_to_string(&config).expect("fixture config").lines() {
+        // The unpinned profile is no candidate of these tests.
+        if line.starts_with("fake-claude = ") {
+            continue;
+        }
+        if line == "account_copy = copy-source" {
+            text.push_str("account_copy = ");
+            text.push_str(BOTH);
+            text.push('\n');
+            continue;
+        }
+        text.push_str(line);
+        text.push('\n');
+        if line.starts_with("fake-claude-b = \"") || line.starts_with("copy-target = ") {
+            let third = line
+                .replace(DESTINATION, THIRD)
+                .replace("copy-target", "copy-third")
+                .replace("home-b", "home-c");
+            text.push_str(&third);
+            text.push('\n');
+        }
+        if line == format!("{SOURCE} = {DESTINATION}") {
+            let next = format!("{DESTINATION} = {SOURCE}, {THIRD}\n");
+            text.push_str(&next);
+        }
+    }
+    assert!(text.contains(BOTH), "{text}");
+    assert_eq!(text.matches(THIRD).count(), 2, "{text}");
+    assert_eq!(text.matches("copy-third").count(), 2, "{text}");
+    fs::write(&config, text).expect("the owner's new config");
+    let home = rig.scratch.join("home-c");
+    fs::create_dir_all(&home).expect("the third login");
+    quota(&home, 2);
+}
+
+/// The watchdog answers the open question and proves the copy. The move is then
+/// completed once, and a new watchdog does not complete it again.
+fn completed_late(tag: &str, left: &str) -> Night {
+    let night = failed_at_the_question(tag, "copy", left);
+    let mut first = night.watch(tag);
+    night.until(&mut first, "the continued copy", || night.continued());
+    first.steps.step();
+    night.assert_completed_late(left);
+    drop(first);
+    let mut second = night.watch(&format!("{tag}-again"));
+    second.steps.steps(3);
+    night.assert_completed_late(left);
+    night
+}
+
+/// The late done ends the first limit. So a limit of the new start opens its own
+/// episode, and the login left on the first one stays out, whatever it reads.
+#[test]
+fn carrylogin_after_a_late_done_the_next_limit_moves_on_and_not_back() {
+    let night = completed_late("clnext", SOURCE);
+    let rig = &night.seat.rig;
+    let done = night.seat.records(DONE_ACTION)[0].ts.epoch();
+    while Timestamp::now().epoch() <= done {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Read after the move, so only its limit keeps the login out.
+    quota(&rig.scratch.join("home-a"), 2);
+    rig.mark_limited(&rig.main_pane);
+    let mut watch = night.watch("cl-next");
+    night.until(&mut watch, "the second move", || {
+        night.seat.records(DONE_ACTION).len() == 2
+    });
+    let report = night.report();
+    let limit = night.seat.records("limit").get(1).map(|row| row.ts);
+    let attempts = night.seat.records(ATTEMPT_ACTION);
+    assert_eq!(attempts.len(), 2, "{report}");
+    assert!(limit.is_some(), "a limit of its own: {report}");
+    assert_eq!(
+        attempts[1].reference,
+        limit.map(|ts| ts.to_string()),
+        "the second move belongs to the second limit: {report}"
+    );
+    assert_eq!(rig.meta_row("profile.main"), THIRD, "{report}");
+}
+
+#[test]
+fn carrylogin_a_late_done_names_the_client_of_the_seat_that_was_left() {
+    completed_late("clclient", &format!("{SOURCE}@copy-source"));
+}
+
+/// An unproven copy completes nothing. Then the record appears, and the old
+/// watchdog dies between its done and the turn: the new one only sends the turn.
+#[test]
+fn carrylogin_a_late_done_from_before_a_crash_is_not_written_again() {
+    let night = failed_at_the_question("clcrash", "lost", SOURCE);
+    let mut first = night.watch("cl-crash");
+    night.until(&mut first, "the failed copy", || {
+        night.count("account-copy-failed") == 1
+    });
+    first.steps.steps(2);
+    let early = night.seat.records(DONE_ACTION);
+    assert!(early.is_empty(), "no proof, no done: {}", night.report());
+    drop(first);
+
+    night.publish_the_late_record();
+    night.seat.append(&format!(
+        r#"{{"ts":"{}","actor":"watchdog","action":"{DONE_ACTION}","target":"{}","target_slot":"main","target_session":"{}","ref":"{SOURCE}","summary":"to {DESTINATION}, carried"}}"#,
+        Timestamp::now(),
+        night.seat.name,
+        night.seat.rig.session,
+    ));
+    let mut second = night.watch("cl-crash-again");
+    night.until(&mut second, "the turn", || night.continued());
+    second.steps.steps(3);
+    night.assert_completed_late(SOURCE);
+}
+
+#[test]
+fn carrylogin_a_foreign_conversation_after_a_failed_move_writes_no_done() {
+    let night = failed_at_the_question("clnodone", "stranger", SOURCE);
+    let mut watch = night.watch("cl-nodone");
+    night.until(&mut watch, "the owner line", || {
+        night.owner_lines_after_the_reservation() == 1
+    });
+    watch.steps.steps(3);
+    night.assert_held(COPY_KEYS, 1);
+    let done = night.seat.records(DONE_ACTION);
+    assert!(done.is_empty(), "{}", night.report());
 }
