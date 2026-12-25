@@ -523,16 +523,38 @@ fn limited(prior: &PaneState, seen: &Observation) -> bool {
         || (prior.limit_since.is_some() && !seen.capture_ok)
 }
 
+/// A limit move holds the latch through the shell and the next start, even
+/// if the daemon restarted mid-move.
+pub(super) fn at_limit(prior: &PaneState, seen: &Observation) -> bool {
+    limited(prior, seen) || seen.auto_in_flight == Some(crate::autoreseat::Trigger::Limit)
+}
+
+/// A clean reading releases both an in-memory and a journal-only episode.
+pub(super) fn limit_release() -> [Effect; 2] {
+    [
+        Effect::Emit {
+            action: "alert-cleared",
+            summary: "usage limit cleared — pane no longer shows it".to_owned(),
+        },
+        Effect::QuotaRefresh,
+    ]
+}
+
 /// The usage-limit branch: throttling's nudge suppression, plus ONE durable
 /// `limit` event — the word `ae list` reads — and ONE named notice per
 /// episode, both at its first sight and both quoting the vendor's own cell.
-fn book_limit(next: &mut PaneState, effects: &mut Vec<Effect>, seen: &Observation) {
+fn book_limit(
+    mut next: PaneState,
+    mut effects: Vec<Effect>,
+    seen: &Observation,
+    knobs: &Knobs,
+) -> Accounting {
     if next.limit_since.is_none() {
         next.limit_since = Some(seen.now_epoch);
         let cell = seen.limit_notice.as_deref();
         if let Some((kind, binary)) = cell.and_then(crate::watchdog::blocked::classify) {
             let tool = crate::tool::ToolKind::from_binary_name(binary);
-            book_block(effects, kind, tool, cell.unwrap_or_default());
+            book_block(&mut effects, kind, tool, cell.unwrap_or_default());
         } else {
             let quoted = cell.map(|cell| format!(": {cell}")).unwrap_or_default();
             effects.push(Effect::Emit {
@@ -559,6 +581,13 @@ fn book_limit(next: &mut PaneState, effects: &mut Vec<Effect>, seen: &Observatio
     next.last_hash_change = Some(seen.now_epoch);
     next.idle_since_epoch = None;
     next.nudge_count = 0;
+    book_limit_wake(&mut next, &mut effects, seen, knobs);
+    Accounting {
+        next,
+        effects,
+        verdict: Verdict::Limit,
+        moved: false,
+    }
 }
 
 /// The records of a seat's first sight of an ACCOUNT BLOCK: the same `limit`
@@ -908,6 +937,7 @@ fn clear_death_latch(
         undelivered_streak: 0,
         throttle_streak: 0,
         limit_since: None,
+        limit_unwritten: None,
         limit_reset: None,
         limit_wake_attempts: 0,
         limit_armed: None,
@@ -1111,10 +1141,10 @@ fn account_ordinary(
         }
     };
 
-    // 3. A sweep holds behind the prompt, without moving its cadence or budget.
-    //    Only a clear read releases a held prompt. The existing trust proof
-    //    still applies, and the first clear cycle can book its overview.
-    if seen.sweep.is_some() && knobs.sweep.enabled() {
+    // 3. A sweep holds behind a human prompt, then a limit. Neither spends
+    //    its cadence or budget. Only a clear read releases a held prompt.
+    let sweeping = seen.sweep.is_some() && knobs.sweep.enabled();
+    if sweeping {
         if seen.human_prompt.is_some() {
             book_human_prompt(prior, &mut next, &mut effects, (seen, trust), knobs);
         }
@@ -1130,6 +1160,21 @@ fn account_ordinary(
             };
         }
         clear_prompt(prior, &mut next, &mut effects, seen, knobs);
+    }
+
+    let held_limit = at_limit(prior, seen);
+    if prior.limit_since.is_some() && !held_limit {
+        next.limit_since = None;
+        next.limit_unwritten = None;
+        // The episode's reset leaves with it; the spent mark stays, so a
+        // re-hit on the same reset is not woken twice.
+        next.limit_reset = None;
+        next.limit_wake_attempts = 0;
+        next.limit_armed = None;
+        effects.extend(limit_release());
+    }
+    if sweeping && held_limit {
+        return book_limit(next, effects, seen, knobs);
     }
     if let Some(verdict) = book_sweep(prior, &mut next, &mut effects, seen, knobs) {
         next.idle_since_epoch = None;
@@ -1161,30 +1206,7 @@ fn account_ordinary(
         next.throttle_streak = 0;
     }
 
-    // 5b. The limit latch's ONE release: this cycle READ the pane, judged it,
-    //     and the phrase is gone, so the verdict is retracted and recovery
-    //     requested. A FAILED capture is an absence of evidence, not evidence
-    //     of absence: the latch holds and the verdict stays `limit` below. An
-    //     auto reseat in flight holds it too: its shell is no release.
-    if prior.limit_since.is_some()
-        && seen.capture_ok
-        && seen.throttle != Some(Throttle::LimitReached)
-        && seen.auto_in_flight != Some(crate::autoreseat::Trigger::Limit)
-    {
-        next.limit_since = None;
-        // The episode's reset leaves with it; the spent mark stays, so a
-        // re-hit on the same reset is not woken twice.
-        next.limit_reset = None;
-        next.limit_wake_attempts = 0;
-        next.limit_armed = None;
-        effects.push(Effect::Emit {
-            action: "alert-cleared",
-            summary: "usage limit cleared — pane no longer shows it".to_owned(),
-        });
-        effects.push(Effect::QuotaRefresh);
-    }
-
-    // 5c. The human-prompt latch's ONE release, on 5b's rule: a cycle that
+    // 5c. The human-prompt latch's ONE release, on the limit's rule: a cycle that
     //     READ the pane and no longer shows the prompt. A FAILED capture is an
     //     absence of evidence — clearing on it would flap the latch with
     //     clear-and-relatch pairs while a live modal sits untouched.
@@ -1275,15 +1297,8 @@ fn account_ordinary(
                 .awake_secs(prior.limit_since.unwrap_or(seen.now_epoch), seen.now_epoch)
                 <= seen.declared_age_secs
         {
-            book_limit(&mut next, &mut effects, seen);
-            book_limit_wake(&mut next, &mut effects, seen, knobs);
             next.undelivered_streak = 0;
-            return Accounting {
-                next,
-                effects,
-                verdict: Verdict::Limit,
-                moved: false,
-            };
+            return book_limit(next, effects, seen, knobs);
         }
         if let Some(verdict) = book_waiting_agent_escalation(
             prior,
@@ -1330,19 +1345,9 @@ fn account_ordinary(
         };
     }
 
-    // 7. The vendor's usage limit outranks a transient throttle. A latched seat
-    //    whose capture FAILED this cycle keeps the verdict too: no reading is
-    //    not a clearing. So does a seat an auto reseat is moving, latched
-    //    again by a daemon that restarted mid-move.
-    if limited(prior, seen) || seen.auto_in_flight == Some(crate::autoreseat::Trigger::Limit) {
-        book_limit(&mut next, &mut effects, seen);
-        book_limit_wake(&mut next, &mut effects, seen, knobs);
-        return Accounting {
-            next,
-            effects,
-            verdict: Verdict::Limit,
-            moved: false,
-        };
+    // 7. The vendor's usage limit outranks a transient throttle.
+    if held_limit {
+        return book_limit(next, effects, seen, knobs);
     }
 
     // 8.
