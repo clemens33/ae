@@ -198,11 +198,22 @@ impl Route {
         matches!(self, Self::Automatic)
     }
 
-    /// The orchestrator's guards: the chat admission, nothing in flight, a
+    /// The orchestrator's guards: chat admission, a readable journal, a
     /// conversation that travels, and the strict resume record. Every move the
     /// watchdog makes of the orchestrator's seat takes them.
     const fn orchestrator_guarded(self) -> bool {
         matches!(self, Self::Automatic | Self::Requested)
+    }
+
+    /// Both late reads use the same rule. Only a queued request by the seat
+    /// itself waits for open exchanges.
+    fn journal_hold(self, dir: &Path, seat: (&str, &str, &str)) -> Option<String> {
+        use crate::autoreseat::leg;
+        if self.automatic_policy() {
+            leg::orchestrator_ledger(dir).err()
+        } else {
+            leg::orchestrator_exchange(dir, seat).map(|what| format!("{} ({what})", leg::IN_FLIGHT))
+        }
     }
 }
 
@@ -1786,21 +1797,15 @@ fn stop_running_tool(
         )?;
         return Ok(Stop::Refused(CauseClass::Lock));
     };
-    // AN ORCHESTRATOR'S JOURNAL, read once more under the send-lock: a tracked
-    // send that completed between the gate and this lock opened a request the
-    // gate could not see, and the frame alone would not show it.
+    // Read the journal again under the send-lock. A delivery could have
+    // appended a record since the gate, including a torn one.
     if parsed.route.orchestrator_guarded()
         && crate::meta::meta_agent_role(bytes) == crate::meta::MetaAgentRole::Role
-        && let Some(what) = crate::autoreseat::leg::orchestrator_exchange(
-            dir,
-            (&parsed.session, &target.slot, &target.agent),
-        )
+        && let Some(what) = parsed
+            .route
+            .journal_hold(dir, (&parsed.session, &target.slot, &target.agent))
     {
-        writeln!(
-            err,
-            "Error: {} ({what}) — nothing was stopped.",
-            crate::autoreseat::leg::IN_FLIGHT
-        )?;
+        writeln!(err, "Error: {what} — nothing was stopped.")?;
         return Ok(Stop::Refused(CauseClass::Busy));
     }
     // THE FRAME. Only a POSITIVELY proven idle box may be stopped, and it is
@@ -3673,9 +3678,9 @@ fn prepare(
     // What it proved is KEPT: the copy after the stop archives exactly what
     // this Check decided, or nothing.
     let checked = carry_check(locked, target, moving, &prior, err)?;
-    // THE ORCHESTRATOR, read again under the same lock: an automatic move of
-    // its seat holds the chat's admission until the new tool has started, finds
-    // nothing in flight, and goes on only where its conversation travels.
+    // THE ORCHESTRATOR, read again under the same lock: the move holds
+    // chat admission until the new tool has started, checks the journal
+    // and goes on only where its conversation travels.
     let guard = orchestrator_gate(ask, seat, locked, (&prior, keeping, checked.is_some()), err)?;
     // THE ORCHESTRATOR'S MOVE OF ANOTHER SESSION'S SEAT, read under the same
     // lock: the exact destination this move runs keeps or carries the
@@ -3808,8 +3813,7 @@ struct OrchestratorGuard {
 }
 
 /// THE ORCHESTRATOR'S GATE, under the lifecycle lock and before the stop: the
-/// chat's admission without waiting, nothing in flight in the journal
-/// ([`crate::autoreseat::leg::orchestrator_exchange`]), and a destination on
+/// chat's admission without waiting, its journal ([`Route::journal_hold`]), and a destination on
 /// which the conversation travels ([`travels`]). Every refusal stops nothing.
 fn orchestrator_guard(
     ask: &Ask<'_>,
@@ -3818,30 +3822,25 @@ fn orchestrator_guard(
     err: &mut impl Write,
 ) -> Result<OrchestratorGuard, Halt> {
     let target = &seat.target;
-    let flying = crate::autoreseat::leg::IN_FLIGHT;
-    let admission = match crate::store::open(&seat.dir).console_admission_now() {
+    let route = ask.parsed.route;
+    let identity = (
+        ask.parsed.session.as_str(),
+        target.slot.as_str(),
+        target.agent.as_str(),
+    );
+    let admission = match crate::autoreseat::leg::move_admission(
+        &seat.dir,
+        identity,
+        route.automatic_policy().then_some(ask.now.epoch()),
+    ) {
         Ok(admission) => admission,
-        Err(why) => {
-            let what = if why.kind() == io::ErrorKind::WouldBlock {
-                "the chat is admitting a send".to_owned()
-            } else {
-                format!("the chat admission lock is not free ({why})")
-            };
-            writeln!(
-                err,
-                "Error: {flying} ({what}) — nothing was stopped or reseated."
-            )?;
+        Err(what) => {
+            writeln!(err, "Error: {what} — nothing was stopped or reseated.")?;
             return Err(Halt::End(Ended::Refused(CauseClass::Busy)));
         }
     };
-    if let Some(what) = crate::autoreseat::leg::orchestrator_exchange(
-        &seat.dir,
-        (&ask.parsed.session, &target.slot, &target.agent),
-    ) {
-        writeln!(
-            err,
-            "Error: {flying} ({what}) — nothing was stopped or reseated."
-        )?;
+    if let Some(what) = route.journal_hold(&seat.dir, identity) {
+        writeln!(err, "Error: {what} — nothing was stopped or reseated.")?;
         return Err(Halt::End(Ended::Refused(CauseClass::Busy)));
     }
     match travels(&seat.dir, locked, &target.slot, &seat.to) {
