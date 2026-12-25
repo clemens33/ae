@@ -35,7 +35,8 @@ does, and a live seat is only reached at the dead proof.
    launch `--seat` and a spawn share), and a malformed value is refused naming it;
 2. the session, in the world the caller already enumerated;
 3. the caller rule: a pane ae STAMPED may reseat only its own session; an
-   unstamped shell may reseat any;
+   unstamped shell may reseat any, and a pane with only one of the two stamps
+   (`@ae_agent`, `@ae_slot`) is refused, `--cancel` included;
 4. the roster: which slot seats this agent, and what profile and client it records;
 5. something moves (`relaunch` is the other verb): the profile differs, or the
    same profile asks for another client — a pair for a label the seat does not
@@ -135,7 +136,8 @@ Then, under `.lifecycle.<session>.lock`:
    removed), from the first reading that proves nothing, or `the frame changed
    between the two readings` when each reading proves but not alike (an idle
    box, then a limit proof) — then the exact
-   `ae reseat … --stop-unknown` command and its precondition, because a
+   `ae reseat … --stop-unknown` command (the move as typed: client, tier and
+   conversation kept, the flag last) and its precondition, because a
    journal record keeps only the line's head, and the reason must be in it.
 
    Muse has a limit proof of its own, and only that (`watchdog::limit_standing(
