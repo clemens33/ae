@@ -83,7 +83,7 @@ impl Budget {
         let head = self.part(&file, 0, HEAD.min(len))?;
         let from = len.saturating_sub(HEAD);
         let tail = self.part(&file, from, len - from)?;
-        let mut turns = rows(&head).chain(rows(&tail));
+        let turns = rows(&head).chain(rows(&tail));
         let first = turns.clone().find_map(own_turn)?;
         Some((first, turns.rev().find_map(own_turn)?))
     }
