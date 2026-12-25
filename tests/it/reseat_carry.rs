@@ -4311,6 +4311,11 @@ fn replacing_on_exit(rig: &Rig) -> String {
 $SIG{HUP} = $SIG{TERM} = sub { exit 0; };
 END {
     $SIG{HUP} = $SIG{TERM} = 'IGNORE';
+    if (-e "$root/link-on-exit") {
+        my $project = read_raw("$root/swap-path");
+        rename($project, "$root/aside") or die 'move project';
+        symlink("$root/aside", $project) or die 'link project';
+    }
     if (-e "$root/swap-in") {
         my $target = read_raw("$root/swap-path");
         rename("$root/swap-in", $target) or die 'swap';
@@ -4632,4 +4637,198 @@ fn an_opencode_agent_has_no_claude_conversation_to_replace() {
     );
     assert_eq!(pid, rig.tool_pid(&pane, "opencode"));
     assert_eq!(before, (rig.meta(), rig.launched(), rig.received()));
+}
+
+fn broken_choice_caller(tag: &str, stamp: &str) {
+    let rig = Rig::new(tag);
+    let (pane, receipt) = at_question(&rig);
+    siblings(&rig);
+    let worker = rig.seat("worker.0", "peer", "opencode");
+    assert!(
+        rig.tmux(&["set-option", "-p", "-t", &worker, "@ae_agent", stamp])
+            .0
+    );
+    assert_eq!(rig.pane_fact(&worker, "#{@ae_slot}"), "worker.0");
+    assert_eq!(rig.pane_fact(&worker, "#{@ae_agent}"), stamp);
+    untouched(
+        &rig,
+        &pane,
+        "only the lead, the colead or a shell outside ae",
+        || {
+            rig.run_top(
+                &worker,
+                &[
+                    "reseat",
+                    &rig.session,
+                    "scout",
+                    "--conversation",
+                    WANTED,
+                    "--stop-unknown",
+                ],
+            )
+        },
+    );
+    assert_consent_receipt_empty(&receipt);
+}
+
+#[test]
+fn a_worker_slot_without_a_name_is_no_shell_outside_ae() {
+    broken_choice_caller("nosign", "");
+}
+
+#[test]
+fn the_name_of_the_lead_on_a_worker_slot_gives_no_choice() {
+    broken_choice_caller("badpair", "lead");
+}
+
+#[test]
+fn a_login_that_cannot_be_checked_cannot_make_another_answer_unique() {
+    run_blind_login("loopstore", true);
+}
+
+#[test]
+fn a_login_with_an_unreadable_project_tree_still_counts() {
+    run_blind_login("blindstore", false);
+}
+
+fn run_blind_login(tag: &str, unnamed: bool) {
+    let rig = Rig::new(tag);
+    let (pane, receipt) = at_question(&rig);
+    siblings(&rig);
+    let blind = account(&rig, "blind");
+    if unnamed {
+        assert!(std::os::unix::fs::symlink(&blind, &blind).is_ok());
+    } else {
+        write(&blind.join("projects"), b"not a directory");
+    }
+    let config = rig.scratch.join("config");
+    let body = std::fs::read_to_string(&config).unwrap_or_default();
+    let body = format!(
+        "{body}\nblind = {} config_home={}\n",
+        rig.scratch.join("tools/claude").display(),
+        blind.display()
+    );
+    write(&config, body.as_bytes());
+    successor(&rig, "a", false);
+    let word = format!("{WANTED}@{COPY_SOURCE}");
+    untouched(&rig, &pane, "cannot look into login blind", || {
+        let result = pick(&rig, WANTED);
+        for name in [COPY_SOURCE, "blind"] {
+            assert!(
+                result
+                    .2
+                    .contains(&format!("--conversation {WANTED}@{name}")),
+                "{result:?}"
+            );
+        }
+        result
+    });
+    assert_consent_receipt_empty(&receipt);
+    let result = local_pick(&rig, &word);
+    assert_eq!(result.0, Some(0), "{result:?}");
+    chosen(&rig, ID, "a", &result);
+}
+
+fn local_pick(rig: &Rig, word: &str) -> (Option<i32>, String, String) {
+    outside(
+        rig,
+        &[
+            "reseat",
+            &rig.session,
+            "scout",
+            "--conversation",
+            word,
+            "--using",
+            "fake-claude-a",
+            "--stop-unknown",
+        ],
+    )
+}
+
+#[test]
+fn the_project_of_the_chosen_file_must_not_be_a_link_before_the_stop() {
+    let rig = Rig::new("linkearly");
+    let (pane, receipt) = at_question(&rig);
+    siblings(&rig);
+    let source = transcript(&rig, "a", WANTED);
+    let project = source.parent().unwrap_or_else(|| panic!("project"));
+    let aside = rig.scratch.join("aside");
+    assert!(std::fs::rename(project, &aside).is_ok());
+    assert!(std::os::unix::fs::symlink(&aside, project).is_ok());
+    assert!(source.is_file());
+    successor(&rig, "a", false);
+    untouched(&rig, &pane, "is a symbolic link", || {
+        local_pick(&rig, WANTED)
+    });
+    assert_consent_receipt_empty(&receipt);
+}
+
+#[test]
+fn a_link_to_the_very_same_project_after_the_stop_invalidates_the_choice() {
+    use std::os::unix::fs::MetadataExt as _;
+    let rig = Rig::new("linklate");
+    let pane = replacing_on_exit(&rig);
+    siblings(&rig);
+    let source = transcript(&rig, "a", WANTED);
+    let project = source.parent().unwrap_or_else(|| panic!("project"));
+    let inode = || std::fs::metadata(&source).map(|m| m.ino()).ok();
+    let before = inode();
+    assert!(before.is_some());
+    write(
+        &rig.scratch.join("swap-path"),
+        project.as_os_str().as_encoded_bytes(),
+    );
+    write(&rig.scratch.join("link-on-exit"), b"yes");
+    successor(&rig, "a", false);
+    let word = format!("{WANTED}@{COPY_SOURCE}");
+    let result = local_pick(&rig, &word);
+    assert_eq!(
+        std::fs::read_link(project).ok(),
+        Some(rig.scratch.join("aside")),
+        "{result:?}"
+    );
+    assert_eq!(inode(), before);
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert!(
+        result
+            .2
+            .contains("'scout' was stopped and does not run. Nothing else was started. Run again:")
+            && result.2.contains(&format!("--conversation {word}")),
+        "{result:?}"
+    );
+    assert!(rig.tool_pid(&pane, "claude").is_none());
+    assert!(rig.launched().is_empty(), "{}", rig.launched());
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
+    assert!(
+        !rig.events()
+            .contains(&format!("conversation {WANTED}, chosen"))
+    );
+}
+
+#[test]
+fn no_spelling_of_the_second_choice_can_replace_the_first() {
+    let rig = Rig::new("twopicks");
+    let (pane, receipt) = at_question(&rig);
+    siblings(&rig);
+    let before = (rig.meta(), rig.launched(), rig.tool_pid(&pane, "claude"));
+    assert!(before.2.is_some());
+    let joined = format!("--conversation={WANTED}");
+    for id in [SIBLING, WANTED] {
+        let earlier = format!("--conversation={id}");
+        for first in [vec!["--conversation", id], vec![earlier.as_str()]] {
+            for second in [vec!["--conversation", WANTED], vec![joined.as_str()]] {
+                let mut args = vec!["reseat", rig.session.as_str(), "scout", "--stop-unknown"];
+                args.extend_from_slice(&first);
+                args.extend_from_slice(&second);
+                let result = outside(&rig, &args);
+                assert_eq!(result.0, Some(2), "{args:?}: {result:?}");
+                assert!(result.2.contains("--conversation"), "{args:?}: {result:?}");
+                assert_eq!(
+                    before,
+                    (rig.meta(), rig.launched(), rig.tool_pid(&pane, "claude"))
+                );
+                assert_consent_receipt_empty(&receipt);
+            }
+        }
+    }
 }
