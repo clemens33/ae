@@ -4964,7 +4964,8 @@ fn resume_default(rig: &Rig) {
     assert_eq!(result.0, Some(0), "{result:?}");
     chosen(rig, ID, "b", &result);
     assert_eq!(
-        std::fs::read_to_string(transcript(rig, "b", WANTED)).expect("the carried file"),
+        std::fs::read_to_string(transcript(rig, "b", WANTED))
+            .unwrap_or_else(|why| panic!("the carried file: {why}")),
         copy_rows(WANTED, 21)
     );
     assert_consent_receipt_empty(&rig.scratch.join("choice-received"));
