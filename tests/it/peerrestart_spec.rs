@@ -226,7 +226,8 @@ sub redraw {
 "#;
 
 /// The tool `codex`, run by a copy of perl with that name. It has no conversation
-/// that ae can read and draws only what [`SCREEN`] draws.
+/// that ae can read and draws only what [`SCREEN`] draws. Each start first draws the
+/// file `startup` when the fixture has one.
 const CODEX: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
@@ -236,6 +237,7 @@ system("stty raw -echo 2>/dev/null");
 binmode(STDOUT, ':raw');
 $| = 1;
 __SCREEN__
+redraw() if link("$root/startup", "$root/screen");
 open(my $pid, '>', "$root/tool-pid") or die $!;
 print $pid $$;
 close($pid);
@@ -2160,12 +2162,12 @@ fn a_dead_tool_behind_the_screen_of_its_turn_needs_no_flag() {
     tool_lives(&rig, 2, "after the dead tool");
 }
 
-/// The watchdog's witness says that the counter of this Codex turn stands still.
+/// The counter of this Codex turn moves, so the restart would stop running work.
 #[test]
-fn a_frozen_turn_needs_no_flag_and_a_moving_one_does() {
-    use ae::harness_state::{FrozenWitness, counted_busy, encode_frozen};
+fn a_moving_counted_turn_is_not_stopped_without_the_flag() {
+    use ae::harness_state::counted_busy;
 
-    let rig = codex("peer-frozen");
+    let rig = idle_codex("peer-moving");
     age_start(&rig, OLD);
     let before = facts(&rig);
 
@@ -2178,6 +2180,16 @@ fn a_frozen_turn_needs_no_flag_and_a_moving_one_does() {
     let out = accept_new_conversation(&rig);
     asks_for(&out, WHY, &["--interrupt", "--new-conversation"]);
     assert_eq!(facts(&rig), before, "the moving turn was not stopped");
+}
+
+/// The watchdog's witness says that the counter of this Codex turn stands still.
+#[test]
+fn a_frozen_turn_with_a_valid_witness_needs_no_flag() {
+    use ae::harness_state::{FrozenWitness, counted_busy, encode_frozen};
+
+    let rig = idle_codex("peer-frozen");
+    age_start(&rig, OLD);
+    let before = facts(&rig);
 
     shows(&rig, CODEX_TURN, "(5m 03s • esc to interrupt)");
     let drawn = screen(&rig);
@@ -2201,7 +2213,22 @@ fn a_frozen_turn_needs_no_flag_and_a_moving_one_does() {
 /// A running orchestrator on the fake Codex. ae cannot know its conversation, so a
 /// restart accepts that loss throughout.
 pub(super) fn codex(tag: &str) -> Rig {
+    codex_in(Rig::new(tag))
+}
+
+/// The same with a Codex that opens at its empty input box. ae waits up to 15 s for
+/// that box after a first start and up to 45 s after a restart.
+fn idle_codex(tag: &str) -> Rig {
     let rig = Rig::new(tag);
+    fs::write(
+        rig.root.join("startup"),
+        include_str!("../fixtures/codex-composer/codex-idle-0.174.0-80x30.esc"),
+    )
+    .expect("the first screen of the tool");
+    codex_in(rig)
+}
+
+fn codex_in(rig: Rig) -> Rig {
     let root = rig.root.clone();
     let (tool, script) = (root.join("bin/codex"), root.join("bin/codex.pl"));
     executable(
