@@ -3,13 +3,19 @@
 //! The oracle is the owner's ruling. Each refusal has the written `all` as its
 //! control, so an input that could never act proves nothing here.
 
-use super::{AutoAct, AutoSeat, auto_acts_with};
+#![allow(
+    clippy::disallowed_methods,
+    reason = "one case owns and removes a private config and its two login directories"
+)]
+
+use super::{AutoAct, AutoSeat, Cycle, Knobs, QuotaCarry, SendHelper, auto_acts_with};
 use crate::autoreseat::leg::{Home, HomeRead};
 use crate::autoreseat::{
     DEFAULT_GRACE_SECS, Frame, HEADROOM_ACTION, Ineligible, OrchestratorMove, Pane, RETURN_ACTION,
     Room, Seat, Settings, StartRead, Window, eligible, settings_in,
 };
 use crate::events::Event;
+use crate::meta::{RecordedClient, RecordedConfigHome, RecordedConfigHomeBase, RosterEntry};
 use crate::time::Timestamp;
 
 const SESSION: &str = "desk";
@@ -310,4 +316,105 @@ fn orchdefault_neither_headroom_nor_a_return_acts() {
     for lead_pair in [false, true] {
         assert_eq!(unset.seat_view(lead_pair, "main").headroom_at, None);
     }
+}
+
+/// A scratch session directory, removed with the test.
+struct Root(std::path::PathBuf);
+
+impl Drop for Root {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What ae forecasts for the limited orchestrator, whose profile `source` runs
+/// `claude-opus-5` with the words `own`. Its one possible candidate `other` runs
+/// `claude-sonnet-5` with the words `others` on another login. No row maps them.
+fn forecast(rows: &str, own: &str, others: &str) -> Option<String> {
+    let root = Root(std::env::temp_dir().join(format!("ae-orchdefault-{}", std::process::id())));
+    let config = root.0.join("config");
+    let command = |login: &str, words: &str| {
+        let home = root.0.join(login);
+        std::fs::create_dir_all(&home).expect("a login");
+        format!(
+            "CLAUDE_CONFIG_DIR={} claude --model {words}",
+            home.display()
+        )
+    };
+    let source = command("home-a", &format!("claude-opus-5{own}"));
+    let other = command("home-b", &format!("claude-sonnet-5{others}"));
+    let text = format!(
+        "[profiles]\nsource = {source}\nother = {other}\n[workspace]\nquota = on\n{rows}\n"
+    );
+    std::fs::write(&config, &text).expect("config");
+    // The launch record proves the model, so `same-model` refuses the model alone.
+    std::fs::write(
+        root.0.join("meta"),
+        format!(
+            "session={SESSION}\nconfig={}\nmeta_agent=true\nseat.main={AGENT}\n\
+             profile.main=source\nagent_bin.main=claude\nlaunch_id.main=L1\n\
+             launched.main=main:L1:42\nlaunched_model.main=claude-opus-5\n\
+             launched_effort.main=-\n",
+            config.display()
+        ),
+    )
+    .expect("meta");
+    let helper = SendHelper::for_session(&root.0);
+    let server = crate::inventory::ServerId::Ambient;
+    let cycle = Cycle {
+        knobs: Knobs::default(),
+        meta_dir: &root.0,
+        helper: &helper,
+        server: &server,
+        session: SESSION,
+        goal: None,
+        roster: vec![RosterEntry {
+            slot: "main".to_owned(),
+            name: AGENT.to_owned(),
+            profile: Some("source".to_owned()),
+            client: RecordedClient::Missing,
+            harness_session: None,
+            config_home: RecordedConfigHome::Missing,
+            config_home_base: RecordedConfigHomeBase::Missing,
+            binary: Some("claude".to_owned()),
+            work_dir: crate::meta::RecordedWorkDir::Missing,
+        }],
+        local_config: None,
+        lead_pair: false,
+        fleet_order: crate::theme::FleetOrder::EMPTY,
+        auto: settings_in(&config, &text),
+        auto_trust: crate::config::AutoTrust::Off,
+        meta_agent: true,
+        launch_ids: Vec::new(),
+        started: None,
+        settled: None,
+    };
+    cycle.auto_deadline(&QuotaCarry::default(), &[], ("main", AGENT), NOW)
+}
+
+/// A missing effort flag is a differing effort level, on either side. The same
+/// profiles give no move under a written `same-model` or a written `all`.
+#[test]
+fn orchdefault_a_missing_effort_flag_still_makes_a_sibling() {
+    let moves = |said: &Option<String>| {
+        said.as_deref()
+            .is_some_and(|line| line.starts_with("ae will move one to other"))
+    };
+    for (own, others) in [
+        ("", " --effort medium"),
+        (" --effort high", ""),
+        (" --effort high", " --effort medium"),
+    ] {
+        for (rows, taken) in [
+            ("", true),
+            ("auto_reseat_orchestrator = on", true),
+            ("auto_reseat_orchestrator = same-model", false),
+            ("auto_reseat = all\nauto_reseat_orchestrator = on", false),
+        ] {
+            let said = forecast(rows, own, others);
+            assert_eq!(moves(&said), taken, "{rows:?} {own:?} {others:?}: {said:?}");
+        }
+    }
+    let flagged = forecast("", "", " --effort medium --dangerously-skip-permissions");
+    assert!(!moves(&flagged), "a permission flag: {flagged:?}");
 }
