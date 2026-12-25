@@ -2045,6 +2045,75 @@ fn a_screen_that_shows_no_running_work_needs_no_flag() {
     }
 }
 
+/// A limited turn as Claude 2.1.296 draws it, without the hint row of its notice.
+const LIMITED: &str = "\
+❯ say hi
+  ⎿  You've hit your weekly limit · resets 1am (Europe/Berlin)
+
+⏺ Usage limit reached · continuing automatically at 1am · esc to cancel
+
+✻ Churned for 0s · done 10:22 AM";
+
+/// What Claude draws below its box while the limit stands.
+const LIMIT_FOOTER: &str = "  ⚠ Usage limit reached · limit resets 1am
+    Continuing automatically at 1am · esc to cancel · /usage-credits to continue now";
+
+/// The screen of a running shell with a limited turn: the newest turn when the limit
+/// `stands`, else one that a later turn left behind. ae reads a limit on both.
+fn shows_limit_and_shell(rig: &Rig, stands: bool) {
+    use ae::watchdog::{LimitStanding, limit_notice, limit_standing};
+
+    let rows: Vec<&str> = SHELL.lines().collect();
+    let (turn, input, status) = (
+        rows[6..13].join("\n"),
+        rows[19..22].join("\n"),
+        rows[22..].join("\n"),
+    );
+    assert!(
+        turn.contains("RUNBG1") && turn.contains("1 shell still running"),
+        "SETUP: the turn that started the shell: {turn}"
+    );
+    let frame = if stands {
+        format!("{turn}\n\n{LIMITED}\n\n{input}\n{LIMIT_FOOTER}\n{status}")
+    } else {
+        format!("{LIMITED}\n\n{turn}\n\n{input}\n{status}")
+    };
+    shows(rig, &frame, SHELL_ROW);
+    let drawn = screen(rig);
+    assert!(
+        limit_notice(&drawn, "claude").is_some(),
+        "SETUP: a limit is in view: {drawn}"
+    );
+    assert_eq!(
+        limit_standing(&drawn, "claude") == LimitStanding::Stands,
+        stands,
+        "SETUP: whether it stands: {drawn}"
+    );
+}
+
+/// The limit is over. A later turn started the shell, and a restart would end it.
+#[test]
+fn an_old_limit_row_does_not_hide_the_background_work_after_it() {
+    let rig = plain("peer-limit-old");
+    age_start(&rig, OLD);
+    shows_limit_and_shell(&rig, false);
+    let before = facts(&rig);
+    let out = restart(&rig, &rig.tool.pane, WHY);
+    asks_for(&out, WHY, &["--interrupt"]);
+    assert_eq!(facts(&rig), before, "nothing was stopped");
+    tool_lives(&rig, 1, "the refused restart");
+}
+
+/// The command is for a seat at its limit, whatever still runs behind it.
+#[test]
+fn a_limit_that_stands_needs_no_flag_even_with_background_work() {
+    let rig = plain("peer-limit-now");
+    age_start(&rig, OLD);
+    shows_limit_and_shell(&rig, true);
+    succeeded(&restart(&rig, &rig.tool.pane, WHY));
+    tool_lives(&rig, 2, "the restart at the limit");
+}
+
 /// The last screen of a dead tool still shows its turn. Nothing runs there.
 #[test]
 fn a_dead_tool_behind_the_screen_of_its_turn_needs_no_flag() {
