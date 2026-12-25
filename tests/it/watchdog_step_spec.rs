@@ -2168,3 +2168,134 @@ fn secondmove_the_orchestrator_with_no_usable_profile_tells_the_owner_once() {
     assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), Some(seat.pid));
     seat.assert_untyped();
 }
+
+/// S4: one watchdog sees every move whole, and each login is at its limit from
+/// the first frame, so no clean read ever releases the limit. The limited tool is
+/// what every later start runs, too. A ring of logins leaves no other way out.
+fn secondmove_always_limited(tag: &str, orchestrator: bool) -> LimitSeat {
+    use std::io::Write as _;
+
+    let seat = secondmove_seat(tag, orchestrator, true);
+    let rig = &seat.rig;
+    super::autoreseat::prepare_limitstop_playback(rig, "claude", LIMITSEEN_FRAME);
+    let now = ae::time::Timestamp::now().epoch();
+    secondmove_login(rig, "home-b", now);
+    fs::OpenOptions::new()
+        .append(true)
+        .open(rig.scratch.join("config"))
+        .and_then(|mut config| {
+            writeln!(
+                config,
+                "fake-claude-b = fake-claude-c, fake-claude-a\n\
+                 fake-claude-c = fake-claude-a, fake-claude-b"
+            )
+        })
+        .expect("the ring of logins");
+    seat
+}
+
+/// Each limit is one row under its own start and one move under its own key, and
+/// the chain ends when every login was left at its limit.
+fn secondmove_follows_the_limits(tag: &str, orchestrator: bool) {
+    let seat = secondmove_always_limited(tag, orchestrator);
+    let rig = &seat.rig;
+    let done = || seat.rows(ae::autoreseat::DONE_ACTION).len();
+    let live = || {
+        let pid = rig.tool_pid(&rig.main_pane, "claude").expect("a live tool");
+        format!("main:{}:{pid}", rig.meta_row("launch_id.main"))
+    };
+    let mut daemon = Daemon::start_at(rig, tag, &seat.home);
+    let mut steps = Stepper::new(&rig.sock, tag);
+    steps.ready();
+    let mut starts = Vec::new();
+    for (moves, login) in ["fake-claude-a", "fake-claude-b", "fake-claude-c"]
+        .into_iter()
+        .enumerate()
+    {
+        let booked = steps.step_until(|| seat.limits().len() > moves);
+        assert!(booked.is_some(), "{login}: no limit row: {}", seat.said());
+        assert_eq!(rig.meta_row("profile.main"), login, "{}", seat.said());
+        let limits = seat.limits();
+        assert_eq!(limits.len(), moves + 1, "{login}: {}", seat.said());
+        let start = live();
+        assert_eq!(
+            secondmove_ref(&limits[moves]),
+            Some(start.as_str()),
+            "{login}: the row names the live start"
+        );
+        assert!(!starts.contains(&start), "{login}: a start of its own");
+        starts.push(start);
+        if login == "fake-claude-c" {
+            break;
+        }
+        let moved = steps.step_until(|| done() > moves);
+        assert!(moved.is_some(), "{login}: no move: {}", seat.said());
+        let attempts = seat.rows(ae::autoreseat::ATTEMPT_ACTION);
+        assert_eq!(attempts.len(), moves + 1, "{login}: {}", seat.said());
+        assert_eq!(
+            attempts[moves].reference.as_deref(),
+            Some(limits[moves].ts.to_string().as_str()),
+            "{login}: the move belongs to its own limit"
+        );
+    }
+    // Ruling 4: a and b were left at their limits, so nothing moves any more.
+    steps.steps(3);
+    assert_eq!(seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(), 2);
+    assert_eq!(seat.limits().len(), 3, "{}", seat.said());
+    assert_eq!(done(), 2);
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-c");
+    assert_eq!(live(), starts[2], "the last start stands");
+    assert_eq!(seat.releases(), 0, "SETUP: no read was ever clean");
+    assert_eq!(rig.meta_row("harness_session.main"), LIMITSEEN_CONVERSATION);
+    assert_eq!(
+        fs::read_to_string(&seat.carried).expect("the carried transcript"),
+        LIMITSEEN_FACT
+    );
+    let _ = daemon.stop();
+}
+
+#[test]
+fn secondmove_an_ordinary_seat_follows_limits_that_stand_from_the_first_frame() {
+    secondmove_follows_the_limits("secondmoveringord", false);
+}
+
+#[test]
+fn secondmove_the_orchestrator_follows_limits_that_stand_from_the_first_frame() {
+    secondmove_follows_the_limits("secondmoveringorch", true);
+}
+
+/// S4 keeps the guard of S2: the new start draws the old row again under the same
+/// watchdog, so no row names that start and no second move starts.
+#[test]
+fn secondmove_the_old_row_in_the_new_start_of_a_watched_move_starts_none() {
+    let seat = secondmove_always_limited("secondmovewatched", false);
+    secondmove_draw_row(&seat);
+    let rig = &seat.rig;
+    let mut daemon = Daemon::start_at(rig, "secondmove-watched", &seat.home);
+    let mut steps = Stepper::new(&rig.sock, "secondmove-watched");
+    steps.ready();
+    let moved = steps.step_until(|| !seat.rows(ae::autoreseat::DONE_ACTION).is_empty());
+    assert!(moved.is_some(), "SETUP: the first move: {}", seat.said());
+    wait_dialog_claude_frame(rig, &rig.main_pane, "bypass permissions on");
+    let successor = rig.tool_pid(&rig.main_pane, "claude");
+    assert!(
+        successor.is_some_and(|pid| pid != seat.pid),
+        "{successor:?}"
+    );
+    steps.steps(4);
+    let limits = seat.limits();
+    assert!(!limits.is_empty(), "{}", seat.said());
+    for again in &limits[1..] {
+        assert_eq!(again.summary, limits[0].summary, "SETUP: the same text");
+        assert_eq!(secondmove_ref(again), None, "{again:?}");
+    }
+    assert_eq!(
+        seat.rows(ae::autoreseat::ATTEMPT_ACTION).len(),
+        1,
+        "{}",
+        seat.said()
+    );
+    assert_eq!(rig.meta_row("profile.main"), "fake-claude-b");
+    assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), successor);
+    let _ = daemon.stop();
+}
