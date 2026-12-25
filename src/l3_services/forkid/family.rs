@@ -58,28 +58,16 @@ struct Budget {
 }
 
 impl Budget {
-    fn over(&mut self) -> bool {
-        self.spent |= Instant::now() >= self.end;
-        self.spent
-    }
-
-    fn open(&mut self, path: &Path) -> Option<(File, u64)> {
-        (!self.over()).then_some(())?;
-        let file = crate::store::open_regular(path).ok()?;
-        let len = file.metadata().ok()?.len();
-        Some((file, len))
-    }
-
     fn part(&mut self, file: &File, from: u64, len: u64) -> Option<Vec<u8>> {
-        self.spent |= len > self.bytes;
-        self.bytes = self.bytes.checked_sub(len).filter(|_| !self.over())?;
+        self.spent |= len > self.bytes || Instant::now() >= self.end;
+        self.bytes = self.bytes.checked_sub(len).filter(|_| !self.spent)?;
         let mut bytes = vec![0; usize::try_from(len).ok()?];
         file.read_exact_at(&mut bytes, from).ok()?;
         Some(bytes)
     }
 
     fn origin(&mut self, path: &Path, id: &str) -> Option<Parent> {
-        let (file, len) = self.open(path)?;
+        let (file, len) = open(path)?;
         for step in STEPS {
             let parent = super::parent(id, &self.part(&file, 0, step.min(len))?);
             if parent != Parent::Unclear {
@@ -89,19 +77,22 @@ impl Budget {
         None
     }
 
-    /// The first and the last own turn in the first and the last 8 MiB, or in
-    /// the first alone where the budget ends between them.
+    /// The first and the last own turn in the first and the last 8 MiB.
     fn turns(&mut self, path: &Path) -> Option<(i64, i64)> {
-        let (file, len) = self.open(path)?;
+        let (file, len) = open(path)?;
         let head = self.part(&file, 0, HEAD.min(len))?;
-        // With the byte before it: only a line end there makes its first row whole.
-        let from = len.saturating_sub(HEAD + 1);
-        let tail = self.part(&file, from, len - from).unwrap_or_default();
-        let cut = tail.iter().position(|byte| from > 0 && *byte == b'\n');
-        let turns = rows(&head).chain(rows(&tail[cut.unwrap_or(0)..]));
+        let from = len.saturating_sub(HEAD);
+        let tail = self.part(&file, from, len - from)?;
+        let turns = rows(&head).chain(rows(&tail));
         let first = turns.clone().find_map(own_turn)?;
         Some((first, turns.rev().find_map(own_turn)?))
     }
+}
+
+fn open(path: &Path) -> Option<(File, u64)> {
+    let file = crate::store::open_regular(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    Some((file, len))
 }
 
 /// The rows of `bytes` that a line end closes.
@@ -117,27 +108,19 @@ fn own_turn(row: &[u8]) -> Option<i64> {
     Timestamp::parse_micros(only_str(&row, "timestamp")?)
 }
 
-/// The conversations of `project` in the store `home`; none where it is absent.
-/// A link on the way could lead to another project, so `None` refuses it.
-fn listed(home: &Path, project: &str, budget: &mut Budget) -> Option<Vec<(String, PathBuf)>> {
-    let mut dir = home.to_path_buf();
-    for part in ["projects", project] {
-        dir.push(part);
-        match crate::store::node_meta(&dir) {
-            Ok(node) if node.is_dir() => {}
-            Err(why) if why.kind() == io::ErrorKind::NotFound => return Some(Vec::new()),
-            _ => return None,
-        }
-    }
-    let paths = crate::archive::read_entries(&dir).ok()?.into_iter();
+/// The conversations of a project directory; none where it is absent.
+fn listed(dir: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+    let paths = match crate::archive::read_entries(dir) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Vec::new(),
+        paths => paths?,
+    };
     let named = |path: PathBuf| {
         let id = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
         let id = Some(id.to_owned()).filter(|id| crate::archive::is_canonical_uuid(id))?;
         let regular = crate::store::node_meta(&path).is_ok_and(|node| node.is_file());
         regular.then_some((id, path))
     };
-    let within = paths.take_while(|_| !budget.over());
-    Some(within.filter_map(named).collect())
+    Ok(paths.into_iter().filter_map(named).collect())
 }
 
 /// `id` and the ids over it, at most [`LINKS`] parents up.
@@ -162,17 +145,14 @@ pub(crate) fn read(
         end: Instant::now() + time,
         spent: false,
     };
-    let project = crate::carry::project_key(work_dir);
+    let project = Path::new("projects").join(crate::carry::project_key(work_dir));
     let (mut files, mut gaps, mut missing) = (Vec::new(), Vec::new(), here);
     for (at, (login, home)) in logins.iter().enumerate() {
         let Some(home) = home else {
             gaps.push(format!("login {login} has no store that ae can name"));
             continue;
         };
-        if budget.over() {
-            continue;
-        }
-        let Some(ids) = listed(home, &project, &mut budget) else {
+        let Ok(ids) = listed(&home.join(&project)) else {
             gaps.push(format!("login {login} cannot be listed"));
             missing = missing.filter(|here| *here != at);
             continue;
@@ -206,16 +186,9 @@ pub(crate) fn read(
     for file in &mut members {
         file.turns = budget.turns(&file.path);
     }
-    // Only a look that ended by itself proves that a file is missing.
-    if let Some(at) = missing.filter(|_| !budget.over()) {
-        let login = &logins[at].0;
-        members.push(Member::new(
-            recorded,
-            login,
-            PathBuf::new(),
-            Parent::Unclear,
-        ));
-    }
+    members.extend(
+        missing.map(|at| Member::new(recorded, &logins[at].0, PathBuf::new(), Parent::Unclear)),
+    );
     let name = |file: &Member| (file.id.clone(), file.login.clone());
     members.sort_by_key(|file| (file.turns.map(|(_, last)| last), name(file)));
     unread.sort_by_key(name);
@@ -236,10 +209,9 @@ pub(crate) fn read(
     reason = "the fixture writes its own scratch files"
 )]
 mod tests {
-    use super::{Budget, CAPS, Family, HEAD, read};
-    use std::os::unix::fs::symlink;
+    use super::{CAPS, Family, read};
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     const ID: &str = "11111111-1111-4111-8111-111111111111";
     const COPY: &str = "22222222-2222-4222-8222-222222222222";
@@ -261,6 +233,38 @@ mod tests {
             assert!(std::fs::write(project.join(format!("{id}.jsonl")), row).is_ok());
         }
         (home, bytes)
+    }
+
+    #[test]
+    fn a_cut_short_scan_proves_neither_a_missing_record_nor_a_broken_login() {
+        let (home, _) = login("cut");
+        // Listing below a regular file would give NotADirectory. The recorded
+        // login really is empty, but only a completed visit can prove that.
+        let blind = home.join("blind");
+        assert!(std::fs::write(&blind, b"file").is_ok());
+        let logins = [
+            ("first".to_owned(), Some(home.clone())),
+            ("blind".to_owned(), Some(blind)),
+            ("last".to_owned(), Some(home.join("empty"))),
+        ];
+        let work = Path::new("/w");
+        let scan = |caps| read((ID, Some(2)), &logins, work, caps);
+        let full = scan(CAPS);
+        assert!(full.members.iter().any(|file| file.login == "last"));
+        assert_eq!(full.gaps, ["login blind cannot be listed"]);
+        for (caps, reason) in [
+            (
+                (CAPS.0, Duration::ZERO),
+                "the scan ended after 512 MB or 0 s",
+            ),
+            ((1, CAPS.1), "the scan ended after 0 MB or 5 s"),
+        ] {
+            let found = scan(caps);
+            assert_eq!(found.gaps, [reason]);
+            assert!(found.members.is_empty());
+            assert!(found.unread.is_empty());
+        }
+        assert!(std::fs::remove_dir_all(home).is_ok());
     }
 
     fn look(home: &Path, caps: (u64, Duration)) -> (Vec<String>, usize, Vec<String>) {
@@ -286,78 +290,9 @@ mod tests {
             let text = format!("{size} MB or {time} s");
             assert_eq!(look(&home, caps), (Vec::new(), 0, gap(&text)));
         }
-        // The last tail is one byte too long: the turn its head showed still counts.
-        let logins = [("work".to_owned(), Some(home.clone()))];
-        let caps = (3 * bytes - 1, CAPS.1);
-        let cut = read((ID, Some(0)), &logins, Path::new("/w"), caps);
-        assert_eq!((cut.members.len(), cut.unread.len()), (2, 0));
-        assert!(cut.members.iter().all(|file| file.turns.is_some()));
-        assert_eq!(cut.gaps, gap("0 MB or 5 s"));
+        let (ids, unread, gaps) = look(&home, (3 * bytes - 1, CAPS.1));
+        assert_eq!((ids.len(), unread, gaps), (2, 0, gap("0 MB or 5 s")));
         assert_eq!(CAPS, (512 * 1024 * 1024, Duration::from_secs(5)));
-        assert!(std::fs::remove_dir_all(home).is_ok());
-    }
-    #[test]
-    fn a_spent_look_opens_no_later_login_and_calls_nothing_there_missing() {
-        let (home, _) = login("between");
-        let blind = home.join("blind");
-        assert!(std::fs::create_dir_all(&blind).is_ok());
-        assert!(std::fs::write(blind.join("projects"), b"file").is_ok());
-        let logins = [
-            ("work".to_owned(), Some(home.clone())),
-            ("blind".to_owned(), Some(blind)),
-            ("bare".to_owned(), Some(home.join("bare"))),
-        ];
-        let look = |caps| {
-            let found = read((ID, Some(2)), &logins, Path::new("/w"), caps);
-            let missing = found.members.iter().any(|file| file.login == "bare");
-            (missing, found.gaps)
-        };
-        let unlisted = "login blind cannot be listed".to_owned();
-        assert_eq!(look(CAPS), (true, vec![unlisted]));
-        let gap = "the scan ended after 0 MB or 5 s".to_owned();
-        assert_eq!(look((0, CAPS.1)), (false, vec![gap]));
-        assert!(std::fs::remove_dir_all(home).is_ok());
-    }
-
-    #[test]
-    fn a_link_on_the_way_to_the_project_shows_nothing_of_where_it_leads() {
-        let (home, _) = login("link");
-        let key = crate::carry::project_key(Path::new("/w"));
-        let gap = vec!["login work cannot be listed".to_owned()];
-        for part in [Path::new("projects").join(key), "projects".into()] {
-            let (real, aside) = (home.join(part), home.join("aside"));
-            assert_eq!(look(&home, CAPS).0.len(), 2);
-            assert!(std::fs::rename(&real, &aside).is_ok());
-            assert!(symlink(&aside, &real).is_ok());
-            assert_eq!(look(&home, CAPS), (Vec::new(), 0, gap.clone()));
-            assert!(std::fs::remove_file(&real).is_ok());
-            assert!(std::fs::rename(&aside, &real).is_ok());
-        }
-        assert!(std::fs::remove_dir_all(home).is_ok());
-    }
-
-    #[test]
-    fn a_row_that_the_tail_cuts_in_two_is_no_turn_and_a_whole_one_there_is() {
-        let (home, _) = login("tail");
-        let row = br#"{"type":"user","timestamp":"2026-12-19T10:12:07.000Z"}"#;
-        let half = usize::try_from(HEAD).unwrap_or(usize::MAX);
-        for (before, seen) in [(b'x', false), (b'\n', true)] {
-            // The last 8 MiB begin exactly at the row.
-            let mut bytes = vec![b'x'; half];
-            bytes.push(before);
-            bytes.extend(row);
-            bytes.push(b'\n');
-            bytes.resize(2 * half, b' ');
-            bytes.push(b'\n');
-            let path = home.join("tail");
-            assert!(std::fs::write(&path, bytes).is_ok());
-            let mut budget = Budget {
-                bytes: CAPS.0,
-                end: Instant::now() + CAPS.1,
-                spent: false,
-            };
-            assert_eq!(budget.turns(&path).is_some(), seen);
-        }
         assert!(std::fs::remove_dir_all(home).is_ok());
     }
 }

@@ -352,9 +352,7 @@ and one made by a tool that was killed while no watchdog ran, stay unseen.
 regular files named by a canonical id, and reads each until its first conversation row is there. Two
 conversations are of one family when both lead to one common id over at most 16 parents. Two files of
 one id that name different parents prove neither and are `not read`. One look reads at most 512 MB for
-at most 5 s. Past that it opens no further file, says `incomplete` and calls no file missing or
-unread. The time is checked between two reads, so one read that blocks can take longer. A login whose
-`projects` or project directory is a link `cannot be listed`: the link could lead to another project.
+at most 5 s. Past that it says `incomplete` and calls no file missing or unread.
 
 ### A conversation a person names (`reseat::choice`)
 

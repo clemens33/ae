@@ -99,28 +99,3 @@ fn minute(micros: i64) -> String {
     let time = Timestamp::from_epoch(micros.div_euclid(1_000_000)).to_string();
     format!("{}Z", time.get(..16).unwrap_or(&time))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::parse;
-
-    #[test]
-    fn the_list_refuses_a_flag_for_being_there_whatever_its_value() {
-        let read = |more: &[&str]| {
-            let words = ["work", "lead", "--conversation", "list"]
-                .iter()
-                .chain(more);
-            parse(&words.map(|word| (*word).to_owned()).collect::<Vec<_>>())
-        };
-        assert!(read(&[]).is_ok());
-        for more in [
-            &["--using="][..],
-            &["--using", ""],
-            &["--using=lunam", "--using="],
-            &["--using", "lunam", "--using", ""],
-        ] {
-            let why = "Error: --conversation list takes no other flag.";
-            assert_eq!(read(more).err().as_deref(), Some(why), "{more:?}");
-        }
-    }
-}

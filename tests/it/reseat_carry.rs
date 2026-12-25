@@ -5180,6 +5180,30 @@ fn inherited_rows(id: &str) -> String {
 }
 
 #[test]
+fn conversation_list_never_names_a_file_beyond_either_linked_directory() {
+    for (tag, outer) in [("lroot", true), ("lproj", false)] {
+        let (rig, _pane) = list_setup(tag, false);
+        let child = transcript(&rig, "b", WANTED);
+        write(&child, inherited_rows(WANTED).as_bytes());
+        write(&transcript(&rig, "b", STRANGER), b"bad\n");
+        let mut dir = account(&rig, "b").join("projects");
+        if !outer {
+            dir.push(ae::carry::project_key(&work_dir(&rig)));
+        }
+        let aside = rig.scratch.join("outside");
+        assert!(std::fs::rename(&dir, &aside).is_ok());
+        assert!(std::os::unix::fs::symlink(&aside, &dir).is_ok());
+        assert!(child.is_file());
+        let expected = format!(
+            "{}{}  incomplete: login {COPY_TARGET} cannot be listed\n{LIST_LAST}",
+            list_head(&rig),
+            list_recorded()
+        );
+        assert_eq!(list_sheet(&rig), expected, "{tag}");
+    }
+}
+
+#[test]
 fn conversation_list_reads_both_siblings_and_their_direct_children_without_a_move() {
     let (rig, pane) = list_setup("lfam", true);
     let session = rig.session.as_str();

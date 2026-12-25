@@ -3473,8 +3473,7 @@ and every seat of the session may ask for it, also for a stopped session or a se
 gone. It looks in the same logins as `--conversation <id>`, for the seat's working copy. An own turn
 is one that was not copied from the parent; ae looks for it in the first and the last 8 MiB of a
 file. A file ae cannot judge stands there as `not read`, and a login or a file it could not reach as
-`incomplete`. The recorded conversation and a shown one lead to a common origin, each over at most 16
-links. Copies more than 16 links away from it are not shown.
+`incomplete`. Copies more than 16 links away are not shown.
 
 ae starts the seat on exactly that conversation or on nothing. It never chooses one itself, by time,
 by login or by what was opened last. `<login>` is the label of a Claude `[clients]` row of the GLOBAL
