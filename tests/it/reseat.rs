@@ -2295,11 +2295,20 @@ fn spare_client(rig: &Rig, recorded: bool) {
     if recorded {
         let home = std::fs::canonicalize(rig.scratch.join("spare"))
             .unwrap_or_else(|why| panic!("spare client home: {why}"));
-        let meta = format!(
-            "{}client.worker.1=spare\nconfig_home.worker.1={}\n",
-            rig.meta(),
-            home.display()
-        );
+        // The seat's own start recorded its account, and a reader takes the first row.
+        let old = [
+            "client.worker.1=",
+            "config_home.worker.1=",
+            "config_home_base.worker.1=",
+        ];
+        let mut meta = String::new();
+        for row in rig.meta().lines() {
+            if !old.iter().any(|key| row.starts_with(key)) {
+                let _ = writeln!(meta, "{row}");
+            }
+        }
+        let _ = writeln!(meta, "client.worker.1=spare");
+        let _ = writeln!(meta, "config_home.worker.1={}", home.display());
         assert!(std::fs::write(rig.dir.join("meta"), meta).is_ok());
     }
 }
