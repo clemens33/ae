@@ -13682,7 +13682,8 @@ fn limitseen_the_orchestrator_books_the_december_menu_once_like_an_ordinary_seat
         };
         assert!(
             summary.starts_with("vendor usage limit reached")
-                && summary.contains("You've hit your Fable limit · resets Dec 28 at 3am"),
+                // A quoted notice is ASCII: the middle dot of the frame reads `?`.
+                && summary.contains("You've hit your Fable limit ? resets Dec 28 at 3am"),
             "{summary}"
         );
         for (state, sweep) in limitseen_sweeps() {
@@ -14671,7 +14672,11 @@ fn secondmove_frees_the_login(tag: &str, rows: &[&str]) {
                 let refreshed = secondmove_refreshes(&mut seat, dir, &unread);
                 assert!(!refreshed, "{label}: not read");
                 assert_eq!(seat.rows(dir, "alert-cleared"), 0, "{label}: not read");
-                assert_eq!(kept_from_others(), [new_login.clone()], "{label}: not read");
+                assert_eq!(
+                    kept_from_others(),
+                    std::slice::from_ref(&new_login),
+                    "{label}: not read"
+                );
             }
             if restarts {
                 seat.restart();
