@@ -4,7 +4,8 @@
 //! Every test runs the public binary on a private tmux server, as the owner's
 //! restart spec does. Two things are fixtures. A `tmux` shim on `PATH` makes one
 //! tmux session older than it is, in every format that names its creation time,
-//! and can hold, fail or crash the caller at a kill or a creation. ae's own files
+//! and can hold, fail or crash the caller at a kill or a creation, or hold it right
+//! behind the key that starts the line of a pane. ae's own files
 //! get older by rewriting the times they hold. Neither supplies a verdict.
 
 #![allow(
@@ -78,6 +79,22 @@ if (open(my $file, '<', "$dir/aged")) {
         s/\#\{session_created\}/$older/g for @args;
     }
 }
+# The counter of a turn stands still until ae asks for the watchdog's witness.
+unlink("$dir/still") if grep { /\@ae_frozen/ } @args;
+sub held {
+    my ($name) = @_;
+    my $owner = getppid();
+    for (1 .. 1200) {
+        last if !-e "$dir/held-$name";
+        exit 1 if getppid() != $owner;
+        sleep(0.05);
+    }
+}
+if ((grep { $_ eq 'Enter' } @args) && rename("$dir/hold-enter", "$dir/held-enter")) {
+    my $code = system {$real} $real, @args;
+    held('enter');
+    exit($code >> 8);
+}
 my $kill = grep { /kill-session/ } @args;
 my $make = grep { $_ eq 'new-session' } @args;
 my $read = grep { $_ eq 'capture-pane' } @args;
@@ -94,14 +111,7 @@ for my $point (['kill', $kill], ['new', $make], ['capture', $read], ['probe', $p
         print STDERR "fixture: tmux refuses this command\n";
         exit 1;
     }
-    if (rename("$dir/hold-$name", "$dir/held-$name")) {
-        my $owner = getppid();
-        for (1 .. 1200) {
-            last if !-e "$dir/held-$name";
-            exit 1 if getppid() != $owner;
-            sleep(0.05);
-        }
-    }
+    held($name) if rename("$dir/hold-$name", "$dir/held-$name");
 }
 exec {$real} $real, @args or die $!;
 "##;
@@ -200,7 +210,8 @@ while (1) {
 
 /// What a fake tool does in each round of its loop. It draws the file `screen` once
 /// and takes it away. A row with `{T}` counts the seconds of a turn from then on, in
-/// one small write, so that no capture ever sees half a frame.
+/// one small write, so that no capture ever sees half a frame. The count stands still
+/// while the shim's file `still` is there.
 const SCREEN: &str = r#"my ($row, $up, $since, $shown) = ('', 0, 0, 0);
 sub redraw {
     if (open(my $file, '<:raw', "$root/screen")) {
@@ -217,7 +228,7 @@ sub redraw {
         unlink("$root/screen");
     }
     my $count = 3 + int(time() - $since);
-    if ($row ne '' && $count > $shown) {
+    if ($row ne '' && $count > $shown && !-e "$root/shim/still") {
         (my $text = $row) =~ s/\{T\}/$count/;
         print "\e7\e[${up}A\r$text\e8";
         $shown = $count;
@@ -1087,6 +1098,45 @@ fn an_unfinished_claim_blocks_a_running_start_for_three_minutes_only() {
     assert_ne!(live(&rig), id, "the expired claim blocks nothing");
 }
 
+/// The owner's order is refused before its stop. Its result says nothing about the
+/// claim of the lead, which is still fresh.
+#[test]
+fn the_result_of_another_order_does_not_release_a_fresh_claim() {
+    let rig = plain("peer-claim-kept");
+    let second = colead(&rig);
+    age_start(&rig, OLD);
+    let owner = owner_input(&rig, "restart the orchestrator");
+    unfinished_claim(&rig, &rig.tool.pane, WHY);
+    let before = facts(&rig);
+
+    let home = row(&rig, "config_home.main");
+    let cause = spoil(&rig, "home-row");
+    let out = run(
+        &rig,
+        Some(&rig.tool.pane),
+        &restart_words(&["--owner-input", &owner]),
+    );
+    assert!(
+        refused(&out).contains(&cause),
+        "SETUP: the owner's order is refused: {}",
+        words(&out)
+    );
+    let results = rows(&rig, "orchestrator-restart-result");
+    let claim = rows(&rig, "orchestrator-restart").remove(0).reference;
+    assert!(
+        results.len() == 1 && results[0].reference != claim,
+        "SETUP: one result, of the owner's order: {results:?}"
+    );
+    ae::meta::rewrite(&role_dir(&rig), "config_home.main", Some(&home)).expect("the home again");
+
+    let out = restart(&rig, &second, OTHER_WHY);
+    let line = refused(&out);
+    assert!(names(&rig, line, "lead"), "the claim still stands: {line}");
+    let after = facts(&rig);
+    assert_eq!(after.live, before.live, "the running start survives");
+    assert_eq!(after.stops, before.stops, "nothing was stopped");
+}
+
 /// A new tmux server counts its session ids from the beginning, so an equal id
 /// with another creation time is another start.
 #[test]
@@ -1387,6 +1437,35 @@ fn a_third_restart_within_the_hour_is_allowed_and_counted() {
     );
 }
 
+/// Only a restart of a running seat by a lead counts. The start of a stopped seat and
+/// the owner's restart between two of them do not.
+#[test]
+fn a_notice_counts_neither_a_start_nor_the_owners_restart() {
+    let rig = plain("peer-count-only");
+    let owner = owner_input(&rig, "restart the orchestrator");
+    restarts(&rig, &[OLD]);
+
+    stop_role(&rig);
+    succeeded(&restart(&rig, &rig.tool.pane, WHY));
+    let start = notices(&rig).pop().expect("the notice of the start");
+    assert!(!counts(&start), "one restart and one start: {start}");
+
+    let id = live(&rig);
+    let tail = restart_words(&["--owner-input", &owner]);
+    succeeded(&run(&rig, Some(&rig.tool.pane), &tail));
+    assert_ne!(live(&rig), id, "SETUP: the owner restarted a running seat");
+
+    age_start(&rig, OLD);
+    succeeded(&restart(&rig, &rig.tool.pane, OTHER_WHY));
+    let last = notices(&rig)
+        .pop()
+        .expect("the notice of the second restart");
+    assert!(
+        last.contains(OTHER_WHY) && counts(&last) && has_word(&last, &["2", "two"]),
+        "two restarts by a lead in the last 60 minutes: {last}"
+    );
+}
+
 /// The program `claude`: a copy of perl, so that the process has the tool's name.
 fn install_claude(tool: &Path) {
     fs::copy("/usr/bin/perl", tool).expect("a tool named claude");
@@ -1513,6 +1592,122 @@ fn a_restart_resumes_the_recorded_conversation() {
     wait_for("the resumed conversation", || opened(&rig).len() == 2);
     assert_eq!(opened(&rig)[1], format!("resume {id}"));
     assert_eq!(row(&rig, "harness_session.main"), id);
+    let choice = recorded(&rig).expect("the recorded start");
+    assert!(
+        choice.start == ae::conversation::Start::Resumed && choice.id == id,
+        "SETUP: a proven resume: {choice:?}"
+    );
+    let [result, notice] = last_told(&rig);
+    for text in [words(&out), result, notice] {
+        assert!(!doubts(&text), "a proven resume carries no doubt: {text}");
+    }
+}
+
+/// Whether ae says that it cannot confirm something.
+fn doubts(text: &str) -> bool {
+    let text = text.to_lowercase();
+    [
+        "cannot confirm",
+        "could not confirm",
+        "cannot prove",
+        "could not prove",
+        "cannot verify",
+        "could not verify",
+        "not confirmed",
+        "not proven",
+        "unconfirmed",
+        "unproven",
+    ]
+    .iter()
+    .any(|word| text.contains(word))
+}
+
+/// The caller, the result row and the owner all hear that ae cannot confirm that the
+/// conversation `id` goes on.
+fn doubt_is_told(rig: &Rig, out: &Out, id: &str) {
+    let [result, notice] = last_told(rig);
+    for text in [words(out), result, notice] {
+        assert!(
+            text.split('.')
+                .any(|part| part.contains(id) && doubts(part)),
+            "the doubt about {id}: {text}"
+        );
+    }
+}
+
+/// The choice that ae recorded for the newest start of the tool.
+fn recorded(rig: &Rig) -> Option<ae::conversation::Record> {
+    let text = fs::read_to_string(journal(rig)).unwrap_or_default();
+    text.lines()
+        .rev()
+        .find_map(|line| ae::conversation::decode(&Event::parse_line(line).ok()?)?.ok())
+}
+
+/// ae cannot look into the store of Grok, so it hands Grok the recorded id and cannot
+/// know what came of it.
+#[test]
+fn a_resume_that_ae_cannot_prove_is_told_with_its_doubt() {
+    let rig = Rig::new("peer-conv-unproven");
+    let root = rig.root.clone();
+    let (tool, script) = (root.join("bin/grok"), root.join("bin/grok.pl"));
+    executable(
+        &script,
+        &CODEX
+            .replace("__SCREEN__", SCREEN)
+            .replace("__ROOT__", &root.display().to_string()),
+    );
+    install_claude(&tool);
+    let rig = started(rig, &format!("\"{} {}\"", tool.display(), script.display()));
+    wait_for("the first start", || opened(&rig).len() == 1);
+    let id = row(&rig, "harness_session.main");
+    assert_eq!(id.len(), 36, "SETUP: a recorded conversation: {id:?}");
+
+    age_start(&rig, OLD);
+    let out = accept_new_conversation(&rig);
+    succeeded(&out);
+    let choice = recorded(&rig).expect("the recorded start");
+    assert!(
+        choice.start == ae::conversation::Start::Unproven && choice.id == id,
+        "SETUP: a resume without a proof: {choice:?}"
+    );
+    doubt_is_told(&rig, &out, &id);
+}
+
+/// The record names another conversation when the new pane at last runs the tool, and
+/// ae resumes that one.
+#[test]
+fn a_resume_of_another_conversation_is_told_with_its_doubt() {
+    let (rig, id) = conversation("peer-conv-moved");
+    age_start(&rig, OLD);
+    let slow = slow_shell(&rig);
+    arm(&rig, "hold-enter");
+    let child = command(
+        &rig,
+        Some(&rig.tool.pane),
+        &restart_words(&["--reason", WHY]),
+    )
+    .spawn()
+    .expect("the restart");
+    let held = shim(&rig).join("held-enter");
+    wait_for("the line of the new pane", || held.exists());
+    let kept = files(&rig, &rig.root.join("claude-home/projects"))
+        .into_iter()
+        .find(|path| path.ends_with(format!("{id}.jsonl")))
+        .expect("SETUP: the transcript");
+    fs::copy(&kept, kept.with_file_name(format!("{ELSEWHERE}.jsonl"))).expect("another one");
+    forget_conversation(&rig, Some(ELSEWHERE));
+    fs::remove_file(&slow).expect("release the shell");
+    wait_for("the second start", || opened(&rig).len() == 2);
+    fs::remove_file(&held).expect("release the caller");
+
+    let out = said(&child.wait_with_output().expect("the restart ends"));
+    succeeded(&out);
+    assert_eq!(
+        opened(&rig)[1],
+        format!("resume {ELSEWHERE}"),
+        "SETUP: the other conversation runs"
+    );
+    doubt_is_told(&rig, &out, &id);
 }
 
 #[test]
@@ -1606,10 +1801,20 @@ fn mend_tool(rig: &Rig) {
 /// caller hears that the session stands without its tool, and the next call.
 /// Returns the texts of the failure.
 fn brings_no_tool(rig: &Rig, tail: &[&str]) -> [String; 3] {
-    let (count, before) = (opened(rig).len(), told(rig));
-    let mut child = command(rig, Some(&rig.tool.pane), &restart_words(tail))
+    let before = (opened(rig).len(), told(rig));
+    let child = command(rig, Some(&rig.tool.pane), &restart_words(tail))
         .spawn()
         .expect("private ae");
+    ends_without_a_tool(rig, child, before)
+}
+
+/// The same for the caller `child`, with the counts of tool starts and of told results
+/// from before its call.
+fn ends_without_a_tool(
+    rig: &Rig,
+    mut child: OwnedChild,
+    (count, before): (usize, (usize, usize)),
+) -> [String; 3] {
     let until = Instant::now() + Duration::from_mins(1);
     while matches!(child.try_wait(), Ok(None)) {
         assert!(Instant::now() < until, "the wait for the tool is bounded");
@@ -1659,15 +1864,190 @@ fn a_start_without_a_running_tool_is_a_failure_that_the_next_call_repairs() {
     }
 }
 
-/// On a loaded host the shell of the new pane is slow. It runs the start only when
-/// the first call has already reported that no tool runs. From then on the tool is
-/// there, and its start is protected like every other.
-#[test]
-fn a_tool_that_came_up_after_the_failure_was_told_is_not_stopped_again() {
-    let (rig, _) = conversation("peer-late-tool");
-    let second = colead(&rig);
-    age_start(&rig, OLD);
-    let (slow, shell) = (rig.root.join("slow"), shim(&rig).join("shell"));
+/// What the process is that ae recorded as the new start. These tests read the process
+/// table, so they are a module of their own, which the Mac subset names.
+mod start_state {
+    use super::{
+        OLD, Rig, WHY, age_start, arm, command, ends_without_a_tool, executable, fs,
+        helper_by_name, loss_is_told, opened, plain, recorded, restart_words, row, shim, signal,
+        told, tool_pid, wait_for,
+    };
+
+    /// The shell of a pane that starts each line as its own child and never waits for it,
+    /// so a child that ends stays a zombie.
+    const CARELESS: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+while (my $line = <STDIN>) {
+    my $child = fork();
+    die $! if !defined $child;
+    if (!$child) { exec('/bin/sh', '-c', "exec $line") or die $!; }
+}
+"#;
+
+    /// A tool that lives on without its pane.
+    const HARDY: &str = r#"use strict;
+use warnings;
+my $root = '__ROOT__';
+$SIG{HUP} = 'IGNORE';
+open(my $up, '>', "$root/hardy") or die $!;
+close($up);
+sleep(1) while -d "$root/bin";
+"#;
+
+    /// The parent, the state and the program of the process `pid`.
+    fn process(pid: &str) -> Option<(String, String, String)> {
+        let read = helper_by_name("ps")
+            .args(["-o", "ppid=,stat=,comm=", "-p", pid])
+            .output()
+            .expect("SETUP: the process table");
+        let text = String::from_utf8_lossy(&read.stdout).into_owned();
+        let mut fields = text.split_whitespace();
+        let (parent, state) = (fields.next()?, fields.next()?);
+        let program = fields.next()?.rsplit('/').next()?;
+        Some((parent.to_owned(), state.to_owned(), program.to_owned()))
+    }
+
+    /// Whether `pid` is the first process of the orchestrator's main pane or below it.
+    fn in_main_pane(rig: &Rig, pid: &str) -> bool {
+        let pane = row(rig, "main_pane");
+        let read = rig.tmux(&["display-message", "-p", "-t", &pane, "#{pane_pid}"]);
+        let mut at = pid.to_owned();
+        for _ in 0..20 {
+            if at == read.trim() {
+                return true;
+            }
+            let Some((parent, ..)) = process(&at) else {
+                return false;
+            };
+            at = parent;
+        }
+        false
+    }
+
+    /// A process that ends with the test, however the test ends.
+    struct Ended(String);
+
+    impl Drop for Ended {
+        fn drop(&mut self) {
+            signal("-KILL", &self.0);
+        }
+    }
+
+    /// The process that ae recorded as the new start is `what`, which `holds` proves, and
+    /// so the restart is no success. The caller stands behind the key that starts the line
+    /// of the new pane until `then` is done and `holds` is true, so ae never sees the
+    /// process before.
+    fn start_is_no_success(
+        rig: &Rig,
+        what: &str,
+        then: impl FnOnce(),
+        holds: impl Fn(&str) -> bool,
+    ) {
+        let (before, old) = ((opened(rig).len(), told(rig)), tool_pid(rig));
+        arm(rig, "hold-enter");
+        let child = command(
+            rig,
+            Some(&rig.tool.pane),
+            &restart_words(&["--reason", WHY]),
+        )
+        .spawn()
+        .expect("the restart");
+        let held = shim(rig).join("held-enter");
+        wait_for("the line of the new pane", || held.exists());
+        let newest = || {
+            let key = recorded(rig)?.start_key;
+            key.rsplit(':').next().map(ToOwned::to_owned)
+        };
+        wait_for("the record of the new start", || {
+            newest().is_some_and(|pid| pid != old)
+        });
+        let start = Ended(newest().expect("the recorded process"));
+        then();
+        wait_for(what, || holds(&start.0));
+        fs::remove_file(&held).expect("release the caller");
+        loss_is_told(rig, &ends_without_a_tool(rig, child, before));
+        assert!(holds(&start.0), "SETUP: until the end: {what}");
+    }
+
+    /// ae records the start, asks the tool for its version and only then becomes the tool.
+    /// The question stops ae there.
+    #[test]
+    fn a_start_that_is_still_ae_itself_is_no_success() {
+        let rig = plain("peer-still-ae");
+        age_start(&rig, OLD);
+        let config = rig.root.join("config");
+        let text = fs::read_to_string(&config).expect("the fixture's config");
+        fs::write(&config, format!("{text}version_probe = on\n")).expect("ask for the version");
+        // The first pane of a session starts before ae sets the session's environment.
+        for (key, path) in [("AE_HOME", &rig.root), ("CONFIG_FILE", &config)] {
+            rig.tmux(&["set-environment", "-g", key, &path.display().to_string()]);
+        }
+        let tool = rig.root.join("bin/claude");
+        fs::remove_file(&tool).expect("remove the tool");
+        executable(&tool, "#!/bin/sh\nkill -STOP \"$PPID\"\n");
+        start_is_no_success(
+            &rig,
+            "ae itself in the main pane",
+            || (),
+            |pid| {
+                process(pid).is_some_and(|(_, state, name)| state.starts_with('T') && name == "ae")
+                    && in_main_pane(&rig, pid)
+            },
+        );
+    }
+
+    #[test]
+    fn a_start_that_is_a_zombie_is_no_success() {
+        let rig = plain("peer-zombie");
+        age_start(&rig, OLD);
+        let shell = shim(&rig).join("careless");
+        executable(&shell, CARELESS);
+        let run_shell = format!("exec '{}'", shell.display());
+        rig.tmux(&["set-option", "-g", "default-command", &run_shell]);
+        fs::write(rig.root.join("bin/claude.pl"), "exit 0;\n").expect("a tool that ends at once");
+        start_is_no_success(
+            &rig,
+            "a zombie below the main pane",
+            || (),
+            |pid| {
+                process(pid).is_some_and(|(_, state, _)| state.starts_with('Z'))
+                    && in_main_pane(&rig, pid)
+            },
+        );
+    }
+
+    /// The tool runs, but the main pane has another first process, as after a respawn.
+    #[test]
+    fn a_start_that_runs_outside_the_main_pane_is_no_success() {
+        let rig = plain("peer-outside");
+        age_start(&rig, OLD);
+        let root = rig.root.display().to_string();
+        fs::write(
+            rig.root.join("bin/claude.pl"),
+            HARDY.replace("__ROOT__", &root),
+        )
+        .expect("a tool that outlives its pane");
+        start_is_no_success(
+            &rig,
+            "a running tool outside the main pane",
+            || {
+                wait_for("the new tool", || rig.root.join("hardy").exists());
+                let pane = row(&rig, "main_pane");
+                rig.tmux(&["respawn-pane", "-k", "-t", &pane, "exec sleep 600"]);
+            },
+            |pid| {
+                process(pid)
+                    .is_some_and(|(_, state, name)| !state.starts_with('Z') && name == "claude")
+                    && !in_main_pane(&rig, pid)
+            },
+        );
+    }
+}
+
+/// The shell of each new pane waits while the returned file is there.
+fn slow_shell(rig: &Rig) -> PathBuf {
+    let (slow, shell) = (rig.root.join("slow"), shim(rig).join("shell"));
     executable(
         &shell,
         &format!(
@@ -1678,6 +2058,18 @@ fn a_tool_that_came_up_after_the_failure_was_told_is_not_stopped_again() {
     let run_shell = format!("exec '{}'", shell.display());
     rig.tmux(&["set-option", "-g", "default-command", &run_shell]);
     fs::write(&slow, "").expect("hold the shell of the next pane");
+    slow
+}
+
+/// On a loaded host the shell of the new pane is slow. It runs the start only when
+/// the first call has already reported that no tool runs. From then on the tool is
+/// there, and its start is protected like every other.
+#[test]
+fn a_tool_that_came_up_after_the_failure_was_told_is_not_stopped_again() {
+    let (rig, _) = conversation("peer-late-tool");
+    let second = colead(&rig);
+    age_start(&rig, OLD);
+    let slow = slow_shell(&rig);
     let born = Instant::now();
     brings_no_tool(&rig, &["--reason", WHY]);
 
@@ -2162,6 +2554,45 @@ fn a_dead_tool_behind_the_screen_of_its_turn_needs_no_flag() {
     tool_lives(&rig, 2, "after the dead tool");
 }
 
+/// tmux keeps the screen of a dead pane under `remain-on-exit`. Here the tool was the
+/// pane's own program, so its turn is the last thing the pane shows.
+#[test]
+fn a_dead_pane_that_still_shows_a_turn_needs_no_flag() {
+    let (rig, id) = conversation("peer-pane-dead");
+    age_start(&rig, OLD);
+    let (pane, bin) = (row(&rig, "main_pane"), rig.root.join("bin"));
+    rig.tmux(&["set-option", "-w", "-t", &pane, "remain-on-exit", "on"]);
+    let home = format!(
+        "CLAUDE_CONFIG_DIR={}",
+        rig.root.join("claude-home").display()
+    );
+    let line = format!("{0}/claude {0}/claude.pl --resume {id}", bin.display());
+    let dir = row(&rig, "work_dir");
+    rig.tmux(&[
+        "respawn-pane",
+        "-k",
+        "-c",
+        &dir,
+        "-e",
+        &home,
+        "-t",
+        &pane,
+        &line,
+    ]);
+    wait_for("the tool as the pane's program", || opened(&rig).len() == 2);
+    shows_turn(&rig);
+    assert!(signal("-KILL", &tool_pid(&rig)), "SETUP: kill the tool");
+    let dead = ["display-message", "-p", "-t", &pane, "#{pane_dead}"];
+    wait_for("the dead pane", || rig.tmux(&dead).trim() == "1");
+    assert!(
+        screen(&rig).contains(TURN_ROW),
+        "SETUP: the dead pane shows the turn: {}",
+        screen(&rig)
+    );
+    succeeded(&restart(&rig, &rig.tool.pane, WHY));
+    tool_lives(&rig, 3, "after the dead pane");
+}
+
 /// The watchdog's witness names this pane, this tool start and the frame `drawn`, now.
 fn witnessed(rig: &Rig, drawn: &str) {
     use ae::harness_state::{FrozenWitness, encode_frozen};
@@ -2178,7 +2609,9 @@ fn witnessed(rig: &Rig, drawn: &str) {
 }
 
 /// The counter of this Codex turn moves, so the restart would stop running work. The
-/// witness is right about the pane and the tool, so only the moving frame speaks for it.
+/// witness is right about the pane, the tool and the first frame that ae reads: the
+/// counter stands still until ae asks for the witness. So only the second frame speaks
+/// for the turn.
 #[test]
 fn a_moving_counted_turn_is_not_stopped_without_the_flag() {
     use ae::harness_state::counted_busy;
@@ -2187,6 +2620,7 @@ fn a_moving_counted_turn_is_not_stopped_without_the_flag() {
     age_start(&rig, OLD);
     let before = facts(&rig);
 
+    arm(&rig, "still");
     shows(&rig, &turning(CODEX_TURN, "(5m 03s"), CODEX_ROW);
     let drawn = screen(&rig);
     assert!(
@@ -2194,7 +2628,15 @@ fn a_moving_counted_turn_is_not_stopped_without_the_flag() {
         "SETUP: a counted turn: {drawn}"
     );
     witnessed(&rig, &drawn);
+    assert!(
+        shim(&rig).join("still").exists() && screen(&rig) == drawn,
+        "SETUP: the counter stands still before the restart"
+    );
     let out = accept_new_conversation(&rig);
+    assert!(
+        !shim(&rig).join("still").exists(),
+        "SETUP: ae read the witness, and the counter went on"
+    );
     asks_for(&out, WHY, &["--interrupt", "--new-conversation"]);
     assert_eq!(facts(&rig), before, "the moving turn was not stopped");
 }
