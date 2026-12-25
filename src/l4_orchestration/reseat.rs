@@ -269,7 +269,8 @@ pub(crate) struct Reported {
     pub(crate) orchestrator_continuation: bool,
     /// An INPUT, not a report: `true` only for the command line's own argv
     /// ([`parse`]), the one caller a Busy refusal may name `--stop-unknown`
-    /// to. Every other route builds this by default and stays `false`.
+    /// to. On the manual route this also distinguishes a typed reseat from
+    /// an in-place restart when advising how to end background work.
     pub(crate) cli: bool,
     /// An INPUT too: the conversation that `--conversation` names.
     pub(crate) choice: Option<choice::Word>,
@@ -1901,14 +1902,21 @@ fn stop_running_tool(
         && let Some(work) =
             background_stop(first_capture.as_deref(), second_capture.as_deref(), tool)
     {
+        // Effort and refresh restart in place. Replaying their synthetic
+        // profile as a manual reseat would ask for the profile already in use.
+        let advice = if parsed.route == Route::Manual && !parsed.ended.borrow().cli {
+            " before the restart".to_owned()
+        } else {
+            format!(
+                ", or, to kill it with the tool, run: {} --stop-unknown",
+                owner_command(parsed)
+            )
+        };
         writeln!(
             err,
-            "Error: background work still runs ({work}) — end the background work, or, to kill \
-             it with the tool, run: {} --stop-unknown — '{}' runs it in pane {}. Nothing was \
-             stopped or reseated.",
-            owner_command(parsed),
-            agent_bin,
-            target.pane
+            "Error: background work still runs ({work}) — end the background work{advice} — \
+             '{}' runs it in pane {}. Nothing was stopped or reseated.",
+            agent_bin, target.pane
         )?;
         return Ok(Stop::Refused(CauseClass::BackgroundTask));
     }

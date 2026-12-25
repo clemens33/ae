@@ -335,14 +335,12 @@ pub(crate) fn orchestrator_ledger(dir: &Path) -> Result<Vec<crate::events::Event
         .into_iter()
         .enumerate()
     {
-        if line.is_empty() {
+        let invalid = || format!("journal line {} is not one event", index + 1);
+        let text = std::str::from_utf8(line).map_err(|_| invalid())?;
+        if text.trim().is_empty() {
             continue;
         }
-        let event = std::str::from_utf8(line)
-            .ok()
-            .and_then(|text| crate::events::Event::parse_line(text).ok())
-            .ok_or_else(|| format!("journal line {} is not one event", index + 1))?;
-        events.push(event);
+        events.push(crate::events::Event::parse_line(text).map_err(|_| invalid())?);
     }
     Ok(events)
 }
@@ -2874,6 +2872,9 @@ pub(crate) fn push_open_exchanges(
     launch: &str,
     events: &[crate::events::Event],
 ) {
+    use std::fmt::Write as _;
+    const IDS_PER_GROUP: usize = 10;
+
     let id = crate::meta::session_id_in(dir);
     let key = crate::events::SessionKey::new(session, &id);
     // The fold orders by timestamp. Walk the journal itself so clock
@@ -2917,25 +2918,29 @@ pub(crate) fn push_open_exchanges(
             relays.push(reference);
         }
     }
-    for (head, ids, advice) in [
+    for (head, ids, listing, advice) in [
         (
             "Owner requests to answer under the same id",
             owner,
+            "with `requests inbox`",
             "Answer each one under its id.",
         ),
         (
             "Agent requests you can no longer answer under their id",
             incoming,
+            "with `requests inbox`",
             "Send the answer as a plain message; the asker withdraws the request.",
         ),
         (
             "Requests you opened whose answer can no longer arrive",
             outgoing,
+            "with `requests mine`",
             "Look at the target first; ask again only if you still need the answer.",
         ),
         (
             "Relays with an unknown result",
             relays,
+            "in this session's `events.jsonl` by comparing `relay-attempt` and `relay-result` IDs",
             "Check at the target; never repeat one blindly.",
         ),
     ] {
@@ -2943,8 +2948,12 @@ pub(crate) fn push_open_exchanges(
             body.push('\n');
             body.push_str(head);
             body.push_str(": ");
-            body.push_str(&ids.join(", "));
+            let shown = ids.len().min(IDS_PER_GROUP);
+            body.push_str(&ids[..shown].join(", "));
             body.push_str(". ");
+            if shown < ids.len() {
+                let _ = write!(body, "Find {} more {listing}. ", ids.len() - shown);
+            }
             body.push_str(advice);
         }
     }
