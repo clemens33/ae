@@ -81,7 +81,9 @@ if (open(my $file, '<', "$dir/aged")) {
 my $kill = grep { /kill-session/ } @args;
 my $make = grep { $_ eq 'new-session' } @args;
 my $read = grep { $_ eq 'capture-pane' } @args;
-for my $point (['kill', $kill], ['new', $make], ['capture', $read]) {
+my $probe = grep { /pane_current_command/ } @args;
+$probe &&= grep { $_ eq 'display-message' } @args;
+for my $point (['kill', $kill], ['new', $make], ['capture', $read], ['probe', $probe]) {
     my ($name, $hit) = @$point;
     next unless $hit;
     if (unlink("$dir/crash-$name")) {

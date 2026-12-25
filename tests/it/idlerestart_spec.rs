@@ -696,6 +696,37 @@ fn a_refused_question_starts_no_grace_and_ends_after_three_watched_hours() {
         );
     }
 
+    // The leg died after its question, or it delivers late. The result of another
+    // question proves nothing about this one.
+    let mut world = World::new();
+    world.life();
+    world.quiet(1);
+    world.owner_asks();
+    let found = world.next(30);
+    assert_eq!(found, Some((31, Step::Question, Cause::Silent)));
+    let delivered =
+        |id: &str| format!(r#","target":"orchestrator","ref":"{id}","outcome":"{DELIVERED}""#);
+    "asked".clone_into(&mut world.basis);
+    world.add(
+        ACTOR,
+        QUESTION_ACTION,
+        r#","target":"orchestrator","ref":"asked""#,
+    );
+    for minute in 32..=60 {
+        world.pass();
+        if minute == 36 {
+            world.add(ACTOR, QUESTION_RESULT_ACTION, &delivered("another"));
+        }
+        let due = world.look();
+        assert!(
+            due.as_ref().is_none_or(|due| due.step == Step::Question),
+            "minute {minute}: nobody has the question yet: {due:?}"
+        );
+    }
+    world.add(ACTOR, QUESTION_RESULT_ACTION, &delivered("asked"));
+    world.sees_nothing_due();
+    world.due_at(75, Step::Restart, Cause::Silent);
+
     // A limit that still stands is no reason to restart, however long it lasts.
     let mut world = World::shows(Pane::Limit(Some(at(1000))));
     world.delivers = false;
@@ -736,12 +767,15 @@ fn a_screen_that_cannot_be_read_restarts_nothing_and_ends_the_grace() {
 }
 
 /// A strict record allows only its conversation, and that one is lost: the second
-/// repair must launch, for a hanging start as for a silent seat.
+/// repair must launch, for a hanging start as for a silent seat. A sign of life
+/// between the two begins the three hours again, and the escape with them.
 #[test]
 fn a_refused_resume_of_a_lost_conversation_leads_to_a_new_one() {
-    for (pane, cause, due) in [
-        (Pane::Blocked, Cause::Blocked, 15),
-        (Pane::Idle, Cause::Silent, 180),
+    for (pane, cause, due, lives) in [
+        (Pane::Blocked, Cause::Blocked, 15, false),
+        (Pane::Idle, Cause::Silent, 180, false),
+        (Pane::Blocked, Cause::Blocked, 15, true),
+        (Pane::Idle, Cause::Silent, 180, true),
     ] {
         let mut world = World::shows(pane);
         world.sees_nothing_due();
@@ -761,10 +795,23 @@ fn a_refused_resume_of_a_lost_conversation_leads_to_a_new_one() {
             ),
         );
         world.sees_nothing_due();
+        if lives {
+            world.quiet(5);
+            world.life();
+            let life = world.minute;
+            let found = world.after_questions();
+            assert!(
+                found.is_some_and(|(minute, step, _)| {
+                    (life + 180..=life + 181).contains(&minute) && step == Step::Restart
+                }),
+                "{cause:?}: the seat lived in minute {life}: {found:?}"
+            );
+            continue;
+        }
         let found = world.after_questions();
         assert!(
             found.is_some_and(|(minute, step, why)| {
-                (due + 15..=due + 30).contains(&minute) && (step, why) == (Step::RestartNew, cause)
+                (due + 15..=due + 16).contains(&minute) && (step, why) == (Step::RestartNew, cause)
             }),
             "the next repair takes a new conversation: {found:?}"
         );
@@ -2322,11 +2369,11 @@ fn result_comes(rig: &Rig, watch: &mut Watchdog, count: usize, cycles: u64) -> E
         found.retain(|row| row.actor == ACTOR);
         found
     };
-    for _ in 0..cycles {
+    for cycle in 1..=cycles {
         watch.stepper.step();
         let begun = Instant::now();
-        while begun.elapsed() < Duration::from_secs(3)
-            || (own_orders(rig) == count && begun.elapsed() < RESTART_BOUND)
+        while begun.elapsed() < Duration::from_secs(5)
+            || ((cycle == cycles || own_orders(rig) == count) && begun.elapsed() < RESTART_BOUND)
         {
             let mut found = results();
             if found.len() >= count {
@@ -2407,11 +2454,15 @@ fn background_work_protects_the_seat_for_three_watched_hours() {
 fn stands_with_a_draft(tag: &str, frame: &str, secs: i64) -> (Rig, String) {
     let (rig, id) = conversation(tag);
     stands_at(&rig, frame, secs);
+    has_the_draft(&rig);
+    (rig, id)
+}
+
+fn has_the_draft(rig: &Rig) {
     wait_for("the draft", || {
-        let drawn = screen(&rig);
+        let drawn = screen(rig);
         drawn.contains("a synthetic draft") && drawn.contains("(shift+tab to cycle)")
     });
-    (rig, id)
 }
 
 /// [`DRAFT`] with a second row, on a seat without a status line of its own.
@@ -2638,12 +2689,17 @@ fn a_frozen_turn_that_moved_on_since_the_cycle_is_not_stopped() {
     );
 }
 
-/// The grace of the question is over and the seat was idle in the cycle. Work that
-/// begins before the stop protects it, although it is silent for three hours.
+/// The grace of the question is over and the seat was idle in the cycle and in the
+/// first look of the leg. Work that begins before the stop, or a text that a person
+/// types, protects it, although it is silent for three hours.
 #[test]
 fn work_that_begins_before_the_stop_saves_a_silent_seat() {
     let silent = (Step::Restart, Cause::Silent);
-    let works: [(&str, fn(&Rig)); 2] = [
+    let works: [(&str, fn(&Rig)); 3] = [
+        ("idle-new-draft", |rig| {
+            draws(rig, DRAFT, "a synthetic draft");
+            has_the_draft(rig);
+        }),
         ("idle-new-turn", |rig| turn_goes_on(rig, 1)),
         ("idle-new-shell", draws_background_work),
     ];
@@ -2685,6 +2741,35 @@ fn a_leg_that_cannot_read_the_screen_stops_nothing() {
         takes(&rig, Step::Restart, Cause::Blocked)
     });
     tool_lives(&rig, 2, "the hanging start");
+}
+
+/// The first look of the leg was complete. Behind the lock the screen looks the
+/// same, but ae cannot read the process of the seat any more.
+#[test]
+fn a_failed_process_probe_behind_the_lock_stops_nothing() {
+    for (tag, cause, seen, starts) in [
+        ("idle-unprobed", Cause::Silent, IDLE, 1),
+        (
+            "idle-unprobed-start",
+            Cause::Blocked,
+            ["-", "blocked", "900"],
+            2,
+        ),
+    ] {
+        let rig = if cause == Cause::Silent {
+            unanswered(tag).0
+        } else {
+            let (rig, _) = conversation(tag);
+            stands_at(&rig, QUESTION, QUARTER);
+            rig
+        };
+        untouched(&rig, tag, || {
+            between_the_looks(&rig, (Step::Restart, cause), seen, || {
+                arm(&rig, "fail-probe");
+            })
+        });
+        tool_lives(&rig, starts, tag);
+    }
 }
 
 #[test]
@@ -2781,7 +2866,12 @@ fn the_second_repair_of_a_seat_with_a_lost_conversation_launches() {
         assert_eq!(first.outcome.as_deref(), Some(NO_RESUME), "{first:?}");
         assert_eq!(first.reason.as_deref(), Some(id.as_str()), "the lost one");
         assert_eq!(facts(&rig).stops, before.stops, "{tag}: it was not stopped");
-        let second = result_comes(&rig, &mut watch, 2, 6);
+        watch.stepper.steps(2);
+        std::thread::sleep(Duration::from_secs(2));
+        assert_eq!(own_orders(&rig), 1, "{tag}: ten minutes are too short");
+        // Due after fifteen minutes. The cycle that ordered the first repair may
+        // have looked before its result was written.
+        let second = result_comes(&rig, &mut watch, 2, 2);
         assert_eq!(second.outcome.as_deref(), Some("restarted"), "{second:?}");
         let last = tool_lives(&rig, starts + 1, tag);
         assert!(
@@ -2822,6 +2912,36 @@ fn a_conversation_that_is_not_proven_lost_is_not_given_up() {
             "{tag}: nothing was stopped"
         );
         tool_lives(&rig, 2, tag);
+    }
+}
+
+/// The leg of the second repair saw that the conversation is lost. The store comes
+/// back before the leg stops the seat.
+#[test]
+fn a_conversation_that_comes_back_before_the_stop_is_not_given_up() {
+    for (tag, cause, seen, starts) in [
+        ("idle-hang-back", Cause::Blocked, ["-", "blocked", "900"], 2),
+        ("idle-silent-back", Cause::Silent, IDLE, 1),
+    ] {
+        let rig = if cause == Cause::Silent {
+            unanswered(tag).0
+        } else {
+            let (rig, _) = conversation(tag);
+            stands_at(&rig, QUESTION, QUARTER);
+            rig
+        };
+        loses_its_conversation(&rig);
+        takes(&rig, Step::Restart, cause);
+        let refused = rows(&rig, RESULT).pop().expect("the first result");
+        assert_eq!(refused.outcome.as_deref(), Some(NO_RESUME), "{tag}");
+        age_files(&rig, QUARTER);
+        let before = facts(&rig);
+        between_the_looks(&rig, (Step::RestartNew, cause), seen, || {
+            let [store, away] = stores(&rig);
+            fs::rename(away, store).expect("the store is back");
+        });
+        assert_eq!(facts(&rig).stops, before.stops, "{tag}: it was not stopped");
+        tool_lives(&rig, starts, tag);
     }
 }
 
