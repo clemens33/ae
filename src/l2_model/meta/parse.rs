@@ -1647,6 +1647,7 @@ impl super::ContinuationCopy {
     pub(super) fn field(&self) -> String {
         use crate::json::Value;
         Value::Arr(vec![
+            Value::str(&self.left),
             Value::str(&self.from),
             Value::str(&self.to),
             Value::str(&self.conversation),
@@ -1661,33 +1662,59 @@ impl super::ContinuationCopy {
         let crate::json::Value::Arr(items) = crate::json::parse(field).ok()? else {
             return None;
         };
-        let [from, to, conversation] = items.as_slice() else {
+        let [left, from, to, conversation] = items.as_slice() else {
             return None;
         };
-        let copy = Self::checked(from.as_str()?, to.as_str()?, conversation.as_str()?)?;
+        let copy = Self::checked(
+            left.as_str()?,
+            from.as_str()?,
+            to.as_str()?,
+            conversation.as_str()?,
+        )?;
         (copy.field() == field).then_some(copy)
     }
 
-    fn checked(from: &str, to: &str, conversation: &str) -> Option<Self> {
+    fn checked(left: &str, from: &str, to: &str, conversation: &str) -> Option<Self> {
+        let profile = match left.split_once('@') {
+            Some((name, client)) if crate::config::is_agent_name(client) => name,
+            Some(_) => return None,
+            None => left,
+        };
         let store = |row: &str| match RecordedConfigHome::parse(row) {
             RecordedConfigHome::Path(path) | RecordedConfigHome::Implicit(path) => Some(path),
             _ => None,
         };
-        if store(from)? == store(to)? || !crate::archive::is_canonical_uuid(conversation) {
+        if !crate::config::is_config_key(profile)
+            || store(from)? == store(to)?
+            || !crate::archive::is_canonical_uuid(conversation)
+        {
             return None;
         }
         Some(Self {
+            left: left.to_owned(),
             from: from.to_owned(),
             to: to.to_owned(),
             conversation: conversation.to_owned(),
         })
     }
 
-    /// Read the old store and id before the move replaces the seat's rows.
-    pub(super) fn for_move(text: &[u8], to: &str) -> Option<Self> {
+    /// Read the source before the move replaces the seat's rows.
+    pub(super) fn for_move(before: &str, to: &str) -> Option<Self> {
+        let text = before.as_bytes();
+        let profile = continuation_row(text, "profile.main")
+            .filter(|name| crate::config::is_config_key(name))?;
+        let meta = Meta::parse(before);
+        let seat = meta
+            .roster()
+            .iter()
+            .find(|row| row.slot == crate::watchdog::MAIN_SLOT)?;
+        if seat.client == RecordedClient::Invalid {
+            return None;
+        }
+        let left = super::left_ref(profile, &seat.client);
         let from = continuation_row(text, "config_home.main")?;
         let conversation = continuation_row(text, "harness_session.main")?;
-        let copy = Self::checked(from, to, conversation)?;
+        let copy = Self::checked(&left, from, to, conversation)?;
         (copy.field().len() <= Self::MAX_BYTES).then_some(copy)
     }
 }
