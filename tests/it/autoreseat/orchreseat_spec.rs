@@ -1205,8 +1205,9 @@ fn orchreseat_strict_resume_cannot_exec_a_fresh_tool_after_a_store_gap() {
 //    lock, a send in progress, does. The hold is named with its age, counted from
 //    the record that opened the episode, as `time::age` words it;
 // 3. the continuation turn names every open id in the group that is true for it.
-//    Each group is one line: its head below, the ids in journal order separated
-//    by ", ", a full stop, and what to do. An empty group is left out;
+//    Each group is one line: its head below, the ids in journal order, and what
+//    to do. An empty group is left out. Only the heads, the ids and their order
+//    are fixed; the advice is judged by what it asks for, not by its phrasing;
 // 4. an unreadable journal still holds, with one owner notice;
 // 5. a move ordered by a person or by the seat itself keeps its own rule.
 //
@@ -1242,27 +1243,139 @@ fn group_line<'t>(turn: &'t str, head: &str) -> Option<&'t str> {
     found
 }
 
-/// `turn` names exactly `ids` under `head`, and tells what to do with them.
-fn assert_group(turn: &str, head: &str, ids: &[&str], advice: &[&str]) {
-    let line = group_line(turn, head).unwrap_or_else(|| panic!("no {head:?} in: {turn}"));
-    let (named, rest) = line.split_once('.').expect("the ids end in a full stop");
-    assert_eq!(
-        named.split(", ").collect::<Vec<_>>(),
-        ids,
-        "{head:?}: {turn}"
-    );
-    let rest = rest.to_lowercase();
-    for words in advice {
-        assert!(rest.contains(words), "{head:?} lacks {words:?}: {turn}");
-    }
+/// Words that turn the verb after them around, in the same clause.
+const TURNS: &[&str] = &[
+    "not", "never", "no", "cannot", "without", "skip", "before", "until", "unless",
+];
+
+/// Whether one sentence of `text` holds a word of each set in `about` and, in
+/// one of its clauses, a verb of `verbs` that is asked for (`asked`) or ruled
+/// out. Two turns cancel out: "never act without checking" asks for the check.
+/// Words count by their beginning, so "check" covers "checking".
+fn says(text: &str, asked: bool, verbs: &[&str], about: &[&[&str]]) -> bool {
+    let begins = |word: &str, any: &[&str]| any.iter().any(|start| word.starts_with(start));
+    let text = text.to_lowercase().replace("n't", " not");
+    text.split(['.', '!', ';', '\n']).any(|sentence| {
+        let words = |part: &str| -> Vec<String> {
+            part.split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .map(str::to_owned)
+                .collect()
+        };
+        let all = words(sentence);
+        about
+            .iter()
+            .all(|any| all.iter().any(|word| begins(word, any)))
+            && sentence.split([',', ':', '(', ')', '—']).any(|clause| {
+                let mut plain = true;
+                words(clause).iter().any(|word| {
+                    if begins(word, verbs) {
+                        return plain == asked;
+                    }
+                    plain ^= TURNS.contains(&word.as_str());
+                    false
+                })
+            })
+    })
 }
 
-/// The whole text of the one continuation turn the daemon delivered.
+const CHECK: &[&str] = &["check", "look", "verify", "confirm", "read"];
+const TARGET: &[&str] = &["target", "destination", "recipient"];
+
+fn asks_to_read_the_ledger_first(text: &str) -> bool {
+    says(text, true, CHECK, &[&["ledger"], &["first", "before"]])
+}
+
+fn asks_to_check_for_a_past_act(text: &str) -> bool {
+    says(text, true, CHECK, &[&["already"]])
+}
+
+/// `turn` names exactly `ids`, in this order, on the line of `head`: the advice.
+fn assert_group<'t>(turn: &'t str, head: &str, ids: &[&str]) -> &'t str {
+    let line = group_line(turn, head).unwrap_or_else(|| panic!("no {head:?} in: {turn}"));
+    let named: Vec<&str> = line
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .filter(|word| word.starts_with("ae-2"))
+        .collect();
+    assert_eq!(named, ids, "{head:?}: {turn}");
+    line
+}
+
+/// What each finished bracketed paste in `input` gives the tool to read: its own
+/// text, or for a pointer the text of the one file in `dir` that it names. tmux
+/// pastes a line feed as a carriage return.
+fn pasted_texts(input: &str, dir: &Path) -> Vec<String> {
+    input
+        .split("\x1b[200~")
+        .skip(1)
+        .filter_map(|rest| rest.split_once("\x1b[201~"))
+        .map(|(paste, _)| paste.replace('\r', "\n"))
+        .map(|paste| {
+            let named = paste
+                .split_once(" LONG BODY ")
+                .filter(|(envelope, _)| !envelope.contains('\n'))
+                .and_then(|(_, rest)| rest.split_once(": "))
+                .and_then(|(_, rest)| rest.split_once(" — "))
+                .map(|(path, _)| dir.join(path));
+            named.map_or(paste, |path| {
+                fs::read_to_string(&path).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
+            })
+        })
+        .collect()
+}
+
+/// The one continuation turn as the moved tool RECEIVED it: the whole text the
+/// journal says ae sent, and not a generic or a cut one.
 fn continuation_turn(seat: &SeatRig) -> String {
     let sent = seat.records(ae::autoreseat::NOTICE_ACTION);
     assert_eq!(sent.len(), 1, "one turn: {}", seat.rig.events());
     let path = sent[0].body_file.as_deref().expect("the stored turn");
-    fs::read_to_string(path).expect("the stored turn is readable")
+    let stored = fs::read_to_string(path).expect("the stored turn is readable");
+    let input = seat.rig.received();
+    let mut turns = pasted_texts(&input, &seat.rig.dir);
+    turns.retain(|text| text.trim_end() == stored.trim_end());
+    assert_eq!(turns.len(), 1, "sent: {stored}\nreceived: {input:?}");
+    turns.remove(0)
+}
+
+/// The checks above bite: this judges them, not the product.
+#[test]
+fn moveowed_the_receipt_checks_refuse_a_cut_paste_and_a_reversed_warning() {
+    let scratch = super::super::cli::OwnedScratch::root("rl", "mochecks").keep();
+    fs::create_dir_all(scratch.join("messages")).expect("message directory");
+    let turn = format!("⟦ae:msg from watchdog⟧\nGo on.\n{OWNER_GROUP}{OWNER_ASK}.");
+    fs::write(scratch.join("messages/a.txt"), &turn).expect("stored turn");
+    let whole = format!("\x1b[200~{}\x1b[201~\r", turn.replace('\n', "\r"));
+    let pointer = "\x1b[200~⟦ae:msg from watchdog⟧[-] LONG BODY 9000 B in your session dir: messages/a.txt — read it first ⟧-⟧\x1b[201~\r";
+    for good in [whole.as_str(), pointer] {
+        assert_eq!(pasted_texts(good, &scratch), [turn.as_str()], "{good:?}");
+    }
+    let unfinished = whole.replace("\x1b[201~", "");
+    assert!(pasted_texts(&unfinished, &scratch).is_empty());
+    let cut = whole.replace(OWNER_ASK, "");
+    assert_ne!(pasted_texts(&cut, &scratch), [turn.as_str()]);
+    fs::remove_dir_all(&scratch).expect("own scratch removed");
+
+    for good in [
+        "Check whether an act already happened before you do it.",
+        "Never repeat an act without checking that it has not already happened.",
+        "Before you act, verify that it was not already done.",
+    ] {
+        assert!(asks_to_check_for_a_past_act(good), "{good}");
+    }
+    for bad in [
+        "Skip the check whether an act already happened.",
+        "Do not check whether an act already happened.",
+        "You don't need to check whether it already happened.",
+        "Act without checking whether it already happened.",
+        "An act may have already happened.",
+    ] {
+        assert!(!asks_to_check_for_a_past_act(bad), "{bad}");
+    }
+    assert!(asks_to_read_the_ledger_first("Read the ledger first."));
+    assert!(!asks_to_read_the_ledger_first(
+        "Do not read the ledger first."
+    ));
 }
 
 /// A seat whose resumed tool shows a pasted turn, so the daemon can prove it.
@@ -1423,6 +1536,43 @@ fn moveowed_no_open_exchange_holds_an_automatic_move_and_ae_touches_none() {
     }
 }
 
+/// An agent's request gets its answer as a message, and its asker withdraws it.
+fn assert_agent_advice(line: &str) {
+    let send = ["send", "answer", "reply", "tell", "write"];
+    assert!(says(line, true, &send, &[&["message"]]), "{line}");
+    assert!(says(line, true, &["withdraw"], &[]), "{line}");
+}
+
+/// The target may have acted already, and only an open need is asked again.
+fn assert_opened_advice(line: &str) {
+    assert!(says(line, true, CHECK, &[TARGET]), "{line}");
+    let words = line.to_lowercase();
+    assert!(
+        ["again", "repeat"].iter().any(|word| words.contains(word)) && words.contains("need"),
+        "ask again only when it is still needed: {line}"
+    );
+}
+
+fn assert_relay_advice(line: &str) {
+    assert!(says(line, true, CHECK, &[TARGET]), "{line}");
+    assert!(
+        says(line, false, &["repeat", "send", "resend"], &[]),
+        "no blind repeat: {line}"
+    );
+}
+
+/// The two warnings stand for every act, so a group's own advice is not one.
+fn assert_general_warnings(turn: &str) {
+    let heads = [OWNER_GROUP, AGENT_GROUP, OPENED_GROUP, RELAY_GROUP];
+    let general: Vec<&str> = turn
+        .lines()
+        .filter(|line| !heads.iter().any(|head| line.starts_with(head)))
+        .collect();
+    let general = general.join("\n");
+    assert!(asks_to_read_the_ledger_first(&general), "{turn}");
+    assert!(asks_to_check_for_a_past_act(&general), "{turn}");
+}
+
 /// The daemon judges the same rule before it opens an attempt, and its one
 /// continuation turn names what the moved seat finds open.
 #[test]
@@ -1468,34 +1618,24 @@ fn moveowed_the_continuation_turn_names_every_open_id_in_its_true_group() {
     await_carried_continuation(&seat);
     assert_carried(&seat);
     let turn = continuation_turn(&seat);
-    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK, TELEGRAM_ASK], &[]);
-    assert_group(
+    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK, TELEGRAM_ASK]);
+    assert_agent_advice(assert_group(
         &turn,
         AGENT_GROUP,
         &[WORKER_ASK, WORKER_REVIEW],
-        &["plain message", "withdraw"],
-    );
-    assert_group(
+    ));
+    assert_opened_advice(assert_group(
         &turn,
         OPENED_GROUP,
         &[LIVE_ASK, GONE_REVIEW, INNER_ASK, chat_ask.as_str()],
-        &["look at the target first", "only when you still need it"],
-    );
-    assert_group(
-        &turn,
-        RELAY_GROUP,
-        &[RELAY],
-        &["check at the target", "never repeat"],
-    );
+    ));
+    assert_relay_advice(assert_group(&turn, RELAY_GROUP, &[RELAY]));
     for closed in [ANSWERED_ASK, DONE_RELAY] {
         assert!(!turn.contains(closed), "{closed} is not open: {turn}");
     }
-    let words = turn.to_lowercase();
-    for warning in ["read the ledger first", "already happened"] {
-        assert!(words.contains(warning), "missing {warning:?}: {turn}");
-    }
+    assert_general_warnings(&turn);
     assert!(
-        !words.contains("send no request again"),
+        !turn.to_lowercase().contains("send no request again"),
         "it contradicts the advice for the requests it opened: {turn}"
     );
     for id in [
@@ -1526,23 +1666,15 @@ fn moveowed_the_moved_seat_answers_the_owner_once_and_the_agent_can_withdraw() {
     await_carried_continuation(&seat);
     assert_carried(&seat);
     let turn = continuation_turn(&seat);
-    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK], &[]);
-    assert_group(&turn, AGENT_GROUP, &[WORKER_ASK], &["withdraw"]);
+    assert_group(&turn, OWNER_GROUP, &[OWNER_ASK]);
+    assert_agent_advice(assert_group(&turn, AGENT_GROUP, &[WORKER_ASK]));
     for empty in [OPENED_GROUP, RELAY_GROUP] {
         assert_eq!(group_line(&turn, empty), None, "an empty group: {turn}");
     }
 
     let answered = rig.run(ae::cli::REPLY, &[OWNER_ASK, "The answer after the move."]);
     assert_eq!(answered.0, Some(0), "{answered:?}");
-    assert_eq!(
-        request_status(&seat, OWNER_ASK),
-        Some(ae::requests::Status::Replied)
-    );
-    let replies = records(rig)
-        .into_iter()
-        .filter(|event| event.action == "reply" && event.reference.as_deref() == Some(OWNER_ASK))
-        .count();
-    assert_eq!(replies, 1, "{}", rig.events());
+    assert_one_owner_answer(&seat);
 
     // The worker joins only now, so the daemon never judged its idle pane.
     rig.seat_rows("spawned.0", "scout", "claude", "claude");
@@ -1571,6 +1703,25 @@ fn moveowed_the_moved_seat_answers_the_owner_once_and_the_agent_can_withdraw() {
     assert_eq!(
         request_status(&seat, WORKER_ASK),
         Some(ae::requests::Status::Cancelled)
+    );
+    // Nothing that followed opened the owner's request again.
+    assert_one_owner_answer(&seat);
+}
+
+/// The owner's request is closed by one reply, to the chat that asked it.
+fn assert_one_owner_answer(seat: &SeatRig) {
+    let replies: Vec<Event> = records(&seat.rig)
+        .into_iter()
+        .filter(|event| event.action == "reply")
+        .collect();
+    let [reply] = replies.as_slice() else {
+        panic!("one reply: {}", seat.rig.events());
+    };
+    assert_eq!(reply.reference.as_deref(), Some(OWNER_ASK));
+    assert_eq!(reply.target.as_deref(), Some("console:local"));
+    assert_eq!(
+        request_status(seat, OWNER_ASK),
+        Some(ae::requests::Status::Replied)
     );
 }
 
