@@ -14196,7 +14196,19 @@ fn secondmove_drawn(start: Option<&str>, cell: &str) -> Observation {
 fn secondmove_names_the_start(mut seat: LimitseenSeat) {
     let scratch = Scratch::new(&format!("secondmove-{}", seat.agent));
     let dir = &scratch.0;
-    // Another seat's row quotes the same text: it is not this seat's newest one.
+    let moved = |agent: &str| {
+        demo_cycle(dir, &SendHelper::for_session(dir), &ServerId::Ambient)
+            .emit(
+                crate::autoreseat::DONE_ACTION,
+                agent,
+                "to other, carried",
+                &mut Vec::new(),
+            )
+            .expect("the move is recorded");
+    };
+    // The newest row of the journal is always the other seat's: before the first
+    // limit it quotes the same text, and later the text this seat did not quote
+    // last. Only this seat's own newest row may decide.
     let mut other = LimitseenSeat {
         agent: "other",
         slot: "spawned.9",
@@ -14234,14 +14246,22 @@ fn secondmove_names_the_start(mut seat: LimitseenSeat) {
             .map(|event| event.reference.filter(|value| !value.is_empty()))
             .collect();
         assert_eq!(named, wanted, "{}: {label}", seat.agent);
-        demo_cycle(dir, &SendHelper::for_session(dir), &ServerId::Ambient)
-            .emit(
-                crate::autoreseat::DONE_ACTION,
-                seat.agent,
-                "to other, carried",
-                &mut Vec::new(),
-            )
-            .expect("the move is recorded");
+        moved(seat.agent);
+
+        let between = if cell == SECONDMOVE_OLD {
+            SECONDMOVE_NEW
+        } else {
+            SECONDMOVE_OLD
+        };
+        moved(other.agent);
+        other.restart();
+        other.cycle(dir, secondmove_drawn(None, between));
+        assert_eq!(
+            other.rows(dir, "limit"),
+            wanted.len() + 1,
+            "SETUP: the other seat's row between two of {}",
+            seat.agent
+        );
     }
 }
 

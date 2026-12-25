@@ -148,6 +148,8 @@ fn secondmove_only_a_valid_other_start_opens_after_a_done() {
             format!("{launch}:0"),
             format!("{launch}:+7"),
         );
+        // Well formed, but another seat's start; and a start with no launch id.
+        let (foreign, no_launch) = (start("spawned.9", 2), format!("{slot}::702"));
         let stamp_ref = key(LATER);
         for reference in [
             None,
@@ -158,6 +160,8 @@ fn secondmove_only_a_valid_other_start_opens_after_a_done() {
             Some(no_pid.as_str()),
             Some(zero.as_str()),
             Some(signed.as_str()),
+            Some(foreign.as_str()),
+            Some(no_launch.as_str()),
         ] {
             let mut again = events.clone();
             again.push(row(agent, LATER, LIMIT_ACTION, reference));
