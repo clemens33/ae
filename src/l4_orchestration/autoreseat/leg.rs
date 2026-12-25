@@ -4894,16 +4894,17 @@ mod tests {
         );
     }
 
-    /// A profile left on its limit waits for a window read after the move:
-    /// the stamps and the reset the gather carries are the ones the rule reads.
+    /// A profile left on its limit waits for a window read after the move, also
+    /// once the five hours of the limit itself are over: the stamps and the reset
+    /// the gather carries are the ones the rule reads.
     #[test]
     fn a_profile_left_on_its_limit_is_relieved_only_by_a_reading_after_it_left() {
-        let left = [("sol".to_owned(), Timestamp::from_epoch(NOW - 600))];
+        let left = [("sol".to_owned(), Timestamp::from_epoch(NOW - 6 * 3600))];
         let before = observed(vec![account(
             &["sol"],
             "/a",
             plain(),
-            vec![row(None, "10", 900, 3600)],
+            vec![row(None, "10", 6 * 3600 + 300, 3600)],
         )]);
         let after = observed(vec![account(
             &["sol"],

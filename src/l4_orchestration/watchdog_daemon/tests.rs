@@ -14220,6 +14220,8 @@ fn secondmove_names_the_start(mut seat: LimitseenSeat) {
 
     let start = |pid: u32| format!("{}:33333333-3333-4333-8333-333333333333:{pid}", seat.slot);
     let (first, second, third, fourth) = (start(701), start(702), start(703), start(704));
+    let (fifth, sixth) = (start(705), start(706));
+    let ruled = format!("{SECONDMOVE_OLD} {}", "▔".repeat(40));
     let mut wanted: Vec<Option<String>> = Vec::new();
     for (label, live, cell, named) in [
         ("the first limit", Some(&first), SECONDMOVE_OLD, true),
@@ -14232,6 +14234,14 @@ fn secondmove_names_the_start(mut seat: LimitseenSeat) {
             true,
         ),
         ("no proven start", None, SECONDMOVE_NEW, false),
+        // S5: the quote of a row directly above a menu ends in the menu's rule.
+        ("a row above a rule", Some(&fifth), ruled.as_str(), true),
+        (
+            "that row without the rule",
+            Some(&sixth),
+            SECONDMOVE_OLD,
+            false,
+        ),
     ] {
         seat.restart();
         let live = live.map(String::as_str);
@@ -14248,7 +14258,7 @@ fn secondmove_names_the_start(mut seat: LimitseenSeat) {
         assert_eq!(named, wanted, "{}: {label}", seat.agent);
         moved(seat.agent);
 
-        let between = if cell == SECONDMOVE_OLD {
+        let between = if cell.starts_with(SECONDMOVE_OLD) {
             SECONDMOVE_NEW
         } else {
             SECONDMOVE_OLD
@@ -14277,15 +14287,76 @@ fn secondmove_the_orchestrators_limit_names_its_start_unless_the_text_is_old() {
     secondmove_names_the_start(orchestrator);
 }
 
+/// One cycle of [`LimitseenSeat::cycle`] that says whether it asked for a fresh
+/// quota reading.
+fn secondmove_refreshes(seat: &mut LimitseenSeat, dir: &Path, pane: &Observation) -> bool {
+    let helper = SendHelper::for_session(dir);
+    let server = ServerId::Ambient;
+    let seen = Observation {
+        sweep: seat.sweep,
+        ..pane.clone()
+    };
+    let events = read_events(dir);
+    let booked = account(&seat.carry, &seen, &Knobs::default());
+    seat.carry = booked.next;
+    // The status line of a real tmux server is not this test's subject.
+    let effects: Vec<Effect> = booked
+        .effects
+        .into_iter()
+        .filter(|effect| !matches!(effect, Effect::Notify(_)))
+        .collect();
+    let on = super::Acting {
+        agent: seat.agent,
+        slot: seat.slot,
+        pane: "%0",
+        seen: &seen,
+        events: &events,
+        overview: None,
+    };
+    let mut refresh = false;
+    demo_cycle(dir, &helper, &server)
+        .apply_booked(
+            &effects,
+            &on,
+            &mut seat.carry,
+            &mut refresh,
+            &mut Vec::new(),
+        )
+        .expect("the cycle's effects");
+    refresh
+}
+
 /// S4 refined: after a completed move, the first clean read of the new start ends
-/// the limit with one release, so other seats may use the new login again. The
-/// watchdog may restart before that read, and a failed capture releases nothing.
+/// the limit with one release and one quota refresh, so other seats may use the new
+/// login again. The watchdog may restart before that read, and a failed capture
+/// releases nothing.
 #[test]
 fn secondmove_a_clean_read_after_a_done_frees_the_new_login_once() {
+    secondmove_frees_the_login("done", &[crate::autoreseat::DONE_ACTION]);
+}
+
+/// S7: what stands between the limit and the clean read does not matter, as long as
+/// the login still counts as limited: a tool that died and came back releases it too.
+#[test]
+fn secondmove_a_clean_read_after_a_death_frees_the_login_once() {
+    let done = crate::autoreseat::DONE_ACTION;
+    let back = super::deadnotice::BACK_ACTION;
+    for (tag, rows) in [
+        ("done-dead", &[done, "dead-cleared"][..]),
+        ("done-back", &[done, back][..]),
+        ("dead", &["dead-cleared"][..]),
+    ] {
+        secondmove_frees_the_login(tag, rows);
+    }
+}
+
+/// The seat's limit, then the watchdog's `rows`, then failed and clean reads of the
+/// new start, by one watchdog and by restarted ones.
+fn secondmove_frees_the_login(tag: &str, rows: &[&str]) {
     for restarts in [false, true] {
         for mut seat in LimitseenSeat::both() {
-            let label = format!("{}, restart {restarts}", seat.agent);
-            let scratch = Scratch::new(&format!("secondmove-free-{}-{restarts}", seat.agent));
+            let label = format!("{tag}: {}, restart {restarts}", seat.agent);
+            let scratch = Scratch::new(&format!("secondmove-{tag}-{}-{restarts}", seat.agent));
             let dir = &scratch.0;
             let login = dir.join("new-login");
             std::fs::create_dir(&login).expect("the new login");
@@ -14317,27 +14388,26 @@ fn secondmove_a_clean_read_after_a_done_frees_the_new_login_once() {
             };
 
             seat.cycle(dir, secondmove_drawn(Some(&old), SECONDMOVE_OLD));
-            demo_cycle(dir, &SendHelper::for_session(dir), &ServerId::Ambient)
-                .emit(
-                    crate::autoreseat::DONE_ACTION,
-                    seat.agent,
-                    "to other, carried",
-                    &mut Vec::new(),
-                )
-                .expect("the move is recorded");
+            for &action in rows {
+                demo_cycle(dir, &SendHelper::for_session(dir), &ServerId::Ambient)
+                    .emit(action, seat.agent, "to other, carried", &mut Vec::new())
+                    .expect("the watchdog's row");
+            }
             for _ in 0..2 {
                 if restarts {
                     seat.restart();
                 }
-                seat.cycle(dir, unread.clone());
+                let refreshed = secondmove_refreshes(&mut seat, dir, &unread);
+                assert!(!refreshed, "{label}: not read");
                 assert_eq!(seat.rows(dir, "alert-cleared"), 0, "{label}: not read");
                 assert_eq!(kept_from_others(), [new_login.clone()], "{label}: not read");
             }
             if restarts {
                 seat.restart();
             }
-            for _ in 0..3 {
-                seat.cycle(dir, clean.clone());
+            for first in [true, false, false] {
+                let refreshed = secondmove_refreshes(&mut seat, dir, &clean);
+                assert_eq!(refreshed, first, "{label}: one quota refresh");
                 assert_eq!(seat.rows(dir, "alert-cleared"), 1, "{label}: one release");
                 assert!(kept_from_others().is_empty(), "{label}: usable again");
             }
