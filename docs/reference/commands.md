@@ -2373,6 +2373,11 @@ notice is delivered or submitted, is the receipt, so no later cycle, restart or 
 notice. The orchestrator session's watchdog tells its main seat the same way. A session with no
 running watchdog hears it on its next start. No watchdog sends to another session.
 
+After you clear a block, a restarted watchdog leaves the scope free if the same refusal
+still shows and the journal confirms the earlier block on that scope. A changed refusal
+or a refusal on another account can block again. If the watchdog saw the refusal disappear,
+even the same words can block again when they return.
+
 Only the human's `ae quota clear <stem>` ends a block (`client-muse`, `provider-github-copilot`: the
 record's file name without `.rec`). No later quiet pane, completed turn or auto reseat does, because
 nothing measured proves the account works again. Run from an agent seat, or from any caller ae

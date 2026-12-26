@@ -711,7 +711,12 @@ When a usage-limit phrase is detected:
    Each cycle retries only the journal row while the limit stands.
    After a watchdog restart, the existing row still counts. After a new session start,
    a standing limit gets a new row because `ae list` ignores older alerts.
-3. Every later matching cycle keeps the verdict, silently — one event per episode.
+   For a vendor account or billing block, a restarted watchdog compares the refusal
+   with the seat's latest `limit` summary. Changed words get one new `limit` row.
+   For matching words, the watchdog skips the block write only if the seat's newest
+   `vendorblock-written` after that row names the current scope. A missing receipt
+   leaves the write due, even if the watchdog already recorded the limit.
+3. Every later matching cycle keeps the verdict silently.
    A FAILED pane read is not a release: the latch holds and the verdict stays `limit` until a
    capture SUCCEEDS and lacks the notice (the same absence-of-evidence rule the dead latch follows).
 4. When a cycle judges the pane and the phrase is gone (a dead pane never reaches this branch —
