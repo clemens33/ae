@@ -216,6 +216,33 @@ open(my $log, '>>', "$root/opened") or die $!;
 print $log "$how $id\n";
 close($log);
 __SCREEN__
+my $input = '';
+sub slurp {
+    open(my $file, '<:raw', $_[0]) or return '';
+    local $/;
+    return <$file> // '';
+}
+# Draw the box with all that was typed since the last sent turn. The file `joins`
+# holds what a person types right behind a paste.
+sub fill {
+    $input .= $_[0];
+    if ($input =~ /\e\[201~\z/ && -e "$root/joins") {
+        $input .= slurp("$root/joins");
+        unlink("$root/joins");
+    }
+    my $draft = $input;
+    $draft =~ s/\e\[200~(.*?)\e\[201~/(my $text = $1) =~ tr|\r|\n|; $text/gse;
+    return if $draft =~ /\e/;
+    $input = '' if $draft =~ /\r\z/;
+    $draft =~ s/^.*\r//s;
+    $draft =~ s/\n/\r\n  /g;
+    $drawn = slurp("$root/question") if $drawn eq '';
+    my @rows = split(/\r?\n/, $drawn, -1);
+    my ($box) = grep { $rows[$_] =~ /^\xe2\x9d\xaf(?:\xc2\xa0| )*$/ } reverse 0 .. $#rows;
+    return if !defined($box);
+    $rows[$box] = "\xe2\x9d\xaf\xc2\xa0$draft";
+    print "\e[0m\e[H\e[2J" . join("\r\n", @rows);
+}
 while (1) {
     redraw();
     if (open(my $turn, '<', "$root/turn")) {
@@ -225,13 +252,15 @@ while (1) {
         works_in($to);
         unlink("$root/turn");
     }
-    # Only a test that made this file wants to know what was typed.
+    # Only a test that made this file wants to know what was typed. Then the box
+    # shows it, as Claude's does, until a key outside a paste sends it.
     if (-e "$root/typed") {
         vec(my $ready = '', fileno(STDIN), 1) = 1;
         if (select($ready, undef, undef, 0) > 0 && sysread(STDIN, my $bytes, 4096)) {
             open(my $file, '>>:raw', "$root/typed") or die $!;
             print $file $bytes;
             close($file);
+            fill($bytes);
         }
     }
     sleep(0.05);
@@ -242,7 +271,7 @@ while (1) {
 /// and takes it away. A row with `{T}` counts the seconds of a turn from then on, in
 /// one small write, so that no capture ever sees half a frame. The count stands still
 /// while the shim's file `still` is there.
-const SCREEN: &str = r#"my ($row, $up, $since, $shown) = ('', 0, 0, 0);
+const SCREEN: &str = r#"my ($row, $up, $since, $shown, $drawn) = ('', 0, 0, 0, '');
 sub redraw {
     if (open(my $file, '<:raw', "$root/screen")) {
         local $/;
@@ -250,6 +279,7 @@ sub redraw {
         close($file);
         ($row, $up, $since, $shown) = ('', 0, time(), 3);
         my @rows = split(/\r?\n/, $frame, -1);
+        $drawn = $frame;
         for my $at (0 .. $#rows) {
             ($row, $up) = ($rows[$at], $#rows - $at) if $rows[$at] =~ /\{T\}/;
         }

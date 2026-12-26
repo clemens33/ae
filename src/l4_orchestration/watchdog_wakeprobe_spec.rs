@@ -8,19 +8,20 @@
 //! when the last probe came. The limit itself keeps standing for every reader,
 //! and other seats see no change.
 
+use super::quota_carry::probe_history;
 use super::{
     ACTOR, Acting, Cycle, Effect, HELPER_NAME, HarnessObservation, Knobs, LIMIT_WAKE_GRACE_SECS,
     Observation, PaneState, SendHelper, Verdict, account, account_settling, limit_probe_in,
 };
 use crate::autoreseat::{LimitReset, Trigger};
-use crate::events::Event;
+use crate::events::{Event, REACHABLE_AGAIN, UNREACHABLE};
 use crate::harness_state::HarnessState;
 use crate::inventory::ServerId;
 use crate::procs::Descendancy;
 use crate::time::Timestamp;
 use crate::watchdog::{
     DoneProgress, HumanPrompt, LIMIT_PROBE_ACTION, LIMIT_PROBE_TEXT, Suspensions, SweepObservation,
-    Throttle, WaitProgress,
+    Throttle, WaitProgress, reach_landing,
 };
 use std::path::PathBuf;
 
@@ -796,4 +797,98 @@ fn a_refused_probe_is_tried_again_and_stays_bounded() {
         None,
         "nothing was delivered"
     );
+}
+
+/// Slice probefollow, P1: a probe counts like the other turns of the watchdog. One that
+/// landed ends the alert that the seat cannot be reached, for every reader, and the
+/// watchdog says so once. An unconfirmed one proves nothing. A refused one typed nothing.
+/// As for the wake at the reset, a submit that nobody could verify ends this alert, but
+/// it is no landing for the stricter count of the refused deliveries.
+#[test]
+fn only_a_probe_that_landed_ends_the_unreachable_alert() {
+    let alert = event(
+        T0,
+        &format!(
+            r#""action":"alert","target":"orchestrator","summary":"{UNREACHABLE} — 3 attempts""#
+        ),
+    );
+    let stands = |rows: &[Event]| {
+        crate::session::alerts_since_in(rows, "ops", "main", "orchestrator", None).unreachable()
+    };
+    assert!(stands(std::slice::from_ref(&alert)), "SETUP: it stands");
+    // The mark stands at the start of the summary, so this one adds a field to the row.
+    let unverified = r#"probe","unverifiable":"unmodelled "#;
+    for (tag, code, mark, [pasted, landed, reached]) in [
+        ("alert-landed", 0, "", [true, true, true]),
+        ("alert-unverified", 0, unverified, [true, true, false]),
+        ("alert-doubt", 0, "[unconfirmed] ", [true, false, false]),
+        ("alert-refused", 3, "", [false, false, false]),
+    ] {
+        let scratch = Scratch::new(tag, code, mark);
+        let seen = Observation {
+            start: Some(START.to_owned()),
+            unreachable: true,
+            ..row(T0 + HOUR)
+        };
+        scratch.deliver(&seen, &mut PaneState::default());
+        let rows = scratch.journal();
+        let probe = rows
+            .iter()
+            .find(|row| row.action == LIMIT_PROBE_ACTION)
+            .expect("the row of the probe");
+        assert_eq!(
+            probe.unverifiable.is_some(),
+            mark == unverified,
+            "SETUP: {probe:?}"
+        );
+        assert_eq!(crate::events::pasted_turn(probe), pasted, "{tag}: a paste");
+        assert_eq!(crate::events::landed(probe), landed, "{tag}: it landed");
+        assert_eq!(reach_landing(probe), reached, "{tag}: the strict count");
+        assert_eq!(
+            stands(&[alert.clone(), probe.clone()]),
+            !landed,
+            "{tag}: whether the alert stands"
+        );
+        let told = rows.iter().filter(|row| {
+            let said = row.summary.as_deref().unwrap_or_default();
+            row.action == "alert-cleared" && said.starts_with(REACHABLE_AGAIN)
+        });
+        assert_eq!(told.count(), usize::from(landed), "{tag}: {rows:?}");
+    }
+}
+
+/// Slice probefollow, P3: the bound of the refused tries stands in the journal. A new
+/// watchdog after the first, the second or the third try adds none to the three in six
+/// hours, and the seat is not left alone for good.
+#[test]
+fn a_new_watchdog_keeps_the_bound_of_the_refused_tries() {
+    let seat = ("ops", "main", "orchestrator");
+    for ended in 1..=3 {
+        let scratch = Scratch::new(&format!("bound-{ended}"), 3, "");
+        let mut state = PaneState::default();
+        let mut tries: Vec<i64> = Vec::new();
+        for now in (T0..T0 + 15 * HOUR).step_by(60) {
+            let rows = scratch.journal();
+            let mut seen = Observation {
+                limit_probed: limit_probe_in(&rows, seat),
+                start: Some(START.to_owned()),
+                ..row(now)
+            };
+            probe_history(&rows, seat, &mut state, &mut seen);
+            let booked = account(&state, &seen, &Knobs::default());
+            state = booked.next;
+            for _ in 0..probes(&booked.effects) {
+                scratch.deliver(&seen, &mut state);
+                tries.push((now - T0) / MINUTE);
+                if tries.len() == ended {
+                    state = PaneState::default();
+                }
+            }
+        }
+        assert!(tries.len() > 3, "tried again after {ended}: {tries:?}");
+        assert!(
+            tries.windows(4).all(|four| four[3] - four[0] >= 6 * 60),
+            "at most three in six hours, a new watchdog after {ended}: {tries:?}"
+        );
+    }
 }

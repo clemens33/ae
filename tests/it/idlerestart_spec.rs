@@ -4414,3 +4414,104 @@ fn a_draft_under_an_old_limit_row_gets_no_key() {
     draws(&rig, &free, "(shift+tab to cycle)");
     probe_comes(&rig, &mut watch);
 }
+
+/// The next cycle that decides on a probe has its answer; the row of that try.
+fn probe_is_tried(rig: &Rig, watch: &mut Watchdog) -> Event {
+    let tried = || rows(rig, LIMIT_PROBE_ACTION).pop();
+    let used = watch.stepper.step_until(|| tried().is_some());
+    let said = fs::read_to_string(rig.root.join("watch.err")).unwrap_or_default();
+    assert!(used.is_some(), "a probe is tried: {}{said}", screen(rig));
+    watch.stepper.steps(2);
+    let all = rows(rig, LIMIT_PROBE_ACTION);
+    let [row] = all.as_slice() else {
+        panic!("one try: {all:?}: {said}");
+    };
+    row.clone()
+}
+
+/// The `send` of the orchestrator's session. It lets the tool start the turn in the
+/// file `turn-starts` when the watchdog has already decided on its probe.
+const SEND: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use Time::HiRes qw(sleep);
+my $root = '__ROOT__';
+if (($ENV{_AE_EVENT_ACTION} // '') eq '__PROBE__' && rename("$root/turn-starts", "$root/screen")) {
+    for (1 .. 200) {
+        last if !-e "$root/screen";
+        sleep(0.05);
+    }
+    sleep(0.3);
+}
+exec {'__AE__'} $0, @ARGV or die $!;
+"#;
+
+/// The watchdog saw an idle seat, and a turn starts before the paste. The probe is
+/// for a seat that does nothing, so nothing is typed into that turn.
+#[test]
+fn a_turn_that_starts_before_the_paste_gets_no_probe() {
+    let (rig, _) = conversation("idle-probe-turn");
+    stands_at(&rig, &old_limit(), 150);
+    records_input(&rig);
+    let send = role_dir(&rig).join("send");
+    // The helper is a link to the core: remove the link, never write through it.
+    fs::remove_file(&send).expect("remove the link of the helper");
+    let text = SEND
+        .replace("__ROOT__", &rig.root.display().to_string())
+        .replace("__PROBE__", LIMIT_PROBE_ACTION)
+        .replace("__AE__", env!("CARGO_BIN_EXE_ae"));
+    fs::write(&send, text).expect("the helper with a turn before it");
+    fs::set_permissions(&send, fs::Permissions::from_mode(0o755)).expect("a program");
+    let turn = rig.root.join("turn-starts");
+    fs::write(&turn, TURN).expect("the turn that starts");
+
+    let mut watch = own_watchdog(&rig);
+    let row = probe_is_tried(&rig, &mut watch);
+    let drawn = screen(&rig);
+    assert!(!turn.exists(), "SETUP: the turn started: {drawn}");
+    assert_eq!(
+        (
+            classify(&drawn, ToolKind::Claude),
+            occupancy(&drawn, InputModel::BorderDelimited)
+        ),
+        (HarnessState::Busy, Occupancy::Idle),
+        "SETUP: a running turn above an empty box: {drawn}"
+    );
+    assert_eq!(typed(&rig), "", "no key reaches the running turn");
+    assert_eq!(row.outcome.as_deref(), Some(REFUSED), "{row:?}");
+}
+
+/// A person types right behind the paste. Their words are not ae's to send, so no key
+/// follows the paste, and the text stays in the box. Nobody knows what becomes of it:
+/// the probe is neither refused nor landed.
+#[test]
+fn text_typed_behind_the_probe_is_never_sent_with_it() {
+    let (rig, _) = conversation("idle-probe-joined");
+    stands_at(&rig, &old_limit(), 150);
+    records_input(&rig);
+    let words = " and one more thing";
+    fs::write(rig.root.join("joins"), words).expect("what a person types");
+
+    let mut watch = own_watchdog(&rig);
+    let row = probe_is_tried(&rig, &mut watch);
+    let (input, drawn) = (typed(&rig), screen(&rig));
+    assert_eq!(
+        input.matches(LIMIT_PROBE_TEXT).count(),
+        1,
+        "SETUP: {input:?}"
+    );
+    assert!(
+        !rig.root.join("joins").exists(),
+        "SETUP: a person typed: {drawn}"
+    );
+    assert!(
+        input.ends_with("\u{1b}[201~"),
+        "no key after the paste: {input:?}"
+    );
+    assert!(
+        drawn.contains(&format!("{LIMIT_PROBE_TEXT}{words}")),
+        "both stay in the box: {drawn}"
+    );
+    assert_ne!(row.outcome.as_deref(), Some(REFUSED), "{row:?}");
+    assert!(!ae::watchdog::reach_landing(&row), "{row:?}");
+}
