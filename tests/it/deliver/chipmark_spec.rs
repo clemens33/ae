@@ -106,6 +106,7 @@ fn leave_a_refused_chip(rig: &Rig, action: &str) {
             .any(|line| line == "ae-send: left-in-composer"),
         "the setup: ae refuses this paste: {stdout}{stderr}"
     );
+    let _ = chip_wire(rig);
     assert_eq!((chip_pastes(rig), rig.enter_count()), (1, 0), "{stderr}");
     assert!(
         chip_screen(rig).contains("[Pasted Content "),
@@ -118,6 +119,7 @@ fn leave_a_refused_chip(rig: &Rig, action: &str) {
 /// it says what stands in the box and what helps.
 fn assert_refused_before_typing(rig: &Rig, code: Option<i32>, stderr: &str) {
     assert_eq!(code, Some(1), "{stderr}");
+    let _ = chip_wire(rig);
     assert_eq!(
         rig.enter_count(),
         0,
@@ -326,8 +328,11 @@ fn k1_an_interrupt_stops_the_turn_and_pastes_nothing_beside_a_refused_chip() {
         let before = chip_wire(&rig).len();
         let (code, stderr) = rig.run(ae::cli::INTERRUPT, &["tui"], &[]);
         assert_eq!(code, Some(0), "{stderr}");
-        assert_eq!((chip_escapes(&rig), rig.enter_count()), (1, 0), "{stderr}");
+        // ae returns with the key sent. The fake books it only once no byte has followed it for
+        // 100 ms, so wait for that receipt, then let it read all it was given and count.
+        let _ = await_evidence(WITNESS_WAIT, || (chip_escapes(&rig) > 0).then_some(()));
         let stopped = chip_wire(&rig);
+        assert_eq!((chip_escapes(&rig), rig.enter_count()), (1, 0), "{stderr}");
         let stop = stopped[before..].to_vec();
         assert!(
             !stop.is_empty() && stop.iter().all(|byte| *byte == 0x1b),
@@ -369,6 +374,7 @@ fn k3_a_chip_an_ordinary_send_left_is_still_drained_by_the_next_send() {
         chip_control(&rig, "stuck");
         let (_, stderr) = rig.run(ae::cli::SEND, &["tui", &chip_long_text()], &[DEFER]);
         assert!(stderr.contains("UNCONFIRMED"), "{stderr}");
+        let _ = chip_wire(&rig);
         assert!(
             chip_screen(&rig).contains("[Pasted Content "),
             "{}",
@@ -381,6 +387,7 @@ fn k3_a_chip_an_ordinary_send_left_is_still_drained_by_the_next_send() {
         chip_uncontrol(&rig, "stuck");
         let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
         assert_eq!(code, Some(0), "{stderr}");
+        let _ = chip_wire(&rig);
         let received = chip_read(&rig, "received");
         assert!(
             received.contains(REFUSED) && received.ends_with("after the chip"),
@@ -451,6 +458,7 @@ fn k2_a_delivery_without_the_lock_writes_no_hold() {
     chip_block_lock(&rig, true);
     let (code, stderr) = rig.run(ae::cli::SEND, &["tui", &chip_long_text()], &envs);
     assert_eq!(code, Some(1), "{stderr}");
+    let _ = chip_wire(&rig);
     assert_eq!(chip_pastes(&rig), 0, "{stderr}");
     assert_eq!(chip_hold(&rig), "", "a clean pane stays unmarked");
 
@@ -471,6 +479,7 @@ fn k2_a_proved_paste_is_refused_when_the_hold_cannot_be_written() {
     let deny = chip_shim(&rig, "deny");
     let (code, stderr) = chip_send_with(&rig, &chip_long_text(), "sweep-nudge", &deny);
     assert_eq!(code, Some(1), "{stderr}");
+    let _ = chip_wire(&rig);
     assert_eq!((chip_pastes(&rig), rig.enter_count()), (0, 0), "{stderr}");
     // An ordinary send needs no hold.
     let (code, stderr) = chip_send_with(&rig, "a plain turn", "send", &deny);
@@ -486,6 +495,7 @@ fn k2_the_hold_ends_when_the_box_is_seen_empty() {
     chip_clear_box(&rig);
     let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
     assert_eq!(code, Some(0), "{stderr}");
+    let _ = chip_wire(&rig);
     let received = chip_read(&rig, "received");
     assert!(
         received.ends_with("after the chip") && !received.contains(REFUSED),
@@ -498,6 +508,7 @@ fn k2_the_hold_ends_when_the_box_is_seen_empty() {
 
 /// The typed `chip` went out once, and then the new message once.
 fn assert_drained_then_sent(rig: &Rig, chip: &str) {
+    let _ = chip_wire(rig);
     let received = chip_read(rig, "received");
     assert!(
         received.starts_with(chip)
