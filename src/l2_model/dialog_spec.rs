@@ -1266,48 +1266,79 @@ fn autocompact_question(screen: &str) -> Option<crate::watchdog::HumanPrompt> {
         .filter(|prompt| prompt.question.contains("Autocompact"))
 }
 
+/// The question in `screen` is named, its notice says how to answer it, and no key of ae
+/// follows. The answer is the question row.
+fn named_and_left_to_the_owner(tag: &str, screen: &str) -> String {
+    let prompt = autocompact_question(screen).unwrap_or_else(|| panic!("{tag}: named\n{screen}"));
+    // A session launch prints this text alone, without the question row.
+    let notice = prompt
+        .startup_notice()
+        .unwrap_or_else(|| panic!("{tag}: the operator is told"));
+    assert!(notice.contains("Claude Code"), "{tag}: {notice}");
+    let words = notice.to_lowercase();
+    assert!(words.contains("autocompact"), "{tag}: {notice}");
+    assert!(words.contains("enter"), "{tag}: the key: {notice}");
+    // Nobody measured what Esc does to the setting, so ae promises nothing about it.
+    for promise in ["esc keeps", "esc leaves"] {
+        assert!(!words.contains(promise), "{tag}: {notice}");
+    }
+    assert!(prompt.trust.is_none(), "{tag}: no key follows a trust read");
+    assert!(!prompt.dismiss, "{tag}: no key closes it");
+    assert_eq!(
+        claude_reading(screen),
+        super::Reading::Dialog,
+        "{tag}: a known dialog is no unreadable screen"
+    );
+    prompt.question
+}
+
+/// The option rows as drawn, without the selection.
+const AUTOCOMPACT_OPTIONS: [&str; 3] = ["Apply (all models)", "Apply (Opus 5.6 only)", "Keep 1M"];
+
 #[test]
 fn compactask_the_question_is_named_with_its_key_and_never_answered() {
     let unselected = AUTOCOMPACT.replace("  ❯ Apply (all", "    Apply (all");
-    let moved = |row: &str| unselected.replace(&format!("    {row}"), &format!("  ❯ {row}"));
-    let mut questions = std::collections::BTreeSet::new();
-    for (tag, screen) in [
-        ("first option", AUTOCOMPACT.to_owned()),
-        ("second option", moved("Apply (Opus 5.6 only)")),
-        ("last option", moved("Keep 1M")),
-    ] {
-        assert_eq!(screen.matches('❯').count(), 1, "SETUP {tag}: one selection");
-        let prompt = autocompact_question(&screen).unwrap_or_else(|| panic!("{tag}: named"));
-        // A session launch prints this text alone, without the question row.
-        let notice = prompt
-            .startup_notice()
-            .unwrap_or_else(|| panic!("{tag}: the operator is told"));
-        assert!(notice.contains("Claude Code"), "{tag}: {notice}");
-        let words = notice.to_lowercase();
-        assert!(words.contains("autocompact"), "{tag}: {notice}");
-        assert!(words.contains("enter"), "{tag}: the key: {notice}");
-        // Nobody measured what Esc does to the setting, so ae only repeats the screen.
-        let promised = words.replace("esc to close", "");
-        assert!(!promised.contains("esc"), "{tag}: {notice}");
-        assert!(prompt.trust.is_none(), "{tag}: no key follows a trust read");
-        assert!(!prompt.dismiss, "{tag}: no key closes it");
-        assert_eq!(
-            claude_reading(&screen),
-            super::Reading::Dialog,
-            "{tag}: a known dialog is no unreadable screen"
-        );
-        questions.insert(prompt.question);
-    }
+    let questions: std::collections::BTreeSet<_> = AUTOCOMPACT_OPTIONS
+        .into_iter()
+        .map(|option| {
+            let screen = unselected.replace(&format!("    {option}"), &format!("  ❯ {option}"));
+            assert_eq!(screen.matches('❯').count(), 1, "SETUP: {option} selected");
+            named_and_left_to_the_owner(option, &screen)
+        })
+        .collect();
     assert_eq!(questions.len(), 1, "one question: {questions:?}");
 }
 
 /// Two of the three options are enough: one of them names the model of the seat.
 #[test]
 fn compactask_one_changed_option_is_still_the_question() {
-    for option in ["Apply (all models)", "Apply (Opus 5.6 only)", "Keep 1M"] {
-        let changed = AUTOCOMPACT.replace(option, "Something else");
+    for (option, other) in [
+        ("Apply (Opus 5.6 only)", "Apply (Sonnet 5.6 only)"),
+        ("Apply (all models)", "Something else"),
+        ("Apply (Opus 5.6 only)", "Something else"),
+        ("Keep 1M", "Something else"),
+    ] {
+        let changed = AUTOCOMPACT.replace(option, other);
         assert_ne!(changed, AUTOCOMPACT, "SETUP: {option}");
-        assert!(autocompact_question(&changed).is_some(), "{option}");
+        named_and_left_to_the_owner(&format!("{option} -> {other}"), &changed);
+    }
+}
+
+/// One option proves nothing, whichever it is, and neither does one drawn three times.
+#[test]
+fn compactask_a_single_option_is_not_the_question() {
+    for only in AUTOCOMPACT_OPTIONS {
+        for other in ["Something else", only] {
+            let changed = AUTOCOMPACT_OPTIONS
+                .into_iter()
+                .filter(|option| *option != only)
+                .fold(AUTOCOMPACT.to_owned(), |screen, option| {
+                    screen.replace(option, other)
+                });
+            let kept = if other == only { 3 } else { 1 };
+            assert_eq!(changed.matches(only).count(), kept, "SETUP: {changed}");
+            assert!(autocompact_question(&changed).is_none(), "{changed}");
+        }
     }
 }
 
@@ -1350,12 +1381,6 @@ fn compactask_only_the_live_question_of_claude_is_named() {
         (
             "another hint",
             AUTOCOMPACT.replace(hint, "enter to confirm · esc to cancel"),
-        ),
-        (
-            "one option left",
-            AUTOCOMPACT
-                .replace("Apply (all models)", "Yes")
-                .replace("Apply (Opus 5.6 only)", "No"),
         ),
     ] {
         assert_ne!(changed, AUTOCOMPACT, "{why}: a changed specimen");
