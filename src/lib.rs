@@ -998,8 +998,9 @@ fn run_dispatch(args: &[String], out: &mut impl Write, err: &mut impl Write) -> 
 /// calling pane: the PROVED seat queues its own move as a request the watchdog
 /// runs after its turn ([`reseat::request`]), moves a seat of ANOTHER session
 /// only on its proven vendor limit ([`reseat::run_as_orchestrator`]), and a
-/// pane of its session ae cannot prove is refused. `None` for every other caller, which goes on to
-/// `reseat` itself, whose caller rule still refuses a seat's own pane.
+/// pane of its session ae cannot prove is refused. In the other direction,
+/// only a proven peer may move the orchestrator at its limit. `None` leaves
+/// the ordinary caller rule and its refusals in charge.
 fn run_seat_reseat(
     tail: &[String],
     out: &mut impl Write,
@@ -1044,11 +1045,38 @@ fn run_seat_reseat(
             writeln!(err, "{}", unproven_refusal("reseat", why))?;
             entry::EXIT_USAGE
         }
+        (relay::SeatClass::Ordinary(pane), Some(root)) => {
+            let Some((order, caller)) = peer_reseat(root, pane, tail) else {
+                return Ok(None);
+            };
+            let read = fleet_read::world_read(root, &mut session::RecordSnapshot::read);
+            order.run(root, &read.world, (&caller, &pane.pane), out, err)?
+        }
         _ => return Ok(None),
     };
     err.flush()?;
     error::with_status(code, out.flush())?;
     Ok(Some(code))
+}
+
+/// Prove the same lead or colead as a peer restart from the entry observation.
+fn peer_reseat(
+    root: &std::path::Path,
+    pane: &relay::PaneIdentity,
+    tail: &[String],
+) -> Option<(reseat::PeerMove, String)> {
+    if pane.session.as_deref()? == reseat::moved_session(tail)? {
+        return None;
+    }
+    let session_launch::LaunchCaller::Seat(seat) = session_launch::LaunchCaller::of(pane.clone())
+    else {
+        return None;
+    };
+    let (record, own) =
+        session_launch::correlated_seat(&lifecycle::sessions_dir(root), &seat).ok()?;
+    let caller = restart_peer(root, &record, &own, &seat)?;
+    let order = reseat::PeerMove::prove(root, settings_menu::role_holder, &own, tail)?;
+    Some((order, caller))
 }
 
 /// The calling pane's one soft reading for a bound stop's fleet row: its class

@@ -267,6 +267,15 @@ If the session starts but ae cannot prove the tool runs, the result records
 for the **new** start. An immediate retry checks that order's tool again
 under both locks. A tool that started late gets the usual age protection.
 
+## A peer moves the orchestrator
+
+When a lead or colead moves the orchestrator at its usage limit, the
+orchestrator's journal records a `reseat` row with actor `<session>:<seat>`
+and one `chat` notice by `ae:reseat`. Both name the caller, the limit,
+the destination and the result. If the move fails after the tool stops,
+ae writes both even when the pane never returns to an idle shell. A refusal
+before the stop sends no notice.
+
 ## Session notices
 
 `src/l4_orchestration/session_notice.rs` owns them. The pure fold judges each seat in journal ORDER: its

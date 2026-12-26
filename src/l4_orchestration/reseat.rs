@@ -59,6 +59,7 @@ use crate::procs::{self, Descendancy};
 use crate::seat_relaunch::{Proven, RESEAT_VERB, Started, Target};
 use crate::session_tmux::Op;
 use crate::state::{EXIT_FAILED, EXIT_USAGE};
+use crate::telegram::bridge::Census;
 use crate::time::Timestamp;
 use crate::tmux::ObservedPaneProbe;
 use crate::tool::ToolKind;
@@ -172,9 +173,7 @@ struct Parsed {
     ended: std::cell::RefCell<Reported>,
 }
 
-/// Who asked for a move. Two questions are asked of it, never the variant
-/// itself: whether the automatic policy binds it, and whether the
-/// orchestrator's conversation guards do.
+/// Who asked for a move determines its policy, guards and stop proof.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Route {
     /// `ae reseat` by a human or a seat: a new choice.
@@ -188,6 +187,8 @@ pub(crate) enum Route {
     /// ([`run_as_orchestrator`]): a human's reseat in every gate, stopped
     /// only on a proven vendor limit, and only where the conversation travels.
     Dispatched,
+    /// A lead of another session moves the orchestrator at a standing limit.
+    Peer,
 }
 
 impl Route {
@@ -202,14 +203,14 @@ impl Route {
     /// conversation that travels, and the strict resume record. Every move the
     /// watchdog makes of the orchestrator's seat takes them.
     const fn orchestrator_guarded(self) -> bool {
-        matches!(self, Self::Automatic | Self::Requested)
+        matches!(self, Self::Automatic | Self::Requested | Self::Peer)
     }
 
     /// Both late reads use the same rule. Only a queued request by the seat
     /// itself waits for open exchanges.
     fn journal_hold(self, dir: &Path, seat: (&str, &str, &str)) -> Option<String> {
         use crate::autoreseat::leg;
-        if self.automatic_policy() {
+        if matches!(self, Self::Automatic | Self::Peer) {
             leg::orchestrator_ledger(dir).err()
         } else {
             leg::orchestrator_exchange(dir, seat).map(|what| format!("{} ({what})", leg::IN_FLIGHT))
@@ -312,7 +313,7 @@ pub(crate) enum StopPolicy {
     /// Only a frame proven on the vendor's usage limit over an empty box, on
     /// both readings: two idle readings are not enough, and a seat whose tool
     /// is not running shows no limit at all. The orchestrator seat's move of
-    /// another session's seat ([`Route::Dispatched`]): no flag reaches it.
+    /// another session's seat and the peer move back: no flag reaches it.
     Limit,
 }
 
@@ -695,8 +696,8 @@ struct Caller {
 
 /// THE CALLER RULE. `Err` is the refusal, `Ok` the caller.
 ///
-/// A pane ae STAMPED is a seat, and a seat may reseat only inside its own
-/// session — the boundary `relaunch` draws, for the same reason. A plain shell
+/// After the two proven cross-session routes, a stamped seat may reseat
+/// only inside its own session. A plain shell
 /// carries no stamp and may reseat any session, because the human is who this
 /// verb is for: the moment a lead's own quota dies, no agent of that session
 /// can run anything. A pane with ONE of the two stamps is neither, so it is
@@ -1720,15 +1721,22 @@ fn stop_running_tool(
     // ONE process-table snapshot. A seat with no recorded tool, or a pane that
     // will not answer, is not something this step may kill: the dead proof
     // names both, in its own words, a moment from now.
+    let mut absent = || {
+        if parsed.route == Route::Peer {
+            writeln!(err, "{NO_STANDING_LIMIT}")?;
+            return Ok(Stop::Refused(CauseClass::UnknownFrame));
+        }
+        not_running(policy, target, err)
+    };
     let Some(probe) = transport::observe_pane_probe(&target.server, &target.pane) else {
-        return not_running(policy, target, err);
+        return absent();
     };
     let table = procs::snapshot();
     let walk = probe.pid.map_or(Descendancy::Unknown, |pid| {
         procs::descendancy(table.as_deref(), pid, &agent_bin)
     });
     if !crate::seat_relaunch::identity_proven(&probe.command, &agent_bin, walk) {
-        return not_running(policy, target, err);
+        return absent();
     }
 
     // FROM HERE THE TOOL IS RUNNING, and every arm below refuses before the
@@ -1858,6 +1866,26 @@ fn stop_running_tool(
     std::thread::sleep(FRAME_GAP);
     let (second, second_limited, second_capture, second_strict) =
         frame(target, tool, &agent_bin, (dir, &parsed.session));
+    // The usual limit proof can accept a line left by a completed turn.
+    // A peer also needs the limit to stand on each of these same two reads.
+    if parsed.route == Route::Peer {
+        let stands = |capture: &str| {
+            crate::harness_state::standing_limit(capture, &agent_bin)
+                && !crate::harness_state::running_turn(capture, &agent_bin)
+                && !crate::harness_state::has_human_draft(capture, tool)
+                && crate::watchdog::human_prompt_class(capture, &agent_bin).is_none()
+        };
+        if !(first_limited
+            && second_limited
+            && first_strict
+            && second_strict
+            && first_capture.as_deref().is_some_and(stands)
+            && second_capture.as_deref().is_some_and(stands))
+        {
+            writeln!(err, "{NO_STANDING_LIMIT}")?;
+            return Ok(Stop::Refused(CauseClass::UnknownFrame));
+        }
+    }
     if first.is_busy() || second.is_busy() {
         // `--stop-unknown` alone reaches here with a Busy reading: it stops
         // only on the watchdog's frozen witness, and only when the tool start
@@ -2034,6 +2062,13 @@ fn stop_running_tool(
         return Ok(Stop::Refused(CauseClass::Other));
     }
     if let Verdict::Other(id) = works {
+        if parsed.route == Route::Peer {
+            writeln!(
+                err,
+                "Error: the live conversation {id} differs from the recorded one. Nothing was stopped."
+            )?;
+            return Ok(Stop::Refused(CauseClass::Other));
+        }
         let next = if parsed.ended.borrow().choice.is_some() {
             "which no record names after this move"
         } else {
@@ -2097,6 +2132,10 @@ fn stop_running_tool(
     }
     // The tool is gone, and its background tasks with it.
     parsed.ended.borrow_mut().tasks = ended;
+    // A peer owes the owner the result even if the shell never comes back.
+    if parsed.route == Route::Peer {
+        parsed.ended.borrow_mut().left = Some(true);
+    }
     let respawned_at = std::time::Instant::now();
     let tick = || {
         std::thread::sleep(STOP_POLL);
@@ -2448,6 +2487,156 @@ pub(crate) fn moved_session(tail: &[String]) -> Option<String> {
         return None;
     }
     parse(tail).ok().map(|parsed| parsed.session)
+}
+
+const NO_STANDING_LIMIT: &str = "Error: no current limit was proven on the same orchestrator seat. Check its window before using ae orchestrator --restart.";
+
+/// One live orchestrator start and the main tool a lead intends to move.
+/// A second lead must not inherit the first tool's limit on the same pane.
+#[derive(PartialEq, Eq)]
+struct PeerTarget {
+    start: crate::tmux::SessionStamp,
+    server: ServerId,
+    pane: String,
+    launch: String,
+}
+
+impl PeerTarget {
+    fn read(root: &Path, census: Census, parsed: &Parsed) -> Option<Self> {
+        use crate::lifecycle::{bound, sessions_dir};
+        let name = census(root).ok()??;
+        if name != parsed.session {
+            return None;
+        }
+        let dir = sessions_dir(root).join(&name);
+        let bytes = crate::meta::read_bytes(&dir).ok()?;
+        let value = |key| std::str::from_utf8(crate::meta::sole_value(&bytes, key)?).ok();
+        let pane = value("main_pane")?;
+        crate::meta::dispatcher_proof(&bytes, root, "main", &parsed.agent, Some(pane)).ok()?;
+        let bound::Proof::Proven { server, stamp } =
+            bound::prove(&dir, &name, value("session_id")?, "reseat")
+        else {
+            return None;
+        };
+        Some(Self {
+            start: stamp,
+            server,
+            pane: pane.to_owned(),
+            launch: value("launch_id.main")?.to_owned(),
+        })
+    }
+
+    fn matches(&self, seat: &Target) -> bool {
+        seat.slot == "main" && seat.pane == self.pane && seat.server == self.server
+    }
+}
+
+/// A peer names only the orchestrator main and a destination profile.
+pub(crate) struct PeerMove {
+    parsed: Parsed,
+    census: Census,
+    target: PeerTarget,
+}
+
+impl PeerMove {
+    pub(crate) fn prove(root: &Path, census: Census, own: &str, tail: &[String]) -> Option<Self> {
+        let mut parsed = parse(tail).ok()?;
+        let target = PeerTarget::read(root, census, &parsed)?;
+        if target.start.uuid == own {
+            return None;
+        }
+        parsed.route = Route::Peer;
+        Some(Self {
+            parsed,
+            census,
+            target,
+        })
+    }
+
+    /// Before even settling a copy, recheck the census, the live stamp and
+    /// the named pane under the lifecycle lock.
+    fn current(&self, root: &Path, seat: &Admitted<'_>) -> bool {
+        let parsed = &self.parsed;
+        self.target.matches(&seat.target)
+            && PeerTarget::read(root, self.census, parsed).as_ref() == Some(&self.target)
+            && resolve(&seat.dir, &parsed.agent, &parsed.session)
+                .is_ok_and(|at| self.target.matches(&at))
+    }
+
+    pub(crate) fn run(
+        mut self,
+        root: &Path,
+        world: &crate::listing::World,
+        (display, pane): (&str, &str),
+        out: &mut impl Write,
+        err: &mut impl Write,
+    ) -> io::Result<u8> {
+        let parsed = &mut self.parsed;
+        if parsed.stop != StopPolicy::Proven
+            || parsed.tier.is_some()
+            || parsed.ended.borrow().choice.is_some()
+        {
+            writeln!(
+                err,
+                "Error: a peer move takes only --using, without --stop-unknown, --conversation, --fast or --no-fast."
+            )?;
+            return Ok(EXIT_USAGE);
+        }
+        parsed.stop = StopPolicy::Limit;
+        let caller = Caller {
+            pane: Some(pane.to_owned()),
+            display: display.to_owned(),
+        };
+        let ask = Ask {
+            root,
+            world: Some(world),
+            parsed: &self.parsed,
+            now: Timestamp::now(),
+        };
+        let ended = move_seat(&ask, Ok(caller), Some(&self), &mut || true, out, err);
+        let moved = matches!(ended, Ok(Ended::Moved { .. }));
+        if moved || self.parsed.ended.borrow().left == Some(true) {
+            let now = Timestamp::now();
+            let to = using(&self.parsed);
+            let dir = crate::lifecycle::sessions_dir(root).join(&self.parsed.session);
+            let journal = crate::store::open(&dir);
+            let text = if moved {
+                format!("{display} moved the orchestrator to {to} at its usage limit.")
+            } else {
+                let text = format!(
+                    "{display} stopped the orchestrator's tool at its usage limit. The move to {to} did not finish. Check its window."
+                );
+                let agent = &self.parsed.agent;
+                let mut row = EventFields::new(
+                    now,
+                    display,
+                    RESEAT_ACTION,
+                    agent,
+                    "",
+                    "",
+                    "",
+                    "main",
+                    "",
+                    &text,
+                    "",
+                );
+                row.target_pane = &self.target.pane;
+                row.caller_pane = pane;
+                if let Err(why) = journal.append_event(&tracked::event_line(&row)) {
+                    writeln!(err, "Warning: ae could not record the failed move ({why}).")?;
+                }
+                text
+            };
+            let notice = tracked::chat_line_for(now, "ae:reseat", "", "", &text);
+            if let Err(why) = journal.append_event(&notice) {
+                writeln!(err, "Warning: ae could not record the notice ({why}).")?;
+            }
+        }
+        if let Err(Halt::Io(why)) = ended {
+            return Err(why);
+        }
+        Ok(if moved { 0 } else { EXIT_FAILED })
+    }
 }
 
 /// `ae reseat <other session> <agent> --using <profile[@client]>` from the
@@ -2862,7 +3051,7 @@ fn run_parsed(
         parsed,
         now,
     };
-    match move_seat(&ask, caller, hook, out, err) {
+    match move_seat(&ask, caller, None, hook, out, err) {
         Ok(ended) | Err(Halt::End(ended)) => {
             choice::left(parsed, ended, err)?;
             Ok(ended)
@@ -2892,16 +3081,13 @@ impl From<io::Error> for Halt {
     }
 }
 
-/// The order is the contract (the module docs): every step below is called
-/// once, in this order, and a step that ends the move has said why.
-fn move_seat(
+/// Bind a peer's authority to the same start before settling any conversation.
+fn lock_seat(
     ask: &Ask<'_>,
-    caller: Result<Caller, String>,
-    hook: &mut dyn FnMut() -> bool,
-    out: &mut impl Write,
+    seat: &Admitted<'_>,
+    peer: Option<&PeerMove>,
     err: &mut impl Write,
-) -> Result<Ended, Halt> {
-    let seat = admit(ask, caller, err)?;
+) -> Result<std::fs::File, Halt> {
     // THE LOCK, taken the way every lifecycle writer takes it: the dead proof,
     // the seed, the slot cleanup, the meta move and the paste are ONE
     // transaction, so no stop, compact, relaunch or second reseat interleaves.
@@ -2912,8 +3098,27 @@ fn move_seat(
              once that finishes.",
             ask.parsed.session
         )?;
-        return Ok(Ended::Refused(CauseClass::Lock));
+        return Err(Halt::End(Ended::Refused(CauseClass::Lock)));
     };
+    if ask.parsed.route == Route::Peer && !peer.is_some_and(|order| order.current(ask.root, seat)) {
+        writeln!(err, "{NO_STANDING_LIMIT}")?;
+        return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+    }
+    Ok(lifecycle)
+}
+
+/// The order is the contract (the module docs): every step below is called
+/// once, in this order, and a step that ends the move has said why.
+fn move_seat(
+    ask: &Ask<'_>,
+    caller: Result<Caller, String>,
+    peer: Option<&PeerMove>,
+    hook: &mut dyn FnMut() -> bool,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<Ended, Halt> {
+    let seat = admit(ask, caller, err)?;
+    let lifecycle = lock_seat(ask, &seat, peer, err)?;
     // What the records say NOW, under the lock: the stop reads the working copy
     // from it, and the audit line reads the conversation the predecessor holds,
     // which is the copy the running tool went on in, if it did.
@@ -2940,17 +3145,24 @@ fn move_seat(
     if let Some(choice) = &prepared.choice {
         at.from_store = choice.home.display().to_string();
     }
-    // The orchestrator's move of another session's seat stages its strict
+    // A cross-session move in either direction stages its strict
     // resume record at the stop's LAST WORD — past the frame proof, under every
     // lock, before the kill — so a refused stop leaves the seat's records as
     // they were. Its refusal is said once the stop has returned.
+    let staged = prepared
+        .guard
+        .as_ref()
+        .map(|guard| guard.successor.as_str())
+        .or(prepared.successor.as_deref());
     let mut staging = Vec::new();
     let stopped = {
         let mut last_word = || {
             hook()
-                && prepared.successor.as_deref().is_none_or(|successor| {
-                    stage_guard(&seat, &locked, (&prepared.prior, successor), &mut staging).is_ok()
-                })
+                && (!matches!(ask.parsed.route, Route::Peer | Route::Dispatched)
+                    || staged.is_some_and(|successor| {
+                        stage_guard(&seat, &locked, (&prepared.prior, successor), &mut staging)
+                            .is_ok()
+                    }))
         };
         stop_and_prove_dead(ask, &seat, &locked, &at, &mut last_word, err)
     };
@@ -2960,11 +3172,6 @@ fn move_seat(
     at.carry = travel.carried.clone();
     let seed = build_seed(ask, &seat, &travel, broke, err)?;
     clear_launch_files(&seat, &travel, broke, err)?;
-    let staged = prepared
-        .guard
-        .as_ref()
-        .map(|guard| guard.successor.as_str())
-        .or(prepared.successor.as_deref());
     let after = publish_move(
         ask,
         &seat,
@@ -3132,7 +3339,8 @@ fn admit<'w>(
     // The moment of a human's choice: say once if the seat has no exit off
     // the account it moves to — a `profile@client` move's own, not the
     // profile's default. The watchdog's own move is no choice of anyone's.
-    if caller.display != crate::watchdog::WATCHDOG_ACTOR
+    if parsed.route != Route::Peer
+        && caller.display != crate::watchdog::WATCHDOG_ACTOR
         && let Some(line) = cover_warning(
             &dir,
             &bytes,
@@ -3798,6 +4006,10 @@ fn orchestrator_gate(
     (prior, keeping, checked): (&str, bool, bool),
     err: &mut impl Write,
 ) -> Result<Option<OrchestratorGuard>, Halt> {
+    if ask.parsed.route == Route::Peer && !crate::meta::is_seat(locked, ask.root) {
+        writeln!(err, "{NO_STANDING_LIMIT}")?;
+        return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+    }
     if !ask.parsed.route.orchestrator_guarded()
         || crate::meta::meta_agent_role(locked) != crate::meta::MetaAgentRole::Role
     {
@@ -3817,7 +4029,9 @@ fn orchestrator_gate(
         )?;
         return Err(Halt::End(Ended::Refused(CauseClass::NoCandidate)));
     }
-    stage_guard(seat, locked, (prior, &guard.successor), err)?;
+    if ask.parsed.route != Route::Peer {
+        stage_guard(seat, locked, (prior, &guard.successor), err)?;
+    }
     Ok(Some(guard))
 }
 
@@ -4807,8 +5021,13 @@ fn finish(
     } else {
         format!(", launch turn {launch_word}")
     };
+    let reason = if parsed.route == Route::Peer {
+        " at its usage limit"
+    } else {
+        ""
+    };
     let line = format!(
-        "{MOVED}{} (pane {}, slot {}) to {}{launch_note}{seed_note}{copied}",
+        "{MOVED}{} (pane {}, slot {}) to {}{reason}{launch_note}{seed_note}{copied}",
         target.agent, target.pane, target.slot, parsed.profile
     );
     record(dir, at, target, &line, Mentions::Conversation);

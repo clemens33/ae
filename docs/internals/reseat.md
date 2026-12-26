@@ -26,16 +26,16 @@ existing refusal byte-identical.
 
 ## The order
 
-Everything durable is answered from the session's records, before tmux is
-consulted at all — a stopped session diagnoses a typo exactly as a running one
-does, and a live seat is only reached at the dead proof.
+For an ordinary move, ae checks the session's records before it consults tmux.
+A stopped session diagnoses a typo exactly as a running one does.
 
 1. the argv: `<session> <agent> --using <profile[@client]> [--stop-unknown]`,
    either flag anywhere, or `--conversation <id>[@<login>]` with or without `--using`; `profile@client` splits once at `@` (the grammar a
    launch `--seat` and a spawn share), and a malformed value is refused naming it;
 2. the session, in the world the caller already enumerated;
-3. the caller rule: a pane ae STAMPED may reseat only its own session; an
-   unstamped shell may reseat any, and a pane with only one of the two stamps
+3. the caller rule: outside the two cross-session moves at a proven limit,
+   a stamped seat may reseat only its own session. An unstamped shell may
+   reseat any session, and a pane with only one of the two stamps
    (`@ae_agent`, `@ae_slot`) is refused, `--cancel` included;
 4. the roster: which slot seats this agent, and what profile and client it records;
 5. something moves (`relaunch` is the other verb): the profile differs, or the
@@ -1511,7 +1511,24 @@ spawner (`autoreseat::recipients`) are then told through the target session's ow
 `send` helper, bound to the incarnation the meta records, sent from the seat's
 process, so the message is the seat's own and no automatic row is written. The
 owner's standing rule authorizes the move; no `--owner-input` and no
-`--cross-session` apply to it. An ordinary seat keeps the `caller_of` refusal.
+`--cross-session` apply to it.
+
+### A lead moves the orchestrator at its limit
+
+`Route::Peer` uses the caller proof of `ae orchestrator --restart`. Only a lead
+or colead of another session may move the unique live orchestrator main.
+`PeerMove` checks the role, session UUID, tmux server and start, main pane and
+tool launch again under the lifecycle lock. Two leads therefore cannot spend
+the same limit twice, even if the successor uses the same pane.
+
+The caller supplies only `--using <profile[@client]>`. The ordinary destination
+checks apply. The automatic profile policy does not select or restrict the
+destination. Under the pane's send lock, both readings must pass
+`harness_state::standing_limit` and the stop checks. A draft, a dialog or a
+running turn refuses the move. The orchestrator keeps its chat admission lock,
+journal check and guarded continuation. Only after the last reading does ae
+stage the strict resume record. The orchestrator's `reseat` row and one chat
+notice name the lead, the usage limit and the result.
 
 ### The pair guard (#305)
 

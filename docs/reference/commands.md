@@ -3758,8 +3758,8 @@ that has not happened; the observed model and its pin, which would read as drift
 moment the new tool answers; and any `profile@client` override a launch recorded, because
 it pinned a profile this seat no longer runs. `--using` therefore takes a bare profile.
 
-**Who may run it.** A pane ae stamped is a seat, and a seat may reseat only inside its own
-session. A plain shell carries no stamp and may reseat any session — that caller is the
+**Who may run it.** A seat may reseat within its own session. The two exceptions below
+require a proven usage limit. A plain shell carries no stamp and may reseat any session — that caller is the
 point of the verb, because the moment a lead's own quota dies no agent of that session can
 run anything. A pane that carries only the agent name or only the slot is refused, because ae
 cannot tell who asks. A seat cannot reseat **itself**: the tool running the command is the one that
@@ -3783,7 +3783,15 @@ seeds a fresh conversation: the seat goes back on its old profile and the move r
 reseat applies unchanged. The move is recorded in the TARGET session's journal with actor
 `ae/orchestrator` and the seat's pane, and the moved seat's lead pair and spawner are told
 through that session's `send` helper (docs/internals/reseat.md, "The orchestrator's move of
-another session's seat"). Every other seat keeps the own-session rule above.
+another session's seat").
+
+A lead or colead of another session can move the orchestrator's main seat with
+`ae reseat <orchestrator session> <main seat> --using <profile[@client]>`.
+The same caller proof applies as for `ae orchestrator --restart`. The limit must
+still stand on both readings. An old limit line, a draft, a dialog or a running
+turn prevents the move. The usual destination checks apply, and ae must prove
+that the new profile can resume the conversation. No other flags are accepted.
+The orchestrator's journal and one chat notice name the caller, the limit and the result.
 
 **Between two accounts of ONE tool, the conversation travels.** When the profile you move
 to runs the SAME binary and differs only in its config home — `opus5x` on `~/.claude` to
