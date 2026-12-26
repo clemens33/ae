@@ -827,13 +827,17 @@ adapter supplies the dialog evidence. Unknown binary names have no measured sign
 
 | Harness | Measured hold |
 |---|---|
-| Claude | Folder trust, including the home-folder block and permission, settings, hook and MCP warnings |
+| Claude | Autocompact question and folder trust, including the home-folder block and permission, settings, hook and MCP warnings |
 | Codex | Folder trust, login method chooser and Warnings panel |
 | Agy | Folder trust and login method chooser |
 | Muse | Workspace trust |
 | Grok | Browser approval for login |
 
-The startup fixtures and their provenance live in `tests/fixtures/dialogseat/`. The
+The Autocompact capture in `tests/fixtures/claude-autocompact-question/` shows Claude Code
+2.1.358 at 80 columns. Other widths are unmeasured. If this question replaces folder trust
+after Enter, ae records the trust answer and leaves the new question to the owner.
+
+The other startup fixtures and their provenance live in `tests/fixtures/dialogseat/`. The
 Claude settings signature requires the ruled title, the stable trust paragraphs, the
 selected choice and the final key hint. The classifier can use the watchdog's short
 history to read a clipped title. The delivery gate reads that history when the visible

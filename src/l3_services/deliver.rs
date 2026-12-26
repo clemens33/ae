@@ -2475,8 +2475,8 @@ fn reconfirm_composed(
 pub enum PaneBlocker {
     /// A dialog ae recognises by its drawing ([`region::named_dialog`]).
     Named(&'static str),
-    /// A vendor dialog only the human answers, recognised by its question
-    /// line ([`ToolKind::human_dialog`]). ae never answers it.
+    /// A vendor dialog only the human answers, recognised by its block or
+    /// its question line ([`ToolKind::human_dialog`]).
     Human(&'static str),
     /// A question ae does not recognise: the pane's row, sanitised and
     /// bounded by [`region::open_question`]. It is pane text, so DATA.
@@ -2537,8 +2537,8 @@ pub fn blocker_clause(text: &str) -> Option<&str> {
 /// composer. It explains a readiness refusal
 /// already decided; it decides nothing, and a failed capture names nothing.
 ///
-/// A drawing ae names comes first. A prompt `human_prompt_class` already
-/// recognises names nothing here, so its refusal keeps the text it has.
+/// A drawing ae names comes first. Name the Autocompact question from the
+/// same read as the watchdog. Other known prompts keep their own refusal.
 /// Any other question row is quoted.
 #[must_use]
 pub fn pane_blocker(server: &ServerId, pane: &str, kind: ToolKind) -> Option<PaneBlocker> {
@@ -2552,8 +2552,10 @@ fn blocker_in(capture: &str, kind: ToolKind) -> Option<PaneBlocker> {
     if let Some(dialog) = region::named_dialog(capture, adapter.input.composed) {
         return Some(PaneBlocker::Named(dialog));
     }
-    if crate::watchdog::human_prompt_class(&region::plain_text(capture), adapter.name).is_some() {
-        return None;
+    let plain = region::plain_text(capture);
+    if let Some(prompt) = crate::watchdog::human_prompt_class(&plain, adapter.name) {
+        return (prompt.kind == crate::watchdog::DialogKind::Autocompact)
+            .then_some(PaneBlocker::Human(prompt.kind.label()));
     }
     let question = region::open_question(capture, adapter.input.model, adapter.input.composed)?;
     Some(match kind.human_dialog(&question) {

@@ -13,7 +13,11 @@ use super::{
 };
 
 pub(super) fn read(buf: &str, adapter: &ToolAdapter) -> Option<HumanPrompt> {
-    let spec = adapter.startup?;
+    let spec = adapter
+        .kind
+        .autocompact_question()
+        .filter(|spec| buf.trim_end().ends_with(spec.footer))
+        .or(adapter.startup)?;
     let window = bottom_window(buf, spec.window)?;
     let (footer, above) = window.split_last()?;
     if !same_footer(footer, spec.footer) {
@@ -23,6 +27,31 @@ pub(super) fn read(buf: &str, adapter: &ToolAdapter) -> Option<HumanPrompt> {
         StartupEvidence::TrustWarnings(warnings) => {
             let read = trust_warnings(&window, adapter, spec.question, warnings)?;
             (read.report, read.sighting, read.differs)
+        }
+        StartupEvidence::Autocompact { marker, choices } => {
+            let rule = above.iter().rposition(|row| row.starts_with('─'))?;
+            let body = &above[rule + 1..];
+            if body.first()?.trim() != spec.question
+                || !rule_covers(above[rule], &window[rule + 1..], observed_columns)
+                || has_composer(&window, adapter.input)
+            {
+                return None;
+            }
+            let options = body
+                .rsplit(|row| row.trim().is_empty())
+                .find(|group| !group.is_empty())?;
+            let mut selected = 0;
+            let mut drawn = Vec::new();
+            for row in options {
+                let (text, marked) = super::account_option(row, marker);
+                selected += usize::from(marked);
+                drawn.push(text);
+            }
+            let known = choices.iter().filter(|text| drawn.contains(text)).count();
+            if selected != 1 || known < 2 {
+                return None;
+            }
+            (Vec::new(), None, None)
         }
         StartupEvidence::Rows { anchors, choices } => (
             dialog_rows(above, anchors, choices).then(Vec::new)?,

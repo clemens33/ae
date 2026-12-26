@@ -401,6 +401,9 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   dialog kind, action and warnings before returning success or attaching. The watchdog uses its
   existing human-prompt verdict. Guarded delivery refuses before typing. The extra Claude settings
   warnings and the captured Codex, Agy and Grok login and Muse trust dialogs authorize no keys.
+- **Only the owner chooses the Autocompact setting in Claude Code.** When ae sees the
+  question, it names it and waits. Enter confirms your choice. The screen says `esc to close`.
+  The effect of Esc on the setting is unknown.
 - **codex's Warnings panel replaces its composer** once opened (F2, or a click on the footer's
   `⚠ N warning · f2 to view`, which codex >= 0.156.1 draws for any `-c`). With `auto_trust` on, ae
   dismisses it with ONE Escape per panel episode, 60 s after its first naming and after a client's

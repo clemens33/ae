@@ -375,6 +375,8 @@ pub enum DialogKind {
     AccountSession,
     /// The harness offers a saved summary instead of the full conversation.
     ResumeQuestion,
+    /// The harness offers a new default compaction threshold.
+    Autocompact,
 }
 
 impl DialogKind {
@@ -387,6 +389,7 @@ impl DialogKind {
             Self::InformationPanel => "information panel",
             Self::AccountSession => "account session",
             Self::ResumeQuestion => "waits at the resume question of Claude Code",
+            Self::Autocompact => "Claude Code's Autocompact question",
         }
     }
 
@@ -399,6 +402,7 @@ impl DialogKind {
             Self::Login => "attach to complete sign-in",
             Self::InformationPanel => "attach to review the panel",
             Self::ResumeQuestion => "Esc keeps the full conversation",
+            Self::Autocompact => "Enter to confirm your choice or Esc to close",
             Self::AccountSession => {
                 "stopped at the account-consent dialog: attach to answer it in the pane, or undo \
                  the move"
@@ -431,7 +435,7 @@ pub struct HumanPrompt {
 }
 
 impl HumanPrompt {
-    /// The common operator detail for a trust or login dialog. Existing
+    /// The common operator detail for a startup dialog. Existing
     /// information panels keep their own question-and-keys copy.
     pub(crate) fn startup_notice(&self) -> Option<String> {
         if self.kind == DialogKind::InformationPanel {

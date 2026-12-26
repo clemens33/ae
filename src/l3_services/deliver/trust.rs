@@ -87,7 +87,7 @@ pub(crate) fn answer_trust(seat: &Seat<'_>, ask: Ask, err: &mut impl Write) -> T
         std::thread::sleep(FRAME_GAP);
         if matches!(
             (ask, read(seat)),
-            (_, Frame::Clear) | (Ask::Trust, Frame::Account)
+            (_, Frame::Clear) | (Ask::Trust, Frame::Account | Frame::Autocompact)
         ) {
             return autotrust::finished(seat, &proof, &drawn, err)
                 .map_or_else(TrustAnswer::Failed, TrustAnswer::Trusted);
@@ -222,6 +222,8 @@ enum Frame {
     Trust(TrustSighting),
     /// A whole account form replaced trust. Its answer needs its own proof.
     Account,
+    /// The Autocompact question replaced trust. Only the owner may answer it.
+    Autocompact,
     /// Another prompt, or a failed capture — proof of nothing, gone included.
     Neither,
 }
@@ -238,6 +240,7 @@ fn read(seat: &Seat<'_>) -> Frame {
         {
             Frame::Account
         }
+        Some(found) if found.kind == crate::watchdog::DialogKind::Autocompact => Frame::Autocompact,
         Some(found) => found.trust.map_or(Frame::Neither, Frame::Trust),
     }
 }

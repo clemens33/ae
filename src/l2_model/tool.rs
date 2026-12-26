@@ -1017,6 +1017,11 @@ pub(crate) struct StartupDialog {
 pub(crate) enum StartupEvidence {
     /// A ruled trust modal with extra project settings warnings.
     TrustWarnings(TrustWarnings),
+    /// Two distinct choices identify the setting even if the model name changes.
+    Autocompact {
+        marker: char,
+        choices: &'static [&'static str],
+    },
     /// Ordered rows for a login or trust screen. Some screens also require
     /// all the choices in order, with precisely one selected.
     Rows {
@@ -2326,6 +2331,23 @@ pub(crate) fn steered_release(release: &str) -> Option<&'static SteeredRelease> 
 }
 
 impl ToolKind {
+    /// Claude Code 2.1.358 at 80 columns. Only the owner chooses this setting.
+    pub(crate) const fn autocompact_question(self) -> Option<StartupDialog> {
+        match self {
+            Self::Claude => Some(StartupDialog {
+                kind: crate::watchdog::DialogKind::Autocompact,
+                question: "Autocompact now defaults to 400k tokens",
+                footer: "enter to confirm · esc to close",
+                window: 20,
+                evidence: StartupEvidence::Autocompact {
+                    marker: '❯',
+                    choices: &["Apply (all models)", "Apply (Opus 5.6 only)", "Keep 1M"],
+                },
+            }),
+            _ => None,
+        }
+    }
+
     /// Measured on Claude Code 2.1.352, 2.1.357 and 2.1.358. The threshold is
     /// undocumented, so keep recognizing the question even when ae sets it.
     #[must_use]
