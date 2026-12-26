@@ -633,6 +633,18 @@ fn detached_leg_still_moves_on_current_high() {
 
 fn chooser(tag: &str, foreign_low: bool, current_high: bool) {
     let f = setup(tag, false, "claude");
+    // The move to `target` starts a Codex and pastes its launch turn. ae proves the footer and
+    // the pasted text before Enter, so this Codex draws both, in the size of its frames.
+    assert!(
+        f.rig
+            .tmux(&["resize-window", "-t", &f.pane, "-x", "200", "-y", "50"])
+            .0
+    );
+    crate::codexfake::install(
+        &f.rig.scratch.join("codex.pl"),
+        &f.rig.scratch,
+        crate::codexfake::Plan::KNOWN,
+    );
     let now = f.now;
     std::fs::write(f.account.join(".claude.json"), format!("{{\"cachedUsageUtilization\":{{\"fetchedAtMs\":{},\"utilization\":{{\"limits\":[{{\"kind\":\"weekly_all\",\"group\":\"weekly_all\",\"percent\":95,\"resets_at\":\"{}\",\"scope\":null}}]}}}}}}", now * 1000, Timestamp::from_epoch(now + 86_400))).expect("source high");
     publish(&f, OLD, &f.account, sample(95, 1_200));
