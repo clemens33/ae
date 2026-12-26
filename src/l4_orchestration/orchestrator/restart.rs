@@ -850,17 +850,20 @@ impl Target {
         };
         let attempt = launcher.start(&self.name, &self.uuid, reference, plan.strict);
         let mut result = self.finish(order.source, reference, attempt, &plan.conversation);
-        if self.live.is_some() {
-            if let Source::Watchdog(leg) = order.source {
-                if !result.reply.done && crate::launch::id_probeable(&plan.conversation) {
-                    let _ = write!(
-                        result.reply.text,
-                        " Previous conversation: {}.",
-                        plan.conversation
-                    );
-                }
-                result.reply.text.push_str(leg.loss());
-            } else if !owner {
+        if let Source::Watchdog(leg) = order.source {
+            if !result.reply.done
+                && (self.live.is_some() || leg.fresh())
+                && crate::launch::id_probeable(&plan.conversation)
+            {
+                let _ = write!(
+                    result.reply.text,
+                    " Previous conversation: {}.",
+                    plan.conversation
+                );
+            }
+            result.reply.text.push_str(leg.loss());
+        } else if self.live.is_some() {
+            if !owner {
                 result
                     .reply
                     .text

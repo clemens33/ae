@@ -1280,8 +1280,9 @@ If the session disappears, ae starts it after 15 awake minutes of observed
 absence. This also repairs a restart that stopped the session and failed
 to start it. A successful crash repair does not count toward the two
 restarts. If a required conversation cannot resume, the next repair starts
-a new conversation and names the old one. ae does not delete the old
-conversation. An explicit stop or end keeps the session down. If the session journal
+a new conversation and names the old one, even if ae cannot verify
+the new start. ae does not delete the old conversation.
+An explicit stop or end keeps the session down. If the session journal
 ends at its start row, ae checks the fleet journal for a later stop
 or end of the same session UUID. Without that evidence it repairs the
 crash, since a normal launch can leave the start row last.
