@@ -270,7 +270,7 @@ impl Cycle<'_> {
         events: &[Event],
         (slot, agent): (&str, &str),
         start: Option<&'a str>,
-        menu: bool,
+        confirmed: bool,
         summary: impl FnOnce() -> String,
     ) -> (Option<&'a str>, bool) {
         let mut history = self.limit_history(events, slot, agent).peekable();
@@ -279,9 +279,10 @@ impl Cycle<'_> {
             .is_some_and(|event| event.action == crate::autoreseat::DONE_ACTION);
         let last = history.find(|event| event.action == "limit");
         let start = crate::autoreseat::limit_start(slot, start).filter(|_| {
-            menu || last
-                .and_then(|event| event.summary.as_deref())
-                .is_none_or(|old| !same_limit_notice(old, &summary()))
+            confirmed
+                || last
+                    .and_then(|event| event.summary.as_deref())
+                    .is_none_or(|old| !same_limit_notice(old, &summary()))
         });
         // A redraw leaves the old episode Done. A clear, a spawn or the
         // first proven limit of the new start ends this exception.
@@ -298,7 +299,7 @@ impl Cycle<'_> {
         &self,
         state: &mut PaneState,
         seen: &Observation,
-        menu: bool,
+        confirmed: bool,
         events: &[Event],
         slot: &str,
         agent: &str,
@@ -311,7 +312,7 @@ impl Cycle<'_> {
             events,
             (slot, agent),
             cell.and(seen.start.as_deref()),
-            menu,
+            confirmed,
             || crate::state::summary_for("limit", &super::accounting::limit_summary(cell)),
         );
         if fresh {
@@ -384,7 +385,7 @@ impl Cycle<'_> {
                 &events,
                 (on.slot, agent),
                 state.limit_start.as_deref(),
-                state.limit_menu,
+                state.limit_menu || state.limit_after_probe,
                 || crate::state::summary_for("limit", summary),
             );
             if !fresh && let Some(since) = self.recorded_limit(on, &events) {
@@ -524,6 +525,45 @@ impl Cycle<'_> {
                 let delivered = code == Some(0);
                 for effect in record_nudge(state, delivered, &self.knobs, &display) {
                     self.apply(&effect, on, state, err)?;
+                }
+                Ok(())
+            }
+            Effect::LimitProbe => {
+                let action = crate::watchdog::LIMIT_PROBE_ACTION;
+                let start = on.seen.start.as_deref();
+                let sent = self.deliver_with(
+                    agent,
+                    crate::watchdog::LIMIT_PROBE_TEXT,
+                    (action, "check the overview under a usage limit"),
+                    (start, None),
+                    Some(on.slot),
+                    &[("AE_SEND_DEFER_SEC", "0")],
+                );
+                // The helper records delivered and unconfirmed pastes. Only a
+                // refusal needs a row here so a restart keeps the retry cap.
+                let now = on.seen.now_epoch;
+                if sent.code == Some(0) {
+                    state.probe_sent = Some(now);
+                } else {
+                    state.probe_refusals.push(now);
+                    let line = Journal {
+                        meta_dir: self.meta_dir,
+                        session: self.session,
+                    }
+                    .referring_line_at(
+                        Timestamp::from_epoch(now),
+                        action,
+                        (agent, on.slot),
+                        start.unwrap_or_default(),
+                        "usage limit probe refused",
+                        &[("outcome", "refused")],
+                    );
+                    if let Err(why) = store::open(self.meta_dir).append_event(&line) {
+                        writeln!(
+                            err,
+                            "ae: watchdog: {action} for {agent} not recorded: {why}"
+                        )?;
+                    }
                 }
                 Ok(())
             }

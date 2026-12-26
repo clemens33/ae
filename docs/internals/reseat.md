@@ -854,11 +854,14 @@ when the opener had no `ref`. The watchdog names the start for a drawn menu
 or a new quote. It compares the vendor notice in both quotes, ignoring hints,
 the prompt and the dialog rule. A clipped notice that matches the beginning
 of the other quote counts as the same notice. If the resumed transcript repeats the
-seat's last limit text without a menu, or the watchdog cannot prove the start,
+seat's last limit text without a menu or a fresh refusal, or the watchdog cannot prove the start,
 the row has no `ref` and starts no second move. If a proven start then shows
-a menu or different vendor text, the watchdog records that limit once with
+a menu, different vendor text or a fresh refusal, the watchdog records that limit once with
 its start, even without a clean read between the two frames. This applies
 to the orchestrator and ordinary seats across watchdog restarts.
+On the orchestrator, Claude Code can prove a fresh refusal of the current start's
+`limit-probe` when the limit row appears directly below the echo of that probe.
+Sending the probe alone leaves the episode closed.
 
 **A near reset waits.** A limit episode with no attempt open is left to the watchdog's limit
 wake ([Watchdog](watchdog.md)) instead of moving while its carried binding reset is SHORT (every

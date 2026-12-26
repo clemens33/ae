@@ -1211,6 +1211,33 @@ fn row_notice(buf: &str, agent_bin: &str) -> Option<String> {
     Some(crate::event_text::display_column(&cell, NOTICE_CELLS))
 }
 
+/// Only Claude's measured echo immediately above the newest limit cell
+/// proves a refusal. A later input leaves that proof in the transcript.
+pub(crate) fn limit_after_probe(buf: &str, agent_bin: &str) -> bool {
+    if agent_bin != "claude" {
+        return false;
+    }
+    let Some((rows, at, _)) = newest_row(buf, &CLAUDE_BANNER) else {
+        return false;
+    };
+    let Some(last) = rows.iter().rposition(|row| {
+        row.strip_prefix('❯')
+            .is_some_and(|typed| !typed.trim().is_empty())
+    }) else {
+        return false;
+    };
+    if last >= at {
+        return false;
+    }
+    let echo = rows[last..at]
+        .iter()
+        .flat_map(|row| row.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let text = echo.trim_start_matches('❯').trim_start();
+    text == LIMIT_PROBE_TEXT || text == format!("{} {LIMIT_PROBE_TEXT}", nudge_envelope())
+}
+
 /// The drawn rows of the cell [`limit_notice`] reads — the notice row and its
 /// continuation up to the first blank row, or a limit menu's title and option
 /// rows — or `None` when it reads none.
@@ -2788,6 +2815,10 @@ pub(crate) const DONE_CHALLENGE_ACTION: &str = "done-challenge";
 /// has passed. Its own wire action, never the nudge's: the journal row's `ref`
 /// is the reset epoch, the restart half of the one-wake-per-reset proof.
 pub(crate) const LIMIT_WAKE_ACTION: &str = "limit-wake";
+/// A checked turn to the orchestrator under a possibly stale limit row.
+pub const LIMIT_PROBE_ACTION: &str = "limit-probe";
+/// The same words identify the echo when the vendor refuses the turn.
+pub const LIMIT_PROBE_TEXT: &str = "ae checked this seat. An old usage limit line may still be on screen. Read the overview with ae brief and continue.";
 /// The watchdog's proof challenge for a `waiting-agent`/`blocked` declaration.
 /// A NEW wire action (not `done-challenge` reused): the two folds match
 /// challenges by action, and sharing one would let a wait challenge arm a done

@@ -535,6 +535,7 @@ pub(super) fn clear_limit(state: &mut PaneState) {
     state.limit_since = None;
     state.limit_start = None;
     state.limit_menu = false;
+    state.limit_after_probe = false;
     state.limit_unwritten = None;
     state.limit_reset = None;
     state.limit_wake_attempts = 0;
@@ -611,12 +612,63 @@ fn book_limit(
     next.idle_since_epoch = None;
     next.nudge_count = 0;
     book_limit_wake(&mut next, &mut effects, seen, knobs);
+    if seen.sweep.is_some()
+        && knobs.sweep.enabled()
+        && !matches!(effects.last(), Some(Effect::LimitWake { .. }))
+        && probe_due(&mut next, seen)
+    {
+        effects.push(Effect::LimitProbe);
+    }
     Accounting {
         next,
         effects,
         verdict: Verdict::Limit,
         moved: false,
     }
+}
+
+/// Give the reset wake the first awake hour after a reset. If the limit
+/// still holds the overview, probes can resume on a cycle without a wake.
+fn probe_due(next: &mut PaneState, seen: &Observation) -> bool {
+    const INTERVAL: u64 = 6 * 3600;
+    let awake = |at| seen.suspended.awake_secs(at, seen.now_epoch);
+    if !seen.capture_ok
+        || seen.harness.frame != HarnessState::Idle
+        || seen.harness.human_draft
+        || seen.human_prompt.is_some()
+        || seen.limit_menu
+        || seen.auto_continue
+        || seen.auto_in_flight.is_some()
+        || seen
+            .limit_notice
+            .as_deref()
+            .is_none_or(|cell| crate::watchdog::blocked::kind_of(cell).is_some())
+        || next
+            .limit_reset
+            .is_some_and(|reset| reset.at <= seen.now_epoch && awake(reset.at) < 3600)
+    {
+        return false;
+    }
+    next.probe_refusals.retain(|&at| awake(at) < INTERVAL);
+    if next.probe_refusals.len() >= 3 || next.probe_refusals.iter().any(|&at| awake(at) < 20 * 60) {
+        return false;
+    }
+    // The probe's own busy frame never shortens the six hours. A new
+    // start takes the short path only until its first observed turn.
+    let started = seen.start.as_ref().and(seen.limit_started);
+    if let Some(sent) = seen.limit_probed.max(next.probe_sent)
+        && started.is_none_or(|at| at <= sent)
+    {
+        return awake(sent) >= INTERVAL;
+    }
+    if let Some(at) = started
+        && next.probe_last_busy.is_none_or(|busy| busy < at)
+    {
+        return awake(at) >= 120;
+    }
+    next.limit_since
+        .max(next.probe_last_busy)
+        .is_some_and(|at| awake(at) >= 3600)
 }
 
 /// The grace a passed reset is given before its wake, for the vendor's clock.
@@ -1149,6 +1201,9 @@ fn account_ordinary(
     //    its cadence or budget. Only a clear read releases a held prompt.
     let sweeping = seen.sweep.is_some() && knobs.sweep.enabled();
     if sweeping {
+        if seen.harness.frame.is_busy() {
+            next.probe_last_busy = Some(seen.now_epoch);
+        }
         if seen.human_prompt.is_some() {
             book_human_prompt(prior, &mut next, &mut effects, (seen, trust), knobs);
         }

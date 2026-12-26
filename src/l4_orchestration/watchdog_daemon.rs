@@ -70,7 +70,7 @@ mod quota_carry;
 pub(crate) use crate::roster::in_lead_pair;
 use quota_carry::{
     GO_USAGE_FLYING, QuotaAction, QuotaCarry, QuotaDelivery, QuotaInputs, ask_receipt,
-    delivered_receipts, history_clock, history_same, limit_wake_in, live_model,
+    delivered_receipts, history_clock, history_same, limit_probe_in, limit_wake_in, live_model,
     quota_ask_candidates, quota_observation_due, quota_recipients, quota_samples_at,
     start_pass_due, throttle_quota_line,
 };
@@ -334,6 +334,12 @@ pub struct PaneState {
     /// the next capture fails or the pane has changed.
     pub limit_start: Option<String>,
     pub limit_menu: bool,
+    /// Like the menu, a refusal of this start's probe proves a fresh limit.
+    pub limit_after_probe: bool,
+    /// Probe clocks outlive a clear limit row, including a busy turn before it.
+    pub probe_last_busy: Option<i64>,
+    pub probe_sent: Option<i64>,
+    pub probe_refusals: Vec<i64>,
     /// The first sight's summary while its journal write is owed. Retry the
     /// row alone, keeping the latch and the notice already shown.
     pub limit_unwritten: Option<String>,
@@ -841,6 +847,11 @@ pub struct Observation {
     /// journal holds ([`limit_woke_journal`]): what a restarted daemon, with
     /// no carry, must not wake again.
     pub limit_woke_journal: Option<i64>,
+    /// Last delivered or unconfirmed probe, and the proven tool start's epoch.
+    pub limit_probed: Option<i64>,
+    pub limit_started: Option<i64>,
+    /// A menu may stand over the old limit row on the same screen.
+    pub limit_menu: bool,
     /// The tool's own resume is armed on this cycle's frame
     /// ([`crate::harness_state::auto_continue_armed`]); `false` on a failed
     /// capture, which the latch never reads as a cancel.
@@ -1132,6 +1143,8 @@ pub enum Effect {
     /// Deliver the ONE continuation turn a limited seat is owed once its
     /// known `reset` has passed, through the guarded send like a nudge.
     LimitWake { reset: i64 },
+    /// Ask the idle orchestrator to check the overview under a stale limit.
+    LimitProbe,
     /// Deliver one SWEEP prompt to the orchestrator: the changed overview,
     /// with a desk-stale line when one is due, or the standalone desk-stale
     /// tick when only that is due.
@@ -1178,6 +1191,7 @@ impl Effect {
                 | Self::WaitChallenge { .. }
                 | Self::TargetMoved { .. }
                 | Self::LimitWake { .. }
+                | Self::LimitProbe
                 | Self::SweepNudge
                 | Self::AnswerTrust { .. }
                 | Self::SelfReseatClaim
@@ -3327,6 +3341,9 @@ impl Cycle<'_> {
                 ),
                 limit_reset,
                 limit_woke_journal: limit_wake_in(&events, (self.session, &slot, agent), false),
+                limit_probed: None,
+                limit_started: None,
+                limit_menu: false,
                 auto_continue: armed_reading(capture_ok, &capture, tool),
                 capture_ok,
                 human_prompt: crate::watchdog::human_prompt_class(
@@ -3407,11 +3424,22 @@ impl Cycle<'_> {
             };
             // The quoted row can sit above a live menu on the same frame.
             let drawn = capture_ok && throttle == Some(Throttle::LimitReached);
-            let menu = drawn
+            seen.limit_menu = drawn
                 && crate::watchdog::menu_notice(&capture, agent_bin.as_deref().unwrap_or_default())
                     .is_some();
+            let mut answered = false;
             if drawn {
-                self.clear_moved_limit(carried, &seen, menu, &events, &slot, agent);
+                if seen.sweep.is_some() && self.knobs.sweep.enabled() {
+                    let seat = (self.session, slot.as_str(), agent);
+                    seen.limit_probed = limit_probe_in(&events, seat);
+                    answered = quota_carry::probe_history(&events, seat, carried, &mut seen)
+                        && crate::watchdog::limit_after_probe(
+                            &capture,
+                            agent_bin.as_deref().unwrap_or_default(),
+                        );
+                }
+                let confirmed = seen.limit_menu || answered;
+                self.clear_moved_limit(carried, &seen, confirmed, &events, &slot, agent);
                 // Forecast only at first sight, after accounting for a redraw.
                 if carried.limit_since.is_none() {
                     seen.auto_deadline = self
@@ -3465,7 +3493,8 @@ impl Cycle<'_> {
                     }
                 )
             }) {
-                booked.next.limit_menu = menu;
+                booked.next.limit_menu = seen.limit_menu;
+                booked.next.limit_after_probe = answered;
             }
             if seen.sweep.is_some()
                 && let Some(owed) = continuation.take()

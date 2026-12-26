@@ -414,6 +414,51 @@ pub(super) fn limit_wake_in(
         .find_map(|event| event.reference.as_deref()?.parse::<i64>().ok())
 }
 
+fn probes<'a>(
+    events: &'a [Event],
+    (session, slot, agent): (&'a str, &'a str, &'a str),
+) -> impl Iterator<Item = &'a Event> {
+    events.iter().rev().filter(move |event| {
+        event.action == crate::watchdog::LIMIT_PROBE_ACTION
+            && event.actor == ACTOR
+            && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
+    })
+}
+
+/// An unconfirmed paste may have reached the seat. A refused one never did.
+pub(super) fn limit_probe_in(events: &[Event], seat: (&str, &str, &str)) -> Option<i64> {
+    probes(events, seat)
+        .find(|event| event.outcome.as_deref() != Some("refused"))
+        .map(|event| event.ts.epoch())
+}
+
+/// Recover the retry window and the live start's age. Only a probe sent to
+/// this very start can make an otherwise identical limit row fresh.
+pub(super) fn probe_history(
+    events: &[Event],
+    seat: (&str, &str, &str),
+    carried: &mut PaneState,
+    seen: &mut super::Observation,
+) -> bool {
+    if carried.probe_refusals.is_empty() {
+        carried.probe_refusals = probes(events, seat)
+            .filter(|event| event.outcome.as_deref() == Some("refused"))
+            .take(3)
+            .map(|event| event.ts.epoch())
+            .collect();
+    }
+    let Some(start) = seen.start.as_deref() else {
+        return false;
+    };
+    seen.limit_started = events.iter().rev().find_map(|event| {
+        let record = crate::conversation::decode(event)?.ok()?;
+        (record.start_key == start).then_some(event.ts.epoch())
+    });
+    probes(events, seat)
+        .find(|event| event.outcome.as_deref() != Some("refused"))
+        .is_some_and(|event| event.reference.as_deref() == Some(start))
+}
+
 /// What one quota pass reads beside its own carry.
 pub(super) struct QuotaInputs<'a> {
     pub(super) panes: &'a [crate::tmux::WatchPane],
