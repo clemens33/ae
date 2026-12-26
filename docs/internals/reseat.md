@@ -534,17 +534,29 @@ not exist. `seatpack::minted_requests` drops a row failing
 Before section 1 the pack lists recent owner answers from the session's journal.
 `owner_answers` in `console/relay_verify.rs` checks console asks with the same
 lookup as `requests --verify`. It keeps the newest eight that read `owner ingress`,
-said strictly under seven days ago and not in the future. Each `<id> <time> <words>`
-row folds the words to one line, quotes an initial ae marker and cuts the words
-to 200 scalar values. The successor can read the complete text with
-`requests --verify <id>`. These filters only select the rows to display.
+said strictly under seven days ago and not in the future. Before acting on a
+listed order, the successor checks whether it is done or withdrawn. When two
+orders contradict each other, the newer order wins over the older one.
 An instruction outside the list still applies within its scope and conditions.
+
+Each entry starts with `<id> <time> <first line>`. The pack keeps line breaks
+and lists, folds whitespace on each line and quotes initial ae markers.
+It keeps up to 2,000 Unicode scalar values per order after this cleanup.
+The whole section fits in 8,000 characters, including the heading, note and
+blank line. The pack reserves each id, time and cut mark before it fills the
+section with the newest orders first. Each cut mark names the command
+`requests --verify <id>` with the actual id, even when no words fit.
+
 A readable store with no matching rows prints
 `owner answers: none`; one that cannot be read strictly, or a session without a usable
-`session_id`, prints `owner answers: unknown (<reason>)`, and `none` never stands for
-either. When the pack is still over its 24 KiB target after the closed requests and the memo
-bodies, `[clip 5/owner-answers]` takes the rows, before the hard cap and with identity and
-goal intact. The `none` and `unknown` lines are never clipped.
+`session_id`, prints `owner answers: unknown (<reason>)`. The `none` and
+`unknown` lines always stay.
+
+If the pack still exceeds its 24 KiB target after clipping closed requests
+and memo bodies, clip 5 fits the owner section into the remaining bytes.
+It reserves the same lookups and keeps the newest words first. Only if the
+section cannot hold all the lookups does `[clip 5/owner-answers]` replace it.
+Identity and goal stay intact at this step.
 
 A predecessor list is where a record is lost QUIETLY: `meta::prior_with` restarts
 from the new id alone when the row is damaged or over cap, so a row the 2->3

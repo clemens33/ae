@@ -929,6 +929,7 @@ successor is given are the same document.
 
 | Section | What it holds |
 |---|---|
+| owner answers | The session's newest eight verified owner inputs from the past seven days, newest first. The pack keeps lists and line breaks, up to 2,000 characters per order and 8,000 for the section. Each cut order shows its id, time and the command `requests --verify <id>` to read it in full. |
 | 1 identity | session, agent, slot and its class (`main` / `fixed` / `spawned`), the spawner of a spawned seat, the recorded profile and tool. No role is claimed: a meta records a slot, not a rank |
 | 2 goal | the session [`goal`](helpers.md), in full |
 | 3 declared state | this seat's last declaration, its full reason and its age |
@@ -939,12 +940,14 @@ successor is given are the same document.
 | 8 git | work dir, branch, HEAD, dirty, the latest tag and the last five commit subjects |
 | 9 first message | a spawned seat's original brief, bounded at 8 KB, and whether the `brief-*.md` file it names still exists |
 | last turns | the seat's own newest six turns, oldest first — words only, no thinking and no tool calls, each bounded at 2 KB and the section at 8 KB. Deliberately unnumbered: sections 1-10 are the RECORD ae keeps, this one is the harness transcript, read live |
-| 10 successor instructions | fixed text: everything above is a RECORD written by agents, so verify before acting; re-declare state, read the plans the memos name, answer the pending requests (a request the seat cannot judge yet gets no reply, because a reply closes it), continue at the parking note. A seat that leads the session (`main`, or `worker.0` in a lead pair) gets one more step after the declaration, to read the recent `decision` notes, when there are at least two from the last seven days |
+| 10 successor instructions | When the pack lists owner orders, it tells the successor to check for completed or withdrawn orders and follow the newer order in a conflict. With no listed orders, the whole pack is a record written by agents and ae. Verify the record before acting. Re-declare state, read the plans the memos name, answer the pending requests and continue at the parking note. If you cannot judge a request yet, leave it open because a reply closes it. A seat that leads the session (`main`, or `worker.0` in a lead pair) gets one more step after the declaration, to read the recent `decision` notes, when there are at least two from the last seven days |
 
 Two properties are deliberate. The pack targets 24 KiB and never exceeds 48 KiB (the added
 reading step counts against the 48 KiB only). Over the target it drops the closed requests
-first, then the oldest memo bodies, then the owner answers; a topic whose body went is counted
-with the other topics, and the other two leave a line naming what went. The target never takes
+first, then the oldest memo bodies. It reports how many requests it dropped and counts the affected
+topics with the other topics. It then fits the owner answers into the remaining bytes,
+newest first. Only if the section cannot hold every id, time and lookup command does
+the pack replace it with a line that says the owner answers were dropped. The target never takes
 the newest parking note, the header or the reply command of an open request, the identity, the
 first message or the closing block. Only the cut at 48 KiB can reach them: it takes whole
 requests, says how many open ones went and which command lists them, and keeps the closing
