@@ -24,6 +24,9 @@ mod muse_standing_tests;
 #[path = "watchdog/muse_task_tests.rs"]
 mod muse_task_tests;
 #[cfg(test)]
+#[path = "watchdog/probeecho_spec.rs"]
+mod probeecho_spec;
+#[cfg(test)]
 #[path = "watchdog/proof225_spec.rs"]
 mod proof225_spec;
 #[cfg(test)]

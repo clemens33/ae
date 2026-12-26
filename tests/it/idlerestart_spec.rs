@@ -4209,6 +4209,28 @@ fn old_limit() -> String {
     frame
 }
 
+/// The same screen after the probe met the limit again: its echo, and the same limit
+/// row below that.
+fn refused_probe() -> String {
+    let frame = old_limit();
+    let rows: Vec<&str> = frame.lines().collect();
+    let at = |start: &str| {
+        rows.iter()
+            .position(|row| row.starts_with(start))
+            .expect("SETUP: a captured row")
+    };
+    let (cell, done, rule) = (at("  ⎿"), at("✻ "), at("─"));
+    let echo = format!("\n❯ ⟦ae:msg from {ACTOR}⟧\n  {LIMIT_PROBE_TEXT}");
+    [
+        rows[..=done].join("\n"),
+        echo,
+        rows[cell..=done].join("\n"),
+        String::new(),
+        rows[rule..].join("\n"),
+    ]
+    .join("\n")
+}
+
 /// The tool records what is typed from now on.
 fn records_input(rig: &Rig) {
     fs::write(rig.root.join("typed"), "").expect("let the tool record its input");
@@ -4254,6 +4276,45 @@ fn an_old_limit_row_after_a_restart_gets_one_turn() {
     assert_eq!(rows(&rig, LIMIT_PROBE_ACTION).len(), 1, "one probe");
     assert_eq!(typed(&rig).matches(LIMIT_PROBE_TEXT).count(), 1, "one turn");
     tool_lives(&rig, 2, "a probe stops nothing");
+}
+
+/// The seat moved away from this limit, so the old row of the next start opens no
+/// move. The same row below the echo of the probe is a real refusal and opens one.
+#[test]
+fn a_probe_that_is_refused_opens_the_automatic_move() {
+    let (rig, _) = conversation("idle-probe-refused");
+    let limits = || rows(&rig, "limit");
+    let open = || {
+        let text = fs::read_to_string(journal(&rig)).expect("the journal");
+        let read: Vec<Event> = text
+            .lines()
+            .filter_map(|line| Event::parse_line(line).ok())
+            .collect();
+        ae::autoreseat::episode(&read, ROLE, "main", ROLE).is_some_and(|of| of.terminal.is_none())
+    };
+    stands_at(&rig, &old_limit(), 0);
+    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    let used = watch.stepper.step_until(|| !limits().is_empty());
+    assert!(used.is_some(), "SETUP: the row of the first limit");
+    drop(watch);
+    let moved = format!(r#","target":"{ROLE}","summary":"moved""#);
+    adds(&rig, 0, ACTOR, ae::autoreseat::DONE_ACTION, &moved);
+    assert!(!open(), "SETUP: the move ended that limit");
+    age_start(&rig, OLD);
+    let out = restart(&rig, &rig.tool.pane, "the next start");
+    assert_eq!(out.0, Some(0), "SETUP: the restart: {}", words(&out));
+    wait_for("the third start", || opened(&rig).len() == 3);
+    age_start(&rig, 180);
+
+    records_input(&rig);
+    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    let probe = probe_comes(&rig, &mut watch);
+    assert!(!open(), "the old row opens nothing: {:?}", limits());
+    draws(&rig, &refused_probe(), "(shift+tab to cycle)");
+    let used = watch.stepper.step_until(open);
+    assert!(used.is_some(), "the refusal opens it: {:?}", limits());
+    let fresh = limits().pop().expect("the row of the refusal");
+    assert_eq!(fresh.reference, probe.reference, "the limit of this start");
 }
 
 /// A person left text in the box: no key reaches it. The empty box gets the turn.
