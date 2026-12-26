@@ -29,13 +29,13 @@ my $started = time();
 my $above = "fake tui transcript";
 my $wire;
 my $frame_changed = '';
-if ($mode eq 'frame') {
+if ($mode eq 'frame' || $mode eq 'chipfold') {
     open($wire, '>>', "$out.wire") or die;
     binmode($wire, ':raw');
 }
 sub record_wire {
     my ($bytes) = @_;
-    return unless $mode eq 'frame';
+    return unless $mode eq 'frame' || $mode eq 'chipfold';
     syswrite($wire, $bytes);
     if ($frame_changed ne '') {
         open(my $history, '>>', "$control.transitions") or die;
@@ -178,6 +178,12 @@ while (1) {
         unlink("$control.drain") or die;
         draw('');
         system('tmux', 'wait-for', '-S', "$control.ack");
+    }
+    # `chipfold`: `.drain` is taken away once no input is left to read.
+    if ($mode eq 'chipfold' && -e "$control.drain") {
+        my $queued = '';
+        vec($queued, fileno(STDIN), 1) = 1;
+        unlink("$control.drain") or die if !(select($queued, undef, undef, 0.05) > 0);
     }
     if ($mode eq 'chipfold' && -e "$control.tidy") {
         $buf =~ s/^(\[Pasted Content \d+ chars\]).*\z/$1/s;

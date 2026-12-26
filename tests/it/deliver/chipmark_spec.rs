@@ -64,6 +64,34 @@ fn chip_uncontrol(rig: &Rig, name: &str) {
     std::fs::remove_file(rig.scratch.join(format!("control.{name}"))).expect("a control file");
 }
 
+/// Every byte the pane has been given so far, read once the TUI has no input
+/// left.
+fn chip_wire(rig: &Rig) -> Vec<u8> {
+    chip_control(rig, "drain");
+    let mark = rig.scratch.join("control.drain");
+    let drained = await_evidence(WITNESS_WAIT, || (!mark.exists()).then_some(()));
+    assert!(drained.is_some(), "the fake TUI never drained its input");
+    std::fs::read(rig.scratch.join("received.wire")).unwrap_or_default()
+}
+
+/// What a refused delivery leaves exactly as it was: the bytes the pane was
+/// given and the box it draws.
+fn chip_untouched(rig: &Rig) -> (Vec<u8>, String) {
+    (chip_wire(rig), chip_screen(rig))
+}
+
+/// Send into a held box, and require the refusal to give the pane no byte.
+fn assert_send_gives_the_pane_nothing(rig: &Rig, envs: &[(&str, &str)]) {
+    let before = chip_untouched(rig);
+    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], envs);
+    assert_refused_before_typing(rig, code, &stderr);
+    assert_eq!(
+        chip_untouched(rig),
+        before,
+        "the pane was typed into: {stderr}"
+    );
+}
+
 /// Run one watchdog turn that ae pastes and then cannot prove: no Enter, the
 /// chip stays in the box.
 fn leave_a_refused_chip(rig: &Rig, action: &str) {
@@ -133,8 +161,9 @@ fn chip_clear_box(rig: &Rig) {
 }
 
 /// A tmux that does one thing to ae's own calls, chosen by `CHIP_SHIM`:
-/// `draft` types a draft right before the paste is loaded, `cut` kills the
-/// sender right after its paste, `deny` refuses every write of the hold and
+/// `draft` types a draft right before the paste is loaded, `seal` makes the
+/// session directory read-only once a brief's flight mark is down, `cut` kills
+/// the sender right after its paste, `deny` refuses every write of the hold and
 /// `spy` records the hold as it stands at the paste.
 const CHIP_TMUX: &str = r#"#!/usr/bin/perl
 use strict;
@@ -154,6 +183,12 @@ if ($mode eq 'draft' && $word{'load-buffer'}) {
         close($screen);
         last if $drawn =~ /half a question/;
         select(undef, undef, undef, 0.025);
+    }
+}
+if ($mode eq 'seal' && open(my $record, '<', "$ENV{CHIP_SEAL}/brief-retry.main.rec")) {
+    # The flight mark is down: from here the record cannot be written back.
+    if (grep { $_ eq "phase=pasting\n" } <$record>) {
+        chmod(0500, $ENV{CHIP_SEAL}) == 1 or die;
     }
 }
 if ($mode eq 'deny' && $word{'@ae_refused_chip'} && ($word{'set-option'} || $word{'set'})) {
@@ -199,6 +234,7 @@ fn chip_shim(rig: &Rig, mode: &str) -> Vec<(String, String)> {
         ("CHIP_TMUX", real.display().to_string()),
         ("CHIP_PANE", rig.pane.clone()),
         ("CHIP_SPY", rig.scratch.join("spy").display().to_string()),
+        ("CHIP_SEAL", rig.dir.display().to_string()),
     ]
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
@@ -229,8 +265,7 @@ fn assert_no_later_delivery_drains_it(rig: &Rig) {
         vec![DEFER],
         vec![DEFER, ("_AE_EVENT_ACTION", "quota-advisory")],
     ] {
-        let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &envs);
-        assert_refused_before_typing(rig, code, &stderr);
+        assert_send_gives_the_pane_nothing(rig, &envs);
     }
 }
 
@@ -288,11 +323,26 @@ fn k1_an_interrupt_stops_the_turn_and_pastes_nothing_beside_a_refused_chip() {
         };
 
         // A bare stop is today's: the Escape, and nothing else.
+        let before = chip_wire(&rig).len();
         let (code, stderr) = rig.run(ae::cli::INTERRUPT, &["tui"], &[]);
         assert_eq!(code, Some(0), "{stderr}");
         assert_eq!((chip_escapes(&rig), rig.enter_count()), (1, 0), "{stderr}");
+        let stopped = chip_wire(&rig);
+        let stop = stopped[before..].to_vec();
+        assert!(
+            !stop.is_empty() && stop.iter().all(|byte| *byte == 0x1b),
+            "a bare stop: {stop:?}"
+        );
+        let screen = chip_screen(&rig);
 
         let (code, stderr) = rig.run(ae::cli::INTERRUPT, &["tui", "stop", "that"], &[]);
+        let after = chip_wire(&rig);
+        assert_eq!(
+            &after[stopped.len()..],
+            &stop[..],
+            "the stop, and no other byte: {stderr}"
+        );
+        assert_eq!(chip_screen(&rig), screen, "{stderr}");
         assert_eq!(
             chip_escapes(&rig),
             2,
@@ -377,8 +427,41 @@ fn k2_a_paste_cut_off_before_its_verdict_is_not_drained() {
         chip_screen(&rig).contains("[Pasted Content ").then_some(())
     });
     assert!(drawn.is_some(), "{}", chip_screen(&rig));
-    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
-    assert_refused_before_typing(&rig, code, &stderr);
+    assert_send_gives_the_pane_nothing(&rig, &[DEFER]);
+}
+
+/// Put a directory where the pane's send lock is taken, or take it away.
+fn chip_block_lock(rig: &Rig, blocked: bool) {
+    let locks = rig.dir.parent().expect("a state root").join(".locks");
+    let lock = locks.join(format!("send-lock-_{}", rig.pane.trim_start_matches('%')));
+    if blocked {
+        let _ = std::fs::remove_file(&lock);
+        std::fs::create_dir_all(&lock).expect("a directory in the lock's place");
+    } else {
+        std::fs::remove_dir(&lock).expect("the lock is free again");
+    }
+}
+
+/// The hold is written under the send lock: a delivery that does not get the
+/// lock neither marks a clean pane nor changes a hold that stands.
+#[test]
+fn k2_a_delivery_without_the_lock_writes_no_hold() {
+    let rig = chip_seat("cmnolock", "muse");
+    let envs = [DEFER, ("_AE_EVENT_ACTION", "sweep-nudge")];
+    chip_block_lock(&rig, true);
+    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", &chip_long_text()], &envs);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(chip_pastes(&rig), 0, "{stderr}");
+    assert_eq!(chip_hold(&rig), "", "a clean pane stays unmarked");
+
+    chip_block_lock(&rig, false);
+    leave_a_refused_chip(&rig, "sweep-nudge");
+    let held = chip_hold(&rig);
+    assert!(!held.is_empty(), "the hold is on the pane");
+    chip_block_lock(&rig, true);
+    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", &chip_long_text()], &envs);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(chip_hold(&rig), held, "a hold that stands is not rewritten");
 }
 
 /// Without the hold nothing may be pasted that could not be taken back.
@@ -408,7 +491,23 @@ fn k2_the_hold_ends_when_the_box_is_seen_empty() {
         received.ends_with("after the chip") && !received.contains(REFUSED),
         "{received}"
     );
+    assert_eq!(received.matches("after the chip").count(), 1, "{received}");
+    assert_eq!(rig.enter_count(), 1, "{received}");
     assert_eq!(chip_hold(&rig), "", "the hold has ended");
+}
+
+/// The typed `chip` went out once, and then the new message once.
+fn assert_drained_then_sent(rig: &Rig, chip: &str) {
+    let received = chip_read(rig, "received");
+    assert!(
+        received.starts_with(chip)
+            && received.ends_with("after the chip")
+            && !received.contains(REFUSED),
+        "{received}"
+    );
+    assert_eq!(received.matches(chip).count(), 1, "{received}");
+    assert_eq!(received.matches("after the chip").count(), 1, "{received}");
+    assert_eq!(rig.enter_count(), 2, "one drains, one sends: {received}");
 }
 
 /// The chip in the box as the harness draws it.
@@ -431,11 +530,7 @@ fn k2_the_hold_ends_with_a_chip_of_another_count() {
     chip_types(&rig, &["-l", other], |screen| screen.contains(other));
     let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
     assert_eq!(code, Some(0), "{stderr}");
-    let received = chip_read(&rig, "received");
-    assert!(
-        received.starts_with(other) && !received.contains(REFUSED),
-        "{received}"
-    );
+    assert_drained_then_sent(&rig, other);
     assert_eq!(chip_hold(&rig), "", "the hold has ended");
 }
 
@@ -467,15 +562,20 @@ fn k2_a_chip_of_the_same_count_stays_held_without_proof_of_a_new_start() {
     chip_clear_box(&rig);
     chip_types(&rig, &["-l", &same], |screen| screen.contains(&same));
 
-    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
-    assert_refused_before_typing(&rig, code, &stderr);
+    assert_send_gives_the_pane_nothing(&rig, &[DEFER]);
 
+    // The same process still draws this box: a new launch id beside the old
+    // start row proves no new start, and neither does a start row ae cannot read.
     let meta = std::fs::read_to_string(rig.dir.join("meta")).unwrap_or_default();
-    let unreadable = meta.replace("launched.main=main:", "launched.main=other:");
-    assert_ne!(unreadable, meta, "setup: the start row");
-    std::fs::write(rig.dir.join("meta"), unreadable).expect("the meta");
-    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
-    assert_refused_before_typing(&rig, code, &stderr);
+    for (from, to) in [
+        ("launch_id.main=tok-rig", "launch_id.main=tok-new"),
+        ("launched.main=main:", "launched.main=other:"),
+    ] {
+        let changed = meta.replace(from, to);
+        assert_ne!(changed, meta, "setup: {from}");
+        std::fs::write(rig.dir.join("meta"), changed).expect("the meta");
+        assert_send_gives_the_pane_nothing(&rig, &[DEFER]);
+    }
 }
 
 #[test]
@@ -503,7 +603,7 @@ fn k2_the_hold_ends_when_the_tool_starts_anew() {
 
     let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
     assert_eq!(code, Some(0), "{stderr}");
-    assert!(chip_read(&rig, "received").starts_with(&same), "{stderr}");
+    assert_drained_then_sent(&rig, &same);
     assert_eq!(chip_hold(&rig), "", "the hold has ended");
 }
 
@@ -529,8 +629,9 @@ impl Before {
     }
 }
 
-/// Run `action` into the refusal `before`, and return that refusal's line.
-fn refusal_line(tag: &str, action: &str, before: Before) -> String {
+/// Run `action` into the refusal `before`, and return that refusal's line and
+/// the whole diagnostic.
+fn refusal(tag: &str, action: &str, before: Before) -> (String, String) {
     let rig = Rig::new(tag, "claude", 0);
     let mut envs = vec![
         ("AE_SEND_DEFER_SEC".to_owned(), "1".to_owned()),
@@ -556,13 +657,14 @@ fn refusal_line(tag: &str, action: &str, before: Before) -> String {
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect();
     let (_, _, stderr) = rig.run_said(ae::cli::SEND, &["tui", "a short turn"], &envs);
-    assert_eq!(chip_pastes(&rig), 0, "nothing was pasted: {stderr}");
+    assert!(!chip_screen(&rig).contains("a short turn"), "{stderr}");
     assert_eq!(rig.enter_count(), 0, "{stderr}");
-    stderr
+    let line = stderr
         .lines()
         .find(|line| line.contains(before.line()))
         .unwrap_or_else(|| panic!("{before:?} for {action} is not the refusal: {stderr}"))
-        .to_owned()
+        .to_owned();
+    (line, stderr)
 }
 
 /// What a refusal ae repeats by itself says, on its line or with its owner's.
@@ -579,15 +681,38 @@ fn assert_says_ae_repeats(said: &str) {
     assert!(!chip_advises_a_resend(said), "{said}");
 }
 
+/// Whether any part of the diagnostic advises to send it again.
 fn chip_advises_a_resend(said: &str) -> bool {
-    said.to_lowercase()
-        .replace("not re-send", "")
-        .contains("re-send")
+    let mut lower = said.to_lowercase();
+    for negated in ["not re-send", "not send again", "not send it again"] {
+        lower = lower.replace(negated, "");
+    }
+    ["re-send", "resend", "send again", "send it again"]
+        .iter()
+        .any(|resend| lower.contains(resend))
 }
 
+/// Whether any part of the diagnostic claims that ae tries again.
 fn chip_claims_a_repeat(said: &str) -> bool {
-    let lower = said.to_lowercase();
-    lower.contains("by itself") || lower.contains("retry it itself")
+    let mut lower = said.to_lowercase();
+    for negated in [
+        "not be retried automatically",
+        "no automatic retry",
+        "nothing will retry",
+    ] {
+        lower = lower.replace(negated, "");
+    }
+    [
+        "by itself",
+        "retry it itself",
+        "will retry",
+        "will repeat",
+        "ae retries",
+        "ae repeats",
+        "automatic",
+    ]
+    .iter()
+    .any(|claim| lower.contains(claim))
 }
 
 /// K4: a watchdog notice whose turn the watchdog repeats.
@@ -599,7 +724,9 @@ fn k4_a_refusal_the_watchdog_repeats_says_so() {
         ("cmqgs", "sweep-nudge", Before::QuietGate),
         ("cmlrs", "sweep-nudge", Before::LastRead),
     ] {
-        assert_says_ae_repeats(&refusal_line(tag, action, before));
+        let (line, stderr) = refusal(tag, action, before);
+        assert_says_ae_repeats(&line);
+        assert!(!chip_advises_a_resend(&stderr), "{stderr}");
     }
 }
 
@@ -611,49 +738,93 @@ fn k4_a_refusal_nobody_repeats_still_says_to_send_again() {
         ("cmqgo", Before::QuietGate),
         ("cmlro", Before::LastRead),
     ] {
-        let line = refusal_line(tag, "send", before);
+        let (line, stderr) = refusal(tag, "send", before);
         assert!(line.ends_with("Re-send."), "{line}");
-        assert!(!chip_claims_a_repeat(&line), "{line}");
+        assert!(!chip_claims_a_repeat(&stderr), "{stderr}");
     }
     // No retry is armed for a limit probe, so none is claimed.
-    let line = refusal_line("cmlkp", "limit-probe", Before::Lock);
-    assert!(!chip_claims_a_repeat(&line), "{line}");
+    let (_, stderr) = refusal("cmlkp", "limit-probe", Before::Lock);
+    assert!(!chip_claims_a_repeat(&stderr), "{stderr}");
+}
+
+/// A seat with one armed brief record that has spent `attempts`.
+fn chip_brief_seat(tag: &str, attempts: u32) -> Rig {
+    let rig = Rig::new(tag, "claude", 0);
+    let created = ae::time::Timestamp::now().epoch() - 30;
+    let record = format!(
+        "brief-retry 1\nslot=main\nreference=spawn-main\npane={}\nlaunch_id=tok-rig\n\
+         actor=lead\nattempts={attempts}\ncreated={created}\nphase=armed\nbody\ndo the thing",
+        rig.pane
+    );
+    std::fs::write(ae::brief_retry::path(&rig.dir, "main"), record).expect("a record");
+    rig
+}
+
+/// Run the watchdog's delivery of that record with `extra` set.
+fn chip_retry_brief(rig: &Rig, extra: &[(String, String)]) -> String {
+    let mut envs = vec![("_AE_EVENT_ACTION", ae::brief_retry::RETRY_ACTION), DEFER];
+    envs.extend(
+        extra
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str())),
+    );
+    let (_, stderr) = rig.run(ae::cli::SEND, &["tui", ""], &envs);
+    assert!(!chip_screen(rig).contains("do the thing"), "{stderr}");
+    assert_eq!(rig.enter_count(), 0, "{stderr}");
+    stderr
 }
 
 /// The brief retry's own delivery: a first attempt goes back on record, so ae
 /// repeats it; the last one is given up, so no repeat is claimed.
 #[test]
 fn k4_a_brief_retry_claims_a_repeat_only_while_one_is_left() {
-    for (tag, attempts, repeats) in [("cmbr0", 0, true), ("cmbr1", 1, false)] {
-        let rig = Rig::new(tag, "claude", 0);
-        let created = ae::time::Timestamp::now().epoch() - 30;
-        let record = format!(
-            "brief-retry 1\nslot=main\nreference=spawn-main\npane={}\nlaunch_id=tok-rig\n\
-             actor=lead\nattempts={attempts}\ncreated={created}\nphase=armed\nbody\ndo the thing",
-            rig.pane
-        );
-        std::fs::write(ae::brief_retry::path(&rig.dir, "main"), record).expect("a record");
-        let locks = rig.dir.parent().expect("a state root").join(".locks");
-        let name = format!("send-lock-_{}", rig.pane.trim_start_matches('%'));
-        std::fs::create_dir_all(locks.join(name)).expect("a directory in the lock's place");
+    let rig = chip_brief_seat("cmbr0", 0);
+    chip_block_lock(&rig, true);
+    let stderr = chip_retry_brief(&rig, &[]);
+    assert!(stderr.contains(Before::Lock.line()), "{stderr}");
+    let Some(Ok(record)) = ae::brief_retry::read(&rig.dir, "main") else {
+        panic!("the record went back: {stderr}");
+    };
+    assert_eq!(
+        (record.phase, record.attempts),
+        (ae::brief_retry::Phase::Armed, 1),
+        "{stderr}"
+    );
+    // The refusal line comes before ae knows the record went back, so the
+    // advice may stand on the owner's line after it.
+    assert_says_ae_repeats(&stderr);
 
-        let (_, stderr) = rig.run(
-            ae::cli::SEND,
-            &["tui", ""],
-            &[("_AE_EVENT_ACTION", ae::brief_retry::RETRY_ACTION)],
-        );
-        assert!(stderr.contains(Before::Lock.line()), "{stderr}");
-        assert_eq!(
-            ae::brief_retry::path(&rig.dir, "main").exists(),
-            repeats,
-            "{stderr}"
-        );
-        // The refusal line comes before ae knows the record went back, so the
-        // advice may stand on the owner's line after it.
-        if repeats {
-            assert_says_ae_repeats(&stderr);
-        } else {
-            assert!(!chip_claims_a_repeat(&stderr), "{stderr}");
-        }
-    }
+    let rig = chip_brief_seat("cmbr1", 1);
+    chip_block_lock(&rig, true);
+    let stderr = chip_retry_brief(&rig, &[]);
+    assert!(stderr.contains(Before::Lock.line()), "{stderr}");
+    assert!(
+        ae::brief_retry::read(&rig.dir, "main").is_none(),
+        "{stderr}"
+    );
+    assert!(
+        rig.events().contains(ae::brief_retry::GAVE_UP_ACTION),
+        "the brief is given up in the open: {}",
+        rig.events()
+    );
+    assert!(!chip_claims_a_repeat(&stderr), "{stderr}");
+}
+
+/// The record cannot go back: the flight mark stands and nobody repeats it.
+#[test]
+fn k4_a_brief_retry_that_cannot_rearm_claims_no_repeat() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rig = chip_brief_seat("cmbrseal", 0);
+    // The body store must exist before the directory around it is sealed.
+    std::fs::create_dir_all(rig.dir.join("messages")).expect("the body store");
+    chip_block_lock(&rig, true);
+    let stderr = chip_retry_brief(&rig, &chip_shim(&rig, "seal"));
+    std::fs::set_permissions(&rig.dir, std::fs::Permissions::from_mode(0o700))
+        .expect("the directory opens again");
+    let Some(Ok(record)) = ae::brief_retry::read(&rig.dir, "main") else {
+        panic!("the flight mark stands: {stderr}");
+    };
+    assert!(stderr.contains(Before::Lock.line()), "{stderr}");
+    assert_eq!(record.phase, ae::brief_retry::Phase::Pasting, "{stderr}");
+    assert!(!chip_claims_a_repeat(&stderr), "{stderr}");
 }
