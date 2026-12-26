@@ -244,3 +244,49 @@ fn recorded(
         );
     }
 }
+
+/// What ae says after a text reached a pane whose agent is proven gone: a
+/// shell there may hold or have run it, a person looks at the pane, and no
+/// words advise the text again. A warning right before the verb is allowed.
+#[track_caller]
+pub(crate) fn assert_sends_a_person_to_the_pane(said: &str, diagnostic: &str) {
+    let said = said.to_ascii_lowercase();
+    assert!(
+        said.split(['.', '\n']).any(|sentence| {
+            let words: Vec<&str> = sentence
+                .split(|letter: char| !letter.is_ascii_alphabetic())
+                .collect();
+            words.contains(&"shell")
+                && ["may", "might", "could"]
+                    .iter()
+                    .any(|doubt| words.contains(doubt))
+                && words
+                    .iter()
+                    .any(|word| ["run", "ran"].contains(word) || word.starts_with("execut"))
+        }),
+        "a shell may hold or have run the text: {diagnostic}"
+    );
+    assert!(
+        ["look at the pane", "inspect the pane", "check the pane"]
+            .iter()
+            .any(|words| said.contains(words)),
+        "a person must look at the pane: {diagnostic}"
+    );
+    for clause in said.split(['.', ';', ':', ',', '\n', '—', '(', ')']) {
+        let retry = ["re-send", "resend"]
+            .iter()
+            .find_map(|word| clause.find(word))
+            .or_else(|| {
+                clause
+                    .find("again")
+                    .and_then(|at| clause[..at].rfind("send"))
+            });
+        let Some(at) = retry else { continue };
+        assert!(
+            ["do not", "don't", "never", "not to"]
+                .iter()
+                .any(|no| clause[..at].trim_end().ends_with(no)),
+            "advises the text again ({clause:?}): {diagnostic}"
+        );
+    }
+}

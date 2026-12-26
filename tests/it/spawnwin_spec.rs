@@ -213,6 +213,11 @@ if ($pane ne '' && flag('-t') eq $pane) {
         note('unreadable probe');
         exit 1;
     }
+    if ($cmd eq 'display-message' && $mode eq 'census'
+            && index($ARGV[-1], '#{pane_pid}') != -1
+            && index($ARGV[-1], '#{pane_current_command}') != -1) {
+        note('probe');
+    }
     if ($cmd eq 'capture-pane' && $mode eq 'linger'
             && read_file($trace) =~ /^enter$/m && read_file($trace) !~ /^shell$/m) {
         my $screen = capture(@ARGV);
@@ -248,6 +253,7 @@ enum Boundary {
     UnreadableEnter,
     RefusedEnter,
     RetryEnter,
+    Census,
 }
 
 impl Boundary {
@@ -261,6 +267,7 @@ impl Boundary {
             Self::UnreadableEnter => "unreadable-enter",
             Self::RefusedEnter => "refused-enter",
             Self::RetryEnter => "retry-enter",
+            Self::Census => "census",
         }
     }
 
@@ -271,9 +278,10 @@ impl Boundary {
             Self::Result => "load\npaste\nenter\nshell\n",
             Self::LingerEnter => "load\npaste\nenter\nlinger capture\nshell\n",
             Self::Live => "load\npaste\nenter\n",
-            Self::UnreadableEnter => "load\npaste\nunreadable probe\nenter\n",
+            Self::UnreadableEnter => "load\npaste\nunreadable probe\nenter\nunreadable probe\n",
             Self::RefusedEnter => "load\npaste\nenter\ntransport refused\n",
             Self::RetryEnter => "load\npaste\nenter\nretry capture\nshell\n",
+            Self::Census => "load\nprobe\npaste\nprobe\nenter\nprobe\n",
         }
     }
 }
@@ -808,7 +816,7 @@ fn spawnwin_interrupt_keeps_its_unproven_fallback() {
     interrupt_at_boundary("swintunknown", Boundary::UnreadableEnter, 0);
 }
 
-fn context_at_boundary(tag: &str, boundary: Boundary, expected: i32) {
+fn context_at_boundary(tag: &str, boundary: Boundary, expected: i32) -> (String, String) {
     let fixture = FaultRig::new(tag, false);
     let rig = &fixture.rig;
     fixture.start_live(tag);
@@ -849,6 +857,11 @@ fn context_at_boundary(tag: &str, boundary: Boundary, expected: i32) {
         "\"action\":\"session-notice-failed\""
     };
     assert!(added.contains(terminal), "{added}");
+    assert!(
+        expected == 0 || !added.contains("\"action\":\"session-notice\""),
+        "{added}"
+    );
+    (stdout, stderr)
 }
 
 #[test]
@@ -883,4 +896,218 @@ fn spawnwin_compaction_withholds_retry_enter_after_the_agent_exits() {
         "spawn::spawnwin_spec::spawnwin_compaction_withholds_retry_enter_after_the_agent_exits",
         "swcompactretry",
     );
+}
+
+/// The agent is proven gone after the last Enter: no stream calls the text
+/// delivered, and the refusal sends a person to the pane.
+fn assert_told_gone_after_enter(stdout: &str, stderr: &str, diagnostic: &str) {
+    assert!(!stdout.contains("outcome:"), "a receipt: {diagnostic}");
+    let said = format!("{stdout}{stderr}");
+    assert!(
+        !said.to_ascii_lowercase().contains("delivered"),
+        "{diagnostic}"
+    );
+    crate::support::assert_sends_a_person_to_the_pane(&said, diagnostic);
+}
+
+/// No row of `action` calls the text delivered. A failure record and an
+/// unconfirmed row are allowed.
+fn assert_no_delivered_row(added: &str, action: &str, diagnostic: &str) {
+    let kind = format!("\"action\":\"{action}\"");
+    for row in added.lines().filter(|row| row.contains(&kind)) {
+        assert!(row.contains("\"summary\":\"[unconfirmed] "), "{diagnostic}");
+    }
+}
+
+/// One ordinary send to a seat spawned by `tag`, under `boundary`.
+fn send_at_boundary(
+    tag: &str,
+    modelled: bool,
+    boundary: Boundary,
+    unproven: bool,
+) -> (Option<i32>, String, String, String) {
+    let fixture = FaultRig::new(tag, modelled);
+    let rig = &fixture.rig;
+    fixture.start_live(tag);
+    let before = rig.events();
+    let vars = fixture.env(boundary, unproven, "Check the delivery receipt.");
+    let (code, stdout, stderr) = rig.run_with_env(ae::cli::SEND, &[tag, TASK], &env_refs(&vars));
+    let trace = fixture.trace();
+    let added = rig
+        .events()
+        .strip_prefix(&before)
+        .expect("append-only send events")
+        .to_owned();
+    let diagnostic =
+        format!("trace: {trace:?}\nstdout: {stdout}\nstderr: {stderr}\nevents: {added}");
+    assert_eq!(trace, boundary.trace(), "{diagnostic}");
+    (code, stdout, stderr, added)
+}
+
+fn assert_a_send_dying_during_its_enter_refuses(tag: &str, modelled: bool) {
+    let (code, stdout, stderr, added) = send_at_boundary(tag, modelled, Boundary::Result, false);
+    let diagnostic = format!("stdout: {stdout}\nstderr: {stderr}\nevents: {added}");
+    assert_eq!(code, Some(1), "{diagnostic}");
+    assert_no_delivered_row(&added, "send", &diagnostic);
+    assert_told_gone_after_enter(&stdout, &stderr, &diagnostic);
+}
+
+#[test]
+fn spawnwin_a_send_dying_during_its_enter_is_not_delivered() {
+    assert_a_send_dying_during_its_enter_refuses("lrsend", false);
+}
+
+/// The dead pane's stale empty composer reads as a proved submit.
+#[test]
+fn spawnwin_a_modelled_send_dying_during_its_enter_is_not_delivered() {
+    assert_a_send_dying_during_its_enter_refuses("lrsendm", true);
+}
+
+/// A shell that no record names proves no death: today's answer stays.
+fn assert_an_unproven_shell_after_enter_keeps_the_answer(tag: &str, modelled: bool) {
+    let (code, stdout, stderr, added) = send_at_boundary(tag, modelled, Boundary::Result, true);
+    let diagnostic = format!("stdout: {stdout}\nstderr: {stderr}\nevents: {added}");
+    assert_eq!(code, Some(0), "{diagnostic}");
+    assert!(stdout.contains("outcome:"), "{diagnostic}");
+    assert!(added.contains("\"action\":\"send\""), "{diagnostic}");
+}
+
+#[test]
+fn spawnwin_a_send_keeps_its_answer_for_an_unproven_shell_after_enter() {
+    assert_an_unproven_shell_after_enter_keeps_the_answer("lrunk", false);
+}
+
+#[test]
+fn spawnwin_a_modelled_send_keeps_its_answer_for_an_unproven_shell_after_enter() {
+    assert_an_unproven_shell_after_enter_keeps_the_answer("lrunkm", true);
+}
+
+/// Under a restricted process table a hidden foreground reads `Obscured`
+/// although the record still names the tool: today's answer stays. The dead
+/// pane is the only one whose shell makes ae ask `ps` at all.
+#[cfg(target_os = "linux")]
+#[test]
+fn spawnwin_a_send_keeps_its_answer_for_a_hidden_shell_after_enter() {
+    let tag = "lrhidden";
+    let fixture = FaultRig::new(tag, false);
+    let rig = &fixture.rig;
+    fixture.start_live(tag);
+    let before = rig.events();
+    let boundary = Boundary::Result;
+    let vars = fixture.env(boundary, false, "Check the delivery receipt.");
+    let root = rig
+        .tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            &fixture.pane(),
+            "#{pane_pid}",
+        ])
+        .1
+        .trim()
+        .to_owned();
+    let asked = rig.scratch.join("foreground-asked");
+    let ps = rig.scratch.join("spawnwin-bin").join("ps");
+    let script = HIDING_PS
+        .replace(
+            "__REAL__",
+            &crate::autotrust_spec::real_ps().display().to_string(),
+        )
+        .replace("__ROOT__", &root)
+        .replace("__ASKED__", &asked.display().to_string());
+    fs::write(&ps, script).expect("ps fault shim");
+    fs::set_permissions(&ps, fs::Permissions::from_mode(0o755)).expect("executable shim");
+    crate::warm::script(&ps);
+    let (code, stdout, stderr) = rig.run_with_env(ae::cli::SEND, &[tag, TASK], &env_refs(&vars));
+    let trace = fixture.trace();
+    let added = rig
+        .events()
+        .strip_prefix(&before)
+        .expect("append-only send events")
+        .to_owned();
+    let diagnostic =
+        format!("trace: {trace:?}\nstdout: {stdout}\nstderr: {stderr}\nevents: {added}");
+    assert_eq!(trace, boundary.trace(), "{diagnostic}");
+    assert!(
+        asked.is_file(),
+        "the hidden foreground was read: {diagnostic}"
+    );
+    assert_eq!(code, Some(0), "{diagnostic}");
+    assert!(stdout.contains("outcome:"), "{diagnostic}");
+    assert!(added.contains("\"action\":\"send\""), "{diagnostic}");
+}
+
+/// A `ps` under which pid 1 is hidden and the pane root's terminal is held by
+/// a group the table does not list.
+#[cfg(target_os = "linux")]
+const HIDING_PS: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my ($real, $root, $asked) = ('__REAL__', '__ROOT__', '__ASKED__');
+my %flag;
+for my $at (0 .. $#ARGV - 1) {
+    $flag{$ARGV[$at]} = $ARGV[$at + 1] if $ARGV[$at] eq '-o' || $ARGV[$at] eq '-p';
+}
+if (($flag{'-p'} // '') eq $root && ($flag{'-o'} // '') eq 'pgid=,tpgid=,tty=') {
+    open(my $mark, '>', $asked) or die "asked: $!";
+    close($mark);
+    print "$root 999999999 pts/0\n";
+    exit 0;
+}
+exec { $real } $real, @ARGV if defined $flag{'-p'};
+open(my $ps, '-|', $real, @ARGV) or die "ps: $!";
+my @rows = <$ps>;
+close($ps);
+my $code = $? >> 8;
+print grep { !/\A\s*1\s/ } @rows;
+exit $code;
+"#;
+
+/// One pane read before the paste, one before the Enter, and one after it:
+/// the whole price of the last read, with no loop.
+fn assert_a_living_send_reads_the_pane_once_more(tag: &str, modelled: bool) {
+    let (code, stdout, stderr, _) = send_at_boundary(tag, modelled, Boundary::Census, false);
+    assert_eq!(code, Some(0), "{stdout}\n{stderr}");
+    assert!(stdout.contains("outcome:"), "{stdout}\n{stderr}");
+}
+
+#[test]
+fn spawnwin_a_living_send_reads_the_pane_once_after_its_enter() {
+    assert_a_living_send_reads_the_pane_once_more("lrone", false);
+}
+
+#[test]
+fn spawnwin_a_living_modelled_send_reads_the_pane_once_after_its_enter() {
+    assert_a_living_send_reads_the_pane_once_more("lronem", true);
+}
+
+#[test]
+fn spawnwin_an_interrupt_dying_during_its_enter_is_not_delivered() {
+    let tag = "lrint";
+    let fixture = FaultRig::new(tag, false);
+    let rig = &fixture.rig;
+    fixture.start_live(tag);
+    let before = rig.events();
+    let boundary = Boundary::Result;
+    let vars = fixture.env(boundary, false, "Check the delivery receipt.");
+    let (code, stdout, stderr) =
+        rig.run_with_env(ae::cli::INTERRUPT, &[tag, TASK], &env_refs(&vars));
+    let trace = fixture.trace();
+    let added = rig
+        .events()
+        .strip_prefix(&before)
+        .expect("append-only interrupt events")
+        .to_owned();
+    let diagnostic =
+        format!("trace: {trace:?}\nstdout: {stdout}\nstderr: {stderr}\nevents: {added}");
+    assert_eq!(trace, boundary.trace(), "{diagnostic}");
+    assert_eq!(code, Some(1), "{diagnostic}");
+    assert_no_delivered_row(&added, "interrupt", &diagnostic);
+    assert_told_gone_after_enter(&stdout, &stderr, &diagnostic);
+}
+
+#[test]
+fn spawnwin_a_context_notice_dying_during_its_enter_is_not_delivered() {
+    let (stdout, stderr) = context_at_boundary("lrctx", Boundary::Result, 1);
+    assert_told_gone_after_enter(&stdout, &stderr, &format!("{stdout}\n{stderr}"));
 }
