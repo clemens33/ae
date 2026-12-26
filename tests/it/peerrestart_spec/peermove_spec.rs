@@ -45,9 +45,14 @@ fn shows_limit(rig: &Rig) {
     );
 }
 
-/// An idle screen with the limit of an earlier turn: later turns have ended since.
+/// An idle screen with the limit of an earlier turn: a later turn has ended since. It
+/// is the last one of the capture alone, because ae reads a limit only near the box.
 fn shows_old_limit(rig: &Rig) {
-    let later: Vec<&str> = ENDED.lines().skip(3).collect();
+    let later: Vec<&str> = ENDED.lines().skip(13).collect();
+    assert!(
+        later[0].contains("Background command") && later[4].contains("Crunched"),
+        "SETUP: the last turn: {later:?}"
+    );
     let frame = format!("{LIMITED}\n\n{}", later.join("\n"));
     shows(rig, &frame, MODE_ROW);
     let drawn = screen(rig);
