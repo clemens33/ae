@@ -6466,7 +6466,10 @@ mod tests {
                 "{said}"
             );
             let words = said.to_lowercase();
-            assert_eq!(words.contains("match"), asks, "no answer fits it: {said}");
+            let unmatched = ["no answer can be matched", "cannot be matched", "cannot match"]
+                .iter()
+                .any(|gap| words.contains(gap));
+            assert_eq!(unmatched, asks, "no answer fits it: {said}");
             let warned = ["not ask", "not repeat", "not send it again"]
                 .iter()
                 .any(|advice| words.contains(advice));
