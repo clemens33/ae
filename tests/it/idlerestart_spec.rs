@@ -343,10 +343,19 @@ impl World {
         let reference = format!("{}:{}", step.word(), self.rows.len());
         self.basis.clone_from(&reference);
         if step == Step::Question {
+            // At a usage limit the question names the start and the reset, as ae writes it.
+            let limit = match &self.pane {
+                Some(Pane::Limit(reset)) => {
+                    let reset = reset
+                        .map_or_else(|| "unknown".to_owned(), |reset| reset.epoch().to_string());
+                    format!(r#","reason":"{}","outcome":"limit:{reset}""#, self.start())
+                }
+                _ => String::new(),
+            };
             self.add(
                 ACTOR,
                 QUESTION_ACTION,
-                &format!(r#","target":"orchestrator","ref":"{reference}""#),
+                &format!(r#","target":"orchestrator","ref":"{reference}"{limit}"#),
             );
             // A refusal names what kept the question out.
             let outcome = if self.delivers {
@@ -892,6 +901,36 @@ fn a_refusal_without_a_reason_restarts_only_a_seat_that_is_not_idle() {
             assert_eq!(first, None, "{pane:?}: it can be asked");
         }
     }
+}
+
+/// The question was refused at a limit and then at a draft. The same limit comes back
+/// and outlives its reset. It gets no second question, and that must not keep the seat
+/// from its restart after three silent hours.
+#[test]
+fn a_limit_that_returns_after_a_draft_does_not_hold_the_restart_for_ever() {
+    let limit = Pane::Limit(Some(at(150)));
+    let mut world = World::shows(limit.clone());
+    world.delivers = false;
+    world.life();
+    world.quiet(1);
+    world.owner_asks();
+    world.due_at(31, Step::Question, Cause::Silent);
+    world.quiet(20);
+
+    world.pane = Some(Pane::Draft);
+    let found = world.next(30);
+    let Some((_, Step::Question, cause)) = found else {
+        panic!("the draft is another obstacle: {found:?}");
+    };
+    world.carry_out(Step::Question, cause);
+
+    world.pane = Some(limit);
+    world.quiet(179 - world.minute);
+    let found = world.next(2);
+    assert!(
+        matches!(found, Some((180..=181, Step::Restart, Cause::Silent))),
+        "the reset passed in minute 150: {found:?}"
+    );
 }
 
 #[test]
