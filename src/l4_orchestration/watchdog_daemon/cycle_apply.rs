@@ -385,7 +385,7 @@ impl Cycle<'_> {
                 &events,
                 (on.slot, agent),
                 state.limit_start.as_deref(),
-                state.limit_menu || state.limit_after_probe,
+                state.limit_menu,
                 || crate::state::summary_for("limit", summary),
             );
             if !fresh && let Some(since) = self.recorded_limit(on, &events) {

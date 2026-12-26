@@ -330,12 +330,11 @@ pub struct PaneState {
     /// against. A clean read releases it. A completed move drops it even if
     /// the next account already shows a limit.
     pub limit_since: Option<i64>,
-    /// Keep a retry tied to the first sight's tool start and menu, even when
+    /// Keep a retry tied to the first sight's tool start and proof, even when
     /// the next capture fails or the pane has changed.
     pub limit_start: Option<String>,
+    /// This start proved its own limit with a menu or a limit row below the probe echo.
     pub limit_menu: bool,
-    /// Like the menu, a refusal of this start's probe proves a fresh limit.
-    pub limit_after_probe: bool,
     /// Probe clocks outlive a clear limit row, including a busy turn before it.
     pub probe_last_busy: Option<i64>,
     pub probe_sent: Option<i64>,
@@ -3493,8 +3492,7 @@ impl Cycle<'_> {
                     }
                 )
             }) {
-                booked.next.limit_menu = seen.limit_menu;
-                booked.next.limit_after_probe = answered;
+                booked.next.limit_menu = seen.limit_menu || answered;
             }
             if seen.sweep.is_some()
                 && let Some(owed) = continuation.take()

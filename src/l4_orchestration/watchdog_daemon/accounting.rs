@@ -535,7 +535,6 @@ pub(super) fn clear_limit(state: &mut PaneState) {
     state.limit_since = None;
     state.limit_start = None;
     state.limit_menu = false;
-    state.limit_after_probe = false;
     state.limit_unwritten = None;
     state.limit_reset = None;
     state.limit_wake_attempts = 0;
