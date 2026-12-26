@@ -14,7 +14,7 @@
 )]
 
 use super::app_writer_spec::Rig;
-use super::cli::{OwnedChild, ae};
+use super::cli::{OwnedChild, Runner, ae};
 use super::peerrestart_spec::{
     OLD, QUESTION, ROLE, SHELL, SHELL_ROW, TURN, age_files, age_start, arm, break_store, codex,
     conversation, conversation_of, facts, hold_lifecycle, journal, live, opened, plain, private,
@@ -2897,17 +2897,33 @@ fn watchdog(rig: &Rig, dir: &Path, on: bool) -> Watchdog {
 
 /// The watchdog whose every cycle is `awake` more seconds of an awake machine.
 fn watchdog_by(rig: &Rig, dir: &Path, on: bool, awake: &str) -> Watchdog {
+    watchdog_as(
+        private(ae(), rig, None),
+        rig,
+        dir,
+        (on, awake),
+        Stdio::null(),
+    )
+}
+
+/// The same daemon started by `cmd`, which says where it runs. Its errors go to `err`.
+fn watchdog_as(
+    mut cmd: Runner,
+    rig: &Rig,
+    dir: &Path,
+    (on, awake): (bool, &str),
+    err: Stdio,
+) -> Watchdog {
     // A killed daemon's waiter stays on its channel, so each has one of its own.
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let channel = format!("idle-step-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let mut cmd = private(ae(), rig, None);
     cmd.arg("_watchdog-run")
         .arg(dir)
         .args(["--interval", "1", "--idle-nudge-secs", "0"])
         .args(["--tg-supervise-secs", "0", "--step-channel", &channel])
         .args(["--awake-step-secs", awake])
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(err);
     if on {
         cmd.env_remove("AE_NO_AUTOSTART");
     }
@@ -4231,6 +4247,40 @@ fn refused_probe() -> String {
     .join("\n")
 }
 
+/// The orchestrator's own watchdog. As in real life it runs in the window `ae-monitor`
+/// of that session, because the seat takes a turn only from a caller in its own session.
+fn own_watchdog(rig: &Rig) -> Watchdog {
+    let list = ["list-panes", "-s", "-t", ROLE, "-F"];
+    let panes = rig.tmux(&[&list[..], &["#{window_name} #{pane_id}"]].concat());
+    let found = panes
+        .lines()
+        .find_map(|line| line.strip_prefix("ae-monitor "));
+    let pane = found.map_or_else(
+        || {
+            let window = [
+                "new-window",
+                "-d",
+                "-P",
+                "-F",
+                "#{pane_id}",
+                "-n",
+                "ae-monitor",
+            ];
+            let at = format!("={ROLE}:");
+            rig.tmux(&[&window[..], &["-t", &at, "exec sleep 600"]].concat())
+        },
+        ToOwned::to_owned,
+    );
+    let err = fs::File::options()
+        .create(true)
+        .append(true)
+        .open(rig.root.join("watch.err"))
+        .expect("the errors of the watchdog");
+    let cmd = private(ae(), rig, Some(pane.trim()));
+    let how = (false, FIVE_MINUTES);
+    watchdog_as(cmd, rig, &role_dir(rig), how, Stdio::from(err))
+}
+
 /// The tool records what is typed from now on.
 fn records_input(rig: &Rig) {
     fs::write(rig.root.join("typed"), "").expect("let the tool record its input");
@@ -4244,11 +4294,16 @@ fn typed(rig: &Rig) -> String {
 fn probe_comes(rig: &Rig, watch: &mut Watchdog) -> Event {
     let sent = || rows(rig, LIMIT_PROBE_ACTION).pop();
     let used = watch.stepper.step_until(|| sent().is_some());
-    assert!(used.is_some(), "a probe comes: {}", screen(rig));
-    wait_for("the typed turn", || typed(rig).ends_with('\r'));
-    let text = typed(rig);
-    assert!(text.contains(LIMIT_PROBE_TEXT), "what it says: {text}");
-    sent().expect("the row of the probe")
+    let said = || fs::read_to_string(rig.root.join("watch.err")).unwrap_or_default();
+    assert!(used.is_some(), "a probe comes: {}{}", screen(rig), said());
+    let row = sent().expect("the row of the probe");
+    assert_ne!(row.outcome.as_deref(), Some(REFUSED), "{row:?}: {}", said());
+    // The text itself has a line break, so only the last key ends the turn.
+    wait_for("the typed turn", || {
+        let text = typed(rig);
+        text.contains(LIMIT_PROBE_TEXT) && text.ends_with('\r')
+    });
+    row
 }
 
 /// A lead restarts the orchestrator, and the resumed conversation still shows its old
@@ -4258,12 +4313,12 @@ fn an_old_limit_row_after_a_restart_gets_one_turn() {
     let (rig, _) = conversation("idle-probe");
     stands_at(&rig, &old_limit(), 0);
     records_input(&rig);
-    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    let mut watch = own_watchdog(&rig);
     watch.stepper.step();
     assert_eq!(typed(&rig), "", "the start is too young");
     drop(watch);
     age_start(&rig, 150);
-    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    let mut watch = own_watchdog(&rig);
     let probe = probe_comes(&rig, &mut watch);
     assert_eq!(probe.actor, ACTOR);
     let start = probe.reference.as_deref().unwrap_or_default();
@@ -4293,7 +4348,7 @@ fn a_probe_that_is_refused_opens_the_automatic_move() {
         ae::autoreseat::episode(&read, ROLE, "main", ROLE).is_some_and(|of| of.terminal.is_none())
     };
     stands_at(&rig, &old_limit(), 0);
-    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    let mut watch = own_watchdog(&rig);
     let used = watch.stepper.step_until(|| !limits().is_empty());
     assert!(used.is_some(), "SETUP: the row of the first limit");
     drop(watch);
@@ -4307,7 +4362,7 @@ fn a_probe_that_is_refused_opens_the_automatic_move() {
     age_start(&rig, 180);
 
     records_input(&rig);
-    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    let mut watch = own_watchdog(&rig);
     let probe = probe_comes(&rig, &mut watch);
     // The probe was sent, and the screen did not change.
     watch.stepper.steps(2);
@@ -4341,7 +4396,7 @@ fn a_draft_under_an_old_limit_row_gets_no_key() {
         Occupancy::Idle,
         "SETUP: a box with text: {drawn}"
     );
-    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    let mut watch = own_watchdog(&rig);
     watch.stepper.steps(3);
     assert_eq!(typed(&rig), "", "no key");
     draws(&rig, &free, "(shift+tab to cycle)");
