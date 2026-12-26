@@ -2599,7 +2599,7 @@ fn a_dead_pane_that_still_shows_a_turn_needs_no_flag() {
         "CLAUDE_CONFIG_DIR={}",
         rig.root.join("claude-home").display()
     );
-    let line = format!("{0}/claude {0}/claude.pl --resume {id}", bin.display());
+    let line = format!("exec {0}/claude {0}/claude.pl --resume {id}", bin.display());
     let dir = row(&rig, "work_dir");
     rig.tmux(&[
         "respawn-pane",
