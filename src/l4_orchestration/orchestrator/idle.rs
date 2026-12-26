@@ -75,6 +75,8 @@ pub enum Pane {
     WorkingBackground(String),
     /// A proven usage limit and the reset time it names.
     Limit(Option<Timestamp>),
+    /// The limit blocks delivery, but the job still runs across its reset.
+    LimitWithBackground(Option<Timestamp>),
     /// The menu of Codex while its vendor makes a request wait. Its text is fixed
     /// and it closes by itself.
     CodexServiceWait,
@@ -582,7 +584,7 @@ impl Session {
     fn limit_key(&self) -> Option<String> {
         match self {
             Self::Live {
-                pane: Pane::Limit(reset),
+                pane: Pane::Limit(reset) | Pane::LimitWithBackground(reset),
                 ..
             } => Some(reset.map_or_else(
                 || "limit:unknown".to_owned(),
@@ -605,7 +607,7 @@ impl Session {
             Pane::Blocked => "blocked",
             Pane::Dead => "dead",
             Pane::CodexServiceWait => "service-wait",
-            Pane::Limit(_) => "limit",
+            Pane::Limit(_) | Pane::LimitWithBackground(_) => "limit",
             Pane::Unreadable => "unreadable",
         }
     }
@@ -695,6 +697,7 @@ impl Watch {
             Pane::Working(_)
                 | Pane::Untimed(_)
                 | Pane::WorkingBackground(_)
+                | Pane::LimitWithBackground(_)
                 | Pane::Background
                 | Pane::CodexServiceWait
         ) {
@@ -808,8 +811,8 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         return None;
     }
     let limited = match pane {
-        Pane::Limit(Some(at)) => *at > facts.now,
-        Pane::Limit(None) => {
+        Pane::Limit(Some(at)) | Pane::LimitWithBackground(Some(at)) => *at > facts.now,
+        Pane::Limit(None) | Pane::LimitWithBackground(None) => {
             history.limit_anchor(*created).seconds_until(facts.now) < UNKNOWN_RESET
         }
         _ => false,
@@ -1141,6 +1144,7 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
     };
     let screen = deliver::region::plain_text(&styled);
     let tool = ToolKind::from_binary_name(bin);
+    let background = harness_state::background_work(&screen, tool).is_some();
     if restart::standing_limit(&screen, bin) {
         let reset = match tool.refresh_reads() {
             RefreshReads::None => limit_reset(&screen, bin, created, 0),
@@ -1152,9 +1156,12 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
                     .and_then(|offset| limit_reset(&screen, bin, anchor, offset))
             }
         };
-        return Pane::Limit(reset);
+        return if background {
+            Pane::LimitWithBackground(reset)
+        } else {
+            Pane::Limit(reset)
+        };
     }
-    let background = harness_state::background_work(&screen, tool).is_some();
     if !background && watchdog::human_prompt_class(&screen, bin).is_some() {
         return Pane::Blocked;
     }
