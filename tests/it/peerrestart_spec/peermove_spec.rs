@@ -3,7 +3,7 @@
 //! stands on the orchestrator's screen now.
 //!
 //! The fixture is the one of the peer restart. The orchestrator runs on the profile
-//! `seat`; the profile `spare` is another model on the same login.
+//! `seat`; the profiles `spare` and `backup` are other models on the same login.
 
 use super::*;
 use ae::watchdog::{LimitStanding, limit_footer_idle, limit_notice, limit_standing};
@@ -24,7 +24,8 @@ const OWN_ONLY: &str = "reseat works on the caller's own session only";
 fn at_work(tag: &str) -> (Rig, String) {
     conversation_in(tag, "claude", |command| {
         format!(
-            "\"{command} --model claude-opus-5\"\nspare = \"{command} --model claude-sonnet-5\""
+            "\"{command} --model claude-opus-5\"\nspare = \"{command} --model claude-sonnet-5\"\n\
+             backup = \"{command} --model claude-haiku-5\""
         )
     })
 }
@@ -76,15 +77,11 @@ fn reseat(rig: &Rig, pane: &str, tail: &[&str]) -> Out {
     )
 }
 
-fn reseat_child(rig: &Rig, pane: &str) -> OwnedChild {
+fn reseat_child(rig: &Rig, pane: &str, to: &str) -> OwnedChild {
     let name = row(rig, "seat.main");
-    command(
-        rig,
-        Some(pane),
-        &["reseat", ROLE, &name, "--using", "spare"],
-    )
-    .spawn()
-    .expect("a lead")
+    command(rig, Some(pane), &["reseat", ROLE, &name, "--using", to])
+        .spawn()
+        .expect("a lead")
 }
 
 fn ended(child: OwnedChild) -> Out {
@@ -112,42 +109,52 @@ fn denied<'a>(out: &'a Out, why: &str) -> &'a str {
     &out.2
 }
 
-/// The refusal at a limit that does not stand: one line that names the limit and the
-/// command that is right then.
+/// The refusal at a limit that does not stand: one line and no other. It denies that
+/// a limit stands there now, and it names the command that is right then.
 fn no_standing_limit(out: &Out, why: &str) {
-    let text = denied(out, why);
+    let line = refused(out);
     assert!(
-        text.lines().any(|line| {
-            line.to_lowercase().contains("limit") && line.contains("ae orchestrator --restart")
-        }),
-        "{why}: one line with the limit and the restart: {text}"
+        has_word(&line.to_lowercase(), &["limit"])
+            && has_word(&line.to_lowercase(), &["no", "not", "none", "old"]),
+        "{why}: the line says that no limit stands: {line}"
+    );
+    assert!(
+        line.contains("ae orchestrator --restart"),
+        "{why}: the line names the restart: {line}"
     );
 }
 
-/// The journal and the last notice name who moved the orchestrator, the limit and
-/// the profile it runs on now.
-fn move_is_told(rig: &Rig, name: &str, to: &str, count: usize) {
-    let journaled: Vec<String> = fs::read_to_string(journal(rig))
+fn journal_lines(rig: &Rig) -> Vec<String> {
+    fs::read_to_string(journal(rig))
         .expect("the orchestrator's journal")
         .lines()
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+/// One row that the move added, and one new notice, each say who moved the
+/// orchestrator, that the reason was the limit, and where it runs now.
+fn move_is_told(rig: &Rig, (rows, notices_before): (usize, usize), name: &str, to: &str) {
+    let tells = |text: &str| {
+        let lower = text.to_lowercase();
+        names(rig, text, name)
+            && has_word(&lower, &["limit"])
+            && has_word(&lower, &[to])
+            && has_word(&lower, &["reseated", "moved"])
+    };
+    let added: Vec<Event> = journal_lines(rig)[rows..]
+        .iter()
         .map(|line| Event::parse_line(line).expect("a readable journal row"))
         .filter(|event| event.action != "chat")
-        .map(|event| format!("{event:?}"))
-        .filter(|text| names(rig, text, name))
         .collect();
-    for word in ["limit", to] {
-        assert!(
-            journaled.iter().any(|text| has_word(text, &[word])),
-            "a journal row with {name} and {word}: {journaled:#?}"
-        );
-    }
-    let told = notices(rig);
-    assert_eq!(told.len(), count, "one notice for each move: {told:?}");
-    let last = told.last().expect("a notice");
     assert!(
-        names(rig, last, name) && has_word(last, &["limit"]) && has_word(last, &[to]),
-        "the notice says who, why and where to: {last}"
+        added.iter().any(|event| tells(&format!("{event:?}"))),
+        "one new row with {name}, the limit and the move to {to}: {added:#?}"
     );
+    let told = notices(rig);
+    assert_eq!(told.len(), notices_before + 1, "one notice: {told:?}");
+    let last = told.last().expect("a notice");
+    assert!(tells(last), "the notice says who, why and where to: {last}");
 }
 
 /// Both seats of a lead pair may do it. The orchestrator moves in place and goes on
@@ -160,12 +167,13 @@ fn a_lead_and_a_colead_of_another_session_move_the_orchestrator_at_its_limit() {
     let start = live(&rig);
     let lead = rig.tool.pane.clone();
     for (count, (caller, name, to)) in
-        (1..).zip([(&lead, "lead", "spare"), (&second, "colead", "seat")])
+        (1..).zip([(&lead, "lead", "spare"), (&second, "colead", "backup")])
     {
         if count > 1 {
             shows_limit(&rig);
         }
         let old = tool_pid(&rig);
+        let before = (journal_lines(&rig).len(), notices(&rig).len());
         let out = reseat(&rig, caller, &["--using", to]);
         assert_eq!(out.0, Some(0), "{name} moves it: {}", words(&out));
         assert_eq!(
@@ -179,7 +187,7 @@ fn a_lead_and_a_colead_of_another_session_move_the_orchestrator_at_its_limit() {
         assert_eq!(row(&rig, "session_id"), role, "the same role session");
         assert_eq!(row(&rig, "main_pane"), pane, "the same pane");
         assert_eq!(live(&rig), start, "the session was not restarted");
-        move_is_told(&rig, name, to, count);
+        move_is_told(&rig, before, name, to);
     }
 }
 
@@ -298,7 +306,7 @@ fn a_target_whose_uuid_changed_under_the_lock_is_not_moved() {
     let (rig, _) = at_limit("move-uuid");
     let pid = tool_pid(&rig);
     let lock = hold_lifecycle(&rig);
-    let mut child = reseat_child(&rig, &rig.tool.pane);
+    let mut child = reseat_child(&rig, &rig.tool.pane, "spare");
     waits_at_the_lock(&rig, &mut child);
     let path = role_dir(&rig).join("meta");
     let meta = fs::read_to_string(&path).expect("role meta");
@@ -337,6 +345,34 @@ fn next_look(rig: &Rig, child: &mut OwnedChild) -> bool {
     }
 }
 
+/// Start the move to `to` and hold ae before its look number `look`. The answer is
+/// false when the stop came before that look, or when ae ended without it.
+fn held_at_look(rig: &Rig, to: &str, look: usize) -> (OwnedChild, bool) {
+    let pid = tool_pid(rig);
+    arm(rig, "hold-capture");
+    let mut child = reseat_child(rig, &rig.tool.pane, to);
+    let mut stands = next_look(rig, &mut child);
+    for _ in 1..look {
+        if stands {
+            arm(rig, "hold-capture");
+            let_look(rig);
+            stands = next_look(rig, &mut child);
+        }
+    }
+    (child, stands && signal("-0", &pid))
+}
+
+fn let_look(rig: &Rig) {
+    fs::remove_file(shim(rig).join("held-capture")).expect("let ae look");
+}
+
+/// Hold ae no more, wherever it stands.
+fn let_go(rig: &Rig) {
+    for point in ["hold-capture", "held-capture"] {
+        let _ = fs::remove_file(shim(rig).join(point));
+    }
+}
+
 /// The limit stands at first and is gone from one look of ae on. Whichever look that
 /// is, the last one before the stop shows no limit, so nothing is stopped. The test
 /// tries each look in turn until the stop comes before it.
@@ -344,43 +380,62 @@ fn next_look(rig: &Rig, child: &mut OwnedChild) -> bool {
 fn a_limit_that_is_gone_at_any_look_before_the_stop_moves_nothing() {
     let (rig, id) = at_work("move-looks");
     let pid = tool_pid(&rig);
-    let held = shim(&rig).join("held-capture");
     for look in 1..=10 {
         shows_limit(&rig);
+        let (child, stands) = held_at_look(&rig, "spare", look);
+        if !stands {
+            let_go(&rig);
+            let out = ended(child);
+            assert_eq!(out.0, Some(0), "the limit stood: {}", words(&out));
+            assert_eq!(tool_lives(&rig, 2, "moved"), format!("resume {id}"));
+            return;
+        }
+        shows_old_limit(&rig);
+        let_look(&rig);
+        let why = format!("no limit from look {look} on");
+        no_standing_limit(&ended(child), &why);
+        stays(&rig, &pid, &why);
+    }
+    panic!("SETUP: more than ten looks before a stop");
+}
+
+/// One single look shows no limit, and every other one shows it. ae must need two
+/// good readings, so at least two different looks refuse the move, the first of the
+/// two readings among them. A look that is no reading may let the move go on.
+#[test]
+fn each_of_two_readings_alone_refuses_the_move() {
+    let (rig, _) = at_work("move-readings");
+    let (mut on, mut to) = ("seat", "spare");
+    let (mut starts, mut refusals) = (1, 0);
+    for look in 1..=10 {
+        shows_limit(&rig);
+        let pid = tool_pid(&rig);
+        let (mut child, stands) = held_at_look(&rig, to, look);
+        if !stands {
+            let_go(&rig);
+            let out = ended(child);
+            assert_eq!(out.0, Some(0), "the limit stood: {}", words(&out));
+            assert!(refusals >= 2, "two readings decide, not {refusals}");
+            return;
+        }
+        shows_old_limit(&rig);
         arm(&rig, "hold-capture");
-        let mut child = reseat_child(&rig, &rig.tool.pane);
-        let mut stands = next_look(&rig, &mut child);
-        for _ in 1..look {
-            if stands {
-                arm(&rig, "hold-capture");
-                fs::remove_file(&held).expect("let ae look");
-                stands = next_look(&rig, &mut child);
-            }
+        let_look(&rig);
+        if next_look(&rig, &mut child) && signal("-0", &pid) {
+            shows_limit(&rig);
         }
-        if stands && signal("-0", &pid) {
-            shows_old_limit(&rig);
-            fs::remove_file(&held).expect("let ae look");
-            let why = format!("no limit from look {look} on");
-            no_standing_limit(&ended(child), &why);
-            stays(&rig, &pid, &why);
-            continue;
-        }
-        let _ = fs::remove_file(shim(&rig).join("hold-capture"));
-        let _ = fs::remove_file(&held);
+        let_go(&rig);
         let out = ended(child);
-        assert_eq!(
-            out.0,
-            Some(0),
-            "the limit stood to the stop: {}",
-            words(&out)
-        );
-        assert_eq!(tool_lives(&rig, 2, "moved"), format!("resume {id}"));
-        assert!(
-            look > 2,
-            "ae looks twice before a stop, not {} times",
-            look - 1
-        );
-        return;
+        if out.0 == Some(0) {
+            starts += 1;
+            std::mem::swap(&mut on, &mut to);
+        } else {
+            refusals += 1;
+            no_standing_limit(&out, &format!("no limit at look {look} alone"));
+            assert_eq!(tool_pid(&rig), pid, "look {look}: the same tool");
+        }
+        tool_lives(&rig, starts, &format!("look {look}"));
+        assert_eq!(row(&rig, "profile.main"), on, "look {look}");
     }
     panic!("SETUP: more than ten looks before a stop");
 }
@@ -446,6 +501,50 @@ fn a_profile_that_cannot_take_the_conversation_stops_nothing() {
     stays(&rig, &pid, "an unreadable store");
 }
 
+/// ae has recorded that the vendor refuses the account of the profile. The same command
+/// moves the seat as soon as that record is gone, so nothing else refused it.
+#[test]
+fn a_profile_at_a_limit_of_its_own_stops_nothing() {
+    const REASON: &str = "Fixture account at its weekly limit";
+    let (rig, id) = conversation_in("move-blocked", "claude", |command| {
+        let (tool, script) = command.rsplit_once(' ').expect("a script");
+        let (home, tool) = tool.split_once(' ').expect("a tool");
+        let home = home
+            .strip_prefix("CLAUDE_CONFIG_DIR=")
+            .expect("a home of the tool");
+        format!(
+            "\"cc {script} --model claude-opus-5\"\n\
+             spare = \"cc {script} --model claude-sonnet-5\"\n\n\
+             [clients]\ncc = {tool} config_home={home}"
+        )
+    });
+    shows_limit(&rig);
+    let pid = tool_pid(&rig);
+    let block = rig.root.join("vendorblock/client-cc.rec");
+    fs::create_dir_all(block.parent().expect("a directory")).expect("block directory");
+    let since = Timestamp::now().epoch();
+    fs::write(
+        &block,
+        format!(
+            "version=1\ntool=claude\nclient=cc\nsince={since}\nkind=account\n\
+             seat=lead\nreason={REASON}\n"
+        ),
+    )
+    .expect("the recorded limit");
+    let out = reseat(&rig, &rig.tool.pane, &["--using", "spare"]);
+    assert!(
+        denied(&out, "a limited profile").contains(REASON),
+        "the refusal names the limit of the profile: {}",
+        words(&out)
+    );
+    stays(&rig, &pid, "a limited profile");
+
+    fs::remove_file(&block).expect("the vendor lifts the limit");
+    let out = reseat(&rig, &rig.tool.pane, &["--using", "spare"]);
+    assert_eq!(out.0, Some(0), "without the limit: {}", words(&out));
+    assert_eq!(tool_lives(&rig, 2, "moved"), format!("resume {id}"));
+}
+
 /// Both leads have proven the limit and wait for the lock. The first one moves the
 /// seat, and the second one finds no limit there any more.
 #[test]
@@ -453,7 +552,8 @@ fn two_leads_at_once_give_one_move() {
     let (rig, id) = at_limit("move-race");
     let second = colead(&rig);
     let lock = hold_lifecycle(&rig);
-    let mut both = [rig.tool.pane.as_str(), second.as_str()].map(|pane| reseat_child(&rig, pane));
+    let mut both =
+        [rig.tool.pane.as_str(), second.as_str()].map(|pane| reseat_child(&rig, pane, "spare"));
     for child in &mut both {
         waits_at_the_lock(&rig, child);
     }
