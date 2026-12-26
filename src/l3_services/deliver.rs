@@ -1449,9 +1449,9 @@ const fn under_lock_refusal(liveness: PaneLiveness) -> Option<LivenessRefusal> {
 }
 
 /// What the LAST liveness read before a key refuses, per entry point. A spawn
-/// brief must be PROVEN alive; every other delivery keeps
+/// brief or a first turn must be PROVEN alive; every other delivery keeps
 /// [`pre_input_refusal`]'s policy.
-const fn late_refusal(shape: Shape, liveness: PaneLiveness) -> Option<LivenessRefusal> {
+pub(crate) const fn late_refusal(shape: Shape, liveness: PaneLiveness) -> Option<LivenessRefusal> {
     match shape {
         Shape::Launch => under_lock_refusal(liveness),
         Shape::Send | Shape::Interrupt | Shape::Context => pre_input_refusal(liveness),
@@ -1526,7 +1526,7 @@ pub(crate) fn gone(
     let (seen, advice) = match refusal {
         LivenessRefusal::Dead => (
             "target pane is a shell, not a running agent",
-            "retire the seat",
+            "inspect the pane before retiring the seat",
         ),
         LivenessRefusal::Unproven => (
             "the target pane could not be proven a live agent",
@@ -2934,7 +2934,7 @@ pub fn stage_and_paste(
 }
 
 /// Why [`stage_into_empty`] did not paste.
-enum NotStaged<Gone> {
+pub(crate) enum NotStaged<Gone> {
     /// A transport or composer refusal.
     Failure(StageFailure),
     /// `gone`, the last read before the paste, refused: nothing was pasted.
@@ -2954,7 +2954,7 @@ enum NotStaged<Gone> {
 ///
 /// As [`stage_and_paste`], plus [`StageFailure::Occupied`] and
 /// [`NotStaged::Gone`].
-fn stage_into_empty<Gone>(
+pub(crate) fn stage_into_empty<Gone>(
     server: &ServerId,
     (buffer, bytes): (&str, &[u8]),
     pane: &str,
@@ -3091,12 +3091,13 @@ fn submit(
             return Ok(Err(unconfirmed(true)));
         }
     }
+    let mut stage = Stage::Pasted;
     let mut result = press_staged(
         request,
         input,
         proves.then_some(payload),
         (body_file, framed),
-        (guard, gate),
+        (guard, gate, &mut stage),
         policy,
         err,
     )?;
@@ -3124,6 +3125,18 @@ fn submit(
         }
         result = Ok(flushed.unwrap_or(SubmitState::StillStaged));
     }
+    // The last Enter may have reached a shell, even when the box cleared.
+    // Only proven death changes an ordinary result. Launch has its own stricter check.
+    if stage == Stage::Entered
+        && !matches!(result, Err(Failure::Gone { .. } | Failure::Refused { .. }))
+        && request.shape != Shape::Launch
+        && let Some(refusal @ LivenessRefusal::Dead) = late_gone(request)
+    {
+        return Ok(Err(gone(request, refusal, Stage::Entered, body_file, err)?));
+    }
+    if matches!(result, Err(Failure::Unproved { .. })) {
+        unproved_line(request, diagnostic, stage, err)?;
+    }
     Ok(match result {
         Ok(SubmitState::Submitted) => Ok(DeliveryVerification::Verified),
         Ok(SubmitState::Unknown(reason)) => Ok(DeliveryVerification::Unverifiable(reason)),
@@ -3142,15 +3155,19 @@ fn submit(
     })
 }
 
-/// [`submit`]'s Enters: what the composer read after them, or the failure its
-/// line was written for. With `expected` given, the composer shows exactly that
+/// [`submit`]'s Enters. Report a lost payload only after the result check.
+/// With `expected` given, the composer shows exactly that
 /// payload right before every Enter ([`Proof`]).
 fn press_staged(
     request: &Request<'_>,
     input: TargetInput,
     expected: Option<&str>,
     (body_file, framed): (&str, &str),
-    (guard, gate): (Option<&crate::tracked::AddressGuard<'_>>, VoiceGate),
+    (guard, gate, last): (
+        Option<&crate::tracked::AddressGuard<'_>>,
+        VoiceGate,
+        &mut Stage,
+    ),
     policy: Policy,
     err: &mut impl Write,
 ) -> io::Result<Result<SubmitState, Failure>> {
@@ -3171,7 +3188,6 @@ fn press_staged(
     if let Some(proof) = &proof {
         proved = proof.wait(notice_budget(request.defer).min(PROOF_CAP));
         if proved.is_none() {
-            unproved_line(request, diagnostic, Stage::Pasted, err)?;
             return Ok(Err(unproved()));
         }
     }
@@ -3199,6 +3215,9 @@ fn press_staged(
         // Last of all: the frame proves the pane's text, not its agent, so the
         // agent's own process is read right before the key.
         dead.set(late_gone(request));
+        if dead.get().is_none() {
+            *last = Stage::Entered;
+        }
         dead.get().is_none()
     };
     let stage = match submit_staged_with(server, pane, (model, gate), policy, may_press) {
@@ -3221,10 +3240,7 @@ fn press_staged(
         (Some(seen @ (SubmitState::Submitted | SubmitState::Unknown(_))), Stage::Entered) => {
             return Ok(Ok(seen));
         }
-        (Some(_), _) => {
-            unproved_line(request, diagnostic, stage, err)?;
-            return Ok(Err(unproved()));
-        }
+        (Some(_), _) => return Ok(Err(unproved())),
         (None, _) => {}
     }
     if let Some(refusal) = dead.get() {
@@ -3403,7 +3419,7 @@ pub fn submit_staged_gated(
 /// no Enter delivered, a box that reads empty may only not have drawn the
 /// paste yet, so no read may call the turn submitted. Under
 /// [`Policy::QUEUED`] the reads after the one Enter press nothing.
-fn submit_staged_with(
+pub(crate) fn submit_staged_with(
     server: &ServerId,
     pane: &str,
     (model, gate): (InputModel, VoiceGate),

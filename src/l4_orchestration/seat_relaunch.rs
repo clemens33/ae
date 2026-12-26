@@ -78,8 +78,8 @@ pub(crate) fn identity_proven(foreground: &str, agent_bin: &str, walk: Descendan
 /// SUCCEEDED, and the word the line prints.
 ///
 /// `Unconfirmed` is `send`'s own wording and reads as exit 0: the turn was
-/// pasted and Enter pressed, and ae will not claim more than it proved. Only
-/// text that never landed fails the relaunch.
+/// pasted and Enter pressed. Losing proof of life fails the relaunch even
+/// after Enter, without inviting a duplicate.
 #[must_use]
 pub(crate) const fn turn_verdict(outcome: TurnOutcome) -> (bool, &'static str) {
     match outcome {
@@ -87,6 +87,7 @@ pub(crate) const fn turn_verdict(outcome: TurnOutcome) -> (bool, &'static str) {
         TurnOutcome::Unconfirmed => (true, "unconfirmed"),
         TurnOutcome::Undelivered => (false, "undelivered"),
         TurnOutcome::Blocked => (false, "blocked"),
+        TurnOutcome::Stopped => (false, "stopped"),
     }
 }
 
@@ -1303,11 +1304,7 @@ fn finish(
         return Ok(EXIT_FAILED);
     }
     let (ok, word) = turn.map_or((true, ""), turn_verdict);
-    let turn_note = if word.is_empty() {
-        String::new()
-    } else {
-        format!(", turn {word}")
-    };
+    let turn_note = turn.map_or_else(String::new, |_| format!(", turn {word}"));
     let copied = match &consent {
         Consent::Copied(note) => note.as_str(),
         Consent::Clear | Consent::Held(_) => "",
@@ -1318,7 +1315,11 @@ fn finish(
     );
     record(dir, actor, target, &line);
     if !ok {
-        writeln!(err, "Error: {line} — the turn never landed; re-send it.")?;
+        let advice = match turn {
+            Some(TurnOutcome::Stopped) => "inspect the pane",
+            _ => "the turn never landed; re-send it",
+        };
+        writeln!(err, "Error: {line} — {advice}.")?;
         return Ok(EXIT_FAILED);
     }
     writeln!(out, "{line}")?;

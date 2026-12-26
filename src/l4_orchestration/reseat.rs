@@ -4913,6 +4913,8 @@ fn finish(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<Ended> {
+    use crate::session_launch::TurnOutcome;
+
     let tool = proven.seat.tool;
     let launch = proven.seat.launch_id.as_str();
     let Some(copied) = consent(dir, target, tool, at, (&parsed.profile, launch), err)? else {
@@ -4959,7 +4961,7 @@ fn finish(
     // A CARRIED seat is handed none: it resumed the conversation itself, and a
     // pack recounting what it already remembers would be noise on its first
     // turn.
-    let seed_turn = match seed {
+    let seed_turn = match seed.filter(|_| launch_turn != Some(TurnOutcome::Stopped)) {
         Some(seed) => Some(crate::session_launch::deliver_launch_turn(
             dir,
             &target.server,
@@ -4972,6 +4974,10 @@ fn finish(
         )?),
         None => None,
     };
+    if seed.is_some() && seed_turn.is_none() {
+        let file = seed_file(dir, &target.agent);
+        writeln!(err, "ae: seed not sent. Check {}.", file.display())?;
+    }
     // Only a slot that reads `pending` NOW needs capturing: `_run`'s own
     // in-pane fallback may have cleared it after the move.
     let id_after = crate::lifecycle::meta_value(
@@ -5028,8 +5034,12 @@ fn finish(
     );
     record(dir, at, target, &line, Mentions::Conversation);
     if !launch_ok || !seed_ok {
-        let blocked =
-            [launch_turn, seed_turn].contains(&Some(crate::session_launch::TurnOutcome::Blocked));
+        let turns = [launch_turn, seed_turn];
+        if turns.contains(&Some(TurnOutcome::Stopped)) {
+            writeln!(err, "Error: {line} — inspect the pane.")?;
+            return Ok(Ended::Failed);
+        }
+        let blocked = turns.contains(&Some(TurnOutcome::Blocked));
         write!(
             err,
             "{}",

@@ -24,6 +24,7 @@ pub(crate) enum Hold {
     Waiting,
     Question(Box<HumanPrompt>),
     Failed(String),
+    Gone,
 }
 
 pub(crate) struct Turn<'a> {
@@ -111,7 +112,7 @@ impl<'a> Turn<'a> {
 
     /// The buffer load can take long enough for a question or draft to
     /// replace the empty box. Only the read AFTER it authorizes the paste.
-    fn paste(&mut self, dir: &Path, slot: &str) -> Result<(), Hold> {
+    fn paste(&mut self, dir: &Path, slot: &str, current: &impl Fn() -> bool) -> Result<(), Hold> {
         let proof = &self.proof;
         receipt::mark(dir, proof.pane).map_err(|why| {
             Hold::Failed(format!("the pane's paste mark cannot be replaced ({why})"))
@@ -124,6 +125,7 @@ impl<'a> Turn<'a> {
             (VoiceGate::OPEN, InputModel::Unmodelled, None),
             None,
             || match self.ready() {
+                _ if !current() => Some(Hold::Gone),
                 Ok(seen) => {
                     footer = seen;
                     None
@@ -182,18 +184,16 @@ impl<'a> Turn<'a> {
         &mut self,
         dir: &Path,
         slot: &str,
-        same_launch: impl FnOnce() -> bool,
+        same_launch: impl Fn() -> bool,
     ) -> Result<SubmitState, Hold> {
         self.ready()?;
         let _send = lock_target(dir, self.proof.pane, self.remaining())
             .ok_or_else(|| Hold::Failed("another delivery held the target lock".to_owned()))?;
         if !same_launch() {
-            return Err(Hold::Failed(
-                "the seat was replaced or is no longer live".to_owned(),
-            ));
+            return Err(Hold::Gone);
         }
         if self.stage == Stage::BeforeInput {
-            self.paste(dir, slot)?;
+            self.paste(dir, slot, &same_launch)?;
         } else {
             self.missing_footer |= !self.ready()?;
         }
@@ -205,7 +205,8 @@ impl<'a> Turn<'a> {
             Policy::DIRECT,
             |stage, _| {
                 stopped = match self.before_enter(stage) {
-                    Ok(None) => return true,
+                    Ok(None) if same_launch() => return true,
+                    Ok(None) => Err(Hold::Gone),
                     Ok(Some(verdict)) => Ok(verdict),
                     Err(hold) => Err(hold),
                 };
@@ -217,14 +218,17 @@ impl<'a> Turn<'a> {
         if submitted != Err(Stage::Pasted) {
             self.stage = Stage::Entered;
         }
-        let result = submitted.map_or_else(|_| stopped, Ok);
+        let mut result = submitted.map_or_else(|_| stopped, Ok);
         if let Ok(SubmitState::Unknown(_)) = result {
             // A question can also replace the box on the verification read.
             let frame =
                 transport::capture_screen(self.proof.server, self.proof.pane, Styling::Escapes);
             if let Err(hold @ Hold::Question(_)) = self.clear(frame.as_deref()) {
-                return Err(hold);
+                result = Err(hold);
             }
+        }
+        if !matches!(result, Err(Hold::Gone)) && !same_launch() {
+            return Err(Hold::Gone);
         }
         result
     }

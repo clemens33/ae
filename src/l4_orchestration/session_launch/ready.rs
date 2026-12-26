@@ -116,6 +116,8 @@ pub(crate) enum TurnOutcome {
     /// The turn never landed because the seat shows a prompt only the HUMAN
     /// may answer, named in the recorded failure; the text is preserved.
     Blocked,
+    /// The seat lost its proof of life. Inspect the pane before taking action.
+    Stopped,
 }
 
 /// What a launch turn does when its seat shows a prompt only the human may
@@ -238,8 +240,21 @@ fn recorded_launch(dir: &Path, slot: &str) -> Option<String> {
 }
 
 fn same_seat(dir: &Path, server: &ServerId, pane: &str, slot: &str, token: Option<&str>) -> bool {
-    recorded_launch(dir, slot).as_deref() == token
-        && deliver::observe_pane_liveness(server, dir, pane, slot) == deliver::PaneLiveness::Alive
+    if recorded_launch(dir, slot).as_deref() != token {
+        return false;
+    }
+    let live = deliver::observe_pane_liveness(server, dir, pane, slot);
+    deliver::late_refusal(deliver::Shape::Launch, live).is_none()
+}
+
+fn stopped(stage: deliver::Stage) -> (TurnOutcome, String) {
+    let risk = match stage {
+        deliver::Stage::BeforeInput => "",
+        _ => " A shell may hold or have run part of the text. Do not press Enter there.",
+    };
+    let clause = stage.clause();
+    let why = format!("cannot confirm the same live agent — {clause}.{risk} Inspect the pane.");
+    (TurnOutcome::Stopped, why)
 }
 
 /// The re-proof a launch turn makes under the pane's send lock: the seat still
@@ -276,43 +291,64 @@ fn turn_under_lock(
     (slot, token): (&str, Option<&str>),
     tool: ToolKind,
     prompt: &str,
-) -> Result<TurnOutcome, String> {
+) -> Result<TurnOutcome, (TurnOutcome, String)> {
+    use deliver::{NotStaged, Stage, StageFailure, SubmitState};
+
+    let failed = |why| (TurnOutcome::Undelivered, why);
     let gate = deliver::VoiceGate::of(dir, slot, Some(tool));
     deliver::receipt::mark(dir, pane).map_err(|why| {
-        format!("the pane's paste mark cannot be replaced ({why}); nothing was pasted")
+        failed(format!(
+            "the pane's paste mark cannot be replaced ({why}); nothing was pasted"
+        ))
     })?;
+    let current = || same_seat(dir, server, pane, slot, token);
     if !ready_under_lock(dir, (server, pane), (slot, token), (tool, gate)) {
-        return Err(
-            "the seat was replaced or left its ready input state before the paste; nothing was pasted"
-                .to_owned(),
-        );
+        if !current() {
+            return Err(stopped(Stage::BeforeInput));
+        }
+        return Err(failed(
+            "the seat is no longer ready. Nothing was pasted".to_owned(),
+        ));
     }
     // NO select-pane: `paste-buffer -t` writes to the NAMED pane, and
     // selecting mid-send routes the human's in-flight keystrokes into the
     // target — acute under lead-pair, where two agents share window 0.
-    let buffer = format!("ae-launch-{slot}");
-    match deliver::stage_and_paste(server, &buffer, prompt.as_bytes(), pane, gate) {
-        // A bare Enter is not a submit: a booting TUI swallows it, and for a
-        // seat resumed while its id is still `pending` this turn is the ONLY
-        // thing that will ever create a rollout to capture. So the press is
-        // PROVEN, and a turn left in the box falls through to the durable
-        // failure rather than passing as delivered.
-        Ok(()) => {
-            let model = tool.adapter().input.model;
-            match deliver::submit_staged_gated(server, pane, model, gate) {
-                deliver::SubmitState::Submitted => Ok(TurnOutcome::Submitted),
-                deliver::SubmitState::Unknown(_) => Ok(TurnOutcome::Unconfirmed),
-                deliver::SubmitState::StillStaged => Err(
-                    "submit UNCONFIRMED — the turn is staged unsent in the input box".to_owned(),
-                ),
-            }
-        }
-        Err(deliver::StageFailure::Held(state)) => Err(format!(
+    deliver::stage_into_empty(
+        server,
+        (&format!("ae-launch-{slot}"), prompt.as_bytes()),
+        pane,
+        (gate, crate::tool::InputModel::Unmodelled, None),
+        None,
+        || (!current()).then_some(()),
+    )
+    .map_err(|why| match why {
+        NotStaged::Gone(()) => stopped(Stage::BeforeInput),
+        NotStaged::Failure(StageFailure::Held(state)) => failed(format!(
             "{} — nothing was pasted",
             deliver::DeferHeld::of_voice(state).describe()
         )),
-        Err(failure) => Err(format!(
+        NotStaged::Failure(failure) => failed(format!(
             "submit UNCONFIRMED ({failure:?}) — it may be staged unsent"
+        )),
+    })?;
+    let mut held = false;
+    let result = deliver::submit_staged_with(
+        server,
+        pane,
+        (tool.input_model(), gate),
+        deliver::Policy::DIRECT,
+        |_, frame| {
+            held = gate.held_by(frame).is_some();
+            !held && current()
+        },
+    );
+    match result {
+        Err(stage) if !held || !current() => Err(stopped(stage)),
+        Ok(_) if !current() => Err(stopped(Stage::Entered)),
+        Ok(SubmitState::Submitted) => Ok(TurnOutcome::Submitted),
+        Ok(SubmitState::Unknown(_)) => Ok(TurnOutcome::Unconfirmed),
+        Ok(SubmitState::StillStaged) | Err(_) => Err(failed(
+            "submit UNCONFIRMED — the turn is staged unsent in the input box".to_owned(),
         )),
     }
 }
@@ -364,6 +400,7 @@ fn codex_turn(
             }
         };
         match result {
+            Err(Hold::Gone) => return Err(stopped(turn.stage)),
             Err(Hold::Question(asked)) => {
                 if last {
                     return failure(TurnOutcome::Blocked, blocked_reason(&asked));
@@ -439,16 +476,16 @@ pub(crate) fn deliver_launch_turn(
         match wait_ready(server, pane, (tool, gate), on_prompt, trusted) {
             // Take the send lock only after readiness, so the trust answer can
             // acquire it. Re-prove the seat under it and hold it through Enter.
-            Readiness::Ready => {
-                let why = match deliver::launch_lock(dir, pane) {
-                    None => "another delivery held the target lock; nothing was pasted".to_owned(),
-                    Some(_send) => match turn_under_lock(dir, target, seat, tool, prompt) {
-                        Ok(turn) => return Ok(turn),
-                        Err(reason) => reason,
-                    },
-                };
-                (TurnOutcome::Undelivered, why)
-            }
+            Readiness::Ready => match deliver::launch_lock(dir, pane) {
+                None => (
+                    TurnOutcome::Undelivered,
+                    "another delivery held the target lock; nothing was pasted".to_owned(),
+                ),
+                Some(_send) => match turn_under_lock(dir, target, seat, tool, prompt) {
+                    Ok(turn) => return Ok(turn),
+                    Err(report) => report,
+                },
+            },
             Readiness::Blocked(asked) => (TurnOutcome::Blocked, blocked_reason(&asked)),
             Readiness::NotReady => (
                 TurnOutcome::Undelivered,
