@@ -3308,10 +3308,7 @@ fn admit<'w>(
         )?;
         return Err(refused);
     };
-    let (slot, recorded) = (
-        seated.slot.clone(),
-        seated.profile.clone().unwrap_or_default(),
-    );
+    let recorded = seated.profile.clone().unwrap_or_default();
     // What the seat recorded BEFORE the move, for the two messages that must
     // say what a half-finished move left behind. A seat with no profile row is
     // legal input: the move is what gives it one, and an empty string never
@@ -3350,7 +3347,7 @@ fn admit<'w>(
     {
         writeln!(err, "{line}")?;
     }
-    let target = place(&dir, parsed, &caller, &slot, err)?;
+    let target = place(&dir, parsed, &caller, &seated.slot, err)?;
     let spelled = |profile: &str, client: Option<&str>| {
         client.map_or_else(|| profile.to_owned(), |label| format!("{profile}@{label}"))
     };
