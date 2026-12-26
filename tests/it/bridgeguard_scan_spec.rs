@@ -210,6 +210,58 @@ fn a_dead_main_pane_renews_no_stamp() {
 }
 
 #[test]
+fn a_tool_that_ended_in_its_open_shell_renews_no_stamp() {
+    // Ruling G2c: the pane is alive and readable, and the orchestrator is silent all the same.
+    // Wrong implementations caught: a stamp for every pane that is not dead for tmux, and a shell
+    // in the foreground taken for an ended tool while the tool still runs below it.
+    //
+    // The owner's half is `bridgeguard_spec`: a stamp that stands still while the bridge ticks on
+    // is told at awake minute ten (the case `same` of the test of stale stamps).
+    let seat = Seat::new("bg-shell");
+    let (script, end) = (seat.rig.path("tool.sh"), seat.rig.path("end"));
+    std::fs::write(
+        &script,
+        format!(
+            "echo '{FRAME}'\n'{}' --ignored fixture_sleeper >/dev/null 2>&1 &\ntool=$!\n\
+             while [ ! -e '{}' ]; do sleep 0.1; done\nkill \"$tool\"\nwait \"$tool\"\nexec sh\n",
+            seat.rig.path("claude").display(),
+            end.display()
+        ),
+    )
+    .expect("the private pane script");
+    let pane = &seat.rig.pane;
+    let command = format!("exec sh '{}'", script.display());
+    seat.rig.must(&["respawn-pane", "-k", "-t", pane, &command]);
+    let shell = seat.pane("#{pane_pid}").parse().expect("a pane pid");
+    let below = |wanted: crate::procs::Descendancy| {
+        crate::procs::descendancy(crate::procs::snapshot().as_deref(), shell, "claude") == wanted
+    };
+    seat.until("the tool below its shell", || {
+        below(crate::procs::Descendancy::Present)
+            && crate::transport::capture_pane(&seat.rig.server, pane)
+                .is_some_and(|text| text.contains(FRAME))
+    });
+    let mut carry = Carry::new();
+    seat.cycle(&mut carry, 0, || {});
+    assert_eq!(seat.stamp(), stamped("launch-1", 0), "the tool runs");
+
+    std::fs::write(&end, "").expect("the end mark");
+    seat.until("the bare shell", || {
+        below(crate::procs::Descendancy::Absent)
+            && crate::procs::command_is_shell(&seat.pane("#{pane_current_command}"))
+    });
+    assert_eq!(seat.pane("#{pane_dead}"), "0", "fixture: the pane is open");
+    for minute in 1..=10 {
+        seat.cycle(&mut carry, minute * 60, || {});
+        assert_eq!(
+            seat.stamp(),
+            stamped("launch-1", 0),
+            "cycle {minute} after the tool ended"
+        );
+    }
+}
+
+#[test]
 fn a_missing_main_pane_and_a_cycle_that_returns_early_renew_no_stamp() {
     let seat = Seat::new("bg-missing");
     let mut carry = Carry::new();
