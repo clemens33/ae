@@ -1,6 +1,6 @@
 //! Acceptance spec of slice wakeprobe: a usage limit row that stands at the
 //! orchestrator main never keeps it asleep. Oracle: the rulings Q1 to Q5 with
-//! Q1a, Q1b, Q2a and Q2b of the brief, never the present code.
+//! Q1a to Q1c, Q2a and Q2b of the brief, never the present code.
 //!
 //! After 60 awake minutes in which nothing ran, the seat gets one probe turn,
 //! then at most one in 6 awake hours. The journal says when the last turn that
@@ -301,6 +301,20 @@ fn not_free(due: i64) -> Vec<(&'static str, Observation)> {
             },
         ),
     ]
+}
+
+/// Q1c: Claude goes on by itself at the reset, and a probe could disturb that.
+/// Six hours of it bring none. Once a look shows it gone, the probe is due.
+#[test]
+fn an_armed_automatic_resume_gets_no_probe_while_it_stands() {
+    let mut seat = Seat::default();
+    seat.watch(T0, T0 + 7 * HOUR, |now| Observation {
+        auto_continue: true,
+        ..row(now)
+    });
+    assert!(seat.sent.is_empty(), "{:?}", seat.sent);
+    seat.watch(T0 + 7 * HOUR, T0 + 8 * HOUR + MINUTE, row);
+    assert_eq!(seat.sent.len(), 1, "{:?}", seat.sent);
 }
 
 /// Q1b: only an empty box, read in this cycle, takes a probe.
