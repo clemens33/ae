@@ -904,8 +904,8 @@ fn a_refusal_without_a_reason_restarts_only_a_seat_that_is_not_idle() {
 }
 
 /// The question was refused at a limit and then at a draft. The same limit comes back
-/// and outlives its reset. It gets no second question, and that must not keep the seat
-/// from its restart after three silent hours.
+/// and outlives its reset. The draft was the last obstacle, so ae tries the seat once
+/// more after the reset, only once, and restarts it after three silent hours.
 #[test]
 fn a_limit_that_returns_after_a_draft_does_not_hold_the_restart_for_ever() {
     let limit = Pane::Limit(Some(at(150)));
@@ -925,11 +925,17 @@ fn a_limit_that_returns_after_a_draft_does_not_hold_the_restart_for_ever() {
     world.carry_out(Step::Question, cause);
 
     world.pane = Some(limit);
+    world.quiet(149 - world.minute);
+    let found = world.next(6);
+    let Some((150..=155, Step::Question, cause)) = found else {
+        panic!("the reset passed in minute 150: {found:?}");
+    };
+    world.carry_out(Step::Question, cause);
     world.quiet(179 - world.minute);
     let found = world.next(2);
     assert!(
         matches!(found, Some((180..=181, Step::Restart, Cause::Silent))),
-        "the reset passed in minute 150: {found:?}"
+        "three silent hours: {found:?}"
     );
 }
 
