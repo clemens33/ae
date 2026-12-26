@@ -125,6 +125,8 @@ struct World {
     basis: String,
     /// The tool accepts a question.
     delivers: bool,
+    /// A refusal of the question says what the pane showed.
+    explains: bool,
     /// The main seat of the watching session accepts an alert.
     lead_takes: bool,
     /// The conversation that a restart resumes.
@@ -146,6 +148,7 @@ impl World {
             changing: false,
             basis: "-".to_owned(),
             delivers: true,
+            explains: true,
             lead_takes: true,
             conversation: "old".to_owned(),
             watch: Watch::default(),
@@ -348,8 +351,10 @@ impl World {
             // A refusal names what kept the question out.
             let outcome = if self.delivers {
                 format!(r#""{DELIVERED}""#)
-            } else {
+            } else if self.explains {
                 format!(r#""{REFUSED}","reason":"{}""#, self.obstacle())
+            } else {
+                format!(r#""{REFUSED}""#)
             };
             self.add(
                 ACTOR,
@@ -863,6 +868,30 @@ fn a_refused_question_starts_no_grace_and_ends_after_three_watched_hours() {
     };
     world.carry_out(Step::Question, cause);
     world.due_at(minute + 15, Step::Restart, Cause::Silent);
+}
+
+/// A refusal without a reason does not say what kept the question out. An idle box can
+/// take the next one, so only something else on the screen can be the obstacle.
+#[test]
+fn a_refusal_without_a_reason_restarts_only_a_seat_that_is_not_idle() {
+    for (pane, restarts) in [(Pane::Draft, true), (Pane::Idle, false)] {
+        let mut world = World::shows(pane.clone());
+        world.delivers = false;
+        world.explains = false;
+        world.life();
+        let steps = world.steps(200);
+        let asked = steps.iter().filter(|(_, step)| *step == Step::Question);
+        assert!(asked.count() >= 2, "{pane:?}: it is asked again: {steps:?}");
+        let first = steps.iter().find(|(_, step)| *step != Step::Question);
+        if restarts {
+            assert!(
+                matches!(first, Some((180..=181, Step::Restart))),
+                "{pane:?}: {first:?}"
+            );
+        } else {
+            assert_eq!(first, None, "{pane:?}: it can be asked");
+        }
+    }
 }
 
 #[test]
@@ -2030,6 +2059,20 @@ fn the_question_is_journaled_and_typed_to_the_main_seat() {
     let told = rows(&rig, QUESTION_RESULT_ACTION);
     assert_eq!(told.len(), 1, "one result: {}", words(&out));
     assert_eq!(told[0].outcome.as_deref(), Some(DELIVERED), "it was typed");
+    // Both rows name the exact session and pane that were asked.
+    let (uuid, pane) = (row(&rig, "session_id"), role_pane(&rig));
+    for event in [&asked[0], &told[0]] {
+        assert_eq!(
+            event.target_session_id.value(),
+            Some(uuid.as_str()),
+            "{event:?}"
+        );
+        assert_eq!(
+            event.target_pane.as_deref(),
+            Some(pane.as_str()),
+            "{event:?}"
+        );
+    }
     // The tool reads its input a moment later. The last key is Enter.
     wait_for("the typed turn", || {
         fs::read_to_string(&typed).is_ok_and(|text| text.ends_with('\r'))
