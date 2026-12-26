@@ -1101,3 +1101,159 @@ fn dialoganswer_real_scrolled_claude_drafts_prove_a_clipped_composer_in_plain_te
         assert_eq!(decide(&[], &sample, 3, true), Step::Hold, "{tag}");
     }
 }
+
+/// Claude Code's question whether to resume from the saved summary or in full,
+/// as drawn at each measured size, in two older clients, and after one Down key.
+/// The older 2.1.357 frame names another age than the others.
+const RESUME_QUESTION: &[(&str, &str)] = &[
+    (
+        "39x23",
+        include_str!(
+            "../../tests/fixtures/claude-resume-question/claude-resume-summary-2.1.358-39x23.txt"
+        ),
+    ),
+    (
+        "80x24",
+        include_str!(
+            "../../tests/fixtures/claude-resume-question/claude-resume-summary-2.1.358-80x24.txt"
+        ),
+    ),
+    (
+        "120x40",
+        include_str!(
+            "../../tests/fixtures/claude-resume-question/claude-resume-summary-2.1.358-120x40.txt"
+        ),
+    ),
+    (
+        "180x50",
+        include_str!(
+            "../../tests/fixtures/claude-resume-question/claude-resume-summary-2.1.358-180x50.txt"
+        ),
+    ),
+    (
+        "second option",
+        include_str!(
+            "../../tests/fixtures/claude-resume-question/claude-resume-summary-down-2.1.358-80x24.txt"
+        ),
+    ),
+    (
+        "2.1.352",
+        include_str!(
+            "../../tests/fixtures/claude-resume-question/claude-resume-summary-2.1.352-120x40.txt"
+        ),
+    ),
+    (
+        "2.1.357",
+        include_str!(
+            "../../tests/fixtures/claude-resume-question/claude-resume-summary-2.1.357-120x40.txt"
+        ),
+    ),
+];
+
+/// The frames that follow an answer: compacted, and the full conversation.
+const RESUME_ANSWERED: &[(&str, &str)] = &[
+    (
+        "entered",
+        include_str!(
+            "../../tests/fixtures/claude-resume-question/claude-resume-summary-entered-2.1.358-80x24.txt"
+        ),
+    ),
+    (
+        "full",
+        include_str!(
+            "../../tests/fixtures/claude-resume-question/claude-resume-summary-full-2.1.358-80x24.txt"
+        ),
+    ),
+];
+
+fn resume_question(screen: &str) -> Option<crate::watchdog::HumanPrompt> {
+    crate::watchdog::human_prompt_class(screen, "claude")
+}
+
+#[test]
+fn resumeask_the_question_is_named_with_the_way_out_and_never_answered() {
+    let mut questions = std::collections::BTreeSet::new();
+    for &(tag, screen) in RESUME_QUESTION {
+        let prompt = resume_question(screen).unwrap_or_else(|| panic!("{tag}: named\n{screen}"));
+        let told = format!(
+            "{} — {} — {}",
+            prompt.question,
+            prompt.keys,
+            prompt.startup_notice().unwrap_or_default()
+        );
+        assert!(
+            told.contains("resume question of Claude Code"),
+            "{tag}: {told}"
+        );
+        assert!(
+            told.contains("Esc keeps the full conversation"),
+            "{tag}: {told}"
+        );
+        assert!(prompt.trust.is_none(), "{tag}: no key follows a trust read");
+        assert!(!prompt.dismiss, "{tag}: no key closes it");
+        assert_eq!(
+            claude_reading(screen),
+            super::Reading::Dialog,
+            "{tag}: a known dialog is no unreadable screen"
+        );
+        questions.insert(prompt.question);
+    }
+    // Age, size and selection change while the same question stands. One
+    // question is one naming.
+    assert_eq!(questions.len(), 1, "{questions:?}");
+}
+
+#[test]
+fn resumeask_only_the_live_question_of_claude_is_named() {
+    let (_, frame) = RESUME_QUESTION[1];
+    assert!(resume_question(frame).is_some(), "SETUP: the frame is read");
+    for &(tag, answered) in RESUME_ANSWERED {
+        assert!(resume_question(answered).is_none(), "{tag}");
+        assert!(
+            resume_question(&format!("{frame}\n{answered}")).is_none(),
+            "{tag}: the question in history above the live composer"
+        );
+    }
+    let mut quoted = String::new();
+    for row in frame.lines() {
+        quoted.push_str("> ");
+        quoted.push_str(row);
+        quoted.push('\n');
+    }
+    let rule = "─".repeat(80);
+    assert_eq!(frame.matches(&rule).count(), 1, "SETUP: one full rule");
+    for (why, changed) in [
+        ("quoted", quoted),
+        ("short rule", frame.replace(&rule, &"─".repeat(12))),
+        (
+            "another title",
+            frame.replace("This session is 2d old and 250k tokens.", "Pick a mode."),
+        ),
+        (
+            "without the full session",
+            frame.replace("Resume full session as-is", "Start over"),
+        ),
+        (
+            "without the summary",
+            frame.replace("Resume from summary (instant, recommended)", "Start over"),
+        ),
+        (
+            "nothing selected",
+            frame.replace("  ❯ 1. Resume", "    1. Resume"),
+        ),
+        (
+            "another hint",
+            frame.replace("enter to confirm · esc to cancel", "enter to confirm"),
+        ),
+        ("rows below the hint", format!("{frame}\n⏺ Later output.\n")),
+    ] {
+        assert_ne!(changed, frame, "{why}: a changed specimen");
+        assert!(resume_question(&changed).is_none(), "{why}: {changed}");
+    }
+    for bin in ["codex", "agy", "muse", "opencode", "claude-other", ""] {
+        assert!(
+            crate::watchdog::human_prompt_class(frame, bin).is_none(),
+            "{bin}"
+        );
+    }
+}

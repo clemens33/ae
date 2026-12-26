@@ -1,0 +1,24 @@
+
+❯ Probe question one
+
+⏺ Stub reply.
+
+❯ Probe question two
+
+⏺ Stub reply.
+
+❯ Probe question three
+
+⏺ Stub reply.
+
+❯ Probe question four
+
+⏺ Stub reply.
+
+❯ /compact
+  ⎿  Compacted (ctrl+o to see full summary)
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents

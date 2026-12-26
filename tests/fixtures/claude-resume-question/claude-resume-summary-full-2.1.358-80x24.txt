@@ -1,0 +1,24 @@
+ ▝▝   ▝▝   /private/tmp/claude-resume-probe.0000/work
+
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+
+❯ Probe question one
+
+⏺ Stub reply.
+
+❯ Probe question two
+
+⏺ Stub reply.
+
+❯ Probe question three
+
+⏺ Stub reply.
+
+❯ Probe question four
+
+⏺ Stub reply.
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
