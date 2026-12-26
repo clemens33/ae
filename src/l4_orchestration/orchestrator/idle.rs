@@ -192,18 +192,6 @@ pub struct Due {
     pub frame: String,
 }
 
-impl Due {
-    /// The pane states must also match. Beyond the protection interval a
-    /// changing clock in a running turn cannot keep a silent seat alive.
-    fn agrees(&self, seen: &Self, elapsed: Duration) -> bool {
-        self.step == seen.step
-            && self.cause == seen.cause
-            && self.basis == seen.basis
-            && self.start == seen.start
-            && (self.frame == seen.frame || elapsed >= PROTECT)
-    }
-}
-
 /// The global `[workspace] auto_restart_orchestrator` ruling.
 #[must_use]
 pub fn policy(global: &Path) -> Policy {
@@ -715,7 +703,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
     };
     let silent_retry = refusal.is_some_and(|order| order.reason.as_deref() == Some("silent"));
     if fast || silent_retry || unanswered || (refused && same_obstacle && !protected) {
-        if limited || working.is_some_and(|age| age < PROTECT) {
+        if limited || working.is_some() {
             return None;
         }
         let repeated = fast
@@ -1256,8 +1244,7 @@ impl Leg<'_> {
         let facts = seat.facts(self.elapsed);
         let history = History::read(&facts);
         if (self.due.step != Step::Question && self.state != facts.session.state())
-            || decide(&facts, &mut self.before.clone())
-                .is_none_or(|due| !self.due.agrees(&due, self.elapsed))
+            || decide(&facts, &mut self.before.clone()).as_ref() != Some(&self.due)
             || (self.due.step == Step::Start && self.fresh != history.no_resume)
             || (self.due.step == Step::RestartNew
                 && self.replace != history.starts.lost.or_else(|| history.starts.repeated()))
@@ -1462,7 +1449,7 @@ fn carry_out<L: restart::Launcher>(
             .is_some_and(|count| count.parse::<usize>() != Ok(history.marks))
         || facts.session.state() == "unreadable"
         || (step != Step::Question && state != facts.session.state())
-        || !due.agrees(&history.due(&facts, step, cause), elapsed)
+        || due != history.due(&facts, step, cause)
         || (matches!(step, Step::Restart | Step::RestartNew) && elapsed < GRACE)
     {
         let why = "the orchestrator pane, start or recovery evidence changed";
