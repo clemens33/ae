@@ -4342,7 +4342,7 @@ fn an_old_limit_row_after_a_restart_gets_one_turn() {
     watch.stepper.steps(3);
     assert_eq!(rows(&rig, LIMIT_PROBE_ACTION).len(), 1, "one probe");
     assert_eq!(typed(&rig).matches(LIMIT_PROBE_TEXT).count(), 1, "one turn");
-    let told = told_of_the_box(&rig);
+    let told = told_by_the_watchdog(&rig);
     assert!(told.is_empty(), "a sent probe is no news: {told:?}");
     tool_lives(&rig, 2, "a probe stops nothing");
 }
@@ -4480,32 +4480,28 @@ fn a_turn_that_starts_before_the_paste_gets_no_probe() {
         "SETUP: a running turn above an empty box: {drawn}"
     );
     assert_eq!(typed(&rig), "", "no key reaches the running turn");
-    let told = told_of_the_box(&rig);
+    let told = told_by_the_watchdog(&rig);
     assert!(told.is_empty(), "nothing waits in the box: {told:?}");
     assert_eq!(row.outcome.as_deref(), Some(REFUSED), "{row:?}");
 }
 
-/// What the watchdog told the owner about a probe that it did not send.
-fn told_of_the_box(rig: &Rig) -> Vec<String> {
+/// All that the watchdog told the owner. Under an old limit row, without a question or
+/// a login error, only a probe that stays in the box is worth a word.
+fn told_by_the_watchdog(rig: &Rig) -> Vec<String> {
     let mut told = rows(rig, "chat");
     told.retain(|row| row.actor == ACTOR);
-    let mut told: Vec<String> = told.iter().map(|row| summary(row).to_owned()).collect();
-    told.retain(|text| {
-        let text = text.to_lowercase();
-        ["unconfirmed", "submit", "not sent", "box", "composer"]
-            .iter()
-            .any(|word| text.contains(word))
-    });
-    told
+    told.iter().map(|row| summary(row).to_owned()).collect()
 }
+
+/// What a person types right behind the paste of the probe.
+const BEHIND: &str = " and one more thing";
 
 /// A person types right behind the paste of the probe, and both stay in the box.
 fn types_behind_the_probe(tag: &str) -> (Rig, Watchdog, Event) {
     let (rig, _) = conversation(tag);
     stands_at(&rig, &old_limit(), 150);
     records_input(&rig);
-    let words = " and one more thing";
-    fs::write(rig.root.join("joins"), words).expect("what a person types");
+    fs::write(rig.root.join("joins"), BEHIND).expect("what a person types");
 
     let mut watch = own_watchdog(&rig);
     let row = probe_is_tried(&rig, &mut watch);
@@ -4524,7 +4520,7 @@ fn types_behind_the_probe(tag: &str) -> (Rig, Watchdog, Event) {
         "no key after the paste: {input:?}"
     );
     assert!(
-        drawn.contains(&format!("{LIMIT_PROBE_TEXT}{words}")),
+        drawn.contains(&format!("{LIMIT_PROBE_TEXT}{BEHIND}")),
         "both stay in the box: {drawn}"
     );
     (rig, watch, row)
@@ -4550,7 +4546,7 @@ fn text_typed_behind_the_probe_is_never_sent_with_it() {
 #[test]
 fn a_probe_that_stays_in_the_box_is_told_to_the_owner_once() {
     let (rig, mut watch, _) = types_behind_the_probe("idle-probe-told");
-    let told = told_of_the_box(&rig);
+    let (told, input) = (told_by_the_watchdog(&rig), typed(&rig));
     let [notice] = told.as_slice() else {
         panic!("one notice: {told:?}");
     };
@@ -4568,10 +4564,11 @@ fn a_probe_that_stays_in_the_box_is_told_to_the_owner_once() {
     watch.stepper.steps(3);
     drop(watch);
     own_watchdog(&rig).stepper.steps(2);
-    assert_eq!(told_of_the_box(&rig), told, "told once");
+    assert_eq!(told_by_the_watchdog(&rig), told, "told once");
+    assert_eq!(typed(&rig), input, "no further paste or key");
     let drawn = screen(&rig);
     assert!(
-        drawn.contains(LIMIT_PROBE_TEXT) && typed(&rig).ends_with("\u{1b}[201~"),
-        "it still waits in the box: {drawn}"
+        drawn.contains(&format!("{LIMIT_PROBE_TEXT}{BEHIND}")),
+        "both still wait in the box: {drawn}"
     );
 }
