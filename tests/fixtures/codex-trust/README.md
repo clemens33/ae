@@ -38,6 +38,7 @@ The block is the 0.167.0 one except for its LAST row, which is now
 `enter continue · esc back · ⌃c quit`.
 
 One more difference is not in these frames: 0.180.0 draws its composer first, at
-about 0.6 s, and replaces it with this question at about 6 s. Text typed and
-entered before that is not submitted. Once the question is answered, the text
-stands in the composer as a draft.
+about 0.5 s, and replaces it with this question 0.1 to 6 s later. A message
+pasted and entered before that is held (`Waiting for startup`), and codex sends
+it itself once the question is answered. A paste that lands on the question is
+lost, and an Enter on the question accepts it.
