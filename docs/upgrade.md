@@ -6,9 +6,15 @@ not only a binary swap, and the reasoning behind that is here rather than in
 
 ## Automatic orchestrator recovery
 
-By default, the watchdog of another session can now restart a silent or
-stuck orchestrator and start one that crashed. A restart can interrupt
-work and discard unsent text. To disable [automatic recovery](reference/commands.md#automatic-orchestrator-recovery),
+By default, the watchdog of another session can restart a silent or
+stuck orchestrator and start one that crashed. A restart discards unsent
+text. A changing turn, visible background work or a Codex service wait
+keeps the session running. After three observed awake hours of continuous
+work without an entry from the orchestrator, ae asks one watching lead
+to check the window. Only a turn with its own elapsed counter and an
+unchanged frame for 15 awake minutes can count as frozen.
+
+To disable [automatic recovery](reference/commands.md#automatic-orchestrator-recovery),
 set `auto_restart_orchestrator = off` under `[workspace]` in the global config.
 
 ## Automatic moves after an upgrade

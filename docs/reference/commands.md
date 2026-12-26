@@ -1216,10 +1216,11 @@ delivery. If ae cannot confirm delivery, it retries. If delivery keeps
 failing for the same reason, ae waits for 180 observed awake minutes of
 silence before a restart. When the obstacle clears, ae asks again.
 
-If silence continues, ae restarts the whole session and tries to resume
+If silence continues and the seat shows no ongoing work, ae restarts
+the whole session and tries to resume
 the recorded conversation. Recovery starts the orchestrator's own watchdog
-even if the session normally starts without one. **This ends any running
-turn and discards an unsent draft.** If the seat remains silent for
+even if the session normally starts without one. **A restart discards
+an unsent draft.** If the seat remains silent for
 another ten minutes, ae asks again. Silence alone does not make ae
 abandon a conversation.
 
@@ -1244,19 +1245,31 @@ its next occurrence after the latest of the seat start, the last sign of
 life and the oldest unanswered request. If ae cannot read the reset time,
 the hold ends five hours after that same point.
 
-A running turn whose display changes protects the seat for up to 180
-observed awake minutes, even with a queued message or draft. Visible
-background work and the Codex service wait get the same protection
-even beside a frozen turn. Each watchdog starts the clock at
-zero and resets it at every start, pane change or sign of life.
+The watchdog still asks the health question during work. It never stops
+a changing turn, visible background work or a Codex service wait.
+A turn can count as frozen only if its own status row shows a live
+elapsed counter and the whole frame stays unchanged for 15 observed
+awake minutes. A duration from a completed turn does not count.
+The usual question grace or blocked-start rule must also hold.
+
+After three awake hours of continuous work without an entry from the
+orchestrator, ae alerts the main seat of one watching session. The lead
+checks the orchestrator window. If the work makes no progress, the lead
+can run `ae orchestrator --restart --reason '<why>' --interrupt`.
+Each watchdog measures work from its first sight of it. A look without
+work, a new start, a pane change or a sign of life resets that clock.
+The orchestrator journal reserves one alert for all watchers for three
+hours. A refused delivery allows another attempt. A missing result
+keeps the reservation because the lead may already have the message.
+
 An idle draft follows the normal question path. A numbered choice such as
 `❯ 1. Resume` counts as a dialog even when a draft starts that way.
 After two automatic restarts, ae restarts a running session at most once
 every three hours until the main seat writes again or someone starts it manually.
 
 Before a stop, ae checks the session, journal and pane again. A new
-turn or a change in background activity cancels the stop. During the
-first 180 awake minutes, a change to a frozen turn also cancels it.
+turn, visible background work or any change to a frozen frame cancels
+the stop, however long the silence lasted.
 An unreadable pane resets the wait. After 30 awake minutes the watchdog
 records the problem.
 A missing or damaged journal, no matching session start or a timestamp

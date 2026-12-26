@@ -66,8 +66,10 @@ pub enum Pane {
     Background,
     /// The screen or the observation of running work failed.
     Unreadable,
-    /// Proven working, with a digest of the visible frame.
+    /// A running turn with a visible elapsed counter and the frame digest.
     Working(String),
+    /// A running turn whose frame has no proven elapsed counter.
+    Untimed(String),
     /// A turn and a visible background job. A still frame cannot prove
     /// that the job has stopped.
     WorkingBackground(String),
@@ -148,7 +150,7 @@ pub struct Watch {
     unreadable: Option<Duration>,
     refused: Option<(String, Duration)>,
     absence: Option<String>,
-    frame: Option<String>,
+    frame: Option<(String, Duration)>,
     question: Option<(String, Duration)>,
     pending: Option<(String, Duration)>,
     fault: Option<(Cause, Duration)>,
@@ -554,7 +556,8 @@ impl<'a> History<'a> {
             start: facts.session.key().to_owned(),
             frame: match &facts.session {
                 Session::Live {
-                    pane: Pane::Working(frame) | Pane::WorkingBackground(frame),
+                    pane:
+                        Pane::Working(frame) | Pane::Untimed(frame) | Pane::WorkingBackground(frame),
                     ..
                 } if !step.message() => frame.clone(),
                 _ => "-".to_owned(),
@@ -571,7 +574,7 @@ impl Session {
         match pane {
             Pane::Idle => "idle",
             Pane::Draft => "draft",
-            Pane::Working(_) => "working",
+            Pane::Working(_) | Pane::Untimed(_) => "working",
             Pane::WorkingBackground(_) => "working-background",
             Pane::Background => "background",
             Pane::Blocked => "blocked",
@@ -651,26 +654,34 @@ impl Watch {
     }
 
     /// How long this watcher has seen continuous work. Silence before
-    /// that counts only toward the restart rate limit.
+    /// that counts only toward the restart rate limit. Only a turn with
+    /// a counter can prove a freeze, and it has a separate, shorter clock.
     fn protected_work(&mut self, pane: &Pane, awake: Duration) -> Option<Duration> {
         let counted = match pane {
             Pane::Working(frame) => Some(frame),
             _ => None,
         };
-        let changed = self.frame.as_ref() != counted;
-        if changed {
-            self.frame = counted.cloned();
+        if self.frame.as_ref().map(|(seen, _)| seen) != counted {
+            self.frame = counted.map(|frame| (frame.clone(), awake));
             self.fault = None;
         }
         if !matches!(
             pane,
-            Pane::Working(_) | Pane::WorkingBackground(_) | Pane::Background | Pane::CodexServiceWait
+            Pane::Working(_)
+                | Pane::Untimed(_)
+                | Pane::WorkingBackground(_)
+                | Pane::Background
+                | Pane::CodexServiceWait
         ) {
             self.work_since = None;
             return None;
         }
         let since = *self.work_since.get_or_insert(awake);
-        (counted.is_none() || changed).then(|| awake.saturating_sub(since))
+        let frozen = self
+            .frame
+            .as_ref()
+            .is_some_and(|(_, at)| awake.saturating_sub(*at) >= GRACE);
+        (!frozen).then(|| awake.saturating_sub(since))
     }
 
     /// A strict resume failed without a stop. Observe the same silent
@@ -1101,8 +1112,10 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
             && harness_state::codex_service_wait(&screen)
         {
             Pane::CodexServiceWait
-        } else {
+        } else if harness_state::turn_has_counter(&screen, tool) {
             Pane::Working(crate::dialog::frame_hash(&screen))
+        } else {
+            Pane::Untimed(crate::dialog::frame_hash(&screen))
         };
     }
     if background {
@@ -1482,6 +1495,7 @@ impl Leg<'_> {
                     Session::Live {
                         pane: Pane::Idle
                             | Pane::Working(_)
+                            | Pane::Untimed(_)
                             | Pane::WorkingBackground(_)
                             | Pane::Background,
                         ..

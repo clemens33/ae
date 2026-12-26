@@ -800,6 +800,36 @@ pub fn counted_busy(capture: &str, tool: ToolKind) -> bool {
         })
 }
 
+/// Whether the running turn itself shows an elapsed counter. An earlier
+/// turn's duration or text inside the composer cannot prove a frozen turn.
+#[must_use]
+pub fn turn_has_counter(capture: &str, tool: ToolKind) -> bool {
+    match tool.refresh_reads() {
+        RefreshReads::StatusLine => counted_busy(capture, tool),
+        RefreshReads::ModeRow => {
+            let rows = claude_rows(capture);
+            let Some((prompt, _)) = claude_box(&rows) else {
+                return false;
+            };
+            // A queued message can hide the empty prompt that read_claude
+            // needs. Read the same nearest output above the drawn box.
+            rows[..prompt]
+                .iter()
+                .rev()
+                .map(|row| normalized_row(row))
+                .find(|row| !row.is_empty() && !claude_chrome(row))
+                .is_some_and(|row| {
+                    claude_spinner(&row)
+                        && row.split_once("… (").is_some_and(|(_, tail)| {
+                            tail.split_once(['·', ')'])
+                                .is_some_and(|(elapsed, _)| codex_elapsed(elapsed.trim_end()))
+                        })
+                })
+        }
+        RefreshReads::None => false,
+    }
+}
+
 /// Whether the grammar [`classify`] routes this tool to is the frame the tool
 /// draws. Muse is routed to claude's grammar and draws its own frame.
 #[must_use]
