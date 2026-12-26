@@ -1865,7 +1865,7 @@ die "forward real tmux: $!";
         const PASTE_END: &str = r"if ($buf =~ s/\e\[201~\z//) {";
         const SUBMIT: &str = r#"if (!$pasting && ($ch eq "\r" || $ch eq "\n")) {"#;
         const EVENT_LOOP: &str = "my $ch;\nwhile (1) {";
-        const FLATTEN_ROWS: &str = r"$content =~ s/[\r\n]/ /g;";
+        const FLATTEN_ROWS: &str = r"$content =~ s/[\r\n]/ /g";
         assert!(
             source.contains(PASTE_END)
                 && source.contains(SUBMIT)
@@ -1874,7 +1874,7 @@ die "forward real tmux: $!";
         );
         source
             // Draw a hard newline as a new row at the composer's text column.
-            .replacen(FLATTEN_ROWS, r"$content =~ s/\n/\r\n  /g;", 1)
+            .replacen(FLATTEN_ROWS, r"$content =~ s/\n/\r\n  /g", 1)
             .replacen(
                 PASTE_END,
                 &format!(
