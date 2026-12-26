@@ -164,6 +164,15 @@ impl Journal {
         )
     }
 
+    fn knobs(&self) -> Knobs {
+        Knobs {
+            idle_nudge_secs: self.cadence,
+            done_confirmations: self.required,
+            undelivered_max: 3,
+            ..Knobs::default()
+        }
+    }
+
     /// Production readers select the raw declaration, not an effective blocked
     /// verdict. Feed their shared parsed records to all three consumers.
     fn observe(&self, now: Timestamp, state: WaitState, frame: HarnessState) -> Seen {
@@ -259,16 +268,10 @@ impl Journal {
             auto_in_flight: None,
             auto_deadline: None,
         };
-        let knobs = Knobs {
-            idle_nudge_secs: self.cadence,
-            done_confirmations: self.required,
-            undelivered_max: 3,
-            ..Knobs::default()
-        };
         Seen {
             progress,
             entry,
-            accounting: account(&PaneState::default(), &observation, &knobs),
+            accounting: account(&PaneState::default(), &observation, &self.knobs()),
         }
     }
 
