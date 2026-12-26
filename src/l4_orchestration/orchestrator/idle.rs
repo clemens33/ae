@@ -135,6 +135,16 @@ impl Facts<'_> {
             })
     }
 
+    fn asked_at_limit(&self) -> bool {
+        self.session.limit_key().is_some_and(|key| {
+            self.rows.iter().rev().any(|row| {
+                row.action == QUESTION_ACTION
+                    && row.actor == ACTOR
+                    && row.reason.as_deref() == Some(self.session.key())
+                    && row.outcome.as_deref() == Some(key.as_str())
+            })
+        })
+    }
 }
 
 /// What one watchdog process saw begin, by its own monotonic clock.
@@ -567,6 +577,21 @@ impl<'a> History<'a> {
 }
 
 impl Session {
+    /// Reserve this reset on the question itself, before the result is
+    /// written. An unreadable reset counts as one standing limit too.
+    fn limit_key(&self) -> Option<String> {
+        match self {
+            Self::Live {
+                pane: Pane::Limit(reset),
+                ..
+            } => Some(reset.map_or_else(
+                || "limit:unknown".to_owned(),
+                |at| format!("limit:{}", at.epoch()),
+            )),
+            _ => None,
+        }
+    }
+
     fn state(&self) -> &'static str {
         let Self::Live { pane, .. } = self else {
             return "absent";
@@ -790,7 +815,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         _ => false,
     };
     let silent_retry = refusal.is_some_and(|order| order.reason.as_deref() == Some("silent"));
-    if fast || silent_retry || unanswered || (refused && same_obstacle && !protected) {
+    if fast || silent_retry || unanswered || (refused && same_obstacle && !protected && !limited) {
         if limited || working.is_some() {
             return None;
         }
@@ -815,6 +840,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
     // A crash repair can inherit hours of silence. Give its tool time to start.
     ((question.is_none() || refused || stale)
         && ask
+        && !(limited && facts.asked_at_limit())
         && boundary.seconds_until(facts.now) >= FOLLOW_UP)
         .then(|| history.due(facts, Step::Question, Cause::Silent))
 }
@@ -1538,13 +1564,12 @@ impl Leg<'_> {
                 server: seat.server,
                 pane: seat.pane,
             });
-            let line = recipient.row(
-                self.watcher,
-                action,
-                &reference,
-                &body,
-                &[("reason", &self.due.start)],
-            );
+            let limit = seat.session.limit_key();
+            let mut extra = vec![("reason", self.due.start.as_str())];
+            if let Some(key) = &limit {
+                extra.push(("outcome", key.as_str()));
+            }
+            let line = recipient.row(self.watcher, action, &reference, &body, &extra);
             held.append_event(&line).map_err(|why| why.to_string())?;
             (recipient, state, send)
         };
