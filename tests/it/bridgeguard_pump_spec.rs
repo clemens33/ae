@@ -13,20 +13,36 @@ use crate::time::Timestamp;
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 const UUID: &str = "01950000-0000-7000-8000-0000000000c3";
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A new private directory in the lane's own `TMUX_TMPDIR`, as `quietwd_spec`'s rig makes it. The
+/// lane sweep removes it when a killed test could not, and an existing directory is never taken.
+fn lane_root(tag: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let lane = std::env::var_os("TMUX_TMPDIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .expect("run the bridgeguard acceptance through the test lane");
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let root = lane.join(format!("bgp-{}-{next}-{tag}", std::process::id()));
+    std::fs::create_dir(&root).expect("exclusive fixture directory");
+    root
+}
 
 struct Root(PathBuf);
 
 impl Root {
     /// A state root whose orchestrator seat is recorded on the socket `s` under it.
     fn new(tag: &str) -> Self {
-        // Short on purpose: a socket path must fit `sun_path`.
-        let root = PathBuf::from("/tmp").join(format!("ae-bgp-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = lane_root(tag);
+        assert!(
+            root.join("s").as_os_str().len() < 100,
+            "private socket path too long"
+        );
         let dir = root.join("sessions/orchestrator");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(root.join("telegram")).unwrap();

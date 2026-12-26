@@ -741,6 +741,8 @@ fn the_boot_time_proof_is_reachable_from_exactly_its_named_operations() {
             "src/l1_platform/doors.rs".to_owned(),
             // The fleet listing's discovery.
             "src/l3_services/fleet_read.rs".to_owned(),
+            // The bridge guard: awake time adds up within one boot only.
+            "src/l3_services/telegram/guard.rs".to_owned(),
             // The shared gate.
             "src/l4_orchestration/lifecycle/end.rs".to_owned(),
             "src/l4_orchestration/session_launch.rs".to_owned(),

@@ -32,6 +32,7 @@ use crate::time::Timestamp;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const ZERO: i64 = 1_766_700_000;
 const BOOT: i64 = ZERO - 86_400;
@@ -45,6 +46,20 @@ const SECOND_ASK: &str = "ae-20261226T080100Z-0000a5c2";
 const ASK_TEXT: &str = "is wanted-project shipped";
 const PROJECT: &str = "wanted-project";
 const STATE_FILE: &str = "bridgeguard.json";
+
+/// A new private directory in the lane's own `TMUX_TMPDIR`, as `quietwd_spec`'s rig makes it. The
+/// lane sweep removes it when a killed test could not, and an existing directory is never taken.
+fn lane_root(tag: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let lane = std::env::var_os("TMUX_TMPDIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .expect("run the bridgeguard acceptance through the test lane");
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let root = lane.join(format!("bg-{}-{next}-{tag}", std::process::id()));
+    std::fs::create_dir(&root).expect("exclusive fixture directory");
+    root
+}
 
 /// The real census over the scratch root. A tick that asks for the running sessions asks tmux, and
 /// a tmux that never answers would silence the guard.
@@ -96,8 +111,7 @@ impl Rig {
     }
 
     fn launched(tag: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("ae-bguard-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = lane_root(tag);
         std::fs::create_dir_all(root.join("sessions").join(SEAT)).unwrap();
         std::fs::create_dir_all(root.join("telegram")).unwrap();
         let token = root.join("token");
