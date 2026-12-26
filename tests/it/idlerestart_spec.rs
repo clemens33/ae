@@ -4155,13 +4155,13 @@ fn the_upgrade_page_names_the_new_default_and_how_to_turn_it_off() {
     let at = page
         .find("auto_restart_orchestrator = off")
         .expect("the setting that turns it off");
-    let from = page[..at].rfind("\n\n").unwrap_or_default();
-    let to = page[at..].find("\n\n").map_or(page.len(), |end| at + end);
+    // The section under one heading says all of it, in as many paragraphs as it needs.
+    let from = page[..at].rfind("\n## ").expect("the heading above it");
+    let to = page[at..].find("\n## ").map_or(page.len(), |end| at + end);
     let text = page[from..to].to_lowercase();
-    assert!(
-        text.contains("restart") && text.contains("orchestrator") && text.contains("watchdog"),
-        "what ae does by default: {text}"
-    );
+    for word in ["by default", "watchdog", "restart", "orchestrator"] {
+        assert!(text.contains(word), "what ae does, {word}: {text}");
+    }
 }
 
 #[test]
