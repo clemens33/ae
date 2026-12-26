@@ -4,6 +4,7 @@
 //! per-target lock, the busy/human-presence deferral, the bracketed paste, the
 //! oversize notice with its on-screen proof, and the submit verification.
 
+pub(crate) mod first_turn;
 pub mod notice;
 mod payload;
 pub(crate) mod receipt;
@@ -2864,8 +2865,8 @@ enum NotStaged<Gone> {
 /// with `turn` given, when that tool's harness reads a running turn. One
 /// capture answers all of them and `gate`.
 ///
-/// `gone` is the last read before the paste, after every one of those: the
-/// pane's liveness. A refusal pastes nothing.
+/// `gone` is the caller's last check after the load, e.g. pane liveness
+/// or the launch turn's fresh read of the composer. A refusal pastes nothing.
 ///
 /// # Errors
 ///

@@ -369,8 +369,18 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   the harness would wrap draws the same cells as that wrap; the
   read and the key are two tmux commands. A composer the capability row above calls unmodelled (Gemini, agy, Grok,
   OpenCode) has no grammar to prove against and keeps the plain paste and Enter until it gets one.
-- A drawn input box is not an initialized tool. Paste-driven delivery is gated by
-  `src/l3_services/deliver.rs::input_ready` / `wait_input_ready`; a timeout is a loud, durable failure.
+- **Codex can draw an empty box before it asks about folder trust.** For a pasted first turn,
+  ae waits for the model footer under the empty box on the same screen. It checks again after
+  loading the paste buffer. Before each Enter, one fresh screen must show the exact text or its
+  counted chip and no human question. After an answer, ae waits for the footer again and checks
+  any draft it already pasted. It never pastes twice.
+  The wait has one 30 s limit. A question still on screen before the first Enter blocks the turn.
+  If only the footer is missing, ae proceeds with the other checks and reports `unconfirmed`.
+  If a question or a changed draft obscures the result after Enter, ae also reports `unconfirmed`
+  and gives no instruction to resend. Codex sends a turn held
+  at `Waiting for startup` itself. Ordinary sends and briefs on the command line do not change.
+- Other pasted launch turns use `src/l3_services/deliver.rs::wait_input_ready`.
+  On a readiness timeout ae reports the failure and keeps the text.
 - **codex's rollout does not exist until the first USER turn.** Measured on codex-cli
   0.153.2 (2026-09-04): ae's exact argv with no positional prompt writes nothing under
   `~/.codex/sessions/<day>/` for 30s, and the header carries no session id before that
@@ -385,8 +395,8 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   `auto_trust` on (the default), ae answers each measured modal for the seat's OWN recorded folder
   (a claude folder wrapped over rows only while claude provably stands in it),
   once per tool start: inside a spawn brief or launch-turn wait, inside a FRESH launch's 15 s watch of
-  its turnless seats, else by the watchdog from its first sight. Otherwise it names it; a reseat seed
-  fails fast on it, exit 1, with the next step.
+  its turnless seats, else by the watchdog from its first sight. If the question remains, a reseat
+  reports the blocked seed and the next step, then exits 1. Codex gets the 30 s wait above.
 - **A measured folder-trust or login dialog holds its seat.** Launch and resume name the seat,
   dialog kind, action and warnings before returning success or attaching. The watchdog uses its
   existing human-prompt verdict. Guarded delivery refuses before typing. The extra Claude settings

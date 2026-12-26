@@ -109,7 +109,7 @@ pub(crate) enum TurnOutcome {
     /// The turn was pasted and its submit PROVEN.
     Submitted,
     /// The turn was pasted and Enter pressed, but the submit could not be
-    /// proven either way. `send`'s own wording, and never "confirmed".
+    /// proven or the Codex model footer never appeared.
     Unconfirmed,
     /// The turn never landed. The text is preserved and the failure recorded.
     Undelivered,
@@ -120,7 +120,8 @@ pub(crate) enum TurnOutcome {
 
 /// What a launch turn does when its seat shows a prompt only the human may
 /// answer — the CALLER's choice, because only the caller knows whether a human
-/// is there to answer it.
+/// is there to answer it. A pasted Codex turn always gives a question
+/// the same deadline as its model footer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OnHumanPrompt {
     /// Keep the whole readiness wait: a human at a fresh launch answers the
@@ -236,6 +237,11 @@ fn recorded_launch(dir: &Path, slot: &str) -> Option<String> {
     }
 }
 
+fn same_seat(dir: &Path, server: &ServerId, pane: &str, slot: &str, token: Option<&str>) -> bool {
+    recorded_launch(dir, slot).as_deref() == token
+        && deliver::observe_pane_liveness(server, dir, pane, slot) == deliver::PaneLiveness::Alive
+}
+
 /// The re-proof a launch turn makes under the pane's send lock: the seat still
 /// carries the launch token it carried before the readiness wait (the lock
 /// wait can cross a replacement start in the same pane), it is a live agent,
@@ -249,8 +255,7 @@ fn ready_under_lock(
     (tool, gate): (ToolKind, deliver::VoiceGate),
 ) -> bool {
     let input = tool.adapter().input;
-    recorded_launch(dir, slot).as_deref() == token
-        && deliver::observe_pane_liveness(server, dir, pane, slot) == deliver::PaneLiveness::Alive
+    same_seat(dir, server, pane, slot, token)
         && deliver::wait_input_ready(
             server,
             pane,
@@ -312,6 +317,86 @@ fn turn_under_lock(
     }
 }
 
+fn blocked_reason(asked: &crate::watchdog::HumanPrompt) -> String {
+    let mut reason = format!(
+        "a prompt only the human may answer is up: \"{}\" — press: {}",
+        asked.question, asked.keys
+    );
+    if let Some(notice) = asked.startup_notice() {
+        reason.push_str(" — ");
+        reason.push_str(&notice);
+    }
+    crate::board::terminal_text(&reason)
+}
+
+/// A Codex launch gives the footer and a human question the same 30 s,
+/// including for a single-seat caller. `attempt` has released the send
+/// lock before `trusted` can try to acquire it.
+fn codex_turn(
+    dir: &Path,
+    (server, pane): (&ServerId, &str),
+    (slot, token): (&str, Option<&str>),
+    tool: ToolKind,
+    prompt: &str,
+    mut trusted: impl FnMut() -> bool,
+) -> Result<(), (TurnOutcome, String)> {
+    use deliver::first_turn::{Hold, Turn};
+    use deliver::{SubmitState, Unverifiable};
+
+    let mut turn = Turn::new(server, pane, tool, prompt);
+    loop {
+        // A final read at the deadline must still allow the footerless paste.
+        let last = turn.remaining().is_zero();
+        let current = || same_seat(dir, server, pane, slot, token);
+        let result = turn.attempt(dir, slot, current);
+        // A failed seed tells its owner to send it again. Once an Enter
+        // may have landed, report doubt instead, even across a question.
+        let failure = |outcome, why: String| match turn.stage {
+            deliver::Stage::BeforeInput => Err((outcome, why)),
+            deliver::Stage::Pasted => Err((
+                outcome,
+                format!(
+                    "{why} — the paste may still be in the box unsent. Check it before sending again"
+                ),
+            )),
+            deliver::Stage::Entered => {
+                Err((TurnOutcome::Unconfirmed, format!("after Enter, {why}")))
+            }
+        };
+        match result {
+            Err(Hold::Question(asked)) => {
+                if last {
+                    return failure(TurnOutcome::Blocked, blocked_reason(&asked));
+                }
+                if asked.trust.is_some() && trusted() {
+                    continue;
+                }
+            }
+            Err(Hold::Waiting) if last => {
+                return failure(
+                    TurnOutcome::Undelivered,
+                    "no ready input box within 30s".to_owned(),
+                );
+            }
+            Err(Hold::Waiting) => {}
+            Err(Hold::Failed(why)) => return failure(TurnOutcome::Undelivered, why),
+            Ok(state) => {
+                let why = match state {
+                    _ if turn.missing_footer => "the model footer did not appear within 30s",
+                    SubmitState::Submitted => return Ok(()),
+                    SubmitState::StillStaged => "the input box did not clear after Enter",
+                    SubmitState::Unknown(Unverifiable::CaptureUnreadable) => {
+                        "the last screen could not be read"
+                    }
+                    SubmitState::Unknown(_) => "the last screen showed no readable input box",
+                };
+                return Err((TurnOutcome::Unconfirmed, why.to_owned()));
+            }
+        }
+        turn.pause();
+    }
+}
+
 /// The gated, loud, DURABLE launch-turn delivery, for ONE seat.
 ///
 /// The side effects are unchanged and unconditional: a failure preserves the
@@ -331,7 +416,6 @@ pub(crate) fn deliver_launch_turn(
     on_prompt: OnHumanPrompt,
     err: &mut impl Write,
 ) -> io::Result<TurnOutcome> {
-    let mut outcome = TurnOutcome::Undelivered;
     // `auto_trust` answers a trust block inside this wait until an answer is
     // tried that is not a "not yet".
     let mut tried = crate::autotrust::InWait::Again;
@@ -343,44 +427,56 @@ pub(crate) fn deliver_launch_turn(
         false
     };
     let token = recorded_launch(dir, slot);
-    let gate = deliver::VoiceGate::of(dir, slot, Some(tool));
-    let reason = match wait_ready(server, pane, (tool, gate), on_prompt, trusted) {
-        // The pane's send lock, taken only now that the pane is ready, so the
-        // readiness wait (and the trust answer inside it) never holds it. It
-        // waits as long as every other delivery waits: a delivery that holds
-        // it now (the watchdog's quota checkpoint at a fresh seat) ends first.
-        // The callers hold no other lock here. Under it the seat is proven
-        // the same launch, live and ready AGAIN, and it is held from that read
-        // through the last Enter, like every other delivery to the pane.
-        Readiness::Ready => match deliver::launch_lock(dir, pane) {
-            None => "another delivery held the target lock; nothing was pasted".to_owned(),
-            Some(_send) => match turn_under_lock(
-                dir,
-                (server, pane),
-                (slot, token.as_deref()),
-                tool,
-                prompt,
-            ) {
-                Ok(turn) => return Ok(turn),
-                Err(reason) => reason,
-            },
-        },
-        Readiness::Blocked(asked) => {
-            outcome = TurnOutcome::Blocked;
-            let mut reason = format!(
-                "a prompt only the human may answer is up: \"{}\" — press: {}",
-                asked.question, asked.keys
-            );
-            if let Some(notice) = asked.startup_notice() {
-                reason.push_str(" — ");
-                reason.push_str(&notice);
+    let target = (server, pane);
+    let seat = (slot, token.as_deref());
+    let (outcome, reason) = if tool.input_model() == crate::tool::InputModel::StyleDelimited {
+        let Err(report) = codex_turn(dir, target, seat, tool, prompt, trusted) else {
+            return Ok(TurnOutcome::Submitted);
+        };
+        report
+    } else {
+        let gate = deliver::VoiceGate::of(dir, slot, Some(tool));
+        match wait_ready(server, pane, (tool, gate), on_prompt, trusted) {
+            // Take the send lock only after readiness, so the trust answer can
+            // acquire it. Re-prove the seat under it and hold it through Enter.
+            Readiness::Ready => {
+                let why = match deliver::launch_lock(dir, pane) {
+                    None => "another delivery held the target lock; nothing was pasted".to_owned(),
+                    Some(_send) => match turn_under_lock(dir, target, seat, tool, prompt) {
+                        Ok(turn) => return Ok(turn),
+                        Err(reason) => reason,
+                    },
+                };
+                (TurnOutcome::Undelivered, why)
             }
-            crate::board::terminal_text(&reason)
+            Readiness::Blocked(asked) => (TurnOutcome::Blocked, blocked_reason(&asked)),
+            Readiness::NotReady => (
+                TurnOutcome::Undelivered,
+                "input never reached a confirmed-ready state within 45s (still initializing, busy, modal, or unreadable)".to_owned(),
+            ),
         }
-        Readiness::NotReady => "input never reached a confirmed-ready state within 45s (still initializing, busy, modal, or unreadable)".to_owned(),
     };
     let file = dir.join(format!("undelivered.launch-{slot}.txt"));
     let preserved = write_private(&file, prompt).is_ok();
+    if outcome == TurnOutcome::Unconfirmed {
+        writeln!(
+            err,
+            "ae: launch turn unconfirmed for {slot} (pane {pane}): {reason}"
+        )?;
+    } else {
+        record_failure(dir, slot, pane, tool, &reason);
+        writeln!(
+            err,
+            "ae: LAUNCH PROMPT NOT DELIVERED to {slot} (pane {pane}): {reason}"
+        )?;
+    }
+    if preserved {
+        writeln!(err, "ae: the text is preserved at {}", file.display())?;
+    }
+    Ok(outcome)
+}
+
+fn record_failure(dir: &Path, slot: &str, pane: &str, tool: ToolKind, reason: &str) {
     let _ = crate::store::open(dir).append_event(&crate::tracked::event_line(
         &crate::tracked::EventFields {
             ts: crate::time::Timestamp::now(),
@@ -408,14 +504,6 @@ pub(crate) fn deliver_launch_turn(
             body_file: "",
         },
     ));
-    writeln!(
-        err,
-        "ae: LAUNCH PROMPT NOT DELIVERED to {slot} (pane {pane}): {reason}"
-    )?;
-    if preserved {
-        writeln!(err, "ae: the text is preserved at {}", file.display())?;
-    }
-    Ok(outcome)
 }
 
 /// What one reading of a pane says about the tool typed into it.
