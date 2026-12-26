@@ -1,0 +1,23 @@
+
+ [38;5;174m▐[48;5;16m▛███▛█[49m [39m  [1mClaude Code [0m[38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀  [38;5;248mOpus 5.6 with high effort · Claude Max[39m
+[38;5;174m ▝▝[39m   [38;5;174m▝▝   [38;5;248m~/projects/example00/ae[39m
+
+[38;5;248m  [38;5;174m✉ [1m[39mYou've got mail [0m[38;5;248m· a letter from the Claude Code team · [4m[39m/letter[0m [38;5;248mto open[39m
+[38;5;248m  1 more notice hidden (ctrl+o to expand)[39m
+
+
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────
+  [1mAutocompact now defaults to 400k tokens[0m
+
+[1m[38;5;153m  [0mAuto will now compact near 400k tokens instead of 1M. Quality should stay
+  the same for most tasks at lower usage and cost, especially on long
+  sessions. You can change your model's compaction threshold at any time with
+  /autocompact.
+
+  [38;5;153m❯ [1mApply (all models)[0m
+    Apply (Opus 5.6 only)
+    Keep 1M
+
+  [38;5;248menter to confirm · esc to close[39m

@@ -366,6 +366,43 @@ fn a_record_of_the_same_cycle_is_read_before_the_line_is_written() {
     assert_eq!(seat.lines().len(), 1, "control: nothing ended it");
 }
 
+/// An orchestrator that stands at Claude Code's Autocompact question: the owner reads on
+/// the second cycle which question it is and which key answers it. ae sends no key.
+#[test]
+fn compactask_the_owner_hears_of_the_orchestrators_question_with_its_naming() {
+    let frame = include_str!(
+        "../../../tests/fixtures/claude-autocompact-question/claude-autocompact-2.1.358-80col.txt"
+    );
+    let prompt = crate::watchdog::human_prompt_class(frame, "claude").expect("named");
+    let mut seat = HeldSeat::new("held-autocompact", true);
+    seat.seen.human_prompt = Some(prompt);
+    let knobs = Knobs::default();
+    let first = account(&PaneState::default(), &seat.seen, &knobs);
+    assert!(actions(&first.effects).is_empty(), "one cycle is a redraw");
+    let second = account(&first.next, &seat.seen, &knobs);
+    assert_eq!(actions(&second.effects), ["human-prompt"]);
+    for effect in first.effects.iter().chain(&second.effects) {
+        assert!(!matches!(effect, Effect::AnswerTrust { .. }), "{effect:?}");
+    }
+    let mut state = second.next;
+    for effect in &second.effects {
+        seat.cycle()
+            .apply(effect, &seat.acting(&[]), &mut state, &mut Vec::new())
+            .expect("the naming is written");
+    }
+    let lines = seat.lines();
+    let [line] = lines.as_slice() else {
+        panic!("one line for the owner: {lines:?}");
+    };
+    assert_eq!(line.target, None, "for the human, not a seat");
+    let told = line.summary.as_deref().unwrap_or_default();
+    assert!(
+        told.contains("Autocompact now defaults to 400k tokens"),
+        "which question: {told}"
+    );
+    assert!(told.to_lowercase().contains("enter"), "which key: {told}");
+}
+
 fn on_a_modal() -> Observation {
     Observation {
         human_prompt: Some(prompt()),

@@ -6123,6 +6123,24 @@ mod tests {
         assert_eq!(blocker_in("", ToolKind::Claude), None);
     }
 
+    /// A spawn whose seat stands at Claude Code's Autocompact question says so. The
+    /// bare refusal text left the owner without a hint.
+    #[test]
+    fn compactask_a_spawn_refusal_names_the_autocompact_question() {
+        let frame = include_str!(
+            "../../tests/fixtures/claude-autocompact-question/claude-autocompact-2.1.358-80col.esc"
+        );
+        let blocker = blocker_in(frame, ToolKind::Claude).expect("the question is named");
+        assert!(
+            !matches!(blocker, PaneBlocker::Question(_)),
+            "ae knows it: {blocker:?}"
+        );
+        let reason = unready_reason(Some(&blocker));
+        assert!(reason.contains("Claude Code"), "{reason}");
+        assert!(reason.contains("Autocompact"), "{reason}");
+        assert!(reason.ends_with("NOTHING was pasted"), "{reason}");
+    }
+
     #[test]
     fn a_refusal_names_what_the_pane_shows_and_marks_a_quote_as_pane_data() {
         assert_eq!(

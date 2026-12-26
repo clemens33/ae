@@ -1255,3 +1255,116 @@ fn resumeask_only_the_live_question_of_claude_is_named() {
         );
     }
 }
+
+/// Claude Code's question about its new Autocompact default, the one measured frame.
+const AUTOCOMPACT: &str = include_str!(
+    "../../tests/fixtures/claude-autocompact-question/claude-autocompact-2.1.358-80col.txt"
+);
+
+fn autocompact_question(screen: &str) -> Option<crate::watchdog::HumanPrompt> {
+    crate::watchdog::human_prompt_class(screen, "claude")
+        .filter(|prompt| prompt.question.contains("Autocompact"))
+}
+
+#[test]
+fn compactask_the_question_is_named_with_its_key_and_never_answered() {
+    let unselected = AUTOCOMPACT.replace("  ❯ Apply (all", "    Apply (all");
+    let moved = |row: &str| unselected.replace(&format!("    {row}"), &format!("  ❯ {row}"));
+    let mut questions = std::collections::BTreeSet::new();
+    for (tag, screen) in [
+        ("first option", AUTOCOMPACT.to_owned()),
+        ("second option", moved("Apply (Opus 5.6 only)")),
+        ("last option", moved("Keep 1M")),
+    ] {
+        assert_eq!(screen.matches('❯').count(), 1, "SETUP {tag}: one selection");
+        let prompt = autocompact_question(&screen).unwrap_or_else(|| panic!("{tag}: named"));
+        // A session launch prints this text alone, without the question row.
+        let notice = prompt
+            .startup_notice()
+            .unwrap_or_else(|| panic!("{tag}: the operator is told"));
+        assert!(notice.contains("Claude Code"), "{tag}: {notice}");
+        let words = notice.to_lowercase();
+        assert!(words.contains("autocompact"), "{tag}: {notice}");
+        assert!(words.contains("enter"), "{tag}: the key: {notice}");
+        // Nobody measured what Esc does to the setting, so ae only repeats the screen.
+        let promised = words.replace("esc to close", "");
+        assert!(!promised.contains("esc"), "{tag}: {notice}");
+        assert!(prompt.trust.is_none(), "{tag}: no key follows a trust read");
+        assert!(!prompt.dismiss, "{tag}: no key closes it");
+        assert_eq!(
+            claude_reading(&screen),
+            super::Reading::Dialog,
+            "{tag}: a known dialog is no unreadable screen"
+        );
+        questions.insert(prompt.question);
+    }
+    assert_eq!(questions.len(), 1, "one question: {questions:?}");
+}
+
+/// Two of the three options are enough: one of them names the model of the seat.
+#[test]
+fn compactask_one_changed_option_is_still_the_question() {
+    for option in ["Apply (all models)", "Apply (Opus 5.6 only)", "Keep 1M"] {
+        let changed = AUTOCOMPACT.replace(option, "Something else");
+        assert_ne!(changed, AUTOCOMPACT, "SETUP: {option}");
+        assert!(autocompact_question(&changed).is_some(), "{option}");
+    }
+}
+
+#[test]
+fn compactask_only_the_live_question_of_claude_is_named() {
+    assert!(
+        autocompact_question(AUTOCOMPACT).is_some(),
+        "SETUP: the frame is read"
+    );
+    let (_, composer) = RESUME_ANSWERED[1];
+    let (_, resume) = RESUME_QUESTION[1];
+    let rule = "─".repeat(80);
+    assert_eq!(
+        AUTOCOMPACT.matches(&rule).count(),
+        1,
+        "SETUP: one full rule"
+    );
+    let mut quoted = String::new();
+    for row in AUTOCOMPACT.lines() {
+        quoted.push_str("> ");
+        quoted.push_str(row);
+        quoted.push('\n');
+    }
+    let title = "  Autocompact now defaults to 400k tokens";
+    let first = "  ❯ Apply (all models)";
+    let hint = "enter to confirm · esc to close";
+    for (why, changed) in [
+        ("above a live box", format!("{AUTOCOMPACT}\n{composer}")),
+        ("above another question", format!("{AUTOCOMPACT}\n{resume}")),
+        ("quoted", quoted),
+        ("later rows", format!("{AUTOCOMPACT}\n⏺ Later output.\n")),
+        ("no rule", AUTOCOMPACT.replace(&rule, "")),
+        ("short rule", AUTOCOMPACT.replace(&rule, &"─".repeat(12))),
+        ("another title", AUTOCOMPACT.replace(title, "  Pick a mode")),
+        (
+            "the title in an older block",
+            AUTOCOMPACT.replace(first, &format!("{rule}\n  Pick a mode\n\n{first}")),
+        ),
+        ("no hint", AUTOCOMPACT.replace(hint, "")),
+        (
+            "another hint",
+            AUTOCOMPACT.replace(hint, "enter to confirm · esc to cancel"),
+        ),
+        (
+            "one option left",
+            AUTOCOMPACT
+                .replace("Apply (all models)", "Yes")
+                .replace("Apply (Opus 5.6 only)", "No"),
+        ),
+    ] {
+        assert_ne!(changed, AUTOCOMPACT, "{why}: a changed specimen");
+        assert!(autocompact_question(&changed).is_none(), "{why}: {changed}");
+    }
+    for bin in ["codex", "agy", "muse", "opencode", "claude-other", ""] {
+        assert!(
+            crate::watchdog::human_prompt_class(AUTOCOMPACT, bin).is_none(),
+            "{bin}"
+        );
+    }
+}
