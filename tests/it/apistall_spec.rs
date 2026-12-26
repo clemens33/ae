@@ -1317,6 +1317,10 @@ fn a_draft_holds_the_turn_and_is_told_after_half_an_hour() {
     seat.write("draft", DRAFT);
     seat.draw();
     let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
+    // From here on, the time of a notice is no longer the time of the first sight.
+    wait_for("the next second", || {
+        Timestamp::now().epoch() > watch.onset.1
+    });
     watch.stepper.steps(2);
     nobody_is_told(&dir, &seat, "twenty minutes are too early");
     // The hold is as old as the error or as the first try that it held back.
