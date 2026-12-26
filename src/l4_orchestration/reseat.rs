@@ -3145,10 +3145,11 @@ fn move_seat(
     if let Some(choice) = &prepared.choice {
         at.from_store = choice.home.display().to_string();
     }
-    // A cross-session move in either direction stages its strict
-    // resume record at the stop's LAST WORD — past the frame proof, under every
-    // lock, before the kill — so a refused stop leaves the seat's records as
-    // they were. Its refusal is said once the stop has returned.
+    // Both cross-session moves and a named conversation stage the strict
+    // resume record after the frame proof, under every lock, before the kill.
+    // Automatic and requested moves already staged theirs in orchestrator_gate.
+    let stage_at_stop =
+        prepared.successor.is_some() || matches!(ask.parsed.route, Route::Peer | Route::Dispatched);
     let staged = prepared
         .guard
         .as_ref()
@@ -3158,7 +3159,7 @@ fn move_seat(
     let stopped = {
         let mut last_word = || {
             hook()
-                && (!matches!(ask.parsed.route, Route::Peer | Route::Dispatched)
+                && (!stage_at_stop
                     || staged.is_some_and(|successor| {
                         stage_guard(&seat, &locked, (&prepared.prior, successor), &mut staging)
                             .is_ok()
@@ -3557,10 +3558,8 @@ struct Prepared {
     /// An automatic move of an orchestrator's seat: the chat admission it
     /// holds and the travel it proved ([`orchestrator_guard`]).
     guard: Option<OrchestratorGuard>,
-    /// The orchestrator's move of another session's seat: the successor
-    /// launch its gate minted ([`dispatched_gate`]), named in the strict
-    /// resume record staged at the stop's last word; `None` for every other
-    /// move.
+    /// The launch minted by [`choice::prepare`] for a named conversation or
+    /// by [`dispatched_gate`]. Both require a strict resume record at the stop.
     successor: Option<String>,
     /// Whether the move KEEPS that conversation ([`keeps`]).
     keeping: bool,
