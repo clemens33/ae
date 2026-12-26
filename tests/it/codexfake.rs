@@ -5,7 +5,9 @@
 //! It draws the starting frame, then at one moment its trust question or the
 //! ready frame. A paste on the question is lost and an Enter there accepts it.
 //! A turn entered while starting is held and sent by the fake itself once it is
-//! ready. Every input is written to `codex.log` with the frame it met.
+//! ready. It draws a pasted text late, as measured. Every input is written to
+//! `codex.log` with the frame it met, and an Enter also with whether the box
+//! already showed the text (`draft`) or not yet (`unseen`).
 
 #![allow(
     clippy::disallowed_methods,
@@ -72,6 +74,18 @@ pub enum Question {
     AfterPaste,
 }
 
+/// What a person at the pane types into the box.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Person {
+    Absent,
+    /// While codex starts: the footer comes under a box that is not empty.
+    WhileStarting,
+    /// Behind the pasted text.
+    BehindThePaste,
+    /// Behind the pasted text, at the moment the question is answered.
+    AtTheAnswer,
+}
+
 /// How one start behaves.
 #[derive(Clone, Copy)]
 pub struct Plan<'a> {
@@ -83,8 +97,9 @@ pub struct Plan<'a> {
     pub folder: &'a str,
     /// Never draws the model footer, and takes a turn all the same.
     pub footerless: bool,
-    /// A person types this behind the pasted text.
-    pub typed: &'a str,
+    /// How long a pasted text is not drawn: measured up to 1.6 s.
+    pub late: Duration,
+    pub person: Person,
 }
 
 impl Plan<'_> {
@@ -94,7 +109,8 @@ impl Plan<'_> {
         question: Question::Never,
         folder: "",
         footerless: false,
-        typed: "",
+        late: Duration::from_millis(1600),
+        person: Person::Absent,
     };
 }
 
@@ -107,6 +123,8 @@ my $columns = __COLUMNS__;
 my $starting = __STARTING__;
 my $question = '__QUESTION__';
 my $footerless = __FOOTERLESS__;
+my $late = __LATE__;
+my $person = '__PERSON__';
 sub slurp { open(my $fh, '<:raw', "$dir/$_[0]") or die "$_[0]: $!"; local $/; my $all = <$fh>; return $all // ''; }
 sub publish {
     open(my $fh, '>:raw', "$dir/$_[0].tmp") or die; print $fh $_[1]; close($fh) or die;
@@ -118,10 +136,13 @@ sub note {
     printf $fh "%d %s\n", (time - $born) * 1000, $_[0]; close($fh) or die;
 }
 my %frame = map { $_ => slurp("codex.$_") } qw(start ready question);
-my $typed = slurp('codex.typed');
+my $words = 'my own words';
+my $typed = '';
 my $placeholder = "\e[2mAsk Codex to do anything\e[0m";
 my ($state, $draft, $held, $asked, $turns) = ('start', undef, 0, 0, 0);
 my $since = time;
+# When the box shows the paste that it has already taken; 0 once it does.
+my $drawn_at = 0;
 sub scalars { my $n = () = $_[0] =~ /[^\x80-\xBF]/g; return $n; }
 # A long paste is one chip, a short one its text wrapped at the box's edge.
 sub box {
@@ -141,7 +162,7 @@ sub box {
 }
 sub draw {
     my $body = $frame{$state};
-    if ($state ne 'question' && defined $draft) {
+    if ($state ne 'question' && defined $draft && !$drawn_at) {
         my ($head, $tail) = split /\Q$placeholder\E/, $body, 2;
         my $shown = box();
         if ($state eq 'start') {
@@ -156,11 +177,12 @@ sub draw {
     $body =~ s/\s+\z//;
     $body =~ s/\n/\r\n/g;
     print "\e[H\e[2J$body";
-    publish('codex.state', $state . (defined $draft ? ' draft' : ''));
+    publish('codex.state', $state);
 }
 sub enter_state { ($state, $since) = ($_[0], time); draw(); }
 sub turn {
-    ++$turns; note("turn $_[0]"); publish('codex.turn', $draft); ($draft, $held) = (undef, 0);
+    ++$turns; note("turn $_[0]"); publish('codex.turn', $draft . $typed);
+    ($draft, $held, $typed, $drawn_at) = (undef, 0, '', 0);
 }
 sub settled {
     return if $state ne 'start' || time - $since < $starting;
@@ -178,6 +200,8 @@ draw();
 my $input = '';
 while (1) {
     if (-e "$dir/__EXIT__") { system('stty sane 2>/dev/null'); exit 0; }
+    if ($person eq 'starting' && time - $born >= $starting / 2) { $person = ''; $draft = $words; draw(); }
+    if ($drawn_at && time >= $drawn_at) { $drawn_at = 0; draw() if $state ne 'question'; }
     settled();
     if ($question eq 'ask' && !$asked && -e "$dir/codex.ask") { $asked = 1; enter_state('question'); }
     my $ready = '';
@@ -194,14 +218,21 @@ while (1) {
             note("paste $state");
             next if $state eq 'question';
             $draft = ($draft // '') . $text;
-            draw();
+            $drawn_at = time + $late;
+            $typed = " and $words" if $person eq 'behind';
             if ($question eq 'paste' && !$asked) { $asked = 1; enter_state('question'); }
         } elsif (length($input) < 6 && index("\e[200~", $input) == 0) {
             last;
         } elsif ($input =~ s/\A\r//) {
-            note("enter $state" . (defined $draft ? ' draft' : ''));
-            if ($state eq 'question') { note('trusted'); enter_state('start'); }
-            elsif (!defined $draft) { next; }
+            if ($state eq 'question') {
+                note('enter question');
+                note('trusted');
+                $typed = " and $words" if $person eq 'answer' && defined $draft;
+                enter_state('start');
+                next;
+            }
+            note("enter $state" . (!defined $draft ? '' : $drawn_at ? ' unseen' : ' draft'));
+            if (!defined $draft) { next; }
             elsif ($state eq 'ready' || $footerless) { turn('sent'); draw(); }
             else { $held = 1; draw(); }
         } else {
@@ -219,7 +250,6 @@ pub fn install(file: &Path, dir: &Path, plan: Plan<'_>) {
         ("codex.start", plan.frames.start),
         ("codex.ready", plan.frames.ready),
         ("codex.question", question.as_str()),
-        ("codex.typed", plan.typed),
         ("codex.log", ""),
     ] {
         std::fs::write(dir.join(name), text).unwrap_or_else(|why| panic!("{name}: {why}"));
@@ -237,7 +267,17 @@ pub fn install(file: &Path, dir: &Path, plan: Plan<'_>) {
                 Question::AfterPaste => "paste",
             },
         )
-        .replace("__FOOTERLESS__", if plan.footerless { "1" } else { "0" });
+        .replace("__FOOTERLESS__", if plan.footerless { "1" } else { "0" })
+        .replace("__LATE__", &plan.late.as_secs_f64().to_string())
+        .replace(
+            "__PERSON__",
+            match plan.person {
+                Person::Absent => "",
+                Person::WhileStarting => "starting",
+                Person::BehindThePaste => "behind",
+                Person::AtTheAnswer => "answer",
+            },
+        );
     std::fs::write(file, script).unwrap_or_else(|why| panic!("the fake codex: {why}"));
     std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))
         .unwrap_or_else(|why| panic!("an executable fake: {why}"));

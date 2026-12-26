@@ -5,10 +5,10 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::Rig;
-use crate::codexfake::{self, AT_39, AT_80, AT_80_DEFAULT, AT_200, Plan, Question};
+use crate::codexfake::{self, AT_39, AT_80, AT_80_DEFAULT, AT_200, Person, Plan, Question};
 
 const UUID: &str = "44444444-4444-4444-8444-444444444444";
 const QUESTION: &str = "Trust this folder?";
@@ -19,8 +19,9 @@ struct Move {
     pane: String,
 }
 
-/// What `ae reseat` answered.
+/// What `ae reseat` answered, and how long it took on the caller's clock.
 struct Moved {
+    took: Duration,
     code: Option<i32>,
     out: String,
     err: String,
@@ -75,6 +76,7 @@ impl Move {
             let path = std::env::var("PATH").expect("fixture PATH");
             command.env("PATH", format!("{}:{path}", bin.display()));
         }
+        let began = Instant::now();
         let out = command
             .env("TMUX", format!("{},0,0", self.rig.sock.display()))
             .env("TMUX_PANE", &self.rig.main_pane)
@@ -90,6 +92,7 @@ impl Move {
             .output()
             .expect("the ae binary runs");
         let moved = Moved {
+            took: began.elapsed(),
             code: out.status.code(),
             out: String::from_utf8_lossy(&out.stdout).into_owned(),
             err: String::from_utf8_lossy(&out.stderr).into_owned(),
@@ -122,8 +125,33 @@ impl Move {
             "{}",
             moved.out
         );
+        self.whole_seed();
+    }
+
+    fn seed(&self) -> String {
+        let seed =
+            std::fs::read_to_string(self.rig.dir.join("seed.scout.md")).expect("the seed is kept");
+        assert!(seed.contains("## 10. successor instructions"), "{seed}");
+        seed
+    }
+
+    /// The turn codex took is the retained seed, whole. A paste sends each line
+    /// feed as a carriage return, so both are one line break here.
+    fn whole_seed(&self) {
         let turn = codexfake::turn(&self.rig.scratch);
-        assert!(!turn.trim().is_empty(), "the seed is the turn");
+        assert_eq!(turn, self.seed().replace('\r', "\n"));
+    }
+
+    /// Nothing was sent, and the seed is kept for its owner.
+    fn undelivered(&self, moved: &Moved) {
+        assert_eq!(moved.code, Some(1), "{}{}", moved.out, moved.err);
+        assert!(
+            moved.err.contains("scout") && moved.err.contains("seed undelivered"),
+            "{}",
+            moved.err
+        );
+        self.seed();
+        assert!(!self.rig.scratch.join("codex.turn").exists(), "no turn");
     }
 
     fn blocked(&self, moved: &Moved) {
@@ -134,12 +162,23 @@ impl Move {
             moved.err
         );
         assert!(moved.err.contains(QUESTION), "{}", moved.err);
-        assert!(
-            self.rig.dir.join("seed.scout.md").is_file(),
-            "the seed is kept"
-        );
+        self.seed();
         assert_eq!(self.answers(), 0, "nothing answered the question");
+        waited_the_limit(moved);
     }
+}
+
+/// The wait has a limit of 30 s; the move around it takes a little more.
+const LIMIT: std::ops::RangeInclusive<Duration> = Duration::from_secs(29)..=Duration::from_secs(45);
+
+fn waited_the_limit(moved: &Moved) {
+    assert!(
+        LIMIT.contains(&moved.took),
+        "the caller waited {:?}: {}{}",
+        moved.took,
+        moved.out,
+        moved.err
+    );
 }
 
 /// The starting frame has an empty box too, but no footer. At 39 columns the
@@ -170,6 +209,23 @@ fn codexhold_the_seed_waits_for_the_model_footer() {
     }
 }
 
+/// The box was empty while codex started. The footer comes under the draft of a
+/// person: an empty box seen earlier counts for nothing.
+#[test]
+fn codexhold_a_footer_under_the_draft_of_a_person_gets_no_input() {
+    let seat = Move::new(
+        "chdraft",
+        "on",
+        Plan {
+            person: Person::WhileStarting,
+            ..Plan::KNOWN
+        },
+    );
+    let moved = seat.run(None);
+    seat.undelivered(&moved);
+    assert!(seat.taken().is_empty(), "{:?}", seat.taken());
+}
+
 /// After the answer the starting frame stands again: the wait begins anew.
 #[test]
 fn codexhold_an_answered_question_is_followed_by_a_new_wait_for_the_footer() {
@@ -196,38 +252,50 @@ fn codexhold_an_answered_question_is_followed_by_a_new_wait_for_the_footer() {
     assert_eq!(seat.answers(), 1, "auto_trust gave that Enter");
 }
 
+/// The question of a folder that `auto_trust` does not answer.
+fn unanswered(tag: &str, auto_trust: &str, folder: &str) {
+    let seat = Move::new(
+        tag,
+        auto_trust,
+        Plan {
+            question: Question::AfterStart,
+            folder,
+            ..Plan::KNOWN
+        },
+    );
+    let moved = seat.run(None);
+    seat.blocked(&moved);
+    assert!(seat.taken().is_empty(), "{:?}", seat.taken());
+}
+
 #[test]
-fn codexhold_a_question_nothing_answers_blocks_the_seed_and_gets_no_input() {
-    for (tag, auto_trust, folder) in [("choff", "off", ""), ("chother", "on", "/usr")] {
-        let seat = Move::new(
-            tag,
-            auto_trust,
-            Plan {
-                question: Question::AfterStart,
-                folder,
-                ..Plan::KNOWN
-            },
-        );
-        let moved = seat.run(None);
-        seat.blocked(&moved);
-        assert!(seat.taken().is_empty(), "{tag}: {:?}", seat.taken());
-    }
+fn codexhold_with_auto_trust_off_the_question_blocks_the_seed_at_the_limit() {
+    unanswered("choff", "off", "");
+}
+
+#[test]
+fn codexhold_the_question_of_another_folder_blocks_the_seed_at_the_limit() {
+    unanswered("chother", "on", "/usr");
 }
 
 /// The ready read is older than the paste: the read right before the paste has
 /// to see the question, or the text is lost and the Enter trusts the folder.
+const ASK_BEFORE_PASTE: Plan<'static> = Plan {
+    question: Question::OnAsk,
+    ..Plan::KNOWN
+};
+
 #[test]
-fn codexhold_a_question_between_the_ready_read_and_the_paste_gets_no_paste() {
-    let plan = Plan {
-        question: Question::OnAsk,
-        ..Plan::KNOWN
-    };
-    let seat = Move::new("chaskoff", "off", plan);
+fn codexhold_a_question_right_before_the_paste_gets_no_paste() {
+    let seat = Move::new("chaskoff", "off", ASK_BEFORE_PASTE);
     let moved = seat.run(Some(&codexfake::ask_before_paste(&seat.rig.scratch)));
     seat.blocked(&moved);
-    assert!(seat.taken().is_empty(), "off: {:?}", seat.taken());
+    assert!(seat.taken().is_empty(), "{:?}", seat.taken());
+}
 
-    let seat = Move::new("chaskon", "on", plan);
+#[test]
+fn codexhold_an_answered_question_right_before_the_paste_is_followed_by_one_paste() {
+    let seat = Move::new("chaskon", "on", ASK_BEFORE_PASTE);
     let moved = seat.run(Some(&codexfake::ask_before_paste(&seat.rig.scratch)));
     seat.sent(&moved);
     assert_eq!(
@@ -238,26 +306,29 @@ fn codexhold_a_question_between_the_ready_read_and_the_paste_gets_no_paste() {
             "paste ready",
             "enter ready draft",
             "turn sent"
-        ],
-        "on"
+        ]
     );
     assert_eq!(seat.answers(), 1, "auto_trust gave the first Enter");
 }
 
 /// The text stands in the box behind the question. No Enter of the seed may
 /// fall on the question, and the text is not pasted again.
+const ASK_AFTER_PASTE: Plan<'static> = Plan {
+    question: Question::AfterPaste,
+    ..Plan::KNOWN
+};
+
 #[test]
-fn codexhold_a_question_between_the_paste_and_the_enter_gets_no_enter_of_the_seed() {
-    let plan = Plan {
-        question: Question::AfterPaste,
-        ..Plan::KNOWN
-    };
-    let seat = Move::new("chlateoff", "off", plan);
+fn codexhold_a_question_between_the_paste_and_the_enter_gets_no_enter() {
+    let seat = Move::new("chlateoff", "off", ASK_AFTER_PASTE);
     let moved = seat.run(None);
     seat.blocked(&moved);
-    assert_eq!(seat.taken(), ["paste ready"], "off");
+    assert_eq!(seat.taken(), ["paste ready"]);
+}
 
-    let seat = Move::new("chlateon", "on", plan);
+#[test]
+fn codexhold_an_answered_question_behind_the_paste_is_followed_by_one_turn() {
+    let seat = Move::new("chlateon", "on", ASK_AFTER_PASTE);
     let moved = seat.run(None);
     seat.sent(&moved);
     let taken = seat.taken();
@@ -267,6 +338,28 @@ fn codexhold_a_question_between_the_paste_and_the_enter_gets_no_enter_of_the_see
     assert_eq!(seat.answers(), 1, "auto_trust gave that Enter");
     assert_eq!(count("turn"), 1, "{taken:?}");
     assert_eq!(count("key"), 0, "{taken:?}");
+    assert!(
+        !taken.iter().any(|input| input.ends_with("unseen")),
+        "each Enter had the text on the screen: {taken:?}"
+    );
+}
+
+/// The box is not what it was before the question: only a read right before the
+/// Enter can say so.
+#[test]
+fn codexhold_a_draft_that_changed_at_the_answer_gets_no_enter_of_the_seed() {
+    let seat = Move::new(
+        "chchanged",
+        "on",
+        Plan {
+            person: Person::AtTheAnswer,
+            ..ASK_AFTER_PASTE
+        },
+    );
+    let moved = seat.run(None);
+    seat.undelivered(&moved);
+    assert_eq!(seat.taken(), ["paste ready", "enter question", "trusted"]);
+    assert_eq!(seat.answers(), 1, "auto_trust gave that Enter");
 }
 
 /// The Enter needs the box to show the seed and nothing else.
@@ -276,17 +369,12 @@ fn codexhold_a_box_that_shows_more_than_the_seed_gets_no_enter() {
         "chtyped",
         "on",
         Plan {
-            typed: " and my own words",
+            person: Person::BehindThePaste,
             ..Plan::KNOWN
         },
     );
     let moved = seat.run(None);
-    assert_eq!(moved.code, Some(1), "{}{}", moved.out, moved.err);
-    assert!(
-        moved.err.contains("scout") && moved.err.contains("seed undelivered"),
-        "{}",
-        moved.err
-    );
+    seat.undelivered(&moved);
     assert_eq!(seat.taken(), ["paste ready"]);
 }
 
@@ -310,15 +398,19 @@ fn codexhold_without_a_footer_the_seed_goes_once_after_the_limit_and_is_unconfir
         ["paste start", "enter start draft", "turn sent"],
         "{said}"
     );
-    // The fake's clock starts after ae's, so its 30 s read a little less.
-    assert!(inputs[0].at >= 25_000, "the whole limit: {inputs:?}");
+    waited_the_limit(&moved);
+    assert!(
+        LIMIT.contains(&Duration::from_millis(inputs[0].at)),
+        "the paste came at the limit: {inputs:?}"
+    );
+    seat.whole_seed();
     assert_eq!(moved.code, Some(0), "{said}");
     assert!(said.contains("scout"), "names the seat: {said}");
     assert!(said.contains("seed unconfirmed"), "{said}");
     assert!(!said.contains("seed submitted"), "{said}");
     assert!(
-        said.contains("model footer"),
-        "says what the screen did not show: {said}"
+        said.contains("the model footer did not appear"),
+        "says in plain words what was missing: {said}"
     );
 }
 
