@@ -3182,18 +3182,29 @@ fn a_hanging_start_with_an_unreadable_store_is_kept_and_told_once() {
     assert_eq!(told.len(), 1, "the owner is told once: {told:?}");
 }
 
-/// ae has no way to look into the store of this tool, which proves no loss.
+/// ae has no way to look into the store of this tool, which proves no loss. The new
+/// conversation is the third restart of the episode, so it also waits for the cap:
+/// fifteen watched minutes are too short for it, three hours are enough.
 #[test]
 fn a_tool_without_a_readable_store_resumes_until_two_starts_hung() {
     let (rig, id) = conversation_of("idle-no-store", "grok");
-    for (count, step) in [
-        (2, Step::Restart),
-        (3, Step::Restart),
-        (4, Step::RestartNew),
+    for (count, step, watched) in [
+        (2, Step::Restart, "900"),
+        (3, Step::Restart, "900"),
+        (4, Step::RestartNew, "10800"),
     ] {
         age_start(&rig, QUARTER);
         dies(&rig);
-        let out = takes(&rig, step, Cause::Dead);
+        if step == Step::RestartNew {
+            untouched(&rig, "a third restart within three hours", || {
+                let out = takes(&rig, step, Cause::Dead);
+                assert_ne!(out.0, Some(0), "it is refused: {}", words(&out));
+                out
+            });
+            assert_eq!(own_orders(&rig), 2, "no third order");
+        }
+        let seen = ["-", "dead", watched];
+        let out = ends(leg_after(&rig, step, Cause::Dead, seen));
         assert_eq!(out.0, Some(0), "it is carried out: {}", words(&out));
         wait_for("the next start", || opened(&rig).len() == count);
         let last = opened(&rig).pop().expect("the last start");
@@ -3230,6 +3241,10 @@ fn a_hanging_start_without_a_known_conversation_is_launched_each_time() {
     stands_at(&rig, QUESTION, QUARTER);
     let mut watch = watchdog(&rig, &rig.tool.dir, true);
     for repair in 1..=2 {
+        if repair > 1 {
+            // A live start is protected for its first three minutes.
+            age_start(&rig, QUARTER);
+        }
         ae::meta::rewrite(&role_dir(&rig), "harness_session.main", Some("pending"))
             .expect("no known conversation");
         let result = result_comes(&rig, &mut watch, repair, 5);
