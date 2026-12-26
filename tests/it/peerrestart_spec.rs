@@ -1506,6 +1506,12 @@ pub(super) fn conversation(tag: &str) -> (Rig, String) {
 
 /// The same for the tool `name`, which must name its conversations as Claude does.
 pub(super) fn conversation_of(tag: &str, name: &str) -> (Rig, String) {
+    conversation_in(tag, name, |command| format!("\"{command}\""))
+}
+
+/// The same with the config rows that `profile` makes of the tool's command: the
+/// value of the profile `seat`, and further profiles below it.
+fn conversation_in(tag: &str, name: &str, profile: impl FnOnce(&str) -> String) -> (Rig, String) {
     let rig = Rig::new(tag);
     let root = rig.root.clone();
     let bin = root.join("bin");
@@ -1518,12 +1524,12 @@ pub(super) fn conversation_of(tag: &str, name: &str) -> (Rig, String) {
     );
     install_claude(&tool);
     fs::create_dir_all(root.join("claude-home/projects")).expect("a conversation store");
-    let profile = format!(
-        "\"CLAUDE_CONFIG_DIR={} {} {}\"",
+    let profile = profile(&format!(
+        "CLAUDE_CONFIG_DIR={} {} {}",
         root.join("claude-home").display(),
         tool.display(),
         script.display()
-    );
+    ));
     let rig = started(rig, &profile);
     wait_for("the first conversation", || opened(&rig).len() == 1);
     let id = row(&rig, "harness_session.main");
@@ -3355,3 +3361,5 @@ fn the_help_and_the_reference_name_both_flags_and_the_limit_of_the_proof() {
         assert!(sentence.contains(word), "{word}: {sentence}");
     }
 }
+
+mod peermove_spec;
