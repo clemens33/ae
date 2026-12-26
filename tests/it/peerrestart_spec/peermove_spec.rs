@@ -132,29 +132,36 @@ fn journal_lines(rig: &Rig) -> Vec<String> {
         .collect()
 }
 
-/// One row that the move added, and one new notice, each say who moved the
-/// orchestrator, that the reason was the limit, and where it runs now.
-fn move_is_told(rig: &Rig, (rows, notices_before): (usize, usize), name: &str, to: &str) {
+/// How many journal rows and notices there are before a move.
+fn told_so_far(rig: &Rig) -> (usize, usize) {
+    (journal_lines(rig).len(), notices(rig).len())
+}
+
+/// One row that the move added, and one new notice, each say who ordered it, that the
+/// reason was the limit, and a word of each group in `result`.
+fn move_is_told(rig: &Rig, before: (usize, usize), name: &str, result: &[&[&str]]) {
     let tells = |text: &str| {
         let lower = text.to_lowercase();
         names(rig, text, name)
             && has_word(&lower, &["limit"])
-            && has_word(&lower, &[to])
-            && has_word(&lower, &["reseated", "moved"])
+            && result.iter().all(|group| has_word(&lower, group))
     };
-    let added: Vec<Event> = journal_lines(rig)[rows..]
+    let added: Vec<Event> = journal_lines(rig)[before.0..]
         .iter()
         .map(|line| Event::parse_line(line).expect("a readable journal row"))
         .filter(|event| event.action != "chat")
         .collect();
     assert!(
         added.iter().any(|event| tells(&format!("{event:?}"))),
-        "one new row with {name}, the limit and the move to {to}: {added:#?}"
+        "one new row with {name}, the limit and {result:?}: {added:#?}"
     );
     let told = notices(rig);
-    assert_eq!(told.len(), notices_before + 1, "one notice: {told:?}");
+    assert_eq!(told.len(), before.1 + 1, "one notice: {told:?}");
     let last = told.last().expect("a notice");
-    assert!(tells(last), "the notice says who, why and where to: {last}");
+    assert!(
+        tells(last),
+        "the notice names {name}, the limit and {result:?}: {last}"
+    );
 }
 
 /// Both seats of a lead pair may do it. The orchestrator moves in place and goes on
@@ -173,7 +180,7 @@ fn a_lead_and_a_colead_of_another_session_move_the_orchestrator_at_its_limit() {
             shows_limit(&rig);
         }
         let old = tool_pid(&rig);
-        let before = (journal_lines(&rig).len(), notices(&rig).len());
+        let before = told_so_far(&rig);
         let out = reseat(&rig, caller, &["--using", to]);
         assert_eq!(out.0, Some(0), "{name} moves it: {}", words(&out));
         assert_eq!(
@@ -187,7 +194,7 @@ fn a_lead_and_a_colead_of_another_session_move_the_orchestrator_at_its_limit() {
         assert_eq!(row(&rig, "session_id"), role, "the same role session");
         assert_eq!(row(&rig, "main_pane"), pane, "the same pane");
         assert_eq!(live(&rig), start, "the session was not restarted");
-        move_is_told(&rig, before, name, to);
+        move_is_told(&rig, before, name, &[&[to], &["reseated", "moved"]]);
     }
 }
 
@@ -545,6 +552,25 @@ fn a_profile_at_a_limit_of_its_own_stops_nothing() {
     let out = reseat(&rig, &rig.tool.pane, &["--using", "spare"]);
     assert_eq!(out.0, Some(0), "without the limit: {}", words(&out));
     assert_eq!(tool_lives(&rig, 2, "moved"), format!("resume {id}"));
+}
+
+/// The tool is stopped and no shell comes back to start the next one in. The owner has
+/// no orchestrator now and must hear it.
+#[test]
+fn a_move_that_fails_after_the_stop_is_journaled_and_told() {
+    let (rig, _) = at_limit("move-no-shell");
+    let pid = tool_pid(&rig);
+    let before = told_so_far(&rig);
+    arm(&rig, "no-shell");
+    let out = reseat(&rig, &rig.tool.pane, &["--using", "spare"]);
+    denied(&out, "no shell came back");
+    assert!(
+        !shim(&rig).join("no-shell").exists() && !signal("-0", &pid),
+        "SETUP: the tool was stopped: {}",
+        words(&out)
+    );
+    assert_eq!(opened(&rig).len(), 1, "no other tool started");
+    move_is_told(&rig, before, "lead", &[&["failed", "failure", "not"]]);
 }
 
 /// Both leads have proven the limit and wait for the lock. The first one moves the

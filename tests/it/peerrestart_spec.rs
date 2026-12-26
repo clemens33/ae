@@ -121,6 +121,10 @@ if ((grep { $_ eq 'Enter' } @args) && rename("$dir/hold-enter", "$dir/held-enter
     held('enter');
     exit($code >> 8);
 }
+# The pane that ae stops comes back with a program that is no shell.
+if ((grep { $_ eq 'respawn-pane' } @args) && unlink("$dir/no-shell")) {
+    push(@args, 'exec sleep 600');
+}
 my $kill = grep { /kill-session/ } @args;
 my $make = grep { $_ eq 'new-session' } @args;
 my $read = grep { $_ eq 'capture-pane' } @args;
