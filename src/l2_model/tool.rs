@@ -3130,7 +3130,7 @@ mod tests {
                                                Learn more"],
                                 options: &["No, exit", "Yes, I trust this folder"],
                                 yes: "Yes, I trust this folder",
-                                hint: "enter to confirm · esc to cancel",
+                                hints: &["enter to confirm · esc to cancel"],
                                 trailer: 0,
                                 measured: "claude 2.1.354",
                                 home: Some(HomeTrust {
@@ -3157,7 +3157,7 @@ mod tests {
                             ],
                             options: &["No, exit", "Yes, I trust this folder"],
                             yes: "Yes, I trust this folder",
-                            hint: "Enter to confirm · Esc to cancel",
+                            hints: &["Enter to confirm · Esc to cancel"],
                             trailer: 0,
                             measured: "claude 2.1.332",
                             home: Some(HomeTrust {
@@ -3268,7 +3268,10 @@ mod tests {
                             ],
                             options: &["1. Trust and continue", "2. Back to Agent Command Center"],
                             yes: "1. Trust and continue",
-                            hint: "enter continue · esc back",
+                            hints: &[
+                                "enter continue · esc back",
+                                "enter continue · esc back · ⌃c quit",
+                            ],
                             trailer: 0,
                             measured: "codex 0.167.0",
                             home: None,
@@ -3434,7 +3437,7 @@ mod tests {
                             ],
                             options: &["Yes, I trust this folder", "No, exit"],
                             yes: "Yes, I trust this folder",
-                            hint: "↑/↓ Navigate · enter Confirm",
+                            hints: &["↑/↓ Navigate · enter Confirm"],
                             trailer: 1,
                             measured: "agy 1.2.6",
                             home: None,
