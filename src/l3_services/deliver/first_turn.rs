@@ -148,11 +148,11 @@ impl<'a> Turn<'a> {
         loop {
             let (capture, shown) = self.proof.read();
             self.clear(capture.as_deref())?;
-            let state = staged_verdict(capture.as_deref(), self.proof.model);
+            let verdict = staged_verdict(capture.as_deref(), self.proof.model);
             // A held turn can still show our whole paste. Codex will send
             // it itself, even if somebody else pressed Enter first.
-            if (stage == Stage::Entered || shown.is_some()) && state != SubmitState::StillStaged {
-                return Ok(Some(state));
+            if (stage == Stage::Entered || shown.is_some()) && verdict != SubmitState::StillStaged {
+                return Ok(Some(verdict));
             }
             if shown.is_some() {
                 return Ok(None);
@@ -160,7 +160,7 @@ impl<'a> Turn<'a> {
             // A paste can be caught mid-draw. As in Proof::wait, require
             // two equal reads of other text, but never retry a changed
             // draft after an Enter, even across a handoff to auto_trust.
-            let other = capture.filter(|_| state == SubmitState::StillStaged);
+            let other = capture.filter(|_| verdict == SubmitState::StillStaged);
             if self.stage == Stage::Entered
                 || stage == Stage::Entered
                 || (other.is_some() && other == previous)
@@ -205,7 +205,7 @@ impl<'a> Turn<'a> {
             |stage, _| {
                 stopped = match self.before_enter(stage) {
                     Ok(None) => return true,
-                    Ok(Some(state)) => Ok(state),
+                    Ok(Some(verdict)) => Ok(verdict),
                     Err(hold) => Err(hold),
                 };
                 false
