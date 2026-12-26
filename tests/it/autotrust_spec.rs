@@ -964,6 +964,35 @@ fn measured_yes_and_no_use_only_the_arrow_then_enter_once_across_watchdog_restar
     }
 }
 
+/// A new folder on an account that was not asked yet: the Autocompact question follows the
+/// answered trust question in the same start. The order is inferred, not measured: each frame
+/// was captured alone. The question proves that trust is gone, and it gets no key of its own.
+#[test]
+fn compactask_the_question_after_an_answered_trust_is_named_and_trust_stays_answered() {
+    let mut rig = Rig::new("compactask", "claude", "normal");
+    write(
+        rig.root.join("idle"),
+        include_str!(
+            "../fixtures/claude-autocompact-question/claude-autocompact-2.1.358-80col.txt"
+        ),
+    );
+    let keys = b"\x1b[B\r".as_slice();
+    rig.start_stepped();
+    rig.trusted(keys);
+    rig.wait_five_cycles();
+    assert_eq!(rig.count("auto-trust-failed"), 0, "trust was answered");
+    assert_eq!(rig.count("auto-trust"), 1);
+    let named: Vec<_> = rig
+        .events()
+        .into_iter()
+        .filter(|event| event.action == "human-prompt")
+        .map(|event| event.summary.unwrap_or_default())
+        .collect();
+    assert_eq!(named.len(), 1, "one naming: {named:?}");
+    assert!(named[0].contains("Autocompact"), "{named:?}");
+    assert_eq!(rig.wire(), keys, "no key for the Autocompact question");
+}
+
 /// codex's measured folder-trust block, with the hint of 0.167.0 and with that
 /// of 0.180.0, under the same rules: its own
 /// canonical folder only, trust-yes preselected so ONE Enter is the whole
