@@ -3020,15 +3020,25 @@ A lead seat gets `INSTRUCTIONS UPDATE (ae <version>)` (action `instructions-upda
 The orchestrator gets its `CHARTER UPDATE (ae <version>)` turn. Each points to a saved body
 with one heading line followed by the whole current render. The lead's heading starts with
 the order to keep the orchestrator running. If it stops, fails to answer or writes nothing
-for hours, the lead checks its window or `ae list` once. Unless someone stopped it deliberately
-or it reached a usage limit, the lead immediately runs `ae orchestrator --restart --reason '<why>'`
+for hours, the lead checks its window or `ae list` once. Unless someone stopped it deliberately,
+the lead immediately runs `ae orchestrator --restart --reason '<why>'`
 without asking. If ae refuses, the lead adds `--interrupt` only after observing that the
 turn makes no progress. The lead adds `--new-conversation` only when ae says it cannot
 keep the old conversation. After the restart, the lead tells the owner what was lost.
 
-At a usage limit, ae can move the seat if automatic moves are enabled
-and the [orchestrator checks](../internals/reseat.md#auto-reseat-and-the-orchestrator) pass.
-If the limit still applies after 15 minutes, the lead tells the owner.
+After each restart, the lead asks for an answer once with `send ae/orchestrator '<text>'`.
+ae records the report in the lead's journal. The orchestrator reads it after its next
+overview turn. The repair is complete only when the orchestrator answers or writes
+something else after the restart.
+
+At a usage limit, an old limit line can stay on the screen and delay the overview turn.
+The line alone cannot prove a current limit. If automatic moves are enabled and the
+[orchestrator checks](../internals/reseat.md#auto-reseat-and-the-orchestrator) pass,
+ae can move the seat. If the orchestrator has written nothing 15 minutes after the
+restart, the lead tells the owner what the window shows. The lead explains that
+typing one line into the window starts a turn. The lead also tells the owner how
+to move the seat from a shell outside ae with
+`ae reseat <its session> <its seat> --using <profile>`.
 
 Both headings tell the seat to read the body fully and
 adopt it silently, keep its current task and declared state, and not re-ask the owner or answer a
