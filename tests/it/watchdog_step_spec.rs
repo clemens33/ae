@@ -3075,6 +3075,17 @@ fn clearkeep_rig(tag: &str) -> Rig {
     rig
 }
 
+/// The muse playback. It calls a frame drawn when the pane shows its mark, and
+/// its default mark is another vendor's row: the 402 frames hold this header.
+fn clearkeep_muse_playback(rig: &Rig) {
+    super::autoreseat::prepare_limitstop_playback(rig, "muse", CLEARKEEP_BILLING);
+    let script = rig.scratch.join("muse.pl");
+    let body = fs::read_to_string(&script).expect("playback harness");
+    let marked = body.replace("What do you want to do?", "Muse Code");
+    assert_ne!(marked, body, "SETUP: the playback's default mark");
+    fs::write(script, marked).expect("the mark of these frames");
+}
+
 /// A seat that draws the prepared frame of `tool`.
 fn clearkeep_seat(rig: &Rig, slot: &str, name: &str, tool: &str, marker: &str) -> String {
     let (width, height) = if tool == "opencode" {
@@ -3241,7 +3252,7 @@ fn clearkeep_a_cleared_block_stays_cleared_while_the_old_row_stands() {
 #[test]
 fn clearkeep_a_changed_row_blocks_once_and_then_stays_cleared() {
     let rig = clearkeep_rig("clearkeepnew");
-    super::autoreseat::prepare_limitstop_playback(&rig, "muse", CLEARKEEP_BILLING);
+    clearkeep_muse_playback(&rig);
     let pane = clearkeep_seat(&rig, "spawned.0", "scout", "muse", "Billing Issue");
     let scope = CLEARKEEP_BILLING_SCOPE;
     clearkeep_watch(&rig, "clearkeep-new-1");
@@ -3393,7 +3404,7 @@ fn clearkeep_a_second_seat_of_the_account_is_judged_on_its_own() {
 #[test]
 fn clearkeep_a_moved_seat_blocks_its_new_account_with_the_same_refusal() {
     let rig = clearkeep_rig("clearkeepmove");
-    super::autoreseat::prepare_limitstop_playback(&rig, "muse", CLEARKEEP_BILLING);
+    clearkeep_muse_playback(&rig);
     let pane = clearkeep_seat(&rig, "spawned.0", "scout", "muse", "Billing Issue");
     clearkeep_watch(&rig, "clearkeep-move-1");
     let old = clearkeep_record(&rig, CLEARKEEP_BILLING_SCOPE);
