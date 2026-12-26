@@ -1048,11 +1048,17 @@ fn build_with_snapshot(
     let resume_notice = crate::conversation::notice(slot, &choice.0, seat.tool.as_str());
     let words = crate::words::split_words(&composed.cmd, &env_lookup)?;
     let (mut prefix, mut argv) = peel_env(words)?;
-    if let Some((mut inner, binary_at)) = nested_env_prefix(&argv) {
-        reconcile_config_home(&mut inner, seat.tool, &current, &identity);
+    let mut nested = nested_env_prefix(&argv);
+    let (client, outer) = match &mut nested {
+        Some((inner, _)) => (inner, Some(&prefix)),
+        None => (&mut prefix, None),
+    };
+    reconcile_config_home(client, seat.tool, &current, &identity);
+    if exact && let Some(question) = seat.tool.resume_question() {
+        client.apply_default(question.age_default, outer);
+    }
+    if let Some((inner, binary_at)) = nested {
         rebuild_nested_env(&mut argv, inner, binary_at);
-    } else {
-        reconcile_config_home(&mut prefix, seat.tool, &current, &identity);
     }
     let (voice, voice_added) = voice_layer(dir, slot, seat.tool, &mut argv);
     let plan = Plan {
@@ -2970,6 +2976,23 @@ pub(crate) struct EnvPrefix {
     pub(crate) unset: Vec<String>,
     /// `NAME=value` assignments, in order.
     pub(crate) assign: Vec<(String, String)>,
+}
+
+impl EnvPrefix {
+    /// An explicit `env -u NAME` is a choice just like `NAME=value`, even an
+    /// empty value. A blanket `env -i` only cuts off the inherited environment.
+    fn apply_default(&mut self, (name, value): (&str, &str), outer: Option<&Self>) {
+        let chosen = |env: &Self, inherited: bool| {
+            env.assign.iter().any(|(key, _)| key == name)
+                || env.unset.iter().any(|key| key == name)
+                || (!env.clear && inherited)
+        };
+        let pane = env_lookup(name).is_some();
+        let inherited = outer.map_or(pane, |env| chosen(env, pane));
+        if !chosen(self, inherited) {
+            self.assign.push((name.to_owned(), value.to_owned()));
+        }
+    }
 }
 
 /// Peel the environment prefix off a split command line.

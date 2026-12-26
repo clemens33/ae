@@ -366,6 +366,15 @@ resume prints a `config now points ... retained conversation lives in ...` notic
 moves, and the recorded identity wins. This keeps the resume probe, Codex id capture, and execution
 on one account without changing Claude's default state-file lookup.
 
+When ae resumes an existing Claude Code conversation, it sets
+`CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=99999999` unless the client already
+receives a value or the profile explicitly removes the variable. This skips
+the summary question and keeps the full conversation. The first turn sends
+the whole old context, which can use more of your plan. To restore Claude
+Code's usual question, start the profile command with
+`env -u CLAUDE_CODE_RESUME_THRESHOLD_MINUTES`. If the question appears,
+Esc keeps the full conversation. ae sends no key.
+
 A session starts as a lead alone unless its config names a colead or the launch seats one. Use
 `--solo` on a first launch to start only the configured main seat, even when `[workspace] workers`
 names standing workers. The main-only roster is recorded, so later resumes stay solo without

@@ -370,6 +370,8 @@ pub enum DialogKind {
     /// The harness asks what to do with a conversation another account
     /// started: exit, change login or copy it over.
     AccountSession,
+    /// The harness offers a saved summary instead of the full conversation.
+    ResumeQuestion,
 }
 
 impl DialogKind {
@@ -381,6 +383,7 @@ impl DialogKind {
             Self::Login => "login",
             Self::InformationPanel => "information panel",
             Self::AccountSession => "account session",
+            Self::ResumeQuestion => "waits at the resume question of Claude Code",
         }
     }
 
@@ -392,6 +395,7 @@ impl DialogKind {
             Self::FolderTrust => "attach to review and answer",
             Self::Login => "attach to complete sign-in",
             Self::InformationPanel => "attach to review the panel",
+            Self::ResumeQuestion => "Esc keeps the full conversation",
             Self::AccountSession => {
                 "stopped at the account-consent dialog: attach to answer it in the pane, or undo \
                  the move"
@@ -520,6 +524,7 @@ impl TrustSighting {
 pub fn human_prompt_class(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
     let adapter = crate::tool::ToolKind::from_known_binary_name(agent_bin)?.adapter();
     startup::read(buf, adapter)
+        .or_else(|| resume_prompt(buf, adapter))
         .or_else(|| legacy_prompt(buf, adapter))
         .or_else(|| account_prompt(buf, agent_bin))
         .or_else(|| confirm_prompt(buf, agent_bin))
@@ -1790,6 +1795,57 @@ fn account_option(row: &str, selected: char) -> (&str, bool) {
     let row = row.trim();
     row.strip_prefix(selected)
         .map_or((row, false), |text| (text.trim_start(), true))
+}
+
+/// The resume question replaces the composer. At 39 columns its title,
+/// explanation and first option wrap over 14 rows from rule to hint. The
+/// changing age, size and selection do not identify a new question.
+fn resume_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanPrompt> {
+    let spec = adapter.kind.resume_question()?;
+    if !buf.trim_end().ends_with(spec.hint) {
+        return None;
+    }
+    let rows = bottom_window(buf, 16)?;
+    let (hint, body) = rows.split_last()?;
+    let rule = body.iter().rposition(|row| row.starts_with('─'))?;
+    if hint.trim() != spec.hint || !menu_rule(rows[rule], &rows[rule + 1..], &['─']) {
+        return None;
+    }
+    let mut groups = body[rule + 1..]
+        .split(|row| row.trim().is_empty())
+        .filter(|group| !group.is_empty());
+    let title = startup::joined(groups.next()?);
+    let (age, size) = title
+        .strip_prefix("This session is ")?
+        .strip_suffix(" tokens.")?
+        .split_once(" old and ")?;
+    if age.is_empty() || size.is_empty() || startup::joined(groups.next()?) != spec.explanation {
+        return None;
+    }
+    let mut selected = 0;
+    let mut options = Vec::new();
+    for row in groups.next()? {
+        let (text, marked) = account_option(row, spec.selected);
+        if marked {
+            if !numbered(text, spec.selected) {
+                return None;
+            }
+            selected += 1;
+        }
+        options.push(text);
+    }
+    if selected != 1 || groups.next().is_some() || options.join(" ") != spec.options {
+        return None;
+    }
+    Some(HumanPrompt {
+        kind: DialogKind::ResumeQuestion,
+        warnings: Vec::new(),
+        question: "Resume from summary or in full?".to_owned(),
+        keys: "Esc".to_owned(),
+        trust: None,
+        dismiss: false,
+        differs: None,
+    })
 }
 
 /// The account-session prompt the BOTTOM of `buf` draws, as a human prompt to

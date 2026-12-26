@@ -108,6 +108,16 @@ impl LaunchSpec {
     }
 }
 
+/// The choice between a saved summary and the full conversation on resume.
+/// The age setting prevents the question. The screen only warrants a notice.
+pub(crate) struct ResumeQuestion {
+    pub(crate) age_default: (&'static str, &'static str),
+    pub(crate) explanation: &'static str,
+    pub(crate) options: &'static str,
+    pub(crate) selected: char,
+    pub(crate) hint: &'static str,
+}
+
 /// How exact and fallback resume commands are composed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResumeForm {
@@ -2312,6 +2322,24 @@ pub(crate) fn steered_release(release: &str) -> Option<&'static SteeredRelease> 
 }
 
 impl ToolKind {
+    /// Measured on Claude Code 2.1.352, 2.1.357 and 2.1.358. The threshold is
+    /// undocumented, so keep recognizing the question even when ae sets it.
+    #[must_use]
+    pub(crate) const fn resume_question(self) -> Option<ResumeQuestion> {
+        match self {
+            Self::Claude => Some(ResumeQuestion {
+                age_default: ("CLAUDE_CODE_RESUME_THRESHOLD_MINUTES", "99999999"),
+                explanation: "Resuming the full session uses a lot of your usage limits. \
+                              Resuming from a summary uses less.",
+                options: "1. Resume from summary (instant, recommended) \
+                          2. Resume full session as-is 3. Don't ask again",
+                selected: '❯',
+                hint: "enter to confirm · esc to cancel",
+            }),
+            _ => None,
+        }
+    }
+
     /// Classify one known bare binary name, preserving absence as `None`.
     #[must_use]
     pub(crate) fn from_known_binary_name(name: &str) -> Option<Self> {
