@@ -827,6 +827,8 @@ fn seen() -> Observation {
         limit_notice: None,
         limit_reset: None,
         limit_woke_journal: None,
+        limit_probed: None,
+        limit_menu: false,
         auto_continue: false,
         human_prompt: None,
         capture_ok: true,

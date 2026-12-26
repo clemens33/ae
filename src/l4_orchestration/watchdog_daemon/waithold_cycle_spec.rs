@@ -354,6 +354,8 @@ fn due_wait(age: u64) -> super::Observation {
         limit_notice: None,
         limit_reset: None,
         limit_woke_journal: None,
+        limit_probed: None,
+        limit_menu: false,
         auto_continue: false,
         capture_ok: true,
         human_prompt: None,

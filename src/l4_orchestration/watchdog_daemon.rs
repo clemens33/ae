@@ -3939,6 +3939,10 @@ use facts::{FactRung, fact_at};
 mod limitwake_spec;
 
 #[cfg(test)]
+#[path = "watchdog_wakeprobe_spec.rs"]
+mod wakeprobe_spec;
+
+#[cfg(test)]
 use accounting::{deferred, holds_seat};
 
 #[cfg(test)]

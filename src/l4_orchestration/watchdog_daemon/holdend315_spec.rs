@@ -106,6 +106,8 @@ fn observation(now: i64, state: State) -> Observation {
         limit_notice: None,
         limit_reset: None,
         limit_woke_journal: None,
+        limit_probed: None,
+        limit_menu: false,
         auto_continue: false,
         capture_ok: true,
         human_prompt: None,
