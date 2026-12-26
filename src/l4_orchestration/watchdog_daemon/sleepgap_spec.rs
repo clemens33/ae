@@ -72,6 +72,7 @@ fn delivery(effect: &Effect) -> bool {
         | Effect::WaitChallenge { .. }
         | Effect::TargetMoved { .. }
         | Effect::LimitWake { .. }
+        | Effect::LimitProbe
         | Effect::SweepNudge
         | Effect::AnswerTrust { .. }
         | Effect::SelfReseatClaim
