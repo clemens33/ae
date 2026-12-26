@@ -19,7 +19,9 @@ const CHANGED: &str = "A different fixture render.";
 const SILENT: &str = "Read the body fully and adopt it silently. Keep your current task and declared state. Do not re-ask the owner or answer a closed question.";
 /// The order every lead and colead reads, a literal here and never read back
 /// from the renderer.
-const ORDER: &str = "You are responsible that the orchestrator runs. When it is stopped, does not answer or wrote nothing for hours, look at its window or `ae list` once, then restart it at once with `ae orchestrator --restart --reason '<why>'`, without asking anybody. If ae refuses, add `--interrupt` only after you saw that the turn makes no progress, and `--new-conversation` only when ae says that the old conversation cannot be kept, and tell the owner afterwards what was lost. Do not restart it when somebody stopped it on purpose, or when it stands at a usage limit: there ae moves it if the settings allow it. When it still stands there after 15 minutes, tell the owner.";
+const ORDER: &str = "You are responsible that the orchestrator runs. When it is stopped, does not answer or wrote nothing for hours, look at its window or `ae list` once, then restart it at once with `ae orchestrator --restart --reason '<why>'`, without asking anybody. If ae refuses, add `--interrupt` only after you saw that the turn makes no progress, and `--new-conversation` only when ae says that the old conversation cannot be kept, and tell the owner afterwards what was lost. Do not restart it when somebody stopped it on purpose. After each restart send it one message with `send ae/orchestrator '<text>'`: it is repaired only when it has answered. A usage limit counts only when it shows again after that message, because an old limit line can stay on the screen. When the limit shows again and ae has not moved the seat after 15 minutes, move it once yourself with `ae reseat <its session> <its seat> --using <profile>`, with the next profile that its settings allow, and tell the owner. If no profile is usable or it still does not answer after 15 minutes, tell the owner what its window shows.";
+/// How the order ended in the release before.
+const OLD_END: &str = "Do not restart it when somebody stopped it on purpose, or when it stands at a usage limit: there ae moves it if the settings allow it. When it still stands there after 15 minutes, tell the owner.";
 type Sample = (Option<&'static str>, Frame);
 const IDLE: Sample = (Some("done"), Frame::Idle);
 
@@ -255,7 +257,9 @@ fn a_lead_that_holds_the_previous_text_gets_the_order_once_in_any_declared_state
             std::fs::write(scratch.0.join("meta"), record).expect("a running lead pair");
             let render = crate::render::context_document(&scratch.0, "fixture", "/w", slot, &[]);
             assert_eq!(render.matches(ORDER).count(), 1, "{case}: {render}");
-            let previous = render.replace(&format!(" {ORDER}"), "");
+            let at = ORDER.find("Do not restart it when").expect("the end");
+            let previous = render.replace(&ORDER[at..], OLD_END);
+            assert_ne!(previous, render, "{case}: the text changed");
             let held = crate::install::sha256_hex(previous.as_bytes());
             std::fs::write(
                 scratch.0.join("meta"),
