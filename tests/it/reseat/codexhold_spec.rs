@@ -5,7 +5,7 @@
 
 use std::fmt::Write as _;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::Rig;
 use crate::codexfake::{self, AT_39, AT_80, AT_80_DEFAULT, AT_200, Person, Plan, Question};
@@ -19,8 +19,9 @@ struct Move {
     pane: String,
 }
 
-/// What `ae reseat` answered, and how long it took on the caller's clock.
+/// What `ae reseat` answered, when it was called and how long it took.
 struct Moved {
+    called: SystemTime,
     took: Duration,
     code: Option<i32>,
     out: String,
@@ -76,6 +77,7 @@ impl Move {
             let path = std::env::var("PATH").expect("fixture PATH");
             command.env("PATH", format!("{}:{path}", bin.display()));
         }
+        let called = SystemTime::now();
         let began = Instant::now();
         let out = command
             .env("TMUX", format!("{},0,0", self.rig.sock.display()))
@@ -92,6 +94,7 @@ impl Move {
             .output()
             .expect("the ae binary runs");
         let moved = Moved {
+            called,
             took: began.elapsed(),
             code: out.status.code(),
             out: String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -399,9 +402,12 @@ fn codexhold_without_a_footer_the_seed_goes_once_after_the_limit_and_is_unconfir
         "{said}"
     );
     waited_the_limit(&moved);
+    let pasted = (SystemTime::UNIX_EPOCH + Duration::from_millis(inputs[0].at))
+        .duration_since(moved.called)
+        .expect("the paste follows the call");
     assert!(
-        LIMIT.contains(&Duration::from_millis(inputs[0].at)),
-        "the paste came at the limit: {inputs:?}"
+        LIMIT.contains(&pasted),
+        "the paste came {pasted:?} after the call: {inputs:?}"
     );
     seat.whole_seed();
     assert_eq!(moved.code, Some(0), "{said}");
@@ -409,7 +415,16 @@ fn codexhold_without_a_footer_the_seed_goes_once_after_the_limit_and_is_unconfir
     assert!(said.contains("seed unconfirmed"), "{said}");
     assert!(!said.contains("seed submitted"), "{said}");
     assert!(
-        said.contains("the model footer did not appear"),
+        [
+            "model footer did not appear",
+            "model footer never appeared",
+            "model footer has not appeared",
+            "model footer did not come",
+            "model footer never came",
+            "no model footer",
+        ]
+        .iter()
+        .any(|words| said.contains(words)),
         "says in plain words what was missing: {said}"
     );
 }

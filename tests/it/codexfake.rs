@@ -133,7 +133,7 @@ sub publish {
 my $born = time;
 sub note {
     open(my $fh, '>>:raw', "$dir/codex.log") or die;
-    printf $fh "%d %s\n", (time - $born) * 1000, $_[0]; close($fh) or die;
+    printf $fh "%d %s\n", time * 1000, $_[0]; close($fh) or die;
 }
 my %frame = map { $_ => slurp("codex.$_") } qw(start ready question);
 my $words = 'my own words';
@@ -283,7 +283,7 @@ pub fn install(file: &Path, dir: &Path, plan: Plan<'_>) {
         .unwrap_or_else(|why| panic!("an executable fake: {why}"));
 }
 
-/// One input the fake took: its milliseconds since the start, and what it was.
+/// One input the fake took: when, in milliseconds since the epoch, and what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Input {
     pub at: u64,
