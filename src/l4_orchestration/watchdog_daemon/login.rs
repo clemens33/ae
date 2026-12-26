@@ -321,7 +321,7 @@ impl Cycle<'_> {
         Ok(false)
     }
 
-    fn journal(&self) -> Journal<'_> {
+    pub(super) fn journal(&self) -> Journal<'_> {
         Journal {
             meta_dir: self.meta_dir,
             session: self.session,

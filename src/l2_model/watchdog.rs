@@ -78,6 +78,7 @@ const CLAUDE_TRANSIENT: &[&str] = &[
     "API Error: 503 Service Unavailable",
     "API Error: Overloaded",
     "API Error: Can not reach the API server",
+    "API Error: Connection to the API was lost (ECONNRESET)",
 ];
 const CODEX_TRANSIENT: &[&str] = &[
     "rate limit exceeded",
@@ -1215,6 +1216,84 @@ fn row_notice(buf: &str, agent_bin: &str) -> Option<String> {
     Some(crate::event_text::display_column(&cell, NOTICE_CELLS))
 }
 
+/// A checked continuation after a transient error.
+pub const API_RETRY_ACTION: &str = "api-retry";
+/// A fresh instruction, never a replay of the interrupted request.
+pub const API_RETRY_TEXT: &str = "The last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on.";
+
+/// The last turn's transient error and whether it followed our repeat turn.
+/// A draft holds delivery but does not hide the failure.
+#[must_use]
+pub fn api_failure(capture: &str, agent_bin: &str) -> Option<(String, bool)> {
+    api_tail(capture, agent_bin).map(|(row, tag)| (row, tag.is_some()))
+}
+
+/// Retain the exact tag for the comparison with the journal reservation.
+fn api_tail(buf: &str, bin: &str) -> Option<(String, Option<String>)> {
+    use crate::harness_state::{claude_border, draft_box, empty_composer_row, running_turn};
+    let banner = error_row_for(bin)?;
+    let tool = crate::tool::ToolKind::from_binary_name(bin);
+    let mark = empty_composer_row(tool)?.chars().next()?;
+    let rows = if mark == '❯' {
+        crate::harness_state::claude_rows(buf)
+    } else {
+        buf.lines().collect()
+    };
+    // Only the error is bounded by the banner window. Work can separate
+    // the last user input from that error by many rows.
+    let end = rows.iter().rposition(|row| !row.trim().is_empty())?;
+    let (at, head) = rows[..=end]
+        .iter()
+        .enumerate()
+        .rev()
+        .take(banner.window)
+        .find_map(|(at, row)| Some((at, row_text(banner, row)?)))?;
+    if limit_notice(buf, bin).is_some() || running_turn(buf, bin) || !draft_box(buf, tool) {
+        return None;
+    }
+    let prompt = rows.iter().rposition(|row| row.starts_with(mark))?;
+    let mut below = rows.get(at + 1..prompt)?;
+    if below.last().is_some_and(|row| claude_border(row.trim())) {
+        below = &below[..below.len() - 1];
+    }
+    let mut cell = head.trim_end().to_owned();
+    let mut ended = false;
+    for row in below {
+        if row.trim().is_empty() {
+            ended = true;
+        } else if ended || !row.starts_with("  ") || row.trim().starts_with(CLAUDE_ROW_MARKS) {
+            return None;
+        } else {
+            cell.push(' ');
+            cell.push_str(row.trim());
+        }
+    }
+    let tag = rows[..at]
+        .iter()
+        .rposition(|row| row.starts_with(mark))
+        .and_then(|last| {
+            let input = rows[last..at].split(|row| row.trim().is_empty()).next()?;
+            let echo = joined_echo(input);
+            let text = echo.strip_prefix(mark)?.trim_start();
+            let body = text
+                .strip_prefix(&format!("{} ", nudge_envelope()))
+                .unwrap_or(text);
+            let tag = body
+                .strip_prefix(API_RETRY_TEXT)?
+                .strip_prefix(" [")?
+                .strip_suffix(']')?;
+            let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+            (tag.len() == 12 && tag.bytes().all(hex)).then(|| tag.to_owned())
+        });
+    Some((cell, tag))
+}
+
+/// The last look has no scrollback. Bind it to the error cell alone.
+pub(crate) fn api_observation(buf: &str, bin: &str) -> Option<(u64, Option<String>)> {
+    let (row, tag) = api_tail(buf, bin)?;
+    Some((capture_digest(&row), tag))
+}
+
 /// Only Claude's measured echo immediately above the newest limit cell
 /// proves a refusal. A later input leaves that proof in the transcript.
 pub(crate) fn limit_after_probe(buf: &str, agent_bin: &str) -> bool {
@@ -1233,13 +1312,16 @@ pub(crate) fn limit_after_probe(buf: &str, agent_bin: &str) -> bool {
     if last >= at {
         return false;
     }
-    let echo = rows[last..at]
-        .iter()
-        .flat_map(|row| row.split_whitespace())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let echo = joined_echo(&rows[last..at]);
     let text = echo.trim_start_matches('❯').trim_start();
     text == LIMIT_PROBE_TEXT || text == format!("{} {LIMIT_PROBE_TEXT}", nudge_envelope())
+}
+
+fn joined_echo(rows: &[&str]) -> String {
+    rows.iter()
+        .flat_map(|row| row.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The drawn rows of the cell [`limit_notice`] reads — the notice row and its

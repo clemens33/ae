@@ -1200,16 +1200,19 @@ fn target_input(request: &Request<'_>, command: &str) -> (TargetInput, Option<To
 fn carries_overview(action: &str, body: &str) -> bool {
     action == crate::watchdog::SWEEP_NUDGE_ACTION
         || action == crate::watchdog::LIMIT_PROBE_ACTION
+        || action == crate::watchdog::API_RETRY_ACTION
         || (action == crate::watchdog::AUTO_RESEAT_NOTICE_ACTION
             && body.contains(crate::watchdog::OVERVIEW_TRAILER))
 }
 
-/// The request alone decides. Overviews, limit probes and the orchestrator's
+/// The request alone decides. Overviews, API retries, limit probes and the orchestrator's
 /// reseat notice (identified by its launch token) need the whole payload
 /// alone before each Enter. None drains a leftover chip.
 fn proves_payload(request: &Request<'_>) -> bool {
     match request.action {
-        crate::watchdog::SWEEP_NUDGE_ACTION | crate::watchdog::LIMIT_PROBE_ACTION => true,
+        crate::watchdog::SWEEP_NUDGE_ACTION
+        | crate::watchdog::LIMIT_PROBE_ACTION
+        | crate::watchdog::API_RETRY_ACTION => true,
         crate::watchdog::AUTO_RESEAT_NOTICE_ACTION => {
             crate::archive::is_canonical_uuid(request.reference)
         }
@@ -2417,7 +2420,12 @@ pub fn input_ready(server: &ServerId, pane: &str, model: InputModel) -> bool {
 /// the initializing check reads its plain rows, the gate its voice footer,
 /// and the occupancy its box. A box Claude dictates into reads empty, and is
 /// no ready box; one frame keeps the three verdicts from different moments.
-fn input_ready_gated(server: &ServerId, pane: &str, model: InputModel, gate: VoiceGate) -> bool {
+pub(crate) fn input_ready_gated(
+    server: &ServerId,
+    pane: &str,
+    model: InputModel,
+    gate: VoiceGate,
+) -> bool {
     if !model.is_modelled() {
         return false;
     }
@@ -2916,6 +2924,7 @@ pub fn stage_and_paste(
         (buffer, bytes),
         pane,
         (gate, InputModel::Unmodelled, None),
+        None,
         || None::<std::convert::Infallible>,
     )
     .map_err(|refused| match refused {
@@ -2950,6 +2959,7 @@ fn stage_into_empty<Gone>(
     (buffer, bytes): (&str, &[u8]),
     pane: &str,
     (gate, composer, turn): (VoiceGate, InputModel, Option<ToolKind>),
+    retry: Option<&str>,
     gone: impl FnOnce() -> Option<Gone>,
 ) -> Result<(), NotStaged<Gone>> {
     if !transport::load_buffer(server, buffer, bytes) {
@@ -2957,7 +2967,9 @@ fn stage_into_empty<Gone>(
     }
     // The last read before the paste: a dictation or a human draft that
     // started after every earlier read stops it here.
-    let refusal = if composer.is_modelled() {
+    let refusal = if retry.is_some() && (!composer.is_modelled() || turn.is_none()) {
+        Some(StageFailure::Occupied(DeferHeld::TurnRunning))
+    } else if composer.is_modelled() {
         let capture = transport::capture_screen(server, pane, Styling::Escapes);
         gate.held_by(capture.as_deref())
             .map(StageFailure::Held)
@@ -2969,7 +2981,11 @@ fn stage_into_empty<Gone>(
             })
             .or_else(|| {
                 let running = turn.zip(capture.as_deref()).is_some_and(|(tool, frame)| {
-                    crate::harness_state::classify(&printed_rows(frame), tool).is_busy()
+                    let rows = printed_rows(frame);
+                    crate::harness_state::classify(&rows, tool).is_busy()
+                        || retry.is_some_and(|key| {
+                            retry_still_due(server, pane, &rows, tool, key).is_none()
+                        })
                 });
                 running.then_some(StageFailure::Occupied(DeferHeld::TurnRunning))
             })
@@ -2988,6 +3004,23 @@ fn stage_into_empty<Gone>(
     }
     let _ = transport::delete_buffer(server, buffer);
     Err(NotStaged::Failure(StageFailure::Paste))
+}
+
+/// Even within one launch a new tool or a later answer cancels the retry.
+fn retry_still_due(
+    server: &ServerId,
+    pane: &str,
+    rows: &str,
+    tool: ToolKind,
+    key: &str,
+) -> Option<()> {
+    let (row, _) = crate::watchdog::api_observation(rows, tool.as_str())?;
+    let root = transport::observe_pane_probe(server, pane)?.pid?;
+    let pid = crate::procs::outer_tool(&crate::procs::snapshot()?, root, tool.as_str()).ok()?;
+    key.rsplit_once(':')?
+        .0
+        .ends_with(&format!(":{pid}:{row:x}"))
+        .then_some(())
 }
 
 /// The composer the read between the load and the paste checks for a late
@@ -3255,6 +3288,7 @@ fn staged(
         (&buffer, payload.as_bytes()),
         pane,
         (gate, model, turn),
+        (request.action == crate::watchdog::API_RETRY_ACTION).then_some(request.reference),
         || {
             if let Some(start) = start
                 && !transport::publish_option(server, Pane, pane, CHIP, &format!("-|{start}"))

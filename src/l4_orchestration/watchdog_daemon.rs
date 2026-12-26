@@ -75,6 +75,7 @@ use quota_carry::{
     start_pass_due, throttle_quota_line,
 };
 mod accounting;
+mod apistall;
 #[cfg(doc)]
 use accounting::waiting_agent_escalates;
 pub use accounting::{
@@ -196,7 +197,7 @@ pub struct Knobs {
     /// Seconds between best-effort Telegram bridge revives.
     pub tg_supervise_secs: u64,
     /// `--awake-step-secs`, a test knob that counts only beside a step channel:
-    /// each cycle moves the orchestrator watch's awake clock on by this many
+    /// each cycle advances the orchestrator and API retry clocks by this many
     /// seconds. Zero reads the monotonic clock, as every public watchdog does.
     pub awake_step_secs: u64,
 }
@@ -2203,6 +2204,7 @@ fn told_of(event: &Event) -> Option<&str> {
 
 /// Everything this daemon carries between cycles that is scoped to ONE SERVER.
 struct Carry {
+    api_clock: Option<i64>,
     /// What this watchdog has observed of the orchestrator while awake.
     idle: crate::orchestrator::idle::Monitor,
     /// Per-pane history, keyed by `pane_id`.
@@ -2335,6 +2337,7 @@ impl Carry {
     fn new() -> Self {
         Self {
             idle: crate::orchestrator::idle::Monitor::default(),
+            api_clock: None,
             panes: Vec::new(),
             missing: Vec::new(),
             notices: Vec::new(),
@@ -2934,11 +2937,7 @@ impl Cycle<'_> {
         carry.settle = crate::watchdog::settle(carry.settle, found);
         let settling = carry.settle > 0;
         if let Some(found) = found {
-            Journal {
-                meta_dir: self.meta_dir,
-                session: self.session,
-            }
-            .record(
+            self.journal().record(
                 crate::watchdog::HOST_SUSPENDED_ACTION,
                 "",
                 &crate::watchdog::suspended_summary(found),
@@ -2969,6 +2968,12 @@ impl Cycle<'_> {
         after_snapshot();
         let suspended = crate::watchdog::Suspensions::read(&events);
         let now = wall();
+        let step = self.knobs.awake_step_secs;
+        let api_now = carry
+            .api_clock
+            .map_or(now, |at| at.saturating_add_unsigned(step));
+        carry.api_clock = (step > 0).then_some(api_now);
+        let mut retried = false;
         // The scheduled wake's schedule and zone, read once for the main seat.
         let plan = self.schedule_plan(wake, &events, &mut carry.sched, err)?;
         let mut continuation = self.read_reseat_obligation();
@@ -3542,6 +3547,23 @@ impl Cycle<'_> {
                 (&dialog_prior, &mut carry.dialog.streaks),
                 err,
             )?;
+            let continuing = continuation_owed && seen.sweep.is_some();
+            if !settling
+                && !login
+                && !continuing
+                && !seen.is_dead
+                && seen.auto_in_flight.is_none()
+                && !seen.auto_continue
+                && seen.limit_notice.is_none()
+            {
+                self.api_stall(
+                    &acting,
+                    &dialog_sight,
+                    (api_now, &mut retried),
+                    &mut booked.effects,
+                    err,
+                )?;
+            }
             // The latch this cycle started from: the carried one, or the journal's
             // standing dead alert a fresh carry was rebuilt from.
             let was_latched =

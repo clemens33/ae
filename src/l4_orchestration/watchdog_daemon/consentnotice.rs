@@ -21,7 +21,7 @@
 
 use std::io::Write;
 
-use super::{ACTOR, Acting, Cycle, Journal};
+use super::{ACTOR, Acting, Cycle};
 use crate::events::Event;
 
 /// The reservation: one per episode, addressed to the held seat.
@@ -105,15 +105,15 @@ impl Cycle<'_> {
         let Some((text, reference)) = self.reserve_consent(on, err) else {
             return;
         };
+        self.tell_peers(on, TOLD_ACTION, &text, err);
         if self.meta_agent && on.slot == "main" {
-            for (dir, session, lead) in self.other_sessions(false) {
-                self.tell_main(&dir, &session, &lead, &text, err);
-            }
             if self.held_copy_notice(on) {
                 return;
             }
+            let owner = ("owner channel", on.slot);
+            let mut failed = |why: &str| self.untold(TOLD_ACTION, owner, why, err);
             let Some(events) = ledger(self.meta_dir) else {
-                return self.untold(("owner channel", on.slot), "the journal is unreadable", err);
+                return failed("the journal is unreadable");
             };
             let sweep = on
                 .seen
@@ -136,37 +136,55 @@ impl Cycle<'_> {
                     &text,
                 );
                 if let Err(why) = crate::store::open(self.meta_dir).append_event(&line) {
-                    self.untold(("owner channel", on.slot), &format!("{why}"), err);
+                    failed(&why.to_string());
                 }
             }
-            return;
         }
+    }
+
+    /// Only the orchestrator calls across ordinary sessions. A worker's
+    /// API failure goes to its spawner, or to the local leads in its absence.
+    pub(super) fn tell_peers(
+        &self,
+        on: &Acting<'_>,
+        action: &str,
+        text: &str,
+        err: &mut impl Write,
+    ) {
+        let orchestrator = self.meta_agent && on.slot == "main";
+        let worker = action != TOLD_ACTION && !super::in_lead_pair(on.slot, self.lead_pair);
+        let spawner = super::deadnotice::recipient_seat(
+            on.events,
+            &self.roster,
+            self.session,
+            (on.slot, on.agent),
+        )
+        .filter(|_| worker);
         for entry in self
             .roster
             .iter()
-            .filter(|entry| entry.slot != on.slot)
-            .filter(|entry| super::in_lead_pair(&entry.slot, self.lead_pair))
+            .filter(|entry| !orchestrator && entry.slot != on.slot)
+            .filter(|entry| match spawner {
+                Some(by) => by.slot == entry.slot,
+                None => super::in_lead_pair(&entry.slot, self.lead_pair),
+            })
         {
             // The send helper books its own refusal; a helper that never ran
             // is booked here.
-            let delivered = self.deliver(
-                &entry.name,
-                &text,
-                TOLD_ACTION,
-                &text,
-                None,
-                Some(&entry.slot),
-            );
+            let delivered = self.deliver(&entry.name, text, action, text, None, Some(&entry.slot));
             if delivered.code.is_none() {
                 self.untold(
+                    action,
                     (&entry.name, &entry.slot),
                     "the send helper did not run",
                     err,
                 );
             }
         }
-        for (dir, session, agent) in self.other_sessions(true) {
-            self.tell_main(&dir, &session, &agent, &text, err);
+        if !worker {
+            for (dir, session, agent) in self.other_sessions(!orchestrator) {
+                self.tell_main(&dir, &session, &agent, action, text, err);
+            }
         }
     }
 
@@ -205,27 +223,31 @@ impl Cycle<'_> {
             on.slot,
             on.pane
         );
-        Journal {
-            meta_dir: self.meta_dir,
-            session: self.session,
-        }
-        .record_routed(NOTICE_ACTION, (on.agent, on.slot), &reference, &text, err)
-        .ok()?;
+        self.journal()
+            .record_routed(NOTICE_ACTION, (on.agent, on.slot), &reference, &text, err)
+            .ok()?;
         // Only a reservation that reads back exactly once permits a delivery.
         (told(&ledger(self.meta_dir)?, &reference) == 1).then_some((text, reference))
     }
 
     /// Book a recipient the notice never reached: its name and why.
-    fn untold(&self, (recipient, slot): (&str, &str), why: &str, err: &mut impl Write) {
-        let _ = Journal {
-            meta_dir: self.meta_dir,
-            session: self.session,
-        }
-        .record_routed(
-            UNTOLD_ACTION,
+    fn untold(
+        &self,
+        action: &str,
+        (recipient, slot): (&str, &str),
+        why: &str,
+        err: &mut impl Write,
+    ) {
+        let (row, kind) = if action == TOLD_ACTION {
+            (UNTOLD_ACTION, "account-consent")
+        } else {
+            ("api-stall-undelivered", "API stall")
+        };
+        let _ = self.journal().record_routed(
+            row,
             (recipient, slot),
             "",
-            &format!("the account-consent notice did not reach {recipient}: {why}"),
+            &format!("the {kind} notice did not reach {recipient}: {why}"),
             err,
         );
     }
@@ -256,24 +278,25 @@ impl Cycle<'_> {
     /// The notice to the main seat of another session, as ae's own leg: the
     /// public send refuses an orchestrator's main seat, whose initiation it
     /// cannot prove, and another session's helper cannot prove this sender.
-    fn tell_main(
+    fn tell_main<W: Write>(
         &self,
         dir: &std::path::Path,
         session: &str,
         agent: &str,
+        action: &str,
         text: &str,
-        err: &mut impl Write,
+        err: &mut W,
     ) {
         let recipient = format!("{session}:{agent}");
-        let mut untold = |why: &str| self.untold((&recipient, "main"), why, err);
+        let untold = |why: &str, err: &mut W| self.untold(action, (&recipient, "main"), why, err);
         let Some(panes) = crate::transport::observe_watch_panes(self.server, session) else {
-            return untold("its panes could not be observed");
+            return untold("its panes could not be observed", err);
         };
         let mut main = panes
             .iter()
             .filter(|pane| pane.slot.as_deref() == Some("main"));
         let (Some(pane), None) = (main.next(), main.next()) else {
-            return untold("it has no one main pane");
+            return untold("it has no one main pane", err);
         };
         let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
         let launch = crate::lifecycle::meta_value(&bytes, "launch_id.main");
@@ -285,7 +308,7 @@ impl Cycle<'_> {
             target_session: session,
             pane_slot: "main",
             own_session: session,
-            action: TOLD_ACTION,
+            action,
             reference: "",
             actor: ACTOR,
             body: text,
@@ -295,13 +318,13 @@ impl Cycle<'_> {
         };
         let guard = match crate::tracked::admit_leg(&request, ("main", &launch), err) {
             Ok(Some(guard)) => guard,
-            Ok(None) => return self.untold((&recipient, "main"), "it was not admitted", err),
-            Err(why) => return self.untold((&recipient, "main"), &why.to_string(), err),
+            Ok(None) => return untold("it was not admitted", err),
+            Err(why) => return untold(&why.to_string(), err),
         };
         match crate::deliver::deliver_checked(&request, Some(&guard), false, err) {
             Ok(Ok(_)) => {}
-            Ok(Err(_)) => self.untold((&recipient, "main"), "the delivery did not land", err),
-            Err(why) => self.untold((&recipient, "main"), &why.to_string(), err),
+            Ok(Err(_)) => untold("the delivery did not land", err),
+            Err(why) => untold(&why.to_string(), err),
         }
     }
 }

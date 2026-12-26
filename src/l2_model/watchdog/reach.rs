@@ -140,7 +140,8 @@ pub fn reach_landing(event: &Event) -> bool {
                 LIMIT_WAKE_ACTION,
             ]
             .contains(&action)
-                || (action == LIMIT_PROBE_ACTION && event.outcome.as_deref() != Some("refused"))
+                || (matches!(action, LIMIT_PROBE_ACTION | super::API_RETRY_ACTION)
+                    && event.outcome.as_deref() != Some("refused"))
                 || (action == AUTO_RESEAT_NOTICE_ACTION
                     && event
                         .reference

@@ -91,13 +91,12 @@ pub(crate) fn outcome_line(
     let _ = writeln!(out, "{verb} to {target}{pane}: outcome: {outcome}");
 }
 
-/// Machine-readable stdout written only for a watchdog quota notice — the
-/// advisory or the checkpoint ask — that was proven refused before submission.
+/// Machine-readable stdout for watchdog turns proven refused before input.
 /// The watchdog retries only this exact marker.
 pub(crate) const RETRYABLE_MARKER: &str = "ae-send: retryable-before-submit";
 
 /// The helper flags an unproved watchdog paste or a direct overview or
-/// limit probe that may still be in the box after an attempted submit.
+/// limit probe or API retry that may still be in the box after an attempted submit.
 /// The watchdog tells the owner once.
 pub(crate) const STAGED_MARKER: &str = "ae-send: left-in-composer";
 
@@ -733,13 +732,15 @@ pub fn report(
 
 /// The same watchdog rule decides both the marker and the refusal advice.
 pub(crate) fn retryable(action: &str, failure: &deliver::Failure) -> bool {
-    use crate::watchdog::{AUTO_RESEAT_NOTICE_ACTION, DESK_TICK_ACTION, SWEEP_NUDGE_ACTION};
+    use crate::watchdog::{
+        API_RETRY_ACTION, AUTO_RESEAT_NOTICE_ACTION, DESK_TICK_ACTION, SWEEP_NUDGE_ACTION,
+    };
     use deliver::Failure::{Abandoned, DeadPane, Lock, Obscured};
     match action {
         "quota-advisory" | "quota-checkpoint" | "dead-notice" => {
             matches!(failure, DeadPane | Obscured | Lock | Abandoned { .. })
         }
-        AUTO_RESEAT_NOTICE_ACTION | SWEEP_NUDGE_ACTION | DESK_TICK_ACTION => {
+        AUTO_RESEAT_NOTICE_ACTION | API_RETRY_ACTION | SWEEP_NUDGE_ACTION | DESK_TICK_ACTION => {
             matches!(failure, Abandoned { .. }) || pre_paste_reason(failure).is_some()
         }
         _ => false,
@@ -759,7 +760,7 @@ fn write_retryable_marker(
     delivery: &Result<deliver::Delivered, deliver::Failure>,
     out: &mut impl Write,
 ) -> io::Result<()> {
-    use crate::watchdog::{LIMIT_PROBE_ACTION, SWEEP_NUDGE_ACTION};
+    use crate::watchdog::{API_RETRY_ACTION, LIMIT_PROBE_ACTION, SWEEP_NUDGE_ACTION};
     use deliver::Failure::{Unconfirmed, Unproved};
     let Err(failure) = delivery else {
         return Ok(());
@@ -769,7 +770,10 @@ fn write_retryable_marker(
     }
     if matches!(failure, Unproved { .. })
         || matches!(failure, Unconfirmed { notice: false, .. })
-            && matches!(action, SWEEP_NUDGE_ACTION | LIMIT_PROBE_ACTION)
+            && matches!(
+                action,
+                SWEEP_NUDGE_ACTION | LIMIT_PROBE_ACTION | API_RETRY_ACTION
+            )
     {
         writeln!(out, "{STAGED_MARKER}")?;
     }

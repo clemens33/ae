@@ -968,7 +968,9 @@ pub(crate) fn pasted_turn(event: &Event) -> bool {
     match event.action.as_str() {
         "send" | "ask" | "review" | "reply" | "relay" | "nudge" | "done-challenge"
         | "wait-challenge" | "target-moved" | "limit-wake" => true,
-        crate::watchdog::LIMIT_PROBE_ACTION => event.outcome.as_deref() != Some("refused"),
+        crate::watchdog::LIMIT_PROBE_ACTION | crate::watchdog::API_RETRY_ACTION => {
+            event.outcome.as_deref() != Some("refused")
+        }
         "interrupt" => event
             .body_file
             .as_deref()

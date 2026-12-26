@@ -210,7 +210,7 @@ fn recipient<'a>(
 }
 
 /// [`recipient`]'s roster row: its slot names the seat the notice is decided for.
-fn recipient_seat<'a>(
+pub(super) fn recipient_seat<'a>(
     events: &'a [Event],
     roster: &'a [RosterEntry],
     session: &str,
