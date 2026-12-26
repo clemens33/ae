@@ -3,6 +3,11 @@
 //!
 //! The measured facts are in `tests/fixtures/codex-start/README.md`.
 
+#![allow(
+    clippy::expect_used,
+    reason = "fixture setup failures name the missing fact"
+)]
+
 use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};

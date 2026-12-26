@@ -10,6 +10,10 @@
 //! already showed the text (`draft`) or not yet (`unseen`).
 
 #![allow(
+    clippy::expect_used,
+    reason = "fixture setup failures name the missing fact"
+)]
+#![allow(
     clippy::disallowed_methods,
     reason = "fixtures write and read real files; the boundary is about what PRODUCT code may reach"
 )]
