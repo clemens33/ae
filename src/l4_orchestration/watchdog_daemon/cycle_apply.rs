@@ -11,6 +11,7 @@ use super::{
     tmux, tracked, transport, wait_challenge_text,
 };
 use super::{DeathEpisode, deadnotice, left_overview};
+use crate::{tool::ToolKind, vendorblock};
 
 /// A wrapped cell can include hints, a prompt or the rule above the dialog.
 /// The display projection turns that rule into a row of question marks.
@@ -128,6 +129,24 @@ impl Cycle<'_> {
         }
     }
 
+    fn drawn_scope(&self, slot: &str, tool: ToolKind) -> Option<vendorblock::Scope> {
+        let root = self.meta_dir.parent()?.parent()?;
+        let global = crate::doors::config_file(crate::shape::current(), root);
+        let cfg =
+            crate::config::read_identity(Some(global.as_path()), self.local_config.as_deref()).ok();
+        let entry = self.roster.iter().find(|entry| entry.slot == slot);
+        let client = match entry {
+            Some(entry) => Some(super::seat_client_label(entry, cfg.as_ref())),
+            None => cfg.as_ref().and_then(|cfg| sole_client_of(cfg, tool)),
+        }?;
+        // An `OpenCode` client serves several upstream providers: the scope is
+        // the provider the seat's profile model id names, else the client's.
+        let provider = entry.and_then(|entry| {
+            crate::vendorblock::profile_provider(cfg.as_ref()?, entry.profile.as_deref()?)
+        });
+        Some(vendorblock::Scope::new(&client, tool, provider))
+    }
+
     /// Write the block record of this seat's scope under the session's own state
     /// root (`<root>/sessions/<name>`'s grandparent) and tell the human which
     /// word clears it. The scope is the seat's `[clients]` label, or for an
@@ -157,20 +176,7 @@ impl Cycle<'_> {
             );
             return;
         };
-        let global = crate::doors::config_file(crate::shape::current(), root);
-        let cfg =
-            crate::config::read_identity(Some(global.as_path()), self.local_config.as_deref()).ok();
-        let entry = self.roster.iter().find(|entry| entry.slot == on.slot);
-        let client = match entry {
-            Some(entry) => Some(super::seat_client_label(entry, cfg.as_ref())),
-            None => cfg.as_ref().and_then(|cfg| sole_client_of(cfg, tool)),
-        };
-        // An `OpenCode` client serves several upstream providers: the scope is
-        // the provider the seat's profile model id names, else the client's.
-        let provider = entry.and_then(|entry| {
-            crate::vendorblock::profile_provider(cfg.as_ref()?, entry.profile.as_deref()?)
-        });
-        let Some(client) = client else {
+        let Some(scope) = self.drawn_scope(on.slot, tool) else {
             let _ = writeln!(
                 err,
                 "ae: watchdog: {}: no single client scope of {} to block ({}); the limit record stands",
@@ -184,7 +190,6 @@ impl Cycle<'_> {
             );
             return;
         };
-        let scope = crate::vendorblock::Scope::new(&client, tool, provider);
         let drawn = scope.clone();
         let record = crate::vendorblock::Record {
             tool: scope.tool,
@@ -372,12 +377,17 @@ impl Cycle<'_> {
         on: &Acting<'_>,
         state: &mut PaneState,
         summary: &str,
+        adjacent: Option<&Effect>,
         err: &mut impl Write,
     ) -> crate::error::Result<bool> {
         let agent = on.agent;
         let journal = Journal {
             meta_dir: self.meta_dir,
             session: self.session,
+        };
+        let scope = match adjacent {
+            Some(Effect::BlockScope { tool, .. }) => self.drawn_scope(on.slot, *tool),
+            _ => None,
         };
         let mut retry_block = false;
         let decided = store::open(self.meta_dir).append_event_decided(|source| {
@@ -394,16 +404,18 @@ impl Cycle<'_> {
                 if summary.starts_with(crate::events::LIMIT_USAGE) {
                     return Err(None);
                 }
-                // Only a receipt after this seat's latest limit proves the
-                // write landed. The human can clear it while the row stands.
+                // Match the newest receipt after this seat's limit to its current scope.
                 let live = crate::state::summary_for("limit", summary);
-                let mut written = false;
+                let mut written = None;
                 for row in events.iter().rev().filter(|row| {
                     row.actor == ACTOR
                         && crate::watchdog::event_is_addressed_to(row, self.session, on.slot, agent)
                 }) {
-                    if row.action == crate::vendorblock::WRITTEN_ACTION {
-                        written = true;
+                    if row.action == vendorblock::WRITTEN_ACTION && written.is_none() {
+                        let key = row.reference.as_deref().unwrap_or_default();
+                        let target = vendorblock::notice_target(key);
+                        written =
+                            Some(matches!((target, &scope), (Some((_, t)), Some(s)) if t.names(s)));
                     } else if row.action == "limit" {
                         if let Some(old) = row.summary.as_deref()
                             && !same_limit_notice(old, &live)
@@ -411,7 +423,7 @@ impl Cycle<'_> {
                             // Book changed words so the next restart compares with them.
                             break;
                         }
-                        retry_block = !written || row.summary.is_none();
+                        retry_block = row.summary.is_none() || written != Some(true);
                         return Err(None);
                     }
                 }

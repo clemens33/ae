@@ -26,7 +26,7 @@ impl Cycle<'_> {
         if !state.dead_latched
             && let Some(summary) = state.limit_unwritten.take()
         {
-            self.record_limit(on, state, &summary, err)?;
+            self.record_limit(on, state, &summary, None, err)?;
         }
         let release = self
             .missed_limit_release(on, state, effects)
@@ -39,7 +39,7 @@ impl Cycle<'_> {
                     action: "limit",
                     summary,
                 } => {
-                    if !self.record_limit(on, state, summary, err)? {
+                    if !self.record_limit(on, state, summary, pending.peek().copied(), err)? {
                         // Only the adjacent notice or block belongs to this sight.
                         let _ = pending.next_if(|next| {
                             matches!(next, Effect::Notify(_) | Effect::BlockScope { .. })
