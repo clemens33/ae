@@ -3434,4 +3434,9 @@ fn clearkeep_a_moved_seat_blocks_its_new_account_with_the_same_refusal() {
         "{}",
         rig.events()
     );
+
+    clearkeep_clear(&rig, "client-musetwo");
+    clearkeep_watch(&rig, "clearkeep-move-3");
+    let freed = clearkeep_record(&rig, "client-musetwo");
+    assert_eq!(freed, None, "{}", rig.events());
 }
