@@ -34,6 +34,7 @@ use super::support::{PANE_WAIT, SETUP_WAIT, first_pane, is_shell, observe, pane_
 
 mod chatq1_spec;
 mod chatq2_spec;
+mod chipmark_spec;
 mod d54_voice;
 mod resubmit_classes;
 #[allow(

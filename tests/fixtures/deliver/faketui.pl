@@ -85,7 +85,10 @@ sub markers {
 }
 sub draw {
     my ($content) = @_;
-    $content =~ s/[\r\n]/ /g;
+    # `chipfold` draws a pasted line break as these composers do, a row under
+    # the text column, so a short paste can be proved.
+    if ($mode eq 'chipfold') { $content =~ s/\n/\r\n  /g }
+    else { $content =~ s/[\r\n]/ /g }
     if ($mode eq 'frame') {
         open(my $frame, '<', $control) or die;
         binmode($frame, ':raw');
@@ -139,6 +142,9 @@ my $pasting = 0;
 my $stalled = 0;
 my $human_done = 0;
 my $voice_spaces = 0;
+# `chipfold`: a long paste is drawn as one chip, its text kept behind it.
+my $folded = '';
+my $folded_chip = '';
 $marker_secs > 0 ? markers() : draw($buf);
 system('tmux', 'wait-for', '-S', "$control.ready") if $mode eq 'frame';
 if ($control) {
@@ -173,6 +179,11 @@ while (1) {
         draw('');
         system('tmux', 'wait-for', '-S', "$control.ack");
     }
+    if ($mode eq 'chipfold' && -e "$control.tidy") {
+        $buf =~ s/^(\[Pasted Content \d+ chars\]).*\z/$1/s;
+        unlink("$control.tidy") or die;
+        draw($buf);
+    }
     if ($marker_secs > 0 && time() - $started >= $marker_secs) {
         $marker_secs = 0;
         draw($buf);
@@ -195,6 +206,16 @@ while (1) {
         select(undef, undef, undef, $1 / 1000);
     }
     record_wire($ch);
+    if ($mode eq 'chipfold' && !$pasting && $ch eq "\e") {
+        my $more = '';
+        vec($more, fileno(STDIN), 1) = 1;
+        if (!(select($more, undef, undef, 0.1) > 0)) {
+            open(my $log, '>>', "$out.escapes") or die;
+            print $log "escape\n";
+            close($log);
+            next;
+        }
+    }
     # Only a dictation case arms onwarm. The fake advances on actual input,
     # so a screen observed by ae cannot stand in for a Space on the pane wire.
     if ($mode eq 'frame' && !$pasting && $ch eq ' ' && ($voice_spaces || -e "$control.onwarm")) {
@@ -219,6 +240,20 @@ while (1) {
         next if $busy_spec && transition_frame('onpaste', $buf);
         transition_frame('onpaste');
         exit 0 if $mode eq 'vanish';
+        if ($mode eq 'chipfold') {
+            open(my $log, '>>', "$out.pastes") or die;
+            binmode($log);
+            print $log $buf, "\0";
+            close($log);
+            if (length($buf) > 200 && $buf !~ /^\[Pasted Content /) {
+                $folded = $buf;
+                my $chars = () = $buf =~ /[^\x80-\xBF]/g;
+                $folded_chip = "[Pasted Content $chars chars]";
+                $buf = $folded_chip;
+                # With `.beside` a person types next to the paste as it lands.
+                $buf .= ' my own words' if -e "$control.beside";
+            }
+        }
         $buf .= ' HUMAN-DRAFT' if $mode eq 'humanafter' && !$human_done++;   # a human typed beside the FIRST paste
         if ($mode eq 'wsedit' && !$human_done++) { $buf =~ s/ LONG BODY/  LONG BODY/; }   # a human widened one space inside the pointer
         if ($mode eq 'partial' && !$human_done++) { $buf = substr($buf, 0, 120); }   # a human cut the pointer short
@@ -252,6 +287,17 @@ while (1) {
             # "turn-submit backlog full": the chip stays exactly where it was.
             draw($buf) if $marker_secs == 0;
             next;
+        }
+        if ($mode eq 'chipfold' && $buf =~ /^\[Pasted Content \d+ chars\]/) {
+            # While `.stuck` stands the harness refuses a turn that is one chip
+            # and keeps it; an Enter otherwise sends the text behind the chip,
+            # with whatever stands beside it.
+            if (-e "$control.stuck" && $buf =~ /\]$/) {
+                draw($buf);
+                next;
+            }
+            # A chip somebody typed stands for nothing but itself.
+            $buf =~ s/^\Q$folded_chip\E/$folded/ if $folded_chip ne '';
         }
         if ($mode eq 'swallow') {
             draw($buf) if $marker_secs == 0;

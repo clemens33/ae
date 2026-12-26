@@ -3951,6 +3951,10 @@ mod tests {
             let report = String::from_utf8(err).expect("text");
             assert!(report.contains(advice), "{report}");
             let lower = report.to_lowercase();
+            // chipmark K5: a brief that may stand in the pane is not sent again.
+            if recovery == BriefRecovery::InspectKept {
+                assert!(refusal.reason.contains("do not send"), "{}", refusal.reason);
+            }
             assert!(!lower.contains("nothing was pasted"), "{report}");
             assert!(!lower.contains("re-send"), "{report}");
             assert!(!lower.contains("send to the existing agent"), "{report}");

@@ -459,6 +459,13 @@ fn an_unobtainable_lock_keeps_its_retry_and_the_watchdog_delivers_it_once() {
         run.2
     );
     assert_retry_armed(&seat.rig, &run);
+    // chipmark K4: the lock line may not advise what the retry will do.
+    let advice = run.2.to_lowercase().replace("not re-send", "");
+    assert!(
+        !advice.contains("re-send"),
+        "ae repeats it by itself: {}",
+        run.2
+    );
     assert_eq!(seat.order_pastes(), 0, "nothing was pasted");
 
     for blocker in &blockers {
