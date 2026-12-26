@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.111] - 2026-12-26
+Release proof: hp whole receipt of 717b4eb16fe15ee14f265f36a80245d5d8ae9304
+- Write the acceptance tests of the relay that carries every owner instruction
+- Relay the owner’s words regardless of prompt or context version
+- Freeze the acceptance tests for the owner instruction rules
+- Name whose quoted text is data and prove the whole owner rules in every update
+- Act on a clear owner instruction once across sessions and handovers
+- Read the new owner wording in four older tests
+- Expect the lookup verdict to end after its reason
+- Label the charter 14 seat ledger row v2026.12.111, the release that carries it
+
 ## [v2026.12.110] - 2026-12-26
 Release proof: hp whole receipt of 038164357e160d47b2a8ab7343d9a7cc3f52f282
 - Shorten the note on the limit menu that names one model
