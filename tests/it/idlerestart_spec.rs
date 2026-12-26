@@ -4309,6 +4309,8 @@ fn a_probe_that_is_refused_opens_the_automatic_move() {
     records_input(&rig);
     let mut watch = watchdog(&rig, &role_dir(&rig), false);
     let probe = probe_comes(&rig, &mut watch);
+    // The probe was sent, and the screen did not change.
+    watch.stepper.steps(2);
     assert!(!open(), "the old row opens nothing: {:?}", limits());
     draws(&rig, &refused_probe(), "(shift+tab to cycle)");
     let used = watch.stepper.step_until(open);
