@@ -4342,6 +4342,8 @@ fn an_old_limit_row_after_a_restart_gets_one_turn() {
     watch.stepper.steps(3);
     assert_eq!(rows(&rig, LIMIT_PROBE_ACTION).len(), 1, "one probe");
     assert_eq!(typed(&rig).matches(LIMIT_PROBE_TEXT).count(), 1, "one turn");
+    let told = told_of_the_box(&rig);
+    assert!(told.is_empty(), "a sent probe is no news: {told:?}");
     tool_lives(&rig, 2, "a probe stops nothing");
 }
 
@@ -4478,15 +4480,28 @@ fn a_turn_that_starts_before_the_paste_gets_no_probe() {
         "SETUP: a running turn above an empty box: {drawn}"
     );
     assert_eq!(typed(&rig), "", "no key reaches the running turn");
+    let told = told_of_the_box(&rig);
+    assert!(told.is_empty(), "nothing waits in the box: {told:?}");
     assert_eq!(row.outcome.as_deref(), Some(REFUSED), "{row:?}");
 }
 
-/// A person types right behind the paste. Their words are not ae's to send, so no key
-/// follows the paste, and the text stays in the box. Nobody knows what becomes of it:
-/// the probe is unconfirmed, neither refused nor landed.
-#[test]
-fn text_typed_behind_the_probe_is_never_sent_with_it() {
-    let (rig, _) = conversation("idle-probe-joined");
+/// What the watchdog told the owner about a probe that it did not send.
+fn told_of_the_box(rig: &Rig) -> Vec<String> {
+    let mut told = rows(rig, "chat");
+    told.retain(|row| row.actor == ACTOR);
+    let mut told: Vec<String> = told.iter().map(|row| summary(row).to_owned()).collect();
+    told.retain(|text| {
+        let text = text.to_lowercase();
+        ["unconfirmed", "submit", "not sent", "box", "composer"]
+            .iter()
+            .any(|word| text.contains(word))
+    });
+    told
+}
+
+/// A person types right behind the paste of the probe, and both stay in the box.
+fn types_behind_the_probe(tag: &str) -> (Rig, Watchdog, Event) {
+    let (rig, _) = conversation(tag);
     stands_at(&rig, &old_limit(), 150);
     records_input(&rig);
     let words = " and one more thing";
@@ -4512,10 +4527,51 @@ fn text_typed_behind_the_probe_is_never_sent_with_it() {
         drawn.contains(&format!("{LIMIT_PROBE_TEXT}{words}")),
         "both stay in the box: {drawn}"
     );
+    (rig, watch, row)
+}
+
+/// The words of a person are not ae's to send, so no key follows the paste, and the
+/// text stays in the box. Nobody knows what becomes of it: the probe is unconfirmed,
+/// neither refused nor landed.
+#[test]
+fn text_typed_behind_the_probe_is_never_sent_with_it() {
+    let (_rig, _watch, row) = types_behind_the_probe("idle-probe-joined");
     // Only this mark keeps a standing alert: a submit that is only called unverifiable
     // would end it, although no key was sent.
     assert_ne!(row.outcome.as_deref(), Some(REFUSED), "{row:?}");
     assert!(summary(&row).starts_with("[unconfirmed]"), "{row:?}");
     assert_eq!(row.unverifiable, None, "{row:?}");
     assert!(!ae::watchdog::reach_landing(&row), "{row:?}");
+}
+
+/// The text of the probe waits in the box, and ae may not send it. The owner hears it
+/// once: which seat it is and what to do. Neither a later cycle nor a new watchdog
+/// says it again.
+#[test]
+fn a_probe_that_stays_in_the_box_is_told_to_the_owner_once() {
+    let (rig, mut watch, _) = types_behind_the_probe("idle-probe-told");
+    let told = told_of_the_box(&rig);
+    let [notice] = told.as_slice() else {
+        panic!("one notice: {told:?}");
+    };
+    assert!(
+        notice.contains(&role_pane(&rig)) || notice.contains(ROLE),
+        "it names the seat: {notice}"
+    );
+    let lower = notice.to_lowercase();
+    assert!(
+        ["check", "open", "clear", "remove", "edit", "press"]
+            .iter()
+            .any(|word| lower.contains(word)),
+        "it says what to do: {notice}"
+    );
+    watch.stepper.steps(3);
+    drop(watch);
+    own_watchdog(&rig).stepper.steps(2);
+    assert_eq!(told_of_the_box(&rig), told, "told once");
+    let drawn = screen(&rig);
+    assert!(
+        drawn.contains(LIMIT_PROBE_TEXT) && typed(&rig).ends_with("\u{1b}[201~"),
+        "it still waits in the box: {drawn}"
+    );
 }
