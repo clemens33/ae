@@ -2405,6 +2405,53 @@ fn a_standing_limit_costs_one_question_and_one_result() {
     }
 }
 
+/// The minute `epoch` in the zone of the tmux server, as the tool names it.
+fn clock_at(rig: &Rig, epoch: i64) -> String {
+    let zone = rig.tmux(&["display-message", "-p", "%z"]);
+    let zone: i64 = zone.trim().parse().expect("SETUP: a zone like +0100");
+    let offset = zone / 100 * 3600 + zone % 100 * 60;
+    let minutes = (epoch + offset).rem_euclid(86_400) / 60;
+    let (hour, minute) = (minutes / 60, minutes % 60);
+    let half = if hour < 12 { "am" } else { "pm" };
+    format!("{}:{minute:02}{half}", (hour + 11) % 12 + 1)
+}
+
+/// The reset passes, and the same limit is still on the screen of a seat that is silent
+/// for less than three hours. No question can reach it, so the watchdogs of two sessions
+/// add nothing to the one pair of rows.
+#[test]
+fn a_limit_that_outlives_its_reset_costs_no_second_pair() {
+    let (rig, _) = conversation("idle-limit-outlives");
+    let other = OtherSession::new(&rig);
+    age_start(&rig, 170 * 60);
+    let written =
+        || [QUESTION_ACTION, QUESTION_RESULT_ACTION].map(|action| rows(&rig, action).len());
+    let shows_reset = |reset: i64| {
+        let frame = limit_until(&clock_at(&rig, reset));
+        draws(&rig, &frame, "(shift+tab to cycle)");
+    };
+    // A full minute, two to three minutes ahead.
+    let reset = (Timestamp::now().epoch() / 60 + 3) * 60;
+    shows_reset(reset);
+    let first = first_cycle_asks(&rig, FIVE_MINUTES, REFUSED);
+    let mut second = watchdog(&rig, &other.dir, true);
+    orders_nothing(&rig, &mut second, 2, "the limit stands");
+    assert_eq!(written(), [1, 1], "one pair before the reset");
+    assert!(Timestamp::now().epoch() < reset, "SETUP: it lies ahead");
+    drop((first, second));
+
+    // Four minutes go by: all that was written now is older, and so is the same reset.
+    age_files(&rig, 240);
+    shows_reset(reset - 240);
+    assert!(Timestamp::now().epoch() > reset - 240, "SETUP: it passed");
+    let mut first = watchdog(&rig, &rig.tool.dir, true);
+    let mut second = watchdog(&rig, &other.dir, true);
+    for watch in [&mut first, &mut second] {
+        orders_nothing(&rig, watch, 3, "it is silent for less than three hours");
+    }
+    assert_eq!(written(), [1, 1], "still one pair after the reset");
+}
+
 /// The leg reads the same journal as the decision: it neither ends the hold early
 /// nor refuses the restart when the five hours are over.
 #[test]
@@ -2419,16 +2466,19 @@ fn the_leg_counts_the_five_hours_of_an_unreadable_reset_from_the_journal() {
     assert_eq!(tool_lives(&rig, 2, "the restart"), format!("resume {id}"));
 }
 
-/// The full hour before the last one lies after the start of the seat, so it has
-/// passed and is not the one of tomorrow.
-#[test]
-fn the_leg_restarts_when_a_reset_without_a_date_has_passed() {
-    let probe = Rig::new("idle-hour");
-    let hour = probe.tmux(&["display-message", "-p", "%H"]);
+/// The full hour before the last one, as the tool names it. It lies after the start of a
+/// seat that runs for three hours, so it has passed and is not the one of tomorrow.
+fn passed_hour(rig: &Rig) -> String {
+    let hour = rig.tmux(&["display-message", "-p", "%H"]);
     let hour: u32 = hour.trim().parse().expect("SETUP: the local hour");
     let passed = (hour + 23) % 24;
     let half = if passed < 12 { "am" } else { "pm" };
-    let named = format!("{}{half}", (passed + 11) % 12 + 1);
+    format!("{}{half}", (passed + 11) % 12 + 1)
+}
+
+#[test]
+fn the_leg_restarts_when_a_reset_without_a_date_has_passed() {
+    let named = passed_hour(&Rig::new("idle-hour"));
     let (rig, id) = unanswered_at("idle-undated", &limit_until(&named), HOURS);
     let out = takes_limited(&rig);
     restarted_by_ae(&rig, 1, &out);
@@ -3181,6 +3231,35 @@ fn is_never_stopped(tag: &str, draws: fn(&Rig)) {
 #[test]
 fn background_work_is_never_stopped() {
     is_never_stopped("idle-background", draws_background_work);
+}
+
+/// The reset of the limit has passed and its rows still stand on the screen, beside a
+/// shell that runs in the background when `shell` says so.
+fn draws_an_expired_limit(rig: &Rig, shell: bool) {
+    let frame = limit_until(&passed_hour(rig));
+    if !shell {
+        return draws(rig, &frame, "(shift+tab to cycle)");
+    }
+    let modes = "on (shift+tab to cycle)";
+    assert_eq!(frame.matches(modes).count(), 1, "SETUP: one mode row");
+    let frame = frame.replace(modes, "on · 1 shell · ↓ to manage");
+    assert!(limit_stands(&frame), "SETUP: this limit stands");
+    draws(rig, &frame, "on · 1 shell · ↓ to manage");
+}
+
+#[test]
+fn background_work_beside_an_expired_limit_is_never_stopped() {
+    is_never_stopped("idle-limit-shell", |rig| draws_an_expired_limit(rig, true));
+}
+
+/// The same screen without the shell: nothing works, so the silent seat is restarted.
+#[test]
+fn an_expired_limit_without_background_work_is_restarted() {
+    let (rig, id) = silent("idle-limit-expired");
+    let mut watch = first_cycle_asks(&rig, FIVE_MINUTES, DELIVERED);
+    draws_an_expired_limit(&rig, false);
+    cycles_restart(&rig, &mut watch, 3);
+    assert_eq!(tool_lives(&rig, 2, "the restart"), format!("resume {id}"));
 }
 
 /// The counter of the turn before is on the screen. The running turn has none, so its
