@@ -3031,14 +3031,16 @@ ae records the report in the lead's journal. The orchestrator reads it after its
 overview turn. The repair is complete only when the orchestrator answers or writes
 something else after the restart.
 
-At a usage limit, an old limit line can stay on the screen and delay the overview turn.
-The line alone cannot prove a current limit. If automatic moves are enabled and the
-[orchestrator checks](../internals/reseat.md#auto-reseat-and-the-orchestrator) pass,
-ae can move the seat. If the orchestrator has written nothing 15 minutes after the
-restart, the lead tells the owner what the window shows. The lead explains that
-typing one line into the window starts a turn. The lead also tells the owner how
-to move the seat from a shell outside ae with
-`ae reseat <its session> <its seat> --using <profile>`.
+An old limit line can delay the overview turn even after the limit has passed.
+With the overview enabled, the watchdog tries one turn about two awake minutes
+after the tool starts. The input box must be idle and empty, and all other
+delivery checks must pass.
+If the orchestrator has written nothing 15 minutes after the restart and a usage
+limit line still stands, the lead runs
+`ae reseat <its session> <its seat> --using <profile>` with a profile that has
+quota left. ae checks the limit twice before it moves the seat. If ae refuses
+the move or no limit line stands, the lead tells the owner what the window shows
+and explains that typing one line into the window starts a turn.
 
 Both headings tell the seat to read the body fully and
 adopt it silently, keep its current task and declared state, and not re-ask the owner or answer a
