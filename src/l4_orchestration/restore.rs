@@ -11,9 +11,7 @@ use std::path::Path;
 use crate::entry::Preamble;
 use crate::events::Event;
 use crate::inventory::{DurableRecord, Layout, Roots, ServerId};
-use crate::lifecycle::{
-    ALREADY_STOPPED_SUMMARY, STOP_REQUEST_ACTION, STOP_RESULT_ACTION, STOPPED_SUMMARY,
-};
+use crate::lifecycle::{STOP_REQUEST_ACTION, STOP_RESULT_ACTION};
 use crate::meta::{Meta, Selector, ServerSelector};
 use crate::session::SessionRead;
 use crate::tmux::{Evidence, StopProbe};
@@ -119,14 +117,7 @@ pub fn order(mut names: Vec<String>, place: impl Fn(&str) -> usize) -> Vec<Strin
     names
 }
 
-/// A stop-result that says the session is gone. A FAILED one is not.
-#[must_use]
-pub fn is_clean_stop(event: &Event) -> bool {
-    event.action == STOP_RESULT_ACTION
-        && event.summary.as_deref().is_some_and(|summary| {
-            summary == ALREADY_STOPPED_SUMMARY || summary.starts_with(STOPPED_SUMMARY)
-        })
-}
+pub use crate::watchdog_state::is_clean_stop;
 
 /// Whether a raw ledger line is a clean stop, which resume retention keeps.
 #[must_use]

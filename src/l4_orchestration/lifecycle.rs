@@ -1317,11 +1317,9 @@ enum StopOutcome {
 /// The event a self-stop records before it hands over, and the one the
 /// supervisor records when it is done.
 pub(crate) const STOP_REQUEST_ACTION: &str = "stop-request";
-pub(crate) const STOP_RESULT_ACTION: &str = "stop-result";
-
-/// The two summaries of a CLEAN stop-result; `restore` reads them, so the spelling has one owner.
-pub(crate) const STOPPED_SUMMARY: &str = "stopped: verified gone on its recorded server";
-pub(crate) const ALREADY_STOPPED_SUMMARY: &str = "already stopped";
+pub(crate) use crate::watchdog_state::{
+    ALREADY_STOPPED_SUMMARY, STOP_RESULT_ACTION, STOPPED_SUMMARY,
+};
 
 /// A `nohup` argv minted ONLY by this module and `end`, with the policy the
 /// detached door applies to the process it starts.

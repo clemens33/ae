@@ -1,9 +1,8 @@
 //! Launch-time tmux stamping: session, window and pane options, the status bar, the layout, and the monitor panes.
 
 use super::{
-    CHAT_FAILED_ACTION, Env, Mode, Op, Path, PathBuf, ServerId, Session, TmuxArgv, Write, argv,
-    config, io, meta, monitor_pane, new_window_running, picker_launcher, status_bindings_argv,
-    tmux, transport,
+    CHAT_FAILED_ACTION, Env, Mode, Op, Path, ServerId, Session, TmuxArgv, Write, argv, io, meta,
+    monitor_pane, new_window_running, picker_launcher, status_bindings_argv, tmux, transport,
 };
 
 /// The environment, options and status bar every ae session carries.
@@ -590,28 +589,7 @@ where
 pub(crate) fn watchdog_enabled_for_session(dir: &Path) -> bool {
     let bytes = meta::read_bytes(dir).unwrap_or_default();
     let value = |key: &str| crate::lifecycle::meta_value(&bytes, key);
-    let recorded = [value("watchdog"), value("loop")]
-        .into_iter()
-        .find(|value| !value.is_empty());
-    let configured = if recorded.is_none() {
-        let global = value("config");
-        let global = (!global.is_empty()).then(|| PathBuf::from(global));
-        let origin = value("origin");
-        let local = config::local_overlay(dir, &origin);
-        let values =
-            config::read_workspace_keys(global.as_deref(), local.as_deref(), &["watchdog", "loop"]);
-        values.into_iter().flatten().next()
-    } else {
-        None
-    };
-    !matches!(
-        recorded
-            .or(configured)
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str(),
-        "false" | "no" | "off" | "0"
-    )
+    crate::watchdog_state::watchdog_enabled(dir, value)
 }
 
 /// Mark the monitor pane's window as ae-owned plumbing for status rendering.

@@ -6,10 +6,53 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use crate::events::Cursor;
+use crate::config;
+use crate::events::{Cursor, Event};
 use crate::json::{self, Value};
+
+/// The supervisor's response to a stop request.
+pub(crate) const STOP_RESULT_ACTION: &str = "stop-result";
+
+/// The two summaries of a CLEAN stop-result; `restore` reads them, so the spelling has one owner.
+pub(crate) const STOPPED_SUMMARY: &str = "stopped: verified gone on its recorded server";
+pub(crate) const ALREADY_STOPPED_SUMMARY: &str = "already stopped";
+
+/// A stop-result that says the session is gone. A FAILED one is not.
+#[must_use]
+pub fn is_clean_stop(event: &Event) -> bool {
+    event.action == STOP_RESULT_ACTION
+        && event.summary.as_deref().is_some_and(|summary| {
+            summary == ALREADY_STOPPED_SUMMARY || summary.starts_with(STOPPED_SUMMARY)
+        })
+}
+
+/// Resolve the same recorded override and configuration layers at launch and at observation.
+pub(crate) fn watchdog_enabled(dir: &Path, value: impl Fn(&str) -> String) -> bool {
+    let recorded = [value("watchdog"), value("loop")]
+        .into_iter()
+        .find(|value| !value.is_empty());
+    let configured = if recorded.is_none() {
+        let global = value("config");
+        let global = (!global.is_empty()).then(|| PathBuf::from(global));
+        let origin = value("origin");
+        let local = config::local_overlay(dir, &origin);
+        let values =
+            config::read_workspace_keys(global.as_deref(), local.as_deref(), &["watchdog", "loop"]);
+        values.into_iter().flatten().next()
+    } else {
+        None
+    };
+    !matches!(
+        recorded
+            .or(configured)
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "false" | "no" | "off" | "0"
+    )
+}
 
 /// The state document's version.
 pub const SCHEMA: i64 = 1;
