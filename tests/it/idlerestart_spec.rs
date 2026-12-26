@@ -1631,9 +1631,9 @@ fn drawn_width(line: &str) -> usize {
             width += 1;
             continue;
         }
-        let link = chars.next() == Some(']');
+        let is_link = chars.next() == Some(']');
         for inner in chars.by_ref() {
-            if (link && inner == '\\') || (!link && inner.is_ascii_alphabetic()) {
+            if (is_link && inner == '\\') || (!is_link && inner.is_ascii_alphabetic()) {
                 break;
             }
         }
@@ -2797,7 +2797,9 @@ fn a_frozen_turn_that_moved_on_since_the_cycle_is_not_stopped() {
 /// first look.
 #[test]
 fn a_turn_that_changes_is_stopped_only_after_three_watched_hours() {
-    let works: [(&str, &str, fn(&Rig, u64)); 2] = [
+    type GoesOn = fn(&Rig, u64);
+
+    let works: [(&str, &str, GoesOn); 2] = [
         ("idle-long-turn", "working", turn_goes_on),
         ("idle-long-both", "working-background", turn_beside_a_shell),
     ];
@@ -2842,8 +2844,10 @@ fn a_turn_that_changes_is_stopped_only_after_three_watched_hours() {
 /// types, protects it, although it is silent for three hours.
 #[test]
 fn work_that_begins_before_the_stop_saves_a_silent_seat() {
+    type Begins = fn(&Rig);
+
     let silent = (Step::Restart, Cause::Silent);
-    let works: [(&str, fn(&Rig)); 3] = [
+    let works: [(&str, Begins); 3] = [
         ("idle-new-draft", |rig| {
             draws(rig, DRAFT, "a synthetic draft");
             has_the_draft(rig);
