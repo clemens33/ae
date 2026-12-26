@@ -680,15 +680,15 @@ impl Watch {
         true
     }
 
-    /// How long this watcher has seen continuous work. Silence before
-    /// that counts only toward the restart rate limit. Only a turn with
-    /// a counter can prove a freeze, and it has a separate, shorter clock.
-    fn protected_work(&mut self, pane: &Pane, awake: Duration) -> Option<Duration> {
+    /// The age of protected work and whether a turn with a counter drew a
+    /// new frame. A still frame keeps its grace without showing progress.
+    fn protected_work(&mut self, pane: &Pane, awake: Duration) -> (Option<Duration>, bool) {
         let counted = match pane {
             Pane::Working(frame) => Some(frame),
             _ => None,
         };
-        if self.frame.as_ref().map(|(seen, _)| seen) != counted {
+        let changed = self.frame.as_ref().map(|(seen, _)| seen) != counted;
+        if changed {
             self.frame = counted.map(|frame| (frame.clone(), awake));
             self.fault = None;
         }
@@ -702,14 +702,15 @@ impl Watch {
                 | Pane::CodexServiceWait
         ) {
             self.work_since = None;
-            return None;
+            return (None, false);
         }
         let since = *self.work_since.get_or_insert(awake);
         let frozen = self
             .frame
             .as_ref()
             .is_some_and(|(_, at)| awake.saturating_sub(*at) >= GRACE);
-        (!frozen).then(|| awake.saturating_sub(since))
+        let age = (!frozen).then(|| awake.saturating_sub(since));
+        (age, changed && counted.is_some())
     }
 
     /// A strict resume failed without a stop. Observe the same silent
@@ -796,7 +797,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         });
     let refusal = history.starts.refusal;
     let waited = watch.waited_after_refusal(refusal, awake);
-    let working = watch.protected_work(pane, awake);
+    let (working, moved) = watch.protected_work(pane, awake);
     let fault = fault_of(pane, no_turn);
     let fast = watch.waited(fault, awake);
     let after = history
@@ -838,7 +839,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         .asked
         .is_some_and(|at| at.seconds_until(facts.now) >= UNANSWERED);
     let ask = after.map_or(silent >= QUIET || waiting, |age| {
-        age >= FOLLOW_UP && (fault.is_none() || working.is_some())
+        age >= FOLLOW_UP && (fault.is_none() || moved)
     });
     // A crash repair can inherit hours of silence. Give its tool time to start.
     ((question.is_none() || refused || stale)
