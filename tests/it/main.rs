@@ -174,6 +174,7 @@ mod login_expiry_race;
     reason = "the frozen login expiry acceptance keeps its long scenarios as its author wrote them"
 )]
 mod login_expiry_spec;
+mod loginstart_spec;
 mod menu;
 mod migrate;
 mod modelpersist_spec;
