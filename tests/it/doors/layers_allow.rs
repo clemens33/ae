@@ -284,7 +284,7 @@ pub(super) const DEBT: &[Row] = &[
     ("src/l2_model/tracked.rs", "crate::deliver::deliver_checked", 1),
     ("src/l2_model/tracked.rs", "crate::deliver::refused", 2),
     ("src/l2_model/tracked.rs", "crate::fleet_read::SocketPaths::live", 2),
-    ("src/l2_model/tracked.rs", "crate::own_session", 5),
+    ("src/l2_model/tracked.rs", "crate::own_session", 4),
     ("src/l2_model/tracked.rs", "crate::relay::physical_session", 1),
     ("src/l2_model/tracked.rs", "crate::request_verb::other_ledger", 1),
     ("src/l2_model/tracked.rs", "crate::run::has_installed_pane_head", 1),

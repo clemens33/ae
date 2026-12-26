@@ -7,7 +7,7 @@
     clippy::expect_used,
     reason = "private-server fixtures read and alter only their scratch state"
 )]
-use super::cli::{Runner, ae};
+use super::cli::{Runner, ae, names_send};
 use super::renametell_routing_spec::{A, B, CEILING, Rig};
 use super::seat_relaunch::Rig as SeatRig;
 use std::collections::BTreeMap;
@@ -22,7 +22,6 @@ const VIEWER: &str =
     "#{@ae_slot} | #{session_name} | #{@ae_agent} | #{@ae_session_uuid} | #{socket_path}";
 const OWNER: &str = "#{session_name} | #{@ae_agent}";
 const FAMILY: &str = "could not detect current agent identity; ";
-const FALLBACK: &str = "Warning: could not detect caller identity (no @ae_agent on this pane). Using 'send' instead.\n";
 const OTHER_SEAT: &str = "reseat works on the caller's own session only";
 const CROSSING: &str = "REFUSED — another ae session";
 const RAW_GAP: &str = "ae: delivery REFUSED — invalid participant session ''; nothing further typed. Report through your own lead; owner routes for an orchestrator role: pane, ae chat, ae app, Telegram.\n";
@@ -178,6 +177,11 @@ fn family(output: &Output) {
 /// moving covers every record (`human` or a stand-in), a request, a memo row and the meta.
 fn refused(output: &Output, shim: &Shim, before: &BTreeMap<PathBuf, Vec<u8>>, after: &Path) {
     family(output);
+    untouched(shim, before, after);
+}
+
+/// No key on the wire, and a session directory byte for byte what it was.
+fn untouched(shim: &Shim, before: &BTreeMap<PathBuf, Vec<u8>>, after: &Path) {
     assert_eq!(shim.wire(), Vec::<String>::new(), "a pane was touched");
     let now = state(after);
     assert_eq!(
@@ -865,28 +869,33 @@ fn a_vacant_pane_keeps_its_memo_as_human() {
     assert!(memos.contains("\thuman\t"), "{memos}");
 }
 
-/// A vacant pane's tracked verb: the exact warning, then a plain send, and no request.
-fn keeps_the_fallback(tag: &str, verb: &str) {
+/// A vacant pane's tracked verb: one sentence that names `send`, and nothing typed or kept.
+fn asks_nobody(tag: &str, verb: &str) {
     let w = World::new(tag);
     let pane = w.vacant();
+    let before = w.state();
     let args = ["@s", verb, "colead", BODY];
     let output = w.run(Some(&pane), &args, &caller(&pane, "", "real"));
-    assert_eq!(stderr(&output), FALLBACK);
-    w.delivered(&output);
-    assert_eq!(w.count(verb), 0, "a request from nobody: {}", w.events());
-    w.record("send", "human");
+    let err = stderr(&output);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains(&format!("{verb} REFUSED")), "{err}");
+    assert!(err.contains("needs no answer") && names_send(&err), "{err}");
+    untouched(&w.shim, &before, &w.rig.dir("s"));
+    assert!(w.rig.received(A, "colead").is_empty(), "a turn landed");
 }
 
-// Pins base. Kills: the `ask` gate reading `!is_known()`: vacant keeps its warning and fallback.
+// Kills: an ask from nobody that becomes a plain send, which nobody can answer.
 #[test]
-fn a_vacant_pane_keeps_the_ask_fallback() {
-    keeps_the_fallback("vacant-ask", "ask");
+fn askfirst_a_vacant_pane_cannot_ask() {
+    asks_nobody("vacant-ask", "ask");
 }
 
-// Pins base. Kills: a vacant refusal on `review` alone: the arm is shared, the verb is not.
+// Kills: a refusal on `ask` alone: the arm is shared, the verb is not.
 #[test]
-fn a_vacant_pane_keeps_the_review_fallback() {
-    keeps_the_fallback("vacant-review", "review");
+fn askfirst_a_vacant_pane_cannot_ask_for_a_review() {
+    asks_nobody("vacant-review", "review");
 }
 
 // ---- OUTSIDE ---------------------------------------------------------------------------------

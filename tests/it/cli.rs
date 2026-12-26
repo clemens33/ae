@@ -3560,34 +3560,41 @@ fn a_request_that_does_not_resolve_or_is_refused_leaves_no_event_and_no_paste() 
     );
 }
 
-#[test]
-fn no_identity_falls_back_to_a_plain_send_and_external_and_override_senders_are_event_only_or_slotless()
- {
-    let fx = Tracked::new("idn");
-    // No pane: a warning, then a plain send of the raw body through
-    // the PUBLIC helper — that path records its own event, so the core writes
-    // none, and the core never pastes for it.
-    let plain = fx.run(ae::cli::ASK, None, &["worker", "raw", "body"], &[]);
-    assert_eq!(
-        plain,
-        (
-            Some(0),
-            String::new(),
-            ae::tracked::NO_IDENTITY_WARNING.to_owned()
-        )
-    );
-    let (target, message, env) = fx.stub();
-    assert_eq!(
-        (target.as_str(), message.as_str()),
-        ("worker\n", "raw body")
-    );
-    assert!(env.is_empty(), "no event names: {env:?}");
-    assert!(fx.events().is_empty());
-    assert!(
-        fx.received_now("worker").is_empty(),
-        "the core pasted nothing — the helper owns that delivery"
-    );
+/// Whether `text` names the `send` helper as a word of its own, not as part of "sender".
+pub(crate) fn names_send(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|word| word == "send")
+}
 
+#[test]
+fn askfirst_no_identity_is_refused_before_any_input() {
+    let fx = Tracked::new("idn");
+    for (helper, verb) in [(ae::cli::ASK, "ask"), (ae::cli::REVIEW, "review")] {
+        // An unknown name too: who asks is settled before where it goes.
+        for target in ["worker", "telegram:42", "nobody"] {
+            let (code, stdout, stderr) = fx.run(helper, None, &[target, "raw", "body"], &[]);
+            let case = format!("{verb} {target}: {stderr}");
+            assert_eq!((code, stdout.as_str()), (Some(1), ""), "{case}");
+            assert_eq!(stderr.lines().count(), 1, "one sentence: {case}");
+            assert!(stderr.contains(&format!("{verb} REFUSED")), "{case}");
+            assert!(stderr.contains("identity"), "why: {case}");
+            assert!(stderr.contains("needs no answer"), "{case}");
+            assert!(names_send(&stderr), "{case}");
+            assert_eq!(
+                fx.stub(),
+                (String::new(), String::new(), String::new()),
+                "no send in its place: {case}"
+            );
+            assert!(fx.events().is_empty(), "{case}");
+            assert!(!fx.dir.join("messages").exists(), "no body kept: {case}");
+            assert!(fx.received_now("worker").is_empty(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn external_and_override_senders_are_event_only_or_slotless() {
+    let fx = Tracked::new("ext");
     // An external sink: no paste, no body file, the event with the literal
     // target and the caller's slot.
     fx.forget();
@@ -3606,7 +3613,7 @@ fn no_identity_falls_back_to_a_plain_send_and_external_and_override_senders_are_
         events[0].contains(
             "\"actor\":\"lead\",\"action\":\"ask\",\"target\":\"telegram:42\",\"ref\":\"ae-"
         ) && events[0].ends_with(
-            "\"actor_slot\":\"main\",\"actor_session\":\"tridn\",\"summary\":\"hello\",\"schema_version\":1}"
+            "\"actor_slot\":\"main\",\"actor_session\":\"trext\",\"summary\":\"hello\",\"schema_version\":1}"
         ),
         "{}",
         events[0]
@@ -3636,7 +3643,7 @@ fn no_identity_falls_back_to_a_plain_send_and_external_and_override_senders_are_
     assert!(
         events[1].contains(
             "\"actor\":\"bridge\",\"action\":\"review\",\"target\":\"worker\",\"ref\":\"review-"
-        ) && events[1].contains("\",\"actor_session\":\"tridn\",\"target_slot\":\"worker.0\",")
+        ) && events[1].contains("\",\"actor_session\":\"trext\",\"target_slot\":\"worker.0\",")
             && !events[1].contains("actor_slot"),
         "{}",
         events[1]
@@ -3815,7 +3822,7 @@ fn the_verified_sender_overwrites_an_override_inherited_from_the_caller() {
 type ReplyCase<'a> = (Option<&'a str>, Vec<&'a str>, Option<i32>, String);
 
 #[test]
-fn a_reply_is_refused_exactly_and_pastes_nothing_when_the_pane_the_id_or_the_body_is_wrong() {
+fn a_reply_is_refused_exactly_and_pastes_nothing_when_the_pane_or_the_body_is_wrong() {
     let fx = Tracked::new("rr");
     let session = "trrr";
     let id = ask_from_main(&fx, "q");
@@ -3836,15 +3843,6 @@ fn a_reply_is_refused_exactly_and_pastes_nothing_when_the_pane_the_id_or_the_bod
             Some(1),
             format!(
                 "Error: request '{id}' is assigned to slot 'worker.0'@'{session}', current pane is slot 'none'@''\n"
-            ),
-        ),
-        (
-            Some(&fx.worker),
-            vec!["nope", "x"],
-            Some(1),
-            format!(
-                "Error: request id 'nope' not found in {}\n",
-                fx.dir.join("events.jsonl").display()
             ),
         ),
         (
@@ -3897,6 +3895,93 @@ fn a_reply_is_refused_exactly_and_pastes_nothing_when_the_pane_the_id_or_the_bod
     );
     assert_eq!(fx.events().len(), 1);
     assert!(requests_all(&fx).contains("pending"));
+}
+
+/// The question reaches the pane before its row reaches the journal, so an answer may be
+/// faster than the row. The row comes through the journal's own lock: an answer that waits
+/// while it holds that lock never sees it.
+#[test]
+fn askfirst_an_answer_finds_a_row_that_lands_one_second_after_it_started() {
+    for (verb, action, tag) in [
+        (ae::cli::REPLY, "reply", "late-r"),
+        (ae::cli::ACCEPT, "accept", "late-a"),
+    ] {
+        let fx = Tracked::new(tag);
+        ask_from_main(&fx, "an earlier question");
+        let earlier = fx.events();
+        let id = ask_from_main(&fx, "a question answered at once");
+        let row = fx.events().pop().expect("the opening");
+        std::fs::write(
+            fx.dir.join("events.jsonl"),
+            format!("{}\n", earlier.join("\n")),
+        )
+        .expect("the journal before the row");
+        let (code, stdout, stderr) = std::thread::scope(|scope| {
+            let answer = scope.spawn(|| fx.run(verb, Some(&fx.worker), &[&id, "at once"], &[]));
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            assert!(!answer.is_finished(), "{action}: gave up within a second");
+            ae::store::open(&fx.dir)
+                .append_event(&format!("{row}\n"))
+                .expect("the journal is free while an answer waits");
+            answer.join().expect("the answer ran")
+        });
+        assert_eq!(code, Some(0), "{action}: {stdout}{stderr}");
+        let events = fx.events();
+        assert_eq!(events.len(), 3, "{action}: one record: {events:?}");
+        assert!(
+            events[2].contains(&format!("\"action\":\"{action}\""))
+                && events[2].contains(&format!("\"ref\":\"{id}\"")),
+            "{action}: {events:?}"
+        );
+        if action == "reply" {
+            assert_eq!(
+                pasted(&fx, "main"),
+                format!("⟦ae:msg from worker⟧\n[{id}] at once")
+            );
+        }
+    }
+}
+
+#[test]
+fn askfirst_an_id_that_never_comes_is_refused_and_nothing_is_sent() {
+    let fx = Tracked::new("unk");
+    ask_from_main(&fx, "another question");
+    let before = fx.events();
+    for verb in [ae::cli::REPLY, ae::cli::ACCEPT] {
+        let started = Instant::now();
+        let (code, stdout, stderr) = fx.run(verb, Some(&fx.worker), &["ae-lost", "text"], &[]);
+        // The wait is at most 3 seconds; the rest is room for a loaded host.
+        assert!(started.elapsed().as_secs() < 15, "{verb}: a bounded wait");
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{verb}: {stderr}");
+        assert_eq!(stderr.lines().count(), 1, "{verb}: {stderr}");
+        assert!(stderr.contains("'ae-lost'"), "{verb}: {stderr}");
+        assert!(stderr.contains("not found here"), "{verb}: {stderr}");
+        assert!(names_send(&stderr), "{verb}: {stderr}");
+        // The other question of the same seat is no guess at the sender.
+        assert!(!stderr.contains("lead"), "{verb}: {stderr}");
+        assert_eq!(fx.events(), before, "{verb}: nothing recorded");
+        assert_eq!(fx.stub().0, "", "{verb}: nothing sent");
+        assert!(fx.received_now("main").is_empty(), "{verb}: nothing pasted");
+    }
+    // A withdrawal is the asker's own: it has no text for anybody.
+    let withdrawn = fx.run(
+        ae::cli::WITHDRAW,
+        Some(&fx.main),
+        &["ae-lost", "reason"],
+        &[],
+    );
+    let journal = fx.dir.join("events.jsonl");
+    assert_eq!(
+        withdrawn,
+        (
+            Some(1),
+            String::new(),
+            format!(
+                "Error: request id 'ae-lost' not found in {}\n",
+                journal.display()
+            )
+        )
+    );
 }
 
 #[test]

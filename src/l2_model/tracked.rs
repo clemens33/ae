@@ -6424,6 +6424,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The words of the asking side alone: a reply has no answer to match.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test blocks its isolated event ledger"
+    )]
+    fn askfirst_a_question_without_a_row_arrived_and_is_not_asked_again() {
+        let dir = std::env::temp_dir().join(format!("ae-tracked-no-row-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("events.jsonl")).expect("a directory blocks the ledger");
+        for (action, asks) in [("ask", true), ("review", true), ("reply", false)] {
+            let fields = EventFields::new(
+                Timestamp::parse("2026-08-27T07:11:12Z").expect("the timestamp parses"),
+                "lead",
+                action,
+                "worker",
+                "ae-1",
+                "main",
+                "s",
+                "worker.0",
+                "s",
+                "text",
+                "",
+            );
+            let delivered = Ok(crate::deliver::Delivered {
+                body_file: String::new(),
+                framed: "framed".to_owned(),
+                verification: crate::deliver::DeliveryVerification::Verified,
+            });
+            let mut err = Vec::new();
+            let code = record_tracked_delivery(&dir, &fields, delivered, None, &mut err)
+                .expect("the diagnostic is writable");
+            assert_eq!(code, crate::state::EXIT_FAILED, "{action}");
+            let said = String::from_utf8(err).expect("the diagnostic is utf-8");
+            assert_eq!(said.lines().count(), 1, "{said}");
+            assert!(
+                said.starts_with(&format!(
+                    "ae: {action} ae-1 was delivered to worker but its event was not emitted: "
+                )),
+                "{said}"
+            );
+            let words = said.to_lowercase();
+            for advice in ["no answer can be matched", "not ask again"] {
+                assert_eq!(words.contains(advice), asks, "{advice}: {said}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     #[allow(
         clippy::disallowed_methods,
