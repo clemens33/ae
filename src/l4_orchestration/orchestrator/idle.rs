@@ -843,7 +843,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
     // A crash repair can inherit hours of silence. Give its tool time to start.
     ((question.is_none() || refused || stale)
         && ask
-        && !(limited && facts.asked_at_limit())
+        && !((limited || refused) && facts.asked_at_limit())
         && boundary.seconds_until(facts.now) >= FOLLOW_UP)
         .then(|| history.due(facts, Step::Question, Cause::Silent))
 }

@@ -1241,8 +1241,9 @@ ae leaves the live seat alone and tells the owner once.
 
 A usage limit holds a restart until the limit disappears
 or its reset time passes. All watchers share one question and result
-for the same reset, including an unreadable reset. When the tool gives
-just a clock time, ae uses
+for the same reset, including an unreadable reset. If the limit stays
+on screen after the reset, ae does not repeat a refused question.
+When the tool gives just a clock time, ae uses
 its next occurrence after the latest of the seat start, the last sign of
 life and the oldest unanswered request. If ae cannot read the reset time,
 the hold ends five hours after that same point.
