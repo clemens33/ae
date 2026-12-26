@@ -14,7 +14,7 @@ use crate::{meta, relay, requests, store, tracked, watchdog_state};
 
 const FILE: &str = "bridgeguard.json";
 pub(super) const UNBOOKED: &str =
-    "Your message arrived, but ae cannot watch for its answer. Ask again if you need a reply.";
+    "Your message arrived, but ae cannot watch for the orchestrator's reply. Ask again if needed.";
 const LEAD: &str = "Ask a lead to inspect the records.";
 const RESTART: &str = "Use /orchestrator restart to restart the seat.";
 const LEDGER: &str = "ae cannot check the orchestrator guard records";
@@ -22,7 +22,7 @@ const JOURNAL: &str = "ae cannot check the orchestrator session records";
 const DOWN: &str = "The automatic restart failed. The orchestrator has had no completed scan";
 const PENDING: &str = "The orchestrator has not replied to your question";
 const ACCEPTED: &str = "The orchestrator accepted your question but has sent no reply";
-const UNKNOWN: &str = "ae cannot check the reply record for your question";
+const UNKNOWN: &str = "ae cannot check the orchestrator reply record for your question";
 type Clock = (i64, i64, i64); // wall, boot, process awake seconds
 
 pub(super) fn clock() -> Clock {
