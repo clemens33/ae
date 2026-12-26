@@ -920,7 +920,7 @@ fn unconfirmed_line(request: &Request<'_>, body_file: &str) -> String {
     let (what, next) = match request.shape {
         Shape::Send => ("send", ""),
         Shape::Interrupt => ("interrupt message", " Re-send."),
-        Shape::Launch => ("spawn brief", " Re-send."),
+        Shape::Launch => ("spawn brief", ""),
         Shape::Context => ("notice", ""),
     };
     format!(
@@ -2960,14 +2960,17 @@ fn submit(
     if let (notice::Mode::Notice(pointer), false) = (mode, proves) {
         let budget = notice_budget(request.defer);
         if let Err(unproven) = prove_notice(server, pane, model, pointer, budget) {
+            let advice = if request.shape == Shape::Launch {
+                "No Enter was sent. Check the pane for the notice.".to_owned()
+            } else {
+                format!(
+                    "Nothing was submitted; re-send.\n{}",
+                    unproven_line(request.logged_target, pane, unproven, budget)
+                )
+            };
             writeln!(
                 err,
-                "ae: notice UNCONFIRMED to pane {pane} ({diagnostic}) — recovery body preserved at {body_file}. Nothing was submitted; re-send."
-            )?;
-            writeln!(
-                err,
-                "{}",
-                unproven_line(request.logged_target, pane, unproven, budget)
+                "ae: notice UNCONFIRMED to pane {pane} ({diagnostic}) — recovery body preserved at {body_file}. {advice}"
             )?;
             return Ok(Err(Failure::Unconfirmed {
                 body_file: body_file.to_owned(),
@@ -3018,7 +3021,7 @@ fn submit(
             return Ok(Err(gone(request, refusal, Stage::Entered, body_file, err)?));
         }
     }
-    if matches!(request.shape, Shape::Send | Shape::Context) {
+    if matches!(request.shape, Shape::Send | Shape::Context | Shape::Launch) {
         writeln!(
             err,
             "ae: submit UNCONFIRMED to pane {pane} ({diagnostic}) — message may not have sent."
@@ -3216,9 +3219,14 @@ fn staged(
             return Ok(Err(paste()));
         }
         Err(NotStaged::Failure(StageFailure::Paste)) => {
+            let detail = if request.shape == Shape::Launch {
+                "tmux did not confirm the paste"
+            } else {
+                "nothing was sent"
+            };
             writeln!(
                 err,
-                "ae: paste FAILED into pane {pane} ({diagnostic}) — nothing was sent."
+                "ae: paste FAILED into pane {pane} ({diagnostic}) — {detail}."
             )?;
             return Ok(Err(paste()));
         }

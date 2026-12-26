@@ -1916,8 +1916,7 @@ enum BriefRecovery {
     /// an unproven pane, so a send could execute the brief in a shell: do NOT
     /// send, inspect the seat first.
     Inspect,
-    /// [`Self::Inspect`] after the paste: the brief may already be staged or
-    /// submitted, so no retry may hand it over again.
+    /// The brief may already be staged or submitted. Inspect without retrying.
     InspectKept,
     /// The seat this spawn created is no longer current: no retry is armed.
     Superseded,
@@ -1925,6 +1924,9 @@ enum BriefRecovery {
 
 /// The brief refusal a dead seat gets, quoted by the reason and the recovery.
 const BRIEF_REFUSED_DEAD: &str = "brief REFUSED — the pane is a shell, not a running agent (it died before or during delivery); NOTHING was pasted";
+
+/// Never give this advice after a failed liveness check.
+const CHECK_BRIEF: &str = "Look at the pane. If the agent already received the order, do nothing. If the live agent's box holds only the exact unsent order or its verified notice, press Enter there. If that box is empty and you confirm the order never arrived, send it once by hand from the preserved file.";
 
 /// The reason and recovery of a brief refused before its paste because its
 /// pane was not proven a live agent (`DeadPane`, `Obscured`, `Unproven`): a
@@ -2102,20 +2104,20 @@ fn deliver_brief(
             } => {
                 return Ok(Some(gone_refusal(*liveness, *stage, &body_file)));
             }
-            // The paste was ACCEPTED by the box; only its Enter went
-            // unconfirmed. That is positive evidence the pane was live.
-            deliver::Failure::Unconfirmed { notice: false, .. } => (
-                format!(
-                    "brief submit UNCONFIRMED ({failure:?}) — body preserved at {body_file}; it may be staged unsent"
-                ),
-                BriefRecovery::Resend,
+            // Even a failed notice proof follows the paste. A failed paste
+            // command cannot prove that the pane received nothing either.
+            deliver::Failure::Unconfirmed { .. }
+            | deliver::Failure::Paste { .. }
+            | deliver::Failure::Unproved { .. }
+            | deliver::Failure::Steered { .. } => (
+                format!("brief delivery UNCONFIRMED ({body_file}). {CHECK_BRIEF}"),
+                BriefRecovery::InspectKept,
             ),
-            // A held lock, a failed paste, a failed store, a failed notice
-            // proof: the failure alone does not establish the pane's CURRENT
-            // liveness, so observe it fresh rather than guessing. Some of
-            // these carry a published body and some do not, so the reason
-            // claims none.
-            _ => (
+            // Only pre-paste failures may use liveness to decide a retry.
+            deliver::Failure::Lock
+            | deliver::Failure::Storage
+            | deliver::Failure::NoticeRefused { .. }
+            | deliver::Failure::Abandoned { .. } => (
                 format!(
                     "brief delivery FAILED ({failure:?}) — the failure does not establish the pane's current liveness"
                 ),
@@ -2416,11 +2418,15 @@ fn report_undelivered(
         // The pane was not proven either way. Ordinary delivery FAILS OPEN on
         // an unproven pane, so a send could execute the brief in a shell: the
         // recovery must advise inspection, never a send.
-        BriefRecovery::Inspect | BriefRecovery::InspectKept => {
+        BriefRecovery::Inspect => {
             writeln!(
                 err,
                 "ae: the pane was NOT proven live or dead (a shell may hold a stale frame) — do NOT send; inspect the seat, then retire or re-spawn:"
             )?;
+            writeln!(err, "ae:   {}/peek {name}", dir.display())?;
+        }
+        BriefRecovery::InspectKept => {
+            writeln!(err, "ae: First inspect the seat.")?;
             writeln!(err, "ae:   {}/peek {name}", dir.display())?;
         }
         BriefRecovery::Resend | BriefRecovery::Superseded => {}
