@@ -170,6 +170,9 @@ fn change(home: &Path, enable: bool) -> io::Result<()> {
 }
 
 fn status(home: &Path) -> &'static str {
+    if store::node_meta(&home.join(PLIST)).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+        return "off";
+    }
     match owned(home, false) {
         Ok(false) => "off",
         Ok(true) if linked(home) => "on",
