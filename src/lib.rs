@@ -2773,7 +2773,7 @@ fn run_entry(
                 if flags.autostart {
                     seat.starter = session_launch::Starter::Autostart;
                 }
-                return run_orchestrator(seat, &who, out, err);
+                return launch_orchestrator_seat(seat, &who, out, err);
             }
             let route = session_launch::LaunchRoute::Entry;
             return run_launch(preamble, &user, true, None, (&who, route), out, err);
@@ -2784,7 +2784,7 @@ fn run_entry(
     Ok(code)
 }
 
-fn run_orchestrator(
+fn launch_orchestrator_seat(
     mut seat: entry::Preamble,
     who: &session_launch::LaunchCaller,
     out: &mut impl Write,
@@ -2860,7 +2860,7 @@ fn run_login(err: &mut impl Write) -> Result<u8> {
             seat.attach = false;
             seat.starter = session_launch::Starter::Autostart;
             let who = LaunchCaller::Login(std::cell::Cell::new(false));
-            match (run_orchestrator(seat, &who, &mut out, err), who) {
+            match (launch_orchestrator_seat(seat, &who, &mut out, err), who) {
                 (Ok(0), LaunchCaller::Login(started)) => {
                     report.restored += usize::from(started.get());
                 }
