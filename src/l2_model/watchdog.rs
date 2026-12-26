@@ -11257,8 +11257,8 @@ tail line
         );
     }
 
-    /// Two whole rows are measured. A part of one, a longer one or another order
-    /// is no measured hint: it is named, never answered.
+    /// Two whole rows are measured. A part of one, a longer one at either end or
+    /// another order is no measured hint: it is named, never answered.
     #[test]
     fn codextrust180_any_other_hint_row_is_named_but_not_trust() {
         for (size, drawn) in [("80x24", CODEX_HINT), (CODEX_TRUST_180[0], CODEX_HINT_180)] {
@@ -11274,6 +11274,8 @@ tail line
                 "enter continue · esc back · ⌃d quit",
                 "enter continue · ⌃c quit",
                 "enter continue · ⌃c quit · esc back",
+                "press enter continue · esc back",
+                "press enter continue · esc back · ⌃c quit",
             ] {
                 let drifted = frame.replacen(drawn, other, 1);
                 assert_ne!(drifted, frame, "{size}: the hint must occur");
