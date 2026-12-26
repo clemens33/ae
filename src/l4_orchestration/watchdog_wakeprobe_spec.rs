@@ -412,6 +412,27 @@ fn every_new_start_gets_one_probe_after_two_minutes() {
     }
 }
 
+/// The two minutes of a start are awake minutes too.
+#[test]
+fn a_start_does_not_grow_older_while_the_machine_sleeps() {
+    let mut seat = Seat {
+        started: Some(T0),
+        ..Seat::default()
+    };
+    seat.look(row(T0));
+    let woken = T0 + 9 * HOUR;
+    seat.sleep(T0 + MINUTE, woken);
+    seat.look(row(woken));
+    assert!(seat.sent.is_empty(), "one awake minute old");
+    seat.watch(woken + MINUTE, woken + 5 * MINUTE, row);
+    assert_eq!(seat.sent.len(), 1, "{:?}", seat.sent);
+    assert!(
+        seat.sent[0] <= woken + 2 * MINUTE,
+        "the second awake minute: {:?}",
+        seat.sent
+    );
+}
+
 /// A new watchdog at a start that had its probe adds none.
 #[test]
 fn a_start_that_had_its_probe_waits_six_hours() {
@@ -546,8 +567,28 @@ fn the_journal_says_when_the_last_probe_came() {
     ] {
         assert_eq!(read(std::slice::from_ref(other)), None, "{what}");
     }
-    assert_eq!(read(std::slice::from_ref(&landed)), Some(T0));
-    let all = [landed, unconfirmed, elsewhere, wake, question, forged];
+    for (what, counted, at) in [
+        ("a delivered probe", &landed, T0),
+        ("an unconfirmed one alone", &unconfirmed, T0 + 1),
+    ] {
+        assert_eq!(read(std::slice::from_ref(counted)), Some(at), "{what}");
+    }
+    let refused = event(
+        T0 + 6,
+        &format!(
+            r#""action":"{LIMIT_PROBE_ACTION}",{main},"ref":"{START}","outcome":"refused","summary":"refused""#
+        ),
+    );
+    assert_eq!(read(std::slice::from_ref(&refused)), None, "a refused try");
+    let all = [
+        landed,
+        unconfirmed,
+        elsewhere,
+        wake,
+        question,
+        forged,
+        refused,
+    ];
     assert_eq!(read(&all), Some(T0 + 1), "the newest that may have landed");
 }
 
@@ -555,17 +596,18 @@ fn the_journal_says_when_the_last_probe_came() {
 struct Scratch(PathBuf);
 
 impl Scratch {
-    /// With a send helper that keeps what it is given and answers `code`. A
-    /// delivered text becomes a journal row, as the real helper writes it.
-    fn new(tag: &str, code: u8) -> Self {
+    /// With a send helper that keeps what it is given and answers `code`. As the
+    /// real one, it refuses without a row, and a paste that it could not confirm
+    /// ends with 0 and has `mark` before the summary of its row.
+    fn new(tag: &str, code: u8, mark: &str) -> Self {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("ae-wakeprobe-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("scratch");
         let script = format!(
             "#!/bin/sh\nd=$(dirname \"$0\")\necho call >> \"$d/calls\"\nprintf '%s\\n' \"$*\" >> \"$d/text\"\n[ {code} = 0 ] || exit {code}\n\
-             printf '{{\"ts\":\"{ts}\",\"actor\":\"watchdog\",\"action\":\"%s\",\"target\":\"orchestrator\",\"ref\":\"%s\",\"summary\":\"%s\"}}\\n' \"$_AE_EVENT_ACTION\" \"$_AE_EVENT_REF\" \"$_AE_EVENT_SUMMARY\" >> \"$d/events.jsonl\"\n",
-            ts = Timestamp::from_epoch(T0)
+             printf '{{\"ts\":\"{ts}\",\"actor\":\"watchdog\",\"action\":\"%s\",\"target\":\"orchestrator\",\"ref\":\"%s\",\"summary\":\"{mark}%s\"}}\\n' \"$_AE_EVENT_ACTION\" \"$_AE_EVENT_REF\" \"$_AE_EVENT_SUMMARY\" >> \"$d/events.jsonl\"\n",
+            ts = Timestamp::from_epoch(T0 + HOUR)
         );
         let send = dir.join(HELPER_NAME);
         std::fs::write(&send, script).expect("the fake helper");
@@ -632,7 +674,7 @@ impl Drop for Scratch {
 /// G3 and G4: one probe is one row that names the start, and one line of text.
 #[test]
 fn a_delivered_probe_is_one_journal_row_and_says_what_to_do() {
-    let scratch = Scratch::new("delivered", 0);
+    let scratch = Scratch::new("delivered", 0, "");
     let mut state = PaneState::default();
     let seen = Observation {
         start: Some(START.to_owned()),
@@ -644,43 +686,113 @@ fn a_delivered_probe_is_one_journal_row_and_says_what_to_do() {
     assert_eq!(rows[0].action, LIMIT_PROBE_ACTION);
     assert_eq!(
         limit_probe_in(&rows, ("ops", "main", "orchestrator")),
-        Some(T0)
+        Some(T0 + HOUR)
     );
     assert_eq!(rows[0].reference.as_deref(), Some(START));
     let text = scratch.text("text");
     assert!(text.contains(LIMIT_PROBE_TEXT), "{text}");
     assert_eq!(LIMIT_PROBE_TEXT.lines().count(), 1, "one line");
-    assert!(
-        LIMIT_PROBE_TEXT.contains("limit") && LIMIT_PROBE_TEXT.contains("ae brief"),
-        "why it comes and how to go on: {LIMIT_PROBE_TEXT}"
-    );
+    let said = LIMIT_PROBE_TEXT.to_lowercase();
+    for (what, words) in [
+        ("what ae did", &["checked", "started"][..]),
+        ("the row can be old", &["old"][..]),
+        ("which row", &["limit"][..]),
+        ("what to read", &["ae brief"][..]),
+        ("to go on", &["continue", "go on", "carry on"][..]),
+    ] {
+        assert!(
+            words.iter().any(|word| said.contains(word)),
+            "{what}: {said}"
+        );
+    }
 }
 
-/// G4: a refused delivery is no counted probe. It is tried again, at most three
-/// times in six hours, and after that the seat is not left alone for good.
+/// The checked delivery could not confirm the paste. It may have reached the
+/// seat, so it is the one probe, and no second turn follows it.
+#[test]
+fn an_unconfirmed_probe_is_counted_and_not_repeated() {
+    let scratch = Scratch::new("unconfirmed", 0, "[unconfirmed] ");
+    let mut state = PaneState::default();
+    let last = || limit_probe_in(&scratch.journal(), ("ops", "main", "orchestrator"));
+    for now in (T0..T0 + 3 * HOUR).step_by(60) {
+        let seen = Observation {
+            limit_probed: last(),
+            start: Some(START.to_owned()),
+            ..row(now)
+        };
+        let booked = account(&state, &seen, &Knobs::default());
+        state = booked.next;
+        for _ in 0..probes(&booked.effects) {
+            scratch.deliver(&seen, &mut state);
+        }
+    }
+    assert_eq!(scratch.text("calls").lines().count(), 1, "typed once");
+    let rows = scratch.journal();
+    assert_eq!(rows.len(), 1, "{}", scratch.text("events.jsonl"));
+    assert!(
+        rows[0]
+            .summary
+            .as_deref()
+            .is_some_and(|said| said.starts_with("[unconfirmed] ")),
+        "SETUP: {:?}",
+        rows[0]
+    );
+    assert_eq!(last(), Some(T0 + HOUR), "it counts");
+}
+
+/// G4: a refused delivery is no counted probe. It is tried again, but never more
+/// than three times in any six awake hours, and the seat is not left alone for
+/// good. Each try is one row with its start and its result.
 #[test]
 fn a_refused_probe_is_tried_again_and_stays_bounded() {
-    let scratch = Scratch::new("refused", 3);
+    let scratch = Scratch::new("refused", 3, "");
     let mut state = PaneState::default();
-    let tried = || scratch.text("calls").lines().count();
-    let mut watch = |from: i64, to: i64| {
-        for now in (from..to).step_by(60) {
-            let seen = row(now);
-            let booked = account(&state, &seen, &Knobs::default());
-            state = booked.next;
-            for _ in 0..probes(&booked.effects) {
-                scratch.deliver(&seen, &mut state);
-            }
+    let mut journal = Seat::default();
+    let mut tries: Vec<i64> = Vec::new();
+    // Three awake hours, a night of eight hours, and seventeen more.
+    let (dusk, night) = (3 * HOUR, 8 * HOUR);
+    for awake in (0..20 * HOUR).step_by(60) {
+        if awake == dusk {
+            journal.sleep(T0 + dusk, T0 + dusk + night);
         }
-    };
-    watch(T0, T0 + 6 * HOUR);
-    let first = tried();
-    assert!((2..=3).contains(&first), "tried {first} times");
-    watch(T0 + 6 * HOUR, T0 + 14 * HOUR);
-    let later = tried() - first;
-    assert!((1..=6).contains(&later), "then {later} times in 8 hours");
+        let now = T0 + awake + if awake < dusk { 0 } else { night };
+        let seen = Observation {
+            start: Some(START.to_owned()),
+            suspended: Suspensions::read(&journal.slept),
+            ..row(now)
+        };
+        let booked = account(&state, &seen, &Knobs::default());
+        state = booked.next;
+        for _ in 0..probes(&booked.effects) {
+            scratch.deliver(&seen, &mut state);
+            tries.push(awake);
+        }
+    }
+    assert_eq!(tries.first(), Some(&HOUR), "{tries:?}");
+    assert!(
+        tries.iter().filter(|at| **at < 7 * HOUR).count() > 1,
+        "it is tried again: {tries:?}"
+    );
+    assert!(
+        tries.windows(4).all(|four| four[3] - four[0] >= 6 * HOUR),
+        "at most three in any six awake hours: {tries:?}"
+    );
+    let end = 20 * HOUR;
+    let ends = tries.iter().skip(1).chain([&end]);
+    for (one, next) in tries.iter().zip(ends) {
+        assert!(next - one <= 6 * HOUR + MINUTE, "left alone: {tries:?}");
+    }
+    let typed = scratch.text("calls").lines().count();
+    assert_eq!(typed, tries.len(), "one delivery for each try");
+    let rows = scratch.journal();
+    assert_eq!(rows.len(), tries.len(), "{}", scratch.text("events.jsonl"));
+    for row in &rows {
+        assert_eq!(row.action, LIMIT_PROBE_ACTION);
+        assert_eq!(row.reference.as_deref(), Some(START));
+        assert_eq!(row.outcome.as_deref(), Some("refused"));
+    }
     assert_eq!(
-        limit_probe_in(&scratch.journal(), ("ops", "main", "orchestrator")),
+        limit_probe_in(&rows, ("ops", "main", "orchestrator")),
         None,
         "nothing was delivered"
     );
