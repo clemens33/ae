@@ -2,6 +2,45 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.110] - 2026-12-26
+Release proof: hp whole receipt of 038164357e160d47b2a8ab7343d9a7cc3f52f282
+- Shorten the note on the limit menu that names one model
+- Add the seams of the orchestrator watch
+- Add the acceptance tests of the orchestrator watch
+- Drive the orchestrator watch through real cycles and test rulings 24 and 25
+- Test that an old usage-limit row does not hold the orchestrator restart
+- Test the resets and holds of a limit and the start after a crash
+- Let other watchdogs restart a stalled or missing orchestrator
+- Test a queued message and a draft under the orchestrator watch
+- Test a waiting request behind a draft under the orchestrator watch
+- Test the Codex service wait under the orchestrator watch
+- Test a waiting request at the Codex service wait
+- Test a draft of two rows without a status line
+- Test a Codex draft and an unknown dialog under the orchestrator watch
+- Test an unknown dialog with its selected row right under the rule
+- Protect running turns and idle drafts during automatic orchestrator recovery
+- Expose orchestrator observation and question delivery to recovery tests
+- Test the watched time, the last look and the lost conversation of the orchestrator watch
+- Test the restart of a silent seat whose conversation is proven lost
+- Test late results, late drafts and failed probes of the orchestrator watch
+- Test long turns, new starts at a prompt and unreadable stores of the orchestrator watch
+- Test a turn that changes between the two looks of a restart
+- Let a shell protect a turn that stands still before a restart
+- Verify delivery, observed inactivity and conversation loss before automatic orchestrator recovery
+- Type the question of the orchestrator watch into a recognized tool
+- Use the tool adapter to read turns, drafts and limits before orchestrator recovery
+- Name the shared helpers of the orchestrator restart tests in the Mac subset
+- Split the frozen turn test and let its Codex open at an idle box
+- Give the moving counted turn a valid frozen witness
+- Test what a restart accepts as a running tool and what its notice says
+- Let only the dead check and the moved counter decide two restart tests
+- Give the awake time of the idle restart tests in minutes
+- Express the restart interval in hours and balance the idle command backticks
+- Start the tool of the dead pane test with exec
+- Name the types and one variable of the idle restart tests more clearly
+- Draw the turn after an old limit where a real screen draws it
+- Correct the clocks of two tests with repeated automatic restarts
+
 ## [v2026.12.109] - 2026-12-25
 Release proof: hp whole receipt of d041508dba085cf7e99c822162a33aeb7648f69b; repeated 3 times after one failure: Linux ae::it effort_live_spec::missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts
 - Test that a second thread can print while main runs
