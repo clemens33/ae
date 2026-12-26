@@ -562,6 +562,14 @@ impl Seat {
         self.draw();
     }
 
+    /// One cycle of `watch` sees a turn that runs below `above`. Then it has ended.
+    fn runs_once(&self, watch: &mut Watchdog, above: &str) {
+        self.write("busy", "");
+        self.shows(above, "");
+        watch.stepper.step();
+        fs::remove_file(self.dir.join("busy")).expect("the turn ends");
+    }
+
     /// All turns that were sent to the tool.
     fn turns(&self) -> Vec<String> {
         let text = fs::read_to_string(self.dir.join("turns")).unwrap_or_default();
@@ -1144,6 +1152,89 @@ fn a_try_that_did_some_work_allows_the_next_one() {
     goes_on(&rig, &dir, &seat, &mut watch, 1, 1);
     goes_on(&rig, &dir, &seat, &mut watch, 2, 3);
     nobody_is_told(&dir, &seat, "the second try is on its way");
+}
+
+/// The try worked for so long that its echo has left the screen. When the watchdog saw
+/// that turn run, the next error is a new one. When it did not, nobody knows.
+#[test]
+fn a_turn_that_was_seen_running_proves_the_try_without_its_echo() {
+    for (tag, is_seen) in [("api-seen", true), ("api-unseen", false)] {
+        let (rig, seat) = worker(tag);
+        let dir = rig.tool.dir.clone();
+        seat.write("answer", "⏺ I read the plan.");
+        let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
+        goes_on(&rig, &dir, &seat, &mut watch, 1, 1);
+        let files: String = (1..=40).fold(String::new(), |rows, at| {
+            format!("{rows}\n     file-{at}.txt")
+        });
+        let work = format!("⏺ Bash(ls)\n  ⎿  file-0.txt{files}");
+        if is_seen {
+            seat.runs_once(&mut watch, &work);
+        }
+        seat.shows(&format!("{work}\n\n{}", error("claude")), RESEND);
+        let screen = seat.screen(&rig);
+        assert!(
+            screen.contains(LOST) && !screen.contains(API_RETRY_TEXT),
+            "SETUP: the error without the echo: {screen}"
+        );
+        if is_seen {
+            goes_on(&rig, &dir, &seat, &mut watch, 2, 4);
+            nobody_is_told(&dir, &seat, "the second try is on its way");
+            continue;
+        }
+        watch.stepper.steps(8);
+        goes_on(&rig, &dir, &seat, &mut watch, 1, 0);
+        let told = Told {
+            seat: &seat,
+            count: 1,
+            onset: watch.onset,
+            about: "",
+        };
+        told.is_booked(&rig, &dir);
+        told.reaches_the_lead(&rig);
+    }
+}
+
+/// A turn that runs after the notice ends the stall. The next failure is a new stall
+/// with a notice of its own, but the seat has used up its tries.
+#[test]
+fn a_new_failure_after_the_notice_is_told_again_without_new_tries() {
+    let (rig, seat) = worker("api-again");
+    let dir = rig.tool.dir.clone();
+    let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
+    for (count, most) in [(1, 1), (2, 4), (3, 4)] {
+        goes_on(&rig, &dir, &seat, &mut watch, count, most);
+    }
+    is_told(&rig, &dir, &seat, &mut watch, 4);
+    let first = Told {
+        seat: &seat,
+        count: 3,
+        onset: watch.onset,
+        about: CONNECTION,
+    };
+    first.is_booked(&rig, &dir);
+    // From here on, a first sight is later than the one of the first stall.
+    wait_for("the next second", || {
+        Timestamp::now().epoch() > watch.onset.1
+    });
+    seat.runs_once(&mut watch, &turn("claude", "⏺ I read the file."));
+    seat.shows(&turn("claude", &error("claude")), RESEND);
+    let notices = || rows(&dir, NOTICE, &seat.name);
+    within(&rig, &mut watch, 4, "the second notice", || {
+        notices().len() > 1
+    });
+    watch.stepper.steps(4);
+    goes_on(&rig, &dir, &seat, &mut watch, 3, 0);
+    let told = notices();
+    assert_eq!(told.len(), 2, "one notice a stall: {told:?}");
+    let second = Told {
+        onset: (watch.onset.1 + 1, i64::MAX),
+        ..first
+    };
+    second.reads(told[1].summary.as_deref().unwrap_or_default());
+    wait_for("both notices in the lead's window", || {
+        rig.tool.submitted().matches("3 tries").count() == 2
+    });
 }
 
 #[test]
