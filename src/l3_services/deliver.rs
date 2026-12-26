@@ -1916,8 +1916,8 @@ fn wait_for_quiet_paced_with(
                 gone = late_gone(request);
                 gone.is_none()
             };
-            let (server, pane) = (request.server, request.pane);
-            let _ = flush_staged_chip(server, pane, chip, (guard, gate), alive, pace, err)?;
+            let (server, target) = (request.server, request.pane);
+            let _ = flush_staged_chip(server, target, chip, (guard, gate), alive, pace, err)?;
             // Only a refused pane ends the wait: no later read of this pane
             // could clear it.
             if gone.is_some() {
