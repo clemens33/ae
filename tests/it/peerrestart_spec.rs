@@ -363,7 +363,7 @@ pub(super) fn arm(rig: &Rig, point: &str) {
     fs::write(shim(rig).join(point), "").expect("arm the tmux shim");
 }
 
-fn executable(path: &Path, body: &str) {
+pub(super) fn executable(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().expect("a parent")).expect("fixture directory");
     fs::write(path, body).expect("fixture program");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("executable fixture");
@@ -1527,7 +1527,7 @@ fn a_notice_counts_neither_a_start_nor_the_owners_restart() {
 }
 
 /// The program `claude`: a copy of perl, so that the process has the tool's name.
-fn install_claude(tool: &Path) {
+pub(super) fn install_claude(tool: &Path) {
     fs::copy("/usr/bin/perl", tool).expect("a tool named claude");
     fs::set_permissions(tool, fs::Permissions::from_mode(0o755)).expect("executable fixture");
     super::warm::perl(tool);
