@@ -38,6 +38,7 @@ use ae::tool::{InputModel, ToolKind};
 use ae::watchdog::{LimitStanding, human_prompt_class, limit_notice, limit_standing};
 use std::fs;
 use std::io::Write as _;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -2373,11 +2374,10 @@ fn the_leg_restarts_when_a_reset_without_a_date_has_passed() {
     assert_eq!(tool_lives(&rig, 2, "the restart"), format!("resume {id}"));
 }
 
-/// A strict record allows only its conversation, and that one is gone. The second
-/// attempt gives it up instead of refusing for ever.
-#[test]
-fn a_crashed_seat_that_cannot_resume_gets_a_new_conversation_at_the_second_attempt() {
-    let (rig, id) = silent("idle-strict");
+/// The seat crashed. Its strict record allows only its conversation, that one is gone,
+/// and the first attempt to start it was refused. Returns the id of the lost one.
+fn crashed_without_its_conversation(tag: &str) -> (Rig, String) {
+    let (rig, id) = silent(tag);
     break_store(&rig);
     fs::write(
         ae::run::must_resume_marker(&role_dir(&rig), "main"),
@@ -2390,8 +2390,50 @@ fn a_crashed_seat_that_cannot_resume_gets_a_new_conversation_at_the_second_attem
     assert!(live(&rig).is_none(), "it cannot resume: {}", words(&out));
     let refused = rows(&rig, RESULT).pop().expect("the first result");
     assert_eq!(refused.outcome.as_deref(), Some(NO_RESUME));
-
     assert_eq!(absence(&rig), Some(Step::Start), "it is due again");
+    (rig, id)
+}
+
+/// The second attempt gives the lost conversation up and fails. The owner still learns
+/// which one it was, in the result and in the notice.
+fn a_failed_start_names(rig: &Rig, id: &str) {
+    let out = takes(rig, Step::Start, Cause::Absent);
+    assert_ne!(out.0, Some(0), "SETUP: the start fails: {}", words(&out));
+    let order = rows(rig, ORDER).pop().expect("the last order");
+    assert_eq!(order.outcome.as_deref(), Some(NEW_CONVERSATION));
+    let result = rows(rig, RESULT).pop().expect("the last result");
+    assert_eq!(result.reference, order.reference, "the result of its order");
+    assert!(summary(&result).contains(id), "the result: {result:?}");
+    let mut told = rows(rig, "chat");
+    told.retain(|row| row.actor.starts_with("ae:") && row.reference == order.reference);
+    assert_eq!(told.len(), 1, "one notice: {told:?}");
+    assert!(summary(&told[0]).contains(id), "the notice: {told:?}");
+}
+
+#[test]
+fn a_crashed_seat_that_does_not_start_again_names_the_lost_conversation() {
+    let (rig, id) = crashed_without_its_conversation("idle-lost-no-start");
+    arm(&rig, "fail-new");
+    a_failed_start_names(&rig, &id);
+    assert!(live(&rig).is_none(), "SETUP: no session runs");
+}
+
+/// The session starts, but ae cannot verify its tool.
+#[test]
+fn a_crashed_seat_that_starts_without_its_tool_names_the_lost_conversation() {
+    let (rig, id) = crashed_without_its_conversation("idle-lost-no-tool");
+    let tool = rig.root.join("bin/claude");
+    fs::remove_file(&tool).expect("remove the tool");
+    fs::write(&tool, "#!/nonexistent/interpreter\n").expect("a tool that cannot run");
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("an executable file");
+    a_failed_start_names(&rig, &id);
+    assert!(live(&rig).is_some(), "SETUP: the session stands");
+}
+
+/// The second attempt gives the lost conversation up instead of refusing for ever.
+#[test]
+fn a_crashed_seat_that_cannot_resume_gets_a_new_conversation_at_the_second_attempt() {
+    let (rig, id) = crashed_without_its_conversation("idle-strict");
     let out = takes(&rig, Step::Start, Cause::Absent);
     let last = tool_lives(&rig, 2, "the second attempt");
     assert!(
