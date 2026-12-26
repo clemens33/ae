@@ -1982,7 +1982,8 @@ fn resets_later(frame: &str, named: &str) -> String {
 }
 
 /// [`LIMIT_ROW`] after the limit ended: the seat did another turn and rests, and
-/// the footer no longer tells of a limit.
+/// the footer no longer tells of a limit. As on a real screen, that turn follows the
+/// limited one and takes the blank rows above the box, so the limit row stays in view.
 fn limit_of_long_ago() -> String {
     let frame = resets_later(LIMIT_ROW, "12am");
     let mut lines: Vec<&str> = frame.lines().collect();
@@ -1991,14 +1992,20 @@ fn limit_of_long_ago() -> String {
         .iter()
         .position(|line| line.starts_with('─'))
         .expect("SETUP: the rule above the box");
+    let limited = lines
+        .iter()
+        .position(|line| line.contains(" · done "))
+        .expect("SETUP: the end of the limited turn");
     lines.splice(
-        rule..rule,
+        limited + 1..rule,
         [
+            "",
             "❯ continue",
             "",
             "⏺ The work is done.",
             "",
             "✻ Baked for 3s · done 11:30 AM",
+            "",
             "",
         ],
     );
