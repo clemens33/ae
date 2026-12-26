@@ -4469,7 +4469,9 @@ fn a_turn_that_starts_before_the_paste_gets_no_probe() {
 
     let mut watch = own_watchdog(&rig);
     let row = probe_is_tried(&rig, &mut watch);
-    let drawn = screen(&rig);
+    // Only the visible screen, as a delivery reads it. In the history stand wider rows,
+    // and the rule under a box counts only when no row is wider.
+    let drawn = rig.tmux(&["capture-pane", "-p", "-t", &role_pane(&rig)]);
     assert!(!turn.exists(), "SETUP: the turn started: {drawn}");
     assert_eq!(
         (
