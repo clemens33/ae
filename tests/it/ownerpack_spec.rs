@@ -539,6 +539,8 @@ fn an_order_over_two_thousand_characters_is_cut_with_its_id_and_command() {
     let short = "é".repeat(1_990);
     for (session, words, kept, is_cut) in [
         ("opfits", full.clone(), full.clone(), false),
+        // The line break at the end is white space, no character 2,001.
+        ("opline", format!("{full}\n"), full.clone(), false),
         (
             "opfold",
             format!("{short}{}ü", " ".repeat(50)),

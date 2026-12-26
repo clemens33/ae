@@ -736,6 +736,18 @@ fn a_conversation_that_hangs_two_starts_in_a_row_is_given_up() {
     }
 }
 
+/// The new start works on a turn and its counter moves. That is no hanging start, so the
+/// silent seat is asked ten minutes after the restart, and the turn is not stopped.
+#[test]
+fn a_turn_that_goes_on_after_a_restart_is_asked_after_ten_minutes() {
+    let mut world = World::new();
+    world.due_at(165, Step::Question, Cause::Silent);
+    world.due_at(180, Step::Restart, Cause::Silent);
+    world.changing = true;
+    world.due_at(190, Step::Question, Cause::Silent);
+    world.quiet(60);
+}
+
 /// A turn that stands still is restarted, but its start did not hang at a prompt.
 #[test]
 fn a_frozen_turn_is_no_hanging_start_of_its_conversation() {
