@@ -1740,6 +1740,90 @@ fn a_resume_reruns_with_the_resume_variant() {
     );
 }
 
+/// The words of a DETACHED resume (`<name> --no-attach --resume`, what a restart
+/// without a terminal runs) hand the client in its own pane the value that keeps
+/// Claude Code's resume question away; the first start hands it nothing.
+#[test]
+fn resumeask_a_detached_resume_hands_the_variable_to_the_client_in_its_pane() {
+    const VARIABLE: &str = "CLAUDE_CODE_RESUME_THRESHOLD_MINUTES";
+    if skip() {
+        return;
+    }
+    let rig = Rig::new("resumeask", &["claude"], None);
+    let fake = rig.bin.join("claude");
+    let config_home = r#"print $log "CLAUDE_CONFIG_DIR="#;
+    let body = std::fs::read_to_string(&fake)
+        .unwrap_or_else(|why| panic!("the claude fake should read: {why}"));
+    assert_eq!(body.matches(config_home).count(), 1, "one report row");
+    let body = body.replace(
+        config_home,
+        &format!(
+            "print $log \"RESUME_AGE=\", ($ENV{{{VARIABLE}}} // \"<unset>\"), \"\\n\";\n{config_home}"
+        ),
+    );
+    assert!(std::fs::write(&fake, body).is_ok(), "a reporting fake");
+    let start = |tail: &[&str]| {
+        let out = rig
+            .launch_command_with_server("socket", &rig.sock.display().to_string(), tail)
+            .env_remove(VARIABLE)
+            .output()
+            .unwrap_or_else(|why| panic!("the ae binary should run: {why}"));
+        assert!(
+            out.status.success(),
+            "{tail:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    // The report of start number `starts`: its argv row and its value.
+    let report = |starts: usize| {
+        for _ in 0..800 {
+            let seen = std::fs::read_to_string(&rig.launched).unwrap_or_default();
+            if seen.matches("CLAUDE_CONFIG_DIR=").count() >= starts {
+                let value = seen
+                    .lines()
+                    .filter_map(|line| line.strip_prefix("RESUME_AGE="))
+                    .nth(starts - 1)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| panic!("start {starts} reports the variable: {seen}"));
+                return (seen, value);
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!("start {starts} never became the client")
+    };
+
+    start(&["--local", "lnask"]);
+    let (_, first) = report(1);
+    assert_eq!(first, "<unset>", "a fresh start gets nothing new");
+
+    let meta = rig.meta("lnask");
+    let sid = meta
+        .lines()
+        .find_map(|line| line.strip_prefix("harness_session.main="))
+        .unwrap_or_else(|| panic!("claude's id is known upfront:\n{meta}"));
+    let key = ae::carry::project_key(
+        &std::fs::canonicalize(&rig.project).unwrap_or_else(|_| rig.project.clone()),
+    );
+    let transcripts = rig.scratch.join(".claude/projects").join(key);
+    assert!(
+        std::fs::create_dir_all(&transcripts).is_ok()
+            && std::fs::write(transcripts.join(format!("{sid}.jsonl")), "{}\n").is_ok(),
+        "a transcript"
+    );
+    assert!(
+        rig.tmux(&["kill-session", "-t", "lnask"]).0,
+        "the kill lands"
+    );
+
+    start(&["lnask", "--resume"]);
+    let (seen, resumed) = report(2);
+    assert!(
+        seen.contains(&format!("--resume {sid}")),
+        "the same conversation: {seen}"
+    );
+    assert_eq!(resumed, "99999999", "{seen}");
+}
+
 /// What a resume leaves on a flag tool's meta rows: the predecessor row it
 /// CARRIES through the rebuild (a row the rebuild does not enumerate is
 /// deleted) — and the resumed pane's `_run` then MINTS the fresh

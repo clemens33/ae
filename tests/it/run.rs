@@ -3423,6 +3423,191 @@ fn claude_and_grok_contexts_are_byte_identical_with_a_meta_only_launch_id() {
 /// mint was, every occurrence.
 const MINT_PLACEHOLDER: &str = "00000000-0000-4000-8000-000000000000";
 
+// ---- the resume question of Claude Code --------------------------------------
+
+/// The age in minutes from which Claude Code 2.1.358 asks whether to resume a
+/// large conversation from its summary or in full.
+const RESUME_AGE: &str = "CLAUDE_CODE_RESUME_THRESHOLD_MINUTES";
+/// The value measured to keep the question away on 2.1.352, 2.1.357 and 2.1.358.
+const RESUME_NEVER: &str = "99999999";
+const UNSET: &str = "<unset>";
+
+/// What a start of `slot` hands its client: the printed plan, and the variable
+/// as the executed client itself found it. `outer` is the value in the
+/// environment `_run` starts in; the runner's own value never counts.
+fn resume_age(rig: &Rig, tool: &str, slot: &str, outer: Option<&str>) -> (String, String) {
+    let seen = rig.scratch.join("resume-age");
+    let _ = std::fs::remove_file(&seen);
+    let client = rig.bin.join(tool);
+    let body = REPORTING_TOOL.replace("__OUT__", &rig.out.display().to_string());
+    std::fs::write(
+        &client,
+        format!(
+            "{body}printf '%s' \"${{{RESUME_AGE}-{UNSET}}}\" > \"{}\"\n",
+            seen.display()
+        ),
+    )
+    .unwrap_or_else(|why| panic!("a client that reports the variable: {why}"));
+    let run = |print: bool| {
+        let mut command = ae();
+        command
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove(RESUME_AGE)
+            .env("HOME", &rig.home)
+            .current_dir(&rig.project)
+            .arg(ae::cli::RUN);
+        if let Some(value) = outer {
+            command.env(RESUME_AGE, value);
+        }
+        if print {
+            command.arg("--print");
+        }
+        let out = command
+            .arg(&rig.dir)
+            .arg(slot)
+            .output()
+            .unwrap_or_else(|why| panic!("the ae binary should run: {why}"));
+        assert!(
+            out.status.success(),
+            "_run {slot}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let plan = run(true);
+    run(false);
+    let value = std::fs::read_to_string(&seen)
+        .unwrap_or_else(|why| panic!("the client should have reported the variable: {why}"));
+    (plan, value)
+}
+
+/// A claude seat that ran once and whose conversation is on disk.
+fn resumable_claude(tag: &str, id: &str) -> Rig {
+    let rig = Rig::new(tag);
+    rig.seat("claude", id);
+    rig.started();
+    rig.transcript("claude", id);
+    rig
+}
+
+#[test]
+fn resumeask_a_resumed_claude_client_never_reaches_the_age_of_the_question() {
+    let rig = resumable_claude("resumeask-main", "u-1");
+    let (plan, value) = resume_age(&rig, "claude", "main", None);
+    assert_eq!(value, RESUME_NEVER, "{plan}");
+    assert!(plan.contains(r#""mode":"resume""#), "{plan}");
+    assert!(
+        plan.contains(r#""--resume","u-1""#),
+        "the seat keeps its full conversation: {plan}"
+    );
+    assert!(
+        plan.contains(r#""CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"0""#)
+            && plan.contains(r#""env_unset":["CLAUDECODE","CLAUDE_CODE_SESSION"]"#),
+        "the rest of the launch environment stands: {plan}"
+    );
+}
+
+#[test]
+fn resumeask_the_orchestrator_and_a_worker_seat_resume_with_it_too() {
+    let rig = resumable_claude("resumeask-orch", "u-1");
+    let overlay = rig.scratch.join("orchestrator.config");
+    std::fs::write(&overlay, "[workspace]\norchestrator = true\n")
+        .unwrap_or_else(|why| panic!("private role overlay: {why}"));
+    rig.append_meta(&format!(
+        "meta_agent=true\nlocal_config={}",
+        overlay.display()
+    ));
+    let (plan, value) = resume_age(&rig, "claude", "main", None);
+    assert!(plan.contains(r#""--resume","u-1""#), "{plan}");
+    assert_eq!(value, RESUME_NEVER, "the orchestrator: {plan}");
+
+    let rig = resumable_claude("resumeask-worker", "u-1");
+    rig.append_meta(
+        "seat.worker.0=helper\nprofile.worker.0=claude\nlaunch_id.worker.0=tok-helper\n\
+         harness_session.worker.0=u-2",
+    );
+    rig.transcript("claude", "u-2");
+    std::fs::write(rig.dir.join("launch.worker.0.started"), "")
+        .unwrap_or_else(|why| panic!("a start marker: {why}"));
+    let (plan, value) = resume_age(&rig, "claude", "worker.0", None);
+    assert!(plan.contains(r#""--resume","u-2""#), "{plan}");
+    assert_eq!(value, RESUME_NEVER, "the worker: {plan}");
+}
+
+#[test]
+fn resumeask_a_value_the_user_set_reaches_the_client_unchanged() {
+    // From the environment the pane starts in.
+    let rig = resumable_claude("resumeask-outer", "u-1");
+    let (plan, value) = resume_age(&rig, "claude", "main", Some("5"));
+    assert!(plan.contains(r#""--resume","u-1""#), "{plan}");
+    assert_eq!(value, "5", "the environment: {plan}");
+
+    // From the command of the seat's own profile, which also wins over the
+    // environment, as every assignment there does.
+    for (tag, prefix, outer) in [
+        ("resumeask-word", format!("{RESUME_AGE}=5"), None),
+        ("resumeask-env", format!("env {RESUME_AGE}=5"), None),
+        ("resumeask-both", format!("{RESUME_AGE}=5"), Some("7")),
+    ] {
+        let rig = resumable_claude(tag, "u-1");
+        rig.only_profile(&format!("{prefix} {} --flag", rig.tool("claude")));
+        rig.seat("custom", "u-1");
+        let (plan, value) = resume_age(&rig, "claude", "main", outer);
+        assert!(plan.contains(r#""--resume","u-1""#), "{tag}: {plan}");
+        assert_eq!(value, "5", "{tag}: {plan}");
+    }
+}
+
+#[test]
+fn resumeask_a_profile_that_clears_the_environment_still_hands_it_over() {
+    let rig = resumable_claude("resumeask-clear", "u-1");
+    rig.only_profile(&format!(
+        "env -i HOME={} PATH=/usr/bin:/bin {} --flag",
+        rig.home.display(),
+        rig.tool("claude")
+    ));
+    rig.seat("custom", "u-1");
+    let (plan, value) = resume_age(&rig, "claude", "main", None);
+    assert!(plan.contains(r#""--resume","u-1""#), "{plan}");
+    assert_eq!(value, RESUME_NEVER, "{plan}");
+}
+
+#[test]
+fn resumeask_a_fresh_conversation_gets_nothing_new() {
+    // The first start of a seat, and a resume whose conversation is gone.
+    let first = Rig::new("resumeask-first");
+    first.seat("claude", "u-1");
+    let gone = Rig::new("resumeask-gone");
+    gone.seat("claude", "u-1");
+    gone.started();
+    for (why, rig) in [("first start", first), ("conversation gone", gone)] {
+        let (plan, value) = resume_age(&rig, "claude", "main", None);
+        assert!(
+            plan.contains(r#""--session-id""#) && !plan.contains(r#""--resume""#),
+            "{why}: {plan}"
+        );
+        assert!(!plan.contains(RESUME_AGE), "{why}: {plan}");
+        assert_eq!(value, UNSET, "{why}: {plan}");
+    }
+}
+
+#[test]
+fn resumeask_no_other_client_gets_the_variable_on_a_resume() {
+    for tool in ["codex", "gemini", "agy", "grok", "muse", "opencode"] {
+        let rig = Rig::new(&format!("resumeask-{tool}"));
+        rig.seat(tool, "u-9");
+        rig.started();
+        rig.transcript(tool, "u-9");
+        let plan = rig.plan();
+        assert!(plan.contains(r#""mode":"resume""#), "{tool}: {plan}");
+        assert!(plan.contains("u-9"), "{tool} resumes its own id: {plan}");
+        assert!(!plan.contains(RESUME_AGE), "{tool}: {plan}");
+    }
+}
+
 #[path = "stats3_run_spec.rs"]
 mod stats3_run_spec;
 
