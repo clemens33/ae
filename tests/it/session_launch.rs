@@ -7802,6 +7802,16 @@ fn an_exact_codex_resume_keeps_the_original_capture_floor() {
         "stop before exact resume"
     );
 
+    // The resumed seat gets its first message by paste, which waits for the
+    // model footer and is entered only once the box shows it.
+    crate::codexfake::install(
+        &rig.bin.join("codex"),
+        &rig.scratch,
+        crate::codexfake::Plan {
+            frames: crate::codexfake::AT_80,
+            ..crate::codexfake::Plan::KNOWN
+        },
+    );
     let (code, stdout, stderr) = rig.launch(&["--local", "lncapresume"]);
     assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
     let resumed = rig.meta("lncapresume");

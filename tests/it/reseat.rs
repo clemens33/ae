@@ -18,6 +18,7 @@ use std::fmt::Write as _;
 
 use super::seat_relaunch::Rig;
 
+mod codexhold_spec;
 mod shellmark_spec;
 
 /// The conversation the predecessor is carrying when it is moved off.

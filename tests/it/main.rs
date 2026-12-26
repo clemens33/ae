@@ -80,6 +80,7 @@ mod clientfollow_resume_spec;
 mod clientfollow_snapshot_supplement;
 mod cliparse_flag_extra_spec;
 mod cliparse_spec;
+mod codexfake;
 mod compact;
 mod composer_spec;
 mod console;
