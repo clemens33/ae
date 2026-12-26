@@ -116,6 +116,7 @@ pub struct Watch {
     life: Option<Timestamp>,
     marks: usize,
     since: Duration,
+    work_since: Option<Duration>,
     unreadable: Option<Duration>,
     refused: Option<(String, Duration)>,
     absence: Option<String>,
@@ -579,6 +580,7 @@ impl Watch {
     fn readable(&mut self, pane: &Pane, awake: Duration) -> bool {
         if *pane == Pane::Unreadable {
             self.unreadable.get_or_insert(awake);
+            self.work_since = None;
             self.question = None;
             self.refused = None;
             self.pending = None;
@@ -592,23 +594,27 @@ impl Watch {
         true
     }
 
-    fn progress(&mut self, pane: &Pane, protected: bool) -> bool {
-        let previous = self.frame.take();
-        if let Pane::Working(frame) = pane {
-            let changed = previous.as_ref() != Some(frame);
-            self.frame = Some(frame.clone());
-            if changed && protected {
-                self.fault = None;
-            }
-            return changed;
-        }
-        if previous.is_some() {
+    /// How long this watcher has seen continuous work. Silence before
+    /// that counts only toward the restart rate limit.
+    fn protected_work(&mut self, pane: &Pane, awake: Duration) -> Option<Duration> {
+        let counted = match pane {
+            Pane::Working(frame) => Some(frame),
+            _ => None,
+        };
+        let changed = self.frame.as_ref() != counted;
+        if changed {
+            self.frame = counted.cloned();
             self.fault = None;
         }
-        matches!(
+        if !matches!(
             pane,
-            Pane::CodexServiceWait | Pane::Background | Pane::WorkingBackground(_)
-        )
+            Pane::Working(_) | Pane::WorkingBackground(_) | Pane::Background | Pane::CodexServiceWait
+        ) {
+            self.work_since = None;
+            return None;
+        }
+        let since = *self.work_since.get_or_insert(awake);
+        (counted.is_none() || changed).then(|| awake.saturating_sub(since))
     }
 
     /// Keep a separate continuous observation for the question and fault.
@@ -691,7 +697,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         watch.fault = None;
     }
     let waited = Watch::timed(&mut watch.refused, refusal, awake);
-    let progress = watch.progress(pane, protected);
+    let working = watch.protected_work(pane, awake);
     let fault = fault_of(pane, no_turn);
     let fast = watch.waited(fault, awake);
     let after = history
@@ -709,7 +715,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
     };
     let silent_retry = refusal.is_some_and(|order| order.reason.as_deref() == Some("silent"));
     if fast || silent_retry || unanswered || (refused && same_obstacle && !protected) {
-        if limited || (progress && protected) {
+        if limited || working.is_some_and(|age| age < PROTECT) {
             return None;
         }
         let repeated = fast
@@ -728,7 +734,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         .asked
         .is_some_and(|at| at.seconds_until(facts.now) >= UNANSWERED);
     let ask = after.map_or(silent >= QUIET || waiting, |age| {
-        age >= FOLLOW_UP && (fault.is_none() || progress)
+        age >= FOLLOW_UP && (fault.is_none() || working.is_some())
     });
     // A crash repair can inherit hours of silence. Give its tool time to start.
     ((question.is_none() || refused || stale)
