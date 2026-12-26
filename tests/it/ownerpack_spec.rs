@@ -36,6 +36,7 @@
     reason = "fixtures build and inspect real directories"
 )]
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -530,7 +531,10 @@ fn an_order_with_four_points_is_whole_and_keeps_its_lines() {
 fn an_order_over_two_thousand_characters_is_cut_with_its_id_and_command() {
     let root = scratch("cut");
     let full = "é".repeat(ORDER_CHARS);
-    let long: String = (0..500).map(|at| format!("{at:04} ")).collect();
+    let long = (0..500).fold(String::new(), |mut long, at| {
+        write!(long, "{at:04} ").expect("a String takes every write");
+        long
+    });
     let long = long.trim_end();
     let short = "é".repeat(1_990);
     for (session, words, kept, is_cut) in [

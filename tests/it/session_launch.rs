@@ -1783,8 +1783,10 @@ fn resumeask_a_detached_resume_hands_the_variable_to_the_client_in_its_pane() {
                     .lines()
                     .filter_map(|line| line.strip_prefix("RESUME_AGE="))
                     .nth(starts - 1)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| panic!("start {starts} reports the variable: {seen}"));
+                    .map_or_else(
+                        || panic!("start {starts} reports the variable: {seen}"),
+                        str::to_owned,
+                    );
                 return (seen, value);
             }
             std::thread::sleep(Duration::from_millis(25));
