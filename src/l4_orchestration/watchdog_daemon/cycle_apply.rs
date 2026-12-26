@@ -365,8 +365,8 @@ impl Cycle<'_> {
             && crate::autoreseat::episode(on.events, self.session, on.slot, on.agent).is_some()
     }
 
-    /// Whether this sight earns its notice. A restart joins a durable
-    /// episode silently. A failed write owes only the row, never the notice.
+    /// Whether to deliver the adjacent notice or scope block. A failed journal
+    /// write owes only the row on retry, never a second delivery.
     pub(super) fn record_limit(
         &self,
         on: &Acting<'_>,
@@ -379,6 +379,7 @@ impl Cycle<'_> {
             meta_dir: self.meta_dir,
             session: self.session,
         };
+        let mut retry_block = false;
         let decided = store::open(self.meta_dir).append_event_decided(|source| {
             let events = crate::watchdog::login::ledger(source).map_err(Some)?;
             let (start, fresh) = self.limit_sight(
@@ -390,13 +391,36 @@ impl Cycle<'_> {
             );
             if !fresh && let Some(since) = self.recorded_limit(on, &events) {
                 state.limit_since = Some(since);
-                return Err(None);
+                if summary.starts_with(crate::events::LIMIT_USAGE) {
+                    return Err(None);
+                }
+                // Only a receipt after this seat's latest limit proves the
+                // write landed. The human can clear it while the row stands.
+                let live = crate::state::summary_for("limit", summary);
+                let mut written = false;
+                for row in events.iter().rev().filter(|row| {
+                    row.actor == ACTOR
+                        && crate::watchdog::event_is_addressed_to(row, self.session, on.slot, agent)
+                }) {
+                    if row.action == crate::vendorblock::WRITTEN_ACTION {
+                        written = true;
+                    } else if row.action == "limit" {
+                        if let Some(old) = row.summary.as_deref()
+                            && !same_limit_notice(old, &live)
+                        {
+                            // Book changed words so the next restart compares with them.
+                            break;
+                        }
+                        retry_block = !written || row.summary.is_none();
+                        return Err(None);
+                    }
+                }
             }
             Ok(journal.referring_line("limit", (agent, ""), start.unwrap_or_default(), summary))
         });
         let why = match decided {
             Ok(Ok(())) => return Ok(true),
-            Ok(Err(None)) => return Ok(false),
+            Ok(Err(None)) => return Ok(retry_block),
             Ok(Err(Some(why))) => why,
             Err(why) => why.to_string(),
         };

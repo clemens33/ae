@@ -40,8 +40,10 @@ impl Cycle<'_> {
                     summary,
                 } => {
                     if !self.record_limit(on, state, summary, err)? {
-                        // Only the adjacent limit notice belongs to this write.
-                        let _ = pending.next_if(|next| matches!(next, Effect::Notify(_)));
+                        // Only the adjacent notice or block belongs to this sight.
+                        let _ = pending.next_if(|next| {
+                            matches!(next, Effect::Notify(_) | Effect::BlockScope { .. })
+                        });
                     }
                 }
                 _ => self.apply(effect, on, state, err)?,
