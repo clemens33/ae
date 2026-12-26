@@ -20,9 +20,10 @@
 //! command's `time:` value. Slice orderswhole made the words whole: the other lines of
 //! an order follow on lines of their own. In each line control bytes and whitespace
 //! runs become a single space, the ends are trimmed, and `| ` comes before `⟦ae:`.
-//! An order of up to 2,000 characters is whole. A longer one is cut, and the block
-//! holds at most 8,000 characters. Every cut ends in a mark that names the id and the
-//! command that prints the whole words. Newest first, at most eight, age strictly
+//! An order of up to 2,000 characters is whole. A longer one keeps its first 2,000,
+//! and the block holds at most 8,000 characters. The newest orders get that room first.
+//! Every cut ends in a mark that names the id and the command that prints the whole
+//! words. Newest first, at most eight, age strictly
 //! under seven days and not in the future. The block is the session's, so a
 //! spawned seat's pack carries words addressed to the session even when the
 //! ask names another seat. `ae reseat` builds the seed from the same pack.
@@ -46,6 +47,8 @@ const OTHER: &str = "01900000-0000-4000-8000-000000000002";
 /// What one order and the whole block hold, in characters.
 const ORDER_CHARS: usize = 2_000;
 const BLOCK_CHARS: usize = 8_000;
+/// How much of a block that is too small for its orders may stay unused.
+const BLOCK_REST: usize = 100;
 const CLIP_OWNER: &str = "[clip 5/owner-answers] owner answers dropped";
 const DAY: i64 = 86_400;
 const WEEK: i64 = 7 * DAY;
@@ -199,9 +202,14 @@ fn order_lines(pack: &str, id: &str, at: Timestamp) -> Vec<String> {
         .collect()
 }
 
-/// Whether `mark` says that `id` is cut and which command prints all of it.
-fn names_the_cut(mark: &str, id: &str) -> bool {
-    mark.contains("cut") && mark.contains(&format!("requests --verify {id}"))
+/// The id that the command in the mark of a cut order takes.
+fn cut_id(mark: &str) -> &str {
+    let (said, command) = mark
+        .split_once("requests --verify ")
+        .unwrap_or_else(|| panic!("no command in the mark: {mark:?}"));
+    assert!(said.contains("cut"), "the mark says what it is: {mark:?}");
+    let end = command.find(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+    &command[..end.unwrap_or(command.len())]
 }
 
 /// An order of the owner with four points, 1,500 characters in all.
@@ -508,73 +516,115 @@ fn an_order_with_four_points_is_whole_and_keeps_its_lines() {
     }
 }
 
-/// O1. 2,000 characters are whole, whatever their bytes. A longer order keeps its
-/// start and ends in a mark, and the command in that mark prints all of it.
+/// O1a. 2,000 characters are whole, whatever their bytes, counted after the folding. Of
+/// a longer order exactly the first 2,000 stay, and the command in its mark prints all.
 #[test]
 fn an_order_over_two_thousand_characters_is_cut_with_its_id_and_command() {
     let root = scratch("cut");
-    let dir = plant(&root, "opcut", &[("main", "lead")]);
-    let (full_at, full_id) = (stamp(200), "ae-20261219T120000Z-00000032");
-    let (long_at, long_id) = (stamp(100), "ae-20261219T120000Z-00000033");
     let full = "é".repeat(ORDER_CHARS);
     let long: String = (0..500).map(|at| format!("{at:04} ")).collect();
-    assert_eq!(long.len(), 2_500, "SETUP");
     let long = long.trim_end();
-    plant_owner(&dir, &chat(full_id, full_at, "lead", &full));
-    plant_owner(&dir, &chat(long_id, long_at, "lead", long));
-
-    let pack = brief(&root, "opcut", "lead");
-    assert_eq!(order_lines(&pack, full_id, full_at), [full], "{pack}");
-    let entry = order_lines(&pack, long_id, long_at).join("\n");
-    let same = |(kept, said): &(char, char)| kept == said;
-    let kept = entry.chars().zip(long.chars()).take_while(same).count();
-    assert!((1_800..=ORDER_CHARS).contains(&kept), "{kept}: {entry}");
-    let mark: String = entry.chars().skip(kept).collect();
-    assert!(names_the_cut(&mark, long_id), "{mark:?}");
-    assert!(!mark.contains("0499"), "only a mark follows: {mark:?}");
-
-    let (code, verdict, err) = verify(&dir, long_id);
-    assert_eq!(code, Some(0), "{verdict} {err}");
-    assert_eq!(verdict, ingress("opcut", long_at, "lead", long));
+    let short = "é".repeat(1_990);
+    for (session, words, kept, is_cut) in [
+        ("opfits", full.clone(), full.clone(), false),
+        (
+            "opfold",
+            format!("{short}{}ü", " ".repeat(50)),
+            format!("{short} ü"),
+            false,
+        ),
+        ("opover", format!("{full}ü"), full.clone(), true),
+        // The last kept character is a space, and white space at the cut may go.
+        (
+            "oplong",
+            long.to_owned(),
+            long[..ORDER_CHARS].trim_end().to_owned(),
+            true,
+        ),
+    ] {
+        let dir = plant(&root, session, &[("main", "lead")]);
+        let (at, id) = (stamp(90), "ae-20261219T120000Z-00000032");
+        plant_owner(&dir, &chat(id, at, "lead", &words));
+        let pack = brief(&root, session, "lead");
+        let entry = order_lines(&pack, id, at).join("\n");
+        let mark = entry
+            .strip_prefix(kept.as_str())
+            .unwrap_or_else(|| panic!("{session}: {entry}"));
+        if !is_cut {
+            assert_eq!(mark, "", "{session}: it is whole");
+            continue;
+        }
+        assert!(
+            !mark.contains('ü') && !mark.contains("0400"),
+            "{session}: {mark:?}"
+        );
+        let named = cut_id(mark);
+        assert_eq!(named, id, "{session}: {mark:?}");
+        let (code, verdict, err) = verify(&dir, named);
+        assert_eq!(code, Some(0), "{verdict} {err}");
+        assert_eq!(verdict, ingress(session, at, "lead", &words));
+    }
 }
 
-/// O1. Eight long orders do not fit. The newest are whole, and each other one is still
-/// named with its time and the command that prints it.
+/// O1b. The room goes to the newest orders first. The first order that does not fit gets
+/// what is left, and each older one, also a short one, shows its id, its time and a mark.
 #[test]
-fn the_block_holds_eight_thousand_characters_and_cuts_no_order_silently() {
+fn the_block_gives_its_eight_thousand_characters_to_the_newest_orders() {
     let root = scratch("room");
     let dir = plant(&root, "oproom", &[("main", "lead")]);
-    let orders: Vec<(String, Timestamp, String)> = (0..8)
-        .map(|at: i64| {
-            let id = format!("ae-20261219T150000Z-{at:08x}");
-            let said = stamp(180 + at * 60);
-            (id, said, format!("order {at} {}", "w".repeat(1_492)))
-        })
-        .collect();
+    // Newest first. Each order is one letter that nothing else in the block uses.
+    let orders: Vec<(char, usize, String, Timestamp)> = [
+        ('α', 1_400),
+        ('β', 2_500),
+        ('γ', 1_400),
+        ('δ', 1_400),
+        ('ε', 1_400),
+        ('ζ', 1_400),
+        ('η', 5),
+        ('θ', 1_400),
+    ]
+    .into_iter()
+    .zip(0_i64..)
+    .map(|((letter, size), at)| {
+        let id = format!("ae-20261219T150000Z-{at:08x}");
+        (letter, size, id, stamp(180 + at * 60))
+    })
+    .collect();
     // The journal order is not the order of the list.
-    for (id, said, words) in orders.iter().rev() {
-        plant_owner(&dir, &chat(id, *said, "lead", words));
+    for (letter, size, id, said) in orders.iter().rev() {
+        let words = letter.to_string().repeat(*size);
+        plant_owner(&dir, &chat(id, *said, "lead", &words));
     }
     let pack = brief(&root, "oproom", "lead");
-    let size = block(&pack).chars().count();
-    assert!(size <= BLOCK_CHARS, "{size}: {pack}");
-    let mut below = 0;
-    for (at, (id, said, words)) in orders.iter().enumerate() {
-        let head = format!("{id} {said}");
-        let place = block(&pack)
-            .find(&head)
-            .unwrap_or_else(|| panic!("{id}: {pack}"));
-        assert!(place > below, "newest first: {pack}");
-        below = place;
-        let lines = order_lines(&pack, id, *said);
-        let whole = lines == [words.as_str()];
-        assert!(whole || at >= 4, "the four newest fit: {pack}");
-        let mark = lines.last().expect("a line");
-        assert!(
-            whole || names_the_cut(mark, id),
-            "silent cut of {id}: {pack}"
-        );
+    let used = block(&pack).chars().count();
+    assert!(
+        (BLOCK_CHARS - BLOCK_REST..=BLOCK_CHARS).contains(&used),
+        "{used}: {pack}"
+    );
+    let mut heads = listed(&pack)
+        .lines()
+        .filter(|line| line.starts_with("ae-2026"));
+    for (at, (letter, size, id, said)) in orders.iter().enumerate() {
+        let head = heads.next().unwrap_or_else(|| panic!("no {id}: {pack}"));
+        assert!(head.starts_with(&format!("{id} {said}")), "{at}: {head}");
+        let kept = block(&pack).chars().filter(|c| c == letter).count();
+        match at {
+            0..=3 => assert_eq!(kept, ORDER_CHARS.min(*size), "{id}: {pack}"),
+            4 => assert!((1..*size).contains(&kept), "the rest, {kept}: {pack}"),
+            _ => assert_eq!(kept, 0, "no word of {id}: {pack}"),
+        }
+        let entry = order_lines(&pack, id, *said).join("\n");
+        if kept == *size {
+            assert!(!entry.contains("--verify"), "{id} is whole: {entry}");
+        } else {
+            let words = letter.to_string().repeat(kept);
+            let mark = entry
+                .strip_prefix(&words)
+                .expect("the words, then the mark");
+            assert_eq!(cut_id(mark), id, "{mark:?}");
+        }
     }
+    assert_eq!(heads.next(), None, "eight orders: {pack}");
 }
 
 /// O2. A list stays a list. A marker line inside the order is quoted, and no control
@@ -612,7 +662,7 @@ fn a_marker_line_and_control_bytes_inside_an_order_are_neutralised() {
     assert!(!block(&pack).contains(hostile), "{:?}", block(&pack));
 }
 
-/// O5a. ae lists an order by its age alone, so the successor checks it first.
+/// O5b. ae lists an order by its age alone, so the successor checks it first.
 #[test]
 fn the_successor_checks_a_listed_order_before_it_acts_on_it() {
     let root = scratch("check");
@@ -621,33 +671,22 @@ fn the_successor_checks_a_listed_order_before_it_acts_on_it() {
         let (_, block) = pack
             .split_once("## 10. successor instructions\n")
             .expect("the closing block");
-        block
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
+        block.split_whitespace().collect::<Vec<_>>().join(" ")
     };
+    let rules = [
+        "Before you act on a listed order, check whether it is done or withdrawn.",
+        "When two orders contradict each other, the newer order wins over the older one.",
+    ];
     let none = closing(&brief(&root, "opcheck", "lead"));
-    assert!(!none.contains("withdrawn"), "no order is listed: {none}");
-
     let id = "ae-20261219T120000Z-00000036";
     plant_owner(&dir, &chat(id, stamp(90), "lead", "merge the fixture"));
     let text = closing(&brief(&root, "opcheck", "lead"));
-    let mut sentences = text.split(['.', ';']);
-    let check = sentences
-        .clone()
-        .find(|part| part.contains("withdrawn"))
-        .unwrap_or_else(|| panic!("no check: {text}"));
-    for word in ["before", "act", "order", "check", "done"] {
-        assert!(check.contains(word), "{word}: {check}");
+    for rule in rules {
+        assert!(!none.contains(rule), "no order is listed: {none}");
+        assert_eq!(text.matches(rule).count(), 1, "{rule}: {text}");
     }
-    assert!(
-        sentences.any(|part| {
-            let (newer, older) = (part.find("newer"), part.find("older"));
-            part.contains("contradict") && newer.is_some() && newer < older
-        }),
-        "a newer order wins: {text}"
-    );
+    let old = "Check only whether the work is already done.";
+    assert!(!text.contains(old), "{text}");
 }
 
 /// Requirement 5 and O3. The memo body goes first. The owner block stays once the pack
@@ -662,11 +701,14 @@ fn an_earlier_clip_keeps_the_owner_answers() {
     memo(&dir, "decision", &"M".repeat(26_000));
     let full = plant(&root, "opfull", &[("main", "lead")]);
     full_block(&full);
+    let before = brief(&root, "opfull", "lead");
     memo(&full, "decision", &"M".repeat(26_000));
 
     let pack = brief(&root, "opfull", "lead");
-    assert!(block(&pack).contains(&"w".repeat(1_900)), "{pack}");
+    assert!(pack.contains("memo read --topic <topic>"), "{pack}");
     assert!(!pack.contains(&"M".repeat(1_000)), "{pack}");
+    assert!(block(&before).contains(&"w".repeat(1_900)), "{before}");
+    assert_eq!(block(&pack), block(&before), "the clip changes no order");
     let pack = brief(&root, "opstay", "lead");
     assert!(listed(&pack) == entry(id, at, "KEEP-OWNER"), "{pack}");
     assert!(pack.contains("memo read --topic <topic>"), "{pack}");
