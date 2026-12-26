@@ -3060,11 +3060,14 @@ fn clearkeep_rig(tag: &str) -> Rig {
         .join("\n");
     let profiles = format!(
         "fake-opencode = \"ocfixture {} --agent build --model github-copilot/gpt-6.1-sol\"\n\
-         fake-muse = \"musefix {}\"\n[clients]\nocfixture = {}\nmusefix = {}\n\
+         fake-muse = \"musefix {}\"\nfake-muse2 = \"musetwo {}\"\n\
+         [clients]\nocfixture = {}\nmusefix = {}\nmusetwo = {}\n\
          [workspace]\nauto_reseat = off",
         rig.scratch.join("opencode.pl").display(),
         rig.scratch.join("muse.pl").display(),
+        rig.scratch.join("muse.pl").display(),
         tool("opencode").display(),
+        tool("muse").display(),
         tool("muse").display(),
     );
     let config = kept.replace("[workspace]", &profiles);
@@ -3383,4 +3386,52 @@ fn clearkeep_a_second_seat_of_the_account_is_judged_on_its_own() {
     );
     assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
     assert_eq!(second(), (1, 1), "{}", rig.events());
+}
+
+/// Q2a: a move arms the block. The human moves the seat to another account with
+/// `ae reseat` while no watchdog looks, and that account draws the same refusal.
+#[test]
+fn clearkeep_a_moved_seat_blocks_its_new_account_with_the_same_refusal() {
+    let rig = clearkeep_rig("clearkeepmove");
+    super::autoreseat::prepare_limitstop_playback(&rig, "muse", CLEARKEEP_BILLING);
+    let pane = clearkeep_seat(&rig, "spawned.0", "scout", "muse", "Billing Issue");
+    clearkeep_watch(&rig, "clearkeep-move-1");
+    let old = clearkeep_record(&rig, CLEARKEEP_BILLING_SCOPE);
+    assert!(old.is_some(), "{}", rig.events());
+    assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
+
+    // The old tool is gone before the move, so the move needs no stop proof.
+    assert!(
+        rig.tmux(&["respawn-pane", "-k", "-t", &pane, "exec /bin/sh"])
+            .0
+    );
+    let shell = crate::support::pane_command(
+        |args| rig.tmux(args),
+        &pane,
+        Instant::now() + BOUND,
+        crate::support::is_shell,
+    );
+    assert!(crate::support::is_shell(&shell), "SETUP: {shell}");
+    // The exit code also judges the handoff, which a playback never takes.
+    let (_, out, err) = rig.run_top(
+        &rig.main_pane,
+        &["reseat", &rig.session, "scout", "--using", "fake-muse2"],
+    );
+    assert_eq!(
+        rig.meta_row("profile.spawned.0"),
+        "fake-muse2",
+        "{out}{err}"
+    );
+    assert!(rig.tool_pid(&pane, "muse").is_some(), "{out}{err}");
+    wait_dialog_claude_frame(&rig, &pane, "Billing Issue");
+    let unwritten = clearkeep_record(&rig, "client-musetwo");
+    assert_eq!(unwritten, None, "SETUP: the move itself blocks nothing");
+
+    clearkeep_watch(&rig, "clearkeep-move-2");
+    let record = clearkeep_record(&rig, "client-musetwo");
+    assert!(
+        record.is_some_and(|text| text.lines().any(|line| line == "seat=scout")),
+        "{}",
+        rig.events()
+    );
 }
