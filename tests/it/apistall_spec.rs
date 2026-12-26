@@ -575,9 +575,14 @@ impl Seat {
         turns
     }
 
+    /// Every byte that reached the tool.
+    fn wire(&self) -> String {
+        fs::read_to_string(self.dir.join("wire")).unwrap_or_default()
+    }
+
     /// No key and no paste reached the tool.
     fn is_untouched(&self, why: &str) {
-        let wire = fs::read_to_string(self.dir.join("wire")).unwrap_or_default();
+        let wire = self.wire();
         assert!(wire.is_empty(), "{why}: {wire:?}");
     }
 
@@ -1151,37 +1156,54 @@ fn a_seat_with_a_title_and_the_clear_hint_goes_on() {
     goes_on(&rig, &dir, &seat, &mut watch, 1, 2);
 }
 
-/// Nobody can read the screen for one cycle. The two minutes go on, and an unproven
-/// turn stays unproven.
+/// Nobody can read the screen for one cycle. The two minutes go on.
 #[test]
-fn an_unreadable_screen_changes_nothing_about_the_stall() {
+fn an_unreadable_screen_does_not_restart_the_two_minutes() {
     for (tag, blank) in [("api-nobox", false), ("api-blank", true)] {
         let (rig, seat) = worker(tag);
         let dir = rig.tool.dir.clone();
-        seat.write("joins", BEHIND);
         let mut watch = watchdog(&rig, &dir, MINUTE);
+        seat.is_unreadable_once(&mut watch, blank);
+        seat.is_untouched("one minute is too early");
+        goes_on(&rig, &dir, &seat, &mut watch, 1, 1);
+    }
+}
+
+/// An unproven turn stays unproven, for the same watchdog and for the next one.
+#[test]
+fn an_unreadable_screen_allows_no_second_turn_after_an_unproven_one() {
+    for (tag, blank) in [("api-held-nobox", false), ("api-held-blank", true)] {
+        let (rig, seat) = worker(tag);
+        let dir = rig.tool.dir.clone();
+        seat.write("joins", BEHIND);
+        let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
         let told = Told {
             seat: &seat,
             count: 1,
             onset: watch.onset,
             about: BOX,
         };
-        seat.is_unreadable_once(&mut watch, blank);
-        assert!(tries(&dir, &seat).is_empty(), "one minute is too early");
-        within(&rig, &mut watch, 1, "the try after two minutes", || {
+        within(&rig, &mut watch, 3, "a try", || {
             !tries(&dir, &seat).is_empty()
         });
         let first = tries(&dir, &seat);
         let summary = first[0].summary.clone().unwrap_or_default();
         assert!(summary.starts_with("[unconfirmed]"), "SETUP: {first:?}");
+        let typed = seat.wire();
+        assert!(typed.contains(API_RETRY_TEXT), "SETUP: a paste: {typed:?}");
+        let nothing_more = |why: &str| {
+            assert_eq!(tries(&dir, &seat).len(), 1, "{why}: no second try");
+            assert_eq!(seat.wire(), typed, "{why}: no further byte");
+        };
         seat.is_unreadable_once(&mut watch, blank);
         is_told(&rig, &dir, &seat, &mut watch, 2);
         seat.is_unreadable_once(&mut watch, blank);
+        watch.stepper.steps(4);
+        nothing_more("the same watchdog");
         drop(watch);
         let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
         watch.stepper.steps(4);
-        assert_eq!(tries(&dir, &seat).len(), 1, "no second try");
-        assert!(seat.turns().is_empty(), "{:?}", seat.turns());
+        nothing_more("a new watchdog");
         told.is_booked(&rig, &dir);
         told.reaches_the_lead(&rig);
     }
