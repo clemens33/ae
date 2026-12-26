@@ -386,6 +386,33 @@ fn a_session_that_cannot_start_is_counted_and_does_not_hold_the_others() {
     assert_eq!(rig.result(), (2, 1));
 }
 
+/// L7b: a session that ae cannot judge stays down, and the result says so.
+#[test]
+fn a_session_that_ae_cannot_judge_stays_down_and_counts_as_failed() {
+    let rig = Install::new("damaged");
+    rig.launch("saved");
+    rig.launch("unread");
+    rig.crash(&["saved", "unread"]);
+    // The line that ae cannot read may have been the stop.
+    let ledger = rig.session("unread").join("events.jsonl");
+    let mut text = fs::read_to_string(&ledger).expect("the stop record");
+    text.push_str("not an event\n");
+    fs::write(&ledger, text).expect("a damaged stop record");
+    let _ = rig.login();
+    assert!(rig.runs("saved") && rig.runs(ORCH) && !rig.runs("unread"));
+    assert_eq!(rig.result(), (2, 1), "a damaged stop record");
+
+    let rig = Install::new("unproven");
+    rig.launch("saved");
+    rig.crash(&["saved"]);
+    // Without its socket, and with activity after the boot of this host,
+    // nothing proves that the server is gone.
+    fs::remove_file(&rig.socket).expect("the stale socket goes");
+    let _ = rig.login();
+    assert!(rig.runs(ORCH) && !rig.runs("saved"));
+    assert_eq!(rig.result(), (1, 1), "an unproven server");
+}
+
 // ---- the command, on every system -------------------------------------------
 
 #[test]
@@ -694,7 +721,9 @@ mod mac {
         assert_eq!(job.get_str("Label"), Some("io.ae.login-start"));
         assert_eq!(job.get("RunAtLoad"), Some(&Value::Bool(true)));
         assert_eq!(job.get_str("LimitLoadToSessionType"), Some("Aqua"));
-        // No KeepAlive, and launchd's default cleanup of the group (L8).
+        // The detached helpers of ae share the group of the job (L8b).
+        assert_eq!(job.get("AbandonProcessGroup"), Some(&Value::Bool(true)));
+        // No KeepAlive and no other key.
         let Value::Obj(fields) = &job else {
             panic!("a dictionary: {job:?}");
         };
@@ -711,6 +740,7 @@ mod mac {
                 "ProgramArguments",
                 "WorkingDirectory",
                 "EnvironmentVariables",
+                "AbandonProcessGroup",
             ])
         );
     }
@@ -883,8 +913,9 @@ mod mac {
 
     /// The written job itself, run with nothing but its own arguments, working
     /// directory and environment. Two additions keep it private: `TMUX_TMPDIR`
-    /// for the server and `SHELL` for the panes. launchd kills the process
-    /// group of a finished job (L8), so this test does the same.
+    /// for the server and `SHELL` for the panes. The job asks launchd to leave
+    /// its process group alone (L8b). The sessions do not depend on that: this
+    /// test ends the group, and they stay (L8).
     #[test]
     fn the_written_job_restores_the_session_which_outlives_the_job_and_off() {
         let rig = Install::new("job");
