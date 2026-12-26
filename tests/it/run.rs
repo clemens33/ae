@@ -3561,6 +3561,25 @@ fn resumeask_a_value_the_user_set_reaches_the_client_unchanged() {
     }
 }
 
+/// Removing the name is the user's own choice too: ae does not set it again.
+#[test]
+fn resumeask_a_profile_that_removes_the_variable_keeps_it_removed() {
+    for (tag, outer) in [
+        ("resumeask-removed", None),
+        ("resumeask-removed-outer", Some("7")),
+    ] {
+        let rig = resumable_claude(tag, "u-1");
+        rig.only_profile(&format!(
+            "env -u {RESUME_AGE} {} --flag",
+            rig.tool("claude")
+        ));
+        rig.seat("custom", "u-1");
+        let (plan, value) = resume_age(&rig, "claude", "main", outer);
+        assert!(plan.contains(r#""--resume","u-1""#), "{tag}: {plan}");
+        assert_eq!(value, UNSET, "{tag}: {plan}");
+    }
+}
+
 #[test]
 fn resumeask_a_profile_that_clears_the_environment_still_hands_it_over() {
     let rig = resumable_claude("resumeask-clear", "u-1");
