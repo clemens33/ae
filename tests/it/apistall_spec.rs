@@ -556,7 +556,7 @@ impl Seat {
             self.write("above", "");
         }
         self.draw();
-        watch.stepper.step();
+        watch.step();
         fs::remove_file(self.dir.join("bottom")).expect("the box is back");
         self.write("above", &above);
         self.draw();
@@ -566,7 +566,7 @@ impl Seat {
     fn runs_once(&self, watch: &mut Watchdog, above: &str) {
         self.write("busy", "");
         self.shows(above, "");
-        watch.stepper.step();
+        watch.step();
         fs::remove_file(self.dir.join("busy")).expect("the turn ends");
     }
 
@@ -778,6 +778,26 @@ struct Watchdog {
     stepper: Stepper,
     /// The first cycle ran between these two seconds.
     onset: (i64, i64),
+    /// How far each further cycle moves its clock, and how many there were.
+    awake: i64,
+    cycles: i64,
+}
+
+impl Watchdog {
+    fn step(&mut self) {
+        self.steps(1);
+    }
+
+    fn steps(&mut self, count: u64) {
+        self.stepper.steps(count);
+        self.cycles += i64::try_from(count).expect("a few cycles");
+    }
+
+    /// The newest cycle ran between these two seconds of its clock.
+    fn latest(&self) -> (i64, i64) {
+        let passed = self.awake * self.cycles;
+        (self.onset.0 + passed, self.onset.1 + passed)
+    }
 }
 
 /// Each of its cycles is `awake` more seconds of an awake machine. The first one has
@@ -808,6 +828,8 @@ fn watchdog(rig: &Rig, dir: &Path, awake: &str) -> Watchdog {
         _daemon: daemon,
         stepper,
         onset: (before, Timestamp::now().epoch()),
+        awake: awake.parse().expect("seconds"),
+        cycles: 0,
     }
 }
 
@@ -822,7 +844,7 @@ fn within(rig: &Rig, watch: &mut Watchdog, most: u64, why: &str, met: impl Fn() 
             return;
         }
         if used < most {
-            watch.stepper.step();
+            watch.step();
         }
     }
     let said = fs::read_to_string(rig.root.join("watch.err")).unwrap_or_default();
@@ -996,10 +1018,10 @@ fn a_waiting_worker_goes_on_two_minutes_after_its_connection_was_lost() {
     declares(&rig, &dir, &seat, "worker.1", "waiting-agent");
     seat.write("answer", "⏺ The plan is done.");
     let mut watch = watchdog(&rig, &dir, MINUTE);
-    watch.stepper.step();
+    watch.step();
     assert!(tries(&dir, &seat).is_empty(), "one minute is too early");
     goes_on(&rig, &dir, &seat, &mut watch, 1, 1);
-    watch.stepper.steps(5);
+    watch.steps(5);
     goes_on(&rig, &dir, &seat, &mut watch, 1, 0);
     nobody_is_told(&dir, &seat, "the turn worked");
 }
@@ -1011,7 +1033,7 @@ fn another_error_starts_its_own_two_minutes() {
     let dir = rig.tool.dir.clone();
     let mut watch = watchdog(&rig, &dir, MINUTE);
     seat.shows(&turn("claude", "⏺ API Error: Overloaded"), RESEND);
-    watch.stepper.steps(2);
+    watch.steps(2);
     seat.is_untouched("two minutes after the first row, one after the second");
     goes_on(&rig, &dir, &seat, &mut watch, 1, 1);
 }
@@ -1082,18 +1104,18 @@ fn three_failed_tries_are_told_to_the_lead_and_a_new_watchdog_adds_none() {
     // Ten minutes are too early for the next one, also for a new watchdog.
     drop(watch);
     let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
-    watch.stepper.step();
+    watch.step();
     goes_on(&rig, &dir, &seat, &mut watch, 1, 0);
     for count in 2..=3 {
         goes_on(&rig, &dir, &seat, &mut watch, count, 4);
-        watch.stepper.step();
+        watch.step();
         assert_eq!(seat.turns().len(), count, "too early for the next try");
     }
     is_told(&rig, &dir, &seat, &mut watch, 4);
-    watch.stepper.steps(3);
+    watch.steps(3);
     drop(watch);
     let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
-    watch.stepper.steps(4);
+    watch.steps(4);
     goes_on(&rig, &dir, &seat, &mut watch, 3, 0);
     told.is_booked(&rig, &dir);
     told.reaches_the_lead(&rig);
@@ -1107,7 +1129,7 @@ fn after_six_hours_the_next_tries_begin() {
     let dir = rig.tool.dir.clone();
     let mut watch = watchdog(&rig, &dir, FIFTY_MINUTES);
     goes_on(&rig, &dir, &seat, &mut watch, 1, 1);
-    watch.stepper.steps(7);
+    watch.steps(7);
     goes_on(&rig, &dir, &seat, &mut watch, 3, 0);
     goes_on(&rig, &dir, &seat, &mut watch, 4, 1);
 }
@@ -1128,7 +1150,7 @@ fn an_error_below_another_echo_allows_no_further_try() {
             1
         };
         goes_on(&rig, &dir, &seat, &mut watch, count, 4);
-        watch.stepper.steps(8);
+        watch.steps(8);
         goes_on(&rig, &dir, &seat, &mut watch, count, 0);
         let told = Told {
             seat: &seat,
@@ -1154,11 +1176,23 @@ fn a_try_that_did_some_work_allows_the_next_one() {
     nobody_is_told(&dir, &seat, "the second try is on its way");
 }
 
+/// What one cycle saw of a long try before its error.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Running,
+    Idle,
+    Nothing,
+}
+
 /// The try worked for so long that its echo has left the screen. When the watchdog saw
-/// that turn run, the next error is a new one. When it did not, nobody knows.
+/// that turn run, the next error is a new one. Work without a running turn proves nothing.
 #[test]
 fn a_turn_that_was_seen_running_proves_the_try_without_its_echo() {
-    for (tag, is_seen) in [("api-seen", true), ("api-unseen", false)] {
+    for (tag, look) in [
+        ("api-seen", Look::Running),
+        ("api-idle", Look::Idle),
+        ("api-unseen", Look::Nothing),
+    ] {
         let (rig, seat) = worker(tag);
         let dir = rig.tool.dir.clone();
         seat.write("answer", "⏺ I read the plan.");
@@ -1168,8 +1202,13 @@ fn a_turn_that_was_seen_running_proves_the_try_without_its_echo() {
             format!("{rows}\n     file-{at}.txt")
         });
         let work = format!("⏺ Bash(ls)\n  ⎿  file-0.txt{files}");
-        if is_seen {
-            seat.runs_once(&mut watch, &work);
+        match look {
+            Look::Running => seat.runs_once(&mut watch, &work),
+            Look::Idle => {
+                seat.shows(&work, "");
+                watch.step();
+            }
+            Look::Nothing => {}
         }
         seat.shows(&format!("{work}\n\n{}", error("claude")), RESEND);
         let screen = seat.screen(&rig);
@@ -1177,17 +1216,23 @@ fn a_turn_that_was_seen_running_proves_the_try_without_its_echo() {
             screen.contains(LOST) && !screen.contains(API_RETRY_TEXT),
             "SETUP: the error without the echo: {screen}"
         );
-        if is_seen {
+        if look == Look::Running {
             goes_on(&rig, &dir, &seat, &mut watch, 2, 4);
             nobody_is_told(&dir, &seat, "the second try is on its way");
             continue;
         }
-        watch.stepper.steps(8);
+        watch.steps(8);
         goes_on(&rig, &dir, &seat, &mut watch, 1, 0);
+        // After an idle screen the stall can count as the old one or as a new one.
+        let latest = if look == Look::Idle {
+            watch.latest().1
+        } else {
+            watch.onset.1
+        };
         let told = Told {
             seat: &seat,
             count: 1,
-            onset: watch.onset,
+            onset: (watch.onset.0, latest),
             about: "",
         };
         told.is_booked(&rig, &dir);
@@ -1199,42 +1244,48 @@ fn a_turn_that_was_seen_running_proves_the_try_without_its_echo() {
 /// with a notice of its own, but the seat has used up its tries.
 #[test]
 fn a_new_failure_after_the_notice_is_told_again_without_new_tries() {
-    let (rig, seat) = worker("api-again");
-    let dir = rig.tool.dir.clone();
+    let seats = [
+        ("main", "lead", "claude"),
+        ("worker.1", "builder", "claude"),
+    ];
+    let (rig, seats) = session("api-again", &seats);
+    let (dir, lead, seat) = (rig.tool.dir.clone(), &seats[0], &seats[1]);
+    lead.is_well();
     let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
     for (count, most) in [(1, 1), (2, 4), (3, 4)] {
-        goes_on(&rig, &dir, &seat, &mut watch, count, most);
+        goes_on(&rig, &dir, seat, &mut watch, count, most);
     }
-    is_told(&rig, &dir, &seat, &mut watch, 4);
+    is_told(&rig, &dir, seat, &mut watch, 4);
     let first = Told {
-        seat: &seat,
+        seat,
         count: 3,
         onset: watch.onset,
         about: CONNECTION,
     };
-    first.is_booked(&rig, &dir);
-    // From here on, a first sight is later than the one of the first stall.
-    wait_for("the next second", || {
-        Timestamp::now().epoch() > watch.onset.1
-    });
+    first.reaches(lead);
     seat.runs_once(&mut watch, &turn("claude", "⏺ I read the file."));
+    first.is_booked(&rig, &dir);
     seat.shows(&turn("claude", &error("claude")), RESEND);
+    watch.step();
+    let second = Told {
+        onset: watch.latest(),
+        ..first
+    };
     let notices = || rows(&dir, NOTICE, &seat.name);
     within(&rig, &mut watch, 4, "the second notice", || {
         notices().len() > 1
     });
-    watch.stepper.steps(4);
-    goes_on(&rig, &dir, &seat, &mut watch, 3, 0);
-    let told = notices();
-    assert_eq!(told.len(), 2, "one notice a stall: {told:?}");
-    let second = Told {
-        onset: (watch.onset.1 + 1, i64::MAX),
-        ..first
-    };
-    second.reads(told[1].summary.as_deref().unwrap_or_default());
-    wait_for("both notices in the lead's window", || {
-        rig.tool.submitted().matches("3 tries").count() == 2
+    watch.steps(4);
+    goes_on(&rig, &dir, seat, &mut watch, 3, 0);
+    let booked = notices();
+    assert_eq!(booked.len(), 2, "one notice a stall: {booked:?}");
+    second.reads(booked[1].summary.as_deref().unwrap_or_default());
+    wait_for("the second notice in the lead's window", || {
+        lead.notices().len() > 1
     });
+    let told = lead.notices();
+    assert_eq!(told.len(), 2, "one notice a stall: {told:?}");
+    second.reads(&told[1]);
 }
 
 #[test]
@@ -1289,11 +1340,11 @@ fn an_unreadable_screen_allows_no_second_turn_after_an_unproven_one() {
         seat.is_unreadable_once(&mut watch, blank);
         is_told(&rig, &dir, &seat, &mut watch, 2);
         seat.is_unreadable_once(&mut watch, blank);
-        watch.stepper.steps(4);
+        watch.steps(4);
         nothing_more("the same watchdog");
         drop(watch);
         let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
-        watch.stepper.steps(4);
+        watch.steps(4);
         nothing_more("a new watchdog");
         told.is_booked(&rig, &dir);
         told.reaches_the_lead(&rig);
@@ -1314,7 +1365,7 @@ fn two_seats_go_on_in_different_cycles() {
     assert_eq!(count(), 0, "not in the first cycle");
     for _ in 0..8 {
         let before = count();
-        watch.stepper.step();
+        watch.step();
         assert!(count() <= before + 1, "one seat a cycle");
     }
     for seat in &seats {
@@ -1359,10 +1410,10 @@ fn an_unproven_turn_is_told_and_never_repeated() {
     is_told(&rig, &dir, &seat, &mut watch, 4);
     // The person takes the text away. That proves nothing about the first try.
     seat.draw();
-    watch.stepper.steps(4);
+    watch.steps(4);
     drop(watch);
     let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
-    watch.stepper.steps(4);
+    watch.steps(4);
     assert_eq!(tries(&dir, &seat).len(), 1, "no second try");
     assert!(seat.turns().is_empty(), "{:?}", seat.turns());
     told.is_booked(&rig, &dir);
@@ -1462,7 +1513,7 @@ fn changes_before_the_paste(tag: &str, change: &Change<'_>) {
     fs::write(&changes, "").expect("arm the helper");
     let mut watch = watchdog(&rig, &rig.tool.dir, MINUTE);
     within(&rig, &mut watch, 3, "a try", || !changes.exists());
-    watch.stepper.step();
+    watch.step();
     seat.is_untouched(tag);
 }
 
@@ -1487,7 +1538,7 @@ fn a_question_or_a_voice_before_the_paste_gets_nothing() {
 
 /// Four more minutes go by, and nobody types or tells anything.
 fn is_left_alone(rig: &Rig, seat: &Seat, watch: &mut Watchdog, why: &str) {
-    watch.stepper.steps(4);
+    watch.steps(4);
     let all = tries(&rig.tool.dir, seat);
     assert!(all.is_empty(), "{why}: {all:?}");
     nobody_is_told(&rig.tool.dir, seat, why);
@@ -1565,7 +1616,7 @@ fn a_refusal_before_any_input_allows_the_next_try_after_twenty_minutes() {
     let first = tries(&dir, &seat);
     assert_eq!(first.len(), 1, "one row: {first:?}");
     assert_eq!(first[0].outcome.as_deref(), Some("refused"), "{first:?}");
-    watch.stepper.step();
+    watch.step();
     assert_eq!(tries(&dir, &seat).len(), 1, "ten minutes are too early");
     within(&rig, &mut watch, 4, "the next try", || {
         !seat.goes_on().is_empty()
@@ -1579,7 +1630,7 @@ fn a_refusal_before_any_input_allows_the_next_try_after_twenty_minutes() {
 #[test]
 fn a_failure_without_a_word_is_an_unproven_turn() {
     let (rig, seat, mut watch) = fails_in_the_helper("api-wordless", "");
-    watch.stepper.steps(6);
+    watch.steps(6);
     seat.is_untouched("no second try");
     let told = Told {
         seat: &seat,
@@ -1628,7 +1679,7 @@ fn nothing_is_typed_where_the_last_turn_did_not_end_on_a_known_error() {
     for (why, end, hint) in cases {
         seat.shows(&turn("claude", &end), hint);
         let watch = watch.get_or_insert_with(|| watchdog(&rig, &dir, TEN_MINUTES));
-        watch.stepper.steps(3);
+        watch.steps(3);
         assert!(
             tries(&dir, &seat).is_empty(),
             "{why}: {}",
@@ -1640,7 +1691,7 @@ fn nothing_is_typed_where_the_last_turn_did_not_end_on_a_known_error() {
     // A turn runs again under the old error.
     seat.write("busy", "");
     seat.shows(&turn("claude", &format!("{lost}\n\n❯ go on")), "");
-    watch.stepper.steps(3);
+    watch.steps(3);
     assert!(tries(&dir, &seat).is_empty(), "a turn that runs");
     nobody_is_told(&dir, &seat, "nothing to tell");
     // Control: the same seat goes on when its turn ends on the known error.
@@ -1662,11 +1713,11 @@ fn a_draft_holds_the_turn_and_is_told_after_half_an_hour() {
     wait_for("the next second", || {
         Timestamp::now().epoch() > watch.onset.1
     });
-    watch.stepper.steps(2);
+    watch.steps(2);
     nobody_is_told(&dir, &seat, "twenty minutes are too early");
     // The hold is as old as the error or as the first try that it held back.
     is_told(&rig, &dir, &seat, &mut watch, 2);
-    watch.stepper.steps(4);
+    watch.steps(4);
     let told = held(&seat, &watch);
     told.is_booked(&rig, &dir);
     told.reaches_the_lead(&rig);
@@ -1695,7 +1746,7 @@ fn is_held(rig: &Rig, dir: &Path, seat: &Seat) -> Watchdog {
     seat.draw();
     let mut watch = watchdog(rig, dir, TEN_MINUTES);
     is_told(rig, dir, seat, &mut watch, 4);
-    watch.stepper.steps(2);
+    watch.steps(2);
     seat.is_untouched("the draft holds the turn");
     watch
 }
