@@ -223,6 +223,34 @@ fn a_draft_in_the_box_does_not_hide_the_error() {
     assert!(api_failure(&frame, "codex").is_some());
 }
 
+/// Claude Code 2.1.354 writes the title of the session into the upper rule of its box,
+/// and at a long conversation a hint above that rule or below the last row.
+#[test]
+fn a_title_or_the_clear_hint_at_the_box_does_not_hide_the_error() {
+    let frame = plain(DROPPED);
+    let rule = "─".repeat(120);
+    assert_eq!(frame.matches(&rule).count(), 2, "SETUP: the box: {frame}");
+    let title = " Probe title words (Branch 2) ─";
+    let titled = format!("{}{title}", "─".repeat(120 - title.chars().count()));
+    let hint = format!("{:>118}", "new task? /clear to save 173.4k tokens");
+    let above = frame.replacen(&rule, &format!("{hint}\n{rule}"), 1);
+    let below = format!("{}\n{hint}\n", frame.trim_end());
+    for (why, frame) in [
+        ("a title", frame.replacen(&rule, &titled, 1)),
+        ("the hint above the box", above.clone()),
+        ("the hint below the box", below),
+        ("both", above.replacen(&rule, &titled, 1)),
+    ] {
+        let read = api_failure(&frame, "claude");
+        assert!(
+            read.is_some_and(|(row, _)| row.starts_with("API Error: Connection")),
+            "{why}: {frame}"
+        );
+        let over = frame.replace(LOST, &format!("{LOST}\n\n⏺ I read the file."));
+        assert_eq!(api_failure(&over, "claude"), None, "{why}, an answer");
+    }
+}
+
 /// The words of `text` in rows of at most `width`, further rows indented as an echo is.
 fn wrapped(text: &str, width: usize) -> String {
     let mut rows = vec![String::new()];
@@ -273,6 +301,33 @@ fn only_our_own_last_turn_above_the_error_is_a_proof() {
     }
 }
 
+/// Our turn did a part of the work before the next error ended it.
+#[test]
+fn work_between_our_turn_and_the_new_error_keeps_the_proof() {
+    let turn = format!("⟦ae:msg from watchdog⟧ {API_RETRY_TEXT} [0123456789ab]");
+    let output = |rows: usize| {
+        let rows: Vec<String> = (1..=rows).map(|at| format!("     file-{at}.txt")).collect();
+        rows.join("\n")
+    };
+    for rows in [1, 25] {
+        let work = format!("Bash(ls)\n  ⎿  file-0.txt\n{}", output(rows));
+        let frame = after(&format!("{}\n\n⏺ {work}", wrapped(&turn, 100)));
+        let read = api_failure(&frame, "claude");
+        assert!(read.is_some_and(|(_, ours)| ours), "{rows} rows: {frame}");
+        let said = format!("⏺ I read the plan first.\n\n⏺ {work}\n\n⏺ One file is left.");
+        let frame = after(&format!("{}\n\n{said}", wrapped(&turn, 100)));
+        let read = api_failure(&frame, "claude");
+        assert!(read.is_some_and(|(_, ours)| ours), "with words: {frame}");
+        let frame = codex(&format!(
+            "› {}\n\n• Ran ls\n  └ file-0.txt\n{}\n\n■ rate limit exceeded: new",
+            wrapped(&turn, 70),
+            output(rows)
+        ));
+        let read = api_failure(&frame, "codex");
+        assert!(read.is_some_and(|(_, ours)| ours), "in codex: {frame}");
+    }
+}
+
 #[test]
 fn the_turn_says_what_happened_and_what_to_check_first() {
     assert_eq!(API_RETRY_TEXT.lines().count(), 1, "one line");
@@ -301,7 +356,8 @@ fn the_turn_says_what_happened_and_what_to_check_first() {
 /// `joins` holds what a person types right behind a paste, `draft` what stands in the
 /// box, `hint` the tool's own words in an empty box, and `busy` says that a turn runs.
 /// `bottom` stands in place of the box and the footer, and `tag` in the echo of a turn in
-/// place of the number that was sent. `wire` keeps every byte. `quit` ends the tool.
+/// place of the number that was sent. `title` gives the box of Claude a title and the hint
+/// of a long conversation. `wire` keeps every byte. `quit` ends the tool.
 const TOOL: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
@@ -337,7 +393,14 @@ sub draw {
             : $hint ne '' ? "\e[7m" . substr($hint, 0, 1) . "\e[0;2m" . substr($hint, 1) . "\e[0m"
             : "\e[7m \e[0m";
         my $stop = $busy ? " $dot esc to interrupt" : '';
-        push @rows, '', "\e[38;5;244m$rule", "\e[39m\xe2\x9d\xaf$nbsp$shown", "\e[38;5;244m$rule",
+        my $top = $rule;
+        if (-e "$dir/title") {
+            $top = "\xe2\x94\x80" x ($wide - 31) . " Probe title words (Branch 2) \xe2\x94\x80";
+            push @rows, '', sprintf('%*s', $wide - 2, 'new task? /clear to save 173.4k tokens');
+        } else {
+            push @rows, '';
+        }
+        push @rows, "\e[38;5;244m$top", "\e[39m\xe2\x9d\xaf$nbsp$shown", "\e[38;5;244m$rule",
             "\e[39m  \e[38;5;220m\xe2\x8f\xb5\xe2\x8f\xb5 auto mode on\e[38;5;246m (shift+tab to cycle)$stop\e[39m";
     } else {
         my $grey = "\e[38;2;128;128;128m$rule";
@@ -428,6 +491,7 @@ struct Seat {
     dir: PathBuf,
     pane: String,
     name: String,
+    session: String,
 }
 
 impl Seat {
@@ -471,10 +535,44 @@ impl Seat {
         self.draw();
     }
 
+    /// Its last turn ended well, and so do its next turns.
+    fn is_well(&self) {
+        let is_claude = self.dir.join("claude").exists();
+        let (kind, done) = if is_claude {
+            ("claude", "⏺ Done.")
+        } else {
+            ("codex", "• Done.")
+        };
+        self.write("answer", done);
+        self.shows(&turn(kind, done), "");
+    }
+
+    /// One cycle of `watch` sees the screen without the box, or nothing at all when it
+    /// is `blank`. Then the screen is as before, with an empty box.
+    fn is_unreadable_once(&self, watch: &mut Watchdog, blank: bool) {
+        let above = fs::read_to_string(self.dir.join("above")).expect("the rows of the seat");
+        self.write("bottom", "");
+        if blank {
+            self.write("above", "");
+        }
+        self.draw();
+        watch.stepper.step();
+        fs::remove_file(self.dir.join("bottom")).expect("the box is back");
+        self.write("above", &above);
+        self.draw();
+    }
+
     /// All turns that were sent to the tool.
     fn turns(&self) -> Vec<String> {
         let text = fs::read_to_string(self.dir.join("turns")).unwrap_or_default();
         text.split_terminator('\0').map(ToOwned::to_owned).collect()
+    }
+
+    /// The notices about a stall among them.
+    fn notices(&self) -> Vec<String> {
+        let mut turns = self.turns();
+        turns.retain(|turn| turn.contains(" tries"));
+        turns
     }
 
     /// No key and no paste reached the tool.
@@ -569,8 +667,12 @@ fn session(tag: &str, seats: &[(&str, &str, &str)]) -> (Rig, Vec<Seat>) {
             main.clone_from(&pane);
             rig.tmux(&["set-option", "-t", &rig.home, "@ae_main_pane", &pane]);
         }
-        let name = name.to_owned();
-        made.push(Seat { dir, pane, name });
+        made.push(Seat {
+            dir,
+            pane,
+            name: name.to_owned(),
+            session: rig.home.clone(),
+        });
     }
     writeln!(meta, "main_pane={main}").expect("a row of the meta");
     fs::write(&path, meta).expect("the seats of the session");
@@ -587,6 +689,55 @@ fn session(tag: &str, seats: &[(&str, &str, &str)]) -> (Rig, Vec<Seat>) {
 fn worker(tag: &str) -> (Rig, Seat) {
     let (rig, mut seats) = session(tag, &[("worker.1", "builder", "claude")]);
     (rig, seats.remove(0))
+}
+
+/// The main seat of another session on the same server. Its last turn ended well.
+fn beside(rig: &Rig, session: &str, name: &str, more: &str) -> Seat {
+    let (files, command) = Seat::files(rig, session, "claude");
+    let at = format!("={session}:");
+    let start = format!("exec {command}");
+    rig.tmux(&[
+        "new-session",
+        "-d",
+        "-x",
+        "400",
+        "-y",
+        "45",
+        "-s",
+        session,
+        &start,
+    ]);
+    let pane = rig.tmux(&["list-panes", "-t", &at, "-F", "#{pane_id}"]);
+    let pane = pane.trim().to_owned();
+    for (option, value) in [("@ae_slot", "main"), ("@ae_agent", name)] {
+        rig.tmux(&["set-option", "-p", "-t", &pane, option, value]);
+    }
+    let last = format!("{:0>12}", session.len());
+    let uuid = format!("22222222-2222-4222-8222-{last}");
+    for (option, value) in [("@ae_session_uuid", &uuid), ("@ae_main_pane", &pane)] {
+        rig.tmux(&["set-option", "-t", session, option, value]);
+    }
+    let dir = rig.root.join("sessions").join(session);
+    fs::create_dir_all(&dir).expect("the other session");
+    let meta = format!(
+        "schema=2\nsession={session}\nsession_id={uuid}\nmode=local\nlayout=vertical\n\
+         tmux_server_kind=socket\ntmux_server={}\nseat.main={name}\nagent_bin.main=claude\n\
+         launch_id.main=tok-{session}\nmain_pane={pane}\nwork_dir={root}\n\
+         config={root}/config\n{more}",
+        rig.socket.display(),
+        root = rig.root.display(),
+    );
+    fs::write(dir.join("meta"), meta).expect("the meta of the other session");
+    symlink(env!("CARGO_BIN_EXE_ae"), dir.join("send")).expect("its send helper");
+    let seat = Seat {
+        dir: files,
+        pane,
+        name: name.to_owned(),
+        session: session.to_owned(),
+    };
+    wait_for("the first screen", || seat.dir.join("ready").exists());
+    seat.is_well();
+    seat
 }
 
 /// A new window of `session` that runs `command`; its pane.
@@ -719,12 +870,13 @@ const BOX: &str = "box";
 const CONNECTION: &str = "connection";
 
 impl Told<'_> {
-    /// `text` names the seat and its window, since when, the tries and what helps.
+    /// `text` names the seat, its session and window, since when, the tries and what helps.
     fn reads(&self, text: &str) {
         let said = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let tries = format!("{} tries", self.count);
         let (name, pane) = (self.seat.name.as_str(), self.seat.pane.as_str());
-        for part in [name, pane, tries.as_str(), self.about] {
+        let session = self.seat.session.as_str();
+        for part in [session, name, pane, tries.as_str(), self.about] {
             assert!(said.contains(part), "{part}: {text}");
         }
         let (from, to) = self.onset;
@@ -762,22 +914,38 @@ impl Told<'_> {
         self.reads(&text);
     }
 
+    /// The seat `other` was told once, with the same content.
+    fn reaches(&self, other: &Seat) {
+        wait_for("the notice in the window of another seat", || {
+            !other.notices().is_empty()
+        });
+        let told = other.notices();
+        assert_eq!(told.len(), 1, "{} told once: {told:?}", other.name);
+        self.reads(&told[0]);
+    }
+
     /// The owner reads one line of the watchdog in the chat of `dir`, for nobody else.
     fn reaches_the_owner(&self, dir: &Path) {
-        let mut told = journal(dir);
-        told.retain(|row| {
-            row.actor == "watchdog"
-                && row.action == "chat"
-                && row.target.as_deref().is_none_or(str::is_empty)
-                && row
-                    .summary
-                    .as_deref()
-                    .unwrap_or_default()
-                    .contains(" tries")
-        });
+        let told = owner_lines(dir);
         assert_eq!(told.len(), 1, "one line for the owner: {told:?}");
         self.reads(told[0].summary.as_deref().unwrap_or_default());
     }
+}
+
+/// What the watchdog wrote about a stall into the chat of `dir` for the owner.
+fn owner_lines(dir: &Path) -> Vec<Event> {
+    let mut told = journal(dir);
+    told.retain(|row| {
+        row.actor == "watchdog"
+            && row.action == "chat"
+            && row.target.as_deref().is_none_or(str::is_empty)
+            && row
+                .summary
+                .as_deref()
+                .unwrap_or_default()
+                .contains(" tries")
+    });
+    told
 }
 
 /// The notice comes in at most `most` cycles.
@@ -858,6 +1026,7 @@ fn orchestrator(tag: &str) -> (Rig, PathBuf, Seat) {
         dir: files,
         pane,
         name,
+        session: ROLE.to_owned(),
     };
     rig.tmux(&["resize-window", "-t", &seat.pane, "-x", "400", "-y", "45"]);
     for typed in ["turns", "wire"] {
@@ -954,6 +1123,65 @@ fn an_error_below_another_echo_allows_no_further_try() {
             onset: watch.onset,
             about: "",
         };
+        told.is_booked(&rig, &dir);
+        told.reaches_the_lead(&rig);
+    }
+}
+
+/// The try did a part of the work before the next error. That is a new error too.
+#[test]
+fn a_try_that_did_some_work_allows_the_next_one() {
+    let (rig, seat) = worker("api-work");
+    let dir = rig.tool.dir.clone();
+    let work = "⏺ I read the plan.\n\n⏺ Bash(ls)\n  ⎿  a.txt\n     b.txt\n     c.txt";
+    seat.write("answer", &format!("{work}\n\n{}", error("claude")));
+    let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
+    goes_on(&rig, &dir, &seat, &mut watch, 1, 1);
+    goes_on(&rig, &dir, &seat, &mut watch, 2, 3);
+    nobody_is_told(&dir, &seat, "the second try is on its way");
+}
+
+#[test]
+fn a_seat_with_a_title_and_the_clear_hint_goes_on() {
+    let (rig, seat) = worker("api-titled");
+    let dir = rig.tool.dir.clone();
+    seat.write("title", "");
+    seat.draw();
+    let mut watch = watchdog(&rig, &dir, MINUTE);
+    goes_on(&rig, &dir, &seat, &mut watch, 1, 2);
+}
+
+/// Nobody can read the screen for one cycle. The two minutes go on, and an unproven
+/// turn stays unproven.
+#[test]
+fn an_unreadable_screen_changes_nothing_about_the_stall() {
+    for (tag, blank) in [("api-nobox", false), ("api-blank", true)] {
+        let (rig, seat) = worker(tag);
+        let dir = rig.tool.dir.clone();
+        seat.write("joins", BEHIND);
+        let mut watch = watchdog(&rig, &dir, MINUTE);
+        let told = Told {
+            seat: &seat,
+            count: 1,
+            onset: watch.onset,
+            about: BOX,
+        };
+        seat.is_unreadable_once(&mut watch, blank);
+        assert!(tries(&dir, &seat).is_empty(), "one minute is too early");
+        within(&rig, &mut watch, 1, "the try after two minutes", || {
+            !tries(&dir, &seat).is_empty()
+        });
+        let first = tries(&dir, &seat);
+        let summary = first[0].summary.clone().unwrap_or_default();
+        assert!(summary.starts_with("[unconfirmed]"), "SETUP: {first:?}");
+        seat.is_unreadable_once(&mut watch, blank);
+        is_told(&rig, &dir, &seat, &mut watch, 2);
+        seat.is_unreadable_once(&mut watch, blank);
+        drop(watch);
+        let mut watch = watchdog(&rig, &dir, TEN_MINUTES);
+        watch.stepper.steps(4);
+        assert_eq!(tries(&dir, &seat).len(), 1, "no second try");
+        assert!(seat.turns().is_empty(), "{:?}", seat.turns());
         told.is_booked(&rig, &dir);
         told.reaches_the_lead(&rig);
     }
@@ -1348,37 +1576,120 @@ fn held<'a>(seat: &'a Seat, watch: &Watchdog) -> Told<'a> {
     }
 }
 
-/// The notice of the held `seat` goes to the owner and, where there is one, to the lead.
-fn a_hold_reaches_the_owner(rig: &Rig, dir: &Path, seat: &Seat, has_lead: bool) {
+/// A draft holds the turn of `seat` until the notice, and for two more cycles.
+fn is_held(rig: &Rig, dir: &Path, seat: &Seat) -> Watchdog {
     seat.write("draft", DRAFT);
     seat.draw();
     let mut watch = watchdog(rig, dir, TEN_MINUTES);
     is_told(rig, dir, seat, &mut watch, 4);
     watch.stepper.steps(2);
-    let told = held(seat, &watch);
-    told.is_booked(rig, dir);
-    told.reaches_the_owner(dir);
-    if has_lead {
-        told.reaches_the_lead(rig);
-    }
     seat.is_untouched("the draft holds the turn");
+    watch
 }
 
 #[test]
 fn a_held_orchestrator_is_told_to_the_owner_and_to_the_leads() {
     let (rig, dir, seat) = orchestrator("api-role-held");
-    a_hold_reaches_the_owner(&rig, &dir, &seat, true);
+    let project = beside(&rig, "project", "lead", "");
+    let watch = is_held(&rig, &dir, &seat);
+    let told = held(&seat, &watch);
+    told.is_booked(&rig, &dir);
+    told.reaches_the_owner(&dir);
+    told.reaches_the_lead(&rig);
+    told.reaches(&project);
+}
+
+/// The orchestrator and an unrelated session beside the session of `rig`.
+fn neighbours(rig: &Rig) -> (Seat, Seat) {
+    (
+        beside(rig, "control", "orchestrator", "meta_agent=true\n"),
+        beside(rig, "project", "lead", ""),
+    )
 }
 
 #[test]
-fn a_held_colead_is_told_to_the_owner_and_to_the_lead() {
+fn a_held_colead_is_told_to_the_lead_the_orchestrator_and_the_owner() {
     let (rig, seats) = session("api-colead-held", &[("worker.0", "colead", "codex")]);
-    a_hold_reaches_the_owner(&rig, &rig.tool.dir, &seats[0], true);
+    let (control, project) = neighbours(&rig);
+    let (dir, seat) = (&rig.tool.dir, &seats[0]);
+    let watch = is_held(&rig, dir, seat);
+    let told = held(seat, &watch);
+    told.is_booked(&rig, dir);
+    told.reaches_the_owner(dir);
+    told.reaches_the_lead(&rig);
+    told.reaches(&control);
+    assert!(project.notices().is_empty(), "an unrelated session");
 }
 
-/// The main lead cannot read a notice about itself, and it has no colead.
 #[test]
-fn a_held_lead_is_told_to_the_owner() {
-    let (rig, seats) = session("api-lead-held", &[("main", "lead", "claude")]);
-    a_hold_reaches_the_owner(&rig, &rig.tool.dir, &seats[0], false);
+fn a_held_lead_is_told_to_the_colead_the_orchestrator_and_the_owner() {
+    let seats = [("main", "lead", "claude"), ("worker.0", "colead", "codex")];
+    let (rig, seats) = session("api-lead-held", &seats);
+    let (control, project) = neighbours(&rig);
+    let (dir, seat, colead) = (&rig.tool.dir, &seats[0], &seats[1]);
+    colead.is_well();
+    let watch = is_held(&rig, dir, seat);
+    let told = held(seat, &watch);
+    told.is_booked(&rig, dir);
+    told.reaches_the_owner(dir);
+    told.reaches(colead);
+    told.reaches(&control);
+    assert!(project.notices().is_empty(), "an unrelated session");
+}
+
+/// Without a colead and an orchestrator the owner still hears of it.
+#[test]
+fn a_held_lead_that_is_alone_is_told_to_the_owner() {
+    let (rig, seats) = session("api-lead-alone", &[("main", "lead", "claude")]);
+    let watch = is_held(&rig, &rig.tool.dir, &seats[0]);
+    let told = held(&seats[0], &watch);
+    told.is_booked(&rig, &rig.tool.dir);
+    told.reaches_the_owner(&rig.tool.dir);
+}
+
+/// The agent that started a worker hears of it. Without one, or when it is gone, the
+/// lead pair does. The owner is not asked about a worker.
+#[test]
+fn a_held_worker_is_told_to_its_starter_or_to_the_lead_pair() {
+    for (tag, starter) in [
+        ("api-starter", "tester"),
+        ("api-nobody", ""),
+        ("api-gone", "scribe"),
+    ] {
+        let seats = [
+            ("worker.0", "colead", "codex"),
+            ("worker.1", "tester", "claude"),
+            ("spawned.0", "builder", "claude"),
+        ];
+        let (rig, seats) = session(tag, &seats);
+        let (dir, home) = (&rig.tool.dir, &rig.home);
+        let (colead, tester, seat) = (&seats[0], &seats[1], &seats[2]);
+        colead.is_well();
+        tester.is_well();
+        if !starter.is_empty() {
+            let slot = if starter == "tester" {
+                "worker.1"
+            } else {
+                "spawned.7"
+            };
+            let ts = Timestamp::from_epoch(Timestamp::now().epoch() - 60);
+            let line = format!(
+                "{{\"ts\":\"{ts}\",\"actor\":\"{starter}\",\"actor_slot\":\"{slot}\",\"actor_session\":\"{home}\",\"action\":\"spawn\",\"target\":\"builder\",\"target_slot\":\"spawned.0\",\"target_session\":\"{home}\"}}"
+            );
+            writes(dir, &line);
+        }
+        let watch = is_held(&rig, dir, seat);
+        let told = held(seat, &watch);
+        told.is_booked(&rig, dir);
+        if starter == "tester" {
+            told.reaches(tester);
+            assert!(colead.notices().is_empty(), "only the starter");
+            assert!(!rig.tool.submitted().contains(" tries"), "only the starter");
+        } else {
+            told.reaches_the_lead(&rig);
+            told.reaches(colead);
+            assert!(tester.notices().is_empty(), "{tag}: not its starter");
+        }
+        assert!(owner_lines(dir).is_empty(), "{tag}: nothing for the owner");
+    }
 }
