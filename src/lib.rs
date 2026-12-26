@@ -163,6 +163,7 @@ pub use l5_ui::console;
 pub use l5_ui::doctor;
 pub use l5_ui::events_tail;
 pub use l5_ui::jump;
+pub(crate) use l5_ui::login_start;
 pub use l5_ui::monitor;
 pub use l5_ui::next;
 pub use l5_ui::overview;
@@ -370,6 +371,11 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Resul
     if let Some(code) = install_gate(err)? {
         return Ok(code);
     }
+    match args.first().map(String::as_str) {
+        Some("login-start") => return login_start::run(&args[1..], out, err),
+        Some("_login-start") if args.len() == 1 => return run_login(err),
+        _ => {}
+    }
     // THE SHORT FORM, `ae @<session> <helper> …` — a second spelling of that
     // session's own helper link, and never a launch. It sits HERE, directly
     // under the gate, because that is the whole observational shape a helper
@@ -392,6 +398,10 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Resul
         }
         return run_dispatch(args, out, err);
     }
+    run_public(args, out, err)
+}
+
+fn run_public(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Result<u8> {
     // The tripwire is pure argv text — no state read at all — so it answers
     // before the preamble, whose missing-root refusal would otherwise mask
     // the exit-2 with an exit-1, and before the ignored-doors notice, which
@@ -2755,8 +2765,6 @@ fn run_entry(
                     return run_dispatch(&user, out, err);
                 };
                 let mut seat = preamble.clone();
-                seat.local = Some(preamble.home.join(orchestrator::CONFIG_FILE));
-                let launch = orchestrator::seat_launch_args();
                 if let Some(attach) = flags.attach {
                     seat.attach = attach;
                 }
@@ -2765,8 +2773,7 @@ fn run_entry(
                 if flags.autostart {
                     seat.starter = session_launch::Starter::Autostart;
                 }
-                let route = session_launch::LaunchRoute::OrchestratorStart;
-                return run_launch(&seat, &launch, false, None, (&who, route), out, err);
+                return run_orchestrator(seat, &who, out, err);
             }
             let route = session_launch::LaunchRoute::Entry;
             return run_launch(preamble, &user, true, None, (&who, route), out, err);
@@ -2775,6 +2782,98 @@ fn run_entry(
     err.flush()?;
     error::with_status(code, out.flush())?;
     Ok(code)
+}
+
+fn run_orchestrator(
+    mut seat: entry::Preamble,
+    who: &session_launch::LaunchCaller,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    seat.local = Some(seat.home.join(orchestrator::CONFIG_FILE));
+    let launch = orchestrator::seat_launch_args();
+    let route = session_launch::LaunchRoute::OrchestratorStart;
+    run_launch(&seat, &launch, false, None, (who, route), out, err)
+}
+
+/// The same restore pass for a terminal and a login. Preserve the dependency
+/// check's exit for the terminal, and count the launches it prevented at login.
+fn restore_sessions(
+    preamble: &entry::Preamble,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<(restore::Report, u8, usize)> {
+    use restore::Decision::{Damaged, Unproven};
+    let verdicts = match config::global_restore(preamble.global.as_deref()) {
+        config::Restore::Off => Vec::new(),
+        ruling => {
+            if let config::Restore::Unusable(why) = &ruling {
+                writeln!(err, "ae: restore: {why}; restoring as on")?;
+            }
+            restore::restorable(&inventory::Roots::under(&preamble.home))
+        }
+    };
+    let unjudged = verdicts
+        .iter()
+        .filter(|v| matches!(v.decision, Damaged | Unproven))
+        .count();
+    let mut restored = restore::Report::default();
+    let due = verdicts.iter().filter(|v| v.guard.is_some()).count();
+    if due > 0 {
+        let deps = doctor::check_deps(&[], err)?;
+        if deps != 0 {
+            err.flush()?;
+            restored.failed = due;
+            return Ok((restored, deps, unjudged));
+        }
+    }
+    if due > 0 || verdicts.iter().any(|v| v.decision == Unproven) {
+        restored = restore::run(preamble, &verdicts, out, err)?;
+    }
+    Ok((restored, 0, unjudged))
+}
+
+/// One detached pass. No attach, picker, first-use flow or terminal kick.
+fn run_login(err: &mut impl Write) -> Result<u8> {
+    use orchestrator_autostart::{Kick, Verdict};
+    use session_launch::LaunchCaller;
+
+    if doors::tmux_env().is_some() || doors::calling_pane_id().is_some() {
+        writeln!(err, "ae: the login job must run outside tmux.")?;
+        return Ok(entry::EXIT_FAILED);
+    }
+    let Some(mut seat) = resolve_facts(shape::current(), err)? else {
+        return Ok(EXIT_UNAVAILABLE);
+    };
+    let mut out = std::io::sink();
+    let (mut report, _, unjudged) = restore_sessions(&seat, &mut out, err)?;
+    report.failed += unjudged;
+    let kick = Kick {
+        global: seat.global.clone(),
+        no_autostart: seat.no_autostart,
+    };
+    let last = seat.home.join(login_start::LAST);
+    match orchestrator_autostart::verdict(&kick) {
+        Verdict::Skip => {}
+        Verdict::Note(_) => report.failed += 1,
+        Verdict::Start => {
+            seat.attach = false;
+            seat.starter = session_launch::Starter::Autostart;
+            let who = LaunchCaller::Login(std::cell::Cell::new(false));
+            match (run_orchestrator(seat, &who, &mut out, err), who) {
+                (Ok(0), LaunchCaller::Login(started)) => {
+                    report.restored += usize::from(started.get());
+                }
+                (Ok(orchestrator_autostart::NEEDS_HUMAN), _) => report.restored += 1,
+                _ => report.failed += 1,
+            }
+        }
+    }
+    let now = time::Timestamp::now();
+    let restore::Report { restored, failed } = report;
+    let line = format!("time={now} started={restored} failed={failed}\n");
+    store::publish_private(&last, line.as_bytes())?;
+    Ok(u8::from(failed > 0))
 }
 
 /// Which bare form was typed.
@@ -2826,30 +2925,9 @@ fn run_bare_attach(
         )?;
         return Ok(0);
     }
-    let verdicts = match config::global_restore(preamble.global.as_deref()) {
-        config::Restore::Off => Vec::new(),
-        ruling => {
-            if let config::Restore::Unusable(why) = &ruling {
-                writeln!(err, "ae: restore: {why}; restoring as on")?;
-            }
-            restore::restorable(&inventory::Roots::under(&preamble.home))
-        }
-    };
-    let mut restored = restore::Report::default();
-    if verdicts.iter().any(|verdict| {
-        matches!(
-            verdict.decision,
-            restore::Decision::Restore | restore::Decision::Unproven
-        )
-    }) {
-        if verdicts.iter().any(|verdict| verdict.guard.is_some()) {
-            let deps = doctor::check_deps(&[], err)?;
-            if deps != 0 {
-                err.flush()?;
-                return Ok(deps);
-            }
-        }
-        restored = restore::run(preamble, &verdicts, out, err)?;
+    let (restored, deps, _) = restore_sessions(preamble, out, err)?;
+    if deps != 0 {
+        return Ok(deps);
     }
     let failed = u8::from(restored.failed > 0);
     // AFTER the restore, so a restored session is drawn running, and BEFORE the

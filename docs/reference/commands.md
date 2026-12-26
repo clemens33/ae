@@ -30,6 +30,8 @@ ae <name> --seat <agent>=<profile> [...]
 ae list [--all|--stopped|--needs-attn]
                        List sessions (running by default; --all adds stopped
                        history, --needs-attn only those needing attention)
+ae login-start on|off|status
+                       Restore eligible sessions at Mac login (off by default)
 ae upgrade             Install the latest tagged immutable release; no extra arguments;
                        unpinned exits already-current when latest is not newer
 ae next [--attach]     Name the top running session needing attention (read-only;
@@ -412,6 +414,32 @@ changes.
 - `-y` belongs to `--solo` and is refused anywhere else.
 
 See [Configuration → copy modes](../getting-started/config.md#copy-modes) for the trade-offs.
+
+## `ae login-start`
+
+On macOS, `ae login-start on` enables one detached start at each graphical login.
+It starts at your next login. After a restart with FileVault on, somebody must unlock the disk first.
+
+ae first runs the same recovery pass as bare `ae`. It then starts the configured orchestrator.
+The global `restore` and `orchestrator_autostart` settings control these steps independently.
+An orchestrator you stopped stays stopped at login. Run `ae orchestrator` to start it yourself.
+The login pass never attaches or retries. Use `ae list --needs-attn` to find seats that need you.
+
+- `on` requires the installed ae and its default state root. It saves the command link,
+  your home directory and a literal `PATH`. That path contains the directories of tmux, git
+  and the tools in your global profiles, followed by `/usr/bin:/bin:/usr/sbin:/sbin`.
+  Run `on` again when a tool moves. The job starts without a shell.
+- `status` reports `on`, `off`, `foreign file` or `broken link`. When available,
+  `~/.ae/login-start.last` gives the last run's UTC time and its counts of starts and failures.
+  The counts include the orchestrator and exclude sessions already running or deliberately stopped.
+  If ae cannot prove the server is gone or read the stop record, it leaves the session down
+  and counts a failure.
+  The file shows one run only. `ae doctor` reports `on`, `off` or `refused`.
+- `off` removes only `~/Library/LaunchAgents/io.ae.login-start.plist`. It leaves running sessions alone.
+
+ae treats a regular file owned by the user with `<!-- Managed by ae login-start -->` on line two
+as its own, even after other edits. Both `on` and `off` refuse foreign files, symbolic links
+and directories that other users can write.
 
 ## tmux server
 

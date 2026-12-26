@@ -133,7 +133,7 @@ pub struct Fact<'a> {
 
 /// The word the feed shows for a journal actor spelling: `owner` for the
 /// human (outside tmux, or in a pane that is not an agent seat), `orchestrator`,
-/// `watchdog`, `reboot`; a seat's own display name or `slot:<slot>` stays as it
+/// `watchdog`, `reboot`, `login-start`. A seat's own display name or `slot:<slot>` stays as it
 /// is; an empty spelling is `unknown`. Folded to one line and capped.
 #[must_use]
 pub fn actor_word(journal: &str) -> String {
@@ -141,6 +141,7 @@ pub fn actor_word(journal: &str) -> String {
         "human" | "ae:launch" | "ae:stop" | "ae:rename" => "owner".to_owned(),
         crate::tracked::ORCHESTRATOR_DISPLAY => "orchestrator".to_owned(),
         "ae:reboot" => "reboot".to_owned(),
+        "ae:login-start" => "login-start".to_owned(),
         other => {
             let word = clean(other, ACTOR_CAP);
             if word.is_empty() {

@@ -468,8 +468,8 @@ pub(crate) fn run_expected(
 }
 
 /// One restored session: the ordinary launch owner, told the saved facts the
-/// scan judged by so it can re-check them under the lifecycle lock. Bare `ae`
-/// restores only outside tmux, so its caller is the owner's own terminal.
+/// scan judged by so it can re-check them under the lifecycle lock. Both bare
+/// `ae` and the owner's login job restore from outside tmux.
 pub(crate) fn run_restore(
     preamble: &crate::entry::Preamble,
     name: &str,
@@ -1111,6 +1111,23 @@ fn launch(
     } else {
         None
     };
+    // Login alone honours a deliberate orchestrator stop. Read under the
+    // autostart lock, before any reclaim, migration or launch can hide it.
+    if matches!(caller.who, LaunchCaller::Login(_)) && node_exists(&dir.join(crate::store::META)) {
+        use crate::restore::Ledger;
+        use crate::tmux::Evidence;
+        let launched = match crate::store::open(&dir).launch_attempt() {
+            Evidence::At(at) => at,
+            Evidence::Silent => 0,
+            Evidence::Unreadable => return Ok(EXIT_FAILED),
+        };
+        let read = crate::session::SessionRead::open(&dir).ok();
+        match crate::restore::ledger(read.as_ref(), launched) {
+            Ledger::Stopped => return Ok(0),
+            Ledger::Damaged => return Ok(EXIT_FAILED),
+            Ledger::Clear => {}
+        }
+    }
     // The bound resume's whole proof, under the lock and before the alias
     // reclaim, the migration, the seed, a worktree or tmux: the record is this
     // uuid's, has a server, and is provably stopped there.
@@ -1824,6 +1841,9 @@ fn build(
         }
         out.flush()?;
         return Ok(crate::orchestrator_autostart::NEEDS_HUMAN);
+    }
+    if let LaunchCaller::Login(started) = caller.who {
+        started.set(true);
     }
     if !env.attach {
         writeln!(

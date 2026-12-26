@@ -1124,7 +1124,7 @@ fn init_owns_exclusive_publication_and_every_caller_of_it_is_named() {
     /// make. The mode is part of the spelling: it is the published file's, and
     /// a caller that changed it would be publishing into someone else's store
     /// at the wrong permissions.
-    const CALLERS: [(&str, &str, &str); 5] = [
+    const CALLERS: [(&str, &str, &str); 6] = [
         (
             "src/lib.rs",
             "crate::init::create_exclusive(path, contents.as_bytes(), 0o666)",
@@ -1163,6 +1163,11 @@ fn init_owns_exclusive_publication_and_every_caller_of_it_is_named() {
             "src/l5_ui/web/claim.rs",
             "crate::init::create_exclusive(&self.dir.join(name), encode(claim).as_bytes(), 0o600)",
             "the web claim must be init's exclusive writer at the store's own mode",
+        ),
+        (
+            "src/l5_ui/login_start.rs",
+            "crate::init::create_exclusive(&file, text.as_bytes(), 0o600)",
+            "a new login agent must never replace a file that arrived during publication",
         ),
     ];
 

@@ -65,6 +65,15 @@ ae doctor
 
 Walks a fixed checklist: tmux/git on `PATH`, config file, registered agent executables, sessions directory, and so on. The bash-version row went with ae's last bash; what doctor checks about the core itself is that a PUBLISHED one is not writable. Prints `OK / WARN / FAIL` per line and exits non-zero if anything failed.
 
+## Start sessions at Mac login
+
+This option is off by default. Run `ae login-start on` with the installed command to
+restore eligible sessions and start the configured orchestrator without opening a terminal.
+It starts at your next login. After a restart with FileVault on, somebody must unlock the disk first.
+
+Use [`ae login-start status`](../reference/commands.md#ae-login-start) to check the last run.
+Run `ae login-start off` to remove the login item before you uninstall ae. Running sessions continue.
+
 ## Upgrading
 
 ```bash

@@ -227,6 +227,7 @@ Usage:
   ae doctor [--refresh [name|all]]
                          Check local environment and optionally refresh existing session helpers
   ae init [--yes]        Discover installed harnesses and propose a global config
+  ae login-start on|off|status  Restore sessions at the next Mac login (off by default)
   ae rename [old] <new>  Rename a running session
   ae watchdog <start|stop|status> [name]
                          Toggle the stale-agent watchdog for a session
@@ -383,6 +384,7 @@ pub const ROUTED_VERBS: &[&str] = &[
     "init",
     "jump",
     "list",
+    "login-start",
     "loop",
     "ls",
     "next",
@@ -707,6 +709,7 @@ pub fn route(preamble: &Preamble, argv: &[String], pane: Option<&str>) -> Route 
         },
         Some("doctor") => Route::Core(with_head(crate::cli::DOCTOR, &tail())),
         Some("init") => Route::Core(with_head(crate::cli::INIT, &tail())),
+        Some("login-start") => Route::Core(argv.to_vec()),
         Some("stop") => Route::Core(with_head(
             crate::cli::STOP,
             &with_pane(&tail(), pane, &["--reason"]),

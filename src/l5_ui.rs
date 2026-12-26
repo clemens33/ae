@@ -6,6 +6,7 @@ pub mod console;
 pub mod doctor;
 pub mod events_tail;
 pub mod jump;
+pub(crate) mod login_start;
 pub mod monitor;
 pub mod next;
 pub mod overview;

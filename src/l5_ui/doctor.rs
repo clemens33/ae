@@ -1007,16 +1007,19 @@ pub fn resolve_on_path(program: &str) -> Option<PathBuf> {
         let path = PathBuf::from(program);
         return is_executable_file(&path).then_some(path);
     }
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a door: `command -v` resolves a program along PATH, and doctor's whole job is saying whether the hard dependencies are there — see clippy.toml"
-    )]
-    let raw = std::env::var_os("PATH");
-    let raw = raw?;
+    let raw = search_path()?;
     std::env::split_paths(&raw)
         .filter(|dir| !dir.as_os_str().is_empty())
         .map(|dir| dir.join(program))
         .find(|candidate| is_executable_file(candidate))
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a door: doctor resolves dependencies along PATH and login-start preserves their directory order"
+)]
+pub(crate) fn search_path() -> Option<std::ffi::OsString> {
+    std::env::var_os("PATH")
 }
 
 /// Whether anyone may WRITE `path` — `None` when it cannot be classified.
@@ -1631,6 +1634,7 @@ pub fn run(
     account_copy_rows(&global, &mut document);
     variant_rows(&facts.profiles, &mut document);
     append_autoupgrade_status(crate::shape::current(), &mut document);
+    crate::login_start::doctor_row(&mut document);
     report_pending_renames(root, &mut document);
     teams_row(root, &mut document);
     if let Some(target) = &args.refresh {

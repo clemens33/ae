@@ -44,6 +44,8 @@ const PLUMBING: [&str; 2] = ["_watchdog", "_events"];
 pub(crate) enum LaunchCaller {
     /// No tmux markers: the owner's own terminal, a tmux binding or a popup.
     Outside,
+    /// The detached login pass. Only a completed build counts as a start.
+    Login(std::cell::Cell<bool>),
     /// A tmux pane that is not an agent seat: a shell, the app or the chat.
     Pane(PaneIdentity),
     /// An ordinary agent seat.
@@ -506,6 +508,10 @@ impl<'a> Facts<'a> {
         match who {
             LaunchCaller::Outside => Self {
                 actor: "human".to_owned(),
+                ..none
+            },
+            LaunchCaller::Login(_) => Self {
+                actor: "ae:login-start".to_owned(),
                 ..none
             },
             LaunchCaller::Pane(pane) => Self {
