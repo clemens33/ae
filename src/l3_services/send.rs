@@ -96,10 +96,9 @@ pub(crate) fn outcome_line(
 /// The watchdog retries only this exact marker.
 pub(crate) const RETRYABLE_MARKER: &str = "ae-send: retryable-before-submit";
 
-/// The stdout line a helper writes when a watchdog overview or continuation
-/// was pasted and stays in the composer, unproved
-/// ([`deliver::Failure::Unproved`]) or after its last Enter: the watchdog
-/// tells the human once about such an overview.
+/// The helper flags an unproved watchdog paste or a direct overview or
+/// limit probe that may still be in the box after an attempted submit.
+/// The watchdog tells the owner once.
 pub(crate) const STAGED_MARKER: &str = "ae-send: left-in-composer";
 
 /// The stdout line of a continuation recovery that pressed nothing and asks
@@ -771,7 +770,11 @@ fn write_retryable_marker(
     let staged = match delivery {
         Err(deliver::Failure::Unproved { .. }) => true,
         Err(deliver::Failure::Unconfirmed { notice, .. }) => {
-            !notice && action == crate::watchdog::SWEEP_NUDGE_ACTION
+            !notice
+                && matches!(
+                    action,
+                    crate::watchdog::SWEEP_NUDGE_ACTION | crate::watchdog::LIMIT_PROBE_ACTION
+                )
         }
         _ => false,
     };
@@ -1378,6 +1381,8 @@ mod tests {
         for (action, notice, expected) in [
             (crate::watchdog::SWEEP_NUDGE_ACTION, false, true),
             (crate::watchdog::SWEEP_NUDGE_ACTION, true, false),
+            (crate::watchdog::LIMIT_PROBE_ACTION, false, true),
+            (crate::watchdog::LIMIT_PROBE_ACTION, true, false),
             ("send", false, false),
         ] {
             let mut out = Vec::new();

@@ -329,7 +329,7 @@ One fresh capture between the load and the paste is the last read before any byt
 quiet-gated message delivery to a modelled composer refuses there, deletes the staged buffer and pastes
 nothing when the box now holds text or reads unreadable, as it does for a dictation: a human
 who starts typing after the quiet gate keeps their draft whole (`deliver::stage_into_empty`).
-For a fleet overview the same read also refuses a harness that shows a running turn. An
+For a fleet overview or limit probe the same read also refuses a running turn. An
 interrupt or a spawn brief lands over a draft by design and reads only the dictation gate
 there. The guarded `ae compact` (`deliver::deliver_guarded`) keeps its earlier quiet check
 under both locks and the post-load dictation check, but has no post-load draft read: a draft

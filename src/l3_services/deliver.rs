@@ -369,9 +369,7 @@ pub enum Failure {
         /// `delivery-abandoned` diagnostic, an interrupt as `delivery-failed`.
         notice: bool,
     },
-    /// A watchdog overview or reseat continuation whose payload the composer
-    /// did not show whole and alone before an Enter, so ae pressed no further
-    /// key. The text stays where it is; nothing of it is sent again.
+    /// The watchdog leaves the unproved paste in place and never resends it.
     Unproved {
         /// The published recovery body, still readable.
         body_file: String,
@@ -1161,7 +1159,7 @@ struct TargetInput {
     model: InputModel,
     diagnostic: &'static str,
     /// The tool whose running turn refuses this delivery at the last read
-    /// before the paste: set for a fleet overview and a queued attempt.
+    /// before the paste of an overview, a limit probe or a queued attempt.
     turn: Option<ToolKind>,
     /// The chip the target folds a long paste into.
     chip: PasteChip,
@@ -1197,23 +1195,20 @@ fn target_input(request: &Request<'_>, command: &str) -> (TargetInput, Option<To
     (input, tool)
 }
 
-/// Whether a delivery carries a fleet overview: the overview's own turn, or a
-/// reseat continuation the watchdog joined one to. Either waits for a running
-/// turn's boundary at the last read before the paste.
+/// A running turn blocks both an overview and a prompt to read it with `ae brief`.
 fn carries_overview(action: &str, body: &str) -> bool {
     action == crate::watchdog::SWEEP_NUDGE_ACTION
+        || action == crate::watchdog::LIMIT_PROBE_ACTION
         || (action == crate::watchdog::AUTO_RESEAT_NOTICE_ACTION
             && body.contains(crate::watchdog::OVERVIEW_TRAILER))
 }
 
-/// Whether every Enter of a delivery needs the proof that the composer shows
-/// its payload whole and alone: a fleet overview, and the orchestrator's own
-/// reseat continuation, the one such notice whose reference is a launch
-/// token. The request alone decides, so no later read can downgrade it.
-/// Neither ever drains a leftover chip.
+/// The request alone decides. Overviews, limit probes and the orchestrator's
+/// reseat notice (identified by its launch token) need the whole payload
+/// alone before each Enter. None drains a leftover chip.
 fn proves_payload(request: &Request<'_>) -> bool {
     match request.action {
-        crate::watchdog::SWEEP_NUDGE_ACTION => true,
+        crate::watchdog::SWEEP_NUDGE_ACTION | crate::watchdog::LIMIT_PROBE_ACTION => true,
         crate::watchdog::AUTO_RESEAT_NOTICE_ACTION => {
             crate::archive::is_canonical_uuid(request.reference)
         }
@@ -1610,8 +1605,7 @@ pub enum DeferHeld {
     /// The pane is the voice-proved orchestrator seat and its voice footer
     /// could not be read, so a dictation cannot be ruled out.
     VoiceUnreadable,
-    /// The harness reads a running turn: a fleet overview waits for its
-    /// boundary instead of joining the harness's own input queue.
+    /// A running turn blocks this paste to keep it out of the input queue.
     TurnRunning,
     /// A queued attempt found a tool whose input box ae cannot read: an
     /// unattended paste needs a modelled composer read empty, so nothing was

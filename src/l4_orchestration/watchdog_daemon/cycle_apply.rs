@@ -542,19 +542,20 @@ impl Cycle<'_> {
                 // The helper records delivered and unconfirmed pastes. Only a
                 // refusal needs a row here so a restart keeps the retry cap.
                 let now = on.seen.now_epoch;
+                let start = start.unwrap_or_default();
+                let journal = Journal {
+                    meta_dir: self.meta_dir,
+                    session: self.session,
+                };
                 if sent.code == Some(0) {
                     state.probe_sent = Some(now);
                 } else {
                     state.probe_refusals.push(now);
-                    let line = Journal {
-                        meta_dir: self.meta_dir,
-                        session: self.session,
-                    }
-                    .referring_line_at(
+                    let line = journal.referring_line_at(
                         Timestamp::from_epoch(now),
                         action,
                         (agent, on.slot),
-                        start.unwrap_or_default(),
+                        start,
                         "usage limit probe refused",
                         &[("outcome", "refused")],
                     );
@@ -565,7 +566,16 @@ impl Cycle<'_> {
                         )?;
                     }
                 }
-                Ok(())
+                let staged = |line: &str| line == crate::send::STAGED_MARKER;
+                if sent.stdout.lines().any(staged) {
+                    let reference = format!("{action}-unconfirmed:{start}:{now}");
+                    let message = format!(
+                        "The limit probe for {agent} is unconfirmed. Pane {} may still hold its text, alone or with other text. Check the box. Edit the text and press Enter to send it, or clear it with Ctrl-U.",
+                        on.pane
+                    );
+                    journal.tell_once(&reference, &message, err)?;
+                }
+                self.reachable_again(on, action, sent.code, err)
             }
             Effect::LimitWake { reset } => {
                 let text = limit_wake_text(self.goal.as_deref(), self.meta_dir, *reset);
@@ -802,7 +812,7 @@ impl Cycle<'_> {
             event.action == action
                 && crate::watchdog::event_is_addressed_to(event, self.session, on.slot, on.agent)
         });
-        if landed.is_some_and(|event| !tracked::summary_is_unconfirmed(event.summary.as_deref())) {
+        if landed.is_some_and(crate::events::landed) {
             let summary = format!("{} — {action} landed", crate::events::REACHABLE_AGAIN);
             self.emit("alert-cleared", on.agent, &summary, err)?;
         }

@@ -18,8 +18,8 @@
 use crate::events::{Event, RoutingMember, SessionKey};
 
 use super::{
-    AUTO_RESEAT_NOTICE_ACTION, DESK_TICK_ACTION, DONE_CHALLENGE_ACTION, LIMIT_WAKE_ACTION,
-    NUDGE_ACTION, PRE_PASTE_MARKER, QUOTA_DELIVERY_ACTIONS, SWEEP_NUDGE_ACTION,
+    AUTO_RESEAT_NOTICE_ACTION, DESK_TICK_ACTION, DONE_CHALLENGE_ACTION, LIMIT_PROBE_ACTION,
+    LIMIT_WAKE_ACTION, NUDGE_ACTION, PRE_PASTE_MARKER, QUOTA_DELIVERY_ACTIONS, SWEEP_NUDGE_ACTION,
     TARGET_MOVED_ACTION, WAIT_CHALLENGE_ACTION, WATCHDOG_ACTOR, event_is_addressed_to_in,
     quietbound,
 };
@@ -140,6 +140,7 @@ pub fn reach_landing(event: &Event) -> bool {
                 LIMIT_WAKE_ACTION,
             ]
             .contains(&action)
+                || (action == LIMIT_PROBE_ACTION && event.outcome.as_deref() != Some("refused"))
                 || (action == AUTO_RESEAT_NOTICE_ACTION
                     && event
                         .reference
