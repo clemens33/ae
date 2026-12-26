@@ -881,6 +881,7 @@ fn asks_nobody(tag: &str, verb: &str) {
     assert!(output.stdout.is_empty(), "{output:?}");
     assert_eq!(err.lines().count(), 1, "{err}");
     assert!(err.contains(&format!("{verb} REFUSED")), "{err}");
+    assert!(err.contains("identity"), "why: {err}");
     assert!(err.contains("needs no answer") && names_send(&err), "{err}");
     untouched(&w.shim, &before, &w.rig.dir("s"));
     assert!(w.rig.received(A, "colead").is_empty(), "a turn landed");

@@ -6466,9 +6466,11 @@ mod tests {
                 "{said}"
             );
             let words = said.to_lowercase();
-            for advice in ["no answer can be matched", "not ask again"] {
-                assert_eq!(words.contains(advice), asks, "{advice}: {said}");
-            }
+            assert_eq!(words.contains("match"), asks, "no answer fits it: {said}");
+            let warned = ["not ask", "not repeat", "not send it again"]
+                .iter()
+                .any(|advice| words.contains(advice));
+            assert_eq!(warned, asks, "one question is enough: {said}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

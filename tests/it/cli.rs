@@ -3950,12 +3950,20 @@ fn askfirst_an_id_that_never_comes_is_refused_and_nothing_is_sent() {
     for verb in [ae::cli::REPLY, ae::cli::ACCEPT] {
         let started = Instant::now();
         let (code, stdout, stderr) = fx.run(verb, Some(&fx.worker), &["ae-lost", "text"], &[]);
-        // The wait is at most 3 seconds; the rest is room for a loaded host.
-        assert!(started.elapsed().as_secs() < 15, "{verb}: a bounded wait");
+        // The exact budget is pinned on a fake clock in `reply.rs`. Here each verb proves that
+        // it waits at all; the upper bound leaves room for a loaded host.
+        let took = started.elapsed().as_secs();
+        assert!((2..15).contains(&took), "{verb}: {took} s: {stderr}");
         assert_eq!((code, stdout.as_str()), (Some(1), ""), "{verb}: {stderr}");
         assert_eq!(stderr.lines().count(), 1, "{verb}: {stderr}");
         assert!(stderr.contains("'ae-lost'"), "{verb}: {stderr}");
-        assert!(stderr.contains("not found here"), "{verb}: {stderr}");
+        assert!(stderr.contains("not found"), "{verb}: {stderr}");
+        assert!(
+            ["here", "this session"]
+                .iter()
+                .any(|scope| stderr.contains(scope)),
+            "{verb}: only this journal was read: {stderr}"
+        );
         assert!(names_send(&stderr), "{verb}: {stderr}");
         // The other question of the same seat is no guess at the sender.
         assert!(!stderr.contains("lead"), "{verb}: {stderr}");

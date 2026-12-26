@@ -791,11 +791,15 @@ fn key_text(key: &Key) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Parsed, Replier, Usage, asker_home, parse, route, slot_resolve, verify};
+    use super::{
+        Parsed, Replier, Usage, asker_home, opening_source, parse, route, slot_resolve, verify,
+    };
     use crate::requests::{Key, Request, Status};
+    use crate::store::{self, SourceRead};
     use crate::time::Timestamp;
     use crate::tmux::{ObservedSlot, ObservedViewer};
     use crate::tracked::{EventFields, record_tracked_delivery};
+    use std::time::Duration;
 
     fn words(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()
@@ -894,6 +898,114 @@ mod tests {
         }
         let bad = pinned(Key::Empty, Key::Absent);
         assert!(asker_home(&bad, "ae-1", none).is_err());
+    }
+
+    /// A clock that moves only when it is paused. The row lands inside the pause that
+    /// reaches `lands`, through the journal's own lock: a reader that holds that lock while it
+    /// waits fails here.
+    struct Late<'a> {
+        dir: &'a std::path::Path,
+        lands: Option<Duration>,
+        waited: Duration,
+    }
+
+    impl crate::deliver::Pace for Late<'_> {
+        fn waited(&self) -> Duration {
+            self.waited
+        }
+
+        fn pause(&mut self, gap: Duration) {
+            assert!(!gap.is_zero(), "a pause that never ends the wait");
+            self.waited += gap;
+            if self.lands.is_some_and(|lands| self.waited >= lands) {
+                self.lands = None;
+                store::open(self.dir)
+                    .append_event(&opening("ae-late"))
+                    .expect("the journal is free while an answer waits");
+            }
+        }
+    }
+
+    fn opening(id: &str) -> String {
+        format!(
+            "{{\"ts\":\"2026-12-26T22:00:00Z\",\"actor\":\"lead\",\"action\":\"ask\",\"target\":\"w\",\"ref\":\"{id}\",\"summary\":\"q\"}}\n"
+        )
+    }
+
+    /// What the wait for `ae-late` read, whether that holds the question, and how long it
+    /// took, in a journal that starts with `rows`, or that does not exist yet.
+    fn waited_for(
+        tag: &str,
+        rows: Option<&str>,
+        lands: Option<Duration>,
+    ) -> (SourceRead, bool, Duration) {
+        let dir = std::env::temp_dir().join(format!("ae-reply-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        if let Some(rows) = rows {
+            store::open(&dir)
+                .append_event(rows)
+                .expect("the earlier rows");
+        }
+        let mut clock = Late {
+            dir: &dir,
+            lands,
+            waited: Duration::ZERO,
+        };
+        let read = opening_source(&dir, "ae-late", &mut clock);
+        let _ = std::fs::remove_dir_all(&dir);
+        let held = match &read {
+            SourceRead::Ready(bytes) => String::from_utf8_lossy(bytes).contains("ae-late"),
+            _ => false,
+        };
+        (read, held, clock.waited)
+    }
+
+    #[test]
+    fn askfirst_a_row_that_lands_while_an_answer_waits_is_read() {
+        let second = Duration::from_secs(1);
+        for (tag, rows) in [("other", Some(opening("ae-other"))), ("first", None)] {
+            let (_, held, waited) = waited_for(tag, rows.as_deref(), Some(second));
+            assert!(
+                held,
+                "{tag}: the row is in the bytes the answer is judged on"
+            );
+            assert!(waited >= second, "{tag}: the first read missed it");
+            assert!(
+                waited < 2 * second,
+                "{tag}: found soon after it landed: {waited:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn askfirst_the_wait_ends_within_three_seconds_and_reads_once_more() {
+        let rows = opening("ae-other");
+        let (read, held, whole) = waited_for("never", Some(&rows), None);
+        assert!(!held && matches!(read, SourceRead::Ready(_)));
+        assert!(whole > Duration::from_secs(2), "{whole:?}");
+        assert!(whole <= Duration::from_secs(3), "{whole:?}");
+        let (_, held, waited) = waited_for("last", Some(&rows), Some(whole));
+        assert!(held, "a row of the last pause is still read");
+        assert_eq!(waited, whole);
+    }
+
+    #[test]
+    fn askfirst_a_known_question_or_an_unusable_journal_does_not_wait() {
+        let (_, held, waited) = waited_for("known", Some(&opening("ae-late")), None);
+        assert!(held && waited.is_zero(), "{waited:?}");
+        let dir = std::env::temp_dir().join(format!("ae-reply-odd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("events.jsonl")).expect("a directory as the journal");
+        let mut clock = Late {
+            dir: &dir,
+            lands: None,
+            waited: Duration::ZERO,
+        };
+        let read = opening_source(&dir, "ae-late", &mut clock);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(read, SourceRead::Invalid(_)));
+        assert!(clock.waited.is_zero(), "{:?}", clock.waited);
     }
 
     #[test]
