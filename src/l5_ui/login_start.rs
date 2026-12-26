@@ -1,4 +1,4 @@
-//! The user's opt-in Aqua LaunchAgent. Only the next login loads it.
+//! The user's opt-in Aqua `LaunchAgent`. Only the next login loads it.
 
 use std::fs;
 use std::io::{self, BufRead as _, Read as _, Write};
