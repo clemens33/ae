@@ -4483,7 +4483,7 @@ fn a_turn_that_starts_before_the_paste_gets_no_probe() {
 
 /// A person types right behind the paste. Their words are not ae's to send, so no key
 /// follows the paste, and the text stays in the box. Nobody knows what becomes of it:
-/// the probe is neither refused nor landed.
+/// the probe is unconfirmed, neither refused nor landed.
 #[test]
 fn text_typed_behind_the_probe_is_never_sent_with_it() {
     let (rig, _) = conversation("idle-probe-joined");
@@ -4512,6 +4512,10 @@ fn text_typed_behind_the_probe_is_never_sent_with_it() {
         drawn.contains(&format!("{LIMIT_PROBE_TEXT}{words}")),
         "both stay in the box: {drawn}"
     );
+    // Only this mark keeps a standing alert: a submit that is only called unverifiable
+    // would end it, although no key was sent.
     assert_ne!(row.outcome.as_deref(), Some(REFUSED), "{row:?}");
+    assert!(summary(&row).starts_with("[unconfirmed]"), "{row:?}");
+    assert_eq!(row.unverifiable, None, "{row:?}");
     assert!(!ae::watchdog::reach_landing(&row), "{row:?}");
 }
