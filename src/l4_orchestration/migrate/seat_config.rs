@@ -248,7 +248,7 @@ const LEDGER: &[Released] = &[
         stanza: Some("0e44ea824fe2cdc3495f5bc67d4577483affb071c2b01bc7a374f16e7c9c6810"),
     },
     Released {
-        tag: "UNRELEASED",
+        tag: "v2026.12.111",
         file: "a18997b70b05c83b4e140e26f881d80e2bd1f8c3b17c7fe05031adae30ae3a4e",
         stanza: Some("1a479b7644fd2fd5813ab9146800027151859a90f5038e8df48afd96dd68be51"),
     },
