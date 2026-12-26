@@ -2187,7 +2187,7 @@ const CHIP: &str = "@ae_refused_chip";
 
 fn chip_start(request: &Request<'_>) -> Option<String> {
     let slot = request.pane_slot;
-    let meta = crate::meta::Meta::read(&target_meta_dir(request)).ok()?;
+    let meta = crate::session::read_meta(&target_meta_dir(request)).ok()?;
     let crate::meta::Rows::Valid(tool) = meta.launch_baseline(slot) else {
         return None;
     };
