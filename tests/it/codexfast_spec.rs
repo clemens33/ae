@@ -276,6 +276,27 @@ fn register_conversation(rig: &Rig, session: &str) {
     assert!(registered.status.success(), "{registered:?}");
 }
 
+/// The realistic fake as `script`: it draws the footer and a pasted text, which ae
+/// proves before Enter. It also logs its argv, as the fake of the rig does.
+fn drawing_codex(rig: &Rig, script: &std::path::Path) {
+    crate::codexfake::install(
+        script,
+        &rig.scratch,
+        crate::codexfake::Plan {
+            frames: crate::codexfake::AT_80,
+            ..crate::codexfake::Plan::KNOWN
+        },
+    );
+    let fake = fs::read_to_string(script).expect("the installed fake");
+    let head = "use warnings;\n";
+    assert!(fake.contains(head), "SETUP: where the argv log goes");
+    let log = format!(
+        "{head}{{ open(my $log, '>>', '{}') or die; print $log join(' ', @ARGV), \"\\n\"; close($log); }}\n",
+        rig.launched.display()
+    );
+    fs::write(script, fake.replacen(head, &log, 1)).expect("log the argv");
+}
+
 #[test]
 fn tier_only_reseat_keeps_the_selected_account_and_exact_conversation() {
     if skip() {
@@ -287,7 +308,8 @@ fn tier_only_reseat_keeps_the_selected_account_and_exact_conversation() {
     // Run the same script with a native interpreter whose basename is codex.
     let codex = rig.bin.join("codex");
     let script = rig.scratch.join("codex");
-    fs::rename(&codex, &script).expect("keep the fake Codex script");
+    fs::remove_file(&codex).expect("make room for the native interpreter");
+    drawing_codex(&rig, &script);
     fs::copy("/usr/bin/perl", &codex).expect("name the native interpreter codex");
     crate::warm::perl(&codex);
     let alt = rig.scratch.join("codex-alt");
@@ -319,6 +341,11 @@ fn tier_only_reseat_keeps_the_selected_account_and_exact_conversation() {
         .find(|(_, slot, _)| slot == "main")
         .expect("main pane")
         .0;
+    // The frames of the fake are 80 columns wide.
+    assert!(
+        rig.tmux(&["resize-window", "-t", &pane, "-x", "80", "-y", "24"])
+            .0
+    );
     for (flag, value, stored) in [
         ("--fast", "priority", "fast"),
         ("--no-fast", "default", "standard"),
@@ -336,6 +363,8 @@ fn tier_only_reseat_keeps_the_selected_account_and_exact_conversation() {
             crate::support::is_shell,
         );
         fs::write(&rig.launched, "").expect("fresh fake argv log");
+        fs::write(rig.scratch.join("codex.log"), "").expect("fresh fake input log");
+        let _ = fs::remove_file(rig.scratch.join("codex.turn"));
         let (code, out, err) = public(&rig, &["reseat", session, "orchestrator", flag]);
         assert_eq!(code, Some(0), "{out}{err}");
         let argv = logged(&rig, &format!("-c service_tier={value}"));
@@ -356,6 +385,13 @@ fn tier_only_reseat_keeps_the_selected_account_and_exact_conversation() {
         assert_eq!(
             seat_tiers(&rig, session),
             [("orchestrator".to_owned(), Value::str(stored))]
+        );
+        let turn = crate::codexfake::turn(&rig.scratch);
+        assert!(turn.contains("/_register-sid main"), "{turn}");
+        assert_eq!(
+            crate::codexfake::taken(&rig.scratch),
+            ["paste ready", "enter ready draft", "turn sent"],
+            "exactly one delivered registration turn"
         );
     }
 }
