@@ -1,8 +1,7 @@
 //! Tracked requests — the `ask` and `review` helpers.
 //!
-//! Up to the paste: the body is refused when blank; the caller is
-//! `AE_SENDER_OVERRIDE` or the pane's own stamp (no identity at all falls back
-//! to a plain `send`, with a warning); an external sink (`telegram:*`,
+//! Both verbs require a nonblank body and a sender from `AE_SENDER_OVERRIDE`
+//! or the pane's own stamp. An external sink (`telegram:*`,
 //! `discord:*`, `ae:compact:*`, `ae:reboot:*`, `ae:seats:*`) is event-only;
 //! any other target is resolved —
 //! `%pane` passthrough, `@session:agent` across sessions when explicitly
@@ -165,10 +164,6 @@ pub fn refusal(action: &str) -> String {
         "ae: {action} REFUSED — the message body is empty (or only whitespace). Nothing was sent.\nae: a delivered header with no body reads as a message that was received and said nothing.\n"
     )
 }
-
-/// The warning when the caller has no identity, before the fallback
-/// to a plain `send`.
-pub const NO_IDENTITY_WARNING: &str = "Warning: could not detect caller identity (no @ae_agent on this pane). Using 'send' instead.\n";
 
 /// Whether `target` is an event-only sink that is never resolved:
 /// `telegram:*`, `discord:*`, exactly [`CONSOLE_SINK`], or exactly one of
@@ -3190,10 +3185,6 @@ pub struct Sender {
     pub session: String,
 }
 
-/// The public `send` helper: the no-identity fallback, which records its own
-/// event.
-const SEND_HELPER: &str = "send";
-
 /// The session id a routed end pins beside its slot and session name: the
 /// meta `session_id` of `session`, read beside `dir`. Empty for an end with
 /// no slot, which a session id cannot route, and when the meta records none.
@@ -3273,28 +3264,6 @@ fn display_target(typed: &str, resolved: &Resolved) -> String {
     } else {
         resolved.agent.clone()
     }
-}
-
-/// The fallback for a caller with no identity: a plain send, which writes its
-/// own event. The send's receipt is not forwarded: a tracked verb's stdout is
-/// its request id, and this fallback opens no request.
-fn unidentified(dir: &Path, action: &str, parsed: &Parsed, err: &mut impl Write) -> io::Result<u8> {
-    if let Ok((target, server)) = resolve_on(&parsed.target, &crate::own_session(dir), dir)
-        && let Err(why) = admit_agent_address(dir, &server, &target, AddressMode::Initiate)
-    {
-        refuse_address(dir, &why, err)?;
-        return Ok(EXIT_FAILED);
-    }
-    let helper = dir.join(SEND_HELPER);
-    write!(err, "{NO_IDENTITY_WARNING}")?;
-    let delivery = transport::deliver(
-        &helper,
-        &parsed.target,
-        &parsed.body,
-        parsed.cross_session,
-        &[],
-    );
-    delivery_code(&delivery, &helper, action, err)
 }
 
 /// Clear `launch` unless the launch id of `slot` at `dir` still reads the
@@ -4456,10 +4425,12 @@ fn run_pinned(
     if let Some(code) = refused_words(action, &parsed, &mut early)? {
         return Ok(returned_before(extra.before, &early, code));
     }
-    // The fallback is a plain send, and an external target an opening: no
-    // return before delivery.
     let Some(sender) = sender else {
-        return unidentified(dir, action, &parsed, &mut early);
+        writeln!(
+            early,
+            "ae: {action} REFUSED — no caller identity, so use send for a message that needs no answer."
+        )?;
+        return Ok(returned_before(extra.before, &early, EXIT_FAILED));
     };
     let req_id = request_id(kind.id_prefix(), now, entropy);
     if is_external(&parsed.target) {
@@ -4819,17 +4790,16 @@ fn record_tracked_delivery_with_launches(
         extra,
     );
     if let Err(why) = append_delivery_event(dir, &line, cross_session) {
-        if unconfirmed {
-            writeln!(
-                err,
-                "ae: {action} {req_id} was pasted to {target_name} but its event was not emitted: {why}"
-            )?;
+        let outcome = if unconfirmed { "pasted" } else { "delivered" };
+        let advice = if matches!(action, "ask" | "review") {
+            ". No answer can be matched. Do not ask again."
         } else {
-            writeln!(
-                err,
-                "ae: {action} {req_id} was delivered to {target_name} but its event was not emitted: {why}"
-            )?;
-        }
+            ""
+        };
+        writeln!(
+            err,
+            "ae: {action} {req_id} was {outcome} to {target_name} but its event was not emitted: {why}{advice}"
+        )?;
         return Ok(EXIT_FAILED);
     }
     if unconfirmed {
@@ -5246,25 +5216,6 @@ fn record_refusal(
         )?;
     }
     Ok(EXIT_FAILED)
-}
-
-/// The exit code a `send` run hands back: its own, verbatim; a helper that
-/// could not run at all is said so, at [`EXIT_FAILED`].
-pub(crate) fn delivery_code(
-    delivery: &transport::Delivery,
-    helper: &Path,
-    action: &str,
-    err: &mut impl Write,
-) -> io::Result<u8> {
-    let Some(code) = delivery.code else {
-        writeln!(
-            err,
-            "ae: {action} not delivered: could not run {} (a session's helpers are regenerated by `ae doctor --refresh`)",
-            helper.display()
-        )?;
-        return Ok(EXIT_FAILED);
-    };
-    Ok(u8::try_from(code).unwrap_or(EXIT_FAILED))
 }
 
 /// A relay's carry keeps the failure group its delivery wrote, whole, and

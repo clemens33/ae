@@ -73,17 +73,17 @@ fn settle_gap(reads: u32, left: Duration) -> Duration {
     backoff(VERIFY_POLL, reads, left).max(VERIFY_POLL)
 }
 
-/// The deferral loop's clock: the wall clock in production, a virtual one in
-/// the tests, so a whole 30 s deferral can be counted without waiting it out.
-trait Pace {
-    /// Time spent in the deferral so far.
+/// Delivery and request waits use a wall clock in production and a virtual
+/// clock in tests.
+pub(crate) trait Pace {
+    /// Time spent waiting so far.
     fn waited(&self) -> Duration;
     /// Let `gap` pass.
     fn pause(&mut self, gap: Duration);
 }
 
 /// The production [`Pace`].
-struct WallClock(Instant);
+pub(crate) struct WallClock(pub(crate) Instant);
 
 impl Pace for WallClock {
     fn waited(&self) -> Duration {

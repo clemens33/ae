@@ -62,8 +62,9 @@ still fails, `send`, `ask`, `review`, `interrupt`, `memo add`, goal writes,
 `spawn`, `retire`, `relaunch`, `reseat` and `refresh` refuse, exit 1, before delivery or
 state changes, with no audit record. Retry from your own ae pane; in a shell
 outside tmux, unset stale `TMUX` and `TMUX_PANE` markers before retrying.
-A positive vacant pane still acts as the human; `ask` and `review` keep their
-warning and plain-send fallback there. Missing or partial markers and malformed
+A vacant pane can still use `send` as the human. Without a caller identity,
+`ask` and `review` exit 1 before delivery. Use `send` for a message that needs
+no answer. Missing or partial markers and malformed
 `TMUX` keep their existing behavior, including tmux bindings and popups that
 carry `TMUX` alone. Sender overrides retain their existing behavior.
 Watchdog start/stop apply the same refusal to their existing `--pane` owner
@@ -211,7 +212,10 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
    A box holding NOTHING but a staged paste chip (`[Pasted Content N chars]`) is treated as ae's own unsent paste, not a human draft: once the pane stops redrawing and no human attention is recent, `send` presses Enter to drain that chip (bounded: one Enter) before pasting — the residue being that a human's own untouched chip on an idle pane is drained too.
 3. **Submit verification.** After pasting, `send` confirms the text left the input box, nudging Enter up to twice more. If it still can't confirm, it fails loudly:
    `ae: send to <target> UNCONFIRMED — submit not verified. Re-send.`
-4. **No durable outbox.** ae is not a queue — a loud failure is the signal for the sender to re-send. `ask` / `review` / `reply` / `interrupt` / `relay` all deliver through this same path and inherit every guard.
+4. **No durable outbox.** `ask`, `review`, `reply`, `interrupt` and `relay` share these delivery checks.
+   If a question arrives before its journal entry, `reply` and `accept` wait up to three seconds for the entry.
+   If ae reports that it delivered the question but could not record it, do not ask again.
+   The recipient can use `send` to give the answer directly to the sender.
    Owner chat writers (`ae chat`, `ae app` and `ae web`) are the one exception: their process keeps each human line until its seat takes it, then carries it through this same path ([waiting lines](../chat.md#waiting-lines)). `ae chat` and `ae app` save each line in a record of its own; a line waiting in `ae web` has no draft file: its listener holds it in memory and the page keeps the text. At a line's first carry `ae web` writes a durable claim without the text, which a retry reuses; as in any send, a delivery stores the framed message under `messages/` before input, unless it refuses earlier ([web sending](../web.md#sending)).
 
 When `send` exits 0 it prints one line to stdout:

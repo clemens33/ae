@@ -132,13 +132,21 @@ pub fn run(
     let own_id = crate::meta::session_id_in(dir);
     let key = SessionKey::new(own_session, &own_id);
     let ledger = store::open(dir);
-    let Some(request) = find(&ledger.complete_records(), key, &id) else {
-        writeln!(
-            err,
-            "Error: request id '{id}' not found in {}",
-            ledger.events_path().display()
-        )?;
-        return Ok(EXIT_FAILED);
+    let found = match verb {
+        Verb::Accept => crate::reply::for_answer(dir, key, &id, word).map(|(request, _)| request),
+        Verb::Withdraw => find(&ledger.complete_records(), key, &id).ok_or_else(|| {
+            format!(
+                "Error: request id '{id}' not found in {}",
+                ledger.events_path().display()
+            )
+        }),
+    };
+    let request = match found {
+        Ok(request) => request,
+        Err(why) => {
+            writeln!(err, "{why}")?;
+            return Ok(EXIT_FAILED);
+        }
     };
     if let Err(line) = authorized(verb, &request, &id, &me, own_session) {
         writeln!(err, "{line}")?;

@@ -6,7 +6,9 @@
 //! MESSAGE — the delivered text `[<id>] <message>` is never blank, so the send
 //! body's own guard cannot see this case, the case that once lost a whole
 //! verdict. The request is the NEWEST `ask`/`review` carrying that ref, found
-//! the way `requests` finds it. A request with a stored `target_slot` is
+//! the way `requests` finds it. If the id is missing, `reply` and `accept`
+//! wait up to three seconds for a complete journal line with that opening.
+//! A request with a stored `target_slot` is
 //! verified by SLOT AND SESSION against the replying pane — `--as` cannot
 //! bypass that; it is display only, and merely warned about when it disagrees
 //! with the stored name. A request without one (a pre-migration row, or a
@@ -20,6 +22,7 @@
 //! line on stdout, in `send`'s words.
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::events::SessionKey;
 use crate::requests::{Key, Pin, Request, Status, is_slot, states};
@@ -448,6 +451,67 @@ fn not_the_asker(
         })
 }
 
+/// A fast answer can beat the opening to the journal. Wait without a lock
+/// and read once more after the last pause. Only the request fold below
+/// judges the opening and any subsequent records.
+pub(crate) fn opening_source(
+    dir: &Path,
+    id: &str,
+    clock: &mut impl crate::deliver::Pace,
+) -> store::SourceRead {
+    use crate::event_text::{event_line, extract, read_lines};
+
+    let ledger = store::open(dir);
+    loop {
+        let source = ledger.events_source().complete();
+        let missing = match &source {
+            store::SourceRead::Ready(bytes) => !read_lines(bytes)
+                .into_iter()
+                .rev()
+                .filter_map(event_line)
+                .any(|line| {
+                    extract(line, "ref") == id.as_bytes()
+                        && crate::events::opens_request_bytes(&extract(line, "action"))
+                }),
+            store::SourceRead::Absent => true,
+            store::SourceRead::Invalid(_) | store::SourceRead::Unreadable(_) => false,
+        };
+        let left = Duration::from_secs(3).saturating_sub(clock.waited());
+        if !missing || left.is_zero() {
+            return source;
+        }
+        clock.pause(left.min(Duration::from_millis(100)));
+    }
+}
+
+/// Both answer verbs use the same snapshot for lookup and lifetime checks.
+pub(crate) fn for_answer(
+    dir: &Path,
+    key: SessionKey<'_>,
+    id: &str,
+    verb: &str,
+) -> Result<(Request, Vec<u8>), String> {
+    let mut clock = crate::deliver::WallClock(Instant::now());
+    let bytes = match opening_source(dir, id, &mut clock) {
+        store::SourceRead::Ready(bytes) => bytes,
+        store::SourceRead::Absent => Vec::new(),
+        store::SourceRead::Invalid(_) | store::SourceRead::Unreadable(_) => {
+            return Err(format!(
+                "ae: {verb} {id} REFUSED — the request could not be re-proven; NOTHING was typed."
+            ));
+        }
+    };
+    crate::requests::states_in(&bytes, key)
+        .into_iter()
+        .find(|request| request.id == id.as_bytes())
+        .map(|request| (request, bytes))
+        .ok_or_else(|| {
+            format!(
+                "Error: request id '{id}' not found here. Use send to give the text to the sender."
+            )
+        })
+}
+
 /// The order of refusals: usage, the blank body, the unknown id, the
 /// identity check — each loud, each before anything is pasted.
 fn admit(
@@ -465,31 +529,14 @@ fn admit(
         write!(err, "{}", tracked::refusal(ACTION))?;
         return Ok(Err(EXIT_FAILED));
     }
-    let container = match store::open(dir).events_source() {
-        store::SourceRead::Ready(bytes) => bytes,
-        store::SourceRead::Absent => Vec::new(),
-        store::SourceRead::Invalid(_) | store::SourceRead::Unreadable(_) => {
-            writeln!(
-                err,
-                "ae: reply {} REFUSED — the request could not be re-proven; NOTHING was typed.",
-                parsed.id
-            )?;
+    let own_id = crate::meta::session_id_in(dir);
+    let key = SessionKey::new(own_session, &own_id);
+    let (request, container) = match for_answer(dir, key, &parsed.id, ACTION) {
+        Ok(found) => found,
+        Err(why) => {
+            writeln!(err, "{why}")?;
             return Ok(Err(EXIT_FAILED));
         }
-    };
-    let own_id = crate::meta::session_id_in(dir);
-    let Some(request) =
-        crate::requests::states_in(&container, SessionKey::new(own_session, &own_id))
-            .into_iter()
-            .find(|request| request.id == parsed.id.as_bytes())
-    else {
-        writeln!(
-            err,
-            "Error: request id '{}' not found in {}",
-            parsed.id,
-            store::open(dir).events_path().display()
-        )?;
-        return Ok(Err(EXIT_FAILED));
     };
     match verify(
         &request,
