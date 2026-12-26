@@ -2312,6 +2312,37 @@ fn takes_limited(rig: &Rig) -> Out {
     ends(leg_after(rig, Step::Restart, Cause::Silent, seen))
 }
 
+/// The question cannot reach a seat at its usage limit. All watchdogs together write
+/// that down once for the limit, whether ae can read its reset or not, and ask again
+/// when the limit is over.
+#[test]
+fn a_standing_limit_costs_one_question_and_one_result() {
+    for (tag, frame) in [
+        ("idle-limit-rows", resets_later(LIMIT, "Dec 23")),
+        ("idle-limit-rows-soon", limit_until("soon")),
+    ] {
+        let (rig, _) = silent(tag);
+        let end = frame.lines().rfind(|line| !line.trim().is_empty());
+        draws(&rig, &frame, end.expect("SETUP: a frame").trim());
+        let written =
+            || [QUESTION_ACTION, QUESTION_RESULT_ACTION].map(|action| rows(&rig, action).len());
+        let mut watch = first_cycle_asks(&rig, FIVE_MINUTES, REFUSED);
+        orders_nothing(&rig, &mut watch, 5, "the limit stands");
+        assert_eq!(written(), [1, 1], "{tag}: one pair in half an hour");
+        drop(watch);
+        // Another watchdog knows the limit only from the journal.
+        let mut watch = watchdog(&rig, &rig.tool.dir, true);
+        orders_nothing(&rig, &mut watch, 3, "the limit still stands");
+        assert_eq!(written(), [1, 1], "{tag}: one pair for all watchdogs");
+
+        draws(&rig, &limit_of_long_ago(), "(shift+tab to cycle)");
+        watch.stepper.step();
+        wait_for("the question after the limit", || written() == [2, 2]);
+        let told = rows(&rig, QUESTION_RESULT_ACTION).pop().expect("a result");
+        assert_eq!(told.outcome.as_deref(), Some(DELIVERED), "{tag}: {told:?}");
+    }
+}
+
 /// The leg reads the same journal as the decision: it neither ends the hold early
 /// nor refuses the restart when the five hours are over.
 #[test]
