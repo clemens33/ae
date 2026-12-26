@@ -975,6 +975,25 @@ impl Seat {
     }
 }
 
+/// A normal launch can leave session-start last. Only affirmative evidence
+/// in the independent fleet journal distinguishes a lost stop from a crash.
+fn fleet_stopped(root: &Path, uuid: &str, start: Timestamp) -> bool {
+    use crate::fleetfeed::What;
+
+    let SourceRead::Ready(bytes) = store::open(&root.join(crate::fleetfeed::DIR)).events_source()
+    else {
+        return false;
+    };
+    EventLog::parse_bytes(&bytes, Cursor::default())
+        .events
+        .iter()
+        .any(|row| {
+            row.ts > start
+                && row.target_session_id.value() == Some(uuid)
+                && (row.action == What::Stopped.action() || row.action == What::Ended.action())
+        })
+}
+
 fn observe(
     root: &Path,
     census: Census,
@@ -1006,6 +1025,15 @@ fn observe(
         None => journal(&store::open(&target.dir).events_source())?,
     };
     journal_proof(&rows, &target.uuid, Timestamp::now())?;
+    if target.live.is_none()
+        && let Some(last) = rows.last()
+        && last.action == "session-start"
+        && fleet_stopped(root, &target.uuid, last.ts)
+    {
+        return Err(
+            "the fleet journal records a later stop or end of this orchestrator".to_owned(),
+        );
+    }
     let mut seat = Seat {
         rows,
         target,
