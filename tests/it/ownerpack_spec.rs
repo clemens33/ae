@@ -6,9 +6,10 @@
 //!   immediately before `## 1. identity`. Silence would look the same as a pack
 //!   that never looked.
 //! * The block sits in that same place when it has rows: a heading, one note
-//!   on the cut, then the entries. It is dropped only after the existing
-//!   target clips (closed requests, memo bodies) still leave the
-//!   pack over the 24 KiB target, and the drop leaves
+//!   on the cut, then the entries. When the existing target clips (closed
+//!   requests, memo bodies) still leave the pack over the 24 KiB target, the
+//!   block shrinks to the room that is left. It is dropped only when its ids,
+//!   times and marks alone do not fit, and the drop leaves
 //!   `[clip 5/owner-answers] owner answers dropped` there. Identity and the
 //!   session goal are not dropped by that step. The hard cap is unchanged.
 //! * `owner answers: unknown (<why>)` is the strict `requests --verify` journal
@@ -49,6 +50,13 @@ const ORDER_CHARS: usize = 2_000;
 const BLOCK_CHARS: usize = 8_000;
 /// How much of a block that is too small for its orders may stay unused.
 const BLOCK_REST: usize = 100;
+/// What a pack aims at, in bytes.
+const TARGET: usize = 24 * 1024;
+/// O5b. What the closing block says about listed orders.
+const SUCCESSOR_RULES: [&str; 2] = [
+    "Before you act on a listed order, check whether it is done or withdrawn.",
+    "When two orders contradict each other, the newer order wins over the older one.",
+];
 const CLIP_OWNER: &str = "[clip 5/owner-answers] owner answers dropped";
 const DAY: i64 = 86_400;
 const WEEK: i64 = 7 * DAY;
@@ -566,65 +574,108 @@ fn an_order_over_two_thousand_characters_is_cut_with_its_id_and_command() {
     }
 }
 
+/// An order of one letter that nothing else in a block uses, so that a test can count
+/// what is left of it.
+struct Order {
+    letter: char,
+    size: usize,
+    id: String,
+    said: Timestamp,
+}
+
+/// One order for each of `sizes`, the newest first.
+fn plant_letters(dir: &Path, sizes: [usize; 8]) -> Vec<Order> {
+    let orders: Vec<Order> = ('α'..='θ')
+        .zip(sizes)
+        .zip(0_i64..)
+        .map(|((letter, size), at)| Order {
+            letter,
+            size,
+            id: format!("ae-20261219T150000Z-{at:08x}"),
+            said: stamp(180 + at * 60),
+        })
+        .collect();
+    // The journal order is not the order of the list.
+    for order in orders.iter().rev() {
+        let words = order.letter.to_string().repeat(order.size);
+        plant_owner(dir, &chat(&order.id, order.said, "lead", &words));
+    }
+    orders
+}
+
+/// How many characters of each order the block shows. Each order stands there with its
+/// id and time, the newest first, and each cut one names itself and its command.
+fn kept(pack: &str, orders: &[Order]) -> Vec<usize> {
+    let mut heads = listed(pack)
+        .lines()
+        .filter(|line| line.starts_with("ae-2026"));
+    let mut shown = Vec::new();
+    for order in orders {
+        let (id, said) = (&order.id, order.said);
+        let head = heads.next().unwrap_or_else(|| panic!("no {id}: {pack}"));
+        assert!(head.starts_with(&format!("{id} {said}")), "{id}: {head}");
+        let count = block(pack).chars().filter(|c| *c == order.letter).count();
+        let entry = order_lines(pack, id, said).join("\n");
+        let words = order.letter.to_string().repeat(count);
+        let mark = entry.strip_prefix(&words).expect("the words come first");
+        if count == order.size {
+            assert_eq!(mark, "", "{id} is whole");
+        } else {
+            assert_eq!(cut_id(mark), id, "{mark:?}");
+        }
+        shown.push(count);
+    }
+    assert_eq!(heads.next(), None, "no other order: {pack}");
+    shown
+}
+
 /// O1b. The room goes to the newest orders first. The first order that does not fit gets
 /// what is left, and each older one, also a short one, shows its id, its time and a mark.
 #[test]
 fn the_block_gives_its_eight_thousand_characters_to_the_newest_orders() {
     let root = scratch("room");
     let dir = plant(&root, "oproom", &[("main", "lead")]);
-    // Newest first. Each order is one letter that nothing else in the block uses.
-    let orders: Vec<(char, usize, String, Timestamp)> = [
-        ('α', 1_400),
-        ('β', 2_500),
-        ('γ', 1_400),
-        ('δ', 1_400),
-        ('ε', 1_400),
-        ('ζ', 1_400),
-        ('η', 5),
-        ('θ', 1_400),
-    ]
-    .into_iter()
-    .zip(0_i64..)
-    .map(|((letter, size), at)| {
-        let id = format!("ae-20261219T150000Z-{at:08x}");
-        (letter, size, id, stamp(180 + at * 60))
-    })
-    .collect();
-    // The journal order is not the order of the list.
-    for (letter, size, id, said) in orders.iter().rev() {
-        let words = letter.to_string().repeat(*size);
-        plant_owner(&dir, &chat(id, *said, "lead", &words));
-    }
+    let sizes = [1_400, 2_500, 1_400, 1_400, 1_400, 1_400, 5, 1_400];
+    let orders = plant_letters(&dir, sizes);
     let pack = brief(&root, "oproom", "lead");
     let used = block(&pack).chars().count();
     assert!(
         (BLOCK_CHARS - BLOCK_REST..=BLOCK_CHARS).contains(&used),
         "{used}: {pack}"
     );
-    let mut heads = listed(&pack)
-        .lines()
-        .filter(|line| line.starts_with("ae-2026"));
-    for (at, (letter, size, id, said)) in orders.iter().enumerate() {
-        let head = heads.next().unwrap_or_else(|| panic!("no {id}: {pack}"));
-        assert!(head.starts_with(&format!("{id} {said}")), "{at}: {head}");
-        let kept = block(&pack).chars().filter(|c| c == letter).count();
-        match at {
-            0..=3 => assert_eq!(kept, ORDER_CHARS.min(*size), "{id}: {pack}"),
-            4 => assert!((1..*size).contains(&kept), "the rest, {kept}: {pack}"),
-            _ => assert_eq!(kept, 0, "no word of {id}: {pack}"),
-        }
-        let entry = order_lines(&pack, id, *said).join("\n");
-        if kept == *size {
-            assert!(!entry.contains("--verify"), "{id} is whole: {entry}");
-        } else {
-            let words = letter.to_string().repeat(kept);
-            let mark = entry
-                .strip_prefix(&words)
-                .expect("the words, then the mark");
-            assert_eq!(cut_id(mark), id, "{mark:?}");
-        }
+    let shown = kept(&pack, &orders);
+    assert_eq!(shown[..4], [1_400, ORDER_CHARS, 1_400, 1_400], "{pack}");
+    assert!((1..1_400).contains(&shown[4]), "the rest: {shown:?}");
+    assert_eq!(shown[5..], [0, 0, 0], "no word of an older one: {pack}");
+}
+
+/// O3a. Other content of 18 KiB, which no earlier clip removes, leaves less room than the
+/// block may take. The block shrinks by the same rule, counted in bytes, and stays.
+#[test]
+fn the_block_shrinks_to_the_room_that_the_target_leaves() {
+    let root = scratch("shrink");
+    let dir = plant(&root, "opshrink", &[("main", "lead")]);
+    set_goal(&dir, "G");
+    let bare = brief(&root, "opshrink", "lead").len();
+    let other = 18 * 1024;
+    set_goal(&dir, &"G".repeat(other + 1 - bare));
+    let without = brief(&root, "opshrink", "lead").len();
+    assert_eq!(without, other, "SETUP: the pack without an order");
+
+    // Each letter takes two bytes: the newest order fits, and the next one does not.
+    let orders = plant_letters(&dir, [1_900; 8]);
+    let pack = brief(&root, "opshrink", "lead");
+    let least = TARGET - 2 * BLOCK_REST;
+    assert!((least..=TARGET).contains(&pack.len()), "{}", pack.len());
+    let shown = kept(&pack, &orders);
+    assert_eq!(shown[0], 1_900, "the newest order: {pack}");
+    assert!((1..1_900).contains(&shown[1]), "the rest: {shown:?}");
+    assert_eq!(shown[2..], [0; 6], "no word of an older one: {pack}");
+    assert!(!pack.contains(CLIP_OWNER), "{pack}");
+    let text = pack.split_whitespace().collect::<Vec<_>>().join(" ");
+    for rule in SUCCESSOR_RULES {
+        assert!(text.contains(rule), "an order is listed: {rule}");
     }
-    assert_eq!(heads.next(), None, "eight orders: {pack}");
 }
 
 /// O2. A list stays a list. A marker line inside the order is quoted, and no control
@@ -673,15 +724,11 @@ fn the_successor_checks_a_listed_order_before_it_acts_on_it() {
             .expect("the closing block");
         block.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    let rules = [
-        "Before you act on a listed order, check whether it is done or withdrawn.",
-        "When two orders contradict each other, the newer order wins over the older one.",
-    ];
     let none = closing(&brief(&root, "opcheck", "lead"));
     let id = "ae-20261219T120000Z-00000036";
     plant_owner(&dir, &chat(id, stamp(90), "lead", "merge the fixture"));
     let text = closing(&brief(&root, "opcheck", "lead"));
-    for rule in rules {
+    for rule in SUCCESSOR_RULES {
         assert!(!none.contains(rule), "no order is listed: {none}");
         assert_eq!(text.matches(rule).count(), 1, "{rule}: {text}");
     }
@@ -725,8 +772,8 @@ fn full_block(dir: &Path) {
     }
 }
 
-/// O3. A full owner block moves neither bound: it goes at the step where it went
-/// before, and the pack never passes 48 KiB.
+/// O3 and O3a. When not even the ids, times and marks fit, a full owner block goes whole
+/// with the line it had before, and the pack never passes 48 KiB.
 #[test]
 fn a_full_owner_block_is_dropped_whole_and_the_pack_keeps_its_cap() {
     let root = scratch("cap");
