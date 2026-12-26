@@ -23,7 +23,8 @@ use crate::json::Value;
 use crate::requests::Status;
 use crate::telegram::bridge::{Machine, Paths};
 use crate::telegram::inbound::{
-    Accepted, Chat, Inbox, Knobs, OFFSET_FILE, Origin, Policy, Submit, Submitted, load_offset,
+    Accepted, Chat, Inbox, Knobs, Origin, Policy, Recover, Restart, Restarted, Submit, Submitted,
+    load_offset,
 };
 use crate::telegram::routing::{RunningSession, Seat, Target, World};
 use crate::telegram::tests::{CHAT, FAKE_TOKEN, Fake, Reply};
@@ -31,8 +32,8 @@ use crate::telegram::{Api, parse_blocked, render_blocked};
 use crate::time::Timestamp;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 const ZERO: i64 = 1_766_700_000;
 const BOOT: i64 = ZERO - 86_400;
@@ -267,6 +268,12 @@ impl Rig {
         .unwrap();
     }
 
+    /// A directory stands where the guard keeps its file, so no ask can be booked.
+    fn blocks_bookings(&self) {
+        let _ = std::fs::remove_file(self.file());
+        std::fs::create_dir(self.file()).unwrap();
+    }
+
     fn ask_row(&self, id: &str) {
         self.journal(&format!(
             r#"{{"ts":"{}","actor":"console:local","action":"ask","target":"lead","ref":"{id}","actor_session":"{SEAT}","target_slot":"main","target_session":"{SEAT}","target_session_id":"{UUID}","summary":"{ASK_TEXT}"}}"#,
@@ -421,11 +428,15 @@ impl Rig {
     /// No path, no identity, no project and none of the owner's words. It names what is silent and
     /// a time.
     fn is_clean(&self, text: &str) {
+        self.leaks_nothing(text);
+        assert!(text.to_lowercase().contains("orchestrator"), "{text}");
+    }
+
+    fn leaks_nothing(&self, text: &str) {
         let root = self.root.display().to_string();
         for leak in [root.as_str(), "/sessions/", UUID, PROJECT, FAKE_TOKEN] {
             assert!(!text.contains(leak), "the notice shows {leak:?}: {text}");
         }
-        assert!(text.to_lowercase().contains("orchestrator"), "{text}");
     }
 
     fn quiet_for(&mut self, minutes: u32, why: &str) {
@@ -499,6 +510,21 @@ fn is_gone(text: &str) {
     says_since_when(text);
     says_what_ae_does(text);
     says_one_of(text, "what helps", &["/orchestrator restart"]);
+}
+
+const ROLE: [&str; 4] = ["role", "which session", "more than one", "ambiguous"];
+const RECORDS: [&str; 3] = ["record", "journal", "history"];
+const LEDGER: [&str; 4] = ["record", "ledger", "bridgeguard.json", "list of open"];
+
+/// G5b: ae cannot read what it needs, so a restart is no advice and a lead must look at it.
+fn needs_a_lead(text: &str, unread: &[&str]) {
+    assert!(text.contains("cannot check"), "{text}");
+    says_one_of(text, "what ae cannot read", unread);
+    says_one_of(text, "who must look at it", &["lead"]);
+    assert!(
+        !text.contains("/orchestrator restart"),
+        "a restart is advice for a seat that is known: {text}"
+    );
 }
 
 /// G5 for an ask without an answer. It does not call the seat dead.
@@ -709,7 +735,18 @@ fn a_role_that_turns_ambiguous_after_arming_gives_one_general_warning() {
         "{sent:?}"
     );
     rig.is_clean(&sent[0]);
+    needs_a_lead(&sent[0], &ROLE);
     rig.quiet_later("one warning for one ambiguity");
+}
+
+#[test]
+fn a_silent_seat_with_an_unreadable_journal_needs_a_lead_and_no_restart() {
+    let mut rig = Rig::healthy("journal");
+    rig.scanning = false;
+    let journal = rig.dir().join(crate::store::EVENTS);
+    std::fs::remove_file(&journal).unwrap();
+    std::fs::create_dir(&journal).unwrap();
+    needs_a_lead(&rig.told_once_between(9, 10), &RECORDS);
 }
 
 // ─── G2: an automatic restart that failed ────────────────────────────────
@@ -751,6 +788,41 @@ fn a_new_scan_ends_an_earlier_failed_restart() {
     rig.meta("");
     rig.started("human", "start:2");
     rig.quiet_later("the seat came back before the next tick");
+}
+
+#[test]
+fn a_failed_restart_from_before_the_last_start_or_stop_gives_no_alarm() {
+    // G2d. No scan has happened since, so only the later row can end the failure.
+    let later: [(&str, bool, fn(&Rig)); 3] = [
+        ("start", true, |rig| rig.started("human", "start:2")),
+        ("stop-start", true, |rig| {
+            rig.stopped("human", "stop:1", crate::lifecycle::STOPPED_SUMMARY);
+            rig.started("human", "start:2");
+        }),
+        ("stop", false, |rig| {
+            rig.stopped("human", "stop:1", crate::lifecycle::ALREADY_STOPPED_SUMMARY);
+        }),
+    ];
+    for (tag, runs, write) in later {
+        let mut rig = Rig::armed(&format!("before-{tag}"));
+        rig.failed_restart("watchdog:1");
+        rig.wall += 20;
+        if runs {
+            rig.launch = "launch-2".to_owned();
+            rig.meta("");
+        }
+        write(&rig);
+        if runs {
+            let text = rig.told_once_between(9, 10);
+            is_gone(&text);
+            assert!(
+                !text.to_lowercase().contains("restart failed"),
+                "{tag}: the present launch did not fail: {text}"
+            );
+        } else {
+            rig.quiet_later("the seat is stopped on purpose");
+        }
+    }
 }
 
 // ─── G3: no answer ───────────────────────────────────────────────────────
@@ -875,6 +947,10 @@ fn an_ask_whose_evidence_is_lost_is_told_once_as_cannot_check() {
         let sent = rig.sent();
         assert_eq!(sent.len(), 1, "{tag}: one warning: {sent:?}");
         assert!(sent[0].contains("cannot check"), "{tag}: {sent:?}");
+        assert!(
+            !sent[0].contains("/orchestrator restart"),
+            "{tag}: the seat is scanned, so a restart is no advice: {sent:?}"
+        );
         for sentence in sent[0].to_lowercase().split(['.', ';', '\n']) {
             let claims = [
                 "was answered",
@@ -936,11 +1012,65 @@ struct Phone<'a> {
     rig: &'a Rig,
     outcome: Mutex<Vec<Outcome>>,
     asked: Mutex<Vec<String>>,
+    /// Every submission in order, the replays included.
+    calls: Mutex<Vec<String>>,
+    /// Telegram takes no notice that ae cannot watch for an answer.
+    refuses: bool,
+    /// Every such notice that it took.
+    heard: Mutex<Vec<String>>,
+}
+
+impl<'a> Phone<'a> {
+    fn new(rig: &'a Rig, outcome: Vec<Outcome>) -> Self {
+        Self {
+            rig,
+            outcome: Mutex::new(outcome),
+            asked: Mutex::default(),
+            calls: Mutex::default(),
+            refuses: false,
+            heard: Mutex::default(),
+        }
+    }
+}
+
+impl Phone<'_> {
+    /// How often each message was submitted, in the order of the first submissions.
+    fn submissions(&self) -> Vec<usize> {
+        let calls = self.calls.lock().unwrap();
+        let asked = self.asked.lock().unwrap();
+        asked
+            .iter()
+            .map(|id| calls.iter().filter(|call| *call == id).count())
+            .collect()
+    }
+
+    /// Every notice that the owner has by now, through the chat or through the shared `Api`.
+    fn notices(&self) -> Vec<String> {
+        let mut all = self.heard.lock().unwrap().clone();
+        if !self.refuses {
+            all.extend(self.rig.sent());
+        }
+        all
+    }
+}
+
+/// A notice about the owner's own ask, not the general one about a file or a role.
+fn is_about_the_ask(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    ["your message", "your question", "your ask"]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
+/// G3b: the message of the owner arrived, and ae cannot watch for its answer.
+fn is_unwatched(text: &str) -> bool {
+    text.contains("cannot watch") || text.contains("cannot check")
 }
 
 impl Submit for Phone<'_> {
     fn submit(&self, _: &Target, _: &str, origin: &Origin) -> Submitted {
         let id = origin.request_id();
+        self.calls.lock().unwrap().push(id.clone());
         let mut asked = self.asked.lock().unwrap();
         if !asked.contains(&id) {
             self.rig.ask_row(&id);
@@ -957,9 +1087,17 @@ impl Submit for Phone<'_> {
 }
 
 impl Chat for Phone<'_> {
-    fn say(&self, _: &str) {}
+    fn say(&self, text: &str) {
+        let _ = self.say_confirmed(text);
+    }
 
-    fn say_confirmed(&self, _: &str) -> Accepted {
+    fn say_confirmed(&self, text: &str) -> Accepted {
+        if is_unwatched(text) {
+            if self.refuses {
+                return Accepted::No;
+            }
+            self.heard.lock().unwrap().push(text.to_owned());
+        }
         Accepted::Yes
     }
 }
@@ -1015,17 +1153,36 @@ fn replayed(id: String) -> Submitted {
     }
 }
 
-/// One poll that fetches the owner's message `text` as update 5; the offset after it.
+/// One poll of a new bridge that fetches the owner's message `text` as update 5; the offset after.
 fn poll(rig: &Rig, phone: &Phone<'_>, text: &str) -> i64 {
-    let state = rig.paths().state();
-    let update = format!(
-        r#"{{"ok":true,"result":[{{"update_id":5,"message":{{"message_id":5,"text":"{text}","date":{},"from":{{"id":42}},"chat":{{"id":{CHAT},"type":"private"}}}}}}]}}"#,
-        rig.wall
-    );
-    let telegram = Fake::one(Reply::json(200, &update));
-    let mut inbox = Inbox::new(&state, Knobs::default());
+    let mut inbox = Inbox::new(rig.paths().state(), Knobs::default());
+    poll_all(rig, &mut inbox, phone, &[(5, text)])
+}
+
+/// One poll of `inbox` that fetches the `owed` updates behind the stored offset; the offset after.
+/// The inbox and the guard share the one `Api`, as in the running bridge (G3c).
+fn poll_all(rig: &Rig, inbox: &mut Inbox, phone: &Phone<'_>, owed: &[(i64, &str)]) -> i64 {
+    let stored = load_offset(&inbox.offset_path()).unwrap();
+    let updates: Vec<String> = owed
+        .iter()
+        .filter(|(id, _)| *id > stored)
+        .map(|(id, text)| {
+            format!(
+                r#"{{"update_id":{id},"message":{{"message_id":{id},"text":"{text}","date":{},"from":{{"id":42}},"chat":{{"id":{CHAT},"type":"private"}}}}}}"#,
+                rig.wall
+            )
+        })
+        .collect();
+    let body = format!(r#"{{"ok":true,"result":[{}]}}"#, updates.join(","));
+    // The answer to the fetch, then the one to each message that the inbox sends itself.
+    let taken = if phone.refuses {
+        Reply::json(500, r#"{"ok":false,"description":"no"}"#)
+    } else {
+        Reply::ok()
+    };
+    rig.fake.script(vec![Reply::json(200, &body), taken]);
     let _ = inbox.poll(
-        &telegram.api(),
+        &rig.api,
         &Policy::new(CHAT, vec!["42".to_owned()]),
         &Fleet {
             root: rig.root.clone(),
@@ -1034,7 +1191,29 @@ fn poll(rig: &Rig, phone: &Phone<'_>, text: &str) -> i64 {
         phone,
         rig.wall,
     );
-    load_offset(&state.join(OFFSET_FILE)).unwrap()
+    rig.fake.script(vec![Reply::ok()]);
+    load_offset(&inbox.offset_path()).unwrap()
+}
+
+/// An ask to the seat, a message to a project and the restart order, in one batch.
+const QUEUE: [(i64, &str); 3] = [
+    (5, ASK_TEXT),
+    (6, "@work:lead go on"),
+    (7, "/orchestrator restart"),
+];
+
+/// The restart orders that the bridge carried out.
+#[derive(Debug, Default)]
+struct Restarts(Mutex<Vec<String>>);
+
+impl Recover for Restarts {
+    fn restart(&self, order: &Restart) -> Restarted {
+        self.0.lock().unwrap().push(order.input_id.clone());
+        Restarted {
+            done: true,
+            text: "runs again".to_owned(),
+        }
+    }
 }
 
 #[test]
@@ -1047,11 +1226,7 @@ fn every_submission_to_the_seat_is_booked_by_the_real_inbound_poll() {
     ];
     for (tag, outcome) in outcomes {
         let mut rig = Rig::healthy(&format!("inbound-{tag}"));
-        let phone = Phone {
-            rig: &rig,
-            outcome: Mutex::new(vec![outcome]),
-            asked: Mutex::default(),
-        };
+        let phone = Phone::new(&rig, vec![outcome]);
         assert_eq!(poll(&rig, &phone, "status please"), 5, "{tag}");
         let asked = phone.asked.into_inner().unwrap();
         assert_eq!(asked.len(), 1, "fixture: the message reached the submitter");
@@ -1071,11 +1246,7 @@ fn a_booking_that_cannot_be_written_holds_the_offset_and_the_replay_books_it() {
     let mut rig = Rig::healthy("inbound-held");
     let _ = std::fs::remove_file(rig.file());
     std::fs::create_dir(rig.file()).unwrap();
-    let phone = Phone {
-        rig: &rig,
-        outcome: Mutex::new(vec![sent as Outcome, replayed]),
-        asked: Mutex::default(),
-    };
+    let phone = Phone::new(&rig, vec![sent as Outcome, replayed]);
     assert!(
         poll(&rig, &phone, "status please") < 5,
         "the update is checkpointed although its ask is booked nowhere"
@@ -1094,11 +1265,7 @@ fn an_ask_to_another_session_is_not_booked_and_never_waits_for_the_guard() {
     let mut rig = Rig::healthy("inbound-other");
     let _ = std::fs::remove_file(rig.file());
     std::fs::create_dir(rig.file()).unwrap();
-    let phone = Phone {
-        rig: &rig,
-        outcome: Mutex::new(vec![sent as Outcome]),
-        asked: Mutex::default(),
-    };
+    let phone = Phone::new(&rig, vec![sent as Outcome]);
     assert_eq!(
         poll(&rig, &phone, "@work:lead status please"),
         5,
@@ -1108,6 +1275,123 @@ fn an_ask_to_another_session_is_not_booked_and_never_waits_for_the_guard() {
     std::fs::remove_dir(rig.file()).unwrap();
     rig.restart_bridge(60);
     rig.quiet_for(65, "the ask went to another session");
+}
+
+#[test]
+fn an_ask_that_cannot_be_booked_never_holds_the_queue_of_the_owner() {
+    // G3b. The queue goes on after the present bound of retries, also when Telegram refuses the
+    // notice, and the same running bridge then tells it outside the queue (G3c).
+    for (tag, refuses) in [("told", false), ("untold", true)] {
+        let mut rig = Rig::healthy(&format!("queue-{tag}"));
+        rig.blocks_bookings();
+        let restarts = Arc::new(Restarts::default());
+        let mut inbox =
+            Inbox::new(rig.paths().state(), Knobs::default()).with_recovery(restarts.clone());
+        let mut phone = Phone::new(&rig, vec![sent as Outcome, replayed]);
+        phone.refuses = refuses;
+        let bound = Knobs::default().retry_max;
+        for poll in 1..bound {
+            let offset = poll_all(&rig, &mut inbox, &phone, &QUEUE);
+            assert!(offset < 5, "{tag}: poll {poll} gave the ask up: {offset}");
+            assert_eq!(phone.notices(), Vec::<String>::new(), "{tag}: poll {poll}");
+            assert_eq!(
+                restarts.0.lock().unwrap().len(),
+                1,
+                "{tag}: the restart order waits for no retry of the ask"
+            );
+        }
+        let offset = poll_all(&rig, &mut inbox, &phone, &QUEUE);
+        assert_eq!(offset, 7, "{tag}: the queue stands behind an unbooked ask");
+        assert_eq!(restarts.0.lock().unwrap().len(), 1, "{tag}: ordered once");
+        let submissions = phone.submissions();
+        assert_eq!(submissions.len(), 2, "{tag}: both arrived");
+        assert!(submissions[0] <= bound as usize, "{tag}: {submissions:?}");
+        assert_eq!(submissions[1], 1, "{tag}: the project has it once");
+        let mut told = phone.notices();
+        assert_eq!(told.len(), usize::from(!refuses), "{tag}: {told:?}");
+        let mut tried = rig.sent().len();
+
+        // The file stays unusable. Its own notice is due after thirty minutes, not before.
+        rig.minutes(20);
+        told.extend(rig.sent().split_off(tried));
+        tried = rig.sent().len();
+        assert_eq!(told.len(), 1, "{tag}: told once: {told:?}");
+        let notice = told[0].clone();
+        assert!(is_unwatched(&notice), "{tag}: {notice}");
+        assert!(is_about_the_ask(&notice), "{tag}: {notice}");
+        assert!(!notice.contains(ASK_TEXT), "{tag}: {notice}");
+        rig.leaks_nothing(&notice);
+        rig.later();
+        let rest = rig.sent().split_off(tried);
+        assert!(rest.len() <= 1, "{tag}: at most the file's own: {rest:?}");
+        assert!(!rest.contains(&notice), "{tag}: told twice: {rest:?}");
+    }
+}
+
+#[test]
+fn a_damaged_guard_file_that_can_be_written_holds_no_queue_either() {
+    // G3c lets the guard set the damaged file aside. Then the ask is booked, and its own notice is
+    // due after thirty minutes. Without that, the ask is told as unwatched. Both are right.
+    let mut rig = Rig::healthy("queue-cut");
+    std::fs::write(rig.file(), "[{\"session_id\":").unwrap();
+    let restarts = Arc::new(Restarts::default());
+    let mut inbox =
+        Inbox::new(rig.paths().state(), Knobs::default()).with_recovery(restarts.clone());
+    let phone = Phone::new(&rig, vec![sent as Outcome, replayed]);
+    let mut offset = poll_all(&rig, &mut inbox, &phone, &QUEUE);
+    assert_eq!(restarts.0.lock().unwrap().len(), 1, "restarted at once");
+    for _ in 1..Knobs::default().retry_max {
+        offset = poll_all(&rig, &mut inbox, &phone, &QUEUE);
+    }
+    assert_eq!(offset, 7, "the queue stands behind a damaged file");
+    assert_eq!(phone.submissions().len(), 2, "both arrived");
+    assert_eq!(phone.submissions()[1], 1, "the project has it once");
+    assert_eq!(restarts.0.lock().unwrap().len(), 1, "ordered once");
+    let mut told = phone.heard.into_inner().unwrap();
+    rig.minutes(65);
+    rig.later();
+    told.extend(rig.sent());
+    let (ask, file): (Vec<String>, Vec<String>) =
+        told.into_iter().partition(|text| is_about_the_ask(text));
+    assert_eq!(ask.len(), 1, "the ask is not dropped: {ask:?}");
+    if !is_unwatched(&ask[0]) {
+        is_unanswered(&ask[0]);
+    }
+    assert_eq!(file.len(), 1, "the damage is told once: {file:?}");
+    needs_a_lead(&file[0], &LEDGER);
+}
+
+#[test]
+fn a_second_ask_behind_an_unbooked_one_arrives_as_well() {
+    let rig = Rig::healthy("queue-second");
+    rig.blocks_bookings();
+    let mut inbox = Inbox::new(rig.paths().state(), Knobs::default());
+    let phone = Phone::new(&rig, vec![sent as Outcome]);
+    let owed = [(5, ASK_TEXT), (6, "go on")];
+    let bound = Knobs::default().retry_max;
+    for poll in 1..=2 * bound {
+        let offset = poll_all(&rig, &mut inbox, &phone, &owed);
+        let notices = phone.notices();
+        // The poll that gives the first ask up may try the second one already, so the second is
+        // given up one poll before the end or in the last one.
+        if poll < bound {
+            assert!(offset < 5, "poll {poll}: {offset}");
+            assert_eq!(notices.len(), 0, "poll {poll}: {notices:?}");
+        } else if poll < 2 * bound - 1 {
+            assert_eq!(offset, 5, "poll {poll}: the second ask has its own bound");
+            assert_eq!(notices.len(), 1, "poll {poll}: {notices:?}");
+        } else if poll == 2 * bound {
+            assert_eq!(offset, 6, "the second ask holds the queue for ever");
+            assert_eq!(notices.len(), 2, "one notice for each ask: {notices:?}");
+        }
+        assert!(
+            notices
+                .iter()
+                .all(|text| is_unwatched(text) && is_about_the_ask(text)),
+            "poll {poll}: {notices:?}"
+        );
+    }
+    assert_eq!(phone.submissions().len(), 2, "both arrived");
 }
 
 // ─── G6a: the incident on disk and the retries ───────────────────────────
@@ -1225,7 +1509,7 @@ fn a_damaged_state_file_is_unknown_and_never_healthy() {
         rig.minutes(32);
         let sent = rig.sent();
         assert_eq!(sent.len(), 1, "{tag}: {sent:?}");
-        assert!(sent[0].contains("cannot check"), "{tag}: {sent:?}");
+        needs_a_lead(&sent[0], &LEDGER);
         rig.is_clean(&sent[0]);
         // A file that cannot be written is no reason to repeat it every minute.
         rig.quiet_later(tag);
