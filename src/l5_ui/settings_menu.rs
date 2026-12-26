@@ -63,6 +63,8 @@ pub(crate) enum Control {
     },
     /// A canonical start is between its state directory and its meta.
     Starting,
+    /// The canonical name is live in tmux, but the census found no state for it.
+    LiveNamesake(String),
     Unavailable(String),
 }
 
@@ -335,7 +337,9 @@ pub(crate) fn discover(
     launch_server: &ServerId,
 ) -> Control {
     match read_control(root, invoking_server, launch_server) {
-        Control::Unavailable(_) => read_control(root, invoking_server, launch_server),
+        Control::Unavailable(_) | Control::LiveNamesake(_) => {
+            read_control(root, invoking_server, launch_server)
+        }
         control => control,
     }
 }
@@ -364,7 +368,7 @@ fn read_control(root: &Path, invoking_server: &ServerId, launch_server: &ServerI
             }
             return match start_absence(launch_server) {
                 StopProbe::Absent => Control::Start,
-                StopProbe::Present => Control::Unavailable(
+                StopProbe::Present => Control::LiveNamesake(
                     "a live canonical namesake exists without proven orchestrator state".to_owned(),
                 ),
                 StopProbe::Unknown => Control::Unavailable(
@@ -520,7 +524,7 @@ pub(crate) fn menu(
             String::new(),
             MenuAction::Disabled,
         ),
-        Control::Unavailable(why) => (
+        Control::Unavailable(why) | Control::LiveNamesake(why) => (
             "orchestrator: unavailable".to_owned(),
             why.clone(),
             String::new(),

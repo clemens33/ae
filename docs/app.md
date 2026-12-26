@@ -811,10 +811,15 @@ own, `orchestrator unproven: <why>`, the session that holds the orchestrator
 role under another name with the `ae <name>` command that reaches it,
 `orchestrator stopped; O starts it` when the seat it showed stops (the panel
 never starts it again by itself), or `orchestrator replaced; O reopens` when
-another incarnation took the name while it was open. Only hiding and opening it
-again binds or starts one. An app started on the orchestrator (`ae app
-orchestrator`, or a handed-over view of it) opens the panel full screen when
-the seat runs.
+another incarnation took the name while it was open. To start that stopped seat
+or bind a replacement, hide and reopen the panel.
+
+If the panel says `orchestrator not started: a live canonical namesake exists
+without proven orchestrator state`, it stays read-only until a fleet read proves
+the seat. The open panel then binds the seat without another start.
+
+An app started on the orchestrator (`ae app orchestrator`, or a handed-over
+view of it) opens the panel full screen when the seat runs.
 
 The app also starts the orchestrator when the owner starts ae: bare `ae`, a
 launch that lands in the app, or `ae app` typed outside tmux or in an ordinary

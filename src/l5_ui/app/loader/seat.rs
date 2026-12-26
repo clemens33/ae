@@ -16,9 +16,8 @@ use crate::transport::{self, SeatApplyRun};
 /// What one seat ask came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::l5_ui::app) enum Said {
-    /// The seat was started, resumed or runs already: the first proof of it
-    /// binds the panel. The line is why a start or resume failed, `None` when
-    /// it ran or had nothing to do.
+    /// The first fleet proof binds the panel. Until then, show why the ask
+    /// could not start, resume or confirm the seat, if it gave a reason.
     Waiting(Option<String>),
     /// No seat starts on this ask, and why: only a reopen asks again.
     Refused(String),
@@ -83,6 +82,9 @@ pub(super) fn said(control: Control, apply: impl FnOnce(Option<&str>) -> Option<
             "orchestrator not started: its start published no record within {} s",
             settings_menu::STARTING_BOUND_SECS
         )),
+        Control::LiveNamesake(why) => {
+            Said::Waiting(Some(format!("orchestrator not started: {why}")))
+        }
         Control::Unavailable(why) => Said::Refused(format!("orchestrator not started: {why}")),
     }
 }
