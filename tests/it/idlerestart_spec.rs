@@ -2486,6 +2486,119 @@ fn a_crashed_session_is_started_and_a_stopped_one_is_left_alone() {
     });
 }
 
+/// Everything behind the last start is cut away from the journal, as a damaged disk or a
+/// person can do it.
+fn cut_behind_the_start(rig: &Rig) {
+    let text = fs::read_to_string(journal(rig)).expect("the journal");
+    let lines: Vec<&str> = text.lines().collect();
+    let start = lines
+        .iter()
+        .rposition(|line| line.contains("\"action\":\"session-start\""))
+        .expect("SETUP: the last start");
+    let kept = format!("{}\n", lines[..=start].join("\n"));
+    fs::write(journal(rig), kept).expect("the cut journal");
+}
+
+/// The record of the lifecycle of all sessions, outside the journal.
+fn fleet(rig: &Rig) -> PathBuf {
+    rig.root.join("fleet/events.jsonl")
+}
+
+/// The time of the last row of `action` in `file` that names the orchestrator.
+fn last_time(rig: &Rig, file: &Path, action: &str) -> Timestamp {
+    let uuid = row(rig, "session_id");
+    let text = fs::read_to_string(file).expect("a journal");
+    text.lines()
+        .filter_map(|line| Event::parse_line(line).ok())
+        .filter(|event| event.action == action)
+        .rfind(|event| event.target_session_id.value() == Some(uuid.as_str()))
+        .unwrap_or_else(|| panic!("SETUP: a {action} row of {uuid}: {text}"))
+        .ts
+}
+
+/// A person stopped or ended the session, and the journal lost the rows that say so. The
+/// fleet record still proves it.
+#[test]
+fn a_stop_that_only_the_fleet_record_shows_keeps_the_seat_down() {
+    let (rig, _) = silent("idle-cut-stop");
+    stop_role(&rig);
+    cut_behind_the_start(&rig);
+    let stopped = last_time(&rig, &fleet(&rig), "fleet-stopped");
+    let started = last_time(&rig, &journal(&rig), "session-start");
+    assert!(stopped > started, "SETUP: the stop is the later one");
+    let record = fs::read_to_string(fleet(&rig)).expect("the fleet record");
+    for action in ["fleet-stopped", "fleet-ended"] {
+        let text = record.replace("fleet-stopped", action);
+        fs::write(fleet(&rig), text).expect("the fleet record");
+        let before = skipped(&rig);
+        let mut watch = watchdog(&rig, &rig.tool.dir, true);
+        orders_nothing(&rig, &mut watch, 6, action);
+        assert!(live(&rig).is_none(), "{action}: it stays down");
+        assert_eq!(skipped(&rig), before + 1, "{action}: it is said once");
+    }
+}
+
+/// The session is gone and its start is the last row of its journal. The watchdog starts
+/// it again.
+fn is_started_again(rig: &Rig, starts: usize, why: &str) {
+    assert!(live(rig).is_none(), "SETUP: {why}: the session is gone");
+    let mut watch = watchdog(rig, &rig.tool.dir, true);
+    orders_nothing(rig, &mut watch, 2, "ten minutes are too short");
+    result_comes(rig, &mut watch, 1, 2);
+    assert!(live(rig).is_some(), "{why}: it runs again");
+    tool_lives(rig, starts, why);
+}
+
+/// A session can crash right after its start. No row, or a record that ae cannot read,
+/// proves no stop.
+#[test]
+fn a_crash_right_after_the_start_is_repaired_without_a_proof_of_a_stop() {
+    for (tag, damaged) in [("idle-cut-crash", false), ("idle-cut-unread", true)] {
+        let (rig, _) = silent(tag);
+        rig.tmux(&["kill-session", "-t", "=orchestrator"]);
+        cut_behind_the_start(&rig);
+        let record = fs::read_to_string(fleet(&rig)).unwrap_or_default();
+        assert!(
+            !record.contains("fleet-stopped"),
+            "SETUP: no stop: {record}"
+        );
+        if damaged {
+            let _ = fs::remove_file(fleet(&rig));
+            fs::create_dir_all(fleet(&rig)).expect("a record that is no file");
+        }
+        is_started_again(&rig, 2, tag);
+    }
+}
+
+/// The stop before the last start is over, and the stop of another session is none of
+/// this one.
+#[test]
+fn an_older_or_foreign_stop_in_the_fleet_record_does_not_keep_the_seat_down() {
+    let (rig, _) = silent("idle-cut-older");
+    stop_role(&rig);
+    // The record counts in seconds.
+    std::thread::sleep(Duration::from_millis(1100));
+    let out = restart(&rig, &rig.tool.pane, "it runs again");
+    assert_eq!(out.0, Some(0), "SETUP: the second run: {}", words(&out));
+    tool_lives(&rig, 2, "the second run");
+    age_start(&rig, HOURS);
+    rig.tmux(&["kill-session", "-t", "=orchestrator"]);
+    cut_behind_the_start(&rig);
+    let stopped = last_time(&rig, &fleet(&rig), "fleet-stopped");
+    let started = last_time(&rig, &journal(&rig), "session-start");
+    assert!(stopped < started, "SETUP: the stop is the earlier one");
+    is_started_again(&rig, 3, "an older stop");
+
+    let (rig, _) = silent("idle-cut-foreign");
+    stop_role(&rig);
+    cut_behind_the_start(&rig);
+    last_time(&rig, &fleet(&rig), "fleet-stopped");
+    let record = fs::read_to_string(fleet(&rig)).expect("the fleet record");
+    let foreign = record.replace(&row(&rig, "session_id"), OTHER);
+    fs::write(fleet(&rig), foreign).expect("the fleet record");
+    is_started_again(&rig, 2, "the stop of another session");
+}
+
 /// The rows that a real failed restart of a lead leaves behind.
 #[test]
 fn a_failed_restart_of_a_lead_is_repaired() {
