@@ -116,6 +116,16 @@ pub(super) fn compact_is(rows: &[&str], paragraphs: &[String]) -> bool {
         .is_some_and(<[&str]>::is_empty)
 }
 
+/// Both trust layouts require one complete measured hint on a single row.
+pub(super) fn check_trust_hint(row: &str, hints: &[&str]) -> Result<(), String> {
+    if hints.contains(&row.trim()) {
+        Ok(())
+    } else {
+        let expected = hints.join("\" or \"");
+        Err(format!("the hint row is not \"{expected}\""))
+    }
+}
+
 /// Why the rows of `block`, heading to hint with the question at `question`,
 /// are not the compact layout as captured: the folder row or rows directly
 /// under the heading, the question directly under the folder (or, with
@@ -134,8 +144,8 @@ pub(super) fn compact_frame(
     let Some((hint, above)) = block.split_last() else {
         return Some("no block is drawn".to_owned());
     };
-    if hint.trim() != trust.hint {
-        return Some(format!("the hint row is not \"{}\"", trust.hint));
+    if let Err(why) = check_trust_hint(hint, trust.hints) {
+        return Some(why);
     }
     let odd = |ch: char| ch.is_whitespace() && ch != ' ';
     if block.iter().any(|row| row.contains(odd)) {

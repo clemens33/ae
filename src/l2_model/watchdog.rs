@@ -739,9 +739,7 @@ fn trust_block(
             (folder, None, body)
         }
     };
-    if window[hint].trim() != spec.hint {
-        return Err(format!("the hint row is not \"{}\"", spec.hint));
-    }
+    startup::check_trust_hint(window[hint], spec.hints)?;
     if window[hint + 1..].iter().filter(filled).count() > spec.trailer {
         return Err("rows are drawn below the hint".to_owned());
     }

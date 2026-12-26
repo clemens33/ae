@@ -948,7 +948,7 @@ pub(crate) enum FolderAt {
     UnderQuestion,
 }
 
-/// A folder-trust modal exactly as one version draws it. Wrapped rows of a
+/// A folder-trust modal exactly as measured. Wrapped rows of a
 /// paragraph are joined with one space, so the block reads the same at every
 /// width; a wrapped folder is no word wrap and has its own rule
 /// (`watchdog`'s `wrapped_folder`).
@@ -964,8 +964,8 @@ pub(crate) struct TrustSpec {
     pub(crate) options: &'static [&'static str],
     /// The option that trusts the folder.
     pub(crate) yes: &'static str,
-    /// The key-hint row, trimmed.
-    pub(crate) hint: &'static str,
+    /// The complete key-hint rows measured for this block, trimmed.
+    pub(crate) hints: &'static [&'static str],
     /// The most non-blank rows the modal draws below its hint.
     pub(crate) trailer: usize,
     /// The tool and version this block was measured on, as a differing block's
@@ -1272,7 +1272,7 @@ const CLAUDE_TRUST_2354: PromptSpec = PromptSpec {
         paragraphs: &["Files here can run code without asking. Learn more"],
         options: &["No, exit", "Yes, I trust this folder"],
         yes: "Yes, I trust this folder",
-        hint: "enter to confirm · esc to cancel",
+        hints: &["enter to confirm · esc to cancel"],
         trailer: 0,
         measured: "claude 2.1.354",
         // 2.1.358: two sentences on separate rows of the same run. No
@@ -1455,7 +1455,7 @@ const CLAUDE: ToolAdapter = ToolAdapter {
             ],
             options: &["No, exit", "Yes, I trust this folder"],
             yes: "Yes, I trust this folder",
-            hint: "Enter to confirm · Esc to cancel",
+            hints: &["Enter to confirm · Esc to cancel"],
             trailer: 0,
             measured: "claude 2.1.332",
             home: Some(CLAUDE_HOME_TRUST),
@@ -1550,6 +1550,7 @@ const CODEX: ToolAdapter = ToolAdapter {
     // `›` by its BOLD style, which a plain capture does not carry: the anchor
     // is the hint row as the LAST non-blank row, because a live codex always
     // draws its composer and footer below anything a transcript quotes.
+    // At the same three sizes 0.180.0 adds `⌃c quit` to the hint alone.
     // Heading to hint is 12 rows at 80 columns, 15 at 50 and 17 at 39; 20 holds
     // the block down to the widths where the folder or the second option wraps,
     // and a wrapped block is named, never answered (30 columns wraps both).
@@ -1571,7 +1572,10 @@ const CODEX: ToolAdapter = ToolAdapter {
             ],
             options: &["1. Trust and continue", "2. Back to Agent Command Center"],
             yes: "1. Trust and continue",
-            hint: "enter continue · esc back",
+            hints: &[
+                "enter continue · esc back",
+                "enter continue · esc back · ⌃c quit",
+            ],
             trailer: 0,
             measured: "codex 0.167.0",
             home: None,
@@ -1756,7 +1760,7 @@ const AGY: ToolAdapter = ToolAdapter {
             ],
             options: &["Yes, I trust this folder", "No, exit"],
             yes: "Yes, I trust this folder",
-            hint: "↑/↓ Navigate · enter Confirm",
+            hints: &["↑/↓ Navigate · enter Confirm"],
             trailer: 1,
             measured: "agy 1.2.6",
             home: None,

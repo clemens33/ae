@@ -379,7 +379,9 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
 - **agy's trust modal blocks the pane** until it is answered, and its trust list is
   exact-path. ae's context survives it (argv), and a spawn brief rides that same turn — no paste to lose.
 - **claude's and codex's folder-trust modals block an untrusted working copy** before any turn
-  lands (codex >= 0.167.0 draws "Folder access" in an untrusted git folder, trust preselected). With
+  lands. In an untrusted git folder, codex draws "Folder access" with trust preselected.
+  The last non-blank row must read `enter continue · esc back` (0.167.0) or
+  `enter continue · esc back · ⌃c quit` (0.180.0) in full. With
   `auto_trust` on (the default), ae answers each measured modal for the seat's OWN recorded folder
   (a claude folder wrapped over rows only while claude provably stands in it),
   once per tool start: inside a spawn brief or launch-turn wait, inside a FRESH launch's 15 s watch of
