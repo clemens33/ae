@@ -2217,7 +2217,7 @@ fn gone_refusal(
     let clause = stage.clause();
     BriefRefusal {
         reason: format!(
-            "brief UNCERTAIN — {seen} after delivery reached it; {clause}. A shell in that pane may hold or have run part of the brief, so do not press Enter there. Body preserved at {body_file}"
+            "brief UNCERTAIN — {seen} after delivery reached it; {clause}. A shell in that pane may hold or have run part of the brief, so do not press Enter there and do not send. Body preserved at {body_file}"
         ),
         recovery,
         blocker: None,

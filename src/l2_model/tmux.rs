@@ -1835,19 +1835,12 @@ pub fn interpret_pane_console(succeeded: bool, stdout: &str) -> Option<String> {
 /// printed without format expansion; empty when the pane carries none.
 #[must_use]
 pub fn pane_frozen_args(server: &ServerId, pane: &str) -> Vec<String> {
+    pane_option_args(server, pane, crate::theme::FROZEN_OPTION)
+}
+
+pub(crate) fn pane_option_args(server: &ServerId, pane: &str, name: &str) -> Vec<String> {
     let mut args = server_args(server);
-    args.extend(
-        [
-            "show-options",
-            "-p",
-            "-q",
-            "-v",
-            "-t",
-            pane,
-            crate::theme::FROZEN_OPTION,
-        ]
-        .map(ToOwned::to_owned),
-    );
+    args.extend(["show-options", "-p", "-q", "-v", "-t", pane, name].map(ToOwned::to_owned));
     args
 }
 

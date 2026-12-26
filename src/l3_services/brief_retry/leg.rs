@@ -447,9 +447,10 @@ fn rearm_after_prestage(
     let mut armed = taking_off.clone();
     armed.phase = Phase::Armed;
     let clause = match swap_if_unchanged(flight.dir, &armed.slot, mark.as_bytes(), Some(&armed)) {
-        Ok(true) => {
-            format!("refused before anything was pasted ({failure:?}) — it stays on record")
-        }
+        Ok(true) => format!(
+            "refused before anything was pasted ({failure:?}) — it stays on record.{}",
+            crate::deliver::AUTO_RETRY
+        ),
         Ok(false) => {
             "was replaced while its delivery was in the air — nothing was written back".to_owned()
         }

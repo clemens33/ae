@@ -1604,10 +1604,18 @@ pub fn observe_pane_console(server: &ServerId, pane: &str) -> Option<String> {
 /// removed: the value is hostile input, and its grammar judges every byte.
 #[must_use]
 pub fn observe_pane_frozen(server: &ServerId, pane: &str) -> Option<String> {
+    raw_pane_option(server, &tmux::pane_frozen_args(server, pane))
+}
+
+pub(crate) fn observe_pane_option(server: &ServerId, pane: &str, name: &str) -> Option<String> {
+    raw_pane_option(server, &tmux::pane_option_args(server, pane, name))
+}
+
+fn raw_pane_option(server: &ServerId, args: &[String]) -> Option<String> {
     if !addressable(server) {
         return None;
     }
-    let (succeeded, stdout) = run(PROGRAM, &tmux::pane_frozen_args(server, pane));
+    let (succeeded, stdout) = run(PROGRAM, args);
     succeeded.then(|| stdout.strip_suffix('\n').unwrap_or(&stdout).to_owned())
 }
 

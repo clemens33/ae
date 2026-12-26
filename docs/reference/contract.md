@@ -363,9 +363,11 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   (`deliver::Failure::Unproved`, journaled
   apart, so no later cycle submits it). A retry Enter of the same delivery accepts a chip only when the box holds the
   identical chip text proved before the first Enter. A continuation's recovery in a later cycle accepts no chip.
-  Neither delivery drains a leftover chip (`flush_staged_chip`); ordinary sends do, so a refused watchdog chip
-  in a Codex box can be submitted by a later ordinary send. Named limits: a chip's count cannot tell two payloads
-  of the same count apart; blanks at a soft wrap and at a row's end are not drawn, so they are not proved; a newline exactly where
+  Before the paste, ae sets `@ae_refused_chip` on the pane under the send lock. A failed write stops the paste.
+  Until a verified submit, an empty box, a different chip count or a proven new tool start clears the mark,
+  later deliveries leave the chip alone. Interrupts still send Escape. An ordinary send still drains unmarked
+  chips, including one drawn only after ae saw an empty box and cleared the mark. Equal counts look identical.
+  Blanks at a soft wrap and at a row's end are not drawn, so they are not proved. A newline exactly where
   the harness would wrap draws the same cells as that wrap; the
   read and the key are two tmux commands. A composer the capability row above calls unmodelled (Gemini, agy, Grok,
   OpenCode) has no grammar to prove against and keeps the plain paste and Enter until it gets one.

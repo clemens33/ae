@@ -683,7 +683,7 @@ pub fn holds_pasted(region: &str, model: InputModel, pasted: &str) -> bool {
     gather(&parse(region), model).is_some_and(|found| {
         found.boxed
             && !found.clipped
-            && (is_staged_chip(&found.text) || squeezed(&found.text) == squeezed(pasted))
+            && (chip_count(&found.text).is_some() || squeezed(&found.text) == squeezed(pasted))
     })
 }
 
@@ -694,14 +694,15 @@ pub fn holds_pasted(region: &str, model: InputModel, pasted: &str) -> bool {
 /// has a draft". A token plus ANY other text is not this shape.
 #[must_use]
 pub fn staged_paste(region: &str, model: InputModel) -> bool {
-    if region.is_empty() {
-        return false;
-    }
-    gather(&parse(region), model).is_some_and(|found| !found.clipped && is_staged_chip(&found.text))
+    staged_count(region, model).is_some()
 }
 
-/// Whether `text` is exactly one bracketed-paste chip token.
-fn is_staged_chip(text: &str) -> bool {
+pub(super) fn staged_count(region: &str, model: InputModel) -> Option<String> {
+    chip_count(&content(region, model)?)
+}
+
+/// The count actually drawn, only for a lone bracketed-paste chip.
+fn chip_count(text: &str) -> Option<String> {
     // The separator is a regular space in Muse's capture, an NBSP in claude's;
     // a braille dot beside the chip is furniture.
     let normalized: String = text
@@ -709,13 +710,10 @@ fn is_staged_chip(text: &str) -> bool {
         .chars()
         .filter(|ch| !is_braille(*ch))
         .collect();
-    let Some(inner) = trim_posix(&normalized).strip_prefix("[Pasted Content ") else {
-        return false;
-    };
-    let Some(count) = inner.strip_suffix(" chars]") else {
-        return false;
-    };
-    !count.is_empty() && count.chars().all(|ch| ch.is_ascii_digit())
+    let count = trim_posix(&normalized)
+        .strip_prefix("[Pasted Content ")?
+        .strip_suffix(" chars]")?;
+    crate::tmux::is_decimal(count).then(|| count.to_owned())
 }
 
 /// Whether a LIVE composer is drawn in `capture` — the guard that keeps a

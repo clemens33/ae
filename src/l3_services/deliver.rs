@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::harness_state::{CODEX_SERVICE_WAIT_REASON, Dictation, codex_service_wait};
 use crate::inventory::ServerId;
-use crate::tmux::{Key, Styling};
+use crate::tmux::{Key, OptionScope::Pane, Styling};
 use crate::tool::{Composed, InputModel, PasteChip, ToolKind};
 use crate::transport;
 use crate::watchdog::HumanPrompt;
@@ -820,7 +820,8 @@ fn deliver_with(
     // Safe now: cancel, then paste — all by `-t` target, never by selection.
     let _ = transport::send_key(request.server, request.pane, Key::CancelCopyMode);
     if request.shape == Shape::Interrupt
-        && let Err(failure) = escape_then_reread(request, (tool, gate), &body_file, err)?
+        && let Err(failure) =
+            escape_then_reread(request, (tool, gate, input.model), &body_file, err)?
     {
         return Ok(Err(failure));
     }
@@ -1045,7 +1046,7 @@ pub(crate) fn deliver_composed_checked(
 /// Escape fails like a paste: nothing more is typed.
 fn escape_then_reread(
     request: &Request<'_>,
-    (tool, gate): (Option<ToolKind>, VoiceGate),
+    (tool, gate, model): (Option<ToolKind>, VoiceGate, InputModel),
     body_file: &str,
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
@@ -1077,7 +1078,7 @@ fn escape_then_reread(
     if let Some(held) = prompt_refusal(request, true, &read, err)? {
         return Ok(Err(Failure::Abandoned { held }));
     }
-    Ok(Ok(()))
+    chip_gate(request, model, err)
 }
 
 /// What an unbindable caller's envelope says.
@@ -1910,19 +1911,17 @@ fn wait_for_quiet_paced_with(
             flushed = true;
             let budget = request.defer.saturating_sub(pace.waited());
             let chip = (model, budget, Stage::BeforeInput);
-            let (held, gone) = ((guard, gate), std::cell::Cell::new(None));
+            let mut gone = None;
             let alive = || {
-                gone.set(late_gone(request));
-                gone.get().is_none()
+                gone = late_gone(request);
+                gone.is_none()
             };
-            let _ = flush_staged_chip(request.server, request.pane, chip, held, alive, pace, err)?;
+            let (server, pane) = (request.server, request.pane);
+            let _ = flush_staged_chip(server, pane, chip, (guard, gate), alive, pace, err)?;
             // Only a refused pane ends the wait: no later read of this pane
             // could clear it.
-            if let Some(refusal) = gone.get() {
-                return Ok(Some(Snapshot {
-                    gone: Some(refusal),
-                    ..snapshot
-                }));
+            if gone.is_some() {
+                return Ok(Some(Snapshot { gone, ..snapshot }));
             }
         }
         let waited = pace.waited();
@@ -2153,6 +2152,16 @@ pub(crate) fn target_lock(
     target_lock_within(request, LOCK_WAIT, err)
 }
 
+pub(crate) const AUTO_RETRY: &str = " ae will retry it by itself. Do not send it again.";
+
+fn retry_advice(request: &Request<'_>, failure: &Failure) -> &'static str {
+    match request.shape {
+        Shape::Launch | Shape::Context => "", // The owner knows whether it armed a retry.
+        Shape::Send if crate::send::retryable(request.action, failure) => AUTO_RETRY,
+        _ => " Re-send.",
+    }
+}
+
 /// [`target_lock`], waiting at most `wait`.
 fn target_lock_within(
     request: &Request<'_>,
@@ -2163,13 +2172,74 @@ fn target_lock_within(
     if held.is_none() {
         writeln!(
             err,
-            "ae: {} to {} ABANDONED — another delivery held the target lock for {}s. Re-send.",
+            "ae: {} to {} ABANDONED — another delivery held the target lock for {}s.{}",
             request.action,
             request.logged_target,
-            wait.as_secs()
+            wait.as_secs(),
+            retry_advice(request, &Failure::Lock)
         )?;
     }
     Ok(held)
+}
+
+/// Under the send lock: observed chip count and tool start. A dash proves no change.
+const CHIP: &str = "@ae_refused_chip";
+
+fn chip_start(request: &Request<'_>) -> Option<String> {
+    let slot = request.pane_slot;
+    let meta = crate::meta::Meta::read(&target_meta_dir(request)).ok()?;
+    let crate::meta::Rows::Valid(tool) = meta.launch_baseline(slot) else {
+        return None;
+    };
+    let launch = meta.launch_id(slot)?;
+    (tool.start.rsplit_once(':')?.0 == format!("{slot}:{launch}")).then_some(tool.start)
+}
+
+fn chip_gate(
+    request: &Request<'_>,
+    model: InputModel,
+    err: &mut impl Write,
+) -> io::Result<Result<(), Failure>> {
+    let (server, pane) = (request.server, request.pane);
+    let mark = transport::observe_pane_option(server, pane, CHIP);
+    if mark.as_deref() == Some("") {
+        return Ok(Ok(()));
+    }
+    let screen = transport::capture_screen(server, pane, Styling::Escapes).unwrap_or_default();
+    let occupancy = region::occupancy(&screen, model);
+    let fields = mark.as_deref().and_then(|s| s.split_once('|'));
+    let changed = fields.is_some_and(|(count, start)| {
+        (start != "-" && chip_start(request).is_some_and(|now| now != start))
+            || (crate::tmux::is_decimal(count)
+                && region::staged_count(&screen, model).is_some_and(|now| now != count))
+    });
+    let clear = changed || occupancy == Occupancy::Idle;
+    if clear && transport::clear_option(server, Pane, pane, CHIP) {
+        return Ok(Ok(()));
+    }
+    if request.shape == Shape::Interrupt {
+        writeln!(err, "ae: Escape sent.")?;
+    }
+    let held = DeferHeld::of(occupancy, false).unwrap_or(DeferHeld::ComposerUnreadable);
+    let failure = Failure::Abandoned { held };
+    let next = retry_advice(request, &failure);
+    writeln!(
+        err,
+        "ae: Nothing was pasted. Pane {pane} may still hold a [Pasted Content] chip ae refused. Look at the pane, clear the box or press Enter there.{next}"
+    )?;
+    Ok(Err(failure))
+}
+
+/// A failed update leaves the original hold, with no count to prove a change.
+fn finish_chip(request: &Request<'_>, model: InputModel, start: &str, submitted: bool) {
+    let (server, pane) = (request.server, request.pane);
+    if submitted {
+        let _ = transport::clear_option(server, Pane, pane, CHIP);
+    } else if let Some(count) = transport::capture_screen(server, pane, Styling::Escapes)
+        .and_then(|frame| region::staged_count(&frame, model))
+    {
+        let _ = transport::publish_option(server, Pane, pane, CHIP, &format!("{count}|{start}"));
+    }
 }
 
 /// Is the composer holding NOTHING but a staged paste chip ae can own?
@@ -2577,6 +2647,11 @@ fn quiet_or_abandoned(
     body_file: &str,
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
+    if request.shape != Shape::Interrupt
+        && let Err(failure) = chip_gate(request, model, err)?
+    {
+        return Ok(Err(failure));
+    }
     if !matches!(request.shape, Shape::Send | Shape::Context) {
         return Ok(Ok(()));
     }
@@ -2597,17 +2672,19 @@ fn quiet_or_abandoned(
                 return Ok(Err(Failure::Abandoned { held }));
             }
         }
+        let failure = Failure::Abandoned {
+            held: snapshot.held,
+        };
         writeln!(
             err,
-            "ae: {} to {} ABANDONED — {}; not clear within {}s (AE_SEND_DEFER_SEC overrides). Re-send.",
+            "ae: {} to {} ABANDONED — {}; not clear within {}s (AE_SEND_DEFER_SEC overrides).{}",
             request.action,
             request.logged_target,
-            snapshot.clone().evidence(),
-            request.defer.as_secs()
+            snapshot.evidence(),
+            request.defer.as_secs(),
+            retry_advice(request, &failure)
         )?;
-        return Ok(Err(Failure::Abandoned {
-            held: snapshot.held,
-        }));
+        return Ok(Err(failure));
     }
     if !address_check(guard, err)? {
         return Ok(Err(refused(body_file, Stage::BeforeInput)));
@@ -2943,13 +3020,13 @@ fn submit(
         notice::Mode::Direct => framed,
         notice::Mode::Notice(pointer) => pointer.as_str(),
     };
-    let model = input.model;
-    let diagnostic = input.diagnostic;
-    let server = request.server;
-    let pane = request.pane;
+    let (model, diagnostic) = (input.model, input.diagnostic);
+    let (server, pane) = (request.server, request.pane);
+    let proves = model.is_modelled() && proves_payload(request);
+    let start = proves.then(|| chip_start(request).unwrap_or_else(|| "-".to_owned()));
     if let Err(failure) = staged(
         request,
-        (payload, diagnostic),
+        (payload, diagnostic, start.as_deref()),
         (gate, late_draft_composer(request.shape, model), input.turn),
         (guard, policy),
         body_file,
@@ -2957,7 +3034,11 @@ fn submit(
     )? {
         return Ok(Err(failure));
     }
-    let proves = model.is_modelled() && proves_payload(request);
+    let unconfirmed = |notice| Failure::Unconfirmed {
+        body_file: body_file.to_owned(),
+        framed: framed.to_owned(),
+        notice,
+    };
     // A proved delivery's pointer is its payload: [`press_staged`] reads it.
     if let (notice::Mode::Notice(pointer), false) = (mode, proves) {
         let budget = notice_budget(request.defer);
@@ -2974,14 +3055,10 @@ fn submit(
                 err,
                 "ae: notice UNCONFIRMED to pane {pane} ({diagnostic}) — recovery body preserved at {body_file}. {advice}"
             )?;
-            return Ok(Err(Failure::Unconfirmed {
-                body_file: body_file.to_owned(),
-                framed: framed.to_owned(),
-                notice: true,
-            }));
+            return Ok(Err(unconfirmed(true)));
         }
     }
-    match press_staged(
+    let mut result = press_staged(
         request,
         input,
         proves.then_some(payload),
@@ -2989,56 +3066,47 @@ fn submit(
         (guard, gate),
         policy,
         err,
-    )? {
-        Ok(SubmitState::Submitted) => return Ok(Ok(DeliveryVerification::Verified)),
-        Ok(SubmitState::Unknown(reason)) => {
-            return Ok(Ok(DeliveryVerification::Unverifiable(reason)));
-        }
-        Ok(SubmitState::StillStaged) => {}
-        Err(failure) => return Ok(Err(failure)),
-    }
-    // The box took the paste. If it still holds exactly an ae-staged chip, the
-    // harness refused the TURN (Muse's "turn-submit backlog full"): the same
-    // bounded retry the quiet gate uses, so a spawn's brief lands without an
-    // interrupt. A queued attempt presses no second Enter.
-    if !policy.queued && !proves && staged_chip_present(server, pane, model) {
+    )?;
+    if let Some(start) = start {
+        let submitted = matches!(result, Ok(SubmitState::Submitted));
+        finish_chip(request, model, &start, submitted);
+    } else if !policy.queued
+        && matches!(result, Ok(SubmitState::StillStaged))
+        && staged_chip_present(server, pane, model)
+    {
+        // An ordinary paste whose turn the tool refused gets the quiet gate's one drain.
         let chip = (model, request.defer, Stage::Entered);
         let clock = &mut WallClock(Instant::now());
-        let dead = std::cell::Cell::new(None);
+        let mut dead = None;
         let alive = || {
-            dead.set(late_gone(request));
-            dead.get().is_none()
+            dead = late_gone(request);
+            dead.is_none()
         };
-        match flush_staged_chip(server, pane, chip, (guard, gate), alive, clock, err)? {
-            Some(SubmitState::Submitted) => return Ok(Ok(DeliveryVerification::Verified)),
-            Some(SubmitState::Unknown(reason)) => {
-                return Ok(Ok(DeliveryVerification::Unverifiable(reason)));
-            }
-            _ if guard.is_some_and(crate::tracked::AddressGuard::refused) => {
-                return Ok(Err(refused(body_file, Stage::Entered)));
-            }
-            Some(SubmitState::StillStaged) | None => {}
+        let flushed = flush_staged_chip(server, pane, chip, (guard, gate), alive, clock, err)?;
+        if guard.is_some_and(crate::tracked::AddressGuard::refused) {
+            return Ok(Err(refused(body_file, Stage::Entered)));
         }
-        if let Some(refusal) = dead.get() {
+        if let Some(refusal) = dead {
             return Ok(Err(gone(request, refusal, Stage::Entered, body_file, err)?));
         }
+        result = Ok(flushed.unwrap_or(SubmitState::StillStaged));
     }
-    if matches!(request.shape, Shape::Send | Shape::Context | Shape::Launch) {
-        writeln!(
-            err,
-            "ae: submit UNCONFIRMED to pane {pane} ({diagnostic}) — message may not have sent."
-        )?;
-    } else {
-        writeln!(
-            err,
-            "ae: submit UNCONFIRMED to pane {pane} ({diagnostic}) — message may not have sent. Re-send."
-        )?;
-    }
-    Ok(Err(Failure::Unconfirmed {
-        body_file: body_file.to_owned(),
-        framed: framed.to_owned(),
-        notice: false,
-    }))
+    Ok(match result {
+        Ok(SubmitState::Submitted) => Ok(DeliveryVerification::Verified),
+        Ok(SubmitState::Unknown(reason)) => Ok(DeliveryVerification::Unverifiable(reason)),
+        Err(failure) => Err(failure),
+        Ok(SubmitState::StillStaged) => {
+            let next = match request.shape {
+                Shape::Interrupt => " Re-send.",
+                _ => "",
+            };
+            writeln!(
+                err,
+                "ae: submit UNCONFIRMED to pane {pane} ({diagnostic}) — message may not have sent.{next}"
+            )?;
+            Err(unconfirmed(false))
+        }
+    })
 }
 
 /// [`submit`]'s Enters: what the composer read after them, or the failure its
@@ -3147,6 +3215,7 @@ fn press_staged(
 
 /// What the last read before a paste refused it with.
 enum LastRead {
+    Unmarked,
     /// The pane's liveness.
     Gone(LivenessRefusal),
     /// A queued delivery's address re-proof.
@@ -3161,13 +3230,13 @@ enum LastRead {
 /// nothing.
 fn staged(
     request: &Request<'_>,
-    (payload, diagnostic): (&str, &str),
+    (payload, diagnostic, start): (&str, &str, Option<&str>),
     (gate, model, turn): (VoiceGate, InputModel, Option<ToolKind>),
     (guard, policy): (Option<&crate::tracked::AddressGuard<'_>>, Policy),
     body_file: &str,
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
-    let pane = request.pane;
+    let (server, pane) = (request.server, request.pane);
     let buffer = buffer_name(pane);
     let paste = || Failure::Paste {
         body_file: body_file.to_owned(),
@@ -3182,11 +3251,16 @@ fn staged(
         return Ok(Err(paste()));
     }
     let held = match stage_into_empty(
-        request.server,
+        server,
         (&buffer, payload.as_bytes()),
         pane,
         (gate, model, turn),
         || {
+            if let Some(start) = start
+                && !transport::publish_option(server, Pane, pane, CHIP, &format!("-|{start}"))
+            {
+                return Some(LastRead::Unmarked);
+            }
             if let Some(refusal) = late_gone(request) {
                 return Some(LastRead::Gone(refusal));
             }
@@ -3201,15 +3275,19 @@ fn staged(
         },
     ) {
         Ok(()) => return Ok(Ok(())),
-        // Nothing of this body reached the pane, so it is the dead-pane or the
-        // unproven refusal, as at the earlier checks.
-        Err(NotStaged::Gone(LastRead::Gone(refusal))) => {
-            return Ok(Err(not_staged(request, refusal, body_file, err)?));
-        }
-        Err(NotStaged::Gone(LastRead::Refused)) => {
+        Err(NotStaged::Gone(reason)) => {
+            // These refusals precede paste-buffer. Its own failure must keep the mark.
+            if start.is_some() {
+                let _ = transport::clear_option(server, Pane, pane, CHIP);
+            }
+            match reason {
+                LastRead::Gone(why) => return Ok(Err(not_staged(request, why, body_file, err)?)),
+                LastRead::Unmarked => writeln!(err, "ae: cannot mark pane {pane}. No paste.")?,
+                LastRead::Refused => {}
+                LastRead::Unwritten(why) => return Err(why),
+            }
             return Ok(Err(refused(body_file, Stage::BeforeInput)));
         }
-        Err(NotStaged::Gone(LastRead::Unwritten(why))) => return Err(why),
         Err(NotStaged::Failure(StageFailure::Held(voice))) => DeferHeld::of_voice(voice),
         Err(NotStaged::Failure(StageFailure::Occupied(held))) => held,
         Err(NotStaged::Failure(StageFailure::Load)) => {
@@ -3233,14 +3311,16 @@ fn staged(
             return Ok(Err(paste()));
         }
     };
+    let failure = Failure::Abandoned { held };
     writeln!(
         err,
-        "ae: {} to {} ABANDONED — {}; nothing was pasted. Body preserved at {body_file}. Re-send.",
+        "ae: {} to {} ABANDONED — {}; nothing was pasted. Body preserved at {body_file}.{}",
         request.action,
         request.logged_target,
-        held.describe()
+        held.describe(),
+        retry_advice(request, &failure)
     )?;
-    Ok(Err(Failure::Abandoned { held }))
+    Ok(Err(failure))
 }
 
 /// The settle an input model takes between the paste and the Enter.
@@ -3508,6 +3588,11 @@ pub fn deliver_guarded(
     let Some(send_lock) = lock_target(request.dir, request.pane, LOCK_WAIT) else {
         return Ok(Outcome::Skipped(Leg::TargetLocked));
     };
+    if let Err(Failure::Abandoned { held }) =
+        chip_gate(&view, request.model, &mut io::sink()).map_err(|_| EnterFailed)?
+    {
+        return Ok(Outcome::Skipped(Leg::Busy { held }));
+    }
     // (1c) The full busy/human-input deferral — the `wait_for_quiet` owner,
     // OUTSIDE the lifecycle lock.
     if let Some(snapshot) =

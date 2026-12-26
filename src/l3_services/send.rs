@@ -731,14 +731,19 @@ pub fn report(
     Ok(0)
 }
 
-fn retryable_delivery(delivery: &Result<deliver::Delivered, deliver::Failure>) -> bool {
-    matches!(
-        delivery,
-        Err(deliver::Failure::DeadPane
-            | deliver::Failure::Obscured
-            | deliver::Failure::Lock
-            | deliver::Failure::Abandoned { .. },)
-    )
+/// The same watchdog rule decides both the marker and the refusal advice.
+pub(crate) fn retryable(action: &str, failure: &deliver::Failure) -> bool {
+    use crate::watchdog::{AUTO_RESEAT_NOTICE_ACTION, DESK_TICK_ACTION, SWEEP_NUDGE_ACTION};
+    use deliver::Failure::{Abandoned, DeadPane, Lock, Obscured};
+    match action {
+        "quota-advisory" | "quota-checkpoint" | "dead-notice" => {
+            matches!(failure, DeadPane | Obscured | Lock | Abandoned { .. })
+        }
+        AUTO_RESEAT_NOTICE_ACTION | SWEEP_NUDGE_ACTION | DESK_TICK_ACTION => {
+            matches!(failure, Abandoned { .. }) || pre_paste_reason(failure).is_some()
+        }
+        _ => false,
+    }
 }
 
 /// The marker the watchdog's retries key on.
@@ -754,31 +759,18 @@ fn write_retryable_marker(
     delivery: &Result<deliver::Delivered, deliver::Failure>,
     out: &mut impl Write,
 ) -> io::Result<()> {
-    let retryable = match action {
-        "quota-advisory" | "quota-checkpoint" | "dead-notice" => retryable_delivery(delivery),
-        crate::watchdog::AUTO_RESEAT_NOTICE_ACTION
-        | crate::watchdog::SWEEP_NUDGE_ACTION
-        | crate::watchdog::DESK_TICK_ACTION => delivery.as_ref().is_err_and(|failure| {
-            matches!(failure, deliver::Failure::Abandoned { .. })
-                || pre_paste_reason(failure).is_some()
-        }),
-        _ => false,
+    use crate::watchdog::{LIMIT_PROBE_ACTION, SWEEP_NUDGE_ACTION};
+    use deliver::Failure::{Unconfirmed, Unproved};
+    let Err(failure) = delivery else {
+        return Ok(());
     };
-    if retryable {
+    if retryable(action, failure) {
         writeln!(out, "{RETRYABLE_MARKER}")?;
     }
-    let staged = match delivery {
-        Err(deliver::Failure::Unproved { .. }) => true,
-        Err(deliver::Failure::Unconfirmed { notice, .. }) => {
-            !notice
-                && matches!(
-                    action,
-                    crate::watchdog::SWEEP_NUDGE_ACTION | crate::watchdog::LIMIT_PROBE_ACTION
-                )
-        }
-        _ => false,
-    };
-    if staged {
+    if matches!(failure, Unproved { .. })
+        || matches!(failure, Unconfirmed { notice: false, .. })
+            && matches!(action, SWEEP_NUDGE_ACTION | LIMIT_PROBE_ACTION)
+    {
         writeln!(out, "{STAGED_MARKER}")?;
     }
     Ok(())
