@@ -1336,19 +1336,25 @@ fn a_look_without_work_starts_the_three_hours_again() {
 
 /// No automatic step stops work that goes on, however long it lasts, whether the seat
 /// lived since its start and whether it took the question. A lead hears of it after
-/// three hours, and again once in three hours.
+/// three hours, and again once in three hours. The question comes as for any other seat:
+/// 165 minutes after the start, or half an hour after the owner asked.
 #[test]
 fn work_that_goes_on_is_never_stopped_and_a_lead_is_told_every_three_hours() {
     for work in works() {
         for (lived, delivers) in [(true, true), (true, false), (false, true), (false, false)] {
             let case = format!("{work:?}, lived {lived}, delivers {delivers}");
             let mut world = World::new();
-            if lived {
-                world.life();
-            }
             world.delivers = delivers;
             world.begins(work.as_ref());
-            let steps = world.steps(760);
+            if lived {
+                world.life();
+                world.quiet(1);
+                world.owner_asks();
+                world.due_at(31, Step::Question, Cause::Silent);
+            } else {
+                world.due_at(165, Step::Question, Cause::Silent);
+            }
+            let steps = world.steps(760 - world.minute);
             let mut told = Vec::new();
             for (minute, step) in steps {
                 match step {
@@ -1776,7 +1782,6 @@ const IDLE: Seen<'static> = ["-", "idle", "900"];
 fn leg(rig: &Rig, step: Step, cause: Cause) -> OwnedChild {
     let seen = match (step, cause) {
         (Step::Question, _) => NOTHING,
-        (Step::Alert, _) => ["-", "-", "10800"],
         (_, Cause::Absent) => ["-", "absent", "0"],
         (_, Cause::Silent) => IDLE,
         (_, Cause::Blocked | Cause::Dead) => ["-", cause.word(), "900"],
@@ -2265,7 +2270,12 @@ fn a_dead_tool_is_restarted() {
 /// `frame` with a reset in five days in place of `named`, so that no passed reset
 /// time can decide a test.
 fn resets_later(frame: &str, named: &str) -> String {
-    let reset = Timestamp::from_epoch(Timestamp::now().epoch() + 5 * 86_400).to_string();
+    resets_in(5, frame, named)
+}
+
+/// The same with a reset in `days`.
+fn resets_in(days: i64, frame: &str, named: &str) -> String {
+    let reset = Timestamp::from_epoch(Timestamp::now().epoch() + days * 86_400).to_string();
     let month: usize = reset[5..7].parse().expect("a month");
     let months = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -2357,8 +2367,8 @@ fn takes_limited(rig: &Rig) -> Out {
 }
 
 /// The question cannot reach a seat at its usage limit. All watchdogs together write
-/// that down once for the limit, whether ae can read its reset or not, and ask again
-/// when the limit is over.
+/// that down once for the limit, whether ae can read its reset or not. A limit with
+/// another reset is another one, and ae asks again when the limit is over.
 #[test]
 fn a_standing_limit_costs_one_question_and_one_result() {
     for (tag, frame) in [
@@ -2379,9 +2389,17 @@ fn a_standing_limit_costs_one_question_and_one_result() {
         orders_nothing(&rig, &mut watch, 3, "the limit still stands");
         assert_eq!(written(), [1, 1], "{tag}: one pair for all watchdogs");
 
+        // The next limit follows directly. The seat was never free in between.
+        let next = resets_in(9, LIMIT, "Dec 23");
+        draws(&rig, &next, "(shift+tab to cycle)");
+        watch.stepper.step();
+        wait_for("the rows of the next limit", || written() == [2, 2]);
+        orders_nothing(&rig, &mut watch, 3, "the next limit stands");
+        assert_eq!(written(), [2, 2], "{tag}: one pair for the next limit");
+
         draws(&rig, &limit_of_long_ago(), "(shift+tab to cycle)");
         watch.stepper.step();
-        wait_for("the question after the limit", || written() == [2, 2]);
+        wait_for("the question after the limit", || written() == [3, 3]);
         let told = rows(&rig, QUESTION_RESULT_ACTION).pop().expect("a result");
         assert_eq!(told.outcome.as_deref(), Some(DELIVERED), "{tag}: {told:?}");
     }
@@ -3031,17 +3049,101 @@ fn a_lead_was_told(rig: &Rig) {
     assert_eq!(told[0].reference, results[0].reference, "of this alert");
     assert_eq!(results[0].outcome.as_deref(), Some(DELIVERED));
     assert_eq!(typed_to_the_lead(rig), 1, "{}", rig.tool.submitted());
-    let text = rig.tool.submitted().to_lowercase();
-    for part in ["orchestrator", "3 hours", "window"] {
-        assert!(text.contains(part), "{part}: {text}");
+    let text = rig.tool.submitted();
+    let (before, _) = text.split_once(INTERRUPT).expect("the command");
+    let before = before
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    // Why the lead gets it, and what it does first.
+    for part in [
+        "orchestrator",
+        "running work for 3 hours without an entry of its own",
+        "look at its window",
+    ] {
+        assert!(before.contains(part), "{part}: {text}");
     }
+    // The command ends a turn, so its own sentence says when it is allowed.
+    let condition = before.rsplit(['.', ';']).next().unwrap_or_default();
+    assert!(
+        condition.trim_start().starts_with("if ") && condition.contains("no progress"),
+        "only without progress: {text}"
+    );
     assert_eq!(own_orders(rig), 0, "nothing was stopped");
 }
 
-/// How often the lead of the watching session got the command that ends the turn.
+/// The command that ends the running turn.
+const INTERRUPT: &str = "ae orchestrator --restart --reason '<why>' --interrupt";
+
+/// How often the lead of the watching session got that command.
 fn typed_to_the_lead(rig: &Rig) -> usize {
-    let command = "ae orchestrator --restart --reason '<why>' --interrupt";
-    rig.tool.submitted().matches(command).count()
+    rig.tool.submitted().matches(INTERRUPT).count()
+}
+
+/// A second watching session with a live lead of its own.
+struct OtherSession {
+    dir: PathBuf,
+    /// What its lead got.
+    received: PathBuf,
+}
+
+impl OtherSession {
+    fn new(rig: &Rig) -> Self {
+        const NAME: &str = "second";
+        const ID: &str = "0199c0de-dddd-4890-abcd-ef0123456789";
+        let received = rig.root.join("received-second");
+        let line = format!(
+            "exec perl {} {} {} 400 codex 0",
+            rig.root.join("faketui.pl").display(),
+            received.display(),
+            rig.root.join("enters-second").display()
+        );
+        let pane = rig.tmux(&[
+            "new-session",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-x",
+            "400",
+            "-y",
+            "40",
+            "-s",
+            NAME,
+            &line,
+        ]);
+        let pane = pane.trim();
+        for (option, value) in [("@ae_slot", "main"), ("@ae_agent", "lead")] {
+            rig.tmux(&["set-option", "-p", "-t", pane, option, value]);
+        }
+        for (option, value) in [("@ae_session_uuid", ID), ("@ae_main_pane", pane)] {
+            rig.tmux(&["set-option", "-t", NAME, option, value]);
+        }
+        wait_for("the box of the second lead", || {
+            rig.tmux(&["capture-pane", "-p", "-t", pane])
+                .contains("fake-model")
+        });
+        let dir = rig.root.join("sessions").join(NAME);
+        fs::create_dir_all(&dir).expect("a second session");
+        fs::copy(rig.tool.dir.join("meta"), dir.join("meta")).expect("its meta");
+        for (key, value) in [
+            ("session", NAME),
+            ("session_id", ID),
+            ("launch_id.main", "tok-second"),
+            ("main_pane", pane),
+        ] {
+            ae::meta::rewrite(&dir, key, Some(value)).expect("its own identity");
+        }
+        fs::write(dir.join("events.jsonl"), "").expect("its journal");
+        Self { dir, received }
+    }
+
+    /// How often its lead got the command.
+    fn typed(&self) -> usize {
+        let text = fs::read_to_string(&self.received).unwrap_or_default();
+        text.matches(INTERRUPT).count()
+    }
 }
 
 /// The seat is silent for three hours already, but this watchdog has only begun to
@@ -3095,54 +3197,66 @@ fn a_still_turn_without_a_counter_is_never_stopped() {
 
 /// The leg of an alert against the seat that `rig` shows.
 fn alerts(rig: &Rig) -> OwnedChild {
-    leg(rig, Step::Alert, Cause::Silent)
+    alerts_from(rig, &rig.tool.dir)
+}
+
+/// The same from the watchdog of the session at `watching`.
+fn alerts_from(rig: &Rig, watching: &Path) -> OwnedChild {
+    let (basis, start) = (basis(rig), start_of(rig));
+    let tail = ["alert", "silent", &basis, &start, "-", "-", "10800"];
+    leg_of(rig, watching, tail)
 }
 
 /// The message is reserved before it is typed. While the first delivery is under way,
-/// and after its leg died behind the typed message, no other watchdog sends another.
+/// and after its leg died behind the typed message, the watchdog of another session
+/// sends none to its own lead.
 #[test]
 fn an_alert_in_flight_is_not_sent_a_second_time() {
     let (rig, _) = unanswered("idle-alert-flight");
     has_a_lead(&rig);
+    let other = OtherSession::new(&rig);
     turn_goes_on(&rig, 60);
     let held = shim(&rig).join("held-enter");
-    for dies in [false, true] {
-        let (rows_before, typed) = (rows(&rig, ALERT_ACTION).len(), typed_to_the_lead(&rig));
+    let written = || [ALERT_ACTION, ALERT_RESULT_ACTION].map(|action| rows(&rig, action).len());
+    for (round, dies) in [(1, false), (2, true)] {
         arm(&rig, "hold-enter");
         let first = alerts(&rig);
         wait_for("the first delivery", || held.exists());
-        let results = rows(&rig, ALERT_RESULT_ACTION).len();
-        assert_eq!(rows(&rig, ALERT_ACTION).len(), rows_before + 1);
+        assert_eq!(written(), [round, round - 1], "reserved before the end");
         // The turn goes on, as it does between any two looks.
-        turn_goes_on(&rig, 61 + u64::from(dies));
-        ends(alerts(&rig));
-        assert_eq!(rows(&rig, ALERT_ACTION).len(), rows_before + 1, "in flight");
+        turn_goes_on(&rig, if dies { 62 } else { 61 });
+        ends(alerts_from(&rig, &other.dir));
+        assert_eq!(written(), [round, round - 1], "one is in flight");
+        assert_eq!(other.typed(), 0, "the other lead, in flight");
         if dies {
             drop(first);
             fs::remove_file(&held).expect("the leg is gone");
-            ends(alerts(&rig));
-            assert_eq!(rows(&rig, ALERT_RESULT_ACTION).len(), results, "no result");
         } else {
             fs::remove_file(&held).expect("release the first leg");
             let out = ends(first);
-            assert_eq!(
-                rows(&rig, ALERT_RESULT_ACTION).len(),
-                results + 1,
-                "{}",
-                words(&out)
-            );
+            assert_eq!(written(), [1, 1], "its result: {}", words(&out));
         }
-        assert_eq!(rows(&rig, ALERT_ACTION).len(), rows_before + 1, "one alert");
-        assert_eq!(typed_to_the_lead(&rig), typed + 1, "one message");
+        ends(alerts_from(&rig, &other.dir));
+        assert_eq!(
+            written(),
+            [round, 1],
+            "one alert, and no result of a dead leg"
+        );
+        assert_eq!(typed_to_the_lead(&rig), round, "one message");
+        assert_eq!(other.typed(), 0, "the other lead, dies {dies}");
         // Three hours later the next one is allowed, with or without a result.
         age_files(&rig, HOURS);
     }
-    ends(alerts(&rig));
+    let out = ends(alerts_from(&rig, &other.dir));
+    assert_eq!(written(), [3, 2], "after a lost result: {}", words(&out));
+    let result = rows(&rig, ALERT_RESULT_ACTION).pop().expect("the last one");
+    assert_eq!(result.outcome.as_deref(), Some(DELIVERED), "{result:?}");
     assert_eq!(
         typed_to_the_lead(&rig),
-        3,
-        "three hours after a lost result"
+        2,
+        "the first lead got no other one"
     );
+    wait_for("the lead of the session that looked", || other.typed() == 1);
     assert_eq!(own_orders(&rig), 0, "nothing was stopped");
 }
 
