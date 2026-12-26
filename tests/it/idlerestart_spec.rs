@@ -107,6 +107,16 @@ fn event(minute: i64, actor: &str, action: &str, more: &str) -> Event {
     Event::parse_line(&line).expect("a readable row")
 }
 
+/// What a question meets at the tool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reception {
+    Delivered,
+    /// Refused, and the result says what the pane showed.
+    Refused,
+    /// Refused, and the result gives no reason.
+    RefusedWithoutReason,
+}
+
 /// The orchestrator as one watchdog sees it, a minute at a time.
 struct World {
     rows: Vec<Event>,
@@ -123,10 +133,7 @@ struct World {
     changing: bool,
     /// The newest question or order.
     basis: String,
-    /// The tool accepts a question.
-    delivers: bool,
-    /// A refusal of the question says what the pane showed.
-    explains: bool,
+    question: Reception,
     /// The main seat of the watching session accepts an alert.
     lead_takes: bool,
     /// The conversation that a restart resumes.
@@ -147,8 +154,7 @@ impl World {
             pane: Some(Pane::Idle),
             changing: false,
             basis: "-".to_owned(),
-            delivers: true,
-            explains: true,
+            question: Reception::Delivered,
             lead_takes: true,
             conversation: "old".to_owned(),
             watch: Watch::default(),
@@ -358,12 +364,12 @@ impl World {
                 &format!(r#","target":"orchestrator","ref":"{reference}"{limit}"#),
             );
             // A refusal names what kept the question out.
-            let outcome = if self.delivers {
-                format!(r#""{DELIVERED}""#)
-            } else if self.explains {
-                format!(r#""{REFUSED}","reason":"{}""#, self.obstacle())
-            } else {
-                format!(r#""{REFUSED}""#)
+            let outcome = match self.question {
+                Reception::Delivered => format!(r#""{DELIVERED}""#),
+                Reception::Refused => {
+                    format!(r#""{REFUSED}","reason":"{}""#, self.obstacle())
+                }
+                Reception::RefusedWithoutReason => format!(r#""{REFUSED}""#),
             };
             self.add(
                 ACTOR,
@@ -387,7 +393,7 @@ impl World {
             self.started(ACTOR, &reference);
         }
         // How soon a refused question is tried again is free.
-        if self.delivers || step != Step::Question {
+        if self.question == Reception::Delivered || step != Step::Question {
             self.sees_nothing_due();
         }
     }
@@ -751,7 +757,7 @@ fn a_frozen_turn_is_no_hanging_start_of_its_conversation() {
 #[test]
 fn a_seat_that_can_be_reached_again_is_asked_before_a_restart() {
     let mut world = World::shows(Pane::Draft);
-    world.delivers = false;
+    world.question = Reception::Refused;
     world.life();
     world.quiet(1);
     world.owner_asks();
@@ -762,7 +768,7 @@ fn a_seat_that_can_be_reached_again_is_asked_before_a_restart() {
         world.carry_out(step, cause);
     }
     world.pane = Some(Pane::Idle);
-    world.delivers = true;
+    world.question = Reception::Delivered;
     let found = world.next(60);
     let Some((minute, Step::Question, cause)) = found else {
         panic!("the idle seat is asked first: {found:?}");
@@ -811,7 +817,7 @@ fn a_conversation_is_kept_when_only_one_of_its_starts_hung() {
 fn a_refused_question_starts_no_grace_and_ends_after_three_watched_hours() {
     for pane in [Pane::Draft, Pane::Blocked] {
         let mut world = World::shows(pane.clone());
-        world.delivers = false;
+        world.question = Reception::Refused;
         world.life();
         world.quiet(1);
         world.owner_asks();
@@ -859,17 +865,17 @@ fn a_refused_question_starts_no_grace_and_ends_after_three_watched_hours() {
 
     // A limit that still stands is no reason to restart, however long it lasts.
     let mut world = World::shows(Pane::Limit(Some(at(1000))));
-    world.delivers = false;
+    world.question = Reception::Refused;
     world.life();
     assert!(world.restarts(900).is_empty(), "the limit still stands");
 
     // The person sent the text, and the next question arrives.
     let mut world = World::shows(Pane::Draft);
-    world.delivers = false;
+    world.question = Reception::Refused;
     world.quiet(1);
     world.owner_asks();
     world.due_at(31, Step::Question, Cause::Silent);
-    world.delivers = true;
+    world.question = Reception::Delivered;
     world.pane = Some(Pane::Idle);
     let found = world.next(60);
     let Some((minute, Step::Question, cause)) = found else {
@@ -885,8 +891,7 @@ fn a_refused_question_starts_no_grace_and_ends_after_three_watched_hours() {
 fn a_refusal_without_a_reason_restarts_only_a_seat_that_is_not_idle() {
     for (pane, restarts) in [(Pane::Draft, true), (Pane::Idle, false)] {
         let mut world = World::shows(pane.clone());
-        world.delivers = false;
-        world.explains = false;
+        world.question = Reception::RefusedWithoutReason;
         world.life();
         let steps = world.steps(200);
         let asked = steps.iter().filter(|(_, step)| *step == Step::Question);
@@ -910,7 +915,7 @@ fn a_refusal_without_a_reason_restarts_only_a_seat_that_is_not_idle() {
 fn a_limit_that_returns_after_a_draft_does_not_hold_the_restart_for_ever() {
     let limit = Pane::Limit(Some(at(150)));
     let mut world = World::shows(limit.clone());
-    world.delivers = false;
+    world.question = Reception::Refused;
     world.life();
     world.quiet(1);
     world.owner_asks();
@@ -1386,10 +1391,15 @@ fn a_look_without_work_starts_the_three_hours_again() {
 #[test]
 fn work_that_goes_on_is_never_stopped_and_a_lead_is_told_every_three_hours() {
     for work in works() {
-        for (lived, delivers) in [(true, true), (true, false), (false, true), (false, false)] {
-            let case = format!("{work:?}, lived {lived}, delivers {delivers}");
+        for (lived, question) in [
+            (true, Reception::Delivered),
+            (true, Reception::Refused),
+            (false, Reception::Delivered),
+            (false, Reception::Refused),
+        ] {
+            let case = format!("{work:?}, lived {lived}, question {question:?}");
             let mut world = World::new();
-            world.delivers = delivers;
+            world.question = question;
             world.begins(work.as_ref());
             if lived {
                 world.life();
