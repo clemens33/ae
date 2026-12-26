@@ -111,6 +111,7 @@ fn latch_obs() -> super::Observation {
         limit_reset: None,
         limit_woke_journal: None,
         limit_probed: None,
+        limit_started: None,
         limit_menu: false,
         auto_continue: false,
         capture_ok: true,

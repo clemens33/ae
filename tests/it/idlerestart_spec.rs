@@ -35,7 +35,10 @@ use ae::orchestrator::idle::{
 };
 use ae::time::Timestamp;
 use ae::tool::{InputModel, ToolKind};
-use ae::watchdog::{LimitStanding, human_prompt_class, limit_notice, limit_standing};
+use ae::watchdog::{
+    LIMIT_PROBE_ACTION, LIMIT_PROBE_TEXT, LimitStanding, human_prompt_class, limit_notice,
+    limit_standing,
+};
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
@@ -4189,4 +4192,95 @@ fn a_watchdog_without_a_cause_to_act_only_does_its_cycles() {
     let mut watch = watchdog(&alone, &alone.tool.dir, true);
     watch.stepper.steps(2);
     assert!(!role_dir(&alone).exists(), "no orchestrator was made");
+}
+
+// The probe of the orchestrator's own watchdog under an old limit row.
+
+/// [`LIMIT_ROW`] as a resumed conversation draws it: the limited turn of long ago and
+/// an empty box, without the rows that only a running limit has.
+fn old_limit() -> String {
+    let frame = resets_later(LIMIT_ROW, "12am");
+    let rows: Vec<&str> = frame
+        .lines()
+        .filter(|row| !row.contains("Usage limit reached") && !row.contains("Continuing auto"))
+        .collect();
+    let frame = rows.join("\n");
+    assert!(limit_stands(&frame), "SETUP: only a turn can end this row");
+    frame
+}
+
+/// The tool records what is typed from now on.
+fn records_input(rig: &Rig) {
+    fs::write(rig.root.join("typed"), "").expect("let the tool record its input");
+}
+
+fn typed(rig: &Rig) -> String {
+    fs::read_to_string(rig.root.join("typed")).expect("the record of the input")
+}
+
+/// The next cycles of the orchestrator's own watchdog type the probe as one turn.
+fn probe_comes(rig: &Rig, watch: &mut Watchdog) -> Event {
+    let sent = || rows(rig, LIMIT_PROBE_ACTION).pop();
+    let used = watch.stepper.step_until(|| sent().is_some());
+    assert!(used.is_some(), "a probe comes: {}", screen(rig));
+    wait_for("the typed turn", || typed(rig).ends_with('\r'));
+    let text = typed(rig);
+    assert!(text.contains(LIMIT_PROBE_TEXT), "what it says: {text}");
+    sent().expect("the row of the probe")
+}
+
+/// A lead restarts the orchestrator, and the resumed conversation still shows its old
+/// limit row. The new start gets one real turn once it is two minutes old.
+#[test]
+fn an_old_limit_row_after_a_restart_gets_one_turn() {
+    let (rig, _) = conversation("idle-probe");
+    stands_at(&rig, &old_limit(), 0);
+    records_input(&rig);
+    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    watch.stepper.step();
+    assert_eq!(typed(&rig), "", "the start is too young");
+    drop(watch);
+    age_start(&rig, 150);
+    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    let probe = probe_comes(&rig, &mut watch);
+    assert_eq!(probe.actor, ACTOR);
+    let start = probe.reference.as_deref().unwrap_or_default();
+    let pid = tool_pid(&rig);
+    assert!(
+        start.starts_with("main:") && start.ends_with(&format!(":{}", pid.trim())),
+        "it names the start {pid}: {probe:?}"
+    );
+    watch.stepper.steps(3);
+    assert_eq!(rows(&rig, LIMIT_PROBE_ACTION).len(), 1, "one probe");
+    assert_eq!(typed(&rig).matches(LIMIT_PROBE_TEXT).count(), 1, "one turn");
+    tool_lives(&rig, 2, "a probe stops nothing");
+}
+
+/// A person left text in the box: no key reaches it. The empty box gets the turn.
+#[test]
+fn a_draft_under_an_old_limit_row_gets_no_key() {
+    let (rig, _) = conversation("idle-probe-draft");
+    let free = old_limit();
+    let rows_of: Vec<&str> = free
+        .lines()
+        .map(|row| {
+            let bare = row.trim() == "❯";
+            if bare { "❯ half a sentence" } else { row }
+        })
+        .collect();
+    let draft = rows_of.join("\n");
+    stands_at(&rig, &draft, 180);
+    records_input(&rig);
+    let drawn = screen(&rig);
+    assert!(drawn.contains("half a sentence"), "SETUP: {drawn}");
+    assert_ne!(
+        occupancy(&drawn, InputModel::BorderDelimited),
+        Occupancy::Idle,
+        "SETUP: a box with text: {drawn}"
+    );
+    let mut watch = watchdog(&rig, &role_dir(&rig), false);
+    watch.stepper.steps(3);
+    assert_eq!(typed(&rig), "", "no key");
+    draws(&rig, &free, "(shift+tab to cycle)");
+    probe_comes(&rig, &mut watch);
 }

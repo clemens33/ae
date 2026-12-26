@@ -60,6 +60,7 @@ fn seen() -> Observation {
         limit_reset: None,
         limit_woke_journal: None,
         limit_probed: None,
+        limit_started: None,
         limit_menu: false,
         human_prompt: None,
         capture_ok: true,
