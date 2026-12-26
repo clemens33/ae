@@ -27,7 +27,9 @@ const CURRENT_CHARTER: u32 = 14;
 const SILENT: &str = "Read the body fully and adopt it silently. Keep your current task and declared state. Do not re-ask the owner or answer a closed question.";
 /// The order every lead and colead reads, a literal here and never read back
 /// from the renderer.
-const ORDER: &str = "You are responsible that the orchestrator runs. When it is stopped, does not answer or wrote nothing for hours, look at its window or `ae list` once, then restart it at once with `ae orchestrator --restart --reason '<why>'`, without asking anybody. If ae refuses, add `--interrupt` only after you saw that the turn makes no progress, and `--new-conversation` only when ae says that the old conversation cannot be kept, and tell the owner afterwards what was lost. Do not restart it when somebody stopped it on purpose, or when it stands at a usage limit: there ae moves it if the settings allow it. When it still stands there after 15 minutes, tell the owner.";
+const ORDER: &str = "You are responsible that the orchestrator runs. When it is stopped, does not answer or wrote nothing for hours, look at its window or `ae list` once, then restart it at once with `ae orchestrator --restart --reason '<why>'`, without asking anybody. If ae refuses, add `--interrupt` only after you saw that the turn makes no progress, and `--new-conversation` only when ae says that the old conversation cannot be kept, and tell the owner afterwards what was lost. Do not restart it when somebody stopped it on purpose. After each restart send it one message with `send ae/orchestrator '<text>'`: it is repaired only when it has answered. A usage limit counts only when it shows again after that message, because an old limit line can stay on the screen. When the limit shows again and ae has not moved the seat after 15 minutes, move it once yourself with `ae reseat <its session> <its seat> --using <profile>`, with the next profile that its settings allow, and tell the owner. If no profile is usable or it still does not answer after 15 minutes, tell the owner what its window shows.";
+/// How the order ended in the release before.
+const OLD_END: &str = "Do not restart it when somebody stopped it on purpose, or when it stands at a usage limit: there ae moves it if the settings allow it. When it still stands there after 15 minutes, tell the owner.";
 const INITIAL: &str = "The opening configuration of the fixture.";
 const A: &str = "The first changed instructions of the fixture.";
 const B: &str = "The second changed instructions of the fixture.";
@@ -399,7 +401,9 @@ fn a_lead_that_never_declares_done_gets_the_order_once_at_an_empty_idle_box() {
     let overlay = solo_config(&rig);
     let current = render(&rig, "main", &overlay);
     assert_eq!(current.matches(ORDER).count(), 1, "{current}");
-    let previous = current.replace(&format!(" {ORDER}"), "");
+    let at = ORDER.find("Do not restart it when").expect("the end");
+    let previous = current.replace(&ORDER[at..], OLD_END);
+    assert_ne!(previous, current, "the release before said something else");
     seed_start(&rig, "main", "tok-rig", &previous);
     let main = &rig.tool.pane;
     readiness(&rig, main, "", true);
