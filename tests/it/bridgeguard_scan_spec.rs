@@ -152,8 +152,8 @@ impl Seat {
     }
 }
 
-fn stamped(launch: &str, at: i64) -> Option<(String, String, i64)> {
-    Some((SID.to_owned(), launch.to_owned(), at))
+fn stamped(launch: &str, at: i64) -> (String, String, i64) {
+    (SID.to_owned(), launch.to_owned(), at)
 }
 
 #[test]
@@ -164,14 +164,18 @@ fn a_completed_scan_of_the_live_main_pane_stamps_its_session_launch_and_time() {
     seat.cycle(&mut carry, 0, || {
         assert_eq!(seat.stamp(), None, "a cycle that began proves nothing");
     });
-    assert_eq!(seat.stamp(), stamped("launch-1", 0));
+    assert_eq!(seat.stamp(), Some(stamped("launch-1", 0)));
     seat.cycle(&mut carry, 60, || {});
-    assert_eq!(seat.stamp(), stamped("launch-1", 60), "each scan is new");
+    assert_eq!(
+        seat.stamp(),
+        Some(stamped("launch-1", 60)),
+        "each scan is new"
+    );
 
     // The seat is launched again while the old watchdog is in its cycle: that scan vouches for no
     // new launch, and it does not renew the stamp of the old one.
     seat.cycle(&mut carry, 120, || seat.meta("launch-2"));
-    assert_eq!(seat.stamp(), stamped("launch-1", 60), "an old launch");
+    assert_eq!(seat.stamp(), Some(stamped("launch-1", 60)), "an old launch");
 }
 
 #[test]
@@ -183,12 +187,16 @@ fn a_listed_main_pane_whose_content_cannot_be_read_renews_no_stamp() {
     seat.rig
         .must(&["split-window", "-d", "-t", pane, "exec sleep 600"]);
     seat.cycle(&mut carry, 0, || {});
-    assert_eq!(seat.stamp(), stamped("launch-1", 0));
+    assert_eq!(seat.stamp(), Some(stamped("launch-1", 0)));
     // The cycle has listed the pane as live. Its capture then meets no pane.
     seat.cycle(&mut carry, 60, || {
         seat.rig.must(&["kill-pane", "-t", pane]);
     });
-    assert_eq!(seat.stamp(), stamped("launch-1", 0), "a listing is no scan");
+    assert_eq!(
+        seat.stamp(),
+        Some(stamped("launch-1", 0)),
+        "a listing is no scan"
+    );
 }
 
 #[test]
@@ -196,7 +204,7 @@ fn a_dead_main_pane_renews_no_stamp() {
     let seat = Seat::new("bg-dead");
     let mut carry = Carry::new();
     seat.cycle(&mut carry, 0, || {});
-    assert_eq!(seat.stamp(), stamped("launch-1", 0));
+    assert_eq!(seat.stamp(), Some(stamped("launch-1", 0)));
     let pane = &seat.rig.pane;
     seat.rig
         .must(&["set-option", "-p", "-t", pane, "remain-on-exit", "on"]);
@@ -205,7 +213,11 @@ fn a_dead_main_pane_renews_no_stamp() {
     seat.until("the dead pane", || seat.pane("#{pane_dead}") == "1");
     for at in [60, 120] {
         seat.cycle(&mut carry, at, || {});
-        assert_eq!(seat.stamp(), stamped("launch-1", 0), "a dead pane, {at}s");
+        assert_eq!(
+            seat.stamp(),
+            Some(stamped("launch-1", 0)),
+            "a dead pane, {at}s"
+        );
     }
 }
 
@@ -243,7 +255,7 @@ fn a_tool_that_ended_in_its_open_shell_renews_no_stamp() {
     });
     let mut carry = Carry::new();
     seat.cycle(&mut carry, 0, || {});
-    assert_eq!(seat.stamp(), stamped("launch-1", 0), "the tool runs");
+    assert_eq!(seat.stamp(), Some(stamped("launch-1", 0)), "the tool runs");
 
     std::fs::write(&end, "").expect("the end mark");
     seat.until("the bare shell", || {
@@ -255,7 +267,7 @@ fn a_tool_that_ended_in_its_open_shell_renews_no_stamp() {
         seat.cycle(&mut carry, minute * 60, || {});
         assert_eq!(
             seat.stamp(),
-            stamped("launch-1", 0),
+            Some(stamped("launch-1", 0)),
             "cycle {minute} after the tool ended"
         );
     }
@@ -266,17 +278,21 @@ fn a_missing_main_pane_and_a_cycle_that_returns_early_renew_no_stamp() {
     let seat = Seat::new("bg-missing");
     let mut carry = Carry::new();
     seat.cycle(&mut carry, 0, || {});
-    assert_eq!(seat.stamp(), stamped("launch-1", 0));
+    assert_eq!(seat.stamp(), Some(stamped("launch-1", 0)));
     let pane = &seat.rig.pane;
     seat.rig
         .must(&["split-window", "-d", "-t", pane, "exec sleep 600"]);
     seat.rig.must(&["kill-pane", "-t", pane]);
     seat.cycle(&mut carry, 60, || {});
-    assert_eq!(seat.stamp(), stamped("launch-1", 0), "no main pane");
+    assert_eq!(seat.stamp(), Some(stamped("launch-1", 0)), "no main pane");
 
     // The enumeration of the panes fails, and the cycle returns without an error.
     seat.rig.add_session("other");
     seat.rig.must(&["kill-session", "-t", "=current"]);
     seat.cycle(&mut carry, 120, || {});
-    assert_eq!(seat.stamp(), stamped("launch-1", 0), "an early return");
+    assert_eq!(
+        seat.stamp(),
+        Some(stamped("launch-1", 0)),
+        "an early return"
+    );
 }

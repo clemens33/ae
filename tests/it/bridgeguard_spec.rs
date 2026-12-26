@@ -48,6 +48,11 @@ const ASK_TEXT: &str = "is wanted-project shipped";
 const PROJECT: &str = "wanted-project";
 const STATE_FILE: &str = "bridgeguard.json";
 
+/// What one row of a table does to the rig, to the evidence of an ask or to the state file.
+type Act = fn(&Rig);
+type Loss = fn(&mut Rig);
+type Damage = fn(&Path);
+
 /// A new private directory in the lane's own `TMUX_TMPDIR`, as `quietwd_spec`'s rig makes it. The
 /// lane sweep removes it when a killed test could not, and an existing directory is never taken.
 fn lane_root(tag: &str) -> PathBuf {
@@ -668,7 +673,7 @@ fn another_boot_counts_anew_and_is_no_recovery() {
 
 #[test]
 fn a_seat_that_is_stopped_on_purpose_or_not_supervised_owes_no_scan() {
-    let stops: [(&str, fn(&Rig)); 6] = [
+    let stops: [(&str, Act); 6] = [
         ("stop", |rig| {
             rig.stopped("human", "stop:1", crate::lifecycle::STOPPED_SUMMARY);
         }),
@@ -693,7 +698,7 @@ fn a_seat_that_is_stopped_on_purpose_or_not_supervised_owes_no_scan() {
 
 #[test]
 fn a_stop_that_failed_a_stop_of_a_restart_and_a_stop_before_the_launch_disarm_nothing() {
-    let rows: [(&str, fn(&Rig)); 3] = [
+    let rows: [(&str, Act); 3] = [
         ("failed", |rig| {
             rig.stopped("human", "stop:1", "FAILED: the session is still there");
         }),
@@ -793,7 +798,7 @@ fn a_new_scan_ends_an_earlier_failed_restart() {
 #[test]
 fn a_failed_restart_from_before_the_last_start_or_stop_gives_no_alarm() {
     // G2d. No scan has happened since, so only the later row can end the failure.
-    let later: [(&str, bool, fn(&Rig)); 3] = [
+    let later: [(&str, bool, Act); 3] = [
         ("start", true, |rig| rig.started("human", "start:2")),
         ("stop-start", true, |rig| {
             rig.stopped("human", "stop:1", crate::lifecycle::STOPPED_SUMMARY);
@@ -913,7 +918,7 @@ fn an_ask_stays_owed_when_the_seat_is_stopped_on_purpose() {
 #[test]
 fn an_ask_whose_evidence_is_lost_is_told_once_as_cannot_check() {
     // An ask that was seen pending is not answered because its journal is gone.
-    let losses: [(&str, bool, fn(&mut Rig)); 4] = [
+    let losses: [(&str, bool, Loss); 4] = [
         // The submission was uncertain and its opening never reached the journal.
         ("no-opening", false, |_| {}),
         ("no-journal", true, |rig| {
@@ -1485,10 +1490,10 @@ fn a_crash_between_the_acceptance_and_its_receipt_costs_at_most_one_duplicate() 
 
 #[test]
 fn a_damaged_state_file_is_unknown_and_never_healthy() {
-    let damages: [(&str, fn(&Path)); 5] = [
+    let damages: [(&str, Damage); 5] = [
         ("empty", |file| std::fs::write(file, "").unwrap()),
         ("cut", |file| {
-            std::fs::write(file, "[{\"session_id\":").unwrap()
+            std::fs::write(file, "[{\"session_id\":").unwrap();
         }),
         ("object", |file| std::fs::write(file, "{}\n").unwrap()),
         // It parses, and the present writer never wrote it: an entry is lost.
@@ -1529,7 +1534,7 @@ fn a_first_start_without_a_state_file_is_no_damage() {
 #[test]
 fn a_destination_or_scope_that_no_longer_holds_stops_the_retries() {
     // The incident is pending and in its backoff when the owner changes the settings.
-    let revoked: [(&str, fn(&Rig)); 4] = [
+    let revoked: [(&str, Act); 4] = [
         ("other-chat", |rig| rig.configure("-1009999999999")),
         ("no-section", |rig| {
             std::fs::write(rig.root.join("config"), "").unwrap();
@@ -1539,7 +1544,7 @@ fn a_destination_or_scope_that_no_longer_holds_stops_the_retries() {
         }),
         // The bridge refuses settings with a scope that it does not know. So does the notice.
         ("no-scope", |rig| {
-            rig.configure_with(CHAT, "scope = nobody\n")
+            rig.configure_with(CHAT, "scope = nobody\n");
         }),
     ];
     for (tag, revoke) in revoked {
