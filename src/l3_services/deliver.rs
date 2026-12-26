@@ -5928,8 +5928,9 @@ mod tests {
         );
     }
 
-    /// Plumbing: the three remaining shapes that predate the notice print their
-    /// unconfirmed line byte-identically to c46d012c's entry points.
+    /// Plumbing: the three remaining shapes that predate the notice keep their
+    /// unconfirmed lines. Only an interrupt still advises a re-send: a spawn
+    /// brief's paste may be staged in the seat (#360).
     #[test]
     fn the_three_older_shapes_keep_their_unconfirmed_lines() {
         let said = "UNCONFIRMED — submit not verified; body preserved at /m/b.txt.";
@@ -5939,10 +5940,7 @@ mod tests {
                 Shape::Interrupt,
                 format!("ae: interrupt message to worker {said} Re-send."),
             ),
-            (
-                Shape::Launch,
-                format!("ae: spawn brief to worker {said} Re-send."),
-            ),
+            (Shape::Launch, format!("ae: spawn brief to worker {said}")),
         ];
         for (shape, line) in cases {
             assert_eq!(

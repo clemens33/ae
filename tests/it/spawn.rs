@@ -3079,6 +3079,8 @@ fn a_taskless_spawn_skips_a_slot_a_pending_assignment_reserves() {
     );
 }
 
+#[path = "briefonce_spec.rs"]
+mod briefonce_spec;
 #[allow(
     clippy::expect_used,
     reason = "frozen acceptance fixtures, bounded; the spec bytes stay as gated"
