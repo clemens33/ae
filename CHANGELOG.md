@@ -2,6 +2,70 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.112] - 2026-12-26
+Release proof: hp whole receipt of 08b79daf47e22d0cca4730062377e30129d817d6
+- Pin what ends a refresh and which conversation it may leave
+- Refresh a Claude seat only in its proven conversation, and end the watch soon after the record
+- Say what a refused refresh may have recorded and when its watch gets shorter
+- Name the conversation proof of a refresh in the contract
+- Say in the contract that a refresh may record a proven copy before the stop
+- Keep the watch of a plain compaction and the refusal of a seat without a conversation
+- Test that the orchestrator restart never stops work that goes on
+- Test that a standing usage limit is journaled once
+- Test that a failed repair of a crash names the lost conversation
+- Test that the fleet record proves a stop that the journal lost
+- Test the addresses of the question rows and a refusal without a reason
+- Test the alert across two watching sessions and its condition
+- Count visible orchestrator work from the first observation of the turn
+- Cancel automatic restarts whenever visible work continues
+- Warn one watching lead after three hours of continuous work
+- Require fifteen unchanged minutes on a running turn with a live counter
+- Honor a newer fleet stop when the orchestrator journal ends at launch
+- Name the previous conversation when a fresh crash repair fails
+- Share one health question across watchers at the same usage limit
+- Test an expired usage limit beside background work and across its reset
+- Keep background work protected beside a usage limit
+- Remember a refused limit question after its reset time
+- Test that a returning usage limit does not hold the restart for ever
+- Allow one more question after the reset of a returned usage limit
+- Retry a health question when a different obstacle outlasts the reset
+- Test that a resumed Claude client never reaches the age of its resume question
+- Test that the resume question of Claude Code is named with its way out
+- Test that a profile that removes the resume variable keeps it removed
+- Read the variable as every executed client sees it and pin the notice of the resume question
+- Keep the full Claude conversation on resume without answering a dialog
+- Name how a question is received in the orchestrator test world
+- Test that the orders of the owner are whole in every hand-over
+- Pin the room, the cut and the check of listed owner orders
+- Test that the owner section shrinks to the room under the target
+- Keep recent owner orders readable in seat handovers
+- Test that the folder trust question of Codex 0.180.0 is read whole and answered
+- Pin the trust hint of every tool as a list of whole rows
+- Pin that two hint rows under the Codex trust question are no prompt
+- Test that text before the Codex trust hint is never answered
+- Recognize both measured Codex folder trust hints in full
+- Correct what Codex does with a message entered before its trust question
+- Repair two lint faults in the tests of owner orders and launches
+- Read the whole section on the orchestrator recovery in the upgrade page test
+- Require a changed turn frame for the follow-up question on a blocked start
+- Pin that a lead repairs the orchestrator until it answers
+- Pin the new order of a lead in the update turn
+- Pin that a lead tells the owner how to move the orchestrator
+- Pin that only an answer or a later row proves the repair
+- Have leads check for activity after an orchestrator restart
+- Test that an old limit row does not keep the orchestrator asleep
+- Test that no probe disturbs the automatic resume of Claude
+- Test one probe for each start and none beside a draft
+- Test that only a limit row below the echo of a probe is a fresh refusal
+- Test the bound of refused probes and the unconfirmed one across a sleep
+- Test that a sent probe alone opens no move
+- Probe an idle orchestrator when an old usage limit holds its overview
+- Keep one proof flag for a limit menu or a refused probe
+- Count the probe at an old limit row as a delivery in the sleep test
+- Name the new facts of an old limit row in the integration tests
+- Move the knobs of the spacing test into a helper
+- Run the orchestrator's own watchdog in a window of its session in the live tests
+
 ## [v2026.12.111] - 2026-12-26
 Release proof: hp whole receipt of 717b4eb16fe15ee14f265f36a80245d5d8ae9304
 - Write the acceptance tests of the relay that carries every owner instruction
