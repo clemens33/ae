@@ -212,7 +212,7 @@ impl World {
             uuid: UUID,
             main: "orchestrator",
             now: at(self.minute),
-            awake: Duration::from_secs(self.awake * 60),
+            awake: Duration::from_mins(self.awake),
             session,
         };
         let due = decide(&facts, &mut self.watch)?;
