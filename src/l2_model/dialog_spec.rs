@@ -1175,19 +1175,17 @@ fn resumeask_the_question_is_named_with_the_way_out_and_never_answered() {
     let mut questions = std::collections::BTreeSet::new();
     for &(tag, screen) in RESUME_QUESTION {
         let prompt = resume_question(screen).unwrap_or_else(|| panic!("{tag}: named\n{screen}"));
-        let told = format!(
-            "{} — {} — {}",
-            prompt.question,
-            prompt.keys,
-            prompt.startup_notice().unwrap_or_default()
+        // A session launch prints this text alone, without the question row.
+        let notice = prompt
+            .startup_notice()
+            .unwrap_or_else(|| panic!("{tag}: the operator is told"));
+        assert!(
+            notice.contains("resume question of Claude Code"),
+            "{tag}: {notice}"
         );
         assert!(
-            told.contains("resume question of Claude Code"),
-            "{tag}: {told}"
-        );
-        assert!(
-            told.contains("Esc keeps the full conversation"),
-            "{tag}: {told}"
+            notice.contains("Esc keeps the full conversation"),
+            "{tag}: {notice}"
         );
         assert!(prompt.trust.is_none(), "{tag}: no key follows a trust read");
         assert!(!prompt.dismiss, "{tag}: no key closes it");

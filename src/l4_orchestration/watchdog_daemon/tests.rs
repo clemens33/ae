@@ -95,6 +95,31 @@ fn a_differing_trust_block_is_named_with_both_windows() {
     assert!(line.contains(both), "{line}");
 }
 
+/// The event and the notification that the operator receives for Claude Code's
+/// resume question each say which question stands and how to leave it.
+#[test]
+fn resumeask_the_named_question_tells_the_operator_the_way_out() {
+    for frame in [
+        include_str!(
+            "../../../tests/fixtures/claude-resume-question/claude-resume-summary-2.1.358-39x23.txt"
+        ),
+        include_str!(
+            "../../../tests/fixtures/claude-resume-question/claude-resume-summary-2.1.358-120x40.txt"
+        ),
+    ] {
+        let prompt = crate::watchdog::human_prompt_class(frame, "claude").expect("named");
+        let [Effect::Emit { summary, .. }, Effect::Notify(line)] =
+            super::accounting::naming(&prompt)
+        else {
+            panic!("one event and one notification");
+        };
+        for told in [&summary, &line] {
+            assert!(told.contains("resume question of Claude Code"), "{told}");
+            assert!(told.contains("Esc keeps the full conversation"), "{told}");
+        }
+    }
+}
+
 fn prompt() -> crate::watchdog::HumanPrompt {
     crate::watchdog::HumanPrompt {
         kind: crate::watchdog::DialogKind::FolderTrust,

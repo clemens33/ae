@@ -3620,10 +3620,11 @@ fn resumeask_no_other_client_gets_the_variable_on_a_resume() {
         rig.seat(tool, "u-9");
         rig.started();
         rig.transcript(tool, "u-9");
-        let plan = rig.plan();
+        let (plan, value) = resume_age(&rig, tool, "main", None);
         assert!(plan.contains(r#""mode":"resume""#), "{tool}: {plan}");
         assert!(plan.contains("u-9"), "{tool} resumes its own id: {plan}");
         assert!(!plan.contains(RESUME_AGE), "{tool}: {plan}");
+        assert_eq!(value, UNSET, "{tool} as executed: {plan}");
     }
 }
 
