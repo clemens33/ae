@@ -897,8 +897,8 @@ pub enum Request {
         /// Must be empty; the checker accepts no caller-controlled input.
         tail: Vec<String>,
     },
-    /// `_orchestrator-idle <watching session dir> <step> <cause> <basis> <start>
-    /// <frame> <state> <awake-secs> [<main-rows-and-starts>]`.
+    /// `_orchestrator-idle <watching session dir> <step> <cause> <basis> <start>`
+    /// `<frame> <state> <awake-secs> [<main-rows-and-starts>]`.
     OrchestratorIdle {
         /// The whole tail, validated by [`crate::orchestrator::idle::run`].
         tail: Vec<String>,

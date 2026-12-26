@@ -23,7 +23,7 @@ use crate::watchdog::MAIN_SLOT;
 use crate::{deliver, lifecycle, meta, procs, tracked, transport, watchdog};
 
 const GRACE: Duration = Duration::from_mins(15);
-const PROTECT: Duration = Duration::from_mins(180);
+const PROTECT: Duration = Duration::from_hours(3);
 const QUIET: i64 = 165 * 60;
 const FOLLOW_UP: i64 = 10 * 60;
 const UNANSWERED: i64 = 30 * 60;
