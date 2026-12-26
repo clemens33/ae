@@ -122,6 +122,7 @@ impl<'a> Turn<'a> {
             (&format!("ae-launch-{slot}"), proof.payload.as_bytes()),
             proof.pane,
             (VoiceGate::OPEN, InputModel::Unmodelled, None),
+            None,
             || match self.ready() {
                 Ok(seen) => {
                     footer = seen;

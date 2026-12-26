@@ -871,6 +871,7 @@ impl<W: Write> Steps for Real<'_, '_, '_, '_, W> {
             (&buffer, framed.as_bytes()),
             pane,
             (gate, InputModel::StyleDelimited, None),
+            None,
             || match self.ready() {
                 Ok(found) => {
                     look = Some(found);
