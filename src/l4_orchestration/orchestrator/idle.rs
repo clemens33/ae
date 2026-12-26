@@ -7,7 +7,7 @@
 //! lives in its [`Watch`]. [`run`] is the detached leg of one decided step.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::restart::{self, ORDERED_ACTION, RESULT_ACTION, Target};
@@ -38,6 +38,10 @@ pub const QUESTION_ACTION: &str = "orchestrator-question";
 
 /// The delivery verdict, with the reference of the question it answers.
 pub const QUESTION_RESULT_ACTION: &str = "orchestrator-question-result";
+/// A reservation for one warning to a watching session's lead.
+pub const ALERT_ACTION: &str = "orchestrator-alert";
+/// The delivery verdict for the warning with the same reference.
+pub const ALERT_RESULT_ACTION: &str = "orchestrator-alert-result";
 /// The tool accepted the question.
 pub const DELIVERED: &str = "delivered";
 /// The question could not be proven delivered.
@@ -107,6 +111,30 @@ pub struct Facts<'a> {
     pub session: Session,
 }
 
+impl Facts<'_> {
+    /// A reservation is shared by all watchers. A leg that died after
+    /// Enter may already have reached the lead, so only a refusal releases it.
+    fn alert_due(&self) -> bool {
+        let Some(at) = self
+            .rows
+            .iter()
+            .rposition(|row| row.actor == ACTOR && row.action == ALERT_ACTION)
+        else {
+            return true;
+        };
+        let sent = &self.rows[at];
+        sent.ts.seconds_until(self.now) >= MAX_WAIT
+            || self.rows[at + 1..].iter().any(|row| {
+                row.action == ALERT_RESULT_ACTION
+                    && row.actor == ACTOR
+                    && row.reference.is_some()
+                    && row.reference == sent.reference
+                    && row.outcome.as_deref() == Some(REFUSED)
+            })
+    }
+
+}
+
 /// What one watchdog process saw begin, by its own monotonic clock.
 #[derive(Debug, Clone, Default)]
 pub struct Watch {
@@ -131,6 +159,8 @@ pub struct Watch {
 pub enum Step {
     /// Ask for a sign of life.
     Question,
+    /// Ask the observing session's main seat to inspect visible work.
+    Alert,
     /// Restart with the recorded conversation.
     Restart,
     /// Restart with a new conversation, also when the recorded one is readable.
@@ -140,15 +170,28 @@ pub enum Step {
 }
 
 impl Step {
+    const ALL: [Self; 5] = [
+        Self::Question,
+        Self::Alert,
+        Self::Restart,
+        Self::RestartNew,
+        Self::Start,
+    ];
+
     /// The step's word in the argv of the leg.
     #[must_use]
     pub fn word(self) -> &'static str {
         match self {
             Self::Question => "question",
+            Self::Alert => "alert",
             Self::Restart => "restart",
             Self::RestartNew => "restart-new",
             Self::Start => "start",
         }
+    }
+
+    fn message(self) -> bool {
+        matches!(self, Self::Question | Self::Alert)
     }
 }
 
@@ -166,6 +209,22 @@ pub enum Cause {
 }
 
 impl Cause {
+    fn fault(self, history: &History<'_>) -> &'static str {
+        match self {
+            Self::Silent
+                if history
+                    .delivery
+                    .is_some_and(|row| row.outcome.as_deref() == Some(REFUSED)) =>
+            {
+                "could not receive the health check"
+            }
+            Self::Silent => "has not answered the health check",
+            Self::Dead => "has lost its tool",
+            Self::Blocked => "has not finished starting",
+            Self::Absent => "is no longer running",
+        }
+    }
+
     /// The cause's word in the argv of the leg.
     #[must_use]
     pub fn word(self) -> &'static str {
@@ -497,7 +556,7 @@ impl<'a> History<'a> {
                 Session::Live {
                     pane: Pane::Working(frame) | Pane::WorkingBackground(frame),
                     ..
-                } if step != Step::Question => frame.clone(),
+                } if !step.message() => frame.clone(),
                 _ => "-".to_owned(),
             },
         }
@@ -542,6 +601,15 @@ impl Watch {
         }
         if due.cause == Cause::Silent {
             before.fault = None;
+        }
+        if due.step.message() {
+            // Two looks inside the leg cannot prove the turn was still
+            // during the watcher's observation of running work.
+            before.frame = None;
+        }
+        if due.step == Step::Question {
+            // A question carries the silence clock, not the age of the work.
+            before.work_since = None;
         }
         before
     }
@@ -603,6 +671,17 @@ impl Watch {
         }
         let since = *self.work_since.get_or_insert(awake);
         (counted.is_none() || changed).then(|| awake.saturating_sub(since))
+    }
+
+    /// A strict resume failed without a stop. Observe the same silent
+    /// seat or the same fault for another full grace before trying again.
+    fn waited_after_refusal(&mut self, refusal: Option<&Event>, awake: Duration) -> bool {
+        if self.refused.as_ref().map(|(id, _)| id.as_str())
+            != refusal.and_then(|order| order.reference.as_deref())
+        {
+            self.fault = None;
+        }
+        Self::timed(&mut self.refused, refusal, awake)
     }
 
     /// Keep a separate continuous observation for the question and fault.
@@ -676,21 +755,19 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         .map_or(!matches!(pane, Pane::Idle), |state| {
             state == facts.session.state()
         });
-    // A strict resume failed without a stop. Observe the same silent
-    // seat or the same fault for another full grace before trying again.
     let refusal = history.starts.refusal;
-    if watch.refused.as_ref().map(|(id, _)| id.as_str())
-        != refusal.and_then(|order| order.reference.as_deref())
-    {
-        watch.fault = None;
-    }
-    let waited = Watch::timed(&mut watch.refused, refusal, awake);
+    let waited = watch.waited_after_refusal(refusal, awake);
     let working = watch.protected_work(pane, awake);
     let fault = fault_of(pane, no_turn);
     let fast = watch.waited(fault, awake);
     let after = history
         .last_attempt
         .map(|at| at.max(boundary).seconds_until(facts.now));
+    if working.is_some_and(|duration| duration >= PROTECT) {
+        return facts
+            .alert_due()
+            .then(|| history.due(facts, Step::Alert, Cause::Silent));
+    }
     if (history.attempts >= 2 && protected) || (refusal.is_some() && !waited) {
         return None;
     }
@@ -802,12 +879,17 @@ impl Monitor {
             self.warning = None;
             if let Some(due) = due {
                 let exe = crate::shape::resolved_exe().ok_or("cannot locate the watchdog core")?;
-                let state = if due.step == Step::Question {
+                let state = if due.step.message() {
                     "-"
                 } else {
                     seat.session.state()
                 };
-                let elapsed = awake.saturating_sub(self.watch.since);
+                let since = if due.step == Step::Alert {
+                    self.watch.work_since.unwrap_or(awake)
+                } else {
+                    self.watch.since
+                };
+                let elapsed = awake.saturating_sub(since);
                 let argv = crate::session_launch::capture::idle_argv(
                     dir,
                     &due,
@@ -1156,6 +1238,115 @@ pub(crate) struct Leg<'a> {
     pub(super) quiet: bool,
 }
 
+/// The main seat to which the delivery is bound. Questions go to the
+/// orchestrator, alerts to the session that observed the work.
+struct Recipient {
+    dir: PathBuf,
+    session: String,
+    uuid: String,
+    main: String,
+    launch: String,
+    server: ServerId,
+    pane: String,
+}
+
+impl Recipient {
+    fn lead(root: &Path, watcher: &str) -> Result<Self, String> {
+        let dir = lifecycle::sessions_dir(root).join(watcher);
+        let bytes = meta::read_bytes(&dir).map_err(|why| why.to_string())?;
+        let meta = meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+        let meta::ServerSelector::Positive(selector) = meta.server_selector() else {
+            return Err("cannot prove the watching session's server".to_owned());
+        };
+        let pane = lifecycle::meta_value(&bytes, "main_pane");
+        if !crate::dialog::pane_ok(&pane) {
+            return Err("invalid watching main pane".to_owned());
+        }
+        Ok(Self {
+            dir,
+            session: watcher.to_owned(),
+            uuid: meta
+                .session_id()
+                .ok_or("missing watching session uuid")?
+                .to_owned(),
+            main: lifecycle::meta_value(&bytes, "seat.main"),
+            launch: lifecycle::meta_value(&bytes, "launch_id.main"),
+            server: ServerId::Selected(selector),
+            pane,
+        })
+    }
+
+    fn row(
+        &self,
+        watcher: &str,
+        action: &str,
+        reference: &str,
+        summary: &str,
+        extra: &[(&'static str, &str)],
+    ) -> String {
+        let fields = tracked::EventFields {
+            target_session_id: &self.uuid,
+            target_pane: &self.pane,
+            ..tracked::EventFields::new(
+                Timestamp::now(),
+                ACTOR,
+                action,
+                &self.main,
+                reference,
+                "",
+                watcher,
+                MAIN_SLOT,
+                &self.session,
+                summary,
+                "",
+            )
+        };
+        tracked::event_line_with(&fields, "", extra)
+    }
+
+    /// An ambiguous submit keeps the alert reservation but cannot start
+    /// a question's grace. Only a proven refusal frees the reservation.
+    fn deliver(
+        &self,
+        watcher: &str,
+        action: &str,
+        reference: &str,
+        body: &str,
+        err: &mut impl Write,
+    ) -> Option<&'static str> {
+        let request = deliver::Request {
+            dir: &self.dir,
+            server: &self.server,
+            pane: &self.pane,
+            logged_target: &self.main,
+            target_session: &self.session,
+            pane_slot: MAIN_SLOT,
+            own_session: watcher,
+            action,
+            reference,
+            actor: ACTOR,
+            body,
+            shape: deliver::Shape::Send,
+            defer: Duration::from_secs(2),
+            composed: crate::tool::Composed::NONE,
+        };
+        let Ok(Some(guard)) = tracked::admit_leg(&request, (MAIN_SLOT, &self.launch), err) else {
+            return Some(REFUSED);
+        };
+        match deliver::deliver_checked(&request, Some(&guard), false, err) {
+            Ok(Ok(sent)) if sent.verification == deliver::DeliveryVerification::Verified => {
+                Some(DELIVERED)
+            }
+            Ok(Ok(_) | Err(deliver::Failure::Unconfirmed { notice: false, .. })) | Err(_)
+                if action == ALERT_ACTION =>
+            {
+                None
+            }
+            _ => Some(REFUSED),
+        }
+    }
+}
+
 impl Leg<'_> {
     pub(super) fn fresh(&self) -> bool {
         self.fresh
@@ -1243,7 +1434,7 @@ impl Leg<'_> {
         }
         let facts = seat.facts(self.elapsed);
         let history = History::read(&facts);
-        if (self.due.step != Step::Question && self.state != facts.session.state())
+        if (!self.due.step.message() && self.state != facts.session.state())
             || decide(&facts, &mut self.before.clone()).as_ref() != Some(&self.due)
             || (self.due.step == Step::Start && self.fresh != history.no_resume)
             || (self.due.step == Step::RestartNew
@@ -1256,91 +1447,82 @@ impl Leg<'_> {
 
     fn ask(&self, target: &Target, err: &mut impl Write) -> Result<(), String> {
         let reference = crate::launch::generate_uuid();
-        let body = format!(
-            "ae health check from the watchdog of {}. Please answer with the state helper in one line.",
-            self.watcher
-        );
-        let seat = {
+        let alert = self.due.step == Step::Alert;
+        let (action, result, body) = if alert {
+            (
+                ALERT_ACTION,
+                ALERT_RESULT_ACTION,
+                "The orchestrator has shown running work for 3 hours without an entry of its own. \
+                 Look at its window. If it makes no progress, run \
+                 ae orchestrator --restart --reason '<why>' --interrupt"
+                    .to_owned(),
+            )
+        } else {
+            (
+                QUESTION_ACTION,
+                QUESTION_RESULT_ACTION,
+                format!(
+                    "ae health check from the watchdog of {}. Please answer with the state helper in one line.",
+                    self.watcher
+                ),
+            )
+        };
+        let lead = alert
+            .then(|| Recipient::lead(self.root, self.watcher))
+            .transpose()?;
+        let (recipient, state, send) = {
             let _guard = lifecycle::lock(self.root, &target.name).map_err(|why| why.to_string())?;
             let store = store::open(&target.dir);
             let held = store.hold_events().map_err(|why| why.to_string())?;
             let seat = self.verify(target, &held.read(), None)?;
-            let fields = tracked::EventFields {
-                target_session_id: &target.uuid,
-                target_pane: &seat.pane,
-                ..tracked::EventFields::new(
-                    Timestamp::now(),
-                    ACTOR,
-                    QUESTION_ACTION,
-                    &seat.main,
-                    &reference,
-                    "",
-                    self.watcher,
-                    MAIN_SLOT,
-                    &target.name,
-                    &body,
-                    "",
-                )
-            };
-            let line = tracked::event_line_with(&fields, "", &[("reason", &self.due.start)]);
+            let state = seat.session.state();
+            let send = alert
+                || matches!(
+                    seat.session,
+                    Session::Live {
+                        pane: Pane::Idle
+                            | Pane::Working(_)
+                            | Pane::WorkingBackground(_)
+                            | Pane::Background,
+                        ..
+                    }
+                );
+            let recipient = lead.unwrap_or(Recipient {
+                dir: seat.target.dir,
+                session: seat.target.name,
+                uuid: seat.target.uuid,
+                main: seat.main,
+                launch: seat.launch,
+                server: seat.server,
+                pane: seat.pane,
+            });
+            let line = recipient.row(
+                self.watcher,
+                action,
+                &reference,
+                &body,
+                &[("reason", &self.due.start)],
+            );
             held.append_event(&line).map_err(|why| why.to_string())?;
-            seat
+            (recipient, state, send)
         };
-        // Never hold either lock during delivery. Only a proven submit
-        // starts the grace, even when the delivery call itself succeeded.
-        let request = deliver::Request {
-            dir: &target.dir,
-            server: &seat.server,
-            pane: &seat.pane,
-            logged_target: &seat.main,
-            target_session: &target.name,
-            pane_slot: MAIN_SLOT,
-            own_session: self.watcher,
-            action: QUESTION_ACTION,
-            reference: &reference,
-            actor: ACTOR,
-            body: &body,
-            shape: deliver::Shape::Send,
-            defer: Duration::from_secs(2),
-            composed: crate::tool::Composed::NONE,
-        };
-        let outcome = if matches!(
-            seat.session,
-            Session::Live {
-                pane: Pane::Idle | Pane::Working(_) | Pane::WorkingBackground(_) | Pane::Background,
-                ..
-            }
-        ) && let Ok(Some(guard)) =
-            tracked::admit_leg(&request, (MAIN_SLOT, &seat.launch), err)
-            && let Ok(Ok(delivery)) = deliver::deliver_checked(&request, Some(&guard), false, err)
-            && delivery.verification == deliver::DeliveryVerification::Verified
-        {
-            DELIVERED
+        // Neither lock may be held during delivery.
+        let outcome = if send {
+            let Some(result) = recipient.deliver(self.watcher, action, &reference, &body, err)
+            else {
+                return Ok(());
+            };
+            result
         } else {
             REFUSED
         };
-        let fields = tracked::EventFields {
-            target_session_id: &target.uuid,
-            target_pane: &seat.pane,
-            ..tracked::EventFields::new(
-                Timestamp::now(),
-                ACTOR,
-                QUESTION_RESULT_ACTION,
-                &seat.main,
-                &reference,
-                "",
-                self.watcher,
-                MAIN_SLOT,
-                &target.name,
-                outcome,
-                "",
-            )
-        };
         store::open(&target.dir)
-            .append_event(&tracked::event_line_with(
-                &fields,
-                "",
-                &[("outcome", outcome), ("reason", seat.session.state())],
+            .append_event(&recipient.row(
+                self.watcher,
+                result,
+                &reference,
+                outcome,
+                &[("outcome", outcome), ("reason", state)],
             ))
             .map_err(|why| why.to_string())
     }
@@ -1429,7 +1611,7 @@ fn carry_out<L: restart::Launcher>(
         .into_iter()
         .find(|value| value.word() == cause.as_str())
         .ok_or("unknown cause")?;
-    let step = [Step::Question, Step::Restart, Step::RestartNew, Step::Start]
+    let step = Step::ALL
         .into_iter()
         .find(|value| value.word() == step.as_str())
         .ok_or("unknown step")?;
@@ -1448,7 +1630,7 @@ fn carry_out<L: restart::Launcher>(
             .first()
             .is_some_and(|count| count.parse::<usize>() != Ok(history.marks))
         || facts.session.state() == "unreadable"
-        || (step != Step::Question && state != facts.session.state())
+        || (!step.message() && state != facts.session.state())
         || due != history.due(&facts, step, cause)
         || (matches!(step, Step::Restart | Step::RestartNew) && elapsed < GRACE)
     {
@@ -1461,19 +1643,7 @@ fn carry_out<L: restart::Launcher>(
         && history
             .last_notice
             .is_some_and(|at| at.seconds_until(facts.now) < MAX_WAIT);
-    let fault = match cause {
-        Cause::Silent
-            if history
-                .delivery
-                .is_some_and(|row| row.outcome.as_deref() == Some(REFUSED)) =>
-        {
-            "could not receive the health check"
-        }
-        Cause::Silent => "has not answered the health check",
-        Cause::Dead => "has lost its tool",
-        Cause::Blocked => "has not finished starting",
-        Cause::Absent => "is no longer running",
-    };
+    let fault = cause.fault(&history);
     let reason = format!(
         "the orchestrator {fault} and has been silent since {} (watchdog of {watcher})",
         history.since(&facts)
@@ -1494,7 +1664,7 @@ fn carry_out<L: restart::Launcher>(
         quiet,
         reason,
     };
-    let outcome = if step == Step::Question {
+    let outcome = if step.message() {
         leg.ask(&seat.target, err)
     } else {
         leg.restart(&resume(watcher, leg.fresh()))
