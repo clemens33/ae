@@ -964,15 +964,29 @@ fn measured_yes_and_no_use_only_the_arrow_then_enter_once_across_watchdog_restar
     }
 }
 
-/// codex 0.167.0's measured folder-trust block under the same rules: its own
+/// codex's measured folder-trust block, with the hint of 0.167.0 and with that
+/// of 0.180.0, under the same rules: its own
 /// canonical folder only, trust-yes preselected so ONE Enter is the whole
 /// answer, once per tool start across a watchdog restart; `off`, a foreign
 /// folder and a spent start are named with zero keys.
 #[test]
 fn codex_folder_trust_is_one_enter_for_its_own_folder_once_per_start() {
     const CODEX_TRUST: &str = include_str!("../fixtures/codex-trust/codex-trust-modal-200x50.txt");
-    for case in ["on", "off", "foreign", "spent"] {
-        let mut rig = Rig::new(&format!("cx-{case}"), "codex", "normal");
+    const CODEX_TRUST_180: &str =
+        include_str!("../fixtures/codex-trust/codex-trust-modal-0.180.0-200x50.txt");
+    const HINT: &str = "Trust this folder? — press: enter continue · esc back";
+    const HINT_180: &str = "Trust this folder? — press: enter continue · esc back · ⌃c quit";
+    for (tag, case, measured, press) in [
+        ("cx-on", "on", CODEX_TRUST, HINT),
+        ("cx-off", "off", CODEX_TRUST, HINT),
+        ("cx-foreign", "foreign", CODEX_TRUST, HINT),
+        ("cx-spent", "spent", CODEX_TRUST, HINT),
+        ("cx180-on", "on", CODEX_TRUST_180, HINT_180),
+        ("cx180-off", "off", CODEX_TRUST_180, HINT_180),
+        ("cx180-foreign", "foreign", CODEX_TRUST_180, HINT_180),
+        ("cx180-spent", "spent", CODEX_TRUST_180, HINT_180),
+    ] {
+        let mut rig = Rig::new(tag, "codex", "normal");
         let canonical = |path: &Path| {
             fs::canonicalize(path)
                 .unwrap_or_else(|why| panic!("fixture folder: {why}"))
@@ -984,7 +998,7 @@ fn codex_folder_trust_is_one_enter_for_its_own_folder_once_per_start() {
         } else {
             canonical(&rig.root)
         };
-        let frame = CODEX_TRUST.replace("/tmp/codex-trust-probe", &drawn);
+        let frame = measured.replace("/tmp/codex-trust-probe", &drawn);
         write(rig.root.join("frame"), &frame);
         rig.repaint(&frame);
         if case == "off" {
@@ -1013,25 +1027,19 @@ fn codex_folder_trust_is_one_enter_for_its_own_folder_once_per_start() {
             assert_eq!(rig.count("auto-trust"), 1);
         } else {
             rig.named();
-            assert!(rig.wire().is_empty(), "{case}: zero keys");
-            assert_eq!(rig.count("auto-trust"), 0, "{case}: no completion");
+            assert!(rig.wire().is_empty(), "{tag}: zero keys");
+            assert_eq!(rig.count("auto-trust"), 0, "{tag}: no completion");
             assert_eq!(
                 rig.count("auto-trust-reserved"),
                 usize::from(case == "spent"),
-                "{case}: no new reservation"
+                "{tag}: no new reservation"
             );
             let named = rig
                 .events()
                 .into_iter()
                 .find(|event| event.action == "human-prompt")
                 .expect("named question");
-            assert!(
-                named
-                    .summary
-                    .unwrap_or_default()
-                    .contains("Trust this folder? — press: enter continue · esc back"),
-                "{case}"
-            );
+            assert!(named.summary.unwrap_or_default().contains(press), "{tag}");
         }
     }
 }

@@ -11213,6 +11213,108 @@ tail line
         );
     }
 
+    /// The codex 0.180.0 frames: the 0.167.0 block with one more key in its hint.
+    const CODEX_TRUST_180: [&str; 3] = ["0.180.0-80x24", "0.180.0-200x50", "0.180.0-39x23"];
+    const CODEX_HINT: &str = "enter continue · esc back";
+    const CODEX_HINT_180: &str = "enter continue · esc back · ⌃c quit";
+
+    #[test]
+    fn codextrust180_the_three_key_hint_reads_whole_at_every_measured_size() {
+        for size in CODEX_TRUST_180 {
+            let frame = codex_trust(size);
+            assert_eq!(
+                frame.trim_end().lines().last().map(str::trim),
+                Some(CODEX_HINT_180),
+                "{size}: the measured last row"
+            );
+            let found = codex(&frame).unwrap_or_else(|| panic!("{size} should classify"));
+            assert_eq!(found.kind, super::DialogKind::FolderTrust, "{size}");
+            assert_eq!(found.question, "Trust this folder?", "{size}");
+            assert_eq!(found.keys, CODEX_HINT_180, "{size}: the row that is drawn");
+            assert!(!found.dismiss, "{size}");
+            assert_eq!(found.differs, None, "{size}");
+            assert_eq!(
+                found.trust,
+                Some(super::TrustSighting {
+                    folder: "/tmp/codex-trust-probe".to_owned(),
+                    wrapped: None,
+                    toward_yes: None,
+                    variant: super::TrustVariant::Plain,
+                    block: String::new(),
+                }),
+                "{size}"
+            );
+        }
+        // The selection moved onto "Back" by the human: the arrow back is Up.
+        let back = codex_trust(CODEX_TRUST_180[0])
+            .replace("› 1. Trust and continue", "  1. Trust and continue")
+            .replace("  2. Back to", "› 2. Back to");
+        assert_eq!(
+            codex(&back)
+                .and_then(|found| found.trust)
+                .and_then(|trust| trust.toward_yes),
+            Some(crate::tmux::Key::Up)
+        );
+    }
+
+    /// Two whole rows are measured. A part of one, a longer one, another order
+    /// or both at once is no measured hint: it is named, never answered.
+    #[test]
+    fn codextrust180_any_other_hint_row_is_named_but_not_trust() {
+        for (size, drawn) in [("80x24", CODEX_HINT), (CODEX_TRUST_180[0], CODEX_HINT_180)] {
+            let frame = codex_trust(size);
+            for other in [
+                "enter continue",
+                "enter continue · esc",
+                "enter continue · esc back ·",
+                "enter continue · esc back · ⌃c",
+                "enter continue · esc back · ⌃c quit now",
+                "enter continue · esc back · ⌃c quit · a always",
+                "enter continue · esc back · ^c quit",
+                "enter continue · esc back · ⌃d quit",
+                "enter continue · ⌃c quit",
+                "enter continue · ⌃c quit · esc back",
+                "enter continue · esc back\n  enter continue · esc back · ⌃c quit",
+                "enter continue · esc back · ⌃c quit\n  enter continue · esc back",
+            ] {
+                let drifted = frame.replacen(drawn, other, 1);
+                assert_ne!(drifted, frame, "{size}: the hint must occur");
+                let found =
+                    codex(&drifted).unwrap_or_else(|| panic!("{size}: {other:?} is still named"));
+                assert_eq!(found.trust, None, "{size}: {other:?}");
+            }
+        }
+    }
+
+    /// The new hint loosens nothing else of the block.
+    #[test]
+    fn codextrust180_the_rest_of_the_block_stays_exact() {
+        let frame = codex_trust(CODEX_TRUST_180[0]);
+        for (from, to) in [
+            (
+                "  2. Back to Agent Command Center",
+                "  2. Back to Agent Command Center\n  3. Always trust",
+            ),
+            (
+                "› 1. Trust and continue\n  2. Back to Agent Command Center",
+                "  2. Back to Agent Command Center\n› 1. Trust and continue",
+            ),
+            ("› 1. Trust and continue", "› 1. Trust"),
+            ("  /tmp/codex-trust-probe", "  ~/elsewhere"),
+            ("  /tmp/codex-trust-probe", "  /tmp/codex-\n  trust-probe"),
+            ("  Folder access", "  Tool output"),
+            ("will be saved.", "will be kept."),
+        ] {
+            let drifted = frame.replacen(from, to, 1);
+            assert_ne!(drifted, frame, "{from:?} must occur");
+            let found = codex(&drifted).unwrap_or_else(|| panic!("{to:?} is still named"));
+            assert_eq!(found.trust, None, "{from:?} -> {to:?}");
+        }
+        for other in ["claude", "agy", "gemini", "opencode", "grok", "muse", ""] {
+            assert_eq!(super::human_prompt_class(&frame, other), None, "{other}");
+        }
+    }
+
     /// The TOOL GATE both ways for the codex block.
     #[test]
     fn the_codex_trust_modal_is_named_only_for_the_codex_binary() {

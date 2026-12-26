@@ -25,3 +25,19 @@ above `2. Back to Agent Command Center`, so trust-yes is preselected and the
 answer is Enter alone; and the key-hint row `enter continue · esc back` as the
 LAST non-blank row. A live codex composer (`› Ask Codex …`) is also a `›` row, but
 always with a footer under it, which is why the hint must be the last row.
+
+## codex 0.180.0
+
+`codex-trust-modal-0.180.0-<size>.txt` and `.esc` at 80×24, 200×50 and 39×23,
+captured 2026-12-26: `codex --yolo` in a private tmux server, in a fresh git
+folder, with a scratch `CODEX_HOME` whose only settings name a dummy local model
+provider, so no login is asked. The captured panes were never answered. The
+folder is scrubbed as above.
+
+The block is the 0.167.0 one except for its LAST row, which is now
+`enter continue · esc back · ⌃c quit`.
+
+One more difference is not in these frames: 0.180.0 draws its composer first, at
+about 0.6 s, and replaces it with this question at about 6 s. Text typed and
+entered before that is not submitted. Once the question is answered, the text
+stands in the composer as a draft.

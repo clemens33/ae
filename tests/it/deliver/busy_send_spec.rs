@@ -22,6 +22,8 @@ const BUSY: &str = include_str!("../../fixtures/codex-composer/codex-working-0.1
 const IDLE: &str =
     include_str!("../../fixtures/codex-composer/codex-idle-draft-framed-0.177.4-80x30.esc");
 const MODAL: &str = include_str!("../../fixtures/codex-trust/codex-trust-modal-80x24.esc");
+const MODAL_180: &str =
+    include_str!("../../fixtures/codex-trust/codex-trust-modal-0.180.0-80x24.esc");
 const SERVICE_WAIT: &str =
     include_str!("../../fixtures/codex-composer/codex-service-wait-0.170.0-80w.esc");
 const COMPACTING: &str =
@@ -402,6 +404,7 @@ fn a_changed_idle_box_service_wait_or_title_after_paste_gets_no_enter() {
     for (tag, frame, title) in [
         ("bs-human", idle_frame(true), THREAD),
         ("bs-modal", MODAL.to_owned(), THREAD),
+        ("bs-modal180", MODAL_180.to_owned(), THREAD),
         ("bs-service", SERVICE_WAIT.to_owned(), THREAD),
         ("bs-switch", BUSY.to_owned(), OTHER_THREAD),
     ] {
