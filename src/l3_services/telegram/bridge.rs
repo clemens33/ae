@@ -1,4 +1,4 @@
-//! The daemon: one thread long-polls Telegram, one pumps `say` outward.
+//! The daemon long-polls, forwards and checks the orchestrator on independent threads.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -80,6 +80,8 @@ pub struct Knobs {
     pub inbound: inbound::Knobs,
     /// How long the outbound pump waits between passes.
     pub outbound_interval: Duration,
+    /// The guard runs even when a tmux listing in either other thread hangs.
+    pub guard_interval: Duration,
     /// Run exactly one pass of each half and return.
     pub once: bool,
     /// How far before its start this bridge still relays; `None` relays
@@ -92,6 +94,7 @@ impl Default for Knobs {
         Self {
             inbound: inbound::Knobs::default(),
             outbound_interval: OUTBOUND_INTERVAL,
+            guard_interval: Duration::from_mins(1),
             once: false,
             grace: Some(GRACE),
         }
@@ -420,6 +423,7 @@ fn serve(
         credentials,
         allowed_user_ids,
         outbound,
+        ..
     } = settings;
     let policy = Policy::new(credentials.chat_id(), allowed_user_ids);
     let api = Arc::new(Api::production(credentials));
@@ -571,6 +575,37 @@ fn spawn_inbound(
 /// The outbound pump, on the calling thread: forward `say`'s chat events, and
 /// send whatever the inbound thread asked for.
 fn pump(
+    api: &Api,
+    paths: &Paths,
+    knobs: Knobs,
+    relay: &Relay,
+    words: Option<&Receiver<Word>>,
+    stop: &AtomicBool,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    std::thread::scope(|scope| {
+        let (wake, done) = std::sync::mpsc::channel::<()>();
+        let machine = Machine::under(paths.roots()).with_census(relay.census);
+        scope.spawn(move || {
+            let mut guard = super::guard::Guard::default();
+            while !stop.load(Ordering::Relaxed) {
+                let start = std::time::Instant::now();
+                guard.tick(paths, &machine, api, super::guard::clock());
+                let wait = knobs.guard_interval.saturating_sub(start.elapsed());
+                if knobs.once
+                    || done.recv_timeout(wait) != Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                {
+                    break;
+                }
+            }
+        });
+        let result = forward_loop(api, paths, knobs, relay, words, stop, err);
+        drop(wake);
+        result
+    })
+}
+
+fn forward_loop(
     api: &Api,
     paths: &Paths,
     knobs: Knobs,
@@ -925,6 +960,10 @@ fn sleep_until(stop: &AtomicBool, total: Duration) {
         left -= slice;
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/it/bridgeguard_pump_spec.rs"]
+mod bridgeguard_pump_spec;
 
 #[cfg(test)]
 #[path = "../../../tests/it/bridgecpu_spec.rs"]

@@ -404,6 +404,18 @@ its fresh reading saw. Only a typed pre-paste refusal of the send helper puts
 the earlier claim back, and only over this claim; any other outcome keeps it,
 so a restart or an unrelated append never repeats the same change.
 
+## Orchestrator scan for the Telegram bridge
+
+At cycle close, the orchestrator watchdog writes `.watchdog-scan` in the session directory.
+The cycle must have captured readable UTF-8 from the main pane and identified its running tool.
+The pane must still be live and the session UUID and main launch must still match.
+An early return, an unreadable pane or a shell left after the tool exits cannot renew the stamp.
+The ordinary watchdog heartbeat and the overview checkpoint keep their existing meanings.
+
+The [Telegram bridge](../reference/telegram.md#when-the-orchestrator-goes-quiet) reads this stamp without contacting tmux.
+It tracks the first missed scan across automatic restarts and warns after 10 awake minutes.
+It tracks unanswered questions separately for 30 awake minutes.
+
 ## Per-cycle state machine
 
 Before walking panes, a due quota pass refreshes the session-local advisory state — unless the

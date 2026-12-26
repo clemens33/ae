@@ -1341,6 +1341,8 @@ impl SendHelper {
 /// What one pass counted, gathered so the publish call stays one statement.
 #[derive(Default)]
 struct Counts {
+    /// Session and pane whose live main tool we actually read this cycle.
+    scanned: Option<(String, String)>,
     /// Panes that were neither dead nor stale.
     active: usize,
     /// Panes judged at all.
@@ -2951,6 +2953,7 @@ impl Cycle<'_> {
             // row from before the flip. See `QuotaCarry::clear_held`.
             carry.quota.clear_held();
         }
+        let session_id = crate::meta::session_id_in(self.meta_dir);
         // An enumeration that FAILED is not evidence that anything is gone.
         let Some(observed) = transport::observe_watch_panes(self.server, self.session) else {
             writeln!(
@@ -3029,7 +3032,6 @@ impl Cycle<'_> {
         }
 
         let seats = held_seats(&observed, table.as_deref(), &|slot| self.agent_bin(slot));
-        let session_id = crate::meta::session_id_in(self.meta_dir);
         let key = crate::events::SessionKey::new(self.session, &session_id);
         let outstanding = crate::session::Outstanding::read_in(&events, key, &seats);
 
@@ -3741,6 +3743,15 @@ impl Cycle<'_> {
                 booked.verdict
             };
             counts.record(shown);
+            if self.meta_agent
+                && slot == crate::watchdog::MAIN_SLOT
+                && capture_ok
+                && capture_strict
+                && seen.start.is_some()
+                && !seen.is_dead
+            {
+                counts.scanned = Some((session_id.clone(), pane.pane_id.clone()));
+            }
             // AFTER the accounting, so the identity reset and the dead verdict
             // this cycle just decided are the ones the hold answers to.
             let seat_identity = self.resolve_identity(
@@ -3976,12 +3987,28 @@ impl Cycle<'_> {
             carry,
             table,
         );
+        if let Some((uuid, pane)) = &counts.scanned
+            && !uuid.is_empty()
+            && let Some(launch) = launch_id_for(&self.launch_ids, "main")
+            && transport::observe_pane_dead(self.server, pane) == Some(false)
+            && let Ok(meta) = crate::meta::read_bytes(self.meta_dir)
+            && crate::meta::session_id_of(&meta) == *uuid
+            && matches!(tracked::launch_row(&meta, "main"), tracked::LaunchRow::Token(id) if id == launch)
+            && let Err(why) =
+                crate::watchdog_state::record_scan(self.meta_dir, uuid, launch, now_epoch)
+        {
+            writeln!(err, "ae: watchdog: cannot record main scan ({why})")?;
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
 use facts::{FactRung, fact_at};
+
+#[cfg(test)]
+#[path = "../../tests/it/bridgeguard_scan_spec.rs"]
+mod bridgeguard_scan_spec;
 
 #[cfg(test)]
 #[path = "watchdog_limitwake_spec.rs"]

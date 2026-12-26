@@ -120,6 +120,29 @@ A message that never reaches a delivery starts no episode, because it is answere
 
 An episode ends when its target takes an ask, when a restart brings the orchestrator's session back, or **12 hours after its last refusal**. ae sees no other recovery, such as a draft cleared at the keyboard, so without the last bound the next block of that target would never be told.
 
+## When the orchestrator goes quiet
+
+The bridge checks the orchestrator once a minute, independently of tmux and the fleet listing.
+
+- After **10 awake minutes** without a completed watchdog scan, the bridge warns you even if the seat was idle.
+  A failed automatic restart that left the seat down triggers a warning at the next check.
+  Use `/orchestrator restart` to start the seat again.
+  A deliberate stop, an end or a disabled watchdog cancels the scan check.
+- After **30 awake minutes** without an answer to a Telegram question for the main seat, the bridge warns you once.
+  It identifies an accepted question. Only a matching reply or withdrawal closes the question.
+  Stopping the seat does not cancel the question.
+- If the role becomes ambiguous for 10 awake minutes or the guard records remain unreadable for 30, ask a lead to inspect them.
+  The bridge leaves damaged records in place. A lead must repair them before the bridge can record new questions.
+
+The bridge counts observed awake time across restarts on the same boot. It excludes sleep and gaps between processes.
+A reboot starts the count again. It does not clear a warning that Telegram already accepted.
+The bridge checks the destination again before each retry. A crash before it records acceptance can repeat a notice once.
+
+If a question arrived but the bridge cannot record it, the bridge retries up to the normal inbound limit.
+A queued restart order can still run. At the limit the bridge warns you that it cannot watch for the reply and continues with later messages.
+If Telegram refuses that warning, the guard retries one pending warning per minute, up to the normal inbound retry limit per warning.
+**A bridge restart can lose this warning** because only the running bridge holds it in memory.
+
 ## Restarting the orchestrator
 
 `/orchestrator restart` (or `/orchestrator@<bot> restart`) from the authorized private chat restarts the orchestrator seat: a running one is stopped and started again from its record, and a stopped one is started. The bridge does it itself, so it works when no seat answers. It restarts nothing else, and any other `/orchestrator …` line gets the usage line.
@@ -189,6 +212,8 @@ There is **one** bridge implementation: the ae core binary, run in the
 |---|---|
 | `~/.ae/telegram/tg_offset` | Durable inbound `getUpdates` cursor. Advances only *after* an update is durably routed — at-least-once (see **Replay safety**, above) |
 | `~/.ae/telegram/current_target` | The `/use` selection: `<session>\t<seat>`, `*` for the chat's own router |
+| `~/.ae/telegram/bridgeguard.json` | The scan obligation, open Telegram questions, awake time and notice receipts (0600). |
+| `<session-meta>/.watchdog-scan` | The [last completed main scan](../internals/watchdog.md#orchestrator-scan-for-the-telegram-bridge), bound to the session UUID and launch (0600). |
 | `~/.ae/telegram/blocked.json` | The [blocked episodes](#when-your-message-is-not-delivered): target, first and last refusal, the reason and whether the chat was told. A file that does not parse reads as empty |
 | `~/.ae/telegram/recovery/` | One file per restart order, from the phone or a seat, written before it acts and holding what it came to; an order is never run twice (0600) |
 | `~/.ae/telegram/desk-pin` | The board message: `ae-desk-pin 1`, the chat, then the message id and `pinned 0` or `pinned 1` once one was sent. Strict: a file that does not parse holds the board |

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::config;
 use crate::events::{Cursor, Event};
 use crate::json::{self, Value};
+use crate::telegram::{self, Episode};
 
 /// The supervisor's response to a stop request.
 pub(crate) const STOP_RESULT_ACTION: &str = "stop-result";
@@ -52,6 +53,24 @@ pub(crate) fn watchdog_enabled(dir: &Path, value: impl Fn(&str) -> String) -> bo
             .as_str(),
         "false" | "no" | "off" | "0"
     )
+}
+
+const SCAN: &str = ".watchdog-scan";
+
+/// A separate proof of a completed scan. The overview heartbeat has other writers.
+pub(crate) fn record_scan(dir: &Path, uuid: &str, launch: &str, at: i64) -> std::io::Result<()> {
+    let stamp = Episode {
+        session_id: uuid.to_owned(),
+        seat: launch.to_owned(),
+        since: at,
+        ..Episode::default()
+    };
+    telegram::durable_write(&dir.join(SCAN), &telegram::render_blocked(&[stamp]))
+}
+
+pub(crate) fn scan(dir: &Path) -> Option<Episode> {
+    let mut stamps = telegram::guard::load(&dir.join(SCAN)).ok()?;
+    (stamps.len() == 1).then(|| stamps.remove(0))
 }
 
 /// The state document's version.

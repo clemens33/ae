@@ -69,6 +69,7 @@ pub mod bridge;
 pub(crate) mod claim;
 mod desk;
 pub use desk::{Pin, PinStatus, Placed, encode_shown, parse_pin, parse_shown, pin_status};
+pub(crate) mod guard;
 pub mod inbound;
 pub mod routing;
 pub(super) mod scope;
@@ -314,6 +315,7 @@ pub fn load_credentials(config: &Path, home: &Path) -> Result<Credentials, Crede
 /// The bridge's credentials, inbound allow-list and outbound scope.
 #[derive(Debug, Clone)]
 pub struct Settings {
+    enabled: bool,
     /// The bot token and the chat the outbound half posts to.
     pub credentials: Credentials,
     /// **Inbound exists ONLY with a non-empty allow-list.**
@@ -365,6 +367,7 @@ pub fn load_settings(config: &Path, home: &Path) -> Result<Settings, Credentials
         return Err(CredentialsError::TokenEmpty);
     }
     Ok(Settings {
+        enabled: parsed.enabled,
         credentials: Credentials::new(Token::new(token), chat_id),
         allowed_user_ids: parsed
             .allowed
@@ -380,6 +383,7 @@ pub fn load_settings(config: &Path, home: &Path) -> Result<Settings, Credentials
 
 #[derive(Default)]
 struct ParsedSettings {
+    enabled: bool,
     token_file: Option<String>,
     chat_id: Option<String>,
     allowed: Option<String>,
@@ -429,6 +433,12 @@ fn parse_settings(config: &Path, text: &str) -> Result<ParsedSettings, Credentia
             continue;
         };
         match key.as_str() {
+            "enabled" => {
+                settings.enabled = matches!(
+                    value.to_ascii_lowercase().as_str(),
+                    "1" | "yes" | "on" | "true"
+                );
+            }
             "token_file" => settings.token_file = Some(value),
             "chat_id" => settings.chat_id = Some(value),
             "allowed_user_ids" => settings.allowed = Some(value),
@@ -643,6 +653,8 @@ pub struct Api {
     agent: ureq::Agent,
     egress: Egress,
     credentials: Credentials,
+    // Refused booking notices belong to this chat and this running bridge.
+    unbooked: std::sync::atomic::AtomicU64,
 }
 
 impl fmt::Debug for Api {
@@ -671,6 +683,7 @@ impl Api {
             agent: Self::agent(&egress),
             egress,
             credentials,
+            unbooked: std::sync::atomic::AtomicU64::new(0),
         }
     }
 

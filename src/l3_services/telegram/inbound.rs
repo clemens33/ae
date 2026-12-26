@@ -5,9 +5,11 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Duration;
 
 use super::claim::{self, Claim};
+use super::guard::{self, UNBOOKED};
 use super::routing::{self, Inbound, Route, RunningSession, Target, World};
 use super::{
     Api, ApiFailure, NotRegular, append_private, backoff_delay, blocked, durable_write,
@@ -455,6 +457,8 @@ enum Handled {
     Stale,
     /// The owner's restart order, still to be carried out.
     Order(Order),
+    /// The ask landed, but the guard could not save it. Replay the same id.
+    Unbooked,
     /// The update is still owed.
     Owed(Owing),
 }
@@ -637,6 +641,19 @@ impl Inbox {
             } else {
                 match self.handle(&update, policy, world, send, chat, now) {
                     Handled::Order(order) => self.carry_out(&order, world, chat, now),
+                    Handled::Unbooked => {
+                        let tries = self.attempt(update.id, "");
+                        let limit = self.knobs.retry_max.max(1);
+                        if tries < limit {
+                            self.look_ahead(&updates, api, policy, world, chat, (update.id, now));
+                            let failure = CycleFailure::Offset(UNBOOKED.to_owned());
+                            return self.failed_after(cycle, failure);
+                        }
+                        if tries == limit && chat.say_confirmed(UNBOOKED) == Accepted::No {
+                            api.unbooked.fetch_add(1, Relaxed);
+                        }
+                        Handled::Routed
+                    }
                     handled => handled,
                 }
             };
@@ -688,7 +705,7 @@ impl Inbox {
                     cycle.undelivered += 1;
                 }
                 // Carried out above, into `Routed` or `Owed`.
-                Handled::Order(_) => {}
+                Handled::Order(_) | Handled::Unbooked => {}
             }
         }
         self.failures = 0;
@@ -731,6 +748,7 @@ impl Inbox {
         }
         let sessions = world.running();
         let sticky = routing::read_sticky(&self.sticky_path());
+        let holder = world.seat();
         let route = routing::decide(
             Inbound {
                 text: &message.text,
@@ -738,28 +756,25 @@ impl Inbox {
             },
             &sessions,
             &sticky,
-            &world.seat(),
+            &holder,
             now,
         );
-        let Order { origin, relayed } = Order::of(update.id, message);
-        self.execute(route, &origin, relayed, send, chat, now)
+        let order = Order::of(update.id, message);
+        self.execute(route, order, &holder, send, chat, now)
     }
 
     /// Perform one decided route.
     fn execute(
         &self,
         route: Route,
-        origin: &Origin,
-        relayed: bool,
+        order: Order,
+        holder: &routing::Seat,
         send: &dyn Submit,
         chat: &dyn Chat,
         now: i64,
     ) -> Handled {
         match route {
-            Route::Restart => Handled::Order(Order {
-                origin: origin.clone(),
-                relayed,
-            }),
+            Route::Restart => Handled::Order(order),
             Route::Quota => {
                 let text = self.quota.as_ref().map_or_else(
                     || "quota: unavailable".to_owned(),
@@ -836,7 +851,10 @@ impl Inbox {
                 chat.say("Selection cleared — plain messages ask the orchestrator again.");
                 Handled::Routed
             }
-            Route::Chat { target, text, .. } => self.ask(target, text, origin, (send, chat), now),
+            Route::Chat { target, text, .. } => {
+                let role = matches!(holder, routing::Seat::Held { dir, .. } if *dir == target.dir);
+                self.ask(target, text, &order.origin, role, (send, chat), now)
+            }
         }
     }
 
@@ -846,12 +864,26 @@ impl Inbox {
         target: Target,
         text: String,
         origin: &Origin,
+        role: bool,
         (send, chat): (&dyn Submit, &dyn Chat),
         now: i64,
     ) -> Handled {
         let session = target.session.clone();
         let seat = target.seat.clone().unwrap_or_default();
-        let said = match send.submit(&target, &text, origin) {
+        let submitted = send.submit(&target, &text, origin);
+        if let Submitted::Sent { id, seat: to, .. }
+        | Submitted::Unconfirmed { id, seat: to }
+        | Submitted::Replayed { id, seat: to } = &submitted
+        {
+            let _ = blocked::took(&self.state, &target.session_id, &seat);
+            if role
+                && target.pair.first() == Some(to)
+                && guard::book(&self.state, &target.session_id, id, guard::clock()).is_err()
+            {
+                return Handled::Unbooked;
+            }
+        }
+        let said = match submitted {
             Submitted::Sent { id, seat, note } => {
                 let note = note.map(|note| format!(" — {note}")).unwrap_or_default();
                 format!("→ asked {seat} in {session} ({id}){note}")
@@ -886,7 +918,6 @@ impl Inbox {
                 });
             }
         };
-        let _ = blocked::took(&self.state, &target.session_id, &seat);
         chat.say(&said);
         Handled::Routed
     }
