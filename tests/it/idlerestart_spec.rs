@@ -27,10 +27,11 @@ use ae::autoupgrade::Policy;
 use ae::deliver::region::{Occupancy, occupancy};
 use ae::dialog::frame_hash;
 use ae::events::Event;
-use ae::harness_state::{HarnessState, classify};
+use ae::harness_state::{HarnessState, classify, turn_has_counter};
 use ae::orchestrator::idle::{
-    ACTOR, Cause, DELIVERED, Due, Facts, NEW_CONVERSATION, NO_RESUME, Pane, QUESTION_ACTION,
-    QUESTION_RESULT_ACTION, REFUSED, Session, Step, Watch, decide, limit_reset, policy,
+    ACTOR, ALERT_ACTION, ALERT_RESULT_ACTION, Cause, DELIVERED, Due, Facts, NEW_CONVERSATION,
+    NO_RESUME, Pane, QUESTION_ACTION, QUESTION_RESULT_ACTION, REFUSED, Session, Step, Watch,
+    decide, limit_reset, policy,
 };
 use ae::time::Timestamp;
 use ae::tool::{InputModel, ToolKind};
@@ -85,6 +86,8 @@ const UNKNOWN_DIALOG: &str = "\
 /// The vendor of Codex makes the request wait: a menu of fixed text.
 const SERVICE_WAIT: &str =
     include_str!("../fixtures/harness-state/codex-service-wait-0.170.0-80w.txt");
+/// Codex works on a turn and counts its time.
+const CODEX_TURN: &str = include_str!("../fixtures/harness-state/codex-busy-280x40.txt");
 /// Codex waits for a turn.
 const CODEX_IDLE: &str = include_str!("../fixtures/codex-composer/codex-idle-0.174.0-80x30.esc");
 /// Minute zero of every world.
@@ -121,6 +124,8 @@ struct World {
     basis: String,
     /// The tool accepts a question.
     delivers: bool,
+    /// The main seat of the watching session accepts an alert.
+    lead_takes: bool,
     /// The conversation that a restart resumes.
     conversation: String,
     watch: Watch,
@@ -140,6 +145,7 @@ impl World {
             changing: false,
             basis: "-".to_owned(),
             delivers: true,
+            lead_takes: true,
             conversation: "old".to_owned(),
             watch: Watch::default(),
         };
@@ -270,7 +276,9 @@ impl World {
     fn obstacle(&self) -> &'static str {
         match self.pane {
             Some(Pane::Draft) => "draft",
-            Some(Pane::Working(_)) => "working",
+            Some(Pane::Working(_) | Pane::Untimed(_)) => "working",
+            Some(Pane::WorkingBackground(_)) => "working-background",
+            Some(Pane::CodexServiceWait) => "service-wait",
             Some(Pane::Background) => "background",
             Some(Pane::Limit(_)) => "limit",
             Some(Pane::Blocked) => "blocked",
@@ -278,7 +286,56 @@ impl World {
         }
     }
 
+    /// The alert is reserved in the journal and then typed to the lead. It is no new
+    /// basis for a question or a restart.
+    fn alerts(&mut self) {
+        let reference = self.reserves_an_alert();
+        let outcome = if self.lead_takes { DELIVERED } else { REFUSED };
+        self.alert_ends(&reference, outcome);
+        // How soon a refused alert is tried again is free.
+        if self.lead_takes {
+            let due = self.look();
+            assert!(
+                due.as_ref().is_none_or(|due| due.step == Step::Question),
+                "nobody is alerted twice: {due:?}"
+            );
+        }
+    }
+
+    fn reserves_an_alert(&mut self) -> String {
+        let reference = format!("alert:{}", self.rows.len());
+        self.add(
+            ACTOR,
+            ALERT_ACTION,
+            &format!(r#","target":"orchestrator","ref":"{reference}""#),
+        );
+        reference
+    }
+
+    fn alert_ends(&mut self, reference: &str, outcome: &str) {
+        self.add(
+            ACTOR,
+            ALERT_RESULT_ACTION,
+            &format!(r#","target":"orchestrator","ref":"{reference}","outcome":"{outcome}""#),
+        );
+    }
+
+    /// Carry out all that is due in the next `minutes`, and return it.
+    fn steps(&mut self, minutes: i64) -> Vec<(i64, Step)> {
+        let until = self.minute + minutes;
+        let mut found = Vec::new();
+        while let Some((minute, step, cause)) = self.next(until - self.minute) {
+            found.push((minute, step));
+            self.carry_out(step, cause);
+        }
+        found
+    }
+
     fn carry_out(&mut self, step: Step, cause: Cause) {
+        if step == Step::Alert {
+            assert_eq!(cause, Cause::Silent, "the cause of an alert");
+            return self.alerts();
+        }
         let reference = format!("{}:{}", step.word(), self.rows.len());
         self.basis.clone_from(&reference);
         if step == Step::Question {
@@ -389,15 +446,9 @@ impl World {
 
     /// Carry out all that is due in the next `minutes` and return the restarts.
     fn restarts(&mut self, minutes: i64) -> Vec<i64> {
-        let until = self.minute + minutes;
-        let mut found = Vec::new();
-        while let Some((minute, step, cause)) = self.next(until - self.minute) {
-            if step != Step::Question {
-                found.push(minute);
-            }
-            self.carry_out(step, cause);
-        }
-        found
+        let mut found = self.steps(minutes);
+        found.retain(|(_, step)| !matches!(step, Step::Question | Step::Alert));
+        found.into_iter().map(|(minute, _)| minute).collect()
     }
 }
 
@@ -740,13 +791,11 @@ fn a_conversation_is_kept_when_only_one_of_its_starts_hung() {
     world.due_at(35, Step::Restart, Cause::Dead);
 }
 
-/// Text in the box, a turn, background work or a prompt keep the question out.
+/// Text in the box or a prompt keep the question out, and no work goes on.
 #[test]
 fn a_refused_question_starts_no_grace_and_ends_after_three_watched_hours() {
-    let turn = Pane::Working(String::new());
-    for pane in [Pane::Draft, turn.clone(), Pane::Background, Pane::Blocked] {
+    for pane in [Pane::Draft, Pane::Blocked] {
         let mut world = World::shows(pane.clone());
-        world.changing = pane == turn;
         world.delivers = false;
         world.life();
         world.quiet(1);
@@ -1195,51 +1244,248 @@ fn answered_work_brings_no_early_question() {
     world.quiet(164);
 }
 
-#[test]
-fn proven_work_protects_the_seat_for_three_hours_and_no_longer() {
-    let mut world = World::new();
-    world.life();
-    world.changing = true;
-    world.quiet(1);
-    world.owner_asks();
-    world.due_at(31, Step::Question, Cause::Silent);
-    // The grace ends in minute 46, and the seat still works.
-    world.quiet(148);
-    let found = world.next(2);
-    assert!(
-        matches!(found, Some((180..=181, Step::Restart, Cause::Silent))),
-        "the protection ends: {found:?}"
-    );
+/// Every kind of work that goes on: a turn that draws another frame each minute, one
+/// that stands still and shows no counter, and work beside or without a turn.
+fn works() -> [Option<Pane>; 5] {
+    [
+        None,
+        Some(Pane::Untimed("the same frame".to_owned())),
+        Some(Pane::WorkingBackground("the same frame".to_owned())),
+        Some(Pane::Background),
+        Some(Pane::CodexServiceWait),
+    ]
 }
 
-/// These screens stand still by design, so they protect without a change.
+impl World {
+    /// The seat works from the next look on. `None` is a turn that changes.
+    fn begins(&mut self, work: Option<&Pane>) {
+        self.changing = work.is_none();
+        self.pane = Some(work.cloned().unwrap_or(Pane::Idle));
+    }
+}
+
+/// The seat rested for 160 minutes and then got work. The protection counts from the
+/// work, not from the last sign of life.
 #[test]
-fn a_still_screen_of_work_protects_the_seat_for_three_hours_and_no_longer() {
-    for pane in [Pane::CodexServiceWait, Pane::Background] {
-        for lived in [true, false] {
-            let mut world = World::shows(pane.clone());
+fn work_after_a_long_rest_is_protected_from_its_own_beginning() {
+    for work in works() {
+        let mut world = World::new();
+        world.life();
+        world.quiet(160);
+        world.begins(work.as_ref());
+        world.due_at(165, Step::Question, Cause::Silent);
+        // Minute 180 and the end of the grace go by.
+        world.quiet(339 - world.minute);
+        let found = world.next(2);
+        assert_eq!(
+            found.map(|(_, step, cause)| (step, cause)),
+            Some((Step::Alert, Cause::Silent)),
+            "{work:?}: three hours after the work began"
+        );
+    }
+}
+
+/// A look between two turns shows no work: the second turn has a clock of its own.
+#[test]
+fn a_look_without_work_starts_the_three_hours_again() {
+    for rest in [Pane::Idle, Pane::Draft, Pane::Blocked] {
+        let mut world = World::new();
+        world.life();
+        world.begins(None);
+        world.quiet(100);
+        world.begins(Some(&rest));
+        world.quiet(1);
+        world.begins(None);
+        let found = world.after_questions();
+        assert!(
+            matches!(found, Some((281..=282, Step::Alert, Cause::Silent))),
+            "{rest:?} in minute 101: {found:?}"
+        );
+    }
+}
+
+/// No automatic step stops work that goes on, however long it lasts, whether the seat
+/// lived since its start and whether it took the question. A lead hears of it after
+/// three hours, and again once in three hours.
+#[test]
+fn work_that_goes_on_is_never_stopped_and_a_lead_is_told_every_three_hours() {
+    for work in works() {
+        for (lived, delivers) in [(true, true), (true, false), (false, true), (false, false)] {
+            let case = format!("{work:?}, lived {lived}, delivers {delivers}");
+            let mut world = World::new();
             if lived {
                 world.life();
-                world.quiet(1);
-                world.owner_asks();
-                world.due_at(31, Step::Question, Cause::Silent);
-            } else {
-                world.due_at(165, Step::Question, Cause::Silent);
             }
-            world.quiet(179 - world.minute);
-            let found = world.next(2);
-            assert!(
-                matches!(found, Some((180..=181, Step::Restart, _))),
-                "{pane:?}, lived {lived}: the protection ends: {found:?}"
-            );
+            world.delivers = delivers;
+            world.begins(work.as_ref());
+            let steps = world.steps(760);
+            let mut told = Vec::new();
+            for (minute, step) in steps {
+                match step {
+                    Step::Question => {}
+                    Step::Alert => told.push(minute),
+                    _ => panic!("{case}: {step:?} in minute {minute}"),
+                }
+            }
+            assert_eq!(told.len(), 4, "{case}: the alerts: {told:?}");
+            assert!((180..=181).contains(&told[0]), "{case}: {told:?}");
+            for pair in told.windows(2) {
+                let gap = pair[1] - pair[0];
+                assert!((180..=182).contains(&gap), "{case}: {told:?}");
+            }
         }
     }
 }
 
-/// The machine slept for nine hours in the middle of a turn. The clock on the wall
-/// says that the protection is over, and nobody watched the seat for that long.
+/// The watchdogs of two sessions look in the same minutes. The first delivery is
+/// refused, and whoever looks next may try again.
 #[test]
-fn a_night_of_sleep_does_not_end_the_protection_of_a_turn() {
+fn all_watchdogs_together_tell_a_lead_once_in_three_hours() {
+    let mut world = World::new();
+    world.life();
+    world.begins(None);
+    world.lead_takes = false;
+    let mut second = Watch::default();
+    let mut told = Vec::new();
+    for _ in 0..400 {
+        world.pass();
+        for _ in 0..2 {
+            if let Some(due) = world.look() {
+                if due.step == Step::Alert {
+                    told.push((world.minute, world.lead_takes));
+                }
+                world.carry_out(due.step, due.cause);
+                world.lead_takes |= due.step == Step::Alert;
+            }
+            std::mem::swap(&mut world.watch, &mut second);
+        }
+    }
+    assert_eq!(told.len(), 3, "one refused, two delivered: {told:?}");
+    let [(refused, false), (first, true), (next, true)] = told[..] else {
+        panic!("the refused one comes first: {told:?}");
+    };
+    assert!((180..=181).contains(&refused), "{told:?}");
+    assert!(first - refused <= 30, "it is tried again soon: {told:?}");
+    assert!((180..=182).contains(&(next - first)), "{told:?}");
+}
+
+/// The leg died behind its reservation, perhaps after it typed the message. A lost
+/// message costs little and a double one disturbs, so only a refusal of this very
+/// alert allows another one.
+#[test]
+fn an_alert_without_a_result_counts_as_told_for_three_hours() {
+    let reserved = || {
+        let mut world = World::new();
+        world.life();
+        world.begins(None);
+        let found = world.after_questions();
+        let Some((minute, Step::Alert, _)) = found else {
+            panic!("SETUP: an alert is due: {found:?}");
+        };
+        let reference = world.reserves_an_alert();
+        world.sees_nothing_due();
+        (world, minute, reference)
+    };
+    let (mut world, minute, _) = reserved();
+    world.quiet(20);
+    world.alert_ends("another", REFUSED);
+    // Another watchdog knows no more than the journal says.
+    world.quiet(minute + 179 - world.minute);
+    let found = world.next(3);
+    assert!(
+        matches!(found, Some((_, Step::Alert, _))),
+        "three hours after the reservation: {found:?}"
+    );
+
+    let (mut world, minute, reference) = reserved();
+    world.alert_ends(&reference, REFUSED);
+    let found = world.next(30);
+    assert!(
+        matches!(found, Some((_, Step::Alert, _))),
+        "refused in minute {minute}: {found:?}"
+    );
+}
+
+/// The question is unanswered for longer than its grace when the counted turn stops
+/// to draw. Only fifteen watched minutes of the same frame prove that it is frozen.
+#[test]
+fn a_counted_turn_is_frozen_only_after_fifteen_minutes_of_the_same_frame() {
+    let still = || Pane::Working("the same frame".to_owned());
+    // Before the three hours are over, and long after them.
+    for minutes in [60, 200] {
+        let mut world = World::new();
+        world.life();
+        world.quiet(1);
+        world.owner_asks();
+        world.begins(None);
+        let steps = world.steps(minutes - 1);
+        assert!(
+            steps
+                .iter()
+                .all(|(_, step)| matches!(step, Step::Question | Step::Alert)),
+            "SETUP: the turn goes on: {steps:?}"
+        );
+        world.begins(Some(&still()));
+        world.quiet(15);
+        world.due_at(minutes + 16, Step::Restart, Cause::Silent);
+    }
+
+    // One look at another frame, or one that shows nothing, begins the minutes again.
+    for other in [Pane::Working("another frame".to_owned()), Pane::Unreadable] {
+        let mut world = World::new();
+        world.life();
+        world.quiet(1);
+        world.owner_asks();
+        world.due_at(31, Step::Question, Cause::Silent);
+        world.quiet(10);
+        world.begins(Some(&still()));
+        world.quiet(12);
+        world.begins(Some(&other));
+        world.quiet(1);
+        world.begins(Some(&still()));
+        world.quiet(15);
+        world.due_at(70, Step::Restart, Cause::Silent);
+    }
+}
+
+/// The counter belongs to the running turn. The time of a turn that ended, higher on
+/// the same screen, proves nothing.
+#[test]
+fn only_the_row_of_the_running_turn_has_a_live_counter() {
+    let ended = "✻ Brewed for 0s · done 4:48 PM";
+    assert!(TURN.contains(ended), "SETUP: the turn before: {TURN}");
+    assert!(turn_has_counter(TURN, ToolKind::Claude), "{TURN}");
+    let bare = turn_without_a_counter();
+    assert!(!turn_has_counter(&bare, ToolKind::Claude), "{bare}");
+    let counted = drawn_text(&queued(5));
+    assert!(turn_has_counter(&counted, ToolKind::Claude), "{counted}");
+    let waiting = drawn_text(QUEUED);
+    assert!(!turn_has_counter(&waiting, ToolKind::Claude), "{waiting}");
+    assert!(!turn_has_counter(&drawn_text(SHELL), ToolKind::Claude));
+
+    assert!(
+        turn_has_counter(CODEX_TURN, ToolKind::Codex),
+        "{CODEX_TURN}"
+    );
+    let clipped = CODEX_TURN.replace("(5m 03s • esc to interrupt)", "(");
+    assert_ne!(clipped, CODEX_TURN, "SETUP: a clipped row");
+    assert!(!turn_has_counter(&clipped, ToolKind::Codex), "{clipped}");
+    assert!(!turn_has_counter(&drawn_text(CODEX_IDLE), ToolKind::Codex));
+}
+
+/// [`TURN`] with its running row as Claude draws it before the counter appears. The
+/// time of the turn before stays on the screen.
+fn turn_without_a_counter() -> String {
+    let frame = TURN.replace("Computing… (1s · ↓ 3 tokens)", "Computing…");
+    assert_ne!(frame, TURN, "SETUP: the row of the running turn");
+    assert!(frame.contains("Brewed for 0s"), "SETUP: the turn before");
+    frame
+}
+
+/// The machine slept for nine hours in the middle of a turn. The clock on the wall
+/// says that three hours are over, and nobody watched the seat for that long.
+#[test]
+fn a_night_of_sleep_does_not_count_for_the_alert_of_a_turn() {
     let mut world = World::new();
     world.life();
     world.changing = true;
@@ -1249,13 +1495,13 @@ fn a_night_of_sleep_does_not_end_the_protection_of_a_turn() {
     world.quiet(719 - world.minute);
     let found = world.next(2);
     assert!(
-        matches!(found, Some((720..=721, Step::Restart, Cause::Silent))),
+        matches!(found, Some((720..=721, Step::Alert, Cause::Silent))),
         "three watched hours end it: {found:?}"
     );
 }
 
 #[test]
-fn the_protection_of_a_turn_starts_again_at_a_sign_of_life_and_at_a_start() {
+fn the_three_hours_of_a_turn_start_again_at_a_sign_of_life_and_at_a_start() {
     for lived in [true, false] {
         let mut world = World::new();
         world.changing = true;
@@ -1269,7 +1515,7 @@ fn the_protection_of_a_turn_starts_again_at_a_sign_of_life_and_at_a_start() {
         }
         let found = world.after_questions();
         assert!(
-            matches!(found, Some((280..=281, Step::Restart, Cause::Silent))),
+            matches!(found, Some((280..=281, Step::Alert, Cause::Silent))),
             "lived {lived}: {found:?}"
         );
     }
@@ -1500,6 +1746,7 @@ const IDLE: Seen<'static> = ["-", "idle", "900"];
 fn leg(rig: &Rig, step: Step, cause: Cause) -> OwnedChild {
     let seen = match (step, cause) {
         (Step::Question, _) => NOTHING,
+        (Step::Alert, _) => ["-", "-", "10800"],
         (_, Cause::Absent) => ["-", "absent", "0"],
         (_, Cause::Silent) => IDLE,
         (_, Cause::Blocked | Cause::Dead) => ["-", cause.word(), "900"],
@@ -1623,12 +1870,12 @@ fn adds(rig: &Rig, ago: i64, actor: &str, action: &str, more: &str) {
         .expect("one more row");
 }
 
-/// The characters that `line` draws, without its colours and links.
-fn drawn_width(line: &str) -> usize {
-    let (mut width, mut chars) = (0, line.chars());
+/// What `text` draws, without its colours and links.
+fn drawn_text(text: &str) -> String {
+    let (mut drawn, mut chars) = (String::new(), text.chars());
     while let Some(next) = chars.next() {
         if next != '\u{1b}' {
-            width += 1;
+            drawn.push(next);
             continue;
         }
         let is_link = chars.next() == Some(']');
@@ -1638,7 +1885,11 @@ fn drawn_width(line: &str) -> usize {
             }
         }
     }
-    width
+    drawn
+}
+
+fn drawn_width(line: &str) -> usize {
+    drawn_text(line).chars().count()
 }
 
 /// The orchestrator runs with `frame` on its screen since `secs`, when a lead
@@ -2517,7 +2768,7 @@ fn a_start_that_works_under_a_queued_message_is_blocked_only_when_it_stands_stil
 }
 
 /// The owner writes, and half an hour later comes the question. Then a long turn
-/// runs. The grace of the question ends in minute 46.
+/// runs. The grace of the question ends while the turn still moves.
 #[test]
 fn a_request_during_a_long_turn_restarts_the_seat_only_when_the_turn_stands_still() {
     let (rig, id) = conversation("idle-queued-request");
@@ -2526,39 +2777,192 @@ fn a_request_during_a_long_turn_restarts_the_seat_only_when_the_turn_stands_stil
     owner_asked(&rig, 31 * 60);
     let mut watch = first_cycle_asks(&rig, FIVE_MINUTES, DELIVERED);
     works_through(&rig, &mut watch, 5);
-    cycles_restart(&rig, &mut watch, 0);
+    // The last of these cycles saw the turn move, and ten awake minutes follow it.
+    cycles_restart(&rig, &mut watch, 2);
     assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
     assert_eq!(tool_lives(&rig, 2, "the restart"), format!("resume {id}"));
 }
 
+/// The watching session records its main pane, as a real launch does.
+fn has_a_lead(rig: &Rig) {
+    ae::meta::rewrite(&rig.tool.dir, "main_pane", Some(&rig.tool.pane)).expect("the lead's pane");
+}
+
+/// One alert was reserved, typed to the lead of the watching session and recorded, and
+/// it says what to do. The orchestrator itself was left alone.
+fn a_lead_was_told(rig: &Rig) {
+    wait_for("the result of the alert", || {
+        fs::read_to_string(journal(rig)).is_ok_and(|text| text.contains(ALERT_RESULT_ACTION))
+    });
+    let (told, results) = (rows(rig, ALERT_ACTION), rows(rig, ALERT_RESULT_ACTION));
+    assert_eq!(told.len(), 1, "one alert: {told:?}");
+    assert_eq!(results.len(), 1, "with one result: {results:?}");
+    assert_eq!(told[0].actor, ACTOR);
+    assert!(told[0].reference.is_some(), "a ref of its own: {told:?}");
+    assert_eq!(told[0].reference, results[0].reference, "of this alert");
+    assert_eq!(results[0].outcome.as_deref(), Some(DELIVERED));
+    assert_eq!(typed_to_the_lead(rig), 1, "{}", rig.tool.submitted());
+    let text = rig.tool.submitted().to_lowercase();
+    for part in ["orchestrator", "3 hours", "window"] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_eq!(own_orders(rig), 0, "nothing was stopped");
+}
+
+/// How often the lead of the watching session got the command that ends the turn.
+fn typed_to_the_lead(rig: &Rig) -> usize {
+    let command = "ae orchestrator --restart --reason '<why>' --interrupt";
+    rig.tool.submitted().matches(command).count()
+}
+
 /// The seat is silent for three hours already, but this watchdog has only begun to
-/// watch it. The turn protects it for three hours of its own.
+/// watch it. The turn runs for more than three hours of its own: a lead is told once.
+/// Then the turn stands still.
 #[test]
-fn a_new_watchdog_protects_a_turn_for_three_hours_that_it_watched_itself() {
+fn a_turn_of_more_than_three_hours_is_told_to_a_lead_and_stopped_only_when_it_freezes() {
     let (rig, id) = silent("idle-queued-hours");
+    has_a_lead(&rig);
     let mut watch = first_cycle_asks(&rig, FIFTEEN_MINUTES, DELIVERED);
     works_through(&rig, &mut watch, 11);
-    turn_goes_on(&rig, 60);
-    let result = result_comes(&rig, &mut watch, 1, 3);
-    assert_eq!(result.outcome.as_deref(), Some("restarted"));
-    one_restart(&rig, 1);
+    assert!(rows(&rig, ALERT_ACTION).is_empty(), "it is too early");
+    works_through(&rig, &mut watch, 4);
+    a_lead_was_told(&rig);
+    // The last cycle saw the turn move. This one sees the same frame.
+    cycles_restart(&rig, &mut watch, 0);
     assert_eq!(tool_lives(&rig, 2, "the restart"), format!("resume {id}"));
+}
+
+/// The work that `draws` shows stands still by design or proves nothing by it. For more
+/// than three watched hours nothing is stopped, and then a lead is told once.
+fn is_never_stopped(tag: &str, draws: fn(&Rig)) {
+    let (rig, _) = silent(tag);
+    has_a_lead(&rig);
+    let mut watch = first_cycle_asks(&rig, FIFTEEN_MINUTES, DELIVERED);
+    draws(&rig);
+    orders_nothing(&rig, &mut watch, 11, "it still works");
+    assert!(rows(&rig, ALERT_ACTION).is_empty(), "it is too early");
+    orders_nothing(&rig, &mut watch, 5, "nor is it stopped later");
+    a_lead_was_told(&rig);
+    tool_lives(&rig, 1, tag);
 }
 
 /// A shell in the background is work that only the footer of an idle screen shows.
 #[test]
-fn background_work_protects_the_seat_for_three_watched_hours() {
-    let (rig, id) = silent("idle-background");
-    let mut watch = first_cycle_asks(&rig, FIFTEEN_MINUTES, DELIVERED);
-    draws_background_work(&rig);
-    orders_nothing(&rig, &mut watch, 11, "the shell still runs");
-    result_comes(&rig, &mut watch, 1, 3);
-    let [_, notice] = one_restart(&rig, 1);
-    assert!(
-        notice.to_lowercase().contains("background"),
-        "the owner learns what was lost: {notice}"
+fn background_work_is_never_stopped() {
+    is_never_stopped("idle-background", draws_background_work);
+}
+
+/// The counter of the turn before is on the screen. The running turn has none, so its
+/// still frame does not prove that it is frozen.
+#[test]
+fn a_still_turn_without_a_counter_is_never_stopped() {
+    is_never_stopped("idle-no-counter", |rig| {
+        draws(rig, &turn_without_a_counter(), "esc to interrupt");
+        let drawn = screen(rig);
+        assert!(drawn.contains("Brewed for 0s"), "SETUP: {drawn}");
+        assert!(drawn.contains("Computing…"), "SETUP: {drawn}");
+    });
+}
+
+/// The leg of an alert against the seat that `rig` shows.
+fn alerts(rig: &Rig) -> OwnedChild {
+    leg(rig, Step::Alert, Cause::Silent)
+}
+
+/// The message is reserved before it is typed. While the first delivery is under way,
+/// and after its leg died behind the typed message, no other watchdog sends another.
+#[test]
+fn an_alert_in_flight_is_not_sent_a_second_time() {
+    let (rig, _) = unanswered("idle-alert-flight");
+    has_a_lead(&rig);
+    turn_goes_on(&rig, 60);
+    let held = shim(&rig).join("held-enter");
+    for dies in [false, true] {
+        let (rows_before, typed) = (rows(&rig, ALERT_ACTION).len(), typed_to_the_lead(&rig));
+        arm(&rig, "hold-enter");
+        let first = alerts(&rig);
+        wait_for("the first delivery", || held.exists());
+        let results = rows(&rig, ALERT_RESULT_ACTION).len();
+        assert_eq!(rows(&rig, ALERT_ACTION).len(), rows_before + 1);
+        // The turn goes on, as it does between any two looks.
+        turn_goes_on(&rig, 61 + u64::from(dies));
+        ends(alerts(&rig));
+        assert_eq!(rows(&rig, ALERT_ACTION).len(), rows_before + 1, "in flight");
+        if dies {
+            drop(first);
+            fs::remove_file(&held).expect("the leg is gone");
+            ends(alerts(&rig));
+            assert_eq!(rows(&rig, ALERT_RESULT_ACTION).len(), results, "no result");
+        } else {
+            fs::remove_file(&held).expect("release the first leg");
+            let out = ends(first);
+            assert_eq!(
+                rows(&rig, ALERT_RESULT_ACTION).len(),
+                results + 1,
+                "{}",
+                words(&out)
+            );
+        }
+        assert_eq!(rows(&rig, ALERT_ACTION).len(), rows_before + 1, "one alert");
+        assert_eq!(typed_to_the_lead(&rig), typed + 1, "one message");
+        // Three hours later the next one is allowed, with or without a result.
+        age_files(&rig, HOURS);
+    }
+    ends(alerts(&rig));
+    assert_eq!(
+        typed_to_the_lead(&rig),
+        3,
+        "three hours after a lost result"
     );
-    assert_eq!(tool_lives(&rig, 2, "the restart"), format!("resume {id}"));
+    assert_eq!(own_orders(&rig), 0, "nothing was stopped");
+}
+
+/// The lead writes something of its own, so its box takes no message. The next look may
+/// try again.
+#[test]
+fn a_refused_alert_is_tried_again() {
+    let (rig, _) = unanswered("idle-alert-refused");
+    has_a_lead(&rig);
+    turn_goes_on(&rig, 60);
+    let lead = rig.tool.pane.clone();
+    rig.tmux(&["send-keys", "-t", &lead, "-l", "my own text"]);
+    wait_for("the text of the lead", || {
+        rig.tmux(&["capture-pane", "-p", "-t", &lead])
+            .contains("my own text")
+    });
+    ends(alerts(&rig));
+    let results = rows(&rig, ALERT_RESULT_ACTION);
+    assert_eq!(results.len(), 1, "one attempt: {results:?}");
+    assert_eq!(results[0].outcome.as_deref(), Some(REFUSED), "{results:?}");
+    rig.tmux(&["send-keys", "-t", &lead, "C-u"]);
+    wait_for("the empty box of the lead", || {
+        !rig.tmux(&["capture-pane", "-p", "-t", &lead])
+            .contains("my own text")
+    });
+    ends(alerts(&rig));
+    let results = rows(&rig, ALERT_RESULT_ACTION);
+    assert_eq!(results.len(), 2, "the second attempt: {results:?}");
+    assert_eq!(
+        results[1].outcome.as_deref(),
+        Some(DELIVERED),
+        "{results:?}"
+    );
+    assert_eq!(typed_to_the_lead(&rig), 1, "one message");
+}
+
+/// At the look of the leg the turn is over, or its three hours are not.
+#[test]
+fn an_alert_that_is_not_due_at_the_last_look_is_not_sent() {
+    let (rig, _) = unanswered("idle-alert-late");
+    has_a_lead(&rig);
+    ends(alerts(&rig));
+    assert!(rows(&rig, ALERT_ACTION).is_empty(), "the seat is idle");
+    turn_goes_on(&rig, 60);
+    let early = ["-", "-", "10740"];
+    ends(leg_after(&rig, Step::Alert, Cause::Silent, early));
+    assert!(rows(&rig, ALERT_ACTION).is_empty(), "minute 179");
+    ends(alerts(&rig));
+    assert_eq!(rows(&rig, ALERT_ACTION).len(), 1, "control: minute 180");
 }
 
 /// The orchestrator stands idle since `secs` with a person's text in its box, as
@@ -2797,52 +3201,78 @@ fn a_frozen_turn_that_moved_on_since_the_cycle_is_not_stopped() {
     );
 }
 
-/// The turn changes while the leg waits for the lock, after a first look that saw
-/// the frame of the cycle. Until 180 watched minutes that saves the seat, and a
-/// shell beside the turn saves it even when the frame stands still. From then on
-/// it is enough that the seat still works, also when the frame changed before the
-/// first look.
+/// The turn changes between the cycle and the leg, or while the leg waits for the lock,
+/// after a first look that saw the frame of the cycle. That saves the seat at any
+/// time, and work in the background saves it even when nothing changes.
 #[test]
-fn a_turn_that_changes_is_stopped_only_after_three_watched_hours() {
-    type GoesOn = fn(&Rig, u64);
+fn a_leg_never_stops_work_that_goes_on() {
+    type Draws = fn(&Rig);
 
-    let works: [(&str, &str, GoesOn); 2] = [
-        ("idle-long-turn", "working", turn_goes_on),
-        ("idle-long-both", "working-background", turn_beside_a_shell),
-    ];
     let silent = (Step::Restart, Cause::Silent);
-    for (tag, state, goes_on) in works {
-        let (rig, _) = unanswered(&format!("{tag}-179"));
-        goes_on(&rig, 1);
+    let (rig, _) = unanswered("idle-long-turn");
+    let mut minute = 1;
+    turn_goes_on(&rig, minute);
+    for watched in ["10740", "10800", "36000"] {
         let shown = hash(&rig);
-        untouched(&rig, "minute 179", || {
-            let seen = [shown.as_str(), state, "10740"];
-            if state == "working-background" {
-                return ends(leg_after(&rig, silent.0, silent.1, seen));
-            }
+        let seen = [shown.as_str(), "working", watched];
+        untouched(&rig, "it moves before the stop", || {
             between_the_looks(&rig, silent, seen, || {
-                goes_on(&rig, 2);
+                minute += 1;
+                turn_goes_on(&rig, minute);
                 assert_ne!(shown, hash(&rig), "SETUP: another frame");
             })
         });
-        tool_lives(&rig, 1, "minute 179");
+        untouched(&rig, "it moved before the first look", || {
+            ends(leg_after(&rig, silent.0, silent.1, seen))
+        });
+    }
+    assert_eq!(
+        own_orders(&rig),
+        3,
+        "only the legs that waited gave an order"
+    );
+    tool_lives(&rig, 1, "the running turn");
 
-        let (rig, id) = unanswered(&format!("{tag}-180"));
-        goes_on(&rig, 1);
-        let old = hash(&rig);
-        goes_on(&rig, 2);
-        assert_ne!(old, hash(&rig), "SETUP: another frame");
-        let seen = [old.as_str(), state, "10800"];
-        let out = between_the_looks(&rig, silent, seen, || goes_on(&rig, 3));
-        let [_, notice] = restarted_by_ae(&rig, 1, &out);
-        let notice = notice.to_lowercase();
-        assert!(notice.contains("turn"), "{tag}: what was lost: {notice}");
-        assert_eq!(
-            notice.contains("background"),
-            state == "working-background",
-            "{tag}: what was lost: {notice}"
-        );
-        assert_eq!(tool_lives(&rig, 2, tag), format!("resume {id}"));
+    let (rig, _) = unanswered("idle-long-shell");
+    let shells: [(&str, Draws); 2] = [
+        ("working-background", |rig| turn_beside_a_shell(rig, 1)),
+        ("background", draws_background_work),
+    ];
+    for (state, draws) in shells {
+        draws(&rig);
+        let frame = if state == "background" {
+            "-".to_owned()
+        } else {
+            hash(&rig)
+        };
+        for watched in ["10740", "10800", "36000"] {
+            untouched(&rig, state, || {
+                let seen = [frame.as_str(), state, watched];
+                ends(leg_after(&rig, silent.0, silent.1, seen))
+            });
+        }
+    }
+    tool_lives(&rig, 1, "the shell");
+}
+
+/// The counter of a live Codex turn moves every second, so a still one is frozen. A
+/// row that the pane clipped before its counter proves nothing.
+#[test]
+fn a_still_codex_turn_is_stopped_only_with_a_counter() {
+    let clipped = CODEX_TURN.replace("(5m 03s • esc to interrupt)", "(");
+    for (tag, frame, orders) in [
+        ("idle-codex-clipped", clipped.as_str(), 0),
+        ("idle-codex-frozen", CODEX_TURN, 1),
+    ] {
+        let rig = codex(tag);
+        draws(&rig, CODEX_IDLE, "f2 to view");
+        age_start(&rig, HOURS);
+        was_asked(&rig);
+        draws(&rig, frame, "gpt-5.6-sol xhigh · ~/projects/workspace/ae");
+        let shown = hash(&rig);
+        let seen = [shown.as_str(), "working", "900"];
+        let out = ends(leg_after(&rig, Step::Restart, Cause::Silent, seen));
+        assert_eq!(own_orders(&rig), orders, "{tag}: {}", words(&out));
     }
 }
 
@@ -3110,19 +3540,8 @@ fn a_conversation_that_comes_back_before_the_stop_is_not_given_up() {
 
 /// The turn stands still, but the shell beside it may still work.
 #[test]
-fn a_shell_beside_a_frozen_turn_protects_the_seat_for_three_watched_hours() {
-    let (rig, id) = silent("idle-frozen-shell");
-    let mut watch = first_cycle_asks(&rig, FIFTEEN_MINUTES, DELIVERED);
-    turn_beside_a_shell(&rig, 1);
-    orders_nothing(&rig, &mut watch, 11, "the shell still runs");
-    result_comes(&rig, &mut watch, 1, 3);
-    let [_, notice] = one_restart(&rig, 1);
-    let notice = notice.to_lowercase();
-    assert!(
-        notice.contains("turn") && notice.contains("background"),
-        "the owner learns both losses: {notice}"
-    );
-    assert_eq!(tool_lives(&rig, 2, "the restart"), format!("resume {id}"));
+fn a_shell_beside_a_frozen_turn_is_never_stopped() {
+    is_never_stopped("idle-frozen-shell", |rig| turn_beside_a_shell(rig, 1));
 }
 
 /// A real Claude writes its conversation to the disk only with the first turn. This
