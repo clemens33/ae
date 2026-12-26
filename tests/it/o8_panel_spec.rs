@@ -1331,6 +1331,257 @@ esac"#,
         quit(&rig, &pane, &rc);
     }
 
+    const LIVE_NAMESAKE: &str = "orchestrator not started: a live canonical namesake exists \
+         without proven orchestrator state";
+
+    /// The extracted panel names its refusal, whole, and gives no composer.
+    fn unbound(shown: &str, words: &str) -> bool {
+        let joined = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+        joined.contains(words) && shown.contains("read-only") && !shown.contains("Enter writes")
+    }
+
+    /// [`unbound`] on a whole frame.
+    fn refused(screen: &str, words: &str) -> bool {
+        unbound(&panel_text(screen), words)
+    }
+
+    /// A tmux session under the canonical name that no record of ae backs.
+    fn raw_namesake(rig: &Rig) {
+        let (ok, output) = rig.tmux(&[
+            "new-session",
+            "-d",
+            "-s",
+            "orchestrator",
+            "exec cat >/dev/null",
+        ]);
+        assert!(ok, "plain private tmux namesake: {output}");
+    }
+
+    /// W2a: the refusal of a live namesake is not final. The name stays unbound
+    /// and starts nothing until it is a proven orchestrator, and the open app
+    /// then binds it.
+    #[test]
+    fn a_refused_live_namesake_that_becomes_the_seat_binds_without_reopen() {
+        let rig = configured("o8-namesake-seat");
+        raw_namesake(&rig);
+        let (pane, rc) = open(&rig, "namesake-seat", None);
+        send(&rig, &pane, "O");
+        rig.wait(&pane, "the plain live namesake is refused first", |s| {
+            refused(s, LIVE_NAMESAKE)
+        });
+        assert!(!rig.dir("orchestrator").exists());
+        assert_eq!(starts(&rig, "orchestrator"), 0);
+
+        let waits = |shown: &str| unbound(shown, LIVE_NAMESAKE);
+        rig.stop("orchestrator");
+        // This row cannot show until a fleet read followed the loss.
+        rig.launch("markone");
+        rig.wait(&pane, "a fleet read after the loss is on screen", |s| {
+            lands(s, "markone")
+        });
+        observe(
+            &rig,
+            &pane,
+            "a namesake that went away binds nothing by itself",
+            waits,
+        );
+        assert!(!rig.has_session("orchestrator"), "the app starts nothing");
+        assert!(!rig.dir("orchestrator").exists());
+        assert_eq!(starts(&rig, "orchestrator"), 0);
+
+        // A running, recorded and stamped session of the name, without the
+        // role: everything but the proof.
+        let ordinary = legacy_namesake(&rig);
+        raw_namesake(&rig);
+        let (ok, why) = rig.tmux(&[
+            "set-option",
+            "-t",
+            "=orchestrator:",
+            "@ae_session_uuid",
+            value(&ordinary, "session_id"),
+        ]);
+        assert!(ok, "stamp the ordinary namesake: {why}");
+        rig.launch("marktwo");
+        rig.wait(&pane, "a fleet read of the ordinary namesake", |s| {
+            lands(s, "marktwo")
+        });
+        observe(&rig, &pane, "only the fleet proof binds", waits);
+        rig.stop("orchestrator");
+        std::fs::remove_dir_all(rig.dir("orchestrator")).expect("only the fixture record");
+
+        launch_seat(&rig);
+        let id = value(&meta(&rig, "orchestrator"), "session_id").to_owned();
+        let bound = live(&rig, &pane);
+        no_stopped_panel(&bound);
+        assert!(
+            !panel_text(&bound).contains("orchestrator not started"),
+            "{bound}"
+        );
+        assert_eq!(value(&meta(&rig, "orchestrator"), "session_id"), id);
+        assert_eq!(starts(&rig, "orchestrator"), 1, "no second start");
+        quit(&rig, &pane, &rc);
+    }
+
+    /// W2: a foreign session keeps the same words over later fleet reads and a
+    /// reopen, never binds, and is left as it was.
+    #[test]
+    fn a_foreign_namesake_keeps_its_words_across_fleet_reads_and_never_binds() {
+        let rig = configured("o8-foreign-stays");
+        raw_namesake(&rig);
+        let foreign = || {
+            let (ok, id) = rig.tmux(&[
+                "display-message",
+                "-p",
+                "-t",
+                "=orchestrator:",
+                "#{session_id}",
+            ]);
+            assert!(ok, "the foreign session stays: {id}");
+            id
+        };
+        let before = foreign();
+        let (pane, rc) = open(&rig, "foreign-stays", None);
+        send(&rig, &pane, "O");
+        rig.wait(&pane, "the foreign session is refused", |s| {
+            refused(s, LIVE_NAMESAKE)
+        });
+        // This row cannot show until a fleet read, and so a proof, followed
+        // the refusal.
+        rig.launch("landmark");
+        rig.wait(&pane, "a later fleet read is on screen", |s| {
+            lands(s, "landmark")
+        });
+        let kept = |shown: &str| unbound(shown, LIVE_NAMESAKE);
+        observe(&rig, &pane, "a foreign session never binds", kept);
+        send(&rig, &pane, "O");
+        rig.wait(&pane, "the panel closes", |s| panel_border(s).is_none());
+        send(&rig, &pane, "O");
+        rig.wait(&pane, "a reopen says the same words", |s| {
+            refused(s, LIVE_NAMESAKE)
+        });
+        observe(&rig, &pane, "a reopen binds it no more", kept);
+        assert_eq!(foreign(), before, "never killed or replaced");
+        assert!(!rig.dir("orchestrator").exists());
+        assert_eq!(starts(&rig, "orchestrator"), 0);
+        quit(&rig, &pane, &rc);
+    }
+
+    /// W2a adds no tmux call: the seat ask asks for the name twice, its two
+    /// readings, and a later fleet read asks only its own one query.
+    #[test]
+    fn a_refused_live_namesake_is_read_twice_and_never_polled() {
+        let rig = configured("o8-namesake-calls");
+        raw_namesake(&rig);
+        let gates = rig.scratch.join("count-gates");
+        std::fs::create_dir(&gates).expect("private count gates");
+        let bin = wrap_tmux(
+            &rig,
+            "count-tmux",
+            &format!(
+                "gates={}\n{}",
+                quote(&gates.display().to_string()),
+                r#"if [ -e "$gates/armed" ] && [ "$#" -eq 6 ] &&
+    [ "$1" = -u ] && [ "$2" = -S ] && [ "$3" = "$socket" ] &&
+    [ "$4" = list-sessions ] && [ "$5" = -F ] && [ "$6" = '#{session_name}' ]; then
+    # Hold the next fleet job at its entry: the test admits each one. The
+    # hold stands before the count says so.
+    : > "$gates/@world"
+    echo asked >> "$gates/asked"
+fi"#,
+            ),
+        );
+        let (pane, rc) = wrapped_app(&rig, "counted", &bin, &gates);
+        let world = world_gate(&rig, &gates);
+        send(&rig, &pane, "O");
+        rig.wait(&pane, "the seat ask is queued behind the held read", |s| {
+            panel_text(s).contains("waiting for the orchestrator seat")
+        });
+        std::fs::write(gates.join("armed"), "").expect("arm the private wrapper");
+        world.release();
+        rig.wait(&pane, "the live namesake is refused", |s| {
+            refused(s, LIVE_NAMESAKE)
+        });
+        let asked = || {
+            std::fs::read_to_string(gates.join("asked"))
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let stays = |count: usize, why: &str| {
+            let until = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < until {
+                assert_eq!(asked(), count, "{why}");
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        };
+        stays(3, "one fleet query and the two readings");
+        // Two more fleet reads: whatever the first one makes the app ask for
+        // is queued behind the held second one at the latest.
+        rig.launch("markone");
+        world.release();
+        rig.wait(&pane, "a fleet read after the refusal is on screen", |s| {
+            lands(s, "markone")
+        });
+        bounded("the admitted read asked", || asked() >= 4);
+        world.release();
+        bounded("the second admitted read asked", || asked() >= 5);
+        stays(5, "each later fleet read asks once and nothing asks again");
+        world.release();
+        assert_eq!(starts(&rig, "orchestrator"), 0);
+        quit(&rig, &pane, &rc);
+    }
+
+    /// W2b: a damaged record stays a final refusal. Its repair and a proven
+    /// seat bind nothing until the human reopens.
+    #[test]
+    fn a_damaged_record_stays_final_after_its_repair_and_a_proven_seat() {
+        let rig = configured("o8-damaged-final");
+        launch_seat(&rig);
+        let id = value(&meta(&rig, "orchestrator"), "session_id").to_owned();
+        rig.stop("orchestrator");
+        let path = rig.dir("orchestrator").join("meta");
+        let saved = std::fs::read(&path).expect("the published seat record");
+        std::fs::write(&path, b"meta_agent=true\nmeta_agent=false\n")
+            .expect("damage a published claim");
+        let (pane, rc) = open(&rig, "damaged-final", None);
+        send(&rig, &pane, "O");
+        let damaged = "has a damaged meta_agent role claim";
+        rig.wait(&pane, "the damaged record is refused", |s| {
+            refused(s, "orchestrator not started") && refused(s, damaged)
+        });
+        assert!(!rig.has_session("orchestrator"));
+        assert_eq!(starts(&rig, "orchestrator"), 1);
+
+        std::fs::write(&path, saved).expect("restore only the owned record");
+        let resumed = rig.run(&["orchestrator", "--no-attach"], "resume");
+        assert_eq!(
+            resumed.code,
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&resumed.stderr)
+        );
+        bounded("the repaired seat resumed", || {
+            starts(&rig, "orchestrator") == 2
+        });
+        rig.launch("landmark");
+        rig.wait(&pane, "a later fleet read is on screen", |s| {
+            lands(s, "landmark")
+        });
+        observe(
+            &rig,
+            &pane,
+            "a final refusal takes no later proof",
+            |shown| unbound(shown, damaged),
+        );
+
+        // The positive control: the same seat binds on an explicit reopen.
+        send(&rig, &pane, "OO");
+        no_stopped_panel(&live(&rig, &pane));
+        assert_eq!(value(&meta(&rig, "orchestrator"), "session_id"), id);
+        assert_eq!(starts(&rig, "orchestrator"), 2, "the app started nothing");
+        quit(&rig, &pane, &rc);
+    }
+
     /// The live wait must observe an expired attempt too. Age the persisted
     /// evidence while the real launch remains held, without changing a clock
     /// or waiting the full budget. No metadata is ever published in this leg.

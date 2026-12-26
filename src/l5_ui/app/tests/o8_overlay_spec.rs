@@ -145,6 +145,52 @@ fn the_overlay_without_the_role_keeps_its_ordinary_namesake_row() {
     );
 }
 
+/// W2a: the settings control of a live namesake without a record stays a
+/// disabled row with the same words.
+#[test]
+fn a_live_namesake_without_a_record_stays_a_disabled_settings_row() {
+    let root = Root::new("o8-live-namesake");
+    let socket = Socket::new(&root);
+    let work_dir = root.0.to_str().expect("the private UTF-8 root");
+    let (ok, _) = crate::transport::run_tmux_op(&crate::session_tmux::argv(
+        &socket.server,
+        &crate::session_tmux::Op::NewSession {
+            name: NAME,
+            work_dir,
+        },
+    ));
+    assert!(ok, "the private server holds the plain namesake");
+    let built = settings_menu::menu(
+        &control(&root),
+        &[],
+        &settings_menu::Snapshot {
+            client: "/dev/ttys004",
+            client_pid: "4242",
+            session_id: "$7",
+            server_pid: "911",
+            server_start: "1789109660",
+            deadline: 1_789_109_780,
+        },
+        None,
+        &crate::theme::Palette::DARCULA,
+    );
+    let rows: Vec<&str> = built.items.iter().map(|item| item.label.as_str()).collect();
+    assert_eq!(
+        rows,
+        [
+            "orchestrator: unavailable",
+            "",
+            "a live canonical namesake exists without proven orchestrator state",
+        ]
+    );
+    for item in &built.items {
+        assert!(
+            matches!(item.action, crate::tmux::MenuAction::Disabled) && item.key.is_empty(),
+            "no row acts: {rows:?}"
+        );
+    }
+}
+
 /// GREEN at base: the two matching facts still select the existing owner.
 #[test]
 fn the_matching_role_and_overlay_keep_the_stopped_seat_resume() {
