@@ -305,7 +305,9 @@ fn watchdog_notices_reach_each_eligible_lead_once_per_record_across_restarts() {
     run_recipient(&peer, &source, &first, 1);
     run_recipient(&source, &source, &first, 1);
 
-    // The vendor frame leaves and comes back, which creates a new episode.
+    // The vendor frame leaves and comes back, which creates a new episode. A
+    // watchdog sees it leave and journals the relief: without that relief the
+    // returning row is the judged one, and the human's clear stands.
     let healthy = source.scratch.join("limitstop-clear");
     fs::write(&healthy, "").expect("clear the vendor frame");
     crate::support::observe(
@@ -315,6 +317,22 @@ fn watchdog_notices_reach_each_eligible_lead_once_per_record_across_restarts() {
         |frame| frame.contains("Usage restored"),
     );
     assert!(source.tmux(&["clear-history", "-t", &worker]).0);
+    let relieved = || {
+        records(&source).iter().any(|event| {
+            event.action == "alert-cleared"
+                && ae::watchdog::event_is_addressed_to(event, &source.session, "spawned.0", "scout")
+                && event
+                    .summary
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("usage limit cleared"))
+        })
+    };
+    assert!(
+        watch_until(&source, relieved),
+        "{}\n{}",
+        source.events(),
+        daemon_err(&source)
+    );
     let clear = crate::cli::ae()
         .env("AE_HOME", &source.scratch)
         .args(["quota", "clear", SCOPE, "-y"])

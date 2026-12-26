@@ -3033,3 +3033,354 @@ fn orchdefault_a_written_row_keeps_the_orchestrator_where_it_is() {
         let _ = daemon.stop();
     }
 }
+
+// clearkeep, frozen acceptance: a block that the human cleared stays cleared when
+// a later watchdog reads the vendor row that was already judged, and a new limit
+// still blocks. The journal, the record and `ae quota` are the product's own.
+
+const CLEARKEEP_ACCOUNT: &str =
+    include_str!("../fixtures/vendorblock/opencode-copilot-quota-100x30.raw.txt");
+const CLEARKEEP_BILLING: &str = include_str!("../fixtures/vendorblock/muse-402.reconstructed.txt");
+const CLEARKEEP_ACCOUNT_SCOPE: &str = "provider-github-copilot";
+const CLEARKEEP_BILLING_SCOPE: &str = "client-musefix";
+const CLEARKEEP_RECEIPT: &str = "vendorblock-written";
+
+/// A rig whose two vendor tools each name a client, so a block has one scope.
+fn clearkeep_rig(tag: &str) -> Rig {
+    let rig = fixture(tag);
+    let tool = |name: &str| rig.scratch.join("tools").join(name);
+    fs::copy(tool("claude"), tool("muse")).expect("a muse fake");
+    crate::warm::perl(&tool("muse"));
+    let path = rig.scratch.join("config");
+    let kept = fs::read_to_string(&path)
+        .expect("fixture config")
+        .lines()
+        .filter(|line| !line.starts_with("fake-opencode ="))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let profiles = format!(
+        "fake-opencode = \"ocfixture {} --agent build --model github-copilot/gpt-6.1-sol\"\n\
+         fake-muse = \"musefix {}\"\n[clients]\nocfixture = {}\nmusefix = {}\n\
+         [workspace]\nauto_reseat = off",
+        rig.scratch.join("opencode.pl").display(),
+        rig.scratch.join("muse.pl").display(),
+        tool("opencode").display(),
+        tool("muse").display(),
+    );
+    let config = kept.replace("[workspace]", &profiles);
+    fs::write(path, format!("{config}\n")).expect("two clients");
+    rig
+}
+
+/// A seat that draws the prepared frame of `tool`.
+fn clearkeep_seat(rig: &Rig, slot: &str, name: &str, tool: &str, marker: &str) -> String {
+    let (width, height) = if tool == "opencode" {
+        ("100", "31")
+    } else {
+        ("200", "60")
+    };
+    rig.seat_rows(slot, name, tool, tool);
+    let pane = rig.new_pane(slot, name);
+    assert!(
+        rig.tmux(&["resize-window", "-t", &pane, "-x", width, "-y", height])
+            .0
+    );
+    rig.start(&pane, slot, tool);
+    wait_dialog_claude_frame(rig, &pane, marker);
+    pane
+}
+
+/// One watchdog life: its cold first cycle and three more.
+fn clearkeep_watch(rig: &Rig, channel: &str) {
+    let mut daemon = Daemon::start(rig, channel);
+    let mut steps = Stepper::new(&rig.sock, channel);
+    steps.ready();
+    steps.steps(3);
+    let _ = daemon.stop();
+}
+
+fn clearkeep_rows(rig: &Rig, action: &str, slot: &str, name: &str) -> Vec<ae::events::Event> {
+    dialog_rows(rig, action)
+        .into_iter()
+        .filter(|row| ae::watchdog::event_is_addressed_to(row, &rig.session, slot, name))
+        .collect()
+}
+
+/// The limit rows and the block receipts of the seat `scout`.
+fn clearkeep_counts(rig: &Rig) -> (usize, usize) {
+    (
+        clearkeep_rows(rig, "limit", "spawned.0", "scout").len(),
+        clearkeep_rows(rig, CLEARKEEP_RECEIPT, "spawned.0", "scout").len(),
+    )
+}
+
+fn clearkeep_record(rig: &Rig, scope: &str) -> Option<String> {
+    fs::read_to_string(rig.scratch.join("vendorblock").join(format!("{scope}.rec"))).ok()
+}
+
+/// The human runs `ae quota clear`.
+fn clearkeep_clear(rig: &Rig, scope: &str) {
+    let out = super::cli::ae()
+        .env("AE_HOME", &rig.scratch)
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .args(["quota", "clear", scope, "-y"])
+        .output()
+        .expect("ae quota clear");
+    assert!(out.status.success(), "{out:?}");
+    assert!(clearkeep_record(rig, scope).is_none(), "cleared");
+}
+
+fn clearkeep_quota(rig: &Rig) -> String {
+    let out = super::cli::ae()
+        .current_dir(&rig.scratch)
+        .env("HOME", rig.scratch.join("home"))
+        .env("AE_HOME", &rig.scratch)
+        .env("CONFIG_FILE", rig.scratch.join("config"))
+        .arg("quota")
+        .output()
+        .expect("ae quota");
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).expect("utf-8")
+}
+
+/// The block notices drawn for the human so far.
+fn clearkeep_told(rig: &Rig) -> usize {
+    rig.tmux(&["show-messages"])
+        .1
+        .lines()
+        .filter(|line| {
+            line.contains(" message: [ae watchdog] ") && line.contains("hit a vendor account block")
+        })
+        .count()
+}
+
+/// Draw `frame` in the seat's pane while no watchdog looks.
+fn clearkeep_redraw(rig: &Rig, pane: &str, frame: &str, marker: &str) {
+    let clear = rig.scratch.join("limitstop-clear");
+    fs::write(&clear, "").expect("leave the old frame");
+    wait_dialog_claude_frame(rig, pane, "Usage restored");
+    fs::write(rig.scratch.join("limitstop-frame.txt"), frame).expect("the next frame");
+    fs::remove_file(clear).expect("draw it");
+    wait_dialog_claude_frame(rig, pane, marker);
+}
+
+/// The state that a watchdog leaves when it ends between the limit row and the
+/// block: the last receipt of this seat and the record are not there.
+fn clearkeep_unwrite(rig: &Rig, slot: &str, name: &str, scope: &str) {
+    let journal = rig.dir.join("events.jsonl");
+    let text = fs::read_to_string(&journal).expect("the journal");
+    let mut lines: Vec<&str> = text.lines().collect();
+    let receipt = lines
+        .iter()
+        .rposition(|line| {
+            let row = ae::events::Event::parse_line(line).expect("journal row");
+            row.action == CLEARKEEP_RECEIPT
+                && ae::watchdog::event_is_addressed_to(&row, &rig.session, slot, name)
+        })
+        .expect("SETUP: the seat's receipt");
+    lines.remove(receipt);
+    fs::write(&journal, format!("{}\n", lines.join("\n"))).expect("the journal without it");
+    let _ = fs::remove_file(rig.scratch.join("vendorblock").join(format!("{scope}.rec")));
+    assert!(clearkeep_record(rig, scope).is_none(), "SETUP: no record");
+}
+
+/// Q1a: the row and its receipt are both there, so the clear of the human stands:
+/// no record, no second notice, a free scope and no key. A new session start
+/// arms the block again (Q2a).
+#[test]
+fn clearkeep_a_cleared_block_stays_cleared_while_the_old_row_stands() {
+    let rig = clearkeep_rig("clearkeepold");
+    super::autoreseat::prepare_limitstop_playback(&rig, "opencode", CLEARKEEP_ACCOUNT);
+    clearkeep_seat(&rig, "spawned.0", "scout", "opencode", "monthly quota");
+    limitseen_viewer(&rig);
+    clearkeep_watch(&rig, "clearkeep-old-1");
+    let scope = CLEARKEEP_ACCOUNT_SCOPE;
+    let command = format!("ae quota clear {scope}");
+    assert!(clearkeep_record(&rig, scope).is_some(), "{}", rig.events());
+    assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
+    assert_eq!(clearkeep_told(&rig), 1, "{}", rig.events());
+    let blocked = clearkeep_quota(&rig);
+    assert!(blocked.contains(&command), "SETUP: {blocked}");
+
+    clearkeep_clear(&rig, scope);
+    for channel in ["clearkeep-old-2", "clearkeep-old-3"] {
+        clearkeep_watch(&rig, channel);
+        assert_eq!(clearkeep_record(&rig, scope), None, "{}", rig.events());
+        assert_eq!(clearkeep_told(&rig), 1, "{channel}: {}", rig.events());
+        assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
+        let free = clearkeep_quota(&rig);
+        assert!(!free.contains(&command), "{channel}: {free}");
+    }
+    let typed =
+        fs::read(rig.scratch.join("limitstop-playback-received")).expect("playback receipt");
+    assert!(typed.is_empty(), "{}", String::from_utf8_lossy(&typed));
+
+    let booked = clearkeep_rows(&rig, "limit", "spawned.0", "scout")[0]
+        .ts
+        .epoch();
+    let deadline = Instant::now() + BOUND;
+    while ae::time::Timestamp::now().epoch() <= booked {
+        assert!(Instant::now() < deadline, "the clock stands still");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let started = ae::time::Timestamp::now().epoch();
+    let meta = rig.meta();
+    assert!(!meta.contains("\nstarted="), "SETUP: one start row");
+    fs::write(rig.dir.join("meta"), format!("{meta}started={started}\n"))
+        .expect("a new session start");
+    clearkeep_watch(&rig, "clearkeep-old-started");
+    assert!(clearkeep_record(&rig, scope).is_some(), "{}", rig.events());
+}
+
+/// Q2a and Q2b: other words are a new limit. The cold watchdog blocks and books
+/// one fresh limit row, so the next one compares with it. A difference that the
+/// notice comparison ignores books nothing.
+#[test]
+fn clearkeep_a_changed_row_blocks_once_and_then_stays_cleared() {
+    let rig = clearkeep_rig("clearkeepnew");
+    super::autoreseat::prepare_limitstop_playback(&rig, "muse", CLEARKEEP_BILLING);
+    let pane = clearkeep_seat(&rig, "spawned.0", "scout", "muse", "Billing Issue");
+    let scope = CLEARKEEP_BILLING_SCOPE;
+    clearkeep_watch(&rig, "clearkeep-new-1");
+    assert!(clearkeep_record(&rig, scope).is_some(), "{}", rig.events());
+    assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
+    clearkeep_clear(&rig, scope);
+
+    let changed = CLEARKEEP_BILLING.replace("Billing Issue", "Card declined");
+    assert_ne!(changed, CLEARKEEP_BILLING, "SETUP: other words");
+    clearkeep_redraw(&rig, &pane, &changed, "Card declined");
+    clearkeep_watch(&rig, "clearkeep-new-2");
+    let record = clearkeep_record(&rig, scope);
+    assert!(
+        record.is_some_and(|text| text.contains("Card declined")),
+        "{}",
+        rig.events()
+    );
+    assert_eq!(clearkeep_counts(&rig), (2, 2), "{}", rig.events());
+    let rows = clearkeep_rows(&rig, "limit", "spawned.0", "scout");
+    assert!(
+        rows.last()
+            .and_then(|row| row.summary.as_deref())
+            .is_some_and(|text| text.contains("Card declined")),
+        "{rows:?}"
+    );
+
+    clearkeep_clear(&rig, scope);
+    clearkeep_watch(&rig, "clearkeep-new-3");
+    assert_eq!(clearkeep_record(&rig, scope), None, "{}", rig.events());
+    assert_eq!(clearkeep_counts(&rig), (2, 2), "{}", rig.events());
+
+    let hinted = changed.replace("Card declined", "Card declined\n  /usage-credits");
+    clearkeep_redraw(&rig, &pane, &hinted, "/usage-credits");
+    let notice = ae::watchdog::limit_notice(&rig.capture(&pane), "muse");
+    assert!(
+        notice
+            .as_deref()
+            .is_some_and(|text| text.contains("/usage-credits")),
+        "SETUP: the hint is part of the live cell: {notice:?}"
+    );
+    clearkeep_watch(&rig, "clearkeep-new-4");
+    assert_eq!(clearkeep_record(&rig, scope), None, "{}", rig.events());
+    assert_eq!(clearkeep_counts(&rig), (2, 2), "{}", rig.events());
+
+    // Q1b: the receipt of the first words does not stand for the changed row.
+    clearkeep_unwrite(&rig, "spawned.0", "scout", scope);
+    clearkeep_watch(&rig, "clearkeep-new-5");
+    let record = clearkeep_record(&rig, scope);
+    assert!(
+        record.is_some_and(|text| text.contains("Card declined")),
+        "{}",
+        rig.events()
+    );
+    assert_eq!(clearkeep_counts(&rig), (2, 2), "{}", rig.events());
+}
+
+/// Q1b: a limit row without its receipt is written again, and the same words
+/// append no row. After a journaled relief the next refusal blocks (Q2a), and
+/// the receipt of the earlier limit does not stand for it.
+#[test]
+fn clearkeep_a_limit_row_without_its_receipt_still_blocks() {
+    let rig = clearkeep_rig("clearkeepgap");
+    super::autoreseat::prepare_limitstop_playback(&rig, "opencode", CLEARKEEP_ACCOUNT);
+    let pane = clearkeep_seat(&rig, "spawned.0", "scout", "opencode", "monthly quota");
+    let scope = CLEARKEEP_ACCOUNT_SCOPE;
+    clearkeep_watch(&rig, "clearkeep-gap-1");
+    assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
+
+    clearkeep_unwrite(&rig, "spawned.0", "scout", scope);
+    clearkeep_watch(&rig, "clearkeep-gap-2");
+    assert!(clearkeep_record(&rig, scope).is_some(), "{}", rig.events());
+    assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
+
+    let clear = rig.scratch.join("limitstop-clear");
+    fs::write(&clear, "").expect("the vendor lifts the limit");
+    wait_dialog_claude_frame(&rig, &pane, "Usage restored");
+    clearkeep_watch(&rig, "clearkeep-gap-relief");
+    assert_eq!(
+        clearkeep_rows(&rig, "alert-cleared", "spawned.0", "scout").len(),
+        1,
+        "{}",
+        rig.events()
+    );
+    clearkeep_clear(&rig, scope);
+    fs::remove_file(clear).expect("the next limit");
+    wait_dialog_claude_frame(&rig, &pane, "monthly quota");
+    clearkeep_watch(&rig, "clearkeep-gap-3");
+    assert!(clearkeep_record(&rig, scope).is_some(), "{}", rig.events());
+    assert_eq!(clearkeep_counts(&rig), (2, 2), "{}", rig.events());
+
+    clearkeep_unwrite(&rig, "spawned.0", "scout", scope);
+    clearkeep_watch(&rig, "clearkeep-gap-4");
+    assert!(clearkeep_record(&rig, scope).is_some(), "{}", rig.events());
+    assert_eq!(clearkeep_counts(&rig), (2, 2), "{}", rig.events());
+}
+
+/// Each seat of one account is judged by its own row and receipt: the old row of
+/// the first seat neither writes nor rewrites anything, the limit of the second
+/// seat blocks, and its receipt does not stand for the first seat.
+#[test]
+fn clearkeep_a_second_seat_of_the_account_is_judged_on_its_own() {
+    let rig = clearkeep_rig("clearkeeptwo");
+    super::autoreseat::prepare_limitstop_playback(&rig, "opencode", CLEARKEEP_ACCOUNT);
+    clearkeep_seat(&rig, "spawned.0", "scout", "opencode", "monthly quota");
+    let scope = CLEARKEEP_ACCOUNT_SCOPE;
+    clearkeep_watch(&rig, "clearkeep-two-1");
+    assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
+    clearkeep_clear(&rig, scope);
+
+    clearkeep_seat(&rig, "spawned.1", "second", "opencode", "monthly quota");
+    let second = || {
+        (
+            clearkeep_rows(&rig, "limit", "spawned.1", "second").len(),
+            clearkeep_rows(&rig, CLEARKEEP_RECEIPT, "spawned.1", "second").len(),
+        )
+    };
+    clearkeep_watch(&rig, "clearkeep-two-2");
+    let standing = clearkeep_record(&rig, scope);
+    assert!(
+        standing
+            .as_deref()
+            .is_some_and(|text| text.lines().any(|line| line == "seat=second")),
+        "{standing:?}\n{}",
+        rig.events()
+    );
+    assert_eq!(second(), (1, 1), "{}", rig.events());
+    assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
+
+    clearkeep_watch(&rig, "clearkeep-two-3");
+    assert_eq!(clearkeep_record(&rig, scope), standing, "{}", rig.events());
+    assert_eq!(second(), (1, 1), "{}", rig.events());
+
+    clearkeep_unwrite(&rig, "spawned.0", "scout", scope);
+    clearkeep_watch(&rig, "clearkeep-two-4");
+    let rewritten = clearkeep_record(&rig, scope);
+    assert!(
+        rewritten
+            .as_deref()
+            .is_some_and(|text| text.lines().any(|line| line == "seat=scout")),
+        "{rewritten:?}\n{}",
+        rig.events()
+    );
+    assert_eq!(clearkeep_counts(&rig), (1, 1), "{}", rig.events());
+    assert_eq!(second(), (1, 1), "{}", rig.events());
+}
