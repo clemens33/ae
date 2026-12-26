@@ -468,6 +468,8 @@ fn the_flags_of_a_person_are_refused() {
     for tail in [
         &["--using", "spare", "--stop-unknown"][..],
         &["--using", "spare", "--conversation", id.as_str()],
+        &["--using", "spare", "--fast"],
+        &["--using", "spare", "--no-fast"],
     ] {
         let out = reseat(&rig, &rig.tool.pane, tail);
         let flag = tail[2];
