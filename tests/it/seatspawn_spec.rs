@@ -1274,3 +1274,24 @@ fn an_unapproved_pair_stays_refused_with_compose_on() {
     assert_eq!(said.code, Some(1), "a pair without approval: {said:?}");
     assert_eq!(bench.facts(), before, "{said:?}");
 }
+
+/// A supplement to the frozen suite: a composed Codex worker survives a stop of its whole session
+/// too. Its conversation is only in the store of its client, so the resume proves the account
+/// that ae itself reads, beside the one the harness is handed.
+#[test]
+fn a_stopped_composed_codex_worker_resumes_as_the_same_seat() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("sscodexres");
+    let word = "cx-work:gpt-6.2-sol:xhigh";
+    bench.spawn(WORKER, word).accepted("a composed worker");
+    bench.start("codex", "b", 1);
+    register_conversation(&bench);
+    bench.stop();
+    bench.launch().accepted("the session resumes");
+    let again = bench.start("codex", "b", 2);
+    bench.assert_codex(&again, Some("xhigh"));
+    assert_eq!(again.values(&["resume"]), [CONVERSATION], "{again:?}");
+    bench.assert_roster(word);
+}
