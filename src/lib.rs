@@ -45,6 +45,8 @@ pub use l2_model::catalog;
 pub use l2_model::choice;
 pub use l2_model::cluster_proof;
 pub use l2_model::codex_config;
+#[cfg(test)]
+pub use l2_model::compose;
 pub use l2_model::config;
 pub use l2_model::conversation;
 pub use l2_model::desk;

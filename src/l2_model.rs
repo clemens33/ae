@@ -7,6 +7,10 @@ pub mod catalog;
 pub mod choice;
 pub mod cluster_proof;
 pub mod codex_config;
+#[cfg(test)]
+pub mod compose;
+#[cfg(test)]
+pub(crate) mod compose_spec;
 pub mod config;
 pub mod conversation;
 pub mod desk;
