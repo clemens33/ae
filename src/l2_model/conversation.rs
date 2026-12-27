@@ -373,9 +373,13 @@ pub(crate) fn others(dir: &Path, slot: &str) -> std::collections::BTreeMap<Strin
         if !crate::config::is_session_name(&name) {
             continue;
         }
-        let Ok(parsed) = crate::meta::Meta::read(&path) else {
+        let Ok(bytes) = crate::meta::read_bytes(&path) else {
             continue;
         };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        let parsed = crate::meta::Meta::parse(text);
         let same = path == dir || parsed.session_id() == Some(own.as_str());
         for seat in parsed.roster() {
             if let Some(id) = seat.harness_session.as_deref()
