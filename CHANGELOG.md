@@ -2,6 +2,47 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.115] - 2026-12-27
+Release proof: hp whole receipt of 197ec027e198f3654b7ef2ac5477872d8bf2c512
+- Pin the advice after a delivery that did not land
+- Pin the unconfirmed verdict and two more refusals of the advice tests
+- Match retry advice to what reached the pane
+- Pin one condition for every unclear delivery
+- Advise a second send only when the text is absent
+- Extract the advice for unproven notices and failed relaunch turns
+- Demand a screen read for a human-only question before every Enter
+- Expect the key the fake records after a drawn frame
+- Demand that a held pane still asking names its question
+- Check for human prompts before each delivery Enter
+- Distinguish the Enter checks from nearby delivery bindings
+- Add acceptance tests for the screen check on the remaining Enter paths
+- Tighten the acceptance tests of the screen check
+- Demand that a question after the compact Enter gets no retry
+- Check the pane before compact, recovery, brief and launch Enters
+- Demand the next step of a held compact and one proof read
+- Require the look at the pane before any key advice
+- Declare the advice constant before the statements of its test
+- Demand that a folder wrapped under the trust question is read as one path
+- Take the trustbelow reason from the sighting and refuse a short gutter row alone
+- Read measured wrapped folders below the Claude trust question
+- Demand that a changed home warning under the wrapped folder stays unanswered
+- Pin when an orchestrator overview counts as acknowledged
+- Pin a Codex error that wraps to the first column
+- Pin a watched older error above a good answer
+- Acknowledge verified fleet overviews when the main returns to idle
+- Name the proof builder type of the overview tests
+- Take the body path before trimming it
+- Take the preserved body path before trimming it
+- Pass recipe command locales through env to avoid a macOS Bash crash (#354)
+- Retry a menu test key once after its modal refuses early input (#347)
+- Wait for the drawn drag and report cleared selections (#348)
+- Show tmux status and both streams when the launch fixture fails (#227)
+- Exercise exact Opus and Sonnet 5.6 footer observations and follow decisions
+- Recognize measured Opus 5.6 and Sonnet 5.6 Claude footers
+- Name the Mac subset members of the four trust test helpers
+- Recognize env after shell delimiters in the justfile locale guard
+- Require whitespace alone between the locale command and its assignment
+
 ## [v2026.12.114] - 2026-12-27
 Release proof: hp whole receipt of 55044324734ab54b50c1b451936e38d4f4613f6a
 - Test that a seat goes on after a connection error
