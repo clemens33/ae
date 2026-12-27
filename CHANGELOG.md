@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.118] - 2026-12-27
+Release proof: hp whole receipt of b0de3801c23e9f5cecd1befd97b4e3fd3fd6086f
+- Pin that a forwarded message is never the owner's own order
+- Use lane roots and pin doubled senders and restart marks
+- Ask the seat context only for the start of the forward mark
+- Keep forwarded Telegram text answerable without granting owner authority
+- Pin a Mac test for the shared lifecycle fixtures
+- Freeze the tests that keep conversations out of every end advice
+- Keep conversation history in session recovery advice and preserve retry choices
+- Reach the age refusal on a running old session
+- Pin the handover order for a seat that lost its conversation
+- Order a seat to read its handover first when a resume loses the conversation
+- Use map_or_else in the handover test
+- Freeze acceptance tests for owner relays refused at the ask limit
+- Tell the lead once when the ask limit refuses an owner relay
+- Hold the ask limit notice while the lead's turn runs
+
 ## [v2026.12.117] - 2026-12-27
 Release proof: hp whole receipt of daab1303dd332b18b754f6633819ce32f1dbd92f; repeated 3 times after one failure: Linux ae::it effort_live_spec::missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts
 - Add acceptance tests for the report of agents that a login did not start
