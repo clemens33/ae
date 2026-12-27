@@ -110,14 +110,17 @@ fn a_claude_folder_trust_drawn_at_the_compact_paste_gets_no_enter() {
     );
     let stdout = assert_not_started(&rig, child, &record);
     // The next step: the pane holds a question, so it is looked at before any
-    // key, and nothing tells the reader to press one.
+    // key, and no advice to use one stands ahead of that.
     let said = stdout.to_lowercase();
-    assert!(
-        (said.contains("look at") || said.contains("check"))
-            && said.contains("pane")
-            && said.contains("first"),
-        "look at the pane first: {stdout}"
-    );
+    let at = ["look at the pane first", "check the pane first"]
+        .iter()
+        .filter_map(|phrase| said.find(phrase))
+        .min()
+        .unwrap_or_else(|| panic!("look at the pane first: {stdout}"));
+    let before = said[..at].replace(" the ", " ").replace(" an ", " ");
+    for advice in ["press enter", "hit enter", "send enter", "type enter"] {
+        assert!(!before.contains(advice), "{advice} stands first: {stdout}");
+    }
     assert!(!said.contains("press enter"), "{stdout}");
 }
 
