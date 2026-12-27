@@ -140,6 +140,7 @@ mod fixtures;
 mod fleet_read_spec;
 mod fleetstore_fifo_spec;
 mod floor;
+mod freeteam_spec;
 mod gate;
 mod git;
 mod glmvariant_spec;
