@@ -32,12 +32,14 @@ mod deadalert {
     /// The watched session, which the private server is born with, and the orchestrator's.
     const WATCHED: &str = "current";
     const ORCHESTRATOR: &str = "orchestrator";
+    /// The bridge's label, which names no session, so that a row must do it.
+    const LABEL: &str = "label";
     /// Awake seconds after the first sight of the death, all inside the grace of 900.
     const INSIDE: [u32; 5] = [0, 240, 480, 720, 840];
     /// The first cycle past the grace.
     const PAST: u32 = 960;
     const LIVE: [&str; 3] = ["/bin/sh", "-c", "sleep 600; :"];
-    /// `Fleet::told`: rows for the phone, rows in the watched session, receipts there.
+    /// `Fleet::told`: messages from the orchestrator's journal and from the watched one, receipts.
     const NOTHING: [usize; 3] = [0, 0, 0];
     const ONE_ON_THE_PHONE: [usize; 3] = [1, 0, 1];
 
@@ -100,8 +102,18 @@ mod deadalert {
         must(std::fs::set_permissions(path, mode), "the helper mode");
     }
 
+    /// The bridge over the journal in `dir`, as it reads the orchestrator's session.
+    fn bridge(dir: &Path) -> crate::telegram::Outbound {
+        let watch = crate::telegram::Watch {
+            pair: vec!["chief".to_owned()],
+            since: 0,
+            echoes: crate::telegram::Echoes::default(),
+        };
+        crate::telegram::Outbound::watching(dir, LABEL, watch)
+    }
+
     impl Fleet {
-        /// A watched session whose seats all live: `lead`, and what `others` names.
+        /// A watched session whose seats all live: `captain`, and what `others` names.
         fn new(tag: &str, others: &[(&'static str, &'static str)], phone: Phone) -> Self {
             let rig = crate::transport::quietwd_spec::Rig::new(tag);
             let home = rig.path("home");
@@ -127,7 +139,7 @@ mod deadalert {
             // A window without an agent keeps the session when its last agent pane goes.
             fleet.window();
             let main = fleet.rig.pane.clone();
-            fleet.seat(WATCHED, ("main", "lead"), main);
+            fleet.seat(WATCHED, ("main", "captain"), main);
             for seat in others {
                 let pane = fleet.window();
                 fleet.seat(WATCHED, *seat, pane);
@@ -360,11 +372,16 @@ mod deadalert {
             self.pass(carry, from + PAST);
         }
 
+        /// Every message the bridge itself makes of the journal in `dir`, whoever wrote it.
         fn rows(dir: &Path) -> Vec<String> {
-            read_events(dir)
+            let bridge = bridge(dir);
+            let journal = crate::store::open(dir).container();
+            crate::event_text::read_lines(&journal)
                 .into_iter()
-                .filter(|event| event.action == "chat" && event.actor == ROW_ACTOR)
-                .map(|event| event.summary.unwrap_or_default())
+                .filter_map(|line| match bridge.wanted(line) {
+                    crate::telegram::Wanted::Send(message) => Some(message),
+                    crate::telegram::Wanted::Skip | crate::telegram::Wanted::Stale => None,
+                })
                 .collect()
         }
 
@@ -395,37 +412,54 @@ mod deadalert {
         fn only_row(&self, dir: &Path) -> String {
             let rows = Self::rows(dir);
             assert_eq!(rows.len(), 1, "one row: {rows:?}");
-            rows.concat()
+            let Some((head, body)) = rows[0].split_once('\n') else {
+                panic!("a row without a body: {rows:?}");
+            };
+            assert_eq!(head, format!("[{LABEL}] {ROW_ACTOR}"));
+            body.to_owned()
         }
     }
 
-    /// The row says which session, who died and how, and the command that helps.
+    /// What the row says before the command: the session, who died and how.
+    fn before<'a>(row: &'a str, command: &str) -> &'a str {
+        let Some((said, _)) = row.split_once(command) else {
+            panic!("no command {command}: {row}");
+        };
+        said
+    }
+
     fn assert_shell_row(row: &str, dead: &[&str]) {
+        let said = before(row, "ae @current relaunch captain");
         for word in dead.iter().chain(&[WATCHED, "shell"]) {
-            assert!(row.contains(word), "{word}: {row}");
+            assert!(said.contains(word), "{word} before the command: {row}");
         }
-        assert!(row.contains("ae @current relaunch lead"), "{row}");
     }
 
-    /// The last sentence of a row on the phone. An answer that repeats its words is what the
+    /// The end of a row on the phone. An answer that repeats its words is what the
     /// orchestrator's bound stop accepts as the owner's words for this session.
     fn assert_answer_sentence(row: &str) {
-        let Some((_, answer)) = row.split_once(" Or answer here: ") else {
+        let Some((_, answer)) = row.split_once("answer here: ") else {
             panic!("no answer sentence: {row}");
         };
-        assert_eq!(answer, "stop current and resume it");
-        assert_eq!(crate::relay::words_name(answer, "stop", WATCHED), Ok(()));
+        assert!(answer.contains("resume"), "{row}");
+        let accepted = crate::relay::words_name(answer, "stop", WATCHED);
+        assert_eq!(accepted, Ok(()), "{row}");
     }
 
     #[test]
     fn a1_the_only_lead_at_its_shell_past_the_grace_is_one_row_on_the_phone() {
         let fleet = Fleet::new("da-a1", &[], Phone::Runs);
-        fleet.die("lead");
-        fleet.past(&mut Carry::new(), 0);
-        fleet.assert_alerted("lead");
-        assert_eq!(fleet.told(), ONE_ON_THE_PHONE);
+        let mut carry = Carry::new();
+        fleet.die("captain");
+        fleet.inside(&mut carry, 0);
+        fleet.assert_alerted("captain");
+        // Fifteen awake minutes, not a cycle more.
+        for at in [900, PAST] {
+            fleet.pass(&mut carry, at);
+            assert_eq!(fleet.told(), ONE_ON_THE_PHONE, "at {at}");
+        }
         let row = fleet.only_row(&fleet.phone);
-        assert_shell_row(&row, &["lead"]);
+        assert_shell_row(&row, &["captain"]);
         assert_answer_sentence(&row);
     }
 
@@ -433,27 +467,27 @@ mod deadalert {
     fn a2_a_living_worker_does_not_keep_the_owner_uninformed() {
         // Wrong implementation caught: the wait ends while any agent of the session lives.
         let fleet = Fleet::new("da-a2", &[("spawned.0", "builder")], Phone::Runs);
-        fleet.die("lead");
+        fleet.die("captain");
         fleet.past(&mut Carry::new(), 0);
         assert_eq!(fleet.told(), ONE_ON_THE_PHONE);
-        assert_shell_row(&fleet.only_row(&fleet.phone), &["lead"]);
+        assert_shell_row(&fleet.only_row(&fleet.phone), &["captain"]);
         let notices = fleet.records("dead-notice");
         assert!(notices.is_empty(), "a worker is not told: {notices:?}");
     }
 
     #[test]
     fn a3_both_of_a_pair_are_one_row_and_the_grace_starts_with_the_second_death() {
-        let fleet = Fleet::new("da-a3", &[("worker.0", "colead")], Phone::Runs);
+        let fleet = Fleet::new("da-a3", &[("worker.0", "mate")], Phone::Runs);
         let mut carry = Carry::new();
-        fleet.die("lead");
+        fleet.die("captain");
         for at in [0, 240, 480] {
             fleet.pass(&mut carry, at);
         }
-        fleet.die("colead");
+        fleet.die("mate");
         fleet.past(&mut carry, 540);
         assert_eq!(fleet.told(), ONE_ON_THE_PHONE);
         let row = fleet.only_row(&fleet.phone);
-        assert_shell_row(&row, &["lead", "colead"]);
+        assert_shell_row(&row, &["captain", "mate"]);
         assert_answer_sentence(&row);
     }
 
@@ -461,16 +495,18 @@ mod deadalert {
     fn a4_a_lost_pane_names_stop_and_start_and_never_relaunch() {
         // `relaunch` refuses a seat without a pane, so the row must not send the owner there.
         let fleet = Fleet::new("da-a4", &[], Phone::Runs);
-        fleet.lose_pane("lead");
+        fleet.lose_pane("captain");
         fleet.past(&mut Carry::new(), 0);
-        fleet.assert_alerted("lead");
+        fleet.assert_alerted("captain");
         assert_eq!(fleet.told(), ONE_ON_THE_PHONE);
         let row = fleet.only_row(&fleet.phone);
-        assert!(row.contains("lead"), "{row}");
+        let said = before(&row, "ae stop current");
+        for word in ["captain", WATCHED, "pane"] {
+            assert!(said.contains(word), "{word} before the command: {row}");
+        }
+        assert!(!said.contains("shell"), "its pane is gone: {row}");
         assert!(!row.contains("relaunch"), "{row}");
-        let Some((_, after)) = row.split_once("ae stop current") else {
-            panic!("no stop command: {row}");
-        };
+        let after = &row[said.len() + "ae stop current".len()..];
         assert!(after.contains("ae current"), "stop, then start: {row}");
         assert_answer_sentence(&row);
     }
@@ -479,20 +515,21 @@ mod deadalert {
     fn a5_without_a_running_proven_orchestrator_the_row_stays_in_the_session() {
         for phone in [Phone::Stopped, Phone::Unproven] {
             let fleet = Fleet::new("da-a5", &[], phone);
-            fleet.die("lead");
+            fleet.die("captain");
             fleet.past(&mut Carry::new(), 0);
             assert_eq!(fleet.told(), [0, 1, 1], "{phone:?}");
             let row = fleet.only_row(&fleet.watched);
-            assert_shell_row(&row, &["lead"]);
+            assert_shell_row(&row, &["captain"]);
             // Nobody in that session could act on an answer.
-            assert!(!row.contains("answer here"), "{phone:?}: {row}");
+            let offer = row.to_lowercase().contains("answer here");
+            assert!(!offer, "{phone:?}: {row}");
         }
     }
 
     #[test]
     fn a6_a_living_partner_is_told_once_and_the_owner_is_not() {
-        for (dead, partner) in [("lead", "colead"), ("colead", "lead")] {
-            let fleet = Fleet::new("da-a6", &[("worker.0", "colead")], Phone::Runs);
+        for (dead, partner) in [("captain", "mate"), ("mate", "captain")] {
+            let fleet = Fleet::new("da-a6", &[("worker.0", "mate")], Phone::Runs);
             fleet.die(dead);
             fleet.past(&mut Carry::new(), 0);
             fleet.assert_alerted(dead);
@@ -517,7 +554,7 @@ mod deadalert {
         // A directory at the journal's name refuses every append.
         let journal = crate::store::open(&fleet.phone).events_path();
         must(std::fs::create_dir(&journal), "the refused journal");
-        fleet.die("lead");
+        fleet.die("captain");
         fleet.past(&mut carry, 0);
         fleet.pass(&mut carry, 1020);
         assert_eq!(fleet.told(), NOTHING, "no row, so no receipt");
@@ -532,7 +569,7 @@ mod deadalert {
     fn b1_neither_more_cycles_nor_a_new_watchdog_repeat_the_row() {
         let fleet = Fleet::new("da-b1", &[], Phone::Runs);
         let mut carry = Carry::new();
-        fleet.die("lead");
+        fleet.die("captain");
         fleet.past(&mut carry, 0);
         assert_eq!(fleet.told(), ONE_ON_THE_PHONE);
         for at in [1020, 1980, 2940] {
@@ -546,12 +583,12 @@ mod deadalert {
     fn b2_a_lead_that_came_back_and_died_again_is_a_second_row() {
         let fleet = Fleet::new("da-b2", &[], Phone::Runs);
         let mut carry = Carry::new();
-        fleet.die("lead");
+        fleet.die("captain");
         fleet.past(&mut carry, 0);
         assert_eq!(fleet.told(), ONE_ON_THE_PHONE);
-        fleet.revive("lead");
+        fleet.revive("captain");
         fleet.pass(&mut carry, 1020);
-        fleet.die("lead");
+        fleet.die("captain");
         fleet.past(&mut carry, 1080);
         assert_eq!(fleet.told(), [2, 0, 2]);
     }
@@ -569,15 +606,15 @@ mod deadalert {
     fn c2_a_lead_that_is_back_within_the_grace_starts_it_again() {
         let fleet = Fleet::new("da-c2", &[], Phone::Runs);
         let mut carry = Carry::new();
-        fleet.die("lead");
+        fleet.die("captain");
         for at in [0, 240, 480, 720] {
             fleet.pass(&mut carry, at);
         }
-        fleet.assert_alerted("lead");
-        fleet.revive("lead");
+        fleet.assert_alerted("captain");
+        fleet.revive("captain");
         fleet.pass(&mut carry, 840);
         assert_eq!(fleet.records("dead-cleared").len(), 1, "fixture: it lives");
-        fleet.die("lead");
+        fleet.die("captain");
         fleet.inside(&mut carry, 900);
         assert_eq!(fleet.told(), NOTHING);
     }
@@ -585,7 +622,7 @@ mod deadalert {
     #[test]
     fn c3_a_new_watchdog_waits_the_whole_grace_again_and_then_tells() {
         let fleet = Fleet::new("da-c3", &[], Phone::Runs);
-        fleet.die("lead");
+        fleet.die("captain");
         fleet.inside(&mut Carry::new(), 0);
         fleet.past(&mut Carry::new(), 900);
         assert_eq!(fleet.told(), ONE_ON_THE_PHONE, "late, never lost");
@@ -594,7 +631,7 @@ mod deadalert {
     #[test]
     fn c4_an_unknown_reading_and_a_failed_enumeration_tell_nothing() {
         let fleet = Fleet::new("da-c4", &[], Phone::Runs);
-        fleet.die("lead");
+        fleet.die("captain");
         let mut unknown = Carry::new();
         for at in INSIDE.into_iter().chain([PAST, 1200]) {
             fleet.pass_as(&mut unknown, at, WATCHED, Sight::NoBinary);
@@ -604,7 +641,7 @@ mod deadalert {
         for (from, sight) in [(1260, Sight::NoServer), (3000, Sight::NoBinary)] {
             let mut carry = Carry::new();
             fleet.inside(&mut carry, from);
-            fleet.assert_alerted("lead");
+            fleet.assert_alerted("captain");
             fleet.pass_as(&mut carry, from + PAST, WATCHED, sight);
             assert_eq!(fleet.told(), NOTHING, "not read as dead in this cycle");
         }
@@ -615,19 +652,19 @@ mod deadalert {
         let mut fleet = Fleet::new("da-c5", &[], Phone::Runs);
         fleet.auto = crate::autoreseat::settings_in(
             &fleet.home.join("config"),
-            "[workspace]\nauto_reseat = on\n",
+            "[workspace]\nauto_reseat = all\n",
         );
         let key = Timestamp::from_epoch(fleet.wall - 60);
         let book = |at: i64, action: &str, rest: &str| {
             let ts = Timestamp::from_epoch(at);
             let line = format!(
-                "{{\"ts\":\"{ts}\",\"actor\":\"watchdog\",\"action\":\"{action}\",\"target\":\"lead\"{rest}}}\n"
+                "{{\"ts\":\"{ts}\",\"actor\":\"watchdog\",\"action\":\"{action}\",\"target\":\"captain\"{rest}}}\n"
             );
             let booked = crate::store::open(&fleet.watched).append_event(&line);
             must(booked, "a watchdog record");
         };
         book(key.epoch(), "limit", "");
-        fleet.die("lead");
+        fleet.die("captain");
         let mut carry = Carry::new();
         for at in INSIDE.into_iter().chain([PAST, 1200]) {
             // Each cycle finds the move started five seconds ago, inside its own bound.
@@ -635,7 +672,7 @@ mod deadalert {
             let attempt = crate::autoreseat::ATTEMPT_ACTION;
             book(now - 5, attempt, &format!(",\"ref\":\"{key}\""));
             let events = read_events(&fleet.watched);
-            let seat = (WATCHED, "main", "lead");
+            let seat = (WATCHED, "main", "captain");
             assert!(
                 crate::autoreseat::in_flight(&fleet.auto, &events, seat, now),
                 "fixture: the move is in flight at {at}"
@@ -659,9 +696,9 @@ mod deadalert {
             "the lead lives, the worker is retired"
         );
 
-        fleet.die("lead");
+        fleet.die("captain");
         fleet.inside(&mut carry, 1020);
-        fleet.assert_alerted("lead");
+        fleet.assert_alerted("captain");
         fleet.rig.must(&["kill-session", "-t", "=current"]);
         for at in [1980, 2220] {
             fleet.pass(&mut carry, at);
@@ -692,7 +729,7 @@ mod deadalert {
     fn c8_the_sleep_of_the_host_is_no_part_of_the_grace() {
         let fleet = Fleet::new("da-c8", &[], Phone::Runs);
         let mut carry = Carry::new();
-        fleet.die("lead");
+        fleet.die("captain");
         for at in [0, 240, 480] {
             fleet.pass(&mut carry, at);
         }
@@ -714,13 +751,7 @@ mod deadalert {
 
     #[test]
     fn c9_the_bridge_forwards_the_row_and_not_the_alert() {
-        let watch = crate::telegram::Watch {
-            pair: vec!["chief".to_owned()],
-            since: 0,
-            echoes: crate::telegram::Echoes::default(),
-        };
-        let bridge =
-            crate::telegram::Outbound::watching(Path::new("no-session"), ORCHESTRATOR, watch);
+        let bridge = bridge(Path::new("no-session"));
         let now = Timestamp::now();
         let row = crate::tracked::chat_line_for(now, ROW_ACTOR, "", "", "no working lead");
         let crate::telegram::Wanted::Send(message) = bridge.wanted(row.as_bytes()) else {
@@ -728,7 +759,7 @@ mod deadalert {
         };
         assert!(message.contains("no working lead"), "{message}");
         let alert = format!(
-            "{{\"ts\":\"{now}\",\"actor\":\"watchdog\",\"action\":\"alert\",\"target\":\"lead\",\"summary\":\"agent process dead\"}}"
+            "{{\"ts\":\"{now}\",\"actor\":\"watchdog\",\"action\":\"alert\",\"target\":\"captain\",\"summary\":\"agent process dead\"}}"
         );
         assert!(
             matches!(
