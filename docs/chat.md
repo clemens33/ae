@@ -683,6 +683,12 @@ line is visible in `ps` while it runs.
 
 ## Telegram
 
+For each new or changed DECIDE item, the phone shows the question and its options.
+Tap an option to read it, then tap the `/send_…` command to answer. Typing the complete
+`/send_…` command also sends the answer. **Explain** asks the orchestrator's lead
+at once. These [decision commands](reference/telegram.md#decision-commands)
+always address the current orchestrator, even when you selected another session.
+
 The Telegram bridge (`ae telegram`) is one more writer of this chat. A phone
 message to a selected session (`/use <session>`, `@session`, or a reply to a
 forwarded line) becomes a chat ask exactly as one typed here: the same

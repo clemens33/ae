@@ -339,32 +339,20 @@ fn judge(
     if let Some(why) = broken {
         return unknown(why.to_owned());
     }
-    let Some(opened) = opening(audits, id) else {
-        return unknown("no board audit event opens it".to_owned());
+    let (opened, changed) = match lifetime(audits, id) {
+        Ok(times) => times,
+        Err(why) => return unknown(why.to_owned()),
     };
-    if audits
-        .iter()
-        .any(|audit| audit.at > opened.at && audit.removed.contains(&id))
-    {
-        return unknown("the audit removed it, yet the board holds it".to_owned());
-    }
-    let changed = audits
-        .iter()
-        .rev()
-        .find(|audit| {
-            audit.at >= opened.at && (audit.added.contains(&id) || audit.changed.contains(&id))
-        })
-        .map_or(opened.at, |audit| audit.at);
     let offered = choice::parse(&item.text).map_or(0, |choices| choices.options.len());
     let picks: Vec<&Pick> = facts
         .picks
         .iter()
-        .filter(|pick| pick.item == id && pick.at > opened.at)
+        .filter(|pick| pick.item == id && pick.at > opened)
         .filter(|pick| (1..=offered).contains(&pick.choice))
         .collect();
     let relays: Vec<&Attempt> = attempts
         .iter()
-        .filter(|attempt| attempt.item == id && attempt.at > opened.at)
+        .filter(|attempt| attempt.item == id && attempt.at > opened)
         .collect();
     if relays.is_empty() {
         // A choice made before the item's newest change was made on other
@@ -400,6 +388,38 @@ fn judge(
         ));
     }
     Some(relayed(item, &relays, &picks, changed))
+}
+
+fn lifetime(audits: &[Audit], id: Id) -> Result<(usize, usize), &'static str> {
+    let opened = opening(audits, id)
+        .ok_or("no board audit event opens it")?
+        .at;
+    let mut changed = opened;
+    for row in audits.iter().filter(|row| row.at > opened) {
+        if row.removed.contains(&id) {
+            return Err("the audit removed it, yet the board holds it");
+        }
+        if row.changed.contains(&id) {
+            changed = row.at;
+        }
+    }
+    Ok((opened, changed))
+}
+
+/// Only a proved choice blocks another choice from the phone.
+pub(crate) fn answer(dir: &Path, board: &Desk, item: &Item, events: &[Event]) -> Option<usize> {
+    let history = audits(events);
+    if unexplained(board, &history).is_some() {
+        return None;
+    }
+    let id = item.id;
+    let (_, changed) = lifetime(&history, id).ok()?;
+    let offered = choice::parse(&item.text)?.options.len();
+    picks(dir, events, &crate::meta::session_id_in(dir))
+        .iter()
+        .rev()
+        .find(|p| p.item == id && p.at > changed && (1..=offered).contains(&p.choice))
+        .map(|p| p.choice)
 }
 
 /// The line of an item with at least one relay for its present opening.

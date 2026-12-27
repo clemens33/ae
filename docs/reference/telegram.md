@@ -166,6 +166,14 @@ If Telegram refuses that warning, the guard retries one pending warning per minu
 
 An agent seat can carry out the same restart on your word: [`ae orchestrator --restart`](commands.md#ae-orchestrator).
 
+## Decision commands
+
+When the orchestrator has a lead pair, the bridge sends a separate message for each new or changed DECIDE item. Each numbered option has a command. Tap it to see the option in words. Tap the `/send_d33_2_…` command in the reply to ask the orchestrator's lead exactly `D33 2`. Typing or copying the complete send command has the same effect. **Explain** asks `D33 explain?` immediately, even after an answer. For a question without numbered options, type `D33 <answer>` with your own answer.
+
+Only authorized senders in the private chat can use the commands. A forward or a message through a bot has no effect. Commands always go to the current orchestrator and ignore replies and the `/use` selection. A swipe reply with plain text selects the chat and seat in the message header.
+
+Each command checks the board again, including after a busy seat. If the question, options or links changed, you get the current message. A closed question or an unreadable board stops the command. The same number, text and links restore the same commands, even under a successor. If the journal proves a choice since the last addition or change, the bridge shows that choice and declines a second one. Without that proof, a send works like a typed answer.
+
 ## The board message
 
 The orchestrator seat sets the board with its `desk` helper ([Helpers](helpers.md#board)). The bridge keeps **one** message in the configured chat that shows the [orchestrator's board](../app.md#orchestrator-board), edits it in place when the board changes and pins it without a notification. It is sent only for the orchestrator seat the role census proves while a running session of that name stands in the seat's own directory: a running session of the same name elsewhere is no source, and the bridge prints `desk skipped: running session <name> is at <dir>, not the census-held <held>` once per episode. The outbound scope does not apply to the board itself, because the board is not a chat event. A board that cannot be read leaves the message as it is and prints `the pin keeps its last text`.
@@ -223,6 +231,7 @@ There is **one** bridge implementation: the ae core binary, run in the
 
 | Path | Purpose |
 |---|---|
+| `~/.ae/telegram/decide-told` | Chat, decision number and question code for each current decision Telegram accepted. A lost checkpoint or an uncertain send can repeat a message. |
 | `~/.ae/telegram/tg_offset` | Durable inbound `getUpdates` cursor. Advances only *after* an update is durably routed — at-least-once (see **Replay safety**, above) |
 | `~/.ae/telegram/current_target` | The `/use` selection: `<session>\t<seat>`, `*` for the chat's own router |
 | `~/.ae/telegram/bridgeguard.json` | The scan obligation, open Telegram questions, awake time and notice receipts (0600). |

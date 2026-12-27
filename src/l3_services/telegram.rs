@@ -67,6 +67,7 @@ mod blocked;
 pub use blocked::{Episode, parse_blocked, render_blocked};
 pub mod bridge;
 pub(crate) mod claim;
+mod decide;
 mod desk;
 pub use desk::{Pin, PinStatus, Placed, encode_shown, parse_pin, parse_shown, pin_status};
 pub(crate) mod guard;

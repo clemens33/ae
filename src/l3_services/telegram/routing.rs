@@ -310,16 +310,14 @@ pub(crate) const RECOVERY_HINT: &str = "/orchestrator restart restarts a stuck o
 #[must_use]
 pub fn is_restart(text: &str) -> bool {
     let (word, rest) = split_word(text.trim());
-    let bot = |name: &str| {
-        !name.is_empty()
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    rest == "restart" && unaddressed(word) == Some(RESTART_COMMAND)
+}
+
+pub(super) fn unaddressed(word: &str) -> Option<&str> {
+    let Some((head, bot)) = word.split_once('@') else {
+        return Some(word);
     };
-    rest == "restart"
-        && word
-            .strip_prefix(RESTART_COMMAND)
-            .is_some_and(|tail| tail.is_empty() || tail.strip_prefix('@').is_some_and(bot))
+    (!bot.is_empty() && bot.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')).then_some(head)
 }
 
 /// How every refusal of the orchestrator default ends: nothing was sent, and the two ways to name
@@ -437,7 +435,7 @@ pub(super) fn sticky_route(
 /// Plain text with no selection: the orchestrator seat the census proves, found among the running
 /// sessions by its canonical state directory and never by its name, because a worktree-nested
 /// record can carry the same name. Anything else refuses, naming its cause.
-fn default_route(text: &str, sessions: &[RunningSession], seat: &Seat) -> Route {
+pub(super) fn default_route(text: &str, sessions: &[RunningSession], seat: &Seat) -> Route {
     // What a proven seat that cannot be asked adds: the way out from the phone.
     let out = format!(" {RECOVERY_HINT}");
     let (cause, hint) = match seat {

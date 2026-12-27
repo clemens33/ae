@@ -821,10 +821,11 @@ fn forward(
     Ok(held_back)
 }
 
-fn seat_running(running: &[RunningSession], name: &str, dir: &Path) -> bool {
+fn seat_pair<'a>(running: &'a [RunningSession], name: &str, dir: &Path) -> Option<&'a [String]> {
     running
         .iter()
-        .any(|s| s.name == name && s.dir == dir && s.meta_agent)
+        .find(|s| s.name == name && s.dir == dir && s.meta_agent)
+        .map(|s| s.pair.as_slice())
 }
 
 /// A fresh read with the same seat proof and outbound scope as the pin.
@@ -839,7 +840,7 @@ pub(super) fn board_reply(
     let (Some((root, scope)), Seat::Held { dir, name }) = (source, holder) else {
         return Err("Board unavailable: no proven orchestrator.");
     };
-    if !seat_running(running, name, dir) {
+    if seat_pair(running, name, dir).is_none() {
         return Err("Board unavailable: the orchestrator is not running.");
     }
     if backlog {
@@ -990,7 +991,7 @@ fn board_pass_with(
         return;
     };
     let running = world.running();
-    if !seat_running(&running, &name, &dir) {
+    let Some(pair) = seat_pair(&running, &name, &dir) else {
         // A living namesake elsewhere is no seat, and fails closed: say so
         // once per episode, so a spelling difference does not read as silence.
         match running
@@ -1001,7 +1002,7 @@ fn board_pass_with(
             None => board.namesake_over(),
         }
         return;
-    }
+    };
     board.namesake_over();
     match crate::deskstore::read(&dir) {
         // No board is still a pass: it reads the checkpoint, so a hold is told.
@@ -1014,6 +1015,9 @@ fn board_pass_with(
             let display = found.as_ref().map(|desk| board.for_pin(&dir, desk, now));
             let _ =
                 board.pass_with_fleet(api, api.chat(), display.as_ref(), rows.as_ref(), now, err);
+            if let Some(lead) = pair.first() {
+                board.announce(api, found.as_ref(), &name, lead, now);
+            }
         }
         Err(why) => board.unreadable(api.chat(), &why.to_string(), err),
     }

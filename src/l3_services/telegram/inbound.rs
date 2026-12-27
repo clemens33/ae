@@ -781,7 +781,11 @@ impl Inbox {
         let sessions = world.running();
         let sticky = routing::read_sticky(&self.sticky_path());
         let holder = world.seat();
-        let route = if message.foreign && !routing::is_restart(&message.text) {
+        let order = Order::of(update.id, message);
+        let tap = super::decide::route(message, &sessions, &holder, &order.origin);
+        let route = if let Some(tap) = tap {
+            tap
+        } else if message.foreign && !routing::is_restart(&message.text) {
             routing::sticky_route(&message.text, &sessions, &sticky, &holder)
         } else {
             let input = Inbound {
@@ -790,7 +794,6 @@ impl Inbox {
             };
             routing::decide(input, &sessions, &sticky, &holder, now)
         };
-        let order = Order::of(update.id, message);
         self.execute(route, order, (&holder, &sessions), send, chat, now)
     }
 

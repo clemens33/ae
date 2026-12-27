@@ -525,16 +525,20 @@ pub fn parse(bytes: &[u8]) -> Result<Desk, ParseError> {
 pub fn encode(desk: &Desk) -> Vec<u8> {
     let mut out = format!("{MAGIC}\n{UPDATED}{}\n", desk.updated);
     for item in &desk.items {
-        out.push_str(&item.id.to_string());
-        out.push('\t');
-        out.push_str(&item.text);
-        for link in &item.links {
-            out.push('\t');
-            out.push_str(link);
-        }
+        out.push_str(&record_line(item));
         out.push('\n');
     }
     out.into_bytes()
+}
+
+/// One stored item without the line ending, also the identity of a phone question.
+pub(crate) fn record_line(item: &Item) -> String {
+    let mut line = format!("{}\t{}", item.id, item.text);
+    for link in &item.links {
+        line.push('\t');
+        line.push_str(link);
+    }
+    line
 }
 
 /// What changed from `old` to `new`, by id.

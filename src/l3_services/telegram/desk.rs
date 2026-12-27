@@ -12,7 +12,8 @@
 //! edit that Telegram answers with `message to edit not found` clears it, and
 //! that pass ends there, so the next pass sends a new message.
 //!
-//! Two files in the bridge's state directory carry what a restart must know.
+//! Three files in the bridge's state directory carry what a restart must know.
+//! `decide-told` remembers which open decisions reached the configured chat.
 //! `desk-pin` holds the chat, the message id and whether it is pinned. It is
 //! checkpointed whole and read strictly: a file that does not parse HOLDS the
 //! board, with no call at all, until an operator repairs or removes it, so a
@@ -596,6 +597,8 @@ pub(super) struct Machine {
     send: Backoff,
     edit: Backoff,
     pin: Backoff,
+    decisions: Backoff,
+    unsaved_told: Option<String>,
     /// A checkpoint Telegram's answer produced and the disk refused.
     unsaved_pin: Option<Pin>,
     unsaved_shown: Option<Shown>,
@@ -614,10 +617,63 @@ impl Machine {
             send: Backoff::new(edit_delay),
             edit: Backoff::new(edit_delay),
             pin: Backoff::new(pin_delay),
+            decisions: Backoff::new(edit_delay),
+            unsaved_told: None,
             unsaved_pin: None,
             unsaved_shown: None,
             namesake_told: false,
             said: None,
+        }
+    }
+
+    /// Keep only exact rows for open decisions. A failed checkpoint lives in memory.
+    pub(super) fn announce(
+        &mut self,
+        api: &Api,
+        board: Option<&Desk>,
+        name: &str,
+        lead: &str,
+        now: i64,
+    ) {
+        use super::decide::{card, code};
+        const FILE: &str = "decide-told";
+        let dirty = self.unsaved_told.is_some();
+        let prior = self.unsaved_told.take().unwrap_or_else(|| {
+            match store::read_capped_in(&self.dir, FILE, 4096) {
+                Ok(SourceRead::Ready(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+                _ => String::new(),
+            }
+        });
+        let mut told = String::new();
+        let mut due = self.decisions.due(now);
+        let mut failed = false;
+        for item in board
+            .into_iter()
+            .flat_map(|b| &b.items)
+            .filter(|i| i.id.section == Section::Decide)
+        {
+            let hash = code(item);
+            let row = format!("{} {} {hash}", api.chat(), item.id);
+            if !prior.split('\n').any(|line| line == row) {
+                if !due {
+                    continue;
+                }
+                if let Err(why) = api.send_message(&card(item, name, lead, &hash)) {
+                    use super::SendFailure::{Timeout, Transport};
+                    due = !matches!(why, Timeout | Transport);
+                    failed = true;
+                    continue;
+                }
+            }
+            let _ = writeln!(told, "{row}");
+        }
+        if failed {
+            self.decisions.fail(now, 0);
+        } else if due {
+            self.decisions.reset();
+        }
+        if (dirty || prior != told) && durable_write(&self.dir.join(FILE), &told).is_err() {
+            self.unsaved_told = Some(told);
         }
     }
 
