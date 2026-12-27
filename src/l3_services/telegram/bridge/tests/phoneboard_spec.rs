@@ -167,6 +167,8 @@ fn shown(fake: &Fake, methods: &[&str]) -> Vec<Shown> {
         .iter()
         .filter(|seen| methods.iter().any(|method| seen.path.ends_with(method)))
         .map(|seen| Shown::of(&json::parse(&seen.body).expect("a JSON body")))
+        // A decision also sends a message of its own.
+        .filter(|post| !post.text.starts_with("[review-seat] lead Decision D"))
         .collect()
 }
 
@@ -1115,7 +1117,7 @@ fn phoneboard_a_refused_page_holds_the_offset_until_it_arrives_or_is_named() {
         .collect();
     let names: Vec<String> = reasons.iter().map(|(seat, _)| seat.clone()).collect();
     let seat = session(&fixture, SEAT, SEAT_ID, true, &names);
-    let board = ["D1 | item-001", "R1 | item-002"];
+    let board = ["C1 | item-001", "R1 | item-002"];
     set_board(&seat, Timestamp::now().epoch() - HOUR, &board);
     declare(&seat, &reasons);
 
