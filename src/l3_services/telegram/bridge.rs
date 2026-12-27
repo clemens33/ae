@@ -743,7 +743,7 @@ fn say(api: &Api, word: Word, err: &mut impl Write) -> crate::error::Result<()> 
             }
         }
         Word::SayAndConfirm(text, answer) => {
-            let accepted = match api.send_plain(&text, false) {
+            let accepted = match api.send_plain(&text, super::Plain::NoPreviews) {
                 Ok(()) => Accepted::Yes,
                 Err(failure) => {
                     writeln!(err, "ae: telegram: confirmed message not sent: {failure}")?;

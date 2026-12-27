@@ -60,6 +60,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::events::Event;
 use crate::json::{self, Value};
 
 // The inbound half, in submodules of THIS one rather than beside it.
@@ -666,6 +667,14 @@ impl fmt::Debug for Api {
     }
 }
 
+/// The three ways the bridge sends plain text.
+#[derive(Clone, Copy)]
+enum Plain {
+    Normal,
+    Silent,
+    NoPreviews,
+}
+
 impl Api {
     /// The production client: `api.telegram.org` over TLS.
     #[must_use]
@@ -723,10 +732,10 @@ impl Api {
     /// `{"ok":false}` is [`SendFailure::Rejected`], because Telegram answers
     /// "chat not found" that way and treating it as delivered loses the message.
     pub fn send_message(&self, text: &str) -> Result<(), SendFailure> {
-        self.send_plain(text, true)
+        self.send_plain(text, Plain::Normal)
     }
 
-    fn send_plain(&self, text: &str, previews: bool) -> Result<(), SendFailure> {
+    fn send_plain(&self, text: &str, mode: Plain) -> Result<(), SendFailure> {
         // The one place the token becomes part of a string.
         let url = format!(
             "{}/bot{}/sendMessage",
@@ -737,9 +746,13 @@ impl Api {
             ("chat_id", self.credentials.chat_id_value()),
             ("text", Value::str(truncate_chars(text, MAX_TEXT_CHARS))),
         ];
-        if !previews {
-            let options = Value::obj([("is_disabled", Value::Bool(true))]);
-            fields.push(("link_preview_options", options));
+        match mode {
+            Plain::Normal => {}
+            Plain::Silent => fields.push(("disable_notification", Value::Bool(true))),
+            Plain::NoPreviews => {
+                let options = Value::obj([("is_disabled", Value::Bool(true))]);
+                fields.push(("link_preview_options", options));
+            }
         }
         let body = Value::obj(fields).render();
 
@@ -1385,6 +1398,8 @@ pub fn backoff_delay(failures: u32) -> Duration {
 pub struct Row<'a> {
     /// The rendered message.
     pub text: &'a str,
+    /// Whether Telegram should deliver this message without sound.
+    pub silent: bool,
     /// The session meta directory whose `events.jsonl` holds the row.
     pub meta_dir: &'a Path,
     /// The inode of that log.
@@ -1417,7 +1432,12 @@ impl Deliver for Api {
     type Failure = SendFailure;
 
     fn deliver(&self, row: &Row<'_>) -> Result<(), SendFailure> {
-        self.send_message(row.text)
+        let mode = if row.silent {
+            Plain::Silent
+        } else {
+            Plain::Normal
+        };
+        self.send_plain(row.text, mode)
     }
 }
 
@@ -1684,7 +1704,7 @@ impl Outbound {
         }
         for line in complete_lines(&window) {
             let width = as_bytes_count(line.len());
-            let text = match self.wanted(line) {
+            let (text, silent) = match self.prepare(line, |text, event| (text, plain_say(event))) {
                 Wanted::Skip => {
                     pass.skipped += 1;
                     position.offset += width;
@@ -1695,13 +1715,13 @@ impl Outbound {
                     position.offset += width;
                     continue;
                 }
-                Wanted::Send(text) => text,
+                Wanted::Send(payload) => payload,
             };
             if let Err(failure) = self.durable_before_send(position, &mut durable_at) {
                 pass.failure = Some(failure);
                 break;
             }
-            let outcome = deliver.deliver(&self.row(&text, position, width));
+            let outcome = deliver.deliver(&self.row(&text, silent, position, width));
             match outcome {
                 Ok(()) => {
                     self.remember(line);
@@ -1767,9 +1787,10 @@ impl Outbound {
     }
 
     /// The row `text` that starts at `position` and is `width` bytes long.
-    fn row<'a>(&'a self, text: &'a str, position: Cursor, width: u64) -> Row<'a> {
+    fn row<'a>(&'a self, text: &'a str, silent: bool, position: Cursor, width: u64) -> Row<'a> {
         Row {
             text,
+            silent,
             meta_dir: self.log.parent().unwrap_or_else(|| Path::new(".")),
             inode: position.inode,
             start: position.offset,
@@ -1841,11 +1862,15 @@ impl Outbound {
     /// What one raw log line asks of the pass: the message a human-facing
     /// chat row this bridge has not sent becomes.
     pub(crate) fn wanted(&self, line: &[u8]) -> Wanted {
+        self.prepare(line, |text, _| text)
+    }
+
+    fn prepare<T>(&self, line: &[u8], message: impl FnOnce(String, &Event) -> T) -> Wanted<T> {
         // A line that is not UTF-8 is not an event this reader can frame.
         let Ok(text) = std::str::from_utf8(line) else {
             return Wanted::Skip;
         };
-        let Ok(event) = crate::events::Event::parse_line(text.trim_end_matches('\n')) else {
+        let Ok(event) = Event::parse_line(text.trim_end_matches('\n')) else {
             // A line this reader cannot parse is not a chat event it can
             // forward. tolerance applies to KEYS, not to a line that
             // is not an event at all.
@@ -1872,10 +1897,10 @@ impl Outbound {
         if event.ts.epoch() < self.watch.since {
             return Wanted::Stale;
         }
-        Wanted::Send(self.render(speaker, &body))
+        Wanted::Send(message(self.render(speaker, &body), &event))
     }
 
-    fn carried_answer(&self, event: &crate::events::Event) -> bool {
+    fn carried_answer(&self, event: &Event) -> bool {
         event.action == crate::reply::ACTION
             && event.target.as_deref() == Some(crate::tracked::CONSOLE_SINK)
             && event.reference.as_deref().is_some_and(|id| {
@@ -1918,7 +1943,7 @@ fn carried_ask(echoes: &Echoes, session_id: &str, id: &str) -> Option<bool> {
 /// row — is none. The bridge sends plain text, so a seat's own words go without
 /// their Markdown marks ([`crate::chatmd::plain`]).
 fn human_facing<'a>(
-    event: &'a crate::events::Event,
+    event: &'a Event,
     watch: &Watch,
     session_id: &str,
     dir: &Path,
@@ -1960,14 +1985,23 @@ fn human_facing<'a>(
     None
 }
 
+/// Only a seat's unthreaded `say` proves a report. Retries read the same journal fields.
+fn plain_say(event: &Event) -> bool {
+    event.action == CHAT_ACTION
+        && event.target.is_none()
+        && event.reference.is_none()
+        && crate::config::is_agent_name(&event.actor)
+        && !crate::config::is_reserved_actor(&event.actor)
+}
+
 /// What one line asks of the pass.
-pub(crate) enum Wanted {
+pub(crate) enum Wanted<T = String> {
     /// Not a human-facing chat row, or one this bridge already sent.
     Skip,
     /// Older than the cutoff: kept in the ledger, never sent.
     Stale,
     /// This message.
-    Send(String),
+    Send(T),
 }
 
 /// Read at most [`MAX_PASS_BYTES`] of the log, starting at `from`.

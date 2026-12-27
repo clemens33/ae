@@ -703,6 +703,9 @@ chat. The bridge also uses the full scope when it cannot prove an orchestrator
 seat. A reply to an ask sent from the phone can return from any session
 while the bridge process remembers the ask. [Telegram scope settings](reference/telegram.md#setup)
 
+Telegram delivers a seat's plain `say` without sound, even for an urgent report.
+Every other message keeps the chat's usual sound settings.
+
 An orchestrator's raw relay answer line (`reply <nonce> from <seat>: …`, see
 [What it shows](#what-it-shows)) is not sent by default, under the same global
 `[workspace] relay_replies` that hides it in the chat; `on` sends it as before.

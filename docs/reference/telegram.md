@@ -8,6 +8,7 @@
 
 - In the default `scope = orchestrator`, each pass checks the same role census as inbound routing. If the census proves a seat, the bridge forwards its chat by canonical session directory and includes any running session listed in `also`. A stopped but proven seat still sets the scope. Without a proven seat, or with `scope = all`, the bridge forwards every running session's chat. A session needs a lead pair to forward.
 - Forwarded rows carry the label `[session] <speaker>`. They include asks typed in chat or `ae app`, answers, and chat lines from the lead pair, watchdog or ae itself. The global `[workspace] relay_replies = on` adds the orchestrator's raw relay answer lines to its forwarded chat. Telegram and Teams skip a relay receipt only for the outcome `sent`. [Chat forwarding](../chat.md#telegram)
+- The bridge sends a seat's plain `say` without sound, even when the report is urgent. It uses the same rule on every retry. Every other message keeps the chat's usual sound settings.
 - A reply to an ask sent from Telegram can reach the phone from any session while this bridge process remembers the ask. Phone asks stay out of Telegram echoes while the bridge remembers them. After a bridge restart, a pending answer from a session outside the configured scope can stay in ae chat and the app.
 - Persists a per-session byte cursor, so a restart does not replay what was sent; see [Restarts](#lifecycle-and-auto-start) for the cutoff a start applies.
 - Runs as a background tmux session named `ae-telegram`.
