@@ -1104,6 +1104,9 @@ mod tests {
     #[path = "phoneboard_spec.rs"]
     mod phoneboard_spec;
 
+    #[path = "quietreports_spec.rs"]
+    mod quietreports_spec;
+
     #[test]
     fn the_conventional_layout_derives_the_config_and_the_home_from_ae_home() {
         let paths = Paths::under("/home/someone/.ae");
