@@ -823,6 +823,67 @@ fn a_held_paste_gets_no_enter_from_a_later_delivery() {
     assert_eq!(rig.submitted(), "", "the held text went out");
 }
 
+/// The held pane carries the chip mark. While the question still stands, the
+/// next send is refused as at any question, and never says to press Enter:
+/// that Enter would answer it. Once the question is gone and the held text
+/// still stands, the chip advice comes as before. Each refusal reads the
+/// screen once.
+#[test]
+fn a_held_pane_still_asking_names_the_question_and_never_says_press_enter() {
+    const CHIP_ADVICE: &str = "may still hold a [Pasted Content] chip ae refused";
+    // Codex has a detector row, and its folder trust reads as an occupied box.
+    let rig = rig_on("ep-standing", CODEX_FOLDER);
+    let envs = on_paste(&rig, CODEX_FOLDER.question, CODEX_FOLDER.mark);
+    let (_, _, held) = send(&rig, &envs);
+    assert_eq!(
+        keys_after_one_paste(&rig, b""),
+        "",
+        "the held Enter: {held}"
+    );
+    let marked = || {
+        let option = ["show-options", "-pqv", "-t", &rig.pane, "@ae_refused_chip"];
+        !rig.tmux(&option).1.trim().is_empty()
+    };
+    assert!(marked(), "setup: the held paste is marked: {held}");
+
+    let next_send = || {
+        let envs = shim(&rig, &[("AE_SEND_DEFER_SEC", "0")]);
+        let _ = std::fs::remove_file(rig.scratch.join("ep.trace"));
+        let (wire, events) = (rig.wire(), rig.events());
+        let (code, _, stderr) = run(&rig, ae::cli::SEND, &["tui", "a later turn"], &envs);
+        assert_eq!(code, Some(1), "{stderr}");
+        assert_eq!(rig.wire(), wire, "nothing typed: {stderr}");
+        let reads = trace(&rig)
+            .lines()
+            .filter(|line| *line == "capture-pane")
+            .count();
+        assert_eq!(reads, 1, "no extra screen read: {stderr}");
+        (stderr, events)
+    };
+
+    let (stderr, events) = next_send();
+    Rig::human_refusal(&stderr, CODEX_FOLDER.mark);
+    assert!(
+        !stderr.to_lowercase().contains("press enter"),
+        "that Enter would answer the question: {stderr}"
+    );
+    rig.abandoned_since(&events);
+    assert!(marked(), "the mark outlives the question: {stderr}");
+
+    let chip = CODEX_CLEAR.replace(CODEX_PLACEHOLDER, "[Pasted Content 1042 chars]");
+    assert_ne!(chip, CODEX_CLEAR, "setup: the chip is drawn");
+    assert!(
+        ae::watchdog::human_prompt_class(&plain(&chip), "codex").is_none(),
+        "setup: the question is gone"
+    );
+    std::fs::write(rig.scratch.join("control"), chip).expect("setup: the answered frame");
+    let (stderr, _) = next_send();
+    assert!(
+        stderr.contains(CHIP_ADVICE) && stderr.contains("press Enter there"),
+        "the chip advice as before: {stderr}"
+    );
+}
+
 // ---- one read per Enter -------------------------------------------------------
 
 /// The screen reads ahead of each Enter, counted from the paste or from the
