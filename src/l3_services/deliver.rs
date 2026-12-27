@@ -3374,6 +3374,9 @@ fn press_staged(
             EnterHold::Gone(dead)
         } else {
             *progress = Stage::Entered;
+            if let Some(guard) = guard {
+                guard.pressed.set(true);
+            }
             return true;
         };
         false

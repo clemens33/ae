@@ -34,18 +34,6 @@ impl Cycle<'_> {
         panes: &[crate::tmux::WatchPane],
         notice: &ResetExpiryNotice,
     ) {
-        let Some((mut request, launch)) = self.lead_notice_request(
-            (lead, panes),
-            (RESET_EXPIRY, &notice.reference, &notice.text),
-        ) else {
-            return;
-        };
-        request.defer = std::time::Duration::ZERO;
-        let mut err = std::io::stderr();
-        let Ok(Some(guard)) = crate::tracked::admit_leg(&request, (&lead.slot, launch), &mut err)
-        else {
-            return;
-        };
         let journal = Journal {
             meta_dir: self.meta_dir,
             session: self.session,
@@ -74,6 +62,6 @@ impl Cycle<'_> {
                 .ok()?;
             Some(notice.text.clone())
         };
-        let _ = crate::deliver::deliver_composed_checked(&request, Some(&guard), compose, &mut err);
+        self.tell_composed((lead, panes), (RESET_EXPIRY, &notice.reference), compose);
     }
 }

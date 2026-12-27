@@ -3683,16 +3683,20 @@ fn trim_notice_probe(dir: &Path) -> Option<String> {
 
 /// Whether `line` is a vendor block notice receipt, or the event that this
 /// session's seat drew a block, whose block still stands, or a reset expiry
-/// receipt that still prevents a duplicate notice.
+/// receipt that still prevents a duplicate notice, or, by action alone, a
+/// refused owner relay or its receipt.
 fn standing_notice(root: Option<&Path>, line: &str, now: i64) -> bool {
+    use crate::session::chatasks::{TOLD, WAITING};
     if !line.contains(crate::vendorblock::NOTICE_ACTION)
         && !line.contains(crate::vendorblock::WRITTEN_ACTION)
         && !line.contains(crate::quota::action::RESET_EXPIRY)
+        && !line.contains("relay-cap-")
     {
         return false;
     }
     crate::events::Event::parse_line(line).is_ok_and(|event| {
         crate::quota::reset_expiry_receipt_stands(&event, now)
+            || matches!(event.action.as_str(), WAITING | TOLD)
             || ((event.action == crate::vendorblock::NOTICE_ACTION
                 || event.action == crate::vendorblock::WRITTEN_ACTION)
                 && root

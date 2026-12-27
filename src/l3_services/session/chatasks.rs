@@ -2,11 +2,24 @@
 //! the one admission that [`crate::console`]'s lane draws by and that the
 //! resume trim ([`super::trimhold`]) holds by.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{ACCEPT, CANCEL, retired};
-use crate::events::{Event, RoutingMember};
-use crate::{reply, tracked};
+use crate::events::{Event, RoutingMember, SessionKey};
+use crate::time::Timestamp;
+use crate::tracked::EventFields;
+use crate::watchdog::WATCHDOG_ACTOR;
+use crate::{relay, reply, tracked};
+
+/// The most console asks one session holds open at once.
+pub const OPEN_CAP: usize = 10;
+
+/// The most a relay may leave open: it never takes the owner's last slot.
+pub const RELAY_CAP: usize = OPEN_CAP - 1;
+
+/// The target's rows of an owner relay the full cap refused, and of its notice.
+pub(crate) const WAITING: &str = "relay-cap-waiting";
+pub(crate) const TOLD: &str = "relay-cap-told";
 
 /// The ids of the console's asks still open in `session`'s journal, oldest
 /// first. One forward pass: an ask with an id opens, and only three records close it —
@@ -78,6 +91,90 @@ pub(crate) fn accepted_asks<'a>(events: &[Event], open: &[&'a str]) -> Vec<&'a s
         .copied()
         .filter(|id| kept.get(id).is_some_and(|(_, accepted)| *accepted))
         .collect()
+}
+
+/// What the ONE cap counts in `session`: the open asks not yet accepted, oldest
+/// first, and how many were accepted.
+pub(crate) fn blocking_asks<'a>(events: &'a [Event], session: &str) -> (Vec<&'a str>, usize) {
+    let mut open = open_asks(events, session);
+    let accepted = accepted_asks(events, &open);
+    let taken: HashSet<&str> = accepted.iter().copied().collect();
+    open.retain(|id| !taken.contains(id));
+    (open, accepted.len())
+}
+
+/// The (actor, action) rows `by` routed to `seat`, a slot of a session.
+fn cap_rows<'a>(
+    events: &'a [Event],
+    by: (&'a str, &'a str),
+    (key, slot): (SessionKey<'a>, &'a str),
+) -> impl DoubleEndedIterator<Item = &'a Event> {
+    events.iter().filter(move |event| {
+        let to = event.target_identity();
+        (event.actor.as_str(), event.action.as_str()) == by
+            && to.is_some_and(|to| to.matches(key.seat(slot)))
+    })
+}
+
+/// Record, by ids alone and once per set, that the full cap refused the owner's
+/// words to the seat (slot, name). `Err` says why no record stands.
+pub(crate) fn record_refusal(
+    dir: &std::path::Path,
+    session: &str,
+    (slot, name): (&str, &str),
+    events: &[Event],
+) -> Result<(), String> {
+    let (asks, _) = blocking_asks(events, session);
+    if !asks.iter().all(|id| tracked::is_request_id(id)) {
+        return Err("an open ask has no valid id".to_owned());
+    }
+    let (set, id) = (asks.join(", "), crate::meta::session_id_in(dir));
+    let (key, by, now) = (
+        SessionKey::new(session, &id),
+        relay::ECHO_ACTOR,
+        Timestamp::now(),
+    );
+    let last = cap_rows(events, (by, WAITING), (key, slot)).next_back();
+    if last.is_some_and(|row| row.summary.as_deref() == Some(set.as_str())) {
+        return Ok(());
+    }
+    let mut row = EventFields::new(now, by, WAITING, name, "", "", "", slot, session, &set, "");
+    row.target_session_id = key.id.unwrap_or("");
+    let line = tracked::event_line_with(&row, "", &[]);
+    let written = crate::store::open(dir).append_event(&line);
+    written.map_err(|why| why.to_string())
+}
+
+/// The newest refused set and its notice, when `seat` is due to hear it: each id
+/// still blocks, the set was never told, and the last notice is 15 minutes old.
+pub(crate) fn due_refusal(
+    events: &[Event],
+    seat: (SessionKey<'_>, &str),
+    now: i64,
+) -> Option<(String, String)> {
+    let refused = cap_rows(events, (relay::ECHO_ACTOR, WAITING), seat).next_back()?;
+    let set = refused.summary.as_deref()?;
+    let (mut asks, _) = blocking_asks(events, seat.0.name);
+    asks.retain(|id| tracked::is_request_id(id) && set.split(", ").any(|one| one == *id));
+    let held = cap_rows(events, (WATCHDOG_ACTOR, TOLD), seat)
+        .any(|row| row.summary.as_deref() == Some(set) || now.saturating_sub(row.ts.epoch()) < 900);
+    if held || asks.len() < RELAY_CAP || asks.join(", ") != set {
+        return None;
+    }
+    let own = |id: &&str| {
+        let by = (tracked::CONSOLE_SINK, tracked::Kind::Ask.action());
+        cap_rows(events, by, seat).any(|ask| ask.reference.as_deref() == Some(*id))
+    };
+    let (mut mine, others): (Vec<&str>, Vec<&str>) = asks.into_iter().partition(own);
+    if mine.is_empty() {
+        mine.push("none");
+    }
+    let text = format!(
+        "An owner order waits: its relay was refused because too many asks are open. Your blocking asks: {}. Other seat: {}. Reply to an ask you have answered, or accept one you take on. An accepted ask still needs its answer.",
+        mine.join(", "),
+        others.len()
+    );
+    Some((set.to_owned(), text))
 }
 
 /// Whether `reply` comes from the complete identity `ask` reached: no spawned
@@ -385,5 +482,109 @@ mod accepted {
         assert!(after.accepted.is_empty(), "{after:?}");
         assert_eq!(after.counted, named(&["a"]), "{after:?}");
         assert!(after.counted.len() >= before.counted.len());
+    }
+}
+
+#[cfg(test)]
+mod refusal_notice {
+    use super::{due_refusal, record_refusal};
+    use crate::events::{Event, SessionKey};
+    use crate::time::Timestamp;
+
+    fn id(n: usize) -> String {
+        format!("ae-20260930T060000Z-{n:08x}")
+    }
+
+    fn ask(n: usize, slot: &str) -> String {
+        format!(
+            r#"{{"ts":"2026-09-30T06:00:00Z","actor":"console:local","action":"ask","target":"x","ref":"{}","target_slot":"{slot}","target_session":"s"}}"#,
+            id(n)
+        )
+    }
+
+    fn row(ts: &str, (actor, action): (&str, &str), slot: &str, set: &str) -> String {
+        format!(
+            r#"{{"ts":"2026-09-30T{ts}Z","actor":"{actor}","action":"{action}","target":"x","target_slot":"{slot}","target_session":"s","summary":"{set}"}}"#
+        )
+    }
+
+    const REFUSED: (&str, &str) = ("ae:relay", "relay-cap-waiting");
+    const TOLD: (&str, &str) = ("watchdog", "relay-cap-told");
+
+    fn set(ids: impl IntoIterator<Item = usize>) -> String {
+        ids.into_iter().map(id).collect::<Vec<_>>().join(", ")
+    }
+
+    /// What main is due at 07:00:00 after nine asks, eight of them its own, and
+    /// `rows`, read as the watchdog reads them: a line that is no event is gone.
+    fn due(rows: &[String]) -> Option<(String, String)> {
+        let asks = (1..=9).map(|n| ask(n, if n == 9 { "worker.0" } else { "main" }));
+        let lines = asks.chain(rows.iter().cloned());
+        let events: Vec<Event> = lines
+            .filter_map(|line| Event::parse_line(&line).ok())
+            .collect();
+        let now = Timestamp::parse("2026-09-30T07:00:00Z").unwrap().epoch();
+        due_refusal(&events, (SessionKey::named("s"), "main"), now)
+    }
+
+    #[test]
+    fn a_standing_refusal_names_the_seats_own_asks_and_counts_the_others() {
+        let (told, text) = due(&[row("06:01:00", REFUSED, "main", &set(1..=9))]).unwrap();
+        assert_eq!(told, set(1..=9));
+        assert!(text.contains(&format!("asks: {}. Other seat: 1.", set(1..=8))));
+        assert!(!text.contains(&id(9)), "{text}");
+    }
+
+    #[test]
+    fn a_new_owner_ask_keeps_the_refusal_and_a_replaced_ask_ends_it() {
+        let refused = row("06:01:00", REFUSED, "main", &set(1..=9));
+        assert!(due(&[refused.clone(), ask(10, "main")]).is_some());
+        let cancel = format!(
+            r#"{{"ts":"2026-09-30T06:02:00Z","actor":"console:local","action":"cancel","target":"x","ref":"{}"}}"#,
+            id(1)
+        );
+        assert!(due(&[refused, cancel, ask(10, "main")]).is_none());
+    }
+
+    #[test]
+    fn a_receipt_holds_its_set_for_good_and_any_other_set_for_900_seconds() {
+        let refused = row("06:01:00", REFUSED, "main", &set(1..=9));
+        let due = |ts, slot, told: &str| due(&[refused.clone(), row(ts, TOLD, slot, told)]);
+        assert!(due("06:02:00", "main", &set(1..=9)).is_none());
+        assert!(due("06:45:01", "main", &set(2..=10)).is_none());
+        assert!(due("06:45:00", "main", &set(2..=10)).is_some());
+        assert!(due("06:59:00", "worker.0", &set(1..=9)).is_some());
+    }
+
+    #[test]
+    fn a_hostile_row_is_never_a_notice() {
+        let whole = row("06:01:00", REFUSED, "main", &set(1..=9));
+        let hostile = [
+            whole.replace(r#""summary""#, r#""other""#),
+            whole.replace(r#""target_slot":"main","#, ""),
+            whole.replace(r#""target_slot":"main""#, r#""target_slot":7"#),
+            whole.replace(r#""target_session":"s""#, r#""target_session":"t""#),
+            whole.replace('}', r#","summary":"x"}"#),
+            row("06:01:00", REFUSED, "spawned.3", &set(1..=9)),
+            row("06:01:00", ("lead", REFUSED.1), "main", &set(1..=9)),
+            row("06:01:00", REFUSED, "main", &set(1..=8)),
+            row("06:01:00", REFUSED, "main", &set((1..=9).rev())),
+            row("06:01:00", REFUSED, "main", &set([1; 9])),
+            row("06:01:00", REFUSED, "main", &format!("{}, x", set(1..=9))),
+            row("06:01:00", REFUSED, "main", ""),
+        ];
+        for line in hostile {
+            assert!(due(std::slice::from_ref(&line)).is_none(), "{line}");
+        }
+        assert!(due(&[whole]).is_some());
+    }
+
+    #[test]
+    fn a_refusal_with_an_id_that_is_no_id_records_nothing() {
+        let line = ask(1, "main").replace(&id(1), "words of the owner");
+        let events = [Event::parse_line(&line).unwrap()];
+        let dir = std::path::Path::new("/nonexistent");
+        let refused = record_refusal(dir, "s", ("main", "lead"), &events);
+        assert_eq!(refused, Err("an open ask has no valid id".to_owned()));
     }
 }

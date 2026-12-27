@@ -8,16 +8,13 @@ use std::sync::Arc;
 use super::lane;
 use crate::events::Event;
 use crate::relay::Reason;
+use crate::session::chatasks;
 use crate::store::{self, Oversized, SourceRead};
 use crate::tmux::WindowPane;
 use crate::tracked;
 use crate::tracked::ReasonClass;
 
-/// The most console asks one session holds open at once.
-pub const OPEN_CAP: usize = 10;
-
-/// The most a relay may leave open: it never takes the owner's last slot.
-pub const RELAY_CAP: usize = OPEN_CAP - 1;
+pub use crate::session::chatasks::{OPEN_CAP, RELAY_CAP};
 
 /// The first pane stamped with console `uuid` that is `live` (or dead), by
 /// window index then pane index — the order the session shows, never tmux's
@@ -504,14 +501,7 @@ pub(crate) fn admit_record_locked(
 /// ([`crate::session::chatasks::accepted_asks`]). The owner's limit is
 /// [`OPEN_CAP`], a relay's [`RELAY_CAP`] over the same count.
 fn cap(events: &[Event], session: &str, limit: usize) -> Result<(), String> {
-    let open = lane::open_asks(events, session);
-    let accepted = crate::session::chatasks::accepted_asks(events, &open);
-    let taken: std::collections::HashSet<&str> = accepted.iter().copied().collect();
-    let counted: Vec<&str> = open
-        .iter()
-        .copied()
-        .filter(|id| !taken.contains(id))
-        .collect();
+    let (counted, accepted) = chatasks::blocking_asks(events, session);
     if counted.len() < limit {
         return Ok(());
     }
@@ -523,13 +513,14 @@ fn cap(events: &[Event], session: &str, limit: usize) -> Result<(), String> {
     Err(format!(
         "cap-full: {}/{limit} console asks open, {} accepted; open ids: {}{relay}; owner /close can withdraw an ask",
         counted.len(),
-        accepted.len(),
+        accepted,
         counted.join(", ")
     ))
 }
 
 /// A relay's admission, under the writer lease and admission lock its caller
-/// holds: `owns` re-proves, then the relay cap. It keeps no draft.
+/// holds: `owns` re-proves, then the relay cap. It keeps no draft. A full cap
+/// that refuses the owner's words to `owner` is recorded for that lead.
 ///
 /// # Errors
 ///
@@ -539,6 +530,7 @@ pub(crate) fn admit_relay(
     held: &mut crate::events::Held,
     dir: &Path,
     session: &str,
+    owner: Option<&lane::Seat>,
     owns: impl FnOnce() -> Result<(), Reason>,
 ) -> Result<(), Reason> {
     owns()?;
@@ -546,7 +538,15 @@ pub(crate) fn admit_relay(
         super::snapshot_in(held, dir).map_err(|why| Reason::new(ReasonClass::Journal, why))?;
     // The cap's sentence already begins `cap-full: `; the class is the arm,
     // the sentence stays the arm's own.
-    cap(&events, session, RELAY_CAP).map_err(|why| Reason::new(ReasonClass::CapFull, why))
+    cap(&events, session, RELAY_CAP).map_err(|mut why| {
+        if let Some(seat) = owner
+            && let Err(gap) =
+                chatasks::record_refusal(dir, session, (&seat.slot, &seat.name), &events)
+        {
+            why = format!("{why}; {} gets no notice: {gap}", seat.name);
+        }
+        Reason::new(ReasonClass::CapFull, why)
+    })
 }
 
 fn admit_kept(

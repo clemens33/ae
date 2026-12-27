@@ -132,6 +132,12 @@ the target chat's writer lease and admission lock without waiting. Under those
 locks, ae checks the caller, the target session id in meta and tmux, and the
 lead pair once more. Relays leave the owner one of the ten open asks.
 An ask with a valid `accept` counts toward neither limit.
+When the full cap refuses `--owner-input` or `--quote`, the watchdog of the target
+session tells the addressed lead once that an owner order waits. The notice names the
+blocking asks of that seat and counts those of the other seat, never the owner's words.
+It waits for a free pane, comes at most once in 15 minutes per seat, and lapses when a
+refused ask is answered, accepted or closed. ae does not send the relay again: the
+orchestrator does.
 stdout is the id, `outcome:` (`sent`, or
 exit 1 with `uncertain` / `not-delivered`) and `request:` as read back, and a
 `not-delivered` relay adds a last line `reason: <class>: <sentence>` (classes:

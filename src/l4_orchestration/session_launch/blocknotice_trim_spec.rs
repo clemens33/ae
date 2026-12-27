@@ -74,6 +74,31 @@ fn a_resume_trim_keeps_the_own_seats_drawn_block_while_it_stands() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The asks a refusal names outlive every trim while they are open, so an old
+/// receipt must too, or the next refusal tells the same set twice.
+#[test]
+fn a_resume_trim_keeps_an_old_relay_refusal_and_its_receipt() {
+    let (root, dir, _) = fleet("relaycap");
+    let row = |actor: &str, action: &str| {
+        format!(
+            r#"{{"ts":"2020-01-01T00:00:00Z","actor":"{actor}","action":"{action}","target":"lead","target_slot":"main","target_session":"s","summary":"ae-20200101T000000Z-00000001"}}"#
+        )
+    };
+    let lines = format!(
+        "{}\n{}",
+        row("ae:relay", "relay-cap-waiting"),
+        row("watchdog", "relay-cap-told")
+    );
+    seed(&dir, &lines);
+
+    super::trim_events(&dir);
+
+    let kept = journal(&dir);
+    assert!(kept.starts_with(&format!("{lines}\n")));
+    assert_eq!(kept.lines().count(), super::EVENTS_KEEP + 2);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn a_resume_trim_drops_the_receipt_of_a_cleared_or_replaced_block() {
     for (tag, stale) in [

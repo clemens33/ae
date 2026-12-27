@@ -911,7 +911,8 @@ pub(crate) struct RelayAdmitted {
 /// and the admission lock, both without waiting, then, under them, the
 /// incarnation the relay claimed — meta and tmux stamp both `console`'s uuid
 /// on the recorded server — `pair` still the lead pair with `seat` in it,
-/// `caller` re-proving the orchestrator, and the relay cap.
+/// `caller` re-proving the orchestrator, and the relay cap. `owner` says the
+/// ask carries the owner's words, so a full cap is recorded for `seat`.
 ///
 /// # Errors
 ///
@@ -919,20 +920,20 @@ pub(crate) struct RelayAdmitted {
 pub(crate) fn admit_relay(
     console: &Console,
     pair: &[Seat],
-    seat: &str,
+    (seat, owner): (&str, bool),
     caller: impl FnOnce() -> Result<(), Reason>,
 ) -> Result<RelayAdmitted, Reason> {
     let stamp = |server: &ServerId, name: &str| {
         transport::observe_session_option(server, name, theme::SESSION_ID_OPTION)
     };
-    admit_relay_with(console, pair, seat, caller, stamp)
+    admit_relay_with(console, pair, (seat, owner), caller, stamp)
 }
 
 /// [`admit_relay`], the target's tmux stamp read through `stamp`.
 fn admit_relay_with(
     console: &Console,
     pair: &[Seat],
-    seat: &str,
+    (seat, owner): (&str, bool),
     caller: impl FnOnce() -> Result<(), Reason>,
     stamp: impl FnOnce(&ServerId, &str) -> Option<String>,
 ) -> Result<RelayAdmitted, Reason> {
@@ -942,6 +943,7 @@ fn admit_relay_with(
         &mut console.held.borrow_mut(),
         &console.dir,
         &console.name,
+        pair.iter().find(|lead| owner && lead.name == seat),
         owns,
     )?;
     Ok(RelayAdmitted {
@@ -1743,7 +1745,7 @@ mod relay_reason_rows {
         name: &str,
         stamp: impl FnOnce(&ServerId, &str) -> Option<String>,
     ) -> Reason {
-        match admit_relay_with(console, pair, name, || Ok(()), stamp) {
+        match admit_relay_with(console, pair, (name, false), || Ok(()), stamp) {
             Err(reason) => reason,
             Ok(_) => panic!("{name} was admitted"),
         }
@@ -1781,7 +1783,7 @@ mod relay_reason_rows {
     fn a0_a_sound_relay_is_admitted() {
         let work = Work::new("a0", &meta(&[], ""));
         let console = work.console();
-        assert!(admit_relay_with(&console, &pair(), "boss", || Ok(()), stamped).is_ok());
+        assert!(admit_relay_with(&console, &pair(), ("boss", false), || Ok(()), stamped).is_ok());
     }
 
     #[test]
@@ -2024,7 +2026,8 @@ mod relay_reason_rows {
                 let key = format!("context.{slot}=");
                 let row = value.map_or_else(String::new, |value| format!("{key}{value}\n"));
                 let work = Work::new("a26", &meta(&[&key], &row));
-                let admitted = admit_relay_with(&work.console(), &pair(), name, || Ok(()), stamped);
+                let admitted =
+                    admit_relay_with(&work.console(), &pair(), (name, false), || Ok(()), stamped);
                 assert!(
                     admitted.is_ok(),
                     "{name} with {row:?}: {:?}",

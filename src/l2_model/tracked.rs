@@ -1930,6 +1930,8 @@ pub(crate) struct AddressGuard<'a> {
     /// Whether a check refused because that expected seat itself no longer held.
     expected_lost: std::cell::Cell<bool>,
     aborted: std::cell::Cell<bool>,
+    /// Whether the delivery was let through to an Enter on its own paste.
+    pub(crate) pressed: std::cell::Cell<bool>,
     /// The canonical uuid the pane's live session and the record's one
     /// `session_id` row both name in this snapshot, or `None` when they do
     /// not agree.
@@ -2160,6 +2162,7 @@ fn admit_proving<'a>(
         exact: None,
         expected_lost: std::cell::Cell::new(false),
         aborted: std::cell::Cell::new(false),
+        pressed: std::cell::Cell::new(false),
         correlated,
         audited: std::cell::Cell::new(false),
         steering: std::cell::RefCell::new(None),

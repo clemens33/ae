@@ -540,7 +540,8 @@ pub fn run(
         ..
     } = prepared;
     let again = || reprove(&grant, Grant::of(dir, actual().as_ref()));
-    let (receipt, request, reason) = match term::admit_relay(&console, &pair, &seat.name, again) {
+    let to = (seat.name.as_str(), parsed.owner != Owner::Interim);
+    let (receipt, request, reason) = match term::admit_relay(&console, &pair, to, again) {
         Err(reason) => {
             writeln!(err, "ae: relay {id} not delivered: {}", reason.text)?;
             (

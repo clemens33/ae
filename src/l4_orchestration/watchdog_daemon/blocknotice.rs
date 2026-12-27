@@ -194,6 +194,29 @@ impl Cycle<'_> {
         };
         Some((request, launch))
     }
+
+    /// A notice composed past the quiet check, never waiting on a busy pane:
+    /// whether its turn was, or may have been, submitted. A paste held before
+    /// its first Enter was not.
+    pub(super) fn tell_composed(
+        &self,
+        seat: (&crate::meta::RosterEntry, &[crate::tmux::WatchPane]),
+        (action, reference): (&str, &str),
+        compose: impl FnOnce() -> Option<String>,
+    ) -> bool {
+        let notice = self.lead_notice_request(seat, (action, reference, ""));
+        let Some((mut request, launch)) = notice else {
+            return false;
+        };
+        request.defer = std::time::Duration::ZERO;
+        let mut err = std::io::stderr();
+        let leg = (seat.0.slot.as_str(), launch);
+        let Ok(Some(guard)) = crate::tracked::admit_leg(&request, leg, &mut err) else {
+            return false;
+        };
+        let _ = crate::deliver::deliver_composed_checked(&request, Some(&guard), compose, &mut err);
+        guard.pressed.get()
+    }
 }
 
 /// How long a notice waits for a busy lead before a later cycle tries again.
