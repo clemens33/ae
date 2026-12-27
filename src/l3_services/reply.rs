@@ -769,12 +769,13 @@ pub fn run(
         caller: &me.session,
         target: &resolved.session,
     });
-    let outcome = tracked::Receipt::of(&delivery, false).word();
+    let receipt = tracked::Receipt::of(&delivery, false);
+    let outcome = receipt.word();
     let told = Some((own_session, check));
     let record = |delivery, err: &mut Vec<u8>| {
         tracked::record_tracked_delivery(dir, &fields, delivery, cross_session, err)
     };
-    let code = tracked::record_told(told, (ACTION, &parsed.id), delivery, record, err)?;
+    let code = tracked::record_told(told, (ACTION, &parsed.id), receipt, delivery, record, err)?;
     if code == 0 {
         crate::send::outcome_line(out, ACTION, &target_name, Some(&resolved.pane), outcome);
     }

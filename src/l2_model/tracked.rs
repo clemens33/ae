@@ -3717,6 +3717,12 @@ pub(crate) trait FailedFault {
     fn refused_at(&self) -> Option<Stage> {
         None
     }
+
+    /// How far the message may have got where the failure's own line leaves
+    /// that open ([`record_told`]); `None`, the default, adds nothing.
+    fn may_have_reached(&self) -> Option<Stage> {
+        None
+    }
 }
 
 /// What marks an opening as a dispatcher's relay: the keys it records beside
@@ -4627,7 +4633,8 @@ fn run_pinned(
     let record = |delivery, err: &mut Vec<u8>| {
         record_tracked_delivery_with_launches(dir, &fields, delivery, cross, launches, keys, err)
     };
-    let code = record_told(told, (action, &req_id), delivery, record, err)?;
+    let receipt = Receipt::of(&delivery, false);
+    let code = record_told(told, (action, &req_id), receipt, delivery, record, err)?;
     drop(fence);
     opened(out, &req_id, code)
 }
@@ -4765,39 +4772,30 @@ fn opened(out: &mut impl Write, req_id: &str, code: u8) -> io::Result<u8> {
 /// The facts a refusal before the paste owes a direct helper's sender.
 pub(crate) const NOT_PASTED: &str = "ae: Nothing pasted. ae queued nothing.";
 
-type Delivery = Result<crate::deliver::Delivered, crate::deliver::Failure>;
-
-/// `record` the `delivery` of `action` `what`, then end a direct helper's
-/// stderr with what its sender may do next (#213). `direct` is the session
-/// whose journal took the record and the helper call that shows it. `None` is
-/// any other caller, which reads what `record` wrote.
-pub(crate) fn record_told(
+/// `record` the `delivery` of `action` `what`, which earned `receipt`, then
+/// end a direct helper's stderr with what its sender may do next (#213).
+/// `direct` is the session whose journal took the record and the helper call
+/// that shows it. `None` is any other caller, which reads what `record` wrote.
+pub(crate) fn record_told<D, F: FailedFault>(
     direct: Option<(&str, &str)>,
     (action, what): (&str, &str),
-    delivery: Delivery,
-    record: impl FnOnce(Delivery, &mut Vec<u8>) -> io::Result<u8>,
+    receipt: Receipt,
+    delivery: Result<D, F>,
+    record: impl FnOnce(Result<D, F>, &mut Vec<u8>) -> io::Result<u8>,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    use crate::deliver::{DeferHeld::HumanPrompt, Failure};
-    let sent = Receipt::of(&delivery, false) == Receipt::Sent;
-    let staged = matches!(delivery, Err(Failure::Unconfirmed { .. }));
-    let landed = staged || matches!(delivery, Ok(_) | Err(Failure::Paste { .. }));
-    let unpasted = matches!(
-        delivery,
-        Err(Failure::Storage
-            | Failure::Unstaged { .. }
-            | Failure::NoticeRefused { .. }
-            | Failure::Abandoned { held: HumanPrompt })
-    );
+    let reached = delivery.as_ref().err().and_then(F::may_have_reached);
+    let staged = reached == Some(Stage::Entered);
+    let landed = delivery.is_ok() || staged || reached == Some(Stage::Pasted);
     let mut said = Vec::new();
     let code = record(delivery, &mut said)?;
-    let quiet = !landed || (sent && code == 0);
+    let quiet = !landed || (receipt == Receipt::Sent && code == 0);
     // On exit 0 an uncertain paste's `said` is the advice replaced below.
     if direct.is_none() || quiet || code != 0 {
         err.write_all(&said)?;
     }
     let Some((session, check)) = direct.filter(|_| !quiet) else {
-        if direct.is_some() && unpasted && said.is_empty() {
+        if direct.is_some() && reached == Some(Stage::BeforeInput) && said.is_empty() {
             writeln!(err, "{NOT_PASTED}")?;
         }
         return Ok(code);

@@ -580,6 +580,20 @@ impl crate::tracked::FailedFault for Failure {
             _ => None,
         }
     }
+
+    fn may_have_reached(&self) -> Option<Stage> {
+        match self {
+            Self::Unconfirmed { .. } => Some(Stage::Entered),
+            Self::Paste { .. } => Some(Stage::Pasted),
+            Self::Storage
+            | Self::Unstaged { .. }
+            | Self::NoticeRefused { .. }
+            | Self::Abandoned {
+                held: DeferHeld::HumanPrompt,
+            } => Some(Stage::BeforeInput),
+            _ => None,
+        }
+    }
 }
 
 /// Deliver `request` to its pane.
