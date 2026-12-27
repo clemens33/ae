@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.116] - 2026-12-27
+Release proof: hp whole receipt of 4927ea6d14b1f7edcdcade8b3277c1b87fc27af3
+- Pin that two seats never share one conversation
+- Pin that the alias of a renamed session is no other holder
+- Give the seats of the conversation tests real launch ids
+- Keep two seats from recording or resuming the same conversation
+- Pin stopped local sessions to their recorded folders on direct and login resume
+- Pin safe archive advice, damaged local records and the actual resumed pane directory
+- Omit the invalid UTF-8 fixture refused by metadata migration before folder selection
+- Refuse local resume when the recorded folder is unavailable
+- Read conversation holders through the existing raw meta reader
+- Give each capture and refresh seat fixture a session root of its own
+- Report fixture I/O failures in local resume helpers without expect
+
 ## [v2026.12.115] - 2026-12-27
 Release proof: hp whole receipt of 197ec027e198f3654b7ef2ac5477872d8bf2c512
 - Pin the advice after a delivery that did not land
