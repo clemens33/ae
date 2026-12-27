@@ -441,8 +441,8 @@ impl Cycle<'_> {
         let row = format!("{s} has had no working lead for 15 minutes. {names}: {repair}{offer}");
         let dir = crate::inventory::Roots::under(home).sessions().join(target);
         let ts = crate::time::Timestamp::now();
-        let line = crate::tracked::chat_line_for(ts, "ae:dead-lead", "", "", &row);
-        if crate::store::open(&dir).append_event(&line).is_ok() && receipt(&row).is_err() {
+        let record = crate::tracked::chat_line_for(ts, "ae:dead-lead", "", "", &row);
+        if crate::store::open(&dir).append_event(&record).is_ok() && receipt(&row).is_err() {
             carry.lead_receipt = Some((start, row));
         }
     }
