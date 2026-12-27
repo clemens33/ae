@@ -3762,7 +3762,7 @@ fn a_notice_that_cannot_be_proven_in_time_is_journaled_as_not_delivered() {
         stderr.contains(
             "Nothing was submitted; the pointer was pasted and no Enter was sent. \
              Look at the pane first.\n"
-        ) && !stderr.contains("; re-send."),
+        ) && !stderr.to_lowercase().contains("re-send."),
         "{stderr}"
     );
     assert!(

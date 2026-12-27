@@ -775,6 +775,35 @@ fn a_busy_refusal_nobody_repeats_says_that_ae_queued_nothing() {
     }
 }
 
+/// The fourth refusal before the paste, a chip ae refused earlier, gives the
+/// same verdict; the watchdog's own notice keeps its promise there too.
+#[test]
+fn a_held_chip_refusal_says_that_ae_queued_nothing() {
+    let rig = chip_seat("cmnqc", "muse");
+    leave_a_refused_chip(&rig, "sweep-nudge");
+    for (action, verdict) in [
+        ("send", " ae queued nothing. Re-send."),
+        (
+            "quota-advisory",
+            " ae will retry it by itself. Do not send it again.",
+        ),
+    ] {
+        let (_, stderr) = rig.run(
+            ae::cli::SEND,
+            &["tui", "a short turn"],
+            &[DEFER, ("_AE_EVENT_ACTION", action)],
+        );
+        let line = stderr
+            .lines()
+            .find(|line| line.contains("may still hold a [Pasted Content] chip"))
+            .unwrap_or_else(|| panic!("no held-chip refusal: {stderr}"));
+        assert!(
+            line.ends_with(&format!("or press Enter there.{verdict}")),
+            "{line}"
+        );
+    }
+}
+
 /// Control: a refusal the watchdog repeats keeps its promise word for word and
 /// takes none of the queue verdict.
 #[test]

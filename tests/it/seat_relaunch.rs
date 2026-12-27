@@ -1354,7 +1354,7 @@ fn a_launch_turn_that_never_lands_fails_the_relaunch_and_names_the_preserved_tex
         .unwrap_or_else(|| panic!("no verdict line: {err}"));
     assert!(
         verdict.ends_with(
-            " — the turn never landed; look at the pane first, \
+            " — the turn never landed or is unconfirmed; look at the pane first, \
              re-send it only if the text is not there."
         ),
         "{verdict}"
