@@ -102,6 +102,23 @@ mod deadalert {
         must(std::fs::set_permissions(path, mode), "the helper mode");
     }
 
+    /// A file that refuses every append until this is dropped, also when the cell fails.
+    struct ReadOnly(PathBuf);
+
+    impl ReadOnly {
+        fn new(path: &Path) -> Self {
+            let mode = std::fs::Permissions::from_mode(0o444);
+            must(std::fs::set_permissions(path, mode), "the read-only mode");
+            Self(path.to_owned())
+        }
+    }
+
+    impl Drop for ReadOnly {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o644));
+        }
+    }
+
     /// The bridge over the journal in `dir`, as it reads the orchestrator's session.
     fn bridge(dir: &Path) -> crate::telegram::Outbound {
         let watch = crate::telegram::Watch {
@@ -591,6 +608,29 @@ mod deadalert {
         fleet.die("captain");
         fleet.past(&mut carry, 1080);
         assert_eq!(fleet.told(), [2, 0, 2]);
+    }
+
+    #[test]
+    fn b3_a_receipt_that_could_not_be_written_repeats_no_row_and_is_written_later() {
+        // Wrong implementation caught: the missing receipt alone decides that the owner is untold.
+        let fleet = Fleet::new("da-b3", &[], Phone::Runs);
+        let mut carry = Carry::new();
+        fleet.die("captain");
+        fleet.inside(&mut carry, 0);
+        // The watched journal can be read and refuses every append. The phone's takes the row.
+        let journal = crate::store::open(&fleet.watched).events_path();
+        let refusing = ReadOnly::new(&journal);
+        let refused = std::fs::OpenOptions::new().append(true).open(&journal);
+        assert!(refused.is_err(), "fixture: the journal refuses an append");
+        for at in [900, 960, 1860] {
+            fleet.pass(&mut carry, at);
+            assert_eq!(fleet.told(), [1, 0, 0], "a row without a receipt, {at}");
+        }
+        drop(refusing);
+        fleet.pass(&mut carry, 1920);
+        assert_eq!(fleet.told(), ONE_ON_THE_PHONE, "the first writable cycle");
+        fleet.past(&mut Carry::new(), 1980);
+        assert_eq!(fleet.told(), ONE_ON_THE_PHONE, "a new watchdog reads it");
     }
 
     #[test]
