@@ -761,7 +761,7 @@ fn say(api: &Api, word: Word, err: &mut impl Write) -> crate::error::Result<()> 
 
 /// One outbound pass across every RUNNING session on the machine: a stopped
 /// session relays nothing, a new one joins on the next pass. Returns how many
-/// records the cutoff stepped over, each step also kept in [`BACKLOG_FILE`].
+/// eligible chat rows the cutoff skipped. [`BACKLOG_FILE`] keeps each count.
 fn forward(
     api: &Api,
     world: &dyn World,

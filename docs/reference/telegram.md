@@ -80,7 +80,12 @@ The seat can answer questions about the quote. To give an order, write a separat
 ae treats a forward as your words only when Telegram identifies your account as the original author and the sender details agree.
 Older journal records lack this distinction.
 
-Every message is asked in **one session's shared chat** — admitted, capped at ten open asks and routed between the lead pair exactly as a line typed in the [chat](../chat.md#telegram). Plain text with no selection goes to the orchestrator seat and to no other session, not even when only one is running:
+**Send text.** For example, if you send a photo, the bridge replies `Your message (photo) was not passed on. Please send it as text.`
+The bridge mentions the caption if any item has one. Each album gets one reply per poll.
+The same rule covers voice, audio, video, video notes, documents, stickers, locations, contacts, polls, animations, dice, stories, checklists, rich messages, paid media, games and invoices.
+The bridge ignores service messages and other unlisted content.
+
+The bridge asks each question in **one session's shared chat** — admitted, capped at ten open asks and routed between the lead pair exactly as a line typed in the [chat](../chat.md#telegram). Plain text with no selection goes to the orchestrator seat and to no other session, not even when only one is running:
 
 1. **Reply-to-routing.** **Reply** (Telegram swipe-reply) to any message the bridge forwarded and your message is asked in the chat of that message's session (of the seat that spoke it, when it is a lead-pair seat). It wins over `@session` and the selection below. A reply the bridge cannot route — one whose quoted message carries no recognizable session label, such as a photo, a sticker or a message from another chat — is answered `Couldn't tell which session that was a reply to` and never becomes a default ask.
 2. **Compact prefix — `@session <msg>` or `@session:seat <msg>`.** Asks that session's chat once, without changing the selection.
@@ -214,7 +219,13 @@ The daemon is **per-machine**, not per-session. A single instance serves every a
 | Watchdog | While any session's [watchdog](../internals/watchdog.md) is running, it best-effort revives the daemon every 120 seconds (fixed) if `enabled = true` and it died. Idempotent + respects the `enabled` flag, so a deliberate `ae telegram stop` is **not** undone. This is the closest thing to supervision without systemd — see below. |
 | Reboot | Daemon dies with tmux. Next `ae <name>` (or a running watchdog's supervision tick) triggers the autostart hook. What was written while it was down is subject to the start cutoff below. |
 
-**Each start fixes a cutoff ten minutes before startup.** Outbound chat older than the cutoff stays in the session journal. The bridge counts rows within the current scope in `~/.ae/telegram/backlog.log` and sends one notice. It retries recent rows that failed to send. The bridge keeps inbound phone messages older than the cutoff in `~/.ae/telegram/stale-inbound.jsonl` without asking them and sends one notice.
+**Each start fixes a cutoff ten minutes before startup.** Older outbound chat stays in the session journal.
+The startup notice and `~/.ae/telegram/backlog.log` count only old chat rows the bridge would otherwise forward.
+The bridge retries recent rows that failed to send.
+
+The bridge saves older phone text in `~/.ae/telegram/stale-inbound.jsonl` before it sends one notice per start. Resend any question you still want answered.
+If Telegram refuses this notice or a request to send media as text, the bridge holds the update and retries.
+At the retry limit, Telegram must accept the notice or the give-up message before the queue advances.
 
 **Watchdog supervision (best-effort).** The per-session watchdog re-runs the autostart check every ~120s (fixed; the internal `--tg-supervise-secs` flag changes it, `0` disables), so a crashed daemon is revived within a couple of minutes **as long as at least one session's watchdog is alive**. start / stop / supervise serialize on a control lock (`~/.ae/telegram/control.lock`) and the revive re-checks `enabled` under that lock, so a deliberate `ae telegram stop` is never undone by an in-flight tick, and concurrent watchdogs across sessions don't fight. The supervise call inherits the session's tmux server, so multi-server setups revive on the right server. This is not a hard supervisor: if every session is stopped (or `ae watchdog` is off everywhere), nothing watches the bridge.
 
@@ -240,7 +251,7 @@ There is **one** bridge implementation: the ae core binary, run in the
 | `~/.ae/telegram/recovery/` | One file per restart order, from the phone or a seat, written before it acts and holding what it came to; an order is never run twice (0600) |
 | `~/.ae/telegram/desk-pin` | The board message: `ae-desk-pin 1`, the chat, then the message id and `pinned 0` or `pinned 1` once one was sent. Strict: a file that does not parse holds the board |
 | `~/.ae/telegram/desk-pin.shown` | The text the board message shows, bound to its chat and message id (up to 16 KiB); a cache, a missing or mismatched one costs one edit |
-| `~/.ae/telegram/stale-inbound.jsonl` | Phone messages a start held back as older than its cutoff, one JSON object each with their text (0600, never read back) |
+| `~/.ae/telegram/stale-inbound.jsonl` | Older phone text, one JSON object per update (0600). The bridge checks for a saved copy before it appends, even after a restart. |
 | `~/.ae/telegram/backlog.log` | One line per outbound pass that held rows back: time, session, count, cutoff; no text (0600) |
 | `~/.ae/telegram/autostart-refusal` | Last autostart refusal as a fixed category, such as `settings-invalid`, `token-unreadable` or `spawn-failed`, with its UTC timestamp. The record remains after a successful start. |
 | `<session-meta>/telegram-outbound.cursor` | Per-session outbound forward cursor `(inode, byte_offset)`, written beside each session's `events.jsonl` so restarts don't replay what was sent; a clean pass checkpoints past rows it skipped. There is deliberately **no** single global outbound file — progress is per session |

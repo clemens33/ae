@@ -1,6 +1,6 @@
 //! The inbound half: one `getUpdates` long poll, routed, then checkpointed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ pub const STATE_DIR: &str = "telegram";
 /// The file the durable update offset lives in.
 pub const OFFSET_FILE: &str = "tg_offset";
 
-/// The file messages older than the cutoff are kept in, never read back.
+/// The file of old messages. A retry checks it before appending.
 pub const STALE_FILE: &str = "stale-inbound.jsonl";
 
 /// How many updates one poll may ask for.
@@ -519,9 +519,9 @@ impl Order {
 /// An update that did not land, and everything a give-up notice would need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Owing {
-    /// What would not take it, as the notice names it.
+    /// What refused delivery, or the notice itself for content without text.
     target: String,
-    /// The text that did not land.
+    /// The text to hand back, empty for an unsupported content notice.
     text: String,
     /// Which bound applies.
     refusal: Refusal,
@@ -655,7 +655,8 @@ impl Inbox {
             failure: None,
             retry_after: Duration::ZERO,
         };
-        for value in &updates {
+        let notices = media_notices(&updates, policy);
+        for (index, value) in updates.iter().enumerate() {
             let Some(update) = Update::parse(value) else {
                 // An update whose id cannot be held cannot be checkpointed, and
                 // an update after it cannot be checkpointed either without
@@ -670,8 +671,16 @@ impl Inbox {
             let handled = if self.ahead.remove(&update.id) {
                 // Answered while an earlier update was still owed.
                 Handled::Routed
+            } else if let Some(&(kind, caption)) = notices.get(&index) {
+                confirm_notice(chat, &media_line(kind, caption), String::new())
             } else {
                 match self.handle(&update, policy, world, send, chat, now) {
+                    Handled::Stale if !self.stale_told => {
+                        let text = update.message.map_or_else(String::new, |m| m.text);
+                        let result = confirm_notice(chat, STALE_NOTICE, text);
+                        self.stale_told = matches!(result, Handled::Stale);
+                        result
+                    }
                     Handled::Order(order) => self.carry_out(&order, world, chat, now),
                     Handled::Unbooked => {
                         let tries = self.attempt(update.id, "");
@@ -722,14 +731,7 @@ impl Inbox {
             expected = update.id.saturating_add(1);
             match handled {
                 Handled::Routed => cycle.routed += 1,
-                Handled::Dropped => cycle.dropped += 1,
-                Handled::Stale => {
-                    cycle.dropped += 1;
-                    if !self.stale_told {
-                        self.stale_told = true;
-                        chat.say(STALE_NOTICE);
-                    }
-                }
+                Handled::Stale | Handled::Dropped => cycle.dropped += 1,
                 // Reachable ONLY past the give-up bound: an owed update inside
                 // its bound returned above with the offset untouched.
                 Handled::Owed(_) => {
@@ -763,14 +765,13 @@ impl Inbox {
         if !policy.admits(message) || message.text.trim().is_empty() {
             return Handled::Dropped;
         }
-        // Sent before the cutoff: kept where nothing reads it back, never
-        // acted on.
+        // Keep old text before telling the owner. Never act on it.
         if message.date < self.knobs.stale_before {
             let kept = keep_stale(&self.state.join(STALE_FILE), update.id, message);
             return match kept {
                 Ok(()) => Handled::Stale,
                 Err(_) => Handled::Owed(Owing {
-                    target: "the stale-message log (it could not be written)".to_owned(),
+                    target: "the stale-message log (it could not be read or written)".to_owned(),
                     text: message.text.clone(),
                     refusal: Refusal::Transient,
                     why: None,
@@ -1167,12 +1168,66 @@ impl Inbox {
     }
 }
 
+/// An album owes a notice at its first admitted update, even if a later item has the caption.
+fn media_notices(updates: &[Value], policy: &Policy) -> BTreeMap<usize, (&'static str, bool)> {
+    let mut albums = BTreeMap::new();
+    let mut notices = BTreeMap::new();
+    for (index, value) in updates.iter().enumerate() {
+        let Some(raw) = member(value, "message").filter(|v| v.get("text").is_none()) else {
+            continue;
+        };
+        if !Message::parse(raw).is_some_and(|message| policy.admits(&message)) {
+            continue;
+        }
+        // An animation also carries a document.
+        let kinds = "photo voice audio video video_note animation document sticker location contact \
+                     poll dice story checklist rich_message paid_media game invoice";
+        let mut keys = kinds.split_ascii_whitespace();
+        let Some(kind) = keys.find(|key| raw.get(key).is_some()) else {
+            continue;
+        };
+        let first = raw
+            .get_str("media_group_id")
+            .map_or(index, |group| *albums.entry(group).or_insert(index));
+        let (_, caption) = notices.entry(first).or_insert((kind, false));
+        *caption |= raw.get_str("caption").is_some();
+    }
+    notices
+}
+
+fn media_line(kind: &str, caption: bool) -> String {
+    let what = if caption {
+        "and its caption were"
+    } else {
+        "was"
+    };
+    let name = kind.replace('_', " ");
+    format!("Your message ({name}) {what} not passed on. Please send it as text.")
+}
+
+fn confirm_notice(chat: &dyn Chat, notice: &str, text: String) -> Handled {
+    let (target, accepted) = if text.is_empty() {
+        (notice, Handled::Routed)
+    } else {
+        ("the notice about old messages", Handled::Stale)
+    };
+    if chat.say_confirmed(notice) == Accepted::Yes {
+        return accepted;
+    }
+    Handled::Owed(Owing {
+        target: target.to_owned(),
+        text,
+        refusal: Refusal::Transient,
+        why: None,
+        session_id: String::new(),
+    })
+}
+
 /// What the chat is told, once, of messages sent before the cutoff.
 const STALE_NOTICE: &str = "Messages sent while the bridge was down were not acted on; \
      resend what you still want.";
 
-/// Keep message `id` sent before the cutoff, one JSON line, where nothing
-/// reads it back.
+/// A refused notice can replay this update even across a restart.
 fn keep_stale(path: &Path, id: i64, message: &Message) -> io::Result<()> {
     let kept = Value::obj([
         ("update_id", Value::Num(id)),
@@ -1180,7 +1235,27 @@ fn keep_stale(path: &Path, id: i64, message: &Message) -> io::Result<()> {
         ("from_id", Value::str(message.from_id.clone())),
         ("text", Value::str(message.text.clone())),
     ]);
-    append_private(path, &format!("{}\n", kept.render()))
+    let row = kept.render();
+    let mut prefix = "";
+    match super::open_regular(path) {
+        Ok((file, _)) => {
+            use io::BufRead as _;
+            let mut reader = io::BufReader::new(file);
+            let mut line = Vec::new();
+            while reader.read_until(b'\n', &mut line)? > 0 {
+                if line.strip_suffix(b"\n").unwrap_or(&line) == row.as_bytes() {
+                    return Ok(());
+                }
+                if !line.ends_with(b"\n") {
+                    prefix = "\n";
+                }
+                line.clear();
+            }
+        }
+        Err(NotRegular::Absent) => {}
+        Err(_) => return Err(io::Error::other("cannot read the stale-message log")),
+    }
+    append_private(path, &format!("{prefix}{row}\n"))
 }
 
 /// The reply to a restart order nothing was done for.
@@ -1229,6 +1304,9 @@ fn answer_board(chat: &dyn Chat, blocks: Vec<String>, backlog: bool) -> Handled 
 
 /// The ONE notice a give-up sends.
 fn give_up_notice(owing: &Owing, attempts: u32) -> String {
+    if owing.text.is_empty() {
+        return format!("Giving up after {attempts} attempts. {}", owing.target);
+    }
     let why = match owing.refusal {
         Refusal::Transient => "it would not accept the message",
         Refusal::Hard => "its pane is gone",

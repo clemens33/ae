@@ -1300,7 +1300,7 @@ pub(crate) fn durable_write(path: &Path, contents: &str) -> io::Result<()> {
 // ─── the pump ────────────────────────────────────────────────────────────
 
 /// Append `line` to the private log at `path`, created `0600`: a record ae
-/// keeps for the human and never reads back. A link or any other node wearing
+/// keeps for the human. A link or any other node wearing
 /// the name is refused rather than followed.
 pub(crate) fn append_private(path: &Path, line: &str) -> io::Result<()> {
     #[allow(
@@ -1428,7 +1428,7 @@ pub struct Pass<F = SendFailure> {
     pub delivered: usize,
     /// Events skipped because they are not human-facing chat rows.
     pub skipped: usize,
-    /// Records older than the cutoff: kept in the ledger, never forwarded.
+    /// Otherwise eligible chat rows older than the cutoff, kept in the ledger.
     pub stale: usize,
     /// The failure that ended the pass, if one did.
     pub failure: Option<PassFailure<F>>,
@@ -1476,8 +1476,8 @@ pub struct Watch {
     /// The lead pair's seat names, as an event's `actor` spells them; empty
     /// passes every `say`, so the bridge never watches a session without one.
     pub pair: Vec<String>,
-    /// The cutoff, epoch seconds: an older record is kept in the ledger and
-    /// counted, never forwarded — whatever the cursor says.
+    /// The cutoff in epoch seconds. An older row is never forwarded, whatever the
+    /// cursor says. Only older rows that would go to the chat are counted.
     pub since: i64,
     /// The asks this bridge carried itself.
     pub echoes: Echoes,
@@ -1854,9 +1854,6 @@ impl Outbound {
         if self.replies_only && !self.carried_answer(&event) {
             return Wanted::Skip;
         }
-        if event.ts.epoch() < self.watch.since {
-            return Wanted::Stale;
-        }
         if self.sent.contains(&line_hash(line)) {
             return Wanted::Skip;
         }
@@ -1872,6 +1869,9 @@ impl Outbound {
         let Some((speaker, body)) = human_facing(&event, &self.watch, &self.session_id, dir) else {
             return Wanted::Skip;
         };
+        if event.ts.epoch() < self.watch.since {
+            return Wanted::Stale;
+        }
         Wanted::Send(self.render(speaker, &body))
     }
 

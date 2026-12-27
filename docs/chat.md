@@ -715,11 +715,14 @@ send it, and a line already sent stays sent.
 
 Each bridge start fixes a cutoff ten minutes before it started. An older row is
 not sent, even behind a valid cursor. It stays in the session journal, and
-`~/.ae/telegram/backlog.log` counts rows within the current scope. The bridge
-keeps an older phone message in `~/.ae/telegram/stale-inbound.jsonl` without
-asking it. The chat hears one notice per direction, two at most. A phone message
-replayed after a crash finds its recorded ask by its update's id and is not
-asked again. Delivery is at least once, never exactly once. Three windows can
+`~/.ae/telegram/backlog.log` and the startup notice count only older chat rows
+that the bridge would otherwise forward. The bridge saves older phone text once
+in `~/.ae/telegram/stale-inbound.jsonl` and asks you to resend it.
+For a photo or [other listed content](reference/telegram.md#inbound-commands-chat--ae),
+the bridge asks for text and skips the caption. Each album gets one notice per poll.
+The bridge waits for Telegram to accept the inbound notice or the final give-up before it advances.
+After a crash, the bridge uses the phone update id to find its recorded ask and skips the replay.
+Delivery is at least once, never exactly once. Three windows can
 repeat one message: a crash before the first outbound checkpoint can echo a
 phone message back; a send Telegram accepted before its cursor was written is
 sent again after a restart; and a turn pasted into a seat before its ask was
