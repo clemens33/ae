@@ -742,10 +742,7 @@ fn trust_block(
             let (folder, wrapped) = folder_above(window, question, spec)?;
             (folder, wrapped, question)
         }
-        crate::tool::FolderAt::UnderQuestion => {
-            let (folder, body) = folder_below(window, question, hint, spec)?;
-            (folder, None, body)
-        }
+        crate::tool::FolderAt::UnderQuestion => folder_below(window, question, hint, spec)?,
     };
     startup::check_trust_hint(window[hint], spec.hints)?;
     if window[hint + 1..].iter().filter(filled).count() > spec.trailer {
@@ -845,32 +842,51 @@ fn folder_above(
 
 /// The folder of a block that draws it under its question, which is the
 /// block's heading right under its rule, and the row after it, where the
-/// paragraphs start: one absolute path on one row, and nothing else first.
+/// paragraphs start. Claude 2.1.358 draws a long path behind a gutter on
+/// every row (see `tests/fixtures/claude-trust/README.md`).
 fn folder_below(
     window: &[&str],
     question: usize,
     hint: usize,
     spec: crate::tool::TrustSpec,
-) -> Result<(String, usize), String> {
-    let ruled = question.checked_sub(1).is_some_and(|rule| {
-        rule_covers(window[rule], &window[question..=hint], |row| {
-            row.chars().count()
-        })
-    });
-    if !ruled {
-        return Err("the block is not drawn right under its rule".to_owned());
-    }
-    if window[question].trim() != spec.heading {
+) -> Result<(String, Option<String>, usize), String> {
+    let block = window.get(question..=hint).ok_or("no question or hint")?;
+    let rule = question
+        .checked_sub(1)
+        .and_then(|at| window.get(at))
+        .filter(|rule| rule_covers(rule, block, |row| row.chars().count()))
+        .ok_or("the block is not drawn right under its rule")?;
+    if block.first().map(|row| row.trim()) != Some(spec.heading) {
         return Err(format!("the question row is not \"{}\"", spec.heading));
     }
+    let split = "the folder row is not one absolute path on one row";
+    let cut = rule.chars().count().checked_sub(4).ok_or(split)?;
     let at = (question + 1..hint)
-        .find(|&at| !window[at].trim().is_empty())
+        .find(|&at| window.get(at).is_some_and(|row| !row.trim().is_empty()))
         .ok_or("no folder row under the question")?;
-    let row = window[at].trim();
-    if !row.starts_with('/') || !window[at + 1].trim().is_empty() {
-        return Err("the folder row is not one absolute path on one row".to_owned());
+    let below = window.get(at..hint).ok_or(split)?;
+    let end = below
+        .iter()
+        .position(|row| row.trim().is_empty())
+        .ok_or(split)?;
+    let rows = below.get(..end).ok_or(split)?;
+    let body = at + end;
+    if let [row] = rows {
+        let path = row.trim();
+        if path.starts_with('/') && path.chars().count() <= cut {
+            return Ok((path.to_owned(), None, body));
+        }
+        return Err(split.to_owned());
     }
-    Ok((row.to_owned(), at + 1))
+    // Leave the space after the bar for wrapped_folder to check as its
+    // one-cell indent. The gutter and the right margin take four cells.
+    let fragments = rows
+        .iter()
+        .map(|row| row.strip_prefix(" │"))
+        .collect::<Option<Vec<_>>>()
+        .ok_or(split)?;
+    let folder = startup::wrapped_folder(&fragments, cut).ok_or(split)?;
+    Ok((folder, Some(startup::differs(spec.measured, split)), body))
 }
 
 /// The folder of a block whose rows between its heading and the question at
@@ -910,19 +926,16 @@ fn trust_variant(runs: &[&[&str]], spec: crate::tool::TrustSpec) -> Result<Trust
     let Some(home) = spec.home else {
         return Err(startup::first_difference(drawn, &plain, spec.compact));
     };
-    // The heading-less home block draws the plain sentence on its own
-    // row after the home sentence, which can wrap. Both share ONE run.
-    // There is no measured settings variant of this layout.
+    // Each sentence starts on its own row in the same run. At 40 columns
+    // both wrap (claude-home-trust-longpath-2.1.358-40x30.txt).
     if spec.folder == crate::tool::FolderAt::UnderQuestion {
-        return match runs {
-            [rows]
-                if drawn == [home.access]
-                    && rows.last().map(|row| row.trim()) == spec.paragraphs.first().copied() =>
-            {
-                Ok(TrustVariant::Home)
-            }
-            _ => Err(startup::first_difference(drawn, &plain, false)),
-        };
+        if let ([rows], [warning]) = (runs, plain.as_slice())
+            && let Some(sentence) = home.access.strip_suffix(warning.as_str())
+            && startup::compact_is(rows, &[sentence.trim_end().to_owned(), warning.clone()])
+        {
+            return Ok(TrustVariant::Home);
+        }
+        return Err(startup::first_difference(drawn, &plain, false));
     }
     let mut bare = plain.clone();
     let Some(access) = bare.get_mut(home.at) else {

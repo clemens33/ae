@@ -943,8 +943,8 @@ pub(crate) struct PromptSpec {
 pub(crate) enum FolderAt {
     /// Under [`TrustSpec::heading`], directly above the question.
     UnderHeading,
-    /// On one row under the question, which is [`TrustSpec::heading`] and is
-    /// drawn directly under the block's rule; the paragraphs follow the folder.
+    /// Under the question ([`TrustSpec::heading`]), on one bare row or
+    /// several rows with a gutter. The paragraphs follow the folder.
     UnderQuestion,
 }
 
@@ -954,8 +954,8 @@ pub(crate) enum FolderAt {
 /// (`watchdog`'s `wrapped_folder`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TrustSpec {
-    /// The row above the folder's row or rows, which sit directly above the
-    /// question.
+    /// The heading above the folder. In the [`FolderAt::UnderQuestion`]
+    /// layout the question itself serves as the heading.
     pub(crate) heading: &'static str,
     /// Every paragraph from the question to the options, in order, the
     /// question's own first.
@@ -977,8 +977,9 @@ pub(crate) struct TrustSpec {
     /// the same rows with no blank row between them, one before the options.
     /// Only that whole form counts; a body split in part is no measured block.
     pub(crate) compact: bool,
-    /// The cells short of the frame width at which the tool was measured to
-    /// cut a folder longer than its row; `None` joins no wrapped folder.
+    /// For [`FolderAt::UnderHeading`], the number of cells to subtract from
+    /// the frame width for a wrapped folder. `None` disables that join.
+    /// [`FolderAt::UnderQuestion`] measures its own gutter in `folder_below`.
     pub(crate) wrap: Option<usize>,
     /// Where the folder row is drawn.
     pub(crate) folder: FolderAt,

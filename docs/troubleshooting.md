@@ -174,8 +174,10 @@ ae end -f <name>                                    # nuclear option
   further rows, and the home folder's hooks block two rows at 34 to 36 columns and one at 37 and 38, where
   claude 2.1.337 wraps it taller). A folder too long for one row of the pane is answered only when ae can prove claude
   stands in the seat's folder (claude in the pane's foreground, and tmux, on Linux also `/proc`, naming
-  that folder); otherwise it is named as `the folder row is not one row under "Accessing workspace:"` (a
-  settings block: `the folder rows are not one wrapped path`), as is every wrapped folder with a space or
+  that folder). If the proof fails, ae reports `the folder row is not one row under "Accessing workspace:"`
+  for a folder above the question, `the folder rows are not one wrapped path` for a settings block, or
+  `the folder row is not one absolute path on one row` for a folder below the question.
+  The same messages apply to a wrapped folder with a space or
   a non-ASCII character in it. claude 2.1.337 loses ONE row of the home folder's hooks block when its window gets one row shorter after the first draw (the status line of ae's own launch gives a 24 row window 23 rows); in a 39×23 pane that is the folder row, so the heading stands directly above the question. ae answers that frame only for a seat whose recorded folder is `HOME` and claude provably standing in it, and answers no other lost row: for the rule, the heading and the first row of the question ae sends no key. A wrapped hint (captured at 30 columns) is human-only: ae names it while
   the prompt's shape is still in view. Claude's home-folder dialog
   ("This is your home folder, so Yes lasts for this session only.") and its settings warnings are
