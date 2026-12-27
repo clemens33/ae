@@ -5179,3 +5179,6 @@ fn copytitle_a_titled_question_latches_once_and_notifies_without_input() {
 
 #[path = "hometrust_spec.rs"]
 mod hometrust_spec;
+
+#[path = "trustbelow_spec.rs"]
+mod trustbelow_spec;

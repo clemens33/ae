@@ -149,3 +149,41 @@ more sentence in its paragraph run. "This is your home folder, so Yes lasts for 
 session only." starts its own row directly above "Files here can run code without
 asking. Learn more", with no blank row between them. At 60 columns it wraps.
 The selection stands on `No, exit`.
+
+## Claude 2.1.358 wrapped folder in the heading-less layout
+
+Captured on macOS on 2026-12-27 in private probes: a private tmux 3.8 server
+(own `TMUX_TMPDIR` and `-S` socket), status off, `env -i` with a scratch HOME and
+a `CLAUDE_CONFIG_DIR` that holds only `hasCompletedOnboarding` and a theme, the
+pane's own `TERM`, `TERM_PROGRAM`, `TERM_PROGRAM_VERSION`, `TMUX` and
+`TMUX_PANE`, no login, `capture-pane -p` at the named size once two 1 s captures
+were equal. `capture-pane -p -J -S -40 -E -`, ae's own read form, draws the same
+rows. The claude was closed with Esc; Enter was never sent. Every folder is a
+neutral probe folder under `/private/tmp/claude-trust-probe`, so no row is
+scrubbed. (Without the tmux variables claude writes the `Learn more` link out as
+a URL, which is not the block a seat draws.)
+
+| Fixture | Folder (under the probe prefix) and rows |
+|---|---|
+| `claude-trust-onerow-2.1.358-40x30.txt` | `n/ab`, 36 cells: one row, no gutter |
+| `claude-trust-onecellover-2.1.358-40x30.txt` | `n/abc`, 37 cells: two gutter rows, 36 and 1 |
+| `claude-trust-fullrows-2.1.358-40x30.txt` | 72 cells: two full rows |
+| `claude-trust-longpath-2.1.358-{39x30,40x30,60x30,80x30}.txt` | `long/<62 letters and digits>`: rows of 35, 36, 56 and 76 cells |
+| `claude-trust-longpath-yes-2.1.358-40x30.txt` | the 40 column frame after ONE Down key |
+| `claude-trust-longpath-fiverows-2.1.358-40x30.txt` | 170 cells: four full rows and 26 |
+| `claude-trust-longpath-settings-2.1.358-40x40.txt` | `long-settings/…` with a hook and a permission in `.claude/settings.json`: the same block, no settings rows |
+| `claude-home-trust-longpath-2.1.358-{40x30,60x30}.txt` | `long-home/…` as HOME: the folder wraps and the home sentence follows |
+| `claude-trust-wordbreak-2.1.358-40x30.txt` | `n/A tail…`: claude breaks at the space and drops it, so the first row is short |
+| `claude-trust-wordbreak-twospaces-2.1.358-40x30.txt` | `n/AB  tail`: the second space stays, as a deeper indent |
+| `claude-trust-wordbreak-fullword-2.1.358-40x30.txt` | `n/AB <36 letters and digits>`: an empty gutter row between |
+| `claude-trust-wordbreak-fullrow-2.1.358-40x30.txt` | `n/AB tail`, the space at the cut: the rows of `n/ABtail` |
+
+The same home folder with a user hook and an alternate config home draws the
+`claude-home-trust-longpath-2.1.358-40x30.txt` block too.
+
+**Load-bearing:** a path of at most the frame width less four is one row with a
+one-cell indent. A longer one has at least two rows, each behind a one-cell
+indent, `│` and a space; every row but the last holds exactly the frame width
+less four (35 at 39, 36 at 40, 56 at 60, 76 at 80). `/ - . _` do not break a
+row. A space at the cut leaves no trace, so a joined folder proves nothing by
+itself, as in the 2.1.332 layout.

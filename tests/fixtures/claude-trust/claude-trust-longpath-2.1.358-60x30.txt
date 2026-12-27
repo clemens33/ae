@@ -1,0 +1,30 @@
+
+────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /private/tmp/claude-trust-probe/long/abcdefghijklmnopqrs
+ │ tuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
