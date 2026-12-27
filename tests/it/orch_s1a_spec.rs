@@ -101,8 +101,8 @@ fn telegram_words(
         session: session.to_owned(),
         dir: dir.to_path_buf(),
         session_id: uuid.to_owned(),
-        pair: if agent == "lead" {
-            vec![agent.to_owned(), "colead".to_owned()]
+        pair: if matches!(agent, "lead" | "colead") {
+            vec!["lead".to_owned(), "colead".to_owned()]
         } else {
             vec![agent.to_owned()]
         },
@@ -2390,4 +2390,388 @@ fn footer_spec_current_launch_omits_style_and_older_launch_keeps_it() {
             event.summary.as_deref()
         );
     }
+}
+
+// #349. Exercise the real relay and a fresh watchdog process on each pass.
+// The prompt stub records only submitted turns. The journal clock is rewound
+// with the watchdog stopped to test a quarter hour without a wall-clock sleep.
+fn capnotice_rig(tag: &str) -> Rig {
+    let r = Rig::dispatcher(tag);
+    super::orchrename_charter_spec::turn_fixture(&r.owner);
+    assert!(
+        fs::write(
+            r.world.root.join("config"),
+            "[workspace]\nquota = off\nauto_upgrade = off\n",
+        )
+        .is_ok(),
+        "private config with no quota tools"
+    );
+    r
+}
+
+fn capnotice_cycle(r: &Rig, channel: &str) {
+    let (daemon, mut stepper) = super::orchrename_charter_spec::start_watchdog_on_channel(
+        &r.owner,
+        &r.world.root.join("config"),
+        channel,
+    );
+    stepper.ready();
+    stepper.step();
+    drop(daemon);
+    drop(stepper);
+}
+
+fn capnotice_fill(r: &Rig, count: usize) -> Vec<String> {
+    (0..count)
+        .map(|_| deliver(r, &["--quote", "ordinary opening", "--task", TASK]).0)
+        .collect()
+}
+
+fn capnotice_refused(r: &Rig, target: &str, fields: &[&str]) {
+    let before = r.asks().len();
+    let keys = r.keys();
+    let out = r.run(&[&[target][..], fields].concat());
+    assert_ne!(out.0, Some(0), "{}", words(&out));
+    let Some(id) = out.1.lines().next() else {
+        panic!("no refusal id: {}", words(&out));
+    };
+    receipt(&out, id, "not-delivered", "absent");
+    assert!(out.1.contains("cap-full:"), "{}", words(&out));
+    assert_eq!(r.keys(), keys, "the relay must not paste");
+    assert_eq!(r.asks().len(), before);
+}
+
+fn capnotice_wire(r: &Rig, prior: &str) -> String {
+    let received = r.sent();
+    let Some(turn) = received.strip_prefix(prior) else {
+        panic!("prior submissions disappeared");
+    };
+    assert!(!turn.is_empty(), "the target received no cap notice");
+    // A long turn can reach the same pane by a pointer. Inspect exactly
+    // the file named on the wire, never the watchdog's intended summary.
+    if let Some((_, tail)) = turn.split_once(" B in your session dir: messages/") {
+        let Some((file, _)) = tail.split_once(" — ") else {
+            panic!("incomplete saved-body pointer: {turn}");
+        };
+        assert_eq!(
+            Path::new(file).file_name().and_then(|n| n.to_str()),
+            Some(file)
+        );
+        return read(&r.owner.tool.dir.join("messages").join(file));
+    }
+    turn.to_owned()
+}
+
+fn capnotice_check(text: &str, ids: &[String]) {
+    let lower = text.to_ascii_lowercase();
+    for word in ["owner", "wait", "accept", "reply"] {
+        assert!(lower.contains(word), "notice lacks {word}: {text}");
+    }
+    for id in ids {
+        assert!(text.contains(id), "missing blocker {id}: {text}");
+    }
+    assert!(
+        !text.contains("private-owner-text")
+            && !text.contains(TASK)
+            && !text.contains("fixture action"),
+        "{text}"
+    );
+}
+
+#[test]
+fn capnotice_quote_survives_busy_and_restart_and_tells_once() {
+    let r = capnotice_rig("capbusy");
+    let ids = capnotice_fill(&r, 9);
+    let before = r.sent();
+    let keys = r.keys();
+    let pane = &r.owner.tool.pane;
+    let busy = r.world.root.join("control.busy");
+    assert!(fs::write(&busy, []).is_ok());
+    r.owner.key(pane, "C-u");
+    r.owner.wait(pane, "active turn", |screen| {
+        screen.contains("• Working (3s · esc to interrupt)")
+            && ae::harness_state::classify(screen, ae::tool::ToolKind::Codex)
+                == ae::harness_state::HarnessState::Busy
+    });
+
+    for _ in 0..2 {
+        capnotice_refused(
+            &r,
+            &r.owner.home,
+            &["--quote", "private-owner-text", "--task", TASK],
+        );
+    }
+    assert!(!ledger(&r.owner.tool.dir).contains("private-owner-text"));
+    capnotice_cycle(&r, "capbusy-working");
+    assert_eq!(r.keys(), keys);
+    assert!(
+        !events(&r.owner.tool.dir)
+            .iter()
+            .any(|row| row.action == "relay-cap-told")
+    );
+    assert!(fs::remove_file(busy).is_ok());
+    r.owner.raw(pane, "unfinished fixture");
+    r.owner
+        .wait(pane, "draft", |frame| frame.contains("unfinished fixture"));
+    capnotice_cycle(&r, "capbusy-held");
+    assert_eq!(r.keys(), keys);
+    assert!(r.owner.screen(pane).contains("unfinished fixture"));
+    r.owner.key(pane, "C-u");
+    r.owner.wait(pane, "empty composer", |s| {
+        s.contains("Ask Codex to do anything") && !s.contains("unfinished fixture")
+    });
+    capnotice_cycle(&r, "capbusy-free");
+    capnotice_check(&capnotice_wire(&r, &before), &ids);
+    assert_eq!(
+        read(&r.world.root.join("enters")).lines().count(),
+        String::from_utf8_lossy(&keys).lines().count() + 1
+    );
+    assert_eq!(r.asks().len(), 9);
+    let after = r.keys();
+    capnotice_cycle(&r, "capbusy-restart");
+    assert_eq!(r.keys(), after);
+    assert_eq!(
+        events(&r.owner.tool.dir)
+            .iter()
+            .filter(|row| row.action == "relay-cap-told")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn capnotice_ruling_is_silent_with_a_full_inbox() {
+    let r = capnotice_rig("capexpire");
+    let _ = capnotice_fill(&r, 8);
+    let oversize = "a".repeat(8192);
+    refuse(
+        &r,
+        &[&r.owner.home, "--quote", &oversize, "--task", TASK],
+        "8192",
+    );
+    let _ = deliver(&r, &["--quote", "ordinary opening", "--task", TASK]);
+    let below = events(&r.owner.tool.dir);
+    assert!(!below.iter().any(|row| row.action == "relay-cap-waiting"));
+    let before = r.keys();
+    capnotice_refused(&r, &r.owner.home, &["--interim-ruling", "--task", TASK]);
+    capnotice_cycle(&r, "capexpire-ruling");
+    assert_eq!(r.keys(), before);
+    let idle = events(&r.owner.tool.dir);
+    assert!(!idle.iter().any(|row| row.action == "relay-cap-waiting"));
+}
+
+#[test]
+fn capnotice_accept_retires_the_pending_notice_even_after_immediate_refill() {
+    let r = capnotice_rig("capstale");
+    let ids = capnotice_fill(&r, 9);
+    let before = r.keys();
+    capnotice_refused(
+        &r,
+        &r.owner.home,
+        &["--quote", "private-owner-text", "--task", TASK],
+    );
+    assert!(
+        events(&r.owner.tool.dir)
+            .iter()
+            .any(|row| row.action == "relay-cap-waiting"),
+        "accept must retire a real pending notice"
+    );
+    let dir = r.owner.tool.dir.to_string_lossy();
+    let out = r.world.run(
+        Some(&r.owner.tool.pane),
+        &[ae::cli::ACCEPT, &dir, &ids[0], "taken"],
+        &[],
+    );
+    assert_eq!(out.0, Some(0), "accept: {}", words(&out));
+    assert_eq!(r.keys(), before, "the slot is already free");
+    // Refill before the watchdog gets a single look at the free slot.
+    let _ = deliver(&r, &["--quote", "refilled", "--task", TASK]);
+    let refilled = r.keys();
+    capnotice_cycle(&r, "capexpire-refilled");
+    assert_eq!(r.keys(), refilled, "full without another refusal");
+}
+
+fn capnotice_peer(r: &Rig) {
+    use super::orchrename_charter_spec::turn_fixture_on;
+    let peer = r.owner.tmux(&[
+        "new-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &r.owner.home,
+    ]);
+    let peer = peer.trim();
+    r.world.stamp(peer, "worker.0", "colead");
+    turn_fixture_on(
+        &r.owner,
+        peer,
+        "peer-",
+        "  gpt-6-sol high · ~/x",
+        ae::harness_state::HarnessState::Idle,
+    );
+}
+
+fn capnotice_bound(r: &Rig, target: &str, update: i64) {
+    let source = telegram(
+        &r.world.root,
+        &r.caller.dir,
+        "orch",
+        "boss",
+        &uuid_of("orch"),
+        update,
+    );
+    let Some(id) = source.reference.as_deref() else {
+        panic!("the Telegram opening must have an id");
+    };
+    capnotice_refused(r, target, &["--owner-input", id, "--task", TASK]);
+}
+
+#[test]
+fn capnotice_bound_names_only_this_seats_work_even_when_it_has_none() {
+    let r = capnotice_rig("cappair");
+    capnotice_peer(&r);
+    let ids = capnotice_fill(&r, 9);
+    let before = r.sent();
+    capnotice_bound(&r, &format!("{}:colead", r.owner.home), 421);
+    capnotice_cycle(&r, "cappair-other");
+    assert_eq!(r.sent(), before, "only the addressed colead should hear it");
+    let path = r.world.root.join("peer-received");
+    let heard = read(&path).to_ascii_lowercase();
+    assert!(
+        heard.contains("owner") && heard.contains('9') && heard.contains("other"),
+        "{heard}"
+    );
+    assert!(
+        ["none", "no asks", " 0 ", "no blocking"]
+            .iter()
+            .any(|term| heard.contains(term)),
+        "say this seat owns none: {heard}"
+    );
+    for id in &ids {
+        assert!(!heard.contains(id), "foreign ask: {heard}");
+    }
+    assert!(!heard.contains("fixture action"));
+    // A receipt on worker.0 cannot suppress the same set for main.
+    capnotice_bound(&r, &r.owner.home, 422);
+    capnotice_cycle(&r, "cappair-main");
+    capnotice_check(&capnotice_wire(&r, &before), &ids);
+    assert_eq!(read(&path).to_ascii_lowercase(), heard);
+}
+
+fn capnotice_age(r: &Rig, seconds: i64) {
+    let path = r.owner.tool.dir.join("events.jsonl");
+    let text = read(&path);
+    let mut aged = String::new();
+    for (line, row) in text.lines().zip(events(&r.owner.tool.dir)) {
+        let then = ae::time::Timestamp::from_epoch(row.ts.epoch() - seconds);
+        let changed = line.replacen(&row.ts.to_string(), &then.to_string(), 1);
+        assert_ne!(line, changed, "every timestamp changes");
+        aged.push_str(&changed);
+        aged.push('\n');
+    }
+    assert_eq!(text.lines().count(), aged.lines().count());
+    assert!(
+        fs::write(path, aged).is_ok(),
+        "age the isolated fixture clock"
+    );
+}
+
+#[test]
+fn capnotice_rate_limit_keeps_the_latest_set_across_restart() {
+    let r = capnotice_rig("caprate");
+    let mut ids = capnotice_fill(&r, 9);
+    let fields = ["--quote", "private-owner-text", "--task", TASK];
+    let before = r.sent();
+    capnotice_refused(&r, &r.owner.home, &fields);
+    capnotice_cycle(&r, "caprate-first");
+    capnotice_check(&capnotice_wire(&r, &before), &ids);
+    let mut answered = Vec::new();
+    for channel in ["caprate-second", "caprate-third"] {
+        let id = ids.remove(0);
+        r.reply(&id, "fixture answer");
+        answered.push(id);
+        ids.push(deliver(&r, &["--quote", "new opening", "--task", TASK]).0);
+        capnotice_refused(&r, &r.owner.home, &fields);
+        let keys = r.keys();
+        capnotice_cycle(&r, channel);
+        assert_eq!(r.keys(), keys, "changed ids do not bypass the cooldown");
+    }
+    let prior = r.sent();
+    capnotice_age(&r, 600);
+    capnotice_cycle(&r, "caprate-early");
+    assert_eq!(r.sent(), prior, "minute 14 is still inside the cooldown");
+    capnotice_age(&r, 301);
+    capnotice_cycle(&r, "caprate-due");
+    let latest = capnotice_wire(&r, &prior);
+    capnotice_check(&latest, &ids);
+    for id in &answered {
+        assert!(!latest.contains(id), "answered id: {latest}");
+    }
+    let sent = r.sent();
+    capnotice_age(&r, 901);
+    capnotice_refused(&r, &r.owner.home, &fields);
+    capnotice_cycle(&r, "caprate-duplicate");
+    assert_eq!(r.sent(), sent, "elapsed time alone never rearms this set");
+}
+
+#[test]
+fn capnotice_mixed_ten_excludes_an_accepted_opening_and_the_other_seats_id() {
+    let r = capnotice_rig("capmix");
+    let mut ids = capnotice_fill(&r, 9);
+    let accepted = ids.remove(0);
+    let dir = r.owner.tool.dir.to_string_lossy();
+    let out = r.world.run(
+        Some(&r.owner.tool.pane),
+        &[ae::cli::ACCEPT, &dir, &accepted, "taken"],
+        &[],
+    );
+    assert_eq!(out.0, Some(0), "accept: {}", words(&out));
+    capnotice_peer(&r);
+    let other = telegram(
+        &r.world.root,
+        &r.owner.tool.dir,
+        &r.owner.home,
+        "colead",
+        &current_uuid(&r),
+        424,
+    );
+    let foreign = other.reference.expect("other opening id");
+    let owner = telegram(
+        &r.world.root,
+        &r.owner.tool.dir,
+        &r.owner.home,
+        "lead",
+        &current_uuid(&r),
+        425,
+    );
+    ids.push(owner.reference.expect("owner-reserved opening id"));
+    let prior = r.sent();
+    let peer_before = read(&r.world.root.join("peer-received"));
+    capnotice_refused(
+        &r,
+        &r.owner.home,
+        &["--quote", "private-owner-text", "--task", TASK],
+    );
+    capnotice_cycle(&r, "capmix-both");
+    let text = capnotice_wire(&r, &prior);
+    capnotice_check(&text, &ids);
+    assert!(
+        !text.contains(&foreign) && !text.contains(&accepted),
+        "{text}"
+    );
+    assert!(
+        [
+            "1 other",
+            "other seat: 1",
+            "other lead: 1",
+            "1 on the other",
+            "1 ask"
+        ]
+        .iter()
+        .any(|label| text.to_ascii_lowercase().contains(label)),
+        "count the other seat's one ask: {text}"
+    );
+    assert_eq!(read(&r.world.root.join("peer-received")), peer_before);
 }
