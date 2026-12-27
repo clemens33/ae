@@ -2,6 +2,57 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.113] - 2026-12-27
+Release proof: hp whole receipt of 3397e1d08beabedbfaae118eb9f3f690fa8520ac; repeated 3 times after one failure: macOS ae l4_orchestration::teams_lifecycle::tests::timers_halts_spec::u8_release_halts_clears_send_target_account_without_gateway_calls
+- Test the question after a restart and an order that ends in a line break
+- Test that the first message to a starting Codex waits for its model footer and never meets a trust question
+- Bound the wait for the Codex footer and check the whole handover text in its tests
+- Measure the late Codex paste from the call and accept equal words for the missing footer
+- Wait for the Codex model footer and prove the first message before Enter
+- Distinguish the submit verdict from the delivery stage
+- Allow expect in the fixtures of the Codex start tests
+- Pin the Codex helper that asks before the paste in the Mac subset
+- Specify that a lead of another session moves the orchestrator at a limit that stands
+- Require both readings, one telling row and the limit of the target profile in the peer move tests
+- Refuse the tier flags in the peer move too
+- Require a row and a notice for a peer move that fails after the stop
+- Let leads move the orchestrator at a standing usage limit
+- Borrow the roster slot directly when checking the reseat target
+- Pin that a lead moves the orchestrator itself at a standing limit
+- Pin when ae tries a turn after a restart at a limit line
+- Tell leads when to move a silent orchestrator at its usage limit
+- Keep the old limit row of the peer move tests inside the window that ae reads
+- Restore the strict resume record for a named conversation
+- Give the tier reseat test a Codex that draws its footer and the pasted turn
+- Specify that a limit probe counts and is proven like the other turns of the watchdog
+- Require the unconfirmed mark on a probe that a person typed behind
+- Require one notice for a limit probe that stays in the box
+- Count every watchdog notice and compare the whole box in the limit probe tests
+- Guard limit probes before sending and tell the owner when one stays in the box
+- Pin that ae starts its sessions again at the next login of a Mac
+- Pin that a login job leaves its process group alone and counts sessions it cannot judge
+- Restore sessions at Mac login when the owner enables login-start
+- Pin that an order which may be in the pane is never retried
+- Stop automatic retries when a spawn brief may have reached the pane
+- Check the visible screen in the test of a turn before the probe
+- Distinguish launching the orchestrator seat from the orchestrator command
+- Mark LaunchAgent as code in the login-start documentation
+- Require that ae names the Autocompact question of Claude Code and never answers it
+- Check the notice of every Autocompact frame and refuse a single option
+- Pin that the Autocompact question may follow an answered folder trust
+- Name the Autocompact question at startup and leave the choice to the owner
+- List the two opencode helpers and the login start ledger read
+- Pin that a paste ae refused is never sent by a later delivery
+- Require that a held box gets no byte and a repeat claim needs an armed record
+- Keep later deliveries from submitting a refused watchdog paste
+- Give the chooser test a Codex that draws its footer and the pasted turn
+- Report login-start as off when the plist is missing
+- Distinguish the target pane from the wait pace
+- Let the fake take its input before the chip tests count it
+- Read the chip start through the common session metadata reader
+- Name a Mac test for the two shared helpers of the chip tests
+- Match the row flattening of the shared fake in the recovery test
+
 ## [v2026.12.112] - 2026-12-26
 Release proof: hp whole receipt of 08b79daf47e22d0cca4730062377e30129d817d6
 - Pin what ends a refresh and which conversation it may leave
