@@ -461,6 +461,53 @@ fn the_next_tmux_call_reaps_a_server_left_by_sigkill() {
 }
 
 #[test]
+fn parity_reaps_a_sealed_version_only_for_its_dead_owner() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let probe = OwnedScratch::root("lc", "sealed");
+    let lane = probe.join("lane");
+    fs::create_dir(&lane).unwrap();
+    let home = sigkill_fixture(&probe, &lane, "sealed");
+    let registry = lane.join(".ae-parity-fixtures");
+    let mut owners = fs::read_dir(&registry).unwrap();
+    let owner = owners.next().unwrap().unwrap().path();
+    let live = OwnedScratch::root("lc", "live-sealed");
+    raw::remember_fixture_in(&lane, &live, raw::own_identity(&lane)).unwrap();
+    let outside = probe.join("outside");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, owner.join("external")).unwrap();
+
+    let version = home.join("versions/core");
+    fs::create_dir_all(&version).unwrap();
+    let core = outside.join("core");
+    fs::write(&core, "installed").unwrap();
+    fs::set_permissions(&core, Permissions::from_mode(0o444)).unwrap();
+    fs::hard_link(&core, version.join("ae")).unwrap();
+    symlink(&outside, version.join("link")).unwrap();
+    for dir in [&version, &outside, live.path()] {
+        fs::set_permissions(dir, Permissions::from_mode(0o555)).unwrap();
+    }
+
+    let result = reap_from_fresh_test_process(&probe, &lane, None);
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    for dir in [&outside, live.path()] {
+        assert_eq!(mode(dir), 0o555);
+        fs::set_permissions(dir, Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(mode(&core), 0o444);
+    assert_eq!(fs::read_to_string(core).unwrap(), "installed");
+    assert!(matches!(result, ExitOutcome::Code(0)));
+    let removed = !home.exists();
+    if !removed {
+        let _ = fs::set_permissions(&version, Permissions::from_mode(0o755));
+        let _ = fs::remove_dir_all(&home);
+    }
+    assert!(removed, "the sealed fixture must be removed");
+    assert!(!owner.exists(), "the dead registry entry must be removed");
+}
+
+#[test]
 fn reaper_liveness_probe_child() {
     if std::env::var_os("AE_LIFECYCLE_REAPER_PROBE_CHILD").is_none() {
         return;
