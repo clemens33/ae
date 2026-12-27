@@ -564,3 +564,5 @@ fn deadnotify_impl_a_told_seat_that_lives_again_with_no_standing_books_pane_back
     let booked = read_pane((false, false), (false, "sleep"), &mut standing, &[SPAWNED]);
     assert_eq!(booked, Vec::<String>::new());
 }
+
+include!("deadalert.rs");
