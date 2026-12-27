@@ -258,9 +258,8 @@ fn strict_dir_core(
     }
 }
 
-/// `CLAUDE_CONFIG_DIR` exactly as the caller has it, empty included: the
-/// Claude config home a statusline feed was started under. Read by
-/// `_quota-feed` alone; every other reader judges a seat's recorded command.
+/// `CLAUDE_CONFIG_DIR` exactly as the caller has it, empty included.
+/// The status feed and fleet read the inherited Claude config home.
 #[must_use]
 #[allow(
     clippy::disallowed_methods,
@@ -268,6 +267,24 @@ fn strict_dir_core(
 )]
 pub fn claude_config_dir() -> Option<std::ffi::OsString> {
     std::env::var_os("CLAUDE_CONFIG_DIR")
+}
+
+#[must_use]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a door: refuse a nested fleet and identify the pipe handoff"
+)]
+pub(crate) fn fleet_marker() -> Option<std::ffi::OsString> {
+    std::env::var_os("AE_FLEET")
+}
+
+#[must_use]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a door: distinguish inherited Codex accounts before a fleet launch"
+)]
+pub(crate) fn codex_home() -> Option<std::ffi::OsString> {
+    std::env::var_os("CODEX_HOME")
 }
 
 /// `AE_NO_AUTOSTART=1`: start no companion: neither the watchdog nor the

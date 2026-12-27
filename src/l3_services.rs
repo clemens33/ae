@@ -15,6 +15,7 @@ pub mod deskstore;
 pub mod desktick;
 pub mod dictate;
 pub mod evidence;
+pub(crate) mod fleet;
 pub(crate) mod fleet_read;
 pub mod fleetfeed;
 pub mod forkid;

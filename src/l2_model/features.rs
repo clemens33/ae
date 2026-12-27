@@ -51,9 +51,9 @@ impl Feature {
     pub const fn summary(self) -> &'static str {
         match self {
             Self::Compose => {
-                "Choose a client, model, effort, MCP servers and skills at spawn (no command uses it yet)"
+                "Choose a client, model, effort, MCP servers and skills for ae fleet run --using"
             }
-            Self::Fleet => "Run headless workers for a list of work items (no command uses it yet)",
+            Self::Fleet => "Run headless workers for a list of work items",
             Self::Store => "Share a SQLite file for work claims, notes and results in each session",
             Self::Lean => "Let seats choose when to delegate and when to work alone",
         }

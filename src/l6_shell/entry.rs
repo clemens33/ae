@@ -196,6 +196,9 @@ Usage:
                          a second ae app focuses it inside the same tmux server and
                          takes it over from anywhere else. --new starts another app
                          that holds no record
+  ae fleet run --items FILE --using SEATS --out DIR [--jobs N] [--each]
+               [--prompt FILE] [--timeout SECONDS]
+  ae fleet status DIR    Show counts and unfinished items
   ae profiles --for <role> [--class bounded|ordinary|reserved] [--session <name>]
                          [--burn] [--pair <role> [--strong] | --against <seat>]
                          List the profiles your [admission] policy admits for a role, in
@@ -386,6 +389,7 @@ pub const ROUTED_VERBS: &[&str] = &[
     "doctor",
     "end",
     "features",
+    "fleet",
     "help",
     "hub",
     "init",
@@ -704,6 +708,7 @@ pub fn route(preamble: &Preamble, argv: &[String], pane: Option<&str>) -> Route 
         Some("app") => Route::Core(with_head("app", &tail())),
         Some("web") => Route::Core(with_head("web", &tail())),
         Some("features") => Route::Core(with_head("features", &tail())),
+        Some("fleet") => Route::Core(with_head("fleet", &tail())),
         Some("profiles") => Route::Core(with_head("profiles", &tail())),
         Some("quota") => Route::Core(with_head("quota", &tail())),
         Some("usage") => Route::Core(with_head("usage", &tail())),

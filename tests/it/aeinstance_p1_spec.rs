@@ -114,7 +114,7 @@ const NEEDLES: [&str; 6] = [
     "run_autoupgrade_detached",
     "spawn_detached(",
 ];
-const CENSUS: [(&str, [usize; 6]); 30] = [
+const CENSUS: [(&str, [usize; 6]); 31] = [
     ("src/l2_model/archive/retained.rs", [0, 1, 0, 0, 0, 0]),
     ("src/l4_orchestration/autoreseat/leg.rs", [1, 0, 0, 0, 0, 1]),
     ("src/l3_services/autoupgrade.rs", [0, 0, 2, 0, 2, 0]),
@@ -167,6 +167,8 @@ const CENSUS: [(&str, [usize; 6]); 30] = [
         [2, 0, 0, 0, 0, 0],
     ),
     ("src/l1_platform/transport.rs", [1, 0, 0, 1, 1, 1]),
+    // The guard and exec handoff use the same binary without selecting state, config or a server.
+    ("src/l1_platform/transport/fleet.rs", [1, 0, 0, 0, 0, 0]),
     // Reviewed (refresh): the second one compares the session's helper with the
     // running core and never runs it, so no selection rides.
     (

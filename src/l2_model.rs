@@ -21,6 +21,7 @@ pub mod effort_journal;
 pub mod events;
 pub mod features;
 pub mod filters;
+pub mod fleet_state;
 pub mod goal;
 pub mod harness_state;
 pub mod inventory;

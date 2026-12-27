@@ -41,6 +41,9 @@ ae brief [name] [--all] [--since <dur>] [--full] [--seat <agent>]
                        declared state, and who is waiting on you. Read-only.
                        --full cuts nothing and adds a uuid line and each waiting seat's declaration view token.
                        --seat prints ONE seat's seed pack instead of the cards
+ae fleet run --items FILE --using SEATS --out DIR
+                       Run one job per non-empty line in the foreground
+ae fleet status DIR    Show counts and unfinished items
 ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME] [--burn]
                        [--pair ROLE [--strong] | --against SEAT]
                        The profiles your [admission] policy admits for a role, in your
@@ -175,6 +178,47 @@ otherwise create a session called `status`.
 
 Any other `_`-prefixed word nobody serves also fails closed with exit 2, for the same
 fall-through reason.
+
+## `ae fleet`
+
+Enable the global switch with `ae features fleet on`. Put one question per line
+in `questions.txt` and name two configured profiles.
+
+```text
+ae fleet run --items questions.txt --using fable52md,luna6orch --out answers --jobs 4
+ae fleet status answers
+```
+
+The runner stays in the foreground. A calling agent can run it as a background job.
+A job is not sandboxed. Each agent starts in a fresh `DIR/work/n-k` directory.
+Use trusted items and seats. Jobs cannot start another fleet.
+
+A configured profile keeps its own permission options. Claude keeps
+`--permission-mode bypassPermissions`. Codex keeps `--yolo` and passes
+`-a never` to `exec` as `-c approval_policy=never`. Without a sandbox
+option, Codex exec runs read-only. It can answer but cannot write.
+A composed seat uses the client defaults and supplies no tool approvals.
+
+- Give `--using` a comma-separated list of profiles, approved `profile@client`
+  pairs or [composed seats](#seat-composition). A job uses the account of the
+  selected seat. The runner clears a different configured client directory
+  inherited from the caller before it applies the seat settings.
+- Supply 1 to 4096 non-empty lines. Each line goes to the next seat in rotation.
+  `--each` sends each line to every seat. `--prompt FILE` replaces every
+  `{item}` in the template with the line. Put words before a leading slash
+  for Claude. The runner sends the prompt on stdin.
+- `--jobs N` permits 1 to 100 concurrent jobs and defaults to 4.
+  `--timeout SECONDS` sets the per-attempt limit, normally 1200 seconds.
+  The runner retries a bad answer or a failed exit once. A timeout or login
+  failure ends that job. A usage limit parks the client for this run.
+
+Use a new or empty output directory. The private directory holds the manifest,
+`index.tsv` and the final answers `n-k.md` or failure reports `n-k.err`.
+Numbers start at 1 for the item and the seat in the list. The index records
+item number, seat, status, seconds and client label. Each stream has a 1 MiB cap.
+The runner refuses a busy directory or a change to the items, prompt or seats.
+Repeat the same command to keep successful answers and retry unfinished work.
+A run reports `ok`, `failed`, `timeout`, `limit`, `skipped` and exits zero when every job succeeded.
 
 ## `ae chat`
 
@@ -1817,8 +1861,8 @@ ae doctor --refresh my-fix  # one session
 Run `ae features` to see each switch, its current value, its source and a short summary.
 All switches default to `off`. Each command reads the global config again.
 
-- `compose` reserves seat composition at spawn (no command uses it yet)
-- `fleet` reserves a pool of headless workers (no command uses it yet)
+- `compose` lets `ae fleet run --using` accept a composed seat.
+- `fleet` enables `ae fleet run` and `ae fleet status`.
 - `store` gives seats a command for [shared session notes](delegation.md#shared-session-notes)
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean)
 
@@ -1833,9 +1877,9 @@ config is missing, run `ae init` first.
 
 ## Seat composition
 
-The planned fleet runner will use the seat resolver for unattended runs.
-It must check the fleet switch before requesting a plan. The resolver reads the
-global configuration once per decision. Enable direct requests with
+The fleet runner checks the fleet switch before it requests a plan.
+The resolver reads the global configuration once per decision.
+Enable direct requests with
 `ae features compose on`. The switch defaults to off.
 
 - `PROFILE` selects a global preset. `PROFILE@CLIENT` requires a valid global

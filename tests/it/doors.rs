@@ -508,6 +508,18 @@ fn run_agy_quota_has_exactly_one_product_caller_and_no_pipe() {
     );
 }
 
+/// Fleet needs a guard, a registered group leader, its exec and group signals.
+/// All four use the transport constructor. The only external utility is kill.
+#[test]
+fn fleet_owns_four_process_legs() {
+    let path = "src/l1_platform/transport/fleet.rs";
+    let raw = tree_text(path);
+    let code = structural(path, raw);
+    assert_eq!(code.matches("command_for(").count(), 4);
+    assert_eq!(raw.matches("\"/bin/kill\"").count(), 1);
+    assert_eq!(code.matches(".process_group(0)").count(), 2);
+}
+
 /// `transport::run_tool_version` is the harness-version leg of the one process
 /// door: it asks the program ONE fixed question, `--version`, through the
 /// existing `spawn_until` (so the agy leg's no-pipe, deadline-bounded shape and

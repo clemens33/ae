@@ -804,3 +804,10 @@ path = "fuzz_targets/claude_witness.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "fleet_state"
+path = "fuzz_targets/fleet_state.rs"
+test = false
+doc = false
+bench = false

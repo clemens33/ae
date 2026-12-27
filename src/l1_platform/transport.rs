@@ -2035,6 +2035,8 @@ fn spawn_sidecar(args: &[String]) -> Option<(std::process::Child, std::os::unix:
     Some((child?, ours))
 }
 
+pub(crate) mod fleet;
+
 /// The dictation sidecar's owner: [`sidecar::Sidecar`].
 mod sidecar;
 

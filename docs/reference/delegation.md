@@ -31,6 +31,10 @@ returns a 1–2K distilled summary — the lead's strategic context stays clean)
 and **parallelism**. The cheap tiers keep that affordable; they are the tuning
 knob, not the point.
 
+For independent items with one written answer each, use [`ae fleet run`](commands.md#ae-fleet).
+Each worker starts in a fresh directory and can use the caller’s credentials. Jobs are not sandboxed.
+Use `spawn` for a worker who needs a conversation or a session worktree.
+
 ## The tiers
 
 ae needs no mechanism for this — a profile *is* a tier. ae names roles, never

@@ -1,0 +1,560 @@
+//! Foreground scheduling. Only the coordinator writes the index and parks clients.
+use crate::compose::{self, HeadlessPlan, Output};
+use crate::fleet_state::{STATES, copies, row};
+use crate::transport::fleet::{Guard, Launch};
+use crate::{
+    archive, doors, features, install,
+    json::{self, Value},
+    redact, store, watchdog,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const INDEX: &str = "index.tsv";
+const MANIFEST: &str = "manifest";
+type Result<T> = io::Result<T>;
+
+enum Outcome {
+    Recorded(&'static str),
+    Stop(io::Error),
+}
+
+struct Seat {
+    name: String,
+    request: String,
+    account: (&'static str, String),
+    plan: HeadlessPlan,
+    remove: Vec<&'static str>,
+}
+
+impl Seat {
+    fn new(word: &str, global: &Path) -> Result<Self> {
+        let home = doors::home().filter(|dir| dir.is_absolute());
+        let refusal =
+            |why: String| io::Error::other(format!("seat {}: {why}", word.escape_debug()));
+        let seat = compose::resolve(word, global, home.as_deref()).map_err(refusal)?;
+        let inherited = match seat.tool().adapter().config_home_env {
+            Some("CLAUDE_CONFIG_DIR") => doors::claude_config_dir(),
+            Some("CODEX_HOME") => doors::codex_home(),
+            _ => None,
+        };
+        if inherited.is_some() && home.is_none() {
+            return Err(io::Error::other(
+                "an inherited client account requires absolute HOME",
+            ));
+        }
+        let clear = seat.inherited_account_to_clear(inherited.as_deref().map(Path::new));
+        let plan = seat.headless().map_err(refusal)?;
+        Ok(Self {
+            name: seat.word().to_owned(),
+            request: seat.interactive().as_str().to_owned(),
+            account: (
+                seat.tool().as_str(),
+                seat.client().unwrap_or("default").to_owned(),
+            ),
+            remove: plan.unset_env.iter().copied().chain(clear).collect(),
+            plan,
+        })
+    }
+
+    fn claude(&self) -> bool {
+        matches!(self.plan.output, Output::ClaudeJson)
+    }
+}
+
+struct Run<'a> {
+    dir: &'a Path,
+    items: Vec<String>,
+    seats: Vec<Seat>,
+    template: String,
+    each: bool,
+    width: usize,
+    timeout: Duration,
+}
+
+fn read(path: &Path) -> Result<String> {
+    match store::read_capped(path, 64 << 20) {
+        Ok(store::SourceRead::Ready(bytes)) => String::from_utf8(bytes).map_err(io::Error::other),
+        Ok(store::SourceRead::Absent) => {
+            Err(io::Error::other(format!("missing {}", path.display())))
+        }
+        Ok(store::SourceRead::Invalid(why) | store::SourceRead::Unreadable(why)) => {
+            Err(io::Error::other(format!("{}: {why}", path.display())))
+        }
+        Err(_) => Err(io::Error::other(format!(
+            "cannot read {} (maximum 64 MiB)",
+            path.display()
+        ))),
+    }
+}
+
+impl<'a> Run<'a> {
+    fn parse(args: &'a [String], global: &Path) -> Result<Self> {
+        if doors::fleet_marker().is_some() {
+            return Err(io::Error::other("a fleet job cannot start a fleet"));
+        }
+        let mut flags = BTreeMap::new();
+        let mut words = args.iter().map(String::as_str);
+        let mut each = false;
+        while let Some(key) = words.next() {
+            if key == "--each" && !each {
+                each = true;
+                continue;
+            }
+            if !matches!(
+                key,
+                "--items" | "--using" | "--out" | "--prompt" | "--jobs" | "--timeout"
+            ) || flags
+                .insert(
+                    key,
+                    words
+                        .next()
+                        .filter(|value| !value.starts_with("--"))
+                        .ok_or_else(|| io::Error::other(format!("{key} needs a value")))?,
+                )
+                .is_some()
+            {
+                return Err(io::Error::other(format!(
+                    "invalid or repeated argument {key}"
+                )));
+            }
+        }
+        let required = |key: &str| {
+            flags
+                .get(key)
+                .copied()
+                .ok_or_else(|| io::Error::other(format!("missing {key}")))
+        };
+        let width = flags
+            .get("--jobs")
+            .unwrap_or(&"4")
+            .parse()
+            .ok()
+            .filter(|n| (1..=100).contains(n))
+            .ok_or_else(|| io::Error::other("--jobs needs 1 to 100"))?;
+        let seconds = flags
+            .get("--timeout")
+            .unwrap_or(&"1200")
+            .parse()
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or_else(|| io::Error::other("--timeout needs positive seconds"))?;
+        let items: Vec<_> = read(Path::new(required("--items")?))?
+            .lines()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if !(1..=4096).contains(&items.len()) {
+            return Err(io::Error::other("--items needs 1 to 4096 non-empty lines"));
+        }
+        let template = flags
+            .get("--prompt")
+            .map_or_else(|| Ok("{item}".to_owned()), |s| read(Path::new(s)))?;
+        let seats = required("--using")?
+            .split(',')
+            .map(|word| Seat::new(word, global))
+            .collect::<Result<Vec<_>>>()?;
+        if each && seats.iter().map(|s| &s.name).collect::<BTreeSet<_>>().len() != seats.len() {
+            return Err(io::Error::other("duplicate --each seat"));
+        }
+        let run = Self {
+            dir: Path::new(required("--out")?),
+            items,
+            seats,
+            template,
+            each,
+            width,
+            timeout: Duration::from_secs(seconds),
+        };
+        run.validate()?;
+        Ok(run)
+    }
+
+    fn validate(&self) -> Result<()> {
+        let inserts = self.template.matches("{item}").count();
+        let fixed = self.template.len() - inserts * "{item}".len();
+        if self
+            .items
+            .iter()
+            .any(|s| fixed.saturating_add(inserts.saturating_mul(s.len())) > 64 << 20)
+        {
+            return Err(io::Error::other("expanded prompt exceeds 64 MiB"));
+        }
+        if self.seats.iter().any(Seat::claude) {
+            for (i, item) in self.items.iter().enumerate() {
+                if self
+                    .template
+                    .replace("{item}", item)
+                    .trim_start()
+                    .starts_with('/')
+                {
+                    return Err(io::Error::other(format!(
+                        "item {} starts with a slash. Use --prompt FILE with words before {{item}}",
+                        i + 1
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn manifest(&self) -> String {
+        let words: Vec<_> = self
+            .seats
+            .iter()
+            .map(|s| (&s.name, &s.account, &s.request, &s.plan.env))
+            .collect();
+        let hash = install::sha256_hex(
+            format!(
+                "{} {words:?} {:?} {:?}",
+                self.each, self.template, self.items
+            )
+            .as_bytes(),
+        );
+        let copies = if self.each { self.seats.len() } else { 1 };
+        format!("{hash}\t{copies}\n{}", self.items.join("\n"))
+    }
+
+    fn resume(&self) -> Result<BTreeSet<(usize, usize)>> {
+        let mut kept = String::new();
+        let mut done = BTreeSet::new();
+        let previous = match store::read_capped_in(self.dir, INDEX, 64 << 20) {
+            Ok(store::SourceRead::Absent) => Vec::new(),
+            Ok(store::SourceRead::Ready(bytes)) => bytes,
+            _ => return Err(io::Error::other("cannot read the fleet index")),
+        };
+        let text = String::from_utf8(previous).map_err(io::Error::other)?;
+        for line in text.lines() {
+            if let Some((n, word, "ok")) = row(line)
+                && n <= self.items.len()
+                && let Some(k) = self.seats.iter().enumerate().position(|(k, s)| {
+                    s.name == word
+                        && store::source_presence(&self.dir.join(format!("{n}-{}.md", k + 1)))
+                            == store::SourcePresence::Regular
+                })
+                && done.insert((n - 1, if self.each { k } else { 0 }))
+            {
+                kept.push_str(line);
+                kept.push('\n');
+            }
+        }
+        store::publish_private_in(self.dir, INDEX, kept.as_bytes())?;
+        Ok(done)
+    }
+
+    fn prepare(&self) -> Result<std::fs::File> {
+        let create = DirBuilder::new().mode(0o700).create(self.dir);
+        if let Err(e) = create
+            && e.kind() != io::ErrorKind::AlreadyExists
+        {
+            return Err(e);
+        }
+        store::prove_real_directory(self.dir)?;
+        let lock = OpenOptions::new().read(true).open(self.dir)?;
+        lock.try_lock()
+            .map_err(|why| io::Error::other(format!("cannot lock directory: {why}")))?;
+        let manifest = self.manifest();
+        if archive::read_entries(self.dir)?.is_empty() {
+            lock.set_permissions(fs::Permissions::from_mode(0o700))?;
+            store::publish_private_in(self.dir, MANIFEST, manifest.as_bytes())?;
+        } else if read(&self.dir.join(MANIFEST))? != manifest {
+            return Err(io::Error::other("different items, prompt or seats"));
+        }
+        Ok(lock)
+    }
+
+    fn execute(&self, err: &mut impl Write) -> Result<Counts> {
+        let lock = self.prepare()?;
+        let done = self.resume()?;
+        let mut index = OpenOptions::new().append(true).open(self.dir.join(INDEX))?;
+        let work = self.dir.join("work");
+        DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(&work)?;
+        store::prove_real_directory(&work)?;
+        let guard = Guard::start(&lock)?;
+        let copies = if self.each { self.seats.len() } else { 1 };
+        let mut queue = (0..self.items.len())
+            .flat_map(|i| (0..copies).map(move |k| (i, k)))
+            .filter(|job| !done.contains(job));
+        let mut counts = Counts([done.len(), 0, 0, 0, 0]);
+        let mut parked = BTreeSet::new();
+        std::thread::scope(|scope| {
+            let (send, recv) = std::sync::mpsc::channel::<((usize, usize), Outcome, u64)>();
+            let mut active = 0;
+            let mut abort = None;
+            loop {
+                while abort.is_none()
+                    && active < self.width
+                    && let Some((i, slot)) = queue.next()
+                {
+                    let first = if self.each {
+                        slot
+                    } else {
+                        i % self.seats.len()
+                    };
+                    let available = (first..first + (if self.each { 1 } else { self.seats.len() }))
+                        .map(|k| k % self.seats.len())
+                        .find(|&k| !parked.contains(&self.seats[k].account));
+                    let tx = send.clone();
+                    let guard = &guard;
+                    let spawned = std::thread::Builder::new().spawn_scoped(scope, move || {
+                        let start = Instant::now();
+                        let k = available.unwrap_or(first);
+                        let result = if available.is_some() {
+                            self.item(guard, i, k)
+                        } else {
+                            Outcome::Recorded("skipped")
+                        };
+                        let _ = tx.send(((i, k), result, start.elapsed().as_secs()));
+                    });
+                    if let Err(e) = spawned {
+                        abort = Some(e);
+                        break;
+                    }
+                    active += 1;
+                }
+                if active == 0 {
+                    break;
+                }
+                let ((i, k), result, seconds) = recv.recv().map_err(io::Error::other)?;
+                active -= 1;
+                let status = match result {
+                    Outcome::Recorded(status) => status,
+                    Outcome::Stop(why) => {
+                        abort = Some(why);
+                        continue;
+                    }
+                };
+                let seat = &self.seats[k];
+                if status == "limit" {
+                    parked.insert(&seat.account);
+                }
+                let n = i + 1;
+                let record = format!(
+                    "{n}\t{}\t{status}\t{seconds}\t{}\n",
+                    seat.name, seat.account.1
+                );
+                index.write_all(record.as_bytes())?;
+                let _ = writeln!(err, "{n} {} {status} {seconds}s", seat.name);
+                counts.add(status);
+            }
+            if let Some(why) = abort {
+                return Err(io::Error::other(format!(
+                    "{why}. Run the same command again"
+                )));
+            }
+            Ok(counts)
+        })
+    }
+
+    fn item(&self, guard: &Guard, i: usize, k: usize) -> Outcome {
+        self.job(guard, i, k).unwrap_or_else(|e| {
+            let reason = redact::redact_text(&e.to_string()).0;
+            let _ = store::publish_private_in(
+                self.dir,
+                &format!("{}-{}.err", i + 1, k + 1),
+                reason.as_bytes(),
+            );
+            Outcome::Recorded("failed")
+        })
+    }
+
+    fn job(&self, guard: &Guard, i: usize, k: usize) -> Result<Outcome> {
+        let seat = &self.seats[k];
+        let stem = format!("{}-{}", i + 1, k + 1);
+        let cwd = self.dir.join("work").join(&stem);
+        let plan = &seat.plan;
+        let n = i + 1;
+        let slots = if self.each {
+            k + 1..=k + 1
+        } else {
+            1..=self.seats.len()
+        };
+        for slot in slots {
+            for ext in ["md", "err"] {
+                if let Err(e) = fs::remove_file(self.dir.join(format!("{n}-{slot}.{ext}")))
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(e);
+                }
+            }
+        }
+        let mut retry = true;
+        loop {
+            if let Err(e) = fs::remove_dir_all(&cwd)
+                && e.kind() != io::ErrorKind::NotFound
+            {
+                return Err(e);
+            }
+            DirBuilder::new().mode(0o700).create(&cwd)?;
+            let prompt = self.template.replace("{item}", &self.items[i]);
+            let launch = Launch {
+                program: &plan.program,
+                args: &plan.args,
+                env: &plan.env,
+                remove: &seat.remove,
+                cwd: &cwd,
+                prompt: prompt.into_bytes(),
+                timeout: self.timeout,
+            };
+            let raw = match guard.run(launch) {
+                Ok(completed) => completed.0,
+                Err(why) => return Ok(Outcome::Stop(why)),
+            };
+            let (status, text) = match raw {
+                Ok(raw) => answer(seat, &raw),
+                Err(e) if e.kind() == io::ErrorKind::TimedOut => ("timeout", e.to_string()),
+                Err(e) => ("failed", e.to_string()),
+            };
+            if retry && status == "retry" {
+                retry = false;
+                continue;
+            }
+            let status = if status == "retry" { "failed" } else { status };
+            let (ext, body) = if status == "ok" {
+                ("md", text)
+            } else {
+                ("err", redact::redact_text(&text).0)
+            };
+            store::publish_private_in(self.dir, &format!("{stem}.{ext}"), body.as_bytes())?;
+            return Ok(Outcome::Recorded(status));
+        }
+    }
+}
+
+fn answer(seat: &Seat, raw: &crate::transport::fleet::Capture) -> (&'static str, String) {
+    let diagnostic = &raw.stderr;
+    let mut text = raw.stdout.clone();
+    let mut valid = raw.success;
+    if seat.claude() {
+        let object = json::parse(&text).ok();
+        let field = |key: &str| object.as_ref()?.get(key);
+        valid &= field("is_error") == Some(&Value::Bool(false))
+            && field("subtype").and_then(Value::as_str) == Some("success");
+        if let Some(last) = field("result").and_then(Value::as_str) {
+            let mut pieces = Vec::new();
+            if let Some(Value::Arr(earlier)) = field("earlier_results") {
+                pieces.extend(earlier.iter().filter_map(Value::as_str));
+            }
+            pieces.push(last);
+            text = pieces.join("\n\n");
+        } else {
+            valid = false;
+        }
+        if raw.success
+            && diagnostic
+                .lines()
+                .any(|line| line.starts_with("Background tasks still running"))
+        {
+            return ("failed", format!("{diagnostic}\n{text}"));
+        }
+    }
+    if valid && !text.trim().is_empty() {
+        return ("ok", text);
+    }
+    let why = format!("{diagnostic}\n{text}");
+    for line in why.lines().rev().filter(|line| !line.is_empty()).take(3) {
+        let notice = line
+            .trim_start_matches("ERROR: ")
+            .trim_start_matches("Error: ");
+        if watchdog::headless_limit(seat.account.0, notice) {
+            return ("limit", why);
+        }
+        if notice.starts_with("Not logged in") || notice.contains("Please run /login") {
+            return ("failed", why);
+        }
+    }
+    ("retry", why)
+}
+
+#[derive(Default)]
+struct Counts([usize; 5]);
+
+impl Counts {
+    fn add(&mut self, status: &str) {
+        if let Some(pos) = STATES.iter().position(|&s| s == status) {
+            self.0[pos] += 1;
+        }
+    }
+    fn show(&self, out: &mut impl Write) -> Result<()> {
+        for (key, n) in STATES.iter().zip(self.0) {
+            write!(out, "{key} {n} ")?;
+        }
+        Ok(())
+    }
+}
+
+fn status(dir: &Path, out: &mut impl Write) -> Result<u8> {
+    store::prove_real_directory(dir)?;
+    let manifest = read(&dir.join(MANIFEST))?;
+    let mut lines = manifest.lines();
+    let copies = lines
+        .next()
+        .and_then(copies)
+        .ok_or_else(|| io::Error::other("invalid manifest"))?;
+    let mut done = BTreeMap::new();
+    let mut counts = Counts::default();
+    for line in read(&dir.join(INDEX))?.lines() {
+        if let Some((n, _, state)) = row(line) {
+            counts.add(state);
+            if state == "ok" {
+                *done.entry(n).or_insert(0usize) += 1;
+            }
+        }
+    }
+    counts.show(out)?;
+    writeln!(out, "{}", dir.display())?;
+    for (n, item) in (1..).zip(lines) {
+        if done.get(&n) != Some(&copies) {
+            writeln!(out, "{n} {}", crate::terminal::inert(item))?;
+        }
+    }
+    Ok(0)
+}
+
+pub(crate) fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Result<u8> {
+    let shape = crate::shape::current();
+    let global = doors::declared_config_file(shape)
+        .or_else(|| doors::state_root(shape).map(|root| doors::config_file(shape, &root)))
+        .ok_or_else(|| io::Error::other(crate::shape::NO_STATE_ROOT))?;
+    features::require(&global, features::Feature::Fleet).map_err(io::Error::other)?;
+    match args {
+        [verb, dir] if verb == "status" => status(Path::new(dir), out),
+        [verb, tail @ ..] if verb == "run" => {
+            let run = Run::parse(tail, &global)
+                .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
+            if run.width
+                > std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+            {
+                writeln!(
+                    err,
+                    "ae fleet: more jobs than cores, about 250 MiB per agent"
+                )?;
+            }
+            let start = Instant::now();
+            let counts = run
+                .execute(err)
+                .map_err(|why| io::Error::other(format!("{}: {why}", run.dir.display())))?;
+            counts.show(out)?;
+            writeln!(
+                out,
+                "{} seconds {}",
+                start.elapsed().as_secs(),
+                run.dir.display()
+            )?;
+            Ok(u8::from(
+                counts.0[0] != run.items.len() * if run.each { run.seats.len() } else { 1 },
+            ))
+        }
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "usage: ae fleet run --items FILE --using SEATS --out DIR or ae fleet status DIR",
+        )),
+    }
+}

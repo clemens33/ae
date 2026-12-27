@@ -55,6 +55,7 @@ pub use l2_model::effort_journal;
 pub use l2_model::events;
 pub use l2_model::features;
 pub use l2_model::filters;
+pub use l2_model::fleet_state;
 pub use l2_model::goal;
 pub use l2_model::harness_state;
 pub use l2_model::inventory;
@@ -99,6 +100,7 @@ pub use l3_services::deskstore;
 pub(crate) use l3_services::desktick;
 pub use l3_services::dictate;
 pub use l3_services::evidence;
+pub(crate) use l3_services::fleet;
 pub(crate) use l3_services::fleet_read;
 pub use l3_services::fleetfeed;
 pub use l3_services::forkid;
@@ -311,6 +313,11 @@ fn invocation_dir() -> std::path::PathBuf {
 /// # Ok::<(), ae::Error>(())
 /// ```
 pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Result<u8> {
+    if args.first().is_some_and(|verb| verb == "_fleet")
+        && doors::fleet_marker().as_deref() == Some(std::ffi::OsStr::new("handoff"))
+    {
+        return Ok(transport::fleet::handoff(&args[1..])?);
+    }
     // Help needs only argv, even when the named session or install is broken.
     if let Some(code) = short_helper_help(args, out)? {
         return Ok(code);
@@ -448,6 +455,7 @@ fn run_public(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Re
     // fact — so a missing server never blocks the listing or its removal.
     let observational = match args.first().map(String::as_str) {
         Some("features") => Some(run_public_features(shape, &args[1..], out, err)?),
+        Some("fleet") => Some(run_public_fleet(&args[1..], out, err)?),
         Some("profiles") => Some(run_public_profiles(shape, &args[1..], out, err)?),
         Some("quota") => Some(run_public_quota(shape, &args[1..], out, err)?),
         Some("usage") => Some(run_public_usage(shape, &args[1..], out, err)?),
@@ -468,6 +476,20 @@ fn run_public(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Re
 }
 
 const PROFILE_TRANSCRIPT_BYTES: u64 = 1 << 30;
+
+fn run_public_fleet(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Result<u8> {
+    match fleet::run(args, out, err) {
+        Ok(code) => Ok(code),
+        Err(why) => {
+            writeln!(err, "ae fleet: {why}")?;
+            Ok(if why.kind() == std::io::ErrorKind::InvalidInput {
+                entry::EXIT_USAGE
+            } else {
+                EXIT_UNAVAILABLE
+            })
+        }
+    }
+}
 
 fn run_public_features(
     shape: &shape::Shape,

@@ -1067,6 +1067,16 @@ fn bottom_window(buf: &str, height: usize) -> Option<Vec<&str>> {
     Some(rows[last.saturating_sub(height.saturating_sub(1))..=last].to_vec())
 }
 
+/// Failed print jobs have no pane chrome. Match only a vendor error prefix.
+pub(crate) fn headless_limit(binary: &str, notice: &str) -> bool {
+    banner_for(binary).is_some_and(|banner| {
+        banner
+            .phrases
+            .iter()
+            .any(|phrase| notice.starts_with(phrase))
+    })
+}
+
 /// The measured notice row of the tool whose binary is `agent_bin`.
 fn banner_for(agent_bin: &str) -> Option<&'static Banner> {
     match agent_bin {
