@@ -9546,6 +9546,118 @@ fn launchx_resume_keeps_recorded_layout_when_config_changes_but_fresh_uses_confi
         }
     }
 }
+fn stopped_local(tag: &str) -> Rig {
+    let mut rig = Rig::idle(tag);
+    rig.without_chat();
+    let first = rig.launch(&["--local", "parked"]);
+    assert_eq!(first.0, Some(0), "{first:?}");
+    rig.wait_for_pane_command("parked", "main", "sleep");
+    let _keeper = bare_session(&rig, &rig.sock, "folderKeeper");
+    stop(&rig, "parked");
+    rig.project = rig.scratch.join("caller");
+    std::fs::create_dir(&rig.project).expect("a distinct caller folder");
+    rig
+}
+
+fn assert_folder_refusal(rig: &Rig, detail: &str) {
+    let before = rig.meta("parked");
+    let journal = rig.dir("parked").join("events.jsonl");
+    let events = std::fs::read(&journal).expect("the original journal");
+    let (code, out, err) = rig.launch(&["parked"]);
+    assert_eq!(code, Some(1), "{out} {err}");
+    assert!(
+        err.contains("parked") && err.contains(detail) && err.contains("ae end parked"),
+        "{err}"
+    );
+    assert!(!rig.sessions().iter().any(|name| name == "parked"));
+    assert_eq!(rig.meta("parked"), before);
+    assert_eq!(
+        std::fs::read(&journal).expect("the retained journal"),
+        events
+    );
+}
+
+#[test]
+fn foldergone_missing() {
+    if skip() {
+        return;
+    }
+    let rig = stopped_local("gone");
+    let folder = rig.scratch.join("project");
+    let moved = rig.scratch.join("moved");
+    std::fs::rename(&folder, &moved).expect("move the folder");
+    assert_folder_refusal(&rig, &folder.display().to_string());
+    std::fs::rename(moved, &folder).expect("restore the folder");
+    let resumed = rig.launch(&["parked"]);
+    assert_eq!(resumed.0, Some(0), "{resumed:?}");
+    let expected = format!("work_dir={}", folder.display());
+    assert!(rig.meta("parked").lines().any(|line| line == expected));
+}
+
+#[test]
+fn foldergone_file() {
+    if skip() {
+        return;
+    }
+    let rig = stopped_local("file");
+    let folder = rig.scratch.join("project");
+    std::fs::rename(&folder, rig.scratch.join("moved")).expect("move the folder");
+    std::fs::write(&folder, "a file").expect("replace with a file");
+    assert_folder_refusal(&rig, &folder.display().to_string());
+}
+
+#[test]
+fn foldergone_dangling_link() {
+    if skip() {
+        return;
+    }
+    let rig = stopped_local("dangling");
+    let folder = rig.scratch.join("project");
+    std::fs::rename(&folder, rig.scratch.join("moved")).expect("move the folder");
+    std::os::unix::fs::symlink("missing", &folder).expect("a dangling link");
+    assert_folder_refusal(&rig, &folder.display().to_string());
+}
+
+#[test]
+fn foldergone_no_record() {
+    if skip() {
+        return;
+    }
+    for replacement in ["", "work_dir=\n"] {
+        let rig = stopped_local("damaged");
+        let before = rig.meta("parked");
+        let damaged = before.replace(
+            &format!("work_dir={}\n", rig.scratch.join("project").display()),
+            replacement,
+        );
+        assert_ne!(before, damaged);
+        std::fs::write(rig.dir("parked").join("meta"), damaged).expect("damage the record");
+        assert_folder_refusal(&rig, "records no folder");
+    }
+}
+
+#[test]
+fn foldergone_present_and_linked() {
+    if skip() {
+        return;
+    }
+    let rig = stopped_local("present");
+    let folder = rig.scratch.join("project");
+    let moved = rig.scratch.join("moved");
+    for linked in [false, true] {
+        if linked {
+            std::fs::rename(&folder, &moved).expect("move the folder");
+            std::os::unix::fs::symlink(&moved, &folder).expect("link the folder");
+        }
+        let resumed = rig.launch(&["parked"]);
+        assert_eq!(resumed.0, Some(0), "{resumed:?}");
+        let expected = format!("work_dir={}", folder.display());
+        assert!(rig.meta("parked").lines().any(|line| line == expected));
+        rig.wait_for_pane_command("parked", "main", "sleep");
+        stop(&rig, "parked");
+    }
+}
+
 // Local and managed-copy resumes preserve saved origins; empty origins use this cwd.
 #[test]
 fn launchx_resume_preserves_saved_origin_and_empty_origin_uses_cwd() {

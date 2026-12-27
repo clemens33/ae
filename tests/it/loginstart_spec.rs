@@ -369,6 +369,25 @@ fn a_login_obeys_the_switches_that_bare_ae_obeys() {
 }
 
 #[test]
+fn foldergone_login_counts_the_refusal_and_starts_the_next_session() {
+    let mut rig = Install::new("gone");
+    rig.launch("absent");
+    let folder = rig.project.clone();
+    rig.project = rig.home.join("available");
+    fs::create_dir(&rig.project).expect("another project");
+    rig.launch("saved");
+    rig.crash(&["absent", "saved"]);
+    fs::rename(&folder, rig.home.join("moved")).expect("the first project moved");
+    let meta = rig.session("absent").join("meta");
+    let before = fs::read(&meta).expect("the saved record");
+
+    let _ = rig.login();
+    assert_eq!(rig.result(), (2, 1));
+    assert!(rig.runs("saved") && rig.runs(ORCH) && !rig.runs("absent"));
+    assert_eq!(fs::read(meta).expect("the retained record"), before);
+}
+
+#[test]
 fn a_session_that_cannot_start_is_counted_and_does_not_hold_the_others() {
     let rig = Install::new("broken");
     rig.launch("saved");
