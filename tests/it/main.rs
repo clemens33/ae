@@ -121,6 +121,7 @@ mod doctor;
 mod doctor_feeds_spec;
 mod doors;
 mod draftclaim_spec;
+mod dupconv_spec;
 mod effort_floor_doctor_spec;
 mod effort_live_spec;
 mod effort_record_v2_spec;

@@ -649,6 +649,28 @@ fn refresh_missing_conversation_pending_or_start_marker_refuses_before_stopping(
     fixture.refuse(None, &[], "no-conversation");
 }
 
+/// A restart would yield the conversation that another seat records, so a refresh
+/// refuses before it stops anything.
+#[test]
+fn refresh_refuses_a_conversation_that_another_seat_records() {
+    let fixture = RefreshRig::new("rfheld", "claude", "main");
+    fixture.stale();
+    let peer = fixture.rig.scratch.join("sessions/peer");
+    fs::create_dir_all(&peer).expect("another session");
+    fs::write(
+        peer.join("meta"),
+        format!(
+            "session=peer\nsession_id=99999999-9999-4999-8999-999999999999\nmode=local\nschema=2\nseat.main=holder\nagent_bin.main=claude\n\
+             harness_session.main={CONVERSATION}\n"
+        ),
+    )
+    .expect("the holder");
+
+    let detail = fixture.refusal(None, &[], "no-conversation");
+
+    assert!(detail.contains("peer/holder"), "{detail}");
+}
+
 fn role(fixture: &RefreshRig) -> crate::o2guard_p2_spec::Seat {
     let world = ManuallyDrop::new(World {
         root: fixture.rig.scratch.clone(),

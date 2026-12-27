@@ -625,6 +625,72 @@ fn a_conversation_ae_cannot_name_takes_todays_path_without_a_word() {
     );
 }
 
+/// Another session whose seat `holder` records [`ID`], the conversation of the seat
+/// that moves.
+fn held_elsewhere(rig: &Rig) -> PathBuf {
+    let meta = rig.scratch.join("sessions/peer/meta");
+    write(
+        &meta,
+        format!(
+            "session=peer\nsession_id=99999999-9999-4999-8999-999999999999\nmode=local\nschema=2\nseat.main=holder\nagent_bin.main=claude\n\
+             harness_session.main={ID}\n"
+        )
+        .as_bytes(),
+    );
+    meta
+}
+
+/// A conversation that another seat records does not travel. The seat moves with
+/// its seed instead, so nothing carries the duplicate on.
+#[test]
+fn a_move_does_not_carry_the_conversation_that_another_seat_records() {
+    for liveness in [Liveness::Dead, Liveness::Running] {
+        let running = liveness == Liveness::Running;
+        let rig = Rig::new(if running { "dupcrun" } else { "dupcdead" });
+        planted_seat(&rig, liveness);
+        let holder = held_elsewhere(&rig);
+        let before = std::fs::read(&holder).unwrap_or_default();
+
+        let (code, out, err) = reseat(&rig, "fake-claude-b");
+
+        assert_eq!(code, Some(0), "running {running}: out={out} err={err}");
+        assert!(
+            err.contains("peer/holder") && err.contains(ID),
+            "running {running}: the holder is named: {err}"
+        );
+        assert!(
+            !out.contains("copied the files of conversation"),
+            "running {running}: {out}"
+        );
+        assert_eq!(rig.meta_row("profile.spawned.0"), "fake-claude-b");
+        let now = rig.meta_row("harness_session.spawned.0");
+        assert!(
+            now.len() == ID.len() && now != ID,
+            "running {running}: a fresh conversation: {now:?}"
+        );
+        assert!(
+            rig.meta_row("harness_session_prior.spawned.0").contains(ID),
+            "running {running}: {}",
+            rig.meta()
+        );
+        assert!(
+            rig.dir.join("seed.scout.md").exists(),
+            "running {running}: the seat gets its seed"
+        );
+        let key = ae::carry::project_key(&work_dir(&rig));
+        let copy = account(&rig, "b")
+            .join("projects")
+            .join(key)
+            .join(format!("{ID}.jsonl"));
+        assert!(!copy.exists(), "running {running}: {}", copy.display());
+        assert_eq!(
+            std::fs::read(&holder).unwrap_or_default(),
+            before,
+            "running {running}: the holder is left alone"
+        );
+    }
+}
+
 #[test]
 fn a_move_to_another_tool_is_never_a_carry() {
     // The existing `tests/it/reseat.rs` pins prove the tool-change path whole;
@@ -4188,6 +4254,27 @@ fn only_the_current_id_is_claimed_and_a_broken_record_cannot_release_it() {
             original
         );
     }
+}
+
+/// A choice looks and records under the lock that captures and starts take too, or
+/// both could see one conversation free. It finds the lock busy before the stop.
+#[test]
+fn a_choice_takes_the_claim_lock_before_it_stops_the_seat() {
+    let rig = Rig::new("choiceclaim");
+    let (pane, receipt) = at_question(&rig);
+    siblings(&rig);
+    let lock = ae::store::lock(
+        &rig.scratch.join("sessions/.conversation-claim.lock"),
+        std::time::Duration::ZERO,
+    )
+    .unwrap_or_else(|why| panic!("claim lock: {why}"));
+    untouched(&rig, &pane, "lock", || pick(&rig, WANTED));
+    drop(lock);
+    assert_consent_receipt_empty(&receipt);
+    successor(&rig, "b", true);
+    let result = pick(&rig, WANTED);
+    assert_eq!(result.0, Some(3), "{result:?}");
+    chosen(&rig, ID, "b", &result);
 }
 
 #[test]

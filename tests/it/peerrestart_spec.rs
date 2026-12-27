@@ -1669,6 +1669,37 @@ fn a_restart_resumes_the_recorded_conversation() {
     }
 }
 
+/// Another seat records the conversation of the running orchestrator. A restart
+/// would lose it, so ae refuses and names the holder, and goes on only for a caller
+/// who accepts the new conversation.
+#[test]
+fn a_restart_does_not_silently_lose_a_conversation_that_another_seat_records() {
+    let (rig, id) = conversation("peer-conv-held");
+    age_start(&rig, OLD);
+    let holder = rig.root.join("sessions/peer");
+    fs::create_dir_all(&holder).expect("another session");
+    fs::write(
+        holder.join("meta"),
+        format!(
+            "session=peer\nsession_id=99999999-9999-4999-8999-999999999999\nmode=local\nschema=2\nseat.main=holder\nagent_bin.main=claude\n\
+             harness_session.main={id}\n"
+        ),
+    )
+    .expect("the holder");
+
+    let out = restart(&rig, &rig.tool.pane, WHY);
+    let line = refused(&out);
+    for piece in [id.as_str(), "peer/holder", "--new-conversation"] {
+        assert!(line.contains(piece), "{piece:?} in {line}");
+    }
+    assert_eq!(opened(&rig).len(), 1, "nothing was stopped or started");
+    assert_eq!(row(&rig, "harness_session.main"), id);
+
+    succeeded(&accept_new_conversation(&rig));
+    lost_conversation_is_told(&rig, &id);
+    assert_ne!(row(&rig, "harness_session.main"), id);
+}
+
 /// Whether ae says that it cannot confirm something.
 fn doubts(text: &str) -> bool {
     let text = text.to_lowercase();
