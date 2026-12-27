@@ -187,7 +187,7 @@ fn run_recipient(rig: &Rig, source: &Rig, stamp: &str, expected: usize) {
                 begun.set(begun.get() + 1);
                 last.set(beat);
             }
-            begun.get() >= 4
+            begun.get() >= 4 && (expected == 0 || notice_count(rig, stamp) >= expected)
         }),
         "{}\n{}",
         rig.events(),
@@ -253,6 +253,11 @@ fn recipient(source: &Rig, tag: &str, orchestrator: bool, eligible: bool) -> Rig
     rig
 }
 
+fn source_notified(source: &Rig, path: &std::path::Path, cycles: &Cycles) -> bool {
+    record_stamp(path)
+        .is_some_and(|stamp| cycles.finished(source) >= 4 && notice_count(source, &stamp) > 0)
+}
+
 #[test]
 fn watchdog_notices_reach_each_eligible_lead_once_per_record_across_restarts() {
     let source = Rig::new("q2write");
@@ -284,7 +289,7 @@ fn watchdog_notices_reach_each_eligible_lead_once_per_record_across_restarts() {
 
     let cycles = Cycles::default();
     assert!(
-        watch_until(&source, || path.exists() && cycles.finished(&source) >= 4),
+        watch_until(&source, || source_notified(&source, &path, &cycles)),
         "{}\n{}\n{}",
         source.capture(&worker),
         source.events(),
@@ -343,7 +348,7 @@ fn watchdog_notices_reach_each_eligible_lead_once_per_record_across_restarts() {
     fs::remove_file(healthy).expect("draw a fresh vendor refusal");
     let cycles = Cycles::default();
     assert!(
-        watch_until(&source, || path.exists() && cycles.finished(&source) >= 4),
+        watch_until(&source, || source_notified(&source, &path, &cycles)),
         "{}\n{}",
         source.events(),
         daemon_err(&source)
