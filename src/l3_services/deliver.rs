@@ -6480,6 +6480,34 @@ mod tests {
         assert!(reason.ends_with("NOTHING was pasted"), "{reason}");
     }
 
+    /// groktrust (issue #224): the refusal of a pasted spawn brief names the
+    /// folder trust question of Grok for a person, also where the pane edge
+    /// cuts the question row.
+    #[test]
+    fn groktrust_a_spawn_refusal_names_the_folder_trust_question() {
+        for (size, frame) in [
+            (
+                "80x24",
+                include_str!("../../tests/fixtures/dialogseat/grok-1.0.116-trust-80x24.txt"),
+            ),
+            (
+                "39x23",
+                include_str!("../../tests/fixtures/dialogseat/grok-1.0.116-trust-39x23.txt"),
+            ),
+        ] {
+            let reason = unready_reason(blocker_in(frame, ToolKind::Grok).as_ref());
+            assert!(
+                reason.contains("Do you trust the contents"),
+                "{size}: the question is named: {reason}"
+            );
+            assert!(
+                reason.contains("ae never answers it"),
+                "{size}: a person must answer it: {reason}"
+            );
+            assert!(reason.ends_with("NOTHING was pasted"), "{size}: {reason}");
+        }
+    }
+
     #[test]
     fn a_refusal_names_what_the_pane_shows_and_marks_a_quote_as_pane_data() {
         assert_eq!(
