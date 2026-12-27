@@ -4223,8 +4223,10 @@ Wraps up:
 5. Removes ae state at `~/.ae/sessions/<name>/`.
 6. **Keeps the per-session Claude / Codex conversation files** (jsonl + rollout) by
    default — they are the only local record of that session's token usage, retained
-   for later usage/cost reporting. Purge them with `ae end --purge-history` (or set
-   `[workspace] purge_agent_history = true` as the default). Tool detection uses
+   for later usage/cost reporting. You can [choose to purge these files](#controlling-conversation-file-cleanup)
+   only when you end the original session. If you keep them, the files remain in
+   the agent tools' own stores. After the session ends, ae has no command to
+   remove them. Tool detection uses
    `agent_bin.<slot>` and the canonical `config_home.<slot>` recorded at first start;
    Gemini and OpenCode files are always left in place.
 
