@@ -153,12 +153,12 @@ pub(crate) fn due_refusal(
     now: i64,
 ) -> Option<(String, String)> {
     let refused = cap_rows(events, (relay::ECHO_ACTOR, WAITING), seat).next_back()?;
-    let set = refused.summary.as_deref()?;
+    let ids = refused.summary.as_deref()?;
     let (mut asks, _) = blocking_asks(events, seat.0.name);
-    asks.retain(|id| tracked::is_request_id(id) && set.split(", ").any(|one| one == *id));
+    asks.retain(|id| tracked::is_request_id(id) && ids.split(", ").any(|one| one == *id));
     let held = cap_rows(events, (WATCHDOG_ACTOR, TOLD), seat)
-        .any(|row| row.summary.as_deref() == Some(set) || now.saturating_sub(row.ts.epoch()) < 900);
-    if held || asks.len() < RELAY_CAP || asks.join(", ") != set {
+        .any(|row| row.summary.as_deref() == Some(ids) || now.saturating_sub(row.ts.epoch()) < 900);
+    if held || asks.len() < RELAY_CAP || asks.join(", ") != ids {
         return None;
     }
     let own = |id: &&str| {
@@ -174,7 +174,7 @@ pub(crate) fn due_refusal(
         mine.join(", "),
         others.len()
     );
-    Some((set.to_owned(), text))
+    Some((ids.to_owned(), text))
 }
 
 /// Whether `reply` comes from the complete identity `ask` reached: no spawned

@@ -195,9 +195,8 @@ impl Cycle<'_> {
         Some((request, launch))
     }
 
-    /// A notice composed past the quiet check, never waiting on a busy pane:
-    /// whether its turn was, or may have been, submitted. A paste held before
-    /// its first Enter was not.
+    /// A notice composed past the quiet check, which never waits and sees no
+    /// running turn: whether its first Enter was permitted, so maybe submitted.
     pub(super) fn tell_composed(
         &self,
         seat: (&crate::meta::RosterEntry, &[crate::tmux::WatchPane]),

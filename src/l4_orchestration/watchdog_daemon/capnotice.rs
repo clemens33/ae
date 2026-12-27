@@ -2,6 +2,7 @@
 //! Refusal and receipt are journal rows, so both survive a restart.
 
 use super::{Cycle, Event, Journal, SeatVerdict, Timestamp, blocknotice, in_lead_pair};
+use crate::deliver::{Readiness, ready_now};
 use crate::events::SessionKey;
 use crate::session::chatasks::{TOLD, due_refusal};
 use crate::store;
@@ -32,9 +33,13 @@ impl Cycle<'_> {
             let mut told = String::new();
             let compose = || {
                 let events = self.notice_events()?;
-                let (set, text) = due_refusal(&events, seat, Timestamp::now().epoch())?;
-                told = set;
-                Some(text)
+                let (ids, text) = due_refusal(&events, seat, Timestamp::now().epoch())?;
+                told = ids;
+                // The quiet gate passes an empty box under a running turn.
+                let (request, _) = self.lead_notice_request((lead, panes), (TOLD, "", ""))?;
+                let ready = ready_now(&request);
+                let free = matches!(ready, Readiness::Ready | Readiness::Unmodelled);
+                free.then_some(text)
             };
             if self.tell_composed((lead, panes), (TOLD, ""), compose) {
                 let (journal, mut err) = (Journal { meta_dir, session }, std::io::stderr());

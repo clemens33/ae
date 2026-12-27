@@ -1254,11 +1254,12 @@ fn target_input(request: &Request<'_>, command: &str) -> (TargetInput, Option<To
     (input, tool)
 }
 
-/// A running turn blocks both an overview and a prompt to read it with `ae brief`.
+/// A running turn blocks an overview, a prompt to read it with `ae brief` and the cap notice.
 fn carries_overview(action: &str, body: &str) -> bool {
     action == crate::watchdog::SWEEP_NUDGE_ACTION
         || action == crate::watchdog::LIMIT_PROBE_ACTION
         || action == crate::watchdog::API_RETRY_ACTION
+        || action == crate::session::chatasks::TOLD
         || (action == crate::watchdog::AUTO_RESEAT_NOTICE_ACTION
             && body.contains(crate::watchdog::OVERVIEW_TRAILER))
 }
@@ -4566,6 +4567,7 @@ mod tests {
         use crate::watchdog::{AUTO_RESEAT_NOTICE_ACTION, OVERVIEW_TRAILER, SWEEP_NUDGE_ACTION};
         let joined = format!("continue your work\n\nNEEDS YOU\n{OVERVIEW_TRAILER}");
         assert!(super::carries_overview(SWEEP_NUDGE_ACTION, "fleet"));
+        assert!(super::carries_overview("relay-cap-told", "notice"));
         assert!(super::carries_overview(AUTO_RESEAT_NOTICE_ACTION, &joined));
         assert!(!super::carries_overview(
             AUTO_RESEAT_NOTICE_ACTION,
