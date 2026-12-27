@@ -2084,15 +2084,18 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A scratch directory, unique per instance — these tests run in threads.
+    /// A scratch session directory below a root of its own, unique per instance:
+    /// these tests run in threads, and the sessions of one root share the
+    /// conversation claim and refuse each other's conversations.
     fn scratch(tag: &str) -> PathBuf {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
+        let root = std::env::temp_dir().join(format!(
             "ae-capture-{tag}-{}-{}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = std::fs::remove_dir_all(&root);
+        let path = root.join("session");
         std::fs::create_dir_all(&path).expect("scratch");
         path
     }

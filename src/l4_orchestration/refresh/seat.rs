@@ -564,14 +564,17 @@ mod tests {
         }
     }
 
-    /// A seat of its own session directory. A test that reaches its pane first
-    /// gives it a private server.
+    /// A seat of its own session directory, below a root of its own: the
+    /// sessions of one root refuse each other's conversations. A test that
+    /// reaches its pane first gives it a private server.
     struct Rig(Seat);
 
     impl Rig {
         fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("ae-refresh-{tag}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
+            let root =
+                std::env::temp_dir().join(format!("ae-refresh-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let dir = root.join("s");
             std::fs::create_dir_all(&dir).expect("a session directory");
             Self(Seat {
                 dir,
@@ -613,7 +616,9 @@ mod tests {
 
     impl Drop for Rig {
         fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0.dir);
+            if let Some(root) = self.0.dir.parent() {
+                let _ = std::fs::remove_dir_all(root);
+            }
         }
     }
 
