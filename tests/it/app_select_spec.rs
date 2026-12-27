@@ -406,9 +406,17 @@ impl Rig {
         ));
     }
     fn wait(&self, why: &str, met: impl Fn(&str) -> bool) -> String {
+        self.wait_for(Self::screen, why, met)
+    }
+    fn wait_for(
+        &self,
+        capture: fn(&Self) -> String,
+        why: &str,
+        met: impl Fn(&str) -> bool,
+    ) -> String {
         let until = Instant::now() + Duration::from_secs(15);
         loop {
-            let screen = self.screen();
+            let screen = capture(self);
             if met(&screen) {
                 return screen;
             }
@@ -420,30 +428,28 @@ impl Rig {
         self.tmux(&["show-buffer"])
     }
     fn drag(&self, word: &str) -> (u16, u16) {
-        let start = cell_of(&self.screen(), word);
+        // The attached client or a new peek can change the layout. Aim at
+        // the frame that actually shows the marker, even after a redraw.
+        let screen = self.wait("drag target visible", |s| s.contains(word));
+        let start = cell_of(&screen, word);
         let end = (
             start.0 + u16::try_from(word.len() - 1).expect("ASCII width"),
             start.1,
         );
         self.mouse(0, start, false);
         self.mouse(32, end, false);
-        let until = Instant::now() + Duration::from_secs(5);
-        loop {
-            let styled = self.styled();
-            if (start.0..=end.0).all(|x| reversed(&styled, (x, start.1))) {
-                assert!(!reversed(&styled, (start.0 - 1, start.1)));
-                assert!(
-                    !reversed(&styled, (end.0 + 1, end.1)),
-                    "R1 no over-highlight"
-                );
-                break;
-            }
-            assert!(
-                Instant::now() < until,
-                "R1 drawn reverse highlight missing: {styled:?}"
-            );
-            std::thread::sleep(Duration::from_millis(25));
-        }
+        // The loaded miss at five seconds (#348) cannot distinguish a slow
+        // frame from a lost drag. Use the same budget as other redraws but
+        // fail on either clear reason before the transient hint disappears.
+        let styled = self.wait_for(Self::styled, "R1 drawn reverse highlight missing", |s| {
+            assert!(!s.contains("selection cleared:"), "{s}");
+            (start.0..=end.0).all(|x| reversed(s, (x, start.1)))
+        });
+        assert!(!reversed(&styled, (start.0 - 1, start.1)));
+        assert!(
+            !reversed(&styled, (end.0 + 1, end.1)),
+            "R1 no over-highlight"
+        );
         end
     }
 }
