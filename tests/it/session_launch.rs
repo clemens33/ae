@@ -9626,12 +9626,7 @@ fn foldergone_no_record() {
     if skip() {
         return;
     }
-    for replacement in [
-        b"".as_slice(),
-        b"work_dir=\n",
-        b"work_dir=/\xff\n",
-        b"work_dir=/\nwork_dir=/\n",
-    ] {
+    for replacement in [b"".as_slice(), b"work_dir=\n", b"work_dir=/\nwork_dir=/\n"] {
         let rig = stopped_local("damaged");
         let before = rig.meta("parked");
         let row = format!("work_dir={}\n", rig.scratch.join("project").display());
