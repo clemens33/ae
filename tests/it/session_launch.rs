@@ -30,6 +30,9 @@ mod renamerecover_crash_spec;
 #[path = "presetreseat_resume_spec.rs"]
 mod presetreseat_resume_spec;
 
+#[path = "seatspawn_spec.rs"]
+mod seatspawn_spec;
+
 #[path = "orchprof_spec.rs"]
 mod orchprof_spec;
 
