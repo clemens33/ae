@@ -1973,9 +1973,9 @@ fn wait_for_quiet_paced_with(
             let budget = request.defer.saturating_sub(pace.waited());
             let chip = (model, budget, Stage::BeforeInput);
             let mut gone = None;
-            let ready = || chip_ready(request, (model, tool), gate, &mut None, &mut gone);
+            let may_press = || chip_ready(request, (model, tool), gate, &mut None, &mut gone);
             let (server, target) = (request.server, request.pane);
-            let _ = flush_staged_chip(server, target, chip, (guard, gate), ready, pace, err)?;
+            let _ = flush_staged_chip(server, target, chip, (guard, gate), may_press, pace, err)?;
             // Only a refused pane ends the wait: no later read of this pane
             // could clear it.
             if gone.is_some() {
@@ -2348,14 +2348,14 @@ fn chip_ready(
 /// two captures remain in the budget. A settle inside the last gap is missed
 /// and the wait ends `None`, as it did at the fixed 0.3 s.
 ///
-/// `ready` repeats the chip proof and checks liveness before the Enter. A
+/// `may_press` repeats the chip proof and checks liveness before the Enter. A
 /// refusal presses nothing and ends `None`, and the caller knows why.
 fn flush_staged_chip(
     server: &ServerId,
     pane: &str,
     (model, budget, stage): (InputModel, Duration, Stage),
     (guard, gate): (Option<&crate::tracked::AddressGuard<'_>>, VoiceGate),
-    ready: impl FnOnce() -> bool,
+    may_press: impl FnOnce() -> bool,
     clock: &mut impl Pace,
     err: &mut impl Write,
 ) -> io::Result<Option<SubmitState>> {
@@ -2381,10 +2381,10 @@ fn flush_staged_chip(
     if !proven(err)? {
         return Ok(None);
     }
-    let (state, frame) = staged_read(server, pane, model);
-    Ok(match state {
+    let (verdict, frame) = staged_read(server, pane, model);
+    Ok(match verdict {
         SubmitState::StillStaged if gate.held_by(frame.as_deref()).is_none() => {
-            if !ready() {
+            if !may_press() {
                 return Ok(None);
             }
             let _ = transport::send_key(server, pane, Key::Enter);
@@ -3183,8 +3183,8 @@ fn submit(
         let clock = &mut WallClock(Instant::now());
         let mut dead = None;
         let mut hold = None;
-        let ready = || chip_ready(request, (model, tool), gate, &mut hold, &mut dead);
-        let flushed = flush_staged_chip(server, pane, chip, (guard, gate), ready, clock, err)?;
+        let may_press = || chip_ready(request, (model, tool), gate, &mut hold, &mut dead);
+        let flushed = flush_staged_chip(server, pane, chip, (guard, gate), may_press, clock, err)?;
         if guard.is_some_and(crate::tracked::AddressGuard::refused) {
             return Ok(Err(refused(body_file, Stage::Entered)));
         }
@@ -3329,7 +3329,7 @@ fn press_staged(
             return Ok(Err(unproved()));
         }
     }
-    let mut hold = EnterHold::Address;
+    let mut reason = EnterHold::Address;
     let may_press = |stage, capture: Option<&str>| {
         if !guard.is_none_or(|guard| guard.check_at(stage, err).unwrap_or(false)) {
             return false;
@@ -3353,7 +3353,7 @@ fn press_staged(
         };
         // A lost payload keeps its stronger refusal: even continuation
         // recovery may not submit that paste.
-        hold = if let Some(off) = lost {
+        reason = if let Some(off) = lost {
             EnterHold::Lost(off)
         } else if let Some(why) = prompt_at_enter(tool, frame) {
             EnterHold::Prompt(why)
@@ -3381,7 +3381,7 @@ fn press_staged(
         Ok(state) => return Ok(Ok(state)),
         Err(stage) => stage,
     };
-    match hold {
+    match reason {
         EnterHold::Address => return Ok(Err(refused(body_file, stage))),
         EnterHold::Prompt(why) => report_hold(request, model, stage, &why, err)?,
         EnterHold::Gone(why) => return Ok(Err(gone(request, why, stage, body_file, err)?)),
