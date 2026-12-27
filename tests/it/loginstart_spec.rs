@@ -1196,17 +1196,63 @@ mod report {
 
         /// A tool that starts, prints, lives one second and dies.
         fn dying_tool(&self) -> String {
-            let tool = self.home.join("flash");
-            let script = format!(
-                "#!/bin/sh\ncase \"$*\" in *--version*) exit 0 ;; esac\n\
-             echo started >> \"$HOME/starts\"\necho {TOOL_WORDS}\nsleep 1\nexit 3\n"
-            );
-            fs::write(&tool, script).expect("the tool");
+            self.program(
+                "flash",
+                &format!(
+                    "case \"$*\" in *--version*) exit 0 ;; esac\n\
+                     echo started >> \"$HOME/starts\"\necho {TOOL_WORDS}\nsleep 1\nexit 3\n"
+                ),
+            )
+        }
+
+        /// Replace `old` in the config.
+        fn amend(&self, old: &str, new: &str) {
+            let config = self.state().join("config");
+            let text = fs::read_to_string(&config).expect("the config");
+            assert!(text.contains(old), "{old:?} in {text}");
+            fs::write(&config, text.replace(old, new)).expect("the changed config");
+        }
+
+        /// Make the saved record of `session` name a profile that is not there.
+        fn break_record(&self, session: &str) {
+            let meta = self.session(session).join("meta");
+            let text = fs::read_to_string(&meta).expect("the saved record");
+            let damaged = text.replace("profile.main=boss\n", "profile.main=unavailable\n");
+            assert_ne!(damaged, text, "the fixture names a missing profile");
+            fs::write(&meta, damaged).expect("a session that cannot start");
+        }
+
+        fn program(&self, name: &str, body: &str) -> String {
+            let tool = self.home.join(name);
+            fs::write(&tool, format!("#!/bin/sh\n{body}")).expect("the tool");
             fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("its mode");
             tool.display().to_string()
         }
 
-        /// How often the dying tool was started.
+        /// A tool with the name of a harness that ae knows. With the file `ask` in
+        /// HOME it draws that frame first.
+        fn harness(&self) -> String {
+            self.program(
+                "claude",
+                "if [ -e \"$HOME/ask\" ]; then printf '\\033[H\\033[2J'; cat \"$HOME/ask\"; fi\n\
+                 exec /bin/sleep 600\n",
+            )
+        }
+
+        /// A script that runs the real tool of the same name as its child and
+        /// waits. The shell keeps the foreground, and only the process tree shows
+        /// the tool.
+        fn wrapped_tool(&self) -> String {
+            let real = self.home.join("real");
+            fs::create_dir_all(&real).expect("the directory of the real tool");
+            symlink("/bin/bash", real.join("runner")).expect("the real tool");
+            self.program(
+                "runner",
+                "\"$HOME/real/runner\" -c 'echo started >> \"$HOME/starts\"; sleep 600; exit 0'\nexit 0\n",
+            )
+        }
+
+        /// How often the dying or the wrapped tool was started.
         fn starts(&self) -> usize {
             fs::read_to_string(self.home.join("starts")).map_or(0, |text| text.lines().count())
         }
@@ -1281,6 +1327,18 @@ mod report {
             assert!(Instant::now() < end, "never reached: {why}");
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Let the held shells go on. The handle stays open until they have read.
+    fn open_gate(gate: &Path) -> fs::File {
+        // Open for both directions, so that the open itself never blocks.
+        let mut writer = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(gate)
+            .expect("the gate");
+        std::io::Write::write_all(&mut writer, b"go\n").expect("the gate opens");
+        writer
     }
 
     fn is_shell(command: &str) -> bool {
@@ -1551,9 +1609,7 @@ mod report {
                 ..HEALTHY
             },
         );
-        let config = rig.state().join("config");
-        let text = fs::read_to_string(&config).expect("the config");
-        fs::write(&config, text.replace("orchestrator = chief\n", "")).expect("no orchestrator");
+        rig.amend("orchestrator = chief\n", "");
 
         refuses(&rig.login());
         assert_eq!(rig.report().0, (2, 0));
@@ -1584,6 +1640,53 @@ mod report {
         assert_eq!(rig.report().0, (1, 0));
         rig.one_row("saved", &[("saved", "lead")]);
         assert_eq!(rig.told(ORCH), Vec::<String>::new());
+    }
+
+    /// A session that did not start is seen nowhere either, so the row goes to the
+    /// first affected session that runs.
+    #[test]
+    fn the_row_skips_an_affected_session_that_does_not_run() {
+        let rig = Install::crewed("skips", "");
+        for name in ["alpha", "beta"] {
+            rig.launch_all(name, 1);
+        }
+        rig.crash(&["alpha", "beta"]);
+        rig.break_record("alpha");
+        let gone = rig.home.join("gone-tool").display().to_string();
+        rig.configure(
+            "",
+            &Tools {
+                boss: &gone,
+                ..HEALTHY
+            },
+        );
+        rig.amend("orchestrator = chief\n", "");
+
+        refuses(&rig.login());
+        assert!(!rig.runs("alpha") && rig.runs("beta"));
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (1, 1));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let row = rig.one_row("beta", &[("beta", "lead")]);
+        assert_eq!(row.matches("ae alpha").count(), 1, "{row:?}");
+        assert_eq!(rig.told("alpha"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn without_a_running_session_only_the_private_report_names_the_failure() {
+        let rig = Install::crewed("no-row", "");
+        rig.launch_all("alpha", 1);
+        rig.crash(&["alpha"]);
+        rig.break_record("alpha");
+        rig.amend("orchestrator = chief\n", "");
+
+        refuses(&rig.login());
+        assert!(!rig.runs("alpha"));
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (0, 1));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(line_with(&lines, "ae alpha").contains("unavailable"));
+        assert_eq!(rig.told("alpha"), Vec::<String>::new());
     }
 
     // ---- a session that did not start ------------------------------------------------
@@ -1664,6 +1767,138 @@ mod report {
         });
     }
 
+    /// ae itself still holds the pane while the report looks, and refuses after
+    /// that. Its process is no shell and no tool. On macOS tmux names it `ae-core`,
+    /// the target of the command link, and only there can this cell catch a report
+    /// that knows ae by the name of the link alone. Linux shows the link, `ae`.
+    #[test]
+    fn an_agent_whose_pane_still_runs_ae_and_then_refuses_is_named() {
+        let rig = Install::crewed("late", "");
+        rig.launch_all("saved", 1);
+        rig.launch_orchestrator();
+        rig.crash(&["saved", ORCH]);
+        let gone = rig.home.join("gone-tool").display().to_string();
+        rig.configure(
+            "",
+            &Tools {
+                boss: &gone,
+                ..HEALTHY
+            },
+        );
+        let gate = rig.hold_project_shells();
+        let ae_holds_the_pane = || {
+            let command = rig.seat("saved", "lead").command;
+            command == "ae-core" || (!cfg!(target_os = "macos") && command == "ae")
+        };
+
+        let (output, writer, _) = rig.login_beside(|| {
+            // ae journals the start before it starts the tool, and waits at most
+            // five seconds for this lock. So it holds the pane from before the
+            // first look, three seconds after the last launch, until second seven.
+            let begun = Instant::now();
+            let journal = ae::store::open(&rig.session("saved")).events_path();
+            let held = ae::store::lock(&ae::store::lock_path(&journal), FIRST_READ)
+                .expect("the lock of the journal");
+            std::thread::sleep(Duration::from_millis(2500).saturating_sub(begun.elapsed()));
+            let writer = open_gate(&gate);
+            until("ae itself holds the pane", ae_holds_the_pane);
+            std::thread::sleep(Duration::from_secs(7).saturating_sub(begun.elapsed()));
+            assert!(ae_holds_the_pane(), "still, over several looks");
+            drop(held);
+            writer
+        });
+        refuses(&output);
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (2, 0));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let words = rig.refusal("saved", "lead");
+        assert!(words.contains(&gone), "the fixture: {words}");
+        quotes(line_with(&lines, &relaunch("saved", "lead")), &words);
+        rig.one_row(ORCH, &[("saved", "lead")]);
+        drop(writer);
+    }
+
+    // ---- an agent that waits for a person ------------------------------------------------
+
+    /// `text` holds a command that attaches to exactly `session`.
+    fn attaches(text: &str, session: &str) -> bool {
+        let ends =
+            |rest: &str| !rest.starts_with(|ch: char| ch.is_alphanumeric() || "-_\"'".contains(ch));
+        let targets = ['"', '\''].map(|quote| format!("{quote}={session}{quote}"));
+        let exact = |rest: &str| {
+            targets
+                .iter()
+                .chain([&format!("={session}")])
+                .any(|target| rest.strip_prefix(target.as_str()).is_some_and(ends))
+        };
+        text.contains(&format!("ae {session} --tmux"))
+            || (text.contains("tmux ") && text.split("attach -t ").skip(1).any(exact))
+    }
+
+    /// `text` says that a person must act, and calls nothing failed.
+    fn waits_for_a_person(text: &str) {
+        let said = text.to_lowercase();
+        assert!(
+            said.contains("person") || said.contains("human"),
+            "{text:?}"
+        );
+        assert!(!said.contains("fail"), "{text:?}");
+    }
+
+    /// One agent stands at the account consent dialog and another one is missing:
+    /// the first waits for a person and did not fail, and the second is still found.
+    #[test]
+    fn a_session_at_the_consent_dialog_waits_for_a_person_and_its_other_agents_are_checked() {
+        let rig = Install::crewed("consent", "scout");
+        let tool = rig.harness();
+        let configure = |crew: &str| {
+            rig.configure(
+                "scout",
+                &Tools {
+                    boss: &tool,
+                    crew,
+                    ..HEALTHY
+                },
+            );
+            // The lead has a window of its own, as wide as the measured frame.
+            rig.amend("layout = vertical\n", "layout = lead-solo\n");
+            rig.amend("quota = off\n", "quota = off\nauto_trust = off\n");
+        };
+        configure(SLEEP);
+        rig.launch_all("saved", 2);
+        rig.launch_orchestrator();
+        rig.crash(&["saved", ORCH]);
+        let frame =
+            include_str!("../fixtures/claude-copy-session/claude-2.1.354-account-team-80x24.txt");
+        fs::write(rig.home.join("ask"), frame).expect("the measured dialog");
+        let gone = rig.home.join("gone-tool").display().to_string();
+        configure(&gone);
+
+        refuses(&rig.login());
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (2, 0), "a session that waits did not fail");
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        let missing = line_with(&lines, &relaunch("saved", "scout"));
+        quotes(missing, &rig.refusal("saved", "scout"));
+        let held = lines
+            .iter()
+            .find(|line| line.as_str() != missing)
+            .expect("the line of the dialog");
+        assert!(held.contains("saved"), "{held:?}");
+        // The entry of the scout has its label and its command. Without them the
+        // row must still tell the wait, and nothing in it may be called failed.
+        let row = rig.one_row(ORCH, &[("saved", "scout")]);
+        let rest = row
+            .replace(&relaunch("saved", "scout"), "")
+            .replace("saved/scout", "");
+        for text in [held, &rest] {
+            waits_for_a_person(text);
+            assert!(attaches(text, "saved"), "{text:?}");
+            assert!(!text.contains(&relaunch("saved", "lead")), "{text:?}");
+            assert!(!text.contains("@example.com"), "no login: {text:?}");
+        }
+    }
+
     // ---- controls: nobody is named -------------------------------------------------------
 
     fn nobody_named(rig: &Install, output: &Output, started: usize, sessions: &[&str]) {
@@ -1699,19 +1934,33 @@ mod report {
             // Past the first look at the panes, well inside the ten seconds.
             std::thread::sleep(FIRST_READ * 2);
             assert!(is_shell(&rig.seat("saved", "lead").command), "still held");
-            // Open for both directions, so that the open itself never blocks.
-            let mut writer = fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(&gate)
-                .expect("the gate");
-            std::io::Write::write_all(&mut writer, b"go\n").expect("the gate opens");
-            writer
+            open_gate(&gate)
         });
         nobody_named(&rig, &output, 2, &["saved", ORCH]);
         assert!(waited < DEADLINE + HOST, "{waited:?}");
         rig.all_run("saved", 1);
         drop(writer);
+    }
+
+    /// The wrapper keeps the foreground, and its child proves the tool.
+    #[test]
+    fn an_agent_behind_a_shell_wrapper_is_not_named() {
+        let rig = Install::crewed("wrapped", "scout");
+        rig.launch_all("saved", 2);
+        rig.launch_orchestrator();
+        rig.crash(&["saved", ORCH]);
+        let tool = rig.wrapped_tool();
+        rig.configure(
+            "scout",
+            &Tools {
+                crew: &tool,
+                ..HEALTHY
+            },
+        );
+        let output = rig.login();
+        until("the wrapped tool runs", || rig.starts() == 1);
+        assert!(is_shell(&rig.seat("saved", "scout").command), "the fixture");
+        nobody_named(&rig, &output, 2, &["saved", ORCH]);
     }
 
     #[test]
