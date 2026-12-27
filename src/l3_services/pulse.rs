@@ -549,18 +549,31 @@ impl Sighting {
 /// The `done` items of the lead-pair seats among `seats` (slot, name) of
 /// `session`: the only `done` whose entry is news for the orchestrator.
 #[must_use]
-#[cfg(test)]
-pub fn pair_done(_session: &str, _seats: &[(&str, &str)], _lead_pair: bool) -> BTreeSet<String> {
-    BTreeSet::new()
+pub fn pair_done(session: &str, seats: &[(&str, &str)], lead_pair: bool) -> BTreeSet<String> {
+    seats
+        .iter()
+        .filter(|(slot, _)| crate::roster::in_lead_pair(slot, lead_pair))
+        .filter_map(|(_, name)| seat(session, name, SeatKind::Done, ""))
+        .collect()
 }
 
 /// Whether every change line of this sighting is churn: a `done` that entered
 /// or left, except the entry of a `done` item in `pair_done`. A sighting
 /// without a change line is churn.
 #[must_use]
-#[cfg(test)]
-pub fn churn_only(_sighting: &Sighting, _pair_done: &BTreeSet<String>) -> bool {
-    false
+pub fn churn_only(sighting: &Sighting, pair_done: &BTreeSet<String>) -> bool {
+    let before = sighting.shown();
+    let told = episodes(sighting.told.iter().flatten());
+    visible_changes(&before, &sighting.now, &told).all(|(key, item, entered)| {
+        let Item::Seat {
+            kind: SeatKind::Done,
+            ..
+        } = item
+        else {
+            return false;
+        };
+        !entered || !pair_done.contains(key)
+    })
 }
 
 /// One pulse page: the change block and the set it claims as told.
@@ -768,6 +781,28 @@ fn episodes<'a>(keys: impl IntoIterator<Item = &'a String>) -> BTreeSet<&'a str>
         .collect()
 }
 
+/// The same visible changes drive spacing and rendering, before the line cap.
+fn visible_changes<'a>(
+    before: &'a BTreeSet<String>,
+    now: &'a BTreeSet<String>,
+    told: &'a BTreeSet<&str>,
+) -> impl Iterator<Item = (&'a String, Item<'a>, bool)> {
+    [(now, before, true), (before, now, false)]
+        .into_iter()
+        .flat_map(move |(set, other, entered)| {
+            set.difference(other).filter_map(move |key| {
+                let item = parse_item(key)?;
+                match item {
+                    Item::Dialog { .. } | Item::Relay { .. } | Item::Report { .. } if !entered => {
+                        None
+                    }
+                    Item::Dialog { episode, .. } if told.contains(episode) => None,
+                    _ => Some((key, item, entered)),
+                }
+            })
+        })
+}
+
 /// The page for the move from `surfaced` to `now`, where a dialog item whose
 /// episode is among `told` (the whole told set, an ended session's items
 /// included) enters with no line: the same episode under a renamed session's
@@ -779,27 +814,15 @@ fn page_from(
 ) -> Page {
     let empty = BTreeSet::new();
     let before = surfaced.unwrap_or(&empty);
-    let mut changes: Vec<(u8, &str, String, String, bool)> = Vec::new();
-    for (set, other, entered) in [(now, before, true), (before, now, false)] {
-        for key in set.difference(other) {
-            let Some(item) = parse_item(key) else {
-                continue;
-            };
-            let dialog = matches!(item, Item::Dialog { .. });
-            if !entered && (dialog || matches!(item, Item::Relay { .. } | Item::Report { .. })) {
-                continue;
-            }
-            if entered && matches!(item, Item::Dialog { episode, .. } if told.contains(episode)) {
-                continue;
-            }
-            changes.push((
-                rank(&item, entered),
-                item.session(),
-                key.clone(),
-                line(&item, entered),
-                dialog && entered,
-            ));
-        }
+    let mut changes = Vec::new();
+    for (key, item, entered) in visible_changes(before, now, told) {
+        changes.push((
+            rank(&item, entered),
+            item.session(),
+            key.clone(),
+            line(&item, entered),
+            matches!(item, Item::Dialog { .. }),
+        ));
     }
     let mut claim = now.clone();
     if changes.is_empty() {

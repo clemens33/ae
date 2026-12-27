@@ -463,7 +463,11 @@ impl Cycle<'_> {
             let told = crate::watchdog_state::pulse_told(self.meta_dir);
             pulse_now(&read, &positions, &cards, self.session, told)
         });
+        let churn_only = pulse.as_ref().is_some_and(|sighting| {
+            crate::pulse::churn_only(sighting, &fleet_pair_done(&read, self.session))
+        });
         let sight = DeskSight {
+            churn_only,
             booking,
             last_at,
             pulse,
@@ -495,6 +499,7 @@ impl Cycle<'_> {
                 overview.and_then(OverviewReading::persisted_last_delivery),
             )
             .with_needs_changed(overview.is_some_and(OverviewReading::needs_changed))
+            .with_churn_only(desk.is_some_and(|sight| sight.churn_only))
             .with_desk(
                 desk.is_some_and(|sight| sight.booking.is_some()),
                 desk.and_then(|sight| sight.last_at)
@@ -1193,10 +1198,38 @@ pub(super) fn with_unproven(said: String, unproven: Option<&str>, pinned: Option
 /// delivery, if one is due, and the stored claim's spacing stamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DeskSight {
+    churn_only: bool,
     pub(super) booking: Option<crate::desktick::Booking>,
     last_at: Option<i64>,
     /// The change pulse the same fleet read saw ([`crate::pulse`]).
     pub(super) pulse: Option<crate::pulse::Sighting>,
+}
+
+/// Use the same session and roster as the pulse, even for a renamed colead.
+fn fleet_pair_done(
+    read: &crate::fleet_read::WorldRead,
+    own: &str,
+) -> std::collections::BTreeSet<String> {
+    let mut keys = std::collections::BTreeSet::new();
+    for (at, entry) in read.world.sessions.iter().enumerate() {
+        if entry.name == own || entry.status != Status::Running {
+            continue;
+        }
+        if let Some(meta) = paired_record(read, at).and_then(|record| record.snapshot.meta.as_ref())
+        {
+            let seats: Vec<_> = meta
+                .roster()
+                .iter()
+                .map(|seat| (seat.slot.as_str(), seat.name.as_str()))
+                .collect();
+            keys.extend(crate::pulse::pair_done(
+                &entry.name,
+                &seats,
+                meta.layout() == Some("lead-pair"),
+            ));
+        }
+    }
+    keys
 }
 
 /// The change-pulse set read now from the one classified fleet read and the

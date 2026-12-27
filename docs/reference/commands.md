@@ -3118,9 +3118,9 @@ included, except the orchestrator's own seat. `policy_due.<slot>` keeps the time
 first saw a seat whose instructions ae could not show to be current. The time stays while the
 state changes from one such state to another. The file goes away when the seat is proved current or leaves the
 roster. A debt of 30 minutes or longer enters `ae brief` and the orchestrator's overview as one
-line per session, and the overview becomes due when the named seats or their states change, never
-because the age grew. This step types nothing into any pane. A session without a watchdog has no
-such file and no such line.
+line per session. A change to the named seats or their states counts as a routine overview
+change. Age alone never triggers an overview. This step types nothing into any pane. A session
+without a watchdog has no such file and no such line.
 
 ### Meta-agent (orchestrator) overview spacing
 
@@ -3142,6 +3142,19 @@ except main is done, and a `needs` topic that no DECIDE item on the desk tags. W
 cannot be read shows as `topics: unknown (<reason>)`.
 It never escalates the orchestrator to a stale `attn:` alert (idle between changes is normal for a monitor).
 Workers/spawned agents in the same session keep the normal watchdog.
+
+After acknowledgement, routine changes wait until at least 30 minutes after
+the last overview. A longer sweep setting wins. This applies when the change
+block is empty or only shows seats entering or leaving `done`. A main seat
+or a lead-pair colead entering `done` keeps the usual spacing. So does a
+report. The next due overview includes any changes still pending. If a change
+reverts before then, the orchestrator never sees it. For a promised check,
+schedule an explicit [wake row](#owner-configured-wake-turns).
+
+With only routine changes and the default sweep, the first alert for a stuck
+idle orchestrator can take about 41 minutes from the last delivery, up from
+about 16 minutes. An outstanding overview or a failed delivery keeps the
+usual acknowledgement and retry clocks.
 
 Sweep nudges are **delivery-checked**. A nudge can fail to land — the target's shell
 is dead (refused), or it stayed busy / a human was typing in it (abandoned after

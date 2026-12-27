@@ -4522,6 +4522,9 @@ pub fn declaration_key(event: &Event) -> String {
 /// starve the human forever.
 pub const OVERVIEW_HOLD_WHILE_WORKING_SECS: u64 = 600;
 
+/// Minimum spacing when only routine overview changes are pending.
+const CHURN_SPACING_SECS: u64 = 1800;
+
 /// The orchestrator sweep tunables, with their defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SweepKnobs {
@@ -4936,8 +4939,7 @@ pub fn sweep_step(
     }
 
     // 3.
-    // One minimum spacing covers every overview, and a stamp of the retired
-    // standalone desk tick still counts in it. A changed `NEEDS YOU` set is
+    // The retired standalone desk tick still counts. A changed `NEEDS YOU` set is
     // due at once. A desk edge alone is never due: its line rides the next
     // overview that is.
     let last_sweep = [
@@ -4948,8 +4950,14 @@ pub fn sweep_step(
     .into_iter()
     .flatten()
     .max();
-    let due = seen.needs_changed
-        || last_sweep.is_none_or(|at| secs_between(seen.now, at) >= knobs.sweep_secs);
+    // Keep the retry clock and any outstanding delivery on ordinary spacing.
+    let spacing = if seen.churn_only && next.fails == 0 && next.outstanding_since.is_none() {
+        knobs.sweep_secs.max(CHURN_SPACING_SECS)
+    } else {
+        knobs.sweep_secs
+    };
+    let due =
+        seen.needs_changed || last_sweep.is_none_or(|at| secs_between(seen.now, at) >= spacing);
     let holding_for_work = seen
         .working_since
         .is_some_and(|at| secs_between(seen.now, at) < OVERVIEW_HOLD_WHILE_WORKING_SECS);

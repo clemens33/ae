@@ -206,6 +206,20 @@ of a released seat config it replaces whole, so an existing seat keeps the
 spacing it ran with (the shipped template's old value was 120); only a fresh
 seed takes 300, and the owner sets `sweep = 300` by hand.
 
+After acknowledgement, `sweep_step` spaces routine changes by the larger of
+the sweep and 1800 seconds from the last delivery. The pulse checks every
+change line before the cap. No lines or only `done` transitions qualify,
+except when main enters `done` or a lead-pair colead does so. A changed
+`NEEDS YOU` set still goes first. A missing pulse, an outstanding overview
+or a failed delivery keeps the ordinary spacing, including after escalation.
+The next due overview carries the pending changes. A change that reverts
+before then disappears. Schedule an explicit wake row for a promised check.
+
+With routine changes alone, a stuck idle orchestrator can take about 41 minutes
+to trigger the first alert after the last delivery at the default sweep,
+up from about 16 minutes. The acknowledgement window still starts at delivery
+and lasts twice the configured sweep plus 60 seconds.
+
 The last read before an overview's paste is one capture after `load-buffer`
 under the send lock. It refuses, deletes the staged buffer and pastes nothing
 when the composer holds text, reads unreadable or shows a dictation. The

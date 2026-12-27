@@ -760,6 +760,7 @@ quota = on                 # off stops ae acting on vendor quota (advisories and
 quota_every_secs = 300     # watchdog quota advisory cadence; 0 disables
 idle_nudge_secs = 300      # positive empty-input reminder cadence; 0 disables
 sweep = 300                # orchestrator only: overview minimum spacing (a changed NEEDS YOU set skips it); 0 disables, 1-59 reads 60
+                           # after acknowledgement, routine changes wait at least 1800 s from the last delivery
 done_confirmations = 2     # later done/waiting-agent/blocked declarations required after challenges; 0 disables
 auto_reseat = off          # omit for the orchestrator alone at a usage limit, on skips main, all includes main. Global only
 auto_reseat_sessions = a   # sessions the path acts in; absent means every session; global only
