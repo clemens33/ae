@@ -117,7 +117,7 @@ pub const HELPERS: [Helper; 29] = [
     },
     Helper {
         name: "memo",
-        usage: "Usage: memo add [--topic <topic>] <text> | read [--all] [--topic <topic>] | tail [n]\nWrite or read durable session memory. A bare read shows the newest record per topic; --topic shows that topic's newest 5 records, --all lifts either bound.\n",
+        usage: "Usage: memo add [--topic <topic>] <text> | read [--all] [--topic <topic>] | list | show <topic> | tail [n]\nWrite or read durable session memory. Use list for the bare read (newest record per topic) or show <topic> for read --topic <topic> (newest 5 records). An empty topic selects every record. The --all flag lifts either bound: read --all gives every record and read --all --topic <topic> gives one topic's full history.\n",
         entry: crate::cli::MEMO,
         prefix: &[],
     },

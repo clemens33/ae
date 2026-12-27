@@ -1,4 +1,4 @@
-//! The `memo` helper: `add`, `read` and `tail`.
+//! The `memo` helper: `add`, `read` (also `list` and `show <topic>`) and `tail`.
 //!
 //! `add` writes one TSV record
 //! `<ts>\t<author>\t<topic>\t<text>` appended to `memo.tsv` under
@@ -30,7 +30,7 @@ use crate::time::Timestamp;
 use crate::tracked::{self, EventFields};
 
 /// The usage text.
-pub const USAGE: &str = "Usage: memo add [--topic <topic>] <text> | memo read [--all] [--topic <topic>] | memo tail [n]\n";
+pub const USAGE: &str = "Usage: memo add [--topic <topic>] <text> | memo read [--all] [--topic <topic>] | memo list | memo show <topic> | memo tail [n]\n";
 
 /// The topic when none is given or the given one is empty.
 pub const DEFAULT_TOPIC: &str = "general";
@@ -52,7 +52,7 @@ pub const OVERVIEW_TEXT_CHARS: usize = 1_000;
 pub enum Command {
     /// `memo add [--topic <topic>] <text…>`.
     Add(Add),
-    /// `memo`, `memo read [--all] [--topic <topic>]`, `memo tail [n]`.
+    /// `memo`, `memo read [--all] [--topic <topic>]`, `memo list`, `memo show <topic>`, `memo tail [n]`.
     View(View),
 }
 
@@ -83,7 +83,8 @@ pub struct Add {
 pub struct Usage;
 
 /// Parse the argv after the meta directory, the way `helper_memo_main` does:
-/// no word is `read`; `read` takes nothing, `--all`, `--topic <topic>` or
+/// no word and `list` both mean `read`. `show <topic>` means `read --topic <topic>`.
+/// `read` takes nothing, `--all`, `--topic <topic>` or
 /// both flags in either order (an empty topic filters nothing);
 /// `tail` takes nothing or one all-digit count (an empty word is the default,
 /// a count too large for `usize` is every record, which is what GNU `tail`
@@ -99,14 +100,17 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
     };
     match command.as_str() {
         "add" => parse_add(rest).map(Command::Add),
+        "list" if rest.is_empty() => Ok(Command::View(View::Overview)),
+        "show" => {
+            let [topic] = rest else {
+                return Err(Usage);
+            };
+            Ok(Command::View(read_topic(topic)))
+        }
         "read" => match rest {
             [] => Ok(Command::View(View::Overview)),
             [flag] if flag == "--all" => Ok(Command::View(View::All(None))),
-            [flag, topic] if flag == "--topic" => Ok(Command::View(if topic.is_empty() {
-                View::All(None)
-            } else {
-                View::Topic(topic.clone())
-            })),
+            [flag, topic] if flag == "--topic" => Ok(Command::View(read_topic(topic))),
             [all, flag, topic] | [flag, topic, all] if all == "--all" && flag == "--topic" => {
                 Ok(Command::View(View::All(
                     Some(topic.clone()).filter(|topic| !topic.is_empty()),
@@ -123,6 +127,15 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
             _ => Err(Usage),
         },
         _ => Err(Usage),
+    }
+}
+
+/// An empty topic removes the filter and selects every record.
+fn read_topic(topic: &str) -> View {
+    if topic.is_empty() {
+        View::All(None)
+    } else {
+        View::Topic(topic.to_owned())
     }
 }
 

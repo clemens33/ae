@@ -81,7 +81,7 @@ pub const GOAL: &str = "_goal";
 pub const DESK: &str = "_desk";
 
 /// The `memo` helper's surface —
-/// `_memo <meta-dir> [add [--topic <t>] <text…>|read [--all] [--topic <t>]|tail [n]]`.
+/// `_memo <meta-dir> [add [--topic <t>] <text…>|read [--all] [--topic <t>]|list|show <topic>|tail [n]]`.
 pub const MEMO: &str = "_memo";
 
 /// The `ask` helper's surface — `_ask <meta-dir> [--cross-session] <target>
@@ -441,7 +441,7 @@ pub enum Request {
         /// Everything after it, as typed.
         tail: Vec<String>,
     },
-    /// `_memo <meta-dir> [add …|read [--all] [--topic <t>]|tail [n]]` — validated by
+    /// `_memo <meta-dir> [add …|read [--all] [--topic <t>]|list|show <topic>|tail [n]]` — validated by
     /// [`crate::memo::parse`].
     Memo {
         /// The session meta directory.
