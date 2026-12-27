@@ -4,6 +4,7 @@
 //! caller targeting and capture-before-delete guarantees. Exact diagnostics,
 //! last mode wins and refusal order are BASELINE BEHAVIOUR pins. These tests
 //! deliberately preserve oddities; they do not prescribe a behaviour fix.
+//! One text is prescribed (#249): [`KEPT`], and no deletion recipe beside it.
 //! Every filesystem and tmux effect uses the parent Rig/OwnedScratch fixtures.
 
 use super::*;
@@ -11,6 +12,20 @@ use super::*;
 const USAGE: &str = "Usage: _end [-f] [--purge-history|--keep-history] [--assume-stopped] [--reason <text>] <session-name|all>\n";
 const SUPERVISOR: &str = "Error: end supervisor received no matching confirmed plan.\n";
 const ALL_ACK: &str = "Error: --assume-stopped is per-target only — not valid with 'all'.\n";
+
+/// What an end and a reboot say of the conversations they keep. It names no command, because a
+/// later purge has no safe target: without a name it takes the session of the pane it is typed
+/// in, and with the old name whichever session has that name by then.
+pub(super) const KEPT: &str = "kept agent conversation files in the agents' own stores";
+
+/// Nothing in `said` is a recipe that ends or purges a session.
+#[track_caller]
+pub(super) fn no_deletion_recipe(said: &str) {
+    let said = said.to_ascii_lowercase();
+    for recipe in ["purge", "ae end", "ae rm"] {
+        assert!(!said.contains(recipe), "{recipe:?} in: {said}");
+    }
+}
 
 fn words(tail: &[&str]) -> Vec<String> {
     tail.iter().map(|word| (*word).to_owned()).collect()
@@ -493,7 +508,8 @@ fn endrun_agent_seat_cannot_end_the_fleet() {
 
 /// A non-seat caller outside the target set does not cause handoff. An
 /// unresolvable pane is likewise harmless when an explicit target supplies
-/// the intent.
+/// the intent. The caller lives on, so the text of the end may not hand it a
+/// deletion.
 #[test]
 fn endrun_explicit_target_direct_despite_other_or_unreadable_caller() {
     for (tag, pane) in [("erother", None), ("erunread", Some("%999999"))] {
@@ -545,5 +561,7 @@ fn endrun_explicit_target_direct_despite_other_or_unreadable_caller() {
             !events.contains("\"action\":\"end-request\""),
             "direct path: {events}"
         );
+        no_deletion_recipe(&got.1);
+        assert!(got.1.contains(&format!("\n  {KEPT}\n")), "{got:?}");
     }
 }

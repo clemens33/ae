@@ -48,15 +48,7 @@ const PHRASES: [&str; 6] = [
 
 /// Texts that name an end without the flag: the text, and why it may stay.
 /// Rows go by text, never by line, so moved code does not touch them.
-const REVIEWED: [(&str, &str); 17] = [
-    (
-        "(claude/codex/agy token history; purge: ae end --purge-history)",
-        "says that the files were kept, and how a reader who wants to deletes them",
-    ),
-    (
-        "To end a session and delete its archive: ae end --purge-history <name>",
-        "answers a reader who typed the purge flag",
-    ),
+const REVIEWED: [(&str, &str); 15] = [
     (
         "ae end|rm [-f] [--purge-history|--keep-history] [name]",
         "the usage text: it lists both history flags",

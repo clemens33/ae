@@ -1,8 +1,10 @@
 //! Frozen characterization of `_compact` orchestration at base 550c4cd7.
 //! Oracle: commands.md's reboot contract where stated; other exact strings and
 //! refusal ordering are explicitly current-base behavior pins, not bug fixes.
+//! Prescribed (#249): the `--purge-history` refusal and the line on kept files.
 //! Real tmux is confined by the existing `lifecycle::Rig` and isolated lane.
 
+use super::endrun_spec::{KEPT, no_deletion_recipe};
 use super::*;
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -138,7 +140,7 @@ fn compactrun_parser_refusals_precede_target_observation() {
     let cases = [
         (vec![], format!("{USAGE}\n")),
         (vec!["--exec-plan"], "Error: --exec-plan needs a path.\n".to_owned()),
-        (vec!["--purge-history"], "Error: --purge-history contradicts reboot, which exists to keep the archive.\n  To end a session and delete its archive: ae end --purge-history <name>\n".to_owned()),
+        (vec!["--purge-history"], "Error: --purge-history contradicts reboot, which exists to keep the archive.\n".to_owned()),
         (vec!["--assume-stopped"], "Error: --assume-stopped is an 'ae end' acknowledgement; reboot stops the session itself.\n".to_owned()),
         (vec!["--from=x"], "Error: --from is not a reboot flag — reboot inherits from the archive it just wrote.\n".to_owned()),
         (vec!["all"], "Error: reboot takes one session name; 'all' has no meaning for it.\n".to_owned()),
@@ -608,7 +610,16 @@ fn compactrun_digest_withdraws_before_archive_and_ignores_invalid_handover_budge
         !err.contains("AE_COMPACT_HANDOVER_SECS"),
         "digest does not read budget"
     );
-    assert!(err.ends_with(&format!("Recovery: {}\nkept agent conversation files (claude/codex/agy token history; purge: ae end --purge-history)\nStarting fresh session {} from archive {UUID}...\n", recovery(&rig), rig.name)));
+    // The plan below gives the old name to the fresh session, so a purge advised here would hit it.
+    no_deletion_recipe(&err);
+    assert!(
+        err.ends_with(&format!(
+            "Recovery: {}\n{KEPT}\nStarting fresh session {} from archive {UUID}...\n",
+            recovery(&rig),
+            rig.name
+        )),
+        "{err}"
+    );
     crossed(&rig);
     let archived = std::fs::read(rig.archive().join("events.jsonl")).expect("archived ledger");
     let requests = ae::requests::states(&archived);

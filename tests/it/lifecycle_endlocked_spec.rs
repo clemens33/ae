@@ -1317,6 +1317,7 @@ fn endlocked_a_purged_local_end_writes_no_archive() {
         &out,
         &format!("No archive written (--purge-history); none existed for {UUID}."),
     );
+    assert!(!out.contains("kept agent conversation"), "{out}");
     assert_eq!(
         out.lines().last(),
         Some(format!("Ended local session {}", rig.name)).as_deref()
