@@ -26,6 +26,9 @@ use super::parity::Invocation;
 use super::parity::capture::raw;
 use super::phase2::{run_tmux, tmux_present};
 
+#[path = "autocompact_list_spec.rs"]
+mod autocompact_list_spec;
+
 const NOW: i64 = 2_000_000;
 
 /// The existing agent keys, in their published order (docs/reference/commands.md).
