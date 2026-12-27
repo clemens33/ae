@@ -546,6 +546,23 @@ impl Sighting {
     }
 }
 
+/// The `done` items of the lead-pair seats among `seats` (slot, name) of
+/// `session`: the only `done` whose entry is news for the orchestrator.
+#[must_use]
+#[cfg(test)]
+pub fn pair_done(_session: &str, _seats: &[(&str, &str)], _lead_pair: bool) -> BTreeSet<String> {
+    BTreeSet::new()
+}
+
+/// Whether every change line of this sighting is churn: a `done` that entered
+/// or left, except the entry of a `done` item in `pair_done`. A sighting
+/// without a change line is churn.
+#[must_use]
+#[cfg(test)]
+pub fn churn_only(_sighting: &Sighting, _pair_done: &BTreeSet<String>) -> bool {
+    false
+}
+
 /// One pulse page: the change block and the set it claims as told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
@@ -948,6 +965,10 @@ mod needsorchb_pulse_spec;
 #[cfg(test)]
 #[path = "pulse/relaywake_pulse_spec.rs"]
 mod relaywake_pulse_spec;
+
+#[cfg(test)]
+#[path = "pulse/sweepcalm_pulse_spec.rs"]
+mod sweepcalm_pulse_spec;
 
 #[cfg(test)]
 #[path = "pulse/pulse_tests.rs"]

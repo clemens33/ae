@@ -41,6 +41,9 @@ mod reachseat_spec;
 #[cfg(test)]
 #[path = "watchdog/sleepgap_spec.rs"]
 mod sleepgap_spec;
+#[cfg(test)]
+#[path = "watchdog/sweepcalm_spec.rs"]
+mod sweepcalm_spec;
 
 /// The shell-name predicate lives in [`crate::procs`]; this path keeps it for
 /// the callers that name it through the watchdog.
@@ -4756,6 +4759,9 @@ pub struct SweepObservation {
     /// The latest claimed desk-stale tick: spacing only, never the
     /// acknowledgement boundary.
     pub persisted_desk_tick: Option<SystemTime>,
+    /// Whether the overview's change is churn alone: nothing in it needs the
+    /// seat now, so it can ride in a later turn.
+    pub churn_only: bool,
 }
 
 impl SweepObservation {
@@ -4783,6 +4789,7 @@ impl SweepObservation {
             persisted_last_delivery: None,
             desk_stale: false,
             persisted_desk_tick: None,
+            churn_only: false,
         }
     }
 
@@ -4814,6 +4821,13 @@ impl SweepObservation {
     #[must_use]
     pub const fn with_needs_changed(mut self, changed: bool) -> Self {
         self.needs_changed = changed;
+        self
+    }
+
+    /// Add whether the overview's change is churn alone.
+    #[must_use]
+    pub const fn with_churn_only(mut self, churn: bool) -> Self {
+        self.churn_only = churn;
         self
     }
 

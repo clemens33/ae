@@ -233,10 +233,14 @@ mod desklive_nudge {
         }
 
         fn age_overview_spacing(&self) {
-            self.age_spacing("overview_last_delivered_at");
+            self.age_overview(2_000);
         }
 
-        fn age_spacing(&self, stamp: &str) {
+        fn age_overview(&self, age: i64) {
+            self.age_spacing("overview_last_delivered_at", age);
+        }
+
+        fn age_spacing(&self, stamp: &str, age: i64) {
             let Value::Obj(mut fields) = self.checkpoint() else {
                 panic!("watchdog checkpoint should be an object");
             };
@@ -244,7 +248,7 @@ mod desklive_nudge {
                 .iter_mut()
                 .find(|(key, _)| key == stamp)
                 .expect("the delivery under test recorded its spacing stamp");
-            *last = Value::Num(self.now - 1_000);
+            *last = Value::Num(self.now - age);
             fs::write(
                 self.rig.tool.dir.join(ae::monitor::STATE_NAME),
                 Value::Obj(fields).render(),
@@ -1845,6 +1849,155 @@ die "forward real tmux: $!";
         );
         steps.step();
         assert_eq!(fixture.receipt(), after);
+    }
+
+    /// The main seat acknowledges the overview it was just sent, so nothing
+    /// is outstanding when the next watchdog starts.
+    fn sweepcalm_acknowledge(fixture: &Fixture) {
+        let world = ManuallyDrop::new(World {
+            root: fixture.rig.root.clone(),
+            sock: fixture.rig.socket.clone(),
+        });
+        let scope = format!("@{}", fixture.rig.home);
+        let ack = world.run(
+            Some(&fixture.rig.tool.pane),
+            &[&scope, "state", "done", "Overview acknowledged."],
+            &[],
+        );
+        assert_eq!(ack.0, Some(0), "{ack:?}");
+        let Some(Value::Num(delivered)) =
+            fixture.checkpoint().get("overview_delivered_at").cloned()
+        else {
+            panic!("the delivery recorded its outstanding stamp");
+        };
+        assert!(
+            fixture.rig.tool.events().lines().any(|line| {
+                ae::events::Event::parse_line(line).is_ok_and(|event| {
+                    event.declared_state() == Some("done") && event.ts.epoch() >= delivered
+                })
+            }),
+            "the acknowledgement is journaled at or after the delivery"
+        );
+    }
+
+    /// Cells 6 and 8: churn alone stays silent across a daemon restart past
+    /// the ordinary spacing, and rides in the turn a report makes due.
+    #[test]
+    fn sweepcalm_c06_c08_churn_survives_a_restart_and_rides_with_the_next_report() {
+        const REPORT: &str = "report-20261121T084012Z-00000051";
+        let fixture = Fixture::new("sweepcalm-ride");
+        fixture.event(
+            -800,
+            "state",
+            r#","ref":"done","summary":"finished the first part""#,
+        );
+        let (watchdog, steps) = fixture.start("sweepcalm-ride-baseline");
+        let baseline = fixture.receipt();
+        assert_eq!(baseline.matches(OVERVIEW_TRAILER).count(), 1, "{baseline}");
+        drop(watchdog);
+        drop(steps);
+        sweepcalm_acknowledge(&fixture);
+        // Past the 900-second sweep of this fixture, below the churn bound.
+        fixture.age_overview(1_000);
+        let before = fixture.checkpoint();
+        fixture.event(
+            -60,
+            "state",
+            r#","ref":"working","summary":"ordinary work resumed""#,
+        );
+
+        let (_watchdog, mut steps) = fixture.start("sweepcalm-ride-restart");
+        steps.step();
+        assert_eq!(
+            fixture.receipt(),
+            baseline,
+            "a seat that left done waits for the churn bound, also after a restart"
+        );
+        let waiting = fixture.checkpoint();
+        for key in ["overview_hash", "overview_last_delivered_at"] {
+            assert_eq!(
+                waiting.get(key),
+                before.get(key),
+                "waiting churn books no {key}"
+            );
+        }
+
+        fixture.event(
+            -50,
+            "send",
+            &format!(
+                r#","ref":"{REPORT}","target":"ae/orchestrator","summary":"a fixture report""#
+            ),
+        );
+        steps.step();
+        let posted = fixture.receipt();
+        let turn = added_turn(&baseline, &posted);
+        assert_eq!(pulse_header(turn), "⟦ae:changes 2⟧");
+        pulse_line(turn, &["desk-peer:worker", "reported", REPORT]);
+        pulse_line(turn, &["desk-peer:worker", "left", "done"]);
+        steps.step();
+        assert_eq!(fixture.receipt(), posted, "both changes are told once");
+    }
+
+    /// Cell 10a, with the live half of cells 1 and 3a: an owed continuation
+    /// goes alone while a plain change waits, and the entry of the main seat
+    /// into `done` is still due at the ordinary spacing.
+    #[test]
+    fn sweepcalm_c10a_a_continuation_goes_alone_while_churn_waits() {
+        let fixture = Fixture::new("sweepcalm-reseat");
+        let (watchdog, steps) = fixture.start("sweepcalm-reseat-baseline");
+        let baseline = fixture.receipt();
+        assert_eq!(baseline.matches(OVERVIEW_TRAILER).count(), 1, "{baseline}");
+        drop(watchdog);
+        drop(steps);
+        owe_reseat_continuation(&fixture);
+        sweepcalm_acknowledge(&fixture);
+        fixture.age_overview(1_000);
+        let before = fixture.checkpoint();
+        fs::write(
+            fixture.leaf.dir.join("memo.tsv"),
+            format!(
+                "{}\tworker\tprogress\tthe second part of the fixture runs\n",
+                Timestamp::from_epoch(fixture.now - 60)
+            ),
+        )
+        .expect("a plain change of the peer's topic");
+
+        let (watchdog, steps) = fixture.start("sweepcalm-reseat-alone");
+        let shown = fixture.receipt();
+        let continuation = added_turn(&baseline, &shown);
+        assert_eq!(
+            continuation.matches("Restore your state first").count(),
+            1,
+            "{continuation:?}"
+        );
+        assert!(
+            !continuation.contains(OVERVIEW_TRAILER),
+            "waiting churn does not join the continuation: {continuation:?}"
+        );
+        let after = fixture.checkpoint();
+        for key in ["overview_hash", "overview_last_delivered_at"] {
+            assert_eq!(
+                after.get(key),
+                before.get(key),
+                "the continuation books no {key}"
+            );
+        }
+        drop(watchdog);
+        drop(steps);
+
+        let (_watchdog, mut steps) = fixture.start("sweepcalm-reseat-after");
+        assert_eq!(fixture.receipt(), shown, "the plain change still waits");
+        fixture.event(
+            -20,
+            "state",
+            r#","ref":"done","summary":"the session's work is finished""#,
+        );
+        steps.step();
+        let posted = fixture.receipt();
+        let turn = added_turn(&shown, &posted);
+        assert_eq!(pulse_header(turn), "⟦ae:changes 1⟧");
+        pulse_line(turn, &["desk-peer:worker", "entered", "done"]);
     }
 
     fn chatlag_wait_idle(rig: &Rig) {
