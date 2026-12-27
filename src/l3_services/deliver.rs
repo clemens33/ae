@@ -930,6 +930,47 @@ fn unconfirmed_line(request: &Request<'_>, body_file: &str) -> String {
     )
 }
 
+/// How one attempt ended, from the delivery's own typed receipt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ComposedReceipt {
+    /// Submitted and the input box was seen clear after Enter.
+    Landed,
+    /// Refused before anything was pasted.
+    BeforeSubmit,
+    /// The paste may have reached the pane.
+    Unconfirmed,
+}
+
+impl ComposedReceipt {
+    pub(crate) fn of(delivery: Option<&Result<Delivered, Failure>>) -> Self {
+        match delivery {
+            Some(Ok(delivered)) if delivered.verification == DeliveryVerification::Verified => {
+                Self::Landed
+            }
+            // The composed leg returns nothing when the pane was dead, its
+            // lock was held or it stayed busy: nothing was pasted.
+            None
+            | Some(Err(
+                Failure::DeadPane
+                | Failure::Obscured
+                | Failure::Unproven { .. }
+                | Failure::Storage
+                | Failure::Lock
+                | Failure::NoticeRefused { .. }
+                | Failure::Abandoned { .. }
+                | Failure::NotComposed { .. }
+                | Failure::Refused {
+                    stage: Stage::BeforeInput,
+                    ..
+                },
+            )) => Self::BeforeSubmit,
+            // An unverifiable submit, a failed paste, a notice whose pointer
+            // was pasted and a refusal after input all may have left text.
+            Some(_) => Self::Unconfirmed,
+        }
+    }
+}
+
 /// Deliver a [`Shape::Context`] body composed LATE, under the target lock and
 /// past the quiet gate's prompt read, so the text is the newest `compose` can
 /// see. The lock is tried WITHOUT waiting. `None`: nothing composed or typed —
@@ -955,6 +996,17 @@ pub(crate) fn deliver_composed_checked(
     compose: impl FnOnce() -> Option<String>,
     err: &mut impl Write,
 ) -> io::Result<Option<Result<Delivered, Failure>>> {
+    deliver_composed_waiting(request, guard, Duration::ZERO, compose, err)
+}
+
+/// As [`deliver_composed_checked`], with a bounded wait for the pane lock before any input.
+pub(crate) fn deliver_composed_waiting(
+    request: &Request<'_>,
+    guard: Option<&crate::tracked::AddressGuard<'_>>,
+    lock_wait: Duration,
+    compose: impl FnOnce() -> Option<String>,
+    err: &mut impl Write,
+) -> io::Result<Option<Result<Delivered, Failure>>> {
     let probe = transport::observe_pane_probe(request.server, request.pane).unwrap_or_default();
     let (input, tool) = target_input(request, &probe.command);
     match pre_input_refusal(pane_liveness_at(
@@ -972,7 +1024,7 @@ pub(crate) fn deliver_composed_checked(
         }
         None => {}
     }
-    let Some(_held) = lock_target(request.dir, request.pane, Duration::ZERO) else {
+    let Some(_held) = lock_target(request.dir, request.pane, lock_wait) else {
         let target = request.logged_target;
         writeln!(
             err,

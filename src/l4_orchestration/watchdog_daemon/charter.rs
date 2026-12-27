@@ -4,6 +4,8 @@
 //! their own instructions turn from [`context`].
 
 use super::{Cycle, Event, Journal, SeatLaunch, Write, tmux};
+use crate::deliver::ComposedReceipt as Receipt;
+#[cfg(test)]
 use crate::deliver::{Delivered, DeliveryVerification, Failure, Stage};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -37,46 +39,7 @@ pub(super) enum Charter {
     Unresolved,
 }
 
-/// How one attempt ended, from the delivery's own typed receipt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Receipt {
-    /// Submitted and the input box was seen clear after Enter.
-    Landed,
-    /// Refused before anything was pasted: a later cycle may try again.
-    BeforeSubmit,
-    /// Pasted, or not provably unpasted: never sent again for this render.
-    Unconfirmed,
-}
-
 impl Receipt {
-    fn of(delivery: Option<&Result<Delivered, Failure>>) -> Self {
-        match delivery {
-            Some(Ok(delivered)) if delivered.verification == DeliveryVerification::Verified => {
-                Self::Landed
-            }
-            // The composed leg returns nothing when the pane was dead, its
-            // lock was held or it stayed busy: nothing was pasted.
-            None
-            | Some(Err(
-                Failure::DeadPane
-                | Failure::Obscured
-                | Failure::Unproven { .. }
-                | Failure::Storage
-                | Failure::Lock
-                | Failure::NoticeRefused { .. }
-                | Failure::Abandoned { .. }
-                | Failure::NotComposed { .. }
-                | Failure::Refused {
-                    stage: Stage::BeforeInput,
-                    ..
-                },
-            )) => Self::BeforeSubmit,
-            // An unverifiable submit, a failed paste, a notice whose pointer
-            // was pasted and a refusal after input all may have left text.
-            Some(_) => Self::Unconfirmed,
-        }
-    }
-
     const fn summary(self) -> &'static str {
         match self {
             Self::Landed => "charter update delivered",

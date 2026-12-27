@@ -12,6 +12,7 @@ use super::{
     Pressured, REARMED, RESERVED, RESTORED, Record, State, Stored, Transition, Twin, TwinRefusal,
     YIELDED,
 };
+use crate::deliver::ComposedReceipt;
 use crate::events::{Event, SessionKey};
 use crate::inventory::ServerId;
 use crate::procs::Proc;
@@ -854,7 +855,18 @@ impl Ctx<'_> {
             "",
             &told,
         ));
-        self.notice(&seat.entry, &seat.bytes, &words, err)?;
+        let diagnostic = match self.notice(&seat.entry, &seat.bytes, &words, err)? {
+            ComposedReceipt::Landed => None,
+            ComposedReceipt::BeforeSubmit => Some("not delivered"),
+            ComposedReceipt::Unconfirmed => Some("unconfirmed"),
+        };
+        if let Some(status) = diagnostic {
+            // The episode fold reads every watchdog effort-* row as a step or decision.
+            let summary = format!("effort {} notice {status}", pair(t));
+            if !self.journal(seat, "notice-effort", t, &summary) {
+                writeln!(err, "ae: could not record {summary}")?;
+            }
+        }
         let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&seat.bytes));
         for other in meta
             .roster()
@@ -893,10 +905,10 @@ impl Ctx<'_> {
         bytes: &[u8],
         text: &str,
         err: &mut impl Write,
-    ) -> io::Result<()> {
+    ) -> io::Result<ComposedReceipt> {
         let Ok((resolved, server)) = crate::tracked::resolve_on(&to.name, &self.session, &self.dir)
         else {
-            return Ok(());
+            return Ok(ComposedReceipt::BeforeSubmit);
         };
         let reference = format!("{}-notice", self.episode);
         let request = crate::deliver::Request {
@@ -919,10 +931,18 @@ impl Ctx<'_> {
             .and_then(|row| std::str::from_utf8(row).ok())
             .unwrap_or_default();
         let Some(guard) = crate::tracked::admit_leg(&request, (&to.slot, launch), err)? else {
-            return Ok(());
+            return Ok(ComposedReceipt::BeforeSubmit);
+        };
+        // Only the moved seat waits out another notice's 10 s proof, plus a margin.
+        let wait = if to.slot == self.slot {
+            Duration::from_secs(11)
+        } else {
+            Duration::ZERO
         };
         let text = || Some(text.to_owned());
-        crate::deliver::deliver_composed_checked(&request, Some(&guard), text, err).map(|_| ())
+        let result =
+            crate::deliver::deliver_composed_waiting(&request, Some(&guard), wait, text, err)?;
+        Ok(ComposedReceipt::of(result.as_ref()))
     }
 }
 
