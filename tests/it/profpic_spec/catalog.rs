@@ -152,14 +152,14 @@ exact = agy --model gemini-4-argon
         "{proven:?}"
     );
     rates(price(&proven, "list price"), "4", "20");
-    limits(&proven, "1048576", "unknown", "32768");
+    limits(&proven, "1048576", "unknown", "65536");
 
     for name in ["unproven", "wrong_client", "partial"] {
         unknown(&picture.block(name));
     }
     let exact = picture.block("exact");
     rates(price(&exact, "list price"), "4", "20");
-    limits(&exact, "1048576", "unknown", "32768");
+    limits(&exact, "1048576", "unknown", "65536");
 }
 
 #[test]
@@ -179,7 +179,7 @@ wrong_id = "opencode --model opencode-go/deepseek-v4.1-flash-1017#max"
     let list_price = price(&canonical, "list price");
     rates(list_price, "4", "20");
     assert!(names_row(list_price, "gemini-4-argon"), "{canonical:?}");
-    limits(&canonical, "1048576", "unknown", "32768");
+    limits(&canonical, "1048576", "unknown", "65536");
     assert!(
         !canonical
             .facts()
