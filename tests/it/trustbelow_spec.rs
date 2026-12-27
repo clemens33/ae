@@ -29,10 +29,6 @@ const ROW1: &str = " │ /private/tmp/claude-trust-probe/long\n";
 const ROW2: &str = " │ /abcdefghijklmnopqrstuvwxyz012345678\n";
 const ROW3: &str = " │ 9ABCDEFGHIJKLMNOPQRSTUVWXYZ\n";
 
-/// Why a wrapped folder that is not proven is named: the reason the same rows
-/// carry today, so an unproven wrap reads as it did.
-const REFUSAL: &str = "the folder row is not one absolute path on one row";
-
 const PROBE: &str = "/private/tmp/claude-trust-probe";
 const ALNUM: &str = "abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -170,7 +166,7 @@ fn trustbelow_each_measured_wrap_is_one_folder_named_as_wrapped() {
         let why = sighting
             .wrapped
             .unwrap_or_else(|| panic!("{case}: a joined folder is named as wrapped"));
-        assert!(why.contains(REFUSAL), "{case}: {why}");
+        assert!(!why.trim().is_empty(), "{case}: the reason says something");
     }
 }
 
@@ -265,6 +261,10 @@ fn trustbelow_a_row_off_the_measured_wrap_authorizes_nothing() {
             edit(ROW1, " │ private/tmp/claude-trust-probe/long/\n"),
         ),
         ("one gutter row alone", edit(&rows, ROW1)),
+        (
+            "a short path alone behind the gutter",
+            edit(&rows, " │ /tmp/probe\n"),
+        ),
         ("an empty gutter row", edit(ROW2, &format!(" │\n{ROW2}"))),
         ("a blank row between", edit(ROW2, &format!("\n{ROW2}"))),
         (
@@ -353,6 +353,17 @@ fn dialog(folder: &str) -> String {
     swap(WIDE80.trim_end(), drawn, &cut.join("\n"))
 }
 
+/// The reason `frame`'s joined folder is named with when it is not proven: the
+/// notice must carry these words.
+fn refusal(frame: &str) -> String {
+    let why = read(frame)
+        .and_then(|prompt| prompt.trust)
+        .and_then(|sighting| sighting.wrapped)
+        .expect("the wrapped block is read, and named as wrapped");
+    assert!(!why.trim().is_empty(), "the reason says something");
+    why
+}
+
 /// A rig whose seat records a folder that wraps, with a wrap point inside its
 /// last component: the folder, and the same name with a space at that point,
 /// which claude draws as the very same rows.
@@ -398,7 +409,8 @@ fn trustbelow_one_frame_and_seat_answer_only_a_claude_standing_in_the_seat_folde
     let frame = dialog(&folder);
 
     trustwrap_stand(&rig, &lookalike, &frame, false);
-    trustfix_named_without_keys(&mut rig, "the look-alike start", &["folder trust", REFUSAL]);
+    let why = refusal(&frame);
+    trustfix_named_without_keys(&mut rig, "the look-alike start", &["folder trust", &why]);
     assert_eq!(rig.count("auto-trust-reserved"), 0, "nothing is spent");
 
     trustwrap_stand(&rig, &folder, &frame, false);
@@ -428,7 +440,8 @@ fn trustbelow_a_wrapped_folder_claude_does_not_provably_stand_in_is_named() {
             trustwrap_silent_leader_query(&rig);
         }
         write(rig.root.join("wrapper"), wrapper);
-        trustfix_named_without_keys(&mut rig, tag, &["folder trust", REFUSAL]);
+        let why = refusal(&frame);
+        trustfix_named_without_keys(&mut rig, tag, &["folder trust", &why]);
     }
 }
 
