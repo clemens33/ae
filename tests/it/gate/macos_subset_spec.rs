@@ -212,14 +212,35 @@ fn unresolved_modules_and_stale_module_or_exact_test_members_refuse() {
     );
 }
 
-fn helper_tree(test_body: &str) -> Files {
-    let caller = format!(
-        "use super::rig::Rig;\n#[test] fn drives() {{ {test_body} }}\n#[test] fn unrelated() {{}}\n"
+// Every manifest form that selects client tests without a helper row.
+const MODULE: &str = "module client\n";
+const HISTORY: &str = "history client # 330\n";
+const TEST: &str = "test client::drives\n";
+const HISTORY_TEST: &str = "history client::drives # 330\n";
+const NESTED_MODULE: &str = "module client::drives\n";
+// A valid row of the other shared helper; its member calls `Rig::launch` too.
+const OTHER_ROW: &str = "helper tests/it/raw.rs::run = client_extra::drives\n";
+
+const DRIVES: &str = "#[test] fn drives() { Rig::launch(); }";
+const IDLE: &str = "#[test] fn drives() {}";
+const GATED: &str = r#"#[test] fn drives() {
+    let Some(_mode) = std::env::var_os("AE_SPEC_CHILD_ONLY") else { return; };
+    Rig::launch();
+}"#;
+
+/// The client file holds the text `drives`, its prefix sibling `drives_again`, its nested
+/// namesake `drives::inner` and `unrelated`. `client_extra::drives` always calls the helper, so
+/// `Rig::launch` stays shared, with a real unselected caller, when no client test calls it.
+fn helper_tree(drives: &str, again: &str, inner: &str) -> Files {
+    let client = format!(
+        "use super::rig::Rig;\n{drives}\n#[test] fn drives_again() {{ {again} }}\n\
+         mod drives {{ use crate::rig::Rig; #[test] fn inner() {{ {inner} }} }}\n\
+         #[test] fn unrelated() {{}}\n"
     );
     tree(&[
         (
             "tests/it/main.rs",
-            "mod plain; mod raw; mod rig; mod client;",
+            "mod plain; mod raw; mod rig; mod client; mod client_extra;",
         ),
         ("tests/it/raw.rs", "pub fn run() { Command::new(\"ae\"); }"),
         (
@@ -233,13 +254,116 @@ impl Rig {
 fn local() { super::raw::run(); }
 ",
         ),
-        ("tests/it/client.rs", &caller),
+        ("tests/it/client.rs", &client),
+        (
+            "tests/it/client_extra.rs",
+            r"
+#[test] fn drives() { super::rig::Rig::launch(); }
+#[test] fn raw() { super::raw::run(); }
+",
+        ),
     ])
+}
+
+/// The findings for `rows` beside a valid pin of the other shared helper, so `Rig::launch` is the
+/// only helper that can lack a row. The member of that pin never calls `Rig::launch`.
+fn launch_findings(files: &Files, rows: &str) -> Vec<Finding> {
+    let manifest = format!("unit\nhelper tests/it/raw.rs::run = client_extra::raw\n{rows}");
+    subset::check(&entries(&manifest), files)
+}
+
+/// Ruling C as amended: an absent row passes only when a selection other than a helper row runs a
+/// proven caller on a Mac. Each case says who calls `Rig::launch` in the client file and lists the
+/// selections that run that caller. Every other selection must refuse.
+fn selection_cases() -> Vec<(&'static str, Files, Vec<&'static str>)> {
+    let call = "Rig::launch();";
+    let beside_ignored = format!("#[test] #[ignore] fn live() {{ {call} }}\n{DRIVES}");
+    let mut cases = vec![
+        (
+            "a normal caller beside an ignored one",
+            helper_tree(&beside_ignored, "", ""),
+            vec![MODULE, HISTORY, TEST, HISTORY_TEST],
+        ),
+        (
+            "only the prefix sibling calls",
+            helper_tree(IDLE, call, ""),
+            vec![MODULE, HISTORY],
+        ),
+        (
+            "only the nested namesake calls",
+            helper_tree(IDLE, "", call),
+            vec![MODULE, HISTORY, HISTORY_TEST, NESTED_MODULE],
+        ),
+        (
+            "the last client caller is gone",
+            helper_tree(IDLE, "", ""),
+            vec![],
+        ),
+        (
+            "the client only names the helper",
+            helper_tree("#[test] fn drives() { let _ = Rig::launch; }", "", ""),
+            vec![],
+        ),
+        (
+            "a child mode returns early",
+            helper_tree(GATED, "", ""),
+            vec![],
+        ),
+    ];
+    for attributes in [
+        "#[ignore] #[test]",
+        "#[test] #[allow(dead_code)] #[ignore = \"needs a browser\"]",
+        "#[cfg_attr(target_os = \"macos\", ignore)] #[test]",
+        "#[cfg(target_os = \"linux\")] #[test]",
+        "#[test] #[cfg(not(target_os = \"macos\"))]",
+    ] {
+        let skipped = format!("{attributes} fn drives() {{ {call} }}");
+        cases.push((attributes, helper_tree(&skipped, "", ""), vec![]));
+    }
+    cases
+}
+
+/// An independently selected caller excuses no wrong or stale explicit row, and an explicit row
+/// may still name an ignored caller.
+fn explicit_rows_stay_checked() {
+    let child = GATED.replace("drives", "child");
+    let files = helper_tree(&format!("{DRIVES}\n{child}"), "", "");
+    for rows in [MODULE, HISTORY, TEST, HISTORY_TEST] {
+        for wrong in ["client::unrelated", "client::child"] {
+            let found = launch_findings(
+                &files,
+                &format!("{rows}helper tests/it/rig.rs::Rig::launch = {wrong}\n"),
+            );
+            assert!(
+                found
+                    .iter()
+                    .any(|f| matches!(f, Finding::MemberNotCaller { item, member }
+                if item == "tests/it/rig.rs::Rig::launch" && member == wrong)),
+                "{rows:?}, {wrong}: {found:?}"
+            );
+        }
+        let found = launch_findings(
+            &files,
+            &format!("{rows}helper tests/it/gone.rs::run = client::drives\n"),
+        );
+        assert!(
+            found.iter().any(
+                |f| matches!(f, Finding::StaleHelper(item) if item == "tests/it/gone.rs::run")
+            ),
+            "{rows:?}: {found:?}"
+        );
+    }
+    let ignored = helper_tree(&format!("#[ignore] {DRIVES}"), "", "");
+    let found = launch_findings(
+        &ignored,
+        &format!("{MODULE}helper tests/it/rig.rs::Rig::launch = client::drives\n"),
+    );
+    assert!(found.is_empty(), "an explicit ignored pin: {found:?}");
 }
 
 #[test]
 fn a_new_shared_helper_requires_its_own_driving_exact_member() {
-    let files = helper_tree("Rig::launch();");
+    let files = helper_tree(DRIVES, "", "");
     let map = owners(&files);
     let helpers = subset::helpers(&files, &map);
     assert!(
@@ -274,6 +398,54 @@ fn a_new_shared_helper_requires_its_own_driving_exact_member() {
     assert!(
         stale.iter().any(|f| matches!(f, Finding::StaleHelper(_))),
         "{stale:?}"
+    );
+
+    explicit_rows_stay_checked();
+    // Refusals assert at once and acceptances are collected, so one red run reaches every cell.
+    let mut demanded = Vec::new();
+    for (case, files, reached) in selection_cases() {
+        for rows in [
+            "",
+            MODULE,
+            HISTORY,
+            TEST,
+            HISTORY_TEST,
+            NESTED_MODULE,
+            OTHER_ROW,
+        ] {
+            let found = launch_findings(&files, rows);
+            if reached.contains(&rows) {
+                let pin = "helper tests/it/rig.rs::Rig::launch = client_extra::drives\n";
+                let pinned = launch_findings(&files, &format!("{rows}{pin}"));
+                assert!(pinned.is_empty(), "{case}, {rows:?}, pinned: {pinned:?}");
+                if !found.is_empty() {
+                    demanded.push(format!("{case}, {rows:?}: {found:?}"));
+                }
+            } else {
+                assert!(
+                    found
+                        .iter()
+                        .any(|f| matches!(f, Finding::HelperWithoutMember(h)
+                    if h.file == "tests/it/rig.rs" && h.item == "Rig::launch")),
+                    "{case}, {rows:?}: {found:?}"
+                );
+            }
+        }
+    }
+    // No helper row at all: one selected caller covers both helpers, and another takes over.
+    for (drives, manifest) in [
+        (DRIVES, "unit\nmodule client\n"),
+        (IDLE, "unit\nmodule client_extra\n"),
+        (IDLE, "unit\nmodule client\ntest client_extra::drives\n"),
+    ] {
+        let found = subset::check(&entries(manifest), &helper_tree(drives, "", ""));
+        if !found.is_empty() {
+            demanded.push(format!("{drives}, {manifest:?}: {found:?}"));
+        }
+    }
+    assert!(
+        demanded.is_empty(),
+        "an independently selected normal caller must cover an absent row: {demanded:#?}"
     );
 }
 
