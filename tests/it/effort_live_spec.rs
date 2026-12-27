@@ -364,8 +364,13 @@ fn put_row(rig: &Rig, key: &str, value: &str) {
 }
 
 fn setup(tag: &str, tool: &'static str, baseline: &str, knobs: &str) -> Seat {
-    let rig = Rig::new(tag);
+    let mut rig = Rig::new(tag);
     let root = std::fs::canonicalize(&rig.scratch).expect("physical scratch");
+    // A restart names the session directory in its physical form, and that name is part
+    // of the instructions of a seat. The first start and the watchdog must use the same
+    // form, or an instructions update competes with the effort notice (/tmp on macOS).
+    rig.scratch.clone_from(&root);
+    rig.dir = root.join("sessions").join(&rig.session);
     let account = root.join("account");
     let home = root.join("home");
     std::fs::create_dir_all(&account).expect("account");
@@ -564,8 +569,9 @@ fn until(rig: &Rig, condition: impl Fn() -> bool) {
         std::thread::sleep(Duration::from_millis(100));
     }
     panic!(
-        "effort contract timed out\n{}\n{}\n{}",
+        "effort contract timed out\nevents:\n{}\nreceived:\n{}\npane:\n{}\ndaemon:\n{}",
         rig.events(),
+        rig.received(),
         rig.capture(&rig.main_pane),
         std::fs::read_to_string(rig.scratch.join("effort-daemon-err")).unwrap_or_default()
     );
