@@ -1986,6 +1986,9 @@ mod tests {
                     "STOPPEN aedev",
                     "Neustart aedev",
                     "aedev neu starten",
+                    "aedev bitte neustarten.",
+                    "starte aedev neu.",
+                    "aedev stoppen.",
                 ][..],
             ),
             (
@@ -2008,6 +2011,12 @@ mod tests {
                     "restart-x aedev",
                     "starte aedev erneut",
                     "neu aedev",
+                    "stop aedev./src",
+                    "stop aedev.ähnlich",
+                    "stop. aedev./src",
+                    "stopper. aedev",
+                    "neustarten.sh aedev",
+                    "aedev stoppen..",
                 ][..],
             ),
             (
@@ -2023,6 +2032,7 @@ mod tests {
                     "restart aedev",
                     "close the ticket in aedev",
                     "ende aedev",
+                    "aedev beenden..",
                 ][..],
             ),
             ("rename", false, &["restart aedev", "rename aedev."][..]),
@@ -2037,6 +2047,12 @@ mod tests {
         }
         assert!(super::words_name("stop aedev-", "stop", "aedev-").is_ok());
         assert!(super::words_name("stop aedev", "stop", "aedev-").is_err());
+        for text in ["stop aedevs", "yes"] {
+            assert!(
+                super::words_name(text, "stop", "aedev")
+                    .is_err_and(|why| why.contains("stop aedev"))
+            );
+        }
     }
 
     #[test]

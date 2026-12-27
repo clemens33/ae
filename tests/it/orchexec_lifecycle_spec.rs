@@ -322,7 +322,9 @@ fn a_bound_stop_accepts_restart_with_a_sentence_period_only_when_unambiguous() {
     };
     let legacy = rig.dir(&format!("{TARGET}."));
     fs::create_dir(&legacy).expect("a legacy session with a final period");
-    refused(&stop());
+    let ambiguous = stop();
+    refused(&ambiguous);
+    assert!(words(&ambiguous).contains("may name a session"));
     assert!(live(&rig, TARGET));
     fs::remove_dir(legacy).expect("remove the ambiguity");
     succeeds(&stop());
