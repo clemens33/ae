@@ -138,6 +138,7 @@ mod features_api_spec;
 mod features_spec;
 mod fixtures;
 mod fleet_read_spec;
+mod fleet_run_spec;
 mod fleetstore_fifo_spec;
 mod floor;
 mod freeteam_spec;
