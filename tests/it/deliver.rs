@@ -1981,11 +1981,11 @@ fn a_message_interrupt_lands_marked_as_control_not_peer_chat_even_with_a_draft_i
 /// text that is not there.
 #[test]
 fn a_message_interrupt_left_unconfirmed_says_look_before_sending_again() {
+    const NEXT: &str = "Look at the pane first; re-send only if the text is not there.";
     let rig = Rig::with_mode("intunsure", "claude", 0, "swallow");
     let (code, stderr) = rig.run(ae::cli::INTERRUPT, &["tui", "stop there"], &[]);
 
     assert_eq!(code, Some(1), "{stderr}");
-    const NEXT: &str = "Look at the pane first; re-send only if the text is not there.";
     let line = |part: &str| {
         stderr
             .lines()
