@@ -107,8 +107,10 @@ fn freshpack_a_real_resume_that_lost_its_conversation_orders_the_handover() {
     let command = told
         .split_once("Before any other work run: ae ")
         .and_then(|(_, rest)| rest.split_once(" — "))
-        .map(|(command, _)| command.replace('\'', ""))
-        .unwrap_or_else(|| panic!("a command in {told}"));
+        .map_or_else(
+            || panic!("a command in {told}"),
+            |(command, _)| command.replace('\'', ""),
+        );
     let words: Vec<&str> = command.split(' ').collect();
     let (code, pack, err) = public(&rig, &words);
     assert_eq!(code, Some(0), "ae {command}: {err}");
