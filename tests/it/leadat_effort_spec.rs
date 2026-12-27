@@ -22,7 +22,6 @@ fn guard_step(seat: &Seat, should_step: bool, note_key: Option<&str>) {
     let rig = &seat.rig;
     let pid = rig.tool_pid(&rig.main_pane, seat.tool);
     let _daemon = watch(seat);
-    sweeps(rig);
     if should_step {
         until(rig, || !records(rig, "effort-reserved").is_empty());
         assert!(
@@ -38,6 +37,15 @@ fn guard_step(seat: &Seat, should_step: bool, note_key: Option<&str>) {
         until(rig, || !records(rig, "effort-applied").is_empty());
         assert_eq!(records(rig, "effort-applied").len(), 1);
     } else {
+        if note_key.is_some() {
+            let path = rig.scratch.join("effort-daemon-err");
+            until(rig, || {
+                std::fs::read_to_string(&path)
+                    .unwrap_or_default()
+                    .contains("no new step down while")
+            });
+        }
+        sweeps(rig);
         unchanged(seat, pid);
         assert!(
             records(rig, "effort-reserved").is_empty(),

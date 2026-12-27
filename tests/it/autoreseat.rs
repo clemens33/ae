@@ -812,7 +812,9 @@ fn latched_by_a_fresh_daemon(rig: &Rig, pane: &str) {
     let state = || rig.tmux(&["show-options", "-pqv", "-t", pane, option]).1;
     assert_eq!(state().trim(), "", "SETUP: no verdict stands");
     let cycles = Cycles::default();
-    let watched = watch_until(rig, || cycles.finished(rig) >= CYCLES_AFTER_LIMIT);
+    let watched = watch_until(rig, || {
+        cycles.finished(rig) >= CYCLES_AFTER_LIMIT && state().contains("limit")
+    });
     assert!(watched, "{}\n{}", rig.events(), daemon_err(rig));
     let verdict = state();
     assert!(
@@ -1843,19 +1845,19 @@ fn limitstop_candidate_hold(rig: &Rig) -> Vec<Event> {
 )]
 fn limitstop_an_unmapped_limit_has_one_hold_and_one_notice_then_a_map_still_moves_it() {
     let (rig, pane) = limitstop_no_candidate("limitstopunmapped");
-    // The daemon's own cycles after the limit is booked cover the hold even on
-    // a slow host, and on the old code, where no hold appears, they end the
-    // watch so the missing record fails an assertion.
+    // Keep the cycle floor for duplicates. A cycle count alone cannot prove
+    // that the hold and all recipient deliveries have reached the journal.
     let cycles = Cycles::default();
     assert!(
         watch_until(&rig, || {
             cycles.finished(&rig) >= CYCLES_AFTER_LIMIT
-                && (limitstop_candidate_hold(&rig).is_empty()
-                    || records(&rig)
-                        .iter()
-                        .filter(|event| event.action == "auto-reseat-notice")
-                        .count()
-                        == 3)
+                && !limitstop_candidate_hold(&rig).is_empty()
+                && !said(&rig).is_empty()
+                && records(&rig)
+                    .iter()
+                    .filter(|event| event.action == "auto-reseat-notice")
+                    .count()
+                    == 3
         }),
         "the hold and its recipient deliveries must complete: {}\n{}",
         rig.events(),
@@ -1989,8 +1991,10 @@ fn limitstop_an_unmapped_second_episode_gets_a_fresh_hold_and_notice() {
                 phase.set(2);
             }
             cycles.finished(&rig) >= CYCLES_AFTER_LIMIT
-                && (held == 0
-                    || (phase.get() == 2 && held == 2 && said(&rig).len() == 2 && notices == 6))
+                && phase.get() == 2
+                && held == 2
+                && said(&rig).len() == 2
+                && notices == 6
         }),
         "two episodes complete: {}",
         rig.events()

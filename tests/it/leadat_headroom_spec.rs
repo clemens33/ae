@@ -70,6 +70,10 @@ fn rows(seat: &LeadSeat, action: &str) -> Vec<Event> {
 }
 
 fn crossing(seat: &LeadSeat, used: f64, expected: bool) {
+    crossing_with(seat, used, expected, || true);
+}
+
+fn crossing_with(seat: &LeadSeat, used: f64, expected: bool, ready: impl Fn() -> bool) {
     let config = seat.rig.scratch.join("config");
     let text = std::fs::read_to_string(&config).expect("config");
     std::fs::write(
@@ -80,7 +84,13 @@ fn crossing(seat: &LeadSeat, used: f64, expected: bool) {
     quota(&seat.rig, "home-a", &[("weekly_all", used)], 0);
     let pid = seat.rig.tool_pid(&seat.pane, "claude");
     let mut daemon = watch_stepped(&seat.rig);
-    sweeps_stepped(&seat.rig, &mut daemon);
+    // Keep both observations for the grace and duplicate-note checks.
+    let before = observed(&seat.rig);
+    until_stepped(&seat.rig, &mut daemon, || {
+        observed(&seat.rig) >= before + 2
+            && ready()
+            && (!expected || !rows(seat, "auto-reseat-headroom").is_empty())
+    });
     let opened = rows(seat, "auto-reseat-headroom");
     assert_eq!(
         !opened.is_empty(),
@@ -463,16 +473,19 @@ fn leadat_new_red_bad_and_duplicate_rows_note_once_and_inherit_global() {
             "main",
             &format!("auto_reseat_at = {global}\n{raw}"),
         );
-        crossing(&seat, used, expected);
-        let notes = records(&seat.rig)
-            .into_iter()
-            .filter(|e| {
-                e.action == ae::autoreseat::NOTICE_ACTION
-                    && e.summary
-                        .as_deref()
-                        .is_some_and(|s| s.contains("auto_reseat_lead_at"))
-            })
-            .collect::<Vec<_>>();
+        let notes = || {
+            records(&seat.rig)
+                .into_iter()
+                .filter(|e| {
+                    e.action == ae::autoreseat::NOTICE_ACTION
+                        && e.summary
+                            .as_deref()
+                            .is_some_and(|s| s.contains("auto_reseat_lead_at"))
+                })
+                .collect::<Vec<_>>()
+        };
+        crossing_with(&seat, used, expected, || !notes().is_empty());
+        let notes = notes();
         assert_eq!(notes.len(), 1, "{}", seat.rig.events());
         let note = &notes[0];
         assert!(

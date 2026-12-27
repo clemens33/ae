@@ -1004,6 +1004,19 @@ fn colead_is_eligible_but_orchestrator_seats_are_excluded() {
     }
 }
 
+fn inversion_notes(log: &str) -> usize {
+    log.lines()
+        .filter(|line| line.contains("effort") && line.contains("auto_reseat_at"))
+        .count()
+}
+
+fn missing_twin_holds(rig: &Rig) -> usize {
+    records(rig, "effort-held")
+        .iter()
+        .filter(|event| event.summary.as_deref() == Some("no-twin"))
+        .count()
+}
+
 #[test]
 fn missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts() {
     for (tag, inversion) in [("effnotwin", false), ("effinversion", true)] {
@@ -1026,6 +1039,16 @@ fn missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts() {
         quota(&seat, 95.0, 0.0);
         let pid = rig.tool_pid(&rig.main_pane, seat.tool);
         let _daemon = watch(&seat);
+        // The quota trace can precede the hold. Watch for repeats only after
+        // the first explanation has reached the journal or daemon log.
+        if inversion {
+            let path = rig.scratch.join("effort-daemon-err");
+            until(rig, || {
+                inversion_notes(&std::fs::read_to_string(&path).unwrap_or_default()) > 0
+            });
+        } else {
+            until(rig, || missing_twin_holds(rig) > 0);
+        }
         sweeps(rig);
         unchanged(&seat, pid);
         if inversion {
@@ -1034,21 +1057,13 @@ fn missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts() {
                 rig.events(),
                 std::fs::read_to_string(rig.scratch.join("effort-daemon-err")).unwrap_or_default()
             );
-            let notes = log
-                .lines()
-                .filter(|line| line.contains("effort") && line.contains("auto_reseat_at"))
-                .count();
-            assert_eq!(notes, 1, "inversion note once per daemon: {log}");
-        } else {
             assert_eq!(
-                records(rig, "effort-held")
-                    .iter()
-                    .filter(|event| event.summary.as_deref() == Some("no-twin"))
-                    .count(),
+                inversion_notes(&log),
                 1,
-                "named once: {}",
-                rig.events()
+                "inversion note once per daemon: {log}"
             );
+        } else {
+            assert_eq!(missing_twin_holds(rig), 1, "named once: {}", rig.events());
         }
     }
 }
@@ -1360,6 +1375,7 @@ fn codex62_footer_unknown_does_not_step_and_only_a_different_baseline_yields() {
     // The quota trace is written before the pane read and effort decision.
     // A third quota pass puts both previous cycles behind this check.
     let trace = rig.scratch.join("effort-quota-trace");
+    let captures = rig.scratch.join("footer-reads");
     until(rig, || {
         std::fs::read_to_string(&trace)
             .unwrap_or_default()
@@ -1367,9 +1383,14 @@ fn codex62_footer_unknown_does_not_step_and_only_a_different_baseline_yields() {
             .filter(|line| line.starts_with("observed "))
             .nth(2)
             .is_some()
+            && std::fs::read_to_string(&captures)
+                .unwrap_or_default()
+                .lines()
+                .nth(1)
+                .is_some()
     });
-    let reads = std::fs::read_to_string(rig.scratch.join("footer-reads"))
-        .expect("watchdog must receive the wrapped capture");
+    let reads =
+        std::fs::read_to_string(captures).expect("watchdog must receive the wrapped capture");
     assert!(
         reads.starts_with("good\ngood\n"),
         "watchdog captures: {reads}"
