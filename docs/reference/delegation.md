@@ -62,6 +62,12 @@ instructions`) and the configured profiles, never from this page.
 
 ## When to spawn a worker
 
+Run slices in parallel only if they share no file and no open decision. Keep
+coupled work with one worker, one step at a time. Aim for 3 to 5 active
+drivers. Join finished slices before opening new ones.
+Keep one writer per file. If two changes need the same decision about a
+public interface, one worker makes both changes in sequence.
+
 Leads delegate by default. Keep only the judgment: architecture, ambiguous
 debugging, final integration, user-facing decisions, or a task whose brief
 would require half your conversation (the hygiene gain is gone). A worker
@@ -72,11 +78,10 @@ the raw window: a declared manual reset, unlimited credits, or a usable credit
 balance means the client is not at its limit, while a `spend-cap` scope is
 blocked until the cap or the credits change. A scope that runs on credits spends
 a paid balance: choose it only when no scope with window headroom fits the task
-and the review rules, and step effort down there. Cut
-independent work into parallel slices with one writer per file. (All of this
+and the review rules, and step effort down there. (All of this
 quota guidance assumes the default `[workspace] quota = on`; with `quota = off`
 ae neither tells agents about quota nor advises on it.) Give every
-**new** slice a fresh worker; return fix rounds to the worker and reviewer who
+independent slice a fresh worker; return fix rounds to the worker and reviewer who
 already hold its context.
 
 When quota awareness is on, query `ae quota` once before choosing profiles for
@@ -183,7 +188,9 @@ above, now explicit:
 
 - **Verifier ≠ implementer.** The agent that did the work never accepts it —
   the spawner reviews the worker's diff/output before `retire`; cross-model
-  review gates commits.
+  review gates commits. Reviewers never edit the subject. A BLOCKER names the input or state,
+  wrong result and command or test that would fail. Without all three, mark
+  the finding unproven. It cannot block alone.
 - **Attempt cap.** A worker stuck after **3 fix attempts** on the same
   failure stops and reports (`Need from spawner: …`) instead of looping. The
   spawner escalates or re-scopes; nobody grinds silently.

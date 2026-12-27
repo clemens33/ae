@@ -157,9 +157,12 @@ knowledge: what to trust, what to distrust, where to look first.
   distill-then-execute split lets judgment-heavy scoping happen once, at the
   strongest available tier, and execution happen anywhere.
 - **Delegation decision rule**: lead tokens are for triage, rulings, gates,
-  adjudication, and the human. Fan out execution by default; a 10-line spec
-  with a verifiable stop condition is the brief floor, not a threshold. Fresh
-  workers take new parallel slices; fix rounds return to the worker and reviewer
+  adjudication, and the human. Delegate execution by default. A 10-line spec
+  with a verifiable stop condition is the brief floor, not a threshold.
+  Run slices in parallel only if they share no file and no open decision.
+  Keep coupled work with one worker, one step at a time. Aim for 3 to 5
+  active drivers. Join finished slices before opening new ones.
+  Fresh workers take independent slices. Fix rounds return to the worker and reviewer
   with the context. Judgment is never outsourced — the lead reads every gated
   diff personally.
 - **Brief the pain and the invariant, never an unruled mechanism.** Carry mechanisms

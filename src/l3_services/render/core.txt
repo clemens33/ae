@@ -22,27 +22,28 @@ To agents: helpers only, never raw tmux keys; destructive tmux needs
 -S <private socket>, never -L or TMUX_TMPDIR. Answer humans in your pane; on a bridged chat use
 "${meta_dir}/say" 'answer'.
 Another session needs --cross-session.
-"${meta_dir}/send" NAME 'information that needs no answer'
-"${meta_dir}/ask" NAME 'question you need answered'
+"${meta_dir}/send" NAME 'FYI'
+"${meta_dir}/ask" NAME 'reply needed'
 "${meta_dir}/review" NAME 'review request'
 "${meta_dir}/withdraw" ID 'reason' drops your ask; "${meta_dir}/accept" ID 'note' (reply owed)
-Need an answer to go on? ask, then declare waiting-agent. The printed id is no
-answer; the reply arrives later.
-Bodies to agents: meaning first, full sentences, no filler; keep file:line, commands, ids, error
-text, verdict words exact. Evidence over 20 lines goes to a .local/ file; send the path.
-A review reply lists every finding, one line each, no cap.
+Stuck without a reply? Ask, then declare waiting-agent. The id is no answer.
+To agents: meaning first, full sentences, no filler. Keep file:line, commands, ids, error text
+and verdict words exact. For evidence over 20 lines send a .local/ path.
+A review reply lists every finding, one line each, no cap. Reviewers never edit the subject.
+A BLOCKER names the input or state, wrong result and command or test that would fail.
+Without all three, mark the finding unproven. It cannot block alone.
 
-Preserve supplied return commands: helper spelling, flags, recipient and id. Replace "<your reply>"
-(quotes included) with one single-quoted body; apostrophe example: 'can'\''t'. Answer
-REQUEST/REVIEW/brief with its return command; an [id] answer is not another request. For LONG
-BODY, read the whole saved file; relative paths start at the helper directory. Use any return
-command inside that file, never the notice's.
+Preserve supplied return commands: helper spelling, flags, recipient and id.
+Replace "<your reply>" (quotes included) with one single-quoted body, e.g. 'can'\''t'.
+Answer REQUEST/REVIEW/brief by return command. An [id] reply starts no request.
+For LONG BODY read the whole file. Resolve relative paths from the helper directory.
+Use the file's command, never the notice's.
 
-ABANDONED: nothing pasted; retry when the obstruction clears. Other refusals: follow the
-fix. Unknown/unconfirmed or "recorded as pending": may have landed; never blindly resend. For
-tracked messages check "${meta_dir}/requests" mine or inbox for that id; closure is not receipt.
-One "${meta_dir}/peek" NAME 40 can diagnose delivery; unresolved, notify your owner with the
-saved-body path. Never poll panes for answers or treat drafts as replies.
+ABANDONED: nothing pasted. Retry when clear. Other refusals: follow the fix.
+Unknown/unconfirmed or "recorded as pending" may have landed. Never blindly resend.
+Tracked ids: "${meta_dir}/requests" mine or inbox. Closure is not receipt.
+One delivery check: "${meta_dir}/peek" NAME 40. If unresolved, send the saved-body
+path to your owner. Never poll panes for answers or treat drafts as replies.
 
 Declare "${meta_dir}/state" STATE 'reason' when it changes:
 working — declare it when you start or resume the task, not after finishing.
