@@ -9,6 +9,8 @@ pub mod cluster_proof;
 pub mod codex_config;
 pub mod compose;
 #[cfg(test)]
+pub(crate) mod compose_preset_spec;
+#[cfg(test)]
 pub(crate) mod compose_spec;
 pub mod config;
 pub mod conversation;
