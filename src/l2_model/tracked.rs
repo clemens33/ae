@@ -6312,7 +6312,7 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(
             String::from_utf8(err).expect("the pending notice is utf-8"),
-            "ae: ask ae-20260827T071112Z-00000001 recorded as pending; re-send only if peek shows the body still in the input box.\n"
+            "ae: ask ae-20260827T071112Z-00000001 recorded as pending; look at the pane first; re-send only if the text is not there.\n"
         );
 
         let event = std::fs::read_to_string(dir.join("events.jsonl")).expect("the event ledger");
@@ -7919,7 +7919,7 @@ mod tests {
         assert_eq!(
             err,
             format!(
-                "ae: ask {id} recorded as pending; re-send only if peek shows the body still in the input box.\n"
+                "ae: ask {id} recorded as pending; look at the pane first; re-send only if the text is not there.\n"
             )
         );
         let _ = std::fs::remove_dir_all(&dir);

@@ -1725,7 +1725,7 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(
             String::from_utf8(err).expect("the pending notice is utf-8"),
-            "ae: send to worker recorded as unconfirmed; re-send only if peek shows the body still in the input box.\n"
+            "ae: send to worker recorded as unconfirmed; look at the pane first; re-send only if the text is not there.\n"
         );
         let event = std::fs::read_to_string(dir.join("events.jsonl")).expect("the event ledger");
         assert!(event.contains("\"summary\":\"[unconfirmed] ⟦ae:msg from lead⟧ hello\""));

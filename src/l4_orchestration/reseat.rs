@@ -5926,7 +5926,7 @@ mod tests {
             super::never_landed(dir, &target, "moved", true, true),
             format!(
                 "Error: moved — a turn never landed: pane %7 waits on the prompt named above, \
-                 which only the human may answer.\n  answer it in pane %7, then {send}\n"
+                 which only the human may answer.\n  answer it in pane %7, then, if the seed is not there, {send}\n"
             )
         );
         assert_eq!(
