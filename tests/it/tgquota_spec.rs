@@ -232,6 +232,7 @@ mod tests {
             profiles: "p1, p2".to_owned(),
             account: None,
             only,
+            use_first: None,
             windows,
         }
     }

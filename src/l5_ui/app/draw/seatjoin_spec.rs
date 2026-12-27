@@ -51,6 +51,7 @@ fn mixed_body(tab: SettingsTab, seats: LiveSeats, kept: Option<&str>, width: u16
             profiles: "fablex".into(),
             account: None,
             only: None,
+            use_first: None,
             windows: vec![window],
         }]),
         quota_kept: kept.map(str::to_owned),

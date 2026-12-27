@@ -1183,6 +1183,7 @@ struct SettingsScope {
     policy: Policy,
     readings: Vec<SettingsReading>,
     statuses: Vec<Status>,
+    unknown_weekly: Vec<Row>,
     /// The newest observation stamp any absorbed row carried, for the
     /// provenance a status-only line shows.
     observed: Option<i64>,
@@ -1711,6 +1712,7 @@ impl Observation {
                     policy: Policy::default(),
                     readings: Vec::new(),
                     statuses: Vec::new(),
+                    unknown_weekly: Vec::new(),
                     observed: None,
                 };
                 scope.absorb(group, self.now);
@@ -1913,10 +1915,16 @@ impl SettingsScope {
                 row.status
             };
             self.statuses.push(status);
-            if !matches!(status, Status::Fresh | Status::Stale) {
-                continue;
-            }
-            let Some(reading) = Reading::of(group.policy.clone(), row.clone()) else {
+            let reading = match status {
+                Status::Fresh | Status::Stale => Reading::of(group.policy.clone(), row.clone()),
+                _ => None,
+            };
+            let Some(reading) = reading else {
+                if row.window_minutes == Some(advise::WEEKLY_MINUTES)
+                    && scoped_here(group.tool, row.qualifier.as_deref(), None)
+                {
+                    self.unknown_weekly.push(row.clone());
+                }
                 continue;
             };
             if let Some(existing) = self
@@ -1931,14 +1939,51 @@ impl SettingsScope {
         }
     }
 
+    /// The phone asks about expiring headroom alone. Profile advice also requires pace.
+    fn use_first(&self, name: &str, now: i64) -> Option<(i64, String)> {
+        // An expired rollout matters only until a newer reading replaces that window.
+        for row in &self.unknown_weekly {
+            let at = row.observed_at?;
+            self.readings.iter().find(|r| {
+                r.reading.observed_at() > at && settings_same_window(&r.reading.row, row)
+            })?;
+        }
+        let mut earliest = None;
+        let mut free = window::FULL;
+        for held in &self.readings {
+            let row = &held.reading.row;
+            if !scoped_here(self.group.tool, row.qualifier.as_deref(), None) {
+                continue;
+            }
+            let fresh = freshness(row.observed_at, row.resets_at, now) == Status::Fresh;
+            let used = derived(&self.policy, row)?.judged();
+            if fresh && used >= window::FULL {
+                return None;
+            }
+            if row.window_minutes != Some(advise::WEEKLY_MINUTES) {
+                continue;
+            }
+            let left = row.resets_at?.saturating_sub(now);
+            if !fresh
+                || self.policy.account.credits_relieve(row.observed_at)
+                || !advise::inside_use_it(used, left)
+            {
+                return None;
+            }
+            earliest = Some(left.min(earliest.unwrap_or(left)));
+            free = free.min(window::FULL - used);
+        }
+        let left = earliest?;
+        let (share, span) = (free.floor(), advise::span(left));
+        let line = format!("Use first: {name}, {share} % free, resets in {span}.");
+        Some((left, line))
+    }
+
     /// This scope as view facts: its windows in a
     /// stable bucket/qualifier/window order that no input order can change.
     fn viewed(&self, home: Option<&Path>, now: i64, pace: &pace::PaceTable) -> view::Scope {
-        let title = format!(
-            "{} · {}",
-            self.group.tool.as_str(),
-            settings_cell(&scope_identity(&self.group, home), SETTINGS_SCOPE_MAX)
-        );
+        let name = settings_cell(&scope_identity(&self.group, home), SETTINGS_SCOPE_MAX);
+        let title = format!("{} · {name}", self.group.tool.as_str());
         let profiles = self
             .group
             .profiles
@@ -1959,6 +2004,7 @@ impl SettingsScope {
                 profiles,
                 account,
                 only: Some(self.unusable_words(now)),
+                use_first: None,
                 windows: Vec::new(),
             };
         }
@@ -1987,6 +2033,7 @@ impl SettingsScope {
             profiles,
             account,
             only: note,
+            use_first: self.use_first(&name, now),
             windows,
         }
     }

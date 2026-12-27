@@ -85,6 +85,7 @@ fn bodies(live_seats: Option<LiveSeats>) -> SettingsBodies {
             profiles: "fablex".into(),
             account: None,
             only: None,
+            use_first: None,
             windows: vec![window()],
         }]),
         quota_kept: Some(KEPT.to_owned()),

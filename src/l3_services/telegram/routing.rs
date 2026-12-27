@@ -618,7 +618,16 @@ fn split_word(text: &str) -> (&str, &str) {
 /// owner, and the reply reserves space for a counted omission before each block.
 #[must_use]
 pub fn render_quota(scopes: &[crate::quota::view::Scope]) -> String {
-    let mut text = "Quota · cached only".to_owned();
+    let mut first: Vec<_> = scopes
+        .iter()
+        .filter_map(|scope| scope.use_first.as_ref())
+        .collect();
+    first.sort_by_key(|(left, _)| *left);
+    let mut text = String::new();
+    for (_, line) in first.into_iter().take(2) {
+        let _ = writeln!(text, "{}", crate::board::terminal_text(line));
+    }
+    text.push_str("Quota · cached only");
     for (index, scope) in scopes.iter().enumerate() {
         let mut block = QuotaBlock::default();
         block.push("\n\n");

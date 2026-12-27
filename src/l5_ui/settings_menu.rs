@@ -1693,6 +1693,7 @@ mod tests {
             profiles: String::new(),
             account: None,
             only: None,
+            use_first: None,
             windows: vec![calm, low],
         }];
         let menu = super::quota_dialog_menu(&scopes, &crate::theme::Palette::DARCULA, true, 90, 40)
@@ -1734,6 +1735,7 @@ mod tests {
             profiles: String::new(),
             account: None,
             only: None,
+            use_first: None,
             windows: vec![Window {
                 name: "Session 5h".to_owned(),
                 raw: Some("31%".to_owned()),
@@ -1763,6 +1765,7 @@ mod tests {
             profiles: String::new(),
             account: None,
             only: None,
+            use_first: None,
             windows: Vec::new(),
         }];
         let _ = super::quota_dialog_menu(&scopes, &crate::theme::Palette::DARCULA, true, 90, 40);

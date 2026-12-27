@@ -104,6 +104,8 @@ pub struct Scope {
     /// Set when the scope has no usable window: the words that say why. Beside windows
     /// it is a note on them, such as an agy answer kept past a refresh that had none.
     pub only: Option<String>,
+    /// Seconds to the earliest weekly reset and the phone line, in that order.
+    pub use_first: Option<(i64, String)>,
     pub windows: Vec<Window>,
 }
 
@@ -135,6 +137,7 @@ pub fn unavailable() -> Vec<Scope> {
         profiles: String::new(),
         account: None,
         only: None,
+        use_first: None,
         windows: Vec::new(),
     }]
 }

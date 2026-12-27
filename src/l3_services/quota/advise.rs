@@ -25,7 +25,7 @@ use crate::tool::ToolKind;
 const HOUR: i64 = 3_600;
 
 /// A weekly window is exactly this long; a longer or shorter one parks nothing.
-const WEEKLY_MINUTES: u32 = 10_080;
+pub(super) const WEEKLY_MINUTES: u32 = 10_080;
 
 /// No new work on a weekly at this judged percentage (2026-11-04).
 const PARK: f64 = 95.0;
@@ -39,6 +39,11 @@ const NEAR_RESET_SECS: i64 = 12 * HOUR;
 /// What is left of a weekly is used up this long before its reset, a judged percentage at most
 /// this and at most this far from the reset (2026-10-19, 2026-11-17).
 const USE_IT: [(f64, i64); 2] = [(50.0, 36 * HOUR), (70.0, 12 * HOUR)];
+
+pub(super) fn inside_use_it(used: f64, left: i64) -> bool {
+    let fits = |(most, within)| used <= most && left <= within;
+    USE_IT.into_iter().any(fits)
+}
 
 /// The final stretch of a parked weekly that `--burn` may spend (2026-11-07, 2026-11-08).
 const BURN_SECS: i64 = 2 * HOUR;
@@ -678,11 +683,7 @@ impl<'a> Case<'a> {
 
     fn use_it(&self, weekly: &[&Judged<'_>]) -> Option<String> {
         let spare = |held: &&Judged<'_>| {
-            let left = held.left(self.now);
-            held.fresh()
-                && USE_IT
-                    .iter()
-                    .any(|(most, within)| held.window.judged <= *most && left <= *within)
+            held.fresh() && inside_use_it(held.window.judged, held.left(self.now))
         };
         if weekly.is_empty() || !weekly.iter().all(spare) {
             return None;
@@ -955,7 +956,7 @@ fn percent(value: f64) -> String {
 }
 
 /// A span without an empty minutes part: `3h`, `7h06m`, `1d 19h`.
-fn span(seconds: i64) -> String {
+pub(super) fn span(seconds: i64) -> String {
     let label = super::span_label(seconds);
     label
         .strip_suffix("00m")

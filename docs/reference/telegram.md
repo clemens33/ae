@@ -121,6 +121,16 @@ The bridge asks each question in **one session's shared chat** — admitted, cap
 
 `/quota` answers from locally held evidence, with effective usage, each window's reset and observation age, and stale or limit notes. It never refreshes vendor quota or calls a model. agy says `not checked`: asking it runs the agy CLI, which this view never does. Long replies end with the number of scopes not shown in full.
 
+`/quota` names up to two accounts with weekly quota to use first, earliest reset first.
+For example, `Use first: claude-p, 78 % free, resets in 6h03m.`
+The newest reading of each weekly limit for the account must be at most 15 minutes old.
+It must show at most 50 % effective use with at most 36 hours left, or 70 % with at most 12 hours left.
+If the latest reading of the second Codex weekly limit (`codex_bengalfox`) is older than 15 minutes, ae omits that account from the suggestions.
+Weekly limits that name a subscription tier (Grok, Muse) count. Limits for a specific model do not count.
+The line shows the smallest free share and the earliest reset.
+A spend cap, an exhausted account window or credits covering the weekly limit suppress the line.
+The suggestion only changes the reply.
+
 **Replay safety.** The daemon advances its `getUpdates` offset (persisted in `~/.ae/telegram/tg_offset`) only *after* an update is durably handled. Each ask's request id is derived from its Telegram update, so an update replayed after a crash finds its recorded ask and is not asked again. An authorized target that stays undeliverable gets a bounded give-up: after a bounded number of retries the daemon sends the text back to the chat, names the last refusal the delivery gave and [the recovery command](#restarting-the-orchestrator) and, *only once Telegram accepts that notice*, advances — so one dead pane can't stall the queue, and nothing is dropped without a delivered notice. The refusal of an unavailable orchestrator default is held the same way: it is sent confirmed, and the offset advances only once Telegram accepted it. Delivery is at least once, never exactly once; the windows that can repeat one message are listed in [the chat's Telegram section](../chat.md#telegram).
 
 ## Talking to the orchestrator

@@ -3208,6 +3208,7 @@ fn quota_scope(title: &str) -> crate::quota::view::Scope {
         profiles: String::new(),
         account: None,
         only: None,
+        use_first: None,
         windows: Vec::new(),
     }
 }
@@ -6348,6 +6349,7 @@ fn quotacache_scope(title: &str) -> crate::quota::view::Scope {
         profiles: "a".to_owned(),
         account: None,
         only: None,
+        use_first: None,
         windows: vec![crate::quota::view::Window {
             name: "w5h".to_owned(),
             raw: Some("31%".to_owned()),

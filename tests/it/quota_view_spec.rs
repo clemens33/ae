@@ -26,6 +26,7 @@ fn scope(title: &str, windows: Vec<Window>) -> Scope {
         profiles: String::new(),
         account: None,
         only: None,
+        use_first: None,
         windows,
     }
 }
@@ -280,6 +281,7 @@ fn no_reading_wraps_and_unavailable_is_one_head() {
             profiles: String::new(),
             account: None,
             only: None,
+            use_first: None,
             windows: Vec::new(),
         }]
     );
