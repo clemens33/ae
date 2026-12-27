@@ -302,6 +302,7 @@ mod shorthelper;
 )]
 mod sidecompact_spec;
 mod spawn;
+mod staleack_spec;
 mod stalebrief_spec;
 mod staleheadroom_spec;
 mod stats_store_s1_spec;
