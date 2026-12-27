@@ -142,6 +142,18 @@ impl World {
         std::fs::write(dir.join("meta"), meta).expect("a session meta");
     }
 
+    /// Leave the alias `old` of `session`, as a live rename does (`create_alias` in
+    /// `lifecycle/aliases.rs`): a symlink beside the directory, with the whole path
+    /// under an absolute state root and the bare name under a relative one.
+    fn alias(&self, old: &str, session: &str, whole: bool) {
+        let target = if whole {
+            self.dir(session)
+        } else {
+            PathBuf::from(session)
+        };
+        std::os::unix::fs::symlink(target, self.dir(old)).expect("the alias of a rename");
+    }
+
     fn append(&self, session: &str, row: &str) {
         let path = self.dir(session).join("meta");
         let meta = std::fs::read_to_string(&path).expect("meta");
@@ -923,4 +935,132 @@ fn a_codex_handshake_is_refused_and_names_the_holder() {
     let (code, said) = register(ID);
     assert_eq!(code, Some(0), "{said}");
     assert_eq!(world.id("mine", "main"), ID);
+}
+
+// ---------------------------------------------------------------------------
+// a renamed session, whose old directory name stays as an alias
+// ---------------------------------------------------------------------------
+
+/// One directory with two names holds one seat, so that seat is no other holder.
+#[test]
+fn a_seat_of_a_renamed_session_resumes_its_own_conversation_under_both_paths() {
+    for tool in ["codex", "claude", "opencode"] {
+        for whole in [true, false] {
+            for path in ["fresh", "old"] {
+                let id = id_of(tool);
+                let why = format!("{tool}, whole target {whole}, started through {path}");
+                let world = World::new(&format!("ren-{tool}-{whole}-{path}"));
+                world.session("fresh", &[("main", "lead", tool, id)]);
+                world.alias("old", "fresh", whole);
+                world.plant(tool, id, "tok-any");
+
+                world.run(path, "main");
+
+                assert_kept(&world, path, "main", tool, id, &why);
+                assert_eq!(world.prior("fresh", "main"), "", "{why}: no predecessor");
+                let choices = world.choices("fresh");
+                assert!(
+                    choices.len() == 1 && !choices[0].0.starts_with("conversation-lost"),
+                    "{why}: {choices:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A resumed Codex seat registers the id that its own row already has.
+#[test]
+fn a_seat_of_a_renamed_session_records_its_own_conversation_under_both_paths() {
+    for path in ["fresh", "old"] {
+        let world = World::new(&format!("rencap-{path}"));
+        world.session(
+            "fresh",
+            &[
+                ("main", "lead", "codex", PENDING),
+                ("worker.0", "peer", "gemini", PENDING),
+            ],
+        );
+        world.alias("old", "fresh", true);
+        world.plant("codex", ID, &token("fresh", "main"));
+        world.plant("gemini", GEM, &token("fresh", "worker.0"));
+        let rendered = ae()
+            .env("AE_HOME", &world.root)
+            .arg(ae::cli::SHIMS_RENDER)
+            .arg(world.dir("fresh"))
+            .output()
+            .expect("the helpers of the session");
+        assert!(rendered.status.success(), "SETUP: {rendered:?}");
+
+        for look in ["first", "second"] {
+            let mut command = helper(&world.dir(path).join("_register-sid"));
+            world.private(&mut command);
+            let child = command.args(["main", ID]).spawn().expect("the handshake");
+            let (code, said) = ended(child);
+            assert_eq!(code, Some(0), "{path}, {look} handshake: {said}");
+            assert_eq!(world.id("fresh", "main"), ID, "{path}, {look}");
+
+            world.captured(path, "worker.0");
+            assert_eq!(world.id("fresh", "worker.0"), GEM, "{path}, {look}");
+        }
+        let refused = world
+            .events("fresh")
+            .iter()
+            .any(|event| event.action == "capture-refused");
+        assert!(!refused, "{path}: no capture is refused");
+    }
+}
+
+/// An alias hides no real holder. The notice has the name of its session now,
+/// because ae takes no command for the old one.
+#[test]
+fn another_holder_still_counts_when_the_sessions_have_aliases() {
+    for path in ["fresh", "old"] {
+        let world = World::new(&format!("renheld-{path}"));
+        world.session("fresh", &[("main", "lead", "codex", ID)]);
+        world.session("peer", &[("spawned.3", "holder", "codex", ID)]);
+        world.alias("old", "fresh", true);
+        world.alias("a-was", "peer", true);
+        world.alias("z-was", "peer", true);
+        world.plant("codex", ID, "tok-any");
+        let holder = world.meta("peer");
+
+        let said = world.run(path, "main");
+
+        assert_yielded(&world, path, "main", "codex", ID, path);
+        assert!(said.contains("peer/holder"), "{path}: {said}");
+        assert!(!said.contains("-was/holder"), "{path}: {said}");
+        assert_eq!(world.meta("peer"), holder, "{path}: the holder");
+    }
+}
+
+/// The same for a capture: the old path of its own session skips no check.
+#[test]
+fn a_capture_under_both_paths_is_refused_by_a_holder_behind_aliases() {
+    for path in ["fresh", "old"] {
+        let world = World::new(&format!("rencapheld-{path}"));
+        world.session("fresh", &[("main", "lead", "gemini", PENDING)]);
+        world.session("peer", &[("spawned.3", "holder", "gemini", GEM)]);
+        world.alias("old", "fresh", true);
+        world.alias("a-was", "peer", true);
+        world.alias("z-was", "peer", true);
+        world.plant("gemini", GEM, &token("fresh", "main"));
+
+        world.captured(path, "main");
+
+        assert_eq!(world.id("fresh", "main"), PENDING, "{path}");
+        assert_eq!(world.id("peer", "spawned.3"), GEM, "{path}: the holder");
+        let refused: Vec<String> = world
+            .events("fresh")
+            .into_iter()
+            .filter(|event| event.action == "capture-refused")
+            .map(|event| event.summary.unwrap_or_default())
+            .collect();
+        assert_eq!(refused.len(), 1, "{path}: one row: {refused:?}");
+        assert!(
+            refused[0].contains("peer/holder")
+                && refused[0].contains(GEM)
+                && !refused[0].contains("-was/holder"),
+            "{path}: {refused:?}"
+        );
+    }
 }
