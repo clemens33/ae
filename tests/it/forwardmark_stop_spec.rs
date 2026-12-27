@@ -61,6 +61,19 @@ fn assert_forward_refused(verb: &str, update: i64) {
     );
     succeeds(&run(&rig, caller, &bound(verb, &id, &comment)));
     assert!(!live(&rig, TARGET), "the owner's own comment approves");
+    match verb {
+        "end" => {
+            let meta = rig.home.join("archive").join(&id).join("meta");
+            let kept = fs::read_to_string(&meta).unwrap_or_else(|why| panic!("history: {why}"));
+            let source = format!("source_session_id={id}");
+            assert!(kept.lines().any(|row| row == source), "{kept}");
+        }
+        "rename" => {
+            assert!(live(&rig, RENAMED));
+            assert_eq!(uuid(&rig, RENAMED), id);
+        }
+        _ => assert_eq!(uuid(&rig, TARGET), id),
+    }
 }
 
 #[test]
