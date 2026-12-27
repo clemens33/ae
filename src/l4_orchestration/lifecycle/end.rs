@@ -2996,7 +2996,7 @@ fn cleanup(
     } else {
         writeln!(
             out,
-            "  kept agent conversation files (claude/codex/agy token history; purge: ae end --purge-history)"
+            "  kept agent conversation files in the agents' own stores"
         )?;
     }
 

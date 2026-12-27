@@ -477,7 +477,7 @@ fn boundary(
     epipe_ok(writeln!(err, "Recovery: {recovery}"))?;
     writeln!(
         err,
-        "kept agent conversation files (claude/codex/agy token history; purge: ae end --purge-history)"
+        "kept agent conversation files in the agents' own stores"
     )?;
     writeln!(
         err,
@@ -606,7 +606,7 @@ fn parse(tail: &[String]) -> Result<Args, String> {
         match word {
             "--purge-history" => {
                 return Err(
-                    "Error: --purge-history contradicts reboot, which exists to keep the archive.\n  To end a session and delete its archive: ae end --purge-history <name>"
+                    "Error: --purge-history contradicts reboot, which exists to keep the archive."
                         .to_owned(),
                 );
             }
