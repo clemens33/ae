@@ -2011,13 +2011,13 @@ mod tests {
         load_settings, parse_id_list, store_cursor, truncate_chars,
     };
     use std::collections::VecDeque;
-    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use std::io::{BufRead as _, BufReader, ErrorKind, Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     mod desk_telegram_spec;
     mod orch_s1a_spec;
@@ -2102,6 +2102,22 @@ mod tests {
         stop: Arc<AtomicBool>,
     }
 
+    /// What a [`Fake`] says about its calls: ports, times and io errors, never
+    /// a path or a body. The test runner captures these lines and shows them
+    /// only for a test that fails.
+    #[derive(Clone, Copy)]
+    struct Notes {
+        port: u16,
+        began: Instant,
+    }
+
+    impl Notes {
+        fn say(self, what: std::fmt::Arguments<'_>) {
+            let after = self.began.elapsed().as_millis();
+            eprintln!("fake telegram on port {}, {after} ms: {what}", self.port);
+        }
+    }
+
     impl Fake {
         /// Start a server that answers with `replies` in order, repeating the
         /// last one once the script runs out.
@@ -2114,6 +2130,11 @@ mod tests {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
             listener.set_nonblocking(true).unwrap();
+            let notes = Notes {
+                port,
+                began: Instant::now(),
+            };
+            notes.say(format_args!("listens"));
             let seen = Arc::new(Mutex::new(Vec::new()));
             let queue = Arc::new(Mutex::new(VecDeque::from(replies)));
             let stop = Arc::new(AtomicBool::new(false));
@@ -2126,7 +2147,9 @@ mod tests {
             std::thread::spawn(move || {
                 while !stop.load(Ordering::Relaxed) {
                     match listener.accept() {
-                        Ok((stream, _)) => {
+                        Ok((stream, peer)) => {
+                            let from = peer.port();
+                            notes.say(format_args!("call from port {from}"));
                             // BSD/macOS hands back an accepted socket that has
                             // INHERITED the listener's O_NONBLOCK; Linux does
                             // not.
@@ -2138,13 +2161,23 @@ mod tests {
                             let queue = Arc::clone(&queue);
                             let watch = watch.clone();
                             std::thread::spawn(move || {
-                                serve(stream, &seen, &queue, watch.as_deref());
+                                serve(stream, notes, from, &seen, &queue, watch.as_deref());
                             });
                         }
-                        Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => {
+                        Err(why) if why.kind() == ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(2));
                         }
-                        Err(_) => break,
+                        Err(why) => {
+                            notes.say(format_args!("accept failed: {why}"));
+                            // An aborted connection or a signal costs one call,
+                            // never the server.
+                            if !matches!(
+                                why.kind(),
+                                ErrorKind::ConnectionAborted | ErrorKind::Interrupted
+                            ) {
+                                break;
+                            }
+                        }
                     }
                 }
             });
@@ -2185,13 +2218,17 @@ mod tests {
 
     fn serve(
         mut stream: TcpStream,
+        notes: Notes,
+        from: u16,
         seen: &Mutex<Vec<Seen>>,
         replies: &Mutex<VecDeque<Reply>>,
         watch: Option<&Path>,
     ) {
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut request_line = String::new();
-        if reader.read_line(&mut request_line).is_err() || request_line.is_empty() {
+        let read = reader.read_line(&mut request_line);
+        if read.is_err() || request_line.is_empty() {
+            notes.say(format_args!("no request line from port {from}: {read:?}"));
             return;
         }
         let mut parts = request_line.split_whitespace();
@@ -2202,7 +2239,8 @@ mod tests {
         let mut content_type = None;
         loop {
             let mut header = String::new();
-            if reader.read_line(&mut header).is_err() {
+            if let Err(why) = reader.read_line(&mut header) {
+                notes.say(format_args!("lost port {from} in its headers: {why}"));
                 return;
             }
             let header = header.trim_end().to_owned();
@@ -2220,7 +2258,8 @@ mod tests {
             }
         }
         let mut body = vec![0_u8; length];
-        if reader.read_exact(&mut body).is_err() {
+        if let Err(why) = reader.read_exact(&mut body) {
+            notes.say(format_args!("lost port {from} in its body: {why}"));
             return;
         }
         let body = String::from_utf8_lossy(&body).into_owned();
