@@ -3191,10 +3191,12 @@ die "forward real tmux: $!";
 "#;
 
     /// An unconfirmed claude continuation whose next recovery meets the folder
-    /// trust in `mode`; one watchdog cycle has run against it.
+    /// trust in `mode`; `cycles` watchdog cycles have run against it, and it is
+    /// answered before `check`.
     fn enterrest_recovery(
         channel: &str,
         mode: &str,
+        cycles: u64,
         check: impl FnOnce(&Fixture, &mut Stepper, &str),
     ) {
         const QUESTION: &str =
@@ -3228,7 +3230,7 @@ die "forward real tmux: $!";
             chatlag_unconfirmed_continuation_at(&fixture, "claude", "❯\u{a0}", start);
         let armed = rig.root.join("question-armed");
         fs::write(&armed, []).expect("the question is up");
-        steps.step();
+        steps.steps(cycles);
         fs::remove_file(&armed).expect("the question is answered");
         assert!(
             fs::read_to_string(rig.root.join("question-served"))
@@ -3247,12 +3249,18 @@ die "forward real tmux: $!";
             .count()
     }
 
-    /// A question is a hold like a dictation: before the row it spends nothing,
-    /// and the next cycle submits.
+    /// A question is a hold like a dictation: before the row it spends nothing
+    /// for as long as it stands, and the cycle after the answer submits. A
+    /// later cycle meets it already at the payload proof. The recovery writes no
+    /// notice of its own; the watchdog's prompt alert names the question.
     #[test]
     fn enterrest_a_question_before_the_recovery_row_only_delays_the_one_enter() {
-        enterrest_recovery("es-rec-before", "before", |fixture, steps, body| {
+        enterrest_recovery("es-rec-before", "before", 3, |fixture, steps, body| {
             let rig = &fixture.rig;
+            let looks =
+                fs::read_to_string(rig.root.join("question-served")).expect("the recovery's looks");
+            assert!(looks.lines().count() >= 3, "setup: every cycle looked");
+            assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
             assert!(chatlag_enters(rig).is_empty(), "no Enter into the question");
             assert_eq!(
                 recovery_rows(rig),
@@ -3273,7 +3281,7 @@ die "forward real tmux: $!";
     /// Control: after the row the attempt is spent, and no key goes out.
     #[test]
     fn enterrest_a_question_after_the_recovery_row_gets_no_enter() {
-        enterrest_recovery("es-rec-after", "after", |fixture, steps, _| {
+        enterrest_recovery("es-rec-after", "after", 1, |fixture, steps, _| {
             let rig = &fixture.rig;
             steps.steps(2);
             assert!(chatlag_enters(rig).is_empty(), "no Enter into the question");
@@ -3286,7 +3294,7 @@ die "forward real tmux: $!";
     /// Control: the same question quoted above the composer stops nothing.
     #[test]
     fn enterrest_a_question_quoted_above_the_continuation_still_gets_its_enter() {
-        enterrest_recovery("es-rec-quoted", "quoted", |fixture, _, body| {
+        enterrest_recovery("es-rec-quoted", "quoted", 1, |fixture, _, body| {
             assert_eq!(fixture.receipt(), body, "submit the existing exact payload");
             assert_eq!(chatlag_enters(&fixture.rig), "enter\n");
         });

@@ -283,6 +283,10 @@ fn a_codex_screen_ae_cannot_read_at_the_compact_paste_gets_no_enter() {
         "no Enter on an unread screen: {trace:?} {result}"
     );
     assert_eq!(typed, "", "no Enter on an unread screen: {result}");
+    assert!(
+        !result.contains("Submitted") && !result.contains("Unknown"),
+        "not a verdict that reads as dispatched: {result}"
+    );
 }
 
 /// The codex gate reads no screen of its own, so the Enter's one read is new.

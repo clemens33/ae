@@ -127,8 +127,8 @@ fn seed_arms<'a>(
     ]
 }
 
-/// The bytes the successor received after the seed's paste, read behind a fixed
-/// sentinel so a late Enter is not missed.
+/// The bytes the successor received after the seed's one paste, read behind a
+/// fixed sentinel so a late Enter is not missed.
 fn after_paste(rig: &Rig, pane: &str) -> String {
     let sentinel = "es-sentinel";
     assert!(rig.tmux(&["send-keys", "-t", pane, "-l", sentinel]).0);
@@ -137,8 +137,13 @@ fn after_paste(rig: &Rig, pane: &str) -> String {
         let wire = std::fs::read(rig.scratch.join("es.received")).expect("setup: receipt");
         let wire = String::from_utf8_lossy(&wire).into_owned();
         if let Some(seen) = wire.strip_suffix(sentinel) {
+            assert_eq!(
+                seen.matches(PASTE_END).count(),
+                1,
+                "one seed paste: {seen:?}"
+            );
             let (_, after) = seen
-                .rsplit_once(PASTE_END)
+                .split_once(PASTE_END)
                 .unwrap_or_else(|| panic!("setup: the seed was pasted: {seen:?}"));
             return after.to_owned();
         }

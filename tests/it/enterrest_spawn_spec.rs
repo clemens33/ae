@@ -106,20 +106,11 @@ fn no_retry_record(rig: &Rig) {
     );
 }
 
-#[test]
-fn a_folder_trust_drawn_before_the_linger_enter_gets_none() {
+/// The held Enter is told, the brief's body is kept and named, and no record
+/// retries it.
+fn assert_told_held(rig: &Rig, stderr: &str) {
     assert!(
-        ae::watchdog::human_prompt_class(TRUST, "claude").is_some(),
-        "setup: the detector names this question"
-    );
-    let (rig, _, stderr, trace) = spawned("es-linger", "paint", TRUST, PROOF);
-    assert!(
-        trace.iter().any(|line| line == "painted"),
-        "setup: the question drew: {trace:?}"
-    );
-    assert_eq!(enters(&trace), 1, "no linger Enter: {trace:?} {stderr}");
-    assert!(
-        shim::says_unsubmitted(&stderr) || stderr.to_lowercase().contains("unconfirmed"),
+        shim::says_unsubmitted(stderr) || stderr.to_lowercase().contains("unconfirmed"),
         "the held Enter is told: {stderr}"
     );
     let path = stderr
@@ -134,7 +125,22 @@ fn a_folder_trust_drawn_before_the_linger_enter_gets_none() {
             .contains(BRIEF),
         "{stderr}"
     );
-    no_retry_record(&rig);
+    no_retry_record(rig);
+}
+
+#[test]
+fn a_folder_trust_drawn_before_the_linger_enter_gets_none() {
+    assert!(
+        ae::watchdog::human_prompt_class(TRUST, "claude").is_some(),
+        "setup: the detector names this question"
+    );
+    let (rig, _, stderr, trace) = spawned("es-linger", "paint", TRUST, PROOF);
+    assert!(
+        trace.iter().any(|line| line == "painted"),
+        "setup: the question drew: {trace:?}"
+    );
+    assert_eq!(enters(&trace), 1, "no linger Enter: {trace:?} {stderr}");
+    assert_told_held(&rig, &stderr);
 }
 
 /// Control: on a clear box that still holds the brief the linger Enter goes out,
@@ -184,13 +190,14 @@ fn a_question_quoted_above_a_lingering_brief_still_gets_its_enter() {
     assert_eq!(enters(&trace), 2, "the linger Enter: {trace:?} {stderr}");
 }
 
-/// Control: a screen the linger cannot read gets no Enter.
+/// A screen the linger cannot read gets no Enter, and ae says so.
 #[test]
-fn a_screen_the_linger_cannot_read_gets_no_enter() {
-    let (_rig, _, stderr, trace) = spawned("es-lblind", "blind", "", "");
+fn a_screen_the_linger_cannot_read_gets_no_enter_and_is_told() {
+    let (rig, _, stderr, trace) = spawned("es-lblind", "blind", "", "");
     assert!(
         trace.iter().any(|line| line == "blind"),
         "setup: the linger read: {trace:?}"
     );
     assert_eq!(enters(&trace), 1, "no linger Enter: {trace:?} {stderr}");
+    assert_told_held(&rig, &stderr);
 }
