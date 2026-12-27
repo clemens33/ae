@@ -322,10 +322,17 @@ struct BashRecipe {
 
 fn command_locales_ok(line: &str) -> bool {
     line.match_indices("LC_ALL=").all(|(prefix, _)| {
-        let before = line[..prefix]
-            .rsplit(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '-' | '_' | '.' | '/'))
-            .find(|word| !word.is_empty());
-        matches!(before, Some("env" | "local"))
+        let before = &line[..prefix];
+        if !before.ends_with(char::is_whitespace) {
+            return false;
+        }
+        // A delimiter can start the command, but only whitespace can
+        // separate env or local from its locale assignment.
+        let command = before
+            .split_whitespace()
+            .next_back()
+            .and_then(|token| token.rsplit(['(', '`', ';', '|', '&']).next());
+        matches!(command, Some("env" | "local"))
     })
 }
 
@@ -340,6 +347,13 @@ fn the_justfile_passes_command_locales_through_env() {
         r#""$(LC_ALL=C"#,
         "| LC_ALL=C tr",
         "my-env LC_ALL=C",
+        "env | LC_ALL=C sort",
+        "env; LC_ALL=C df",
+        "mode=env LC_ALL=C df",
+        "local; LC_ALL=C df",
+        "envLC_ALL=C",
+        r#"x="$(env)" LC_ALL=C df"#,
+        r#""$env" LC_ALL=C df"#,
     ] {
         assert!(!command_locales_ok(bare), "accepted {bare}");
     }
