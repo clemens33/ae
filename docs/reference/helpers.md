@@ -351,8 +351,11 @@ line quoting a core path:
 - `watchdog` — the stale-agent watchdog daemon (`loop` is its deprecated alias).
 - `events-tail` — the live event-log view.
 
-One more is never typed by a human: `_register-sid`, which codex is told to run as its
-first action because it has no launch-time session-id flag.
+One more is never typed by a human: `_register-sid`, which codex is told to run once per
+conversation, as its first action, because it has no launch-time session-id flag. Codex puts
+this launch text back after every compaction, but its summary names no record of what it cut.
+So the same text also gives the path of the seat's own rollout file, a bounded search of it,
+and the rule to search there before it answers about earlier work.
 
 `ae doctor --refresh` re-links all of them. It replaces on-disk links only: a running
 watchdog keeps the process it already is until it is stopped and started.
