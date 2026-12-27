@@ -76,8 +76,8 @@ fn compacted(rig: &Rig, envs: &[(String, String)]) -> (super::super::cli::OwnedC
 
 /// The compact was stopped before its Enter: the only Enter the seat received is
 /// the checkpoint ask's, the run says `not dispatched` and fails, and no record
-/// books a dispatch.
-fn assert_not_started(rig: &Rig, child: super::super::cli::OwnedChild, record: &str) {
+/// books a dispatch. Answers what the run printed.
+fn assert_not_started(rig: &Rig, child: super::super::cli::OwnedChild, record: &str) -> String {
     let trace = shim::trace(&rig.scratch);
     assert!(
         !trace.iter().any(|line| line == "enter"),
@@ -94,6 +94,7 @@ fn assert_not_started(rig: &Rig, child: super::super::cli::OwnedChild, record: &
     );
     assert_eq!(code, Some(1), "{stdout}");
     assert_eq!(rig.enter_count(), 1, "the checkpoint ask's Enter only");
+    stdout
 }
 
 #[test]
@@ -107,7 +108,17 @@ fn a_claude_folder_trust_drawn_at_the_compact_paste_gets_no_enter() {
         trace.iter().any(|line| line == "painted"),
         "setup: the question drew: {trace:?}"
     );
-    assert_not_started(&rig, child, &record);
+    let stdout = assert_not_started(&rig, child, &record);
+    // The next step: the pane holds a question, so it is looked at before any
+    // key, and nothing tells the reader to press one.
+    let said = stdout.to_lowercase();
+    assert!(
+        (said.contains("look at") || said.contains("check"))
+            && said.contains("pane")
+            && said.contains("first"),
+        "look at the pane first: {stdout}"
+    );
+    assert!(!said.contains("press enter"), "{stdout}");
 }
 
 #[test]
@@ -388,5 +399,28 @@ fn a_codex_compact_reads_the_screen_once_ahead_of_its_enter() {
         shim::reads_before_each_enter(&trace),
         [1],
         "one read ahead of the Enter: {trace:?}"
+    );
+}
+
+/// A delivery that proves its payload reads the screen to see it drawn and once
+/// more for the Enter. That second frame is the prompt check's too.
+#[test]
+fn a_proved_codex_delivery_reads_no_further_screen_for_its_first_enter() {
+    const TEXT: &str = "enterrest proved turn";
+    let rig = Rig::with_mode("es-cxproved", "codex", 0, "chipfold");
+    let envs = shim::envs(&rig.scratch, &[("ES_MARK", TEXT), ("ES_SHOWN", TEXT)]);
+    let mut vars = vec![("_AE_EVENT_ACTION", "sweep-nudge")];
+    vars.extend(
+        envs.iter()
+            .map(|(key, value)| (key.as_str(), value.as_str())),
+    );
+    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", TEXT], &vars);
+
+    assert_eq!(code, Some(0), "{stderr}");
+    let trace = shim::trace(&rig.scratch);
+    assert_eq!(
+        shim::reads_before_each_enter(&trace),
+        [2],
+        "the proof's read and the one before the Enter: {trace:?} {stderr}"
     );
 }
