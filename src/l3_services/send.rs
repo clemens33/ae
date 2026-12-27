@@ -502,6 +502,9 @@ pub(crate) fn run_with_seat(
         Ok(resolved) => resolved,
         Err(why) => {
             writeln!(err, "{}", why.message())?;
+            if action == ACTION {
+                writeln!(err, "{}", tracked::NOT_PASTED)?;
+            }
             return Ok(EXIT_FAILED);
         }
     };
@@ -573,7 +576,12 @@ pub(crate) fn run_with_seat(
         target: &resolved.session,
     });
     let outcome = tracked::Receipt::of(&delivery, false).word();
-    let code = record_send_delivery(dir, &event, delivery, env, cross, err)?;
+    let check = format!("peek {} 40", crate::words::shell_quote(&parsed.target));
+    let told = (action == ACTION).then_some((own_session, check.as_str()));
+    let what = format!("to {target_name}");
+    let record =
+        |delivery, err: &mut Vec<u8>| record_send_delivery(dir, &event, delivery, env, cross, err);
+    let code = tracked::record_told(told, (&action, &what), delivery, record, err)?;
     if code == 0 {
         receipt_line(out, &action, &target_name, Some(&resolved.pane), outcome);
     }
@@ -812,6 +820,7 @@ fn pre_paste_reason(failure: &deliver::Failure) -> Option<&'static str> {
         deliver::Failure::Refused { .. }
         | deliver::Failure::Abandoned { .. }
         | deliver::Failure::Paste { .. }
+        | deliver::Failure::Unstaged { .. }
         | deliver::Failure::Unproved { .. }
         | deliver::Failure::Unconfirmed { .. }
         | deliver::Failure::Gone { .. }

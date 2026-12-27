@@ -278,6 +278,7 @@ const fn input_possible(failure: &deliver::Failure) -> bool {
         deliver::Failure::Unconfirmed { notice: false, .. }
             | deliver::Failure::Unproved { .. }
             | deliver::Failure::Paste { .. }
+            | deliver::Failure::Unstaged { .. }
             | deliver::Failure::Steered { .. }
             | deliver::Failure::Refused {
                 stage: deliver::Stage::Pasted | deliver::Stage::Entered,

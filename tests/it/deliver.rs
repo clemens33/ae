@@ -960,6 +960,15 @@ fn a_multi_line_body_reaches_a_modelled_tui_byte_for_byte() {
     );
 }
 
+/// The one stderr line of a `send` to an unmodelled `tui`: recorded, and one
+/// command checks it.
+fn submit_unknown(rig: &Rig) -> String {
+    format!(
+        "ae: send to tui recorded, its submit unknown. It may have landed. ae will not retry it. Do not resend. Check: ae '@{}' peek 'tui' 40\n",
+        rig.session
+    )
+}
+
 /// An unmodelled TUI can swallow Enter. ae must not call that a verified
 /// delivery, but it also must not turn every unmodelled helper send into a
 /// failure: the paste and one Enter are a successful, explicit caveat.
@@ -968,7 +977,7 @@ fn an_unmodelled_unsent_message_is_reported_as_unverifiable_not_delivered() {
     let rig = Rig::with_mode("unmodelled-unsent", "gemini", 0, "swallow");
     let (code, stdout, stderr) = rig.run_said(ae::cli::SEND, &["tui", "did not submit"], &[]);
 
-    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert_eq!((code, stderr), (Some(0), submit_unknown(&rig)));
     assert_eq!(
         stdout,
         format!("send to tui (pane {}): outcome: uncertain\n", rig.pane)
@@ -1172,7 +1181,7 @@ fn the_error_hint_words_typed_into_the_box_still_abandon_the_send() {
         assert_eq!(code, Some(1), "{tag}: {stderr}");
         assert_eq!(
             stderr,
-            "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n",
+            "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n",
             "{tag}"
         );
         assert!(rig.wire().is_empty(), "{tag}: nothing reached the pane");
@@ -1213,7 +1222,7 @@ fn a_queued_affordance_with_a_draft_beside_it_still_defers_and_abandons() {
     // 27 affordance cells plus "plusmore": the whole box is the evidence.
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 35 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 35 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
     );
     assert!(
         rig.submitted().is_empty(),
@@ -1256,7 +1265,7 @@ fn the_queued_phrase_in_a_codex_box_is_still_a_draft() {
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
     );
     assert!(
         !rig.submitted().contains("overwrite me"),
@@ -1296,7 +1305,7 @@ fn the_queued_phrase_typed_into_a_claude_box_is_a_draft() {
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
     );
     assert!(
         !rig.submitted().contains("overwrite me"),
@@ -1354,7 +1363,7 @@ fn an_unmodelled_submission_lands_with_a_success_caveat_not_a_failure() {
     let rig = Rig::new("unmodelled-landed", "gemini", 0);
     let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "landed anyway"], &[]);
 
-    assert_eq!((code, stderr.as_str()), (Some(0), ""));
+    assert_eq!((code, stderr), (Some(0), submit_unknown(&rig)));
     assert_eq!(rig.submitted(), "⟦ae:msg from tui⟧\nlanded anyway");
     assert!(
         rig.events()
@@ -1390,7 +1399,7 @@ fn a_send_defers_while_the_input_box_holds_a_draft_and_abandons_loudly() {
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
     );
     assert!(
         rig.submitted().is_empty(),

@@ -345,6 +345,8 @@ pub enum Failure {
         /// The published recovery body, still readable.
         body_file: String,
     },
+    /// A [`Failure::Paste`] before `paste-buffer` ran: NOTHING was pasted.
+    Unstaged { body_file: String },
     /// The pane left its composed input box between the readiness proof and the
     /// target lock; NOTHING was pasted. Death is a different failure
     /// ([`Failure::DeadPane`]) and is checked first.
@@ -440,6 +442,10 @@ impl fmt::Debug for Failure {
                 .debug_struct("Paste")
                 .field("body_file", body_file)
                 .finish(),
+            Self::Unstaged { body_file } => formatter
+                .debug_struct("Unstaged")
+                .field("body_file", body_file)
+                .finish(),
             Self::NotComposed { body_file, blocker } => formatter
                 .debug_struct("NotComposed")
                 .field("body_file", body_file)
@@ -491,6 +497,7 @@ impl Failure {
             | Self::Abandoned { .. } => "",
             Self::NoticeRefused { body_file }
             | Self::Paste { body_file }
+            | Self::Unstaged { body_file }
             | Self::NotComposed { body_file, .. }
             | Self::Unproven { body_file }
             | Self::Unconfirmed { body_file, .. }
@@ -519,6 +526,7 @@ impl crate::tracked::FailedFault for Failure {
         use crate::tracked::{Fault, ReasonClass};
         let class = match self {
             Self::Paste { .. }
+            | Self::Unstaged { .. }
             | Self::Unproved { .. }
             | Self::Unconfirmed { notice: false, .. }
             | Self::Gone {
@@ -557,6 +565,7 @@ impl crate::tracked::FailedFault for Failure {
             | Self::Storage
             | Self::NoticeRefused { .. }
             | Self::Paste { .. }
+            | Self::Unstaged { .. }
             | Self::Unconfirmed { .. }
             | Self::Unproved { .. }
             | Self::Refused { .. }
@@ -2213,6 +2222,20 @@ pub(crate) fn target_lock(
 
 pub(crate) const AUTO_RETRY: &str = " ae will retry it by itself. Do not send it again.";
 
+/// Whether `request` is a message, not a watchdog action, interrupt or launch.
+fn direct(request: &Request<'_>) -> bool {
+    request.shape == Shape::Send && matches!(request.action, "send" | "ask" | "review" | "reply")
+}
+
+/// [`retry_advice`] after words that leave open whether a message was pasted.
+fn unpasted_advice(request: &Request<'_>, failure: &Failure) -> &'static str {
+    if direct(request) {
+        " Nothing pasted. ae queued nothing. Re-send."
+    } else {
+        retry_advice(request, failure)
+    }
+}
+
 fn retry_advice(request: &Request<'_>, failure: &Failure) -> &'static str {
     match request.shape {
         Shape::Launch | Shape::Context => "", // The owner knows whether it armed a retry.
@@ -2235,7 +2258,7 @@ fn target_lock_within(
             request.action,
             request.logged_target,
             wait.as_secs(),
-            retry_advice(request, &Failure::Lock)
+            unpasted_advice(request, &Failure::Lock)
         )?;
     }
     Ok(held)
@@ -2769,7 +2792,7 @@ fn quiet_or_abandoned(
             request.logged_target,
             snapshot.evidence(),
             request.defer.as_secs(),
-            retry_advice(request, &failure)
+            unpasted_advice(request, &failure)
         )?;
         return Ok(Err(failure));
     }
@@ -3451,7 +3474,7 @@ fn staged(
 ) -> io::Result<Result<(), Failure>> {
     let (server, pane) = (request.server, request.pane);
     let buffer = buffer_name(pane);
-    let paste = || Failure::Paste {
+    let unstaged = || Failure::Unstaged {
         body_file: body_file.to_owned(),
     };
     // The pane's mark is replaced before the last reads of it, which the paste
@@ -3461,7 +3484,7 @@ fn staged(
             err,
             "ae: paste NOT made into pane {pane} ({diagnostic}) — its paste mark cannot be replaced ({why}). Nothing was sent."
         )?;
-        return Ok(Err(paste()));
+        return Ok(Err(unstaged()));
     }
     let held = match stage_into_empty(
         server,
@@ -3510,10 +3533,10 @@ fn staged(
                 "ae: paste transport FAILED for pane {pane} ({diagnostic}) — could not stage {} bytes. Nothing was sent.",
                 payload.chars().count()
             )?;
-            return Ok(Err(paste()));
+            return Ok(Err(unstaged()));
         }
         Err(NotStaged::Failure(StageFailure::Paste)) => {
-            let detail = if request.shape == Shape::Launch {
+            let detail = if request.shape == Shape::Launch || direct(request) {
                 "tmux did not confirm the paste"
             } else {
                 "nothing was sent"
@@ -3522,7 +3545,9 @@ fn staged(
                 err,
                 "ae: paste FAILED into pane {pane} ({diagnostic}) — {detail}."
             )?;
-            return Ok(Err(paste()));
+            return Ok(Err(Failure::Paste {
+                body_file: body_file.to_owned(),
+            }));
         }
     };
     let failure = Failure::Abandoned { held };

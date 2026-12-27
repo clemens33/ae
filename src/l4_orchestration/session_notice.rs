@@ -588,7 +588,7 @@ fn finish(
             match &failure {
                 Failure::Storage => "storage",
                 Failure::Abandoned { .. } => "busy",
-                Failure::Paste { .. } => "paste",
+                Failure::Paste { .. } | Failure::Unstaged { .. } => "paste",
                 _ => "refused",
             },
             failure.body_file(),

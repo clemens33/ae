@@ -3261,13 +3261,16 @@ fn admitted_route(
     sender: &Sender,
     own_session: &str,
     now: Timestamp,
-    seat: Option<&mut Dispatch>,
+    (seat, direct): (Option<&mut Dispatch>, bool),
     err: &mut impl Write,
 ) -> io::Result<Result<(Resolved, ServerId, bool), u8>> {
     let (resolved, server) = match resolve_on(&parsed.target, own_session, dir) {
         Ok(resolved) => resolved,
         Err(why) => {
             writeln!(err, "{}", why.message())?;
+            if direct {
+                writeln!(err, "{NOT_PASTED}")?;
+            }
             return Ok(Err(EXIT_FAILED));
         }
     };
@@ -3453,6 +3456,7 @@ impl Receipt {
                 Failure::Unconfirmed { notice: false, .. }
                 | Failure::Unproved { .. }
                 | Failure::Paste { .. }
+                | Failure::Unstaged { .. }
                 | Failure::Steered { .. }
                 | Failure::Gone {
                     stage: Stage::Entered,
@@ -4064,6 +4068,8 @@ pub(crate) struct Extra<'a> {
     /// The ingress label the opening records as `origin` ([`WEB_ORIGIN`]).
     pub(crate) origin: Option<&'static str>,
     pub(crate) forwarded: bool,
+    /// The `ask` or `review` helper itself asks, so [`record_told`] advises.
+    pub(crate) direct: bool,
     /// Set to what the carry wrote when it returned before any delivery
     /// began: a usage, a refusal of the words or of the route, or a queued
     /// seat the route no longer names. Left `None` otherwise.
@@ -4494,7 +4500,7 @@ fn run_pinned(
         sender,
         own_session,
         now,
-        seat.as_deref_mut(),
+        (seat.as_deref_mut(), extra.direct),
         &mut early,
     )? {
         Ok(route) => route,
@@ -4609,15 +4615,19 @@ fn run_pinned(
     if extra.forwarded {
         relay_keys.push(("forwarded", "telegram"));
     }
-    let code = record_tracked_delivery_with_launches(
-        dir,
-        &fields,
-        delivery,
-        cross,
-        Some((&actor_launch, &target_launch)),
-        relay_keys.as_slice(),
-        err,
-    )?;
+    // `mine` matches on the slot, which an override asker's row does not have.
+    let check = if sender.slot.is_empty() {
+        "requests all"
+    } else {
+        "requests mine"
+    };
+    let told = extra.direct.then_some((own_session, check));
+    let launches = Some((actor_launch.as_str(), target_launch.as_str()));
+    let keys = relay_keys.as_slice();
+    let record = |delivery, err: &mut Vec<u8>| {
+        record_tracked_delivery_with_launches(dir, &fields, delivery, cross, launches, keys, err)
+    };
+    let code = record_told(told, (action, &req_id), delivery, record, err)?;
     drop(fence);
     opened(out, &req_id, code)
 }
@@ -4749,6 +4759,62 @@ fn opened(out: &mut impl Write, req_id: &str, code: u8) -> io::Result<u8> {
     if code == 0 {
         writeln!(out, "{req_id}")?;
     }
+    Ok(code)
+}
+
+/// The facts a refusal before the paste owes a direct helper's sender.
+pub(crate) const NOT_PASTED: &str = "ae: Nothing pasted. ae queued nothing.";
+
+type Delivery = Result<crate::deliver::Delivered, crate::deliver::Failure>;
+
+/// `record` the `delivery` of `action` `what`, then end a direct helper's
+/// stderr with what its sender may do next (#213). `direct` is the session
+/// whose journal took the record and the helper call that shows it. `None` is
+/// any other caller, which reads what `record` wrote.
+pub(crate) fn record_told(
+    direct: Option<(&str, &str)>,
+    (action, what): (&str, &str),
+    delivery: Delivery,
+    record: impl FnOnce(Delivery, &mut Vec<u8>) -> io::Result<u8>,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    use crate::deliver::{DeferHeld::HumanPrompt, Failure};
+    let sent = Receipt::of(&delivery, false) == Receipt::Sent;
+    let staged = matches!(delivery, Err(Failure::Unconfirmed { .. }));
+    let landed = staged || matches!(delivery, Ok(_) | Err(Failure::Paste { .. }));
+    let unpasted = matches!(
+        delivery,
+        Err(Failure::Storage
+            | Failure::Unstaged { .. }
+            | Failure::NoticeRefused { .. }
+            | Failure::Abandoned { held: HumanPrompt })
+    );
+    let mut said = Vec::new();
+    let code = record(delivery, &mut said)?;
+    let quiet = !landed || (sent && code == 0);
+    // On exit 0 an uncertain paste's `said` is the advice replaced below.
+    if direct.is_none() || quiet || code != 0 {
+        err.write_all(&said)?;
+    }
+    let Some((session, check)) = direct.filter(|_| !quiet) else {
+        if direct.is_some() && unpasted && said.is_empty() {
+            writeln!(err, "{NOT_PASTED}")?;
+        }
+        return Ok(code);
+    };
+    let status = match (code, staged, action) {
+        (0, true, "send") => "recorded as unconfirmed",
+        // The unconfirmed answer closes its request, so its row reads replied.
+        (0, true, "reply") => "recorded as pending, its request closed and its receipt unknown",
+        (0, true, _) => "recorded as pending",
+        (0, false, _) => "recorded, its submit unknown",
+        _ => "not recorded in full",
+    };
+    let home = crate::words::shell_quote(&format!("@{session}"));
+    writeln!(
+        err,
+        "ae: {action} {what} {status}. It may have landed. ae will not retry it. Do not resend. Check: ae {home} {check}"
+    )?;
     Ok(code)
 }
 

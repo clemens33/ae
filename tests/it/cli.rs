@@ -3222,6 +3222,34 @@ fn reply_receipt(name: &str, pane: &str) -> String {
     format!("reply to {name} (pane {pane}): outcome: uncertain\n")
 }
 
+/// The one stderr line of a direct helper whose submit these unmodelled panes
+/// cannot prove: the row stands, and one command checks it.
+fn submit_unknown(fx: &Tracked, what: &str, check: &str) -> String {
+    let session = fx.dir.file_name().unwrap_or_default().to_string_lossy();
+    format!(
+        "ae: {what} recorded, its submit unknown. It may have landed. ae will not retry it. Do not resend. Check: ae '@{session}' {check}\n"
+    )
+}
+
+/// [`submit_unknown`] for a `send` to `name`, addressed as `typed`.
+fn send_unknown(fx: &Tracked, name: &str, typed: &str) -> String {
+    submit_unknown(
+        fx,
+        &format!("send to {name}"),
+        &format!("peek '{typed}' 40"),
+    )
+}
+
+/// [`submit_unknown`] for the request `id` that `verb` opened.
+fn asked_unknown(fx: &Tracked, verb: &str, id: &str) -> String {
+    submit_unknown(fx, &format!("{verb} {id}"), "requests mine")
+}
+
+/// [`submit_unknown`] for a `reply` to request `id`.
+fn reply_unknown(fx: &Tracked, id: &str) -> String {
+    submit_unknown(fx, &format!("reply {id}"), "requests inbox")
+}
+
 /// The framed text a pane received, with the trailing newline the Enter added
 /// stripped — what the core pasted, byte for byte.
 fn pasted(fx: &Tracked, which: &str) -> String {
@@ -3258,7 +3286,10 @@ fn ask_composes_the_frozen_message_delivers_through_send_and_writes_the_slotted_
     assert_eq!(events.len(), 1, "{events:?}");
     let id = event_ref(&fx);
     assert!(is_request_id(&id, "ae"), "{id}");
-    assert_eq!(asked, (Some(0), format!("{id}\n"), String::new()));
+    assert_eq!(
+        asked,
+        (Some(0), format!("{id}\n"), asked_unknown(&fx, "ask", &id))
+    );
     let reply_cmd = format!(
         "{}/reply --as \"worker\" \"{id}\" \"<your reply>\"",
         fx.dir.display()
@@ -3330,8 +3361,13 @@ fn a_delivered_ask_or_review_prints_the_id_requests_lists_as_pending() {
         (ae::cli::REVIEW, &fx.worker, "lead", "review"),
     ] {
         let (code, stdout, stderr) = fx.run(helper, Some(from), &[to, "the", "question"], &[]);
-        assert_eq!((code, stderr.as_str()), (Some(0), ""), "{helper}");
         let id = event_ref(&fx);
+        let verb = helper.trim_start_matches('_');
+        assert_eq!(
+            (code, stderr),
+            (Some(0), asked_unknown(&fx, verb, &id)),
+            "{helper}"
+        );
         assert!(is_request_id(&id, prefix), "{id}");
         assert_eq!(
             stdout,
@@ -3365,9 +3401,10 @@ fn a_retired_seat_closes_the_request_the_real_ask_writer_recorded() {
         &["worker", "still", "there"],
         &[],
     );
+    let id = event_ref(&fx);
     assert_eq!(
         asked,
-        (Some(0), format!("{}\n", event_ref(&fx)), String::new())
+        (Some(0), format!("{id}\n"), asked_unknown(&fx, "ask", &id))
     );
 
     let open = ae::session::SessionRead::open(&fx.dir).expect("the log reads");
@@ -3424,7 +3461,14 @@ fn review_carries_its_instructions_and_every_target_spelling_resolves_as_the_hel
     );
     let id = event_ref(&fx);
     assert!(is_request_id(&id, "review"), "{id}");
-    assert_eq!(reviewed, (Some(0), format!("{id}\n"), String::new()));
+    assert_eq!(
+        reviewed,
+        (
+            Some(0),
+            format!("{id}\n"),
+            asked_unknown(&fx, "review", &id)
+        )
+    );
     let message = pasted(&fx, "main");
     assert!(
         message.starts_with(&format!(
@@ -3480,7 +3524,7 @@ fn a_request_that_does_not_resolve_or_is_refused_leaves_no_event_and_no_paste() 
             &["cl", "q"],
             &[],
             Some(1),
-            "Error: agent 'cl' not found in session 'trref'\n".to_owned(),
+            "Error: agent 'cl' not found in session 'trref'\nae: Nothing pasted. ae queued nothing.\n".to_owned(),
         ),
         // One colon and no `@` is now a CROSS-SESSION address, so an
         // alias-shaped target names a session that does not exist.
@@ -3488,25 +3532,25 @@ fn a_request_that_does_not_resolve_or_is_refused_leaves_no_event_and_no_paste() 
             &["cl:lead", "q"],
             &[],
             Some(1),
-            "Error: session 'cl' not found\n".to_owned(),
+            "Error: session 'cl' not found\nae: Nothing pasted. ae queued nothing.\n".to_owned(),
         ),
         (
             &["nobody", "q"],
             &[],
             Some(1),
-            "Error: agent 'nobody' not found in session 'trref'\n".to_owned(),
+            "Error: agent 'nobody' not found in session 'trref'\nae: Nothing pasted. ae queued nothing.\n".to_owned(),
         ),
         (
             &["@nosuch:lead", "q"],
             &[],
             Some(1),
-            "Error: session 'nosuch' not found\n".to_owned(),
+            "Error: session 'nosuch' not found\nae: Nothing pasted. ae queued nothing.\n".to_owned(),
         ),
         (
             &["@nosuch", "q"],
             &[],
             Some(1),
-            "Error: cross-session target must be @session:agent, got '@nosuch'\n".to_owned(),
+            "Error: cross-session target must be @session:agent, got '@nosuch'\nae: Nothing pasted. ae queued nothing.\n".to_owned(),
         ),
         (
             &["worker", " ", "\t"],
@@ -3628,10 +3672,17 @@ fn external_and_override_senders_are_event_only_or_slotless() {
         &["worker", "from", "the", "bridge"],
         &[("AE_SENDER_OVERRIDE", "bridge")],
     );
+    let id = event_ref(&fx);
+    // No slot is recorded, so `mine` would never list it: the check is `all`.
     assert_eq!(
         bridged,
-        (Some(0), format!("{}\n", event_ref(&fx)), String::new())
+        (
+            Some(0),
+            format!("{id}\n"),
+            submit_unknown(&fx, &format!("review {id}"), "requests all")
+        )
     );
+    assert!(requests_all(&fx).contains(&id), "the check shows {id}");
     let message = pasted(&fx, "worker");
     assert!(
         message.starts_with("⟦ae:msg from bridge⟧\nREVIEW REQUEST review-")
@@ -3657,7 +3708,10 @@ fn ask_from_main(fx: &Tracked, body: &str) -> String {
     let asked = fx.run(ae::cli::ASK, Some(&fx.main), &["worker", body], &[]);
     let id = event_ref(fx);
     assert!(is_request_id(&id, "ae"), "{id}");
-    assert_eq!(asked, (Some(0), format!("{id}\n"), String::new()));
+    assert_eq!(
+        asked,
+        (Some(0), format!("{id}\n"), asked_unknown(fx, "ask", &id))
+    );
     fx.forget();
     id
 }
@@ -3700,7 +3754,11 @@ fn reply_routes_to_the_asker_by_stored_slot_records_the_frozen_event_and_closes_
     );
     assert_eq!(
         replied,
-        (Some(0), reply_receipt("renamed", &fx.main), String::new())
+        (
+            Some(0),
+            reply_receipt("renamed", &fx.main),
+            reply_unknown(&fx, &id)
+        )
     );
     let message = format!("[{id}] the answer");
     // Routed by SLOT to the pane's CURRENT name, and framed with the VERIFIED
@@ -3755,7 +3813,10 @@ fn reply_routes_to_the_asker_by_stored_slot_records_the_frozen_event_and_closes_
         (
             Some(0),
             reply_receipt("renamed", &fx.main),
-            "Warning: --as 'stale' != stored target name 'worker' (name is advisory; slot verified)\n".to_owned()
+            format!(
+                "Warning: --as 'stale' != stored target name 'worker' (name is advisory; slot verified)\n{}",
+                reply_unknown(&fx, &id2)
+            )
         )
     );
     let events = fx.events();
@@ -3786,7 +3847,11 @@ fn the_verified_sender_overwrites_an_override_inherited_from_the_caller() {
     );
     assert_eq!(
         poisoned,
-        (Some(0), reply_receipt("lead", &fx.main), String::new())
+        (
+            Some(0),
+            reply_receipt("lead", &fx.main),
+            reply_unknown(&fx, &id)
+        )
     );
     assert_eq!(
         pasted(&fx, "main"),
@@ -3810,7 +3875,11 @@ fn the_verified_sender_overwrites_an_override_inherited_from_the_caller() {
     );
     assert_eq!(
         as_reply,
-        (Some(0), reply_receipt("lead", &fx.main), String::new())
+        (
+            Some(0),
+            reply_receipt("lead", &fx.main),
+            reply_unknown(&fx, &id2)
+        )
     );
     assert_eq!(
         pasted(&fx, "main"),
@@ -4035,7 +4104,16 @@ fn a_pre_migration_row_name_matches_with_the_frozen_errors_and_is_answered_at_th
     let old = fx.run(ae::cli::REPLY, Some(&fx.worker), &["ae-old-1", "seen"], &[]);
     assert_eq!(
         old,
-        (Some(0), reply_receipt("lead", &fx.main), String::new())
+        (
+            Some(0),
+            reply_receipt("lead", &fx.main),
+            submit_unknown(&fx, "reply ae-old-1", "requests all")
+        )
+    );
+    // No slot is recorded, so no `inbox` would list it: the check is `all`.
+    assert!(
+        requests_all(&fx).contains("ae-old-1"),
+        "the check shows the answered request"
     );
     assert_eq!(
         pasted(&fx, "main"),
@@ -4066,7 +4144,11 @@ fn a_bash_shaped_request_is_consumed_a_pane_less_asker_is_answered_event_only_an
     let replied = fx.run(ae::cli::REPLY, Some(&fx.worker), &[id, "done"], &[]);
     assert_eq!(
         replied,
-        (Some(0), reply_receipt("lead", &fx.main), String::new())
+        (
+            Some(0),
+            reply_receipt("lead", &fx.main),
+            reply_unknown(&fx, id)
+        )
     );
     assert_eq!(
         pasted(&fx, "main"),
@@ -4090,7 +4172,8 @@ fn a_bash_shaped_request_is_consumed_a_pane_less_asker_is_answered_event_only_an
             Some(0),
             reply_receipt("lead", &fx.main),
             format!(
-                "Note: request '{id}' already has a reply on file; delivering this one as a follow-up\n"
+                "Note: request '{id}' already has a reply on file; delivering this one as a follow-up\n{}",
+                reply_unknown(&fx, id)
             )
         )
     );
@@ -4177,7 +4260,11 @@ fn send_pastes_through_the_entry_and_records_the_one_frozen_event() {
     );
     assert_eq!(
         sent,
-        (Some(0), receipt("worker", &fx.worker), String::new())
+        (
+            Some(0),
+            receipt("worker", &fx.worker),
+            send_unknown(&fx, "worker", "worker")
+        )
     );
     assert_eq!(
         pasted(&fx, "worker"),
@@ -4213,7 +4300,11 @@ fn send_pastes_through_the_entry_and_records_the_one_frozen_event() {
     );
     assert_eq!(
         noted,
-        (Some(0), receipt("worker", &fx.worker), String::new())
+        (
+            Some(0),
+            receipt("worker", &fx.worker),
+            send_unknown(&fx, "worker", "worker")
+        )
     );
     let last = fx.events().pop().unwrap_or_default();
     assert!(
@@ -4232,7 +4323,11 @@ fn send_pastes_through_the_entry_and_records_the_one_frozen_event() {
     );
     assert_eq!(
         by_id,
-        (Some(0), receipt("worker", &fx.worker), String::new())
+        (
+            Some(0),
+            receipt("worker", &fx.worker),
+            send_unknown(&fx, "worker", &fx.worker)
+        )
     );
     assert_eq!(pasted(&fx, "worker"), "⟦ae:msg from lead⟧\nby id");
     let last = fx.events().pop().unwrap_or_default();
@@ -4242,7 +4337,11 @@ fn send_pastes_through_the_entry_and_records_the_one_frozen_event() {
     let spelled = fx.run(ae::cli::SEND, Some(&fx.main), &["@trsp:worker", "hi"], &[]);
     assert_eq!(
         spelled,
-        (Some(0), receipt("worker", &fx.worker), String::new())
+        (
+            Some(0),
+            receipt("worker", &fx.worker),
+            send_unknown(&fx, "worker", "@trsp:worker")
+        )
     );
     assert_eq!(pasted(&fx, "worker"), "⟦ae:msg from lead⟧\nhi");
     let last = fx.events().pop().unwrap_or_default();
@@ -4312,7 +4411,11 @@ fn send_resolves_a_repeated_pane_id_only_on_the_callers_server() {
     let _ = run_tmux(&kill, &fx.scratch_dir);
     assert_eq!(
         sent,
-        (Some(0), receipt("worker", &fx.worker), String::new())
+        (
+            Some(0),
+            receipt("worker", &fx.worker),
+            send_unknown(&fx, "worker", "worker")
+        )
     );
     assert_eq!(
         pasted(&fx, "worker"),
@@ -4383,7 +4486,9 @@ fn cross_session_helpers_refuse_without_authority() {
         (
             Some(1),
             String::new(),
-            format!("Error: agent 'nobody' not found in session '{remote_session}'\n")
+            format!(
+                "Error: agent 'nobody' not found in session '{remote_session}'\nae: Nothing pasted. ae queued nothing.\n"
+            )
         )
     );
     assert_eq!(fx.events().len(), before, "resolution precedes refusal");
@@ -4478,8 +4583,8 @@ fn authorized_cross_session_deliveries_are_mirrored_to_both_ledgers() {
         sent,
         (
             Some(0),
-            receipt(&format!("@{remote_session}:outside"), &remote_pane),
-            String::new()
+            receipt(&target, &remote_pane),
+            send_unknown(&fx, &target, &target)
         )
     );
     assert_eq!(
@@ -4564,7 +4669,11 @@ fn same_session_send_is_unchanged() {
     );
     assert_eq!(
         same,
-        (Some(0), receipt("worker", &fx.worker), String::new())
+        (
+            Some(0),
+            receipt("worker", &fx.worker),
+            send_unknown(&fx, "worker", "worker")
+        )
     );
     assert_eq!(pasted(&fx, "worker"), "⟦ae:msg from lead⟧\nstill local");
     assert!(
@@ -4607,7 +4716,11 @@ fn cross_session_request_can_be_replied_to_without_a_flag() {
     );
     assert_eq!(
         replied,
-        (Some(0), reply_receipt("lead", &fx.main), String::new())
+        (
+            Some(0),
+            reply_receipt("lead", &fx.main),
+            reply_unknown(&fx, &id)
+        )
     );
     assert_eq!(
         pasted(&fx, "main"),
@@ -4715,7 +4828,11 @@ fn send_carries_the_frozen_event_fields_from_the_environment_and_the_override_to
     );
     assert_eq!(
         bridged,
-        (Some(0), receipt("worker", &fx.worker), String::new())
+        (
+            Some(0),
+            receipt("worker", &fx.worker),
+            send_unknown(&fx, "worker", "worker")
+        )
     );
     assert_eq!(
         pasted(&fx, "worker"),
@@ -4732,7 +4849,11 @@ fn send_carries_the_frozen_event_fields_from_the_environment_and_the_override_to
     let nobody = fx.run(ae::cli::SEND, None, &["worker", "anon"], &[]);
     assert_eq!(
         nobody,
-        (Some(0), receipt("worker", &fx.worker), String::new())
+        (
+            Some(0),
+            receipt("worker", &fx.worker),
+            send_unknown(&fx, "worker", "worker")
+        )
     );
     assert_eq!(pasted(&fx, "worker"), "⟦ae:msg from unverified⟧\nanon");
     let last = fx.events().pop().unwrap_or_default();
@@ -4764,7 +4885,7 @@ fn send_refuses_exactly_records_nothing_on_a_failed_delivery_and_names_the_gap_a
             Some(&fx.main),
             vec!["nobody", "x"],
             Some(1),
-            "Error: agent 'nobody' not found in session 'trsr'\n".to_owned(),
+            "Error: agent 'nobody' not found in session 'trsr'\nae: Nothing pasted. ae queued nothing.\n".to_owned(),
         ),
     ];
     for (pane, tail, code, stderr) in cases {
@@ -5269,7 +5390,11 @@ fn tornfix_requests_keeps_the_latest_complete_reply() {
     );
     assert_eq!(
         replied,
-        (Some(0), reply_receipt("lead", &fx.main), String::new())
+        (
+            Some(0),
+            reply_receipt("lead", &fx.main),
+            reply_unknown(&fx, &id)
+        )
     );
     let journal = fx.dir.join("events.jsonl");
     let complete = std::fs::read(&journal).expect("the real ask and reply");

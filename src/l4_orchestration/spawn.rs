@@ -2108,6 +2108,7 @@ fn deliver_brief(
             // command cannot prove that the pane received nothing either.
             deliver::Failure::Unconfirmed { .. }
             | deliver::Failure::Paste { .. }
+            | deliver::Failure::Unstaged { .. }
             | deliver::Failure::Unproved { .. }
             | deliver::Failure::Steered { .. } => (
                 format!("brief delivery UNCONFIRMED ({body_file}). {CHECK_BRIEF}"),

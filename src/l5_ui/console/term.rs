@@ -763,6 +763,7 @@ impl Carry {
             role: self.redirect.as_ref().map(RoleRoute::pin),
             origin: None,
             forwarded: self.forwarded,
+            direct: false,
             before: Some(&mut before),
         };
         let carried = tracked::Carried {
@@ -878,6 +879,7 @@ impl Carry {
             role: self.redirect.as_ref().map(RoleRoute::pin),
             origin: None,
             forwarded: self.forwarded,
+            direct: false,
             before: None,
         };
         let run = tracked::run_with(

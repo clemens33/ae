@@ -209,7 +209,7 @@ ae end <name> --keep-history                      # archive the session
 - **A seat shows `needs you (login expired?)`** — its client drew the measured expired-login row in two consecutive watchdog cycles. Automatic moves of that seat are held. Open its pane, run `/login` there, then send it one message: one finished turn ends the state. A resumed old row can show it once, and one finished turn ends that too.
 - **A seat stopped after a connection error.** The watchdog can try again after two awake minutes. If you receive an API stall notice, check the network, the input box and any outside effects before you continue.
 - **`sweep-nudge to <target> UNPROVED — pane … does not show exactly the pasted text`** (also `limit-probe` and `auto-reseat-notice`). The watchdog could not verify that the input box held only the pasted text. It pressed no further key. A chat row names the pane. Check the box and edit the text before you press Enter to send it, or clear it with Ctrl-U.
-- **`send to <target> UNCONFIRMED — submit not verified`** (or `submit UNCONFIRMED to pane …`). The message may already have reached the agent. Look at the pane first. Check the input box and the pane history. Re-send only if the text is not there.
+- **`send to <target> UNCONFIRMED — submit not verified`** (or `submit UNCONFIRMED to pane …`). The message may already have reached the agent. Look at the pane first. `send`, `ask`, `review` and `reply` end with one command that checks it: run that command and do not resend. After an interrupt message, check the input box and the pane history, and re-send only if the text is not there.
 
 ## A chat line stays `queued` or `paused`
 

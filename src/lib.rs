@@ -5174,6 +5174,7 @@ fn run_tracked(
                     send_defer(),
                     tracked::Extra {
                         seat: Some(dispatch),
+                        direct: true,
                         ..tracked::Extra::default()
                     },
                     out,
@@ -5189,7 +5190,7 @@ fn run_tracked(
             session: viewer.session,
         })
     };
-    let code = tracked::run(
+    let code = tracked::run_with(
         kind,
         dir,
         tail,
@@ -5198,6 +5199,10 @@ fn run_tracked(
         time::Timestamp::now(),
         entropy(),
         send_defer(),
+        tracked::Extra {
+            direct: true,
+            ..tracked::Extra::default()
+        },
         out,
         err,
     )?;

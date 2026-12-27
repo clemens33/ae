@@ -661,6 +661,12 @@ pub fn run(
     };
     let (reply_target, target_session, target_id) = destination(dir, &request, own_session, home);
     let target_slot = key_text(&request.from_slot);
+    // `inbox` matches on the stored slot, which a legacy request does not have.
+    let check = if key_text(&request.to_slot).is_empty() {
+        "requests all"
+    } else {
+        "requests inbox"
+    };
     let mut fields = EventFields {
         actor_session_id: &me.session_id,
         target_session_id: &target_id,
@@ -688,7 +694,7 @@ pub fn run(
     let (resolved, server) = match tracked::resolve_on(&reply_target, own_session, dir) {
         Ok(resolved) => resolved,
         Err(why) => {
-            writeln!(err, "{}", why.message())?;
+            writeln!(err, "{}\n{}", why.message(), tracked::NOT_PASTED)?;
             return Ok(EXIT_FAILED);
         }
     };
@@ -764,7 +770,11 @@ pub fn run(
         target: &resolved.session,
     });
     let outcome = tracked::Receipt::of(&delivery, false).word();
-    let code = tracked::record_tracked_delivery(dir, &fields, delivery, cross_session, err)?;
+    let told = Some((own_session, check));
+    let record = |delivery, err: &mut Vec<u8>| {
+        tracked::record_tracked_delivery(dir, &fields, delivery, cross_session, err)
+    };
+    let code = tracked::record_told(told, (ACTION, &parsed.id), delivery, record, err)?;
     if code == 0 {
         crate::send::outcome_line(out, ACTION, &target_name, Some(&resolved.pane), outcome);
     }
