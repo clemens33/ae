@@ -1259,7 +1259,9 @@ mod report {
 
         /// Hold the shell of each new pane in the project directory in its login
         /// profile, before it reads a command, until somebody writes to the gate.
-        /// The shell itself waits, so tmux shows a shell and no tool.
+        /// The shell itself waits, so tmux shows a shell and no tool. A window that
+        /// changes its size interrupts the open of the gate, and the shell of macOS
+        /// gives up then, so the profile opens it again until it has read the word.
         fn hold_project_shells(&self) -> PathBuf {
             let gate = self.home.join("gate");
             mkfifo(&gate);
@@ -1267,7 +1269,8 @@ mod report {
             let mut text = fs::read_to_string(&profile).expect("the pane profile");
             text.push_str(
                 "case \"$PWD\" in */secret-project)\n\
-             if [ -p \"$HOME/gate\" ]; then read -r opened < \"$HOME/gate\"; fi ;;\nesac\n",
+             while [ -p \"$HOME/gate\" ] && ! read -r opened < \"$HOME/gate\"; do :; done ;;\n\
+             esac\n",
             );
             fs::write(&profile, text).expect("a slow profile");
             gate
@@ -2011,14 +2014,20 @@ mod report {
 
     #[test]
     fn a_stopped_session_and_a_retired_agent_are_not_named() {
-        let rig = Install::crewed("on-purpose", "scout");
-        rig.launch_all("saved", 2);
-        rig.launch_all("ended", 2);
+        let rig = Install::crewed("on-purpose", "");
+        rig.launch_all("saved", 1);
+        rig.launch_all("ended", 1);
+        // Only a spawned agent can retire. Its tool reads no brief, so the spawn
+        // itself reports an unconfirmed brief: the pane proves the agent.
+        let words = ["@saved", "spawn", "scout", "--using", "crew"];
+        let _ = finish(&mut rig.command(&rig.link(), &words));
+        rig.all_run("saved", 2);
+        assert_eq!(rig.slot("saved", "scout"), "spawned.0");
         let mut retire = rig.command(&rig.link(), &["@saved", "retire", "scout"]);
         succeeds(&finish(&mut retire));
+        rig.all_run("saved", 1);
         rig.stop("ended");
         rig.crash(&["saved"]);
-        rig.configure("", &HEALTHY);
         let output = rig.login();
         nobody_named(&rig, &output, 2, &["saved", "ended", ORCH]);
         assert!(!rig.runs("ended"));
