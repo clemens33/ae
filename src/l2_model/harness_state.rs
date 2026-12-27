@@ -5351,6 +5351,16 @@ mod tests {
     }
 
     #[test]
+    fn claude_56_reads_the_live_opus_footer() {
+        let frame = include_str!(
+            "../../tests/fixtures/harness-state/unknownframe/C-idle-live-fullscreen-2.1.354-80x23.txt"
+        );
+        let identity = current_identity(frame, ToolKind::Claude);
+        assert_eq!(identity.model.as_deref(), Some("Opus 5.6"));
+        assert_eq!(identity.effort.as_deref(), Some("xhigh"));
+    }
+
+    #[test]
     fn a_measured_opus_5_5_1m_frame_reads_its_model_and_effort() {
         assert_eq!(
             current_identity(
@@ -5991,6 +6001,9 @@ mod tests {
             ("Sonnet 5.5", Some("Sonnet 5.5"), None),
             ("Sonnet 5.5 (xhigh)", Some("Sonnet 5.5"), Some("xhigh")),
             ("Sonnet 5.5 (1M context)", None, None),
+            ("Opus 5.6 (1M context) (high)", None, Some("high")),
+            ("Sonnet 5.6 (1M context) (high)", None, Some("high")),
+            ("Sonnet 5.60 (high)", None, Some("high")),
             ("Opus 5.5 (1M context)", Some("Opus 5.5 (1M context)"), None),
             ("Opus 5.5 (2M context) (xhigh)", None, Some("xhigh")),
             ("Opus 5.5 (2M context)", None, None),

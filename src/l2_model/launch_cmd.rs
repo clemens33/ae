@@ -2461,6 +2461,43 @@ mod tests {
     }
 
     #[test]
+    fn claude_56_switches_record_drift_and_follow_only_the_matching_version() {
+        use crate::harness_state::current_identity;
+        use crate::model_drift::{Decision, decide};
+
+        let tool = ToolKind::Claude;
+        let rows = [
+            FABLEX,
+            OPUS55X,
+            r#"sonnet55x = "claude --permission-mode bypassPermissions --model claude-sonnet-5-5 --effort xhigh""#,
+            r#"opus56x = "claude --permission-mode bypassPermissions --model claude-opus-5-6 --effort xhigh""#,
+            r#"sonnet56x = "claude --permission-mode bypassPermissions --model claude-sonnet-5-6 --effort xhigh""#,
+        ];
+        // Only the labels and effort come from live Claude panes (2026-12-27).
+        for (label, id) in [
+            ("Opus 5.6", "claude-opus-5-6"),
+            ("Sonnet 5.6", "claude-sonnet-5-6"),
+        ] {
+            let frame = format!(
+                "────\n❯\n────\n  🧠 {label} (high)  📁 work\n  ⏵⏵ bypass permissions on\n"
+            );
+            let identity = current_identity(&frame, tool);
+            assert_eq!(identity.effort.as_deref(), Some("high"));
+            let Decision::Record { model, .. } =
+                decide(&identity, Some("fable"), tool.adapter().pin_match)
+            else {
+                panic!("{label} must prove a switch from fable");
+            };
+            assert_eq!(model, label);
+            assert_eq!(follow(&rows, CLAUDE_SEAT, tool, &model), Ok(id.to_owned()));
+            assert_eq!(
+                follow(&rows[..3], CLAUDE_SEAT, tool, &model),
+                Err(FollowRefusal::NoCandidate)
+            );
+        }
+    }
+
+    #[test]
     fn an_opus_5_5_label_follows_its_own_version_and_never_opus_5() {
         // The context suffix normalizes away as it does for Opus 5, so each
         // label follows the pin of its own version beside the other's row.
