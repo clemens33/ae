@@ -700,7 +700,8 @@ while the bridge process remembers the ask. [Telegram scope settings](reference/
 An orchestrator's raw relay answer line (`reply <nonce> from <seat>: …`, see
 [What it shows](#what-it-shows)) is not sent by default, under the same global
 `[workspace] relay_replies` that hides it in the chat; `on` sends it as before.
-Its receipt line (`routed to …`) and other `ae:` rows follow the chat scope.
+Telegram and Teams skip the `routed to …` receipt only for the exact outcome `sent`.
+Every other receipt and other `ae:` rows follow the chat scope.
 The bridge applies the setting on each pass to sessions that record
 `meta_agent=true`. It decides when the bridge scans a line: a line skipped
 while hidden is past the cursor, so turning the setting on later does not

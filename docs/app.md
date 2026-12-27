@@ -1004,19 +1004,16 @@ each, a web URL or an absolute path. It holds at most 16 items in all and, insid
 that total, at most 12 DECIDE, 6 COMING, 6 RUNNING, 6 WAITING ON OTHERS and 4 LINKS
 items. `desk set` reports each refused input line with its reason. Run `desk set --dry-run`
 with the same input to validate it without writing the board.
-The board shows in two places and never in
-the chat lane: `/board` in the chat ([Chat](chat.md#what-it-shows)) and one
-pinned Telegram message ([Telegram bridge](reference/telegram.md#the-board-message)).
-The chat's `/board` and the Telegram pin show LIVE beneath the board. When
-`desk check` finds obligations missing from the board, the first LIVE row shows
-`unboarded: N, oldest <age>`. The age is measured at the LIVE sample time.
-`/board` counts the fleet. The Telegram pin counts only sessions in its outbound
-scope, including both ends of a relay. A strict evidence gap in a session
-omits the count on `/board` and on pins whose scope includes the session.
-A relay gap also omits the count on `/board` and on pins whose scope includes
-both endpoints. A count of zero omits the line. A standing
-observed condition leads its seat's row with the watchdog's detail and time,
-when known. Otherwise the row shows the declaration. `/board` keeps the
+The chat's `/board` opens the board outside the chat lane ([Chat](chat.md#what-it-shows)).
+Telegram shows a pin and answers `/board` with the full board ([Telegram bridge](reference/telegram.md#the-board-message)).
+All three views show LIVE beneath the board. When `desk check` finds obligations
+missing from the board, the first LIVE row shows `unboarded: N, oldest <age>`.
+The age is measured at the LIVE sample time. The chat counts the fleet.
+Telegram counts sessions in its outbound scope, including both ends of a relay.
+A strict evidence gap in a session omits the count in views that include it.
+A relay gap omits the count in views that include both endpoints. A count of
+zero omits the line. A standing observed condition leads its seat's row with the watchdog's detail and time,
+when known. Otherwise the row shows the declaration. The chat's `/board` keeps the
 declared state as a suffix when the observation leads. The pin shows the
 seat's time as `since HH:MM` (UTC) and fits whole rows within 3,900 UTF-16 units.
 The fleet overview uses the combined attention reason for human needs. When
@@ -1030,13 +1027,14 @@ state exposes fleet counts and has no per-seat roster.
 
 The backlog holds what the orchestrator parks on purpose: up to 30 items of the same
 shape with ids `B1` to `B99`, in a second record of the same directory
-(`desk-backlog`), replaced whole by `desk backlog set` and read by nothing but `desk backlog show`
-and the chat's `/board` and `/board backlog`. It is a record of its own because an older core
+(`desk-backlog`), replaced whole by `desk backlog set`. The readers are `desk backlog show`,
+the chat's `/board` and `/board backlog`, and Telegram's `/board backlog`.
+It is a record of its own because an older core
 that meets a `B` line or a 17th item refuses the board record and then replaces it:
 the board's record keeps the grammar and the limits that core reads, so a rollback
 never erases a parked item. The core stamps each backlog item with the date its id first
 appeared (a kept id keeps its date, a returning id gets a new one), which the chat shows
-and the orchestrator never writes. The Telegram message, the web column and the
+and the orchestrator never writes. The Telegram pin, the web column and the
 app never show the backlog.
 
 This app draws no board column, board tab, board keys or `desk` cue: its

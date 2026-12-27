@@ -604,6 +604,7 @@ impl Worker {
                 return self.select(record(pinned, Effect::SelectionPending, texts::cleared()));
             }
             Route::Quota => cx.effects.quota(cx.now),
+            Route::Board { .. } => texts::translate("Unknown command: /board — try /help"),
             Route::Answer(text) | Route::Refused { notice: text, .. } => texts::translate(&text),
             Route::Restart => texts::RESTART.to_owned(),
         };

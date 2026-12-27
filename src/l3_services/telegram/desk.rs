@@ -306,18 +306,57 @@ fn units(text: &str) -> usize {
 }
 
 /// One item as HTML: its id and text, then each link on a line of its own, a
-/// web link as an anchor and a path as code.
+/// web link as a short anchor and a path as a placeholder.
 fn item_html(item: &Item) -> String {
     let mut out = format!("{} {}", item.id, escape(&item.text));
     for link in &item.links {
-        let shown = escape(link);
         if link.starts_with('/') {
-            let _ = write!(out, "\n  <code>{shown}</code>");
+            out.push_str("\n  file");
         } else {
-            let _ = write!(out, "\n  <a href=\"{shown}\">{shown}</a>");
+            // The record admits only printable ASCII in URLs.
+            let short = link
+                .split_once("://")
+                .map_or(link.as_str(), |(_, rest)| rest);
+            let label = if short.len() > 40 {
+                format!("{short:.39}…")
+            } else {
+                short.to_owned()
+            };
+            let href = escape(link);
+            let name = escape(&label);
+            let _ = write!(out, "\n  <a href=\"{href}\">{name}</a>");
         }
     }
     out
+}
+
+/// An annotated display copy. Only a whole journal that explains this board
+/// can prove the latest addition or change. A retained change alone suffices.
+pub(super) fn aged(dir: &Path, board: &Desk, now: i64) -> Option<Desk> {
+    use crate::deskcheck::answered;
+    let (_, events) = crate::relay::strict_journal(dir).ok()?;
+    let audits = answered::audits(&events);
+    if answered::unexplained(board, &audits).is_some() {
+        return None;
+    }
+    let mut display = board.clone();
+    for item in &mut display.items {
+        if matches!(item.id.section, Section::Decide | Section::Links) {
+            continue;
+        }
+        let touched = audits.iter().rev().find(|row| {
+            row.added.contains(&item.id)
+                || row.changed.contains(&item.id)
+                || row.removed.contains(&item.id)
+        });
+        if let Some(row) = touched.filter(|row| !row.removed.contains(&item.id)) {
+            let hours = now.saturating_sub(row.ts.epoch()) / 3600;
+            if hours >= 12 {
+                let _ = write!(item.text, " · unchanged {hours} h");
+            }
+        }
+    }
+    Some(display)
 }
 
 /// The board as one Telegram HTML message of at most [`BUDGET`] units: the
@@ -553,6 +592,7 @@ struct Live {
 /// Keeps the board message in step with the board.
 pub(super) struct Machine {
     dir: PathBuf,
+    ages: Option<(PathBuf, Desk, i64, Option<Desk>)>,
     send: Backoff,
     edit: Backoff,
     pin: Backoff,
@@ -570,6 +610,7 @@ impl Machine {
     pub(super) const fn new(dir: PathBuf) -> Self {
         Self {
             dir,
+            ages: None,
             send: Backoff::new(edit_delay),
             edit: Backoff::new(edit_delay),
             pin: Backoff::new(pin_delay),
@@ -578,6 +619,24 @@ impl Machine {
             namesake_told: false,
             said: None,
         }
+    }
+
+    /// Sample at the UTC hour so items of different ages and restarts agree.
+    /// A board change invalidates the sample immediately.
+    pub(super) fn for_pin(&mut self, dir: &Path, board: &Desk, now: i64) -> Desk {
+        let minute = now.div_euclid(60);
+        let hour = minute.div_euclid(60);
+        if let Some((seat, record, at, display)) = &self.ages
+            && seat == dir
+            && record == board
+            && (*at == minute || (display.is_some() && at.div_euclid(60) == hour))
+        {
+            return display.as_ref().unwrap_or(board).clone();
+        }
+        // A read between publication and its journal row may lack proof for one minute.
+        let display = aged(dir, board, hour.saturating_mul(3600));
+        self.ages = Some((dir.to_owned(), board.clone(), minute, display.clone()));
+        display.unwrap_or_else(|| board.clone())
     }
 
     fn tell(&mut self, err: &mut impl Write, line: String) {

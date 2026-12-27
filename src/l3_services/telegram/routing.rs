@@ -212,6 +212,8 @@ pub enum Route {
     Restart,
     /// Read the explicitly bound quota stores; the decision itself does no I/O.
     Quota,
+    /// Read the orchestrator's board, or its parked items.
+    Board { backlog: bool },
     /// Answer the chat and change nothing else.
     Answer(String),
     /// Refuse a plain message the default cannot take. The notice is sent
@@ -265,6 +267,9 @@ pub fn decide(
         "/help" | "" => Route::Answer(HELP.to_owned()),
         "/list" => Route::Answer(render_list(sessions, now)),
         "/quota" => Route::Quota,
+        "/board" => Route::Board {
+            backlog: rest == "backlog",
+        },
         "/use" => use_route(rest, sessions, sticky),
         "/session" => session_route(rest, sessions),
         RESTART_COMMAND if is_restart(text) => Route::Restart,
@@ -285,6 +290,7 @@ pub(crate) const HELP: &str = "ae telegram — each message is asked in a sessio
      • Reply to any forwarded message → asks the chat it came from.\n\
      /list\n\
      /quota — cached quota by account\n\
+     /board — full board and live rows. /board backlog — parked items\n\
      /session <name|id-prefix> ask <seat> <msg>\n\
      /orchestrator restart — restart a stuck orchestrator, or start a stopped one; an unsent draft in its composer is lost";
 

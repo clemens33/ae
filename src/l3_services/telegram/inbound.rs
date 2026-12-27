@@ -544,6 +544,7 @@ struct Attempts {
 /// streak.
 #[derive(Debug)]
 pub struct Inbox {
+    pub(super) board: Option<(PathBuf, super::scope::Scope)>,
     state: PathBuf,
     quota: Option<(PathBuf, PathBuf, PathBuf)>,
     knobs: Knobs,
@@ -581,6 +582,7 @@ impl Inbox {
         Self {
             state: state.into(),
             quota: None,
+            board: None,
             knobs,
             failures: 0,
             attempts: None,
@@ -789,7 +791,7 @@ impl Inbox {
             routing::decide(input, &sessions, &sticky, &holder, now)
         };
         let order = Order::of(update.id, message);
-        self.execute(route, order, &holder, send, chat, now)
+        self.execute(route, order, (&holder, &sessions), send, chat, now)
     }
 
     /// Perform one decided route.
@@ -797,13 +799,22 @@ impl Inbox {
         &self,
         route: Route,
         order: Order,
-        holder: &routing::Seat,
+        (holder, sessions): (&routing::Seat, &[RunningSession]),
         send: &dyn Submit,
         chat: &dyn Chat,
         now: i64,
     ) -> Handled {
         match route {
             Route::Restart => Handled::Order(order),
+            Route::Board { backlog } => {
+                let rows =
+                    super::bridge::board_reply(self.board.as_ref(), holder, sessions, backlog, now);
+                answer_board(
+                    chat,
+                    rows.unwrap_or_else(|why| vec![why.to_owned()]),
+                    backlog,
+                )
+            }
             Route::Quota => {
                 let text = self.quota.as_ref().map_or_else(
                     || "quota: unavailable".to_owned(),
@@ -1172,6 +1183,45 @@ fn keep_stale(path: &Path, id: i64, message: &Message) -> io::Result<()> {
 /// The reply to a restart order nothing was done for.
 fn restart_refused(why: &str) -> String {
     format!("ae: restart REFUSED — {why}. Nothing was changed.")
+}
+
+/// Keep each item and its links together. A failed page keeps the offset for
+/// the normal retry or confirmed give-up, so a replay can repeat an accepted prefix.
+fn answer_board(chat: &dyn Chat, blocks: Vec<String>, backlog: bool) -> Handled {
+    let mut pages = Vec::new();
+    let mut page = String::new();
+    let mut used = 0;
+    for block in blocks {
+        let size = block.encode_utf16().count();
+        if used + size >= super::MAX_TEXT_CHARS && used > 0 {
+            pages.push(std::mem::take(&mut page));
+            used = 0;
+        }
+        // Items fit by record grammar. Even a damaged live row must fit the wire.
+        for ch in block.chars().chain(std::iter::once('\n')) {
+            if used + ch.len_utf16() > super::MAX_TEXT_CHARS {
+                pages.push(std::mem::take(&mut page));
+                used = 0;
+            }
+            page.push(ch);
+            used += ch.len_utf16();
+        }
+    }
+    if !page.trim().is_empty() {
+        pages.push(page);
+    }
+    for (index, page) in pages.iter().enumerate() {
+        if chat.say_confirmed(page) == Accepted::No {
+            return Handled::Owed(Owing {
+                target: format!("page {} of the board reply on Telegram", index + 1),
+                text: if backlog { "/board backlog" } else { "/board" }.to_owned(),
+                refusal: Refusal::Transient,
+                why: None,
+                session_id: String::new(),
+            });
+        }
+    }
+    Handled::Routed
 }
 
 /// The ONE notice a give-up sends.

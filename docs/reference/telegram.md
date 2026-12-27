@@ -7,7 +7,7 @@
 **Outbound (ae → chat):**
 
 - In the default `scope = orchestrator`, each pass checks the same role census as inbound routing. If the census proves a seat, the bridge forwards its chat by canonical session directory and includes any running session listed in `also`. A stopped but proven seat still sets the scope. Without a proven seat, or with `scope = all`, the bridge forwards every running session's chat. A session needs a lead pair to forward.
-- Forwarded rows carry the label `[session] <speaker>`. They include asks typed in chat or `ae app`, answers, and chat lines from the lead pair, watchdog or ae itself. The global `[workspace] relay_replies = on` adds the orchestrator's raw relay answer lines to its forwarded chat. [Chat forwarding](../chat.md#telegram)
+- Forwarded rows carry the label `[session] <speaker>`. They include asks typed in chat or `ae app`, answers, and chat lines from the lead pair, watchdog or ae itself. The global `[workspace] relay_replies = on` adds the orchestrator's raw relay answer lines to its forwarded chat. Telegram and Teams skip a relay receipt only for the outcome `sent`. [Chat forwarding](../chat.md#telegram)
 - A reply to an ask sent from Telegram can reach the phone from any session while this bridge process remembers the ask. Phone asks stay out of Telegram echoes while the bridge remembers them. After a bridge restart, a pending answer from a session outside the configured scope can stay in ae chat and the app.
 - Persists a per-session byte cursor, so a restart does not replay what was sent; see [Restarts](#lifecycle-and-auto-start) for the cutoff a start applies.
 - Runs as a background tmux session named `ae-telegram`.
@@ -94,6 +94,8 @@ Every message is asked in **one session's shared chat** — admitted, capped at 
 ```
 /help                                       show this list
 /list                                       running sessions: name, session_id[:8], last activity
+/board                                      every board item and live row in scope
+/board backlog                              parked items alone
 /quota                                      cached quota by account, with resets and freshness
 <msg…>                                     (no slash, no @) ask the selected session, else the orchestrator
 /use <name|id-prefix> [seat]                select a session for plain messages
@@ -109,7 +111,7 @@ Every message is asked in **one session's shared chat** — admitted, capped at 
 - `[seat]` must be one of the session's **lead pair** (`lead` or `claude:lead` alike); a worker is refused. With no seat the chat's own router chooses between the lead pair, as it does for a line typed in the chat.
 - An ask is recorded as the chat's own (`human:chat` on screen), so the seat answers it with the reply command it carries, and that answer is forwarded back here.
 
-**Command menu.** When inbound is enabled, the daemon registers the slash commands (`/list`, `/quota`, `/use`, `/session`, `/help`, `/orchestrator`) with Telegram (`setMyCommands`) on startup, so they show up in the chat's `/` menu — no need to memorise the grammar. Best-effort: a registration failure is logged and ignored.
+**Command menu.** When inbound is enabled, the daemon registers the slash commands (`/list`, `/quota`, `/board`, `/use`, `/session`, `/help`, `/orchestrator`) with Telegram (`setMyCommands`) on startup, so they show up in the chat's `/` menu — no need to memorise the grammar. Best-effort: a registration failure is logged and ignored.
 
 `/quota` answers from locally held evidence, with effective usage, each window's reset and observation age, and stale or limit notes. It never refreshes vendor quota or calls a model. agy says `not checked`: asking it runs the agy CLI, which this view never does. Long replies end with the number of scopes not shown in full.
 
@@ -170,9 +172,13 @@ The orchestrator seat sets the board with its `desk` helper ([Helpers](helpers.m
 
 Below the board the message shows the live part of the fleet. After `LIVE  as of <time>`, `unboarded: N, oldest <age>` counts the obligations missing from the board, using the `desk check` rules. An obligation counts only when the outbound scope admits its session. A relay needs both its origin and target in scope. The line is omitted when the count is zero or the evidence needed for it is unavailable. Each session has `running workers` and `open asks to you` counts, one row per seat and one per open ask to you ([Chat](../chat.md#what-it-shows)). A seat row gives the standing observed condition and its detail, or the declaration if there is no observation. The time reads `since HH:MM` (UTC) when known.
 
-The outbound scope chooses the sessions. The default is the orchestrator's session, `also` includes the named sessions, and `all` includes every running session. The bridge reads the fleet at most once a minute. It edits the message when a row changes. With unchanged rows it edits only when the sample the message shows is at least five minutes old and a newer sample is available, also across a restart. With no board set there is no message. The pin reserves room for the unboarded summary when it has one. The bridge keeps the `LIVE` line and the session rows that fit, then the line `… N more: /board` when it cut session rows. With no summary and too little room for the `LIVE` line and the notice, the live part is left out.
+`/board` reads the whole board and the live rows in the same scope as the pin. `/board backlog` reads the parked items alone. The bridge sends pages in order and waits for Telegram to accept each one. A refusal retries the answer from the start, so earlier pages can repeat. At the retry limit the bridge names the failed page.
 
-The message never shows the backlog: the bridge reads the board only from `desk-record`, so a parked item counts toward no line of the message and no `… N more` count. The message is HTML: a heading per section, `<a href>` for web links and `<code>` for paths, link previews off, at most 3900 units of markup. Whole items are left out from the end (LINKS first) and a line says `… N more: /board`.
+After twelve hours, COMING, RUNNING and WAITING items show `unchanged N h` when the journal proves the last change. The pin samples ages on the hour. `/board` uses the request time.
+
+The outbound scope chooses the sessions. The default is the orchestrator's session, `also` includes the named sessions, and `all` includes every running session. The pin samples the fleet at most once a minute. It edits the message when a row changes. With unchanged rows it edits only when the sample the message shows is at least five minutes old and a newer sample is available, also across a restart. With no board set there is no message. The pin reserves room for the unboarded summary when it has one. The bridge keeps the `LIVE` line and the session rows that fit, then the line `… N more: /board` when it cut session rows. With no summary and too little room for the `LIVE` line and the notice, the live part is left out.
+
+The message never shows the backlog: the bridge reads the board only from `desk-record`, so a parked item counts toward no line of the message and no `… N more` count. The message is HTML: a heading per section, short labels that open the full web links and `file` for local paths, link previews off, at most 3900 units of markup. Whole items are left out from the end (LINKS first) and a line says `… N more: /board`.
 
 Each pass makes the calls the board needs, each independent of the others: send (no message yet), edit (the shown text differs), pin (not pinned yet). A failed send or edit waits 1 s, doubling to a minute, and a pin waits 40 s, doubling to ten minutes; a longer `retry_after` wins. A refusal (403, `chat not found`, no right to pin) keeps the message. Only an edit answered with HTTP 400, `error_code` 400 and `message to edit not found` clears it, and the next pass then sends a new message. `message is not modified` is a success. A restart keeps the message.
 

@@ -541,6 +541,7 @@ fn spawn_inbound(
         paths.config.clone(),
         paths.ae_home.clone(),
     );
+    inbox.board = Some((paths.ae_home.clone(), relay.outbound.clone()));
     if let Some(recovery) = &relay.recovery {
         inbox = inbox.with_recovery(Arc::clone(recovery));
     }
@@ -686,9 +687,10 @@ fn forward_loop(
 
 /// The slash commands the chat's `/` menu offers, and the whole of what
 /// [`register_commands`] publishes.
-const MENU: [(&str, &str); 6] = [
+const MENU: [(&str, &str); 7] = [
     ("list", "Running sessions and their agents"),
     ("quota", "Cached quota by account"),
+    ("board", "Full board or /board backlog for parked items"),
     (
         "use",
         "Pin plain messages to one agent (/use clear to unpin)",
@@ -741,10 +743,10 @@ fn say(api: &Api, word: Word, err: &mut impl Write) -> crate::error::Result<()> 
             }
         }
         Word::SayAndConfirm(text, answer) => {
-            let accepted = match api.send_message(&text) {
+            let accepted = match api.send_plain(&text, false) {
                 Ok(()) => Accepted::Yes,
                 Err(failure) => {
-                    writeln!(err, "ae: telegram: give-up notice not sent: {failure}")?;
+                    writeln!(err, "ae: telegram: confirmed message not sent: {failure}")?;
                     Accepted::No
                 }
             };
@@ -817,6 +819,66 @@ fn forward(
         }
     }
     Ok(held_back)
+}
+
+fn seat_running(running: &[RunningSession], name: &str, dir: &Path) -> bool {
+    running
+        .iter()
+        .any(|s| s.name == name && s.dir == dir && s.meta_agent)
+}
+
+/// A fresh read with the same seat proof and outbound scope as the pin.
+pub(super) fn board_reply(
+    source: Option<&(PathBuf, super::scope::Scope)>,
+    holder: &Seat,
+    running: &[RunningSession],
+    backlog: bool,
+    now: i64,
+) -> Result<Vec<String>, &'static str> {
+    use crate::desk::backlog;
+    let (Some((root, scope)), Seat::Held { dir, name }) = (source, holder) else {
+        return Err("Board unavailable: no proven orchestrator.");
+    };
+    if !seat_running(running, name, dir) {
+        return Err("Board unavailable: the orchestrator is not running.");
+    }
+    if backlog {
+        let record = crate::deskstore::read_backlog(dir)
+            .map_err(|_| "Cannot read the backlog record.")?
+            .ok_or("No backlog set.")?;
+        let text = backlog::render_input(&backlog::drafts(&record.items));
+        return Ok(text.lines().map(str::to_owned).collect());
+    }
+    let desk = crate::deskstore::read(dir)
+        .map_err(|_| "Cannot read the board record.")?
+        .ok_or("No board set.")?;
+    let fleet = Fleet {
+        root,
+        scope,
+        cache: &mut crate::desklive::Cache::default(),
+    };
+    let live = fleet.rows(dir, running, name, &desk, now);
+    let display = super::desk::aged(dir, &desk, now).unwrap_or(desk);
+    let mut blocks = vec!["BOARD".to_owned()];
+    let mut previous = None;
+    for item in display.items {
+        let mut block = format!("{} {}", item.id, item.text);
+        if previous != Some(item.id.section) {
+            block = format!("{}\n{block}", item.id.section.heading());
+            previous = Some(item.id.section);
+        }
+        for link in item.links {
+            block.push_str("\n  ");
+            block.push_str(&link);
+        }
+        blocks.push(block);
+    }
+    let stamp = crate::time::Timestamp::from_epoch(live.as_of);
+    let mut rows = live.unboarded.into_iter().chain(live.rows);
+    let first = rows.next().unwrap_or_default();
+    blocks.push(format!("LIVE  as of {stamp}\n{first}"));
+    blocks.extend(rows);
+    Ok(blocks)
 }
 
 /// Where the pinned board's live part comes from: the state root the fleet
@@ -928,10 +990,7 @@ fn board_pass_with(
         return;
     };
     let running = world.running();
-    if !running
-        .iter()
-        .any(|session| session.name == name && session.dir == dir && session.meta_agent)
-    {
+    if !seat_running(&running, &name, &dir) {
         // A living namesake elsewhere is no seat, and fails closed: say so
         // once per episode, so a spelling difference does not read as silence.
         match running
@@ -952,7 +1011,9 @@ fn board_pass_with(
                 .as_ref()
                 .zip(fleet)
                 .map(|(desk, fleet)| fleet.rows(&dir, &running, &name, desk, now));
-            let _ = board.pass_with_fleet(api, api.chat(), found.as_ref(), rows.as_ref(), now, err);
+            let display = found.as_ref().map(|desk| board.for_pin(&dir, desk, now));
+            let _ =
+                board.pass_with_fleet(api, api.chat(), display.as_ref(), rows.as_ref(), now, err);
         }
         Err(why) => board.unreadable(api.chat(), &why.to_string(), err),
     }

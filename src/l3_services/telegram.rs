@@ -722,17 +722,25 @@ impl Api {
     /// `{"ok":false}` is [`SendFailure::Rejected`], because Telegram answers
     /// "chat not found" that way and treating it as delivered loses the message.
     pub fn send_message(&self, text: &str) -> Result<(), SendFailure> {
+        self.send_plain(text, true)
+    }
+
+    fn send_plain(&self, text: &str, previews: bool) -> Result<(), SendFailure> {
         // The one place the token becomes part of a string.
         let url = format!(
             "{}/bot{}/sendMessage",
             self.egress.base(),
             self.credentials.token.expose()
         );
-        let body = Value::obj([
+        let mut fields = vec![
             ("chat_id", self.credentials.chat_id_value()),
             ("text", Value::str(truncate_chars(text, MAX_TEXT_CHARS))),
-        ])
-        .render();
+        ];
+        if !previews {
+            let options = Value::obj([("is_disabled", Value::Bool(true))]);
+            fields.push(("link_preview_options", options));
+        }
+        let body = Value::obj(fields).render();
 
         let sent = self
             .agent
@@ -1852,9 +1860,10 @@ impl Outbound {
             return Wanted::Skip;
         }
         // An orchestrator's raw relay answer echo stays off the phone unless
-        // `relay_replies = on`; its receipt echo and every other `ae:` row go.
-        if self.relay_replies == crate::config::RelayReplies::Hidden
-            && crate::relay::is_status_echo(&event)
+        // `relay_replies = on`. A successful relay never needs a second message.
+        if crate::relay::sent_receipt(&event)
+            || (self.relay_replies == crate::config::RelayReplies::Hidden
+                && crate::relay::is_status_echo(&event))
         {
             return Wanted::Skip;
         }

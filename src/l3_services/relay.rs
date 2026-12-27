@@ -749,6 +749,17 @@ fn echo_of<'a>(event: &'a Event, id: &str) -> Option<&'a str> {
     echo.then(|| event.summary.as_deref().unwrap_or(""))
 }
 
+/// Only the receipt writer's final outcome counts. The excerpt may quote another receipt.
+#[must_use]
+pub(crate) fn sent_receipt(event: &Event) -> bool {
+    let Some(id) = event.reference.as_deref() else {
+        return false;
+    };
+    echo_of(event, id)
+        .filter(|line| line.starts_with(RECEIPT_ECHO))
+        .is_some_and(|line| line.ends_with(&format!(" ({}), request {id}", Receipt::Sent.word())))
+}
+
 /// Whether `event` is a read echo `relay --status` journals for an admitted
 /// reply or a closure without a reply. The receipt echo stays visible.
 #[must_use]
