@@ -1148,19 +1148,52 @@ pub(super) fn prepare_working_copy(
             )?;
             return Ok(ControlFlow::Break(EXIT_FAILED));
         }
-        work_dir = cwd.to_path_buf();
         if let Some(dir) = resumed {
-            if let Some(stored) = meta_value(dir, "work_dir").filter(|v| dir_exists(Path::new(v))) {
-                work_dir = PathBuf::from(stored);
+            let record = meta::read_bytes(dir).ok();
+            let archive = format!(
+                "To continue elsewhere, archive the session with ae end {session} --keep-history, then run ae <new-name> --from <archive-uuid> in the new folder."
+            );
+            let Some(stored) = record
+                .as_deref()
+                .and_then(|bytes| meta::sole_value(bytes, "work_dir"))
+                .and_then(|value| std::str::from_utf8(value).ok())
+                .filter(|value| !value.is_empty())
+            else {
+                writeln!(
+                    err,
+                    "Error: session '{session}' records no folder that ae can use. Restore the original session metadata from backup, then retry. {archive}"
+                )?;
+                return Ok(ControlFlow::Break(EXIT_FAILED));
+            };
+            work_dir = PathBuf::from(stored);
+            if !work_dir.is_absolute() {
+                writeln!(
+                    err,
+                    "Error: session '{session}' records a relative folder '{stored}'. Restore the original session metadata from backup, then retry. {archive}"
+                )?;
+                return Ok(ControlFlow::Break(EXIT_FAILED));
             }
-            if let Some(stored) = meta_value(dir, "origin").filter(|v| !v.is_empty()) {
-                origin = PathBuf::from(stored);
+            if !dir_exists(&work_dir) {
+                writeln!(
+                    err,
+                    "Error: session '{session}' cannot use its recorded folder '{stored}'. Restore the folder at that path, then retry. {archive}"
+                )?;
+                return Ok(ControlFlow::Break(EXIT_FAILED));
+            }
+            if let Some(saved) = record
+                .as_deref()
+                .and_then(|bytes| meta::first_value(bytes, "origin"))
+                .filter(|value| !value.is_empty())
+            {
+                origin = PathBuf::from(String::from_utf8_lossy(saved).as_ref());
             }
             writeln!(
                 out,
                 "Resuming session {session} (dir: {})...",
                 work_dir.display()
             )?;
+        } else {
+            work_dir = cwd.to_path_buf();
         }
     } else if let Some(dir) = resumed {
         let stored_work = meta_value(dir, "work_dir").filter(|value| !value.is_empty());

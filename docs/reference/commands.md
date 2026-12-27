@@ -498,6 +498,11 @@ every other path the same `--dir` keeps the launch's own refusal (exit 1). `ae o
 opens the app. `ae <name> --tmux` is the tmux view below, and `--tmux --no-attach` is a usage error
 (exit 2).
 
+If a stopped local session has no recorded folder or its folder is unavailable, ae refuses to resume
+and keeps the session for retry. Restore the folder at its recorded path or restore the missing
+record from backup, then retry. To continue elsewhere, archive the session with `ae end <name> --keep-history`,
+then run [`ae <new-name> --from <archive-uuid>`](#ae-new-name---from-archive-uuid) in the new folder.
+
 Attaching follows the servers, not just the session name. Outside tmux, ae attaches on the recorded
 destination. From a client on that same proven server it switches clients. From another tmux server
 it prints the exact `tmux … attach -t "=name"` command and exits successfully without nesting or
