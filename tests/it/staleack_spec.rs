@@ -77,6 +77,9 @@ const CLAUDE_TOO_LARGE: &str =
 
 const OVERLAY: &str = include_str!("../../contrib/aeorchestrator/orchestrator.config");
 
+/// Makes the raw JSON value of [`PROOF`] out of the latest delivery.
+type RawProof = fn(i64) -> String;
+
 struct Fixture {
     rig: Rig,
     watcher: String,
@@ -766,7 +769,7 @@ fn a_stored_proof_after_the_latest_delivery_holds_for_a_busy_seat() {
 fn a_damaged_future_or_older_proof_proves_nothing() {
     let fx = Fixture::new("sa-damage");
     fx.busy();
-    let cases: [(&str, fn(i64) -> String); 9] = [
+    let cases: [(&str, RawProof); 9] = [
         ("a string", |_| "\"soon\"".to_owned()),
         ("a flag", |_| "true".to_owned()),
         ("null", |_| "null".to_owned()),
