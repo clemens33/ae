@@ -1750,7 +1750,9 @@ than the core probing `bash --version` itself, which would report whatever is fi
 wrapper re-exec'd itself under a modern bash on macOS's 3.2. That wrapper is gone as of
 Z3; what now supplies `--bash-major` to a directly-run `ae-core` is being reworked with it.
 
-Two read-only WARN rows name a silent misconfiguration and never fail the command. A
+With `store` on, a `store` row warns if `sqlite3` is missing from `PATH`.
+
+These read-only warnings never fail the command. A
 `quota-feed` row appears per Claude quota scope — the same scopes `ae quota` lists — whose
 newest reading is absent or more than an hour old: auto reseat's headroom trigger acts on a
 reading, so that scope's seats move only after they hit a limit. The row names the fix, the
@@ -1813,10 +1815,12 @@ ae doctor --refresh my-fix  # one session
 ## `ae features`
 
 Run `ae features` to see each switch, its current value, its source and a short summary.
-Both switches default to `off`. Each command reads the global config again.
+All switches default to `off`. Each command reads the global config again.
 
 - `compose` reserves seat composition at spawn (no command uses it yet)
 - `fleet` reserves a pool of headless workers (no command uses it yet)
+- `store` gives seats a command for [shared session notes](delegation.md#shared-session-notes)
+- `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean)
 
 Run `ae features fleet on` or `ae features fleet off` to change the setting.
 The command prints the old and new values. It changes only that key under `[features]`.

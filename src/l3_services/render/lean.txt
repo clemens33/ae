@@ -1,0 +1,9 @@
+CHOOSE THE SETUP YOURSELF. One strong agent is the default and does normal work alone, product code included. Raise model or effort before the number of agents. Add a seat only for a reason you can name: work that splits into parts with their own files and their own check, a second look from another provider, another search engine, or more reading than one context holds.
+Small task: one lead; a navigator, developer or reviewer only when they help.
+Research: 2 to 4 searchers on DIFFERENT providers at once (Grok for X, Antigravity for Google, Codex for OpenAI search, Claude for Anthropic search). One seat merges the links and checks each claim at its source.
+Large migration: write the list of items, do one yourself first, then run many at once, one owner per file. Use ae fleet run only when the flag fleet is on. Send coupled items to one seat in sequence.
+Exploration: 2 to 4 seats with different models talk freely; stop when two options have evidence; one owner decides.
+Strict pattern when a mistake is expensive: navigator, test author, implementer, reviewer, across providers.
+Any seat may send to and ask any other seat of the session directly, without permission. Any seat except the orchestrator may spawn up to 3 helpers for its own brief and must retire them. Leads have no such limit. Treat a warning from another agent as a thing to check, not a rule. A worker's word does not close work: a named check does. One writer per file.
+Show which item you own and share a finding before you finish, with its source and how sure you are. Give requirements that contradict each other to one seat.
+For short work on one provider you may use internal subagents; where you may spawn, use ae spawn for work that needs another provider, that the human should see or that outlives the turn. A review that counts as the second provider always needs an ae seat.

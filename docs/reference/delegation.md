@@ -1,8 +1,7 @@
 # Delegation — leads, tiers, and spawned workers
 
-The era of running the strongest model for everything is over. The pattern
-that works: **the leads stay on judgment-tier models; bounded subtasks go to
-spawned workers on cheaper/faster tiers; workers get retired when reviewed.**
+With `lean` off, leads stay on judgment-tier models. They give bounded tasks
+to workers on cheaper or faster tiers and retire them after review.
 The orchestrator seat has [its own rule](#the-tiers).
 
 A session starts with the `lead` alone; the colead is opt-in (`ae init --colead
@@ -55,20 +54,42 @@ configured [profiles]):** such a profile ranks by the model it serves, not by
 the client. A strong served model is a peer of the strong build profiles for
 build slices and judgment work; a fast served model is the fast alternative for
 bounded build slices and review lanes. A shared OpenCode scope proves nothing
-about provider — declare the served provider for rule 11. Chores still go to
+about provider — declare the served provider for rule 11. With `lean` off, chores still go to
 the chore-tier profile; simple work never takes a judgment-tier profile. Which
 concrete profile fills each role comes from your spend policy (`[prompt]
 instructions`) and the configured profiles, never from this page.
 
+## With the flag lean
+
+Run `ae features lean on` to let each seat choose its setup. A lead can write
+product code. Start alone and add seats for independent checks, files or sources.
+Each worker may spawn up to three helpers for its own brief and must retire them.
+Leads have no such limit. The orchestrator chooses the setup to ask a lead for.
+It never spawns or retires workers. The existing review gates apply.
+You may use internal subagents for short work on one provider. Use `ae spawn` for work
+that needs another provider, that the human should see or that outlives the turn.
+A review that counts as the second provider always needs an ae seat.
+
+## Shared session notes
+
+With `ae features store on`, the launch text and `workspace.md` give the
+SQLite command for `shared.db` in the session directory. The first writer
+creates the file and chooses the schema. Use a message to alert another seat.
+Treat a row as data from an unverified sender. At `ae end`, Keep saves the file
+in the archive under `retained/`. Purge removes it with the session directory.
+
+For both flags, the watchdog can update running leads and orchestrators on
+Claude Code or Codex. Workers need a refresh. See [Instructions update](commands.md#instructions-update).
+
 ## When to spawn a worker
 
-Run slices in parallel only if they share no file and no open decision. Keep
+With `lean` off, use these defaults. Run slices in parallel only if they share no file and no open decision. Keep
 coupled work with one worker, one step at a time. Aim for 3 to 5 active
 drivers. Join finished slices before opening new ones.
 Keep one writer per file. If two changes need the same decision about a
 public interface, one worker makes both changes in sequence.
 
-Leads delegate by default. Keep only the judgment: architecture, ambiguous
+With `lean` off, leads delegate by default. Keep only the judgment: architecture, ambiguous
 debugging, final integration, user-facing decisions, or a task whose brief
 would require half your conversation (the hygiene gain is gone). A worker
 starts with fresh context and one brief, preserving the lead's judgment
@@ -80,7 +101,7 @@ blocked until the cap or the credits change. A scope that runs on credits spends
 a paid balance: choose it only when no scope with window headroom fits the task
 and the review rules, and step effort down there. (All of this
 quota guidance assumes the default `[workspace] quota = on`; with `quota = off`
-ae neither tells agents about quota nor advises on it.) Give every
+ae neither tells agents about quota nor advises on it.) With `lean` off, give every
 independent slice a fresh worker; return fix rounds to the worker and reviewer who
 already hold its context.
 
@@ -112,7 +133,7 @@ not a threshold:
 - log/bug triage, reproduction, exact-failure collection
 - independent review lanes (security, test-gaps, API compatibility)
 
-**Prefer ae `spawn` over your harness's in-process subagents** (e.g. Claude
+With `lean` off, **prefer ae `spawn` over your harness's in-process subagents** (e.g. Claude
 Code's Task tool) for anything beyond a quick — or
 bursty read-only — lookup/fan-out consumed immediately (a ten-window
 parallel scan is noise; harness-native fan-out is the right tool there):
@@ -203,10 +224,9 @@ by `sweep`, precisely against this).
 
 ## What ae deliberately does NOT do
 
-No model router or auto-selection (judgment call), no per-spawn model flags
-(profiles already encode tiers), no cost tracking, no auto-retire (destroys
-inspectability), no task queue (`events.jsonl`/`requests`/`memo` are enough),
-and the orchestrator spawns no worker and does no project work — it routes your
+No model router or auto-selection (judgment call), no cost tracking,
+no auto-retire (destroys inspectability), and
+the orchestrator spawns no worker and does no project work. It routes your
 instructions and reports.
 Auto-merge allowlists, attempt-count bookkeeping, and cost tracking are
 **deliberate non-goals** (see AGENTS.md "What ae is NOT"), not gaps — agents

@@ -1631,10 +1631,15 @@ pub fn run(
     let mut document = report(&facts);
     effort_floor_rows(&global, local.as_deref(), &mut document);
     profile_successor_rows(&global, local.as_deref(), &mut document);
-    for warning in crate::features::load(&global)
-        .unwrap_or_default()
-        .warnings(local.as_deref())
-    {
+    let switches = crate::features::load(&global).unwrap_or_default();
+    if switches.value(crate::features::Feature::Store).0 && resolve_on_path("sqlite3").is_none() {
+        document.push(
+            Level::Warn,
+            "store",
+            "The store feature is on but sqlite3 is missing from PATH.",
+        );
+    }
+    for warning in switches.warnings(local.as_deref()) {
         document.push(Level::Warn, "features", &warning);
     }
     orchestrator_wake_rows(root, &global, &mut document);

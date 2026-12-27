@@ -11,11 +11,15 @@ pub enum Feature {
     Compose,
     /// Run a pool of workers.
     Fleet,
+    /// Advertise a session's shared `SQLite` file.
+    Store,
+    /// Let seats choose how to divide the work.
+    Lean,
 }
 
 impl Feature {
     /// Display order.
-    pub const ALL: [Self; 2] = [Self::Compose, Self::Fleet];
+    pub const ALL: [Self; 4] = [Self::Compose, Self::Fleet, Self::Store, Self::Lean];
 
     /// Global config key and command argument.
     #[must_use]
@@ -23,6 +27,8 @@ impl Feature {
         match self {
             Self::Compose => "compose",
             Self::Fleet => "fleet",
+            Self::Store => "store",
+            Self::Lean => "lean",
         }
     }
 
@@ -36,7 +42,7 @@ impl Feature {
     #[must_use]
     pub const fn since(self) -> &'static str {
         match self {
-            Self::Compose | Self::Fleet => "2026.12.123",
+            Self::Compose | Self::Fleet | Self::Store | Self::Lean => "2026.12.123",
         }
     }
 
@@ -48,6 +54,8 @@ impl Feature {
                 "Choose a client, model, effort, MCP servers and skills at spawn (no command uses it yet)"
             }
             Self::Fleet => "Run headless workers for a list of work items (no command uses it yet)",
+            Self::Store => "Share a SQLite file for work claims, notes and results in each session",
+            Self::Lean => "Let seats choose when to delegate and when to work alone",
         }
     }
 }

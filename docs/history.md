@@ -1285,3 +1285,8 @@ The script runs under `set -euo pipefail` (line 3). Exit codes you didn't think 
   hypotheses. Give a backgrounded helper its own error surface — errexit's only report is
   a process that is no longer there.
 
+## Owner ruling, 27 Dec 2026
+
+The owner allowed experiments with per-spawn model flags and a task queue.
+With `lean`, seats choose who does the work. With `store`, they can claim work
+in a shared SQLite file and decide which tables to use.
