@@ -2070,8 +2070,11 @@ mod tests {
     }
 
     /// The framed answer to one call, from its path and its body.
+    type Answer = dyn Fn(&str, &str) -> Reply + Send + Sync;
+
+    /// The [`Answer`] that decides each reply.
     #[derive(Clone)]
-    pub(super) struct Judge(pub(super) Arc<dyn Fn(&str, &str) -> Reply + Send + Sync>);
+    pub(super) struct Judge(pub(super) Arc<Answer>);
 
     impl std::fmt::Debug for Judge {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2242,7 +2245,11 @@ mod tests {
             Reply::Judged(Judge(judge)) => judge(&call.0, &call.1),
             scripted => scripted,
         };
+        write_reply(&mut stream, reply);
+    }
 
+    /// Write a framed `reply` to the client.
+    fn write_reply(stream: &mut TcpStream, reply: Reply) {
         // Every write below is best-effort: a client that hits its body cap
         // drops the connection mid-response, and the resulting EPIPE is the
         // test working, not the server failing.
@@ -2295,7 +2302,7 @@ mod tests {
                     written.store(sent, Ordering::Relaxed);
                 }
             }
-            // Turned into a framed body above.
+            // Turned into a framed body by `serve`.
             Reply::Phone(_) | Reply::Judged(_) => {}
         }
         let _ = stream.flush();

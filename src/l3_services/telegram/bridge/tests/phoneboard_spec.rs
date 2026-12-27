@@ -1161,8 +1161,8 @@ fn phoneboard_a_refused_page_holds_the_offset_until_it_arrives_or_is_named() {
     notices.retain(|text| gives_up(text));
     assert_eq!(notices.len(), 1, "one notice: {notices:?}");
     let mut numbers = notices[0].split(|c: char| !c.is_ascii_digit());
-    let named = notices[0].to_lowercase().contains("page") && numbers.any(|number| number == "2");
-    assert!(named, "the notice names page 2: {notices:?}");
+    let tells = notices[0].to_lowercase().contains("page") && numbers.any(|number| number == "2");
+    assert!(tells, "the notice names page 2: {notices:?}");
     let told = |call: &Call| matches!(call, Call::Taken(text) if gives_up(text));
     let told = calls.iter().position(told);
     assert_the_offset_moves_after(&calls, told.expect("the notice"));
