@@ -63,10 +63,12 @@ still fails, `send`, `ask`, `review`, `interrupt`, `memo add`, goal writes,
 state changes, with no audit record. Retry from your own ae pane; in a shell
 outside tmux, unset stale `TMUX` and `TMUX_PANE` markers before retrying.
 A vacant pane can still use `send` as the human. Without a caller identity,
-`ask` and `review` exit 1 before delivery. Use `send` for a message that needs
-no answer. Missing or partial markers and malformed
-`TMUX` keep their existing behavior, including tmux bindings and popups that
-carry `TMUX` alone. Sender overrides retain their existing behavior.
+`ask` and `review` exit 1 before delivery. An orchestrator role refusal takes
+precedence because the role also blocks `send` from outside the session.
+Otherwise use `send` for a message that needs no answer.
+Missing or partial markers and malformed `TMUX` keep their existing behavior,
+including tmux bindings and popups that carry `TMUX` alone. Sender overrides
+retain their existing behavior.
 Watchdog start/stop apply the same refusal to their existing `--pane` owner
 read, including an explicit `--pane` with `TMUX` alone; without a pane or usable
 caller server they make no owner read. Read-only verbs add no caller guard.

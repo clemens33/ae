@@ -3209,6 +3209,29 @@ fn sender_session<'a>(sender: &'a Sender, own_session: &'a str) -> &'a str {
     }
 }
 
+/// An outside caller cannot use `send` into the orchestrator role either.
+/// The role refusal takes precedence even when the guard cannot rule out the role.
+fn refuse_missing_sender(
+    dir: &Path,
+    own_session: &str,
+    action: &str,
+    target: &str,
+    err: &mut impl Write,
+) -> io::Result<()> {
+    if !is_external(target)
+        && let Ok((resolved, server)) = resolve_on(target, own_session, dir)
+        && !resolved.session.is_empty()
+        && let Err(why @ Refusal::Role(_)) =
+            admit_agent_address(dir, &server, &resolved, AddressMode::Initiate)
+    {
+        return refuse_address(dir, why, err);
+    }
+    writeln!(
+        err,
+        "ae: {action} REFUSED — no caller identity, so use send for a message that needs no answer."
+    )
+}
+
 /// Resolve and admit one tracked pane route before any delivery is attempted;
 /// the proved seat's `seat` admits another session and is bound to the
 /// admitted target.
@@ -4426,10 +4449,7 @@ fn run_pinned(
         return Ok(returned_before(extra.before, &early, code));
     }
     let Some(sender) = sender else {
-        writeln!(
-            early,
-            "ae: {action} REFUSED — no caller identity, so use send for a message that needs no answer."
-        )?;
+        refuse_missing_sender(dir, own_session, action, &parsed.target, &mut early)?;
         return Ok(returned_before(extra.before, &early, EXIT_FAILED));
     };
     let req_id = request_id(kind.id_prefix(), now, entropy);
