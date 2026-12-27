@@ -405,7 +405,7 @@ DISKFREE := '''
             probe="$path"
             while [[ -n "$probe" && ! -e "$probe" ]]; do probe="${probe%/*}"; done
             [[ -n "$probe" ]] || probe=/
-            row="$(LC_ALL=C df -Pk "$probe" 2>/dev/null | awk 'NR == 2 { if (match($0, /[0-9]+ +[0-9]+ +[0-9]+ +([0-9]+%|-) +/)) { split(substr($0, RSTART, RLENGTH), f, / +/); print f[3] "\t" substr($0, RSTART + RLENGTH) } }')" || row=""
+            row="$(env LC_ALL=C df -Pk "$probe" 2>/dev/null | awk 'NR == 2 { if (match($0, /[0-9]+ +[0-9]+ +[0-9]+ +([0-9]+%|-) +/)) { split(substr($0, RSTART, RLENGTH), f, / +/); print f[3] "\t" substr($0, RSTART + RLENGTH) } }')" || row=""
             avail="${row%%$'\t'*}"
             mount="${row#*$'\t'}"
             if [[ -z "$row" || ! "$avail" =~ ^[0-9]+$ || -z "$mount" ]]; then
@@ -1369,12 +1369,12 @@ LANE_LOCK := DISKFREE + "\n" + '''
     waiting="$locks/waiting"
     # A process's start identity: its `ps -o lstart=` start time, keeping the ASCII letters and digits
     # (the same reading `_tmux-isolated` and tests/it/parity.rs make).
-    proc_identity() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9'; }
+    proc_identity() { env LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | env LC_ALL=C tr -cd 'A-Za-z0-9'; }
     # claimant_state PID IDENTITY: alive when the pid is the recorded process, gone when no such
     # process exists or the pid now has another identity, unsure when it exists but cannot be read.
     claimant_state() {
         local pid="$1" ident="$2" error current
-        if error="$(LC_ALL=C kill -0 "$pid" 2>&1)" || [[ "$error" != *"No such process"* ]]; then
+        if error="$(env LC_ALL=C kill -0 "$pid" 2>&1)" || [[ "$error" != *"No such process"* ]]; then
             current="$(proc_identity "$pid" || true)"
             if [[ -z "$current" ]]; then echo unsure; elif [[ "$current" == "$ident" ]]; then echo alive; else echo gone; fi
         else
@@ -3851,7 +3851,7 @@ bundle version platform binary:
         # -F IS LOAD-BEARING. Without it the dots in a CalVer version are BRE
         # wildcards, so `2026.9.1` matches the bytes `2026x9y1` and a wrong or
         # corrupted foreign core passes the only proof this host can make.
-        LC_ALL=C grep -Fqa -- "$version" "$binary" ||
+        env LC_ALL=C grep -Fqa -- "$version" "$binary" ||
             { echo "Error: $binary carries no '$version' string — it is not a $version core" >&2; exit 1; }
         echo "==> $platform is foreign to this host: version proven by byte search, not by running it"
     fi
@@ -4399,10 +4399,10 @@ SIZING := '''
     plain() { [[ "$1" =~ ^[1-9][0-9]{0,2}$ ]]; }
     load1_now() {
         local load
-        load="$(LC_ALL=C uptime 2>/dev/null | sed -n 's/.*load averages*: *\([0-9.]*\).*/\1/p' | head -n 1 || true)"
+        load="$(env LC_ALL=C uptime 2>/dev/null | sed -n 's/.*load averages*: *\([0-9.]*\).*/\1/p' | head -n 1 || true)"
         if [[ "$load" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then printf '%s' "$load"; fi
     }
-    load_above() { LC_ALL=C awk -v load="$1" -v ceiling="$load_ceiling" 'BEGIN { exit !(load + 0 > ceiling + 0) }'; }
+    load_above() { env LC_ALL=C awk -v load="$1" -v ceiling="$load_ceiling" 'BEGIN { exit !(load + 0 > ceiling + 0) }'; }
     size_counts() {
         local ceiling budget=""
         if [[ -n "${AE_TEST_THREADS:-}" ]] && ! plain "$AE_TEST_THREADS"; then
@@ -5067,7 +5067,7 @@ TIMINGS := '''
                 ;;
         esac
         [[ "$mem" =~ ^[0-9]{1,4}$ ]] || mem=-
-        if [[ -n "$cpu" ]]; then cpu="$(printf '%s' "$cpu" | LC_ALL=C tr -cs ' -~' ' ' 2>/dev/null || true)"; fi
+        if [[ -n "$cpu" ]]; then cpu="$(printf '%s' "$cpu" | env LC_ALL=C tr -cs ' -~' ' ' 2>/dev/null || true)"; fi
         cpu="${cpu# }"
         cpu="${cpu:0:64}"
         cpu="${cpu% }"
@@ -6807,7 +6807,7 @@ _tmux-isolated lane *args:
     # letters and digits, as tests/it/parity.rs::process_identity computes it. A pid
     # alone cannot prove who holds it once its owner ended and the number was reused.
     proc_identity() {
-        LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9'
+        env LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | env LC_ALL=C tr -cd 'A-Za-z0-9'
     }
     # owner_is_dead PID [RECORDED_IDENTITY]. Dead when the pid names no process, or
     # when its identity was recorded at registration and the process now holding the
@@ -6820,7 +6820,7 @@ _tmux-isolated lane *args:
     # ended 0, so a live owner read as dead).
     owner_is_dead() {
         local owner="$1" recorded="${2-}" error current
-        if error="$(LC_ALL=C kill -0 "$owner" 2>&1)" || [[ "$error" != *"No such process"* ]]; then
+        if error="$(env LC_ALL=C kill -0 "$owner" 2>&1)" || [[ "$error" != *"No such process"* ]]; then
             [[ -n "$recorded" ]] || return 1
             current="$(proc_identity "$owner" || true)"
             if [[ -n "$current" && "$current" != "$recorded" ]]; then
