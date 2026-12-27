@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! [client_pairs]
-//! opus55x = cc-work, cc-p   # profile = the clients it may run on
+//! opus56x = cc-work, cc-p   # profile = the clients it may run on
 //! ```
 //!
 //! Policy lives here and nowhere else: written policy (the `spawn_instructions`

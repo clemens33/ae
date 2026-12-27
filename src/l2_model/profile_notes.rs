@@ -3,8 +3,8 @@
 //!
 //! ```text
 //! [profile_notes]
-//! opus55x = good=design,judge avoid=chore cost="subscription" speed="slow" checked=2026-11-30 note="…"
-//! opus55h = like=opus55x avoid=research
+//! opus56x = good=design,judge avoid=chore cost="subscription" speed="slow" checked=2026-11-30 note="…"
+//! opus56h = like=opus56x avoid=research
 //! ```
 //!
 //! GLOBAL config only: no project `.ae/config` is read for it. ADVICE ONLY: no launch, spawn,

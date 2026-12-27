@@ -3,12 +3,12 @@
 //!
 //! ```text
 //! [admission]
-//! opus55x = tier=top roles=build,judge efforts=medium,high,xhigh
-//! opus55h = like=opus55x
+//! opus56x = tier=top roles=build,judge efforts=medium,high,xhigh
+//! opus56h = like=opus56x
 //! orflash = tier=chore roles=chore data=private hold="route unfunded"
 //!
 //! [roles]
-//! build = sonnet55x, opus55x      # order only, never admission
+//! build = sonnet56x, opus56x      # order only, never admission
 //!
 //! [session_data]
 //! notes = private                 # private, mic or customer

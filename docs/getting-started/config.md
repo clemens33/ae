@@ -17,7 +17,7 @@ grok = grok
 
 [profiles]
 fable52h = "claude --permission-mode bypassPermissions --model claude-fable-5-2 --effort high"
-opus55x = "claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort xhigh"
+opus56x = "claude --permission-mode bypassPermissions --model claude-opus-5-6 --effort xhigh"
 astra63h = "codex --yolo -m gpt-6.3-astra -c model_reasoning_effort=high"
 sol62x = "codex --yolo -m gpt-6.2-sol -c model_reasoning_effort=xhigh"
 sol62orch = "codex -m gpt-6.2-sol -c model_reasoning_effort=medium -a never"
@@ -153,7 +153,7 @@ A launch is yours, so the `@` spelling there needs no permission. A spawn is an 
 ```toml
 [client_pairs]
 fable5 = cc-work            # fable5 may run on cc-work
-opus55x = cc-work, cc-alt
+opus56x = cc-work, cc-alt
 ```
 
 The key is a profile, the value the clients it may run on, comma-separated. Only the global file
@@ -178,13 +178,13 @@ and your written spend policy stays the authority. Only the GLOBAL config declar
 
 ```toml
 [admission]
-opus55x = tier=top roles=build,judge efforts=medium,high,xhigh
-opus55h = like=opus55x
+opus56x = tier=top roles=build,judge efforts=medium,high,xhigh
+opus56h = like=opus56x
 fable52h = tier=top roles=judge use=sparing
 orflash = tier=chore roles=chore data=private hold="OpenRouter unfunded"
 
 [roles]
-build = sonnet55x, opus55x      # the order you prefer, best first
+build = sonnet56x, opus56x      # the order you prefer, best first
 
 [session_data]
 notes = private                 # private, mic or customer
@@ -289,8 +289,8 @@ project `.ae/config` section of that name has no effect.
 
 ```toml
 [profile_notes]
-opus55x = good=design,judge avoid=build,chore cost="subscription" speed="slow" checked=2026-11-30 note="strong on lifecycle work"
-opus55h = like=opus55x avoid=chore
+opus56x = good=design,judge avoid=build,chore cost="subscription" speed="slow" checked=2026-11-30 note="strong on lifecycle work"
+opus56h = like=opus56x avoid=chore
 ```
 
 A row is keyed by a `[profiles]` name and uses the `[admission]` row grammar: `key=value` tokens,
@@ -668,7 +668,7 @@ The `[auto_reseat]` map names where each profile may move, in order:
 
 ```toml
 [auto_reseat]
-sol6x = opus55x-work, opus55x, spark13cm
+sol6x = opus56x-work, opus56x, spark13cm
 ```
 
 The key is the seat's current profile; the value is its candidates,
@@ -889,7 +889,7 @@ auto_reseat_lead_floor = 3
 
 [model_tiers]
 large = opus, 4
-mid   = claude-sonnet-5-5, 3
+mid   = claude-sonnet-5-6, 3
 small = haiku, 1
 ```
 
@@ -897,7 +897,7 @@ small = haiku, 1
   row, because a model id can hold dots and slashes that a key cannot. The model
   runs to the LAST comma, the tier follows it.
 - A row matches a profile's `--model` pin the way the tool matches a model: for
-  Claude `opus` covers every Opus version, `claude-opus-5-5` only that version.
+  Claude `opus` covers every Opus version, `claude-opus-5-6` only that version.
   When rows that name a version match, only they decide, so a family row never
   admits a model that its version rows disagree on.
 - A later row with the same alias replaces the earlier one. Rows for one model

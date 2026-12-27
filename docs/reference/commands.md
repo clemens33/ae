@@ -237,14 +237,14 @@ line and binds the role to it. A fresh config seats the lead alone (`layout = le
 `workers`): the colead is opt-in through `--colead <profile>` or any `--colead-harness`,
 `--colead-model` or `--colead-effort`, which add the `colead` roster row, `workers = colead` and
 `layout = lead-pair`. On a terminal the colead's harness question defaults to `solo`; answer a
-harness to seat one. A lead or colead line is named `<model code>-<effort>` (`opus55-high`,
+harness to seat one. A lead or colead line is named `<model code>-<effort>` (`opus56-high`,
 `sol62-high`), an orchestrator line `<model code>-<effort>-orch` (`astra63-medium-orch`). The
 default roster is derived from the found harnesses:
 
 | Found set | Lead | Colead, when opted in | Orchestrator |
 |---|---|---|---|
-| Claude + Codex, with or without others | `claude-opus-5-5` high | `gpt-6.2-sol` high | `gpt-6.3-astra` medium |
-| Claude, without Codex | `claude-opus-5-5` high | `claude-opus-5-5` high | `claude-fable-5-2` medium |
+| Claude + Codex, with or without others | `claude-opus-5-6` high | `gpt-6.2-sol` high | `gpt-6.3-astra` medium |
+| Claude, without Codex | `claude-opus-5-6` high | `claude-opus-5-6` high | `claude-fable-5-2` medium |
 | Codex, without Claude | `gpt-6.2-sol` high | `gpt-6.2-sol` high | `gpt-6.3-astra` medium |
 | Neither; Grok + agy, with or without others | `grok47h` | `gemini4neonh` | `grok47h` |
 | Neither; other combinations | first found | second found, or solo | first found |
@@ -255,11 +255,11 @@ profiles (Codex: `-a never`, not a lead's `--yolo`). Medium effort fits a seat t
 coordinates for you; `--orchestrator <profile>` binds a chore-tier profile for a seat that only
 shows status and passes messages on.
 
-Every role is offered the same models of a harness, by exact id. Claude: `claude-opus-5-5`,
-`claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5`. Codex: `gpt-6.2-sol`,
+Every role is offered the same models of a harness, by exact id. Claude: `claude-opus-5-6`,
+`claude-fable-5-2`, `claude-sonnet-5-6`, `claude-haiku-5-5`. Codex: `gpt-6.2-sol`,
 `gpt-6.3-astra`, `gpt-6.1-terra`, `gpt-6-luna`. Each has one row in the models.dev catalog
-snapshot. A few older ids are not listed but are still accepted when typed or flagged: `fable`,
-`gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`. The ids and the efforts each
+snapshot. A few older ids are not listed but are still accepted when typed or flagged: `claude-opus-5-5`,
+`claude-sonnet-5-5`, `fable`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`. The ids and the efforts each
 accepts are a dated table in `src/l3_services/init/roles.rs`, not a live probe (init runs no
 child): that is each harness's own vocabulary, not a check that a given model accepts each
 level. Grok, agy, OpenCode, Gemini and Muse have no table and keep their seeded profiles. A
@@ -340,7 +340,7 @@ re-paired to another profile of the same tool kind while keeping its conversatio
 kind is refused. A running session must be stopped before any seat profile changes.
 
 Suffix a selection with `@<client>` to run that profile on another account of the SAME harness:
-`ae myproject --lead opus55x@cc-work`. Both clients must resolve to the same known tool — an
+`ae myproject --lead opus56x@cc-work`. Both clients must resolve to the same known tool — an
 unrecognized binary on either side refuses, and crossing harnesses needs a duplicate profile.
 `spawn --using profile@client` takes the same spelling for a spawned seat, behind one more gate
 (see [Spawn on another account](helpers.md#spawn-on-another-account)). ae records
@@ -1836,7 +1836,7 @@ Profile advice: role=build class=ordinary session=aedev data=private
 Advice only: spawn and reseat do not read it; the written spend policy governs.
 Quota not applied (ae quota shows it). A claimed or declared lab never gates rule 11.
 Order: [roles] build, then other admitted profiles in [profiles] order.
-candidate 1 sonnet55x tier=build client=claude model=claude-sonnet-5-5 effort=xhigh route=none lab=Anthropic (claimed)
+candidate 1 sonnet56x tier=build client=claude model=claude-sonnet-5-6 effort=xhigh route=none lab=Anthropic (claimed)
   because roles=build; effort xhigh in efforts=; [roles] build #1
 excluded fablex: roles= omits build; use=sparing: class ordinary is not reserved
 excluded orflash: roles= omits build; hold: OpenRouter unfunded
@@ -1870,7 +1870,7 @@ already stored:
 ```
 Quota: stored readings at 2026-11-30T05:00:00Z; no vendor is asked; a pane's usage-limit line is not read. A claimed or declared lab never gates rule 11.
 Order: [roles] build, then other admitted profiles in [profiles] order. Moved by USE IT.
-candidate 1 opus55h tier=top client=claude model=claude-opus-5-5 effort=high route=none lab=Anthropic (claimed)
+candidate 1 opus56h tier=top client=claude model=claude-opus-5-6 effort=high route=none lab=Anthropic (claimed)
   because roles=build; use=sparing lifted by USE IT (weekly_all 45%, resets in 12h); [roles] build #2
   quota claude ~/.claude: weekly_all 7d 45% (fresh 4m, resets in 12h, pace <0.6%/h); session 5h 20% (fresh 4m, resets in 1h, pace <5.0%/h)
   USE IT: weekly_all 45%, resets in 12h; moved from place 2
@@ -1935,9 +1935,9 @@ each prints alone.
 
 ```
 Pairs: build with judge as navigator, in report order; each is a suggestion and no gate.
-pair sonnet55x + sol61x tier=build lab=Anthropic/OpenAI; gate needs pane confirmation
-no pair, tiers differ: 2 (sonnet55x + sol62h, opus55x + sol61x)
-no pair, navigator effort must be high, xhigh or max; ultra does not count: 1 (opus55x + sol62u)
+pair sonnet56x + sol61x tier=build lab=Anthropic/OpenAI; gate needs pane confirmation
+no pair, tiers differ: 2 (sonnet56x + sol62h, opus56x + sol61x)
+no pair, navigator effort must be high, xhigh or max; ultra does not count: 1 (opus56x + sol62u)
 ```
 
 A pair needs one tier that both rows declare, two known labs that differ, and a navigator effort of
@@ -2011,12 +2011,12 @@ With this global config:
 
 ```toml
 [profiles]
-opus55x = "claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort xhigh"
-opus55h = "claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort high"
+opus56x = "claude --permission-mode bypassPermissions --model claude-opus-5-6 --effort xhigh"
+opus56h = "claude --permission-mode bypassPermissions --model claude-opus-5-6 --effort high"
 sol = "codex -m gpt-6.2-sol -c model_reasoning_effort=high"
 [profile_notes]
-opus55x = good=design,judge avoid=build,chore cost="subscription" speed="slow" checked=2026-11-30 note="strong on lifecycle work"
-opus55h = like=opus55x avoid=chore
+opus56x = good=design,judge avoid=build,chore cost="subscription" speed="slow" checked=2026-11-30 note="strong on lifecycle work"
+opus56h = like=opus56x avoid=chore
 sol = good=build checked=2026-13-01
 gone = good=build
 ```
@@ -2025,20 +2025,20 @@ gone = good=build
 
 ```
 Profile picture: role=build. Advice only: no launch, spawn, reseat or config reads it.
-Catalog snapshot 2026-11-28 gives list price and limits; manual rows come from the global [profile_notes].
+Catalog snapshot 2026-12-27 gives list price and limits; manual rows come from the global [profile_notes].
 Sources: models.dev off (the global [workspace] profile_sources does not name it)
 Role build is not declared: no [roles] key and no usable [admission] roles= names it.
-opus55x  claude-opus-5-5 xhigh  client unknown
+opus56x  claude-opus-5-6 xhigh  client unknown
   avoid for build (manual)
   good for: design, judge (manual, checked 2026-11-30: "strong on lifecycle work")
   avoid for: build, chore (manual, checked 2026-11-30)
-  list price $4 in / $20 out per 1M (anthropic/claude-opus-5-5); limit 1000000 ctx / unknown in / 128000 out
+  list price $4 in / $20 out per 1M (anthropic/claude-opus-5-6); limit 1000000 ctx / unknown in / 128000 out
   cost: "subscription" (manual); speed: "slow" (manual)
-opus55h  claude-opus-5-5 high  client unknown
-  good for: design, judge (manual via like=opus55x, checked 2026-11-30: "strong on lifecycle work")
+opus56h  claude-opus-5-6 high  client unknown
+  good for: design, judge (manual via like=opus56x, checked 2026-11-30: "strong on lifecycle work")
   avoid for: chore (manual, undated)
-  list price $4 in / $20 out per 1M (anthropic/claude-opus-5-5); limit 1000000 ctx / unknown in / 128000 out
-  cost: "subscription" (manual via like=opus55x, checked 2026-11-30); speed: "slow" (manual via like=opus55x, checked 2026-11-30)
+  list price $4 in / $20 out per 1M (anthropic/claude-opus-5-6); limit 1000000 ctx / unknown in / 128000 out
+  cost: "subscription" (manual via like=opus56x, checked 2026-11-30); speed: "slow" (manual via like=opus56x, checked 2026-11-30)
 sol  gpt-6.2-sol high  client unknown
   good for: no statement
   list price $2 in / $10 out per 1M (openai/gpt-6.2-sol); limit 1050000 ctx / 922000 in / 128000 out
@@ -3705,7 +3705,7 @@ longer answer.
 
 ```bash
 ae reseat my-feature colead --using lunam
-ae reseat my-feature colead --using opus55x@cc-work   # same preset, another account
+ae reseat my-feature colead --using opus56x@cc-work   # same preset, another account
 ```
 
 Every move starts on the command its admission resolved, before the old tool stopped. A config
@@ -3750,7 +3750,7 @@ to go on with, by its whole id:
 
 ```bash
 ae reseat my-feature colead --conversation 3f0c…e1            # the recorded profile and account
-ae reseat my-feature colead --conversation 3f0c…e1@cc-work --using opus55x
+ae reseat my-feature colead --conversation 3f0c…e1@cc-work --using opus56x
 ```
 
 ae starts the seat on exactly that conversation or on nothing. It never chooses one itself, by time,

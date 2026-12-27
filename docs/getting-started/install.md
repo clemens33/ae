@@ -36,10 +36,10 @@ ae init
 
 The command resolves only the six supported client executables and the legacy Gemini CLI executable, superseded by agy (`claude`, `codex`, `grok`,
 `agy`, `opencode`, `gemini`, `muse`) on `PATH`; it exits 1 when none is found. It does not run a
-harness, inspect login state, access the network, or infer model availability. It asks for the
-lead's and the colead's harness, model and effort, then an orchestrator profile and a palette
-(Enter takes each default; with Claude Code and Codex installed that is lead
-`claude-opus-5-5` at `high` and colead `gpt-6.2-sol` at `xhigh`); all stay editable in
+harness, inspect login state, access the network, or infer model availability. It asks for a harness, model and
+effort for the lead, the optional colead and the orchestrator, then a palette.
+With Claude Code and Codex installed, Enter selects `claude-opus-5-6` at `high` for the lead,
+no colead and `gpt-6.3-astra` at `medium` for the orchestrator. You can edit these choices in
 `~/.ae/config`. In a non-interactive shell pass `ae init --yes`; `--lead-*`, `--colead-*`,
 `--orchestrator` and `--palette` choose the seats without prompting.
 

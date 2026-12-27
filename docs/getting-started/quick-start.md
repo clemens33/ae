@@ -15,10 +15,10 @@ explicit, so the same directory can host distinct sessions.
 Pick another configured profile for a standing seat on this launch:
 
 ```bash
-ae mdk-rust --lead opus55x --colead sol62x
+ae mdk-rust --lead opus56x --colead sol62x
 ```
 
-`opus55x` and `sol62x` are seeded rows under `[profiles]`, and you can add your own. The same general form is
+`opus56x` and `sol62x` are seeded rows under `[profiles]`, and you can add your own. The same general form is
 `--seat <agent>=<profile>` and may be repeated. The selection persists when you stop and resume
 the session.
 

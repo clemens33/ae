@@ -176,13 +176,17 @@ pub(super) static HARNESSES: [Harness; 2] = [
         ],
         seat: ["claude --permission-mode bypassPermissions", ""],
         models: &[
-            row("claude-opus-5-5", "opus55", CLAUDE),
+            row("claude-opus-5-6", "opus56", CLAUDE),
             row("claude-fable-5-2", "fable52", CLAUDE),
-            row("claude-sonnet-5-5", "sonnet55", CLAUDE),
+            row("claude-sonnet-5-6", "sonnet56", CLAUDE),
             row("claude-haiku-5-5", "haiku55", CLAUDE),
         ],
         seat_model: "claude-fable-5-2",
-        older: &[row("fable", "fable", CLAUDE)],
+        older: &[
+            row("claude-opus-5-5", "opus55", CLAUDE),
+            row("claude-sonnet-5-5", "sonnet55", CLAUDE),
+            row("fable", "fable", CLAUDE),
+        ],
     },
     Harness {
         name: "codex",

@@ -771,24 +771,24 @@ auto_reseat_lead_at = 96    # the lead pair's own bar in place of auto_reseat_at
 auto_effort = off          # on: restart a lead-pair or spawned seat in place one effort level down at 80%, back up under 75%; global only
 
 [auto_reseat]
-sol6x = opus55x, spark13cm  # where sol6x may move, best first; a profile keyed twice keeps its later row
+sol6x = opus56x, spark13cm  # where sol6x may move, best first; a profile keyed twice keeps its later row
 
 [client_pairs]             # global only; a project .ae/config never approves
-opus55x = cc-work, cc-alt  # profiles that `spawn --using profile@client` may run on another account;
+opus56x = cc-work, cc-alt  # profiles that `spawn --using profile@client` may run on another account;
                            # a row ae cannot read in full, or a profile keyed twice, approves nothing
 
 [admission]                # global only; advice for `ae profiles`, which no launch or spawn reads
-opus55x = tier=top roles=build,judge efforts=high,xhigh  # a row ae cannot read in full admits nothing;
+opus56x = tier=top roles=build,judge efforts=high,xhigh  # a row ae cannot read in full admits nothing;
                            # a project .ae/config may only withhold (hold="reason"), never admit
 
 [roles]                    # global only; order, never admission
-build = opus55x, sol62x
+build = opus56x, sol62x
 
 [session_data]             # global only; private, mic or customer, anything else is unknown
 aedev = private
 
 [profile_notes]            # global only; read by `ae profiles picture` alone, never by a launch or spawn
-opus55x = good=design,judge avoid=build checked=2026-11-30 note="strong on lifecycle work"
+opus56x = good=design,judge avoid=build checked=2026-11-30 note="strong on lifecycle work"
                            # a row ae cannot read in full is void with one note; like=<profile> is one hop
 
 [profile_successors]       # global only; a stopped seat on the left resumes on the right
