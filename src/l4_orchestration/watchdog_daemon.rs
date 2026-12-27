@@ -50,9 +50,9 @@ mod facts;
 pub(crate) use facts::read_events;
 mod reach;
 use facts::{
-    agents_fact, announced, bar_glyph, descendancy_of, entry_mut, is_meta_agent,
-    observed_descendancy_of, schedule_automatic_upgrade, seat_client_label, session_name,
-    slot_mark, watch_segment, window_agents_line,
+    announced, bar_glyph, descendancy_of, entry_mut, is_meta_agent, observed_descendancy_of,
+    schedule_automatic_upgrade, seat_client_label, session_name, slot_mark, watch_segment,
+    window_agents_line,
 };
 mod acts;
 use acts::{AutoAct, AutoSeat, armed_reading, auto_acts_with, reads_reset, waiting_forecast};
@@ -251,6 +251,14 @@ struct AgentObservation {
     verdict: SeatVerdict,
     /// What its own frame proved about the model it is running.
     identity: SeatIdentity,
+}
+
+/// This cycle's roster. Counters belong to a single pane capture and never
+/// enter the identity hold, even when that hold supplies the model beside one.
+#[derive(Default)]
+struct CycleRoster {
+    observations: Vec<AgentObservation>,
+    counters: Vec<(String, crate::harness_state::AutoCompact)>,
 }
 
 /// One pane's inputs to [`Cycle::resolve_identity`], gathered so the call
@@ -3091,7 +3099,7 @@ impl Cycle<'_> {
         let mut leads_dead = true;
         let mut counts = Counts::default();
         let mut by_slot: Vec<(String, SeatVerdict)> = Vec::new();
-        let mut by_agent: Vec<AgentObservation> = Vec::new();
+        let mut by_agent = CycleRoster::default();
         let mut by_pane: Vec<PaneMark> = Vec::new();
         let mut witnesses: Vec<(String, String)> = Vec::new();
         // Cycle-wide: any seat leaving the limit this sweep requests ONE pass.
@@ -3787,6 +3795,13 @@ impl Cycle<'_> {
                     verdict: booked.verdict,
                 },
             );
+            if capture_ok
+                && capture_strict
+                && !matches!(shown.mark(), Mark::Dead | Mark::Stale)
+                && let Some(counter) = crate::harness_state::auto_compact(&capture, tool)
+            {
+                by_agent.counters.push((pane.pane_id.clone(), counter));
+            }
             // The next quota pass reads this successful capture, never its own
             // collection clock. Failed captures clear knowledge rather than age it anew.
             carried.history_capture = capture_at.map(|at| {
@@ -3818,7 +3833,7 @@ impl Cycle<'_> {
                 frame,
                 task,
             };
-            by_agent.push(AgentObservation {
+            by_agent.observations.push(AgentObservation {
                 slot,
                 pane: pane.pane_id.clone(),
                 verdict: shown,
@@ -3946,7 +3961,7 @@ impl Cycle<'_> {
         carry: &mut Carry,
         counts: &Counts,
         by_slot: &[(String, SeatVerdict)],
-        by_agent: &[AgentObservation],
+        by_agent: &CycleRoster,
         by_pane: &[PaneMark],
         live: &[String],
         now_epoch: i64,
@@ -3995,13 +4010,7 @@ impl Cycle<'_> {
             .iter()
             .map(|entry| (entry.slot.as_str(), seat_client_label(entry, cfg.as_ref())))
             .collect();
-        let agents = agents_fact(
-            &self.roster,
-            by_agent,
-            &clients,
-            now_epoch,
-            self.knobs.interval_secs,
-        );
+        let agents = by_agent.fact(&self.roster, &clients, now_epoch, self.knobs.interval_secs);
         self.publish(
             &Published {
                 bar: bar_glyph(counts.dead, counts.stale, look.icons),
@@ -4033,7 +4042,7 @@ impl Cycle<'_> {
 }
 
 #[cfg(test)]
-use facts::{FactRung, fact_at};
+use facts::{FactRung, agents_fact, fact_at};
 
 #[cfg(test)]
 #[path = "../../tests/it/bridgeguard_scan_spec.rs"]

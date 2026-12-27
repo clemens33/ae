@@ -477,6 +477,10 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
     push_declaration(out, agent, session.agent_state_is_exact(), now);
     out.push_str(" · observed:");
     out.push_str(agent.observed.human());
+    if let Some(counter) = &agent.auto_compact {
+        out.push_str(" · ");
+        out.push_str(counter);
+    }
     // The account-consent latch is named, never only counted: the human must
     // know the committed move waits on them in the pane.
     if agent

@@ -1,7 +1,9 @@
 //! The fact helpers: what one window entry draws, the observed-cell rungs and the small readers the cycle shares.
 
+use crate::harness_state::AutoCompact;
+
 use super::{
-    AgentObservation, Descendancy, Event, Look, Mark, MissingState, Path, Published,
+    AgentObservation, CycleRoster, Descendancy, Event, Look, Mark, MissingState, Path, Published,
     RecordedClient, RosterEntry, SeatIdentity, SeatVerdict, Verdict, procs, store, theme, tmux,
 };
 
@@ -66,6 +68,38 @@ pub(super) fn slot_mark(
     )
 }
 
+impl CycleRoster {
+    /// Spend only spare bytes on counters. If v4 would displace any v3
+    /// observation, start the original ladder at its first rung.
+    pub(super) fn fact(
+        &self,
+        roster: &[RosterEntry],
+        clients: &[(&str, String)],
+        now_epoch: i64,
+        interval_secs: u64,
+    ) -> Option<String> {
+        if !self.counters.is_empty()
+            && let Some(value) = fact_at(
+                roster,
+                &self.observations,
+                clients,
+                now_epoch,
+                interval_secs,
+                FactRung::Counters(&self.counters),
+            )
+        {
+            return Some(value);
+        }
+        agents_fact(
+            roster,
+            &self.observations,
+            clients,
+            now_epoch,
+            interval_secs,
+        )
+    }
+}
+
 /// How much of an entry's observed cells one attempt at the fact writes.
 ///
 /// A roster that will not fit is degraded in RUNGS, and every rung is
@@ -73,8 +107,10 @@ pub(super) fn slot_mark(
 /// not others is one the human cannot read down. The order spends the least
 /// useful fact first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum FactRung {
-    /// Everything this cycle observed.
+pub(super) enum FactRung<'a> {
+    /// Full plus this cycle's native counters keyed by pane.
+    Counters(&'a [(String, AutoCompact)]),
+    /// Everything v3 can spell.
     Full,
     /// Models and clients, without the effort or the drift mark.
     NoEffort,
@@ -91,13 +127,14 @@ pub(super) enum FactRung {
     Legacy,
 }
 
-impl FactRung {
+impl FactRung<'_> {
     /// The rungs, most informative first.
     const LADDER: [Self; 4] = [Self::Full, Self::NoEffort, Self::ClientOnly, Self::Legacy];
 
     /// The version word this rung announces.
     const fn version(self) -> &'static str {
         match self {
+            Self::Counters(_) => "v4",
             Self::Full | Self::NoEffort | Self::ClientOnly => "v3",
             Self::Legacy => "v1",
         }
@@ -156,13 +193,6 @@ pub(super) fn agents_fact(
     now_epoch: i64,
     interval_secs: u64,
 ) -> Option<String> {
-    if roster.is_empty()
-        || roster.len() > tmux::PICKER_AGENTS_MAX_COUNT
-        || now_epoch < 0
-        || !(1..=tmux::PICKER_AGENTS_MAX_INTERVAL_SECS).contains(&interval_secs)
-    {
-        return None;
-    }
     FactRung::LADDER
         .into_iter()
         .find_map(|rung| fact_at(roster, by_slot, clients, now_epoch, interval_secs, rung))
@@ -183,9 +213,17 @@ pub(super) fn fact_at(
     clients: &[(&str, String)],
     now_epoch: i64,
     interval_secs: u64,
-    rung: FactRung,
+    rung: FactRung<'_>,
 ) -> Option<String> {
+    if roster.is_empty()
+        || roster.len() > tmux::PICKER_AGENTS_MAX_COUNT
+        || now_epoch < 0
+        || !(1..=tmux::PICKER_AGENTS_MAX_INTERVAL_SECS).contains(&interval_secs)
+    {
+        return None;
+    }
     let mut value = format!("{};{now_epoch};{interval_secs}", rung.version());
+    let mut wrote_counter = false;
     let mut names: Vec<&str> = Vec::new();
     for entry in roster {
         let profile = entry.profile.as_deref()?;
@@ -232,12 +270,19 @@ pub(super) fn fact_at(
             if found.is_some_and(|seen| seen.verdict.task) {
                 value.push('1');
             }
+            if let FactRung::Counters(counters) = rung {
+                value.push(':');
+                if let Some((_, counter)) = counters.iter().find(|(id, _)| id == pane) {
+                    value.push_str(&counter.cell());
+                    wrote_counter = true;
+                }
+            }
         }
         if value.len() > tmux::PICKER_AGENTS_MAX_BYTES {
             return None;
         }
     }
-    Some(value)
+    (wrote_counter || !matches!(rung, FactRung::Counters(_))).then_some(value)
 }
 
 /// One seat's three observed cells at `rung`, empty where nothing may be said.
@@ -247,7 +292,10 @@ pub(super) fn fact_at(
 /// that profile's effort, and a drift mark with no model names no
 /// disagreement. Nothing is escaped or truncated: a label ae cannot spell
 /// EXACTLY is one it does not show.
-fn observed_cells(identity: Option<&SeatIdentity>, rung: FactRung) -> (&str, &str, &'static str) {
+fn observed_cells<'a>(
+    identity: Option<&'a SeatIdentity>,
+    rung: FactRung<'_>,
+) -> (&'a str, &'a str, &'static str) {
     let empty = ("", "", "");
     if rung == FactRung::ClientOnly {
         return empty;

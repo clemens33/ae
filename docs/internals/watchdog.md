@@ -16,7 +16,8 @@ supervision.
   stays absent.
 - **Self-terminates** if the tmux session or `meta` file disappears.
 
-Each completed verdict cycle replaces one session-scoped `@ae_agents` value:
+Each completed verdict cycle replaces one session-scoped `@ae_agents` value.
+The usual spelling is
 `v3;<epoch>;<interval_secs>;<name>:<profile>:<state>:<pane>:<client>:<model>:<effort>:<drift>:<task>;…`.
 It contains every seat in the recorded roster's creation order, including
 missing panes as `dead` with an empty pane hint, and excludes the monitor panes.
@@ -47,6 +48,16 @@ in daemon memory for at most 30 cycles, cleared by a dead verdict, a new
 `launch_id` or a restart; without that hold the model cell would flap to the
 declared profile and back every time a seat got busy.
 
+When at least one seat shows Claude Code's native auto-compact counter and the
+full roster fits, the watchdog writes `v4`. Each v3 row gains one final
+`:<auto_compact>` cell. It holds `next`, a decimal from `0` through `100` without
+leading zeros, or nothing. The watchdog reads the same capture that supplied
+the verdict. Only one measured slot at the current composer can prove the
+counter, directly above the upper rule or last below the mode row. A draft can
+leave that slot visible. Each cycle clears an absent or ambiguous reading
+even while the model stays in memory. Only `ae list` displays the counter.
+
+If v4 exceeds 4096 bytes, the watchdog drops the entire counter column first.
 A roster that will not fit the 4 KiB bound degrades in fleet-wide RUNGS, because
 the model cell is a column and one dropped for some rows and not others cannot
 be read down: `v3` full, `v3` with the effort and drift mark emptied, `v3` with
@@ -57,9 +68,8 @@ more separators per entry: without it a roster that fits today could vanish
 BECAUSE model cells were added, and a fact ae cannot publish is a roster the
 picker reports as unavailable.
 
-The parser accepts all three words, so no compatibility shim is needed in either
-direction. An older core reading a `v3` fact fails its version check, reads
-nothing, and takes the `agents: unavailable` degrade it already has.
+The parser accepts v1 through v4. A core that predates the published version
+rejects the whole snapshot and shows `agents: unavailable` in the picker.
 
 A stop retracts everything only a live daemon could vouch for — that roster, the
 fleet strip, the goal, the version and the branch pair — but NOT the session's

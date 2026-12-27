@@ -779,7 +779,15 @@ session's count of asks/reviews unanswered and unaccepted past 1800 seconds; it 
 when the journal could not be read whole. Richer per-agent timing fields are a planned
 addition.
 
-`background_task`, always the last member, is `true` only when a fresh `@ae_agents` v3 roster
+For a live Claude Code seat, `ae list` shows the native counter when the latest
+watchdog capture proves it in a single composer slot. The optional JSON member
+`auto_compact` uses the same words, for example `8% until auto-compact` or
+`auto-compact next`. The match below must hold on a fresh v4 roster. If the
+counter disappears or the roster lacks room, both renderings omit it. ae never
+estimates the counter from a custom status line or acts on the reading.
+
+`background_task` comes last unless the seat records a `tier`, which follows it.
+It is `true` only when a fresh `@ae_agents` v3 or v4 roster
 fact, under the same match rules as `client` below, says the watchdog proved a live job of
 the seat's tool (a command its harness runs, for example a background tool call; Claude Code's
 own file watcher is none); it is
@@ -787,7 +795,7 @@ own file watcher is none); it is
 carry it too. The table appends ` +task` after the verdict cell when it is `true`.
 
 `client` and `runtime.model`/`runtime.effort` come only from a fresh watchdog
-`@ae_agents` v2 or v3 roster fact, matched by agent name, recorded profile and a unique
+`@ae_agents` v2, v3 or v4 roster fact, matched by agent name, recorded profile and a unique
 slot pane. Fresh means at most two watchdog intervals old or one interval ahead
 of `generated_at`. Missing, stale, failed or mismatched observations read `"unknown"`;
 a degraded fact can retain its client or model while effort stays unknown.
@@ -806,9 +814,8 @@ a proven account join), `live_seats` (status running and `alive: true`), and
 `unknown_seats` (`alive: null`, in neither other count). Degraded running sessions
 use the same rule; roster-fact incompleteness affects runtime, not coverage.
 Stopped sessions report integer counts `0/0/0`; unknown session status reports
-`coverage: null`. Filters keep each selected session's own counts. Only explicit
-JSON listings pay for the extra roster-fact read; pane identity rides on the
-existing fleet pane listing.
+`coverage: null`. Filters keep each selected session's own counts. Both list modes
+read one roster fact per running session and reuse the fleet pane listing.
 
 ## `ae brief`
 

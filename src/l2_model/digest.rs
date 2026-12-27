@@ -160,6 +160,8 @@ pub struct AgentEntry {
     pub account: Option<Account>,
     /// Fresh roster-fact model and effort. JSON only.
     pub runtime: crate::harness_state::HarnessIdentity,
+    /// The live seat's native counter in the current roster, in the tool's words.
+    pub auto_compact: Option<String>,
     /// The fresh roster fact proved a live job of the seat's tool — the RAW
     /// fact, whatever mark the seat draws. `false` without that proof.
     /// Populated by [`crate::session::enrich_list_json`]; both `ae list` modes.
@@ -454,7 +456,10 @@ impl AgentEntry {
         {
             push_str_or_null(&mut fields, "task", declaration.task().as_deref());
         }
-        // Additive and LAST: `task` above keeps the declared words.
+        if let Some(counter) = &self.auto_compact {
+            fields.push(("auto_compact".to_owned(), Value::str(counter)));
+        }
+        // Last except for an explicit tier: `task` above keeps the declared words.
         fields.push((
             "background_task".to_owned(),
             Value::Bool(self.background_task),

@@ -1386,6 +1386,7 @@ fn agent_entries(
                 ceiling: declared_state == Some("waiting-agent") && own == Some(Reason::Blocked),
                 conversation: None,
                 background_task: false,
+                auto_compact: None,
                 harness_clash: None,
                 version: None,
                 successor: None,
@@ -1636,11 +1637,12 @@ pub fn enrich_list_json(
     panes: Option<&[crate::tmux::WatchPane]>,
     now: Timestamp,
 ) {
-    let observed = fact.and_then(|raw| crate::tmux::parse_picker_agents(raw, now.epoch()));
+    let observed = fact.and_then(|raw| crate::tmux::PickerAgent::parse_for_list(raw, now.epoch()));
     for agent in &mut entry.agents {
         agent.client = None;
         agent.runtime = crate::harness_state::HarnessIdentity::default();
         agent.background_task = false;
+        agent.auto_compact = None;
         let seat = roster.iter().find(|seat| seat.name == agent.name);
         agent.account = seat
             .and_then(crate::quota::recorded_identity)
@@ -1657,7 +1659,7 @@ pub fn enrich_list_json(
             seat.zip(observed.as_ref())
                 .zip(panes)
                 .and_then(|((seat, observed), panes)| {
-                    let fact = observed.iter().find(|fact| {
+                    let (fact, counter) = observed.iter().find(|(fact, _)| {
                         fact.name == seat.name
                             && Some(&fact.profile) == seat.profile.as_ref()
                             && fact.state != "dead"
@@ -1667,13 +1669,23 @@ pub fn enrich_list_json(
                         .iter()
                         .filter(|pane| pane.slot.as_deref() == Some(&seat.slot));
                     let pane = listed.next()?;
-                    (listed.next().is_none() && pane.pane_id == fact.pane).then_some(fact)
+                    (listed.next().is_none() && pane.pane_id == fact.pane)
+                        .then_some((fact, counter))
                 });
-        if let Some(fact) = proven {
+        if let Some((fact, counter)) = proven {
             agent.client = (!matches!(fact.client.as_str(), "" | "-")).then(|| fact.client.clone());
             agent.runtime.model = (!fact.model.is_empty()).then(|| fact.model.clone());
             agent.runtime.effort = (!fact.effort.is_empty()).then(|| fact.effort.clone());
             agent.background_task = fact.task;
+            if agent.alive == Some(true)
+                && let Some(counter) = counter
+                && let Some(binary) = seat.and_then(|seat| seat.binary.as_deref())
+                && crate::harness_state::AutoCompact::supported(
+                    crate::tool::ToolKind::from_binary_name(binary),
+                )
+            {
+                agent.auto_compact = Some(counter.words());
+            }
         }
     }
 }

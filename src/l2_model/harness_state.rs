@@ -2239,16 +2239,58 @@ fn claude_slot_text<'a>(row: &'a str, lower: &str) -> Option<&'a str> {
         .then_some(text)
 }
 
+/// The two readings Claude Code draws in the counter slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoCompact {
+    Next,
+    Percent(u8),
+}
+
+impl AutoCompact {
+    /// Only Claude's composer grammar proves this native counter.
+    pub(crate) fn supported(tool: ToolKind) -> bool {
+        tool.adapter().identity == IdentitySpec::BorderComposer
+    }
+
+    /// The roster cell and the number on screen share one bounded spelling.
+    pub(crate) fn from_cell(cell: &str) -> Option<Self> {
+        match cell {
+            "next" => Some(Self::Next),
+            _ => Self::percent(cell),
+        }
+    }
+
+    fn percent(text: &str) -> Option<Self> {
+        let left = canonical_decimal(text).filter(|left| *left <= 100)?;
+        Some(Self::Percent(u8::try_from(left).ok()?))
+    }
+
+    pub(crate) fn cell(self) -> String {
+        match self {
+            Self::Next => "next".to_owned(),
+            Self::Percent(left) => left.to_string(),
+        }
+    }
+
+    pub(crate) fn words(self) -> String {
+        match self {
+            Self::Next => "auto-compact next".to_owned(),
+            Self::Percent(left) => format!("{left}% until auto-compact"),
+        }
+    }
+}
+
 /// Whether the physical row `row` is Claude's auto-compact counter at the box
 /// whose lower rule is `lower`: the exact text, ending two cells before the rule.
 fn claude_counter(row: &str, lower: &str) -> bool {
-    claude_slot_text(row, lower).is_some_and(|text| {
-        text == "auto-compact next"
-            || text
-                .strip_suffix("% until auto-compact")
-                .and_then(canonical_decimal)
-                .is_some_and(|left| left <= 100)
-    })
+    counter_in_slot(row, lower).is_some()
+}
+
+fn counter_in_slot(row: &str, lower: &str) -> Option<AutoCompact> {
+    match claude_slot_text(row, lower)? {
+        "auto-compact next" => Some(AutoCompact::Next),
+        text => AutoCompact::percent(text.strip_suffix("% until auto-compact")?),
+    }
 }
 
 /// Whether the physical row `row` is the hint Claude Code 2.1.354 draws at a long
@@ -2288,16 +2330,27 @@ fn claude_token_count(text: &str) -> bool {
 /// proved it before.
 pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
     let mut rows: Vec<&str> = capture.lines().collect();
-    let Some(prompt) = rows.iter().rposition(|row| row.starts_with('❯')) else {
-        return rows;
-    };
+    let _ = claude_furniture(&mut rows);
+    rows
+}
+
+/// Display only, including a busy box or a draft. The seat's tool selects
+/// the grammar, so a quoted Claude box in another tool cannot supply a value.
+pub(crate) fn auto_compact(capture: &str, tool: ToolKind) -> Option<AutoCompact> {
+    if !AutoCompact::supported(tool) || !capture.contains("auto-compact") {
+        return None;
+    }
+    claude_furniture(&mut capture.lines().collect::<Vec<_>>())
+}
+
+/// Normalize the box and return the counter before its row becomes a blank.
+fn claude_furniture(rows: &mut [&str]) -> Option<AutoCompact> {
+    let prompt = claude_prompt(rows)?;
     let lower = rows[prompt + 1..]
         .iter()
         .copied()
-        .find(|row| claude_border(drawn(row)));
-    let (Some(top), Some(lower)) = (prompt.checked_sub(1), lower) else {
-        return rows;
-    };
+        .find(|row| claude_border(drawn(row)))?;
+    let top = prompt.checked_sub(1)?;
     if claude_title_rule(rows[top], lower) {
         rows[top] = lower;
     }
@@ -2313,9 +2366,13 @@ pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
             at > prompt && furniture(at) && normalized_row(rows[at - 1]).starts_with('⏵')
         });
     if let (Some(at), None) | (None, Some(at)) = (above, below) {
+        let counter = counter_in_slot(rows[at], lower);
         rows[at] = "";
+        if claude_border(drawn(rows[top])) {
+            return counter;
+        }
     }
-    rows
+    None
 }
 
 /// Whether the mode row under the box of `rows` offers to interrupt a turn.
