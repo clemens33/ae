@@ -339,9 +339,20 @@ impl Report {
     pub(crate) fn refusal(&mut self, name: String, stderr: &[u8]) {
         let text = String::from_utf8_lossy(stderr);
         let rollback = "ae: launch failed — rolling back";
-        let refusal = |s: &&str| !s.trim().is_empty() && !s.starts_with(rollback);
-        let why = text.lines().find(refusal).unwrap_or("launch failed");
-        self.failed.push((name, why.to_owned()));
+        let mut why = String::new();
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with(rollback) {
+                continue;
+            }
+            if !why.is_empty() {
+                why.push(' ');
+            }
+            why.push_str(line);
+        }
+        if why.is_empty() {
+            why.push_str("launch failed");
+        }
+        self.failed.push((name, why));
     }
 
     pub(crate) fn held(&mut self, name: String, stdout: &[u8]) {
