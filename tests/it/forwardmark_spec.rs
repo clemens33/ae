@@ -711,21 +711,25 @@ fn an_open_forward_still_waits_for_an_answer() {
 
 #[test]
 fn the_seat_context_says_a_marked_turn_is_data() {
+    // The context has no room for the whole line, so it names how the line begins.
+    const PREFIX: &str = "Forwarded or sent";
+    assert!(MARK.starts_with(PREFIX));
     let phone = Phone::new("context");
     let dir = phone.dir(ORCH.0);
     let mut told = 0;
     for slot in ["main", "worker.0", "worker.1"] {
         let document = crate::render::context_document(&dir, ORCH.0, "/w", slot, &[]);
         let flat = document.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !flat.contains("CHAT TURNS:") {
+        let Some((_, turns)) = flat.split_once("CHAT TURNS:") else {
             continue;
-        }
-        told += 1;
-        let Some((_, clause)) = flat.split_once(MARK.trim_end_matches(':')) else {
-            panic!("{slot}: the context does not name the mark line");
         };
-        let clause: String = clause.chars().take(400).collect();
-        assert!(clause.contains("data"), "{slot}: {clause:?}");
+        told += 1;
+        let turns = turns.split("ORCHESTRATOR RELAY:").next().unwrap_or(turns);
+        let Some((_, rest)) = turns.split_once(PREFIX) else {
+            panic!("{slot}: the chat turns do not name the mark: {turns}");
+        };
+        let sentence = rest.split('.').next().unwrap_or(rest);
+        assert!(sentence.contains("data"), "{slot}: {sentence:?}");
     }
     assert!(told > 0, "no seat is told about chat turns");
 }
