@@ -656,6 +656,26 @@ fn an_older_error_above_a_good_answer_hides_no_sign() {
     assert_eq!(fx.wedges(), Vec::<String>::new());
     assert!(fx.proven());
 
+    // An error that `apistall` watches, on the screen but over: the seat went on.
+    let fx = Fixture::new("sa-oldw");
+    let rows = format!("■ rate limit exceeded: try again later\n\n› go on, please\n\n{IDLE}");
+    fx.show(&rows, HarnessState::Idle);
+    let screen = fx.rig.screen(fx.pane());
+    assert!(
+        ae::watchdog::shows_throttle(&screen, "codex"),
+        "SETUP: a watched phrase: {screen}"
+    );
+    assert_eq!(
+        ae::watchdog::api_failure(&screen, "codex"),
+        None,
+        "SETUP: the last turn did not fail"
+    );
+    fx.deliveries(None);
+    let (_child, mut steps) = fx.start("sa-oldw-a");
+    steps.step();
+    assert_eq!(fx.wedges(), Vec::<String>::new());
+    assert!(fx.proven());
+
     let fx = Fixture::new("sa-oldc");
     let rows = "❯ An earlier message\n⏺ API Error: 500 probe api_error\n\n";
     let frame = format!("{rows}{CLAUDE_IDLE}");
