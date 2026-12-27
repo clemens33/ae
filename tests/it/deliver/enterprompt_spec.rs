@@ -299,8 +299,8 @@ fn preserved(stderr: &str) -> String {
         .split("preserved at ")
         .nth(1)
         .and_then(|rest| rest.split_whitespace().next())
-        .map(|path| path.trim_end_matches(['.', ';', ',']))
         .unwrap_or_else(|| panic!("no body path: {stderr}"));
+    let path = path.trim_end_matches(['.', ';', ',']);
     std::fs::read_to_string(path).unwrap_or_else(|why| panic!("{path}: {why}: {stderr}"))
 }
 
