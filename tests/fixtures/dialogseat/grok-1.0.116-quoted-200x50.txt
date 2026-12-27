@@ -1,0 +1,49 @@
+
+  /p/t/aeprob/known                                                                                                                                                            13 / 200k │ [Dashboard]
+
+
+     ❯ PROBE quote                                                                                                                                                                           5:20 PM
+
+
+     The start screen of the tool says:                                                                                                                                                      5:20 PM
+
+     Do you trust the contents of this directory?
+     /tmp/ae-grok-probe
+     Grok Build may run or modify contents in this directory,
+     posing security risks.
+
+     Yes, proceed                 y
+     No, quit                     n
+     ◇ code   [Copy]
+
+     Worked for 0.5s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ Probe                                                                                                                                                                                          │
+  ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── probe · always-approve ─╯
+
+  Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+x:shortcuts

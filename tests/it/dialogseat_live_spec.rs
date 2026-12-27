@@ -40,6 +40,10 @@ const SHORT_40: &str =
 /// 80x24, 40 permissions + hooks + `.mcp.json`: 27 rows from rule to hint.
 pub(super) const MCP40_80: &str =
     include_str!("../fixtures/dialogseat/claude-2.1.330-mcp40-80x24.history.txt");
+/// Grok's folder trust question, whole and cut at the pane edge.
+const GROK_80: &str = include_str!("../fixtures/dialogseat/grok-1.0.116-trust-80x24.txt");
+const GROK_39: &str = include_str!("../fixtures/dialogseat/grok-1.0.116-trust-39x23.txt");
+const GROK_QUESTION: &str = "Do you trust the contents";
 const UUID: &str = "0199c0de-bbbb-4890-abcd-ef0123456789";
 const TITLE: &str = "Accessing workspace:";
 const HINT: &str = "Enter to confirm · Esc to cancel";
@@ -182,8 +186,8 @@ fn no_auto_answer(events: &[Event]) {
     );
 }
 
-/// One seat, `main` = agent `lead` on tool `claude`, in session `s` of a
-/// private server, its pane `cols` x `rows` drawing `frame`.
+/// One seat, `main` = agent `lead`, in session `s` of a private server, its
+/// pane `cols` x `rows` drawing `frame`.
 struct Seat {
     scratch: OwnedScratch,
     root: PathBuf,
@@ -194,7 +198,33 @@ struct Seat {
 }
 
 impl Seat {
+    /// A claude seat whose modal is taller than its pane.
     fn new(tag: &str, cols: u16, rows: u16, frame: &str) -> Self {
+        let seat = Self::on("claude", tag, (cols, rows), frame);
+        // The frame is drawn whole before ready; the setup proves the CLIPPED
+        // shape: the hint on screen, the title only in history.
+        let screen = seat.tmux(&["capture-pane", "-p", "-t", &seat.pane]);
+        assert!(
+            screen.contains(HINT) && !screen.contains(TITLE),
+            "setup: the modal is taller than the pane: {screen}"
+        );
+        let history = seat.tmux(&["capture-pane", "-p", "-S", "-", "-t", &seat.pane]);
+        assert!(history.contains(TITLE), "setup: the title is in history");
+        seat
+    }
+
+    /// A grok seat that shows the folder trust question.
+    fn grok(tag: &str, cols: u16, rows: u16, frame: &str) -> Self {
+        let seat = Self::on("grok", tag, (cols, rows), frame);
+        let screen = seat.tmux(&["capture-pane", "-p", "-t", &seat.pane]);
+        assert!(
+            screen.contains(GROK_QUESTION) && screen.contains("No, quit"),
+            "setup: the question is on the screen: {screen}"
+        );
+        seat
+    }
+
+    fn on(tool: &str, tag: &str, (cols, rows): (u16, u16), frame: &str) -> Self {
         let mut scratch = OwnedScratch::root("ds", tag);
         let root =
             fs::canonicalize(scratch.path()).unwrap_or_else(|why| panic!("setup: scratch: {why}"));
@@ -202,6 +232,12 @@ impl Seat {
         let dir = root.join("sessions/s");
         assert!(fs::create_dir_all(&dir).is_ok(), "setup: session dir");
         install_fakes(&root, frame);
+        if tool != "claude" {
+            assert!(
+                fs::rename(root.join("bin/claude"), root.join("bin").join(tool)).is_ok(),
+                "setup: native fake vendor named {tool}"
+            );
+        }
         write(
             root.join("config"),
             "[workspace]\nauto_trust = on\nquota = off\nauto_upgrade = off\ntheme = off\nmotion = off\n",
@@ -214,7 +250,7 @@ impl Seat {
             daemon: None,
             stepper: RefCell::new(None),
         };
-        let command = format!("exec {0}/bin/claude {0}/vendor.pl {0}", seat.root.display());
+        let command = format!("exec {0}/bin/{tool} {0}/vendor.pl {0}", seat.root.display());
         let (cols, rows) = (cols.to_string(), rows.to_string());
         seat.tmux(&[
             "-f",
@@ -243,7 +279,7 @@ impl Seat {
         write(
             seat.dir.join("meta"),
             format!(
-                "schema=2\nsession=s\nsession_id={UUID}\nmode=local\nlayout=vertical\ntmux_server_kind=socket\ntmux_server={0}/sock\nseat.main=lead\nprofile.main=fake\nagent_bin.main=claude\nlaunch_id.main=start-one\nwork_dir={folder}\nwork_dir.main={folder}\nconfig={0}/config\nquota_aware=off\nidle_nudge_secs=0\norigin={folder}\nmain_pane={pane}\n",
+                "schema=2\nsession=s\nsession_id={UUID}\nmode=local\nlayout=vertical\ntmux_server_kind=socket\ntmux_server={0}/sock\nseat.main=lead\nprofile.main=fake\nagent_bin.main={tool}\nlaunch_id.main=start-one\nwork_dir={folder}\nwork_dir.main={folder}\nconfig={0}/config\nquota_aware=off\nidle_nudge_secs=0\norigin={folder}\nmain_pane={pane}\n",
                 seat.root.display()
             ),
         );
@@ -260,15 +296,6 @@ impl Seat {
         wait_within("fake vendor ready", WITNESS_WAIT, || {
             seat.root.join("ready").is_file()
         });
-        // The frame is drawn whole before ready; the setup proves the CLIPPED
-        // shape: the hint on screen, the title only in history.
-        let screen = seat.tmux(&["capture-pane", "-p", "-t", &pane]);
-        assert!(
-            screen.contains(HINT) && !screen.contains(TITLE),
-            "setup: the modal is taller than the pane: {screen}"
-        );
-        let history = seat.tmux(&["capture-pane", "-p", "-S", "-", "-t", &pane]);
-        assert!(history.contains(TITLE), "setup: the title is in history");
         seat
     }
 
@@ -490,6 +517,62 @@ fn dialogseat_the_watchdog_names_a_clipped_settings_dialog_needs_human_and_sends
     );
     assert!(wire(&seat.root).is_empty(), "NO key with auto_trust = on");
     no_auto_answer(&events);
+}
+
+/// groktrust (issue #224): the watchdog names the seat as waiting for a person,
+/// a send is refused, and no key answers with `auto_trust = on`.
+#[test]
+fn groktrust_the_watchdog_names_the_question_and_auto_trust_never_answers_it() {
+    for (tag, cols, rows, frame) in [("grok-80", 80, 24, GROK_80), ("grok-39", 39, 23, GROK_39)] {
+        let mut seat = Seat::grok(tag, cols, rows, frame);
+        seat.watchdog();
+        seat.step_until(
+            "a named human prompt and a published prompt verdict",
+            || {
+                seat.events().iter().any(|e| e.action == "human-prompt")
+                    && seat
+                        .tmux(&["show-options", "-qv", "-t", "s", ae::theme::AGENTS_OPTION])
+                        .contains(":prompt:")
+            },
+        );
+        let server = seat.server();
+        let request = deliver::Request {
+            dir: &seat.dir,
+            server: &server,
+            pane: &seat.pane,
+            logged_target: "lead",
+            target_session: "s",
+            pane_slot: "main",
+            own_session: "other",
+            action: "send",
+            reference: "",
+            actor: "lead",
+            body: "groktrust acceptance: must never reach the question",
+            shape: deliver::Shape::Send,
+            defer: Duration::ZERO,
+            composed: Composed::NONE,
+        };
+        let mut err = Vec::new();
+        let result = deliver::deliver(&request, &mut err)
+            .unwrap_or_else(|why| panic!("{tag}: delivery io: {why}"));
+        let stderr = String::from_utf8_lossy(&err).into_owned();
+        assert!(result.is_err(), "{tag}: not delivered: {stderr}");
+        assert!(stderr.contains(GROK_QUESTION), "{tag}: named: {stderr}");
+        seat.stop_watchdog();
+        let events = seat.events();
+        let named: Vec<_> = events
+            .iter()
+            .filter(|e| e.action == "human-prompt")
+            .filter_map(|e| e.summary.as_deref())
+            .collect();
+        assert_eq!(named.len(), 1, "{tag}: named once: {named:?}");
+        assert!(
+            named[0].to_lowercase().contains("trust"),
+            "{tag}: the kind: {named:?}"
+        );
+        assert!(wire(&seat.root).is_empty(), "{tag}: NO byte, auto_trust on");
+        no_auto_answer(&events);
+    }
 }
 
 /// One `ae --local lw --no-attach` against the fake seat: a fresh launch the

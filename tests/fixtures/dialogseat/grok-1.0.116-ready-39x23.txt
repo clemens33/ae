@@ -1,0 +1,22 @@
+
+   main /p/t/aeprob/known
+
+
+
+
+  Resume session               ctrl+r
+  New worktree                 ctrl+w
+  Changelog
+  Quit                         ctrl+q
+
+
+
+
+
+
+
+  ╭─────────────────────────────────╮
+  │ ❯                               │
+  ╰──────── probe · always-approve ─╯
+
+Signed in with API key  │  Grok Build

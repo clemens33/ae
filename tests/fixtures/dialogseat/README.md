@@ -27,11 +27,21 @@ the whole frame.
 | `muse-1.4.24-trust-120x40.txt` | muse 1.4.24 | the workspace-trust question |
 | `grok-1.0.92-login-120x40.txt` | grok 1.0.92 | the browser sign-in wait; the one-time code is scrubbed to `ABCD-WXYZ` |
 | `opencode-2.3.2-composer-120x40.txt` | opencode 2.3.2 | a READY composer: the control, no dialog |
+| `grok-1.0.116-trust-80x24.txt`, `-200x50.txt` | grok 1.0.116 | the folder trust question, whole |
+| `grok-1.0.116-trust-39x23.txt`, `-30x20.txt`, `-26x23.txt` | grok 1.0.116 | the same in narrow panes: grok CUTS the question row at the pane edge and does not wrap it |
+| `grok-1.0.116-ready-80x24.txt`, `-200x50.txt`, `-39x23.txt` | grok 1.0.116 | the start screen of a folder that is already trusted: what follows the answer |
+| `grok-1.0.116-quoted-80x24.txt`, `-200x50.txt` | grok 1.0.116 | an answer that quotes the question above the drawn input box; at 80x24 the question row is scrolled away |
 
 Scrubbed: probe directories to `/tmp/claude-trust-probe`, `/tmp/ae-dialog-probe/…`
 and `/tmp/ae-harness-probe/…`; the 34x12 frame keeps its random
 `/private/tmp/ae-trust-width.*` scratch path. No account, user name or home path
 appears.
+
+The `grok-1.0.116` frames were captured 2026-12-27 the same way, with a scratch
+home, a dummy key and a local stub in place of the model. No question was
+answered: the trusted folder stood in the scratch home's own list from the start.
+The scratch path is scrubbed to `/private/tmp/aeprob` at the same width, and the
+blank rows below the last drawn row are cut.
 
 Not measured, so not promised: a Claude login past its theme picker, the
 Gemini CLI (absent on the capture host), and any Claude settings modal taller
