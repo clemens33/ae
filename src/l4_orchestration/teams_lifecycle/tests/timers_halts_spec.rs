@@ -13,6 +13,7 @@ use std::time::Duration;
 use crate::inventory::ServerId;
 use crate::json::{self, Value};
 use crate::meta::Selector;
+use crate::teams::gateway_fixture::accept_goes_on;
 use crate::teams::{
     Client, Effects, Halt, Resolution, Unreadable, Worker, load_settings, read_halts,
 };
@@ -175,6 +176,7 @@ impl FakeGateway {
                     Err(why) if why.kind() == io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(2));
                     }
+                    Err(why) if accept_goes_on(&why) => {}
                     Err(_) => break,
                 }
             }

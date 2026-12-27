@@ -19,6 +19,7 @@ use crate::deskstore;
 use crate::json::{self, Value};
 use crate::reply;
 use crate::store;
+use crate::teams::gateway_fixture::accept_goes_on;
 use crate::teams::{
     Client, Effects, OutboundNotice, OutboundPass, Pumps, Settings, Unreadable, Worker,
     journal_claimed, journal_replayed, load_settings,
@@ -604,6 +605,7 @@ impl FakeGateway {
                     Err(why) if why.kind() == io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(2));
                     }
+                    Err(why) if accept_goes_on(&why) => {}
                     Err(_) => break,
                 }
             }

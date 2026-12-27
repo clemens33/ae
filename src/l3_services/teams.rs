@@ -2,6 +2,8 @@
 //! operations: prove the account, list roots, and create a root message.
 
 mod decide;
+#[cfg(test)]
+pub(crate) mod gateway_fixture;
 mod outbound;
 mod settings;
 mod wire;

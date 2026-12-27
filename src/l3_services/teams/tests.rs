@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use crate::json::{self, Value};
 
+use super::gateway_fixture::accept_goes_on;
 use super::{
     Client, Failure, FailureKind, Halt, Op, Page, Settings, SettingsError, load_settings,
     parse_target, read_envelope,
@@ -465,6 +466,7 @@ impl FakeGateway {
                     Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(2));
                     }
+                    Err(why) if accept_goes_on(&why) => {}
                     Err(_) => break,
                 }
             }

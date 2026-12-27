@@ -19,6 +19,7 @@ use std::time::Duration;
 use super::super::super::tests::{FAKE_ACCOUNT, LIST_TOOL, ScratchDir, plant_settings_files};
 use super::super::Timers;
 use crate::json::{self, Value};
+use crate::teams::gateway_fixture::accept_goes_on;
 use crate::teams::{Client, Effects, Unreadable, Worker, load_settings};
 use crate::telegram::inbound::{Origin, Submit, Submitted};
 use crate::telegram::routing::{RunningSession, Seat, Target, World};
@@ -88,6 +89,7 @@ impl Gateway {
                     Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(2));
                     }
+                    Err(why) if accept_goes_on(&why) => {}
                     Err(_) => break,
                 }
             }
