@@ -36,6 +36,7 @@ mod chatq1_spec;
 mod chatq2_spec;
 mod chipmark_spec;
 mod d54_voice;
+mod enterprompt_spec;
 mod resubmit_classes;
 #[allow(
     clippy::expect_used,
