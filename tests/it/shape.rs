@@ -268,6 +268,80 @@ fn an_installed_ae_ignores_the_home_and_server_doors_and_says_which() {
 }
 
 #[test]
+fn startup_notice_keeps_inherited_values_on_one_line() {
+    let rig = Install::plant("notice-values");
+    // Stop at argument parsing, before any tmux probe or prompt.
+    for (value, shown) in [
+        ("/tmp/Größe 'a'\\b", "/tmp/Größe 'a'\\b"),
+        (
+            "a\nb\r\t\x1b[31m\x7f\u{85}\u{2028}z",
+            r"a\u{a}b\u{d}\u{9}\u{1b}[31m\u{7f}\u{85}\u{2028}z",
+        ),
+    ] {
+        let (code, _, stderr) = rig.run(
+            &[("AE_HOME", "/other"), ("AE_TMUX_SERVER", value)],
+            &["init", "--invalid"],
+        );
+        assert_eq!(code, Some(2), "{stderr:?}");
+        let (notice, _) = stderr.split_once("ae init:").expect("init reached");
+        assert_eq!(
+            notice,
+            format!("ae: ignoring inherited AE_HOME=/other AE_TMUX_SERVER={shown}\n")
+        );
+    }
+}
+
+#[test]
+fn startup_notice_keeps_both_home_paths_on_one_line() {
+    let rig = Install::plant("notice-home");
+    let published = rig.scratch.join("root\nhere");
+    std::fs::rename(&rig.home, &published).expect("move the published tree");
+    let core = published
+        .join(".ae/versions")
+        .join(ae::VERSION)
+        .join("ae-core");
+    let (code, _, stderr) = rig.run_as(&core, &[("HOME", "/other\r\x1bhome")], &["list"]);
+    assert_eq!(code, Some(2), "{stderr:?}");
+    let root = rig.scratch.canonicalize().expect("resolved fixture root");
+    assert_eq!(
+        stderr,
+        format!(
+            "ae: this core is published under {}/root\\u{{a}}here/.ae but HOME names /other\\u{{d}}\\u{{1b}}home\n\
+             ae: an installed ae never adopts a foreign state root — run the ae published under that HOME, or correct HOME.\n",
+            root.display()
+        )
+    );
+}
+
+#[test]
+fn startup_notice_keeps_manifest_text_on_one_line() {
+    let rig = Install::plant("notice-manifest");
+    rig.write_manifest("bad\trow\x1b[0m\r\n");
+    let (code, _, stderr) = rig.run(&[], &["list"]);
+    assert_eq!(code, Some(2), "{stderr:?}");
+    assert_eq!(
+        stderr,
+        "ae: SHA256SUMS: malformed manifest line: bad\\u{9}row\\u{1b}[0m\\u{d}\nae: run 'ae upgrade' to reinstall.\n"
+    );
+}
+
+#[test]
+fn startup_notice_keeps_version_text_on_one_line() {
+    let rig = Install::plant("notice-version");
+    let other = rig.version_dir.with_file_name("other\nversion");
+    std::fs::rename(&rig.version_dir, &other).expect("move the version directory");
+    let (code, _, stderr) = rig.run_as(&other.join("ae-core"), &[], &["list"]);
+    assert_eq!(code, Some(2), "{stderr:?}");
+    assert_eq!(
+        stderr,
+        format!(
+            "ae: this core is installed as version other\\u{{a}}version but reports {}\nae: run 'ae upgrade' to reinstall.\n",
+            ae::VERSION
+        )
+    );
+}
+
+#[test]
 fn installed_compact_tripwire_prints_alone_despite_inherited_doors() {
     // Routed before the notice: inherited checkout doors cannot join the
     // tripwire's stderr. The same env on `doctor` names every variable (the
