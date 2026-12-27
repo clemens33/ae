@@ -296,11 +296,11 @@ fn startup_notice_keeps_both_home_paths_on_one_line() {
     let rig = Install::plant("notice-home");
     let published = rig.scratch.join("root\nhere");
     std::fs::rename(&rig.home, &published).expect("move the published tree");
-    let core = published
+    let program = published
         .join(".ae/versions")
         .join(ae::VERSION)
         .join("ae-core");
-    let (code, _, stderr) = rig.run_as(&core, &[("HOME", "/other\r\x1bhome")], &["list"]);
+    let (code, _, stderr) = rig.run_as(&program, &[("HOME", "/other\r\x1bhome")], &["list"]);
     assert_eq!(code, Some(2), "{stderr:?}");
     let root = rig.scratch.canonicalize().expect("resolved fixture root");
     assert_eq!(
