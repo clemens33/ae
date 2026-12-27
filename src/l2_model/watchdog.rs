@@ -3734,6 +3734,10 @@ impl ProofQuiet {
     }
 }
 
+/// Cadences before the FIRST challenge of a done episode. Retries and later
+/// challenges keep one cadence.
+const FIRST_DONE_CADENCES: u64 = 6;
+
 /// Fold existing parsed records. Without a launch witness, only ref-less
 /// challenges count; lifecycle/inbound boundaries still prevent inheritance.
 #[must_use]
@@ -3837,7 +3841,12 @@ pub fn done_progress_proof(
     if required == 0 || cadence == 0 || confirmations >= required {
         return (DoneProgress::Confirmed, quiet);
     }
-    let progress = match episode.phase(now, cadence, cadence, &Suspensions::default()) {
+    let due_after = if confirmations == 0 && attempts == 0 {
+        cadence.saturating_mul(FIRST_DONE_CADENCES)
+    } else {
+        cadence
+    };
+    let progress = match episode.phase(now, cadence, due_after, &Suspensions::default()) {
         Phase::Provisional => DoneProgress::Provisional {
             confirmations,
             required,

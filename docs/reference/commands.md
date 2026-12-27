@@ -3028,8 +3028,11 @@ For modeled Claude Code and Codex frames, a positive empty input box starts the
 independent `[workspace] idle_nudge_secs` clock (default 300 seconds; `0`
 disables). Pane redraws do not reset this clock. The reminder uses the existing
 session `send` path and orders the seat to continue assigned work, then declare state.
-A `done` declaration uses that cadence for verified proof challenges until
-`[workspace] done_confirmations` later declarations confirm it (default 2, range 0–9; 0 disables).
+A `done` declaration gets verified proof challenges until `[workspace] done_confirmations`
+later declarations confirm it (default 2, range 0–9; 0 disables). The first challenge comes after
+six `idle_nudge_secs` periods: 30 minutes at the default 300, one hour at 600. Every later step
+keeps one period. Before the first challenge, `ae list` shows
+`finished (unconfirmed 0/2)` at the default settings; the second number is `done_confirmations`.
 
 A seat waiting on its own running job declares `state working --until <duration> '<reason>'`
 (at most 4h; `90m`, `1h30m`, no seconds). The reason names your own job and its log or exit
