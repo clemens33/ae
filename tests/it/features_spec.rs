@@ -478,3 +478,54 @@ fn the_template_and_the_docs_name_the_switches() {
         "config.md does not explain the section"
     );
 }
+
+/// Anything but an exact `on` or `off` is off, and it is named like an unknown name. Without a
+/// word about it, a typo looks like a switch that does not work.
+#[test]
+fn a_value_that_is_neither_on_nor_off_is_off_and_is_named_in_doctor_and_in_the_list() {
+    let rig = Switches::new("typo", None);
+    let good = format!("{LAUNCHABLE}[features]\nfleet = on\n");
+    let (exit, before) = rig.doctor(&good);
+    for value in ["ON", "true"] {
+        let is_about = |line: &str| {
+            let said = words(line);
+            said.contains(&"fleet") && said.contains(&value)
+        };
+        let typo = good.replacen("fleet = on", &format!("fleet = {value}"), 1);
+        let (same, warned) = rig.doctor(&typo);
+        assert_eq!(same, exit, "{value} is no failure: {warned:?}");
+        assert_eq!(warned.len(), before.len() + 1, "one warning: {warned:?}");
+        let named = warned.iter().filter(|line| is_about(line));
+        assert_eq!(named.count(), 1, "it names the row: {warned:?}");
+        let (_, stdout, stderr) = rig.run(&["features"]);
+        let named = stdout
+            .lines()
+            .chain(stderr.lines())
+            .filter(|line| is_about(line));
+        assert_eq!(named.count(), 1, "one line for {value}: {stdout}{stderr}");
+        let [_, fleet] = rig.listed();
+        assert!(fleet.starts_with("off "), "{value} is off: {fleet}");
+    }
+}
+
+/// Telegram and Teams rewrite the same file under this lock. The other writer holds it until the
+/// first switch has ended, so no outcome depends on timing. A switch that waits gives up in the
+/// end, as every config writer does, and the repeated one keeps both changes.
+#[test]
+fn a_switch_stays_out_of_the_turn_of_another_config_writer_and_no_change_is_lost() {
+    let before = "[telegram]\nenabled = false\n[features]\nfleet = off\n";
+    let rig = Switches::new("lock", Some(before));
+    let lock = rig.scratch.join("state/.config.write.lock");
+    let turn = ae::store::lock(&lock, std::time::Duration::ZERO).expect("the other writer's turn");
+    let (code, stdout, stderr) = rig.run(&["features", "fleet", "on"]);
+    assert_eq!(rig.text(), before, "a switch wrote: {stdout}{stderr}");
+    assert!(matches!(code, Some(1 | 2)), "{stdout}{stderr}");
+
+    let theirs = before.replacen("enabled = false", "enabled = true", 1);
+    rig.write(&theirs);
+    drop(turn);
+    let (code, stdout, stderr) = rig.run(&["features", "fleet", "on"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    let both = theirs.replacen("fleet = off", "fleet = on", 1);
+    assert_eq!(rig.text(), both, "a change is lost");
+}
