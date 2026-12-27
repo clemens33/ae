@@ -669,7 +669,7 @@ fn session(tag: &str, seats: &[(&str, &str, &str)]) -> (Rig, Vec<Seat>) {
     let mut made = Vec::new();
     for &(slot, name, kind) in seats {
         let (dir, command) = Seat::files(&rig, name, kind);
-        let pane = window(&rig, &rig.home, name, &format!("exec {command}"));
+        let pane = window(&rig, &rig.home, name, &command);
         for (option, value) in [("@ae_slot", slot), ("@ae_agent", name)] {
             rig.tmux(&["set-option", "-p", "-t", &pane, option, value]);
         }
@@ -753,9 +753,10 @@ fn beside(rig: &Rig, session: &str, name: &str, more: &str) -> Seat {
     seat
 }
 
-/// A new window of `session` that runs `command`; its pane.
+/// A new window of `session` that runs `command` in place of its shell; its pane.
 fn window(rig: &Rig, session: &str, name: &str, command: &str) -> String {
     let at = format!("={session}:");
+    let start = format!("exec {command}");
     let made = [
         "new-window",
         "-d",
@@ -766,7 +767,7 @@ fn window(rig: &Rig, session: &str, name: &str, command: &str) -> String {
         name,
         "-t",
         &at,
-        command,
+        &start,
     ];
     rig.tmux(&made).trim().to_owned()
 }
@@ -806,7 +807,7 @@ fn watchdog(rig: &Rig, dir: &Path, awake: &str) -> Watchdog {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let channel = format!("api-step-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     let session = dir.file_name().expect("a name").to_string_lossy();
-    let pane = window(rig, &session, "ae-monitor", "exec sleep 600");
+    let pane = window(rig, &session, "ae-monitor", "sleep 600");
     let err = fs::File::options()
         .create(true)
         .append(true)
