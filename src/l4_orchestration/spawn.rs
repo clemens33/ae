@@ -3240,7 +3240,8 @@ pub fn run_retire(
     if !resolved.is_empty() && resolved == facts.main_pane {
         writeln!(
             err,
-            "Error: cannot retire the main agent — use 'ae end' instead"
+            "Error: cannot retire the main agent — use 'ae end {} --keep-history' instead",
+            facts.session
         )?;
         return Ok(EXIT_FAILED);
     }

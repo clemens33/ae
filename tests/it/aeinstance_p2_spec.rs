@@ -289,7 +289,7 @@ fn damage(tag: &str) {
         assert!(
             said.contains("omega")
                 && said.contains("meta could not be read")
-                && said.contains("repair or end it"),
+                && said.contains("repair it"),
             "the refusal names the session and the remedy: {said}"
         );
         assert_eq!(object(&witness), before, "the refused upgrade wrote {tag}");

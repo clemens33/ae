@@ -809,7 +809,7 @@ fn session_rows(facts: &Facts, out: &mut Report) {
         out.push(
             Level::Warn,
             "orphans-hint",
-            "resume with 'ae <name>' or finish teardown with 'ae end <name>'",
+            "resume with 'ae <name>' or finish teardown with 'ae end <name> --keep-history'",
         );
     }
 

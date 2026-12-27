@@ -255,8 +255,11 @@ fn the_dispatchers_plain_rm_and_fleet_end_name_the_owners_form() {
     let caller = dispatcher(&rig);
     rig.create(TARGET, B);
     for (args, owner) in [
-        (vec!["rm", TARGET], format!("ae rm {TARGET}")),
-        (vec!["end", "all", "-f"], "ae end all -f".to_owned()),
+        (vec!["rm", TARGET], format!("ae rm {TARGET} --keep-history")),
+        (
+            vec!["end", "all", "-f"],
+            "ae end all -f --keep-history".to_owned(),
+        ),
     ] {
         let out = rig.run(&args, Some(&caller));
         refuses(&out);

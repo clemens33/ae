@@ -400,7 +400,7 @@ impl EndExpectation {
             }
             TmuxSight::Unknown => {
                 return Err(format!(
-                    "its tmux server did not answer; if it is stopped: ae end --assume-stopped {name}"
+                    "its tmux server did not answer; if it is stopped: ae end --assume-stopped --keep-history {name}"
                 ));
             }
         };
@@ -1926,7 +1926,8 @@ fn handoff(
             } else {
                 String::new()
             };
-            (target.name.as_str(), dir, id)
+            let history = history_flag(&target.plan, args.purge_cli);
+            (target.name.as_str(), dir, id, history)
         })
         .collect();
     // A seat's own end writes nothing here: the record by that name may be
@@ -1934,7 +1935,7 @@ fn handoff(
     // lifecycle lock, and the supervisor records the request then.
     let own = args.expect_own.is_some();
     if !own {
-        for (name, dir, id) in &captured {
+        for (name, dir, id, _) in &captured {
             transaction::emit(
                 dir,
                 name,
@@ -1952,7 +1953,9 @@ fn handoff(
         if !transport::run_detached(&argv) {
             failures += 1;
             let dir = sessions_dir(root).join(name);
-            if !own && let Some((_, _, id)) = captured.iter().find(|(n, _, _)| *n == name.as_str())
+            if !own
+                && let Some((_, _, id, history)) =
+                    captured.iter().find(|(n, _, _, _)| *n == name.as_str())
             {
                 transaction::emit(
                     &dir,
@@ -1969,7 +1972,8 @@ fn handoff(
                     archive_id: id.clone(),
                     purge: false,
                 };
-                transaction::notice(root, &notice, "supervisor did not start; retry ae end");
+                let line = format!("supervisor did not start; retry ae end {name}{history}");
+                transaction::notice(root, &notice, &line);
             }
         }
     }
@@ -2081,14 +2085,14 @@ fn resolve_plan(root: &Path, name: &str, purge_cli: Option<bool>) -> Plan {
         };
     }
     if aid.is_empty() {
-        // CLEAN CUT, as `_compact-freeze` already rules for the same state: a
-        // session with no valid id is unsupported old state, refused with a
-        // refresh/migrate instruction rather than minted an id on the way to
-        // an immutable archive.
+        // Keep the unidentified state available for manual recovery.
+        // The archive cannot mint an id on the way out.
         return Plan {
             action: Action::Unavailable,
-            detail: "it records no valid session id — refresh or migrate the session, then retry"
-                .to_owned(),
+            detail: format!(
+                "it records no valid session id — once stopped, move {} out of the sessions folder",
+                dir.display()
+            ),
             purge,
         };
     }
@@ -2230,6 +2234,8 @@ fn end_locked(
     // Refuse unsupported/unreadable snapshot nodes before migration writes
     // meta. This is advisory; the publisher repeats capture under source holds.
     let preflight_plan = resolve_plan(root, name, current_purge);
+    let confirmed = contract.map_or(&preflight_plan, |(plan, _)| plan);
+    let history = history_flag(confirmed, current_purge);
     if preflight_refused(root, &dir, &preflight_plan, err)? {
         return Ok(false);
     }
@@ -2264,7 +2270,7 @@ fn end_locked(
         }
         ServerSelector::Missing | ServerSelector::Ambiguous => {
             let frozen_tmux = contract.map(|(_, tmux)| tmux);
-            unrecorded(root, name, args, frozen_tmux, out, err)?.then(Proof::default)
+            unrecorded(root, name, args, frozen_tmux, history, out, err)?.then(Proof::default)
         }
     };
     let Some(proof) = proof else {
@@ -2275,7 +2281,7 @@ fn end_locked(
     let work_dir = resolve_workdir(root, &bytes, name);
 
     let plan = resolve_plan(root, name, current_purge);
-    if let Some(lines) = refusal_before_stop(name, &plan, contract, proof.seen.as_ref()) {
+    if let Some(lines) = refusal_before_stop(name, history, &plan, contract, proof.seen.as_ref()) {
         for line in lines {
             writeln!(err, "{line}")?;
         }
@@ -2287,7 +2293,7 @@ fn end_locked(
     if proof.session_id.is_none()
         && matches!(proof.seen, Some(TmuxSight::Absent))
         && let Some(server) = proof.server.as_ref()
-        && !views_gone(server, &dir, name, "end", err)?
+        && !views_gone(server, &dir, name, &format!("ae end {name}{history}"), err)?
     {
         writeln!(err, "  Nothing was stopped and nothing was deleted.")?;
         return Ok(false);
@@ -2329,7 +2335,7 @@ fn end_locked(
     // Local mode, or a retry of an end whose git step already ran: stop, then
     // capture, with no git of its own.
     if let Some((git, ended)) = early_finish(&mode, retry) {
-        if !stop_target(&dir, name, &bytes, &plan, &proof, err)? {
+        if !stop_target(&dir, name, &bytes, &plan, &proof, history, err)? {
             return Ok(false);
         }
         // CAPTURE BEFORE DELETE.
@@ -2346,16 +2352,17 @@ fn end_locked(
         return Ok(false);
     }
     // STOP FIRST — and verify it.
-    if !stop_target(&dir, name, &bytes, &plan, &proof, err)? {
+    if !stop_target(&dir, name, &bytes, &plan, &proof, history, err)? {
         return Ok(false);
     }
-    if !commit_pending(&wdir_bytes, &work_dir, name, out, err)? {
+    if !commit_pending(&wdir_bytes, &work_dir, name, history, out, err)? {
         return Ok(false);
     }
     // The push outcome is recorded by the branch that ACTUALLY runs and handed
     // to the archive — never rediscovered afterwards, when the remote may have
     // moved and the worktree may already be gone.
-    let Some((mut git, mut preserve_workdir)) = push_work(&wdir_bytes, &work_dir, name, out, err)?
+    let Some((mut git, mut preserve_workdir)) =
+        push_work(&wdir_bytes, &work_dir, name, history, out, err)?
     else {
         return Ok(false);
     };
@@ -2404,6 +2411,7 @@ fn commit_pending(
     wdir: &[u8],
     work_dir: &Path,
     name: &str,
+    history: &str,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<bool> {
@@ -2429,7 +2437,10 @@ fn commit_pending(
         "  Your work, ae state and agent conversation files are all preserved."
     )?;
     writeln!(err, "  Working directory: {}", work_dir.display())?;
-    writeln!(err, "  Fix the commit there, then re-run: ae end {name}")?;
+    writeln!(
+        err,
+        "  Fix the commit there, then re-run: ae end {name}{history}"
+    )?;
     writeln!(err, "  Or pick the session back up: ae {name}")?;
     Ok(false)
 }
@@ -2452,6 +2463,7 @@ fn push_work(
     wdir: &[u8],
     work_dir: &Path,
     name: &str,
+    history: &str,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<Option<(Git, bool)>> {
@@ -2482,7 +2494,7 @@ fn push_work(
                 "  To retry the push: cd {} && git push -u origin HEAD:refs/heads/{branch}",
                 work_dir.display()
             )?;
-            writeln!(err, "  Then finish up:    ae end {name}")?;
+            writeln!(err, "  Then finish up:    ae end {name}{history}")?;
             writeln!(err, "  Or pick the session back up: ae {name}")?;
             return Ok(None);
         }
@@ -2551,13 +2563,14 @@ fn stop_target(
     bytes: &[u8],
     plan: &Plan,
     proof: &Proof,
+    history: &str,
     err: &mut impl Write,
 ) -> io::Result<bool> {
     let (Some(server), Some(id)) = (proof.server.as_ref(), proof.session_id.as_ref()) else {
         return Ok(true);
     };
     let handoff_note = handoff_clients_before_kill(server, name);
-    if !kill_verified(server, name, "end", id, err)? {
+    if !kill_verified(server, name, &format!("ae end {name}{history}"), id, err)? {
         return Ok(false);
     }
     if let Some(note) = handoff_note {
@@ -2580,6 +2593,15 @@ fn stop_target(
         writeln!(err, "Warning: {note}")?;
     }
     Ok(true)
+}
+
+/// Keep the confirmed choice on a retry. Only a configured purge has no flag.
+fn history_flag(plan: &Plan, typed: Option<bool>) -> &'static str {
+    match (plan.purge, typed) {
+        (false, _) => " --keep-history",
+        (true, Some(_)) => " --purge-history",
+        (true, None) => "",
+    }
 }
 
 /// The history choice an end resolves its plan with — PURE. A target the
@@ -2682,6 +2704,7 @@ fn unrecorded(
     name: &str,
     args: &Args,
     frozen_tmux: Option<&FrozenTmux>,
+    history: &str,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<bool> {
@@ -2696,11 +2719,11 @@ fn unrecorded(
         writeln!(err, "  Now:       no positive server record")?;
         writeln!(
             err,
-            "  Nothing was stopped and nothing was deleted. Re-run 'ae end {name}' to see the current plan."
+            "  Nothing was stopped and nothing was deleted. Re-run 'ae end {name}{history}' to see the current plan."
         )?;
         return Ok(false);
     }
-    match unrecorded_verdict(name, &sweep(root, name), args.assume_stopped) {
+    match unrecorded_verdict(name, &sweep(root, name), args.assume_stopped, history) {
         Verdict::Refuse(lines) => {
             for line in lines {
                 writeln!(err, "{line}")?;
@@ -2726,7 +2749,7 @@ enum Verdict {
 /// Judge the enumerable sweep of a recordless target — PURE. Only every
 /// enumerable server answering without it AND the human's acknowledgement
 /// let it through.
-fn unrecorded_verdict(name: &str, sweep: &Sweep, assume_stopped: bool) -> Verdict {
+fn unrecorded_verdict(name: &str, sweep: &Sweep, assume_stopped: bool, history: &str) -> Verdict {
     match sweep {
         Sweep::Found(where_) => Verdict::Refuse(vec![
             format!(
@@ -2746,7 +2769,7 @@ fn unrecorded_verdict(name: &str, sweep: &Sweep, assume_stopped: bool) -> Verdic
                 "Error: session '{name}' has no positive server record (pre-fix or ambiguous meta) — it may be live somewhere ae cannot enumerate."
             ),
             format!(
-                "  Resolve: 'ae doctor --refresh {name}', or acknowledge it is stopped: ae end --assume-stopped {name}"
+                "  Resolve: 'ae doctor --refresh {name}', or acknowledge it is stopped: ae end --assume-stopped {name}{history}"
             ),
             "  State preserved.".to_owned(),
         ]),
@@ -2762,6 +2785,7 @@ fn unrecorded_verdict(name: &str, sweep: &Sweep, assume_stopped: bool) -> Verdic
 /// longer the plan. The `err` lines of the first that applies.
 fn refusal_before_stop(
     name: &str,
+    history: &str,
     plan: &Plan,
     contract: Option<(&Plan, &FrozenTmux)>,
     seen: Option<&TmuxSight>,
@@ -2778,7 +2802,7 @@ fn refusal_before_stop(
     }
     let rerun = || {
         format!(
-            "  Nothing was stopped and nothing was deleted. Re-run 'ae end {name}' to see the current plan."
+            "  Nothing was stopped and nothing was deleted. Re-run 'ae end {name}{history}' to see the current plan."
         )
     };
     let (frozen_plan, tmux) = contract?;
@@ -2935,7 +2959,7 @@ fn archive_keep(
         )?;
         writeln!(
             err,
-            "  Fix the cause reported above, then re-run: ae end {name}"
+            "  Fix the cause reported above, then re-run: ae end {name} --keep-history"
         )?;
         return Ok(false);
     }
@@ -4750,7 +4774,7 @@ mod tests {
         let unsure = Sweep::Unsure("other".to_owned());
         for flag in [false, true] {
             assert_eq!(
-                unrecorded_verdict("s", &found, flag),
+                unrecorded_verdict("s", &found, flag, " --keep-history"),
                 Verdict::Refuse(vec![
                     "Error: session 's' has no positive server record AND is LIVE on enumerable server 'default'.".to_owned(),
                     "  Establish ownership first: 'ae doctor --refresh s'.".to_owned(),
@@ -4758,7 +4782,7 @@ mod tests {
                 ])
             );
             assert_eq!(
-                unrecorded_verdict("s", &unsure, flag),
+                unrecorded_verdict("s", &unsure, flag, " --keep-history"),
                 Verdict::Refuse(vec![
                     "Error: cannot verify enumerable tmux server 'other' (socket exists but did not answer) — session 's' could be hiding behind it.".to_owned(),
                     "  Fix that server (permissions/staleness), then retry. State preserved.".to_owned(),
@@ -4766,15 +4790,15 @@ mod tests {
             );
         }
         assert_eq!(
-            unrecorded_verdict("s", &Sweep::Clear, false),
+            unrecorded_verdict("s", &Sweep::Clear, false, " --keep-history"),
             Verdict::Refuse(vec![
                 "Error: session 's' has no positive server record (pre-fix or ambiguous meta) — it may be live somewhere ae cannot enumerate.".to_owned(),
-                "  Resolve: 'ae doctor --refresh s', or acknowledge it is stopped: ae end --assume-stopped s".to_owned(),
+                "  Resolve: 'ae doctor --refresh s', or acknowledge it is stopped: ae end --assume-stopped s --keep-history".to_owned(),
                 "  State preserved.".to_owned(),
             ])
         );
         assert_eq!(
-            unrecorded_verdict("s", &Sweep::Clear, true),
+            unrecorded_verdict("s", &Sweep::Clear, true, " --keep-history"),
             Verdict::Proceed(
                 "Proceeding on explicit --assume-stopped acknowledgement (not live on any enumerable server, default included)."
             )
@@ -4783,7 +4807,8 @@ mod tests {
 
     #[test]
     fn the_refusals_before_the_stop_apply_in_order() {
-        let rerun = "  Nothing was stopped and nothing was deleted. Re-run 'ae end s' to see the current plan.";
+        let flag = " --keep-history";
+        let rerun = "  Nothing was stopped and nothing was deleted. Re-run 'ae end s --keep-history' to see the current plan.";
         let unavailable = Plan {
             action: Action::Unavailable,
             detail: "why".to_owned(),
@@ -4802,7 +4827,13 @@ mod tests {
             created: "9".to_owned(),
         };
         // Unidentifiable comes first, contract or not.
-        let first = refusal_before_stop("s", &unavailable, Some((&other, &frozen)), Some(&live));
+        let first = refusal_before_stop(
+            "s",
+            flag,
+            &unavailable,
+            Some((&other, &frozen)),
+            Some(&live),
+        );
         assert_eq!(
             first,
             Some(vec![
@@ -4811,9 +4842,13 @@ mod tests {
             ])
         );
         // Nothing confirmed: nothing to re-prove.
-        assert_eq!(refusal_before_stop("s", &keep(), None, Some(&live)), None);
+        assert_eq!(
+            refusal_before_stop("s", flag, &keep(), None, Some(&live)),
+            None
+        );
         // A different incarnation outranks a changed plan.
-        let mismatch = refusal_before_stop("s", &keep(), Some((&other, &frozen)), Some(&live));
+        let mismatch =
+            refusal_before_stop("s", flag, &keep(), Some((&other, &frozen)), Some(&live));
         assert_eq!(
             mismatch,
             Some(vec![
@@ -4824,7 +4859,7 @@ mod tests {
             ])
         );
         // No sight (a recordless target): only the plan is compared.
-        let changed = refusal_before_stop("s", &keep(), Some((&other, &frozen)), None);
+        let changed = refusal_before_stop("s", flag, &keep(), Some((&other, &frozen)), None);
         assert_eq!(
             changed,
             Some(vec![
@@ -4839,7 +4874,7 @@ mod tests {
             created: "9".to_owned(),
         };
         assert_eq!(
-            refusal_before_stop("s", &keep(), Some((&keep(), &same)), Some(&live)),
+            refusal_before_stop("s", flag, &keep(), Some((&keep(), &same)), Some(&live)),
             None
         );
     }

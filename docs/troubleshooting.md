@@ -146,7 +146,7 @@ Sessions launched after this fix need no repair: their lines name the link alrea
 ```bash
 ~/.ae/sessions/<name>/interrupt <agent>            # soft cancel
 ~/.ae/sessions/<name>/interrupt <agent> "do X"     # cancel + redirect
-ae end -f <name>                                    # nuclear option
+ae end <name> --keep-history                      # archive the session
 ```
 
 ## `send` reports REFUSED, ABANDONED, or UNCONFIRMED

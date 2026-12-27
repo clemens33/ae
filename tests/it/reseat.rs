@@ -51,7 +51,7 @@ fn invalid_client_refuses_before_stop(tag: &str, client_rows: &str) {
     assert_eq!(
         err.lines().find(|line| line.starts_with("Error:")),
         Some(
-            "Error: seat 'spawned.0' records an unusable client (client.spawned.0 is empty, duplicated or malformed) — fix the meta row, or end the session. Nothing was reseated."
+            "Error: seat 'spawned.0' records an unusable client (client.spawned.0 is empty, duplicated or malformed) — fix the meta row, or end the session (ae end <name> --keep-history). Nothing was reseated."
         )
     );
     assert_eq!(rig.meta(), meta, "refusal changed metadata");

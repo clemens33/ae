@@ -111,7 +111,7 @@ pub(crate) enum RecordedSelection {
 pub(crate) fn invalid_client_refusal(session: &str, agent: &str, slot: &str) -> String {
     format!(
         "Error: session '{session}' seat '{agent}' records an unusable client (client.{slot} is empty, duplicated or malformed) — \
-         fix the meta row, or end the session (ae end {session})."
+         fix the meta row, or end the session (ae end {session} --keep-history)."
     )
 }
 
@@ -125,7 +125,7 @@ pub(crate) fn different_label_refusal(
 ) -> String {
     format!(
         "Error: session '{session}' seat '{agent}' recorded client override '{known}' but this launch selects '{label}' — \
-         a recorded client is write-once. Resume with '{profile}@{known}', restore the '{known}' client, or end the session (ae end {session})."
+         a recorded client is write-once. Resume with '{profile}@{known}', restore the '{known}' client, or end the session (ae end {session} --keep-history)."
     )
 }
 
@@ -148,7 +148,7 @@ pub(crate) fn recorded_selection(
         }
         crate::meta::RecordedClient::Label(label) => Err(format!(
             "Error: session '{session}' seat '{}' recorded client override '{label}' but no [clients] row names it now — \
-             restore the '{label}' client, or end the session (ae end {session}).",
+             restore the '{label}' client, or end the session (ae end {session} --keep-history).",
             entry.name
         )),
         crate::meta::RecordedClient::Invalid => {
@@ -198,7 +198,7 @@ pub(crate) fn refuse_recorded_client_conflict(
         // A bare profile names no label, so it cannot satisfy write-once.
         (RecordedSelection::Label(known), None) => Err(SeatOverrideRefusal::Usage(format!(
             "Error: session '{session}' seat '{agent}' recorded client override '{known}' — \
-             re-pair with '{profile}@{known}' to keep it, or end the session (ae end {session}). \
+             re-pair with '{profile}@{known}' to keep it, or end the session (ae end {session} --keep-history). \
              A bare profile cannot drop a recorded client."
         ))),
         // The exact label, re-proved against the current store below.
@@ -282,14 +282,14 @@ pub(crate) fn refuse_store_conflict(
     if entry.config_home == crate::meta::RecordedConfigHome::Invalid {
         return Err(SeatOverrideRefusal::Failed(format!(
             "Error: cannot resume seat '{agent}' as '{spelling}': seat '{}' has malformed or duplicate config_home metadata — \
-             fix the meta row, or end the session (ae end {session}).",
+             fix the meta row, or end the session (ae end {session} --keep-history).",
             entry.slot
         )));
     }
     if entry.config_home == crate::meta::RecordedConfigHome::Unknown {
         return Err(SeatOverrideRefusal::Failed(format!(
             "Error: cannot resume seat '{agent}' as '{spelling}': the recorded conversation store (config_home.{}) is unknown — \
-             end the session and start over (ae end {session}).",
+             end the session and start over (ae end {session} --keep-history).",
             entry.slot
         )));
     }
@@ -371,7 +371,7 @@ pub(crate) fn refuse_store_conflict(
     Err(SeatOverrideRefusal::Usage(format!(
         "Error: cannot resume seat '{agent}' as '{spelling}': the recorded conversation lives in {}, \
          but this launch resolves to {now} — a client override cannot move a retained conversation. \
-         End the session to adopt the new account (ae end {session}).{exported_hint}",
+         End the session to adopt the new account (ae end {session} --keep-history).{exported_hint}",
         recorded_store_shown(&entry.config_home, &entry.config_home_base)
     )))
 }

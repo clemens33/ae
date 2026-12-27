@@ -4169,7 +4169,7 @@ fn a_resume_with_a_recorded_missing_copy_never_adopts_a_name_derived_copy() {
     assert_eq!(
         stderr,
         format!(
-            "Error: '{new}' records its working copy at {} but it is gone — restore it or end the session (ae end {new})\n",
+            "Error: '{new}' records its working copy at {} but it is gone — restore that folder, then retry. ae end refuses too while it is gone\n",
             recorded_work.display()
         )
     );
@@ -9095,7 +9095,7 @@ fn launchx_existing_workdirs_refuse_without_overwriting_preserved_content() {
         assert!(stdout.is_empty(), "{stdout}");
         let expected = if mode == "--local" {
             format!(
-                "Error: stopped session '{session}' exists as worktree/copy. End it first (ae end {session}), or use a different name.\n"
+                "Error: working copy for '{session}' exists without session metadata — choose a new name or move that folder aside yourself.\n"
             )
         } else {
             format!(
@@ -9166,7 +9166,7 @@ fn launchx_git_fallback_copies_then_resume_uses_recorded_mode_until_flag_overrid
     assert_eq!(
         overridden.2,
         format!(
-            "Error: stopped session '{session}' exists as worktree/copy. End it first (ae end {session}), or use a different name.\n"
+            "Error: stopped session '{session}' exists as worktree/copy. End it first (ae end {session} --keep-history), or use a different name.\n"
         )
     );
     assert_eq!(rig.meta(session), before);
@@ -9849,7 +9849,7 @@ fn launchx_legacy_copy_resume_reuses_existing_copy_and_refuses_missing_copy() {
             assert_eq!(
                 resumed.2,
                 format!(
-                    "Error: '{session}' records its working copy at {} but it is gone — restore it or end the session (ae end {session})\n",
+                    "Error: '{session}' records its working copy at {} but it is gone — restore that folder, then retry. ae end refuses too while it is gone\n",
                     work.display()
                 )
             );

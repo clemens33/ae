@@ -369,7 +369,8 @@ fn refuses(i: usize, shape: &str) {
     }
     assert_eq!(code, Some(1), "{shape}: stdout: {out}\nstderr: {err}");
     assert!(
-        err.contains(&node.display().to_string()) && err.contains("remove it, then ae end"),
+        err.contains(&node.display().to_string())
+            && err.contains("remove it, then ae end <name> --keep-history"),
         "{shape}: the refusal names the node and the remedy: {err}"
     );
     let after = tree(&rig.dir);

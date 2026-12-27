@@ -1754,8 +1754,7 @@ mod report {
         let row = rig.one_row(ORCH, &[]);
         assert_eq!(row.matches("ae copied").count(), 1, "{row:?}");
         assert!(!row.contains("worktrees"), "no path: {row:?}");
-        let refusal =
-            "records its working copy at / but it is gone — restore it or end the session";
+        let refusal = "records its working copy at / but it is gone — restore that folder, then retry. ae end refuses too while it is gone";
         keeps_private(&row, refusal);
     }
 

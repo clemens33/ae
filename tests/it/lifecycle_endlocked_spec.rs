@@ -393,7 +393,7 @@ fn endlocked_absent_view_that_survives_its_kill_refuses() {
     );
     assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
     let want = format!(
-        "{}Error: session '{}' is gone, but pane view session(s) {view_id} still hold its windows, so its agents still run — state preserved. Retry 'ae end {}'.\n  Nothing was stopped and nothing was deleted.\n1 session(s) failed to end. See errors above.\n",
+        "{}Error: session '{}' is gone, but pane view session(s) {view_id} still hold its windows, so its agents still run — state preserved. Retry 'ae end {} --keep-history'.\n  Nothing was stopped and nothing was deleted.\n1 session(s) failed to end. See errors above.\n",
         migrate_note(&rig),
         rig.name,
         rig.name
@@ -484,7 +484,7 @@ fn plant_bad_node(rig: &Rig) -> PathBuf {
 
 fn preflight_why(link: &Path) -> String {
     format!(
-        "archive: cannot capture {} (unowned symlink); remove it, then ae end",
+        "archive: cannot capture {} (unowned symlink); remove it, then ae end <name> --keep-history",
         link.display()
     )
 }
@@ -699,7 +699,7 @@ fn endlocked_recordless_clear_sweep_without_flag_refuses() {
     let (code, out, err, rows) = rig.end(false);
     assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
     let want = format!(
-        "{}Error: session '{}' has no positive server record (pre-fix or ambiguous meta) — it may be live somewhere ae cannot enumerate.\n  Resolve: 'ae doctor --refresh {}', or acknowledge it is stopped: ae end --assume-stopped {}\n  State preserved.\n1 session(s) failed to end. See errors above.\n",
+        "{}Error: session '{}' has no positive server record (pre-fix or ambiguous meta) — it may be live somewhere ae cannot enumerate.\n  Resolve: 'ae doctor --refresh {}', or acknowledge it is stopped: ae end --assume-stopped {} --keep-history\n  State preserved.\n1 session(s) failed to end. See errors above.\n",
         rig.note(),
         rig.name,
         rig.name,
@@ -826,7 +826,7 @@ fn endlocked_failed_handoff_is_discarded_when_the_kill_fails() {
     );
     assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
     let want = format!(
-        "{}Error: could not kill session '{}' — still alive; state preserved. Retry 'ae end {}'.\n1 session(s) failed to end. See errors above.\n",
+        "{}Error: could not kill session '{}' — still alive; state preserved. Retry 'ae end {} --keep-history'.\n1 session(s) failed to end. See errors above.\n",
         migrate_note(&rig),
         rig.name,
         rig.name
@@ -1077,7 +1077,7 @@ fn endlocked_a_failed_push_keeps_the_commit_and_prints_the_retry() {
     let (code, out, err) = end_git(&rig);
     assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
     let want = format!(
-        "{}Error: push failed. The session is STOPPED; nothing was deleted.\n  The commit is safe locally — ae state and the working tree are preserved.\n  Working directory: {}\n  To retry the push: cd {} && git push -u origin HEAD:refs/heads/ae/{}\n  Then finish up:    ae end {}\n  Or pick the session back up: ae {}\n1 session(s) failed to end. See errors above.\n",
+        "{}Error: push failed. The session is STOPPED; nothing was deleted.\n  The commit is safe locally — ae state and the working tree are preserved.\n  Working directory: {}\n  To retry the push: cd {} && git push -u origin HEAD:refs/heads/ae/{}\n  Then finish up:    ae end {} --keep-history\n  Or pick the session back up: ae {}\n1 session(s) failed to end. See errors above.\n",
         migrate_note(&rig),
         wt.display(),
         wt.display(),
@@ -1108,7 +1108,7 @@ fn endlocked_a_failed_commit_stops_first_and_deletes_nothing() {
     let (code, out, err) = end_git(&rig);
     assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
     let want = format!(
-        "{}Error: commit failed. The session is STOPPED; nothing was deleted.\n  Your work, ae state and agent conversation files are all preserved.\n  Working directory: {}\n  Fix the commit there, then re-run: ae end {}\n  Or pick the session back up: ae {}\n1 session(s) failed to end. See errors above.\n",
+        "{}Error: commit failed. The session is STOPPED; nothing was deleted.\n  Your work, ae state and agent conversation files are all preserved.\n  Working directory: {}\n  Fix the commit there, then re-run: ae end {} --keep-history\n  Or pick the session back up: ae {}\n1 session(s) failed to end. See errors above.\n",
         migrate_note(&rig),
         wt.display(),
         rig.name,

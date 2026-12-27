@@ -340,7 +340,7 @@ pub const RETIRED_STATUS: &str =
 pub const RETIRED_ORCHESTRATOR: &str = "Error: 'ae hub' was retired.\nThe orchestrator seat is 'ae orchestrator'; the fleet picker is 'ae orchestrator --popup'.\n";
 
 /// `ae transfer` — CUT rather than ported, and the arm is the refusal.
-pub const RETIRED_TRANSFER: &str = "Error: 'ae transfer' was cut, not ported — ae does no cross-machine session sync.\nMove the WORK instead: 'ae end <name>' commits and pushes it to the 'ae/<name>' branch,\nthen start a session from that branch on the other machine.\n";
+pub const RETIRED_TRANSFER: &str = "Error: 'ae transfer' was cut, not ported — ae does no cross-machine session sync.\nMove the WORK instead: 'ae end <name> --keep-history' commits and pushes work from --worktree or --copy to the 'ae/<name>' branch,\nthen start a session from that branch on the other machine.\n";
 
 /// `ae archive`'s usage, for a second word that is not `preview`.
 pub const ARCHIVE_USAGE: &str = "Usage: ae archive preview [session-name]\n";

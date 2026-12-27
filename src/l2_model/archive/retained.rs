@@ -12,7 +12,7 @@ pub(super) type Inventory = BTreeMap<PathBuf, bool>;
 
 fn refusal(path: &Path, why: impl std::fmt::Display) -> String {
     format!(
-        "archive: cannot capture {} ({why}); remove it, then ae end",
+        "archive: cannot capture {} ({why}); remove it, then ae end <name> --keep-history",
         path.display()
     )
 }

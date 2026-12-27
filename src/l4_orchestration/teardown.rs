@@ -390,7 +390,7 @@ fn remove_copy_workdir(
         DirKind::Absent => {
             writeln!(
                 err,
-                "teardown: the managed working copy '{}' is already absent — refusing (the session state is RETAINED; retry ae end once the workdir is restored, or remove the session by hand).",
+                "teardown: the managed working copy '{}' is already absent — refusing (the session state is RETAINED; restore the workdir, then repeat the same ae end command, with its history flag).",
                 managed.display()
             )?;
             return Ok(Err(EXIT_FAILED));
@@ -466,7 +466,7 @@ fn remove_git_worktree(
         )?;
         writeln!(
             err,
-            "  The worktree may be locked or dirty; resolve it there, then retry ae end."
+            "  The worktree may be locked or dirty; resolve it there, then repeat the same ae end command, with its history flag."
         )?;
     } else {
         writeln!(

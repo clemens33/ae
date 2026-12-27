@@ -68,7 +68,7 @@ fn launchsplit_refusal_precedence_distinguishes_fresh_and_recorded_solo_launches
                 "quota" | "quota-roster" => (2, "Error: [workspace] quota_every_secs must be an unsigned integer in seconds; got 'broken'.\n".to_owned()),
                 "idle" => (2, "Error: [workspace] idle_nudge_secs must be an unsigned integer in seconds; got 'broken'.\n".to_owned()),
                 "roster" => (1, "Error: the workspace roster is not launchable:\n  - workspace.main: 'missing' is not bound to a profile in [roster].\n".to_owned()),
-                "copy" => (1, format!("Error: stopped session '{session}' exists as worktree/copy. End it first (ae end {session}), or use a different name.\n")),
+                "copy" => (1, if resumed { format!("Error: stopped session '{session}' exists as worktree/copy. End it first (ae end {session} --keep-history), or use a different name.\n") } else { format!("Error: working copy for '{session}' exists without session metadata — choose a new name or move that folder aside yourself.\n") }),
                 _ => unreachable!(),
             }
             };

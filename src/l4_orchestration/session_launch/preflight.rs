@@ -748,7 +748,7 @@ pub(super) fn adopt_recorded_config(
     // reattach is ae touching a session, and a shape it cannot place is one it
     // must not act on.
     if meta_present && let Err(refusal) = crate::migrate::session(dir) {
-        writeln!(err, "Error: {}", refusal.line(session))?;
+        writeln!(err, "Error: {}", refusal.at(session, dir, ""))?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
     // On resume the RECORDED config wins: an agent's aliases must resolve from
@@ -1124,6 +1124,19 @@ pub(super) struct WorkingCopy {
     pub(super) mode: Mode,
 }
 
+/// Why a local launch refuses a managed folder that already stands there.
+fn standing_copy(session: &str, resumed: bool) -> String {
+    if resumed {
+        format!(
+            "Error: stopped session '{session}' exists as worktree/copy. End it first (ae end {session} --keep-history), or use a different name."
+        )
+    } else {
+        format!(
+            "Error: working copy for '{session}' exists without session metadata — choose a new name or move that folder aside yourself."
+        )
+    }
+}
+
 /// Find the working copy a resume recorded, or make the one a fresh launch
 /// asked for. Local mode works in `cwd` and never copies; a managed copy is
 /// created under `work_root` only when nothing stands there, and a failed one
@@ -1142,10 +1155,7 @@ pub(super) fn prepare_working_copy(
     let mut work_dir = work_root.to_path_buf();
     if mode == Mode::Local {
         if dir_exists(work_root) {
-            writeln!(
-                err,
-                "Error: stopped session '{session}' exists as worktree/copy. End it first (ae end {session}), or use a different name."
-            )?;
+            writeln!(err, "{}", standing_copy(session, resumed.is_some()))?;
             return Ok(ControlFlow::Break(EXIT_FAILED));
         }
         if let Some(dir) = resumed {
@@ -1201,7 +1211,7 @@ pub(super) fn prepare_working_copy(
             if !dir_exists(Path::new(stored)) {
                 writeln!(
                     err,
-                    "Error: '{session}' records its working copy at {stored} but it is gone — restore it or end the session (ae end {session})"
+                    "Error: '{session}' records its working copy at {stored} but it is gone — restore that folder, then retry. ae end refuses too while it is gone"
                 )?;
                 return Ok(ControlFlow::Break(EXIT_FAILED));
             }
@@ -1209,7 +1219,7 @@ pub(super) fn prepare_working_copy(
         } else if !dir_exists(work_root) {
             writeln!(
                 err,
-                "Error: '{session}' records its working copy at {} but it is gone — restore it or end the session (ae end {session})",
+                "Error: '{session}' records its working copy at {} but it is gone — restore that folder, then retry. ae end refuses too while it is gone",
                 work_root.display()
             )?;
             return Ok(ControlFlow::Break(EXIT_FAILED));

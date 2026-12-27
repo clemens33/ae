@@ -97,8 +97,8 @@ pub(crate) use plan::{parse_plan_with_attach, parse_seat_plan};
 
 use crate::spawn::colead_drop;
 pub(crate) use caller::{
-    Caller, LaunchCaller, LaunchRoute, correlated_seat, is_own, own_uuid, refuse_lifecycle,
-    seat_actor,
+    Caller, LaunchCaller, LaunchRoute, correlated_seat, is_own, own_uuid, owner_command,
+    refuse_lifecycle, seat_actor,
 };
 #[cfg(test)]
 use preflight::check_resume_target;
@@ -3812,7 +3812,7 @@ fn spawned_command(
         Err(config::OverrideError::UnknownProfile) => Ok(None),
         Err(config::OverrideError::UnknownClient) => Err(format!(
             "Error: seat '{}' ({}) recorded client override '{label}' but no [clients] row names it now — \
-             restore the '{label}' client, or end the session.",
+             restore the '{label}' client, or end the session (ae end <name> --keep-history).",
             entry.name, entry.slot
         )),
         Err(config::OverrideError::ProfileNotSimple(why)) => Err(format!(
@@ -3979,7 +3979,7 @@ struct JudgedSpawned {
 fn unavailable_authority_refusal(session: &str, entry: &meta::RosterEntry, why: &str) -> String {
     format!(
         "Error: session '{session}' seat '{}' ({}) records a client override, but {why} — \
-         restore the session's global config, or end the session (ae end {session}). Nothing was resumed.",
+         restore the session's global config, or end the session (ae end {session} --keep-history). Nothing was resumed.",
         entry.name, entry.slot
     )
 }

@@ -272,7 +272,7 @@ and state files aligned even when the default store is a symlink. Changing `cc-w
 to B while a session is retained therefore prints:
 
 ```text
-ae: seat <slot>: config now points claude at <B>; the retained conversation lives in <A>, resuming there — end the session to adopt <B>
+ae: seat <slot>: config now points claude at <B>; the retained conversation lives in <A>, resuming there — end the session (ae end <name> --keep-history) to adopt <B>
 ```
 
 Stopping and resuming keeps A. End that session and start a new one to adopt B. A client entry

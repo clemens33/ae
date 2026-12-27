@@ -899,7 +899,7 @@ fn synthesize_recorded_honors(
         else {
             return Err(SeatOverrideRefusal::Failed(format!(
                 "Error: session '{}' seat '{}' recorded client override '{label}' but no profile — \
-                 fix the meta row, or end the session (ae end {}).",
+                 fix the meta row, or end the session (ae end {} --keep-history).",
                 ctx.session, entry.name, ctx.session
             )));
         };

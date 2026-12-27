@@ -5703,7 +5703,7 @@ fn refuse_class(
                 {
                     format!(
                         "ae: {verb} REFUSED — the orchestrator ends one session at a time, only in the bound Keep form, so {verb} {name} stays the owner's. The owner runs, in the owner's own terminal: ae {}. Nothing was changed.",
-                        words.join(" ")
+                        session_launch::owner_command(verb, &words)
                     )
                 }
                 Some(name) if !names_own_session(root, seat, &name) => format!(

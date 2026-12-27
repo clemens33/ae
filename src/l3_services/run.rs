@@ -2386,7 +2386,7 @@ fn config_home_notice(
         && identity.current != identity.effective)
         .then(|| {
             format!(
-                "ae: seat {slot}: config now points {} at {}; the retained conversation lives in {}, resuming there — end the session to adopt {}",
+                "ae: seat {slot}: config now points {} at {}; the retained conversation lives in {}, resuming there — end the session (ae end <name> --keep-history) to adopt {}",
                 seat.tool.as_str(),
                 identity.current.shown(),
                 identity.effective.shown(),
@@ -2523,14 +2523,14 @@ fn prove_implicit_store(
     let selected = canonical_config_home(&crate::launch_cmd::Resolved::Path(selected_path.clone()))
         .map_err(|why| {
             format!(
-                "seat {slot}: could not resolve {} against the retained conversation store {} ({why}) — restore the link or end the session",
+                "seat {slot}: could not resolve {} against the retained conversation store {} ({why}) — restore the link or end the session (ae end <name> --keep-history)",
                 selected_path.display(),
                 recorded.display()
             )
         })?;
     let crate::launch_cmd::Resolved::Path(selected) = selected else {
         return Err(format!(
-            "seat {slot}: could not resolve {} against the retained conversation store {} — restore the link or end the session",
+            "seat {slot}: could not resolve {} against the retained conversation store {} — restore the link or end the session (ae end <name> --keep-history)",
             selected_path.display(),
             recorded.display()
         ));
@@ -2539,7 +2539,7 @@ fn prove_implicit_store(
         return Ok(());
     }
     Err(format!(
-        "seat {slot}: {} now resolves to {}; the retained conversation lives in {} — restore the link or end the session",
+        "seat {slot}: {} now resolves to {}; the retained conversation lives in {} — restore the link or end the session (ae end <name> --keep-history)",
         selected_path.display(),
         selected.display(),
         recorded.display()
@@ -3295,7 +3295,7 @@ pub(crate) fn read_seat_command(
                 Ok(resolved) => Ok(resolved.command),
                 Err(crate::config::OverrideError::UnknownClient) => Err(format!(
                     "seat '{slot}' recorded client override '{label}' but no [clients] row names it now — \
-                     restore the '{label}' client, or end the session"
+                     restore the '{label}' client, or end the session (ae end <name> --keep-history)"
                 )),
                 Err(crate::config::OverrideError::UnknownProfile) => Err(format!(
                     "profile '{profile}' is not configured on this machine — '{name}' cannot be launched"
@@ -3315,7 +3315,7 @@ pub(crate) fn read_seat_command(
 pub(crate) fn unusable_client(slot: &str) -> String {
     format!(
         "seat '{slot}' records an unusable client (client.{slot} is empty, duplicated or malformed) — \
-         fix the meta row, or end the session"
+         fix the meta row, or end the session (ae end <name> --keep-history)"
     )
 }
 

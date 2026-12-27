@@ -216,12 +216,25 @@ impl Refusal {
     /// place, and it is a new session.
     #[must_use]
     pub fn line(&self, session: &str) -> String {
+        self.at(session, &Path::new("<sessions>").join(session), "")
+    }
+
+    /// Show the actual state path and the command of the root that owns it.
+    pub(crate) fn at(&self, session: &str, dir: &Path, place: &str) -> String {
         match self {
-            Self::Absent => format!(
-                "session {session:?} records no {KEY} — it pre-dates the migration chain. \
-                 ae does not guess a meta's shape: end the session and start a fresh one \
-                 (`ae end {session}`, then `ae {session}`)."
-            ),
+            Self::Absent => {
+                let remedy = end_advice(session, place);
+                let start = if place.is_empty() {
+                    format!("run `ae {session}`")
+                } else {
+                    "start a fresh session in that instance".to_owned()
+                };
+                format!(
+                    "session {session:?} records no {KEY} — it pre-dates the migration chain. \
+                     {remedy}. If ae finds no session id, move {} out of the sessions folder. Then {start}.",
+                    dir.display()
+                )
+            }
             Self::Unreadable(why) => {
                 format!("session {session:?} has an unusable {KEY} row: {why}.")
             }
@@ -426,7 +439,7 @@ pub fn session_noted(dir: &Path, name: &str) -> Option<String> {
         Ok(Some(Stepped::From(from))) => Some(format!(
             "note: session {name:?} was migrated from {KEY}={from} to {CURRENT}."
         )),
-        Err(refusal) => Some(format!("note: {}", refusal.line(name))),
+        Err(refusal) => Some(format!("note: {}", refusal.at(name, dir, ""))),
     }
 }
 
@@ -476,17 +489,19 @@ fn unplaceable_is_running(text: &str, name: &str) -> bool {
 }
 
 /// The note for a stopped session the chain cannot place.
-fn skipped_refusal(name: &str, refusal: &Refusal) -> String {
+fn skipped_refusal(name: &str, refusal: &Refusal, dir: &Path) -> String {
     match refusal {
         Refusal::Absent => format!(
-            "skipped {name}: it pre-dates the migration chain and is not running — end it (ae end {name})"
+            "skipped {name}: it pre-dates the migration chain and is not running — end it (ae end {name} --keep-history). If ae finds no session id, move {} out of the sessions folder.",
+            dir.display()
         ),
         Refusal::Ahead(_) => format!(
             "skipped {name}: meta newer than this ae, left untouched — upgrade ae to resume it"
         ),
         _ => format!(
-            "skipped {name}: {}, not running — end it (ae end {name})",
-            refusal.line(name).trim_end_matches('.')
+            "skipped {name}: {}, not running — end it (ae end {name} --keep-history). If ae finds no session id, move {} out of the sessions folder.",
+            refusal.line(name).trim_end_matches('.'),
+            dir.display()
         ),
     }
 }
@@ -808,11 +823,12 @@ fn census_named(root: &Path) -> Result<NamedRoot, String> {
     // helpers the new core refuses. That is a refusal of the publish, not a
     // note. An ordinary root with no such session keeps its hold.
     if let Some(seat) = planned.iter().find(|session| session.protected) {
+        let place = place_of(Scope::Named, root);
         return Err(unmoved(&format!(
-            "session {:?}{} was planned as an orchestrator session, but {why} would hold its \
-             root on the old core; repair or end it",
+            "session {:?}{place} was planned as an orchestrator session, but {why} would hold its \
+             root on the old core; repair or {}",
             seat.name,
-            place_of(Scope::Named, root)
+            end_advice(&seat.name, &place)
         )));
     }
     Ok(NamedRoot::Held(why))
@@ -834,7 +850,7 @@ fn moved_tail(moved: &[String], version: &str) -> String {
     }
     format!(
         " The ae command was NOT moved, but {} session(s) already name {version}: {}. \
-         Repair or end the session named above, then re-run the upgrade.",
+         Repair the session named above, then re-run the upgrade.",
         moved.len(),
         moved.join(", ")
     )
@@ -847,6 +863,15 @@ fn moved_name(scope: Scope, root: &Path, name: &str) -> String {
     match (scope, root.file_name().and_then(std::ffi::OsStr::to_str)) {
         (Scope::Named, Some(instance)) => format!("{instance}/{name}"),
         _ => name.to_owned(),
+    }
+}
+
+/// A named root must use its own command even when a session has the same name elsewhere.
+fn end_advice(name: &str, place: &str) -> String {
+    if place.is_empty() {
+        format!("end it (ae end {name} --keep-history)")
+    } else {
+        format!("end it with that instance's own ae command (end {name} --keep-history)")
     }
 }
 
@@ -875,7 +900,8 @@ fn judge(
     read: &std::io::Result<Vec<u8>>,
 ) -> Result<Planned, Stop> {
     let dir = crate::lifecycle::sessions_dir(root).join(name);
-    if let Some(why) = admission(&dir, name, &place_of(scope, root), read, renaming) {
+    let place = place_of(scope, root);
+    if let Some(why) = admission(&dir, name, &place, read, renaming) {
         return Err(Stop::Fatal(why));
     }
     let planned = |digest, protected, judged| Planned {
@@ -898,10 +924,10 @@ fn judge(
         Err(refusal) if scope.skips() && !unplaceable_is_running(&text, name) => Ok(planned(
             digest,
             protected,
-            Judged::Skip(skipped_refusal(name, &refusal)),
+            Judged::Skip(skipped_refusal(name, &refusal, &dir)),
         )),
-        Err(refusal) if scope.skips() => Err(Stop::Fatal(refusal.line(name))),
-        Err(refusal) => Err(Stop::Hold(refusal.line(name))),
+        Err(refusal) if scope.skips() => Err(Stop::Fatal(refusal.at(name, &dir, &place))),
+        Err(refusal) => Err(Stop::Hold(refusal.at(name, &dir, &place))),
     }
 }
 
@@ -932,9 +958,10 @@ fn recheck(
     if !unchanged && planned.protected {
         return Err(Stop::Fatal(format!(
             "session {:?}{} was an orchestrator session (meta_agent) when this upgrade planned \
-             it and its meta changed since; repair or end it",
+             it and its meta changed since; repair or {}",
             planned.name,
-            place_of(scope, root)
+            place_of(scope, root),
+            end_advice(&planned.name, &place_of(scope, root))
         )));
     }
     judge(scope, root, &planned.name, false, read)
@@ -962,15 +989,16 @@ fn admission(
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => return None,
         Err(why) => {
             return Some(format!(
-                "session {name:?}{place}: meta could not be read: {why} ({}); repair or end it",
+                "session {name:?}{place}: meta could not be read: {why} ({}); repair it",
                 path.display()
             ));
         }
     };
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Some(format!(
-            "session {name:?}{place}: meta is not valid UTF-8 ({}); repair or end it",
-            path.display()
+            "session {name:?}{place}: meta is not valid UTF-8 ({}); repair or {}",
+            path.display(),
+            end_advice(name, place)
         ));
     };
     let parsed = crate::meta::Meta::parse(text);
@@ -980,8 +1008,9 @@ fn admission(
     });
     if let Some(line) = malformed {
         return Some(format!(
-            "session {name:?}{place}: meta has a malformed line {line} ({}); repair or end it",
-            path.display()
+            "session {name:?}{place}: meta has a malformed line {line} ({}); repair or {}",
+            path.display(),
+            end_advice(name, place)
         ));
     }
     if crate::meta::meta_agent_role(bytes) == crate::meta::MetaAgentRole::Absent {
@@ -990,15 +1019,15 @@ fn admission(
     if held_by_rename {
         return Some(format!(
             "session {name:?}{place} records the orchestrator role (meta_agent) and a rename \
-             of it is pending, so this upgrade would skip it: finish that rename, or repair or end it"
+             of it is pending, so this upgrade would skip it: finish that rename"
         ));
     }
     migrate(text).err().map(|refusal| {
-        format!(
-            "session {name:?}{place} records the orchestrator role (meta_agent) and this upgrade \
-             cannot relink it: {}; repair or end it",
-            refusal.line(name).trim_end_matches('.')
-        )
+        let mut why = refusal.at(name, dir, place);
+        if refusal != Refusal::Absent {
+            why = format!("{}; repair or {}", why.trim_end_matches('.'), end_advice(name, place));
+        }
+        format!("session {name:?}{place} records the orchestrator role (meta_agent) and this upgrade cannot relink it: {why}")
     })
 }
 
@@ -1170,7 +1199,7 @@ fn sweep(
                 return Err(halted(
                     Stop::Fatal(format!(
                         "session {name:?}{} is an orchestrator session and a pending rename now \
-                         owns it; repair or end it",
+                         owns it; finish that rename",
                         place_of(scope, root)
                     )),
                     &repointed,
@@ -1254,7 +1283,7 @@ fn sweep(
             Err(refusal) => {
                 return Err(format!(
                     "{}{}",
-                    refusal.line(&name),
+                    refusal.at(&name, &dir, &place_of(scope, root)),
                     already(scope, &repointed, version)
                 ));
             }
@@ -1813,7 +1842,8 @@ fn strict_proof(root: &Path) -> Result<Option<Vec<String>>, String> {
             }
             Err(why) => return Err(unreadable_refusal(&name, &why)),
         };
-        migrate(&String::from_utf8_lossy(&bytes)).map_err(|refusal| refusal.line(&name))?;
+        migrate(&String::from_utf8_lossy(&bytes))
+            .map_err(|refusal| refusal.at(&name, &dir, &place_of(Scope::Named, root)))?;
         versions.extend(core_versions(&bytes));
     }
     Ok(Some(versions))
@@ -2531,7 +2561,7 @@ mod tests {
         assert!(
             why.contains("z-seat")
                 && why.contains("meta_agent")
-                && why.contains("repair or end it"),
+                && why.contains("ae end z-seat --keep-history"),
             "{why}"
         );
         assert!(why.contains("NOT moved") && why.contains("a-ok"), "{why}");
@@ -2559,7 +2589,7 @@ mod tests {
         let why = census_named(root).expect_err("the protected session stops the publish");
         assert!(
             why.contains("z-seat")
-                && why.contains("repair or end it")
+                && why.contains("end it with that instance's own ae command")
                 && why.contains("meta_agent"),
             "{why}"
         );
@@ -2595,7 +2625,9 @@ mod tests {
         planted(root, "z-seat", "meta_agent=true\n", &CURRENT.to_string());
         let why = census_named(root).expect_err("the hold would strand the seat");
         assert!(
-            why.contains("z-seat") && why.contains("repair or end it") && why.contains("old core"),
+            why.contains("z-seat")
+                && why.contains("end it with that instance's own ae command")
+                && why.contains("old core"),
             "{why}"
         );
         std::fs::remove_dir_all(root.join("sessions/z-seat")).expect("seat gone");

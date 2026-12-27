@@ -2813,7 +2813,7 @@ fn a_recorded_implicit_home_refuses_or_keeps_store_after_symlink_retarget() {
     let canonical_b = std::fs::canonicalize(rig.home.join(".claude")).expect("retargeted store");
     assert_ne!(canonical_b, canonical_a, "retargeted store differs from A");
     let refusal = format!(
-        "ae: seat main: {}/.claude now resolves to {}; the retained conversation lives in {} — restore the link or end the session\n",
+        "ae: seat main: {}/.claude now resolves to {}; the retained conversation lives in {} — restore the link or end the session (ae end <name> --keep-history)\n",
         original_home.display(),
         canonical_b.display(),
         canonical_a.display()

@@ -828,7 +828,7 @@ fn a_stopped_pre_chain_session_is_reported_and_skipped_by_a_publish() {
     );
     assert!(
         stdout.contains(
-            "ae: skipped legacy: it pre-dates the migration chain and is not running — end it (ae end legacy)"
+            "ae: skipped legacy: it pre-dates the migration chain and is not running — end it (ae end legacy --keep-history). If ae finds no session id, move "
         ),
         "the skip was not reported: {stdout}"
     );
@@ -1251,7 +1251,7 @@ fn an_unreadable_stopped_meta_stops_the_upgrade_before_anything_moves() {
     assert!(
         said.contains("session \"unreadable\"")
             && said.contains("meta could not be read")
-            && said.contains("repair or end it"),
+            && said.contains("repair it"),
         "the refusal names the session and the remedy: {said}"
     );
     assert_eq!(

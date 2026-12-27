@@ -355,7 +355,7 @@ start whose override resolves to a store ae cannot verify refuses instead of lau
 a resume under the same blindness proceeds on its retained store and records nothing new.
 Removing
 the recorded label from `[clients]` strands the session until the label is restored — that
-restore, or `ae end`, is the recovery. A store selected through an exported account variable
+restore, or `ae end <name> --keep-history`, is the recovery. A store selected through an exported account variable
 the launcher cannot see refuses the same way; pin it in the `[clients]` row as
 `config_home=<path>` instead.
 

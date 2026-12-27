@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::{FRAME, Rig, WAIT};
 
 const CONFIG: &str = "[profiles]\nzz_first = /bin/echo first\naa_current = /bin/echo current\nmm_last = /bin/echo last\nbad_chain = /bin/echo one && /bin/echo two\n\n[roster]\norchestrator = aa_current\n\n[workspace]\nchat = app\nquota = off\n";
-const FRESH: &str = "applies at next fresh start (after ae end)";
+const FRESH: &str = "Next fresh start after ae end --keep-history";
 const SAVED: &str = "orchestrator profile saved";
 
 fn fixture(tag: &str, text: &str) -> Rig {

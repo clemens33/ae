@@ -63,7 +63,7 @@ pub(crate) fn freeze(
         "git" | "full" => {
             writeln!(
                 err,
-                "reboot: '{name}' is {mode} mode; reboot is local-mode only. A fresh {mode} workspace would be based on the canonical origin's HEAD, which normally lags the session's own branch — you would get a session missing the code it just archived. Use: ae end {name}, then start a new session yourself."
+                "reboot: '{name}' is {mode} mode; reboot is local-mode only. A fresh {mode} workspace would be based on the canonical origin's HEAD, which normally lags the session's own branch — you would get a session missing the code it just archived. Use: ae end {name} --keep-history, then start a new session yourself."
             )?;
             return Ok(EXIT_FAILED);
         }

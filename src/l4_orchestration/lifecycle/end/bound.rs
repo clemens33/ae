@@ -205,7 +205,7 @@ pub(crate) fn run(
     if caller.session() == Some(name) {
         writeln!(
             err,
-            "Error: '{name}' is the session you are in; a bound end never ends its caller's own session (that is ae end {name}). Nothing was ended."
+            "Error: '{name}' is the session you are in; a bound end never ends its caller's own session (that is ae end {name} --keep-history). Nothing was ended."
         )?;
         return Ok(EXIT_FAILED);
     }
@@ -316,7 +316,7 @@ pub(crate) fn run(
 /// exact command is the remedy.
 pub(crate) fn own_session_refusal(own: &str) -> String {
     format!(
-        "ae: end REFUSED — '{own}' is the orchestrator seat's own session, and the seat never ends it. The owner runs, in the owner's own terminal: ae end {own}. Nothing was ended."
+        "ae: end REFUSED — '{own}' is the orchestrator seat's own session, and the seat never ends it. The owner runs, in the owner's own terminal: ae end {own} --keep-history. Nothing was ended."
     )
 }
 
@@ -737,10 +737,12 @@ impl Stopped<'_> {
         }
         let work_dir = resolve_workdir(root, bytes, name);
         let wdir = work_dir.as_os_str().as_encoded_bytes().to_vec();
-        if !commit_pending(&wdir, &work_dir, name, out, err)? {
+        let history = super::history_flag(plan, Some(false));
+        if !commit_pending(&wdir, &work_dir, name, history, out, err)? {
             return Ok(Kept::Stopped);
         }
-        let Some((mut git, mut preserve)) = push_work(&wdir, &work_dir, name, out, err)? else {
+        let Some((mut git, mut preserve)) = push_work(&wdir, &work_dir, name, history, out, err)?
+        else {
             return Ok(Kept::Stopped);
         };
         if !preserve && nonlossless_workdir(&work_dir, name, out)? {

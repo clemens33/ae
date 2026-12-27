@@ -563,7 +563,7 @@ pub(crate) fn orchestrator_block(bodies: &SettingsBodies, room: usize) -> Orches
     put(
         &mut block,
         RowTone::Dim,
-        "applies at next fresh start (after ae end)",
+        "Next fresh start after ae end --keep-history",
     );
     put(
         &mut block,

@@ -1792,7 +1792,7 @@ fn pending_blockers(
         let peer_dir = crate::lifecycle::sessions_dir(root).join(&peer);
         let Ok(read) = crate::session::SessionRead::open(&peer_dir) else {
             blockers.push(format!(
-                "unreadable event log in '{peer}' (repair or end '{peer}' first)"
+                "unreadable event log in '{peer}' (repair '{peer}' first)"
             ));
             continue;
         };
@@ -2052,7 +2052,7 @@ fn preflight(
             let managed = crate::lifecycle::worktrees_dir(root).join(old);
             if Path::new(&recorded_work) != managed {
                 return Err(format!(
-                    "session '{old}' records work_dir '{recorded_work}' but a managed '{}' session must own '{}' — refusing an unowned path (manual repair: move it into place or end the session)",
+                    "session '{old}' records work_dir '{recorded_work}' but a managed '{}' session must own '{}' — refusing an unowned path (manual repair: move it into place)",
                     mode.as_str(),
                     managed.display()
                 ));
@@ -2068,7 +2068,7 @@ fn preflight(
             }
             if !crate::lifecycle::dir_exists(Path::new(&recorded_work)) {
                 return Err(format!(
-                    "session '{old}' records its working copy at {recorded_work} but it is gone — restore it or end the session (ae end {old})"
+                    "session '{old}' records its working copy at {recorded_work} but it is gone — restore that folder, then retry. ae end refuses too while it is gone"
                 ));
             }
             // I4: every managed mode refuses a symlinked source before any
@@ -2426,7 +2426,7 @@ fn git_recovery_check(root: &Path, intent: &Intent) -> Result<(), String> {
     if old_gone {
         if news.len() != 1 || !olds.is_empty() {
             return Err(format!(
-                "'{}' is not coherently registered at '{}' after the recorded move — refusing (run 'git -C '{}' worktree repair' or end the session)",
+                "'{}' is not coherently registered at '{}' after the recorded move — refusing (run 'git -C '{}' worktree repair', then retry the rename)",
                 intent.new_work, intent.origin, intent.new_work
             ));
         }
@@ -2460,7 +2460,7 @@ fn git_registration_check(
     let olds = registered_spot(&entries, worktrees, old);
     if olds.is_empty() {
         return Err(format!(
-            "'{old_work}' is not a registered worktree of '{origin}' — refusing (restore the registration or end the session)"
+            "'{old_work}' is not a registered worktree of '{origin}' — refusing (restore the registration)"
         ));
     }
     if olds.len() > 1 {

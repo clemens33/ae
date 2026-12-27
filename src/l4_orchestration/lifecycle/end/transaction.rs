@@ -297,7 +297,9 @@ fn finish_held(
         self::notice(
             root,
             &notice,
-            "End did not complete; retry ae end, or follow the recovery diagnostic",
+            &format!(
+                "End did not complete; retry ae end {name} --keep-history, or follow the recovery diagnostic"
+            ),
         );
     }
     result

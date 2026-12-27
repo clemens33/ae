@@ -443,9 +443,17 @@ pub(crate) fn prove_dead(
 pub(crate) fn usable_work_dir(bytes: &[u8]) -> Result<String, String> {
     let work_dir = crate::lifecycle::meta_value(bytes, "work_dir");
     if work_dir.is_empty() || !crate::lifecycle::dir_exists(Path::new(&work_dir)) {
+        let name = crate::lifecycle::meta_value(bytes, "session");
+        let remedy = if matches!(
+            crate::lifecycle::meta_value(bytes, "mode").as_str(),
+            "local" | ""
+        ) {
+            format!("restore it, or end the session (ae end {name} --keep-history)")
+        } else {
+            "restore that folder, then retry. ae end refuses too while it is gone".to_owned()
+        };
         return Err(format!(
-            "Error: '{}' records its working copy at {} but it is gone — restore it, or end the session.",
-            crate::lifecycle::meta_value(bytes, "session"),
+            "Error: '{name}' records its working copy at {} but it is gone — {remedy}.",
             if work_dir.is_empty() {
                 "nothing"
             } else {

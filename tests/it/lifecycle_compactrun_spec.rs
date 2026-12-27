@@ -217,7 +217,7 @@ fn compactrun_mode_and_missing_state_refusals_ignore_every_force_keep_digest_com
         let before = snapshot(&rig.dir);
         let expected = match mode {
             "git" | "full" => format!(
-                "reboot: '{}' is {mode} mode; reboot is local-mode only. A fresh {mode} workspace would be based on the canonical origin's HEAD, which normally lags the session's own branch — you would get a session missing the code it just archived. Use: ae end {}, then start a new session yourself.\n",
+                "reboot: '{}' is {mode} mode; reboot is local-mode only. A fresh {mode} workspace would be based on the canonical origin's HEAD, which normally lags the session's own branch — you would get a session missing the code it just archived. Use: ae end {} --keep-history, then start a new session yourself.\n",
                 rig.name, rig.name
             ),
             "" => format!(

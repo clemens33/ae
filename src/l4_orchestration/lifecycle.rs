@@ -116,12 +116,11 @@ pub(crate) fn live_id(server: &ServerId, name: &str) -> Option<String> {
 pub(crate) fn kill_verified(
     server: &ServerId,
     name: &str,
-    verb: &str,
+    retry: &str,
     session_id: &str,
     err: &mut impl Write,
 ) -> io::Result<bool> {
-    let retry = format!("ae {verb} {name}");
-    kill_verified_with(server, name, &retry, session_id, None, err)
+    kill_verified_with(server, name, retry, session_id, None, err)
 }
 
 /// [`kill_verified`], with every kill fenced to `fence` when the caller proved
@@ -205,11 +204,11 @@ pub(crate) fn views_gone(
     server: &ServerId,
     dir: &Path,
     name: &str,
-    verb: &str,
+    retry: &str,
     err: &mut impl Write,
 ) -> io::Result<bool> {
     let views = transport::orphan_views(server, &meta::session_id_in(dir));
-    views_refusal(name, &format!("ae {verb} {name}"), &views, err)
+    views_refusal(name, retry, &views, err)
 }
 
 /// Every ae session the state root knows about, live or stopped — the union
@@ -743,7 +742,13 @@ fn orphans_gone(root: &Path, name: &str, err: &mut impl Write) -> io::Result<boo
     let ServerSelector::Positive(selector) = server_of(&bytes) else {
         return Ok(true);
     };
-    views_gone(&ServerId::Selected(selector), &dir, name, "stop", err)
+    views_gone(
+        &ServerId::Selected(selector),
+        &dir,
+        name,
+        &format!("ae stop {name}"),
+        err,
+    )
 }
 
 /// What a CONFIRMED stop expects to find when it finally runs.

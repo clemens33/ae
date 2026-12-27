@@ -367,7 +367,13 @@ fn stop_archive_teardown(
     if let ServerSelector::Positive(selector) = server_of(&bytes) {
         let server = ServerId::Selected(selector);
         if let Some(id) = live_id(&server, &frozen.name)
-            && !kill_verified(&server, &frozen.name, "reboot", &id, err)?
+            && !kill_verified(
+                &server,
+                &frozen.name,
+                &format!("ae reboot {}", frozen.name),
+                &id,
+                err,
+            )?
         {
             return Ok(ControlFlow::Break(EXIT_FAILED));
         }

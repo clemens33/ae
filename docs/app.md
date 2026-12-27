@@ -1154,7 +1154,7 @@ lock. It still removes the live session state after it archives, as `ae end`
 does. A record naming no tmux server refuses, as does one that
 no longer names the session the card drew or names a `mode` ae does not know. A server that does not answer
 refuses with `its tmux server did not answer; if it is stopped: ae end
---assume-stopped <name>`, except on a stopped card whose server is proved gone
+--assume-stopped --keep-history <name>`, except on a stopped card whose server is proved gone
 by the host's reboot: that question says `Server gone; proven stopped by the
 host reboot.`. `Cancel` is focused. `e` / `c`, `←` / `→` or `Tab` move the focus,
 `Enter` presses it, `y` ends and `n`, `q` or `Esc` cancels.
@@ -1594,7 +1594,7 @@ entry grammar shows `unusable`. An undeclared `main` or `workers` reads
 `(unset)`, and an undeclared `fleet_order` reads `(none)`. Below them the tab shows the orchestrator row:
 `[roster] orchestrator` of the current global (`global`), the profile the saved
 orchestrator session recorded (`recorded orchestrator`, `(no session)` when none is saved, or `(unknown: …)` when the record cannot be read), and
-that a pick applies at the next fresh start (after `ae end`) while Pause/Resume
+that a pick applies at the next fresh start (after `ae end --keep-history`) while Pause/Resume
 keeps the recorded profile. `o` opens a picker over the `[profiles]` a launch
 accepts, in config order, on the configured one; `j` / `k` move, `Enter` writes
 the pick into that one row and `Esc` cancels, one write at a time. The write changes only that value:

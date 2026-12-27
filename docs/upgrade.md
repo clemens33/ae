@@ -75,7 +75,8 @@ never skipped. A session whose meta is present but cannot be read, is not UTF-8 
 malformed line, and a session that records the orchestrator role (`meta_agent`, damaged or not)
 and cannot be placed or relinked, stop the whole upgrade in any root, running or not, before the
 first repoint and before the command link moves. The refusal names the session and says to
-repair or end it. A named root that a doubt about an ordinary session holds stays held, unless
+repair the record, run `ae end <name> --keep-history` with the instance’s own command,
+or finish the pending rename. A named root that a doubt about an ordinary session holds stays held, unless
 the hold would strand a planned orchestrator session: then the publish refuses. A change to a
 planned orchestrator session's meta between the census and its repoint is a late refusal naming
 the sessions that already moved.

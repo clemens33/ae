@@ -936,7 +936,8 @@ fn fresh_start_refusal(dir: &Path) -> String {
     format!(
         "session {session:?} carries the retired v1 roster (agent.<slot>). \
          ae no longer migrates it: end the session and start a fresh one \
-         (`ae end {session}`, then `ae {session}`)."
+         (`ae end {session} --keep-history`). If ae finds no session id, move {} out of the sessions folder. Then run `ae {session}`.",
+        dir.display()
     )
 }
 
@@ -1061,7 +1062,7 @@ pub fn removable_slot(current: &Meta, name: &str) -> Result<String, String> {
     };
     if slot == "main" || slot.starts_with("worker.") {
         return Err(format!(
-            "cannot retire '{name}' ({slot}) — it is a launch seat the workspace promised, not a spawned one; use 'ae end' to end the session."
+            "cannot retire '{name}' ({slot}) — it is a launch seat the workspace promised, not a spawned one; use 'ae end <name> --keep-history' to end the session."
         ));
     }
     Ok(slot)
@@ -1425,7 +1426,7 @@ fn list_seat_command(
                     writeln!(
                         err,
                         "seat '{}' ({}) recorded client override '{label}' but no [clients] row names it now — \
-                         restore the '{label}' client, or end the session",
+                         restore the '{label}' client, or end the session (ae end <name> --keep-history)",
                         entry.name, entry.slot
                     )?;
                     Ok(SeatResolution::Refused(EXIT_REFUSED))
@@ -2124,8 +2125,8 @@ mod tests {
     fn remove_seat_refuses_a_launch_seat_and_an_unknown_name() {
         let scratch = seeded("remove-refuse");
         for (name, expected) in [
-            ("lead", "use 'ae end'"),
-            ("colead", "use 'ae end'"),
+            ("lead", "use 'ae end <name> --keep-history'"),
+            ("colead", "use 'ae end <name> --keep-history'"),
             ("nobody", "no seat is named"),
         ] {
             let before = scratch.meta();
@@ -3174,14 +3175,14 @@ mod tests {
                 "lead",
                 Err(
                     "cannot retire 'lead' (main) — it is a launch seat the workspace promised, \
-                     not a spawned one; use 'ae end' to end the session.",
+                     not a spawned one; use 'ae end <name> --keep-history' to end the session.",
                 ),
             ),
             (
                 "fixed",
                 Err(
                     "cannot retire 'fixed' (worker.0) — it is a launch seat the workspace promised, \
-                     not a spawned one; use 'ae end' to end the session.",
+                     not a spawned one; use 'ae end <name> --keep-history' to end the session.",
                 ),
             ),
         ] {

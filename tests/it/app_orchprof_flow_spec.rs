@@ -19,7 +19,7 @@ use crate::config::{self, Applied, ApplyRefusal, RosterEditRefusal};
 use crate::console::input::{Key, Keys};
 
 const CONFIG: &str = "[clients]\naccount = claude config_home=$HOME/.account\nclient_only = codex\n\n[profiles]\nzz_first = /bin/echo first\nbad_chain = /bin/echo one && /bin/echo two\naa_current = /bin/echo current\nbad_quote = /bin/echo 'unterminated\nmm_client = account --model example\n\n[roster]\norchestrator = aa_current\nhelper = zz_first\n\n[workspace]\nchat = app\n";
-const FRESH: &str = "applies at next fresh start (after ae end)";
+const FRESH: &str = "Next fresh start after ae end --keep-history";
 const RESUME: &str = "Pause/Resume keeps the recorded profile";
 const SAVED: &str = "orchestrator profile saved";
 

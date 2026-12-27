@@ -311,14 +311,11 @@ fn refuse_seat(
         .as_deref()
         .filter(|slot| !slot.is_empty())
         .unwrap_or("-");
-    let words: Vec<String> = words.iter().map(|word| owner_word(word)).collect();
+    let command = owner_command(refused.word, words);
     writeln!(
         err,
-        "ae: {} REFUSED — agent seat {actor} ({own}:{slot}) runs no {} form on another session, and '{}' is not its own. The owner runs, in the owner's own terminal: ae {}; or the orchestrator seat runs it on the owner's word. Nothing was changed.",
-        refused.word,
-        refused.form,
-        target.typed,
-        words.join(" ")
+        "ae: {} REFUSED — agent seat {actor} ({own}:{slot}) runs no {} form on another session, and '{}' is not its own. The owner runs, in the owner's own terminal: ae {command}; or the orchestrator seat runs it on the owner's word. Nothing was changed.",
+        refused.word, refused.form, target.typed
     )?;
     if let Err(why) = journal_refusal(target, seat, refused) {
         writeln!(
@@ -638,6 +635,24 @@ fn sole_uuid_of(bytes: &[u8]) -> Option<String> {
     let raw = crate::meta::sole_value(bytes, "session_id")?;
     let uuid = crate::archive::canonical_uuid(std::str::from_utf8(raw).ok()?);
     (!uuid.is_empty()).then_some(uuid)
+}
+
+/// The owner sees the original history flags, or an explicit keep by default.
+/// The end classifier already lifted the reason, including a flag used as its value.
+pub(crate) fn owner_command(verb: &str, words: &[String]) -> String {
+    let mut command = words
+        .iter()
+        .map(|word| owner_word(word))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if matches!(verb, "end" | "rm")
+        && !words
+            .iter()
+            .any(|word| matches!(word.as_str(), "--keep-history" | "--purge-history"))
+    {
+        command.push_str(" --keep-history");
+    }
+    command
 }
 
 /// A user word as the owner retypes it: as is when the shell reads it so,
