@@ -407,9 +407,11 @@ keep this true:
    claim a run serves" below). Only an owner file that does not exist means a free lane: one that
    exists but cannot be read, or holds no owner line, stops the run before the entry or cargo exists. The child waits on a pipe and execs
    cargo only after the supervisor has recorded cargo's process group G in the entry. While cargo runs,
-   the supervisor reads the process table about once per second. It keeps every process of the run
-   with its start identity: the members of group G, every descendant of a known member, and every
-   process it has ever seen, also one that later leaves group G (a nextest test in a group of its own).
+   the supervisor reads the process table about once per second. It looks for the end of cargo every
+   20 ms, so members left behind get their TERM at once. The status stays that of cargo.
+   It keeps every process of the run with its start identity: the members of group G, every
+   descendant of a known member, and every process it has ever seen, also one that later leaves
+   group G (a nextest test in a group of its own).
    On the first INT, TERM or HUP, or when cargo ends with members left, it sends TERM to them and to
    -G and waits up to 15 s. Then it sends KILL and waits up to 5 s. Only when no process of the run
    is left does it remove the entry and end as cargo did. Otherwise it keeps the entry and prints

@@ -685,8 +685,11 @@ REAP := '''
         }
         return $marked;
     };
-    while (1) {
+    my $poll = sub {
         if (!$reaped && waitpid($g, WNOHANG) == $g) { ($status, $reaped) = ($?, 1) }
+    };
+    while (1) {
+        $poll->();
         my $row = census();
         if ($row) {
             my $run = run_set($row, $e, $self);
@@ -716,7 +719,13 @@ REAP := '''
             $why = $row ? "still running after KILL: " . join(" ", sort { $a <=> $b } keys %$last) : "the process census failed";
             last;
         }
-        sleep($phase eq "watch" ? 1 : 0.1);
+        # Check only cargo between censuses. Its exit brings the next census forward.
+        if ($phase eq "watch") {
+            my $next = time + 1;
+            for (1..50) { last if $first || $reaped || time >= $next; sleep(0.02); $poll->() }
+        } else {
+            sleep(0.1);
+        }
     }
     # Step 6: the end. Proved empty: remove the entry (still ours) and end as cargo did. Otherwise the
     # entry stays for lane-lock release, which then keeps the lock with a suspect note.
