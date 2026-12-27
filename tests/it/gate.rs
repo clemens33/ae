@@ -3649,6 +3649,41 @@ fn one_sizing_helper_serves_the_lane_lint_and_the_fuzz_check() {
     assert!(!sizing_shared_ok("rust-lint:\n    cargo clippy\n"));
 }
 
+/// A short step must not pay the whole second between process counts. Take the
+/// fastest of five so a busy host can delay individual runs.
+#[test]
+fn superwait_notices_a_short_step_before_the_next_census() {
+    use std::time::{Duration, Instant};
+
+    let reap = justfile_variable(&read(&root().join("justfile")), "REAP");
+    assert!(!reap.is_empty(), "the justfile must define REAP");
+    let base = super::cli::OwnedScratch::root("gate", "superwait");
+    let invocation = Invocation::new("perl")
+        .env_cleared()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .arg("-e")
+        .arg(reap)
+        .arg("run")
+        .arg("true");
+    let err = base.join("err");
+    let mut fastest = Duration::MAX;
+    for _ in 0..5 {
+        let start = Instant::now();
+        let status = raw::run(&invocation, &base, &base.join("out"), &err)
+            .unwrap_or_else(|why| panic!("run the supervisor: {why}"));
+        fastest = fastest.min(start.elapsed());
+        assert!(
+            matches!(status.outcome(), ExitOutcome::Code(0)),
+            "{}",
+            read(&err)
+        );
+    }
+    assert!(
+        fastest < Duration::from_millis(900),
+        "the fastest supervised true took {fastest:?}"
+    );
+}
+
 /// The gate recipes that start cargo (#342): each runs every cargo step `detached`.
 const DETACHED_CARGO_RECIPES: [&str; 5] = [
     "rust-fmt-check:",
