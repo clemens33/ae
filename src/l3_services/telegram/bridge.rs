@@ -2237,42 +2237,54 @@ mod tests {
         use crate::telegram::tests::{Fake, Reply};
         let (dir, world) = orchestrator("count");
         let sent = "routed to home: ask (sent), request ae-20261119T170000Z-0000abcd";
-        replace_journal(
-            &dir,
-            &[
-                // Four rows that the phone would have got.
-                journal_row(-3600, "lead", "chat", &saying("one")),
-                journal_row(-3500, "colead", "chat", &saying("two")),
-                journal_row(-3400, "lead", "reply", &telling("console:local")),
-                journal_row(-3300, "ae:compact", "chat", &saying("reboot: done")),
-                // Seven that it never gets.
-                journal_row(-3200, "lead", "done", ""),
-                journal_row(-3100, "dev", "chat", &saying("a worker")),
-                journal_row(-3000, "lead", "ask", &telling("dev")),
-                journal_row(-2900, "dev", "reply", &telling("lead")),
-                journal_row(-2800, "watchdog", "nudge", &telling("dev")),
-                journal_row(-2700, "ae:relay", "chat", &saying(sent)),
-                journal_row(
-                    -2600,
-                    "ae:relay",
-                    "chat",
-                    &saying("reply fd5bf0 from lead: X"),
-                ),
-                // Two from after the cutoff.
-                journal_row(60, "lead", "done", ""),
-                journal_row(61, "lead", "chat", &saying("fresh")),
-            ],
-        );
+        let shown = [
+            journal_row(-3600, "lead", "chat", &saying("one")),
+            journal_row(-3500, "colead", "chat", &saying("two")),
+            journal_row(-3400, "lead", "reply", &telling("console:local")),
+            journal_row(-3300, "ae:compact", "chat", &saying("reboot: done")),
+        ];
+        let hidden = [
+            journal_row(-3200, "lead", "done", ""),
+            journal_row(-3100, "dev", "chat", &saying("a worker")),
+            journal_row(-3000, "lead", "ask", &telling("dev")),
+            journal_row(-2900, "dev", "reply", &telling("lead")),
+            journal_row(-2800, "watchdog", "nudge", &telling("dev")),
+            journal_row(-2700, "ae:relay", "chat", &saying(sent)),
+            journal_row(
+                -2600,
+                "ae:relay",
+                "chat",
+                &saying("reply fd5bf0 from lead: X"),
+            ),
+        ];
         let relay = super::Relay {
             since: CUTOFF,
             ..relay()
         };
         let fake = Fake::start(vec![Reply::ok()]);
-        let mut bridges = std::collections::BTreeMap::new();
-        let mut err = Vec::new();
         let api = fake.api();
-        let counted = super::forward(&api, &world, &relay, &dir, &mut bridges, &mut err).unwrap();
-        assert_eq!(counted, 4, "the old rows that the phone would have got");
+        // What a bridge that just started counts in the journal `rows`.
+        let count = |rows: &[String]| {
+            replace_journal(&dir, rows);
+            let mut bridges = std::collections::BTreeMap::new();
+            let mut err = Vec::new();
+            super::forward(&api, &world, &relay, &dir, &mut bridges, &mut err).unwrap()
+        };
+        // Each row alone, so that no wrong row stands in for a missing one.
+        for row in &shown {
+            assert_eq!(count(std::slice::from_ref(row)), 1, "counts: {row}");
+        }
+        for row in &hidden {
+            assert_eq!(count(std::slice::from_ref(row)), 0, "no chat row: {row}");
+        }
+        assert_eq!(reached(&fake), Vec::<String>::new(), "no old row is sent");
+
+        let fresh = [
+            journal_row(60, "lead", "done", ""),
+            journal_row(61, "lead", "chat", &saying("fresh")),
+        ];
+        let all = [&shown[..], &hidden[..], &fresh[..]].concat();
+        assert_eq!(count(&all), 4, "the shown rows, and no other");
         assert_eq!(reached(&fake), ["[orch] lead\nfresh"]);
         std::fs::remove_dir_all(&dir).ok();
     }

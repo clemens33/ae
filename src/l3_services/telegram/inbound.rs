@@ -2776,8 +2776,8 @@ mod tests {
         ),
         (
             "poll",
-            r#""poll":{"id":"1","question":"Q","options":[],"total_voter_count":0,
-               "is_closed":false,"is_anonymous":true,"type":"regular",
+            r#""poll":{"id":"1","question":"Q","options":[{"persistent_id":"o","text":"A",
+               "voter_count":0}],"total_voter_count":0,"is_closed":false,"is_anonymous":true,"type":"regular",
                "allows_multiple_answers":false,"allows_revoting":false,"members_only":false}"#,
         ),
         // Telegram sets `document` too.
@@ -2825,19 +2825,36 @@ mod tests {
         ),
     ];
 
+    /// The line to the owner about a message of the kind `name`, in the words of ruling 9.
+    fn line(name: &str, caption: bool) -> String {
+        let what = if caption {
+            "and its caption were"
+        } else {
+            "was"
+        };
+        format!("Your message ({name}) {what} not passed on. Please send it as text.")
+    }
+
     /// The phone of the owner. It takes a line only when the line contains `takes`.
     struct Phone {
         takes: &'static str,
         heard: Mutex<Vec<String>>,
         refused: Mutex<Vec<String>>,
+        /// The state directory of the bridge.
+        state: PathBuf,
+        /// What was on disk when each line came: the offset, and how often message 5 was set
+        /// aside. A crash at that moment leaves exactly this.
+        found: Mutex<Vec<(i64, usize)>>,
     }
 
     impl Phone {
-        fn taking(takes: &'static str) -> Self {
+        fn taking(takes: &'static str, state: &std::path::Path) -> Self {
             Self {
                 takes,
                 heard: Mutex::default(),
                 refused: Mutex::default(),
+                state: state.to_owned(),
+                found: Mutex::default(),
             }
         }
 
@@ -2849,11 +2866,15 @@ mod tests {
             self.refused.lock().unwrap().clone()
         }
 
+        fn found(&self) -> Vec<(i64, usize)> {
+            self.found.lock().unwrap().clone()
+        }
+
         /// The lines heard that contain `words`.
         fn heard_with(&self, words: &str) -> Vec<String> {
-            let mut found = self.heard();
-            found.retain(|line| line.contains(words));
-            found
+            let mut some = self.heard();
+            some.retain(|line| line.contains(words));
+            some
         }
     }
 
@@ -2864,6 +2885,9 @@ mod tests {
         }
 
         fn say_confirmed(&self, text: &str) -> Accepted {
+            let offset = load_offset(&self.state.join(super::OFFSET_FILE)).unwrap();
+            let kept = set_aside(&self.state, 5);
+            self.found.lock().unwrap().push((offset, kept));
             let (list, verdict) = if text.contains(self.takes) {
                 (&self.heard, Accepted::Yes)
             } else {
@@ -2920,46 +2944,26 @@ mod tests {
         asks.iter().map(|ask| ask.2.clone()).collect()
     }
 
-    /// How often the set-aside file under `dir` has the message `id` with the words `text`.
-    fn set_aside(dir: &std::path::Path, id: i64, text: &str) -> usize {
-        std::fs::read_to_string(dir.join(super::STALE_FILE))
+    /// How often the set-aside file under `state` has the message `id`.
+    fn set_aside(state: &std::path::Path, id: i64) -> usize {
+        std::fs::read_to_string(state.join(super::STALE_FILE))
             .unwrap_or_default()
             .lines()
-            .map(|line| json::parse(line).unwrap())
-            .filter(|kept| {
-                kept.get("update_id") == Some(&Value::Num(id)) && kept.get_str("text") == Some(text)
-            })
+            .map(|kept| json::parse(kept).unwrap())
+            .filter(|kept| kept.get("update_id") == Some(&Value::Num(id)))
             .count()
-    }
-
-    /// `line` is one line. It names the kind `name` and no other kind, says that nothing was
-    /// passed on, asks for text, and names a caption only when there is one.
-    #[track_caller]
-    fn tells(line: &str, name: &str, caption: bool) {
-        let low = line.to_lowercase().replace(['_', '-'], " ");
-        assert_eq!(line.lines().count(), 1, "{name}: one line, not {line:?}");
-        assert!(low.contains(name), "names {name}: {line:?}");
-        for (other, _) in KINDS {
-            let foreign = !name.contains(other) && low.contains(other);
-            assert!(!foreign, "{name} is no {other}: {line:?}");
-        }
-        assert!(low.contains("nothing was passed on"), "{name}: {line:?}");
-        assert!(line.contains("Please send it as text."), "{name}: {line:?}");
-        assert_eq!(low.contains("caption"), caption, "{name}: {line:?}");
     }
 
     #[test]
     fn phoneloss_each_kind_that_ae_cannot_pass_on_gets_one_line_that_names_it() {
-        // Rulings 2 and 7.
+        // Rulings 2, 7 and 9.
         for (at, (name, content)) in KINDS.into_iter().enumerate() {
             let dir = temp(&format!("phoneloss-kind-{at}"));
             let fake = queue(vec![sends(5, SENDER, NOW, content)]);
-            let (recorder, phone) = (Recorder::default(), Phone::taking(""));
+            let (recorder, phone) = (Recorder::default(), Phone::taking("", &dir));
             let mut inbox = Inbox::new(&dir, Knobs::default());
             let polled = poll(&mut inbox, &fake, &recorder, &phone);
-            let heard = phone.heard();
-            assert_eq!(heard.len(), 1, "{name}: one line, not {heard:?}");
-            tells(&heard[0], name, false);
+            assert_eq!(phone.heard(), [line(name, false)], "{name}");
             assert!(polled.failure.is_none(), "{name}: {polled:?}");
             assert_eq!(passed(&inbox), 5, "{name}: the owner knows it");
             assert!(went(&recorder).is_empty(), "{name}: no session gets it");
@@ -2969,16 +2973,14 @@ mod tests {
 
     #[test]
     fn phoneloss_a_caption_is_named_and_neither_passed_on_nor_carried_out() {
-        // Ruling 2. The caption is a command: `/use clear` removes the selected session.
+        // Rulings 2 and 9. The caption is a command: `/use clear` removes the selected session.
         let dir = temp("phoneloss-caption");
         let content = format!(r#"{PHOTO},"caption":"/use clear""#);
         let fake = queue(vec![sends(5, SENDER, NOW, &content)]);
-        let (recorder, phone) = (Recorder::default(), Phone::taking(""));
+        let (recorder, phone) = (Recorder::default(), Phone::taking("", &dir));
         let mut inbox = Inbox::new(&dir, Knobs::default());
         poll(&mut inbox, &fake, &recorder, &phone);
-        let heard = phone.heard();
-        assert_eq!(heard.len(), 1, "one line: {heard:?}");
-        tells(&heard[0], "photo", true);
+        assert_eq!(phone.heard(), [line("photo", true)]);
         assert!(went(&recorder).is_empty(), "no session gets the caption");
         assert!(inbox.sticky_path().exists(), "the caption is no command");
         std::fs::remove_dir_all(&dir).ok();
@@ -3010,7 +3012,7 @@ mod tests {
                 .map(|(id, content)| sends(id, SENDER, NOW, content))
                 .collect(),
         );
-        let (recorder, phone) = (Recorder::default(), Phone::taking(""));
+        let (recorder, phone) = (Recorder::default(), Phone::taking("", &dir));
         let mut inbox = Inbox::new(&dir, Knobs::default());
         let polled = poll(&mut inbox, &fake, &recorder, &phone);
         assert!(polled.failure.is_none(), "{polled:?}");
@@ -3033,7 +3035,7 @@ mod tests {
             (7, of_owner(7).replace(r#""private""#, r#""group""#)),
             (8, of_owner(8).replace(CHAT, "-5")),
         ]);
-        let (recorder, phone) = (Recorder::default(), Phone::taking(""));
+        let (recorder, phone) = (Recorder::default(), Phone::taking("", &dir));
         let knobs = Knobs {
             stale_before: NOW - 600,
             ..Knobs::default()
@@ -3050,7 +3052,8 @@ mod tests {
 
     #[test]
     fn phoneloss_an_album_gets_one_line_that_names_a_caption_on_any_of_its_pictures() {
-        // Rulings 4 and 8. The caption is on the second of three pictures.
+        // Rulings 4 and 8. Two albums arrive interleaved, and the caption is on a later picture.
+        // The two single photos have no group, so they are no album.
         let dir = temp("phoneloss-album");
         let part = |id: i64, group: &str, content: &str| {
             let content = format!(r#"{content},"media_group_id":"{group}""#);
@@ -3058,20 +3061,26 @@ mod tests {
         };
         let fake = queue(vec![
             part(5, "a", PHOTO),
-            part(6, "a", &format!(r#"{PHOTO},"caption":"look""#)),
-            part(7, "a", PHOTO),
-            part(8, "b", DOCUMENT),
+            part(6, "b", DOCUMENT),
+            part(7, "a", &format!(r#"{PHOTO},"caption":"look""#)),
+            sends(8, SENDER, NOW, PHOTO),
             part(9, "b", DOCUMENT),
             sends(10, SENDER, NOW, PHOTO),
         ]);
-        let (recorder, phone) = (Recorder::default(), Phone::taking(""));
+        let (recorder, phone) = (Recorder::default(), Phone::taking("", &dir));
         let mut inbox = Inbox::new(&dir, Knobs::default());
         let polled = poll(&mut inbox, &fake, &recorder, &phone);
-        let heard = phone.heard();
-        assert_eq!(heard.len(), 3, "two albums and a photo: {heard:?}");
-        tells(&heard[0], "photo", true);
-        tells(&heard[1], "document", false);
-        tells(&heard[2], "photo", false);
+        let mut heard = phone.heard();
+        let mut wanted = [
+            line("photo", true),
+            line("document", false),
+            line("photo", false),
+            line("photo", false),
+        ];
+        // No ruling states an order.
+        heard.sort();
+        wanted.sort();
+        assert_eq!(heard, wanted);
         assert!(polled.failure.is_none(), "{polled:?}");
         assert_eq!(passed(&inbox), 10);
         assert!(went(&recorder).is_empty());
@@ -3088,20 +3097,21 @@ mod tests {
             sends(6, SENDER, NOW, &album),
             sends(7, SENDER, NOW, r#""text":"go on""#),
         ]);
-        let (recorder, deaf) = (Recorder::default(), Phone::taking(NOTHING));
+        let (recorder, deaf) = (Recorder::default(), Phone::taking(NOTHING, &dir));
         let mut inbox = Inbox::new(&dir, Knobs::default());
         let owed = poll(&mut inbox, &fake, &recorder, &deaf);
         assert_eq!(passed(&inbox), 0, "the owner knows nothing yet: {owed:?}");
+        assert_eq!(deaf.refused(), [line("photo", false)]);
+        assert_eq!(deaf.found()[0].0, 0, "the offset when the line came");
         assert!(owed.failure.is_some(), "{owed:?}");
         assert!(!owed.retry_after.is_zero(), "a hold without a wait spins");
-        assert_eq!(deaf.refused().len(), 1, "{:?}", deaf.refused());
         assert!(went(&recorder).is_empty(), "a later message waits");
 
-        let phone = Phone::taking("");
+        let phone = Phone::taking("", &dir);
         let freed = poll(&mut inbox, &fake, &recorder, &phone);
         assert!(freed.failure.is_none(), "{freed:?}");
         let told = phone.heard_with("Please send it as text.");
-        assert_eq!(told.len(), 1, "{:?}", phone.heard());
+        assert_eq!(told, [line("photo", false)]);
         assert_eq!(passed(&inbox), 7);
         assert_eq!(went(&recorder), ["go on"]);
         std::fs::remove_dir_all(&dir).ok();
@@ -3109,9 +3119,11 @@ mod tests {
 
     #[test]
     fn phoneloss_a_line_that_telegram_never_takes_holds_the_queue_only_up_to_the_give_up() {
-        // Rulings 1 and 5: Telegram takes nothing but the notice of the give-up.
+        // Rulings 1 and 5 with the present rules: a line that Telegram refuses gets `retry_max`
+        // tries. Then the give-up is told, and only a give-up that Telegram takes frees the queue.
         let knobs = Knobs {
             stale_before: NOW - 600,
+            retry_max: 4,
             ..Knobs::default()
         };
         for (name, date, content) in [
@@ -3123,22 +3135,27 @@ mod tests {
                 sends(5, SENDER, date, content),
                 sends(6, SENDER, NOW, r#""text":"go on""#),
             ]);
-            let (recorder, phone) = (Recorder::default(), Phone::taking("Giving up"));
+            let (recorder, deaf) = (Recorder::default(), Phone::taking(NOTHING, &dir));
             let mut inbox = Inbox::new(&dir, knobs);
-            let mut tries = 0;
-            while passed(&inbox) < 5 && tries < knobs.retry_max {
-                poll(&mut inbox, &fake, &recorder, &phone);
-                tries += 1;
+            for turn in 1..=5 {
+                poll(&mut inbox, &fake, &recorder, &deaf);
+                let when = format!("{name}, poll {turn}");
+                let refused = deaf.refused();
+                let gave_up = refused.iter().any(|line| line.contains("Giving up"));
+                assert_eq!(passed(&inbox), 0, "{when}: nobody was told");
+                assert_eq!(gave_up, turn >= 4, "{when}: {refused:?}");
+                assert!(went(&recorder).is_empty(), "{when}: a later message waits");
             }
-            assert!(tries > 1, "{name}: passed at the first refusal");
-            assert!(passed(&inbox) >= 5, "{name}: held after {tries} polls");
+
+            let phone = Phone::taking("Giving up", &dir);
+            let freed = poll(&mut inbox, &fake, &recorder, &phone);
+            assert!(freed.failure.is_none(), "{name}: {freed:?}");
             let heard = phone.heard();
             assert_eq!(heard.len(), 1, "{name}: one give-up, not {heard:?}");
             if name == "photo" {
                 let low = heard[0].to_lowercase();
                 assert!(low.contains(name), "it says what is lost: {heard:?}");
             }
-            poll(&mut inbox, &fake, &recorder, &phone);
             assert_eq!(went(&recorder), ["go on"], "{name}: the queue is free");
             assert_eq!(passed(&inbox), 6, "{name}");
             std::fs::remove_dir_all(&dir).ok();
@@ -3158,31 +3175,30 @@ mod tests {
             stale_before: NOW - 600,
             ..Knobs::default()
         };
-        let (recorder, deaf) = (Recorder::default(), Phone::taking(NOTHING));
+        let (recorder, deaf) = (Recorder::default(), Phone::taking(NOTHING, &dir));
         for start in 1..=2 {
             // A bridge that starts again knows only what is on disk.
             let mut inbox = Inbox::new(&dir, knobs);
             for turn in 1..=2 {
-                let before = deaf.refused().len();
                 let owed = poll(&mut inbox, &fake, &recorder, &deaf);
                 let when = format!("start {start}, poll {turn}");
                 assert_eq!(passed(&inbox), 0, "{when}: nobody was told: {owed:?}");
                 assert!(owed.failure.is_some(), "{when}: {owed:?}");
                 assert!(!owed.retry_after.is_zero(), "{when}: a hold must wait");
-                assert_eq!(deaf.refused().len(), before + 1, "{when}: told again");
-                assert_eq!(set_aside(&dir, 5, "do it"), 1, "{when}: kept once");
             }
         }
+        // Each poll told it once. At that moment the message was still owed, and in the file once.
+        assert_eq!(deaf.found(), [(0_i64, 1_usize); 4]);
         assert!(went(&recorder).is_empty(), "a later message waits");
 
-        let phone = Phone::taking("");
+        let phone = Phone::taking("", &dir);
         let mut inbox = Inbox::new(&dir, knobs);
         let freed = poll(&mut inbox, &fake, &recorder, &phone);
         assert!(freed.failure.is_none(), "{freed:?}");
         assert_eq!(phone.heard_with("not acted on").len(), 1, "one notice");
         assert_eq!(passed(&inbox), 7);
         for id in [5, 6] {
-            assert_eq!(set_aside(&dir, id, "do it"), 1, "message {id}");
+            assert_eq!(set_aside(&dir, id), 1, "message {id}");
         }
         assert_eq!(went(&recorder), ["fresh"]);
         std::fs::remove_dir_all(&dir).ok();
@@ -3193,7 +3209,7 @@ mod tests {
         // Ruling 2 makes no exception for an old message.
         let dir = temp("phoneloss-old-photo");
         let fake = queue(vec![sends(5, SENDER, NOW - 3600, PHOTO)]);
-        let (recorder, phone) = (Recorder::default(), Phone::taking(""));
+        let (recorder, phone) = (Recorder::default(), Phone::taking("", &dir));
         let knobs = Knobs {
             stale_before: NOW - 600,
             ..Knobs::default()
@@ -3201,8 +3217,7 @@ mod tests {
         let mut inbox = Inbox::new(&dir, knobs);
         poll(&mut inbox, &fake, &recorder, &phone);
         let told = phone.heard_with("Please send it as text.");
-        assert_eq!(told.len(), 1, "{:?}", phone.heard());
-        tells(&told[0], "photo", false);
+        assert_eq!(told, [line("photo", false)], "{:?}", phone.heard());
         assert_eq!(passed(&inbox), 5);
         std::fs::remove_dir_all(&dir).ok();
     }
