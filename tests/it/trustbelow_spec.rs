@@ -293,6 +293,34 @@ fn trustbelow_a_row_off_the_measured_wrap_authorizes_nothing() {
     }
 }
 
+/// The home block answers only with both sentences whole, each from its own
+/// row: the 40 column capture with its wrapped warning changed, or begun on the
+/// row that ends the home sentence, stays the human's.
+#[test]
+fn trustbelow_a_changed_home_warning_authorizes_nothing() {
+    let home = frame!("claude-home-trust-longpath-2.1.358-40x30");
+    let edit = |from: &str, to: &str| swap(home, from, to);
+    let same_row = edit(
+        " for this session only.\n Files here can run code without\n",
+        " for this session only. Files here\n can run code without\n",
+    );
+    assert!(
+        same_row.split_whitespace().eq(home.split_whitespace()),
+        "setup: only the row break moved"
+    );
+    for (case, frame) in [
+        ("another word", edit(" asking.\n", " warning.\n")),
+        ("no last row", edit(" Learn more\n", "")),
+        (
+            "an extra row",
+            edit(" Learn more\n", " Learn more\n about hooks.\n"),
+        ),
+        ("the warning on the home sentence's last row", same_row),
+    ] {
+        named_only(case, &frame);
+    }
+}
+
 /// The wrap width is the rule's: without the rule, or under a rule of another
 /// width or glyph, the same rows are no measured wrap.
 #[test]
