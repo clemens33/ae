@@ -320,25 +320,42 @@ struct BashRecipe {
     guarded: bool,
 }
 
+fn command_locales_ok(line: &str) -> bool {
+    line.match_indices("LC_ALL=").all(|(prefix, _)| {
+        let before = line[..prefix]
+            .rsplit(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '-' | '_' | '.' | '/'))
+            .find(|word| !word.is_empty());
+        matches!(before, Some("env" | "local"))
+    })
+}
+
 /// On macOS Bash can crash restoring a temporary locale in a command
 /// substitution (#354). Scan helpers too: their callers can substitute them.
 /// This checks command prefixes only. Function-local declarations also
 /// restore the locale on return, but their role in the crash is unknown.
 #[test]
 fn the_justfile_passes_command_locales_through_env() {
+    for bare in [
+        "$(LC_ALL=C df",
+        r#""$(LC_ALL=C"#,
+        "| LC_ALL=C tr",
+        "my-env LC_ALL=C",
+    ] {
+        assert!(!command_locales_ok(bare), "accepted {bare}");
+    }
+    for safe in ["$(env LC_ALL=C", "(local LC_ALL=C"] {
+        assert!(command_locales_ok(safe), "refused {safe}");
+    }
     let justfile = read(&root().join("justfile"));
     for (index, line) in justfile.lines().enumerate() {
         if line.trim_start().starts_with('#') {
             continue;
         }
-        for (prefix, _) in line.match_indices("LC_ALL=") {
-            let before = &line[..prefix];
-            assert!(
-                matches!(before.split_whitespace().next_back(), Some("env" | "local")),
-                "justfile:{}: pass the locale through env: {line}",
-                index + 1
-            );
-        }
+        assert!(
+            command_locales_ok(line),
+            "justfile:{}: pass the locale through env: {line}",
+            index + 1
+        );
     }
 }
 
