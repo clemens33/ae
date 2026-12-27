@@ -392,8 +392,18 @@ fn foldergone_login_counts_the_refusal_and_starts_the_next_session() {
     let meta = rig.session("absent").join("meta");
     let before = fs::read(&meta).expect("the saved record");
 
-    let _ = rig.login();
-    assert_eq!(rig.result(), (2, 1));
+    refuses(&rig.login());
+    let (counts, lines) = rig.report();
+    assert_eq!(counts, (2, 1));
+    let [line] = lines.as_slice() else {
+        panic!("one line for the session: {lines:?}");
+    };
+    // Its refusal names the folder that is gone. The command starts the session
+    // when the folder is back.
+    let gone = folder.display().to_string();
+    for part in ["ae absent", "cannot use its recorded folder", &gone] {
+        assert!(line.contains(part), "{part:?} in {line:?}");
+    }
     assert!(rig.runs("saved") && rig.runs(ORCH) && !rig.runs("absent"));
     assert_eq!(fs::read(meta).expect("the retained record"), before);
 }
