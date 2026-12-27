@@ -23,17 +23,17 @@ use crate::transport::{fixture_tmux, run_tmux_op};
 use super::super::{Fleet, ForwardingMachine, Machine, Relay, board_pass_with, pump};
 use super::{Knobs, Paths};
 
-const SEAT: &str = "review-seat";
-const ORDINARY: &str = "review-other";
+pub(super) const SEAT: &str = "review-seat";
+pub(super) const ORDINARY: &str = "review-other";
 const PIN_OK: &str = r#"{"ok":true,"result":true}"#;
 
-struct Fixture {
-    root: PathBuf,
-    server: ServerId,
+pub(super) struct Fixture {
+    pub(super) root: PathBuf,
+    pub(super) server: ServerId,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let name = format!(
             "ae-desk-pump-{}-{:?}",
             std::process::id(),
@@ -45,7 +45,7 @@ impl Fixture {
         Self { root, server }
     }
 
-    fn start(&self, name: &str) {
+    pub(super) fn start(&self, name: &str) {
         let (ok, output) = run_tmux_op(&argv(
             &self.server,
             &Op::NewSession {
@@ -56,7 +56,7 @@ impl Fixture {
         assert!(ok, "start private {name} tmux session: {output}");
     }
 
-    fn record(&self, dir: &Path, id: &str, socket: &str, role: bool, text: &str) {
+    pub(super) fn record(&self, dir: &Path, id: &str, socket: &str, role: bool, text: &str) {
         fs::create_dir_all(dir).expect("record directory");
         let role = if role {
             format!(

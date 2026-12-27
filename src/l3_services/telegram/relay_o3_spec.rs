@@ -56,10 +56,11 @@ fn row(actor: &str, summary: &str) -> String {
 #[test]
 fn an_orchestrator_bridge_keeps_a_raw_relay_answer_off_the_phone_but_not_the_rest_of_ae() {
     // Production-shaped: the writer is `relay.rs`'s receipt and reply echoes.
-    let receipt = row(
-        "ae:relay",
-        "routed to home: please check it (sent), request ae-20261025T090000Z-0000abcd",
-    );
+    let receipt = |outcome: &str| {
+        let words = "routed to home: please check it";
+        let id = "ae-20261025T090000Z-0000abcd";
+        row("ae:relay", &format!("{words} ({outcome}), request {id}"))
+    };
     let reply = row(
         "ae:relay",
         "reply fd5bf0 from lead: Found one: RAW-RELAY-ANSWER",
@@ -72,11 +73,18 @@ fn an_orchestrator_bridge_keeps_a_raw_relay_answer_off_the_phone_but_not_the_res
     );
 
     assert_eq!(bridged(&reply), None, "the raw answer is not forwarded");
-    let receipt = bridged(&receipt).expect("the receipt echo still goes");
-    assert!(
-        receipt.starts_with("[orch] ae:relay\nrouted to home: "),
-        "{receipt}"
+    assert_eq!(
+        bridged(&receipt("sent")),
+        None,
+        "ruling phoneboard 4: the orchestrator reports a sent relay itself"
     );
+    for outcome in ["uncertain", "not-delivered"] {
+        let receipt = bridged(&receipt(outcome)).expect("any other receipt echo still goes");
+        assert!(
+            receipt.starts_with("[orch] ae:relay\nrouted to home: "),
+            "{receipt}"
+        );
+    }
     assert!(bridged(&other).is_some_and(|text| text.contains("reboot: handover")));
     assert!(bridged(&watchdog).is_some_and(|text| text.contains("a watchdog's own words")));
     assert!(bridged(&odd).is_some_and(|text| text.contains("not an answer echo")));

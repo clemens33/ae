@@ -2053,6 +2053,9 @@ mod tests {
             declared: usize,
             written: Arc<AtomicUsize>,
         },
+        /// Telegram with a person at the phone: each `getUpdates` takes the next batch of
+        /// updates and later ones find none, and every other call is accepted.
+        Phone(Arc<Mutex<VecDeque<String>>>),
     }
 
     impl Reply {
@@ -2164,6 +2167,7 @@ mod tests {
         let mut parts = request_line.split_whitespace();
         let method = parts.next().unwrap_or_default().to_owned();
         let path = parts.next().unwrap_or_default().to_owned();
+        let polls = path.ends_with("/getUpdates");
         let mut length = 0usize;
         let mut content_type = None;
         loop {
@@ -2206,6 +2210,14 @@ mod tests {
             }
         }
         .unwrap_or_else(Reply::ok);
+        let reply = match reply {
+            Reply::Phone(batches) if polls => {
+                let batch = batches.lock().unwrap().pop_front().unwrap_or_default();
+                Reply::json(200, &format!(r#"{{"ok":true,"result":[{batch}]}}"#))
+            }
+            Reply::Phone(_) => Reply::ok(),
+            scripted => scripted,
+        };
 
         // Every write below is best-effort: a client that hits its body cap
         // drops the connection mid-response, and the resulting EPIPE is the
@@ -2259,6 +2271,8 @@ mod tests {
                     written.store(sent, Ordering::Relaxed);
                 }
             }
+            // Turned into a framed body above.
+            Reply::Phone(_) => {}
         }
         let _ = stream.flush();
     }

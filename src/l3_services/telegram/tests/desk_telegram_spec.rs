@@ -160,10 +160,14 @@ fn one_pin_survives_restart_edits_and_refusals_until_an_edit_proves_it_gone() {
         "08:40",
         "Choose &lt;east&gt; &amp; ship",
         r#"<a href="https://example.test/p?a=1&amp;b=2">"#,
-        "<code>/tmp/board/a &amp; b.md</code>",
+        "file",
     ] {
         assert!(text.contains(fragment), "missing {fragment:?} in {text:?}");
     }
+    assert!(
+        !text.contains("/tmp/board"),
+        "ruling phoneboard 3: a path cannot open on the phone: {text:?}"
+    );
     wire(&requests[1], "pinChatMessage", Some(42));
     let mut machine = Machine::new(dir.path().to_owned());
     let _ = machine.pass(&api, CHAT, Some(&first), 1003, &mut err);

@@ -130,7 +130,12 @@ fn seed_orch_and_worker_events(orch_dir: &Path, worker_dir: &Path) {
         chat_row(
             "2026-11-19T18:00:01Z",
             "ae:relay",
-            "routed to worker: ask (sent), request r-1",
+            "routed to worker: ask (sent), request ae-20261119T180000Z-0000abcd",
+        ),
+        chat_row(
+            "2026-11-19T18:00:01Z",
+            "ae:relay",
+            "routed to other: ask (uncertain), request ae-20261119T180000Z-0000abcd",
         ),
         chat_row(
             "2026-11-19T18:00:02Z",
@@ -211,7 +216,7 @@ fn orchestrator_only_drops_other_sessions_and_keeps_orchestrator_preserving_orch
     .unwrap();
 
     let texts = sent_texts(&fake);
-    for expected in ["ORCH-SAY", "routed to worker", "ORCH-ASK", "ORCH-REPLY"] {
+    for expected in ["ORCH-SAY", "routed to other", "ORCH-ASK", "ORCH-REPLY"] {
         assert!(
             texts
                 .iter()
@@ -222,6 +227,10 @@ fn orchestrator_only_drops_other_sessions_and_keeps_orchestrator_preserving_orch
     assert!(
         !texts.iter().any(|t| t.contains("ORCH-RAW-ECHO")),
         "orchquiet must still hide raw relay answer echoes: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t.contains("routed to worker")),
+        "ruling phoneboard 4: a sent relay gives no receipt on the phone: {texts:?}"
     );
     assert!(
         !texts.iter().any(|t| t.starts_with("[worker] ")),

@@ -1033,6 +1033,9 @@ mod tests {
     #[path = "desk_namesake_tests.rs"]
     mod desk_namesake_tests;
 
+    #[path = "phoneboard_spec.rs"]
+    mod phoneboard_spec;
+
     #[test]
     fn the_conventional_layout_derives_the_config_and_the_home_from_ae_home() {
         let paths = Paths::under("/home/someone/.ae");
@@ -1198,10 +1201,11 @@ mod tests {
     #[test]
     fn forward_keeps_a_raw_relay_answer_off_the_phone_of_an_orchestrator_by_default() {
         // Production's gate, through `forward` itself: the orchestrator's
-        // journal carries the receipt echo, the raw answer echo and another
-        // ae row; the phone gets the receipt and the other ae row, not the
-        // answer. An ordinary session's journal with the same rows sends all
-        // three, so the hiding is the orchestrator's alone.
+        // journal carries the receipt echo of a sent relay, the raw answer
+        // echo and another ae row; the phone gets the other ae row alone. An
+        // ordinary session's journal with the same rows sends the answer too,
+        // so hiding the answer is the orchestrator's alone. The receipt of a
+        // sent relay reaches the phone from no session (ruling phoneboard 4).
         use crate::telegram::routing::RunningSession;
         use crate::telegram::tests::{Fake, Reply};
         let root = std::env::temp_dir().join(format!("ae-tg-quiet-{}", std::process::id()));
@@ -1210,7 +1214,10 @@ mod tests {
         for name in ["orch", "home"] {
             std::fs::create_dir_all(root.join(name)).unwrap();
             let rows = [
-                ("ae:relay", "routed to home: ask (sent), request r-1"),
+                (
+                    "ae:relay",
+                    "routed to home: ask (sent), request ae-20261016T090000Z-0000abcd",
+                ),
                 ("ae:relay", "reply fd5bf0 from lead: RAW-RELAY-ANSWER"),
                 ("ae:compact", "reboot: handover complete"),
             ];
@@ -1252,13 +1259,14 @@ mod tests {
                 .filter(|text| text.starts_with(label) && text.contains(needle))
                 .count()
         };
-        assert_eq!(of("[orch] ", "routed to home"), 1, "{texts:?}");
+        assert_eq!(of("[orch] ", "routed to home"), 0, "{texts:?}");
         assert_eq!(of("[orch] ", "reboot: handover"), 1, "{texts:?}");
         assert_eq!(of("[orch] ", "RAW-RELAY-ANSWER"), 0, "{texts:?}");
-        for needle in ["routed to home", "reboot: handover", "RAW-RELAY-ANSWER"] {
+        assert_eq!(of("[home] ", "routed to home"), 0, "{texts:?}");
+        for needle in ["reboot: handover", "RAW-RELAY-ANSWER"] {
             assert_eq!(of("[home] ", needle), 1, "an ordinary session: {texts:?}");
         }
-        assert_eq!(texts.len(), 5, "{texts:?}");
+        assert_eq!(texts.len(), 3, "{texts:?}");
         std::fs::remove_dir_all(&root).ok();
     }
 
@@ -1324,7 +1332,11 @@ mod tests {
 
         write_config(None);
         say("ae:relay", "reply fd5bf0 from lead: HIDDEN-ECHO");
-        say("ae:relay", "routed to home: ask (sent), request r-1");
+        // Not surely delivered, so its receipt is on the phone under every setting.
+        say(
+            "ae:relay",
+            "routed to home: ask (uncertain), request ae-20261016T090000Z-0000abcd",
+        );
         pass(&mut bridges);
         assert_eq!((count("HIDDEN-ECHO"), count("routed to home")), (0, 1));
 
@@ -1563,16 +1575,24 @@ mod tests {
             "the startup call must be setMyCommands: {:?}",
             seen[0].path
         );
-        // The six commands the router implements, and no seventh: a menu entry
+        // The seven commands the router implements, and no eighth: a menu entry
         // the router does not implement is a promise the chat cannot keep.
-        for command in ["list", "use", "session", "quota", "help", "orchestrator"] {
+        for command in [
+            "list",
+            "use",
+            "session",
+            "quota",
+            "board",
+            "help",
+            "orchestrator",
+        ] {
             assert!(
                 seen[0].body.contains(&format!(r#""command":"{command}""#)),
                 "{command} missing from the registered menu: {}",
                 seen[0].body
             );
         }
-        assert_eq!(super::MENU.len(), 6);
+        assert_eq!(super::MENU.len(), 7);
 
         let logged = String::from_utf8(err).unwrap();
         assert!(

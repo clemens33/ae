@@ -1991,6 +1991,9 @@ pub(crate) use unread::{RelayTarget, unread};
 mod relaywake_unread_spec;
 
 #[cfg(test)]
+mod phoneboard_receipt_spec;
+
+#[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
     reason = "tests build and inspect isolated session metadata"
