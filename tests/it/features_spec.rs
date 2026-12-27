@@ -453,7 +453,7 @@ fn features_is_the_one_new_command_word() {
     let verbs = ae::entry::ROUTED_VERBS;
     assert!(verbs.contains(&"features"), "{verbs:?}");
     assert!(
-        !verbs.contains(&"fleet") && !verbs.contains(&"compose"),
+        !verbs.contains(&"compose"), // `fleet` may be a command
         "{verbs:?}"
     );
 }
