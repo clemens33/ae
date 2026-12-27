@@ -9555,15 +9555,17 @@ fn stopped_local(tag: &str) -> Rig {
     let _keeper = bare_session(&rig, &rig.sock, "folderKeeper");
     stop(&rig, "parked");
     rig.project = rig.scratch.join("caller");
-    std::fs::create_dir(&rig.project).expect("a distinct caller folder");
+    std::fs::create_dir(&rig.project)
+        .unwrap_or_else(|why| panic!("a distinct caller folder: {why}"));
     rig
 }
 
 fn assert_folder_refusal(rig: &Rig, detail: &str) {
     let meta = rig.dir("parked").join("meta");
-    let before = std::fs::read(&meta).expect("the original record");
+    let before = std::fs::read(&meta).unwrap_or_else(|why| panic!("the original record: {why}"));
     let journal = rig.dir("parked").join("events.jsonl");
-    let events = std::fs::read(&journal).expect("the original journal");
+    let events =
+        std::fs::read(&journal).unwrap_or_else(|why| panic!("the original journal: {why}"));
     let (code, out, err) = rig.launch(&["parked"]);
     assert_eq!(code, Some(1), "{out} {err}");
     assert!(
@@ -9573,9 +9575,12 @@ fn assert_folder_refusal(rig: &Rig, detail: &str) {
         "{err}"
     );
     assert!(!rig.sessions().iter().any(|name| name == "parked"));
-    assert_eq!(std::fs::read(meta).expect("the retained record"), before);
     assert_eq!(
-        std::fs::read(&journal).expect("the retained journal"),
+        std::fs::read(meta).unwrap_or_else(|why| panic!("the retained record: {why}")),
+        before
+    );
+    assert_eq!(
+        std::fs::read(&journal).unwrap_or_else(|why| panic!("the retained journal: {why}")),
         events
     );
 }
