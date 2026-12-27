@@ -398,23 +398,39 @@ fn human_prompt_refusals_keep_the_fix_before_input() {
 }
 
 #[test]
-fn an_unreadable_box_and_a_different_draft_are_both_unknown_after_enter() {
+fn an_unreadable_box_after_enter_has_one_check() {
+    let rig = Rig::with_frame("uc-box", "claude", IDLE);
+    let envs = super::enterprompt_spec::on_enter(&rig, "repainting\n", "repainting");
+    let (code, stdout, stderr) =
+        super::enterprompt_spec::run(&rig, SEND, &["tui", "original"], &envs);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(rig.transitions(), "onenter\n");
+    assert_eq!(rig.enter_count(), 1);
+    assert!(
+        rig.events().contains("unparseable-input"),
+        "{}",
+        rig.events()
+    );
+    recorded(&rig, "send", &stdout, &stderr);
+}
+
+#[test]
+fn an_occupied_composer_keeps_the_retry_instruction_and_says_nothing_was_pasted() {
     let other = IDLE.replace("❯\u{a0}", "❯\u{a0}different draft");
     assert_ne!(other, IDLE);
-    for (marker, frame, mark) in [
-        ("unparseable-input", "repainting\n", "repainting"),
-        ("unconfirmed-input", other.as_str(), "different draft"),
-    ] {
-        let rig = Rig::with_frame(&format!("uc-{marker}"), "claude", IDLE);
-        let envs = super::enterprompt_spec::on_enter(&rig, frame, mark);
-        let (code, stdout, stderr) =
-            super::enterprompt_spec::run(&rig, SEND, &["tui", "original"], &envs);
-        assert_eq!(code, Some(0), "{marker}: {stderr}");
-        assert_eq!(rig.transitions(), "onenter\n");
-        assert_eq!(rig.enter_count(), 1);
-        assert!(rig.events().contains(marker), "{marker}: {}", rig.events());
-        recorded(&rig, "send", &stdout, &stderr);
-    }
+    let rig = Rig::with_frame("uc-busy", "claude", &other);
+    let (code, stdout, stderr) = rig.run_said(SEND, &["tui", "leave the draft"], &[WAIT]);
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "{stderr}");
+    assert!(rig.wire().is_empty());
+    assert!(
+        stderr.contains("ABANDONED") && stderr.contains("composer occupied"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Re-send.") && stderr.contains(BEFORE),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(MAYBE), "{stderr}");
 }
 
 fn unchanged(stderr: &str) {
