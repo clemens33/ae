@@ -5904,8 +5904,9 @@ mod tests {
     }
 
     /// The two failure texts. A blocked turn names the pane and the answer
-    /// first; an unblocked one keeps the plain hand-send line; a move with no
-    /// kept seed prints no hand-send at all.
+    /// first; an unblocked one may stand in the pane, so it sends the human
+    /// there before the hand-send; a move with no kept seed prints no hand-send
+    /// at all.
     #[test]
     fn a_turn_a_human_prompt_blocked_starts_its_next_step_with_the_answer() {
         let target = crate::seat_relaunch::Target {
@@ -5925,7 +5926,10 @@ mod tests {
         );
         assert_eq!(
             super::never_landed(dir, &target, "moved", false, true),
-            format!("Error: moved — a turn never landed.\n  the seat is up; {send}\n")
+            format!(
+                "Error: moved — a turn never landed.\n  \
+                 the seat is up; look at pane %7 first, and if the seed is not there, {send}\n"
+            )
         );
         assert_eq!(
             super::never_landed(dir, &target, "moved", true, false),

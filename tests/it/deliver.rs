@@ -1169,7 +1169,7 @@ fn the_error_hint_words_typed_into_the_box_still_abandon_the_send() {
         assert_eq!(code, Some(1), "{tag}: {stderr}");
         assert_eq!(
             stderr,
-            "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Re-send.\n",
+            "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n",
             "{tag}"
         );
         assert!(rig.wire().is_empty(), "{tag}: nothing reached the pane");
@@ -1210,7 +1210,7 @@ fn a_queued_affordance_with_a_draft_beside_it_still_defers_and_abandons() {
     // 27 affordance cells plus "plusmore": the whole box is the evidence.
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 35 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 35 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n"
     );
     assert!(
         rig.submitted().is_empty(),
@@ -1253,7 +1253,7 @@ fn the_queued_phrase_in_a_codex_box_is_still_a_draft() {
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n"
     );
     assert!(
         !rig.submitted().contains("overwrite me"),
@@ -1293,7 +1293,7 @@ fn the_queued_phrase_typed_into_a_claude_box_is_a_draft() {
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n"
     );
     assert!(
         !rig.submitted().contains("overwrite me"),
@@ -1387,7 +1387,7 @@ fn a_send_defers_while_the_input_box_holds_a_draft_and_abandons_loudly() {
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). ae queued nothing. Re-send.\n"
     );
     assert!(
         rig.submitted().is_empty(),
@@ -1971,6 +1971,55 @@ fn a_message_interrupt_lands_marked_as_control_not_peer_chat_even_with_a_draft_i
         rig.events().contains("\"action\":\"interrupt\",\"target\":\"tui\",\"summary\":\"try another way\",\"body_file\":"),
         "the summary is the message as typed, and the record is beside it: {}",
         rig.events()
+    );
+}
+
+/// An interrupt whose Enter was swallowed may stand in the box: both of its
+/// lines send the caller to the pane first, and keep a second send open for a
+/// text that is not there.
+#[test]
+fn a_message_interrupt_left_unconfirmed_says_look_before_sending_again() {
+    let rig = Rig::with_mode("intunsure", "claude", 0, "swallow");
+    let (code, stderr) = rig.run(ae::cli::INTERRUPT, &["tui", "stop there"], &[]);
+
+    assert_eq!(code, Some(1), "{stderr}");
+    const NEXT: &str = "Look at the pane first; re-send only if the text is not there.";
+    let line = |part: &str| {
+        stderr
+            .lines()
+            .find(|line| line.contains(part))
+            .unwrap_or_else(|| panic!("no {part:?} line: {stderr}"))
+    };
+    let submit = line("submit UNCONFIRMED to pane");
+    assert!(
+        submit.ends_with(&format!("message may not have sent. {NEXT}")),
+        "{submit}"
+    );
+    let delivery = line("interrupt message to tui UNCONFIRMED");
+    assert!(delivery.ends_with(&format!(". {NEXT}")), "{delivery}");
+    assert!(!stderr.contains("Re-send."), "{stderr}");
+}
+
+/// An interrupt that never got the pane pasted nothing and ae holds nothing
+/// for later: the line says so before it says to send again.
+#[test]
+fn a_busy_interrupt_says_that_ae_queued_nothing() {
+    let rig = Rig::new("intlock", "claude", 0);
+    let locks = rig.dir.parent().expect("a state root").join(".locks");
+    let name = format!("send-lock-_{}", rig.pane.trim_start_matches('%'));
+    std::fs::create_dir_all(locks.join(name)).expect("a directory in the lock's place");
+    let (code, stderr) = rig.run(ae::cli::INTERRUPT, &["tui", "stop there"], &[]);
+
+    assert_eq!(code, Some(1), "{stderr}");
+    let line = stderr
+        .lines()
+        .find(|line| line.contains("ABANDONED — another delivery held the target lock"))
+        .unwrap_or_else(|| panic!("no lock refusal: {stderr}"));
+    assert!(line.ends_with("s. ae queued nothing. Re-send."), "{line}");
+    assert_eq!(rig.enter_count(), 0, "no Enter: {stderr}");
+    assert!(
+        rig.submitted().is_empty(),
+        "nothing reached the pane: {stderr}"
     );
 }
 
@@ -3707,6 +3756,15 @@ fn a_notice_that_cannot_be_proven_in_time_is_journaled_as_not_delivered() {
     );
     assert_eq!(code, Some(1), "{stderr}");
     assert!(stderr.contains("Nothing was submitted"), "{stderr}");
+    // The pointer WAS pasted: ae says so and sends the caller to look, never
+    // to send it again unread.
+    assert!(
+        stderr.contains(
+            "Nothing was submitted; the pointer was pasted and no Enter was sent. \
+             Look at the pane first.\n"
+        ) && !stderr.contains("; re-send."),
+        "{stderr}"
+    );
     assert!(
         stderr.contains("the tui pane")
             && stderr.contains("may still land")

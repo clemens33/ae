@@ -758,6 +758,41 @@ fn k4_a_refusal_nobody_repeats_still_says_to_send_again() {
     assert!(!chip_claims_a_repeat(&stderr), "{stderr}");
 }
 
+/// A refusal before the paste that nobody repeats says that ae kept nothing,
+/// then says to send again, at every place it can happen.
+#[test]
+fn a_busy_refusal_nobody_repeats_says_that_ae_queued_nothing() {
+    for (tag, action, before) in [
+        ("cmnql", "send", Before::Lock),
+        ("cmnqg", "send", Before::QuietGate),
+        ("cmnqr", "send", Before::LastRead),
+        ("cmnqa", "ask", Before::QuietGate),
+        ("cmnqp", "limit-probe", Before::Lock),
+    ] {
+        let (line, stderr) = refusal(tag, action, before);
+        assert!(line.ends_with(" ae queued nothing. Re-send."), "{line}");
+        assert!(!chip_claims_a_repeat(&stderr), "{stderr}");
+    }
+}
+
+/// Control: a refusal the watchdog repeats keeps its promise word for word and
+/// takes none of the queue verdict.
+#[test]
+fn a_busy_refusal_the_watchdog_repeats_keeps_its_promise() {
+    for (tag, action, before) in [
+        ("cmnrl", "quota-advisory", Before::Lock),
+        ("cmnrg", "sweep-nudge", Before::QuietGate),
+        ("cmnrr", "sweep-nudge", Before::LastRead),
+    ] {
+        let (line, stderr) = refusal(tag, action, before);
+        assert!(
+            line.ends_with(" ae will retry it by itself. Do not send it again."),
+            "{line}"
+        );
+        assert!(!stderr.contains("queued nothing"), "{stderr}");
+    }
+}
+
 /// A seat with one armed brief record that has spent `attempts`.
 fn chip_brief_seat(tag: &str, attempts: u32) -> Rig {
     let rig = Rig::new(tag, "claude", 0);

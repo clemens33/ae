@@ -1346,6 +1346,19 @@ fn a_launch_turn_that_never_lands_fails_the_relaunch_and_names_the_preserved_tex
         err.contains("undelivered"),
         "the failure prints the turn's own state word: {err}"
     );
+    // "undelivered" also covers a turn staged unsent in the box, so the verb's
+    // own line never says to send it again unread.
+    let verdict = err
+        .lines()
+        .find(|line| line.starts_with("Error: relaunched w1 "))
+        .unwrap_or_else(|| panic!("no verdict line: {err}"));
+    assert!(
+        verdict.ends_with(
+            " — the turn never landed; look at the pane first, \
+             re-send it only if the text is not there."
+        ),
+        "{verdict}"
+    );
     assert!(
         rig.dir.join("undelivered.launch-worker.1.txt").exists(),
         "the text the seat never received is preserved"

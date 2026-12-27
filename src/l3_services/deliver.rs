@@ -6126,8 +6126,8 @@ mod tests {
     }
 
     /// Plumbing: the three remaining shapes that predate the notice keep their
-    /// unconfirmed lines. Only an interrupt still advises a re-send: a spawn
-    /// brief's paste may be staged in the seat (#360).
+    /// unconfirmed lines. Only an interrupt still allows a re-send, after a look
+    /// at the pane: a spawn brief's paste may be staged in the seat (#360).
     #[test]
     fn the_three_older_shapes_keep_their_unconfirmed_lines() {
         let said = "UNCONFIRMED — submit not verified; body preserved at /m/b.txt.";
@@ -6135,7 +6135,10 @@ mod tests {
             (Shape::Send, format!("ae: send to worker {said}")),
             (
                 Shape::Interrupt,
-                format!("ae: interrupt message to worker {said} Re-send."),
+                format!(
+                    "ae: interrupt message to worker {said} Look at the pane first; \
+                     re-send only if the text is not there."
+                ),
             ),
             (Shape::Launch, format!("ae: spawn brief to worker {said}")),
         ];
