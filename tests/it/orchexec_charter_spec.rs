@@ -233,7 +233,7 @@ mod desklive_nudge {
         }
 
         fn age_overview_spacing(&self) {
-            self.age_overview(2_000);
+            self.age_overview(1_000);
         }
 
         fn age_overview(&self, age: i64) {
@@ -781,7 +781,8 @@ die "forward real tmux: $!";
             &[],
         );
         assert_eq!(ack.0, Some(0), "{ack:?}");
-        fixture.age_overview_spacing();
+        // The change below is churn on an acknowledged overview.
+        fixture.age_overview(2_000);
         fixture.event(
             -90,
             "ask",
@@ -1906,7 +1907,7 @@ die "forward real tmux: $!";
             r#","ref":"working","summary":"ordinary work resumed""#,
         );
 
-        let (_watchdog, mut steps) = fixture.start("sweepcalm-ride-restart");
+        let (watchdog, mut steps) = fixture.start("sweepcalm-ride-restart");
         steps.step();
         assert_eq!(
             fixture.receipt(),
@@ -1937,6 +1938,39 @@ die "forward real tmux: $!";
         pulse_line(turn, &["desk-peer:worker", "left", "done"]);
         steps.step();
         assert_eq!(fixture.receipt(), posted, "both changes are told once");
+        drop(watchdog);
+        drop(steps);
+        sweepcalm_memo_alone_is_told_after_the_bound(&fixture, &posted);
+    }
+
+    /// Cell 1, live: a plain change alone on an acknowledged overview is told
+    /// once when the churn bound has passed, so it is late and never lost.
+    fn sweepcalm_memo_alone_is_told_after_the_bound(fixture: &Fixture, shown: &str) {
+        const TEXT: &str = "the last part of the fixture runs";
+        sweepcalm_acknowledge(fixture);
+        fixture.age_overview(2_000);
+        sweepcalm_memo(fixture, TEXT);
+        let (_watchdog, mut steps) = fixture.start("sweepcalm-bound");
+        let posted = fixture.receipt();
+        let turn = added_turn(shown, &posted);
+        assert!(turn.starts_with(WATCHDOG_PEER), "{turn:?}");
+        assert!(!turn.contains(PULSE_TAG), "a plain overview: {turn:?}");
+        assert_eq!(turn.matches(OVERVIEW_TRAILER).count(), 1, "{turn:?}");
+        assert!(turn.contains(TEXT), "{turn:?}");
+        steps.step();
+        assert_eq!(fixture.receipt(), posted, "the plain change is told once");
+    }
+
+    /// The only change of the peer: its newest memo record.
+    fn sweepcalm_memo(fixture: &Fixture, text: &str) {
+        fs::write(
+            fixture.leaf.dir.join("memo.tsv"),
+            format!(
+                "{}\tworker\tprogress\t{text}\n",
+                Timestamp::from_epoch(fixture.now - 60)
+            ),
+        )
+        .expect("a plain change of the peer's topic");
     }
 
     /// Cell 10a, with the live half of cells 1 and 3a: an owed continuation
@@ -1954,14 +1988,7 @@ die "forward real tmux: $!";
         sweepcalm_acknowledge(&fixture);
         fixture.age_overview(1_000);
         let before = fixture.checkpoint();
-        fs::write(
-            fixture.leaf.dir.join("memo.tsv"),
-            format!(
-                "{}\tworker\tprogress\tthe second part of the fixture runs\n",
-                Timestamp::from_epoch(fixture.now - 60)
-            ),
-        )
-        .expect("a plain change of the peer's topic");
+        sweepcalm_memo(&fixture, "the second part of the fixture runs");
 
         let (watchdog, steps) = fixture.start("sweepcalm-reseat-alone");
         let shown = fixture.receipt();
@@ -1998,6 +2025,45 @@ die "forward real tmux: $!";
         let turn = added_turn(&shown, &posted);
         assert_eq!(pulse_header(turn), "⟦ae:changes 1⟧");
         pulse_line(turn, &["desk-peer:worker", "entered", "done"]);
+    }
+
+    /// Cell 10b: a report during the churn window is due at the ordinary
+    /// spacing, so the owed continuation and the overview are one submission.
+    #[test]
+    fn sweepcalm_c10b_a_report_joins_the_overview_to_the_continuation() {
+        const REPORT: &str = "report-20261121T084012Z-00000052";
+        let fixture = Fixture::new("sweepcalm-join");
+        let (watchdog, steps) = fixture.start("sweepcalm-join-baseline");
+        let baseline = fixture.receipt();
+        assert_eq!(baseline.matches(OVERVIEW_TRAILER).count(), 1, "{baseline}");
+        drop(watchdog);
+        drop(steps);
+        owe_reseat_continuation(&fixture);
+        sweepcalm_acknowledge(&fixture);
+        fixture.age_overview(1_000);
+        let enters = chatlag_enters(&fixture.rig).lines().count();
+        fixture.event(
+            -50,
+            "send",
+            &format!(
+                r#","ref":"{REPORT}","target":"ae/orchestrator","summary":"a fixture report""#
+            ),
+        );
+
+        let (_watchdog, _steps) = fixture.start("sweepcalm-join-reseat");
+        let posted = fixture.receipt();
+        let turn = added_turn(&baseline, &posted);
+        assert_eq!(
+            turn.matches("Restore your state first").count(),
+            1,
+            "{turn:?}"
+        );
+        assert_eq!(turn.matches(OVERVIEW_TRAILER).count(), 1, "{turn:?}");
+        assert_eq!(
+            chatlag_enters(&fixture.rig).lines().count(),
+            enters + 1,
+            "one combined submission"
+        );
     }
 
     fn chatlag_wait_idle(rig: &Rig) {
