@@ -46,6 +46,7 @@ mod resubmit_classes;
     reason = "the frozen resubmit acceptance spec keeps the bytes its author froze; a lint finding is not a reason to edit them"
 )]
 mod resubmit_spec;
+mod uncertain_spec;
 mod web_fleet_spec;
 #[allow(
     clippy::format_push_string,
@@ -3129,6 +3130,12 @@ my $cmd = $ARGV[$i] // die "setup: no tmux command";
 sub note { open my $f, '>>', $ENV{D224_TRACE} or die "setup: trace: $!";
            print $f "$_[0]\n" or die "setup: trace write: $!";
            close $f or die "setup: trace close: $!"; }
+if ($ENV{D224_MODE} eq 'load' && $cmd eq 'load-buffer') { note('load-failed'); exit 1; }
+if ($ENV{D224_MODE} eq 'lose-paste-ack' && $cmd eq 'paste-buffer') {
+    system { $ENV{D224_TMUX} } $ENV{D224_TMUX}, @ARGV;
+    die "setup: real paste failed: $?" if $?;
+    note('pasted-without-ack'); exit 1;
+}
 if ($ENV{D224_MODE} eq 'lock' && ($cmd eq 'capture-pane' || $cmd eq 'send-keys')) {
     open my $f, '>>', $ENV{D224_LOCK} or die "setup: lock: $!";
     my $held = 0;

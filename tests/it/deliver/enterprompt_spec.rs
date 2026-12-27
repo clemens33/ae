@@ -194,13 +194,13 @@ fn shim(rig: &Rig, arms: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 /// The next frame is drawn when the paste lands.
-fn on_paste(rig: &Rig, frame: &str, mark: &str) -> Vec<(String, String)> {
+pub(super) fn on_paste(rig: &Rig, frame: &str, mark: &str) -> Vec<(String, String)> {
     rig.arm_frame("onpaste", frame);
     shim(rig, &[("EP_AWAIT_ON", "paste"), ("EP_AWAIT", mark)])
 }
 
 /// The next frame is drawn when the first Enter lands.
-fn on_enter(rig: &Rig, frame: &str, mark: &str) -> Vec<(String, String)> {
+pub(super) fn on_enter(rig: &Rig, frame: &str, mark: &str) -> Vec<(String, String)> {
     rig.arm_frame("onenter", frame);
     shim(rig, &[("EP_AWAIT_ON", "enter"), ("EP_AWAIT", mark)])
 }
@@ -246,7 +246,7 @@ fn on_second_enter(rig: &Rig, seat: Seat) -> Vec<(String, String)> {
 }
 
 /// The screen cannot be read from `event` on.
-fn blind_on(rig: &Rig, event: &str) -> Vec<(String, String)> {
+pub(super) fn blind_on(rig: &Rig, event: &str) -> Vec<(String, String)> {
     shim(rig, &[("EP_BLIND_ON", event)])
 }
 
@@ -256,7 +256,7 @@ fn trace(rig: &Rig) -> String {
     trace
 }
 
-fn run(
+pub(super) fn run(
     rig: &Rig,
     verb: &str,
     tail: &[&str],
