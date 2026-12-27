@@ -460,7 +460,7 @@ fn run_seat(
     // any byte reaches it. Only a proof that passed hands the baseline out.
     let mut pre = None;
     // MATCHED into the vocabulary, never `?`: `EnterFailed` is an outcome.
-    seat.outcome = match deliver::deliver_guarded(&request, || {
+    let dispatch = deliver::deliver_guarded(&request, || {
         let guard = lifecycle::lock(root, name).map_err(|_| deliver::Leg::LifecycleLocked)?;
         let Some(seen) = crate::transport::observe_viewer(&server, &resolved.pane) else {
             return Err(deliver::Leg::Unreadable);
@@ -484,19 +484,8 @@ fn run_seat(
         }
         pre = Some(taken);
         Ok(guard)
-    }) {
-        // A RAW staged read is settled before it is called staged: only a box
-        // positively still holding the paste is `staged text` (#151).
-        Ok(deliver::Outcome::Sent(deliver::SubmitState::StillStaged)) => {
-            let state = deliver::settle_staged(&server, &resolved.pane, request.model, &paste);
-            Outcome::from_verdict(Verdict::State(state), &resolved.pane)
-        }
-        Ok(deliver::Outcome::Sent(state)) => {
-            Outcome::from_verdict(Verdict::State(state), &resolved.pane)
-        }
-        Ok(deliver::Outcome::Skipped(leg)) => skipped_leg(leg),
-        Err(deliver::EnterFailed) => Outcome::from_verdict(Verdict::EnterFailed, &resolved.pane),
-    };
+    });
+    seat.outcome = dispatch_outcome(dispatch, &request);
     // Only a dispatch is watched; every other outcome drops the held stamp here.
     if matches!(seat.outcome, Outcome::Dispatched { .. }) {
         seat.watched = pre.map(|baseline| Watched {
@@ -509,6 +498,31 @@ fn run_seat(
         });
     }
     Ok(seat)
+}
+
+/// Match the guarded result once both locks have dropped.
+fn dispatch_outcome(
+    dispatch: std::result::Result<deliver::Outcome, deliver::EnterFailed>,
+    request: &GuardedRequest<'_>,
+) -> Outcome {
+    let pane = request.pane;
+    match dispatch {
+        // A dialog can hide the paste before an Enter or a retry.
+        // A later empty box cannot prove dispatch.
+        Ok(deliver::Outcome::Held) => Outcome::NotDispatched {
+            reason: seatcompact::PROMPT_HOLD.to_owned(),
+            pane: Some(pane.to_owned()),
+        },
+        // A RAW staged read is settled before it is called staged: only a box
+        // positively still holding the paste is `staged text` (#151).
+        Ok(deliver::Outcome::Sent(deliver::SubmitState::StillStaged)) => {
+            let state = deliver::settle_staged(request.server, pane, request.model, request.text);
+            Outcome::from_verdict(Verdict::State(state), pane)
+        }
+        Ok(deliver::Outcome::Sent(state)) => Outcome::from_verdict(Verdict::State(state), pane),
+        Ok(deliver::Outcome::Skipped(leg)) => skipped_leg(leg),
+        Err(deliver::EnterFailed) => Outcome::from_verdict(Verdict::EnterFailed, pane),
+    }
 }
 
 /// The seat's incarnation rows (plan §3 I0), as [`seatcompact::incarnation`]

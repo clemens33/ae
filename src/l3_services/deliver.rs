@@ -2910,20 +2910,21 @@ pub enum StageFailure {
     Occupied(DeferHeld),
 }
 
-/// The recording gate: ONE fresh read of a Claude pane right before each
+/// The recording gate shares the tool and Enter frame with prompt checks.
+/// ONE fresh read of a Claude pane right before each
 /// paste, Enter and Escape ae sends it. An active dictation holds every Claude
 /// pane, whoever started it; on the voice-proved orchestrator seat
 /// ([`crate::meta::voice_proved`]) a footer the read cannot classify, or no
-/// capture at all, holds too. Every other tool passes unread.
+/// capture at all, holds too. Other tools skip the voice check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VoiceGate {
-    /// The pane's tool when ae reads its dictation ([`ToolKind::dictates`]).
+    /// Keep the tool for prompt checks even when it has no dictation row.
     tool: Option<ToolKind>,
     proved: bool,
 }
 
 impl VoiceGate {
-    /// No read: the pane is no Claude pane, or no agent at all.
+    /// No voice or prompt read through this gate.
     pub const OPEN: Self = Self {
         tool: None,
         proved: false,
@@ -2935,8 +2936,7 @@ impl VoiceGate {
     /// meta path is refused before an open and proves nothing.
     #[must_use]
     pub fn of(meta_dir: &Path, slot: &str, tool: Option<ToolKind>) -> Self {
-        let tool = tool.filter(|tool| tool.dictates());
-        let proved = tool.is_some()
+        let proved = tool.is_some_and(ToolKind::dictates)
             && !slot.is_empty()
             && matches!(
                 crate::store::read_capped_in(meta_dir, crate::store::META, u64::MAX),
@@ -2955,7 +2955,7 @@ impl VoiceGate {
     /// The hold `capture` shows; `None` lets the key go. Pure.
     #[must_use]
     pub fn held_by(self, capture: Option<&str>) -> Option<Dictation> {
-        let tool = self.tool?;
+        let tool = self.tool.filter(|kind| kind.dictates())?;
         let read = |frame: &str| crate::harness_state::dictation(&printed_rows(frame), tool);
         match capture.map(read) {
             Some(state) if state.active() => Some(state),
@@ -2964,10 +2964,25 @@ impl VoiceGate {
         }
     }
 
+    fn enter_frame(self, server: &ServerId, pane: &str) -> Option<String> {
+        (self.tool.is_some_and(ToolKind::dictates) || prompt_row(self.tool))
+            .then(|| transport::capture_screen(server, pane, Styling::Escapes))
+            .flatten()
+    }
+
+    /// Launch checks for prompts and dictation on one frame.
+    #[must_use]
+    pub(crate) fn enter_hold(self, frame: Option<&str>) -> Option<String> {
+        prompt_at_enter(self.tool, frame).or_else(|| {
+            self.held_by(frame)
+                .map(|voice| DeferHeld::of_voice(voice).halves().to_owned())
+        })
+    }
+
     /// [`Self::held_by`] over a fresh capture of `pane`.
     #[must_use]
     pub fn holds(self, server: &ServerId, pane: &str) -> Option<Dictation> {
-        self.tool?;
+        self.tool.filter(|kind| kind.dictates())?;
         self.held_by(transport::capture_screen(server, pane, Styling::Escapes).as_deref())
     }
 }
@@ -3248,7 +3263,9 @@ fn single_frame_prompt(tool: Option<ToolKind>, frame: Option<&str>) -> PromptRea
     })
 }
 
-fn prompt_at_enter(tool: Option<ToolKind>, frame: Option<&str>) -> Option<String> {
+/// Why this frame forbids Enter for the recorded tool.
+#[must_use]
+pub(crate) fn prompt_at_enter(tool: Option<ToolKind>, frame: Option<&str>) -> Option<String> {
     match single_frame_prompt(tool, frame) {
         PromptRead::Drawn(prompt) => Some(prompt_clause(&prompt)),
         PromptRead::CodexServiceWait => Some(CODEX_SERVICE_WAIT_REASON.to_owned()),
@@ -3322,13 +3339,10 @@ fn press_staged(
         chip: input.chip,
         payload,
     });
-    let mut proved = None;
-    if let Some(proof) = &proof {
-        proved = proof.wait(notice_budget(request.defer).min(PROOF_CAP));
-        if proved.is_none() {
-            return Ok(Err(unproved()));
-        }
-    }
+    let budget = notice_budget(request.defer).min(PROOF_CAP);
+    let Ok(proved) = proof.as_ref().map(|proof| proof.wait(budget)).transpose() else {
+        return Ok(Err(unproved()));
+    };
     let mut reason = EnterHold::Address;
     let may_press = |stage, capture: Option<&str>| {
         if !guard.is_none_or(|guard| guard.check_at(stage, err).unwrap_or(false)) {
@@ -3336,17 +3350,14 @@ fn press_staged(
         }
         let mut voiced = gate.held_by(capture);
         let mut lost = None;
-        // Use the newest proof, voice or verification frame. Only a first
-        // Enter without any of those needs its own read.
+        // The newest payload proof is also the prompt frame. Otherwise
+        // use the first frame or the read that asked for a retry.
         let fresh;
         let frame = if voiced.is_none()
             && let Some((proof, proved)) = proof.as_ref().zip(proved.as_ref())
         {
             (fresh, lost) = proof.lost(proved);
             voiced = gate.held_by(fresh.as_deref());
-            fresh.as_deref()
-        } else if stage == Stage::Pasted && gate == VoiceGate::OPEN && prompt_row(tool) {
-            fresh = transport::capture_screen(server, pane, Styling::Escapes);
             fresh.as_deref()
         } else {
             capture
@@ -3367,7 +3378,13 @@ fn press_staged(
         };
         false
     };
-    let stage = match submit_staged_with(server, pane, (model, gate), policy, may_press) {
+    // A proof supplies the first frame. Keep the existing voice read on Claude.
+    let first = if proof.is_some() && !tool.is_some_and(ToolKind::dictates) {
+        VoiceGate::OPEN
+    } else {
+        gate
+    };
+    let stage = match submit_staged_with(server, pane, (model, first), policy, may_press) {
         // A submit read empty counts as verified only once its guard lets it
         // stand: a queued ask's guard re-proves the seat after the Enter.
         Ok(SubmitState::Submitted) => {
@@ -3532,30 +3549,10 @@ fn settle_for(model: InputModel) -> Duration {
 /// resumed at once, one Enter took and the other left its turn sitting in the
 /// box. Every first-message delivery presses through here so the retry and the
 /// verdict have ONE owner.
-#[must_use]
-pub fn submit_staged(server: &ServerId, pane: &str, model: InputModel) -> SubmitState {
-    submit_staged_gated(server, pane, model, VoiceGate::OPEN)
-}
-
-/// [`submit_staged`] with `gate`'s fresh read before every Enter: a hold ends
-/// the submit as [`SubmitState::StillStaged`], with no Enter sent.
-#[must_use]
-pub fn submit_staged_gated(
-    server: &ServerId,
-    pane: &str,
-    model: InputModel,
-    gate: VoiceGate,
-) -> SubmitState {
-    submit_staged_with(server, pane, (model, gate), Policy::DIRECT, |_, capture| {
-        gate.held_by(capture).is_none()
-    })
-    .unwrap_or(SubmitState::StillStaged)
-}
-
-/// [`submit_staged`] asking `may_press` before EVERY Enter; `Err` names the stage refused.
 ///
+/// Ask `may_press` before EVERY Enter. `Err` names the stage refused.
 /// `may_press` also gets the newest capture of the pane: a fresh one taken for
-/// the first Enter when `gate` reads Claude, then each verification read's
+/// the first Enter for voice or prompt checks, then each verification read's
 /// own, so the recording gate costs one capture per submit.
 ///
 /// A refused FIRST Enter ends the submit as [`SubmitState::StillStaged`]: with
@@ -3570,9 +3567,7 @@ pub(crate) fn submit_staged_with(
     mut may_press: impl FnMut(Stage, Option<&str>) -> bool,
 ) -> Result<SubmitState, Stage> {
     std::thread::sleep(settle_for(model));
-    let first = (gate != VoiceGate::OPEN)
-        .then(|| transport::capture_screen(server, pane, Styling::Escapes))
-        .flatten();
+    let first = gate.enter_frame(server, pane);
     if !may_press(Stage::Pasted, first.as_deref()) {
         return Err(Stage::Pasted);
     }
@@ -3689,7 +3684,9 @@ pub enum Leg {
 pub enum Outcome {
     /// Nothing was pasted, for the named leg.
     Skipped(Leg),
-    /// The bytes were pasted and Enter was sent: the RAW submit verdict.
+    /// The paste landed but a prompt check withheld an Enter.
+    Held,
+    /// A submit verdict after the paste, including a dictation hold.
     Sent(SubmitState),
 }
 
@@ -3935,7 +3932,10 @@ fn under_lock(
             return Ok(Outcome::Skipped(Leg::PasteFailed));
         }
     }
-    submit_bounded(request.server, request.pane, (request.model, gate)).map(Outcome::Sent)
+    submit_bounded(request.server, request.pane, (request.model, gate)).map(|pressed| {
+        let sent = pressed.map(Outcome::Sent);
+        sent.unwrap_or(Outcome::Held)
+    })
 }
 
 /// The under-lock liveness verdict, PURE: only a NAMED pid with a non-shell
@@ -3953,17 +3953,16 @@ fn observed_alive(server: &ServerId, pane: &str) -> bool {
 }
 
 /// Press Enter, then observe whether the paste left the input box —
-/// [`submit_staged`]'s logic with `send_key`'s refusal propagated as the
+/// [`submit_staged_with`]'s logic with `send_key`'s refusal propagated as the
 /// KNOWN failure [`EnterFailed`] instead of swallowed.
 ///
 /// The sleep budget is one settle (at most 300 ms) plus up to three 300 ms
 /// verification reads — ≤ 1.2 s. Wall time past that is tmux responsiveness,
 /// unbounded by ae like every lifecycle-lock holder.
 ///
-/// `gate` reads a Claude pane once more before the first Enter, and reads each
-/// verification capture before a retry Enter: a hold ends the submit as
-/// [`SubmitState::StillStaged`] with no further Enter. Then, right before
-/// EVERY Enter, one probe must show a live agent ([`observed_alive`]).
+/// A prompt hold on any Enter returns `Ok(None)`. A dialog can look like a
+/// staged draft or an empty box, so the caller must never settle that paste as
+/// dispatched. Immediately before every key ae probes for a live agent.
 ///
 /// # Errors
 /// Returns `Err(EnterFailed)` when `send_key` refuses any Enter, or a probe
@@ -3972,10 +3971,14 @@ pub fn submit_bounded(
     server: &ServerId,
     pane: &str,
     (model, gate): (InputModel, VoiceGate),
-) -> Result<SubmitState, EnterFailed> {
+) -> Result<Option<SubmitState>, EnterFailed> {
     std::thread::sleep(settle_for(model));
-    if gate.holds(server, pane).is_some() {
-        return Ok(SubmitState::StillStaged);
+    let first = gate.enter_frame(server, pane);
+    if prompt_at_enter(gate.tool, first.as_deref()).is_some() {
+        return Ok(None);
+    }
+    if gate.held_by(first.as_deref()).is_some() {
+        return Ok(Some(SubmitState::StillStaged));
     }
     if !observed_alive(server, pane) || !transport::send_key(server, pane, Key::Enter) {
         return Err(EnterFailed);
@@ -3984,10 +3987,13 @@ pub fn submit_bounded(
         std::thread::sleep(VERIFY_POLL);
         let (state, capture) = staged_read(server, pane, model);
         match verified(state, retry) {
-            Verified::Done(state) => return Ok(state),
+            Verified::Done(state) => return Ok(Some(state)),
             Verified::ReadAgain => {}
+            Verified::PressAgain if prompt_at_enter(gate.tool, capture.as_deref()).is_some() => {
+                return Ok(None);
+            }
             Verified::PressAgain if gate.held_by(capture.as_deref()).is_some() => {
-                return Ok(SubmitState::StillStaged);
+                return Ok(Some(SubmitState::StillStaged));
             }
             Verified::PressAgain => {
                 if !observed_alive(server, pane) || !transport::send_key(server, pane, Key::Enter) {
@@ -3996,7 +4002,7 @@ pub fn submit_bounded(
             }
         }
     }
-    Ok(SubmitState::StillStaged)
+    Ok(Some(SubmitState::StillStaged))
 }
 
 /// Positive proof an unmodelled pane has DRAWN something and STOPPED CHANGING.
@@ -4137,27 +4143,23 @@ impl Proof<'_> {
 
     /// Wait for the payload to be drawn, polling until `budget` as
     /// [`prove_notice`] does and typing nothing: an empty or unreadable box
-    /// keeps the wait going, and other text that stops changing ends it.
-    fn wait(&self, budget: Duration) -> Option<payload::Shown> {
+    /// keeps the wait going, and other text that stops changing ends it. Return
+    /// the last frame on failure so recovery can check for a prompt.
+    fn wait(&self, budget: Duration) -> Result<payload::Shown, Option<String>> {
         let started = Instant::now();
         let mut stable: Option<String> = None;
         loop {
             std::thread::sleep(NOTICE_POLL);
             let (capture, shown) = self.read();
-            if shown.is_some() {
-                return shown;
+            if let Some(shown) = shown {
+                return Ok(shown);
             }
-            if staged_verdict(capture.as_deref(), self.model) == SubmitState::StillStaged {
-                if stable.is_some() && stable == capture {
-                    return None;
-                }
-                stable = capture;
-            } else {
-                stable = None;
+            let occupied =
+                staged_verdict(capture.as_deref(), self.model) == SubmitState::StillStaged;
+            if started.elapsed() >= budget || (occupied && stable.is_some() && stable == capture) {
+                return Err(capture);
             }
-            if started.elapsed() >= budget {
-                return None;
-            }
+            stable = if occupied { capture } else { None };
         }
     }
 
@@ -4192,7 +4194,7 @@ fn unproved_line(
 /// What the recovery of one staged payload did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Recovery {
-    /// The pane cannot take a key now, or a turn runs: no key, ask again.
+    /// A prompt, voice or activity can hold the key. Ask again next cycle.
     Held,
     /// The composer does not show exactly the payload, or the seat moved: no
     /// key, and no later read makes it ae's to submit.
@@ -4251,8 +4253,12 @@ pub(crate) fn recover_staged(
         chip: PasteChip::None,
         payload,
     };
-    let Some(shown) = proof.wait(NOTICE_FLOOR) else {
-        return Ok(Recovery::Lost);
+    let shown = match proof.wait(NOTICE_FLOOR) {
+        Ok(shown) => shown,
+        Err(frame) if prompt_at_enter(tool, frame.as_deref()).is_some() => {
+            return Ok(Recovery::Held);
+        }
+        Err(_) => return Ok(Recovery::Lost),
     };
     let gate = VoiceGate::of(&dir, request.pane_slot, tool);
     // A person's input is asked for before the frame, so that nothing but the
@@ -4290,9 +4296,10 @@ pub(crate) fn recover_staged(
     )))
 }
 
-/// Whether a dictation or running turn `frame` shows holds the recovery's key.
+/// Whether a prompt, dictation or running turn `frame` shows holds the recovery's key.
 fn recovery_held(tool: Option<ToolKind>, gate: VoiceGate, frame: Option<&str>) -> bool {
-    gate.held_by(frame).is_some()
+    prompt_at_enter(tool, frame).is_some()
+        || gate.held_by(frame).is_some()
         || tool.zip(frame).is_none_or(|(tool, frame)| {
             crate::harness_state::classify(&printed_rows(frame), tool).is_busy()
         })

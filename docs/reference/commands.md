@@ -4455,7 +4455,9 @@ skipped `initiating seat` before its checkpoint, because it cannot answer while
 its tool waits on the run: run the verb from a shell outside every seat.
 
 `dispatched` means attempted: the command was pasted and Enter was sent; it is
-never proof of submission. `not dispatched (staged text)` means the seat's drawn
+never proof of submission. If a question or an unreadable screen stops the first Enter or a retry,
+ae reports `not dispatched (Enter withheld at the prompt check)` and names the pane to inspect.
+`not dispatched (staged text)` means the seat's drawn
 composer still held exactly that command when re-read 2 s after Enter — clear it
 before any send. A box holding anything else then reads `dispatched`, its record
 marked `unconfirmed-input`. Any destructive

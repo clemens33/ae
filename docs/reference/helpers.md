@@ -219,6 +219,8 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
    Before each Enter, including a retry or a chip submission, ae checks the current screen for questions only a person can answer.
    For tools with known questions, ae withholds Enter if it recognizes one or cannot read the screen.
    Tools without measured questions, such as OpenCode, skip this check.
+   ae also checks before each compact submission, spawn brief retry, pasted first turn and continuation recovery.
+   If a question hides a continuation before ae records the attempt, the watchdog checks again on a later cycle.
    If ae withholds Enter after the paste or cannot confirm submission, it keeps the body and reports the path.
    `ae: send to <target> UNCONFIRMED — submit not verified; body preserved at <path>.` Look at the pane first. Check the input box and the pane history. Re-send only if the text is not there.
 4. **No durable outbox.** `ask`, `review`, `reply`, `interrupt` and `relay` share these delivery checks.

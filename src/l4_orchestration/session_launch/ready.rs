@@ -331,23 +331,27 @@ fn turn_under_lock(
             "submit UNCONFIRMED ({failure:?}) — it may be staged unsent"
         )),
     })?;
-    let mut held = false;
+    let mut held = None;
     let result = deliver::submit_staged_with(
         server,
         pane,
         (tool.input_model(), gate),
         deliver::Policy::DIRECT,
         |_, frame| {
-            held = gate.held_by(frame).is_some();
-            !held && current()
+            held = gate.enter_hold(frame);
+            held.is_none() && current()
         },
     );
-    match result {
-        Err(stage) if !held || !current() => Err(stopped(stage)),
-        Ok(_) if !current() => Err(stopped(Stage::Entered)),
-        Ok(SubmitState::Submitted) => Ok(TurnOutcome::Submitted),
-        Ok(SubmitState::Unknown(_)) => Ok(TurnOutcome::Unconfirmed),
-        Ok(SubmitState::StillStaged) | Err(_) => Err(failed(
+    match (result, held) {
+        (Err(stage), Some(why)) if current() => Err(failed(format!(
+            "submit UNCONFIRMED — {why}. {}",
+            stage.clause()
+        ))),
+        (Err(stage), _) => Err(stopped(stage)),
+        (Ok(_), _) if !current() => Err(stopped(Stage::Entered)),
+        (Ok(SubmitState::Submitted), _) => Ok(TurnOutcome::Submitted),
+        (Ok(SubmitState::Unknown(_)), _) => Ok(TurnOutcome::Unconfirmed),
+        (Ok(SubmitState::StillStaged), _) => Err(failed(
             "submit UNCONFIRMED — the turn is staged unsent in the input box".to_owned(),
         )),
     }

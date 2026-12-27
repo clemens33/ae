@@ -2249,22 +2249,23 @@ fn linger_enter(
     let gate = deliver::VoiceGate::of(dir, slot, Some(kind));
     let head: String = brief.chars().take(LINGER_PREFIX).collect();
     let screen = transport::capture_pane(&facts.server, pane);
-    match screen.map(|screen| linger(&screen, &head, gate)) {
-        Some(Linger::Enter) => {
-            let liveness = deliver::observe_pane_liveness(&facts.server, dir, pane, slot);
-            if let Some(refusal) = late_refusal(liveness, deliver::Stage::Entered, body_file) {
-                return Ok(Some(refusal));
-            }
-            let _ = transport::send_key(&facts.server, pane, crate::tmux::Key::Enter);
+    let decision = screen.as_deref().map(|frame| linger(frame, &head, gate));
+    let hold = match decision {
+        Some(Linger::Leave) => return Ok(None),
+        Some(Linger::Held(voice)) => Some(deliver::DeferHeld::of_voice(voice).halves().to_owned()),
+        Some(Linger::Enter) | None => deliver::prompt_at_enter(Some(kind), screen.as_deref()),
+    };
+    if let Some(why) = hold {
+        writeln!(
+            err,
+            "ae: brief linger Enter HELD for pane {pane} — {why}; no Enter was sent, so the brief is unconfirmed. Body preserved at {body_file}"
+        )?;
+    } else if screen.is_some() {
+        let liveness = deliver::observe_pane_liveness(&facts.server, dir, pane, slot);
+        if let Some(refusal) = late_refusal(liveness, deliver::Stage::Entered, body_file) {
+            return Ok(Some(refusal));
         }
-        Some(Linger::Held(voice)) => {
-            let why = deliver::DeferHeld::of_voice(voice).halves();
-            writeln!(
-                err,
-                "ae: brief linger Enter HELD for pane {pane} — {why}; no Enter was sent, so the brief may be staged unsent. Body preserved at {body_file}"
-            )?;
-        }
-        Some(Linger::Leave) | None => {}
+        let _ = transport::send_key(&facts.server, pane, crate::tmux::Key::Enter);
     }
     Ok(None)
 }

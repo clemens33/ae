@@ -17,6 +17,7 @@ pub const DISPATCHED: &str = "dispatched";
 pub const SKIPPED: &str = "skipped";
 pub const NOT_DISPATCHED: &str = "not dispatched";
 pub const STAGED_TEXT: &str = "staged text";
+pub const PROMPT_HOLD: &str = "Enter withheld at the prompt check";
 pub const ENTER_FAILED: &str = "enter failed";
 pub const SPAWNED: &str = "spawned";
 pub const UNSUPPORTED: &str = "unsupported";
@@ -162,6 +163,13 @@ impl Outcome {
                 pane: Some(pane),
             } if reason == STAGED_TEXT => Some(format!(
                 "clear the composer of {} before any send",
+                cell(pane)
+            )),
+            Self::NotDispatched {
+                reason,
+                pane: Some(pane),
+            } if reason == PROMPT_HOLD => Some(format!(
+                "Look at the pane first ({}), answer any question there, then submit or clear any remaining /compact text before another send, and request compaction again only if the text is gone and the turn never started.",
                 cell(pane)
             )),
             Self::Skipped { reason } if reason == INITIATING_SEAT => {

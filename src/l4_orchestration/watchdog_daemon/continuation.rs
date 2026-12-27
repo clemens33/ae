@@ -490,7 +490,7 @@ impl Cycle<'_> {
             on,
             &unknown_reference(owed),
             &format!(
-                "{} (pane {}) may have received its automatic reseat continuation. Check the pane before sending another turn: press Enter there to send what its composer holds, or clear it (Ctrl-U).",
+                "{} (pane {}) may have received its automatic reseat continuation. Check the pane first. Resolve any question before you submit or clear the draft.",
                 on.agent, on.pane
             ),
             err,
