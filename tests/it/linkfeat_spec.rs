@@ -5,9 +5,11 @@
 //! pin lives beside `status_bindings_argv`. Here the checkout binary's launch
 //! is what adds the row: exact complete-line equality, so a pretend row and
 //! `xterm-ghostty:RGB:hyperlinks` do not count as present. A second launch
-//! does not add another. `ae doctor` names a missing row and goes quiet once
-//! the launch has added it. `theme = off` is in the config because the assert
-//! is input capability, not look.
+//! does not add another. `ae doctor` warns about a missing row and says that a
+//! server has it once the launch has added it. Both reports tell a client that
+//! was attached before to detach and reattach: tmux grants a feature at attach,
+//! and doctor reads the server, never a client or a terminal. `theme = off` is
+//! in the config because the assert is input capability, not look.
 
 #![allow(
     clippy::disallowed_methods,
@@ -21,6 +23,11 @@ use super::phase2::run_tmux;
 
 const ENTRY: &str = "xterm-ghostty:hyperlinks";
 const MISSING: &str = "terminal-features missing xterm-ghostty:hyperlinks";
+const REASSERT: &str = "reassert with 'ae <session>' or 'ae upgrade'";
+const DECOYS: [&str; 2] = [
+    "pretend-xterm-ghostty:hyperlinks",
+    "xterm-ghostty:RGB:hyperlinks",
+];
 const SESSION: &str = "lfonce";
 
 const CONFIG: &str = "[profiles]\nidle = \"sleep 600\"\n\n[roster]\nlead = idle\n\n\
@@ -240,4 +247,214 @@ fn the_docs_name_ghostty_hyperlinks_on_ae_servers_only() {
             "{rel}"
         );
     }
+}
+
+/// A server whose launch added the entry beside both decoys.
+fn launched(tag: &str) -> Rig {
+    let rig = Rig::new(tag);
+    rig.start();
+    for decoy in DECOYS {
+        rig.seed(decoy);
+    }
+    let out = rig.launch();
+    assert_eq!(out.0, Some(0), "launch: {out:?}");
+    assert_eq!(exact_count(&rig.values()), 1, "the launch adds the entry");
+    rig
+}
+
+/// The same server without the entry, its keys still bound: a sourced config
+/// line that assigns the option replaces the whole list.
+fn without_entry(tag: &str) -> Rig {
+    let rig = launched(tag);
+    let (ok, out) = rig.tmux(&["set-option", "-s", "terminal-features", DECOYS[0]]);
+    assert!(ok, "replace the list: {out}");
+    rig.seed(DECOYS[1]);
+    assert_eq!(exact_count(&rig.values()), 0, "the entry is gone");
+    rig
+}
+
+/// The report lines that name the exact entry as a word of its own, so neither
+/// decoy counts.
+fn naming_entry(report: &str) -> Vec<&str> {
+    let splits = |ch: char| !(ch.is_ascii_alphanumeric() || "-:@*".contains(ch));
+    report
+        .lines()
+        .filter(|line| {
+            line.split(splits)
+                .any(|word| word.trim_matches(':') == ENTRY)
+        })
+        .collect()
+}
+
+/// The report lines that tell a reader to detach and reattach.
+fn telling_to_reattach(report: &str) -> Vec<&str> {
+    report
+        .lines()
+        .filter(|line| {
+            let line = line.to_lowercase();
+            line.contains("detach") && line.contains("reattach")
+        })
+        .collect()
+}
+
+/// The setting is visible: an OK line names the server and its exact entry as
+/// present. It may be the bindings row or a row of its own.
+#[test]
+fn doctor_names_the_entry_as_present_on_the_server_that_has_it() {
+    let rig = launched("has");
+    let sock = rig.sock.display().to_string();
+    let (code, report, err) = rig.doctor();
+    assert!(
+        report.contains("bound to this ae"),
+        "the server reads intact ({code:?}): {report}\n{err}"
+    );
+    assert!(
+        naming_entry(&report).iter().any(|line| {
+            line.starts_with("OK") && line.contains(&sock) && line.contains("present")
+        }),
+        "no OK line names {ENTRY} as present on {sock}: {report}"
+    );
+}
+
+/// A launch or an upgrade adds the entry itself, so the next report is already
+/// good. A client attached before still has one step to take.
+#[test]
+fn doctor_tells_an_earlier_client_to_reattach_when_the_entry_is_present() {
+    let rig = launched("hint");
+    let (code, report, err) = rig.doctor();
+    let told = telling_to_reattach(&report);
+    assert!(
+        !told.is_empty(),
+        "no detach and reattach ({code:?}): {report}\n{err}"
+    );
+    assert!(
+        told.iter().all(|line| line.starts_with("OK")),
+        "an intact server earns no warning: {told:?}"
+    );
+}
+
+/// Before the first launch the keys and the entry are missing together.
+#[test]
+fn doctor_tells_an_earlier_client_to_reattach_before_the_first_launch() {
+    let rig = Rig::new("fresh");
+    rig.start();
+    let (code, report, err) = rig.doctor();
+    assert!(report.contains(MISSING), "({code:?}): {report}\n{err}");
+    assert!(
+        !telling_to_reattach(&report).is_empty(),
+        "the repair omits detach and reattach: {report}"
+    );
+}
+
+/// With every key bound, the entry alone is reason enough for the step.
+#[test]
+fn doctor_tells_an_earlier_client_to_reattach_when_only_the_entry_is_missing() {
+    let rig = without_entry("only");
+    let (code, report, err) = rig.doctor();
+    assert!(report.contains(MISSING), "({code:?}): {report}\n{err}");
+    assert!(
+        !telling_to_reattach(&report).is_empty(),
+        "the repair omits detach and reattach: {report}"
+    );
+}
+
+/// Kept: a missing entry alone is a warning with the reassert words. It is no
+/// failure and no OK line, and doctor repairs nothing.
+#[test]
+fn a_missing_entry_alone_stays_a_warning_that_doctor_does_not_repair() {
+    let rig = without_entry("warn");
+    let sock = rig.sock.display().to_string();
+    let before = rig.values();
+    let (code, report, err) = rig.doctor();
+    assert_eq!(code, Some(0), "never a failure: {report}\n{err}");
+    assert!(
+        report.lines().any(|line| {
+            line.starts_with("WARN") && line.contains(&sock) && line.contains(MISSING)
+        }),
+        "no warning names the missing entry on {sock}: {report}"
+    );
+    assert!(report.contains(REASSERT), "{report}");
+    assert!(
+        !report.contains("missing root "),
+        "a key broke too: {report}"
+    );
+    assert!(
+        !naming_entry(&report)
+            .iter()
+            .any(|line| line.starts_with("OK")),
+        "an OK line names an entry the server lacks: {report}"
+    );
+    assert_eq!(rig.values(), before, "doctor changed the server");
+}
+
+/// Kept: a broken key is not a missing entry.
+#[test]
+fn a_broken_key_is_never_reported_as_a_missing_entry() {
+    let rig = launched("key");
+    let (ok, out) = rig.tmux(&["unbind-key", "-T", "root", "MouseDown1Status"]);
+    assert!(ok, "the breakage: {out}");
+    let (code, report, err) = rig.doctor();
+    assert!(
+        report.lines().any(|line| {
+            line.starts_with("WARN") && line.contains("missing root MouseDown1Status")
+        }),
+        "no warning names the key ({code:?}): {report}\n{err}"
+    );
+    assert!(report.contains(REASSERT), "{report}");
+    assert!(!report.contains(MISSING), "the entry is there: {report}");
+}
+
+/// Kept: a server that refuses the read has an unknown entry. This one has it,
+/// and doctor may neither confirm it nor call it missing.
+#[test]
+fn an_entry_doctor_could_not_read_is_neither_present_nor_missing() {
+    let rig = launched("unread");
+    let sock = rig.sock.display().to_string();
+    let refuse = "show-options=nosuchcommand";
+    let (ok, out) = rig.tmux(&["set-option", "-s", "command-alias[100]", refuse]);
+    assert!(ok, "refuse the read: {out}");
+    let (answered, _) = rig.tmux(&["show-options", "-s", "-v", "terminal-features"]);
+    assert!(!answered, "the server still answers the read");
+    let (code, report, err) = rig.doctor();
+    assert!(
+        report.lines().any(|line| {
+            line.starts_with("WARN") && line.contains(&sock) && line.contains("unreadable")
+        }),
+        "no warning says unreadable ({code:?}): {report}\n{err}"
+    );
+    assert!(
+        !naming_entry(&report)
+            .iter()
+            .any(|line| line.starts_with("OK")),
+        "an OK line names an unread entry: {report}"
+    );
+    assert!(!report.contains(MISSING), "unread is not missing: {report}");
+}
+
+/// Kept: without a server the row stays quiet and nothing speaks of the entry
+/// or of a client.
+#[test]
+fn doctor_says_nothing_about_the_entry_without_a_server() {
+    let rig = Rig::new("none");
+    let (code, report, err) = rig.doctor();
+    assert!(
+        report
+            .lines()
+            .any(|line| line.starts_with("OK") && line.contains("nothing to check")),
+        "no quiet row ({code:?}): {report}\n{err}"
+    );
+    assert!(naming_entry(&report).is_empty(), "{report}");
+    assert!(telling_to_reattach(&report).is_empty(), "{report}");
+}
+
+/// A reader searches the page for the words doctor prints.
+#[test]
+fn the_troubleshooting_page_names_the_entry_and_the_reattach() {
+    let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/troubleshooting.md");
+    let text = std::fs::read_to_string(&page).unwrap_or_else(|err| panic!("the page: {err}"));
+    let lacks: Vec<&str> = [ENTRY, "reattach"]
+        .into_iter()
+        .filter(|word| !text.contains(word))
+        .collect();
+    assert!(lacks.is_empty(), "docs/troubleshooting.md lacks {lacks:?}");
 }
