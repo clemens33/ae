@@ -71,6 +71,7 @@ impl Bridge {
     /// Dispatch one row's post and return its nonce; the worker stays open.
     /// A call lost before the post dispatches nothing and opens an outage that
     /// holds the row, so the pass is repeated behind the proof that closes it.
+    /// A pass without an outage is never repeated.
     fn dispatch(&self) -> (Worker, String) {
         let mut worker = self.open(BASE_TIME);
         // Free control and owner locks, as a stopped bridge leaves them.
@@ -84,7 +85,10 @@ impl Bridge {
         for now in [5, 15, 25, 35].map(|after| BASE_TIME + after) {
             let _ = worker.proof_cycle(now, &self.world, &self.effects);
             let _ = pumps.pass(&mut worker, now, &self.world, &config);
-            if !self.gateway.sent_bodies().is_empty() || !worker.status().unresolved.is_empty() {
+            let status = worker.status();
+            let dispatched =
+                !self.gateway.sent_bodies().is_empty() || !status.unresolved.is_empty();
+            if dispatched || status.reach.is_none() {
                 break;
             }
         }
