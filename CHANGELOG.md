@@ -2,6 +2,50 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.114] - 2026-12-27
+Release proof: hp whole receipt of 55044324734ab54b50c1b451936e38d4f4613f6a
+- Test that a seat goes on after a connection error
+- Tighten the tests of the turn after a connection error
+- Tell the time of a notice from the time of the first sight
+- Test a stall behind work, a titled box and an unreadable screen, and who hears of it
+- Keep the same watchdog past the next try after an unreadable screen
+- Test a try whose turn was seen running, and a new failure after the notice
+- Bind the second notice to its own stall and an idle screen to no proof
+- Continue interrupted turns after a proven API error
+- Require that nobody asks without a sender and an early answer waits for its question
+- Pin the wait of an early answer on a clock and require the reason of a refused question
+- Require that the lost question says no answer can be matched
+- Format the test of the lost question
+- Require a sender for questions and wait for the journal on early answers
+- Add the acceptance tests of the bridge guard
+- Test that an ended tool in an open pane renews no scan stamp
+- Own the scratch roots of the bridge guard tests and list its boot time read
+- Test that the bridge guard never holds the queue and gives fitting advice
+- Share the clean stop and watchdog supervision checks
+- Warn the Telegram owner when the orchestrator falls silent
+- Pass no API retry reference for launch and steering pastes
+- Test that a vendor block the human cleared stays cleared
+- Keep a cleared vendor block from returning on watchdog restart
+- Test that a moved seat blocks its new account on the same refusal
+- Match the latest vendor receipt to the current account after a reseat
+- Test that the cleared block of a moved seat stays free
+- Describe how a restarted watchdog recognizes a cleared refusal
+- Name the row types of the bridge guard tests and return a plain stamp
+- Name the orchestrator in both notices about missing reply records
+- Demand one more read of the agent's life after the last Enter
+- Check the agent before launch input and after the last Enter
+- Test that a refused live orchestrator namesake binds once it is proven
+- Let the open panel bind a live namesake once the fleet proves the orchestrator
+- Name a mark that the muse block frames hold in their scenes
+- Start the panes of the API stall tests with exec inside the window helper
+- Distinguish delivery progress from lost payload proof
+- Fail a test whose edit of a shared fake finds no piece
+- Use the physical session directory from the first start in the live effort tests
+- Demand that an effort notice survives a held pane or leaves a record
+- Bound the wait of the effort notice and compare every byte in the held pane
+- Wait for the pane lock before sending an effort notice
+- Keep the orchestrator role refusal ahead of missing sender advice
+
 ## [v2026.12.113] - 2026-12-27
 Release proof: hp whole receipt of 3397e1d08beabedbfaae118eb9f3f690fa8520ac; repeated 3 times after one failure: macOS ae l4_orchestration::teams_lifecycle::tests::timers_halts_spec::u8_release_halts_clears_send_target_account_without_gateway_calls
 - Test the question after a restart and an order that ends in a line break
