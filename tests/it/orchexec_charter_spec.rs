@@ -3142,6 +3142,156 @@ die "forward real tmux: $!";
         assert!(chatlag_watchdog_chat(rig).is_empty());
     }
 
+    /// enterrest (#224): the recovery leg's capture alone shows a question,
+    /// from its first look for a person on. `before` puts the question in the
+    /// frame's place at once, `after` only once the recovery's row is written,
+    /// and `quoted` draws it as history above the real composer.
+    const RECOVERY_QUESTION: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my $real = $ENV{CHATLAG_REAL_TMUX};
+my $root = $ENV{CHATLAG_JOINED_ROOT};
+my @words = @ARGV;
+shift @words if @words && $words[0] eq '-u';
+if (@words >= 3 && $words[0] eq '-S' && $words[1] eq $ENV{CHATLAG_JOINED_SOCKET}
+    && -e "$root/question-armed" && ($ENV{_AE_EVENT_ACTION} // '') eq 'auto-reseat-recover') {
+    if ($words[2] eq 'list-clients') {
+        open my $seen, '>', "$root/question-viewed" or die "note the look: $!";
+        close $seen or die "close the look: $!";
+    }
+    if ($words[2] eq 'capture-pane' && -e "$root/question-viewed"
+        && grep { $_ eq $ENV{CHATLAG_QUESTION_PANE} } @words) {
+        my $mode = $ENV{CHATLAG_QUESTION_MODE};
+        my $spent = 0;
+        if ($mode eq 'after') {
+            open my $journal, '<', $ENV{CHATLAG_QUESTION_JOURNAL} or die "open journal: $!";
+            $spent = grep /"action":"auto-reseat-recover"/, <$journal>;
+            close $journal or die "close journal: $!";
+        }
+        if ($mode ne 'after' || $spent) {
+            open my $asked, '<', "$root/question-frame" or die "the question: $!";
+            my $frame = do { local $/; <$asked> };
+            close $asked or die "close the question: $!";
+            if ($mode eq 'quoted') {
+                open my $capture, '-|', $real, @ARGV or die "real capture: $!";
+                my $live = do { local $/; <$capture> };
+                close $capture or die "capture failed: $?";
+                $frame = "Quoted historical modal:\n$frame\n$live";
+            }
+            open my $served, '>>', "$root/question-served" or die "note the frame: $!";
+            print $served "$mode\n";
+            close $served or die "close the note: $!";
+            print $frame;
+            exit 0;
+        }
+    }
+}
+exec { $real } $real, @ARGV;
+die "forward real tmux: $!";
+"#;
+
+    /// An unconfirmed claude continuation whose next recovery meets the folder
+    /// trust in `mode`; one watchdog cycle has run against it.
+    fn enterrest_recovery(
+        channel: &str,
+        mode: &str,
+        check: impl FnOnce(&Fixture, &mut Stepper, &str),
+    ) {
+        const QUESTION: &str =
+            include_str!("../fixtures/claude-trust/claude-trust-modal-80x24.txt");
+        assert!(
+            ae::watchdog::human_prompt_class(QUESTION, "claude").is_some(),
+            "setup: the detector names this question"
+        );
+        let fixture = Fixture::new(channel);
+        let rig = &fixture.rig;
+        let journal = rig.tool.dir.join("events.jsonl");
+        let journal = journal.to_str().expect("journal path").to_owned();
+        let start = || {
+            let shell = joined_load_env(rig);
+            fs::write(rig.root.join("joined-load-bin/tmux"), RECOVERY_QUESTION)
+                .expect("replace only the private tmux wrapper");
+            fs::write(rig.root.join("question-frame"), QUESTION).expect("the frozen question");
+            let env = shell
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .chain([
+                    ("AE_SEND_DEFER_SEC", "0"),
+                    ("CHATLAG_QUESTION_PANE", rig.tool.pane.as_str()),
+                    ("CHATLAG_QUESTION_MODE", mode),
+                    ("CHATLAG_QUESTION_JOURNAL", journal.as_str()),
+                ])
+                .collect::<Vec<_>>();
+            fixture.start_with_env(channel, &env)
+        };
+        let (_watchdog, mut steps, body) =
+            chatlag_unconfirmed_continuation_at(&fixture, "claude", "❯\u{a0}", start);
+        let armed = rig.root.join("question-armed");
+        fs::write(&armed, []).expect("the question is up");
+        steps.step();
+        fs::remove_file(&armed).expect("the question is answered");
+        assert!(
+            fs::read_to_string(rig.root.join("question-served"))
+                .expect("setup: the recovery read the question")
+                .starts_with(mode),
+            "setup: {mode}"
+        );
+        check(&fixture, &mut steps, &body);
+    }
+
+    fn recovery_rows(rig: &Rig) -> usize {
+        rig.tool
+            .events()
+            .lines()
+            .filter(|line| line.contains("\"action\":\"auto-reseat-recover\""))
+            .count()
+    }
+
+    /// A question is a hold like a dictation: before the row it spends nothing,
+    /// and the next cycle submits.
+    #[test]
+    fn enterrest_a_question_before_the_recovery_row_only_delays_the_one_enter() {
+        enterrest_recovery("es-rec-before", "before", |fixture, steps, body| {
+            let rig = &fixture.rig;
+            assert!(chatlag_enters(rig).is_empty(), "no Enter into the question");
+            assert_eq!(
+                recovery_rows(rig),
+                0,
+                "a hold before the row spends nothing"
+            );
+            assert!(
+                chatlag_watchdog_chat(rig).is_empty(),
+                "a hold that can end is not the owner's problem yet"
+            );
+            steps.step();
+            assert_eq!(fixture.receipt(), body, "the next cycle submits it");
+            assert_eq!(chatlag_enters(rig), "enter\n");
+            assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        });
+    }
+
+    /// Control: after the row the attempt is spent, and no key goes out.
+    #[test]
+    fn enterrest_a_question_after_the_recovery_row_gets_no_enter() {
+        enterrest_recovery("es-rec-after", "after", |fixture, steps, _| {
+            let rig = &fixture.rig;
+            steps.steps(2);
+            assert!(chatlag_enters(rig).is_empty(), "no Enter into the question");
+            assert!(fixture.receipt().is_empty());
+            assert_eq!(recovery_rows(rig), 1);
+            assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        });
+    }
+
+    /// Control: the same question quoted above the composer stops nothing.
+    #[test]
+    fn enterrest_a_question_quoted_above_the_continuation_still_gets_its_enter() {
+        enterrest_recovery("es-rec-quoted", "quoted", |fixture, _, body| {
+            assert_eq!(fixture.receipt(), body, "submit the existing exact payload");
+            assert_eq!(chatlag_enters(&fixture.rig), "enter\n");
+        });
+    }
+
     #[test]
     fn chatlag_a_joined_overview_left_in_the_composer_is_booked_at_once() {
         const LEFT: &str = "Joined fleet decision waits for its Enter";

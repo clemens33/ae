@@ -19,6 +19,7 @@ use std::fmt::Write as _;
 use super::seat_relaunch::Rig;
 
 mod codexhold_spec;
+mod enterrest_spec;
 mod lastread_spec;
 mod shellmark_spec;
 

@@ -127,6 +127,7 @@ mod effort_record_v2_spec;
 mod effort_resume_spec;
 mod effort_retire_spec;
 mod effort_spec;
+mod enter_shim;
 mod entry;
 mod entry_app_spec;
 mod entry_first_use_spec;
