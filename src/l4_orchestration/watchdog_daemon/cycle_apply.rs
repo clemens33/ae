@@ -530,7 +530,12 @@ impl Cycle<'_> {
                 if crate::session::alert_reason_in(on.events, self.session, on.slot, agent)
                     .is_some()
                 {
-                    let alert = SweepAlert::ClearWedge;
+                    let alert = on
+                        .seen
+                        .sweep
+                        .zip(state.sweep.last_delivered)
+                        .and_then(|(seen, last)| seen.clearance(last))
+                        .unwrap_or(SweepAlert::ClearWedge);
                     self.emit(alert.action(), agent, &alert.summary(), err)?;
                 }
                 Ok(())

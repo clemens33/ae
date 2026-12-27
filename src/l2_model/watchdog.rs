@@ -1241,6 +1241,27 @@ pub fn api_failure(capture: &str, agent_bin: &str) -> Option<(String, bool)> {
     api_tail(capture, agent_bin).map(|(row, tag)| (row, tag.is_some()))
 }
 
+/// Judge the newest message head above the composer. Wrapped error bodies
+/// can reach column zero and Claude can draw a completion timer after them.
+pub(crate) fn failed_turn(buf: &str, bin: &str) -> bool {
+    use crate::harness_state::claude_rows;
+    let (rows, prompt, heads) = match bin {
+        "claude" => (claude_rows(buf), '❯', ['❯', '⏺', '●']),
+        "codex" => (buf.lines().collect(), '›', ['›', '•', '■']),
+        _ => return false,
+    };
+    let mut above = rows.into_iter().rev();
+    if !above.any(|row| row.starts_with(prompt)) {
+        return false;
+    }
+    let head = above.find(|row| row.starts_with(heads));
+    head.is_some_and(|row| {
+        row.starts_with("⏺ API Error:")
+            || row.starts_with("● API Error:")
+            || (row.starts_with('■') && !row.starts_with("■ Conversation interrupted"))
+    })
+}
+
 /// Retain the exact tag for the comparison with the journal reservation.
 fn api_tail(buf: &str, bin: &str) -> Option<(String, Option<String>)> {
     use crate::harness_state::{claude_border, draft_box, empty_composer_row, running_turn};
@@ -4559,9 +4580,9 @@ pub fn is_sweep_target(meta_agent: bool, slot: &str) -> bool {
 /// What the orchestrator's row shows this cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SweepVerdict {
-    /// Every delivered overview has a later `state done` acknowledgement.
+    /// The main acknowledged the latest batch by declaration or idle frame.
     MetaSweeping,
-    /// A delivered overview passed the grace window without `state done`.
+    /// A delivered overview passed the grace window without acknowledgement.
     MetaWedged,
     /// No overview yet, or its acknowledgement is still inside the grace.
     MetaStarting,
@@ -4603,6 +4624,8 @@ pub enum SweepAlert {
     RaiseWedge(WedgeDetail),
     /// A `state done` acknowledgement landed.
     ClearWedge,
+    /// The main returned to idle after a verified submit.
+    ClearTurn,
     /// Sweep prompts stopped landing altogether.
     RaiseUnreachable {
         /// Consecutive undelivered prompts at the moment of escalation.
@@ -4618,7 +4641,7 @@ impl SweepAlert {
     pub const fn action(self) -> &'static str {
         match self {
             Self::RaiseWedge(_) | Self::RaiseUnreachable { .. } => "alert",
-            Self::ClearWedge | Self::ClearUnreachable => "alert-cleared",
+            Self::ClearWedge | Self::ClearTurn | Self::ClearUnreachable => "alert-cleared",
         }
     }
 
@@ -4635,6 +4658,7 @@ impl SweepAlert {
                 "meta-agent not acknowledging overviews — {deliveries} delivered, zero done \
                  events (may be stuck)"
             ),
+            Self::ClearTurn => "meta-agent took a turn after the latest overview".to_owned(),
             Self::ClearWedge => {
                 "meta-agent acknowledging overviews again (done received)".to_owned()
             }
@@ -4656,7 +4680,7 @@ impl SweepAlert {
             Self::RaiseUnreachable { .. } => {
                 Some("(meta-agent) unreachable — sweep nudges undelivered")
             }
-            Self::ClearWedge | Self::ClearUnreachable => None,
+            Self::ClearWedge | Self::ClearTurn | Self::ClearUnreachable => None,
         }
     }
 }
@@ -4672,7 +4696,7 @@ pub enum SweepEffect {
     Alert(SweepAlert),
     /// ONCE per daemon lifetime, on the first acknowledged overview with no
     /// latched wedge: read the DURABLE event log and, if it still shows an
-    /// active alert for this agent, emit [`SweepAlert::ClearWedge`]'s event.
+    /// active alert for this agent, report the observed acknowledgement.
     ReconcileWedge,
 }
 
@@ -4682,13 +4706,11 @@ pub enum SweepEffect {
 pub struct SweepState {
     /// When the cadence was last satisfied.
     pub last_sweep: Option<SystemTime>,
-    /// When the oldest unacknowledged overview landed — the fixed origin of
-    /// the acknowledgement grace until a `done` event clears it.
+    /// The oldest outstanding delivery fixes the deadline for the batch.
     pub outstanding_since: Option<SystemTime>,
-    /// When the latest overview landed — the acknowledgement boundary. A
-    /// `done` event must follow this delivery before it can clear the batch.
+    /// When the latest overview landed, the acknowledgement boundary.
     pub last_delivered: Option<SystemTime>,
-    /// Successful overview deliveries not yet followed by `state done`.
+    /// Successful deliveries in the outstanding batch.
     pub unacknowledged_deliveries: u32,
     /// Consecutive undelivered prompts.
     pub fails: u32,
@@ -4711,6 +4733,8 @@ pub struct SweepObservation {
     pub now: SystemTime,
     /// Newest `state done` event by the orchestrator main, if one exists.
     pub last_done: Option<SystemTime>,
+    /// The delivery whose turn ended, if proved by the checkpoint.
+    pub turn_for: Option<SystemTime>,
     /// When the orchestrator main's current `working` declaration landed.
     pub working_since: Option<SystemTime>,
     /// Whether the newly rendered overview differs from the last one that
@@ -4735,12 +4759,22 @@ pub struct SweepObservation {
 }
 
 impl SweepObservation {
+    /// Prefer the explicit acknowledgement if both signs are present.
+    pub(crate) fn clearance(&self, delivery: SystemTime) -> Option<SweepAlert> {
+        if self.last_done.is_some_and(|done| done >= delivery) {
+            Some(SweepAlert::ClearWedge)
+        } else {
+            (self.turn_for == Some(delivery)).then_some(SweepAlert::ClearTurn)
+        }
+    }
+
     /// Start an observation from the seat's newest `state done` event.
     #[must_use]
     pub const fn new(now: SystemTime, last_done: Option<SystemTime>) -> Self {
         Self {
             now,
             last_done,
+            turn_for: None,
             working_since: None,
             overview_changed: true,
             needs_changed: false,
@@ -4825,11 +4859,8 @@ pub fn sweep_step(
     let mut next = *prior;
     let mut effects = Vec::new();
 
-    // 1. The verdict. The watchdog's own checkpoint proves only that THIS loop
-    //    ran. Seat liveness comes from the `state done` event the charter
-    //    requires after every delivered overview. Repeated deliveries retain
-    //    the oldest outstanding deadline. The grace comparison is
-    //    strict `>`, so an age exactly equal to the window is still starting.
+    // 1. Repeated deliveries retain the oldest deadline. At equality the
+    //    grace window is still open, even on a restart.
     let outstanding_since = match (prior.outstanding_since, seen.persisted_outstanding_since) {
         (Some(memory), Some(persisted)) => Some(memory.min(persisted)),
         (memory, persisted) => memory.or(persisted),
@@ -4844,11 +4875,8 @@ pub fn sweep_step(
         (latest, oldest) => latest.or(oldest),
     };
     next.last_delivered = last_delivered;
-    let acknowledged = outstanding_since.is_some()
-        && last_delivered.is_some_and(|delivery| {
-            seen.last_done
-                .is_some_and(|done| done.duration_since(delivery).is_ok())
-        });
+    let clear = last_delivered.and_then(|delivery| seen.clearance(delivery));
+    let acknowledged = outstanding_since.is_some() && clear.is_some();
     let grace_secs = outstanding_since.map(|at| secs_between(seen.now, at));
     let verdict = match (outstanding_since, acknowledged, grace_secs) {
         (Some(_), true, _) => SweepVerdict::MetaSweeping,
@@ -4867,10 +4895,10 @@ pub fn sweep_step(
     // 2.
     match verdict {
         SweepVerdict::MetaSweeping => {
-            if prior.wedge_alerted {
+            if let Some(alert) = clear.filter(|_| prior.wedge_alerted) {
                 next.wedge_alerted = false;
                 next.reconciled = true;
-                effects.push(SweepEffect::Alert(SweepAlert::ClearWedge));
+                effects.push(SweepEffect::Alert(alert));
             } else if !prior.reconciled {
                 next.reconciled = true;
                 effects.push(SweepEffect::ReconcileWedge);

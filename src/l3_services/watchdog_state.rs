@@ -132,6 +132,8 @@ pub struct State {
     /// Epoch second of the latest successful delivery; minimum spacing
     /// survives watchdog restarts independently of the acknowledgement age.
     pub overview_last_delivered_at: Option<i64>,
+    /// First clean idle cycle after a verified overview submit.
+    pub overview_turn_seen_at: Option<i64>,
     /// Epoch second of the latest claimed desk-stale tick: the desk's half of
     /// the spacing it shares with the overview. It moves no overview field.
     pub desk_tick_last_at: Option<i64>,
@@ -193,6 +195,9 @@ impl State {
         if let Some(at) = self.overview_last_delivered_at {
             fields.push(("overview_last_delivered_at", Value::Num(at)));
         }
+        if let Some(at) = self.overview_turn_seen_at {
+            fields.push(("overview_turn_seen_at", Value::Num(at)));
+        }
         if let Some(hash) = &self.overview_hash {
             fields.push(("overview_hash", Value::str(hash)));
         }
@@ -250,6 +255,7 @@ impl State {
             overview_hash: doc.get_str("overview_hash").map(ToOwned::to_owned),
             overview_delivered_at: num(&doc, "overview_delivered_at"),
             overview_last_delivered_at: num(&doc, "overview_last_delivered_at"),
+            overview_turn_seen_at: num(&doc, "overview_turn_seen_at"),
             desk_tick_last_at: num(&doc, "desk_tick_last_at"),
             pulse_surfaced: doc.get("pulse_surfaced").and_then(pulse_set),
             ..Self::default()
@@ -386,6 +392,13 @@ pub(crate) fn record_overview_delivery(
     .map(|_| ())
 }
 
+fn locked_state(dir: &Path) -> std::io::Result<(std::fs::File, PathBuf, State)> {
+    let path = dir.join(STATE_NAME);
+    let lock = crate::store::lock(&crate::store::lock_path(&path), crate::store::LOCK_WAIT)?;
+    let state = read(&path).unwrap_or_default();
+    Ok((lock, path, state))
+}
+
 /// One locked read-decide-write over the heartbeat document. This keeps the
 /// watchdog and `_monitor` from losing each other's optional fields.
 fn update_overview_state(
@@ -393,12 +406,7 @@ fn update_overview_state(
     now: i64,
     delivery: Option<(&str, i64, i64)>,
 ) -> std::io::Result<OverviewCheckpoint> {
-    let state_path = dir.join(STATE_NAME);
-    let _lock = crate::store::lock(
-        &dir.join(format!("{STATE_NAME}.lock")),
-        crate::store::LOCK_WAIT,
-    )?;
-    let mut state = read(&state_path).unwrap_or_default();
+    let (_lock, state_path, mut state) = locked_state(dir)?;
     let checkpoint = OverviewCheckpoint {
         hash: state.overview_hash.clone(),
         outstanding_since: state.overview_delivered_at,
@@ -409,9 +417,24 @@ fn update_overview_state(
         state.overview_hash = Some(hash.to_owned());
         state.overview_delivered_at = Some(outstanding_since);
         state.overview_last_delivered_at = Some(delivered_at);
+        state.overview_turn_seen_at = None;
     }
     publish(&state_path, &state.render())?;
     Ok(checkpoint)
+}
+
+/// Remember the first qualifying frame only while this delivery still owns the file.
+pub(crate) fn overview_turn(dir: &Path, last: i64, now: i64, idle: bool) -> Option<i64> {
+    let (_lock, path, mut state) = locked_state(dir).ok()?;
+    if state.overview_last_delivered_at != Some(last) || last < 0 || last >= now {
+        return None;
+    }
+    let stored = matches!(state.overview_turn_seen_at, Some(at) if last < at && at <= now);
+    if idle && !stored {
+        state.overview_turn_seen_at = Some(now);
+        publish(&path, &state.render()).ok()?;
+    }
+    (idle || stored).then_some(last)
 }
 
 /// The desk tick's half of the checkpoint as stored now; empty when the
@@ -484,12 +507,7 @@ fn swap_desk_tick(
     spacing: Spacing,
     desk: &DeskTick,
 ) -> std::io::Result<bool> {
-    let state_path = dir.join(STATE_NAME);
-    let _lock = crate::store::lock(
-        &dir.join(format!("{STATE_NAME}.lock")),
-        crate::store::LOCK_WAIT,
-    )?;
-    let mut state = read(&state_path).unwrap_or_default();
+    let (_lock, state_path, mut state) = locked_state(dir)?;
     let moved = match spacing {
         Spacing::Unmoved(last) => state.overview_last_delivered_at != last,
         Spacing::Any => false,
@@ -543,12 +561,7 @@ fn swap_pulse(
     spacing: Spacing,
     next: Option<&BTreeSet<String>>,
 ) -> std::io::Result<bool> {
-    let state_path = dir.join(STATE_NAME);
-    let _lock = crate::store::lock(
-        &dir.join(format!("{STATE_NAME}.lock")),
-        crate::store::LOCK_WAIT,
-    )?;
-    let mut state = read(&state_path).unwrap_or_default();
+    let (_lock, state_path, mut state) = locked_state(dir)?;
     let moved = match spacing {
         Spacing::Unmoved(last) => state.overview_last_delivered_at != last,
         Spacing::Any => false,

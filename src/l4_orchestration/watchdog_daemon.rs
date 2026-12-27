@@ -3109,8 +3109,8 @@ impl Cycle<'_> {
             live.push(agent.to_owned());
             let slot = pane.slot.clone().unwrap_or_default();
             let agent_bin = self.agent_bin(&slot);
-            let tool =
-                crate::tool::ToolKind::from_binary_name(agent_bin.as_deref().unwrap_or_default());
+            let bin = agent_bin.as_deref().unwrap_or_default();
+            let tool = crate::tool::ToolKind::from_binary_name(bin);
 
             // ONE sample a cycle: the capture every reading below takes, and
             // the release proof for those bytes (`autotrust::seat_sample`); a
@@ -3144,7 +3144,7 @@ impl Cycle<'_> {
             let pins = self.seat_pin(&slot, tool);
             let pin = pins.model.clone();
             self.note_model(&capture, tool, &slot, &pins);
-            let throttle = throttle_class(&capture, agent_bin.as_deref().unwrap_or_default());
+            let throttle = throttle_class(&capture, bin);
             let throttle_quota = self.throttle_quota(&carry.quota, &slot, now, throttle.is_some());
             let own_room = self.own_room(&carry.quota, &slot, pin.as_deref(), now);
             let mut resume = self.start_read(
@@ -3162,7 +3162,7 @@ impl Cycle<'_> {
                 resume.quiet = crate::autoreseat::quiet_pair(
                     before.map(|(_, frame)| frame.as_str()),
                     Some(&capture),
-                    agent_bin.as_deref().unwrap_or_default(),
+                    bin,
                 );
                 carry.start_frames.push((seat, capture.clone()));
             }
@@ -3341,10 +3341,7 @@ impl Cycle<'_> {
                 identity,
                 is_dead: classify_dead(&pane.current_command, descendancy),
                 throttle,
-                limit_notice: crate::watchdog::limit_notice(
-                    &capture,
-                    agent_bin.as_deref().unwrap_or_default(),
-                ),
+                limit_notice: crate::watchdog::limit_notice(&capture, bin),
                 limit_reset,
                 limit_woke_journal: limit_wake_in(&events, (self.session, &slot, agent), false),
                 limit_probed: None,
@@ -3352,10 +3349,7 @@ impl Cycle<'_> {
                 limit_menu: false,
                 auto_continue: armed_reading(capture_ok, &capture, tool),
                 capture_ok,
-                human_prompt: crate::watchdog::human_prompt_class(
-                    &capture,
-                    agent_bin.as_deref().unwrap_or_default(),
-                ),
+                human_prompt: crate::watchdog::human_prompt_class(&capture, bin),
                 throttle_quota,
                 quiet,
                 ended_wait: resolved.ended,
@@ -3430,19 +3424,28 @@ impl Cycle<'_> {
             };
             // The quoted row can sit above a live menu on the same frame.
             let drawn = capture_ok && throttle == Some(Throttle::LimitReached);
-            seen.limit_menu = drawn
-                && crate::watchdog::menu_notice(&capture, agent_bin.as_deref().unwrap_or_default())
-                    .is_some();
+            seen.limit_menu = drawn && crate::watchdog::menu_notice(&capture, bin).is_some();
+            if let Some(sweep) = &mut seen.sweep
+                && let Some(last) = overview.as_ref().and_then(|it| it.verified(&events))
+            {
+                let idle = capture_ok
+                    && capture_strict
+                    && !seen.is_dead
+                    && !seen.harness.human_draft
+                    && seen.harness.frame == HarnessState::Idle
+                    && !drawn
+                    && !crate::watchdog::failed_turn(&capture, bin);
+                sweep.turn_for =
+                    crate::watchdog_state::overview_turn(self.meta_dir, last, now, idle)
+                        .and_then(system_time_from_epoch);
+            }
             let mut answered = false;
             if drawn {
                 if seen.sweep.is_some() && self.knobs.sweep.enabled() {
                     let seat = (self.session, slot.as_str(), agent);
                     seen.limit_probed = limit_probe_in(&events, seat);
                     answered = quota_carry::probe_history(&events, seat, carried, &mut seen)
-                        && crate::watchdog::limit_after_probe(
-                            &capture,
-                            agent_bin.as_deref().unwrap_or_default(),
-                        );
+                        && crate::watchdog::limit_after_probe(&capture, bin);
                 }
                 let confirmed = seen.limit_menu || answered;
                 self.clear_moved_limit(carried, &seen, confirmed, &events, &slot, agent);
@@ -3462,7 +3465,7 @@ impl Cycle<'_> {
                 slot: &slot,
                 agent,
                 pane: &pane.pane_id,
-                tool: agent_bin.as_deref().unwrap_or_default(),
+                tool: bin,
                 capture: capture_ok.then_some(capture.as_str()),
                 start: seen.start.as_deref(),
             };
@@ -3535,7 +3538,7 @@ impl Cycle<'_> {
                 agent,
                 pane: &pane.pane_id,
                 tool,
-                bin: agent_bin.as_deref().unwrap_or_default(),
+                bin,
                 events: &events,
                 key,
                 capture: (capture_ok && capture_strict).then_some(capture.as_str()),

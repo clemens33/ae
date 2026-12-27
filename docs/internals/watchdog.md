@@ -353,16 +353,18 @@ Other declarations and an idle seat never hold an overview.
 oldest delivery awaiting acknowledgement, and the latest successful delivery
 used for spacing. Both delivery clocks are captured after the checked submit;
 repeated unacknowledged deliveries advance spacing but never slide the oldest
-acknowledgement deadline. A restart therefore neither resends unchanged text,
-forgets spacing, nor grants a fresh grace window. The file mtime is not seat
-liveness: the main seat's newest `state done` event in `events.jsonl` must be at
-or after the latest successful delivery before it acknowledges the batch. The
-oldest outstanding delivery still owns the fixed deadline; no qualifying
-`done` past `sweep * 2 + 60` seconds becomes `wedged`, and the next qualifying
-`done` clears it. For an idle seat, the only action on the pasted turn is that
-acknowledgement. If a human instruction is already in progress, the seat
-finishes it before acknowledging; an overview is a notification, never a
-replacement task. The seat never runs `ae brief --all` on a timer.
+acknowledgement deadline. A restart preserves spacing and the deadline and
+keeps unchanged text quiet. The main seat acknowledges the batch
+with a `state done` event at or after the latest delivery or an idle frame in a
+later cycle. The latter requires a verified watchdog overview row in
+`events.jsonl` for that delivery and a readable idle frame without a final
+error row. The watchdog saves the observation second as `overview_turn_seen_at`
+in schema 1. It must exceed the latest delivery second and be at most the
+cycle time. A new delivery resets the proof. The oldest outstanding delivery
+owns the deadline. After `sweep * 2 + 60` seconds without either sign the
+seat reads `wedged`. Either sign clears the alert. A seat waiting for the
+owner can keep its declaration. If a human instruction is already in progress,
+the seat finishes it before declaring done. The seat never runs `ae brief --all` on a timer.
 
 **Stale topics.** `watchdog_daemon/stale_topics.rs` reads the orchestrator's own `memo.tsv`
 and desk record and appends the section that the pure `topic::stale` judges and renders. A

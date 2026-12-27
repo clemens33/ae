@@ -3140,17 +3140,21 @@ retries the watchdog falls back to the normal spacing and raises one
 checkpoint is retried after the spacing, so the orchestrator may occasionally
 receive the same overview twice rather than silently lose it.
 
-Liveness is still guarded two ways: the dead/missing-pane checks catch a crashed
-orchestrator, while a live seat acknowledges each delivered overview with
-`state done`. The watchdog records the oldest unacknowledged delivery and the
-latest successful delivery in `meta-agent-state.json`, both at the checked
-submit time. Repeated deliveries advance minimum spacing without sliding the
-acknowledgement deadline. A `done` in `events.jsonl` acknowledges the batch only
-when it is at or after the latest successful delivery. When none qualifies by
-`sweep * 2 + 60` seconds from the oldest outstanding delivery, the watchdog
-raises one `meta-agent not acknowledging overviews` alert, cleared by the next
-qualifying `done`. The state-file mtime is the watchdog's own render heartbeat
-and is never treated as seat liveness. The same file carries
+The dead and missing pane checks catch a crashed orchestrator. For a live seat,
+the watchdog records the oldest outstanding overview and the latest delivery in
+`meta-agent-state.json` at checked submit time. Repeated deliveries advance
+minimum spacing but keep the oldest deadline. The main seat acknowledges the
+batch in either of two ways.
+
+- It declares `state done` at or after the latest delivery in `events.jsonl`.
+- After a journal-confirmed submit, a later watchdog cycle observes the main
+  seat idle with an empty composer and no final error row. The seat can keep
+  `waiting-user` while the owner decides.
+
+If neither sign appears within `sweep * 2 + 60` seconds of the oldest outstanding
+delivery, the watchdog raises one `meta-agent not acknowledging overviews` alert.
+The next qualifying sign clears it. The state-file mtime records the watchdog's
+render heartbeat and never counts as seat liveness. The same file carries
 the last semantic overview hash: elapsed age labels, request bodies and hidden
 worker needs do not change it, but a visible state, leadership reason,
 per-session open-request count, goal or topic change does. A restart neither

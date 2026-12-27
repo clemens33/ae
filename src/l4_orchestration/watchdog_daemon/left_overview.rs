@@ -3,7 +3,7 @@
 
 use super::{ACTOR, Acting, Cycle, Event, Journal, OverviewReading, Timestamp, tracked};
 use crate::events::overview_hash;
-use crate::watchdog::SWEEP_NUDGE_ACTION;
+use crate::watchdog::{AUTO_RESEAT_NOTICE_ACTION, SWEEP_NUDGE_ACTION};
 use std::cmp::Ordering;
 use std::io::Write;
 
@@ -14,6 +14,24 @@ pub(super) fn mint(overview: &OverviewReading) -> String {
     let entropy = RandomState::new().hash_one(std::process::id());
     let occurrence = tracked::request_id("ov", Timestamp::now(), entropy);
     format!("{}:{occurrence}", overview.hash)
+}
+
+impl OverviewReading {
+    /// The send helper journals before the watchdog books, sometimes a second earlier.
+    pub(super) fn verified(&self, events: &[Event]) -> Option<i64> {
+        let last = self.checkpoint.last_delivered_at?;
+        let routes = [SWEEP_NUDGE_ACTION, AUTO_RESEAT_NOTICE_ACTION];
+        let row = events.iter().rev().find(|row| {
+            row.actor == ACTOR && (row.action == SWEEP_NUDGE_ACTION || row.overview.is_some())
+        })?;
+        (routes.contains(&row.action.as_str())
+            && row.ts.epoch() <= last
+            && overview_hash(row_key(row)?)? == self.checkpoint.hash.as_deref()?
+            && row.unverifiable.is_none()
+            && row.summary.is_some()
+            && unconfirmed(row).is_none())
+        .then_some(last)
+    }
 }
 
 const NOTE_PREFIX: &str = "overview-unconfirmed:";

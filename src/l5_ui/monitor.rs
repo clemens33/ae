@@ -439,6 +439,7 @@ pub fn sweep(prior: Option<&State>, cur: &[Observed], args: &Args) -> Outcome {
             overview_hash: prior.overview_hash.clone(),
             overview_delivered_at: prior.overview_delivered_at,
             overview_last_delivered_at: prior.overview_last_delivered_at,
+            overview_turn_seen_at: prior.overview_turn_seen_at,
             desk_tick_last_at: prior.desk_tick_last_at,
             desk_tick_cursor: prior.desk_tick_cursor.clone(),
             pulse_surfaced: prior.pulse_surfaced.clone(),
@@ -511,6 +512,7 @@ fn sweep_from_state(prior: Option<&State>, cur: &[Observed], args: &Args) -> Out
         outcome.next.overview_hash.clone_from(&state.overview_hash);
         outcome.next.overview_delivered_at = state.overview_delivered_at;
         outcome.next.overview_last_delivered_at = state.overview_last_delivered_at;
+        outcome.next.overview_turn_seen_at = state.overview_turn_seen_at;
         outcome.next.desk_tick_last_at = state.desk_tick_last_at;
         outcome
             .next
@@ -1135,6 +1137,7 @@ mod tests {
             overview_hash: Some("0123456789abcdef".to_owned()),
             overview_delivered_at: Some(NOW - 30),
             overview_last_delivered_at: Some(NOW - 15),
+            overview_turn_seen_at: Some(NOW - 10),
             desk_tick_last_at: Some(NOW - 5),
             desk_tick_cursor: [
                 (
