@@ -425,16 +425,17 @@ mod deadalert {
                 "fixture: the watchdog has booked the death of {name}"
             );
         }
+    }
 
-        fn only_row(&self, dir: &Path) -> String {
-            let rows = Self::rows(dir);
-            assert_eq!(rows.len(), 1, "one row: {rows:?}");
-            let Some((head, body)) = rows[0].split_once('\n') else {
-                panic!("a row without a body: {rows:?}");
-            };
-            assert_eq!(head, format!("[{LABEL}] {ROW_ACTOR}"));
-            body.to_owned()
-        }
+    /// The text of the one row in the journal in `dir`, proven to be of this kind.
+    fn only_row(dir: &Path) -> String {
+        let rows = Fleet::rows(dir);
+        assert_eq!(rows.len(), 1, "one row: {rows:?}");
+        let Some((head, body)) = rows[0].split_once('\n') else {
+            panic!("a row without a body: {rows:?}");
+        };
+        assert_eq!(head, format!("[{LABEL}] {ROW_ACTOR}"));
+        body.to_owned()
     }
 
     /// What the row says before the command: the session, who died and how.
@@ -475,7 +476,7 @@ mod deadalert {
             fleet.pass(&mut carry, at);
             assert_eq!(fleet.told(), ONE_ON_THE_PHONE, "at {at}");
         }
-        let row = fleet.only_row(&fleet.phone);
+        let row = only_row(&fleet.phone);
         assert_shell_row(&row, &["captain"]);
         assert_answer_sentence(&row);
     }
@@ -487,7 +488,7 @@ mod deadalert {
         fleet.die("captain");
         fleet.past(&mut Carry::new(), 0);
         assert_eq!(fleet.told(), ONE_ON_THE_PHONE);
-        assert_shell_row(&fleet.only_row(&fleet.phone), &["captain"]);
+        assert_shell_row(&only_row(&fleet.phone), &["captain"]);
         let notices = fleet.records("dead-notice");
         assert!(notices.is_empty(), "a worker is not told: {notices:?}");
     }
@@ -503,7 +504,7 @@ mod deadalert {
         fleet.die("mate");
         fleet.past(&mut carry, 540);
         assert_eq!(fleet.told(), ONE_ON_THE_PHONE);
-        let row = fleet.only_row(&fleet.phone);
+        let row = only_row(&fleet.phone);
         assert_shell_row(&row, &["captain", "mate"]);
         assert_answer_sentence(&row);
     }
@@ -516,7 +517,7 @@ mod deadalert {
         fleet.past(&mut Carry::new(), 0);
         fleet.assert_alerted("captain");
         assert_eq!(fleet.told(), ONE_ON_THE_PHONE);
-        let row = fleet.only_row(&fleet.phone);
+        let row = only_row(&fleet.phone);
         let said = before(&row, "ae stop current");
         for word in ["captain", WATCHED, "pane"] {
             assert!(said.contains(word), "{word} before the command: {row}");
@@ -535,7 +536,7 @@ mod deadalert {
             fleet.die("captain");
             fleet.past(&mut Carry::new(), 0);
             assert_eq!(fleet.told(), [0, 1, 1], "{phone:?}");
-            let row = fleet.only_row(&fleet.watched);
+            let row = only_row(&fleet.watched);
             assert_shell_row(&row, &["captain"]);
             // Nobody in that session could act on an answer.
             let offer = row.to_lowercase().contains("answer here");
