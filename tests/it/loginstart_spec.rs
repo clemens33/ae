@@ -280,6 +280,33 @@ fn paths(root: &Path) -> BTreeSet<PathBuf> {
     found
 }
 
+/// Each fixture here copies the whole ae into its scratch, and the server of an
+/// installed ae refuses `kill-server`. A fixture that ends must still take both
+/// away, or the copies of one run fill a small scratch file system.
+#[test]
+fn a_fixture_that_ends_leaves_no_server_and_no_copy_of_ae() {
+    use super::parity::capture::raw::process_identity;
+
+    let rig = Install::new("teardown");
+    rig.launch_orchestrator();
+    let (ended, _, refusal) = rig.tmux(&["kill-server"]);
+    assert!(!ended, "the fixture: the server refuses: {refusal}");
+    let (ok, pid, err) = rig.tmux(&["display-message", "-p", "#{pid}"]);
+    assert!(ok, "the server still answers: {err}");
+    let pid = pid.trim().parse::<u32>().expect("the server's pid");
+    let probe = OwnedScratch::root("login", "probe");
+    let started = process_identity(pid, probe.path());
+    assert!(started.is_some(), "it runs");
+    let root = rig.scratch.path().to_path_buf();
+
+    drop(rig);
+    assert!(!root.exists(), "the copy of ae is gone");
+    super::relay_chat_spec::wait_for("the server is gone", || {
+        // A pid can have a new owner already.
+        process_identity(pid, probe.path()) != started
+    });
+}
+
 // ---- the runner -----------------------------------------------------------
 
 #[test]

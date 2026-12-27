@@ -88,6 +88,21 @@ max-threads = 2
 filter = 'test(/^l4_orchestration::spawn::tests::tmux_/)'
 test-group = 'tmux-spawn-unit'
 
+# `loginstart_spec`: the resource is STORAGE in the scratch, not time. Each test
+# copies the whole debug ae into a private installed home and holds that copy for
+# up to 18 s, and more than thirty of them run in a row. Where /tmp is a small
+# tmpfs, a full scratch fails every test that starts in those seconds, whatever
+# its module. The module is the class, so a login test added tomorrow is covered.
+# `shape` and the other modules that copy the core stay outside: a copy there is
+# gone after a second, or the module runs far from this one and makes few long
+# ones. Nothing is skipped, retried or weakened.
+[test-groups.scratch-copies]
+max-threads = 2
+
+[[profile.default.overrides]]
+filter = 'test(/^loginstart_spec::/)'
+test-group = 'scratch-copies'
+
 # `deliver::d54_voice::*`: the hold circuit keeps a recording only while each read,
 # Space and acknowledgement meets a 60 to 200 ms bound, so a loaded host can end
 # a hold before the test stops it. These scenarios then start over (at most

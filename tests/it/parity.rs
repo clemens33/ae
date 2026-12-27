@@ -422,6 +422,9 @@ pub(crate) mod capture {
 
         /// Whether every socket's server is gone. One whose server already
         /// died (`no server running`) or whose socket is gone is not a failure.
+        /// The server of an installed ae refuses `kill-server`, so its aliases go
+        /// first, as in the lane's `reap_sockets`. Without that it would live on
+        /// and keep its root, with the copied core in it, until the lane ends.
         #[cfg(unix)]
         #[allow(
             clippy::disallowed_methods,
@@ -432,6 +435,13 @@ pub(crate) mod capture {
             for (index, socket) in sockets.iter().enumerate() {
                 let out = probe.join(format!("tmux-{index}-out"));
                 let err = probe.join(format!("tmux-{index}-err"));
+                let unlock = Invocation::new("tmux")
+                    .arg("-S")
+                    .arg(socket)
+                    .arg("set-option")
+                    .arg("-su")
+                    .arg("command-alias");
+                let _ = run_unreaped(&unlock, cwd, &out, &err);
                 let kill = Invocation::new("tmux")
                     .arg("-S")
                     .arg(socket)
