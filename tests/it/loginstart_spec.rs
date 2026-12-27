@@ -116,12 +116,22 @@ impl Install {
         finish(&mut self.command(&self.link(), &["_login-start"]))
     }
 
-    /// The last result, proven to be the one line of ruling L7a:
-    /// `(started, failed)`.
+    /// The last result of a pass that has nobody to name, proven to be the one
+    /// line of ruling L7a: `(started, failed)`.
     fn result(&self) -> (usize, usize) {
+        let (counts, lines) = self.report();
+        assert_eq!(lines, Vec::<String>::new(), "exactly one line");
+        counts
+    }
+
+    /// The last result: `(started, failed)` from its first line, which always
+    /// has the form of ruling L7a, and the lines after it, each of which names
+    /// an agent or a session that does not run (ruling R1 of loginreport).
+    fn report(&self) -> ((usize, usize), Vec<String>) {
         let text = fs::read_to_string(self.state().join(RESULT)).expect("the last result");
-        let line = text.strip_suffix('\n').expect("one whole line");
-        assert!(!line.contains('\n'), "exactly one line: {text:?}");
+        let whole = text.strip_suffix('\n').expect("whole lines");
+        let mut lines = whole.split('\n');
+        let line = lines.next().expect("the first line");
         let words = line.split(' ').collect::<Vec<_>>();
         let [time, started, failed] = words.as_slice() else {
             panic!("time, started and failed, nothing else: {line:?}");
@@ -135,7 +145,8 @@ impl Install {
                 .and_then(|value| value.parse::<usize>().ok())
                 .unwrap_or_else(|| panic!("{key}<number>: {line:?}"))
         };
-        (number(started, "started="), number(failed, "failed="))
+        let counts = (number(started, "started="), number(failed, "failed="));
+        (counts, lines.map(str::to_owned).collect())
     }
 
     fn launch(&self, name: &str) {
@@ -399,10 +410,17 @@ fn a_session_that_cannot_start_is_counted_and_does_not_hold_the_others() {
     assert_ne!(damaged, text, "the fixture names a missing profile");
     fs::write(&meta, damaged).expect("a session that cannot start");
 
-    let _ = rig.login();
+    refuses(&rig.login());
     assert!(rig.runs("saved") && rig.runs(ORCH) && !rig.runs("broken"));
-    // `result` allows two numbers and a time: no name and no path fits in.
-    assert_eq!(rig.result(), (2, 1));
+    let (counts, lines) = rig.report();
+    assert_eq!(counts, (2, 1));
+    let [line] = lines.as_slice() else {
+        panic!("one line for the session: {lines:?}");
+    };
+    // Its refusal names the profile, and the command starts it again.
+    for part in ["ae broken", "unavailable"] {
+        assert!(line.contains(part), "{part:?} in {line:?}");
+    }
 }
 
 /// L7b: a session that ae cannot judge stays down, and the result says so.
@@ -417,9 +435,14 @@ fn a_session_that_ae_cannot_judge_stays_down_and_counts_as_failed() {
     let mut text = fs::read_to_string(&ledger).expect("the stop record");
     text.push_str("not an event\n");
     fs::write(&ledger, text).expect("a damaged stop record");
-    let _ = rig.login();
+    refuses(&rig.login());
     assert!(rig.runs("saved") && rig.runs(ORCH) && !rig.runs("unread"));
-    assert_eq!(rig.result(), (2, 1), "a damaged stop record");
+    let (counts, lines) = rig.report();
+    assert_eq!(counts, (2, 1), "a damaged stop record");
+    assert!(
+        matches!(lines.as_slice(), [line] if line.contains("unread")),
+        "the session is named: {lines:?}"
+    );
 
     let rig = Install::new("unproven");
     rig.launch("saved");
@@ -427,9 +450,14 @@ fn a_session_that_ae_cannot_judge_stays_down_and_counts_as_failed() {
     // Without its socket, and with activity after the boot of this host,
     // nothing proves that the server is gone.
     fs::remove_file(&rig.socket).expect("the stale socket goes");
-    let _ = rig.login();
+    refuses(&rig.login());
     assert!(rig.runs(ORCH) && !rig.runs("saved"));
-    assert_eq!(rig.result(), (1, 1), "an unproven server");
+    let (counts, lines) = rig.report();
+    assert_eq!(counts, (1, 1), "an unproven server");
+    assert!(
+        matches!(lines.as_slice(), [line] if line.contains("saved")),
+        "the session is named: {lines:?}"
+    );
 }
 
 // ---- the command, on every system -------------------------------------------
@@ -989,5 +1017,819 @@ mod mac {
         succeeds(&rig.login_start("off"));
         assert_eq!(rig.identity("saved"), saved, "off touches no session");
         assert_eq!(rig.identity(ORCH), orch);
+    }
+}
+
+// ---- the report of what does not run (slice loginreport) ----------------------
+
+mod report {
+    //! Acceptance of the login report: a login start names each agent that does not
+    //! run, with the reason and the command that helps. Written before the
+    //! implementation from the rulings R1 to R7 of the slice.
+    //!
+    //! The first line of `login-start.last` keeps its form. A further line stands
+    //! only for an agent that does not run, or for a session that did not start.
+    //! One chat row tells the same without the reasons, where the chat bridge
+    //! forwards it.
+
+    use std::cell::RefCell;
+
+    use ae::events::Event;
+    use ae::telegram::{Deliver, Echoes, Outbound, Row, Watch};
+
+    use super::super::cli::mkfifo;
+    use super::*;
+
+    const SLEEP: &str = "/bin/sleep 600";
+    /// What the dying tool prints: a harness's own words belong in no report.
+    const TOOL_WORDS: &str = "TOOL-WORDS-NOT-FOR-A-REPORT";
+    const STATUS: &str = "ae login-start status";
+    /// The least time that a pass which started something waits before it reads.
+    const FIRST_READ: Duration = Duration::from_secs(3);
+    /// The most that a pass waits for an agent that is not ready.
+    const DEADLINE: Duration = Duration::from_secs(10);
+    /// What a loaded host may add to the end of the last launch.
+    const HOST: Duration = Duration::from_secs(8);
+    /// Words that label a seat or introduce a command, and explain nothing.
+    const LEAD_IN: [&str; 17] = [
+        "session", "agent", "seat", "run", "start", "relaunch", "restart", "with", "use", "it",
+        "by", "hand", "to", "then", "try", "again", "command",
+    ];
+
+    /// The profiles behind the lead, the workers and the orchestrator.
+    struct Tools<'a> {
+        boss: &'a str,
+        crew: &'a str,
+        orch: &'a str,
+    }
+
+    const HEALTHY: Tools<'static> = Tools {
+        boss: SLEEP,
+        crew: SLEEP,
+        orch: SLEEP,
+    };
+
+    /// A pane of a live session: its seat slot (empty when it is no seat), its id
+    /// and the command in its foreground.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct Pane {
+        slot: String,
+        id: String,
+        command: String,
+    }
+
+    impl Install {
+        /// An installed ae whose sessions have a lead and `workers`.
+        fn crewed(tag: &str, workers: &str) -> Self {
+            let rig = Self::new(tag);
+            rig.configure(workers, &HEALTHY);
+            rig
+        }
+
+        fn configure(&self, workers: &str, tools: &Tools<'_>) {
+            let workers = if workers.is_empty() {
+                String::new()
+            } else {
+                format!("workers = {workers}\n")
+            };
+            let Tools { boss, crew, orch } = tools;
+            let text = format!(
+                "[profiles]\nboss = {boss}\ncrew = {crew}\nchief = {orch}\n\
+             [roster]\nlead = boss\nscout = crew\nguard = crew\norchestrator = chief\n\
+             [workspace]\nmain = lead\n{workers}layout = vertical\nchat = off\nwatchdog = false\n\
+             quota = off\nauto_upgrade = off\n"
+            );
+            fs::write(self.state().join("config"), text).expect("the config");
+        }
+
+        /// Launch `name` and see each of its `seats` run its tool.
+        fn launch_all(&self, name: &str, seats: usize) {
+            self.launch(name);
+            self.all_run(name, seats);
+        }
+
+        fn all_run(&self, name: &str, seats: usize) {
+            until(&format!("{name} runs {seats} tools"), || {
+                let running = self
+                    .panes(name)
+                    .iter()
+                    .filter(|pane| !pane.slot.is_empty() && pane.command == "sleep")
+                    .count();
+                running == seats
+            });
+        }
+
+        fn panes(&self, name: &str) -> Vec<Pane> {
+            let (ok, rows, _) = self.tmux(&[
+                "list-panes",
+                "-s",
+                "-t",
+                &format!("={name}"),
+                "-F",
+                "#{@ae_slot}|#{pane_id}|#{pane_current_command}",
+            ]);
+            if !ok {
+                return Vec::new();
+            }
+            rows.lines()
+                .map(|row| {
+                    let cells = row.split('|').collect::<Vec<_>>();
+                    let [slot, id, command] = cells.as_slice() else {
+                        panic!("three cells: {row}");
+                    };
+                    Pane {
+                        slot: (*slot).to_owned(),
+                        id: (*id).to_owned(),
+                        command: (*command).to_owned(),
+                    }
+                })
+                .collect()
+        }
+
+        /// The slot that the record of `session` gives `agent`.
+        fn slot(&self, session: &str, agent: &str) -> String {
+            let meta = fs::read_to_string(self.session(session).join("meta")).expect("the record");
+            meta.lines()
+                .find_map(|row| {
+                    let (key, name) = row.split_once('=')?;
+                    (name == agent).then(|| key.strip_prefix("seat."))?
+                })
+                .unwrap_or_else(|| panic!("{agent} has a seat: {meta}"))
+                .to_owned()
+        }
+
+        fn seat(&self, session: &str, agent: &str) -> Pane {
+            let slot = self.slot(session, agent);
+            self.panes(session)
+                .into_iter()
+                .find(|pane| pane.slot == slot)
+                .unwrap_or_else(|| panic!("{session} has a pane for {agent}"))
+        }
+
+        /// The last line that ae itself wrote in the pane of `agent`, without the
+        /// notice of an ordinary resume: the words that the report must quote.
+        fn refusal(&self, session: &str, agent: &str) -> String {
+            let pane = self.seat(session, agent).id;
+            let (ok, text, err) = self.tmux(&["capture-pane", "-p", "-J", "-S", "-", "-t", &pane]);
+            assert!(ok, "the pane is readable: {err}");
+            text.lines()
+                .map(str::trim_end)
+                .rfind(|line| line.starts_with("ae: ") && *line != ae::run::RESUMING)
+                .unwrap_or_else(|| panic!("ae refused in the pane: {text}"))
+                .to_owned()
+        }
+
+        /// The chat rows that a login wrote into the journal of `session`.
+        fn told(&self, session: &str) -> Vec<String> {
+            let journal = self.session(session).join("events.jsonl");
+            let text = match fs::read_to_string(&journal) {
+                Ok(text) => text,
+                Err(why) if why.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(why) => panic!("the journal of {session}: {why}"),
+            };
+            text.lines()
+                .map(|line| Event::parse_line(line).expect("a journal row"))
+                .filter(|event| event.actor == "ae:login-start" && event.action == "chat")
+                .map(|event| event.summary.expect("the words of the row"))
+                .collect()
+        }
+
+        /// A tool that starts, prints, lives one second and dies.
+        fn dying_tool(&self) -> String {
+            let tool = self.home.join("flash");
+            let script = format!(
+                "#!/bin/sh\ncase \"$*\" in *--version*) exit 0 ;; esac\n\
+             echo started >> \"$HOME/starts\"\necho {TOOL_WORDS}\nsleep 1\nexit 3\n"
+            );
+            fs::write(&tool, script).expect("the tool");
+            fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("its mode");
+            tool.display().to_string()
+        }
+
+        /// How often the dying tool was started.
+        fn starts(&self) -> usize {
+            fs::read_to_string(self.home.join("starts")).map_or(0, |text| text.lines().count())
+        }
+
+        /// Hold the shell of each new pane in the project directory in its login
+        /// profile, before it reads a command, until somebody writes to the gate.
+        /// The shell itself waits, so tmux shows a shell and no tool.
+        fn hold_project_shells(&self) -> PathBuf {
+            let gate = self.home.join("gate");
+            mkfifo(&gate);
+            let profile = self.home.join(".profile");
+            let mut text = fs::read_to_string(&profile).expect("the pane profile");
+            text.push_str(
+                "case \"$PWD\" in */secret-project)\n\
+             if [ -p \"$HOME/gate\" ]; then read -r opened < \"$HOME/gate\"; fi ;;\nesac\n",
+            );
+            fs::write(&profile, text).expect("a slow profile");
+            gate
+        }
+
+        /// The one chat row that a pass wrote into the journal of `session`. It
+        /// names the status command, and each of `seats` once with its command.
+        fn one_row(&self, session: &str, seats: &[(&str, &str)]) -> String {
+            let told = self.told(session);
+            let [row] = told.as_slice() else {
+                panic!("one chat row for one pass: {told:?}");
+            };
+            assert!(row.contains(STATUS), "{row:?}");
+            for (name, agent) in seats {
+                assert_eq!(listed(row, name, agent), 1, "{name}/{agent} in {row:?}");
+            }
+            row.clone()
+        }
+
+        /// Run the login, and `act` once the tool of the orchestrator runs. Its
+        /// launch is the last one, so the time from there to the end of the login
+        /// is the wait of the report and the end of that launch.
+        fn login_beside<T>(&self, act: impl FnOnce() -> T) -> (Output, T, Duration) {
+            let mut command = self.command(&self.link(), &["_login-start"]);
+            let child = command
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("the login starts");
+            self.all_run(ORCH, 1);
+            let launched = Instant::now();
+            let done = act();
+            let output = bounded(child, LIMIT).expect("the login ends by itself");
+            (output, done, launched.elapsed())
+        }
+    }
+
+    /// `pass` takes less than `limit`. A loaded host slows one run and a wait in
+    /// the product slows each one, so one run of three is enough.
+    fn in_time(limit: Duration, mut pass: impl FnMut() -> Duration) {
+        let mut slow = Vec::new();
+        while slow.len() < 3 {
+            let took = pass();
+            if took < limit {
+                return;
+            }
+            slow.push(took);
+        }
+        panic!("each run took {limit:?} or more: {slow:?}");
+    }
+
+    /// A wait with the budget of a pane start, long enough for a loaded host.
+    fn until(why: &str, met: impl Fn() -> bool) {
+        let end = Instant::now() + PANE_WAIT;
+        while !met() {
+            assert!(Instant::now() < end, "never reached: {why}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn is_shell(command: &str) -> bool {
+        matches!(command, "sh" | "bash" | "dash")
+    }
+
+    fn relaunch(session: &str, agent: &str) -> String {
+        format!("ae @{session} relaunch {agent}")
+    }
+
+    /// The one line of the report that carries `command`.
+    fn line_with<'a>(lines: &'a [String], command: &str) -> &'a str {
+        let found = lines
+            .iter()
+            .filter(|line| line.contains(command))
+            .collect::<Vec<_>>();
+        assert_eq!(found.len(), 1, "one line with {command:?}: {lines:?}");
+        found[0]
+    }
+
+    /// `line` quotes `words`. The report may cap a long refusal, so only its
+    /// beginning counts.
+    fn quotes(line: &str, words: &str) {
+        let start = words.chars().take(200).collect::<String>();
+        assert!(line.contains(&start), "{line:?} quotes {start:?}");
+    }
+
+    /// The words of `text`, without punctuation.
+    fn plain_words(text: &str) -> impl Iterator<Item = &str> {
+        text.split(|ch: char| !ch.is_alphabetic())
+            .filter(|word| word.chars().count() > 1)
+    }
+
+    /// `line` says why the agent does not run. The wording is free, but the seat,
+    /// its command and the words that introduce a command are no reason.
+    fn explains(line: &str, session: &str, agent: &str) {
+        let rest = line.replace(&relaunch(session, agent), " ");
+        let reason = plain_words(&rest)
+            .filter(|word| *word != session && *word != agent)
+            .filter(|word| !LEAD_IN.contains(&word.to_lowercase().as_str()))
+            .count();
+        assert!(reason >= 2, "a reason, not only the seat: {line:?}");
+    }
+
+    /// How often `row` lists the seat. Its label and its command go together.
+    fn listed(row: &str, session: &str, agent: &str) -> usize {
+        let labels = row.matches(&format!("{session}/{agent}")).count();
+        let commands = row.matches(&relaunch(session, agent)).count();
+        assert_eq!(labels, commands, "{session}/{agent} in {row:?}");
+        labels
+    }
+
+    /// `text` holds no three words in a row of `refusal`, also when the paths are
+    /// taken out: the reason stays in the private file.
+    fn keeps_private(text: &str, refusal: &str) {
+        let text = plain_words(text).collect::<Vec<_>>().join(" ");
+        for part in refusal
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .split(|word| word.contains('/'))
+        {
+            let part = part.join(" ");
+            for three in plain_words(&part).collect::<Vec<_>>().windows(3) {
+                let three = three.join(" ");
+                assert!(!text.contains(&three), "{three:?} in {text:?}");
+            }
+        }
+    }
+
+    /// A chat bridge that accepts every row.
+    #[derive(Default)]
+    struct Phone(RefCell<Vec<String>>);
+
+    impl Deliver for Phone {
+        type Failure = ();
+
+        fn deliver(&self, row: &Row<'_>) -> Result<(), ()> {
+            self.0.borrow_mut().push(row.text.to_owned());
+            Ok(())
+        }
+    }
+
+    // ---- an agent that does not run ----------------------------------------------
+
+    /// One refused agent of several: its line quotes the refusal, the chat of the
+    /// orchestrator tells it once, and the bridge forwards that row.
+    #[test]
+    fn a_refused_agent_is_named_with_its_refusal_and_command_and_told_once() {
+        let rig = Install::crewed("refused", "scout");
+        rig.launch_all("saved", 2);
+        rig.launch_orchestrator();
+        rig.crash(&["saved", ORCH]);
+        // Longer than any strict resume record: the seat refuses to start.
+        let record =
+            ae::run::must_resume_marker(&rig.session("saved"), &rig.slot("saved", "scout"));
+        fs::write(&record, "x".repeat(600)).expect("an unusable strict resume record");
+
+        refuses(&rig.login());
+        assert!(is_shell(&rig.seat("saved", "scout").command), "it refused");
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (2, 0), "both sessions started");
+        assert_eq!(
+            lines.len(),
+            1,
+            "the lead and the orchestrator run: {lines:?}"
+        );
+        let command = relaunch("saved", "scout");
+        let refusal = rig.refusal("saved", "scout");
+        quotes(line_with(&lines, &command), &refusal);
+
+        let row = rig.one_row(ORCH, &[("saved", "scout")]);
+        keeps_private(&row, &refusal);
+        for private in [
+            rig.home.to_str().expect("a path"),
+            "must_resume",
+            "saved/lead",
+        ] {
+            assert!(!row.contains(private), "{private:?} in {row:?}");
+        }
+        assert_eq!(rig.told("saved"), Vec::<String>::new());
+
+        let watch = Watch {
+            pair: vec![ORCH.to_owned()],
+            since: Timestamp::now().epoch() - 600,
+            echoes: Echoes::default(),
+        };
+        let phone = Phone::default();
+        let pass = Outbound::watching(&rig.session(ORCH), ORCH, watch).pump_with(&phone);
+        assert!(pass.failure.is_none(), "the bridge reads the journal");
+        let sent = phone.0.into_inner();
+        let rows = sent.iter().filter(|text| text.contains(&command)).count();
+        assert_eq!(rows, 1, "the phone gets the row: {sent:?}");
+        keeps_private(&sent.join("\n"), &refusal);
+
+        // The next pass starts nothing, so it names and tells nothing.
+        succeeds(&rig.login());
+        assert_eq!(rig.result(), (0, 0));
+        assert_eq!(rig.told(ORCH), [row]);
+    }
+
+    #[test]
+    fn a_missing_program_is_named_with_the_last_words_of_ae() {
+        let rig = Install::crewed("missing", "");
+        rig.launch_all("saved", 1);
+        rig.crash(&["saved"]);
+        let gone = rig.home.join("gone-tool").display().to_string();
+        rig.configure(
+            "",
+            &Tools {
+                boss: &gone,
+                ..HEALTHY
+            },
+        );
+
+        refuses(&rig.login());
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (2, 0));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let line = line_with(&lines, &relaunch("saved", "lead"));
+        let words = rig.refusal("saved", "lead");
+        assert!(words.contains(&gone), "the fixture: {words}");
+        quotes(line, &words);
+        let row = rig.one_row(ORCH, &[("saved", "lead")]);
+        keeps_private(&row, "No such file or directory");
+        assert!(!row.contains("gone-tool"), "{row:?}");
+    }
+
+    /// The tool did start, so only a later look at the pane shows that it died.
+    /// Its own words stay in the pane, and nothing starts it again.
+    #[test]
+    fn a_tool_that_dies_after_one_second_is_named_without_its_own_words() {
+        let rig = Install::crewed("dies", "scout");
+        rig.launch_all("saved", 2);
+        rig.launch_orchestrator();
+        rig.crash(&["saved", ORCH]);
+        let flash = rig.dying_tool();
+        rig.configure(
+            "scout",
+            &Tools {
+                crew: &flash,
+                ..HEALTHY
+            },
+        );
+
+        refuses(&rig.login());
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (2, 0));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let line = line_with(&lines, &relaunch("saved", "scout"));
+        for wrong in [TOOL_WORDS, ae::run::RESUMING] {
+            assert!(!line.contains(wrong), "{wrong:?} is no reason: {line:?}");
+        }
+        explains(line, "saved", "scout");
+        let row = rig.one_row(ORCH, &[("saved", "scout")]);
+        assert!(!row.contains(TOOL_WORDS), "{row:?}");
+        assert_eq!(rig.starts(), 1, "started once");
+    }
+
+    #[test]
+    fn six_missing_agents_have_six_lines_and_one_row_that_lists_five() {
+        let rig = Install::crewed("six", "scout,guard");
+        for name in ["alpha", "beta"] {
+            rig.launch_all(name, 3);
+        }
+        rig.launch_orchestrator();
+        rig.crash(&["alpha", "beta", ORCH]);
+        let flash = rig.dying_tool();
+        let tools = Tools {
+            boss: &flash,
+            crew: &flash,
+            ..HEALTHY
+        };
+        rig.configure("scout,guard", &tools);
+
+        refuses(&rig.login());
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (3, 0));
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        let row = rig.one_row(ORCH, &[]);
+        let mut entries = Vec::new();
+        for name in ["alpha", "beta"] {
+            for agent in ["lead", "scout", "guard"] {
+                explains(line_with(&lines, &relaunch(name, agent)), name, agent);
+                entries.push(listed(&row, name, agent));
+            }
+        }
+        entries.sort_unstable();
+        assert_eq!(entries, [0, 1, 1, 1, 1, 1], "five, each once: {row:?}");
+        assert!(row.contains("and 1 more"), "{row:?}");
+        assert_eq!(rig.starts(), 6, "each started once");
+    }
+
+    // ---- where the row goes --------------------------------------------------------
+
+    #[test]
+    fn a_missing_orchestrator_is_told_in_its_own_session() {
+        let rig = Install::crewed("orch", "");
+        let gone = rig.home.join("gone-tool").display().to_string();
+        rig.configure(
+            "",
+            &Tools {
+                orch: &gone,
+                ..HEALTHY
+            },
+        );
+
+        refuses(&rig.login());
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (1, 0), "its session is there");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let command = relaunch(ORCH, ORCH);
+        quotes(line_with(&lines, &command), &rig.refusal(ORCH, ORCH));
+        rig.one_row(ORCH, &[(ORCH, ORCH)]);
+    }
+
+    #[test]
+    fn without_an_orchestrator_the_first_affected_session_has_the_one_row() {
+        let rig = Install::crewed("no-orch", "");
+        let gone = rig.home.join("gone-tool").display().to_string();
+        for name in ["alpha", "beta"] {
+            rig.launch_all(name, 1);
+        }
+        rig.crash(&["alpha", "beta"]);
+        rig.configure(
+            "",
+            &Tools {
+                boss: &gone,
+                ..HEALTHY
+            },
+        );
+        let config = rig.state().join("config");
+        let text = fs::read_to_string(&config).expect("the config");
+        fs::write(&config, text.replace("orchestrator = chief\n", "")).expect("no orchestrator");
+
+        refuses(&rig.login());
+        assert_eq!(rig.report().0, (2, 0));
+        rig.one_row("alpha", &[("alpha", "lead"), ("beta", "lead")]);
+        assert_eq!(rig.told("beta"), Vec::<String>::new());
+    }
+
+    /// The bridge reads running sessions only, so a row in a stopped orchestrator
+    /// session would be seen nowhere.
+    #[test]
+    fn a_stopped_orchestrator_leaves_the_row_to_the_affected_session() {
+        let rig = Install::crewed("orch-down", "");
+        rig.launch_all("saved", 1);
+        rig.launch_orchestrator();
+        rig.stop(ORCH);
+        rig.crash(&["saved"]);
+        let gone = rig.home.join("gone-tool").display().to_string();
+        rig.configure(
+            "",
+            &Tools {
+                boss: &gone,
+                ..HEALTHY
+            },
+        );
+
+        refuses(&rig.login());
+        assert!(!rig.runs(ORCH), "the owner's stop holds");
+        assert_eq!(rig.report().0, (1, 0));
+        rig.one_row("saved", &[("saved", "lead")]);
+        assert_eq!(rig.told(ORCH), Vec::<String>::new());
+    }
+
+    // ---- a session that did not start ------------------------------------------------
+
+    #[test]
+    fn a_session_whose_working_copy_is_gone_is_named_with_its_refusal() {
+        let rig = Install::crewed("copy", "");
+        let mut command = rig.command(&rig.link(), &["copied", "--copy", "--no-attach"]);
+        command
+            .env("AE_NO_AUTOSTART", "1")
+            .current_dir(&rig.project);
+        succeeds(&finish(&mut command));
+        rig.all_run("copied", 1);
+        rig.launch_orchestrator();
+        rig.crash(&["copied", ORCH]);
+        fs::remove_dir_all(rig.state().join("worktrees/copied")).expect("the copy goes");
+
+        refuses(&rig.login());
+        assert!(!rig.runs("copied"));
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (1, 1));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let line = line_with(&lines, "ae copied");
+        assert!(line.contains("records its working copy at"), "{line:?}");
+        let row = rig.one_row(ORCH, &[]);
+        assert_eq!(row.matches("ae copied").count(), 1, "{row:?}");
+        assert!(!row.contains("worktrees"), "no path: {row:?}");
+        let refusal =
+            "records its working copy at / but it is gone — restore it or end the session";
+        keeps_private(&row, refusal);
+    }
+
+    // ---- what is not proven ------------------------------------------------------------
+
+    /// A tool that is itself a shell looks like a pane without a tool.
+    #[test]
+    fn an_agent_that_ae_cannot_prove_is_never_called_dead() {
+        let rig = Install::crewed("unproven", "scout");
+        rig.launch_all("saved", 2);
+        rig.crash(&["saved"]);
+        rig.configure(
+            "scout",
+            &Tools {
+                crew: "/bin/sh",
+                ..HEALTHY
+            },
+        );
+
+        refuses(&rig.login());
+        let (counts, lines) = rig.report();
+        assert_eq!(counts, (2, 0));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let line = line_with(&lines, &relaunch("saved", "scout"));
+        assert!(line.contains("not proven"), "{line:?}");
+        let row = rig.one_row(ORCH, &[("saved", "scout")]);
+        for text in [line, row.as_str()] {
+            assert!(!text.to_lowercase().contains("dead"), "{text:?}");
+        }
+    }
+
+    /// A shell that never reads its command: the wait ends, and the agent is named.
+    #[test]
+    fn an_agent_whose_shell_never_gets_ready_is_named_after_a_bounded_wait() {
+        let rig = Install::crewed("never", "");
+        rig.launch_all("saved", 1);
+        rig.launch_orchestrator();
+        rig.hold_project_shells();
+        in_time(DEADLINE + HOST, || {
+            rig.crash(&["saved", ORCH]);
+            let (output, (), waited) = rig.login_beside(|| ());
+            refuses(&output);
+            let (counts, lines) = rig.report();
+            assert_eq!(counts, (2, 0));
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            let line = line_with(&lines, &relaunch("saved", "lead"));
+            explains(line, "saved", "lead");
+            waited
+        });
+    }
+
+    // ---- controls: nobody is named -------------------------------------------------------
+
+    fn nobody_named(rig: &Install, output: &Output, started: usize, sessions: &[&str]) {
+        succeeds(output);
+        assert_eq!(rig.result(), (started, 0), "one line, nobody named");
+        for name in sessions {
+            assert_eq!(rig.told(name), Vec::<String>::new(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_good_start_keeps_its_one_line_and_tells_nothing() {
+        let rig = Install::crewed("good", "scout");
+        rig.launch_all("saved", 2);
+        rig.launch_orchestrator();
+        // It ends when all agents run, and not at the deadline.
+        in_time(DEADLINE, || {
+            rig.crash(&["saved", ORCH]);
+            let (output, (), waited) = rig.login_beside(|| ());
+            nobody_named(&rig, &output, 2, &["saved", ORCH]);
+            rig.all_run("saved", 2);
+            waited
+        });
+    }
+
+    #[test]
+    fn a_slow_but_good_start_is_not_named() {
+        let rig = Install::crewed("slow", "");
+        rig.launch_all("saved", 1);
+        rig.crash(&["saved"]);
+        let gate = rig.hold_project_shells();
+        let (output, writer, waited) = rig.login_beside(|| {
+            // Past the first look at the panes, well inside the ten seconds.
+            std::thread::sleep(FIRST_READ * 2);
+            assert!(is_shell(&rig.seat("saved", "lead").command), "still held");
+            // Open for both directions, so that the open itself never blocks.
+            let mut writer = fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&gate)
+                .expect("the gate");
+            std::io::Write::write_all(&mut writer, b"go\n").expect("the gate opens");
+            writer
+        });
+        nobody_named(&rig, &output, 2, &["saved", ORCH]);
+        assert!(waited < DEADLINE + HOST, "{waited:?}");
+        rig.all_run("saved", 1);
+        drop(writer);
+    }
+
+    #[test]
+    fn a_pane_of_the_user_at_a_shell_is_not_named() {
+        let rig = Install::crewed("own-pane", "");
+        rig.launch_all("saved", 1);
+        rig.crash(&["saved"]);
+        let (output, own, _) = rig.login_beside(|| {
+            let (ok, id, err) = rig.tmux(&[
+                "split-window",
+                "-d",
+                "-P",
+                "-F",
+                "#{pane_id}",
+                "-t",
+                "=saved:",
+            ]);
+            assert!(ok, "the user opens a pane: {err}");
+            id.trim().to_owned()
+        });
+        nobody_named(&rig, &output, 2, &["saved", ORCH]);
+        let panes = rig.panes("saved");
+        let own = panes
+            .iter()
+            .find(|pane| pane.id == own)
+            .expect("the pane of the user stays");
+        assert!(own.slot.is_empty() && is_shell(&own.command), "{own:?}");
+    }
+
+    /// The user ended the tool of a running session before the pass. The pass did
+    /// not start that session, so it neither names nor starts the tool.
+    #[test]
+    fn a_tool_that_the_user_ended_before_the_pass_is_not_named() {
+        let rig = Install::crewed("ended", "");
+        rig.launch_all("saved", 1);
+        rig.crash(&["saved"]);
+        rig.launch_all("open", 1);
+        let pane = rig.seat("open", "lead").id;
+        let (ok, _, err) = rig.tmux(&["send-keys", "-t", &pane, "C-c"]);
+        assert!(ok, "the user ends the tool: {err}");
+        until("the shell is back", || {
+            is_shell(&rig.seat("open", "lead").command)
+        });
+        let output = rig.login();
+        nobody_named(&rig, &output, 2, &["saved", "open", ORCH]);
+        assert!(is_shell(&rig.seat("open", "lead").command), "left alone");
+    }
+
+    #[test]
+    fn a_stopped_session_and_a_retired_agent_are_not_named() {
+        let rig = Install::crewed("on-purpose", "scout");
+        rig.launch_all("saved", 2);
+        rig.launch_all("ended", 2);
+        let mut retire = rig.command(&rig.link(), &["@saved", "retire", "scout"]);
+        succeeds(&finish(&mut retire));
+        rig.stop("ended");
+        rig.crash(&["saved"]);
+        rig.configure("", &HEALTHY);
+        let output = rig.login();
+        nobody_named(&rig, &output, 2, &["saved", "ended", ORCH]);
+        assert!(!rig.runs("ended"));
+    }
+
+    #[test]
+    fn a_pass_that_starts_nothing_does_not_wait() {
+        let rig = Install::crewed("no-wait", "");
+        succeeds(&rig.login());
+        in_time(FIRST_READ, || {
+            let begun = Instant::now();
+            succeeds(&rig.login());
+            assert_eq!(rig.result(), (0, 0));
+            begun.elapsed()
+        });
+    }
+
+    // ---- the status command ----------------------------------------------------------------
+
+    #[cfg(target_os = "macos")]
+    mod status {
+        use super::*;
+
+        fn status(rig: &Install) -> String {
+            let output = finish(&mut rig.command(&rig.link(), &["login-start", "status"]));
+            succeeds(&output);
+            String::from_utf8(output.stdout).expect("text")
+        }
+
+        #[test]
+        fn status_prints_every_line_of_the_report() {
+            let rig = Install::crewed("status", "scout,guard");
+            rig.launch_all("saved", 3);
+            rig.crash(&["saved"]);
+            let gone = rig.home.join("gone-tool").display().to_string();
+            rig.configure(
+                "scout,guard",
+                &Tools {
+                    crew: &gone,
+                    ..HEALTHY
+                },
+            );
+            refuses(&rig.login());
+            let file = fs::read_to_string(rig.state().join(RESULT)).expect("the report");
+            assert_eq!(file.lines().count(), 3, "{file}");
+            let shown = status(&rig);
+            for line in file.lines() {
+                assert!(shown.lines().any(|row| row == line), "{line:?} in {shown}");
+            }
+        }
+
+        #[test]
+        fn status_sends_no_control_byte_of_the_file_to_the_terminal() {
+            let rig = Install::crewed("hostile", "");
+            let text =
+                "time=2026-12-27T00:00:00Z started=1 failed=0\nsaved/lead \x1b]0;x\x07\x1b[2J\n";
+            fs::write(rig.state().join(RESULT), text).expect("a planted report");
+            let shown = status(&rig);
+            let raw = |ch: char| ch.is_control() && ch != '\n';
+            assert!(!shown.contains(raw), "{shown:?}");
+        }
     }
 }
