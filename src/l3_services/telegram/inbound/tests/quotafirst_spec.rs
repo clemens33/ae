@@ -1,8 +1,8 @@
 //! Frozen acceptance of the slice `quotafirst`: `/quota` on the phone names the quota to use first.
 //!
-//! Oracle: the rulings 1 to 13 of 27 Dec 2026, never the code. Every reading is a file as Claude
-//! Code or Codex leaves it. Every answer is the one message that the real inbox says to the chat. No
-//! cell names a field of the view.
+//! Oracle: the rulings 1 to 15 of 27 Dec 2026, never the code. Every reading is a file as Claude
+//! Code, Codex or Grok leaves it. Every answer is the one message that the real inbox says to the
+//! chat. No cell names a field of the view.
 
 use std::path::PathBuf;
 
@@ -11,7 +11,7 @@ use super::{Recorder, message, policy, temp};
 use crate::telegram::routing::RunningSession;
 use crate::time::Timestamp;
 
-/// 2026-09-08T09:10:00Z, on the day that the two Codex ids below state.
+/// 2026-09-08T09:10:00Z.
 const NOW: i64 = 1_788_858_600;
 const HOUR: i64 = 3_600;
 /// The real case: 6 h 3 min before the reset.
@@ -29,10 +29,12 @@ const REAL: &str = "Use first: claude-p, 78 % free, resets in 6h03m.";
 const CLAUDE: &str = "[clients]\nclaude-p = claude config_home=$HOME/.claude-p\n";
 const HOME: &str = ".claude-p/";
 
-/// One Codex account, and two sessions of ae with one Codex seat each: name and rollout id.
+/// One Codex account, and three sessions of ae with one Codex seat each: name, first day and rollout
+/// id, which states the same day.
 const CODEX: &str = "[clients]\ncodex = codex\n[profiles]\nastra = codex --model astra\n";
-const BUSY: (&str, &str) = ("busy", "01a08046-1974-7352-ade3-81a786200795");
-const IDLE: (&str, &str) = ("idle", "01a08046-2000-7abc-8abc-aaaaaaaaaaaa");
+const BUSY: (&str, &str, &str) = ("busy", "2026-09-08", "01a08046-1974-7352-ade3-81a786200795");
+const IDLE: (&str, &str, &str) = ("idle", "2026-09-08", "01a08046-2000-7abc-8abc-aaaaaaaaaaaa");
+const LAST: (&str, &str, &str) = ("last", "2026-08-31", "01a0570c-0280-7abc-8abc-bbbbbbbbbbbb");
 
 /// The two limits that a Codex account can have. The second one counts too, whatever its name says.
 const MAIN: &str = r#""limit_id":"codex","limit_name":null"#;
@@ -106,15 +108,16 @@ impl Rig {
         self
     }
 
-    /// The seat of the ae session `name` has the rollout `id` with `records`.
-    fn codex(&self, (name, id): (&str, &str), records: &[String]) -> &Self {
+    /// The seat of the ae session `name` has the rollout `id` of `day` with `records`.
+    fn codex(&self, (name, day, id): (&str, &str, &str), records: &[String]) -> &Self {
         let meta = format!(
             "schema=2\nmode=local\nseat.main=lead\nprofile.main=astra\n\
              agent_bin.main=codex\nharness_session.main={id}\n"
         );
         self.put(&format!("ae/sessions/{name}/meta"), &meta);
-        let day = "home/.codex/sessions/2026/09/08/rollout-2026-09-08T09-00-00";
-        self.put(&format!("{day}-{id}.jsonl"), &records.concat());
+        let folder = format!("home/.codex/sessions/{}", day.replace('-', "/"));
+        let leaf = format!("{folder}/rollout-{day}T09-00-00-{id}.jsonl");
+        self.put(&leaf, &records.concat());
         self
     }
 
@@ -247,6 +250,44 @@ fn quotafirst_the_newest_reading_of_a_weekly_window_counts() {
     rig.codex(IDLE, &[record(MAIN, 2 * HOUR, "20.0", LEFT, PLAIN)]);
     let line = "Use first: ~/.codex, 78 % free, resets in 6h03m.";
     assert_eq!(rig.first(), line);
+}
+
+/// Ruling 14: a seat that has been idle since last week states the same window as well, with a reset
+/// that has passed. The newest reading of a window decides, so the line stands.
+#[test]
+fn quotafirst_a_reading_from_last_week_does_not_take_the_line_away() {
+    let rig = Rig::new("last", CODEX);
+    rig.codex(
+        LAST,
+        &[record(MAIN, 192 * HOUR, "95.0", -168 * HOUR, PLAIN)],
+    );
+    let alone = rig.answer();
+    assert!(alone.contains("(last report 8d ago)"), "read: {alone}");
+    rig.codex(IDLE, &[record(MAIN, 2 * HOUR, "20.0", LEFT, PLAIN)]);
+    rig.codex(BUSY, &[record(MAIN, AGE, "22.0", LEFT, PLAIN)]);
+    let line = "Use first: ~/.codex, 78 % free, resets in 6h03m.";
+    assert_eq!(rig.first(), line);
+}
+
+/// Ruling 15: the subscription tier that Grok states beside its weekly window is not a model. The
+/// window is one of the account and gives the line.
+#[test]
+fn quotafirst_a_weekly_window_with_a_subscription_tier_gives_the_line() {
+    let rig = Rig::new("tier", "[clients]\ngx = grok\n");
+    let at = |seconds| Timestamp::from_epoch(NOW + seconds);
+    let (read, start, end) = (at(-AGE), at(LEFT - 168 * HOUR), at(LEFT));
+    let period = format!(r#""billingPeriodStart":"{start}","billingPeriodEnd":"{end}""#);
+    let config = format!(r#""config":{{"creditUsagePercent":22.0,{period}}}"#);
+    let tier = r#""onDemandEnabled":false,"subscriptionTier":"SuperGrok""#;
+    let msg = r#""msg":"billing: fetched credits config""#;
+    let entry = format!(r#"{{"ts":"{read}",{msg},"ctx":{{{config},{tier}}}}}"#) + "\n";
+    rig.put("home/.grok/logs/unified.jsonl", &entry);
+    let answer = rig.answer();
+    let rest = "Quota · cached only\n\ngrok · gx\ncredits SuperGrok 7d: 22% effective used\n\
+        reset in 6h03m · seen 3m ago · fresh";
+    assert!(answer.ends_with(rest), "{answer}");
+    let line = "Use first: gx, 78 % free, resets in 6h03m.";
+    assert_eq!(answer, format!("{line}\n{rest}"));
 }
 
 /// Rulings 6 and 12: a window that names a model never takes the line away, not even a used-up one,
