@@ -51,6 +51,9 @@ mod seatguard_spec;
 #[path = "seatguard_driver.rs"]
 mod seatguard_driver;
 
+#[path = "safeend_refusals_spec.rs"]
+mod safeend_refusals_spec;
+
 #[path = "profile_successor_spec.rs"]
 mod profile_successor_spec;
 
