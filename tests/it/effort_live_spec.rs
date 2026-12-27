@@ -1608,6 +1608,9 @@ fn r3_up_with_record_already_cleared_is_unproven_never_failed_or_restored() {
     assert!(!rig.meta().contains("\neffort.main="));
 }
 
+#[path = "effort_noticelock_spec.rs"]
+mod noticelock;
+
 #[path = "leadat_effort_spec.rs"]
 mod leadat;
 
