@@ -61,9 +61,16 @@ fn id_of(tool: &str) -> &'static str {
     if tool == "opencode" { SES } else { ID }
 }
 
-/// The launch token of the seat in `slot` of `session`.
+/// The launch id of the seat in `slot` of `session`: a lowercase UUID, as ae mints
+/// it, because the journal takes no other form. Its last group is a hash (FNV-1a)
+/// of both names, so every seat has its own.
 fn token(session: &str, slot: &str) -> String {
-    format!("tok-{session}-{slot}")
+    let hash = format!("{session}:{slot}")
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("70ce0000-0000-4000-8000-{:012x}", hash >> 16)
 }
 
 struct World {
@@ -796,7 +803,7 @@ fn a_refused_capture_is_journaled_again_for_the_next_launch() {
             .count();
         assert_eq!(refused, launches, "one row for each launch");
         let meta = String::from_utf8(world.meta("mine")).expect("text");
-        let next = meta.replace("launch_id.main=", "launch_id.main=next-");
+        let next = meta.replace(&token("mine", "main"), &token("mine", "next"));
         std::fs::write(world.dir("mine").join("meta"), next).expect("the next launch");
     }
 }
