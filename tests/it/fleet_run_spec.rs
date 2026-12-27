@@ -687,8 +687,8 @@ fn a_bad_call_starts_nothing_and_says_why() {
     let dir = rig.out();
     let good = rig.list("good", &["topic-1", "topic-2"]);
     let single = rig.list("single", &["topic-1"]);
-    let full = rig.list("full", &["topic"; 4096]);
-    let long = rig.list("long", &["topic"; 4097]);
+    let full = rig.list("full", &vec!["topic"; 4096]);
+    let long = rig.list("long", &vec!["topic"; 4097]);
     let blank = rig.list("blank", &["", ""]);
     let missing = rig.path("no-such-list");
 
@@ -767,10 +767,10 @@ fn more_jobs_than_cores_give_one_warning_with_the_memory_per_agent() {
     calm.counts(&rig.out(), [2, 0, 0, 0, 0]);
     assert_eq!(warnings(&calm), 0, "{calm:?}");
     let dir = rig.path("wide");
-    let call = [
+    let argv = [
         "fleet", "run", "--items", &items, "--using", "opus", "--jobs", "100", "--out", &dir,
     ];
-    let wide = rig.call(&call, &[]).end();
+    let wide = rig.call(&argv, &[]).end();
     wide.counts(&dir, [2, 0, 0, 0, 0]);
     let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
     assert_eq!(warnings(&wide), usize::from(cores < 100), "{wide:?}");
