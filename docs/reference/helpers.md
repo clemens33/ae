@@ -213,7 +213,7 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
    `ae: send to <target> ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); …` — the parenthesis names each half that held and what ae saw, never the text
    A box holding NOTHING but a staged paste chip (`[Pasted Content N chars]`) is treated as ae's own unsent paste, not a human draft: once the pane stops redrawing and no human attention is recent, `send` presses Enter to drain that chip (bounded: one Enter) before pasting — the residue being that a human's own untouched chip on an idle pane is drained too.
 3. **Submit verification.** After pasting, `send` confirms the text left the input box, nudging Enter up to twice more. If it still can't confirm, it fails loudly:
-   `ae: send to <target> UNCONFIRMED — submit not verified. Re-send.`
+   `ae: send to <target> UNCONFIRMED — submit not verified; body preserved at <path>.` Look at the pane first. Check the input box and the pane history. Re-send only if the text is not there.
 4. **No durable outbox.** `ask`, `review`, `reply`, `interrupt` and `relay` share these delivery checks.
    If a question arrives before its journal entry, `reply` and `accept` wait up to three seconds for the entry.
    If ae reports that it delivered the question but could not record it, do not ask again.

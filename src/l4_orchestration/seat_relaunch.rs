@@ -1317,7 +1317,10 @@ fn finish(
     if !ok {
         let advice = match turn {
             Some(TurnOutcome::Stopped) => "inspect the pane",
-            _ => "the turn never landed; re-send it",
+            _ => {
+                "the turn never landed or is unconfirmed; look at the pane first, \
+                 re-send it only if the text is not there"
+            }
         };
         writeln!(err, "Error: {line} — {advice}.")?;
         return Ok(EXIT_FAILED);

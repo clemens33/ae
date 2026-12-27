@@ -5057,9 +5057,8 @@ fn finish(
     Ok(Ended::Moved { fate })
 }
 
-/// What a move whose turn never landed tells the human. A turn a human-only
-/// prompt blocked says so, and the next step starts with the answer only the
-/// human can give; a kept seed is then re-sent by hand either way.
+/// A human-only prompt needs an answer first. Otherwise the turn may still
+/// be in the pane, so check there before sending a kept seed by hand.
 fn never_landed(dir: &Path, target: &Target, line: &str, blocked: bool, seeded: bool) -> String {
     let (why, first) = if blocked {
         (
@@ -5070,14 +5069,20 @@ fn never_landed(dir: &Path, target: &Target, line: &str, blocked: bool, seeded: 
             format!("answer it in pane {}, then", target.pane),
         )
     } else {
-        (String::new(), "the seat is up;".to_owned())
+        (
+            " or is unconfirmed".to_owned(),
+            format!("the seat is up; look at pane {} first", target.pane),
+        )
     };
     let head = format!("Error: {line} — a turn never landed{why}.\n");
-    if !seeded {
-        return head;
-    }
+    let condition = match (blocked, seeded) {
+        (true, false) => return head,
+        (false, false) => return format!("{head}  {first}.\n"),
+        (true, true) => "",
+        (false, true) => ", and if the seed is not there,",
+    };
     format!(
-        "{head}  {first} send its seed by hand: {}/send {} \"$(cat {})\"\n",
+        "{head}  {first}{condition} send its seed by hand: {}/send {} \"$(cat {})\"\n",
         dir.display(),
         target.agent,
         seed_file(dir, &target.agent).display()

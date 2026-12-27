@@ -916,11 +916,14 @@ pub(crate) fn refused(body_file: &str, stage: Stage) -> Failure {
     }
 }
 
+const UNCONFIRMED_INTERRUPT: &str =
+    " Look at the pane first; re-send only if the text is not there.";
+
 /// The line naming an unconfirmed delivery and where its body is.
 fn unconfirmed_line(request: &Request<'_>, body_file: &str) -> String {
     let (what, next) = match request.shape {
         Shape::Send => ("send", ""),
-        Shape::Interrupt => ("interrupt message", " Re-send."),
+        Shape::Interrupt => ("interrupt message", UNCONFIRMED_INTERRUPT),
         Shape::Launch => ("spawn brief", ""),
         Shape::Context => ("notice", ""),
     };
@@ -2213,7 +2216,7 @@ fn retry_advice(request: &Request<'_>, failure: &Failure) -> &'static str {
     match request.shape {
         Shape::Launch | Shape::Context => "", // The owner knows whether it armed a retry.
         Shape::Send if crate::send::retryable(request.action, failure) => AUTO_RETRY,
-        _ => " Re-send.",
+        _ => " ae queued nothing. Re-send.",
     }
 }
 
@@ -3132,7 +3135,8 @@ fn submit(
                 "No Enter was sent. Check the pane for the notice.".to_owned()
             } else {
                 format!(
-                    "Nothing was submitted; re-send.\n{}",
+                    "Nothing was submitted; the pointer was pasted and no Enter was sent. \
+                     Look at the pane first.\n{}",
                     unproven_line(request.logged_target, pane, unproven, budget)
                 )
             };
@@ -3195,7 +3199,7 @@ fn submit(
         Err(failure) => Err(failure),
         Ok(SubmitState::StillStaged) => {
             let next = match request.shape {
-                Shape::Interrupt => " Re-send.",
+                Shape::Interrupt => UNCONFIRMED_INTERRUPT,
                 _ => "",
             };
             writeln!(
