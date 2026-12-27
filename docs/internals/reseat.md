@@ -494,16 +494,13 @@ first is recovered from the meta, the second would mislead every later reader.
 
 ## What the stop does NOT cover
 
-The watchdog's dead verdict has no grace and no launch awareness
-(`watchdog::classify_dead`), so a session with a live watchdog can book one
-`agent process dead — dropped to shell` alert, and its Telegram notice, inside
-the ~1–20 s the pane sits at its shell. This is not new — `spawn` and
-`relaunch` leave the same window — it is non-destructive, and the latch clears
-with one `dead-cleared` on the next cycle that sees the successor. The stop itself writes no
-stamp a grace could key on — `.launch-attempt` is written by
-`seat_relaunch::start`, pre-paste, which is AFTER this window opens — so
-closing it would mean the daemon learning a stop-time fact it is not told
-today. That is that owner's change to make, not this verb's.
+During the 1–20 seconds between the stop and the next launch, the watchdog
+can see a shell and book one `agent process dead — dropped to shell` alert.
+The stop gives the watchdog no stamp. `seat_relaunch::start` writes
+`.launch-attempt` only when the launch begins. The next cycle that sees
+the successor clears the alert with `dead-cleared`. Telegram skips the alert.
+The [owner notice](watchdog.md#when-every-lead-is-dead) requires 15 awake
+minutes without a working lead.
 
 ## The seed
 

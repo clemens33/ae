@@ -410,23 +410,32 @@ impl Report {
             let _ = write!(row, " and {} more", issues.len() - 5);
         }
         row.push_str(" — ae login-start status");
-        let dir = roots.sessions().join(name);
-        let role = crate::meta::read_bytes(&dir).is_ok_and(|b| crate::meta::is_seat(&b, home));
         let affected = issues[failed..]
             .iter()
             .filter_map(|(label, _)| label.split('/').next());
-        let target = role.then_some(name).into_iter().chain(affected).find(|n| {
-            let dir = roots.sessions().join(n);
-            crate::session_launch::recorded_server_resolved(&dir)
-                .is_some_and(|s| crate::transport::session_exists(&s, n))
-        });
-        if let Some(target) = target {
+        if let Some(target) = notice_target(home, affected) {
             let dir = roots.sessions().join(target);
             let line = crate::tracked::chat_line_for(now, "ae:login-start", "", "", &row);
             let _ = crate::store::open(&dir).append_event(&line);
         }
         (text, true)
     }
+}
+
+/// Prefer the proven, running orchestrator, then the first running affected session.
+pub(super) fn notice_target<'a>(
+    home: &Path,
+    affected: impl Iterator<Item = &'a str>,
+) -> Option<&'a str> {
+    let roots = Roots::under(home);
+    let name = crate::orchestrator::ORCHESTRATOR_SESSION;
+    let dir = roots.sessions().join(name);
+    let role = crate::meta::read_bytes(&dir).is_ok_and(|b| crate::meta::is_seat(&b, home));
+    role.then_some(name).into_iter().chain(affected).find(|n| {
+        let dir = roots.sessions().join(n);
+        crate::session_launch::recorded_server_resolved(&dir)
+            .is_some_and(|s| crate::transport::session_exists(&s, n))
+    })
 }
 
 /// How a proof gap reads in a skip line, at the scan and under the lock alike.

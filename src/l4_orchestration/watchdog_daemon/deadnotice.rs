@@ -1,4 +1,4 @@
-//! A seat that died tells the agent that spawned it (#211), and the human is
+//! A dead seat tells its spawner (#211) or its lead partner, and the human is
 //! alerted once per death across daemon restarts.
 //!
 //! This module owns what the spawner is told on top of the human's alert:
@@ -41,7 +41,7 @@
 
 use std::io::Write;
 
-use super::{Acting, Cycle, Event, QuotaDelivery, read_events};
+use super::{Acting, Carry, Cycle, Event, QuotaDelivery, in_lead_pair, read_events};
 use crate::events::SessionKey;
 use crate::meta::RosterEntry;
 use crate::procs::Descendancy;
@@ -368,6 +368,85 @@ const fn spent(notice: Notice) -> u8 {
 }
 
 impl Cycle<'_> {
+    /// One owner row per stretch without a lead. The same closers as the
+    /// seat notices rearm the pair, even across a watchdog restart.
+    pub(super) fn dead_owner(
+        &self,
+        carry: &mut Carry,
+        live: &[String],
+        (events, key): (&[Event], SessionKey<'_>),
+        clock: crate::watchdog::CycleClock,
+    ) {
+        const RECEIPT: &str = "dead-owner-notice";
+        let member = |r: &&RosterEntry| in_lead_pair(&r.slot, self.lead_pair);
+        let leads: Vec<_> = self.roster.iter().filter(member).collect();
+        let Some(main) = leads.iter().find(|r| r.slot == crate::watchdog::MAIN_SLOT) else {
+            return;
+        };
+        let missing = |r: &RosterEntry| !live.contains(&r.name);
+        let moving = |r: &&RosterEntry| {
+            let seat = (self.session, r.slot.as_str(), r.name.as_str());
+            crate::autoreseat::in_flight(&self.auto, events, seat, clock.wall)
+                || crate::autoreseat::headroom_in_flight(&self.auto, events, seat, clock.wall)
+                || crate::autoreseat::return_in_flight(&self.auto, events, seat, clock.wall)
+        };
+        if leads.len() != 1 + usize::from(self.lead_pair)
+            || leads.iter().filter(|r| missing(r)).any(moving)
+        {
+            carry.lead_loss = None;
+            return;
+        }
+        let start = events
+            .iter()
+            .rposition(|e| leads.iter().any(|r| closes(e, key, &r.slot, &r.name)))
+            .map_or(0, |i| i + 1);
+        let booked = |e: &Event| e.actor == super::ACTOR && e.action == RECEIPT;
+        if events[start..].iter().any(booked) {
+            carry.lead_receipt = None;
+            return;
+        }
+        let receipt = |row: &str| self.journal().append_referring(RECEIPT, ("", ""), "", row);
+        if let Some((episode, row)) = &carry.lead_receipt
+            && *episode == start
+        {
+            let _ = receipt(row);
+            return;
+        }
+        let (episode, since) = carry.lead_loss.get_or_insert((start, clock.mono));
+        if *episode != start {
+            (*episode, *since) = (start, clock.mono);
+        }
+        if carry.settle > 0 || clock.mono.duration_since(*since).as_secs() < 900 {
+            return;
+        }
+        let Some(home) = crate::inventory::Roots::home_of(self.meta_dir) else {
+            return;
+        };
+        let s = self.session;
+        let Some(target) = crate::restore::notice_target(home, std::iter::once(s)) else {
+            return;
+        };
+        let names: Vec<_> = leads.iter().map(|r| r.name.as_str()).collect();
+        let repair = if missing(main) {
+            format!("pane missing. Run ae stop {s} then ae {s}")
+        } else {
+            format!("at shell. Run ae @{s} relaunch {}", main.name)
+        };
+        let offer = if target == s {
+            String::new()
+        } else {
+            format!("\nOr answer here: stop {s} and resume it")
+        };
+        let names = names.join(", ");
+        let row = format!("{s} has had no working lead for 15 minutes. {names}: {repair}{offer}");
+        let dir = crate::inventory::Roots::under(home).sessions().join(target);
+        let ts = crate::time::Timestamp::now();
+        let line = crate::tracked::chat_line_for(ts, "ae:dead-lead", "", "", &row);
+        if crate::store::open(&dir).append_event(&line).is_ok() && receipt(&row).is_err() {
+            carry.lead_receipt = Some((start, row));
+        }
+    }
+
     /// One pane's step of the death notice, after its effects are applied:
     /// the standing follows the reading and the journal, a seat latched dead is
     /// told (the wake settle holds the paste, and the owed standing keeps it
@@ -454,20 +533,29 @@ impl Cycle<'_> {
         (death, tried): (Death, u8),
         err: &mut impl Write,
     ) -> crate::error::Result<Notice> {
-        let Some(to) = recipient_seat(events, &self.roster, self.session, seat) else {
+        let lead = in_lead_pair(seat.0, self.lead_pair);
+        let partner =
+            |r: &&RosterEntry| lead && r.slot != seat.0 && in_lead_pair(&r.slot, self.lead_pair);
+        let recipient = recipient_seat(events, &self.roster, self.session, seat)
+            .or_else(|| self.roster.iter().find(partner));
+        let Some(to) = recipient else {
             return Ok(Notice::Settled);
         };
         if told {
             return Ok(Notice::Settled);
         }
-        let line = text(seat.1, death);
+        let line = if lead {
+            format!("lead {} is DEAD — {}", seat.1, death.state())
+        } else {
+            text(seat.1, death)
+        };
         let (to, at) = (to.name.as_str(), to.slot.as_str());
         let delivery = self.deliver(to, &line, ACTION, &line, Some(seat.1), Some(at));
         let (next, lost) = after(super::quota_delivery(&delivery), tried);
         if let Some(why) = lost {
             writeln!(
                 err,
-                "ae: watchdog: {}: spawner {to} not told the seat is dead: {why}",
+                "ae: watchdog: {}: {to} not told the seat is dead: {why}",
                 seat.1
             )?;
         }

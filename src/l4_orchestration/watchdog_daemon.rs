@@ -2218,6 +2218,10 @@ struct Carry {
     /// its pane gone) and however the two alternate. Memory only; the journal
     /// holds what was delivered.
     notices: Vec<(String, Standing)>,
+    /// Last lead episode boundary in the journal and the start of the awake grace.
+    lead_loss: Option<(usize, Instant)>,
+    /// The row already landed. Retry only its receipt until the journal holds it.
+    lead_receipt: Option<(usize, String)>,
     /// The faster publisher that runs between verdict cycles.
     motion: MotionState,
     /// Session-local quota transitions, pending per-recipient deliveries, and
@@ -2343,6 +2347,8 @@ impl Carry {
             panes: Vec::new(),
             missing: Vec::new(),
             notices: Vec::new(),
+            lead_loss: None,
+            lead_receipt: None,
             motion: MotionState::default(),
             quota: QuotaCarry::default(),
             adoption: Adoption::default(),
@@ -2956,6 +2962,7 @@ impl Cycle<'_> {
         let session_id = crate::meta::session_id_in(self.meta_dir);
         // An enumeration that FAILED is not evidence that anything is gone.
         let Some(observed) = transport::observe_watch_panes(self.server, self.session) else {
+            carry.lead_loss = None;
             writeln!(
                 err,
                 "ae: watchdog: pane enumeration failed — skipping cycle"
@@ -3076,6 +3083,7 @@ impl Cycle<'_> {
         // ONE client read per cycle; a failed read changes no pane's memory.
         let clients = transport::observe_clients(self.server);
         let mut live: Vec<String> = Vec::new();
+        let mut leads_dead = true;
         let mut counts = Counts::default();
         let mut by_slot: Vec<(String, SeatVerdict)> = Vec::new();
         let mut by_agent: Vec<AgentObservation> = Vec::new();
@@ -3101,6 +3109,8 @@ impl Cycle<'_> {
 
         for pane in &observed {
             let Some(agent) = pane.agent.as_deref().filter(|name| !name.is_empty()) else {
+                leads_dead &=
+                    !in_lead_pair(pane.slot.as_deref().unwrap_or_default(), self.lead_pair);
                 continue;
             };
             if NON_AGENT_PANES.contains(&agent) {
@@ -3746,6 +3756,11 @@ impl Cycle<'_> {
                 booked.verdict
             };
             counts.record(shown);
+            let lead = |r: &RosterEntry| r.name == agent && in_lead_pair(&r.slot, self.lead_pair);
+            if in_lead_pair(&slot, self.lead_pair) || self.roster.iter().any(lead) {
+                leads_dead &=
+                    seen.is_dead && seen.auto_in_flight.is_none() && shown == Verdict::Dead;
+            }
             if self.meta_agent
                 && slot == crate::watchdog::MAIN_SLOT
                 && capture_ok
@@ -3883,6 +3898,11 @@ impl Cycle<'_> {
             carry.quiet_owed.clear();
         }
         carry.frozen = witnesses;
+        if leads_dead && !self.meta_agent {
+            self.dead_owner(carry, &live, (&events, key), clock);
+        } else {
+            carry.lead_loss = None;
+        }
         self.close(
             carry,
             &counts,
