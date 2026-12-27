@@ -1289,9 +1289,100 @@ fn a_stopped_composed_codex_worker_resumes_as_the_same_seat() {
     bench.start("codex", "b", 1);
     register_conversation(&bench);
     bench.stop();
+    draw_codex(&bench.rig, &bench.rig.bin.join("b/codex"));
     bench.launch().accepted("the session resumes");
     let again = bench.start("codex", "b", 2);
     bench.assert_codex(&again, Some("xhigh"));
     assert_eq!(again.values(&["resume"]), [CONVERSATION], "{again:?}");
     bench.assert_roster(word);
+}
+
+/// A second supplement. One edited row of the record names a preset that the operator did approve
+/// for the same account. Nothing is malformed then, yet the request is gone, so the worker stays
+/// down. That also holds on the record that a first recovery has written again.
+#[test]
+fn an_approved_preset_in_a_composed_record_starts_no_worker() {
+    if skip() {
+        return;
+    }
+    let grants = "[client_pairs]\nfablex = cc-work\nsolx = cx-work\n\n";
+    // The control: on these grants both presets do start on the two accounts.
+    let control = Bench::new("sspreset");
+    control.edit_config(GRANT, grants);
+    for (tool, name, pair, account, store) in [
+        (
+            "claude",
+            WORKER,
+            "fablex@cc-work",
+            "CLAUDE_CONFIG_DIR",
+            ".claude-work",
+        ),
+        (
+            "codex",
+            "coder",
+            "solx@cx-work",
+            "CODEX_HOME",
+            ".codex-work",
+        ),
+    ] {
+        control.spawn(name, pair).accepted("an approved preset");
+        let start = control.start(tool, "b", 1);
+        let home = control.store(store);
+        assert_eq!(start.var(account), Some(home.as_str()), "{start:?}");
+    }
+    let approved = control.rig.meta(control.session);
+    drop(control);
+
+    let bench = Bench::new("ssdowngrade");
+    bench.edit_config(GRANT, grants);
+    bench
+        .spawn(WORKER, "cc-work:fable-5-2:high+mcp=none+skill=none")
+        .accepted("a composed Claude worker");
+    bench
+        .spawn("coder", "cx-work:gpt-6.2-sol:xhigh")
+        .accepted("a composed Codex worker");
+    bench.start("claude", "b", 1);
+    bench.start("codex", "b", 1);
+    bench.stop();
+    let path = bench.rig.dir(bench.session).join("meta");
+    let sound = bench.rig.meta(bench.session);
+    let mut rows: Vec<&str> = sound.lines().collect();
+    for key in ["profile.spawned.0=", "profile.spawned.1="] {
+        let preset = approved.lines().find(|row| row.starts_with(key));
+        let place = rows.iter().position(|row| row.starts_with(key));
+        let (Some(preset), Some(place)) = (preset, place) else {
+            panic!("SETUP: {key} in both records: {approved}\n{sound}");
+        };
+        assert_ne!(rows[place], preset, "SETUP: a composed row");
+        rows[place] = preset;
+    }
+    fs::write(&path, rows.join("\n") + "\n").expect("SETUP: a downgraded record");
+    for recovery in ["the first recovery", "one more, on what the first left"] {
+        let known = bench.log().len();
+        let said = bench.launch();
+        let seat = format!("@{}", bench.session);
+        let tried = [WORKER, "coder"].map(|name| bench.human(&[&seat, "relaunch", name]));
+        // As with any damaged record, the lead starts once or the whole session refuses.
+        let fresh = bench.starts_after(known);
+        assert!(
+            fresh.len() <= 1 && fresh.iter().all(Start::is_ordinary),
+            "{recovery}, no worker starts: {fresh:?} {said:?} {tried:?}"
+        );
+        if bench
+            .rig
+            .sessions()
+            .iter()
+            .any(|name| name == bench.session)
+        {
+            bench.stop();
+        }
+    }
+    // The edit alone kept both workers down. The Codex that resumes draws its screen, because a
+    // session launch pastes its turn and waits for the footer.
+    fs::write(&path, &sound).expect("SETUP: the sound record");
+    draw_codex(&bench.rig, &bench.rig.bin.join("b/codex"));
+    bench.launch().accepted("the sound record");
+    let again = bench.start("claude", "b", 2);
+    bench.assert_claude(&again, Some("high"), &["mcp", "skill"]);
+    bench.assert_codex(&bench.start("codex", "b", 2), Some("xhigh"));
 }
