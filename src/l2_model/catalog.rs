@@ -8,6 +8,13 @@
 
 mod snapshot;
 
+/// Native rows for a provider, including every candidate for a short seat name.
+pub(crate) fn native(namespace: &str) -> impl Iterator<Item = &'static Model> {
+    snapshot::MODELS
+        .iter()
+        .filter(move |row| row.kind == Kind::Native && row.namespace == namespace)
+}
+
 /// Whether a row prices and names a lab itself, or only routes to a native row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {

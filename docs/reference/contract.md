@@ -170,7 +170,7 @@ A file may name its own layer and the layers below it. A `crate::` path that nam
 - **2 state and model** — what config, session files, journals, tmux addressing and the agent-tool
   capability rows say, and the pure classifiers and verdicts over them. Modules: `config`, `meta`,
   `tool`, `harness_state`, `launch_cmd`, `theme`, `store`, `events`, `features`, `effort_journal`, `state`,
-  `requests`, `inventory`, `tracked`, `desk`, `roster`, `pairs`, `admission`, `profile`, `profile_notes`, `catalog`, `choice`, `cluster_proof`, `tmux`, `session_tmux`,
+  `requests`, `inventory`, `tracked`, `desk`, `roster`, `pairs`, `admission`, `profile`, `profile_notes`, `catalog`, `compose`, `choice`, `cluster_proof`, `tmux`, `session_tmux`,
   `archive`, `digest`, `filters`, `memo`, `goal`, `wait_on`, `birth`, `model_drift`, `liveness`,
   `conversation`, `topic`, `watchdog`, `dialog`, `policy`, `vendorblock`, `toolversion`, `codex_config`, `successors`, `taskrec`, `seeds`.
 - **3 services** — one capability each over that state: delivery and the helper verbs, the board,

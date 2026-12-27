@@ -1831,6 +1831,57 @@ config is missing, run `ae init` first.
 `ae doctor` and `ae features` report unknown names and invalid values. A project
 `.ae/config` cannot switch a feature. `ae doctor` identifies such an override.
 
+## Seat composition
+
+The planned fleet runner will use the seat resolver for unattended runs.
+It must check the fleet switch before requesting a plan. The resolver reads the
+global configuration once per decision. Enable direct requests with
+`ae features compose on`. The switch defaults to off.
+
+- `PROFILE` selects a global preset. `PROFILE@CLIENT` requires a valid global
+  `[client_pairs]` approval, matching harnesses and a compatible account.
+  Both forms work with compose off.
+- `CLIENT:MODEL[:EFFORT][+mcp=ID]...[+skill=ID]...` selects a global `[clients]`
+  executable for Claude Code or Codex. For example, `cc-work:opus-5-6:high+skill=none`
+  requests high effort and disables skill invocation. A composed seat takes
+  its arguments from the request, even if a profile has the same name as the client.
+- A default account needs only a client row. For a separate `config_home`,
+  name that client directly in a global `[profiles]` command or approve it
+  for a compatible global profile under `[client_pairs]`. The command must
+  resolve to that account on the same harness. For example, `build = cc-work`
+  under `[profiles]` grants the account of `cc-work`.
+
+Use one word of at most 256 ASCII bytes. Each client and ID starts with a
+letter or digit and accepts letters, digits, underscores and hyphens up to 64 bytes.
+A model starts with a letter or digit and can also contain dots, underscores and
+hyphens. The resolver tries the full native catalog ID, then the exact ID without
+`claude-` or `gpt-`, then a unique short prefix ending at a hyphen boundary.
+An ambiguous prefix lists the candidates. The canonical word uses the full ID,
+then any effort, then MCP before skills. An explicit effort must suit both the
+harness and the catalog row. Omission leaves the client default in effect.
+The catalog describes requests. Account access and the model actually served
+depend on the provider.
+
+An omitted category inherits the client settings. IDs within a category must
+be distinct. Use `none` alone in its category. Claude accepts both limits in
+either order. Named sets and all Codex limits cause a refusal.
+
+- `+mcp=none` selects an empty strict MCP configuration, disables Chrome and
+  Claude cloud MCP servers in the child, sets `CLAUDE_CODE_DISABLE_ARTIFACT=1`
+  and denies `mcp__*` tools.
+- `+skill=none` denies the Skill tool. Claude print mode also disables slash
+  commands. The pane retains ordinary interactive commands.
+
+These limits govern harness tools. Shell access can still reach files.
+An unattended preset must have literal arguments. The resolver accepts plain
+model and effort options, the selected client directory and a valid Claude
+`CLAUDE_CODE_EFFORT_LEVEL` assignment. It refuses embedded prompts, conflicting
+effort settings and options whose safety or output semantics it cannot preserve.
+The caller removes inherited `CLAUDE_CODE_EFFORT_LEVEL` for explicit Claude effort.
+It clears the inherited harness directory only for a known foreign client store,
+then applies child assignments. The caller supplies the prompt on standard input,
+checks exit status and reads Claude's JSON result or Codex's final message.
+
 ## `ae profiles`
 
 ```bash
