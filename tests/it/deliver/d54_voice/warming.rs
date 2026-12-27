@@ -373,8 +373,11 @@ fn a_reseat_to_claude_keeps_the_seed_when_warming_starts_after_buffer_load() {
         enters.display(),
         control.display()
     );
-    let script =
-        super::super::FAKE_TUI.replacen("use warnings;\n", &format!("use warnings;\n{args}"), 1);
+    let script = crate::support::edit_once(
+        super::super::FAKE_TUI,
+        "use warnings;\n",
+        &format!("use warnings;\n{args}"),
+    );
     fs::write(rig.scratch.join("claude.pl"), script).expect("Claude successor fake");
 
     let mut env = before_paste_env(&rig.scratch, &rig.sock);

@@ -12,7 +12,7 @@
 //! tmux server.
 //!
 //! `source_view` is the other thing a guard shares: what it may be shown of the
-//! source text.
+//! source text. `edit_once` is how a test changes the text of a shared fake.
 
 pub(crate) mod source_view;
 // The spec is installed byte for byte as its author froze it, so the two lints
@@ -39,6 +39,15 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use ae::event_text::member;
+
+/// `text` with its one `piece` replaced by `new`. A fake that a test edits belongs to
+/// another file. When that file changes, a plain `replace` finds nothing and the test runs
+/// on the fake as it is, so anything but exactly one match fails here.
+#[track_caller]
+pub(crate) fn edit_once(text: &str, piece: &str, new: &str) -> String {
+    assert_eq!(text.matches(piece).count(), 1, "SETUP: one {piece:?}");
+    text.replacen(piece, new, 1)
+}
 
 /// How long to wait between two reads while a deadline allows another.
 const POLL: Duration = Duration::from_millis(50);

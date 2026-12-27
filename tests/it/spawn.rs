@@ -578,8 +578,10 @@ impl Rig {
     fn make_claude_input_busy(&self) {
         let body = FAKE_CLAUDE
             .replace("__RECEIVED__", &self.received.display().to_string())
-            .replace("__LAUNCHED__", &self.launched.display().to_string())
-            .replacen("draw(\"\");", "draw(\"busy\");", 1);
+            .replace("__LAUNCHED__", &self.launched.display().to_string());
+        // The first drawing. The other one follows a submit.
+        let body =
+            super::support::edit_once(&body, "draw(\"\");\nmy $buf", "draw(\"busy\");\nmy $buf");
         assert!(
             std::fs::write(self.scratch.join("claude"), body).is_ok(),
             "the busy fake agent"

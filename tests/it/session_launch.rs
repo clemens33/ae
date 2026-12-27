@@ -1438,18 +1438,19 @@ fn a_claude_launch_records_its_identity_and_reports_without_replaying_its_model(
     let rig = Rig::new("claude-launch-id", &["claude"], None);
     let fake = rig.bin.join("claude");
     let body = std::fs::read_to_string(&fake)
-        .unwrap_or_else(|why| panic!("the claude fake should read: {why}"))
-        .replace(
-            r#"print "fake agent transcript\r\n";
+        .unwrap_or_else(|why| panic!("the claude fake should read: {why}"));
+    let body = super::support::edit_once(
+        &body,
+        r#"print "fake agent transcript\r\n";
 print "\e[1m$ornament\e[0m$nbsp\r\n";
 if ($codex) { print "\r\n"; } else { print "$border\r\n"; }
 print "  fake-model  ~/x\r\n";"#,
-            r#"print "$border\r\n";
+        r#"print "$border\r\n";
 print "\e[1m$ornament\e[0m$nbsp\r\n";
 print "$border\r\n";
 print "  🧠 Opus 5 (xhigh)  📁 ae\r\n";
 print "  ⏵⏵ bypass permissions on\r\n";"#,
-        );
+    );
     assert!(
         std::fs::write(&fake, body).is_ok(),
         "the real Claude footer"

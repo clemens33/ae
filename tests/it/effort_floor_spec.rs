@@ -296,9 +296,8 @@ fn sonnet_seat(tag: &str, baseline: &str) -> Seat {
         .replace("--model opus", "--model sonnet");
     std::fs::write(path, config).expect("same-command Sonnet profiles");
     let script = rig.scratch.join("claude.pl");
-    let source = std::fs::read_to_string(&script)
-        .expect("vendor fixture")
-        .replace("'Opus 5.5'", "'Sonnet 5.5'");
+    let source = std::fs::read_to_string(&script).expect("vendor fixture");
+    let source = crate::support::edit_once(&source, "'Opus 5.5'", "'Sonnet 5.5'");
     std::fs::write(script, source).expect("vendor reports actual Sonnet model");
     rig.kill_tools(&rig.main_pane);
     rig.start(&rig.main_pane, "main", "claude");

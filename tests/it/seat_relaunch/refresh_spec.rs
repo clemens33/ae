@@ -9,6 +9,7 @@ use super::Rig;
 use crate::cli::{OwnedChild, Runner, ae, bounded};
 use crate::deliver::FAKE_TUI;
 use crate::o2guard_p2_spec::World;
+use crate::support::edit_once;
 use ae::harness_state::{HarnessState, classify};
 use ae::json::Value;
 use ae::tool::ToolKind;
@@ -130,18 +131,40 @@ my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) =
         .replace("__ROOT__", &root.to_string())
         .replace("__ID__", CONVERSATION);
     let setup = format!("{setup}{record}");
-    let script = FAKE_TUI
-        .replace(
+    let mut script = FAKE_TUI.to_owned();
+    for (piece, new) in [
+        (
             "my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) = @ARGV;",
-            &setup,
-        )
-        .replace("my $above = \"fake tui transcript\";", &format!("my $above = '{}';", done(tool)))
-        .replace("sub draw_claude {\n    my ($content) = @_;\n", &format!("sub draw_claude {{\n    my ($content) = @_;\n{codex}"))
-        .replace("sub draw {\n    my ($content) = @_;", &override_frame)
-        .replace("$above\\r\\n$border", "Earlier transcript mentioned \\xc2\\xb7 1 shell\\r\\n$above\\r\\n$border")
-        .replace("\\xf0\\x9f\\xa7\\xa0 fake context", "\\xf0\\x9f\\xa7\\xa0 Fable 5.1 (xhigh)  \\xf0\\x9f\\x93\\x81 ae  \\xf0\\x9f\\x8c\\xbf main  ctx 41%  \\x24234.88  cache warm")
-        .replace("bypass permissions on\\r\\n", "bypass permissions on (shift+tab to cycle) \\xc2\\xb7 \\xe2\\x86\\x90 for agents\\r\\n");
-    let script = script.replace("print $fh $buf;", "print $fh $buf, \"\\n\";");
+            setup.as_str(),
+        ),
+        (
+            "my $above = \"fake tui transcript\";",
+            format!("my $above = '{}';", done(tool)).as_str(),
+        ),
+        (
+            "sub draw_claude {\n    my ($content) = @_;\n",
+            format!("sub draw_claude {{\n    my ($content) = @_;\n{codex}").as_str(),
+        ),
+        (
+            "sub draw {\n    my ($content) = @_;",
+            override_frame.as_str(),
+        ),
+        (
+            "$above\\r\\n$border",
+            "Earlier transcript mentioned \\xc2\\xb7 1 shell\\r\\n$above\\r\\n$border",
+        ),
+        (
+            "\\xf0\\x9f\\xa7\\xa0 fake context",
+            "\\xf0\\x9f\\xa7\\xa0 Fable 5.1 (xhigh)  \\xf0\\x9f\\x93\\x81 ae  \\xf0\\x9f\\x8c\\xbf main  ctx 41%  \\x24234.88  cache warm",
+        ),
+        (
+            "bypass permissions on\\r\\n",
+            "bypass permissions on (shift+tab to cycle) \\xc2\\xb7 \\xe2\\x86\\x90 for agents\\r\\n",
+        ),
+        ("print $fh $buf;", "print $fh $buf, \"\\n\";"),
+    ] {
+        script = edit_once(&script, piece, new);
+    }
     assert!(script.contains("/frame-override"));
     assert!(script.contains("/argv.$$"), "argv receipt seam applied");
     fs::write(rig.scratch.join(format!("{tool}.pl")), script).expect("private receiver");

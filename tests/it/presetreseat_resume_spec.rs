@@ -11,12 +11,12 @@ fn observable_rig(tag: &str) -> (Rig, std::path::PathBuf) {
     let script = rig.scratch.join("observable-claude.pl");
     let fake = super::FAKE_AGENT
         .replace("__LAUNCHED__", &rig.launched.display().to_string())
-        .replace("__SID__", "")
-        .replacen(
-            "close($log);",
-            "print $log \"side=\", ($^X =~ m{/b/claude\\z} ? \"b\" : \"a\"), \"\\n\";\nclose($log);",
-            1,
-        );
+        .replace("__SID__", "");
+    let fake = crate::support::edit_once(
+        &fake,
+        "close($log);",
+        "print $log \"side=\", ($^X =~ m{/b/claude\\z} ? \"b\" : \"a\"), \"\\n\";\nclose($log);",
+    );
     std::fs::write(&script, fake).expect("signed external Claude fixture");
     for side in ["a", "b"] {
         // A script shebang leaves ps comm=perl. A named interpreter has the

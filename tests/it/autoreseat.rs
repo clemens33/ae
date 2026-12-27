@@ -3140,8 +3140,9 @@ fn an_automatic_move_keeps_the_codex_tier_and_routes_it_only_to_codex() {
         let fake = std::fs::read_to_string(&source).expect("Codex fake");
         // The source is on its usage limit. The Codex successor stops at
         // the login prompt so the pin can check the exec before a first turn.
-        let fake = fake.replacen(
-            "    if ($frame) {",
+        let fake = super::support::edit_once(
+            &fake,
+            "    if ($frame) {\n        # The row directly",
             r#"    if (!$frame) {
         if (grep { $_ eq "gpt-5.6-sol" } @ARGV) {
             print "  Welcome to Codex, OpenAI's command-line coding agent\r\n\r\n";
@@ -3154,8 +3155,8 @@ fn an_automatic_move_keeps_the_codex_tier_and_routes_it_only_to_codex() {
             print "\r\n\r\n\e[1m\xE2\x80\xBA\e[0m\xC2\xA0Ask Codex to do anything\r\n\r\n  gpt-5.6-sol medium \xC2\xB7 ~/work \xC2\xB7 Context 51% used\r\n";
             drawn("Ask Codex to do anything");
         }
-    } elsif ($frame) {"#,
-            1,
+    } elsif ($frame) {
+        # The row directly"#,
         );
         std::fs::write(&source, fake).expect("Codex limit and successor fixture");
         let path = rig.scratch.join("config");
