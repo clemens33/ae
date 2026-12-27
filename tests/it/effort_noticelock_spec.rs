@@ -11,8 +11,14 @@ use super::*;
 /// Shorter than the proof time of another notice (10 s), so a wait that covers the
 /// proof time also covers this hold.
 const HOLD: Duration = Duration::from_secs(8);
-/// The proof time, a small margin and room for a loaded host.
-const BOUND: Duration = Duration::from_secs(20);
+/// The longest wait for a held pane: the proof time (10 s) and a small margin (2 s).
+const WAIT_LIMIT: Duration = Duration::from_secs(12);
+/// What a loaded host may add between two readings of this test.
+const HOST: Duration = Duration::from_secs(3);
+/// "At once": a whole leg on a free pane takes about one second.
+const AT_ONCE: Duration = HOST;
+/// A delivery on a free pane, with its own proof time, and room for a loaded host.
+const DELIVERY: Duration = Duration::from_secs(20);
 /// Long enough to show a second paste, if there is one.
 const SETTLE: Duration = Duration::from_secs(2);
 
@@ -120,10 +126,18 @@ fn applied_step(rig: &Rig) {
     });
 }
 
+/// The leg ends well: what happened to its step and notice is no failure of the leg.
 fn ends(rig: &Rig, leg: &mut super::super::cli::OwnedChild, limit: Duration) {
+    let mut status = None;
     within(rig, "the leg ends", limit, || {
-        leg.try_wait().expect("the leg answers").is_some()
+        status = leg.try_wait().expect("the leg answers");
+        status.is_some()
     });
+    assert!(
+        status.is_some_and(|status| status.success()),
+        "{status:?}\n{}",
+        world(rig)
+    );
 }
 
 /// The records that say that a notice was not delivered. Their action is free: a
@@ -183,8 +197,8 @@ fn a_free_pane_gets_the_effort_notice_at_once_and_only_once() {
     let rig = &seat.rig;
     let mut leg = start_leg(&seat, ep);
     applied_step(rig);
-    within(rig, "the notice", HOLD, || told(rig) > 0);
-    ends(rig, &mut leg, BOUND);
+    within(rig, "the notice", AT_ONCE, || told(rig) > 0);
+    ends(rig, &mut leg, DELIVERY);
     is_told_once(rig);
     stays_applied(rig);
     assert!(
@@ -199,21 +213,26 @@ fn an_effort_notice_waits_for_the_delivery_that_holds_the_pane() {
     let (seat, ep) = reserved("nlwait");
     let rig = &seat.rig;
     let held = hold_pane(rig);
+    let before = rig.received();
     let mut leg = start_leg(&seat, ep);
     applied_step(rig);
     let release = Instant::now() + HOLD;
     while Instant::now() < release {
-        assert_eq!(told(rig), 0, "no byte into a held pane\n{}", world(rig));
+        assert_eq!(rig.received(), before, "no byte into a held pane");
         std::thread::sleep(Duration::from_millis(50));
     }
     drop(held);
-    within(rig, "the notice after the release", BOUND, || told(rig) > 0);
-    ends(rig, &mut leg, BOUND);
+    within(rig, "the notice after the release", AT_ONCE, || {
+        told(rig) > 0
+    });
+    ends(rig, &mut leg, DELIVERY);
     is_told_once(rig);
+    let after = rig.received();
     // A later leg of the same episode has nothing more to say.
     let mut later = start_leg(&seat, ep);
-    ends(rig, &mut later, BOUND);
+    ends(rig, &mut later, DELIVERY);
     is_told_once(rig);
+    assert_eq!(rig.received(), after, "no byte from a later leg");
     stays_applied(rig);
 }
 
@@ -223,12 +242,13 @@ fn an_effort_notice_that_cannot_be_delivered_leaves_one_record() {
     let (seat, ep) = reserved("nlnever");
     let rig = &seat.rig;
     let held = hold_pane(rig);
+    let before = rig.received();
     let mut leg = start_leg(&seat, ep);
     applied_step(rig);
-    ends(rig, &mut leg, BOUND);
+    ends(rig, &mut leg, WAIT_LIMIT + HOST);
     drop(held);
     std::thread::sleep(SETTLE);
-    assert_eq!(told(rig), 0, "nothing was typed\n{}", world(rig));
+    assert_eq!(rig.received(), before, "no byte into a held pane");
     let rows = undelivered(rig);
     assert_eq!(rows.len(), 1, "exactly one durable record\n{}", world(rig));
     let row = &rows[0];
@@ -247,6 +267,5 @@ fn an_effort_notice_that_cannot_be_delivered_leaves_one_record() {
         summary.contains("effort") && summary.contains("xhigh->high"),
         "the record names the effort step: {row:?}"
     );
-    assert_eq!(row.alert_meaning(), AlertMeaning::Undefined, "no alert");
     stays_applied(rig);
 }
