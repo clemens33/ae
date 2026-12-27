@@ -19,6 +19,7 @@ mod fixture;
 mod generation_spec;
 mod ownership_spec;
 mod pass_spec;
+mod phoneboard_receipt_spec;
 mod post_spec;
 mod resolve_cli_spec;
 mod resolve_driver;

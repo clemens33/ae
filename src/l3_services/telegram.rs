@@ -2056,6 +2056,18 @@ mod tests {
         /// Telegram with a person at the phone: each `getUpdates` takes the next batch of
         /// updates and later ones find none, and every other call is accepted.
         Phone(Arc<Mutex<VecDeque<String>>>),
+        /// Telegram that decides each answer from the call.
+        Judged(Judge),
+    }
+
+    /// The framed answer to one call, from its path and its body.
+    #[derive(Clone)]
+    pub(super) struct Judge(pub(super) Arc<dyn Fn(&str, &str) -> Reply + Send + Sync>);
+
+    impl std::fmt::Debug for Judge {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("Judge")
+        }
     }
 
     impl Reply {
@@ -2193,11 +2205,13 @@ mod tests {
         if reader.read_exact(&mut body).is_err() {
             return;
         }
+        let body = String::from_utf8_lossy(&body).into_owned();
+        let call = (path.clone(), body.clone());
         seen.lock().unwrap().push(Seen {
             method,
             path,
             content_type,
-            body: String::from_utf8_lossy(&body).into_owned(),
+            body,
             cursor_on_arrival: watch.and_then(|path| load_cursor(path).ok().flatten()),
         });
 
@@ -2216,6 +2230,7 @@ mod tests {
                 Reply::json(200, &format!(r#"{{"ok":true,"result":[{batch}]}}"#))
             }
             Reply::Phone(_) => Reply::ok(),
+            Reply::Judged(Judge(judge)) => judge(&call.0, &call.1),
             scripted => scripted,
         };
 
@@ -2272,7 +2287,7 @@ mod tests {
                 }
             }
             // Turned into a framed body above.
-            Reply::Phone(_) => {}
+            Reply::Phone(_) | Reply::Judged(_) => {}
         }
         let _ = stream.flush();
     }

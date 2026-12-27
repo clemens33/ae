@@ -949,3 +949,243 @@ fn phoneboard_board_answers_without_a_seat_and_with_an_absent_or_damaged_record(
         "a damaged record is not an absent one: {damaged:?}"
     );
 }
+
+// ─── rulings 8 and 9: a page that Telegram refuses, and scope "all" ──────
+
+/// The id of the update that holds the owner's `/board`.
+const UPDATE: i64 = 31;
+/// How often the bridge tries one update before it gives up.
+const TRIES: u32 = 3;
+
+/// One call of the bridge, in the order in which Telegram gets them.
+#[derive(Debug, Clone)]
+enum Call {
+    /// A poll for the updates from this id on.
+    Poll(i64),
+    /// A message that the phone shows.
+    Taken(String),
+    /// A page that Telegram refuses.
+    Refused,
+}
+
+/// Whether `text` is the notice of a give-up, by the words that each such notice has today.
+fn gives_up(text: &str) -> bool {
+    text.to_lowercase().contains("giving up")
+}
+
+/// The messages of `calls` that the phone shows.
+fn taken(calls: &[Call]) -> Vec<&str> {
+    let texts = calls.iter().filter_map(|call| match call {
+        Call::Taken(text) => Some(text.as_str()),
+        Call::Poll(_) | Call::Refused => None,
+    });
+    texts.collect()
+}
+
+/// The marks of the items and of the live rows in `text`, in their order.
+fn marks(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|word| word.starts_with("item-") || word.starts_with("reason-"))
+        .collect()
+}
+
+/// Telegram with one `/board` of the owner, which it sends until a poll asks past it. It refuses
+/// a page with the mark `page` for `times` times, and it takes every other message.
+fn refusing(page: &str, times: usize, calls: &Arc<Mutex<Vec<Call>>>) -> Reply {
+    let date = Timestamp::now().epoch();
+    let update = format!(
+        r#"{{"update_id":{UPDATE},"message":{{"text":"/board","date":{date},"from":{{"id":{OWNER}}},"chat":{{"id":{CHAT},"type":"private"}}}}}}"#
+    );
+    let (page, left, calls) = (page.to_owned(), Mutex::new(times), Arc::clone(calls));
+    let judge = move |path: &str, body: &str| {
+        let body = json::parse(body).expect("a JSON body");
+        let log = |call| calls.lock().expect("the calls").push(call);
+        if path.ends_with("/getUpdates") {
+            let Some(&Value::Num(from)) = body.get("offset") else {
+                panic!("a poll names its offset");
+            };
+            log(Call::Poll(from));
+            let owed = if from > UPDATE { "" } else { update.as_str() };
+            return Reply::json(200, &format!(r#"{{"ok":true,"result":[{owed}]}}"#));
+        }
+        if !path.ends_with("/sendMessage") {
+            return Reply::ok();
+        }
+        let text = Shown::of(&body).text;
+        let mut left = left.lock().expect("the refusals that are left");
+        if *left == 0 || !text.contains(&page) || gives_up(&text) {
+            log(Call::Taken(text));
+            return Reply::ok();
+        }
+        *left -= 1;
+        log(Call::Refused);
+        let refusal = r#"{"ok":false,"error_code":429,"description":"Too Many Requests"}"#;
+        Reply::json(429, refusal)
+    };
+    Reply::Judged(crate::telegram::tests::Judge(Arc::new(judge)))
+}
+
+/// The calls of the bridge of `fixture` under the scope `outbound`, until it asks past the
+/// owner's `/board` and for a moment after that. [`refusing`] tells `page` and `times`.
+fn ask_judged(fixture: &Fixture, outbound: Scope, page: &str, times: usize) -> Vec<Call> {
+    let paths = Paths::under(&fixture.root);
+    let _ = fs::remove_dir_all(paths.state());
+    fs::create_dir_all(paths.state()).expect("the bridge state");
+    let pinned = format!("ae-desk-pin 1\nchat {CHAT}\nmessage 7\npinned 1\n");
+    fs::write(paths.state().join("desk-pin"), pinned).expect("a pin that stands");
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let fake = Fake::start(vec![refusing(page, times, &calls)]);
+    let api = Arc::new(fake.api());
+    let census = crate::settings_menu::role_holder;
+    let relay = Relay::new(i64::MIN, paths.config.clone(), outbound, census);
+    let knobs = Knobs {
+        inbound: crate::telegram::inbound::Knobs {
+            retry_max: TRIES,
+            hard_retry_max: TRIES,
+            ..crate::telegram::inbound::Knobs::default()
+        },
+        outbound_interval: Duration::from_millis(50),
+        ..Knobs::default()
+    };
+    let policy = Policy::new(CHAT, vec![OWNER.to_owned()]);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (words, inbox) = std::sync::mpsc::channel();
+    let poller = spawn_inbound(
+        Arc::clone(&api),
+        policy,
+        &paths,
+        knobs,
+        &relay,
+        words,
+        Arc::clone(&stop),
+    );
+    let seen = || calls.lock().expect("the calls").clone();
+    std::thread::scope(|scope| {
+        let halt = Halt(&stop);
+        let (api, paths, relay, stop) = (&*api, &paths, &relay, &*stop);
+        let pumping = scope.spawn(move || {
+            let mut err = Vec::new();
+            pump(api, paths, knobs, relay, Some(&inbox), stop, &mut err)
+        });
+        let until = Instant::now() + PATIENCE;
+        let past = |call: &Call| matches!(call, Call::Poll(from) if *from > UPDATE);
+        while !seen().iter().any(past) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // A second copy of a page or of a notice would follow at once.
+        std::thread::sleep(Duration::from_millis(500));
+        drop(halt);
+        let outcome = pumping.join().expect("the pump ends");
+        assert_eq!(outcome.expect("the pump runs"), 0);
+    });
+    poller.join().expect("the poller ends");
+    seen()
+}
+
+/// Every poll before `calls[at]` asks for the same updates, and a poll after it asks past the
+/// owner's update.
+fn assert_the_offset_moves_after(calls: &[Call], at: usize) {
+    let polls = |calls: &[Call]| -> Vec<i64> {
+        let asked = calls.iter().filter_map(|call| match call {
+            Call::Poll(from) => Some(*from),
+            Call::Taken(_) | Call::Refused => None,
+        });
+        asked.collect()
+    };
+    let (before, after) = (polls(&calls[..at]), polls(&calls[at..]));
+    let first = before.first().expect("a poll brings the command");
+    let stays = before.iter().all(|from| from == first);
+    assert!(stays, "the offset stays: {before:?}");
+    let moves = after.contains(&(UPDATE + 1));
+    assert!(moves, "the offset moves after that: {after:?}");
+}
+
+/// Rulings 8 (b) and 9. Earlier pages may come again, so the cell does not count them. Wrong
+/// implementations caught: a refused page that nobody sends again, a later page that is lost or
+/// comes out of order, an offset that moves before the last page or before the notice, and a
+/// give-up without a notice, with two, or with one that does not name the page.
+#[test]
+fn phoneboard_a_refused_page_holds_the_offset_until_it_arrives_or_is_named() {
+    let fixture = Fixture::new();
+    let reasons: Vec<(String, String)> = (0..120)
+        .map(|n| {
+            let reason = format!("reason-{n:03} {}", "w".repeat(80));
+            (format!("seat-{n:03}"), reason)
+        })
+        .collect();
+    let names: Vec<String> = reasons.iter().map(|(seat, _)| seat.clone()).collect();
+    let seat = session(&fixture, SEAT, SEAT_ID, true, &names);
+    let board = ["D1 | item-001", "R1 | item-002"];
+    set_board(&seat, Timestamp::now().epoch() - HOUR, &board);
+    declare(&seat, &reasons);
+
+    // The answer without a refusal tells the pages and their order.
+    let calls = ask_judged(&fixture, Scope::default(), "", 0);
+    let pages = taken(&calls);
+    let text = pages.join("\n");
+    assert!(!text.contains("Unknown command"), "{text}");
+    let order = marks(&text);
+    let once: BTreeSet<&str> = order.iter().copied().collect();
+    assert_eq!((order.len(), once.len()), (122, 122), "{text}");
+    assert!(pages.len() > 2, "a page follows the second: {text}");
+    let second = marks(pages[1])[0];
+    let start = order.iter().position(|mark| *mark == second);
+    let rest = &order[start.expect("the second page is in the answer")..];
+
+    // One refusal: the page and every later page come on a later poll, then the offset moves.
+    let calls = ask_judged(&fixture, Scope::default(), second, 1);
+    let refused = calls.iter().position(|call| matches!(call, Call::Refused));
+    let refused = refused.expect("Telegram refuses the page");
+    let before = taken(&calls[..refused]);
+    assert_eq!(before.len(), 1, "the second page is refused: {before:?}");
+    let comes = |call: &Call| matches!(call, Call::Taken(text) if text.contains(second));
+    let again = calls.iter().position(comes);
+    let again = again.expect("the refused page comes again");
+    let between = &calls[refused..again];
+    let polled = between.iter().any(|call| matches!(call, Call::Poll(_)));
+    assert!(polled, "it comes on a later poll: {between:?}");
+    let came = taken(&calls[again..]).into_iter().flat_map(marks);
+    let came: Vec<&str> = came.skip_while(|mark| *mark != second).collect();
+    assert_eq!(
+        came, rest,
+        "the refused page and every later page, in order"
+    );
+    let last = calls
+        .iter()
+        .rposition(|call| matches!(call, Call::Taken(_)));
+    assert_the_offset_moves_after(&calls, last.expect("the last page"));
+
+    // Refused every time: one notice at the bound names the page, then the offset moves.
+    let calls = ask_judged(&fixture, Scope::default(), second, usize::MAX);
+    let mut notices = taken(&calls);
+    notices.retain(|text| gives_up(text));
+    assert_eq!(notices.len(), 1, "one notice: {notices:?}");
+    let mut numbers = notices[0].split(|c: char| !c.is_ascii_digit());
+    let named = notices[0].to_lowercase().contains("page") && numbers.any(|number| number == "2");
+    assert!(named, "the notice names page 2: {notices:?}");
+    let told = |call: &Call| matches!(call, Call::Taken(text) if gives_up(text));
+    let told = calls.iter().position(told);
+    assert_the_offset_moves_after(&calls, told.expect("the notice"));
+}
+
+/// Ruling 8 (c). Wrong implementations caught: an answer without a board because this scope names
+/// no session, and the board of another session.
+#[test]
+fn phoneboard_board_under_scope_all_is_the_board_of_the_orchestrator() {
+    let fixture = Fixture::new();
+    let seat = session(&fixture, SEAT, SEAT_ID, true, &[]);
+    let other = session(&fixture, ORDINARY, ORDINARY_ID, false, &[]);
+    let at = Timestamp::now().epoch() - HOUR;
+    set_board(&seat, at, &["R1 | item-of-the-orchestrator"]);
+    set_board(&other, at, &["R1 | item-of-another-session"]);
+    let outbound = Scope {
+        mode: crate::telegram::scope::Mode::All,
+        also: Vec::new(),
+    };
+    let calls = ask_judged(&fixture, outbound, "", 0);
+    let text = taken(&calls).join("\n");
+    assert!(!text.contains("Unknown command"), "{text}");
+    let count = text.matches("item-of-the-orchestrator").count();
+    assert_eq!(count, 1, "{text}");
+    assert!(!text.contains("item-of-another-session"), "{text}");
+}
