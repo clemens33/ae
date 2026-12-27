@@ -286,9 +286,44 @@ impl Rig {
         self.must_tmux(&["capture-pane", "-p", "-t", pane])
     }
 
+    // A visible modal can still refuse a key read before its first draw
+    // returned (#347). Only its own refusal proves the key was not taken.
+    // Wait out any old flash for the same modal before arming one retry.
     fn key(&self, pane: &str, key: &str) {
-        thread::sleep(Duration::from_millis(30));
-        self.must_tmux(&["send-keys", "-t", pane, key]);
+        let send = || self.must_tmux(&["send-keys", "-t", pane, key]);
+        let (modal, marker) = match key {
+            "e" => ("menu", "End…"),
+            "y" | "Enter" | "Escape" | "q" | "n" => ("End question", "[ End ]"),
+            _ => {
+                send();
+                return;
+            }
+        };
+        let refusal = format!("the {modal} was not on screen yet - press again");
+        self.wait(pane, "previous refusal cleared", |s| !s.contains(&refusal));
+        send();
+        let until = Instant::now() + Duration::from_secs(30);
+        loop {
+            let (code, screen, err) = self.tmux(&["capture-pane", "-p", "-t", pane]);
+            // Ending the app's own home kills the observer. Its test proves
+            // removal through the host and checks the archive and pane list.
+            if code != 0 && key == "y" {
+                let panes = self.must_tmux(&["list-panes", "-a", "-F", "#{pane_id}"]);
+                if !panes.lines().any(|id| id == pane) {
+                    return;
+                }
+            }
+            assert_eq!(code, 0, "capture {pane}: {err}");
+            if screen.contains(&refusal) {
+                send();
+                return;
+            }
+            if !screen.contains(marker) {
+                return;
+            }
+            assert!(Instant::now() < until, "{key} left {modal} open:\n{screen}");
+            thread::sleep(Duration::from_millis(25));
+        }
     }
 
     fn wait(&self, pane: &str, why: &str, mut predicate: impl FnMut(&str) -> bool) -> String {
