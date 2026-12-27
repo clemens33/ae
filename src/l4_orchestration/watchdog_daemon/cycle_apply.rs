@@ -549,7 +549,7 @@ impl Cycle<'_> {
                     })
                     .flatten();
                 let display = stale_display(idle_age.unwrap_or(on.seen.last_actor_event_age_secs));
-                let waiting = on.seen.own_work.reason();
+                let waiting = on.seen.own_work.reason(on.seen.now_epoch);
                 let (text, summary) = nudge_words(
                     self.goal.as_deref(),
                     self.meta_dir,

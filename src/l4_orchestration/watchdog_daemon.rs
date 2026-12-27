@@ -2975,7 +2975,7 @@ impl Cycle<'_> {
         let stat_table = procs::stat_snapshot();
         let table = procs::plain_table(stat_table.as_deref());
         self.finish_copy(&observed, err)?;
-        let events = read_events(self.meta_dir);
+        let (events, complete) = facts::event_snapshot(self.meta_dir);
         after_snapshot();
         let suspended = crate::watchdog::Suspensions::read(&events);
         let now = wall();
@@ -3041,7 +3041,6 @@ impl Cycle<'_> {
 
         let seats = held_seats(&observed, table.as_deref(), &|slot| self.agent_bin(slot));
         let key = crate::events::SessionKey::new(self.session, &session_id);
-        let outstanding = crate::session::Outstanding::read_in(&events, key, &seats);
 
         // ONE wait-chain reading per cycle, over the seats this cycle holds.
         let held: Vec<(&str, &str, &str)> = observed
@@ -3054,6 +3053,11 @@ impl Cycle<'_> {
                     .then(|| (pane.slot.as_deref().unwrap_or_default(), agent, agent))
             })
             .collect();
+        let outstanding = crate::session::Outstanding::read_in(&events, key, &seats).with_done(
+            &events,
+            key,
+            if complete { &held } else { &[] },
+        );
         let wait_facts = crate::wait_on::Facts::read(&events, self.session, &held);
         let wait_links = crate::wait_on::Facts::links(&wait_facts);
         // ONE snapshot of every seat's pane and job motion before any pane is

@@ -81,6 +81,8 @@ pub struct OwnWork {
     pub spawns: usize,
     /// When the oldest of those two started, epoch seconds.
     pub oldest_epoch: Option<i64>,
+    /// Live spawns declaring done and their oldest declaration, for display only.
+    pub done: Option<(usize, i64)>,
 }
 
 impl OwnWork {
@@ -106,12 +108,12 @@ impl OwnWork {
     /// ```
     /// use ae::session::OwnWork;
     ///
-    /// let work = OwnWork { requests: 2, spawns: 1, oldest_epoch: None };
-    /// assert_eq!(work.reason().as_deref(), Some("waiting on 2 requests, 1 spawn"));
-    /// assert_eq!(OwnWork::default().reason(), None);
+    /// let work = OwnWork { requests: 2, spawns: 1, ..OwnWork::default() };
+    /// assert_eq!(work.reason(0).as_deref(), Some("waiting on 2 requests, 1 spawn"));
+    /// assert_eq!(OwnWork::default().reason(0), None);
     /// ```
     #[must_use]
-    pub fn reason(self) -> Option<String> {
+    pub fn reason(self, now: i64) -> Option<String> {
         if !self.outstanding() {
             return None;
         }
@@ -119,10 +121,20 @@ impl OwnWork {
         if self.requests > 0 {
             parts.push(plural(self.requests, "request"));
         }
-        if self.spawns > 0 {
-            parts.push(plural(self.spawns, "spawn"));
+        let (done, oldest) = self.done.unwrap_or_default();
+        let waiting = self.spawns.saturating_sub(done);
+        if waiting > 0 {
+            parts.push(plural(waiting, "spawn"));
         }
-        Some(format!("waiting on {}", parts.join(", ")))
+        let mut words = Vec::new();
+        if !parts.is_empty() {
+            words.push(format!("waiting on {}", parts.join(", ")));
+        }
+        if done > 0 {
+            let age = crate::time::age(Some(now.saturating_sub(oldest)));
+            words.push(format!("{done} done, not retired (oldest {age})"));
+        }
+        Some(words.join(" · "))
     }
 }
 
@@ -169,6 +181,7 @@ impl<'a> Seat<'a> {
 pub struct Outstanding<'a> {
     /// Every request still waiting on its target, oldest first.
     sent: Vec<&'a Event>,
+    done: Vec<(&'a Event, i64)>,
     /// Every spawn still holding a seat.
     spawned: Vec<&'a Event>,
     /// The session's id, for a request pinned by it.
@@ -206,8 +219,32 @@ impl<'a> Outstanding<'a> {
                 .filter(|event| event.action != crate::events::ASSIGN)
                 .collect(),
             spawned: live_spawns(events, live),
+            done: Vec::new(),
             id: session.id.map(ToOwned::to_owned),
         }
+    }
+
+    /// Only a complete journal can distinguish a finished worker from one
+    /// that resumed. Stop at this spawn even if the name and slot were reused.
+    pub(crate) fn with_done(
+        mut self,
+        events: &[Event],
+        key: SessionKey<'_>,
+        live: &[(&str, &str, &str)],
+    ) -> Self {
+        for &spawn in &self.spawned {
+            let target = spawn.target.as_deref().unwrap_or_default();
+            let Some(&(slot, _, _)) = live.iter().find(|row| row.1 == target) else {
+                continue;
+            };
+            let own = |e: &Event| crate::watchdog::event_is_actor_in(e, key, slot, target);
+            let mut since = events.iter().rev().take_while(|e| !std::ptr::eq(*e, spawn));
+            let latest = since.find(|e| e.declared_state().is_some() && own(e));
+            if let Some(event) = latest.filter(|e| e.declared_state() == Some("done")) {
+                self.done.push((spawn, event.ts.epoch()));
+            }
+        }
+        self
     }
 
     /// The open spawn records: every agent a `spawn` opened, no `retire`
@@ -228,21 +265,25 @@ impl<'a> Outstanding<'a> {
     /// What `seat` alone is owed.
     #[must_use]
     pub fn of(&self, seat: Seat<'_>) -> OwnWork {
+        let session = SessionKey {
+            name: seat.session,
+            id: self.id.as_deref(),
+        };
+        let owned = |event: &Event| {
+            crate::watchdog::event_is_actor_in(event, session, seat.slot, seat.reference)
+        };
         let mine = |rows: &[&'a Event]| -> Vec<i64> {
             rows.iter()
-                .filter(|event| {
-                    let session = SessionKey {
-                        name: seat.session,
-                        id: self.id.as_deref(),
-                    };
-                    crate::watchdog::event_is_actor_in(event, session, seat.slot, seat.reference)
-                })
+                .filter(|event| owned(event))
                 .map(|event| event.ts.epoch())
                 .collect()
         };
         let requests = mine(&self.sent);
         let spawns = mine(self.spawns());
+        let done = self.done.iter().filter(|(spawn, _)| owned(spawn));
+        let oldest = done.clone().map(|(_, at)| *at).min();
         OwnWork {
+            done: oldest.map(|at| (done.count(), at)),
             requests: requests.len(),
             spawns: spawns.len(),
             oldest_epoch: requests.iter().chain(spawns.iter()).min().copied(),
@@ -1177,7 +1218,6 @@ fn agent_entries(
         .map(crate::meta::RosterEntry::reference)
         .collect();
     let key = SessionKey::new(session, meta.session_id().unwrap_or_default());
-    let outstanding = read.map(|read| Outstanding::read_in(&read.events, key, &seats));
     // ONE wait-chain reading over the live seats, the watchdog's own builder.
     let live: Vec<(String, String, String)> = meta
         .roster()
@@ -1189,6 +1229,11 @@ fn agent_entries(
         .iter()
         .map(|(slot, reference, name)| (slot.as_str(), reference.as_str(), name.as_str()))
         .collect();
+    let outstanding = read.map(|read| {
+        let work = Outstanding::read_in(&read.events, key, &seats);
+        let complete = read.drained && !read.lost_records();
+        work.with_done(&read.events, key, if complete { &live } else { &[] })
+    });
     let wait_facts = read.map_or_else(Vec::new, |read| {
         crate::wait_on::Facts::read(&read.events, session, &live)
     });
@@ -2976,7 +3021,7 @@ mod tests {
             "nothing outstanding trips no ceiling"
         );
         assert_eq!(
-            work.reason().as_deref(),
+            work.reason(0).as_deref(),
             Some("waiting on 1 request, 1 spawn"),
             "singular is earned"
         );

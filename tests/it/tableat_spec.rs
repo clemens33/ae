@@ -293,6 +293,7 @@ fn tableat_agent_suffix_order_and_running_dead_marker_are_preserved() {
         requests: 2,
         spawns: 1,
         oldest_epoch: Some(NOW - 100),
+        done: None,
     });
     a.declaration = Some(made("review complete", Some(NOW - 720)));
     a.alive = Some(false);

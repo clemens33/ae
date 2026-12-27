@@ -507,7 +507,7 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
     }
     // WHY a seat is quiet without being idle, so the human reads it off
     // the line instead of opening the pane.
-    if let Some(reason) = agent.own_work.and_then(crate::session::OwnWork::reason) {
+    if let Some(reason) = agent.own_work.and_then(|work| work.reason(now.epoch())) {
         out.push_str(" · ");
         out.push_str(&reason);
     }
@@ -2390,6 +2390,7 @@ mod tests {
             requests: 2,
             spawns: 1,
             oldest_epoch: Some(1_780_000_000),
+            done: None,
         }));
         assert!(
             waiting.ends_with("working · observed:input ready · waiting on 2 requests, 1 spawn"),

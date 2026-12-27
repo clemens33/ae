@@ -5427,6 +5427,7 @@ fn owed(requests: usize, spawns: usize, now_epoch: i64, age_secs: i64) -> OwnWor
         requests,
         spawns,
         oldest_epoch: Some(now_epoch - age_secs),
+        done: None,
     }
 }
 
@@ -5714,7 +5715,7 @@ fn past_the_ceiling_the_bounded_budget_resumes_and_names_the_reason() {
         "work older than the cap is nudged even inside the budget"
     );
 
-    let reason = observed.own_work.reason().expect("outstanding work");
+    let reason = observed.own_work.reason(0).expect("outstanding work");
     assert_eq!(reason, "waiting on 2 requests, 1 spawn");
     let text = idle_nudge_text_waiting(None, Path::new("/m"), &reason, None);
     assert!(text.contains(&reason), "the reminder names it: {text}");

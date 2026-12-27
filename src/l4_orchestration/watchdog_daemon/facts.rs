@@ -339,11 +339,20 @@ pub(super) fn observed_descendancy_of(
 
 /// The session's events in APPEND ORDER, oldest first.
 pub(crate) fn read_events(meta_dir: &Path) -> Vec<Event> {
+    event_snapshot(meta_dir).0
+}
+
+pub(super) fn event_snapshot(meta_dir: &Path) -> (Vec<Event>, bool) {
     let bytes = store::open(meta_dir).container();
-    crate::event_text::read_lines(&bytes)
+    if std::str::from_utf8(&bytes).is_ok() {
+        let read = crate::events::EventLog::parse_bytes(&bytes, crate::events::Cursor::default());
+        return (read.events, read.drained && read.skipped.is_empty());
+    }
+    let events = crate::event_text::read_lines(&bytes)
         .into_iter()
         .filter_map(|line| Event::parse_line(&String::from_utf8_lossy(line)).ok())
-        .collect()
+        .collect();
+    (events, false)
 }
 
 /// Whether a give-up whose `ref` names `destination` exactly is already in the
