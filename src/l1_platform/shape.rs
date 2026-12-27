@@ -15,6 +15,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::terminal::inert;
+
 /// The installer's manifest: the file it writes beside the members it covers.
 pub const MANIFEST: &str = "SHA256SUMS";
 
@@ -152,8 +154,8 @@ pub fn displaced_refusal(home: &Path, declared: &Path) -> String {
     format!(
         "ae: this core is published under {} but HOME names {}\n\
          ae: an installed ae never adopts a foreign state root — run the ae published under that HOME, or correct HOME.",
-        home.display(),
-        declared.display()
+        inert(&home.to_string_lossy()),
+        inert(&declared.to_string_lossy())
     )
 }
 
@@ -163,7 +165,11 @@ pub struct Broken(pub String);
 
 impl std::fmt::Display for Broken {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(out, "ae: {}\nae: run 'ae upgrade' to reinstall.", self.0)
+        write!(
+            out,
+            "ae: {}\nae: run 'ae upgrade' to reinstall.",
+            inert(&self.0)
+        )
     }
 }
 

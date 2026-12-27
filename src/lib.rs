@@ -26,6 +26,7 @@ pub use l0_base::provenance;
 pub use l0_base::redact;
 pub use l0_base::sanitize;
 pub use l0_base::sgr;
+pub(crate) use l0_base::terminal;
 pub use l0_base::time;
 pub use l0_base::token;
 pub use l0_base::words;

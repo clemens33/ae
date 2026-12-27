@@ -9,6 +9,7 @@ pub mod provenance;
 pub mod redact;
 pub mod sanitize;
 pub mod sgr;
+pub(crate) mod terminal;
 pub mod time;
 pub mod token;
 pub mod words;

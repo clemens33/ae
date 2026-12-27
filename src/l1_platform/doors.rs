@@ -700,7 +700,12 @@ fn resolved_place(path: &Path) -> PathBuf {
 /// to report.
 #[must_use]
 pub fn notice(ignored: &[String]) -> Option<String> {
-    (!ignored.is_empty()).then(|| format!("ae: ignoring inherited {}", ignored.join(" ")))
+    (!ignored.is_empty()).then(|| {
+        format!(
+            "ae: ignoring inherited {}",
+            crate::terminal::inert(&ignored.join(" "))
+        )
+    })
 }
 
 #[cfg(test)]
