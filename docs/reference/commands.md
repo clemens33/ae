@@ -779,12 +779,15 @@ session's count of asks/reviews unanswered and unaccepted past 1800 seconds; it 
 when the journal could not be read whole. Richer per-agent timing fields are a planned
 addition.
 
-For a live Claude Code seat, `ae list` shows the native counter when the latest
-watchdog capture proves it in a single composer slot. The optional JSON member
+In a running session, `ae list` shows Claude Code's native counter after
+`observed` only for a seat with `alive: true`. Seats marked `stale`, `unreachable`
+or `starting` omit the counter. The latest watchdog capture must prove it in a
+single composer slot. The optional JSON member
 `auto_compact` uses the same words, for example `8% until auto-compact` or
-`auto-compact next`. The match below must hold on a fresh v4 roster. If the
-counter disappears or the roster lacks room, both renderings omit it. ae never
-estimates the counter from a custom status line or acts on the reading.
+`auto-compact next`. The match below must hold on a fresh v4 roster.
+Each cycle replaces or clears the counter, even while the watchdog retains the model.
+If the counter disappears or the roster lacks room, both renderings omit it.
+ae never estimates the counter from a custom status line or acts on the reading.
 
 `background_task` comes last unless the seat records a `tier`, which follows it.
 It is `true` only when a fresh `@ae_agents` v3 or v4 roster

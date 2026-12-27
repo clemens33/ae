@@ -426,13 +426,16 @@ beside it, which is how a session upgraded in place gets one without being
 relaunched.
 
 `@ae_agents` is one atomic, watchdog-owned verdict snapshot:
-`v2;<epoch>;<interval_secs>;<name>:<profile>:<state>:<pane>:<client>:<model>:<effort>:<drift>;…`.
+`v3;<epoch>;<interval_secs>;<name>:<profile>:<state>:<pane>:<client>:<model>:<effort>:<drift>:<task>;…`.
 Entries follow recorded roster order, include missing seats as `dead` with an
-empty pane, and exclude monitor panes. The last four cells carry what the seat's
-own frame proved — `client` is its `[clients]` label fully written — and a roster
-that will not fit empties them in fleet-wide
-rungs down to today's `v1` bytes before it publishes nothing
-([watchdog.md](watchdog.md)). The writer and hostile-state parser cap it at
+empty pane, and exclude monitor panes. The v2 cells carry the full `[clients]`
+label, model, effort and drift. In v3, `task` is `1` for a proven live job
+of the seat's tool and empty otherwise. When a
+native counter is present and the full roster fits, v4 adds `:<auto_compact>`
+to every entry. The picker validates the cell. Only `ae list` displays it.
+The watchdog drops that column first if space runs short, then
+follows the [roster fallback rules](watchdog.md) down to v1.
+The writer and hostile-state parser cap it at
 4 KiB and 64 agents; the parser also requires a known version word with its own
 field count, a 1–3600-second interval, allowlisted identities and states,
 printable ASCII without tmux style/format bytes, and a valid `%pane` or empty
