@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.117] - 2026-12-27
+Release proof: hp whole receipt of daab1303dd332b18b754f6633819ce32f1dbd92f; repeated 3 times after one failure: Linux ae::it effort_live_spec::missing_twin_is_named_once_and_headroom_inversion_disables_new_attempts
+- Add acceptance tests for the report of agents that a login did not start
+- Cover late refusals, wrappers and the consent dialog in the login report tests
+- Hold the login report fixtures across a window resize and retire a spawned agent
+- Report missing agents and sessions that need attention at login
+- Reuse the login report reason buffer for a dead pane
+- Pin owner action words and ambiguous sentence periods on bound stop
+- Cover sentence periods on action words and require an unambiguous owner request
+- Recognize owner stop and end words at sentence boundaries and guard legacy session names
+- Add the acceptance tests for the dead lead notice
+- Pin the grace, the reason and the forwarded rows of the dead lead notice
+- Check the answer words without comparing the result type
+- Add the acceptance test for a receipt that cannot be written
+- Notify the owner after fifteen awake minutes without a working lead
+- Make the row helper of the dead lead tests a free function
+- Include multiline launch refusal details in the private login report
+- Read the named session in the missing folder login test and list the login report in the self-call census
+- Distinguish the owner chat record from the live roster
+- Take down the server of an installed ae when its fixture ends and bound the login tests
+
 ## [v2026.12.116] - 2026-12-27
 Release proof: hp whole receipt of 4927ea6d14b1f7edcdcade8b3277c1b87fc27af3
 - Pin that two seats never share one conversation
