@@ -47,6 +47,7 @@ mod archive_harness_spec;
 mod archive_publish;
 mod archive_purge;
 mod autochoice_spec;
+mod autocompact_roster_spec;
 mod autoreseat;
 #[allow(
     clippy::expect_used,
