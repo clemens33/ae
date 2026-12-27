@@ -319,6 +319,13 @@ does nothing either, the terminal never got the link: Terminal.app has no
 hyperlinks, and inside tmux `terminal-features` must declare them
 (see [Links](app.md#links)).
 
+For Ghostty, check the `tmux.bindings` row in `ae doctor` for each ae-owned
+server. If `terminal-features` lacks `xterm-ghostty:hyperlinks`, run
+`ae <session>` or `ae upgrade` to add it. Even when the row says `present`,
+you may need to detach and reattach once if you attached before ae added
+the entry. Doctor checks the server setting only. It cannot tell whether
+your client forwards links or your terminal opens them.
+
 ## Using fish or zsh
 
 Fine. `ae` is a native Rust binary; your interactive shell does not need to be bash as

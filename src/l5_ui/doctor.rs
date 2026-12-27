@@ -139,16 +139,18 @@ pub struct BindingsFacts {
     pub status: BindingsStatus,
 }
 
-/// What one server's key tables said about ae's input map.
+/// The verdict on one server's key tables and Ghostty hyperlink entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BindingsStatus {
-    /// Every expected key is bound to this ae, and no stale one lingers.
+    /// Every expected key is bound to this ae, no stale one lingers, and
+    /// the entry is present.
     Intact,
-    /// One problem per broken key — `missing <table> <key>`, `<table> <key>
+    /// One problem for a missing entry and one per broken key:
+    /// `missing <table> <key>`, `<table> <key>
     /// is bound to a foreign command`, `<table> <key> is bound by another ae:
     /// <word>`, `stale <table> <key> is still bound`.
     Broken(Vec<String>),
-    /// The map could not be judged — below the floor, or `list-keys` refused.
+    /// Below the floor, or a key table or terminal feature read failed.
     Unreadable {
         /// Why, in the row's own words.
         why: String,
@@ -944,9 +946,9 @@ fn another_ae_word(command: &str) -> Option<String> {
     })
 }
 
-/// The rows about the INPUT MAP: whether ae's status-line clicks and picker
-/// hotkey are still bound on every ae-owned server that answered. Report only
-/// — doctor repairs nothing. Warn, never Fail.
+/// One input map per ae-owned server that answered. Only the server setting
+/// is known, so the advice to reattach is conditional. Report only — doctor
+/// repairs nothing. Warn, never Fail.
 fn bindings_rows(facts: &Facts, out: &mut Report) {
     if facts.bindings.is_empty() {
         out.push(
@@ -962,7 +964,9 @@ fn bindings_rows(facts: &Facts, out: &mut Report) {
                 Level::Ok,
                 "tmux.bindings",
                 &format!(
-                    "{}: status-line clicks and the picker hotkey are bound to this ae (tmux {})",
+                    "{}: status-line clicks and the picker hotkey are bound to this ae (tmux {}). \
+                     terminal-features: xterm-ghostty:hyperlinks present. \
+                     If you attached before the entry was added, detach and reattach.",
                     found.server, found.version
                 ),
             ),
@@ -970,7 +974,7 @@ fn bindings_rows(facts: &Facts, out: &mut Report) {
                 Level::Warn,
                 "tmux.bindings",
                 &format!(
-                    "{}: {}; reassert with 'ae <session>' or 'ae upgrade'",
+                    "{}: reassert with 'ae <session>' or 'ae upgrade' — {}",
                     found.server,
                     problems.join("; ")
                 ),
@@ -1398,7 +1402,7 @@ fn discovered(root: &Path) -> Vec<(String, PathBuf)> {
 
 /// The servers the input-map check reads: the running sessions' recorded
 /// servers plus this invocation's launch target — the ambient server never.
-/// A `None` target (an ambiguous declared pair) contributes nothing.
+/// A missing or ambient launch target contributes nothing.
 fn bindings_servers(
     sessions: &[SessionFacts],
     default: Option<crate::inventory::ServerId>,
@@ -1412,7 +1416,7 @@ fn bindings_servers(
             servers.push(session.server.clone());
         }
     }
-    if let Some(default) = default
+    if let Some(default @ crate::inventory::ServerId::Selected(_)) = default
         && !servers.contains(&default)
     {
         servers.push(default);
@@ -1526,7 +1530,14 @@ fn judge_server_bindings(
                 return unreadable("show-options -sv terminal-features did not answer".to_owned());
             }
             if !output.lines().any(|line| line.trim() == required) {
-                problems.push(format!("terminal-features missing {required}"));
+                // Keep the client step visible even when many keys are missing.
+                problems.insert(
+                    0,
+                    format!(
+                        "terminal-features missing {required}. \
+                         If already attached, detach and reattach after adding the entry"
+                    ),
+                );
             }
         }
     }
@@ -2939,6 +2950,19 @@ mod tests {
             vec![named("sock-a")]
         );
         assert!(bindings_servers(&[], None).is_empty());
+    }
+
+    /// PIN: an empty declared pair resolves to the ambient server. Nothing reads
+    /// its hyperlink entry, so the check never judges it.
+    #[test]
+    fn the_bindings_check_takes_no_server_from_an_empty_declared_pair() {
+        let empty = crate::doors::Declared {
+            kind: String::new(),
+            value: String::new(),
+        };
+        let target = crate::doors::launch_target(Some(&empty));
+        let servers = bindings_servers(&[], target);
+        assert!(servers.is_empty(), "judged without a read: {servers:?}");
     }
 
     /// PIN (bindshape, b): one row per server — two spellings tmux proves are
