@@ -1,0 +1,760 @@
+//! A decision reaches the phone as one message, and each command in it carries the item, the
+//! option and a code of the question. The board, the outbound pass, the inbox, the shared chat
+//! and the journal are the real ones. Only Telegram and the paste into the pane are injected,
+//! and the body of a paste is stored as a real delivery stores it.
+
+#![allow(
+    clippy::disallowed_methods,
+    clippy::expect_used,
+    reason = "the acceptance test owns its files and has no product path"
+)]
+
+use std::cell::{Cell, RefCell};
+use std::fs;
+use std::path::PathBuf;
+
+use crate::deliver::{Delivered, DeliveryVerification};
+use crate::inventory::ServerId;
+use crate::json::{self, Value};
+use crate::meta::Selector;
+use crate::telegram::desk::Machine;
+use crate::telegram::inbound::{
+    Accepted, Chat, Cycle, CycleFailure, Inbox, Knobs, Origin, Policy, Refusal, STATE_DIR, Submit,
+    Submitted,
+};
+use crate::telegram::routing::{RunningSession, Seat, TARGET_FILE, Target, World};
+use crate::telegram::tests::{CHAT, Fake, Reply, with_unwritable_dir};
+use crate::telegram::{Api, Echoes};
+use crate::time::Timestamp;
+use crate::tmux::{ObservedViewer, OptionReading, SessionIdentity};
+use crate::tracked::{self, IdentityTriple, Resolved};
+use crate::{desk, deskstore, provenance, store};
+
+use super::super::{SharedChat, board_pass_with};
+
+const ORCH: (&str, &str) = ("orchestrator", "0199c0de-1111-4890-abcd-ef0123456789");
+const SECOND: (&str, &str) = ("second", "0199c0de-2222-4890-abcd-ef0123456789");
+const OWNER: i64 = 42;
+const STRANGER: i64 = 43;
+/// 2026-11-20T09:00:00Z, the date of every message of the owner.
+const START: i64 = 1_795_165_200;
+/// The decision of most tests.
+const LINE: &str = "D33 | Deploy the fix now? 1) deploy 2) hold until Monday (recommend 2) \
+                    | https://example.test/plan";
+/// The same item after a change that gives its numbers another meaning.
+const SWAPPED: &str = "D33 | Deploy the fix now? 1) hold until Monday 2) deploy \
+                       | https://example.test/plan";
+
+/// What one message of the owner did.
+#[derive(Debug, PartialEq)]
+struct Heard {
+    /// The words that the orchestrator got.
+    asked: Option<String>,
+    /// The replies on the phone.
+    said: Vec<String>,
+}
+
+impl Heard {
+    /// One reply, and nothing for the orchestrator.
+    fn only(said: &str) -> Self {
+        Self {
+            asked: None,
+            said: vec![said.to_owned()],
+        }
+    }
+}
+
+/// The orchestrator, a second session and the phone of the owner.
+struct Phone {
+    root: PathBuf,
+    /// Telegram as the outbound pass meets it.
+    api: Api,
+    fake: Fake,
+    machine: RefCell<Machine>,
+    seat: Seat,
+    /// The lead pair of each session.
+    pair: Vec<String>,
+    said: RefCell<Vec<String>>,
+    /// Whether Telegram takes a reply now.
+    takes: Cell<bool>,
+    stale_before: i64,
+    clock: i64,
+    update: i64,
+}
+
+impl Phone {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "ae-decidebuttons-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join(STATE_DIR)).expect("the bridge state");
+        for (name, uuid) in [ORCH, SECOND] {
+            let dir = root.join("sessions").join(name);
+            fs::create_dir_all(dir.join("messages")).expect("the session directory");
+            let meta = format!(
+                "schema=2\nsession={name}\nsession_id={uuid}\nlayout=lead-pair\n\
+                 seat.main=lead\nseat.worker.0=colead\nlaunch_id.main=fixture-launch\n\
+                 tmux_server_kind=socket\ntmux_server={}\n",
+                root.join(format!("{name}-socket")).display()
+            );
+            fs::write(dir.join("meta"), meta).expect("the meta");
+        }
+        let fake = Fake::start(vec![Reply::ok()]);
+        let mut phone = Self {
+            api: fake.api(),
+            fake,
+            machine: RefCell::new(Machine::new(root.join(STATE_DIR))),
+            root,
+            seat: Seat::Vacant,
+            pair: vec!["lead".to_owned(), "colead".to_owned()],
+            said: RefCell::default(),
+            takes: Cell::new(true),
+            stale_before: i64::MIN,
+            clock: START,
+            update: 0,
+        };
+        phone.hold(ORCH);
+        phone
+    }
+
+    fn state(&self) -> PathBuf {
+        self.root.join(STATE_DIR)
+    }
+
+    fn dir(&self, name: &str) -> PathBuf {
+        self.root.join("sessions").join(name)
+    }
+
+    /// From now on `session` is the orchestrator.
+    fn hold(&mut self, session: (&str, &str)) {
+        self.seat = Seat::Held {
+            name: session.0.to_owned(),
+            dir: self.dir(session.0),
+        };
+    }
+
+    fn holder(&self) -> (&'static str, &'static str) {
+        match &self.seat {
+            Seat::Held { name, .. } if name == SECOND.0 => SECOND,
+            _ => ORCH,
+        }
+    }
+
+    /// The orchestrator sets its board to the decisions `lines`.
+    fn board(&mut self, lines: &[&str]) {
+        self.clock += 10;
+        let items = if lines.is_empty() {
+            Vec::new()
+        } else {
+            let input = format!("DECIDE\n{}\n", lines.join("\n"));
+            desk::parse_input(input.as_bytes()).expect("a board input")
+        };
+        let at = Timestamp::from_epoch(self.clock);
+        deskstore::set(&self.dir(self.holder().0), items, at, "lead").expect("the board is set");
+    }
+
+    /// The bridge starts again and knows only what is on disk.
+    fn restart(&mut self) {
+        self.machine = RefCell::new(Machine::new(self.state()));
+    }
+
+    /// Every decision message that was sent, oldest first. Telegram finds the commands in plain
+    /// text, so such a message names no parse mode.
+    fn cards(&self) -> Vec<String> {
+        let mut cards = Vec::new();
+        for seen in self.fake.requests() {
+            if !seen.path.ends_with("/sendMessage") {
+                continue;
+            }
+            let body = json::parse(&seen.body).expect("a JSON body");
+            let text = body.get_str("text").expect("a message has a text");
+            let first = text.lines().next().unwrap_or_default();
+            if first.contains(" Decision D") {
+                assert!(body.get("parse_mode").is_none(), "{}", seen.body);
+                cards.push(text.to_owned());
+            }
+        }
+        cards
+    }
+
+    /// The decision messages of the next twenty passes of the board, two seconds apart.
+    fn passes(&mut self) -> Vec<String> {
+        let before = self.cards().len();
+        for _ in 0..20 {
+            self.clock += 2;
+            let mut machine = self.machine.borrow_mut();
+            let mut err = Vec::new();
+            board_pass_with(&self.api, &*self, None, &mut machine, self.clock, &mut err);
+        }
+        self.cards().split_off(before)
+    }
+
+    /// The one decision message that is due.
+    #[track_caller]
+    fn card(&mut self) -> String {
+        let mut cards = self.passes();
+        assert_eq!(cards.len(), 1, "one decision message: {cards:?}");
+        cards.remove(0)
+    }
+
+    /// No decision message is due.
+    #[track_caller]
+    fn quiet(&mut self, when: &str) {
+        let cards = self.passes();
+        assert!(cards.is_empty(), "{when}: {cards:?}");
+    }
+
+    /// The pane of the orchestrator takes one paste for the ask `id`. Where its body is stored.
+    fn arm(&self, id: &str) -> PathBuf {
+        let (name, uuid) = self.holder();
+        let socket = self.root.join(format!("{name}-socket"));
+        let server = socket.to_string_lossy().into_owned();
+        tracked::clear_test_hooks();
+        tracked::set_test_address_observation(
+            ObservedViewer {
+                slot: Some("main".to_owned()),
+                session: Some(name.to_owned()),
+                agent: Some("lead".to_owned()),
+                session_uuid: OptionReading::Set(uuid.to_owned()),
+                socket_path: Some(server.clone()),
+            },
+            SessionIdentity {
+                id: "$0".to_owned(),
+                created: START.to_string(),
+            },
+        );
+        tracked::set_test_resolve(
+            Resolved {
+                pane: "%4".to_owned(),
+                agent: "lead".to_owned(),
+                slot: "main".to_owned(),
+                session: name.to_owned(),
+            },
+            ServerId::Selected(Selector::Socket(socket)),
+        );
+        let seen = IdentityTriple {
+            server,
+            pane: "%4".to_owned(),
+            session_uuid: uuid.to_owned(),
+        };
+        tracked::queue_observe(Ok(seen.clone()));
+        tracked::queue_observe(Ok(seen));
+        let stored = self.body_file(id);
+        tracked::set_test_delivery(Ok(Delivered {
+            body_file: stored.to_string_lossy().into_owned(),
+            framed: String::new(),
+            verification: DeliveryVerification::Verified,
+        }));
+        stored
+    }
+
+    fn body_file(&self, id: &str) -> PathBuf {
+        let messages = self.dir(self.holder().0).join("messages");
+        messages.join(format!("{id}.ask.0000aa.txt"))
+    }
+
+    /// One poll of a bridge that just started and finds `update`.
+    fn poll(&self, update: &str, submit: &dyn Submit) -> Cycle {
+        let found = format!(r#"{{"ok":true,"result":[{update}]}}"#);
+        let fake = Fake::one(Reply::json(200, &found));
+        let policy = Policy::new(CHAT, vec![OWNER.to_string()]);
+        let knobs = Knobs {
+            stale_before: self.stale_before,
+            ..Knobs::default()
+        };
+        let mut inbox = Inbox::new(self.state(), knobs);
+        inbox.poll(&fake.api(), &policy, self, submit, self, self.clock)
+    }
+
+    /// Message `id`, which is `update`, reaches the bridge, and the pane takes what it sends.
+    fn hears(&self, id: i64, update: &str) -> Heard {
+        let stored = self.arm(&ask_id(id));
+        let chat = SharedChat {
+            root: self.root.clone(),
+            echoes: Echoes::default(),
+        };
+        let cycle = self.poll(update, &chat);
+        let body = tracked::take_test_body();
+        tracked::clear_test_hooks();
+        assert!(cycle.failure.is_none(), "{update}: {cycle:?}");
+        let asked = body.map(|body| {
+            let marker = provenance::peer(tracked::CONSOLE_DISPLAY);
+            let framed = provenance::first_line(&marker, &body);
+            fs::write(stored, framed).expect("the stored body");
+            words_of(&body)
+        });
+        Heard {
+            asked,
+            said: self.said.take(),
+        }
+    }
+
+    /// `from` sends `text` in a chat of the type `kind`, with the message members `extra`.
+    fn message(&mut self, from: i64, kind: &str, text: &str, extra: &str) -> Heard {
+        self.update += 1;
+        let update = update(self.update, from, kind, text, extra);
+        self.hears(self.update, &update)
+    }
+
+    /// The owner sends `text`: a tap on a command does the same.
+    fn sends(&mut self, text: &str) -> Heard {
+        self.message(OWNER, "private", text, "")
+    }
+}
+
+impl Drop for Phone {
+    fn drop(&mut self) {
+        tracked::clear_test_hooks();
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl World for Phone {
+    fn running(&self) -> Vec<RunningSession> {
+        [ORCH, SECOND]
+            .map(|(name, uuid)| RunningSession {
+                name: name.to_owned(),
+                dir: self.dir(name),
+                session_id: uuid.to_owned(),
+                meta_agent: self.holder().0 == name,
+                main: Some("lead".to_owned()),
+                agents: vec!["lead".to_owned(), "colead".to_owned()],
+                pair: self.pair.clone(),
+                last_active: None,
+            })
+            .to_vec()
+    }
+
+    fn seat(&self) -> Seat {
+        self.seat.clone()
+    }
+}
+
+impl Chat for Phone {
+    fn say(&self, text: &str) {
+        self.said.borrow_mut().push(text.to_owned());
+    }
+
+    fn say_confirmed(&self, text: &str) -> Accepted {
+        if !self.takes.get() {
+            return Accepted::No;
+        }
+        self.say(text);
+        Accepted::Yes
+    }
+}
+
+/// A main seat that takes no paste now, and how often it was asked.
+#[derive(Default)]
+struct Busy(Cell<usize>);
+
+impl Submit for Busy {
+    fn submit(&self, _: &Target, _: &str, _: &Origin) -> Submitted {
+        self.0.set(self.0.get() + 1);
+        Submitted::No(Refusal::Transient, "the seat is busy".to_owned())
+    }
+}
+
+/// The request id under which the message `id` of the owner is asked.
+fn ask_id(id: i64) -> String {
+    let origin = Origin {
+        update_id: id,
+        date: START,
+        from_id: OWNER.to_string(),
+    };
+    origin.request_id()
+}
+
+fn update(id: i64, from: i64, kind: &str, text: &str, extra: &str) -> String {
+    let text = Value::str(text).render();
+    format!(
+        r#"{{"update_id":{id},"message":{{"message_id":{id},"text":{text},"date":{START},"from":{{"id":{from}}},"chat":{{"id":{CHAT},"type":"{kind}"}}{extra}}}}}"#
+    )
+}
+
+/// The words of a pasted ask: from its sender to the blank line before its footer.
+fn words_of(body: &str) -> String {
+    let sender = format!(" from {}: ", tracked::CONSOLE_DISPLAY);
+    let (_, rest) = body.split_once(&sender).expect("an ask of the console");
+    let (words, _) = rest.split_once("\n\n").expect("the footer of an ask");
+    words.to_owned()
+}
+
+/// The code in the explain command of `card`.
+fn code_of(card: &str) -> String {
+    let (_, code) = card.rsplit_once("_explain_").expect("an explain command");
+    code.trim_end().to_owned()
+}
+
+/// The show, the send and the explain command of D33 for option 2 under `code`.
+fn commands(code: &str) -> [String; 3] {
+    ["d33_2", "send_d33_2", "d33_explain"].map(|command| format!("/{command}_{code}"))
+}
+
+/// Behaviour 1. Wrong implementations caught: a message without its links or its recommendation,
+/// escaped HTML, a second code for the same question, a path that Telegram would mark as a
+/// command, and a first line that sends a swipe reply to another seat.
+#[test]
+fn decidebuttons_a_decision_is_one_message_with_a_command_for_each_answer() {
+    let mut phone = Phone::new("form");
+    phone.board(&[
+        "D33 | Deploy <b>fix</b> & go? 1) deploy 2) hold until Monday (recommend 2) #fix \
+         | https://example.test/plan?a=1&b=2 | /srv/notes/plan.html",
+    ]);
+    let card = phone.card();
+    let code = code_of(&card);
+    let hex = |found: char| found.is_ascii_digit() || ('a'..='f').contains(&found);
+    assert!(code.len() == 10 && code.chars().all(hex), "{code}");
+    let want = [
+        "[orchestrator] lead Decision D33".to_owned(),
+        "Deploy <b>fix</b> & go?".to_owned(),
+        format!("1) deploy /d33_1_{code}"),
+        format!("2) hold until Monday (recommended) /d33_2_{code}"),
+        "https://example.test/plan?a=1&b=2".to_owned(),
+        "file".to_owned(),
+        format!("Explain: /d33_explain_{code}"),
+    ];
+    assert_eq!(card.lines().collect::<Vec<_>>(), want);
+
+    phone.board(&["D7 | Which name do you want?"]);
+    let card = phone.card();
+    let want = [
+        "[orchestrator] lead Decision D7".to_owned(),
+        "Which name do you want?".to_owned(),
+        "Type D7 <answer>.".to_owned(),
+        format!("Explain: /d7_explain_{}", code_of(&card)),
+    ];
+    assert_eq!(card.lines().collect::<Vec<_>>(), want);
+    let swipe = format!(
+        r#","reply_to_message":{{"message_id":42,"text":{}}}"#,
+        Value::str(&card).render()
+    );
+    let heard = phone.message(OWNER, "private", "D7 the short one", &swipe);
+    assert_eq!(heard.asked.as_deref(), Some("D7 the short one"));
+}
+
+/// Behaviours 2 and 3. Wrong implementations caught: a first tap that answers, an answer in other
+/// words, an answer to the session of `/use` or to the other lead seat, and a way past the guard
+/// that watches a typed question.
+#[test]
+fn decidebuttons_only_the_second_command_answers_and_it_counts_as_typed() {
+    let mut phone = Phone::new("answer");
+    phone.board(&[LINE]);
+    let code = code_of(&phone.card());
+    let selected = format!("{}\t*\n", SECOND.0);
+    fs::write(phone.state().join(TARGET_FILE), selected).expect("the /use selection");
+    let [show, send, _] = commands(&code);
+
+    let offer = format!("D33: 2) hold until Monday\nSend it: {send}");
+    assert_eq!(phone.sends(&show), Heard::only(&offer));
+
+    let heard = phone.sends(&send);
+    let id = ask_id(phone.update);
+    assert_eq!(heard.asked.as_deref(), Some("D33 2"));
+    assert_eq!(heard.said, [format!("→ asked lead in orchestrator ({id})")]);
+    let guard = fs::read_to_string(phone.state().join("bridgeguard.json")).expect("the guard");
+    assert!(guard.contains(&id), "the guard watches the answer: {guard}");
+}
+
+/// Behaviour 4: the explain command asks at once, also when the decision is answered.
+#[test]
+fn decidebuttons_explain_asks_at_once_and_also_after_the_answer() {
+    let mut phone = Phone::new("explain");
+    phone.board(&[LINE]);
+    let [_, _, explain] = commands(&code_of(&phone.card()));
+    assert_eq!(phone.sends(&explain).asked.as_deref(), Some("D33 explain?"));
+    assert_eq!(phone.sends("D33 1").asked.as_deref(), Some("D33 1"));
+    assert_eq!(phone.sends(&explain).asked.as_deref(), Some("D33 explain?"));
+}
+
+/// Ruling 18 e, a journal that proves the answer. An answer to other words is no answer.
+#[test]
+fn decidebuttons_an_answered_decision_takes_no_second_answer_until_it_changes() {
+    let mut phone = Phone::new("answered");
+    phone.board(&[LINE]);
+    let [show, send, _] = commands(&code_of(&phone.card()));
+    assert_eq!(phone.sends("D33 1").asked.as_deref(), Some("D33 1"));
+    let truth = Heard::only("Nothing was sent. D33 is answered: 1) deploy.");
+    assert_eq!(phone.sends(&show), truth);
+    assert_eq!(phone.sends(&send), truth);
+
+    phone.board(&[SWAPPED]);
+    let [_, send, _] = commands(&code_of(&phone.card()));
+    assert_eq!(phone.sends(&send).asked.as_deref(), Some("D33 2"));
+}
+
+/// Ruling 18 e, a journal that proves nothing: the open item on the board decides, as for a typed
+/// answer.
+#[test]
+fn decidebuttons_a_journal_without_a_proof_does_not_stop_the_answer() {
+    for lost in ["the opening", "the words"] {
+        let mut phone = Phone::new("unproven");
+        phone.board(&[LINE]);
+        let [_, send, _] = commands(&code_of(&phone.card()));
+        assert_eq!(phone.sends("D33 1").asked.as_deref(), Some("D33 1"));
+        if lost == "the words" {
+            let body = phone.body_file(&ask_id(phone.update));
+            fs::remove_file(body).expect("the stored words");
+        } else {
+            let journal = phone.dir(ORCH.0).join(store::EVENTS);
+            let whole = fs::read_to_string(&journal).expect("the journal");
+            let opening = |row: &&str| row.contains(r#""action":"desk""#);
+            assert_eq!(whole.lines().filter(opening).count(), 1, "{whole}");
+            let rows = whole.split_inclusive('\n').filter(|row| !opening(row));
+            fs::write(&journal, rows.collect::<String>()).expect("the trimmed journal");
+        }
+        let heard = phone.sends(&send);
+        assert_eq!(heard.asked.as_deref(), Some("D33 2"), "{lost}: {heard:?}");
+    }
+}
+
+/// The invariant: no command answers a question that it was not written for. The same line is the
+/// same question, also after a close (ruling 18 a).
+#[test]
+fn decidebuttons_an_old_command_never_answers_a_changed_or_closed_decision() {
+    let mut phone = Phone::new("old");
+    phone.board(&[LINE]);
+    let old = commands(&code_of(&phone.card()));
+    for line in [SWAPPED, &LINE.replace("/plan", "/plan2")] {
+        phone.board(&[line]);
+        let truth = format!("Nothing was sent. D33 changed.\n{}", phone.card());
+        for command in &old {
+            assert_eq!(
+                phone.sends(command),
+                Heard::only(&truth),
+                "{command}: {line}"
+            );
+        }
+    }
+    phone.board(&[]);
+    for command in &old {
+        let truth = Heard::only("Nothing was sent. D33 is closed.");
+        assert_eq!(phone.sends(command), truth, "{command}");
+    }
+    phone.board(&[LINE]);
+    assert_eq!(phone.sends(&old[1]).asked.as_deref(), Some("D33 2"));
+}
+
+/// Ruling 18 f.
+#[test]
+fn decidebuttons_a_board_that_cannot_be_read_sends_nothing_and_is_named() {
+    let mut phone = Phone::new("damaged");
+    phone.board(&[LINE]);
+    let commands = commands(&code_of(&phone.card()));
+    let record = phone.dir(ORCH.0).join(desk::RECORD_FILE);
+    fs::write(record, "broken\n").expect("the damaged board");
+    for command in commands {
+        let heard = phone.sends(&command);
+        assert_eq!(heard.asked, None, "{command}");
+        let named = |said: &String| said.starts_with("Nothing was sent. The board cannot be read");
+        assert!(
+            heard.said.len() == 1 && heard.said.iter().all(named),
+            "{heard:?}"
+        );
+    }
+}
+
+/// Ruling 18 c. The second mark is a forward of the owner's own message, which counts as the
+/// owner's own words everywhere else.
+#[test]
+fn decidebuttons_a_forwarded_command_has_no_effect() {
+    let mut phone = Phone::new("forwarded");
+    phone.board(&[LINE]);
+    let commands = commands(&code_of(&phone.card()));
+    let truth = Heard::only(
+        "Nothing was sent. A command that was forwarded or sent through a bot has no effect.",
+    );
+    for mark in [
+        r#","forward_origin":{"type":"hidden_user","sender_user_name":"Fixture","date":1}"#,
+        r#","forward_origin":{"type":"user","sender_user":{"id":42},"date":1}"#,
+        r#","via_bot":{"id":99,"is_bot":true}"#,
+    ] {
+        for command in &commands {
+            let heard = phone.message(OWNER, "private", command, mark);
+            assert_eq!(heard, truth, "{command}{mark}");
+        }
+    }
+}
+
+/// Only the whole command counts, and only from the owner, in the private chat, after the cutoff.
+#[test]
+fn decidebuttons_only_the_exact_command_of_the_owner_counts() {
+    let mut phone = Phone::new("exact");
+    phone.board(&[LINE, "D34 | Ship it? 1) yes 2) no"]);
+    let cards = phone.passes();
+    assert_eq!(cards.len(), 2, "one message for each decision: {cards:?}");
+    let of = |item: &str| cards.iter().find(|card| card.contains(item)).cloned();
+    let code = code_of(&of("Decision D33").expect("the message of D33"));
+    let other = code_of(&of("Decision D34").expect("the message of D34"));
+    let [show, send, _] = commands(&code);
+    for wrong in [
+        format!("{send} now"),
+        format!("{send}0"),
+        format!("/send_d33_2_{}", &code[..9]),
+        format!("/send_d33_2_{other}"),
+        format!("/send_d33_02_{code}"),
+        format!("/send_d033_2_{code}"),
+        "/send_d33_2".to_owned(),
+    ] {
+        let heard = phone.sends(&wrong);
+        assert!(
+            heard.asked.is_none() && heard.said.len() == 1,
+            "{wrong}: {heard:?}"
+        );
+    }
+    let seventh = phone.sends(&format!("/send_d33_7_{code}"));
+    assert_eq!(
+        seventh,
+        Heard::only("Nothing was sent. D33 has no option 7.")
+    );
+
+    let nothing = Heard {
+        asked: None,
+        said: Vec::new(),
+    };
+    for (from, kind) in [
+        (STRANGER, "private"),
+        (OWNER, "group"),
+        (OWNER, "supergroup"),
+    ] {
+        assert_eq!(
+            phone.message(from, kind, &send, ""),
+            nothing,
+            "{from} {kind}"
+        );
+    }
+    phone.stale_before = START + 1;
+    assert_eq!(
+        phone.sends(&send).asked,
+        None,
+        "a message before the cutoff"
+    );
+    phone.stale_before = i64::MIN;
+
+    let offer = format!("D33: 2) hold until Monday\nSend it: {send}");
+    assert_eq!(
+        phone.sends(&format!("  {show}@ae_bot \n")),
+        Heard::only(&offer)
+    );
+    assert_eq!(phone.sends(&send).asked.as_deref(), Some("D33 2"));
+}
+
+/// One message for each question, also after a restart and under a successor (ruling 18 a), and
+/// again when the question comes back. The set of told questions belongs to one chat (18 d).
+#[test]
+fn decidebuttons_each_question_is_told_once_to_each_chat() {
+    let open = "D34 | Which name do you want?";
+    let mut phone = Phone::new("once");
+    phone.board(&[LINE, open]);
+    let told = phone.passes();
+    assert_eq!(told.len(), 2, "one message for each decision: {told:?}");
+    let of = |item: &str| told.iter().find(|card| card.contains(item)).cloned();
+    let first = of("Decision D33").expect("the message of D33");
+    assert!(of("Decision D34").is_some(), "{told:?}");
+    phone.restart();
+    phone.quiet("a restart");
+
+    phone.board(&[SWAPPED, open]);
+    assert_ne!(code_of(&phone.card()), code_of(&first), "a change");
+    phone.board(&[LINE, open]);
+    assert_eq!(phone.card(), first, "changed back");
+    phone.board(&[open]);
+    phone.quiet("a close");
+    phone.board(&[LINE, open]);
+    assert_eq!(phone.card(), first, "opened again");
+
+    phone.hold(SECOND);
+    phone.board(&[LINE, open]);
+    phone.quiet("a successor with the same board");
+    let [_, send, _] = commands(&code_of(&first));
+    let heard = phone.sends(&send);
+    assert_eq!(heard.asked.as_deref(), Some("D33 2"));
+    assert!(
+        heard.said[0].starts_with("→ asked lead in second ("),
+        "{heard:?}"
+    );
+
+    phone.api = phone.fake.api_to("-1009876543210");
+    phone.restart();
+    assert_eq!(phone.passes().len(), 2, "another chat was told nothing");
+    phone.quiet("the other chat was told");
+}
+
+/// A message without a proven send comes again, but not on every pass and also after a restart. A
+/// disk that refuses the record causes no flood, and a damaged record costs one more message.
+#[test]
+fn decidebuttons_a_message_without_a_proven_send_comes_again_without_a_flood() {
+    let mut phone = Phone::new("again");
+    phone.fake.script(vec![Reply::json(500, r#"{"ok":false}"#)]);
+    phone.board(&[LINE]);
+    let tries = phone.passes().len();
+    assert!((1..15).contains(&tries), "{tries} tries in 20 passes");
+    phone.restart();
+    phone.fake.script(vec![Reply::ok()]);
+    phone.card();
+    phone.quiet("the send is proven");
+
+    phone.board(&[LINE, "D34 | Which name do you want?"]);
+    let state = phone.state();
+    let told = with_unwritable_dir(&state, || phone.passes());
+    assert_eq!(
+        told.len(),
+        1,
+        "one message while the disk refuses: {told:?}"
+    );
+
+    fs::write(state.join("decide-told"), "broken\n").expect("the damaged record");
+    phone.restart();
+    let told = phone.passes();
+    assert_eq!(told.len(), 2, "each open decision once more: {told:?}");
+    phone.restart();
+    phone.quiet("the record is whole again");
+}
+
+/// A busy seat keeps the message owed, and each new try reads the board again: by then the same
+/// number can mean another option. The owner is told, also when Telegram takes the reply late.
+#[test]
+fn decidebuttons_an_answer_that_waits_is_dropped_when_the_decision_changes() {
+    let mut phone = Phone::new("busy");
+    phone.board(&[LINE]);
+    let [_, send, _] = commands(&code_of(&phone.card()));
+    phone.update += 1;
+    let update = update(phone.update, OWNER, "private", &send, "");
+    let busy = Busy::default();
+    let owed = |cycle: Cycle| matches!(cycle.failure, Some(CycleFailure::Undelivered(_)));
+    assert!(owed(phone.poll(&update, &busy)));
+    assert_eq!(busy.0.get(), 1, "the seat was asked and is busy");
+
+    phone.board(&[SWAPPED]);
+    let truth = format!("Nothing was sent. D33 changed.\n{}", phone.card());
+    phone.takes.set(false);
+    assert!(owed(phone.poll(&update, &busy)), "the reply is still owed");
+    assert_eq!(busy.0.get(), 1, "the changed question is not asked");
+    phone.takes.set(true);
+    assert_eq!(phone.hears(phone.update, &update), Heard::only(&truth));
+}
+
+/// Without a proven orchestrator the refusal is the one of a typed answer.
+#[test]
+fn decidebuttons_without_an_orchestrator_a_tap_is_refused_like_a_typed_answer() {
+    let mut phone = Phone::new("vacant");
+    for seat in [Seat::Vacant, Seat::Unproven("two claims".to_owned())] {
+        phone.seat = seat;
+        let typed = phone.sends("D33 2");
+        assert_eq!(typed.asked, None);
+        assert_eq!(phone.sends("/send_d33_2_a7f3c10b2e"), typed);
+    }
+}
+
+/// Green before the code as well. An orchestrator without a lead pair takes no ask, so its
+/// decisions send no message. Older tests of the pinned board count on it.
+#[test]
+fn decidebuttons_an_orchestrator_that_takes_no_ask_sends_no_message() {
+    let mut phone = Phone::new("solo");
+    phone.pair.clear();
+    phone.board(&[LINE]);
+    phone.quiet("no lead pair");
+}

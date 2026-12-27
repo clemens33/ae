@@ -2159,9 +2159,14 @@ mod tests {
         }
 
         pub(super) fn api(&self) -> Api {
+            self.api_to(CHAT)
+        }
+
+        /// A client of the chat `chat`.
+        pub(super) fn api_to(&self, chat: &str) -> Api {
             Api::loopback(
                 self.base.clone(),
-                Credentials::new(Token::new(FAKE_TOKEN), CHAT),
+                Credentials::new(Token::new(FAKE_TOKEN), chat),
             )
         }
 

@@ -1085,6 +1085,9 @@ mod tests {
         crate::telegram::remember_ask(&relay.echoes, session_id, id.to_owned());
     }
 
+    #[path = "decidebuttons_spec.rs"]
+    mod decidebuttons_spec;
+
     #[path = "tgorchonly_spec.rs"]
     mod tgorchonly_spec;
 

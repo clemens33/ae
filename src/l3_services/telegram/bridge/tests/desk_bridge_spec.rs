@@ -97,10 +97,11 @@ impl Drop for Fixture {
     }
 }
 
+/// The item is no decision, because a decision also sends a message of its own.
 fn write_board(dir: &Path, text: &str) {
     fs::write(
         dir.join("desk-record"),
-        format!("ae-desk 1\nupdated 2026-11-20T08:40:12Z\nD7\t{text}\n"),
+        format!("ae-desk 1\nupdated 2026-11-20T08:40:12Z\nL7\t{text}\n"),
     )
     .expect("fixture board");
 }
