@@ -165,6 +165,7 @@ fn at1_owner_root_becomes_one_console_ask_via_real_live_submit_external() {
     assert_eq!(asks[0].get_str("actor"), Some(tracked::CONSOLE_SINK));
     assert_eq!(asks[0].get_str("ref"), Some(minted.as_str()));
     assert_eq!(asks[0].get_str("target_session_id"), Some(ORCH_SID));
+    assert!(asks[0].get("forwarded").is_none(), "Teams marks no ask");
 }
 
 #[test]

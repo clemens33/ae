@@ -1360,6 +1360,13 @@ thread_local! {
     static DURING_DELIVERY: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
     static TEST_SAID: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TEST_BODY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The composed body of the last injected delivery, taken once: what a real one frames and stores.
+#[cfg(test)]
+pub(crate) fn take_test_body() -> Option<String> {
+    TEST_BODY.with(|slot| slot.borrow_mut().take())
 }
 
 #[cfg(test)]
@@ -1453,6 +1460,7 @@ pub(crate) fn clear_test_hooks() {
     TEST_DELIVER.with(|slot| *slot.borrow_mut() = None);
     DURING_DELIVERY.with(|slot| *slot.borrow_mut() = None);
     TEST_SAID.with(|slot| slot.borrow_mut().clear());
+    TEST_BODY.with(|slot| *slot.borrow_mut() = None);
     TEST_ADDRESS.with(|slot| *slot.borrow_mut() = None);
 }
 
@@ -1483,6 +1491,7 @@ fn deliver_request_with(
 )> {
     #[cfg(test)]
     if let Some(hit) = take_test_delivery() {
+        TEST_BODY.with(|slot| *slot.borrow_mut() = Some(request.body.to_owned()));
         if let Some(act) = DURING_DELIVERY.with(|slot| slot.borrow_mut().take()) {
             act();
         }

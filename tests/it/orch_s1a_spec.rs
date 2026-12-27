@@ -21,6 +21,7 @@ use super::o2guard_p2_spec::{Seat, ledger, uuid_of};
 use super::relay_chat_spec::{Out, Rig, events, receipt, rows, wait_for, words};
 
 mod footer_driver;
+mod forwardmark_relay_spec;
 mod orchcfg_spec;
 mod ownerproof_spec;
 mod ownerrelay_spec;

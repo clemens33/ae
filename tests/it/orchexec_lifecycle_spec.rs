@@ -14,6 +14,9 @@ use ae::telegram::{
 use std::fs;
 use std::mem::ManuallyDrop;
 
+#[path = "forwardmark_stop_spec.rs"]
+mod forwardmark_stop_spec;
+
 const DISPATCHER: &str = "orchestrator";
 const TARGET: &str = "exec-target";
 const OTHER: &str = "exec-other";

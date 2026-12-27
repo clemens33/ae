@@ -970,6 +970,10 @@ mod bridgeguard_pump_spec;
 mod bridgecpu_spec;
 
 #[cfg(test)]
+#[path = "../../../tests/it/forwardmark_spec.rs"]
+mod forwardmark_spec;
+
+#[cfg(test)]
 mod tests {
     #![allow(
         clippy::disallowed_methods,
