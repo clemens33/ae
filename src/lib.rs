@@ -52,6 +52,7 @@ pub use l2_model::dialog;
 pub use l2_model::digest;
 pub use l2_model::effort_journal;
 pub use l2_model::events;
+pub use l2_model::features;
 pub use l2_model::filters;
 pub use l2_model::goal;
 pub use l2_model::harness_state;
@@ -436,6 +437,7 @@ fn run_public(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Re
         error::with_status(code, out.flush())?;
         return Ok(code);
     }
+
     // Quota reads only selected config and bounded vendor caches. Route it
     // before the ordinary preamble, whose tmux facts would violate that
     // observational boundary and make a missing server block the report.
@@ -444,6 +446,7 @@ fn run_public(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Re
     // Worktree cleanup reads git and durable session records only — no tmux
     // fact — so a missing server never blocks the listing or its removal.
     let observational = match args.first().map(String::as_str) {
+        Some("features") => Some(run_public_features(shape, &args[1..], out, err)?),
         Some("profiles") => Some(run_public_profiles(shape, &args[1..], out, err)?),
         Some("quota") => Some(run_public_quota(shape, &args[1..], out, err)?),
         Some("usage") => Some(run_public_usage(shape, &args[1..], out, err)?),
@@ -464,6 +467,70 @@ fn run_public(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Re
 }
 
 const PROFILE_TRANSCRIPT_BYTES: u64 = 1 << 30;
+
+fn run_public_features(
+    shape: &shape::Shape,
+    tail: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    use features::Feature;
+    let names = Feature::ALL.map(Feature::name).join(", ");
+    if let [flag] = tail
+        && matches!(flag.as_str(), "-h" | "--help")
+    {
+        writeln!(out, "Usage: ae features [<name> on|off]\nNames: {names}")?;
+        return Ok(0);
+    }
+    let change = match tail {
+        [name, value] if matches!(value.as_str(), "on" | "off") => {
+            features::find(name).map(|feature| (feature, value == "on"))
+        }
+        _ => None,
+    };
+    if !tail.is_empty() && change.is_none() {
+        writeln!(err, "Usage: ae features [<name> on|off]. Names: {names}")?;
+        return Ok(entry::EXIT_USAGE);
+    }
+    let Some(root) = doors::state_root(shape) else {
+        writeln!(err, "ae: {NO_STATE_ROOT}")?;
+        return Ok(EXIT_UNAVAILABLE);
+    };
+    let global = doors::config_file(shape, &root);
+    let local = doors::local_config(&doors::cwd(), Some(&global));
+    let outcome = match change {
+        Some((feature, enable)) => features::switch(&global, feature, enable),
+        None => features::load(&global),
+    };
+    let flags = match outcome {
+        Ok(flags) => flags,
+        Err(why) => {
+            writeln!(err, "ae features: {why}")?;
+            return Ok(EXIT_UNAVAILABLE);
+        }
+    };
+    let word = |enabled| if enabled { "on" } else { "off" };
+    if let Some((feature, enable)) = change {
+        let name = feature.name();
+        let previous = flags.value(feature).0;
+        writeln!(out, "{name}: {} -> {}", word(previous), word(enable))?;
+    } else {
+        for feature in Feature::ALL {
+            let (enabled, source) = flags.value(feature);
+            let name = feature.name();
+            writeln!(
+                out,
+                "{name} {} {source} {}",
+                word(enabled),
+                feature.summary()
+            )?;
+        }
+    }
+    for warning in flags.warnings(local.as_deref()) {
+        writeln!(err, "ae features: {warning}")?;
+    }
+    Ok(0)
+}
 
 fn run_public_quota(
     shape: &shape::Shape,

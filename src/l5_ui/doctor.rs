@@ -1631,6 +1631,12 @@ pub fn run(
     let mut document = report(&facts);
     effort_floor_rows(&global, local.as_deref(), &mut document);
     profile_successor_rows(&global, local.as_deref(), &mut document);
+    for warning in crate::features::load(&global)
+        .unwrap_or_default()
+        .warnings(local.as_deref())
+    {
+        document.push(Level::Warn, "features", &warning);
+    }
     orchestrator_wake_rows(root, &global, &mut document);
     if let crate::autoupgrade::Policy::Invalid(why) = crate::orchestrator::idle::policy(&global) {
         document.push(

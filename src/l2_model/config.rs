@@ -21,12 +21,39 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 mod roster_edit;
+pub(crate) use roster_edit::publish_switch;
 pub use roster_edit::{
     Applied, ApplyRefusal, ConfigSeen, RosterEdit, RosterEditRefusal, apply_roster_row,
     launchable_profiles, read_config_seen, roster_row_value, set_roster_row,
 };
 
-const CONFIG_MAX_BYTES: u64 = 1024 * 1024;
+pub(crate) const CONFIG_MAX_BYTES: u64 = 1024 * 1024;
+
+/// Maximum wait for a shared config writer.
+pub(crate) const CONFIG_WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Take the config-write lock every intent writer shares for `config`, waiting
+/// at most `wait`. Telegram and Teams rewrite the same file, so each
+/// read-modify-publish runs under it. The lock is `.<name>.write.lock` beside
+/// the config.
+///
+/// # Errors
+///
+/// The lock path being refused, or the lock still held at `wait`.
+pub(crate) fn config_write_lock(
+    config: &Path,
+    wait: std::time::Duration,
+) -> std::io::Result<std::fs::File> {
+    let directory = config
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = config
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("config");
+    crate::store::lock(&directory.join(format!(".{name}.write.lock")), wait)
+}
 
 /// `O_NONBLOCK` for the config door's open, spelled per target because ae carries no `libc`: a
 /// writerless FIFO at the selected path opens without waiting for a writer and is then refused by
@@ -550,7 +577,7 @@ fn parse_entry_with(line: &str, key_ok: fn(&str) -> bool) -> Option<(&str, Strin
 /// The raw KEY a line claims: the text before its first `=`, trimmed — `None`
 /// for a line with no `=` or a `#` comment (a commented-out `# old = x` claims
 /// nothing).
-fn key_claim(line: &str) -> Option<&str> {
+pub(crate) fn key_claim(line: &str) -> Option<&str> {
     let eq = line.find('=')?;
     let key = line[..eq].trim_end();
     if key.starts_with('#') {
@@ -564,24 +591,24 @@ fn key_claim(line: &str) -> Option<&str> {
 /// verbatim; an unquoted value strips a trailing `#comment` then whitespace and
 /// must be non-empty.
 fn entry_value(line: &str) -> Option<String> {
+    let (value, offset) = entry_token(line)?;
+    (!value.is_empty() || line[..offset].ends_with('"')).then(|| value.to_owned())
+}
+
+/// The parsed value and its byte offset in a trimmed assignment.
+pub(crate) fn entry_token(line: &str) -> Option<(&str, usize)> {
     let eq = line.find('=')?;
     let rhs = line[eq + 1..].trim_start();
-    // The line is already whole-line-trimmed, so a fully-quoted value ends at
-    // the final byte.
-    if let Some(rest) = rhs.strip_prefix('"')
-        && let Some(inner) = rest.strip_suffix('"')
+    let start = line.len() - rhs.len();
+    if let Some(inner) = rhs
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
     {
-        return Some(inner.to_owned());
+        return Some((inner, start + 1));
     }
-    let val = match rhs.find('#') {
-        Some(hash) => &rhs[..hash],
-        None => rhs,
-    };
-    let val = val.trim_end();
-    if val.is_empty() {
-        return None;
-    }
-    Some(val.to_owned())
+    let val = rhs.split_once('#').map_or(rhs, |(value, _)| value);
+    let token = val.trim_end();
+    Some((token, start))
 }
 
 /// The key grammar `^[a-zA-Z_][a-zA-Z0-9_-]*`.

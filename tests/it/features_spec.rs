@@ -529,3 +529,15 @@ fn a_switch_stays_out_of_the_turn_of_another_config_writer_and_no_change_is_lost
     let both = theirs.replacen("fleet = off", "fleet = on", 1);
     assert_eq!(rig.text(), both, "a change is lost");
 }
+
+#[test]
+fn a_switch_reports_only_the_bad_values_that_remain_after_the_edit() {
+    let rig = Switches::new("repair", Some("[features]\nfleet = ON\ncompose = true\n"));
+    let (code, stdout, stderr) = rig.run(&["features", "fleet", "on"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(in_order(&stdout, &["fleet", "off", "on"]), "{stdout}");
+    assert_eq!(rig.text(), "[features]\nfleet = on\ncompose = true\n");
+    let output = format!("{stdout}\n{stderr}");
+    assert!(!words(&output).contains(&"ON"), "{output}");
+    assert!(in_order(&output, &["compose", "true"]), "{output}");
+}

@@ -169,7 +169,7 @@ A file may name its own layer and the layers below it. A `crate::` path that nam
   `doors`, `transport`, `procs`, `git`, `shape`, `instance`, `tmux_floor`, `netprobe`.
 - **2 state and model** — what config, session files, journals, tmux addressing and the agent-tool
   capability rows say, and the pure classifiers and verdicts over them. Modules: `config`, `meta`,
-  `tool`, `harness_state`, `launch_cmd`, `theme`, `store`, `events`, `effort_journal`, `state`,
+  `tool`, `harness_state`, `launch_cmd`, `theme`, `store`, `events`, `features`, `effort_journal`, `state`,
   `requests`, `inventory`, `tracked`, `desk`, `roster`, `pairs`, `admission`, `profile`, `profile_notes`, `catalog`, `choice`, `cluster_proof`, `tmux`, `session_tmux`,
   `archive`, `digest`, `filters`, `memo`, `goal`, `wait_on`, `birth`, `model_drift`, `liveness`,
   `conversation`, `topic`, `watchdog`, `dialog`, `policy`, `vendorblock`, `toolversion`, `codex_config`, `successors`, `taskrec`, `seeds`.
@@ -794,6 +794,9 @@ opus56x = good=design,judge avoid=build checked=2026-11-30 note="strong on lifec
 [profile_successors]       # global only; a stopped seat on the left resumes on the right
 sol61x = sol62x            # same [clients] label, harness and served provider, one hop; a refused row is
                            # ignored with one note on resume and in ae doctor; ae list shows "resumes on"
+
+[features]                 # global only; ae features lists the switches, all off by default
+compose = off              # exact lowercase on or off
 
 [orchestrator_wake]        # global only; the orchestrator seat's own watchdog delivers each row as a wake turn
 rounds = every 30m 08:00-18:00 | Run the fleet pass.   # local time, start inclusive, end exclusive, one day

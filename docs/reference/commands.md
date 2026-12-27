@@ -53,6 +53,7 @@ ae profiles refresh [models.dev]
                        Ask the sources [workspace] profile_sources names for their
                        measurements, 24 h after a 200 or a valid 304 and 6 h after a
                        failure at the earliest, for the picture to show
+ae features [name on|off]  List or change global feature switches
 ae quota [--json]      Show bounded local quota snapshots for every configured account;
                        --json prints the same rows as one JSON document
 ae quota clear STEM [-y]
@@ -1808,6 +1809,23 @@ sessions are running. After `git pull`, run `just install` (checkout mode), or u
 ae doctor --refresh         # all sessions
 ae doctor --refresh my-fix  # one session
 ```
+
+## `ae features`
+
+Run `ae features` to see each switch, its current value, its source and a short summary.
+Both switches default to `off`. Each command reads the global config again.
+
+- `compose` reserves seat composition at spawn (no command uses it yet)
+- `fleet` reserves a pool of headless workers (no command uses it yet)
+
+Run `ae features fleet on` or `ae features fleet off` to change the setting.
+The command prints the old and new values. It changes only that key under `[features]`.
+It uses the settings menu's atomic replacement and preserves the file mode. A switch
+creates no backup. If the file changed during the edit, retry the command. If the global
+config is missing, run `ae init` first.
+
+`ae doctor` and `ae features` report unknown names and invalid values. A project
+`.ae/config` cannot switch a feature. `ae doctor` identifies such an override.
 
 ## `ae profiles`
 

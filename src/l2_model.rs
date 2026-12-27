@@ -14,6 +14,7 @@ pub mod dialog;
 pub mod digest;
 pub mod effort_journal;
 pub mod events;
+pub mod features;
 pub mod filters;
 pub mod goal;
 pub mod harness_state;

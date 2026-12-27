@@ -362,6 +362,13 @@ also uses this global roster: add `orchestrator = <profile>` before running
 Old seat files that still carry `[profiles]`/`[roster]` are ignored for identity;
 `[workspace]` and `[prompt]` still overlay.
 
+## `[features]`
+
+In the global config, set `compose = on` under `[features]` or run `ae features compose on`.
+Use lowercase `on` or `off`. Each command reads these settings when it starts.
+Run `ae features` to list the switches and their sources. Every switch defaults to `off`.
+A project config cannot override these settings.
+
 ## `[workspace]`
 
 | Key       | Description                                          | Default       |

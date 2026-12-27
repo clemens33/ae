@@ -804,28 +804,8 @@ pub(crate) fn rewritten_in(current: Option<&str>, section: &str, value: bool) ->
     out
 }
 
-/// How long a config writer waits for the shared config-write lock.
-const CONFIG_WRITE_WAIT: Duration = Duration::from_secs(2);
-
-/// Take the config-write lock every intent writer shares for `config`, waiting
-/// at most `wait`. Telegram and Teams rewrite the same file, so each
-/// read-modify-publish runs under it. The lock is `.<name>.write.lock` beside
-/// the config.
-///
-/// # Errors
-///
-/// The lock path being refused, or the lock still held at `wait`.
-pub(crate) fn config_write_lock(config: &Path, wait: Duration) -> io::Result<std::fs::File> {
-    let directory = config
-        .parent()
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let name = config
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or("config");
-    crate::store::lock(&directory.join(format!(".{name}.write.lock")), wait)
-}
+use crate::config::CONFIG_WRITE_WAIT;
+pub(crate) use crate::config::config_write_lock;
 
 /// Publish a whole config text at `config`, keeping the file's own mode.
 ///

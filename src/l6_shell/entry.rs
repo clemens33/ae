@@ -108,6 +108,11 @@ version_probe = on
 # in that window instead. The orchestrator's own session never gets one.
 # chat = on
 
+# [features]
+# New behaviour that stays off until you switch it on. `ae features` lists every name and
+# `ae features <name> on` sets it here. Global-only, exact lowercase on or off.
+# compose = on
+
 [prompt]
 # ae already injects the full workspace protocol into every agent — the roster, the helper
 # commands (send/ask/spawn/…), the delegation and comms rules — see the generated
@@ -207,6 +212,7 @@ Usage:
                          Ask the sources [workspace] profile_sources names for their
                          measurements, 24 h after a 200 or a valid 304 and 6 h after a
                          failure at the earliest, for the picture to show
+  ae features [name on|off]  List or switch global experiments
   ae quota [--json]      Show local cached quota windows for configured agent profiles;
                          --json prints the same rows as one JSON document
   ae quota clear <stem> [-y]
@@ -379,6 +385,7 @@ pub const ROUTED_VERBS: &[&str] = &[
     "console",
     "doctor",
     "end",
+    "features",
     "help",
     "hub",
     "init",
@@ -696,6 +703,7 @@ pub fn route(preamble: &Preamble, argv: &[String], pane: Option<&str>) -> Route 
         Some("chat" | "console") => Route::Core(with_head("chat", &tail())),
         Some("app") => Route::Core(with_head("app", &tail())),
         Some("web") => Route::Core(with_head("web", &tail())),
+        Some("features") => Route::Core(with_head("features", &tail())),
         Some("profiles") => Route::Core(with_head("profiles", &tail())),
         Some("quota") => Route::Core(with_head("quota", &tail())),
         Some("usage") => Route::Core(with_head("usage", &tail())),

@@ -1,8 +1,7 @@
-//! The one in-place edit ae makes to the human's global config: the value of
-//! the `[roster] orchestrator` row.
+//! The settings menu edits the value of the `[roster] orchestrator` row.
+//! Feature switches share its checked replacement step without a backup.
 //!
-//! `ae init` creates the file, or replaces it whole after a backup. Nothing
-//! else edits an existing hand-edited config, so this module is deliberately
+//! The roster edit itself is deliberately
 //! narrow. The pure half, [`set_roster_row`], rewrites the value span of that
 //! one row and every other byte stays as it was; a layout it cannot place
 //! exactly is a refusal, never a guess. The file half, [`apply_roster_row`],
@@ -449,9 +448,43 @@ fn apply_with(
             }
         }
     })?;
+    publish_edit(
+        path,
+        &current,
+        &edit.text,
+        Some(backup),
+        rename,
+        staged_owner,
+    )
+}
+
+pub(crate) fn publish_switch(
+    path: &Path,
+    seen: &ConfigSeen,
+    text: &str,
+) -> Result<(), ApplyRefusal> {
+    publish_edit(
+        path,
+        seen.text(),
+        text,
+        None,
+        |from, to| std::fs::rename(from, to),
+        |staged| crate::store::node_meta(staged).map(|meta| (meta.uid(), meta.gid())),
+    )
+    .map(|_| ())
+}
+
+fn publish_edit(
+    path: &Path,
+    current: &str,
+    text: &str,
+    backup: Option<PathBuf>,
+    rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
+    staged_owner: impl FnOnce(&Path) -> io::Result<(u32, u32)>,
+) -> Result<Applied, ApplyRefusal> {
     let mut refused = None;
-    let published = crate::store::publish_private_with(path, edit.text.as_bytes(), |temp, to| {
-        replace_step(temp, to, &current, &backup, rename, staged_owner).map_err(|why| {
+    let published = crate::store::publish_private_with(path, text.as_bytes(), |temp, to| {
+        replace_step(temp, to, current, backup.as_deref(), rename, staged_owner).map_err(|why| {
             let text = why.to_string();
             refused = Some(why);
             io::Error::other(text)
@@ -460,11 +493,11 @@ fn apply_with(
     match published {
         Ok(()) => Ok(Applied {
             changed: true,
-            backup: Some(backup),
+            backup,
         }),
         Err(why) => Err(refused.unwrap_or(ApplyRefusal::Publish {
             why: format!("could not replace the config: {why}"),
-            backup: Some(backup),
+            backup,
         })),
     }
 }
@@ -502,13 +535,13 @@ fn replace_step(
     temp: &Path,
     to: &Path,
     seen: &str,
-    backup: &Path,
+    backup: Option<&Path>,
     rename: impl FnOnce(&Path, &Path) -> io::Result<()>,
     staged_owner: impl FnOnce(&Path) -> io::Result<(u32, u32)>,
 ) -> Result<(), ApplyRefusal> {
     let publish = |why: String| ApplyRefusal::Publish {
         why,
-        backup: Some(backup.to_owned()),
+        backup: backup.map(Path::to_owned),
     };
     let original = regular(to).map_err(|why| publish(why.to_string()))?;
     let staged = staged_owner(temp)
