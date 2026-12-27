@@ -2250,10 +2250,10 @@ fn an_abandoned_checkpoint_ask_is_no_done_challenge_attempt() {
             &format!("refused: composer occupied; {what}"),
         ))
     };
-    let now = crate::time::Timestamp::from_epoch(1_789_000_600);
+    let done_now = crate::time::Timestamp::from_epoch(1_789_001_800);
     let done_attempts =
         |events: &[Event], launch: Option<&str>| match crate::watchdog::done_progress(
-            events, "demo", "main", "lead", launch, now, 300, 2,
+            events, "demo", "main", "lead", launch, done_now, 300, 2,
         ) {
             DoneProgress::ChallengeDue { attempts, .. } => attempts,
             other => panic!("{other:?}"),
@@ -2272,6 +2272,7 @@ fn an_abandoned_checkpoint_ask_is_no_done_challenge_attempt() {
         1
     );
     // The wait arm never counted a quota ask, receipt or not.
+    let now = crate::time::Timestamp::from_epoch(1_789_000_600);
     for reference in [receipt, ""] {
         let waiting = [
             declared("waiting-agent"),
@@ -8998,7 +8999,7 @@ fn refused_challenges_in_the_journal_reach_the_attempt_bound() {
         let mut events = vec![Event::parse_line(&declared).expect("the declaration")];
         let mut pushes = Vec::new();
         for refusals in 0..=knobs.undelivered_max {
-            let now = crate::time::Timestamp::parse("2026-08-27T07:20:00Z").expect("time");
+            let now = crate::time::Timestamp::parse("2026-08-27T07:30:00Z").expect("time");
             let launch = Some("launch-1");
             let mut observed = seen();
             if state == "done" {

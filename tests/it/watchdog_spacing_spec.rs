@@ -1040,3 +1040,43 @@ fn done_progress_retains_base_challenges_and_terminal_confirmation() {
     assert_eq!(confirmed.entry.agents[0].done_progress, None);
     assert!(confirmed.accounting.effects.is_empty());
 }
+
+#[test]
+fn donecalm_list_and_daemon_agree_until_the_first_real_challenge() {
+    let mut journal = Journal::new();
+    journal.declare(0, "done");
+    for seconds in [300, 1799, 1800] {
+        let seen = journal.observe(at(seconds), WaitState::WaitingAgent, HarnessState::Idle);
+        let table = ae::listing::table_at(&[&seen.entry], at(seconds));
+        assert!(table.contains("finished (unconfirmed 0/2)"), "{table}");
+        assert_eq!(seen.accounting.next.nudge_count, 0);
+        if seconds < 1800 {
+            assert_eq!(
+                seen.entry.agents[0].done_progress,
+                Some(DoneProgress::Provisional {
+                    confirmations: 0,
+                    required: 2,
+                })
+            );
+            assert!(seen.accounting.effects.is_empty());
+        } else {
+            assert_eq!(
+                seen.entry.agents[0].done_progress,
+                Some(DoneProgress::ChallengeDue {
+                    confirmations: 0,
+                    required: 2,
+                    done_age_secs: 1800,
+                    attempts: 0,
+                })
+            );
+            assert_eq!(
+                seen.accounting.effects,
+                vec![Effect::DoneChallenge {
+                    confirmations: 0,
+                    required: 2,
+                    done_age_secs: 1800,
+                }]
+            );
+        }
+    }
+}

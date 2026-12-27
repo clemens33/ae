@@ -449,8 +449,8 @@ fn information_never_replaces_the_first_real_done_challenge() {
     let state = State::Done;
     let mut events = vec![declaration(1000, state)];
     let prior = established(&events, state, 1000);
-    events.push(information(1280, 2));
-    let due = cycle(&prior, &events, state, observation(1300, state), None);
+    events.push(information(2780, 2));
+    let due = cycle(&prior, &events, state, observation(2800, state), None);
     assert_challenge(&due, state, true);
 }
 

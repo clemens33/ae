@@ -3129,7 +3129,7 @@ mod tests {
         for fact in [
             "done_confirmations",
             "default 2",
-            "one proof challenge",
+            "one proof challenge after six idle-nudge periods, then one period after each answer",
             "at most one outstanding",
             "one later done per delivered challenge",
             "unanswered challenge lapses",

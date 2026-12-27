@@ -1131,7 +1131,7 @@ mod tests {
         ))
         .expect("the declaration parses")];
         events.append(&mut records);
-        let now = Timestamp::parse("2026-08-27T07:10:00Z").expect("the timestamp parses");
+        let now = Timestamp::parse("2026-08-27T07:30:00Z").expect("the timestamp parses");
         let launch = Some("launch-1");
         let done =
             crate::watchdog::done_progress(&events, "s", "main", "lead", launch, now, 300, 2);

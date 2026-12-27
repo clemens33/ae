@@ -5670,18 +5670,18 @@ mod tests {
     #[test]
     fn done_is_challenged_twice_then_confirmed_across_restart() {
         assert_eq!(
-            progress(&[DONE_0], "2026-08-29T04:00:59Z", 2, 60),
+            progress(&[DONE_0], "2026-08-29T04:05:59Z", 2, 60),
             DoneProgress::Provisional {
                 confirmations: 0,
                 required: 2,
             }
         );
         assert_eq!(
-            progress(&[DONE_0], "2026-08-29T04:01:00Z", 2, 60),
+            progress(&[DONE_0], "2026-08-29T04:06:00Z", 2, 60),
             DoneProgress::ChallengeDue {
                 confirmations: 0,
                 required: 2,
-                done_age_secs: 60,
+                done_age_secs: 360,
                 attempts: 0,
             }
         );
@@ -6109,7 +6109,7 @@ mod tests {
 
         let abandoned_nudge = r#"{"ts":"2026-08-29T04:01:00Z","actor":"watchdog","action":"delivery-abandoned","target":"opus5:builder","target_slot":"main","target_session":"aerewrite"}"#;
         assert!(matches!(
-            progress(&[DONE_0, abandoned_nudge], "2026-08-29T04:02:00Z", 5, 60),
+            progress(&[DONE_0, abandoned_nudge], "2026-08-29T04:06:00Z", 5, 60),
             DoneProgress::ChallengeDue { attempts: 0, .. }
         ));
     }

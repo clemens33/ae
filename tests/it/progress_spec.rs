@@ -165,8 +165,8 @@ fn w_due(confirmations: u8, age: u64, attempts: u32) -> WaitProgress {
 #[test]
 fn progress_g1_done_proactive_redeclaration_keeps_the_first_anchor() {
     let events = [decl(0, "done", "first"), decl(30, "done", "again")];
-    assert_eq!(done(&events, 59), d_prov(0));
-    assert_eq!(done(&events, 60), d_due(0, 60, 0));
+    assert_eq!(done(&events, 359), d_prov(0));
+    assert_eq!(done(&events, 360), d_due(0, 360, 0));
 }
 
 /// G2a (behaviour pin): an identical `(ts, summary)` done inside a challenged
@@ -200,7 +200,7 @@ fn progress_g2_identical_done_repeat_is_deduped_inside_a_challenge() {
 fn progress_g2_dual_emit_twin_is_deduped() {
     let twin = ev(0, AGENT, "done", &format!(r#"{OWN},"summary":"shipped""#));
     let events = [decl(0, "done", "shipped"), twin];
-    assert_eq!(done(&events, 60), d_due(0, 60, 0));
+    assert_eq!(done(&events, 360), d_due(0, 360, 0));
 }
 
 /// G2c (behaviour pin): dedup compares against the LAST done signature only;
@@ -304,8 +304,8 @@ fn progress_g5_footprints_before_any_declaration_are_noops() {
         wd(20, "delivery-abandoned", Some("L1"), Some("refused: busy")),
         decl(30, "done", "late"),
     ];
-    assert_eq!(done(&events, 89), d_prov(0));
-    assert_eq!(done(&events, 90), d_due(0, 60, 0));
+    assert_eq!(done(&events, 389), d_prov(0));
+    assert_eq!(done(&events, 390), d_due(0, 360, 0));
     let events = [
         wchal(0, "L1", "blocked"),
         wd(
@@ -626,7 +626,7 @@ fn progress_g13_attempts_do_not_carry_across_a_reset() {
         ev(30, "peer", "ask", &format!(r#"{TO},"ref":"new-work""#)),
         decl(40, "done", "new"),
     ];
-    assert_eq!(done(&events, 100), d_due(0, 60, 0));
+    assert_eq!(done(&events, 400), d_due(0, 360, 0));
     let events = [
         decl(0, "blocked", "dep"),
         wd(
@@ -723,7 +723,7 @@ fn progress_g16_foreign_seat_records_are_irrelevant() {
         r#","target":"b","target_slot":"spawned.0","target_session":"s","ref":"L1""#,
     );
     let events = [decl(0, "done", "x"), foreign_done];
-    assert_eq!(done(&events, 60), d_due(0, 60, 0));
+    assert_eq!(done(&events, 360), d_due(0, 360, 0));
     let foreign_wait = ev(
         10,
         "watchdog",
@@ -788,7 +788,8 @@ fn progress_refless_abandoned_counts_only_without_a_launch_witness() {
         wd(10, "delivery-abandoned", None, Some("refused: busy")),
     ];
     assert_eq!(done_as(&events, 60, 60, 2, None), d_due(0, 60, 1));
-    assert_eq!(done(&events, 60), d_due(0, 60, 0));
+    assert_eq!(done(&events, 60), d_prov(0));
+    assert_eq!(done(&events, 360), d_due(0, 360, 0));
 }
 
 /// G19 (behaviour pin, bug-shaped): the birth family never ends a wait
@@ -829,4 +830,97 @@ fn progress_g19_birth_family_and_replaced_records_split_on_spacing() {
     events.push(replaced);
     assert_eq!(wait(&events, 100, WaitState::Blocked), w_prov(1));
     assert_eq!(wait(&events, 140, WaitState::Blocked), w_due(1, 120, 0));
+}
+
+// First done challenge only. These deadlines come from the six-period rule,
+// independently of the fold and of the number of confirmations requested.
+#[test]
+fn donecalm_first_proof_waits_six_periods() {
+    let events = [decl(0, "done", "shipped")];
+    for (period, deadline, required) in [(300_i64, 1800_i64, 2), (600, 3600, 1), (7, 42, 9)] {
+        for now in [period, deadline - 1] {
+            assert_eq!(
+                done_as(&events, now, period.cast_unsigned(), required, Some("L1")),
+                DoneProgress::Provisional {
+                    confirmations: 0,
+                    required,
+                },
+                "period {period}, now {now}"
+            );
+        }
+    }
+}
+
+#[test]
+fn donecalm_first_proof_due_at_six_periods_with_real_age() {
+    let events = [decl(0, "done", "shipped")];
+    for (period, deadline, required) in [(300_i64, 1800_i64, 2), (600, 3600, 1), (7, 42, 9)] {
+        for now in [deadline, deadline + 1] {
+            assert_eq!(
+                done_as(&events, now, period.cast_unsigned(), required, Some("L1")),
+                DoneProgress::ChallengeDue {
+                    confirmations: 0,
+                    required,
+                    done_age_secs: now.cast_unsigned(),
+                    attempts: 0,
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn donecalm_overflow_cannot_shorten_the_first_wait() {
+    // Six periods would wrap to two seconds.
+    let events = [decl(0, "done", "shipped")];
+    assert_eq!(done_as(&events, 2, u64::MAX / 6 + 1, 2, None), d_prov(0));
+}
+
+#[test]
+fn donecalm_restart_preserves_the_anchor_until_actionable_news() {
+    let mut events = vec![decl(0, "done", "shipped")];
+    events.push(ev(120, "peer", "send", TO));
+    events.push(decl(200, "done", "more evidence"));
+    assert_eq!(done(&events, 359), d_prov(0));
+    assert_eq!(done(&events, 360), d_due(0, 360, 0));
+    events.push(ev(360, "peer", "ask", &format!(r#"{TO},"ref":"new-work""#)));
+    assert_eq!(done(&events, 360), DoneProgress::None);
+    events.push(decl(390, "done", "second task"));
+    assert_eq!(done(&events, 749), d_prov(0));
+    assert_eq!(done(&events, 750), d_due(0, 360, 0));
+}
+
+#[test]
+fn donecalm_delivery_lapses_after_one_period_and_late_credit_keeps_base_spacing() {
+    let mut events = vec![decl(0, "done", "shipped"), dchal(360, "L1")];
+    assert_eq!(
+        done(&events, 419),
+        DoneProgress::Challenged {
+            confirmations: 0,
+            required: 2,
+        }
+    );
+    assert_eq!(
+        done(&events, 420),
+        DoneProgress::Lapsed {
+            confirmations: 0,
+            required: 2,
+        }
+    );
+    events.push(decl(430, "done", "verified"));
+    assert_eq!(done(&events, 489), d_prov(1));
+    assert_eq!(done(&events, 490), d_due(1, 60, 0));
+    events.push(wd(490, "done-held", Some("L1"), Some("confirmation 2/2")));
+    assert_eq!(done(&events, 490), DoneProgress::Confirmed);
+}
+
+#[test]
+fn donecalm_disabled_knobs_confirm_immediately() {
+    let events = [decl(0, "done", "shipped")];
+    for (period, required) in [(0, 2), (300, 0)] {
+        assert_eq!(
+            done_as(&events, 0, period, required, Some("L1")),
+            DoneProgress::Confirmed
+        );
+    }
 }
