@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.121] - 2026-12-27
+Release proof: hp whole receipt of ef7c849e211c2d9b7d4b6bbe3431e229caba8afe
+- Test the board on the phone, line ages, short links and quiet receipts
+- Tie each phone answer to its own item, seat and sender
+- Pin a refused board page, the board in every scope and the silence of Teams
+- Show the full board on Telegram and skip successful relay receipts on both bridges
+- Split the fake Telegram's server and name its judge type for the lint
+- Test a decision on the phone as one message with commands to tap
+- Check the chat, the growing retry and a changed question in the decision tests
+- Keep decision messages out of the phoneboard cells that read the board
+- Test that a repeated update is answered like a repeated typed answer
+- Show open decisions on Telegram and check the board again before sending a choice
+- Let the fake Telegram server name its port, its calls and its io errors
+
 ## [v2026.12.120] - 2026-12-27
 Release proof: hp whole receipt of 3d832c8ede990bda90465b096cd5dc41960e87e0
 - Pin the churn bound of the orchestrator overview (frozen acceptance, red)
