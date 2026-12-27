@@ -56,6 +56,7 @@ pub(super) struct Chosen {
     stamp: Stamp,
     /// No second choice, of any session, runs before this one is recorded.
     _lock: std::fs::File,
+    _claim: std::fs::File,
 }
 
 impl Chosen {
@@ -182,6 +183,7 @@ pub(super) fn prepare(
     };
     match choose(ask, seat, locked, &word) {
         Ok((choice, checked)) => Ok(Some(Prepared {
+            taken: false,
             prior: word.id,
             guard: None,
             successor: Some(crate::session_launch::launch_token(seat.moving.tool, None)),
@@ -217,6 +219,8 @@ fn choose(
         let why = format!("another choice of a conversation runs, or its lock fails ({why})");
         (CauseClass::Lock, why)
     })?;
+    let claim = crate::conversation::claim(&seat.dir)
+        .map_err(|why| (CauseClass::Lock, format!("conversation claim lock: {why}")))?;
     let work_dir =
         usable_work_dir(locked).map_err(|line| other(line.replacen("Error: ", "", 1)))?;
     let home = found(seat, Path::new(&work_dir), ask.parsed, word).map_err(other)?;
@@ -251,6 +255,7 @@ fn choose(
         path,
         stamp,
         _lock: lock,
+        _claim: claim,
     };
     let Some(plan) = choice.plan(moving, &work_dir) else {
         return Ok((choice, None));

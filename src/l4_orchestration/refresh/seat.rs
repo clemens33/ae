@@ -201,6 +201,14 @@ impl Seat {
     /// Whether the seat's instructions are stale or not proved, which is all a
     /// refresh repairs.
     pub(super) fn owes(&self) -> Admitted<()> {
+        if let Some(who) =
+            crate::conversation::holder(&self.dir, &self.target.slot, &self.conversation)
+        {
+            return refused(
+                Refusal::NoConversation,
+                format!("{who} records {}", self.conversation),
+            );
+        }
         if !crate::launch::id_probeable(&self.conversation) {
             return refused(
                 Refusal::NoConversation,

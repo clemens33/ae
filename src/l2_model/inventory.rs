@@ -363,39 +363,42 @@ fn durable_scan(roots: &Roots, mut journal: Journal<'_>) -> DurableScan {
     scan
 }
 
-/// The direct child DIRECTORIES of `dir`, or nothing at all when `dir` does not
-/// exist.
-fn child_dirs(dir: &Path) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn listing(dir: &Path) -> io::Result<impl Iterator<Item = io::Result<PathBuf>>> {
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: the durable-root enumeration — see clippy.toml"
     )]
-    let listing = fs::read_dir(dir);
-    let entries = match listing {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
-    let mut found = Vec::new();
-    for entry in entries {
-        let entry = entry?;
+    let entries = fs::read_dir(dir)?;
+    Ok(entries.filter_map(|item| {
+        let entry = match item {
+            Ok(entry) => entry,
+            Err(error) => return Some(Err(error)),
+        };
         // A file here is not a session (the lifecycle locks live beside the
         // session dirs).
         if entry.file_type().is_ok_and(|kind| !kind.is_dir()) {
-            continue;
+            return None;
         }
-        // A dot-directory is ae's own infrastructure, never a session: `.locks`
-        // holds the lifecycle locks and sits right beside the session dirs.
+        // A dot-directory is ae's own infrastructure, never a session.
         if entry
             .file_name()
             .to_str()
             .is_some_and(|name| name.starts_with('.'))
         {
-            continue;
+            return None;
         }
-        found.push(entry.path());
+        Some(Ok(entry.path()))
+    }))
+}
+
+/// The direct child DIRECTORIES of `dir`, or nothing at all when `dir` does not
+/// exist.
+fn child_dirs(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    match listing(dir) {
+        Ok(entries) => entries.collect(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
     }
-    Ok(found)
 }
 
 /// Add one record's scan result, keeping its liveness evidence beside the

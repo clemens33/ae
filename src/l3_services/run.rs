@@ -445,6 +445,19 @@ fn must_resume(
     if !strict_line(&held, seat) {
         return Ok(());
     }
+    if probe == Some(Probe::Taken)
+        && let Some(who) = crate::conversation::holder(dir, slot, id)
+    {
+        let remedy = if seat_main(dir, slot) {
+            "ae orchestrator --restart --reason <why> --new-conversation".to_owned()
+        } else {
+            format!(
+                "ae reseat {} {} --using <different-profile>",
+                seat.session, seat.agent
+            )
+        };
+        return Err(format!("{who} records {id}. Start fresh with: {remedy}"));
+    }
     exact_resume(seat, mode, probe).map_err(|gap| {
         format!(
             "seat {slot}: ae moved this seat to resume conversation {id}, and {gap} — refusing a \
@@ -472,6 +485,7 @@ fn exact_resume(seat: &Seat, mode: Mode, probe: Option<Probe>) -> Result<(), Str
             seat.tool.as_str(),
             seat.recorded_tool.as_str()
         ),
+        (Mode::Resume, Some(Probe::Taken)) => "another seat records it".to_owned(),
         (Mode::Resume, Some(Probe::Found)) => return Ok(()),
         (Mode::Create, _) => "its start marker is gone".to_owned(),
         (Mode::Resume, Some(Probe::NotFound)) => "it is not in its store".to_owned(),
@@ -517,7 +531,9 @@ pub(crate) fn prepare_restart(dir: &Path) -> Result<RestartPlan, String> {
     )?)?;
     let held = crate::refresh_facts::strict_record(dir, slot)?;
     Ok(RestartPlan {
-        gap: exact_resume(&seat, mode, probe).err(),
+        gap: crate::conversation::holder(dir, slot, &seat.harness_session)
+            .map(|who| format!("{who} records it"))
+            .or_else(|| exact_resume(&seat, mode, probe).err()),
         lost: seat.tool == seat.recorded_tool
             && matches!(probe, Some(Probe::NotFound | Probe::NoId)),
         unprobed: seat.tool == seat.recorded_tool
@@ -620,14 +636,16 @@ pub fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    let (mut plan, mut choice, mut texts) = match build_with_snapshot(dir, slot, command_snapshot) {
-        Ok(built) => built,
-        Err(why) => {
-            writeln!(err, "ae: {why}")?;
-            err.flush()?;
-            return Ok(EXIT_FAILED);
-        }
-    };
+    let mut claim = None;
+    let (mut plan, mut choice, mut texts) =
+        match build_with_snapshot(dir, slot, command_snapshot, (!print).then_some(&mut claim)) {
+            Ok(built) => built,
+            Err(why) => {
+                writeln!(err, "ae: {why}")?;
+                err.flush()?;
+                return Ok(EXIT_FAILED);
+            }
+        };
     if print {
         writeln!(out, "{}", plan.render())?;
         out.flush()?;
@@ -695,6 +713,7 @@ pub fn run(
     // never names an id the pane is not opening. A seat with nothing to name
     // still starts fresh, and still says so.
     let recorded = record_resume(dir, slot, &plan, err)?;
+    drop(claim);
     if plan.fresh.is_some() && recorded.is_err() {
         // No meta row holds the fresh id, so the record names none.
         launch::PENDING.clone_into(&mut choice.0.id);
@@ -986,13 +1005,54 @@ fn exec_with(
 /// seat, a profile this machine does not configure, or a command line the
 /// direct exec cannot run.
 pub fn build(dir: &Path, slot: &str) -> Result<Plan, String> {
-    build_with_snapshot(dir, slot, None).map(|(plan, ..)| plan)
+    build_with_snapshot(dir, slot, None, None).map(|(plan, ..)| plan)
+}
+
+fn taken_notice(seat: &Seat, who: &str) -> String {
+    let id = &seat.harness_session;
+    let next = if seat.tool.names_its_conversation() {
+        format!(
+            "When {who} is retired or its session is ended: ae reseat {} {} --conversation {id}",
+            seat.session, seat.agent
+        )
+    } else {
+        "ae has no command to give it back to this seat".to_owned()
+    };
+    format!("ae: {who} records {id}; the conversation is kept. Starting fresh. {next}")
+}
+
+fn start_probe(
+    dir: &Path,
+    slot: &str,
+    seat: &Seat,
+    mode: Mode,
+    store: &crate::launch_cmd::Resolved,
+    claim: Option<&mut Option<std::fs::File>>,
+) -> Result<(Option<Probe>, Option<String>), String> {
+    let id = &seat.harness_session;
+    let holder = || crate::conversation::holder(dir, slot, id);
+    let mut taken = (mode == Mode::Resume).then(holder).flatten();
+    if taken.is_some()
+        && let Some(claim) = claim
+    {
+        *claim = crate::conversation::claim(dir).ok();
+        taken = holder();
+    }
+    let probe = (mode == Mode::Resume).then(|| {
+        if taken.is_some() {
+            return Probe::Taken;
+        }
+        probe_in(seat.tool, id, store, working_dir().as_deref())
+    });
+    must_resume(dir, slot, seat, mode, probe)?;
+    Ok((probe, taken))
 }
 
 fn build_with_snapshot(
     dir: &Path,
     slot: &str,
     command_snapshot: Option<&str>,
+    claim: Option<&mut Option<std::fs::File>>,
 ) -> Result<(Plan, Choice, proof::Start), String> {
     // Before the seat: an id that changes from here on differs from the one the
     // proof's writer finds, so the texts of this seat never bind to that session.
@@ -1016,16 +1076,8 @@ fn build_with_snapshot(
     let config_home_notice = config_home_notice(slot, &seat, mode, &identity);
     // ONE probe: the compose, the effort decision and the journaled choice
     // must agree on whether the recorded conversation is the one this launch keeps.
-    let probe = (mode == Mode::Resume).then(|| {
-        probe_in(
-            seat.tool,
-            &seat.harness_session,
-            &identity.effective,
-            working_dir().as_deref(),
-        )
-    });
+    let (probe, taken) = start_probe(dir, slot, &seat, mode, &identity.effective, claim)?;
     let exact = matches!(probe, Some(Probe::Found | Probe::Unprobed));
-    must_resume(dir, slot, &seat, mode, probe)?;
     let variant_notice = variant_notice_for(slot, &seat, exact);
     let (effort, effort_notice) = effort_on_resume(dir, slot, &mut seat, exact)?;
     let launch = launch_baseline(&seat);
@@ -1045,7 +1097,9 @@ fn build_with_snapshot(
         (&choice.0.id, probe),
         (handed.clone(), spend),
     );
-    let resume_notice = crate::conversation::notice(slot, &choice.0, seat.tool.as_str());
+    let resume_notice = taken
+        .map(|who| taken_notice(&seat, &who))
+        .or_else(|| crate::conversation::notice(slot, &choice.0, seat.tool.as_str()));
     let words = crate::words::split_words(&composed.cmd, &env_lookup)?;
     let (mut prefix, mut argv) = peel_env(words)?;
     let mut nested = nested_env_prefix(&argv);

@@ -420,7 +420,7 @@ pub fn attempt(dir: &Path, pending: &Pending) -> Option<Captured> {
             .and_then(|home| scan_muse(home, &facts))
             .map(|id| Captured::new(&facts, id)),
         CaptureSpec::SessionList => {
-            born_captured(&facts, scan_opencode(&bytes, &pending.slot, &facts))
+            born_captured(&facts, scan_opencode(dir, &bytes, &pending.slot, &facts))
         }
         CaptureSpec::None => None,
     };
@@ -619,6 +619,9 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
     if captured.id.is_empty() || captured.id.chars().any(char::is_control) {
         return false;
     }
+    let Ok(claim) = crate::conversation::claim(dir) else {
+        return false;
+    };
     let Ok(held) = crate::meta::lock(dir) else {
         return false;
     };
@@ -656,20 +659,16 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
     {
         return false;
     }
-    let launch_key = format!("launch_id.{slot}");
-    let first_launch = crate::meta::first_value(text.as_bytes(), &launch_key);
-    let sole_launch = crate::meta::sole_value(text.as_bytes(), &launch_key);
-    if first_launch.is_some() && sole_launch.is_none() {
-        return false;
-    }
-    let current_launch = sole_launch
-        .map(String::from_utf8_lossy)
-        .map(std::borrow::Cow::into_owned)
-        .unwrap_or_default();
-    if current_launch != captured.launch_id {
+    if !same_launch(text.as_bytes(), slot, captured) {
         return false;
     }
     if !still_looks(dir, slot, text.as_bytes(), captured) {
+        return false;
+    }
+    if let Some(who) = crate::conversation::holder(dir, slot, &captured.id) {
+        drop(held);
+        drop(claim);
+        note_refusal(dir, slot, captured, &who);
         return false;
     }
     if matches!(captured.tool.adapter().capture, CaptureSpec::SessionList)
@@ -716,6 +715,7 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
         let _ = crate::policy::files::captured(dir, slot, start, &captured.id);
     }
     drop(held);
+    drop(claim);
     if published && let Some(old) = replaced {
         note_replaced(dir, slot, captured, &old);
     }
@@ -726,6 +726,44 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
 /// conversation id where a live one was recorded. The journal keeps the old
 /// and the new id, because the meta keeps only the predecessor list.
 pub(crate) const SESSION_ID_REPLACED_ACTION: &str = crate::forkid::REPLACED;
+
+fn same_launch(bytes: &[u8], slot: &str, captured: &Captured) -> bool {
+    let key = format!("launch_id.{slot}");
+    match crate::meta::sole_value(bytes, &key) {
+        Some(id) => id == captured.launch_id.as_bytes(),
+        None => captured.launch_id.is_empty() && crate::meta::first_value(bytes, &key).is_none(),
+    }
+}
+
+fn note_refusal(dir: &Path, slot: &str, captured: &Captured, who: &str) {
+    let action = "capture-refused";
+    let token = captured.launch_id.as_str();
+    let Ok(journal) = crate::store::open(dir).hold_events() else {
+        return;
+    };
+    let Ok(log) =
+        crate::events::EventLog::discover(dir).drain_all(crate::events::Cursor::default())
+    else {
+        return;
+    };
+    if log.events.iter().any(|e| {
+        e.action == action
+            && e.target_slot.value() == Some(slot)
+            && e.reference.as_deref().unwrap_or_default() == token
+    }) {
+        return;
+    }
+    let summary = format!("{who} records {}. Capture refused for {slot}.", captured.id);
+    let seat = crate::effort::DiscardSeat {
+        session: "",
+        session_id: "",
+        slot,
+        agent: &captured.agent,
+    };
+    let now = crate::time::Timestamp::now();
+    let line = crate::effort::line(now, &seat, action, token, &summary);
+    let _ = journal.append_event(&format!("{line}\n"));
+}
 
 /// Journal one live-id replacement ([`crate::forkid::note`]).
 fn note_replaced(dir: &Path, slot: &str, captured: &Captured, old: &str) {
@@ -862,9 +900,13 @@ pub fn register_sid(
         commit_authoritative(dir, slot, &captured)
     };
     if !committed {
+        if let Some(who) = crate::conversation::holder(dir, slot, &captured.id) {
+            writeln!(err, "Error: {who} records {}.", captured.id)?;
+            return Ok(crate::state::EXIT_FAILED);
+        }
         writeln!(
             err,
-            "Error: seat '{slot}' changed before its session id could be recorded."
+            "Error: seat '{slot}' could not record its session id (a changed seat or a busy lock)."
         )?;
         return Ok(crate::state::EXIT_FAILED);
     }
@@ -1677,7 +1719,7 @@ fn capture_opencode(dir: &Path, slot: &str, facts: &Facts) -> Option<(String, i6
         let Ok(bytes) = crate::meta::read_bytes(dir) else {
             return None;
         };
-        if let Some(found) = scan_opencode(&bytes, slot, facts) {
+        if let Some(found) = scan_opencode(dir, &bytes, slot, facts) {
             return Some(found);
         }
     }
@@ -1687,7 +1729,7 @@ fn capture_opencode(dir: &Path, slot: &str, facts: &Facts) -> Option<(String, i6
 /// One `opencode session list`, read for a session attributable to this seat
 /// alone: recorded ids are invisible and no pending sibling's window may cover
 /// it. Without the sibling set there is no attribution, only a refusal.
-fn scan_opencode(bytes: &[u8], slot: &str, facts: &Facts) -> Option<(String, i64)> {
+fn scan_opencode(dir: &Path, bytes: &[u8], slot: &str, facts: &Facts) -> Option<(String, i64)> {
     if facts.work_dir.is_empty() {
         return None;
     }
@@ -1699,12 +1741,14 @@ fn scan_opencode(bytes: &[u8], slot: &str, facts: &Facts) -> Option<(String, i64
     if !ran {
         return None;
     }
+    let mut excluded = excluded_from(bytes);
+    excluded.extend(crate::conversation::others(dir, slot).into_keys());
     attribute_opencode(
         &listed,
         &facts.work_dir,
         since,
         &siblings_from(bytes, slot),
-        &excluded_from(bytes),
+        &excluded,
     )
 }
 

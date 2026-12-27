@@ -16,6 +16,7 @@ use crate::tool::ToolKind;
 /// row; `Unprobed` a tool with no probe or a store that cannot be located.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Probe {
+    Taken,
     Found,
     NotFound,
     Unreadable,
@@ -26,6 +27,7 @@ pub enum Probe {
 /// Why a resume passed on its recorded conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
+    Taken,
     NoId,
     NotFound,
     Unreadable,
@@ -78,6 +80,7 @@ impl Cause {
     #[must_use]
     pub const fn word(self) -> &'static str {
         match self {
+            Self::Taken => "taken",
             Self::NoId => "no-id",
             Self::NotFound => "not-found",
             Self::Unreadable => "unreadable",
@@ -132,7 +135,8 @@ impl Verdict {
     }
 }
 
-const ACTIONS: [(Start, &str); 6] = [
+const ACTIONS: [(Start, &str); 7] = [
+    (Start::Lost(Cause::Taken), "conversation-lost-taken"),
     (Start::Resumed, "conversation-resumed"),
     (Start::Unproven, "conversation-unproven"),
     (Start::New, "conversation-new"),
@@ -151,6 +155,7 @@ const ACTIONS: [(Start, &str); 6] = [
 pub fn chosen(probe: Option<Probe>, recorded: &str) -> (Start, Option<&str>) {
     match probe {
         None => (Start::New, None),
+        Some(Probe::Taken) => (Start::Lost(Cause::Taken), Some(recorded)),
         Some(Probe::Found) => (Start::Resumed, None),
         Some(Probe::Unprobed) => (Start::Unproven, None),
         Some(Probe::NoId) => (Start::Lost(Cause::NoId), None),
@@ -350,6 +355,47 @@ pub fn current(
     Verdict::Unknown(why)
 }
 
+pub(crate) fn claim(dir: &Path) -> std::io::Result<std::fs::File> {
+    let path = dir.parent().unwrap_or(dir).join(".conversation-claim.lock");
+    crate::store::lock(&path, crate::store::LOCK_WAIT)
+}
+
+/// Only present records count, even across tools and stopped sessions.
+pub(crate) fn others(dir: &Path, slot: &str) -> std::collections::BTreeMap<String, String> {
+    let mut records = std::collections::BTreeMap::new();
+    let root = dir.parent().unwrap_or(dir);
+    let Ok(entries) = crate::inventory::listing(root) else {
+        return records;
+    };
+    let own = crate::meta::session_id_in(dir);
+    for path in entries.flatten() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if !crate::config::is_session_name(&name) {
+            continue;
+        }
+        let Ok(parsed) = crate::meta::Meta::read(&path) else {
+            continue;
+        };
+        let same = path == dir || parsed.session_id() == Some(own.as_str());
+        for seat in parsed.roster() {
+            if let Some(id) = seat.harness_session.as_deref()
+                && (!same || seat.slot != slot)
+                && id_probeable(id)
+            {
+                records.insert(id.to_owned(), format!("{name}/{}", seat.name));
+            }
+        }
+    }
+    records
+}
+
+pub(crate) fn holder(dir: &Path, slot: &str, id: &str) -> Option<String> {
+    if !id_probeable(id) {
+        return None;
+    }
+    others(dir, slot).remove(id)
+}
+
 /// The chat lane's line for a loss, `None` for every other choice.
 #[must_use]
 pub fn said(record: &Record, who: &str) -> Option<String> {
@@ -375,6 +421,7 @@ pub fn notice(slot: &str, record: &Record, tool: &str) -> Option<String> {
     };
     let why = match (cause, &record.prior) {
         (Cause::NotFound, Some(prior)) => format!("{} not found in its store", short(prior)),
+        (Cause::Taken, _) => "another seat records it".to_owned(),
         (Cause::Unreadable, _) => "its store is unreadable".to_owned(),
         _ => "no conversation id was recorded".to_owned(),
     };

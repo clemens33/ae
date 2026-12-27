@@ -428,6 +428,28 @@ The full helper catalog stays in `workspace.md`; CORE points at it as an optiona
 | Muse Code | Post-launch raw-byte launch-token scan of `~/.local/share/muse/sessions/YYYY/MM/DD/<id>/session.jsonl` from its capture floor. The directory basename is the id; ae does not decode the nested JSON records. A token miss stays pending. |
 | OpenCode | Post-launch `opencode session list --format json` attributed to one seat only: recorded ids are invisible and no pending sibling's window may cover the candidate, rechecked under the meta lock at commit. |
 
+Before a capture records an id or a start resumes it, ae checks the present records of all
+other seats under the same sessions directory. A stopped session counts. An unreadable record,
+a predecessor or a pending seat does not. A conflicting capture stays pending. On a conflict
+an ordinary start opens a fresh conversation and names the holder. A strict start refuses.
+Refresh and an orchestrator restart require an exclusive conversation unless the caller
+explicitly accepts a new one on restart. A reseat with a shared id moves with a fresh seed.
+
+The choice lock precedes the claim lock, which precedes the meta lock. Concurrent starts
+check again under the claim lock before giving up a shared id. If that lock fails, a start
+uses its second reading anyway. Both seats can then start fresh. Capture waits for a retry.
+Two pending OpenCode seats in different sessions in the same directory can still exchange
+conversations. The first scan can take the newer conversation before its owner records it.
+
+If a person opens a copy of another seat's conversation inside Claude, ae can record
+the same id for both seats. ae records the copy the running tool actually uses. Its strict
+resume line then makes a later start refuse while another seat records that id. If both
+seats have strict lines, both refuse. The panes stay at their shells and keep both records.
+The login report can still say the session started. The watchdog reports the dropped tool.
+Move one ordinary seat with `ae reseat <session> <agent> --using <different-profile>`.
+That seat starts fresh with its seed and frees the other seat for a relaunch.
+For the orchestrator use `ae orchestrator --restart --reason <why> --new-conversation`.
+
 Every scan is filtered by `capture_floor.<slot>`, published before the tool starts. A retained
 exact conversation keeps its original floor across resume; a still-pending seat gets a fresh
 pre-exec floor. Codex additionally checks the rollout's immutable creation timestamp, not its

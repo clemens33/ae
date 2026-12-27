@@ -2984,6 +2984,9 @@ pub(crate) fn travels(dir: &Path, bytes: &[u8], slot: &str, name: &str) -> Resul
     let moving = moving_named(dir, bytes, name, &row.name)?;
     let value = |key: &str| crate::lifecycle::meta_value(bytes, &format!("{key}.{slot}"));
     let prior = value("harness_session");
+    if let Some(who) = crate::conversation::holder(dir, slot, &prior) {
+        return Err(format!("{who} records {prior}"));
+    }
     let work_dir = crate::seat_relaunch::usable_work_dir(bytes)?;
     let found = |home: &Path| {
         crate::run::probe_in(
@@ -3553,6 +3556,7 @@ fn dispatched_gate(
 
 /// What the records under the lock answered before anything is stopped.
 struct Prepared {
+    taken: bool,
     /// The conversation id the seat records, `harness_session.<slot>`.
     prior: String,
     /// An automatic move of an orchestrator's seat: the chat admission it
@@ -3897,14 +3901,22 @@ fn prepare(
     }
     let prior = crate::lifecycle::meta_value(locked, &format!("harness_session.{}", target.slot));
     // DOES THE SEAT KEEP ITS CONVERSATION? From the records under the lock.
-    let keeping = locked_keeps(ask, seat, locked, &prior);
+    let taken = crate::conversation::holder(&seat.dir, &target.slot, &prior);
+    if let Some(who) = &taken {
+        writeln!(err, "ae: {who} records {prior}.")?;
+    }
+    let keeping = taken.is_none() && locked_keeps(ask, seat, locked, &prior);
     // A CARRY THAT WOULD FAIL refuses HERE, before a running tool is ended: the
     // whole copy set is proven by the copy's own walk, writing nothing. A
     // working copy ae cannot use is left to the stop and the dead proof, which
     // name it in their own words.
     // What it proved is KEPT: the copy after the stop archives exactly what
     // this Check decided, or nothing.
-    let checked = carry_check(locked, target, moving, &prior, err)?;
+    let checked = if taken.is_some() {
+        None
+    } else {
+        carry_check(locked, target, moving, &prior, err)?
+    };
     // THE ORCHESTRATOR, read again under the same lock: the move holds
     // chat admission until the new tool has started, checks the journal
     // and goes on only where its conversation travels.
@@ -3913,6 +3925,26 @@ fn prepare(
     // lock: the exact destination this move runs keeps or carries the
     // conversation, so past the stop it never lands on a fresh one.
     let successor = dispatched_gate(ask, seat, locked, (keeping, checked.is_some()), err)?;
+    change_note(ask, seat, locked, &prior, err)?;
+    Ok(Prepared {
+        taken: taken.is_some(),
+        prior,
+        guard,
+        successor,
+        keeping,
+        checked,
+        choice: None,
+    })
+}
+
+fn change_note(
+    ask: &Ask<'_>,
+    seat: &Admitted<'_>,
+    locked: &[u8],
+    prior: &str,
+    err: &mut impl Write,
+) -> Result<(), Halt> {
+    let (target, moving) = (&seat.target, &seat.moving);
     // A TOOL CHANGE says what it costs before anything happens, a dead pane
     // included ([`tool_change_note`]).
     let from_binary = crate::lifecycle::meta_value(locked, &format!("agent_bin.{}", target.slot));
@@ -3921,18 +3953,11 @@ fn prepare(
         &ask.parsed.profile,
         &from_binary,
         &moving.binary,
-        &prior,
+        prior,
     ) {
         writeln!(err, "{note}")?;
     }
-    Ok(Prepared {
-        prior,
-        guard,
-        successor,
-        keeping,
-        checked,
-        choice: None,
-    })
+    Ok(())
 }
 
 /// DOES THE SEAT KEEP ITS CONVERSATION? [`keeps`] over the records read
@@ -4201,6 +4226,7 @@ fn conversation(
             return Err(Halt::End(broke));
         }
         Some(choice) => choice.plan(moving, &before.work_dir),
+        None if prepared.taken => None,
         None => carry_plan(locked, &target.slot, moving, prior, &before.work_dir),
     };
     // A conversation to keep must still be in the tool's own store, asked by
