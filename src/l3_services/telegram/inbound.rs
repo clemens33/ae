@@ -1381,6 +1381,8 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
+    mod quotafirst_spec;
+
     const NOW: i64 = 1_800_000_000;
     /// The fake Telegram's chat, so the policy under test and the updates the
     /// server sends cannot drift apart into a test that passes for the wrong
