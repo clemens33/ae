@@ -16,8 +16,8 @@ use crate::tracked::{self, IdentityTriple, Resolved};
 use super::Crash;
 use super::fixture::{
     BASE_TIME, COLLIDE_32_A, COLLIDE_32_B, COLLIDE_64_A, COLLIDE_64_B, FAKE_ACCOUNT, FakeEffects,
-    FakeGateway, FakeWorld, ORCH_SID, OTHER_SID, Scratch, fnv64, fnv64_hex, iso_time, reply_list,
-    reply_profile, reply_send, root_item, session,
+    FakeGateway, FakeWorld, ORCH_SID, OTHER_SID, Scratch, ScriptedReply, fnv64, fnv64_hex,
+    iso_time, reply_list, reply_profile, reply_send, root_item, session,
 };
 
 struct ClearTrackedHooks;
@@ -223,7 +223,20 @@ fn at2_crash_before_seen_and_use_move_replays_recorded_incarnation_only() {
 
 #[test]
 fn at2_recovered_pending_after_use_move_replays_recorded_incarnation_only() {
-    let scratch = Scratch::new("at2-rec-use");
+    recovered_pending_after_use_move("at2-rec-use", vec![]);
+}
+
+/// The gateway reads the first list call and never answers it: the ask is
+/// pinned one cycle later, and nothing else changes.
+#[test]
+fn at2_a_lost_first_list_reply_only_delays_the_pin() {
+    recovered_pending_after_use_move("at2-rec-lost", vec![ScriptedReply::DropAfterRead]);
+}
+
+/// Recover an ask pinned before a `/use` move. `lists` are the list replies
+/// the gateway gives before the pages of the case.
+fn recovered_pending_after_use_move(tag: &str, mut lists: Vec<ScriptedReply>) {
+    let scratch = Scratch::new(tag);
     let (dir, _) = setup_real_session(&scratch.root, "orch", ORCH_SID);
     let msg_id = "root-at2-pending";
     let minted = tracked::request_id(
@@ -233,12 +246,13 @@ fn at2_recovered_pending_after_use_move_replays_recorded_incarnation_only() {
     );
     let item = root_item(msg_id, BASE_TIME, FAKE_ACCOUNT, "check orch");
     let use_other = root_item("root-at2-u2", BASE_TIME + 2, FAKE_ACCOUNT, "/use other");
+    lists.extend([
+        reply_list(vec![item.clone()], false, None),
+        reply_list(vec![use_other, item], false, None),
+    ]);
     let gw = FakeGateway::by_tool(
         vec![reply_profile(FAKE_ACCOUNT), reply_profile(FAKE_ACCOUNT)],
-        vec![
-            reply_list(vec![item.clone()], false, None),
-            reply_list(vec![use_other, item], false, None),
-        ],
+        lists,
         vec![reply_send("sent-use-002")],
     );
     let mut world = FakeWorld::with_orch(&scratch.root);

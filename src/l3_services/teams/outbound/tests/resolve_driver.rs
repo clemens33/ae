@@ -35,8 +35,13 @@ struct Bridge {
 
 impl Bridge {
     fn new(tag: &str, send: ScriptedReply) -> Self {
+        Self::after_profiles(tag, vec![], send)
+    }
+
+    /// As [`Bridge::new`], with `profiles` as the first account check replies.
+    fn after_profiles(tag: &str, mut profiles: Vec<ScriptedReply>, send: ScriptedReply) -> Self {
         let scratch = Scratch::new(tag);
-        let profiles = (0..12).map(|_| reply_profile(FAKE_ACCOUNT)).collect();
+        profiles.extend((0..12).map(|_| reply_profile(FAKE_ACCOUNT)));
         let gateway = FakeGateway::by_tool(profiles, vec![], vec![send]);
         let settings = scratch.settings_all(&gateway.endpoint);
         let alpha = make_session(&scratch.root, "alpha", ALPHA_SID, false);
@@ -443,6 +448,19 @@ fn a_window_checkpointed_before_the_dispatch_earns_it_nothing() {
     bridge.scan(&mut worker, BASE_TIME + 65, reply_list(vec![]));
     drop(worker);
     assert_eq!(bridge.row(&nonce), clean_row(1, "candidates 0"));
+}
+
+/// An account check without an answer dispatches nothing and opens an outage
+/// that holds the row: the row is posted once a later check closed it.
+#[test]
+fn a_lost_account_check_only_delays_the_dispatch() {
+    let bridge = Bridge::after_profiles(
+        "driver-lost-check",
+        vec![ScriptedReply::DropAfterRead],
+        ScriptedReply::DropAfterRead,
+    );
+    let (worker, nonce) = bridge.dispatch();
+    assert_eq!(worker.status().unresolved, [nonce]);
 }
 
 /// A store that a rebaseline left and took back (the A-B-A path of the
