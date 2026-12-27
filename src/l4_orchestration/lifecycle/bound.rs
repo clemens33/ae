@@ -11,7 +11,7 @@
 //!    fails the dispatcher proof is refused; the proved seat is refused its
 //!    own session with the owner's exact command; `--owner-input` is the
 //!    proved seat's alone, and its id must be stored owner words in the
-//!    seat's own journal that name `stop` and this session;
+//!    seat's own journal that name a stop action and this session;
 //! 2. under the lifecycle lock, with no write: the name is a real session
 //!    directory (never a rename alias), its meta names exactly that uuid, its
 //!    record names a positive server, and ONE isolated read of the live
@@ -240,7 +240,7 @@ pub(super) fn run(
 /// A bound lifecycle verb as its refusals spell it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Verb {
-    /// The verb the owner words must name: `stop` or `rename`.
+    /// The canonical action: `stop`, `end` or `rename`.
     pub(crate) word: &'static str,
     /// Its gerund in an owner-input refusal.
     pub(crate) gerund: &'static str,
@@ -282,8 +282,19 @@ pub(crate) fn owner_approval(
             Ok(None)
         }
         (Some(seat), Some(id)) => {
-            let approval = crate::relay::stored_owner_words(&seat.dir, &seat.uuid, id)
-                .and_then(|words| crate::relay::words_name(&words, word, name));
+            let approval =
+                crate::relay::stored_owner_words(&seat.dir, &seat.uuid, id).and_then(|words| {
+                    if let crate::relay::OwnerName::CheckLegacy(dotted) =
+                        crate::relay::words_name(&words, word, name)?
+                        && !seat.dir.parent().is_some_and(|sessions| {
+                            crate::store::node_meta(&sessions.join(dotted))
+                                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                        })
+                    {
+                        return Err(format!("'{dotted}' may name a session. Say {word} {name}"));
+                    }
+                    Ok(())
+                });
             if let Err(why) = approval {
                 writeln!(
                     err,

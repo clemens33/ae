@@ -877,30 +877,64 @@ pub(crate) fn stored_owner_words(dir: &Path, uuid: &str, id: &str) -> Result<Str
     source_ask(dir, &events, id, uuid).map(|ask| ask.text)
 }
 
-/// Whether the owner's stored `words` name `verb` and `target`: one word equal
-/// to the verb, ASCII case ignored, and one word equal to the target byte for
-/// byte. A word is a maximal run of ASCII letters, digits, `.`, `_` and `-`
-/// (plan §3), so `stopper` is no `stop`, and neither `exec-target-shadow`
-/// nor `exec-target.example` is `exec-target`. Presence, not intent: the owner
-/// rules what the words mean.
+/// Only whitespace or the end of the ask can follow a sentence period.
+fn sentence_word<'a>(piece: &'a str, verb: &str) -> (&'a str, &'a str) {
+    let token = piece.trim_end_matches(word_break);
+    let boundary = piece.ends_with('.') || piece.ends_with(char::is_whitespace);
+    let sentence = boundary && matches!(verb, "stop" | "end");
+    let bare = token.strip_suffix('.').filter(|_| sentence);
+    (token, bare.unwrap_or(token))
+}
+
+fn word_break(c: char) -> bool {
+    !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// A final period may belong to a legacy session. The caller must rule it out.
+pub(crate) enum OwnerName<'a> {
+    Exact,
+    CheckLegacy(&'a str),
+}
+
+/// Match a whole action (ASCII case ignored) and the exact session name.
+/// The owner decides intent. ae checks only the presence of the words.
 ///
 /// # Errors
 ///
 /// Which of the two the words do not name.
-pub(crate) fn words_name(words: &str, verb: &str, target: &str) -> Result<(), String> {
-    let tokens = words
-        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
-        .filter(|token| !token.is_empty());
+pub(crate) fn words_name<'a>(
+    words: &'a str,
+    verb: &str,
+    target: &str,
+) -> Result<OwnerName<'a>, String> {
     let (mut said_verb, mut said_target) = (false, false);
-    for token in tokens {
-        said_verb |= token.eq_ignore_ascii_case(verb);
+    let (mut starte, mut neu) = (false, false);
+    let mut dotted = None;
+    for piece in words.split_inclusive(word_break) {
+        let (token, bare) = sentence_word(piece, verb);
         said_target |= token == target;
+        if bare == target && bare != token {
+            dotted = Some(token);
+        }
+        let action = bare.to_ascii_lowercase();
+        said_verb |= action == verb;
+        match (verb, action.as_str()) {
+            ("stop", "stopp" | "stoppe" | "stoppen" | "restart" | "neustart" | "neustarten")
+            | ("end", "beende" | "beenden") => said_verb = true,
+            ("stop", "starte" | "starten") => starte = true,
+            ("stop", "neu") => neu = true,
+            _ => {}
+        }
     }
-    match (said_verb, said_target) {
-        (true, true) => Ok(()),
-        (false, _) => Err(format!("the owner's words do not say {verb}")),
-        (true, false) => Err(format!("the owner's words do not name {target}")),
+    if !(said_verb || (starte && neu)) {
+        return Err(format!("the owner's words do not say {verb} {target}"));
     }
+    if said_target {
+        return Ok(OwnerName::Exact);
+    }
+    dotted
+        .map(OwnerName::CheckLegacy)
+        .ok_or_else(|| format!("the owner's words do not name {target}; say {verb} {target}"))
 }
 
 /// The ask `id` in the caller's own journal, or why it is no owner input: the

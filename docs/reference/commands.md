@@ -3286,7 +3286,7 @@ the bound resume `ae <name> --resume --no-attach --expect-uuid <uuid>`, the
 `ae end <name> --keep-history --expect-uuid <uuid>` and the
 [bound stop](#the-bound-stop-ae-stop-name---expect-uuid-uuid) `ae stop <name> --expect-uuid <uuid>`,
 which takes `--owner-input <ask-id>` to admit a seat that declares `working`, `waiting-agent` or
-`blocked` once when the owner's stored words name the verb `stop` and the session; any other
+`blocked` once when the owner's stored words name a stop action and the session; any other
 declared value still refuses. A start and a resume refuse a running session and never
 attach; a create refuses an existing name. Every admitted lifecycle command, and every `send`,
 `ask`, `review` or `interrupt` to a pane address, writes a `dispatch-request` row to the seat's
@@ -4010,7 +4010,8 @@ the archive; without a reason it writes none, as before.
 ### The bound stop (`ae stop <name> --expect-uuid <uuid>`)
 
 The bound stop is the one stop the orchestrator seat may run, and any caller may use it. Its
-grammar is exact: one session name and one `--expect-uuid`, and an optional `--reason <text>`. The caller passes the uuid; the seat
+grammar takes one session name, one `--expect-uuid`, an optional `--reason <text>` and
+`--owner-input <ask-id>` for the orchestrator seat alone. The caller passes the uuid; the seat
 reads it from the `uuid` column of `ae list --all --json` right before the command, and the stop
 never looks it up itself. Any other flag, a second name, a repeated
 `--expect-uuid` and the fleet word `all` refuse. It never stops the caller's own session: that
@@ -4023,9 +4024,18 @@ Its record names a positive tmux server. One read of exactly that session there 
 whole record: the server's pid and start time, the session's `$<n>` id and creation time, its name,
 and an `@ae_session_uuid` stamp equal to that uuid. Then it takes the session's
 journal lock and reads each seat's latest declaration from the current roster. Any seat that
-declares anything but `done` or `waiting-user` refuses, and so does a journal ae cannot read. A
+declares anything but `done` or `waiting-user` needs the exception below. An unreadable journal refuses. A
 seat that never declared does not refuse. Each refusal is one line that names what ae found, for
 example the uuid the name holds now, and nothing is written.
+
+The orchestrator seat can cite one stored owner ask once to admit `working`, `waiting-agent` or
+`blocked`. The words must name the session exactly and include `stop`, `stopp`, `stoppe`, `stoppen`,
+`restart`, `neustart`, `neustarten`, or both `neu` and either `starte` or `starten`.
+ae ignores ASCII case in the action. It checks whole words and keeps dots, hyphens and
+underscores in names. ae ignores one period after an action word or `neu` before whitespace or
+at the end of the ask. After the session name the same rule applies only if ae can rule out
+a session with that period.
+For example, “Restart demo.” can approve the stop. The caller must start the session separately.
 
 When every proof holds, the stop request, the client handoff, the kill of exactly that `$<n>` id
 and the stop result happen while the journal lock is held, so no declaration lands between the
@@ -4281,8 +4291,10 @@ the bound stop does, and runs the end's own read-only checks (the archive plan, 
 working directory of a managed mode). Holding the session's event lock, the seat is admitted when
 its own journal shows its `create` or `start` of that uuid as a joined `dispatch-request` and `ok`
 `dispatch-result`, never by name; otherwise only when every seat of the session declares `done`
-and no request in it is pending, or once with `--owner-input` words that name `end` and the
-session. The owner outside tmux needs no admission. The seat's `dispatch-request` row comes next;
+and no request in it is pending, or once with `--owner-input` words that name the session and
+say `end`, `beende` or `beenden`. The [bound stop](#the-bound-stop-ae-stop-name---expect-uuid-uuid)
+rules for case and a final period apply. The owner outside tmux needs no admission.
+The seat's `dispatch-request` row comes next;
 then the fenced client handoff and the fenced, verified kill of the proved incarnation. A session
 proved stopped is checked again instead, read only: its name must still be absent from its
 server, and no pane view recorded for its uuid may hold its windows. The bound end kills no view;
