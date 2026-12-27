@@ -8241,23 +8241,29 @@ fn the_launch_identity_comes_from_the_creating_new_session_command() {
     let work = scratch.join("project");
     assert!(fs::create_dir_all(&work).is_ok());
     let name = "created";
-    let (ok, stdout) = tmux(
-        &socket,
-        &scratch,
-        &[
-            "new-session",
-            "-d",
-            "-s",
-            name,
-            "-c",
-            &work.display().to_string(),
-            "-P",
-            "-F",
-            ae::tmux::NEW_SESSION_IDENTITY_FORMAT,
-        ],
+    // Keep the first failure and all three diagnostics, as replace_server
+    // does. A fresh socket has no previous server whose shutdown can race.
+    let args = [
+        "-S",
+        &socket.display().to_string(),
+        "new-session",
+        "-d",
+        "-s",
+        name,
+        "-c",
+        &work.display().to_string(),
+        "-P",
+        "-F",
+        ae::tmux::NEW_SESSION_IDENTITY_FORMAT,
+    ]
+    .map(str::to_owned);
+    let output = super::phase2::capture_tmux(&args, &scratch);
+    assert!(
+        output.succeeded,
+        "the create prints its identity: {output:?}"
     );
-    assert!(ok, "the create prints its identity");
-    let created = ae::tmux::interpret_new_session(true, &stdout).expect("the created identity");
+    let created =
+        ae::tmux::interpret_new_session(true, &output.stdout).expect("the created identity");
     let live_server =
         ae::transport::observe_server_identity(&server).expect("the live server pair at creation");
     let live_session =
