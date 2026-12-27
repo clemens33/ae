@@ -211,8 +211,15 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
    `ae: send to <target> REFUSED — target pane is a shell, not a running agent …`
 2. **Busy / human-input defer.** For a modelled TUI (claude, codex) `send` waits while the input box is non-empty, mid-generation, or unreadable — fail-closed, so it never clips a half-typed human question or pastes into a busy prompt. It waits up to `AE_SEND_DEFER_SEC` (default 30 s), re-reading the pane after 0.4 s, 0.8 s, 1.6 s, 3.2 s and then every 4 s — 11 reads in the default wait, about 70 tmux calls in all for a refused send to an unreadable composer, against about 330 at a fixed 0.4 s. A composer read occupied adds one settle wait for a staged chip (below), which captures the pane after 0.3 s, 0.6 s, 1.2 s, 2.4 s and then every 4 s for the rest of the wait while the pane keeps changing — 12 captures in the default wait, against 101 at a fixed 0.3 s; a pane that settles late is seen up to two gaps (at most 8 s) after it settled, when two captures remain in the wait; a settle inside the last gap is missed and the send abandons as before. If the input never clears it abandons rather than clobbering:
    `ae: send to <target> ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); …` — the parenthesis names each half that held and what ae saw, never the text
-   A box holding NOTHING but a staged paste chip (`[Pasted Content N chars]`) is treated as ae's own unsent paste, not a human draft: once the pane stops redrawing and no human attention is recent, `send` presses Enter to drain that chip (bounded: one Enter) before pasting — the residue being that a human's own untouched chip on an idle pane is drained too.
-3. **Submit verification.** After pasting, `send` confirms the text left the input box, nudging Enter up to twice more. If it still can't confirm, it fails loudly:
+   When the box holds only a paste chip (`[Pasted Content N chars]`), `send` can press Enter once to submit the chip before pasting.
+   The pane must have stopped redrawing, with no recent human input. A person's untouched chip can also qualify.
+   If ae marks the pane after withholding Enter, ae blocks later sends until it has evidence that the paste is gone.
+   An empty box, a change in a recorded chip count or a new tool start can clear the mark.
+3. **Submit verification.** After pasting, `send` checks that the text left the input box. It can retry Enter twice.
+   Before each Enter, including a retry or a chip submission, ae checks the current screen for questions only a person can answer.
+   For tools with known questions, ae withholds Enter if it recognizes one or cannot read the screen.
+   Tools without measured questions, such as OpenCode, skip this check.
+   If ae withholds Enter after the paste or cannot confirm submission, it keeps the body and reports the path.
    `ae: send to <target> UNCONFIRMED — submit not verified; body preserved at <path>.` Look at the pane first. Check the input box and the pane history. Re-send only if the text is not there.
 4. **No durable outbox.** `ask`, `review`, `reply`, `interrupt` and `relay` share these delivery checks.
    If a question arrives before its journal entry, `reply` and `accept` wait up to three seconds for the entry.
@@ -223,7 +230,7 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
 When `send` exits 0 it prints one line to stdout:
 
 - `send to <agent> (pane %N): outcome: sent`: ae proved the submit.
-- `send to <agent> (pane %N): outcome: uncertain`: ae pressed Enter but could not prove the submit, for example for a tool without a modelled input box. If stderr says `recorded as unconfirmed`, follow its advice and do not resend blindly.
+- `send to <agent> (pane %N): outcome: uncertain`: ae pasted the text and either withheld Enter or could not verify submission. Check the pane and follow the advice on stderr.
 - `send to <sink>: outcome: recorded`: an event-only target such as `telegram:<id>`; nothing was pasted.
 
 A refusal prints no receipt: it exits non-zero and says why on stderr.

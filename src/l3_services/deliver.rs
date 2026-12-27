@@ -830,7 +830,7 @@ fn deliver_with(
     }
     match submit(
         request,
-        input,
+        (input, tool),
         &mode,
         &body_file,
         &framed,
@@ -1082,7 +1082,7 @@ pub(crate) fn deliver_composed_waiting(
     let _ = transport::send_key(request.server, request.pane, Key::CancelCopyMode);
     let submitted = submit(
         &request,
-        input,
+        (input, tool),
         &mode,
         &body_file,
         &framed,
@@ -1090,6 +1090,9 @@ pub(crate) fn deliver_composed_waiting(
         (gate, Policy::DIRECT),
         err,
     )?;
+    if matches!(submitted, Err(Failure::Unconfirmed { notice: false, .. })) {
+        writeln!(err, "{}", unconfirmed_line(&request, &body_file))?;
+    }
     Ok(Some(submitted.map(|verification| Delivered {
         body_file,
         framed,
@@ -1133,7 +1136,7 @@ fn escape_then_reread(
     if let Some(held) = prompt_refusal(request, true, &read, err)? {
         return Ok(Err(Failure::Abandoned { held }));
     }
-    chip_gate(request, model, err)
+    chip_gate(request, (model, tool), err)
 }
 
 /// What an unbindable caller's envelope says.
@@ -1970,12 +1973,9 @@ fn wait_for_quiet_paced_with(
             let budget = request.defer.saturating_sub(pace.waited());
             let chip = (model, budget, Stage::BeforeInput);
             let mut gone = None;
-            let alive = || {
-                gone = late_gone(request);
-                gone.is_none()
-            };
+            let ready = || chip_ready(request, (model, tool), gate, &mut None, &mut gone);
             let (server, target) = (request.server, request.pane);
-            let _ = flush_staged_chip(server, target, chip, (guard, gate), alive, pace, err)?;
+            let _ = flush_staged_chip(server, target, chip, (guard, gate), ready, pace, err)?;
             // Only a refused pane ends the wait: no later read of this pane
             // could clear it.
             if gone.is_some() {
@@ -2255,7 +2255,7 @@ fn chip_start(request: &Request<'_>) -> Option<String> {
 
 fn chip_gate(
     request: &Request<'_>,
-    model: InputModel,
+    (model, tool): (InputModel, Option<ToolKind>),
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
     let (server, pane) = (request.server, request.pane);
@@ -2263,7 +2263,12 @@ fn chip_gate(
     if mark.as_deref() == Some("") {
         return Ok(Ok(()));
     }
-    let screen = transport::capture_screen(server, pane, Styling::Escapes).unwrap_or_default();
+    let capture = transport::capture_screen(server, pane, Styling::Escapes);
+    let read = single_frame_prompt(tool, capture.as_deref());
+    if let Some(held) = prompt_refusal(request, request.shape == Shape::Interrupt, &read, err)? {
+        return Ok(Err(Failure::Abandoned { held }));
+    }
+    let screen = capture.unwrap_or_default();
     let occupancy = region::occupancy(&screen, model);
     let fields = mark.as_deref().and_then(|s| s.split_once('|'));
     let changed = fields.is_some_and(|(count, start)| {
@@ -2306,6 +2311,27 @@ fn staged_chip_present(server: &ServerId, pane: &str, model: InputModel) -> bool
         .is_some_and(|region| region::staged_paste(&region, model))
 }
 
+/// The last chip proof shares its frame with both checks. A draft beside the
+/// chip is not ours to submit, and the chip can have drained on its own.
+fn chip_ready(
+    request: &Request<'_>,
+    (model, tool): (InputModel, Option<ToolKind>),
+    gate: VoiceGate,
+    hold: &mut Option<String>,
+    gone: &mut Option<LivenessRefusal>,
+) -> bool {
+    let frame = transport::capture_screen(request.server, request.pane, Styling::Escapes);
+    *hold = prompt_at_enter(tool, frame.as_deref());
+    if hold.is_some()
+        || gate.held_by(frame.as_deref()).is_some()
+        || !frame.is_some_and(|frame| region::staged_paste(&frame, model))
+    {
+        return false;
+    }
+    *gone = late_gone(request);
+    gone.is_none()
+}
+
 /// Submit a staged chip ONCE, after the pane has settled.
 ///
 /// Waiting for the pane to stop redrawing is the recognizable "the tool is no
@@ -2322,14 +2348,14 @@ fn staged_chip_present(server: &ServerId, pane: &str, model: InputModel) -> bool
 /// two captures remain in the budget. A settle inside the last gap is missed
 /// and the wait ends `None`, as it did at the fixed 0.3 s.
 ///
-/// `alive` is the last read before the Enter, after every one of those: a
+/// `ready` repeats the chip proof and checks liveness before the Enter. A
 /// refusal presses nothing and ends `None`, and the caller knows why.
 fn flush_staged_chip(
     server: &ServerId,
     pane: &str,
     (model, budget, stage): (InputModel, Duration, Stage),
     (guard, gate): (Option<&crate::tracked::AddressGuard<'_>>, VoiceGate),
-    alive: impl FnOnce() -> bool,
+    ready: impl FnOnce() -> bool,
     clock: &mut impl Pace,
     err: &mut impl Write,
 ) -> io::Result<Option<SubmitState>> {
@@ -2355,13 +2381,10 @@ fn flush_staged_chip(
     if !proven(err)? {
         return Ok(None);
     }
-    Ok(match still_staged(server, pane, model) {
-        // Re-read the SHAPE, not just the verdict: a draft typed under the chip
-        // is not ours to submit, and the chip may have drained on its own.
-        SubmitState::StillStaged
-            if staged_chip_present(server, pane, model) && gate.holds(server, pane).is_none() =>
-        {
-            if !alive() {
+    let (state, frame) = staged_read(server, pane, model);
+    Ok(match state {
+        SubmitState::StillStaged if gate.held_by(frame.as_deref()).is_none() => {
+            if !ready() {
                 return Ok(None);
             }
             let _ = transport::send_key(server, pane, Key::Enter);
@@ -2711,7 +2734,7 @@ fn quiet_or_abandoned(
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
     if request.shape != Shape::Interrupt
-        && let Err(failure) = chip_gate(request, model, err)?
+        && let Err(failure) = chip_gate(request, (model, tool), err)?
     {
         return Ok(Err(failure));
     }
@@ -3096,7 +3119,7 @@ fn late_draft_composer(shape: Shape, model: InputModel) -> InputModel {
 )]
 fn submit(
     request: &Request<'_>,
-    input: TargetInput,
+    (input, tool): (TargetInput, Option<ToolKind>),
     mode: &notice::Mode,
     body_file: &str,
     framed: &str,
@@ -3122,27 +3145,26 @@ fn submit(
     )? {
         return Ok(Err(failure));
     }
-    let unconfirmed = |notice| Failure::Unconfirmed {
-        body_file: body_file.to_owned(),
-        framed: framed.to_owned(),
-        notice,
-    };
     // A proved delivery's pointer is its payload: [`press_staged`] reads it.
     if let (notice::Mode::Notice(pointer), false) = (mode, proves) {
         let budget = notice_budget(request.defer);
-        if let Err(unproven) = prove_notice(server, pane, model, pointer, budget) {
+        if let Err((unproven, frame)) = prove_notice(server, pane, model, pointer, budget) {
+            if let Some(why) = prompt_at_enter(tool, frame.as_deref()) {
+                report_hold(request, model, Stage::Pasted, &why, err)?;
+                return Ok(Err(unconfirmed(body_file, framed, false)));
+            }
             let advice = unproven_advice(request, unproven, budget);
             writeln!(
                 err,
                 "ae: notice UNCONFIRMED to pane {pane} ({diagnostic}) — recovery body preserved at {body_file}. {advice}"
             )?;
-            return Ok(Err(unconfirmed(true)));
+            return Ok(Err(unconfirmed(body_file, framed, true)));
         }
     }
     let mut stage = Stage::Pasted;
     let mut result = press_staged(
         request,
-        input,
+        (input, tool),
         proves.then_some(payload),
         (body_file, framed),
         (guard, gate, &mut stage),
@@ -3160,18 +3182,21 @@ fn submit(
         let chip = (model, request.defer, Stage::Entered);
         let clock = &mut WallClock(Instant::now());
         let mut dead = None;
-        let alive = || {
-            dead = late_gone(request);
-            dead.is_none()
-        };
-        let flushed = flush_staged_chip(server, pane, chip, (guard, gate), alive, clock, err)?;
+        let mut hold = None;
+        let ready = || chip_ready(request, (model, tool), gate, &mut hold, &mut dead);
+        let flushed = flush_staged_chip(server, pane, chip, (guard, gate), ready, clock, err)?;
         if guard.is_some_and(crate::tracked::AddressGuard::refused) {
             return Ok(Err(refused(body_file, Stage::Entered)));
         }
         if let Some(refusal) = dead {
             return Ok(Err(gone(request, refusal, Stage::Entered, body_file, err)?));
         }
-        result = Ok(flushed.unwrap_or(SubmitState::StillStaged));
+        result = if let Some(why) = hold {
+            report_hold(request, model, stage, &why, err)?;
+            Err(unconfirmed(body_file, framed, false))
+        } else {
+            Ok(flushed.unwrap_or(SubmitState::StillStaged))
+        };
     }
     // The last Enter may have reached a shell, even when the box cleared.
     // Only proven death changes an ordinary result. Launch has its own stricter check.
@@ -3198,9 +3223,74 @@ fn submit(
                 err,
                 "ae: submit UNCONFIRMED to pane {pane} ({diagnostic}) — message may not have sent.{next}"
             )?;
-            Err(unconfirmed(false))
+            Err(unconfirmed(body_file, framed, false))
         }
     })
+}
+
+fn unconfirmed(body_file: &str, framed: &str, notice: bool) -> Failure {
+    Failure::Unconfirmed {
+        body_file: body_file.to_owned(),
+        framed: framed.to_owned(),
+        notice,
+    }
+}
+
+/// A clipped trust dialog needs history to resolve. With just this frame,
+/// treat an unresolved footer as unreadable.
+fn single_frame_prompt(tool: Option<ToolKind>, frame: Option<&str>) -> PromptRead {
+    read_prompt(tool, frame, |kind, plain| {
+        if crate::watchdog::startup::needs_history(plain, kind.adapter()) {
+            PromptRead::Unreadable
+        } else {
+            PromptRead::NoKnownPrompt
+        }
+    })
+}
+
+fn prompt_at_enter(tool: Option<ToolKind>, frame: Option<&str>) -> Option<String> {
+    match single_frame_prompt(tool, frame) {
+        PromptRead::Drawn(prompt) => Some(prompt_clause(&prompt)),
+        PromptRead::CodexServiceWait => Some(CODEX_SERVICE_WAIT_REASON.to_owned()),
+        PromptRead::Unreadable => Some("cannot check the screen for a prompt".to_owned()),
+        PromptRead::NoKnownPrompt | PromptRead::Unmodelled => None,
+    }
+}
+
+fn report_hold(
+    request: &Request<'_>,
+    model: InputModel,
+    stage: Stage,
+    why: &str,
+    err: &mut impl Write,
+) -> io::Result<()> {
+    let pane = request.pane;
+    // Proved pastes already carry this mark. An unreadable box can hide a
+    // chip, so leave a hold even when we cannot see its count.
+    if model.is_modelled() && !proves_payload(request) {
+        let start = chip_start(request).unwrap_or_else(|| "-".to_owned());
+        if !transport::publish_option(request.server, Pane, pane, CHIP, &format!("-|{start}")) {
+            writeln!(
+                err,
+                "ae: warning: a later send may submit the unmarked chip in pane {pane}."
+            )?;
+        }
+    }
+    let clause = stage.clause();
+    writeln!(
+        err,
+        "ae: submit HELD for pane {pane} ({why}) — {clause}. Look at the pane first."
+    )
+}
+
+/// Why the last check before an ordinary Enter stopped it.
+enum EnterHold {
+    /// The initial reason stands if the address check refuses the key.
+    Address,
+    Prompt(String),
+    Voice(Dictation),
+    Lost(SubmitState),
+    Gone(LivenessRefusal),
 }
 
 /// [`submit`]'s Enters. Report a lost payload only after the result check.
@@ -3208,7 +3298,7 @@ fn submit(
 /// payload right before every Enter ([`Proof`]).
 fn press_staged(
     request: &Request<'_>,
-    input: TargetInput,
+    (input, tool): (TargetInput, Option<ToolKind>),
     expected: Option<&str>,
     (body_file, framed): (&str, &str),
     (guard, gate, progress): (
@@ -3239,34 +3329,43 @@ fn press_staged(
             return Ok(Err(unproved()));
         }
     }
-    let voiced = std::cell::Cell::new(None);
-    let lost = std::cell::Cell::new(None);
-    let dead = std::cell::Cell::new(None);
+    let mut hold = EnterHold::Address;
     let may_press = |stage, capture: Option<&str>| {
         if !guard.is_none_or(|guard| guard.check_at(stage, err).unwrap_or(false)) {
             return false;
         }
-        voiced.set(gate.held_by(capture));
-        if voiced.get().is_some() {
-            return false;
-        }
-        // Last of all, so that nothing slow sits between the read and the key;
-        // a dictation that began since is read from that same frame.
-        if let Some((proof, proved)) = proof.as_ref().zip(proved.as_ref()) {
-            let (frame, off) = proof.lost(proved);
-            voiced.set(gate.held_by(frame.as_deref()));
-            lost.set(off);
-        }
-        if voiced.get().is_some() || lost.get().is_some() {
-            return false;
-        }
-        // Last of all: the frame proves the pane's text, not its agent, so the
-        // agent's own process is read right before the key.
-        dead.set(late_gone(request));
-        if dead.get().is_none() {
+        let mut voiced = gate.held_by(capture);
+        let mut lost = None;
+        // Use the newest proof, voice or verification frame. Only a first
+        // Enter without any of those needs its own read.
+        let fresh;
+        let frame = if voiced.is_none()
+            && let Some((proof, proved)) = proof.as_ref().zip(proved.as_ref())
+        {
+            (fresh, lost) = proof.lost(proved);
+            voiced = gate.held_by(fresh.as_deref());
+            fresh.as_deref()
+        } else if stage == Stage::Pasted && gate == VoiceGate::OPEN && prompt_row(tool) {
+            fresh = transport::capture_screen(server, pane, Styling::Escapes);
+            fresh.as_deref()
+        } else {
+            capture
+        };
+        // A lost payload keeps its stronger refusal: even continuation
+        // recovery may not submit that paste.
+        hold = if let Some(off) = lost {
+            EnterHold::Lost(off)
+        } else if let Some(why) = prompt_at_enter(tool, frame) {
+            EnterHold::Prompt(why)
+        } else if let Some(voice) = voiced {
+            EnterHold::Voice(voice)
+        } else if let Some(dead) = late_gone(request) {
+            EnterHold::Gone(dead)
+        } else {
             *progress = Stage::Entered;
-        }
-        dead.get().is_none()
+            return true;
+        };
+        false
     };
     let stage = match submit_staged_with(server, pane, (model, gate), policy, may_press) {
         // A submit read empty counts as verified only once its guard lets it
@@ -3282,32 +3381,28 @@ fn press_staged(
         Ok(state) => return Ok(Ok(state)),
         Err(stage) => stage,
     };
-    match (lost.get(), stage) {
+    match hold {
+        EnterHold::Address => return Ok(Err(refused(body_file, stage))),
+        EnterHold::Prompt(why) => report_hold(request, model, stage, &why, err)?,
+        EnterHold::Gone(why) => return Ok(Err(gone(request, why, stage, body_file, err)?)),
         // The Enter already sent took effect after the read that asked for
         // another: the box is empty or gone, which is that Enter's verdict.
-        (Some(seen @ (SubmitState::Submitted | SubmitState::Unknown(_))), Stage::Entered) => {
+        EnterHold::Lost(seen @ (SubmitState::Submitted | SubmitState::Unknown(_)))
+            if stage == Stage::Entered =>
+        {
             return Ok(Ok(seen));
         }
-        (Some(_), _) => return Ok(Err(unproved())),
-        (None, _) => {}
+        EnterHold::Lost(_) => return Ok(Err(unproved())),
+        EnterHold::Voice(voice) => {
+            let held = DeferHeld::of_voice(voice).halves();
+            let clause = stage.clause();
+            writeln!(
+                err,
+                "ae: submit HELD for pane {pane} ({diagnostic}) — {held}; {clause}."
+            )?;
+        }
     }
-    if let Some(refusal) = dead.get() {
-        return Ok(Err(gone(request, refusal, stage, body_file, err)?));
-    }
-    let Some(voice) = voiced.get() else {
-        return Ok(Err(refused(body_file, stage)));
-    };
-    let held = DeferHeld::of_voice(voice).halves();
-    let clause = stage.clause();
-    writeln!(
-        err,
-        "ae: submit HELD for pane {pane} ({diagnostic}) — {held}; {clause}."
-    )?;
-    Ok(Err(Failure::Unconfirmed {
-        body_file: body_file.to_owned(),
-        framed: framed.to_owned(),
-        notice: false,
-    }))
+    Ok(Err(unconfirmed(body_file, framed, false)))
 }
 
 /// What the last read before a paste refused it with.
@@ -3687,7 +3782,7 @@ pub fn deliver_guarded(
         return Ok(Outcome::Skipped(Leg::TargetLocked));
     };
     if let Err(Failure::Abandoned { held }) =
-        chip_gate(&view, request.model, &mut io::sink()).map_err(|_| EnterFailed)?
+        chip_gate(&view, (request.model, tool), &mut io::sink()).map_err(|_| EnterFailed)?
     {
         return Ok(Outcome::Skipped(Leg::Busy { held }));
     }
@@ -3967,7 +4062,7 @@ fn prove_notice(
     model: InputModel,
     pointer: &str,
     budget: Duration,
-) -> Result<(), Unproven> {
+) -> Result<(), (Unproven, Option<String>)> {
     let started = Instant::now();
     let mut stable: Option<String> = None;
     loop {
@@ -3976,17 +4071,10 @@ fn prove_notice(
         let Err(seen) = judge_notice(capture.as_deref(), model, pointer) else {
             return Ok(());
         };
-        if seen == Unproven::Other {
-            if stable.is_some() && stable == capture {
-                return Err(seen);
-            }
-            stable = capture;
-        } else {
-            stable = None;
+        if started.elapsed() >= budget || (stable.is_some() && stable == capture) {
+            return Err((seen, capture));
         }
-        if started.elapsed() >= budget {
-            return Err(seen);
-        }
+        stable = capture.filter(|_| seen == Unproven::Other);
     }
 }
 
