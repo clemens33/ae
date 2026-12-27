@@ -416,8 +416,11 @@ mod tests {
     #[test]
     fn resolve_infers_defaults_and_refuses_pairs_the_table_does_not_hold() {
         let ok = |h, m, e| Pick::resolve(Role::Lead, "claude", h, m, e);
+        for older in ["claude-opus-5-5", "claude-sonnet-5-5"] {
+            assert!(ok(None, Some(older), None).is_ok(), "{older} row kept");
+        }
         let opus = ok(None, None, None).expect("defaults");
-        assert_eq!(opus.name(), "opus55-high");
+        assert_eq!(opus.name(), "opus56-high");
         let sol = ok(None, Some("gpt-6.1-sol"), None).expect("inferred harness");
         assert_eq!(sol.harness.name, "codex");
         assert_eq!(sol.effort, "high");

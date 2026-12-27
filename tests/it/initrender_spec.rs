@@ -144,7 +144,7 @@ const CASES: &[Case] = &[
             "--colead",
             "gemini4neonh",
             "--orchestrator",
-            "opus55x",
+            "opus56x",
         ],
         golden: include_str!("initrender/catalog-seats.config"),
     },
@@ -271,9 +271,9 @@ fn render_date_uses_the_supplied_timestamp() {
 #[test]
 fn every_offered_model_has_one_native_catalog_row_listing_the_role_efforts() {
     for id in [
-        "claude-opus-5-5",
+        "claude-opus-5-6",
         "claude-fable-5-2",
-        "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
         "claude-haiku-5-5",
         "gpt-6.2-sol",
         "gpt-6.3-astra",
@@ -285,6 +285,13 @@ fn every_offered_model_has_one_native_catalog_row_listing_the_role_efforts() {
         else {
             panic!("{id} has no single native catalog row");
         };
+        if matches!(id, "claude-opus-5-6" | "claude-sonnet-5-6") {
+            assert_eq!(
+                row.efforts,
+                ["low", "medium", "high", "xhigh", "max"],
+                "{id}"
+            );
+        }
         for effort in ["medium", "high"] {
             assert!(row.efforts.contains(&effort), "{id} lacks {effort}");
         }

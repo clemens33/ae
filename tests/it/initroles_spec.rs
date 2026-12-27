@@ -54,7 +54,7 @@ fn assert_role(text: &str, role: &str, harness: &str, model: &str, effort: &str)
 }
 
 pub(super) fn assert_defaults(text: &str) {
-    assert_role(text, "lead", "claude", "claude-opus-5-5", "high");
+    assert_role(text, "lead", "claude", "claude-opus-5-6", "high");
     let config = ae::config::parse_identity(text).expect("INI");
     assert!(!config.roster.iter().any(|(role, _)| role == "colead"));
     assert_eq!(config.workers, None);
@@ -68,12 +68,12 @@ fn written(rig: &Rig, args: &[&str]) -> String {
 }
 
 #[test]
-fn discovered_pair_defaults_to_opus55_high_and_sol62_high() {
+fn discovered_pair_defaults_to_opus56_high_and_sol62_high() {
     let rig = Rig::new("roles-default", &["claude", "codex"]);
     assert_defaults(&written(&rig, &["init", "--yes"]));
     let pair = Rig::new("roles-default-pair", &["claude", "codex"]);
     let text = written(&pair, &["init", "--yes", "--colead-harness", "codex"]);
-    assert_role(&text, "lead", "claude", "claude-opus-5-5", "high");
+    assert_role(&text, "lead", "claude", "claude-opus-5-6", "high");
     assert_role(&text, "colead", "codex", "gpt-6.2-sol", "high");
 }
 
@@ -123,13 +123,13 @@ fn both_roles_select_all_three_fields_independently_and_can_swap_harnesses() {
             "--colead-harness",
             "claude",
             "--colead-model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "--colead-effort",
             "max",
         ],
     );
     assert_role(&text, "lead", "codex", "gpt-6.1-sol", "low");
-    assert_role(&text, "colead", "claude", "claude-opus-5-5", "max");
+    assert_role(&text, "colead", "claude", "claude-opus-5-6", "max");
 }
 
 #[test]
@@ -143,19 +143,19 @@ fn same_harness_roles_keep_different_efforts_without_overwriting_each_other() {
             "--lead-harness",
             "claude",
             "--lead-model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "--lead-effort",
             "medium",
             "--colead-harness",
             "claude",
             "--colead-model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
             "--colead-effort",
             "xhigh",
         ],
     );
-    assert_role(&text, "lead", "claude", "claude-opus-5-5", "medium");
-    assert_role(&text, "colead", "claude", "claude-opus-5-5", "xhigh");
+    assert_role(&text, "lead", "claude", "claude-opus-5-6", "medium");
+    assert_role(&text, "colead", "claude", "claude-opus-5-6", "xhigh");
 }
 
 #[test]
@@ -167,12 +167,12 @@ fn selecting_a_nondefault_model_changes_only_the_requested_role() {
             "init",
             "--yes",
             "--lead-model",
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
             "--colead-harness",
             "codex",
         ],
     );
-    assert_role(&text, "lead", "claude", "claude-sonnet-5-5", "high");
+    assert_role(&text, "lead", "claude", "claude-sonnet-5-6", "high");
     assert_role(&text, "colead", "codex", "gpt-6.2-sol", "high");
 }
 
@@ -181,13 +181,13 @@ fn legacy_profile_flags_still_bind_the_requested_profiles() {
     let rig = Rig::new("roles-legacy", &["claude", "codex"]);
     let text = written(
         &rig,
-        &["init", "--yes", "--lead", "opus55x", "--colead", "sol62x"],
+        &["init", "--yes", "--lead", "opus56x", "--colead", "sol62x"],
     );
     let config = ae::config::parse_identity(&text).expect("INI");
     assert!(
         config
             .roster
-            .contains(&("lead".to_owned(), "opus55x".to_owned()))
+            .contains(&("lead".to_owned(), "opus56x".to_owned()))
     );
     assert!(
         config
@@ -210,11 +210,11 @@ fn invalid_role_values_and_conflicting_flags_leave_no_config_or_proposal() {
             "--colead-harness",
             "codex",
             "--colead-model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
         ],
         &["--colead-model", "gpt-6-luna", "--colead-effort", "ultra"],
-        &["--lead", "opus55x", "--lead-effort", "low"],
-        &["--lead-effort", "low", "--lead", "opus55x"],
+        &["--lead", "opus56x", "--lead-effort", "low"],
+        &["--lead-effort", "low", "--lead", "opus56x"],
         &["--solo", "--colead-harness", "codex"],
         &["--colead-harness", "codex", "--solo"],
         &["--lead-effort", "low", "--lead-effort", "high"],
@@ -244,11 +244,11 @@ fn partial_choices_infer_the_models_harness_and_keep_role_effort_defaults() {
             "--lead-model",
             "gpt-6.1-sol",
             "--colead-model",
-            "claude-opus-5-5",
+            "claude-opus-5-6",
         ],
     );
     assert_role(&text, "lead", "codex", "gpt-6.1-sol", "high");
-    assert_role(&text, "colead", "claude", "claude-opus-5-5", "high");
+    assert_role(&text, "colead", "claude", "claude-opus-5-6", "high");
 }
 
 #[test]
@@ -269,15 +269,15 @@ fn codex_max_is_a_supported_effort_and_is_not_silently_replaced() {
 }
 
 #[test]
-fn claude_only_defaults_to_opus55_high_for_both_roles() {
+fn claude_only_defaults_to_opus56_high_for_both_roles() {
     let rig = Rig::new("roles-claude", &["claude"]);
     let solo = written(&rig, &["init", "--yes"]);
-    assert_role(&solo, "lead", "claude", "claude-opus-5-5", "high");
+    assert_role(&solo, "lead", "claude", "claude-opus-5-6", "high");
     assert!(!solo.contains("\ncolead = "));
     let pair = Rig::new("roles-claude-pair", &["claude"]);
     let text = written(&pair, &["init", "--yes", "--colead-effort", "high"]);
-    assert_role(&text, "lead", "claude", "claude-opus-5-5", "high");
-    assert_role(&text, "colead", "claude", "claude-opus-5-5", "high");
+    assert_role(&text, "lead", "claude", "claude-opus-5-6", "high");
+    assert_role(&text, "colead", "claude", "claude-opus-5-6", "high");
     assert!(!text.contains("\ncodex = codex\n"));
     assert!(!command(&text, "orchestrator").is_empty());
 }
@@ -386,12 +386,12 @@ fn terminal_chooses_each_roles_harness_model_and_effort_separately() {
     answer(&rig, "Lead model", "gpt-6.1-sol");
     answer(&rig, "Lead effort", "low");
     answer(&rig, "Colead harness", "claude");
-    answer(&rig, "Colead model", "claude-opus-5-5");
+    answer(&rig, "Colead model", "claude-opus-5-6");
     answer(&rig, "Colead effort", "max");
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
     assert_role(&text, "lead", "codex", "gpt-6.1-sol", "low");
-    assert_role(&text, "colead", "claude", "claude-opus-5-5", "max");
+    assert_role(&text, "colead", "claude", "claude-opus-5-6", "max");
 }
 
 #[test]
@@ -407,13 +407,13 @@ fn terminal_accepts_recomputed_model_defaults_after_harness_changes() {
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
     assert_role(&text, "lead", "codex", "gpt-6.2-sol", "high");
-    assert_role(&text, "colead", "claude", "claude-opus-5-5", "high");
+    assert_role(&text, "colead", "claude", "claude-opus-5-6", "high");
 }
 
 #[test]
 fn terminal_can_choose_solo_and_skip_the_colead_model_and_effort() {
     let rig = Rig::new("roles-terminal-solo", &["claude", "codex"]);
-    terminal(&rig, &["--lead", "opus55x"]);
+    terminal(&rig, &["--lead", "opus56x"]);
     answer(&rig, "Colead harness", "solo");
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
@@ -440,12 +440,12 @@ fn role_choices_use_existing_proposal_and_force_backup_rules() {
     assert_eq!(std::fs::read(&rig.config).expect("original"), b"original\n");
     let proposed =
         std::fs::read_to_string(rig.config.with_file_name("config.proposed")).expect("proposal");
-    assert_role(&proposed, "lead", "claude", "claude-opus-5-5", "low");
+    assert_role(&proposed, "lead", "claude", "claude-opus-5-6", "low");
     assert_role(&proposed, "colead", "codex", "gpt-6.2-sol", "high");
     let mut forced = args.to_vec();
     forced.push("--force");
     let text = written(&rig, &forced);
-    assert_role(&text, "lead", "claude", "claude-opus-5-5", "low");
+    assert_role(&text, "lead", "claude", "claude-opus-5-6", "low");
     assert_role(&text, "colead", "codex", "gpt-6.2-sol", "high");
     let backups: Vec<_> = std::fs::read_dir(rig.config.parent().expect("parent"))
         .expect("files")
@@ -481,9 +481,9 @@ fn explicit_ultra_flags_keep_their_existing_meaning() {
 
 /// The models `ae init` offers, the same three times over, one list per harness.
 const CLAUDE_OFFERS: [&str; 4] = [
-    "claude-opus-5-5",
+    "claude-opus-5-6",
     "claude-fable-5-2",
-    "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
     "claude-haiku-5-5",
 ];
 const CODEX_OFFERS: [&str; 4] = [
@@ -574,7 +574,7 @@ fn a_claude_orchestrator_takes_fable_at_medium_without_the_codex_flags() {
     let rig = Rig::new("roles-orch-ask-claude", &["claude", "codex"]);
     start_init(
         &rig,
-        &["--lead", "opus55x", "--colead", "sol62x", "--palette", "a"],
+        &["--lead", "opus56x", "--colead", "sol62x", "--palette", "a"],
     );
     answer(&rig, "Orchestrator harness", "claude");
     answer(&rig, "Orchestrator model [claude-fable-5-2]", "");
@@ -604,7 +604,7 @@ fn the_orchestrator_prompt_takes_none_and_a_harness_without_a_model_list() {
         let rig = Rig::new(name, &["claude", "codex", "grok"]);
         start_init(
             &rig,
-            &["--lead", "opus55x", "--colead", "sol62x", "--palette", "a"],
+            &["--lead", "opus56x", "--colead", "sol62x", "--palette", "a"],
         );
         answer(&rig, "Orchestrator harness", answered);
         wait_prompt(&rig, "Wrote config to");
@@ -657,7 +657,7 @@ fn the_palette_prompt_names_each_choice() {
         &rig,
         &[
             "--lead",
-            "opus55x",
+            "opus56x",
             "--colead",
             "sol62x",
             "--no-orchestrator",

@@ -1691,6 +1691,32 @@ fn catalog_prices_use_native_vendor_base_rates() {
     }
 }
 
+#[test]
+fn claude_56_native_rates_cover_input_five_minute_write_read_and_output() {
+    let book = prices::Book::default();
+    for (id, [input, cache_write, cache_read, output]) in [
+        (
+            "claude-opus-5-6",
+            [4_000_000, 5_000_000, 200_000, 20_000_000],
+        ),
+        (
+            "claude-sonnet-5-6",
+            [2_000_000, 2_500_000, 100_000, 10_000_000],
+        ),
+    ] {
+        assert_eq!(
+            book.price(id),
+            Some(prices::Price {
+                input,
+                cache_write,
+                cache_read,
+                output
+            }),
+            "{id}",
+        );
+    }
+}
+
 /// `models.dev/api.json`, 2026-11-28. The Zhipu AI row explicitly lists
 /// zero cache-write cost. The `openai` row has no cache-write rate.
 #[test]

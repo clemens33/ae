@@ -787,7 +787,7 @@ fn init_colead_flags_opt_in_to_pair_including_claude_only_effort() {
             &["--colead-effort", "low"],
             "sol62-low",
         ),
-        (&["claude"], &["--colead-effort", "low"], "opus55-low"),
+        (&["claude"], &["--colead-effort", "low"], "opus56-low"),
     ];
     for (idx, (tools, flags, expected_colead)) in cases.iter().enumerate() {
         let rig = InitRig::new(&format!("optin-{idx}"), tools);
@@ -825,7 +825,7 @@ fn init_solo_flag_and_colead_conflict_keep_existing_behavior() {
     assert!(text.contains("layout = lead-solo\n"));
 
     for bad in [
-        &["init", "--yes", "--solo", "--colead", "opus55x"][..],
+        &["init", "--yes", "--solo", "--colead", "opus56x"][..],
         &["init", "--yes", "--solo", "--colead-effort", "low"][..],
     ] {
         let conflict = InitRig::new("solo-conflict", &["claude", "codex"]);

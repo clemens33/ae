@@ -56,24 +56,24 @@ const SEEDS: [Seed; 20] = [
         Some("high"),
     ),
     (
-        "opus55h",
-        claude!("claude-opus-5-5", "high"),
+        "opus56h",
+        claude!("claude-opus-5-6", "high"),
         ToolKind::Claude,
-        Some("claude-opus-5-5"),
+        Some("claude-opus-5-6"),
         Some("high"),
     ),
     (
-        "opus55x",
-        claude!("claude-opus-5-5", "xhigh"),
+        "opus56x",
+        claude!("claude-opus-5-6", "xhigh"),
         ToolKind::Claude,
-        Some("claude-opus-5-5"),
+        Some("claude-opus-5-6"),
         Some("xhigh"),
     ),
     (
-        "sonnet55x",
-        claude!("claude-sonnet-5-5", "xhigh"),
+        "sonnet56x",
+        claude!("claude-sonnet-5-6", "xhigh"),
         ToolKind::Claude,
-        Some("claude-sonnet-5-5"),
+        Some("claude-sonnet-5-6"),
         Some("xhigh"),
     ),
     (
@@ -306,8 +306,8 @@ fn the_first_start_roster_seats_two_providers_and_a_strong_orchestrator() {
 fn every_seeded_claude_and_codex_model_is_read_from_its_pane_footer() {
     let labels = [
         ("claude-fable-5-2", "Fable 5.2"),
-        ("claude-opus-5-5", "Opus 5.5"),
-        ("claude-sonnet-5-5", "Sonnet 5.5"),
+        ("claude-opus-5-6", "Opus 5.6"),
+        ("claude-sonnet-5-6", "Sonnet 5.6"),
         ("claude-haiku-5-5", "Haiku 5.5"),
     ];
     for (name, _, tool, model, effort) in SEEDS {

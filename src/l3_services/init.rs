@@ -1268,9 +1268,9 @@ mod tests {
         let cases = [
             (
                 vec!["claude", "codex", "grok"],
-                ("opus55-high", Some("astra63-medium-orch")),
+                ("opus56-high", Some("astra63-medium-orch")),
             ),
-            (vec!["claude"], ("opus55-high", Some("fable52-medium-orch"))),
+            (vec!["claude"], ("opus56-high", Some("fable52-medium-orch"))),
             (vec!["codex"], ("sol62-high", Some("astra63-medium-orch"))),
             (vec!["grok", "agy"], ("grok47h", Some("grok47h"))),
             (vec!["grok"], ("grok47h", Some("grok47h"))),
@@ -1314,7 +1314,7 @@ mod tests {
         assert!(text.contains("\nclaude = claude\n"));
         assert!(text.contains("\ngrok = grok\n"));
         assert!(!text.contains("\ncodex = codex\n"));
-        assert!(text.contains("\nlead = opus55-high\norchestrator = fable52-medium-orch\n"));
+        assert!(text.contains("\nlead = opus56-high\norchestrator = fable52-medium-orch\n"));
         assert!(!text.contains("\ncolead = "));
         assert!(!text.contains("\nworkers = "));
         assert!(text.contains("layout = lead-solo\n"));
@@ -1325,7 +1325,7 @@ mod tests {
             assert!(text.contains(&format!("{} = \"", seat.name())), "{seat:?}");
         }
         assert_eq!(
-            text.matches("\nopus55-high = ").count(),
+            text.matches("\nopus56-high = ").count(),
             1,
             "one line per distinct pick"
         );
@@ -1344,7 +1344,7 @@ mod tests {
     #[test]
     fn a_one_line_roster_change_has_one_removed_and_one_added_diff_line() {
         let old = crate::entry::DEFAULT_CONFIG;
-        let new = old.replacen("lead = fable52h", "lead = opus55x", 1);
+        let new = old.replacen("lead = fable52h", "lead = opus56x", 1);
         let diff = unified_diff(Path::new("config"), Path::new("config.proposed"), old, &new);
         let removed: Vec<&str> = diff
             .lines()
@@ -1355,7 +1355,7 @@ mod tests {
             .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
             .collect();
         assert_eq!(removed, vec!["-lead = fable52h"]);
-        assert_eq!(added, vec!["+lead = opus55x"]);
+        assert_eq!(added, vec!["+lead = opus56x"]);
         assert!(diff.lines().any(|line| line.starts_with(' ')));
         assert!(diff.lines().count() < 20, "context is not bounded:\n{diff}");
     }
@@ -1396,7 +1396,7 @@ mod tests {
             parse(&[
                 "--solo".to_owned(),
                 "--colead".to_owned(),
-                "opus55x".to_owned()
+                "opus56x".to_owned()
             ])
             .is_err()
         );
@@ -1562,10 +1562,10 @@ mod tests {
         assert_eq!(choices.lead.name(), "sol62-high");
         assert_eq!(
             choices.colead.as_ref().map(Seat::name).as_deref(),
-            Some("opus55-high")
+            Some("opus56-high")
         );
         assert!(out.contains("Lead model [gpt-6.2-sol]"), "{out}");
-        assert!(out.contains("Colead model [claude-opus-5-5]"), "{out}");
+        assert!(out.contains("Colead model [claude-opus-5-6]"), "{out}");
         assert!(
             out.contains("Colead effort [high] (low, medium, high, xhigh, max)"),
             "{out}"
@@ -1584,7 +1584,7 @@ mod tests {
         let discovered = found(&["claude", "codex"]);
         let args = parse(&words(&[
             "--lead-model",
-            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
             "--colead",
             "sol62x",
         ]))
@@ -1609,7 +1609,7 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("Colead"), "{out}");
-        assert_eq!(choices.lead.name(), "sonnet55-medium");
+        assert_eq!(choices.lead.name(), "sonnet56-medium");
     }
 
     #[test]
@@ -1722,7 +1722,7 @@ mod tests {
             &["--colead-effort", "low", "--colead", "sol62x"],
             &["--colead-model", "gpt-6.1-sol", "--solo"],
             &["--solo", "--colead-model", "gpt-6.1-sol"],
-            &["--lead-model", "claude-opus-5-5", "--lead-model", "fable"],
+            &["--lead-model", "claude-opus-5-6", "--lead-model", "fable"],
             &["--lead-effort"],
         ];
         for flags in cases {
@@ -1782,13 +1782,13 @@ mod tests {
         }
         let lead = text
             .lines()
-            .find(|line| line.starts_with("opus55-low = "))
+            .find(|line| line.starts_with("opus56-low = "))
             .expect("lead line");
         assert_eq!(
             lead,
-            "opus55-low = \"claude --permission-mode bypassPermissions --model claude-opus-5-5 --effort low\""
+            "opus56-low = \"claude --permission-mode bypassPermissions --model claude-opus-5-6 --effort low\""
         );
-        assert!(text.contains("\nopus55-high = \"claude "), "{text}");
+        assert!(text.contains("\nopus56-high = \"claude "), "{text}");
 
         let claude_only = found(&["claude"]);
         let choices = default_choices(&claude_only).expect("d");
@@ -1797,7 +1797,7 @@ mod tests {
             &choices,
             crate::time::Timestamp::from_epoch(1_788_825_600),
         );
-        assert_eq!(text.matches("\nopus55-high = ").count(), 1);
+        assert_eq!(text.matches("\nopus56-high = ").count(), 1);
         assert!(text.contains("orchestrator = fable52-medium-orch\n"));
 
         let args =

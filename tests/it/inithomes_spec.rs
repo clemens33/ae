@@ -16,7 +16,7 @@ use super::initroles_spec::{answer, start_init, tmux, wait_prompt};
 /// The flags that leave only the home questions open.
 const ROLES_DECIDED: [&str; 7] = [
     "--lead",
-    "opus55x",
+    "opus56x",
     "--colead",
     "sol62x",
     "--no-orchestrator",
@@ -146,7 +146,7 @@ fn a_home_of_a_tool_that_is_not_installed_is_not_asked() {
         &rig,
         &[
             "--lead",
-            "opus55x",
+            "opus56x",
             "--solo",
             "--no-orchestrator",
             "--palette",

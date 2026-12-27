@@ -11,9 +11,9 @@ use super::Rig;
 const SEEDS: [(&str, &str); 20] = [
     ("fable52md", "claude"),
     ("fable52h", "claude"),
-    ("opus55h", "claude"),
-    ("opus55x", "claude"),
-    ("sonnet55x", "claude"),
+    ("opus56h", "claude"),
+    ("opus56x", "claude"),
+    ("sonnet56x", "claude"),
     ("haiku55h", "claude"),
     ("astra63x", "codex"),
     ("astra63h", "codex"),
