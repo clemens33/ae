@@ -36,8 +36,14 @@ fn assert_names(screen: &str, tool: &str) {
 }
 
 /// The shim's arms for the `ae compact` run: the command's paste is the delivery
-/// under test, and `act` follows it.
-fn compact_arms(rig: &Rig, act: &str, frame: &str, proof: &str) -> Vec<(String, String)> {
+/// under test, and `act` follows it, or follows its first Enter once the fake
+/// has cleared the box (`when`: `ES_PASTE` or `ES_ENTER`).
+fn compact_arms(
+    rig: &Rig,
+    (when, act): (&str, &str),
+    frame: &str,
+    proof: &str,
+) -> Vec<(String, String)> {
     let file = rig.scratch.join("es.frame");
     std::fs::write(&file, frame).expect("setup: frame");
     let file = file.display().to_string();
@@ -46,7 +52,8 @@ fn compact_arms(rig: &Rig, act: &str, frame: &str, proof: &str) -> Vec<(String, 
         &[
             ("ES_MARK", COMMAND),
             ("ES_SHOWN", COMMAND),
-            ("ES_PASTE", act),
+            ("ES_GONE", COMMAND),
+            (when, act),
             ("ES_FRAME", file.as_str()),
             ("ES_PROOF", proof),
         ],
@@ -93,7 +100,7 @@ fn assert_not_started(rig: &Rig, child: super::super::cli::OwnedChild, record: &
 fn a_claude_folder_trust_drawn_at_the_compact_paste_gets_no_enter() {
     assert_names(CLAUDE_TRUST, "claude");
     let rig = Rig::compact("es-ctrust");
-    let envs = compact_arms(&rig, "paint", CLAUDE_TRUST, CLAUDE_MARK);
+    let envs = compact_arms(&rig, ("ES_PASTE", "paint"), CLAUDE_TRUST, CLAUDE_MARK);
     let (child, record) = compacted(&rig, &envs);
     let trace = shim::trace(&rig.scratch);
     assert!(
@@ -106,7 +113,7 @@ fn a_claude_folder_trust_drawn_at_the_compact_paste_gets_no_enter() {
 #[test]
 fn a_claude_screen_ae_cannot_read_at_the_compact_paste_gets_no_enter() {
     let rig = Rig::compact("es-cblind");
-    let envs = compact_arms(&rig, "blind", "", "");
+    let envs = compact_arms(&rig, ("ES_PASTE", "blind"), "", "");
     let (child, record) = compacted(&rig, &envs);
     let trace = shim::trace(&rig.scratch);
     assert!(
@@ -116,10 +123,8 @@ fn a_claude_screen_ae_cannot_read_at_the_compact_paste_gets_no_enter() {
     assert_not_started(&rig, child, &record);
 }
 
-/// Control: the question quoted in the history above a clear box does not stop
-/// the Enter, and the frame the recording gate already read is the one read.
-#[test]
-fn a_question_quoted_above_the_compact_box_still_gets_its_enter_on_one_read() {
+/// The claude folder trust as history above a box that holds the command.
+fn quoted_above_the_box() -> String {
     let bar = "\u{2500}".repeat(80);
     let quoted = format!(
         "Quoted historical modal:\n{}\n\u{23fa} that was the screen.\n{bar}\n\u{276f}\u{a0}{COMMAND}\n{bar}\n",
@@ -129,8 +134,21 @@ fn a_question_quoted_above_the_compact_box_still_gets_its_enter_on_one_read() {
         ae::watchdog::human_prompt_class(&quoted, "claude").is_none(),
         "setup: a quote above the box is not live"
     );
+    quoted
+}
+
+/// Control: the question quoted in the history above a clear box does not stop
+/// the Enter, and the frame the recording gate already read is the one read.
+#[test]
+fn a_question_quoted_above_the_compact_box_still_gets_its_enter_on_one_read() {
+    let quoted = quoted_above_the_box();
     let rig = Rig::compact("es-cquote");
-    let envs = compact_arms(&rig, "paint", &quoted, "Quoted historical modal:");
+    let envs = compact_arms(
+        &rig,
+        ("ES_PASTE", "paint"),
+        &quoted,
+        "Quoted historical modal:",
+    );
     let (child, record) = compacted(&rig, &envs);
 
     assert!(
@@ -146,6 +164,71 @@ fn a_question_quoted_above_the_compact_box_still_gets_its_enter_on_one_read() {
         shim::reads_before_each_enter(&trace).first(),
         Some(&1),
         "one read ahead of the Enter: {trace:?}"
+    );
+    drop(child);
+}
+
+/// The trust block reads as a box with text in it (its selected row starts with
+/// the ornament), so the verification calls the command still staged and comes
+/// to the retry.
+#[test]
+fn a_claude_folder_trust_drawn_after_the_compact_enter_gets_no_second_enter() {
+    assert_names(CLAUDE_TRUST, "claude");
+    let rig = Rig::compact("es-cafter");
+    let envs = compact_arms(&rig, ("ES_ENTER", "paint"), CLAUDE_TRUST, CLAUDE_MARK);
+    let (child, record) = compacted(&rig, &envs);
+
+    let trace = shim::trace(&rig.scratch);
+    assert!(
+        trace.iter().any(|line| line == "painted"),
+        "setup: the question drew: {trace:?}"
+    );
+    assert_eq!(
+        shim::reads_before_each_enter(&trace),
+        [1],
+        "one Enter for the command, after one read: {trace:?} {record}"
+    );
+    assert!(
+        !record.contains("\"summary\":\"dispatched"),
+        "a turn that is not proven is not booked as started: {record}"
+    );
+    let (code, stdout) = super::finished(child);
+    assert!(stdout.starts_with("not dispatched ("), "{stdout}");
+    assert_eq!(code, Some(1), "{stdout}");
+    assert_eq!(
+        rig.enter_count(),
+        2,
+        "the ask's Enter and the command's one"
+    );
+}
+
+/// Control: a box that still holds the command under that quoted history gets
+/// its retry, on one read for each Enter.
+#[test]
+fn a_compact_still_staged_under_a_quoted_question_gets_its_retry_on_one_read() {
+    let quoted = quoted_above_the_box();
+    let rig = Rig::compact("es-cretry");
+    let envs = compact_arms(
+        &rig,
+        ("ES_ENTER", "paint"),
+        &quoted,
+        "Quoted historical modal:",
+    );
+    let (child, record) = compacted(&rig, &envs);
+
+    assert!(
+        record.contains("\"summary\":\"dispatched main\""),
+        "{record}"
+    );
+    let trace = shim::trace(&rig.scratch);
+    assert!(
+        trace.iter().any(|line| line == "painted"),
+        "setup: {trace:?}"
+    );
+    assert_eq!(
+        shim::reads_before_each_enter(&trace),
+        [1, 1],
+        "one read ahead of each Enter: {trace:?}"
     );
     drop(child);
 }
