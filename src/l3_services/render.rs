@@ -1793,7 +1793,7 @@ mod tests {
             document.contains("(10) Message style (caveman-lite) applies only to agent-facing")
         );
         assert!(flat(&document).contains(
-            "Bodies to agents: meaning first, full sentences, no filler; keep file:line, commands, ids, error text, verdict words exact."
+            "To agents: meaning first, full sentences, no filler. Keep file:line, commands, ids, error text and verdict words exact."
         ));
         assert!(document.contains(
             "Limit ordinary reports to 20 lines in Outcome / Changed / Verified / Risks order."
@@ -1827,7 +1827,7 @@ mod tests {
         // lite-bodies contract to them instead.
         let worker = context_document(&dir, "s", "/w", "spawned.1", &[]);
         assert!(
-            flat(&worker).contains("Bodies to agents: meaning first, full sentences, no filler; keep file:line, commands, ids, error text, verdict words exact."),
+            flat(&worker).contains("To agents: meaning first, full sentences, no filler. Keep file:line, commands, ids, error text and verdict words exact."),
             "{worker}"
         );
         assert!(
@@ -3382,6 +3382,65 @@ mod tests {
         (dir, main, worker)
     }
 
+    /// The launch goldens use session `s`, `/w` and `<DIR>`. A spawned reviewer
+    /// reads the worker card. The orchestrator reads CORE with one substitution.
+    #[test]
+    fn delegtext_launches_keep_their_byte_budgets_and_review_evidence() {
+        let dir = scratch("delegtext");
+        write(
+            &dir,
+            "meta",
+            "mode=local\nseat.main=lead\nseat.spawned.4=builder\nseat.spawned.5=reviewer\n",
+        );
+        let (router, _) = orchestrator_record("delegtext-router");
+        for (seat, root, slot, cap) in [
+            ("lead", &dir, "main", 21_970),
+            ("worker", &dir, "spawned.4", 6_615),
+            ("reviewer", &dir, "spawned.5", 6_616),
+            ("orchestrator", &router, "main", 17_085),
+        ] {
+            let launch = context_document(root, "s", "/w", slot, &[])
+                .replace(&root.display().to_string(), "<DIR>");
+            assert!(launch.len() <= cap, "{seat}: {} > {cap}", launch.len());
+            for sentence in [
+                "Reviewers never edit the subject.",
+                "A BLOCKER names the input or state, wrong result and command or test that would fail.",
+                "Without all three, mark the finding unproven. It cannot block alone.",
+            ] {
+                assert!(launch.contains(sentence), "{seat} misses {sentence}");
+            }
+        }
+        // Keep each rule within its own original budget, even when a shorter
+        // neighbor would hide an increase in the complete launch.
+        assert!(CORE.len() <= 4_522);
+        assert!(super::RULE_DELEGATION.len() <= 3_153);
+        assert!(super::RULE_REVIEW.len() <= 1_141);
+        assert!(super::RULE_REVIEW.contains("Reviewers never edit the subject. A BLOCKER names the input or state, wrong result and command or test that would fail. Without all three, mark the finding unproven. It cannot block alone."));
+    }
+
+    #[test]
+    fn delegtext_leads_and_reference_only_parallelize_independent_slices() {
+        let dir = scratch("delegtext-split");
+        write(&dir, "meta", "mode=local\nseat.main=lead\n");
+        let off = write(&dir, "off", "[workspace]\nquota = off\n");
+        for files in [vec![], vec![off]] {
+            let lead = context_document(&dir, "s", "/w", "main", &files);
+            let manifest = manifest_document(&dir, "s", "/w", "/o", "local", "%0", &files);
+            for site in [
+                lead.as_str(),
+                manifest.as_str(),
+                include_str!("../../docs/reference/delegation.md"),
+                include_str!("../../docs/lead-handover.md"),
+            ] {
+                let words = flat(site);
+                assert!(words.contains("Run slices in parallel only if they share no file and no open decision. Keep coupled work with one worker, one step at a time. Aim for 3 to 5 active drivers. Join finished slices before opening new ones."));
+                assert!(words.contains("independent slice"));
+                assert!(!words.contains("FAN OUT by default"));
+                assert!(!words.contains("Spawn independent slices in parallel"));
+            }
+        }
+    }
+
     /// Leadership order, solo seat: IDENTITY, CORE, `STATE_GUIDANCE`,
     /// LEADERSHIP RULES, `QUOTA_GUIDANCE`, `LEAD_ROLE`, CHAT TURNS, tree,
     /// parent, workspace instructions last.
@@ -3548,8 +3607,8 @@ mod tests {
         for (slot, document) in [("main", &main), ("worker.1", &worker)] {
             let flat = flat(document);
             for line in [
-                format!("\"{link}/send\" NAME 'information that needs no answer'"),
-                format!("\"{link}/ask\" NAME 'question you need answered'"),
+                format!("\"{link}/send\" NAME 'FYI'"),
+                format!("\"{link}/ask\" NAME 'reply needed'"),
                 format!("\"{link}/review\" NAME 'review request'"),
                 format!(
                     "Answer humans in your pane; on a bridged chat use \"{link}/say\" 'answer'."
@@ -3560,10 +3619,12 @@ mod tests {
             for sentence in [
                 "To agents: helpers only, never raw tmux keys; destructive tmux needs -S <private socket>, never -L or TMUX_TMPDIR.",
                 "Another session needs --cross-session.",
-                "Need an answer to go on? ask, then declare waiting-agent.",
-                "The printed id is no answer; the reply arrives later.",
-                "Bodies to agents: meaning first, full sentences, no filler; keep file:line, commands, ids, error text, verdict words exact.",
-                "Evidence over 20 lines goes to a .local/ file; send the path.",
+                "Stuck without a reply?",
+                "Ask, then declare waiting-agent.",
+                "The id is no answer.",
+                "To agents: meaning first, full sentences, no filler.",
+                "Keep file:line, commands, ids, error text and verdict words exact.",
+                "For evidence over 20 lines send a .local/ path.",
                 "A review reply lists every finding, one line each, no cap.",
             ] {
                 assert!(
@@ -3581,23 +3642,20 @@ mod tests {
         for (slot, document) in [("main", &main), ("worker.1", &worker)] {
             let flat = flat(document);
             for line in [
-                format!(
-                    "tracked messages check \"{link}/requests\" mine or inbox for that id; closure is not receipt."
-                ),
-                format!("One \"{link}/peek\" NAME 40 can diagnose delivery;"),
+                format!("Tracked ids: \"{link}/requests\" mine or inbox. Closure is not receipt."),
+                format!("One delivery check: \"{link}/peek\" NAME 40."),
             ] {
                 assert!(flat.contains(&line), "{slot} misses {line:?}: {document}");
             }
             for sentence in [
-                "unresolved, notify your owner with the saved-body path.",
                 "Preserve supplied return commands: helper spelling, flags, recipient and id.",
-                "Replace \"<your reply>\" (quotes included) with one single-quoted body; apostrophe example: 'can'\\''t'.",
-                "Answer REQUEST/REVIEW/brief with its return command; an [id] answer is not another request.",
-                "For LONG BODY, read the whole saved file; relative paths start at the helper directory.",
-                "Use any return command inside that file, never the notice's.",
-                "ABANDONED: nothing pasted; retry when the obstruction clears.",
-                "Other refusals: follow the fix.",
-                "Unknown/unconfirmed or \"recorded as pending\": may have landed; never blindly resend.",
+                "Replace \"<your reply>\" (quotes included) with one single-quoted body, e.g. 'can'\\''t'.",
+                "Answer REQUEST/REVIEW/brief by return command. An [id] reply starts no request.",
+                "For LONG BODY read the whole file. Resolve relative paths from the helper directory.",
+                "Use the file's command, never the notice's.",
+                "ABANDONED: nothing pasted. Retry when clear. Other refusals: follow the fix.",
+                "Unknown/unconfirmed or \"recorded as pending\" may have landed. Never blindly resend.",
+                "If unresolved, send the saved-body path to your owner.",
                 "Never poll panes for answers or treat drafts as replies.",
             ] {
                 assert!(
