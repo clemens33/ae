@@ -1025,6 +1025,67 @@ fn ten_real_periods_characterize_automatic_nudges_before_silence() {
     // the zero-turn assertion after this characterization has been recorded.
 }
 
+/// #18: the idle nudge names a finished worker as `ae list` does. The seat under
+/// test is the spawner here, and the session's main seat is its worker, because
+/// this rig's fake harness is the one the daemon reads as idle.
+#[test]
+fn an_idle_nudge_names_the_spawners_done_worker_and_a_damaged_journal_the_old_words() {
+    let seat = SeatRig::new("lxdone", "claude", &raw_frame(DONE));
+    seat.start_lead();
+    let meta = seat.rig.dir.join("meta");
+    // Zero confirmations: no done challenge to the worker shares the cycles.
+    fs::write(&meta, read(&meta) + "done_confirmations=0\n").expect("no done challenges");
+    let record = |hours: i64, actor: &str, action: &str, member: (&str, &str)| {
+        let at = Timestamp::from_epoch(Timestamp::now().epoch() - hours * 3_600);
+        let event = Value::obj([
+            ("ts", Value::str(at.to_string())),
+            ("actor", Value::str(actor)),
+            ("action", Value::str(action)),
+            (member.0, Value::str(member.1)),
+            ("summary", Value::str("fixture")),
+        ])
+        .render();
+        ae::store::open(&seat.rig.dir)
+            .append_event(&format!("{event}\n"))
+            .expect("append fixture record");
+    };
+    record(4, SEAT, "spawn", ("target", "lead"));
+    record(3, "lead", "state", ("ref", "done"));
+
+    let (_daemon, mut step) = seat.daemon("login-done-words", true);
+    let mut nudge = |nth: usize| {
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_secs(1));
+            step.step();
+            if let Some(event) = seat.seat_events("nudge").get(nth) {
+                let body = event.body_file.as_deref().expect("stored nudge body");
+                return read(seat.rig.dir.join(body));
+            }
+        }
+        panic!("no idle nudge {nth}: {}", seat.rig.events());
+    };
+
+    let first = nudge(0);
+    assert!(
+        first.contains("ae still shows you 1 done, not retired (oldest 3h) — "),
+        "{first}"
+    );
+    assert!(!first.contains("waiting on"), "{first}");
+
+    // One cycle runs per step, so no nudge falls between the two readings.
+    fs::OpenOptions::new()
+        .append(true)
+        .open(seat.rig.dir.join("events.jsonl"))
+        .and_then(|mut journal| std::io::Write::write_all(&mut journal, b"not a record\n"))
+        .expect("damage the journal");
+    let second = nudge(1);
+    assert!(
+        second.contains("ae still shows you waiting on 1 spawn — "),
+        "{second}"
+    );
+    assert!(!second.contains("not retired"), "{second}");
+}
+
 #[test]
 fn overview_hash_tracks_the_login_even_when_attention_is_already_blocked() {
     use ae::digest::Status;
