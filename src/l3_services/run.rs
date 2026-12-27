@@ -1084,7 +1084,7 @@ fn build_with_snapshot(
     let proof = context_proof(dir, slot, seat.tool, exact);
     let handed = hands_context(seat.tool, exact).then_some(rendered);
     let (ctx, rules, rules_notice) = owner_rules_context(dir, slot, proof, ctx);
-    let ctx = told_context(dir, slot, &seat, probe, ctx);
+    let ctx = told_context(dir, slot, &seat, probe, taken.as_deref(), ctx);
     // What this start hands the seat, read from the very text that goes out.
     let chat_style = handed.is_some() && ctx.contains(crate::tracked::CHAT_REPLY_STYLE);
     apply_tier(&mut seat);
@@ -1615,7 +1615,14 @@ fn spawn_reference(dir: &Path, slot: &str, seat: &Seat) -> Option<SpawnReference
 /// `ctx` ending with the seat's loss line, when this start passed over its
 /// conversation: the context it already carries, from the same table the
 /// journaled choice reads. Only the orchestrator's main seat is told the fleet.
-fn told_context(dir: &Path, slot: &str, seat: &Seat, probe: Option<Probe>, ctx: String) -> String {
+fn told_context(
+    dir: &Path,
+    slot: &str,
+    seat: &Seat,
+    probe: Option<Probe>,
+    taken: Option<&str>,
+    ctx: String,
+) -> String {
     let (start, prior) = crate::conversation::chosen(probe, &seat.harness_session);
     let who = if slot == "main"
         && crate::meta::read_bytes(dir).is_ok_and(|bytes| {
@@ -1628,7 +1635,7 @@ fn told_context(dir: &Path, slot: &str, seat: &Seat, probe: Option<Probe>, ctx: 
             agent: &seat.agent,
         }
     };
-    match crate::conversation::told(start, prior, who) {
+    match crate::conversation::told(start, prior, taken, who) {
         Some(line) => format!("{ctx} {line}"),
         None => ctx,
     }
@@ -3231,7 +3238,7 @@ fn apply_config_home(
 
 /// One seat, read back out of the session's own state.
 pub(crate) struct Seat {
-    session: String,
+    pub(crate) session: String,
     work_dir: String,
     dir_source: crate::meta::SeatProvenance,
     config_files: Vec<PathBuf>,

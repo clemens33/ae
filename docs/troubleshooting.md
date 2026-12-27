@@ -279,7 +279,10 @@ launched beside — and the watchdog closes that gap: every cycle it takes one l
 seat still pending and registers whatever it finds. The next tick is the retry. A seat that
 stays pending across several cycles means codex never wrote an id worth finding; resume then
 falls back to a fresh conversation. That start's context tells the seat so, in a line starting
-`CONVERSATION:`, and points it at `ae brief <session> --seat <agent>` to recover state.
+`CONVERSATION:`. The line says why the resume failed and tells the seat to run
+`ae brief <session> --seat <agent>` before any other work. The handover shows notes,
+open requests and completed work. If `relaunch` reports a lost brief, it prints the same command.
+The orchestrator's main seat must first read `ae list` and `ae brief --all` and tell the owner.
 
 ## Pane shows `(null)` agent label
 

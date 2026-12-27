@@ -1343,12 +1343,18 @@ fn finish(
     if conversation == "fresh"
         && crate::lifecycle::path_exists(&crate::run::prompt_file(dir, &target.slot))
     {
-        writeln!(
-            out,
-            "  conversation gone — brief NOT re-delivered, its spawner re-sends it"
-        )?;
+        writeln!(out, "{}", lost_brief(&proven.seat.session, &target.agent))?;
     }
     Ok(0)
+}
+
+fn lost_brief(session: &str, agent: &str) -> String {
+    let notice = "  conversation gone — brief NOT re-delivered, its spawner re-sends it";
+    if let Some(command) = crate::conversation::seat_brief(session, agent) {
+        format!("{notice} — recover state with: {command}")
+    } else {
+        notice.to_owned()
+    }
 }
 
 /// One `relaunch` record for every attempt that REACHED the pane — the seat's

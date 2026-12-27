@@ -164,6 +164,17 @@ pub fn chosen(probe: Option<Probe>, recorded: &str) -> (Start, Option<&str>) {
     }
 }
 
+/// The same quoted handover command for the seat and the relaunch report.
+pub(crate) fn seat_brief(session: &str, agent: &str) -> Option<String> {
+    (crate::config::is_agent_name(agent) && !session.chars().any(char::is_control)).then(|| {
+        format!(
+            "ae brief {} --seat {}",
+            shell_quote(session),
+            shell_quote(agent)
+        )
+    })
+}
+
 /// Who a loss is told to: a seat, pointed at its own brief, or the
 /// orchestrator's main seat, pointed at the fleet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,31 +187,46 @@ pub enum Told<'a> {
 /// conversation, `None` for every other choice. A session name carrying a
 /// control character gets no command, an unusable agent name no `--seat`.
 #[must_use]
-pub fn told(start: Start, prior: Option<&str>, who: Told<'_>) -> Option<String> {
+pub fn told(
+    start: Start,
+    prior: Option<&str>,
+    taken: Option<&str>,
+    who: Told<'_>,
+) -> Option<String> {
     let Start::Lost(cause) = start else {
         return None;
     };
+    let why = match cause {
+        Cause::NoId => "no id was recorded for it".to_owned(),
+        Cause::NotFound => "it was not found in its store".to_owned(),
+        Cause::Unreadable => "its store could not be read".to_owned(),
+        Cause::Taken => taken
+            .filter(|name| {
+                name.split_once('/').is_some_and(|(session, agent)| {
+                    crate::config::is_session_name(session) && crate::config::is_agent_name(agent)
+                })
+            })
+            .map_or_else(
+                || "another seat records it now".to_owned(),
+                |holder| format!("the seat {holder} records it now"),
+            ),
+    };
     let recover = match who {
         Told::Orchestrator => {
-            " Re-read fleet state (ae list, ae brief --all) and tell the owner.".to_owned()
+            " Before any other work re-read the fleet state (ae list, ae brief --all) and tell the owner.".to_owned()
         }
         Told::Seat { session, .. } if session.chars().any(char::is_control) => String::new(),
         Told::Seat { session, agent } => {
-            let seat = if crate::config::is_agent_name(agent) {
-                format!(" --seat {}", shell_quote(agent))
+            if let Some(command) = seat_brief(session, agent) {
+                format!(" Before any other work run: {command} — it holds your notes and your open requests; do not repeat what it shows as done.")
             } else {
-                String::new()
-            };
-            format!(
-                " Recover state with: ae brief {}{seat}",
-                shell_quote(session)
-            )
+                format!(" Recover state with: ae brief {}", shell_quote(session))
+            }
         }
     };
+    let id = prior.map_or_else(String::new, |id| format!(" {}", short(id)));
     Some(format!(
-        "CONVERSATION: your previous conversation {} was not resumed ({}); this start opened a fresh one.{recover}",
-        prior.map_or("(no recorded id)", short),
-        cause.word()
+        "CONVERSATION: your previous conversation{id} was not resumed: {why}. This start opened a fresh one.{recover}"
     ))
 }
 
