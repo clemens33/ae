@@ -216,11 +216,12 @@ pub(crate) fn run(
             writeln!(out, "login-start: {state}")?;
         }
         if let Ok(store::SourceRead::Ready(bytes)) =
-            store::read_nofollow_capped(&home.join(".ae").join(LAST), 128)
+            store::read_nofollow_capped(&home.join(".ae").join(LAST), 1024 * 1024)
             && let Some(line) = bytes.strip_suffix(b"\n")
-            && line.iter().all(|b| (b' '..=b'~').contains(b))
+            && let Ok(text) = std::str::from_utf8(line)
         {
-            writeln!(out, "{}", String::from_utf8_lossy(line))?;
+            let clean = crate::board::terminal_text(text).replace('\t', " ");
+            writeln!(out, "{clean}")?;
         }
         writeln!(out, "{NOTICE}")?;
     } else if let Err(why) = change(&home, word == "on") {

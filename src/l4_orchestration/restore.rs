@@ -330,8 +330,103 @@ impl Attempt {
 /// What a restore pass did.
 #[derive(Default)]
 pub struct Report {
-    pub restored: usize,
-    pub failed: usize,
+    pub restored: Vec<String>,
+    pub failed: Vec<(String, String)>,
+    pub held: Vec<(String, String)>,
+}
+
+impl Report {
+    pub(crate) fn refusal(&mut self, name: String, stderr: &[u8]) {
+        let text = String::from_utf8_lossy(stderr);
+        let rollback = "ae: launch failed — rolling back";
+        let refusal = |s: &&str| !s.trim().is_empty() && !s.starts_with(rollback);
+        let why = text.lines().find(refusal).unwrap_or("launch failed");
+        self.failed.push((name, why.to_owned()));
+    }
+
+    pub(crate) fn held(&mut self, name: String, stdout: &[u8]) {
+        let out = String::from_utf8_lossy(stdout);
+        let consent = crate::watchdog::CONSENT_STOP;
+        let human = crate::orchestrator_autostart::NEEDS_HUMAN_WORDS;
+        let holds = |s: &&str| s.contains(consent) || s.contains(human);
+        let why = out.lines().find(holds).unwrap_or("startup dialog");
+        let reason = format!("{human} — {why}");
+        self.held.push((name.clone(), reason));
+        self.restored.push(name);
+    }
+
+    pub(crate) fn login(self, home: &Path) -> (String, bool) {
+        use crate::session_launch::login_seats;
+        use std::fmt::Write as _;
+        use std::time::{Duration, Instant};
+        let now = crate::time::Timestamp::now();
+        let (started, failed) = (self.restored.len(), self.failed.len());
+        let mut text = format!("time={now} started={started} failed={failed}\n");
+        let roots = Roots::under(home);
+        let mut issues = self.failed;
+        issues.extend(self.held);
+        let sessions = issues.len();
+        if started > 0 {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let poll = Duration::from_millis(500);
+            let head = crate::run::pane_head(&crate::shape::resolved_exe().unwrap_or_default());
+            let launched = head.file_name().unwrap_or_default().to_string_lossy();
+            std::thread::sleep(Duration::from_secs(3));
+            loop {
+                issues.truncate(sessions);
+                for name in &self.restored {
+                    let dir = roots.sessions().join(name);
+                    if login_seats(&dir, name, &launched, &mut issues).is_none() {
+                        issues.push((name.clone(), "agents not proven".into()));
+                    }
+                }
+                if issues.len() == sessions || Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(poll.min(deadline.saturating_duration_since(Instant::now())));
+            }
+        }
+        if issues.is_empty() {
+            return (text, false);
+        }
+        let name = crate::orchestrator::ORCHESTRATOR_SESSION;
+        let mut row = String::from("Login start");
+        for (i, (label, reason)) in issues.iter().enumerate() {
+            let waiting = (failed..sessions).contains(&i);
+            let cmd = match label.split_once('/') {
+                Some((name, agent)) => format!("ae @{name} relaunch {agent}"),
+                None if waiting && label != name => format!("ae {label} --tmux"),
+                None => format!("ae {label}"),
+            };
+            let why: String = reason.chars().take(400).collect();
+            let why = why.replace(char::is_control, " ");
+            let _ = writeln!(text, "{label}: {why} — {cmd}");
+            if i < 5 {
+                let note = if waiting { " needs a human" } else { "" };
+                let _ = write!(row, " • {label}{note} ({cmd})");
+            }
+        }
+        if issues.len() > 5 {
+            let _ = write!(row, " and {} more", issues.len() - 5);
+        }
+        row.push_str(" — ae login-start status");
+        let dir = roots.sessions().join(name);
+        let role = crate::meta::read_bytes(&dir).is_ok_and(|b| crate::meta::is_seat(&b, home));
+        let affected = issues[failed..]
+            .iter()
+            .filter_map(|(label, _)| label.split('/').next());
+        let target = role.then_some(name).into_iter().chain(affected).find(|n| {
+            let dir = roots.sessions().join(n);
+            crate::session_launch::recorded_server_resolved(&dir)
+                .is_some_and(|s| crate::transport::session_exists(&s, n))
+        });
+        if let Some(target) = target {
+            let dir = roots.sessions().join(target);
+            let line = crate::tracked::chat_line_for(now, "ae:login-start", "", "", &row);
+            let _ = crate::store::open(&dir).append_event(&line);
+        }
+        (text, true)
+    }
 }
 
 /// How a proof gap reads in a skip line, at the scan and under the lock alike.
@@ -344,7 +439,7 @@ pub fn unproven(why: Option<&str>) -> String {
 }
 
 /// The stderr line a session that is not restored gets.
-fn skip_line(verdict: &Verdict) -> Option<String> {
+pub(crate) fn skip_line(verdict: &Verdict) -> Option<String> {
     let why = match verdict.decision {
         Decision::Restore | Decision::Live => return None,
         Decision::NoServer => "no recorded tmux server".to_owned(),
@@ -394,7 +489,7 @@ pub fn run(
             continue;
         };
         let label = crate::tmux_floor::server_label(&ServerId::Selected(guard.server.clone()));
-        let failed = u8::from(report.failed > 0);
+        let failed = u8::from(!report.failed.is_empty());
         crate::error::with_status(failed, writeln!(out, "ae: restoring {name} ({label})"))?;
         crate::error::with_status(failed, out.flush())?;
         let attempt = Attempt {
@@ -412,11 +507,15 @@ pub fn run(
         match (code, attempt.skipped.take()) {
             (0, None) => {
                 crate::error::with_status(failed, writeln!(out, "ae: restored {name} ({label})"))?;
-                report.restored += 1;
+                report.restored.push(name);
             }
             (0, Some(why)) => writeln!(err, "ae: skipped {name}: {why}")?,
+            (crate::orchestrator_autostart::NEEDS_HUMAN, _) => {
+                err.write_all(&launch_out)?;
+                report.held(name, &launch_out);
+            }
             _ => {
-                report.failed += 1;
+                report.refusal(name.clone(), &launch_err);
                 writeln!(err, "ae: restore failed {name}:")?;
                 for line in String::from_utf8_lossy(&launch_err).lines() {
                     writeln!(err, "  {line}")?;

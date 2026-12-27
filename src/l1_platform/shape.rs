@@ -21,6 +21,12 @@ pub const MANIFEST: &str = "SHA256SUMS";
 /// The core member — this binary, under the name the installer publishes it as.
 pub const CORE: &str = "ae-core";
 
+/// Process names before the pane launcher becomes the agent.
+#[must_use]
+pub fn is_launcher(name: &str) -> bool {
+    matches!(name, "ae" | "ae-dev" | CORE)
+}
+
 /// The installer member: the immutable sibling `upgrade` execs.
 pub const INSTALLER: &str = "install";
 

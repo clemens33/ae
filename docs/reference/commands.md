@@ -423,7 +423,15 @@ It starts at your next login. After a restart with FileVault on, somebody must u
 ae first runs the same recovery pass as bare `ae`. It then starts the configured orchestrator.
 The global `restore` and `orchestrator_autostart` settings control these steps independently.
 An orchestrator you stopped stays stopped at login. Run `ae orchestrator` to start it yourself.
-The login pass never attaches or retries. Use `ae list --needs-attn` to find seats that need you.
+The login pass never attaches or retries. If the pass starts sessions, ae waits three seconds
+and checks their agents.
+If any start is uncertain, ae checks again for up to ten seconds in total.
+Each failed session or missing agent adds a reason and a recovery command to the private
+report. If a running session needs you to answer a prompt, ae names the session and gives the
+attach command. The pass exits with status 1 if it reports any problem.
+ae sends one chat notice with up to five names and commands to the running orchestrator
+or the first affected session that runs. If neither runs, only the private report holds the details.
+Use `ae login-start status` for the full report.
 
 - `on` requires the installed ae and its default state root. It saves the command link,
   your home directory and a literal `PATH`. That path contains the directories of tmux, git
@@ -432,6 +440,7 @@ The login pass never attaches or retries. Use `ae list --needs-attn` to find sea
 - `status` reports `on`, `off`, `foreign file` or `broken link`. When available,
   `~/.ae/login-start.last` gives the last run's UTC time and its counts of starts and failures.
   The counts include the orchestrator and exclude sessions already running or deliberately stopped.
+  After the counts, the file names each failed session, missing agent and session that needs a person.
   If ae cannot prove the server is gone or read the stop record, it leaves the session down
   and counts a failure.
   The file shows one run only. `ae doctor` reports `on`, `off` or `refused`.

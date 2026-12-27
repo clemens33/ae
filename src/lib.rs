@@ -2802,7 +2802,8 @@ fn restore_sessions(
     preamble: &entry::Preamble,
     out: &mut impl Write,
     err: &mut impl Write,
-) -> Result<(restore::Report, u8, usize)> {
+    login: bool,
+) -> Result<(restore::Report, u8)> {
     use restore::Decision::{Damaged, Unproven};
     let verdicts = match config::global_restore(preamble.global.as_deref()) {
         config::Restore::Off => Vec::new(),
@@ -2813,24 +2814,29 @@ fn restore_sessions(
             restore::restorable(&inventory::Roots::under(&preamble.home))
         }
     };
-    let unjudged = verdicts
-        .iter()
-        .filter(|v| matches!(v.decision, Damaged | Unproven))
-        .count();
-    let mut restored = restore::Report::default();
-    let due = verdicts.iter().filter(|v| v.guard.is_some()).count();
-    if due > 0 {
-        let deps = doctor::check_deps(&[], err)?;
-        if deps != 0 {
-            err.flush()?;
-            restored.failed = due;
-            return Ok((restored, deps, unjudged));
+    let mut report = restore::Report::default();
+    let launching = verdicts.iter().any(|v| v.guard.is_some());
+    let mut deps = 0;
+    if launching {
+        deps = doctor::check_deps(&[], err)?;
+    }
+    if deps != 0 {
+        err.flush()?;
+        for v in verdicts.iter().filter(|v| v.guard.is_some()) {
+            report.refusal(v.name.clone(), b"missing dependencies");
+        }
+    } else if launching || verdicts.iter().any(|v| v.decision == Unproven) {
+        report = restore::run(preamble, &verdicts, out, err)?;
+    }
+    for v in verdicts {
+        if login
+            && matches!(v.decision, Damaged | Unproven)
+            && let Some(why) = restore::skip_line(&v)
+        {
+            report.failed.push((v.name, why));
         }
     }
-    if due > 0 || verdicts.iter().any(|v| v.decision == Unproven) {
-        restored = restore::run(preamble, &verdicts, out, err)?;
-    }
-    Ok((restored, 0, unjudged))
+    Ok((report, deps))
 }
 
 /// One detached pass. No attach, picker, first-use flow or terminal kick.
@@ -2845,35 +2851,35 @@ fn run_login(err: &mut impl Write) -> Result<u8> {
     let Some(mut seat) = resolve_facts(shape::current(), err)? else {
         return Ok(EXIT_UNAVAILABLE);
     };
-    let mut out = std::io::sink();
-    let (mut report, _, unjudged) = restore_sessions(&seat, &mut out, err)?;
-    report.failed += unjudged;
+    let (mut report, _) =
+        restore_sessions(&seat, &mut std::io::sink(), &mut std::io::sink(), true)?;
     let kick = Kick {
         global: seat.global.clone(),
         no_autostart: seat.no_autostart,
     };
-    let last = seat.home.join(login_start::LAST);
+    let home = seat.home.clone();
+    let orch = orchestrator::ORCHESTRATOR_SESSION.to_owned();
     match orchestrator_autostart::verdict(&kick) {
         Verdict::Skip => {}
-        Verdict::Note(_) => report.failed += 1,
+        Verdict::Note(why) => report.failed.push((orch, why)),
         Verdict::Start => {
             seat.attach = false;
             seat.starter = session_launch::Starter::Autostart;
             let who = LaunchCaller::Login(std::cell::Cell::new(false));
-            match (launch_orchestrator_seat(seat, &who, &mut out, err), who) {
-                (Ok(0), LaunchCaller::Login(started)) => {
-                    report.restored += usize::from(started.get());
-                }
-                (Ok(orchestrator_autostart::NEEDS_HUMAN), _) => report.restored += 1,
-                _ => report.failed += 1,
+            let mut reason = Vec::new();
+            let mut messages = Vec::new();
+            let result = launch_orchestrator_seat(seat, &who, &mut messages, &mut reason);
+            match result {
+                Ok(0) if matches!(who, LaunchCaller::Login(started) if !started.get()) => {}
+                Ok(0) => report.restored.push(orch),
+                Ok(orchestrator_autostart::NEEDS_HUMAN) => report.held(orch, &messages),
+                _ => report.refusal(orch, &reason),
             }
         }
     }
-    let now = time::Timestamp::now();
-    let restore::Report { restored, failed } = report;
-    let line = format!("time={now} started={restored} failed={failed}\n");
-    store::publish_private(&last, line.as_bytes())?;
-    Ok(u8::from(failed > 0))
+    let (text, failed) = report.login(&home);
+    store::publish_private(&home.join(login_start::LAST), text.as_bytes())?;
+    Ok(u8::from(failed))
 }
 
 /// Which bare form was typed.
@@ -2925,11 +2931,11 @@ fn run_bare_attach(
         )?;
         return Ok(0);
     }
-    let (restored, deps, _) = restore_sessions(preamble, out, err)?;
+    let (restored, deps) = restore_sessions(preamble, out, err, false)?;
     if deps != 0 {
         return Ok(deps);
     }
-    let failed = u8::from(restored.failed > 0);
+    let failed = u8::from(!restored.failed.is_empty());
     // AFTER the restore, so a restored session is drawn running, and BEFORE the
     // server is asked, so a fleet that is all stopped still lands.
     if app && !current_world(&preamble.home).1.sessions.is_empty() {
@@ -2960,7 +2966,7 @@ fn run_bare_attach(
         )?;
         return Ok(failed);
     }
-    if restored.restored > 0 {
+    if !restored.restored.is_empty() {
         writeln!(
             err,
             "ae: restored sessions live on another tmux server; see: ae list"

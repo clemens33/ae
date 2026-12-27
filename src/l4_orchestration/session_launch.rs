@@ -4116,6 +4116,53 @@ fn launching_capture(launching: &[Launching], resuming: bool) -> Vec<capture::Ta
 // what the pane surfaces borrow
 // ---------------------------------------------------------------------------
 
+/// Only sessions this pass launched. An absent observation proves no death.
+pub(crate) fn login_seats(
+    dir: &Path,
+    name: &str,
+    launched: &str,
+    missing: &mut Vec<(String, String)>,
+) -> Option<()> {
+    use deliver::PaneLiveness;
+    let server = recorded_server_resolved(dir)?;
+    let bytes = meta::read_bytes(dir).ok()?;
+    let parsed = Meta::parse(std::str::from_utf8(&bytes).ok()?);
+    let panes = transport::observe_watch_panes(&server, name)?;
+    parsed.roster().first()?;
+    for seat in parsed.roster() {
+        let agent = &seat.name;
+        if !config::is_agent_name(agent) {
+            return None;
+        }
+        let mut why = "start not proven".to_owned();
+        if let Some(p) = panes.iter().find(|p| p.slot.as_ref() == Some(&seat.slot)) {
+            let live = deliver::observe_pane_liveness(&server, dir, &p.pane_id, &seat.slot);
+            let cmd = &p.current_command;
+            let start = ready::pane_start(cmd, seat.binary.as_deref().unwrap_or(""), launched);
+            // The shell can be a live wrapper. Recheck that it did not just
+            // turn into the launcher between the list and the descendant proof.
+            let wrapper = crate::watchdog::command_is_shell(cmd)
+                && transport::observe_pane_probe(&server, &p.pane_id)
+                    .is_some_and(|q| q.command == *cmd);
+            let busy = start == ready::Start::Started || wrapper;
+            if live == PaneLiveness::Alive && busy && !crate::shape::is_launcher(cmd) {
+                continue;
+            }
+            if live == PaneLiveness::Dead {
+                let frame = transport::capture_pane(&server, &p.pane_id).unwrap_or_default();
+                why = frame
+                    .lines()
+                    .map(str::trim_end)
+                    .rfind(|s| s.starts_with("ae: ") && *s != crate::run::RESUMING)
+                    .unwrap_or("tool ended or never started")
+                    .to_owned();
+            }
+        }
+        missing.push((format!("{name}/{agent}"), why));
+    }
+    Some(())
+}
+
 /// The tmux server the session at `dir` records, or the ambient one.
 #[must_use]
 pub fn recorded_server(dir: &Path) -> ServerId {

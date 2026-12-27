@@ -647,7 +647,7 @@ impl Target {
         let name = Path::new(&process.comm).file_name()?.to_str()?;
         if state.is_empty()
             || state.starts_with(['Z', 'X'])
-            || matches!(name, "ae" | "ae-dev" | crate::shape::CORE)
+            || crate::shape::is_launcher(name)
             || (pid != root
                 && procs::lineage(&procs::plain_table(Some(&running))?, root, pid)
                     != procs::Lineage::Under)
