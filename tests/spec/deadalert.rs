@@ -442,8 +442,8 @@ mod deadalert {
             panic!("no answer sentence: {row}");
         };
         assert!(answer.contains("resume"), "{row}");
-        let accepted = crate::relay::words_name(answer, "stop", WATCHED);
-        assert_eq!(accepted, Ok(()), "{row}");
+        let accepted = crate::relay::words_name(answer, "stop", WATCHED).is_ok();
+        assert!(accepted, "{row}");
     }
 
     #[test]
