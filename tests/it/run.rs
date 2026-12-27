@@ -1742,13 +1742,14 @@ fn assert_fresh_is_create(rig: &Rig, recorded: Option<&str>) {
             .unwrap_or_else(|why| panic!("restore the row: {why:?}"));
     }
     rig.started();
-    let (prior, cause) = match recorded {
-        Some(_) => ("0199c0de", "not-found"),
-        None => ("(no recorded id)", "no-id"),
+    let lost = match recorded {
+        Some(_) => " 0199c0de was not resumed: it was not found in its store",
+        None => " was not resumed: no id was recorded for it",
     };
     let notice = format!(
-        " CONVERSATION: your previous conversation {prior} was not resumed ({cause}); \
-         this start opened a fresh one. Recover state with: ae brief 'fixture' --seat 'lead'"
+        " CONVERSATION: your previous conversation{lost}. This start opened a fresh one. \
+         Before any other work run: ae brief 'fixture' --seat 'lead' — it holds your notes \
+         and your open requests; do not repeat what it shows as done."
     );
     let told: usize = planned
         .iter()

@@ -57,6 +57,9 @@ mod safeend_refusals_spec;
 #[path = "profile_successor_spec.rs"]
 mod profile_successor_spec;
 
+#[path = "freshpack_spec.rs"]
+mod freshpack_spec;
+
 /// A TUI-shaped fake agent: it records its argv, then sits there drawing the
 /// ornament the input sensor reads.
 const FAKE_AGENT: &str = r#"#!/usr/bin/perl

@@ -34,6 +34,8 @@ const SES: &str = "ses_0123456789abcdefghijABCDEF";
 /// Gemini hands over whatever its chat file says, so an id need not be a UUID.
 const GEM: &str = "gem-42";
 const PENDING: &str = "pending";
+/// What a seat reads whose conversation [`ID`] the seat `holder` of `peer` records.
+const TAKEN: &str = "CONVERSATION: your previous conversation abcd1234 was not resumed: the seat peer/holder records it now. This start opened a fresh one.";
 /// Long enough for a start or a capture to reach the lock on a quiet machine,
 /// and well below the time that ae waits for a lock.
 const HOLD: Duration = Duration::from_secs(1);
@@ -521,10 +523,13 @@ fn the_pane_and_the_seat_are_told_who_has_the_conversation_and_what_can_be_done(
         }
         if matches!(tool, "claude" | "codex") {
             let context = world.argv("mine", "main").join("\n");
+            let told = format!(
+                "{TAKEN} Before any other work run: ae brief 'mine' --seat 'lead' — it holds your notes and your open requests; do not repeat what it shows as done."
+            );
+            assert_eq!(context.matches("CONVERSATION:").count(), 1, "{context}");
             assert!(
-                context.contains("CONVERSATION: your previous conversation")
-                    && context.contains("was not resumed (taken); this start opened a fresh one."),
-                "{tool}: the seat itself is told: {context}"
+                context.contains(&told),
+                "{tool}: the seat itself is told {told:?}: {context}"
             );
         }
     }
@@ -545,10 +550,10 @@ fn an_orchestrator_that_yields_is_told_to_inform_the_owner() {
     assert_yielded(&world, "mine", "main", "codex", ID, "orchestrator");
     assert!(said.contains("peer/holder"), "{said}");
     let context = world.argv("mine", "main").join("\n");
-    assert!(
-        context.contains("was not resumed (taken)") && context.contains("tell the owner"),
-        "{context}"
+    let told = format!(
+        "{TAKEN} Before any other work re-read the fleet state (ae list, ae brief --all) and tell the owner."
     );
+    assert!(context.contains(&told), "expected {told:?} in {context}");
     assert_eq!(world.choices("mine")[0].0, "conversation-lost-taken");
 }
 

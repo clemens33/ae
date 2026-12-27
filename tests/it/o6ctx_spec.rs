@@ -12,9 +12,10 @@ use std::path::PathBuf;
 
 const LAUNCH: &str = "11111111-1111-4111-8111-111111111111";
 const ID: &str = "abcd1234-abcd-4123-8123-123456789abc";
-const NO_ID: &str = "CONVERSATION: your previous conversation (no recorded id) was not resumed (no-id); this start opened a fresh one.";
-const GENERIC: &str = " Recover state with: ae brief 'fixture' --seat 'lead'";
-const FLEET: &str = " Re-read fleet state (ae list, ae brief --all) and tell the owner.";
+const NO_ID: &str = "CONVERSATION: your previous conversation was not resumed: no id was recorded for it. This start opened a fresh one.";
+const GENERIC: &str = " Before any other work run: ae brief 'fixture' --seat 'lead' — it holds your notes and your open requests; do not repeat what it shows as done.";
+const FLEET: &str =
+    " Before any other work re-read the fleet state (ae list, ae brief --all) and tell the owner.";
 
 struct Rig {
     scratch: OwnedScratch,
@@ -179,14 +180,52 @@ fn notice(payload: &str, exact: &str) {
     assert!(!payload.contains("you have no memory"));
 }
 
+/// A start that lost nothing gets neither the notice nor an order without it.
+fn no_order(payload: &str) {
+    for piece in [
+        "CONVERSATION:",
+        "Before any other work",
+        "ae brief 'fixture'",
+        "Recover state with",
+        "re-read the fleet state",
+    ] {
+        assert!(!payload.contains(piece), "{piece:?} in {payload}");
+    }
+}
+
 #[test]
 fn codex_loss_causes_and_prior_come_from_this_runs_decision() {
-    for (tag, id, cause, prior) in [
-        ("absent", None, "no-id", "(no recorded id)"),
-        ("empty", Some(""), "no-id", "(no recorded id)"),
-        ("pending", Some("pending"), "no-id", "(no recorded id)"),
-        ("deleted", Some(ID), "not-found", "abcd1234"),
-        ("unreadable", Some(ID), "unreadable", "abcd1234"),
+    for (tag, id, cause, lost) in [
+        (
+            "absent",
+            None,
+            "no-id",
+            " was not resumed: no id was recorded for it",
+        ),
+        (
+            "empty",
+            Some(""),
+            "no-id",
+            " was not resumed: no id was recorded for it",
+        ),
+        (
+            "pending",
+            Some("pending"),
+            "no-id",
+            " was not resumed: no id was recorded for it",
+        ),
+        (
+            "deleted",
+            Some(ID),
+            "not-found",
+            " abcd1234 was not resumed: it was not found in its store",
+        ),
+        (
+            "unreadable",
+            Some(ID),
+            "unreadable",
+            " abcd1234 was not resumed: its store could not be read",
+        ),
     ] {
         let rig = Rig::new(tag, "codex", "main", id, true);
         if tag == "unreadable" {
@@ -194,10 +233,10 @@ fn codex_loss_causes_and_prior_come_from_this_runs_decision() {
         }
         rig.run();
         let expected = format!(
-            "CONVERSATION: your previous conversation {prior} was not resumed ({cause}); this start opened a fresh one.{GENERIC}"
+            "CONVERSATION: your previous conversation{lost}. This start opened a fresh one.{GENERIC}"
         );
         notice(&rig.payload(), &expected);
-        assert!(!rig.payload().contains("Re-read fleet state"));
+        assert!(!rig.payload().contains("re-read the fleet state"));
         let decisions = rig.decisions();
         assert_eq!(decisions.len(), 1);
         assert_eq!(decisions[0].action, format!("conversation-lost-{cause}"));
@@ -225,7 +264,7 @@ fn non_loss_starts_do_not_invent_a_notice() {
                 .expect("found rollout");
         }
         rig.run();
-        assert!(!rig.payload().contains("CONVERSATION:"));
+        no_order(&rig.payload());
         assert_eq!(rig.decisions().last().expect("decision").action, action);
     }
 }
@@ -255,7 +294,7 @@ fn opencode_rewrites_instructions_without_stale_loss_on_the_next_start() {
     );
     rig.row("harness_session.main", ID);
     rig.run();
-    assert!(!rig.payload().contains("CONVERSATION:"));
+    no_order(&rig.payload());
     assert_eq!(
         rig.decisions().last().expect("unproven resume").action,
         "conversation-unproven"
@@ -280,7 +319,7 @@ fn fleet_recovery_is_only_for_a_proven_orchestrator_main_seat() {
             &rig.payload(),
             &format!("{NO_ID}{}", if fleet { FLEET } else { GENERIC }),
         );
-        assert_eq!(rig.payload().contains("Re-read fleet state"), fleet);
+        assert_eq!(rig.payload().contains("re-read the fleet state"), fleet);
     }
 }
 
@@ -291,7 +330,7 @@ fn recovery_pointer_quotes_operands_and_handles_unusable_names() {
             "quoted",
             "old team's session",
             "lead",
-            " Recover state with: ae brief 'old team'\\''s session' --seat 'lead'",
+            " Before any other work run: ae brief 'old team'\\''s session' --seat 'lead' — it holds your notes and your open requests; do not repeat what it shows as done.",
         ),
         (
             "bad-agent",
