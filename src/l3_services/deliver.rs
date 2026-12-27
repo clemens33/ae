@@ -3163,7 +3163,7 @@ fn press_staged(
     input: TargetInput,
     expected: Option<&str>,
     (body_file, framed): (&str, &str),
-    (guard, gate, last): (
+    (guard, gate, progress): (
         Option<&crate::tracked::AddressGuard<'_>>,
         VoiceGate,
         &mut Stage,
@@ -3216,7 +3216,7 @@ fn press_staged(
         // agent's own process is read right before the key.
         dead.set(late_gone(request));
         if dead.get().is_none() {
-            *last = Stage::Entered;
+            *progress = Stage::Entered;
         }
         dead.get().is_none()
     };
