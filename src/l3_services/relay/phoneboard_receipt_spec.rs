@@ -41,7 +41,8 @@ fn phoneboard_a_sent_relay_gives_no_receipt_on_the_phone() {
 /// Green before the code as well: the ruling hides nothing that is not surely delivered.
 #[test]
 fn phoneboard_every_other_outcome_still_shows_its_receipt() {
-    // The writer knows the first two today. The ruling holds for every word but `sent`.
+    // The writer knows the first two. The other three are synthetic: a relay that is refused
+    // before its claim writes no receipt today. The ruling holds for every word but `sent`.
     let outcomes = [
         Receipt::Uncertain.word(),
         Receipt::NotDelivered.word(),

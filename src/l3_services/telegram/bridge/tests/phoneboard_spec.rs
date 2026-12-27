@@ -54,13 +54,24 @@ const ORDINARY_ID: &str = "0199c0de-4444-4890-abcd-ef0123456789";
 
 // ─── what the phone shows ────────────────────────────────────────────────
 
+/// One link of an HTML message.
+#[derive(Debug)]
+struct Link {
+    /// What it opens.
+    target: String,
+    /// The words the phone shows for it.
+    label: String,
+    /// Where the label ends in the text of its message.
+    end: usize,
+}
+
 /// One message as the phone shows it.
 #[derive(Debug)]
 struct Shown {
     /// The text without its markup.
     text: String,
-    /// Each link of an HTML message: what it opens and its label. `None` for plain text.
-    links: Option<Vec<(String, String)>>,
+    /// The links of an HTML message. `None` for plain text.
+    links: Option<Vec<Link>>,
 }
 
 impl Shown {
@@ -74,6 +85,7 @@ impl Shown {
             };
         }
         let (mut text, mut links) = (String::new(), Vec::new());
+        // Each open tag: its name, what it opens and where its label starts.
         let mut open: Vec<(&str, String, usize)> = Vec::new();
         let mut rest = raw;
         while let Some(at) = rest.find('<') {
@@ -81,21 +93,25 @@ impl Shown {
             let (tag, after) = rest[at + 1..].split_once('>').expect("a tag closes");
             rest = after;
             if let Some(name) = tag.strip_prefix('/') {
-                let (opened, href, from) = open.pop().expect("a tag that is open");
+                let (opened, target, from) = open.pop().expect("a tag that is open");
                 assert_eq!(opened, name, "the tags nest: {raw}");
                 if opened == "a" {
-                    links.push((href, text[from..].to_owned()));
+                    links.push(Link {
+                        target,
+                        label: text[from..].to_owned(),
+                        end: text.len(),
+                    });
                 }
             } else {
                 let name = tag.split(' ').next().unwrap_or_default();
                 let known = ["a", "b", "strong", "i", "em", "u", "s", "code", "pre"];
                 assert!(known.contains(&name), "Telegram knows no <{tag}>: {raw}");
-                let href = tag
+                let target = tag
                     .strip_prefix("a href=\"")
-                    .and_then(|href| href.strip_suffix('"'))
+                    .and_then(|target| target.strip_suffix('"'))
                     .map(unescape)
                     .unwrap_or_default();
-                open.push((name, href, text.len()));
+                open.push((name, target, text.len()));
             }
         }
         text.push_str(&unescape(rest));
@@ -106,11 +122,18 @@ impl Shown {
         }
     }
 
-    /// How often this message opens `link`.
-    fn opens(&self, link: &str) -> usize {
+    /// Where each link of this message that opens `target` ends in the text. The phone makes a
+    /// link of a whole address in plain text.
+    fn ends_of(&self, target: &str) -> Vec<usize> {
         self.links.as_ref().map_or_else(
-            || self.text.matches(link).count(),
-            |links| links.iter().filter(|(href, _)| href == link).count(),
+            || {
+                let found = self.text.match_indices(target);
+                found.map(|(at, _)| at + target.len()).collect()
+            },
+            |links| {
+                let ours = links.iter().filter(|link| link.target == target);
+                ours.map(|link| link.end).collect()
+            },
         )
     }
 
@@ -152,15 +175,50 @@ fn joined(posts: &[Shown]) -> String {
     texts.join("\n")
 }
 
-/// The whole hours that the first line with `mark` ends with, or `None` when it tells no age.
-fn age_of(text: &str, mark: &str) -> Option<i64> {
-    let line = text
+/// The whole hours that the line of `item` ends with, or `None` when the line ends with `item`.
+/// Any other end is a failure, so an age in other words cannot pass as no age.
+fn age_of(text: &str, item: &str) -> Option<i64> {
+    let (_, end) = text
         .lines()
-        .find(|line| line.contains(mark))
-        .unwrap_or_else(|| panic!("no line with {mark}: {text}"));
-    let (_, age) = line.rsplit_once("unchanged ")?;
-    let hours = age.strip_suffix(" h").and_then(|hours| hours.parse().ok());
-    Some(hours.unwrap_or_else(|| panic!("the line does not end with whole hours: {line}")))
+        .find_map(|line| line.split_once(item))
+        .unwrap_or_else(|| panic!("no line with {item}: {text}"));
+    if end.trim().is_empty() {
+        return None;
+    }
+    let hours = end
+        .rsplit_once("unchanged ")
+        .and_then(|(_, age)| age.strip_suffix(" h"))
+        .and_then(|hours| hours.parse().ok());
+    Some(hours.unwrap_or_else(|| panic!("{item} ends with {end:?}: {text}")))
+}
+
+/// No message is over the limit. Each of `items`, a text and its link, stands once and whole in
+/// one message: its text, then its own link, and no other item between the two.
+fn assert_each_item_keeps_its_link(posts: &[Shown], items: &[(String, String)]) {
+    for post in posts {
+        let units = post.text.encode_utf16().count();
+        assert!(units <= LIMIT, "one message has {units} units");
+    }
+    for (text, link) in items {
+        let mut starts = Vec::new();
+        let mut ends = Vec::new();
+        for (number, post) in posts.iter().enumerate() {
+            let found = post.text.match_indices(text.as_str());
+            starts.extend(found.map(|(at, _)| (number, at)));
+            ends.extend(post.ends_of(link).into_iter().map(|at| (number, at)));
+        }
+        let ([(message, start)], [(linked, end)]) = (starts.as_slice(), ends.as_slice()) else {
+            panic!("{text} starts at {starts:?} and its link ends at {ends:?}");
+        };
+        assert_eq!(message, linked, "{text} and its link are in one message");
+        let block = posts[*message].text.get(*start..*end).unwrap_or_default();
+        let inside: Vec<&String> = items
+            .iter()
+            .map(|(other, _)| other)
+            .filter(|other| block.contains(other.as_str()))
+            .collect();
+        assert_eq!(inside, [text], "from {text} to its link: {block:?}");
+    }
 }
 
 // ─── boards ──────────────────────────────────────────────────────────────
@@ -298,6 +356,11 @@ impl Pinned {
     fn last(&self) -> Shown {
         self.texts().pop().expect("the pin shows the board")
     }
+
+    /// The age the pin tells now for the item `id`.
+    fn age(&self, id: &str) -> Option<i64> {
+        age_of(&self.last().text, &self.items[id].replacen(" | ", " ", 1))
+    }
 }
 
 impl Drop for Pinned {
@@ -331,7 +394,6 @@ fn phoneboard_a_line_that_stands_still_ends_with_its_whole_hours() {
     set_backlog(&pin.seat(), NOW - HOUR, &["B1 | parked".to_owned()]);
     pin.pass(NOW);
 
-    let text = pin.last().text;
     for (id, age) in [
         ("C1", Some(30)),
         ("R1", Some(70)),
@@ -342,7 +404,7 @@ fn phoneboard_a_line_that_stands_still_ends_with_its_whole_hours() {
         ("R3", None),
         ("L1", None),
     ] {
-        assert_eq!(age_of(&text, id), age, "{id}: {text}");
+        assert_eq!(pin.age(id), age, "{id}");
     }
 }
 
@@ -357,8 +419,7 @@ fn phoneboard_an_age_needs_its_proof_in_the_journal() {
         pin.change(NOW - 30 * HOUR, &["C1 | coming"], &[]);
         damage(&mut pin);
         pin.pass(NOW);
-        let text = pin.last().text;
-        ["C1", "R1", "W1"].map(|id| age_of(&text, id))
+        ["C1", "R1", "W1"].map(|id| pin.age(id))
     };
     let rewrite = |pin: &Pinned, make: &dyn Fn(&[&str]) -> String| {
         let whole = fs::read_to_string(pin.journal()).expect("the journal");
@@ -395,26 +456,39 @@ fn phoneboard_an_age_needs_its_proof_in_the_journal() {
 }
 
 /// Item 2: "the pin may change at most once an hour because of an age". The three ages turn at
-/// three different minutes, and the bridge restarts once. The age must still move.
+/// three different minutes, and the bridge restarts once. Wrong implementations caught: two edits
+/// in one pass, an edit for each line, a limit that a restart forgets, and a pin that stands still
+/// for longer than its hour: at every minute each age is the true one or one hour behind it.
 #[test]
 fn phoneboard_ages_change_the_pin_at_most_once_an_hour() {
+    let lines = [
+        ("R1", "R1 | running", NOW - 70 * HOUR),
+        ("R2", "R2 | running too", NOW - 40 * HOUR - 20 * MINUTE),
+        ("W1", "W1 | waiting", NOW - 30 * HOUR - 40 * MINUTE),
+    ];
     let mut pin = Pinned::new("hourly");
-    pin.change(NOW - 70 * HOUR, &["R1 | running"], &[]);
-    pin.change(NOW - 40 * HOUR - 20 * MINUTE, &["R2 | running too"], &[]);
-    pin.change(NOW - 30 * HOUR - 40 * MINUTE, &["W1 | waiting"], &[]);
+    for (_, line, at) in lines {
+        pin.change(at, &[line], &[]);
+    }
+    // The minute of each text the pin got, once for each text.
     let mut changed = Vec::new();
     for minute in 0..=180 {
         if minute == 95 {
             pin.restart();
         }
+        let now = NOW + minute * MINUTE;
         let before = pin.texts().len();
-        pin.pass(NOW + minute * MINUTE);
-        if pin.texts().len() > before {
-            changed.push(minute);
+        pin.pass(now);
+        changed.extend(std::iter::repeat_n(minute, pin.texts().len() - before));
+        for (id, _, at) in lines {
+            let whole = (now - at) / HOUR;
+            let age = pin.age(id);
+            assert!(
+                age == Some(whole) || age == Some(whole - 1),
+                "minute {minute}: {id} stands for {whole} h and tells {age:?}"
+            );
         }
     }
-    let age = age_of(&pin.last().text, "R1");
-    assert!(matches!(age, Some(72 | 73)), "three hours later: {age:?}");
     assert!(
         changed.windows(2).all(|pair| pair[1] - pair[0] >= 60),
         "minutes at which the pin changed: {changed:?}"
@@ -456,12 +530,12 @@ fn phoneboard_a_long_link_gets_a_short_name_and_a_path_says_file_in_the_pin() {
 
     let shown = pin.last();
     let links = shown.links.as_deref().expect("the pin is HTML");
-    let [(opens, name)] = links else {
+    let [link] = links else {
         panic!("one link: {links:?}");
     };
-    assert_eq!(opens, &long, "the name opens the whole link");
-    let width = name.trim().chars().count();
-    assert!((1..=SHORT).contains(&width), "a short name: {name:?}");
+    assert_eq!(link.target, long, "the name opens the whole link");
+    let width = link.label.trim().chars().count();
+    assert!((1..=SHORT).contains(&width), "a short name: {link:?}");
     assert!(shown.text.contains("file"), "{}", shown.text);
     for part in ["/srv/notes", "private plan", "report.html"] {
         assert!(!shown.text.contains(part), "{part}: {}", shown.text);
@@ -665,8 +739,9 @@ fn declare(dir: &Path, reasons: &[(String, String)]) {
 }
 
 /// Item 1. Wrong implementations caught: an answer cut at the limit, an item or a row that two
-/// messages repeat or neither shows, an item split between two messages, a row of a session that
-/// the pin may not show, a parked item on the board, and any write to the records.
+/// messages repeat or neither shows, an item or a row split between two messages, a link or a
+/// reason at the wrong place, a row of a session that the pin may not show, a parked item on the
+/// board, and any write to the records.
 #[test]
 fn phoneboard_board_sends_every_item_and_every_live_row_once() {
     let fixture = Fixture::new();
@@ -687,17 +762,24 @@ fn phoneboard_board_sends_every_item_and_every_live_row_once() {
         .iter()
         .flat_map(|(letter, count)| (1..=*count).map(move |number| format!("{letter}{number}")))
         .collect();
-    let text_of = |id: &str| format!("item-{id} <b> & \"{}\"", "y".repeat(110));
-    let link_of = |id: &str| format!("https://example.test/{id}/pull?a=1&b={}", "z".repeat(40));
+    let items: Vec<(String, String)> = ids
+        .iter()
+        .map(|id| {
+            (
+                format!("item-{id} <b> & \"{}\"", "y".repeat(110)),
+                format!("https://example.test/{id}/pull?a=1&b={}", "z".repeat(40)),
+            )
+        })
+        .collect();
     let lines: Vec<String> = ids
         .iter()
-        .map(|id| format!("{id} | {} | {}", text_of(id), link_of(id)))
+        .zip(&items)
+        .map(|(id, (text, link))| format!("{id} | {text} | {link}"))
         .collect();
-    // 70 whole hours before the present clock hour: 70 by the clock and by the count.
-    let hour = Timestamp::now().epoch() / HOUR * HOUR;
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-    set_board(&seat, hour - 70 * HOUR, &lines);
-    set_backlog(&seat, hour - 60 * HOUR, &["B1 | parked-item".to_owned()]);
+    let now = Timestamp::now().epoch();
+    set_board(&seat, now - HOUR, &lines);
+    set_backlog(&seat, now - HOUR, &["B1 | parked-item".to_owned()]);
     declare(&seat, &reasons);
     let records = [
         desk::RECORD_FILE,
@@ -710,32 +792,75 @@ fn phoneboard_board_sends_every_item_and_every_live_row_once() {
 
     let posts = ask_phone(&fixture, &[(OWNER, "/board")], &|posts| {
         let text = joined(posts);
-        ids.iter().all(|id| text.contains(&text_of(id)))
+        items.iter().all(|(item, _)| text.contains(item))
             && reasons.iter().all(|(_, reason)| text.contains(reason))
     });
     let text = joined(&posts);
     assert!(!posts.iter().any(Shown::refused), "{text}");
-    for post in &posts {
-        let units = post.text.encode_utf16().count();
-        assert!(units <= LIMIT, "one message has {units} units");
-    }
-    for id in &ids {
-        let whole = text.matches(&text_of(id)).count();
-        let opened: usize = posts.iter().map(|post| post.opens(&link_of(id))).sum();
-        assert_eq!((whole, opened), (1, 1), "{id} and its link: {text}");
-    }
+    assert_each_item_keeps_its_link(&posts, &items);
     for (name, reason) in &reasons {
-        let rows = (text.matches(name).count(), text.matches(reason).count());
-        assert_eq!(rows, (1, 1), "the live row of {name}: {text}");
+        let count = (text.matches(name).count(), text.matches(reason).count());
+        assert_eq!(count, (1, 1), "the live row of {name}: {text}");
+        let row = text.lines().find(|line| line.contains(name));
+        assert!(
+            row.is_some_and(|row| row.contains(reason)),
+            "{name} has its own reason: {row:?}"
+        );
     }
     for hidden in ["private-reason", "parked-item"] {
         assert!(!text.contains(hidden), "{hidden}: {text}");
     }
-    // 71 only when the clock hour turned during the test.
-    let age = age_of(&text, &text_of("R1"));
-    assert!(matches!(age, Some(70 | 71)), "{age:?}: {text}");
-    assert_eq!(age_of(&text, &text_of("D1")), None, "{text}");
     assert_eq!(bytes(), before, "`/board` is read only");
+}
+
+/// Item 2 in `/board`. Wrong implementations caught: one age for each line, an age of a line that
+/// changed two hours ago, an age on DECIDE, and an age that no journal proves.
+#[test]
+fn phoneboard_board_tells_an_age_only_with_its_proof() {
+    let fixture = Fixture::new();
+    let seat = session(&fixture, SEAT, SEAT_ID, true, &[]);
+    // From the start of the present clock hour: whole hours by the clock and by the count.
+    let hour = Timestamp::now().epoch() / HOUR * HOUR;
+    let old = [
+        "D1 | item-choose",
+        "C1 | item-coming",
+        "R1 | item-running",
+        "R2 | item-young",
+        "W1 | item-waiting",
+    ];
+    set_board(&seat, hour - 70 * HOUR, &old);
+    let [choose, _, running, _, waiting] = old;
+    let (coming, young) = ("C1 | item-coming later", "R2 | item-young again");
+    let later = [choose, coming, running, "R2 | item-young", waiting];
+    set_board(&seat, hour - 30 * HOUR, &later);
+    let last = [choose, coming, running, young, waiting];
+    set_board(&seat, hour - 2 * HOUR, &last);
+
+    let items = [
+        ("item-choose", None),
+        ("item-coming later", Some(30)),
+        ("item-running", Some(70)),
+        ("item-young again", None),
+        ("item-waiting", Some(70)),
+    ];
+    let ask = || {
+        let posts = ask_phone(&fixture, &[(OWNER, "/board")], &|posts| !posts.is_empty());
+        let text = joined(&posts);
+        assert!(!posts.iter().any(Shown::refused), "{text}");
+        text
+    };
+    let text = ask();
+    for (item, want) in items {
+        let age = age_of(&text, item);
+        // One hour more only when the clock hour turned during the test.
+        let turned = want.map(|hours| hours + 1);
+        assert!(age == want || age == turned, "{item} tells {age:?}: {text}");
+    }
+    fs::remove_file(seat.join(crate::store::EVENTS)).expect("the journal");
+    let text = ask();
+    for (item, _) in items {
+        assert_eq!(age_of(&text, item), None, "no journal, no age: {text}");
+    }
 }
 
 /// Item 1: `/board backlog` lists the parked items, also when they need several messages.
@@ -743,10 +868,17 @@ fn phoneboard_board_sends_every_item_and_every_live_row_once() {
 fn phoneboard_backlog_sends_every_parked_item_once_and_no_board_item() {
     let fixture = Fixture::new();
     let seat = session(&fixture, SEAT, SEAT_ID, true, &[]);
-    let text_of = |number: usize| format!("parked-{number:02} <i> & {}", "x".repeat(130));
-    let link_of = |number: usize| format!("https://example.test/parked/{number:02}/");
-    let lines: Vec<String> = (1..=30)
-        .map(|number| format!("B{number} | {} | {}", text_of(number), link_of(number)))
+    let items: Vec<(String, String)> = (1..=30)
+        .map(|number| {
+            (
+                format!("parked-{number:02} <i> & {}", "x".repeat(130)),
+                format!("https://example.test/parked/{number:02}/"),
+            )
+        })
+        .collect();
+    let lines: Vec<String> = (1..)
+        .zip(&items)
+        .map(|(number, (text, link))| format!("B{number} | {text} | {link}"))
         .collect();
     let now = Timestamp::now().epoch();
     set_board(&seat, now - HOUR, &["R1 | board-item"]);
@@ -754,64 +886,66 @@ fn phoneboard_backlog_sends_every_parked_item_once_and_no_board_item() {
 
     let posts = ask_phone(&fixture, &[(OWNER, "/board backlog")], &|posts| {
         let text = joined(posts);
-        (1..=30).all(|number| text.contains(&text_of(number)))
+        items.iter().all(|(item, _)| text.contains(item))
     });
     let text = joined(&posts);
     assert!(!posts.iter().any(Shown::refused), "{text}");
-    for post in &posts {
-        let units = post.text.encode_utf16().count();
-        assert!(units <= LIMIT, "one message has {units} units");
-    }
-    for number in 1..=30 {
-        let whole = text.matches(&text_of(number)).count();
-        let link = link_of(number);
-        let opened: usize = posts.iter().map(|post| post.opens(&link)).sum();
-        assert_eq!((whole, opened), (1, 1), "B{number} and its link: {text}");
-    }
+    assert_each_item_keeps_its_link(&posts, &items);
     assert!(!text.contains("board-item"), "{text}");
 }
 
-/// Item 1 and the invariant: a small board is one message, an absent record, a damaged record and
-/// an absent seat are each answered, and a stranger gets nothing.
+/// Item 1 for the owner alone. A stranger asks in the same batch for the other list, so an answer
+/// to the stranger shows, also when it is the only one. A small list is one message.
 #[test]
-fn phoneboard_board_answers_a_small_an_absent_and_a_damaged_board() {
+fn phoneboard_a_stranger_gets_no_board_and_no_backlog() {
+    let fixture = Fixture::new();
+    let seat = session(&fixture, SEAT, SEAT_ID, true, &[]);
+    let now = Timestamp::now().epoch();
+    set_board(&seat, now - HOUR, &["R1 | board-item"]);
+    set_backlog(&seat, now - HOUR, &["B1 | parked-item".to_owned()]);
+    for (theirs, ours, want, never) in [
+        ("/board", "/board backlog", "parked-item", "board-item"),
+        ("/board backlog", "/board", "board-item", "parked-item"),
+    ] {
+        let asks = [(STRANGER, theirs), (OWNER, ours)];
+        let posts = ask_phone(&fixture, &asks, &|posts| joined(posts).contains(want));
+        let text = joined(&posts);
+        assert_eq!(posts.len(), 1, "one answer to {ours}: {text}");
+        assert!(text.contains(want), "the owner asked {ours}: {text}");
+        assert!(!text.contains(never), "a stranger asked {theirs}: {text}");
+    }
+}
+
+/// Item 1 and the invariant: an absent seat, an absent record and a damaged record are each
+/// answered, once, and a damaged record does not read as an absent one.
+#[test]
+fn phoneboard_board_answers_without_a_seat_and_with_an_absent_or_damaged_record() {
     let fixture = Fixture::new();
     session(&fixture, ORDINARY, ORDINARY_ID, false, &[]);
-    let asks = [(STRANGER, "/board"), (OWNER, "/board")];
-    let vacant = ask_phone(&fixture, &asks, &|posts| !posts.is_empty());
-    assert_eq!(vacant.len(), 1, "the owner alone is answered: {vacant:?}");
-    assert!(!vacant[0].refused(), "no seat: {vacant:?}");
-    assert!(!vacant[0].text.trim().is_empty());
+    let asks = [(OWNER, "/board"), (OWNER, "/board backlog")];
+    let both = |now: &str| {
+        let posts = ask_phone(&fixture, &asks, &|posts| posts.len() >= 2);
+        assert!(!posts.iter().any(Shown::refused), "{now}: {posts:?}");
+        assert_eq!(posts.len(), 2, "{now}, one answer each: {posts:?}");
+        posts
+    };
+    let vacant = both("no seat");
+    assert!(vacant.iter().all(|post| !post.text.trim().is_empty()));
 
     let seat = session(&fixture, SEAT, SEAT_ID, true, &[]);
-    let asks = [(OWNER, "/board"), (OWNER, "/board backlog")];
-    let both = || ask_phone(&fixture, &asks, &|posts| posts.len() >= 2);
-    let says = |posts: &[Shown], word: &str| {
-        let found = |post: &Shown| post.text.to_lowercase().contains(word);
-        posts.iter().any(found)
-    };
-    let absent = both();
-    assert_eq!(absent.len(), 2, "one answer each: {absent:?}");
-    assert!(!absent.iter().any(Shown::refused), "{absent:?}");
-    assert!(says(&absent, "board") && says(&absent, "backlog"));
+    let absent = both("no record");
+    for name in ["board", "backlog"] {
+        let named = |post: &Shown| post.text.to_lowercase().contains(name);
+        assert!(absent.iter().any(named), "no {name}: {absent:?}");
+    }
 
     for record in [desk::RECORD_FILE, backlog::RECORD_FILE] {
         fs::write(seat.join(record), "broken\n").expect("a damaged record");
     }
-    let damaged = both();
-    assert_eq!(damaged.len(), 2, "one answer each: {damaged:?}");
+    let damaged = both("damaged records");
     let same = |post: &Shown| absent.iter().any(|other| other.text == post.text);
     assert!(
         !damaged.iter().any(same),
         "a damaged record is not an absent one: {damaged:?}"
     );
-
-    for record in [desk::RECORD_FILE, backlog::RECORD_FILE] {
-        fs::remove_file(seat.join(record)).expect("the damaged record");
-    }
-    let now = Timestamp::now().epoch();
-    set_board(&seat, now - HOUR, &["R1 | board-item"]);
-    let small = ask_phone(&fixture, &asks[..1], &|posts| !posts.is_empty());
-    assert_eq!(small.len(), 1, "a small board needs one message: {small:?}");
-    assert!(says(&small, "board-item"), "{small:?}");
 }
