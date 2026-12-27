@@ -234,8 +234,10 @@ fn at2_a_lost_first_list_reply_only_delays_the_pin() {
 }
 
 /// Recover an ask pinned before a `/use` move. `lists` are the list replies
-/// the gateway gives before the pages of the case.
+/// the gateway gives before the page of the case, which both workers read.
 fn recovered_pending_after_use_move(tag: &str, mut lists: Vec<ScriptedReply>) {
+    /// The cycles each worker may take: a lost call costs one.
+    const CYCLES: i64 = 4;
     let scratch = Scratch::new(tag);
     let (dir, _) = setup_real_session(&scratch.root, "orch", ORCH_SID);
     let msg_id = "root-at2-pending";
@@ -246,12 +248,14 @@ fn recovered_pending_after_use_move(tag: &str, mut lists: Vec<ScriptedReply>) {
     );
     let item = root_item(msg_id, BASE_TIME, FAKE_ACCOUNT, "check orch");
     let use_other = root_item("root-at2-u2", BASE_TIME + 2, FAKE_ACCOUNT, "/use other");
-    lists.extend([
-        reply_list(vec![item.clone()], false, None),
-        reply_list(vec![use_other, item], false, None),
-    ]);
+    // The oldest root goes first: the ask is pinned before `/use` is routed.
+    lists.extend(
+        (0..2 * CYCLES).map(|_| reply_list(vec![use_other.clone(), item.clone()], false, None)),
+    );
     let gw = FakeGateway::by_tool(
-        vec![reply_profile(FAKE_ACCOUNT), reply_profile(FAKE_ACCOUNT)],
+        (0..2 * CYCLES)
+            .map(|_| reply_profile(FAKE_ACCOUNT))
+            .collect(),
         lists,
         vec![reply_send("sent-use-002")],
     );
@@ -265,7 +269,18 @@ fn recovered_pending_after_use_move(tag: &str, mut lists: Vec<ScriptedReply>) {
     let mut worker =
         Worker::open(scratch.client(&gw.endpoint), &scratch.state, BASE_TIME).expect("open worker");
     worker.crash_at(Crash::ChatPinned);
-    let _ = worker.cycle(BASE_TIME + 5, &world, &effects);
+    let pinned = scratch.state.join("ingress").join(fnv64_hex(msg_id));
+    for now in BASE_TIME + 5..BASE_TIME + 5 + CYCLES {
+        let _ = worker.cycle(now, &world, &effects);
+        if pinned.exists() {
+            break;
+        }
+    }
+    assert!(
+        pinned.exists(),
+        "the ask was never pinned:\n{}",
+        scratch.all_state_text()
+    );
     drop(worker);
     append_journal_row(&dir, tracked::CONSOLE_SINK, "ask", &minted, ORCH_SID);
     effects
@@ -275,12 +290,21 @@ fn recovered_pending_after_use_move(tag: &str, mut lists: Vec<ScriptedReply>) {
         .insert((dir, ORCH_SID.to_owned(), minted), true);
 
     // Revive with `/use other` and replayed root: pending recovers final-replayed, never asks other.
+    // Only a lost call, which opens an outage, earns another cycle.
     let mut revived = Worker::open(scratch.client(&gw.endpoint), &scratch.state, BASE_TIME + 10)
         .expect("reopen worker");
-    let c = revived.cycle(BASE_TIME + 15, &world, &effects);
-    assert_eq!(c.asked, 0, "recovered matching pending must never re-carry");
+    let (mut asked, mut posted) = (0, 0);
+    for now in BASE_TIME + 15..BASE_TIME + 15 + CYCLES {
+        let c = revived.cycle(now, &world, &effects);
+        asked += c.asked;
+        posted += c.posted;
+        if revived.status().reach.is_none() {
+            break;
+        }
+    }
+    assert_eq!(asked, 0, "recovered matching pending must never re-carry");
     assert_eq!(
-        c.posted, 1,
+        posted, 1,
         "only /use answer posted; final-replayed posts nothing"
     );
     assert_eq!(gw.sent_bodies().len(), 1);

@@ -69,6 +69,8 @@ impl Bridge {
     }
 
     /// Dispatch one row's post and return its nonce; the worker stays open.
+    /// A call lost before the post dispatches nothing and opens an outage that
+    /// holds the row, so the pass is repeated behind the proof that closes it.
     fn dispatch(&self) -> (Worker, String) {
         let mut worker = self.open(BASE_TIME);
         // Free control and owner locks, as a stopped bridge leaves them.
@@ -78,14 +80,16 @@ impl Bridge {
         let mut pumps =
             Pumps::new(&self.scratch.state, &self.settings, BASE_TIME - 600).expect("pumps");
         append_chat(self.dir(), BASE_TIME + 1, "lead", FIRST);
-        let _ = pumps.pass(
-            &mut worker,
-            BASE_TIME + 5,
-            &self.world,
-            &self.scratch.config_path(),
-        );
+        let config = self.scratch.config_path();
+        for now in [5, 15, 25, 35].map(|after| BASE_TIME + after) {
+            let _ = worker.proof_cycle(now, &self.world, &self.effects);
+            let _ = pumps.pass(&mut worker, now, &self.world, &config);
+            if !self.gateway.sent_bodies().is_empty() || !worker.status().unresolved.is_empty() {
+                break;
+            }
+        }
         let bodies = self.gateway.sent_bodies();
-        assert_eq!(bodies.len(), 1);
+        assert_eq!(bodies.len(), 1, "one post: {:?}", worker.status());
         (worker, extract_nonce(&bodies[0]).expect("post nonce"))
     }
 
