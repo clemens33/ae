@@ -940,7 +940,11 @@ adapter supplies the dialog evidence. Unknown binary names have no measured sign
 | Codex | Folder trust, login method chooser and Warnings panel |
 | Agy | Folder trust and login method chooser |
 | Muse | Workspace trust |
-| Grok | Browser approval for login |
+| Grok | Browser approval for login and folder trust |
+
+Grok centres its folder question in the pane and cuts the question at the right edge.
+The watchdog reads the whole screen for the question followed by both choice rows.
+A visible input box identifies quoted text. Only a person answers, even with `auto_trust` on.
 
 The Autocompact capture in `tests/fixtures/claude-autocompact-question/` shows Claude Code
 2.1.358 at 80 columns. Other widths are unmeasured. If this question replaces folder trust

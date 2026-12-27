@@ -25,7 +25,7 @@ use crate::inventory::ServerId;
 use crate::tmux::{Key, OptionScope::Pane, Styling};
 use crate::tool::{Composed, InputModel, PasteChip, ToolKind};
 use crate::transport;
-use crate::watchdog::HumanPrompt;
+use crate::watchdog::{DialogKind, HumanPrompt};
 use region::Occupancy;
 
 /// How long a send waits for a busy target before abandoning —
@@ -2731,9 +2731,9 @@ pub fn blocker_clause(text: &str) -> Option<&str> {
 /// composer. It explains a readiness refusal
 /// already decided; it decides nothing, and a failed capture names nothing.
 ///
-/// A drawing ae names comes first. Name the Autocompact question from the
-/// same read as the watchdog. Other known prompts keep their own refusal.
-/// Any other question row is quoted.
+/// A drawing ae names comes first. Name Autocompact and the clipped folder
+/// question from the same read as the watchdog. Other known prompts keep
+/// their own refusal. Any other question row is quoted.
 #[must_use]
 pub fn pane_blocker(server: &ServerId, pane: &str, kind: ToolKind) -> Option<PaneBlocker> {
     let capture = transport::capture_screen(server, pane, Styling::Escapes)?;
@@ -2748,8 +2748,13 @@ fn blocker_in(capture: &str, kind: ToolKind) -> Option<PaneBlocker> {
     }
     let plain = region::plain_text(capture);
     if let Some(prompt) = crate::watchdog::human_prompt_class(&plain, adapter.name) {
-        return (prompt.kind == crate::watchdog::DialogKind::Autocompact)
-            .then_some(PaneBlocker::Human(prompt.kind.label()));
+        return match prompt.kind {
+            DialogKind::Autocompact => Some(PaneBlocker::Human(prompt.kind.label())),
+            DialogKind::FolderTrust => kind
+                .clipped_trust()
+                .map(|spec| PaneBlocker::Human(spec.question)),
+            _ => None,
+        };
     }
     let question = region::open_question(capture, adapter.input.model, adapter.input.composed)?;
     Some(match kind.human_dialog(&question) {

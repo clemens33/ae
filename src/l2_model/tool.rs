@@ -108,6 +108,13 @@ impl LaunchSpec {
     }
 }
 
+/// A trust question clipped at the pane edge, with the key on each choice row.
+pub(crate) struct ClippedTrust {
+    pub(crate) question: &'static str,
+    pub(crate) shortest: &'static str,
+    pub(crate) choices: [&'static str; 2],
+}
+
 /// The choice between a saved summary and the full conversation on resume.
 /// The age setting prevents the question. The screen only warrants a notice.
 pub(crate) struct ResumeQuestion {
@@ -1807,7 +1814,7 @@ const GROK: ToolAdapter = ToolAdapter {
     kind: ToolKind::Grok,
     name: "grok",
     process_family_prefix: None,
-    measured_version: Some("1.0.92"),
+    measured_version: Some("1.0.116"),
     label: Some("grok build"),
     client: "grok",
     launch_marker: None,
@@ -2332,6 +2339,18 @@ pub(crate) fn steered_release(release: &str) -> Option<&'static SteeredRelease> 
 }
 
 impl ToolKind {
+    /// Grok Build 1.0.116, 26 to 200 columns. Only a person may answer.
+    pub(crate) const fn clipped_trust(self) -> Option<ClippedTrust> {
+        match self {
+            Self::Grok => Some(ClippedTrust {
+                question: "Do you trust the contents of this directory?",
+                shortest: "Do you trust the",
+                choices: ["Yes, proceed y", "No, quit n"],
+            }),
+            _ => None,
+        }
+    }
+
     /// Claude Code 2.1.358 at 80 columns. Only the owner chooses this setting.
     pub(crate) const fn autocompact_question(self) -> Option<StartupDialog> {
         match self {
@@ -3504,7 +3523,7 @@ mod tests {
                     kind: ToolKind::Grok,
                     name: "grok",
                     process_family_prefix: None,
-                    measured_version: Some("1.0.92"),
+                    measured_version: Some("1.0.116"),
                     label: Some("grok build"),
                     client: "grok",
                     launch_marker: None,

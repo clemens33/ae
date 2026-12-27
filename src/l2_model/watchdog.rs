@@ -519,12 +519,16 @@ impl TrustSighting {
 /// The gate is an exact binary name, like [`throttle_class`], looked up in the
 /// adapter table: a tool's row names its prompt (`tool::PromptSpec`)
 /// and start dialogs and its composer, so a second tool is a second ROW, never a second branch
-/// here, and no tool is named in this half. A renamed binary, or a tool with
+/// here. A renamed binary, or a tool with
 /// no prompt measured, reads as no prompt, which degrades SAFE (no notify, and
-/// readiness still refuses what it cannot prove). The window is a fixed count
-/// of ROWS up from the last non-blank row, not a trailing run of non-blank
-/// rows: a modal carries blank rows between its parts, and agy's ends on a
-/// status line, so a run degenerates to that one line. Height-independent, it
+/// readiness still refuses what it cannot prove). Grok's folder question and
+/// its two choices can sit anywhere on the screen. A drawn input row marks
+/// a quote, even with a draft. Only a person can answer, even with `auto_trust` on.
+///
+/// For option menus the window is a fixed count of ROWS up from the last non-blank
+/// row, not a trailing run of non-blank rows: a modal carries blank rows between
+/// its parts, and agy's ends on a status line, so a run degenerates to that one
+/// line. Height-independent, it
 /// covers a fresh-pane modal and a mid-session one the same way. Everything
 /// must hold together inside it: a question row, a selected option row with
 /// at least one sibling, a key-hint row after them, the row's title under its

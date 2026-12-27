@@ -12,7 +12,41 @@ use super::{
     rule_covers,
 };
 
+/// The centred block moves with pane height. Read the whole screen, ignoring
+/// the version footer. A quote above the input box (even a draft) is output.
+fn clipped_trust(buf: &str, adapter: &ToolAdapter) -> Option<HumanPrompt> {
+    let spec = adapter.kind.clipped_trust()?;
+    let mut rows = buf.lines().map(str::trim);
+    let mut screen = rows.clone();
+    rows.find(|row| row.starts_with(spec.shortest) && spec.question.starts_with(*row))?;
+    for choice in spec.choices {
+        rows.find(|row| same_row(row, choice))?;
+    }
+    let markers = adapter.input.composed.markers;
+    if screen.any(|row| {
+        row.strip_prefix('│').is_some_and(|rail| {
+            markers
+                .iter()
+                .any(|marker| rail.trim_start().starts_with(*marker))
+        })
+    }) {
+        return None;
+    }
+    Some(HumanPrompt {
+        kind: super::DialogKind::FolderTrust,
+        warnings: Vec::new(),
+        question: spec.question.to_owned(),
+        keys: spec.choices.join(" / "),
+        trust: None,
+        dismiss: false,
+        differs: None,
+    })
+}
+
 pub(super) fn read(buf: &str, adapter: &ToolAdapter) -> Option<HumanPrompt> {
+    if let Some(prompt) = clipped_trust(buf, adapter) {
+        return Some(prompt);
+    }
     let spec = adapter
         .kind
         .autocompact_question()
@@ -20,7 +54,7 @@ pub(super) fn read(buf: &str, adapter: &ToolAdapter) -> Option<HumanPrompt> {
         .or(adapter.startup)?;
     let window = bottom_window(buf, spec.window)?;
     let (footer, above) = window.split_last()?;
-    if !same_footer(footer, spec.footer) {
+    if !same_row(footer, spec.footer) {
         return None;
     }
     let (warnings, trust, differs) = match spec.evidence {
@@ -86,12 +120,12 @@ pub(crate) fn needs_history(buf: &str, adapter: &ToolAdapter) -> bool {
             && buf
                 .lines()
                 .rfind(|row| !row.trim().is_empty())
-                .is_some_and(|row| same_footer(row, spec.footer))
+                .is_some_and(|row| same_row(row, spec.footer))
     })
 }
 
-fn same_footer(row: &str, footer: &str) -> bool {
-    row.split_whitespace().eq(footer.split_whitespace())
+fn same_row(row: &str, expected: &str) -> bool {
+    row.split_whitespace().eq(expected.split_whitespace())
 }
 
 fn dialog_rows(above: &[&str], anchors: &[&str], choices: Option<(char, &[&str])>) -> bool {
