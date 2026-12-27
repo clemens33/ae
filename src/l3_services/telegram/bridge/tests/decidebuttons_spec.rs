@@ -19,8 +19,8 @@ use crate::json::{self, Value};
 use crate::meta::Selector;
 use crate::telegram::desk::Machine;
 use crate::telegram::inbound::{
-    Accepted, Chat, Cycle, CycleFailure, Inbox, Knobs, Origin, Policy, Refusal, STATE_DIR, Submit,
-    Submitted,
+    Accepted, Chat, Cycle, CycleFailure, Inbox, Knobs, OFFSET_FILE, Origin, Policy, Refusal,
+    STATE_DIR, Submit, Submitted,
 };
 use crate::telegram::routing::{RunningSession, Seat, TARGET_FILE, Target, World};
 use crate::telegram::tests::{CHAT, Fake, Reply, with_unwritable_dir};
@@ -790,4 +790,71 @@ fn decidebuttons_an_orchestrator_that_takes_no_ask_sends_no_message() {
     phone.pair.clear();
     phone.board(&[LINE]);
     phone.quiet("no lead pair");
+}
+
+/// Telegram sends an update again when the guard could not book its ask, or when the bridge ended
+/// before it stored the offset. The typed answer comes first and shows what holds today, also when
+/// the orchestrator closes the decision in between. Wrong implementations caught: a command that
+/// takes its own ask for an earlier answer, a second look at the board that denies the ask, a
+/// second paste, and an ask that no guard watches.
+#[test]
+fn decidebuttons_an_update_that_comes_again_is_already_asked_like_a_typed_answer() {
+    for (sent, words) in [
+        ("D33 2", "D33 2"),
+        ("/send_d33_2_", "D33 2"),
+        ("/d33_explain_", "D33 explain?"),
+    ] {
+        for (blocked, closed) in [(true, false), (true, true), (false, false), (false, true)] {
+            let case = format!("{sent}, guard blocked: {blocked}, decision closed: {closed}");
+            let mut phone = Phone::new("twice");
+            phone.board(&[LINE]);
+            let mut text = sent.to_owned();
+            if sent.starts_with('/') {
+                text.push_str(&code_of(&phone.card()));
+            }
+            phone.update += 1;
+            let update = update(phone.update, OWNER, "private", &text, "");
+            let id = ask_id(phone.update);
+            let guard = phone.state().join("bridgeguard.json");
+            if blocked {
+                fs::create_dir(&guard).expect("a guard that takes no record");
+            }
+
+            let stored = phone.arm(&id);
+            let chat = SharedChat {
+                root: phone.root.clone(),
+                echoes: Echoes::default(),
+            };
+            let cycle = phone.poll(&update, &chat);
+            let body = tracked::take_test_body().expect("the first poll asks");
+            tracked::clear_test_hooks();
+            assert_eq!(words_of(&body), words, "{case}");
+            let marker = provenance::peer(tracked::CONSOLE_DISPLAY);
+            fs::write(stored, provenance::first_line(&marker, &body)).expect("the stored body");
+            assert_eq!(cycle.failure.is_some(), blocked, "{case}: {cycle:?}");
+            let receipt = if blocked {
+                Vec::new()
+            } else {
+                phone.went(words).said
+            };
+            assert_eq!(phone.said.take(), receipt, "{case}");
+
+            if blocked {
+                fs::remove_dir(&guard).expect("the guard takes records again");
+            } else {
+                fs::remove_file(phone.state().join(OFFSET_FILE)).expect("the offset");
+            }
+            if closed {
+                phone.board(&[]);
+            }
+            let again = format!("→ already asked lead in orchestrator ({id})");
+            assert_eq!(
+                phone.hears(phone.update, &update),
+                Heard::only(&again),
+                "{case}"
+            );
+            let watched = fs::read_to_string(&guard).expect("the guard");
+            assert!(watched.contains(&id), "{case}: {watched}");
+        }
+    }
 }
