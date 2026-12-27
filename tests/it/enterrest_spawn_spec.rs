@@ -117,8 +117,8 @@ fn assert_told_held(rig: &Rig, stderr: &str) {
         .split("preserved at ")
         .nth(1)
         .and_then(|rest| rest.split_whitespace().next())
-        .map(|path| path.trim_end_matches(['.', ';', ',', ')']))
         .unwrap_or_else(|| panic!("no body path: {stderr}"));
+    let path = path.trim_end_matches(['.', ';', ',', ')']);
     assert!(
         std::fs::read_to_string(path)
             .expect("the preserved body")
