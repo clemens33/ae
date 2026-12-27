@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.122] - 2026-12-27
+Release proof: hp whole receipt of 9be1ac4ab4cf964313645eafd96f743e5ead7768
+- Test that no phone message is lost without a word to the owner
+- Close five gaps in the acceptance cells for lost phone messages
+- Confirm Telegram notices before advancing past old text and unsupported media
+- Pin delegation and review evidence across launch contexts and byte budgets
+- Keep coupled work with one worker and require evidence for blocking findings
+- Pin Claude 5.6 seed profiles, init roles, catalog efforts and usage rates
+- Offer exact Opus and Sonnet 5.6 pins in new profiles and init roles
+- Refresh the models.dev catalog for 2026-12-27 and match Gemini output limits
+- Freeze the sound of phone messages: only a plain say is silent
+- Send plain seat reports silently on Telegram
+- Test that a Codex seat registers once and learns where its own record is
+- Tell a Codex seat to register once and where to search its own record after a compaction
+- Freeze the line of /quota that names the quota to use first
+- Freeze two more cells for the quota to use first
+- Name the accounts with expiring weekly quota first in the phone reply
+- Require memo list and memo show to answer as the reads they name
+- Accept memo list and memo show as aliases for bounded reads
+- Update the core prompt byte pin to the committed core.txt
+
 ## [v2026.12.121] - 2026-12-27
 Release proof: hp whole receipt of ef7c849e211c2d9b7d4b6bbe3431e229caba8afe
 - Test the board on the phone, line ages, short links and quiet receipts
