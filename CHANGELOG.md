@@ -2,6 +2,40 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.120] - 2026-12-27
+Release proof: hp whole receipt of 3d832c8ede990bda90465b096cd5dc41960e87e0
+- Pin the churn bound of the orchestrator overview (frozen acceptance, red)
+- Tell waiting churn after the bound, join a report to a continuation and keep the ordinary aging
+- Defer routine orchestrator overview changes for 30 minutes after delivery
+- Freeze the six-period deadline for the first done challenge
+- Ask a finished agent for its first proof after six idle periods
+- Wait for watchdog evidence before checking live test outcomes
+- Wait for provider notices before checking delivery counts
+- Pin the shared headroom wait in the macOS subset
+- Pin installed startup notices to one line per diagnostic
+- Escape inherited values and installation details in shared startup notices
+- Distinguish the installed program from its exit code in the HOME notice test
+- Pin the fastest of five short supervised gate steps below 900 ms
+- Notice cargo exit between the gate supervisor’s one-second process counts
+- Pin that ae never types into Grok's folder trust question
+- Require spawn refusals to name the Grok folder trust question
+- Leave Grok folder trust to the person at the pane
+- Prove the parity reaper must clear a sealed dead fixture and its registry entry
+- Repair sealed fixture directories on owner drop and dead-owner reap
+- Show that one lost call fails two Teams tests
+- Keep every scripted Teams gateway alive after an aborted accept
+- Repeat a cycle that lost its call in two Teams tests
+- Repeat only while a lost call has an outage open
+- Freeze the tests that keep purge advice out of end and reboot output
+- Remove unsafe purge advice from end and reboot messages
+- Clarify when End can purge conversation files
+- Freeze what ae doctor says about the Ghostty hyperlink entry
+- Report the Ghostty hyperlink entry and reattach step in ae doctor
+- Freeze the auto-compact counter in ae list
+- Show the live Claude Code auto-compact counter in ae list
+- Document the optional v4 roster and auto-compact display rules
+- Pin the counter cell of the version 4 roster in its public readers
+
 ## [v2026.12.119] - 2026-12-27
 Release proof: hp whole receipt of 1537e55b23ee6ebe78ac8cca99b515a81cc3d058; repeated 3 times after one failure: macOS ae l3_services::teams::worker::tests::inbound_spec::at2_recovered_pending_after_use_move_replays_recorded_incarnation_only
 - Freeze acceptance tests for done workers in the own-work words
