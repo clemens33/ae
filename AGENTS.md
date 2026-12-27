@@ -96,6 +96,9 @@ Other rules of the loop:
 - Port behaviour, not code. Drop features on the way rather than transliterating.
 - A bug report or its triage first collects the facts listed in
   [docs/troubleshooting.md §Filing a bug](docs/troubleshooting.md#filing-a-bug).
+- When the owner designates an instance coordination repository as a fallback channel, the
+  orchestrator checks its open issues every five minutes while a bridge issue is open and answers
+  there within the owner's authorization.
 
 ## Hard rules — never do these
 
