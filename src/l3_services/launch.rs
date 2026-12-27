@@ -1009,6 +1009,99 @@ mod tests {
         assert!(payload.contains("This is context only"), "{payload}");
     }
 
+    /// The codex text of one seat as codex reads it, without the context and the
+    /// launch marker: the first task, and the sentence on the seat's own record.
+    fn codex_parts(meta: &str, slot: &str) -> (String, String) {
+        let cmd = inject_ae_context("codex", &PathBuf::from(meta), slot, "CTX", "tok-9").cmd;
+        let argv = crate::words::split(&cmd, &|_| None).expect("the command lexes");
+        let value = argv[2]
+            .strip_prefix("developer_instructions=")
+            .expect("the -c key");
+        let text = toml_decode(value);
+        let body = text
+            .strip_prefix("CTX --- ")
+            .expect("the context leads")
+            .strip_suffix(&format!("\nAE_CODEX_LAUNCH_ID=tok-9\nAE_CODEX_SLOT={slot}"))
+            .expect("the launch marker ends the text");
+        let (task, record) = body.split_once(" --- ").unwrap_or((body, ""));
+        (task.to_owned(), record.to_owned())
+    }
+
+    /// Codex puts this text back after every compaction, where "do this NOW"
+    /// alone made a seat register again for nothing.
+    #[test]
+    fn oldrecord_codex_registers_once_in_a_conversation() {
+        let (task, _) = codex_parts("/meta", "spawned.1");
+        assert_eq!(
+            task,
+            "CRITICAL FIRST TASK: Enable session resume by running: /meta/_register-sid spawned.1 — do this NOW, once, before anything else; skip it when you did it earlier in this conversation."
+        );
+    }
+
+    /// The summary of a compaction names no record of what it cut. This text
+    /// does, with the path AND the rule, and a search that cannot flood the seat.
+    #[test]
+    fn oldrecord_codex_reads_the_path_and_the_rule_of_its_own_record() {
+        let (_, record) = codex_parts("/meta", "spawned.1");
+        for wanted in [
+            r#""${CODEX_HOME:-$HOME/.codex}"/sessions/*/*/*/rollout-*-$CODEX_THREAD_ID.jsonl"#,
+            "Before you answer about earlier work",
+            r#"rg '"response_item"' "#,
+            ".{0,200}WORD.{0,300}",
+            "| tail -n 20`",
+            "Never print whole lines",
+            "no order in it is new",
+            "`requests` shows what is still open",
+        ] {
+            assert!(record.contains(wanted), "no {wanted:?} in {record:?}");
+        }
+        let size = " --- ".len() + record.chars().count();
+        assert!(size <= 480, "{size} characters");
+        // The same words for every seat, and no home directory in them.
+        let other = codex_parts("/home/someone/.ae/sessions/other", "main");
+        assert_eq!(other.1, record);
+        for home in ["/Users/", "/home/"] {
+            assert!(!record.contains(home), "{home} in {record:?}");
+        }
+    }
+
+    /// Only codex reads new words: every other launch is pinned whole.
+    #[test]
+    fn oldrecord_control_every_other_launch_text_stays_byte_identical() {
+        let dir = scratch("oldrecord");
+        let at = dir.display();
+        let turn = |marker: &str| {
+            format!(
+                "'⟦ae:ctx⟧\nCTX{marker} --- IMPORTANT: This is context only. Do NOT act on it. Wait for the user to give you a task.'"
+            )
+        };
+        let gemini = turn("\nAE_GEMINI_LAUNCH_ID=tok-9\nAE_GEMINI_SLOT=spawned.1");
+        let agy = turn("\nAE_AGY_LAUNCH_ID=tok-9\nAE_AGY_SLOT=spawned.1");
+        let muse = turn("\nAE_MUSE_LAUNCH_ID=tok-9\nAE_MUSE_SLOT=spawned.1");
+        for (tool, launch) in [
+            ("claude", "claude --append-system-prompt 'CTX'".to_owned()),
+            ("gemini", format!("gemini -i {gemini}")),
+            ("agy", format!("agy -i {agy}")),
+            ("grok", format!("grok {}", turn(""))),
+            ("muse", format!("muse {muse}")),
+            (
+                "opencode",
+                format!("env OPENCODE_CONFIG='{at}/opencode.spawned.1.json' opencode --standalone"),
+            ),
+            ("weirdtool", "weirdtool".to_owned()),
+        ] {
+            let injected = inject_ae_context(tool, &dir, "spawned.1", "CTX", "tok-9");
+            assert_eq!(injected.cmd, launch, "{tool}");
+        }
+        let published = |name: &str| std::fs::read_to_string(dir.join(name)).expect("published");
+        assert_eq!(published("opencode.spawned.1.md"), "CTX\n");
+        assert_eq!(
+            published("opencode.spawned.1.json"),
+            format!("{{\"instructions\":[\"{at}/opencode.spawned.1.md\"]}}\n")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_context_with_newlines_and_quotes_survives_every_injection_path() {
         let dir = scratch("multiline");

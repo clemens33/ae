@@ -2090,6 +2090,24 @@ fn a_subcommand_resume_carries_no_positional_context_turn() {
     );
 }
 
+/// A running codex seat learns where its own record is at its next start: an
+/// exact resume hands the developer instructions over again.
+#[test]
+fn oldrecord_a_resumed_codex_seat_reads_where_its_own_record_is() {
+    let rig = Rig::new("oldrecord");
+    rig.seat("codex", "u-9");
+    rig.started();
+    rig.transcript("codex", "u-9");
+    let argv = rig.planned_argv();
+    assert!(carries(&argv, &["resume", "u-9"]), "{argv:?}");
+    let told = argv
+        .iter()
+        .filter_map(|word| word.strip_prefix("developer_instructions="))
+        .filter(|text| text.contains("rollout-*-$CODEX_THREAD_ID.jsonl"))
+        .count();
+    assert_eq!(told, 1, "{argv:?}");
+}
+
 #[test]
 fn a_probe_that_can_run_and_fails_still_falls_back() {
     // The other half of the rule: where a tool DOES leave evidence, a recorded
