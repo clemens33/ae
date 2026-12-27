@@ -2202,7 +2202,7 @@ fn core_prompt_bytes_are_unchanged() {
     let core = include_bytes!("../../src/l3_services/render/core.txt");
     assert_eq!(
         ae::install::sha256_hex(core),
-        "c7046608723fb32713bff6e4b460e660cbef0495f32783502c1eac8638df544a"
+        "e4b12aa1d258e56e97e182999651c3f665688199d6f650c3594ba24658cc8dd4"
     );
 }
 
