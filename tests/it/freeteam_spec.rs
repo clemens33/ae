@@ -183,12 +183,13 @@ const FREE: [&str; 6] = [
 ];
 
 /// The sentences that force an arrangement in `workspace.md` today.
-const FORCED_IN_WORKSPACE: [&str; 5] = [
+const FORCED_IN_WORKSPACE: [&str; 6] = [
     "**Spawn a worker by default**",
     "Use workers for CI, scoped mechanical edits",
     "Give independent slices fresh workers.",
     "Leads keep only the judgment",
     "Aim for 3 to 5 active drivers.",
+    "simple work never takes a judgment-tier profile",
 ];
 
 /// The review and state rules inside the Delegation section of `workspace.md`.
