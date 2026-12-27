@@ -192,6 +192,77 @@ fn the_short_form_and_the_link_are_one_helper() {
     );
 }
 
+/// `list` and `show <topic>` are words of the ONE memo helper, so the link and
+/// the short form answer both as the read they name. A topic that looks like
+/// help is still a topic: only a leading flag asks for help.
+#[test]
+fn memo_list_and_show_answer_alike_through_the_link_and_the_short_form() {
+    let root = scratch("memo-alias");
+    let demo = plant(&root, "demo");
+    let memo = link(&demo, "memo");
+    let filed = "t0\tlead\ttwo words\told\nt1\tlead\ttwo words\tnew\nt2\tlead\t--help\tflag\n";
+    fs::write(demo.join("memo.tsv"), filed).expect("a memo to read");
+
+    let mut seen = std::collections::BTreeSet::new();
+    let mut wrong = Vec::new();
+    for (alias, read) in [
+        (vec!["list"], vec!["read"]),
+        (
+            vec!["show", "two words"],
+            vec!["read", "--topic", "two words"],
+        ),
+        (vec!["show", ""], vec!["read", "--topic", ""]),
+        (vec!["show", "--help"], vec!["read", "--topic", "--help"]),
+    ] {
+        let expected = through_link(&root, &memo, &read);
+        assert_eq!((expected.0, expected.2.as_str()), (Some(0), ""), "{read:?}");
+        let short = [vec!["@demo", "memo"], alias.clone()].concat();
+        for (route, answer) in [
+            ("link", through_link(&root, &memo, &alias)),
+            ("short form", run(&root, &short)),
+        ] {
+            if answer != expected {
+                wrong.push(format!(
+                    "{alias:?} by the {route}: exit {:?}, {:?}",
+                    answer.0, answer.2
+                ));
+            }
+        }
+        assert!(
+            seen.insert(expected.1),
+            "CONTROL: {read:?} is no new answer"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(demo.join("memo.tsv")).expect("the memo"),
+        filed,
+        "a read changed the memo"
+    );
+    assert!(!demo.join("events.jsonl").exists(), "a read was announced");
+    assert!(wrong.is_empty(), "not the read's answer: {wrong:#?}");
+}
+
+/// The help and the usage error both name the two words, so a caller who
+/// guessed another one finds them. Only the words are pinned, `show` with an
+/// operand; the "shows" of the prose is not the verb.
+#[test]
+fn memo_help_and_usage_error_both_name_list_and_show() {
+    let root = scratch("memo-words");
+    let memo = link(&plant(&root, "demo"), "memo");
+    let (helped, help, _) = through_link(&root, &memo, &["--help"]);
+    let (refused, _, usage) = through_link(&root, &memo, &["nosuch"]);
+    assert_eq!((helped, refused), (Some(0), Some(2)), "{help}{usage}");
+
+    let mut wrong = Vec::new();
+    for (place, text) in [("help", help), ("usage error", usage)] {
+        let mut words = text.split(|c: char| !c.is_alphanumeric());
+        if !words.any(|word| word == "list") || !text.contains("show <") {
+            wrong.push(format!("{place}: {text}"));
+        }
+    }
+    assert!(wrong.is_empty(), "`list` or `show <…>` missing: {wrong:#?}");
+}
+
 #[test]
 fn the_short_form_shares_the_one_translation_table() {
     let root = scratch("aliases");

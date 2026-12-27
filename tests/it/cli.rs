@@ -2148,6 +2148,114 @@ fn memo_read_and_tail_render_the_frozen_shape_and_report_an_unreadable_file() {
         .expect("mode 644");
 }
 
+/// `list` is `read` and `show <topic>` is `read --topic <topic>`: the read's own
+/// answer with its bounds, hint and operand rules, and nothing written. Every
+/// other shape of the two words stays the usage.
+#[test]
+fn memo_list_and_show_answer_as_the_reads_they_name_and_refuse_every_other_shape() {
+    use ae::memo::{OVERVIEW_TEXT_CHARS, OVERVIEW_TOPICS, TOPIC_RECORDS};
+    let root = scratch("memo-alias");
+    let run = |dir: &std::path::Path, tail: &[&str]| {
+        let out = ae()
+            .env_remove("TMUX_PANE")
+            .arg(ae::cli::MEMO)
+            .arg(dir)
+            .args(tail)
+            .output()
+            .expect("the ae binary should run");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+
+    // One session with no memo at all, and one past every bound of the two
+    // reads: two topics, two `p2` records and one character too many.
+    let empty = root.join("sessions").join("a1");
+    let full = root.join("sessions").join("a2");
+    for dir in [&empty, &full] {
+        std::fs::create_dir_all(dir).expect("a session dir");
+    }
+    let filed = |topic: &str, text: &str| format!("2026-01-01T00:00:00Z\tlead\t{topic}\t{text}\n");
+    let long = "y".repeat(OVERVIEW_TEXT_CHARS + 1);
+    let mut records: Vec<String> = (0..OVERVIEW_TOPICS - 2)
+        .map(|n| filed(&format!("filler{n}"), "filler"))
+        .collect();
+    records.extend((0..=TOPIC_RECORDS).map(|n| filed("p2", &format!("note {n}"))));
+    records.push(filed("p2", &long));
+    records.extend(["two words", "--all", "--topic"].map(|topic| filed(topic, "one record")));
+    std::fs::write(full.join("memo.tsv"), records.concat()).expect("a memo file");
+    let before = byte_tree(&root);
+
+    // CONTROL: the three reads give three different answers here, so an alias
+    // of the wrong one cannot pass: (records shown, a hint, the long text whole).
+    let shape = |tail: &[&str]| {
+        let (_, stdout, _) = run(&full, tail);
+        (
+            stdout.matches(" — lead").count(),
+            stdout.contains("(memo read"),
+            stdout.contains(&long),
+        )
+    };
+    assert_eq!(shape(&["read"]), (OVERVIEW_TOPICS, true, false));
+    assert_eq!(
+        shape(&["read", "--topic", "p2"]),
+        (TOPIC_RECORDS, true, true)
+    );
+    assert_eq!(
+        shape(&["read", "--topic", ""]),
+        (records.len(), false, true)
+    );
+
+    // CONTROL, before and after: any other shape is the refusal `read x` gets.
+    let usage = run(&full, &["read", "x"]);
+    assert_eq!((usage.0, usage.1.as_str()), (Some(2), ""), "{usage:?}");
+    for tail in [
+        vec!["p2"],
+        vec!["list", "p2"],
+        vec!["list", ""],
+        vec!["list", "--all"],
+        vec!["list", "--topic", "p2"],
+        vec!["show"],
+        vec!["show", "two", "words"],
+        vec!["show", "p2", ""],
+        vec!["show", "--topic", "p2"],
+        vec!["show", "--all", "p2"],
+        vec!["show", "p2", "--all"],
+    ] {
+        assert_eq!(run(&full, &tail), usage, "{tail:?}");
+    }
+
+    // Every row is judged, so one run names each alias that is not its read.
+    // The topic is ONE operand whatever it looks like: spaces, nothing, a flag.
+    let mut wrong = Vec::new();
+    let mut judge = |dir: &std::path::Path, alias: &[&str], read: &[&str]| {
+        let expected = run(dir, read);
+        assert_eq!((expected.0, expected.2.as_str()), (Some(0), ""), "{read:?}");
+        let answer = run(dir, alias);
+        if answer != expected {
+            wrong.push(format!("{alias:?}: exit {:?}, {:?}", answer.0, answer.2));
+        }
+    };
+    judge(&empty, &["list"], &["read"]);
+    judge(&full, &["list"], &["read"]);
+    judge(&full, &["list"], &[]);
+    for topic in [
+        "p2",
+        "two words",
+        "two\twords",
+        "",
+        "--all",
+        "--topic",
+        "nosuch",
+    ] {
+        judge(&full, &["show", topic], &["read", "--topic", topic]);
+    }
+    assert_eq!(byte_tree(&root), before, "a read or a refusal wrote");
+    assert!(wrong.is_empty(), "not the read's answer: {wrong:#?}");
+}
+
 #[test]
 fn a_fifo_in_a_containers_place_is_the_frozen_empty_answer_and_not_a_hang() {
     // Every container read is gated on the path being a regular file: a FIFO —
