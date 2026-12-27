@@ -134,6 +134,7 @@ mod entry;
 mod entry_app_spec;
 mod entry_first_use_spec;
 mod entry_name_app_spec;
+mod features_spec;
 mod fixtures;
 mod fleet_read_spec;
 mod fleetstore_fifo_spec;
