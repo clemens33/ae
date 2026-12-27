@@ -9560,17 +9560,20 @@ fn stopped_local(tag: &str) -> Rig {
 }
 
 fn assert_folder_refusal(rig: &Rig, detail: &str) {
-    let before = rig.meta("parked");
+    let meta = rig.dir("parked").join("meta");
+    let before = std::fs::read(&meta).expect("the original record");
     let journal = rig.dir("parked").join("events.jsonl");
     let events = std::fs::read(&journal).expect("the original journal");
     let (code, out, err) = rig.launch(&["parked"]);
     assert_eq!(code, Some(1), "{out} {err}");
     assert!(
-        err.contains("parked") && err.contains(detail) && err.contains("ae end parked"),
+        err.contains("parked")
+            && err.contains(detail)
+            && err.contains("ae end parked --keep-history"),
         "{err}"
     );
     assert!(!rig.sessions().iter().any(|name| name == "parked"));
-    assert_eq!(rig.meta("parked"), before);
+    assert_eq!(std::fs::read(meta).expect("the retained record"), before);
     assert_eq!(
         std::fs::read(&journal).expect("the retained journal"),
         events
@@ -9623,17 +9626,34 @@ fn foldergone_no_record() {
     if skip() {
         return;
     }
-    for replacement in ["", "work_dir=\n"] {
+    for replacement in [
+        b"".as_slice(),
+        b"work_dir=\n",
+        b"work_dir=/\xff\n",
+        b"work_dir=/\nwork_dir=/\n",
+    ] {
         let rig = stopped_local("damaged");
         let before = rig.meta("parked");
-        let damaged = before.replace(
-            &format!("work_dir={}\n", rig.scratch.join("project").display()),
-            replacement,
-        );
-        assert_ne!(before, damaged);
+        let row = format!("work_dir={}\n", rig.scratch.join("project").display());
+        let (head, tail) = before.split_once(&row).expect("a recorded folder");
+        let damaged = [head.as_bytes(), replacement, tail.as_bytes()].concat();
         std::fs::write(rig.dir("parked").join("meta"), damaged).expect("damage the record");
         assert_folder_refusal(&rig, "records no folder");
     }
+}
+
+#[test]
+fn foldergone_relative_record() {
+    if skip() {
+        return;
+    }
+    let rig = stopped_local("relative");
+    let row = format!("work_dir={}\n", rig.scratch.join("project").display());
+    let before = rig.meta("parked");
+    let damaged = before.replace(&row, "work_dir=.\n");
+    assert_ne!(before, damaged);
+    std::fs::write(rig.dir("parked").join("meta"), damaged).expect("a caller-relative folder");
+    assert_folder_refusal(&rig, "relative");
 }
 
 #[test]
@@ -9654,6 +9674,18 @@ fn foldergone_present_and_linked() {
         let expected = format!("work_dir={}", folder.display());
         assert!(rig.meta("parked").lines().any(|line| line == expected));
         rig.wait_for_pane_command("parked", "main", "sleep");
+        let (ok, cwd) = rig.tmux(&[
+            "display-message",
+            "-p",
+            "-t",
+            "=parked:0.0",
+            "#{pane_current_path}",
+        ]);
+        assert!(ok, "{cwd}");
+        assert_eq!(
+            std::fs::canonicalize(cwd.trim()).expect("agent cwd"),
+            std::fs::canonicalize(&folder).expect("recorded folder")
+        );
         stop(&rig, "parked");
     }
 }
