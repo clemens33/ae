@@ -1025,11 +1025,26 @@ fn ten_real_periods_characterize_automatic_nudges_before_silence() {
     // the zero-turn assertion after this characterization has been recorded.
 }
 
+/// [`raw_frame`] of a finished turn with the model row Claude draws under its
+/// box. Without that row the frame reads unknown, and the reminder of an unknown
+/// frame never names own work.
+fn idle_frame() -> String {
+    let frame = raw_frame(DONE);
+    let mode = frame.lines().last().expect("mode row");
+    frame.replace(mode, &format!("🧠 fake-model ~/x\n{mode}"))
+}
+
 /// The spawner of the own-work nudge cells is the rig's scout, and the session's
 /// main seat is its worker: the scout's fake harness is the one the daemon reads
 /// as idle. The worker was spawned four hours ago and is done since three.
 fn spawner_of_a_done_worker(tag: &str) -> SeatRig {
-    let seat = SeatRig::new(tag, "claude", &raw_frame(DONE));
+    let frame = idle_frame();
+    assert_eq!(
+        ae::harness_state::classify(&visible(&frame), ae::tool::ToolKind::Claude),
+        ae::harness_state::HarnessState::Idle,
+        "only a frame read as idle earns the nudge that names own work"
+    );
+    let seat = SeatRig::new(tag, "claude", &frame);
     seat.start_lead();
     let meta = seat.rig.dir.join("meta");
     // Zero confirmations: no done challenge to the worker shares the cycles.
