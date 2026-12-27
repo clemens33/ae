@@ -408,7 +408,12 @@ fn describe_sticky(sticky: &Sticky) -> String {
 
 /// Plain text with no reply: the selected session, REVALIDATED every time, and with nothing
 /// selected the orchestrator seat.
-fn sticky_route(text: &str, sessions: &[RunningSession], sticky: &Sticky, seat: &Seat) -> Route {
+pub(super) fn sticky_route(
+    text: &str,
+    sessions: &[RunningSession],
+    sticky: &Sticky,
+    seat: &Seat,
+) -> Route {
     match sticky {
         Sticky::Set { session, agent } => {
             let seat = Some(agent.as_str()).filter(|agent| *agent != ANY_SEAT);

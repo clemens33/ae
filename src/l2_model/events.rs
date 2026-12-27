@@ -115,6 +115,8 @@ pub struct Event {
     /// [`KNOWN_KEYS`]: a missing, repeated, non-string or other value reads as
     /// `None` and never costs the record. A label only: no authority reads it.
     pub origin: Option<String>,
+    /// Presence alone withholds owner authority, even for damaged or repeated marks.
+    pub forwarded: bool,
     /// The key of the fleet overview a delivery carried ([`overview_hash`]).
     /// LENIENT like `wait_on`, so outside [`KNOWN_KEYS`]: a missing, repeated,
     /// non-string or ungrammatical one reads as `None` and never costs the
@@ -750,6 +752,7 @@ impl Event {
             body_file: optional(value, "body_file")?,
             wait_on: None,
             birth: None,
+            forwarded: value.get("forwarded").is_some(),
             origin: None,
             overview: None,
             login_source: None,

@@ -4,6 +4,9 @@
 
 The commands are in [`ae teams`](commands.md#ae-teams).
 
+ae refuses messages with attachments. We have not verified whether the gateway preserves the attachment of a forward.
+If the gateway delivers only the text, ae can record it as your words. Teams asks carry no forward mark.
+
 ## The recorded source
 
 `ae teams start` records the config and the home it ran from in `<ae-home>/teams/source`:

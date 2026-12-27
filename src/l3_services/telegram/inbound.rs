@@ -172,6 +172,8 @@ pub struct Message {
     /// Whether it was forwarded or sent through a bot: not the sender's own
     /// words, typed here.
     pub relayed: bool,
+    /// The sender cannot claim these words as their own.
+    pub foreign: bool,
 }
 
 /// The members that mark a message as forwarded or sent through a bot.
@@ -194,24 +196,49 @@ impl Update {
         };
         Some(Self {
             id,
-            message: value.get("message").and_then(Message::parse),
+            message: member(value, "message").and_then(Message::parse),
         })
     }
+}
+
+// Missing or null means absent. A repeated key proves neither absence nor a value.
+fn member<'a>(object: &'a Value, key: &str) -> Option<&'a Value> {
+    let Value::Obj(fields) = object else {
+        return None;
+    };
+    let mut hits = fields.iter().filter(|(name, _)| name == key);
+    let first = hits.next().map_or(&Value::Null, |(_, value)| value);
+    hits.next().is_none().then_some(first)
+}
+
+fn own_forward(message: &Value, id: &str) -> Option<bool> {
+    let origin = member(message, "forward_origin")?;
+    let sender = member(origin, "sender_user")?;
+    let old = member(message, "forward_from")?;
+    Some(
+        member(origin, "type")?.as_str() == Some("user")
+            && number_text(member(sender, "id")?)? == id
+            && (old == &Value::Null || number_text(member(old, "id")?)? == id)
+            && member(message, "forward_from_chat")? == &Value::Null
+            && member(message, "via_bot")? == &Value::Null
+            && matches!(
+                member(message, "forward_date")?,
+                Value::Null | Value::Num(_)
+            ),
+    )
 }
 
 impl Message {
     /// Read the `message` object.
     fn parse(value: &Value) -> Option<Self> {
-        if !matches!(value, Value::Obj(_)) {
-            return None;
-        }
+        let from_id = number_text(member(member(value, "from")?, "id")?).unwrap_or_default();
+        let relayed = RELAY_MARKS
+            .iter()
+            .any(|key| member(value, key) != Some(&Value::Null));
         let chat = value.get("chat");
         Some(Self {
-            from_id: value
-                .get("from")
-                .and_then(|from| from.get("id"))
-                .and_then(number_text)
-                .unwrap_or_default(),
+            foreign: relayed && own_forward(value, &from_id) != Some(true),
+            from_id,
             chat_id: chat
                 .and_then(|chat| chat.get("id"))
                 .and_then(number_text)
@@ -226,11 +253,7 @@ impl Message {
                 Some(Value::Num(date)) => *date,
                 _ => 0,
             },
-            relayed: RELAY_MARKS.iter().any(|mark| {
-                value
-                    .get(mark)
-                    .is_some_and(|marked| !matches!(marked, Value::Null))
-            }),
+            relayed,
         })
     }
 }
@@ -331,6 +354,11 @@ impl Origin {
 pub trait Submit {
     /// Submit `text` to `target`'s chat as the ask `origin` mints.
     fn submit(&self, target: &Target, text: &str, origin: &Origin) -> Submitted;
+
+    /// Only a chat that preserves the forward mark can accept these words.
+    fn submit_forwarded(&self, _: &Target, _: &str, _: &Origin) -> Submitted {
+        Submitted::No(Refusal::Hard, "cannot mark forwarded text".to_owned())
+    }
 }
 
 /// What one submission produced.
@@ -470,6 +498,7 @@ struct Order {
     origin: Origin,
     /// Whether it was forwarded or sent through a bot.
     relayed: bool,
+    foreign: bool,
 }
 
 impl Order {
@@ -482,6 +511,7 @@ impl Order {
                 from_id: message.from_id.clone(),
             },
             relayed: message.relayed,
+            foreign: message.foreign,
         }
     }
 }
@@ -749,16 +779,15 @@ impl Inbox {
         let sessions = world.running();
         let sticky = routing::read_sticky(&self.sticky_path());
         let holder = world.seat();
-        let route = routing::decide(
-            Inbound {
+        let route = if message.foreign && !routing::is_restart(&message.text) {
+            routing::sticky_route(&message.text, &sessions, &sticky, &holder)
+        } else {
+            let input = Inbound {
                 text: &message.text,
                 reply_to: message.reply_to.as_deref(),
-            },
-            &sessions,
-            &sticky,
-            &holder,
-            now,
-        );
+            };
+            routing::decide(input, &sessions, &sticky, &holder, now)
+        };
         let order = Order::of(update.id, message);
         self.execute(route, order, &holder, send, chat, now)
     }
@@ -853,7 +882,7 @@ impl Inbox {
             }
             Route::Chat { target, text, .. } => {
                 let role = matches!(holder, routing::Seat::Held { dir, .. } if *dir == target.dir);
-                self.ask(target, text, &order.origin, role, (send, chat), now)
+                self.ask(target, text, &order, role, (send, chat), now)
             }
         }
     }
@@ -863,14 +892,18 @@ impl Inbox {
         &self,
         target: Target,
         text: String,
-        origin: &Origin,
+        order: &Order,
         role: bool,
         (send, chat): (&dyn Submit, &dyn Chat),
         now: i64,
     ) -> Handled {
         let session = target.session.clone();
         let seat = target.seat.clone().unwrap_or_default();
-        let submitted = send.submit(&target, &text, origin);
+        let submitted = if order.foreign {
+            send.submit_forwarded(&target, &text, &order.origin)
+        } else {
+            send.submit(&target, &text, &order.origin)
+        };
         if let Submitted::Sent { id, seat: to, .. }
         | Submitted::Unconfirmed { id, seat: to }
         | Submitted::Replayed { id, seat: to } = &submitted
@@ -1249,6 +1282,7 @@ mod tests {
             reply_to: None,
             date: NOW,
             relayed: false,
+            foreign: false,
         }
     }
 

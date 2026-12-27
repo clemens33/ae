@@ -148,6 +148,16 @@ pub struct SharedChat {
 
 impl Submit for SharedChat {
     fn submit(&self, target: &Target, text: &str, origin: &Origin) -> Submitted {
+        self.carry(target, text, origin, false)
+    }
+
+    fn submit_forwarded(&self, target: &Target, text: &str, origin: &Origin) -> Submitted {
+        self.carry(target, text, origin, true)
+    }
+}
+
+impl SharedChat {
+    fn carry(&self, target: &Target, text: &str, origin: &Origin, forwarded: bool) -> Submitted {
         // Remembered BEFORE the ask can reach the journal, so no pass of the
         // pump sees it first.
         super::remember_ask(&self.echoes, &target.session_id, origin.request_id());
@@ -157,6 +167,7 @@ impl Submit for SharedChat {
             session_id: &target.session_id,
             pair: &target.pair,
             seat: target.seat.as_deref(),
+            forwarded,
             body: text.to_owned(),
             minted: origin.minted(),
         };

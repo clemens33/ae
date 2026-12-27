@@ -116,7 +116,8 @@ opening records the orchestrator's session id in `relay_origin` and the
 source of the first section in `relay_mode`.
 
 - `--owner-input <ask-id>` copies the owner's ask from the orchestrator's
-  own chat ledger. ae records the mode as `bound` and the id in `owner_input`.
+  own chat ledger. ae refuses a marked Telegram forward or bot message.
+  ae records the mode as `bound` and the id in `owner_input`.
 - `--quote <words>` carries the owner's words directly, including words typed in a pane.
   Add `--said <time>` to record a UTC time. ae records the mode as `attested`.
 - `--interim-ruling` carries the orchestrator's own decision. ae records the mode as `interim`.
@@ -146,7 +147,7 @@ records alone and without locking or writing. It reports `owner ingress`
 whose words and time match the original ask in the dispatcher's ledger.
 It prints the origin, holding session, time, target and words. The origin is
 `web:local` when the original ask carries that label and `console:local` otherwise.
-For a quote, an interim ruling, an imported ask or a record that fails a check,
+For a quote, a marked forward or bot message, an interim ruling, an imported ask or a record that fails a check,
 it prints `not owner ingress` and a reason (exit 1).
 
 The lookup describes the record. Act once on a clear owner instruction,

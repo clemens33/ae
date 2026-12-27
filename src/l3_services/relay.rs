@@ -830,6 +830,14 @@ fn source_ask_classed(
             format!("{id} is not exactly one ask opening in this session"),
         ));
     };
+    if ask.forwarded {
+        return Err(Reason::new(
+            ReasonClass::Other,
+            format!(
+                "{id} was forwarded or sent through a bot, not the owner's own words. The owner must write the order."
+            ),
+        ));
+    }
     let pane = ask.target_session_uuid.as_deref().filter(|s| !s.is_empty());
     let human = ask.actor == tracked::CONSOLE_SINK
         && ask.relay_origin.is_none()
@@ -975,7 +983,7 @@ pub(crate) fn logical_lines(text: &str) -> Vec<(&str, &str)> {
 /// `text` as quoted lines: ae prefixes every logical line with `> `, and keeps
 /// its separator as it was, so nothing the words say can read as a header and
 /// the words come back exactly from the quoted section.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     for (line, separator) in logical_lines(text) {
         out.push_str("> ");

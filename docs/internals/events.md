@@ -164,6 +164,11 @@ label and never costs the record. No authority check reads it; only
 `requests --verify` prints it as its `origin:` line. An older core steps over
 it as unknown data.
 
+`forwarded` on an ask opening means the text cannot authorize an owner action.
+The Telegram bridge writes `"forwarded":"telegram"` for another person's words and for text sent through a bot.
+Any occurrence counts, even a repeated key or a damaged value. The ask still needs an answer.
+Older writers omit the key. Authority checks read the opening, so typing the warning line has no effect on them.
+
 `overview` is the key of the fleet overview a watchdog `sweep-nudge` or
 `auto-reseat-notice` row carried: `<semantic hash>:<occurrence>`. It is LENIENT
 and outside the policed key set like `origin`. The watchdog alone reads it, to

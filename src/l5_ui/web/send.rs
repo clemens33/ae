@@ -1228,6 +1228,7 @@ impl Sending {
             failed: Some(failed),
             seat: None,
             role: Some(role.pin()),
+            forwarded: false,
             origin: Some(tracked::WEB_ORIGIN),
             before: Some(before),
         };

@@ -477,6 +477,7 @@ pub(crate) struct External<'a> {
     pub(crate) pair: &'a [String],
     pub(crate) seat: Option<&'a str>,
     pub(crate) body: String,
+    pub(crate) forwarded: bool,
     pub(crate) minted: (time::Timestamp, u64),
 }
 
@@ -579,8 +580,13 @@ pub(crate) fn submit_external_with(
     let Some(main) = ask.pair.first() else {
         return Err("the session has no lead pair".to_owned());
     };
+    let text = if ask.forwarded {
+        crate::relay::quoted(&ask.body)
+    } else {
+        ask.body
+    };
     let (seat, body, note) = match ask.seat {
-        Some(seat) if ask.pair.iter().any(|name| name == seat) => (seat.to_owned(), ask.body, None),
+        Some(seat) if ask.pair.iter().any(|name| name == seat) => (seat.to_owned(), text, None),
         Some(seat) => return Err(format!("{seat} is not a lead-pair seat of {}", ask.session)),
         None => {
             let events = super::snapshot_in(&mut console.held.borrow_mut(), ask.dir)?;
@@ -600,13 +606,17 @@ pub(crate) fn submit_external_with(
                 route.seat
             };
             let body = match route.prefix {
-                Some(prefix) => format!("{prefix}\n{}", ask.body),
-                None => ask.body,
+                Some(prefix) => format!("{prefix}\n{text}"),
+                None => text,
             };
             (seat, body, route.note)
         }
     };
-    let ask_carry = Carry::minted(&console, &seat, body, ask.minted);
+    let mut ask_carry = Carry::minted(&console, &seat, body, ask.minted);
+    if ask.forwarded {
+        ask_carry.forwarded = true;
+        ask_carry.body = format!("{}\n{}", tracked::FORWARDED, ask_carry.body);
+    }
     let id = ask_carry.id().to_owned();
     let owns = || {
         let now = pair_of(console.seats()?)?;
@@ -654,6 +664,7 @@ pub(crate) struct Carry {
     entropy: u64,
     /// The relay this ask carries, recorded on the opening.
     relay: Option<tracked::RelayStamp>,
+    forwarded: bool,
     redirect: Option<RoleRoute>,
 }
 
@@ -685,6 +696,7 @@ impl Carry {
             now,
             entropy,
             relay: None,
+            forwarded: false,
             redirect: None,
         }
     }
@@ -750,6 +762,7 @@ impl Carry {
             seat: None,
             role: self.redirect.as_ref().map(RoleRoute::pin),
             origin: None,
+            forwarded: self.forwarded,
             before: Some(&mut before),
         };
         let carried = tracked::Carried {
@@ -864,6 +877,7 @@ impl Carry {
             seat: None,
             role: self.redirect.as_ref().map(RoleRoute::pin),
             origin: None,
+            forwarded: self.forwarded,
             before: None,
         };
         let run = tracked::run_with(
@@ -2782,6 +2796,35 @@ mod tests {
     }
 
     #[test]
+    fn a_forward_keeps_its_mark_above_the_route_and_quote() {
+        let rig = nav_external_rig("external-forward");
+        let dir = rig.0.join("s");
+        let pair = vec!["lead".to_owned(), "colead".to_owned()];
+        let ask = super::External {
+            dir: &dir,
+            session: "s",
+            session_id: ID,
+            pair: &pair,
+            seat: None,
+            forwarded: true,
+            body: "phone question".to_owned(),
+            minted: (crate::time::Timestamp::from_epoch(1_792_141_200), 77),
+        };
+        let standing = || super::Standing {
+            takes: vec![crate::app::route::Take::Yes, crate::app::route::Take::Yes],
+            quota: vec![Some(86.0), Some(60.0)],
+        };
+        super::submit_external_with(ask, standing, |carry| {
+            assert_eq!(
+                carry.body(),
+                "Forwarded or sent through a bot, not the owner's own words:\n(routed to you: lead quota 86%)\n> phone question"
+            );
+            String::new()
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn nav_production_external_submit_uses_normal_colead_route_and_replays_recorded_update() {
         let rig = nav_external_rig("nav-external-co-route");
         let dir = rig.0.join("s");
@@ -2795,6 +2838,7 @@ mod tests {
             session_id: ID,
             pair: &pair,
             seat: None,
+            forwarded: false,
             body: "phone question".to_owned(),
             minted: (crate::time::Timestamp::from_epoch(1_792_141_200), 77),
         };
@@ -2853,6 +2897,7 @@ mod tests {
                     session_id,
                     pair,
                     seat: None,
+                    forwarded: false,
                     body: "must not paste".to_owned(),
                     minted: (crate::time::Timestamp::from_epoch(1_792_141_200), 78),
                 },

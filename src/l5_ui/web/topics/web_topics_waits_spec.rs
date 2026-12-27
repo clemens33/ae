@@ -210,6 +210,7 @@ impl Ledger {
                 session_id: UUID,
                 pair: &pair,
                 seat: Some("lead"),
+                forwarded: false,
                 body: body.to_owned(),
                 minted: (now, entropy),
             },

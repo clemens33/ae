@@ -196,6 +196,9 @@ pub fn is_human_sink(target: &str) -> bool {
 /// it and nothing but a `reply` is addressed to it.
 pub const CONSOLE_SINK: &str = "console:local";
 
+/// First body line for an ask that carries someone else's words.
+pub(crate) const FORWARDED: &str = "Forwarded or sent through a bot, not the owner's own words:";
+
 /// The label an `ae web` owner line records on its opening as `origin`. It is
 /// never an actor: the opening's actor stays [`CONSOLE_SINK`], no authority
 /// check reads the label, and only `requests --verify` prints it.
@@ -4057,6 +4060,7 @@ pub(crate) struct Extra<'a> {
     pub(crate) role: Option<RolePin<'a>>,
     /// The ingress label the opening records as `origin` ([`WEB_ORIGIN`]).
     pub(crate) origin: Option<&'static str>,
+    pub(crate) forwarded: bool,
     /// Set to what the carry wrote when it returned before any delivery
     /// began: a usage, a refusal of the words or of the route, or a queued
     /// seat the route no longer names. Left `None` otherwise.
@@ -4598,7 +4602,10 @@ fn run_pinned(
         caller: caller_session,
         target: &resolved.session,
     });
-    let relay_keys = opening_keys(extra.relay, extra.origin);
+    let mut relay_keys = opening_keys(extra.relay, extra.origin);
+    if extra.forwarded {
+        relay_keys.push(("forwarded", "telegram"));
+    }
     let code = record_tracked_delivery_with_launches(
         dir,
         &fields,
