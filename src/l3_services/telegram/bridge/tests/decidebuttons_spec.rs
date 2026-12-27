@@ -67,7 +67,7 @@ impl Heard {
 /// The orchestrator, a second session and the phone of the owner.
 struct Phone {
     root: PathBuf,
-    /// Telegram as the outbound pass meets it.
+    /// Telegram as the outbound pass meets it, in the chat of the bridge.
     api: Api,
     fake: Fake,
     machine: RefCell<Machine>,
@@ -161,11 +161,17 @@ impl Phone {
         self.machine = RefCell::new(Machine::new(self.state()));
     }
 
-    /// Every decision message that was sent, oldest first. Telegram finds the commands in plain
-    /// text, so such a message names no parse mode.
-    fn cards(&self) -> Vec<String> {
+    /// One pass of the board two seconds later, and the decision messages it sent, each to the
+    /// chat of the bridge. Telegram finds the commands in plain text, so such a message names no
+    /// parse mode.
+    fn pass(&mut self) -> Vec<String> {
+        let before = self.fake.requests().len();
+        self.clock += 2;
+        let mut machine = self.machine.borrow_mut();
+        let mut err = Vec::new();
+        board_pass_with(&self.api, &*self, None, &mut machine, self.clock, &mut err);
         let mut cards = Vec::new();
-        for seen in self.fake.requests() {
+        for seen in self.fake.requests().split_off(before) {
             if !seen.path.ends_with("/sendMessage") {
                 continue;
             }
@@ -173,6 +179,8 @@ impl Phone {
             let text = body.get_str("text").expect("a message has a text");
             let first = text.lines().next().unwrap_or_default();
             if first.contains(" Decision D") {
+                let chat = body.get("chat_id").map(Value::render);
+                assert_eq!(chat.as_deref(), Some(self.api.chat()), "{}", seen.body);
                 assert!(body.get("parse_mode").is_none(), "{}", seen.body);
                 cards.push(text.to_owned());
             }
@@ -180,16 +188,9 @@ impl Phone {
         cards
     }
 
-    /// The decision messages of the next twenty passes of the board, two seconds apart.
+    /// The decision messages of the next 70 seconds, longer than the longest wait for a new try.
     fn passes(&mut self) -> Vec<String> {
-        let before = self.cards().len();
-        for _ in 0..20 {
-            self.clock += 2;
-            let mut machine = self.machine.borrow_mut();
-            let mut err = Vec::new();
-            board_pass_with(&self.api, &*self, None, &mut machine, self.clock, &mut err);
-        }
-        self.cards().split_off(before)
+        (0..35).flat_map(|_| self.pass()).collect()
     }
 
     /// The one decision message that is due.
@@ -299,6 +300,21 @@ impl Phone {
         self.hears(self.update, &update)
     }
 
+    /// The owner selects the second session with `/use`.
+    fn select_second(&self) {
+        let selected = format!("{}\t*\n", SECOND.0);
+        fs::write(self.state().join(TARGET_FILE), selected).expect("the selection");
+    }
+
+    /// What the last message did if it went to the main seat of the orchestrator as `words`.
+    fn went(&self, words: &str) -> Heard {
+        let id = ask_id(self.update);
+        Heard {
+            asked: Some(words.to_owned()),
+            said: vec![format!("→ asked lead in {} ({id})", self.holder().0)],
+        }
+    }
+
     /// The owner sends `text`: a tap on a command does the same.
     fn sends(&mut self, text: &str) -> Heard {
         self.message(OWNER, "private", text, "")
@@ -405,9 +421,8 @@ fn decidebuttons_a_decision_is_one_message_with_a_command_for_each_answer() {
          | https://example.test/plan?a=1&b=2 | /srv/notes/plan.html",
     ]);
     let card = phone.card();
-    let code = code_of(&card);
-    let hex = |found: char| found.is_ascii_digit() || ('a'..='f').contains(&found);
-    assert!(code.len() == 10 && code.chars().all(hex), "{code}");
+    // `shasum -a 256` of the item's line in the board record, without its line end.
+    let code = "03bdf426c0";
     let want = [
         "[orchestrator] lead Decision D33".to_owned(),
         "Deploy <b>fix</b> & go?".to_owned(),
@@ -432,8 +447,9 @@ fn decidebuttons_a_decision_is_one_message_with_a_command_for_each_answer() {
         r#","reply_to_message":{{"message_id":42,"text":{}}}"#,
         Value::str(&card).render()
     );
+    phone.select_second();
     let heard = phone.message(OWNER, "private", "D7 the short one", &swipe);
-    assert_eq!(heard.asked.as_deref(), Some("D7 the short one"));
+    assert_eq!(heard, phone.went("D7 the short one"));
 }
 
 /// Behaviours 2 and 3. Wrong implementations caught: a first tap that answers, an answer in other
@@ -443,20 +459,17 @@ fn decidebuttons_a_decision_is_one_message_with_a_command_for_each_answer() {
 fn decidebuttons_only_the_second_command_answers_and_it_counts_as_typed() {
     let mut phone = Phone::new("answer");
     phone.board(&[LINE]);
-    let code = code_of(&phone.card());
-    let selected = format!("{}\t*\n", SECOND.0);
-    fs::write(phone.state().join(TARGET_FILE), selected).expect("the /use selection");
-    let [show, send, _] = commands(&code);
+    let [show, send, _] = commands(&code_of(&phone.card()));
+    phone.select_second();
 
     let offer = format!("D33: 2) hold until Monday\nSend it: {send}");
     assert_eq!(phone.sends(&show), Heard::only(&offer));
 
     let heard = phone.sends(&send);
-    let id = ask_id(phone.update);
-    assert_eq!(heard.asked.as_deref(), Some("D33 2"));
-    assert_eq!(heard.said, [format!("→ asked lead in orchestrator ({id})")]);
+    assert_eq!(heard, phone.went("D33 2"));
     let guard = fs::read_to_string(phone.state().join("bridgeguard.json")).expect("the guard");
-    assert!(guard.contains(&id), "the guard watches the answer: {guard}");
+    let watched = guard.contains(&ask_id(phone.update));
+    assert!(watched, "the guard watches the answer: {guard}");
 }
 
 /// Behaviour 4: the explain command asks at once, also when the decision is answered.
@@ -511,14 +524,17 @@ fn decidebuttons_a_journal_without_a_proof_does_not_stop_the_answer() {
     }
 }
 
-/// The invariant: no command answers a question that it was not written for. The same line is the
-/// same question, also after a close (ruling 18 a).
+/// The invariant: no command answers a question that it was not written for, whichever part of the
+/// line changed: the options, a link or the question alone. The same line is the same question,
+/// also after a close (ruling 18 a).
 #[test]
 fn decidebuttons_an_old_command_never_answers_a_changed_or_closed_decision() {
     let mut phone = Phone::new("old");
     phone.board(&[LINE]);
     let old = commands(&code_of(&phone.card()));
-    for line in [SWAPPED, &LINE.replace("/plan", "/plan2")] {
+    let link = LINE.replace("/plan", "/plan2");
+    let question = LINE.replace("the fix", "the old build");
+    for line in [SWAPPED, &link, &question] {
         phone.board(&[line]);
         let truth = format!("Nothing was sent. D33 changed.\n{}", phone.card());
         for command in &old {
@@ -671,11 +687,7 @@ fn decidebuttons_each_question_is_told_once_to_each_chat() {
     phone.quiet("a successor with the same board");
     let [_, send, _] = commands(&code_of(&first));
     let heard = phone.sends(&send);
-    assert_eq!(heard.asked.as_deref(), Some("D33 2"));
-    assert!(
-        heard.said[0].starts_with("→ asked lead in second ("),
-        "{heard:?}"
-    );
+    assert_eq!(heard, phone.went("D33 2"), "the successor gets it");
 
     phone.api = phone.fake.api_to("-1009876543210");
     phone.restart();
@@ -683,33 +695,54 @@ fn decidebuttons_each_question_is_told_once_to_each_chat() {
     phone.quiet("the other chat was told");
 }
 
-/// A message without a proven send comes again, but not on every pass and also after a restart. A
-/// disk that refuses the record causes no flood, and a damaged record costs one more message.
+/// A message without a proven send comes again, each time after a longer wait, and arrives when
+/// Telegram takes it again: in the same process and after a restart. Wrong implementations
+/// caught: no second try, a fixed delay, a try that counts as sent, and a send that is not
+/// recorded.
 #[test]
-fn decidebuttons_a_message_without_a_proven_send_comes_again_without_a_flood() {
+fn decidebuttons_a_message_without_a_proven_send_comes_again_until_it_arrives() {
+    let refusal = || vec![Reply::json(500, r#"{"ok":false}"#)];
     let mut phone = Phone::new("again");
-    phone.fake.script(vec![Reply::json(500, r#"{"ok":false}"#)]);
+    phone.fake.script(refusal());
     phone.board(&[LINE]);
-    let tries = phone.passes().len();
-    assert!((1..15).contains(&tries), "{tries} tries in 20 passes");
+    let mut tries = Vec::new();
+    for _ in 0..150 {
+        let cards = phone.pass();
+        assert!(cards.len() <= 1, "one try in one pass: {cards:?}");
+        tries.extend(cards.iter().map(|_| phone.clock));
+    }
+    let waits: Vec<i64> = tries.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let grows = waits.windows(2).all(|pair| pair[0] <= pair[1]);
+    let longer = waits.first() < waits.last();
+    assert!(grows && longer, "seconds between the tries: {waits:?}");
+    phone.fake.script(vec![Reply::ok()]);
+    phone.card();
+    phone.restart();
+    phone.quiet("the send is proven");
+
+    phone.board(&[SWAPPED]);
+    phone.fake.script(refusal());
+    assert!(!phone.passes().is_empty(), "a first try");
     phone.restart();
     phone.fake.script(vec![Reply::ok()]);
     phone.card();
-    phone.quiet("the send is proven");
+    phone.quiet("the send after the restart is proven");
+}
 
-    phone.board(&[LINE, "D34 | Which name do you want?"]);
+/// A disk that refuses the record causes no flood, and a damaged record costs one more message
+/// for each open decision.
+#[test]
+fn decidebuttons_a_refused_or_damaged_record_causes_no_flood() {
+    let mut phone = Phone::new("record");
+    phone.board(&[LINE]);
     let state = phone.state();
     let told = with_unwritable_dir(&state, || phone.passes());
-    assert_eq!(
-        told.len(),
-        1,
-        "one message while the disk refuses: {told:?}"
-    );
+    assert_eq!(told.len(), 1, "while the disk refuses: {told:?}");
 
     fs::write(state.join("decide-told"), "broken\n").expect("the damaged record");
     phone.restart();
     let told = phone.passes();
-    assert_eq!(told.len(), 2, "each open decision once more: {told:?}");
+    assert_eq!(told.len(), 1, "after the damage: {told:?}");
     phone.restart();
     phone.quiet("the record is whole again");
 }
