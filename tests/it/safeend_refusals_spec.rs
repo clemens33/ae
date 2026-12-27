@@ -27,21 +27,28 @@ fn purging(tag: &str) -> Rig {
 
 /// Write the purge default into the `[workspace]` section that ends the config.
 fn set_purge(rig: &Rig, purge: bool) {
-    let config = std::fs::read_to_string(&rig.config).expect("the rig config");
+    let config =
+        std::fs::read_to_string(&rig.config).unwrap_or_else(|why| panic!("the rig config: {why}"));
     let mut lines: Vec<&str> = config
         .lines()
         .filter(|line| !line.starts_with("purge_agent_history"))
         .collect();
     let row = format!("purge_agent_history = {purge}");
     lines.push(&row);
-    std::fs::write(&rig.config, format!("{}\n", lines.join("\n"))).expect("the purge default");
+    std::fs::write(&rig.config, format!("{}\n", lines.join("\n")))
+        .unwrap_or_else(|why| panic!("the purge default: {why}"));
+}
+
+/// Launch `name` in `mode` and leave it running.
+fn running(rig: &Rig, mode: &str, name: &str) {
+    let (code, stdout, stderr) = rig.launch(&[mode, name]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    rig.wait_for_pane_command(name, "main", "sleep");
 }
 
 /// Launch `name` in `mode` and stop it.
 fn stopped(rig: &Rig, mode: &str, name: &str) {
-    let (code, stdout, stderr) = rig.launch(&[mode, name]);
-    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
-    rig.wait_for_pane_command(name, "main", "sleep");
+    running(rig, mode, name);
     stop(rig, name);
 }
 
@@ -49,16 +56,22 @@ fn stopped(rig: &Rig, mode: &str, name: &str) {
 /// that name it.
 fn conversation(rig: &Rig, name: &str, id: &str) -> PathBuf {
     let store = rig.scratch.join("claude-account");
-    let file = store.join("projects/work").join(format!("{id}.jsonl"));
-    std::fs::create_dir_all(file.parent().expect("a store")).expect("the store");
-    std::fs::write(&file, "conversation sentinel\n").expect("the conversation");
-    let store = std::fs::canonicalize(store).expect("the canonical store");
+    let work = store.join("projects/work");
+    let file = work.join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(&work).unwrap_or_else(|why| panic!("the store: {why}"));
+    std::fs::write(&file, "conversation sentinel\n")
+        .unwrap_or_else(|why| panic!("the conversation: {why}"));
+    let store = std::fs::canonicalize(store)
+        .unwrap_or_else(|why| panic!("the canonical store: {why}"))
+        .display()
+        .to_string();
     for (key, value) in [
         ("agent_bin.main", "claude"),
-        ("config_home.main", store.to_str().expect("a text path")),
+        ("config_home.main", store.as_str()),
         ("harness_session.main", id),
     ] {
-        ae::meta::rewrite(&rig.dir(name), key, Some(value)).expect("a conversation row");
+        ae::meta::rewrite(&rig.dir(name), key, Some(value))
+            .unwrap_or_else(|why| panic!("a conversation row: {why:?}"));
     }
     file
 }
@@ -206,7 +219,11 @@ fn the_way_out_of_a_missing_local_folder_keeps_the_conversation() {
     }
 }
 
-/// A resume of a record from before the version row, with a session id.
+/// A launch of a RUNNING session whose record is from before the version row.
+///
+/// Running, because a stopped one never gets this advice: its resume meets the
+/// solo check first, which says "doubtful roster metadata (missing schema=2)"
+/// and names no end (`recorded_solo_identity` in `session_launch/overrides.rs`).
 #[test]
 fn the_way_out_of_an_old_record_keeps_the_conversation() {
     if skip() {
@@ -214,13 +231,13 @@ fn the_way_out_of_an_old_record_keeps_the_conversation() {
     }
     let rig = purging("se-old");
     for (name, id) in [("seOldCtl", PURGED), ("seOld", KEPT)] {
-        stopped(&rig, "--local", name);
-        let file = conversation(&rig, name, id);
+        running(&rig, "--local", name);
         for key in ["schema", ae::migrate::KEY] {
             ae::meta::rewrite(&rig.dir(name), key, None).expect("an old record");
         }
         let text = refused(&rig, "--local", name);
         assert!(text.contains(ae::migrate::KEY), "its age refuses: {text}");
+        let file = conversation(&rig, name, id);
         if id == PURGED {
             plain_end_deletes(&rig, name, &file);
         } else {
@@ -273,7 +290,8 @@ fn worktree(rig: &Rig, name: &str) -> PathBuf {
     git_in(&rig.project, &["init", "-q"]);
     git_in(&rig.project, &["config", "user.email", "t@t"]);
     git_in(&rig.project, &["config", "user.name", "t"]);
-    std::fs::write(rig.project.join("f"), "x\n").expect("a tracked file");
+    std::fs::write(rig.project.join("f"), "x\n")
+        .unwrap_or_else(|why| panic!("a tracked file: {why}"));
     git_in(&rig.project, &["add", "-A"]);
     git_in(&rig.project, &["commit", "-qm", "base"]);
     stopped(rig, "--worktree", name);
