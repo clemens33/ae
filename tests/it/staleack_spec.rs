@@ -551,6 +551,56 @@ fn an_idle_codex_frame_under_an_unwatched_error_is_no_sign() {
     assert!(!fx.proven());
 }
 
+/// A turn error of codex on a pane 44 columns wide. Composed, because no captured
+/// frame ends on a wrapped error that ae does not watch: the shape is the
+/// measured usage-limit cell of codex 0.156.1 (`CODEX_BANNER` in the unit tests
+/// of `src/l2_model/watchdog.rs`), whose hard-wrapped rows start at column 0. The
+/// words are synthetic.
+const WRAPPED_ERROR: &str = "\
+■ unexpected status 400 Bad Request: probe\n\
+invalid_request: the value of one field is\n\
+not supported by this model, request id:\n\
+req_synthetic";
+
+/// The same unwatched error, wrapped by a narrow window, is no sign either.
+#[test]
+fn a_wrapped_unwatched_codex_error_is_no_sign() {
+    let fx = Fixture::new("sa-wrap");
+    fx.show(WRAPPED_ERROR, HarnessState::Idle);
+    let screen = fx.rig.screen(fx.pane());
+    assert!(screen.contains(WRAPPED_ERROR), "SETUP: column 0: {screen}");
+    assert_eq!(
+        ae::watchdog::api_failure(&screen, "codex"),
+        None,
+        "SETUP: unwatched"
+    );
+    fx.deliveries(None);
+    let (_child, mut steps) = fx.start("sa-wrap-a");
+    steps.step();
+    assert_eq!(fx.wedges().len(), 1, "{:?}", fx.wedges());
+    assert!(!fx.proven());
+}
+
+/// The control beside it, composed at the same 44 columns: a good answer whose
+/// rows also wrap to column 0 stands below the older wrapped error.
+#[test]
+fn a_wrapped_good_answer_below_an_older_codex_error_is_a_sign() {
+    const ANSWER: &str = "\
+• I read the overview. One session waits for\n\
+a decision of its owner, and nothing else\n\
+needs work now.";
+    let fx = Fixture::new("sa-wrapok");
+    let rows = format!("{WRAPPED_ERROR}\n\n› go on, please\n\n{ANSWER}");
+    fx.show(&rows, HarnessState::Idle);
+    let screen = fx.rig.screen(fx.pane());
+    assert!(screen.contains(&rows), "SETUP: column 0: {screen}");
+    fx.deliveries(None);
+    let (_child, mut steps) = fx.start("sa-wrapok-a");
+    steps.step();
+    assert_eq!(fx.wedges(), Vec::<String>::new());
+    assert!(fx.proven());
+}
+
 /// The two measured Claude frames read no Idle at all. The composed one puts the
 /// finished row, which reads Idle, under an error row.
 #[test]
