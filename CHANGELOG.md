@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.119] - 2026-12-27
+Release proof: hp whole receipt of 1537e55b23ee6ebe78ac8cca99b515a81cc3d058; repeated 3 times after one failure: macOS ae l3_services::teams::worker::tests::inbound_spec::at2_recovered_pending_after_use_move_replays_recorded_incarnation_only
+- Freeze acceptance tests for done workers in the own-work words
+- Close review gaps in the frozen own-work word tests
+- Show done workers separately in the spawner’s list row and idle nudge
+- Draw an idle frame in the live own-work nudge cells
+- Freeze direct delivery receipts and controls for uncertain submissions
+- Exercise a pre-paste draft and register delivery helpers in the Mac subset
+- Name the one check after a delivery ae cannot prove
+- Pass the caller kind when a queued ask is bound
+- Let the delivery say how far a message may have got
+
 ## [v2026.12.118] - 2026-12-27
 Release proof: hp whole receipt of b0de3801c23e9f5cecd1befd97b4e3fd3fd6086f
 - Pin that a forwarded message is never the owner's own order
