@@ -5078,7 +5078,7 @@ fn never_landed(dir: &Path, target: &Target, line: &str, blocked: bool, seeded: 
     let condition = match (blocked, seeded) {
         (true, false) => return head,
         (false, false) => return format!("{head}  {first}.\n"),
-        (true, true) => "",
+        (true, true) => ", if the seed is not there,",
         (false, true) => ", and if the seed is not there,",
     };
     format!(

@@ -4825,7 +4825,7 @@ fn record_tracked_delivery_with_launches(
     if unconfirmed {
         writeln!(
             err,
-            "ae: {action} {req_id} recorded as pending; re-send only if peek shows the body still in the input box."
+            "ae: {action} {req_id} recorded as pending; look at the pane first; re-send only if the text is not there."
         )?;
     }
     Ok(0)

@@ -824,7 +824,7 @@ const fn unconfirmed_advice(unproved: bool) -> &'static str {
     if unproved {
         "its composer is left to the owner."
     } else {
-        "re-send only if peek shows the body still in the input box."
+        "look at the pane first; re-send only if the text is not there."
     }
 }
 
