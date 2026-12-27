@@ -2174,4 +2174,139 @@ mod tests {
         super::sleep_until(&stop, std::time::Duration::from_secs(30));
         assert!(at.elapsed() < std::time::Duration::from_secs(1));
     }
+
+    // ─── phoneloss: the start notice counts what the phone would have got ─
+    //
+    // The frozen acceptance of ruling 6 of the slice `phoneloss`. The notice prints the number
+    // that `forward` returns.
+
+    /// The cutoff of the bridge under test: 2026-11-19T18:00:00Z.
+    const CUTOFF: i64 = 1_795_111_200;
+
+    /// A journal row, `after` seconds after the cutoff.
+    fn journal_row(after: i64, actor: &str, action: &str, more: &str) -> String {
+        let at = crate::time::Timestamp::from_epoch(CUTOFF + after);
+        format!(r#"{{"ts":"{at}","actor":"{actor}","action":"{action}"{more}}}"#)
+    }
+
+    /// The members of a row that says `text`.
+    fn saying(text: &str) -> String {
+        format!(r#","ref":"ae-20261119T170000Z-0000abcd","summary":"{text}""#)
+    }
+
+    /// The members of a row that says something to `target`.
+    fn telling(target: &str) -> String {
+        format!(r#","target":"{target}"{}"#, saying("words"))
+    }
+
+    /// The orchestrator runs in a new directory, with a lead pair.
+    fn orchestrator(tag: &str) -> (PathBuf, Vec<RunningSession>) {
+        let dir = std::env::temp_dir().join(format!("ae-phoneloss-{tag}-{}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = RunningSession {
+            name: "orch".to_owned(),
+            dir: dir.clone(),
+            session_id: "abc123".to_owned(),
+            meta_agent: true,
+            main: Some("lead".to_owned()),
+            agents: vec!["lead".to_owned(), "colead".to_owned(), "dev".to_owned()],
+            pair: vec!["lead".to_owned(), "colead".to_owned()],
+            last_active: None,
+        };
+        (dir, vec![session])
+    }
+
+    /// Give the session in `dir` the journal `rows` in a new file, as a resume does.
+    fn replace_journal(dir: &std::path::Path, rows: &[String]) {
+        let staged = dir.join("staged");
+        std::fs::write(&staged, rows.join("\n") + "\n").unwrap();
+        std::fs::rename(&staged, dir.join(crate::store::EVENTS)).unwrap();
+    }
+
+    /// The texts that reached Telegram.
+    fn reached(fake: &crate::telegram::tests::Fake) -> Vec<String> {
+        (fake.requests().iter())
+            .map(|seen| crate::json::parse(&seen.body).unwrap())
+            .map(|value| value.get_str("text").unwrap_or_default().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn phoneloss_the_start_notice_counts_only_rows_that_the_phone_would_have_got() {
+        use crate::telegram::tests::{Fake, Reply};
+        let (dir, world) = orchestrator("count");
+        let sent = "routed to home: ask (sent), request ae-20261119T170000Z-0000abcd";
+        replace_journal(
+            &dir,
+            &[
+                // Four rows that the phone would have got.
+                journal_row(-3600, "lead", "chat", &saying("one")),
+                journal_row(-3500, "colead", "chat", &saying("two")),
+                journal_row(-3400, "lead", "reply", &telling("console:local")),
+                journal_row(-3300, "ae:compact", "chat", &saying("reboot: done")),
+                // Seven that it never gets.
+                journal_row(-3200, "lead", "done", ""),
+                journal_row(-3100, "dev", "chat", &saying("a worker")),
+                journal_row(-3000, "lead", "ask", &telling("dev")),
+                journal_row(-2900, "dev", "reply", &telling("lead")),
+                journal_row(-2800, "watchdog", "nudge", &telling("dev")),
+                journal_row(-2700, "ae:relay", "chat", &saying(sent)),
+                journal_row(
+                    -2600,
+                    "ae:relay",
+                    "chat",
+                    &saying("reply fd5bf0 from lead: X"),
+                ),
+                // Two from after the cutoff.
+                journal_row(60, "lead", "done", ""),
+                journal_row(61, "lead", "chat", &saying("fresh")),
+            ],
+        );
+        let relay = super::Relay {
+            since: CUTOFF,
+            ..relay()
+        };
+        let fake = Fake::start(vec![Reply::ok()]);
+        let mut bridges = std::collections::BTreeMap::new();
+        let mut err = Vec::new();
+        let api = fake.api();
+        let counted = super::forward(&api, &world, &relay, &dir, &mut bridges, &mut err).unwrap();
+        assert_eq!(counted, 4, "the old rows that the phone would have got");
+        assert_eq!(reached(&fake), ["[orch] lead\nfresh"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn phoneloss_no_row_goes_out_twice_when_a_resume_replaces_the_journal() {
+        use crate::telegram::tests::{Fake, Reply};
+        let (dir, world) = orchestrator("twice");
+        let relay = super::Relay {
+            since: CUTOFF,
+            ..relay()
+        };
+        let fake = Fake::start(vec![Reply::ok()]);
+        let api = fake.api();
+        let mut bridges = std::collections::BTreeMap::new();
+        let mut err = Vec::new();
+        let mut rows = vec![
+            journal_row(-3600, "lead", "chat", &saying("old")),
+            journal_row(60, "lead", "chat", &saying("first")),
+        ];
+        replace_journal(&dir, &rows);
+        super::forward(&api, &world, &relay, &dir, &mut bridges, &mut err).unwrap();
+        assert_eq!(reached(&fake), ["[orch] lead\nfirst"]);
+
+        rows.push(journal_row(120, "lead", "chat", &saying("second")));
+        replace_journal(&dir, &rows);
+        super::forward(&api, &world, &relay, &dir, &mut bridges, &mut err).unwrap();
+        let both = ["[orch] lead\nfirst", "[orch] lead\nsecond"];
+        assert_eq!(reached(&fake), both, "the replaced journal has all rows");
+
+        // A bridge that starts again knows only the cursor on disk.
+        bridges.clear();
+        super::forward(&api, &world, &relay, &dir, &mut bridges, &mut err).unwrap();
+        assert_eq!(reached(&fake), both, "a start sends nothing again");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
