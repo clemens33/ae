@@ -4150,12 +4150,12 @@ pub(crate) fn login_seats(
             }
             if live == PaneLiveness::Dead {
                 let frame = transport::capture_pane(&server, &p.pane_id).unwrap_or_default();
-                why = frame
+                frame
                     .lines()
                     .map(str::trim_end)
                     .rfind(|s| s.starts_with("ae: ") && *s != crate::run::RESUMING)
                     .unwrap_or("tool ended or never started")
-                    .to_owned();
+                    .clone_into(&mut why);
             }
         }
         missing.push((format!("{name}/{agent}"), why));
