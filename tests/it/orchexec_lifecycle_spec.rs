@@ -300,6 +300,36 @@ fn real_owner_words_in_another_session_cannot_authorize_the_dispatcher() {
 }
 
 #[test]
+fn a_bound_stop_accepts_restart_with_a_sentence_period_only_when_unambiguous() {
+    let (rig, dispatcher) = fixture("exec-restart-words");
+    let id = create(&rig, None, TARGET);
+    declare(&rig, TARGET, "lead", "done");
+    declare(&rig, TARGET, "colead", "working");
+    let input = owner_input(&rig, &dispatcher, &format!("Restart {TARGET}."), 225);
+    let stop = || {
+        run(
+            &rig,
+            Some(dispatcher.pane.as_str()),
+            &[
+                "stop",
+                TARGET,
+                "--expect-uuid",
+                &id,
+                "--owner-input",
+                &input,
+            ],
+        )
+    };
+    let legacy = rig.dir(&format!("{TARGET}."));
+    fs::create_dir(&legacy).expect("a legacy session with a final period");
+    refused(&stop());
+    assert!(live(&rig, TARGET));
+    fs::remove_dir(legacy).expect("remove the ambiguity");
+    succeeds(&stop());
+    assert!(!live(&rig, TARGET));
+}
+
+#[test]
 fn a_bound_stop_uses_one_real_owner_input_for_the_named_busy_target() {
     let (rig, dispatcher) = fixture("exec-approval");
     let caller = Some(dispatcher.pane.as_str());

@@ -1968,6 +1968,78 @@ mod tests {
     }
 
     #[test]
+    fn owner_words_name_the_action_and_the_exact_session() {
+        for (verb, accepted, examples) in [
+            (
+                "stop",
+                true,
+                &[
+                    "stop aedev",
+                    "Stop aedev.",
+                    "stop aedev and resume it",
+                    "Restart aedev.",
+                    "stoppe aedev",
+                    "Stopp aedev!",
+                    "aedev bitte neustarten",
+                    "starte aedev neu",
+                    "Please restart aedev. Thanks.",
+                    "STOPPEN aedev",
+                    "Neustart aedev",
+                    "aedev neu starten",
+                ][..],
+            ),
+            (
+                "stop",
+                false,
+                &[
+                    "How is aedev doing?",
+                    "yes",
+                    "ja",
+                    "stopper aedev",
+                    "stop aedev-",
+                    "stop aedev_",
+                    "stop aedev.example",
+                    "stop aedevs",
+                    "stop it",
+                    "starte aedev",
+                    "end aedev",
+                    "stop AEDEV",
+                    "stop aedev..",
+                    "restart-x aedev",
+                    "starte aedev erneut",
+                    "neu aedev",
+                ][..],
+            ),
+            (
+                "end",
+                true,
+                &["end aedev", "beende aedev", "aedev beenden."][..],
+            ),
+            (
+                "end",
+                false,
+                &[
+                    "stop aedev",
+                    "restart aedev",
+                    "close the ticket in aedev",
+                    "ende aedev",
+                ][..],
+            ),
+            ("rename", false, &["restart aedev", "rename aedev."][..]),
+        ] {
+            for text in examples {
+                assert_eq!(
+                    super::words_name(text, verb, "aedev").is_ok(),
+                    accepted,
+                    "{verb}: {text}"
+                );
+            }
+        }
+        assert!(super::words_name("stop aedev-", "stop", "aedev-").is_ok());
+        assert!(super::words_name("stop aedev", "stop", "aedev-").is_err());
+    }
+
+    #[test]
     fn argv_names_exactly_one_owner_mode_and_a_task() {
         assert_eq!(
             parse(&words(&["t", "--quote", "go", "--task", "do it"])),
