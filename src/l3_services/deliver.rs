@@ -3131,15 +3131,7 @@ fn submit(
     if let (notice::Mode::Notice(pointer), false) = (mode, proves) {
         let budget = notice_budget(request.defer);
         if let Err(unproven) = prove_notice(server, pane, model, pointer, budget) {
-            let advice = if request.shape == Shape::Launch {
-                "No Enter was sent. Check the pane for the notice.".to_owned()
-            } else {
-                format!(
-                    "Nothing was submitted; the pointer was pasted and no Enter was sent. \
-                     Look at the pane first.\n{}",
-                    unproven_line(request.logged_target, pane, unproven, budget)
-                )
-            };
+            let advice = unproven_advice(request, unproven, budget);
             writeln!(
                 err,
                 "ae: notice UNCONFIRMED to pane {pane} ({diagnostic}) — recovery body preserved at {body_file}. {advice}"
@@ -3995,6 +3987,18 @@ fn prove_notice(
         if started.elapsed() >= budget {
             return Err(seen);
         }
+    }
+}
+
+fn unproven_advice(request: &Request<'_>, unproven: Unproven, budget: Duration) -> String {
+    if request.shape == Shape::Launch {
+        "No Enter was sent. Check the pane for the notice.".to_owned()
+    } else {
+        format!(
+            "Nothing was submitted; the pointer was pasted and no Enter was sent. \
+             Look at the pane first.\n{}",
+            unproven_line(request.logged_target, request.pane, unproven, budget)
+        )
     }
 }
 

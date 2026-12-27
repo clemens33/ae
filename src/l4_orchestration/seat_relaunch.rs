@@ -91,6 +91,16 @@ pub(crate) const fn turn_verdict(outcome: TurnOutcome) -> (bool, &'static str) {
     }
 }
 
+const fn failed_turn_advice(turn: Option<TurnOutcome>) -> &'static str {
+    match turn {
+        Some(TurnOutcome::Stopped) => "inspect the pane",
+        _ => {
+            "the turn never landed or is unconfirmed; look at the pane first, \
+             re-send it only if the text is not there"
+        }
+    }
+}
+
 /// Which conversation the seat came back on, read from the meta AFTER `_run`
 /// decided: the recorded id survived its store probe, or the seat took the
 /// fresh fallback.
@@ -1315,13 +1325,7 @@ fn finish(
     );
     record(dir, actor, target, &line);
     if !ok {
-        let advice = match turn {
-            Some(TurnOutcome::Stopped) => "inspect the pane",
-            _ => {
-                "the turn never landed or is unconfirmed; look at the pane first, \
-                 re-send it only if the text is not there"
-            }
-        };
+        let advice = failed_turn_advice(turn);
         writeln!(err, "Error: {line} — {advice}.")?;
         return Ok(EXIT_FAILED);
     }
