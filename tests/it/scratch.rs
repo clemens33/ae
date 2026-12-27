@@ -76,6 +76,41 @@ pub(crate) enum ReapRoot<'a> {
     Protected,
 }
 
+/// Remove a private fixture after its servers stop. Only an owner or the
+/// reaper of its registered scratch may grant write access to sealed versions.
+pub(crate) fn remove_fixture_tree(root: &Path) -> std::io::Result<()> {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fn repair(dir: &Path) -> std::io::Result<()> {
+        let meta = fs::symlink_metadata(dir)?;
+        if !meta.is_dir() {
+            return Ok(());
+        }
+        // Never chmod files: a hard link can share an installed core outside.
+        if meta.permissions().mode() & 0o200 == 0 {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                repair(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    match fs::remove_dir_all(root) {
+        Err(why) if why.kind() == std::io::ErrorKind::PermissionDenied => {
+            // A concurrent reaper can remove a child during repair. Only a
+            // missing root on the final removal counts as already cleaned up.
+            let _ = repair(root);
+            fs::remove_dir_all(root)
+        }
+        result => result,
+    }
+}
+
 /// Match `owned_root` in the lane. Only a plain suite namespace with the
 /// registered PID and start time may be reaped. The caller additionally
 /// requires an absent PID for unqualified legacy scratch. An unmatched

@@ -397,7 +397,7 @@ fn killed_fixture_home(probe: &Path) -> PathBuf {
     PathBuf::from(std::ffi::OsString::from_vec(home))
 }
 
-fn sigkill_fixture(probe: &Path, lane: &Path, tag: &str) -> PathBuf {
+fn sigkill_fixture(probe: &Path, lane: &Path, base: &Path, tag: &str) -> PathBuf {
     let child = std::env::current_exe().expect("the integration test binary");
     let child_status = raw::run(
         &Invocation::new(child)
@@ -406,6 +406,7 @@ fn sigkill_fixture(probe: &Path, lane: &Path, tag: &str) -> PathBuf {
             .env("AE_LIFECYCLE_SIGKILL_CHILD", "1")
             .env("AE_LIFECYCLE_SIGKILL_TAG", tag)
             .env("AE_LIFECYCLE_SIGKILL_REPORT", probe.join("child-home"))
+            .env("AE_TEST_TMPDIR", base)
             .env("TMUX_TMPDIR", lane),
         probe,
         &probe.join("child-out"),
@@ -419,12 +420,18 @@ fn sigkill_fixture(probe: &Path, lane: &Path, tag: &str) -> PathBuf {
     killed_fixture_home(probe)
 }
 
-fn reap_from_fresh_test_process(probe: &Path, lane: &Path, path: Option<&str>) -> ExitOutcome {
+fn reap_from_fresh_test_process(
+    probe: &Path,
+    lane: &Path,
+    base: &Path,
+    path: Option<&str>,
+) -> ExitOutcome {
     let mut invocation =
         Invocation::new(std::env::current_exe().expect("the integration test binary"))
             .arg("--exact")
             .arg("lifecycle::reaper_liveness_probe_child")
             .env("AE_LIFECYCLE_REAPER_PROBE_CHILD", "1")
+            .env("AE_TEST_TMPDIR", base)
             .env("TMUX_TMPDIR", lane);
     if let Some(path) = path {
         invocation = invocation.env("PATH", path);
@@ -444,13 +451,13 @@ fn the_next_tmux_call_reaps_a_server_left_by_sigkill() {
     let probe = OwnedScratch::root("lc", "reap-probe");
     let lane = probe.join("lane");
     std::fs::create_dir_all(&lane).expect("a private reaper lane");
-    let home = sigkill_fixture(&probe, &lane, "sigkillfixture");
+    let home = sigkill_fixture(&probe, &lane, &crate::scratch::base(), "sigkillfixture");
     let socket = home.join("s");
     assert!(socket.exists(), "the killed fixture leaves its tmux socket");
 
     assert!(
         matches!(
-            reap_from_fresh_test_process(&probe, &lane, None),
+            reap_from_fresh_test_process(&probe, &lane, &crate::scratch::base(), None),
             ExitOutcome::Code(0)
         ),
         "the next tmux call must first reap the dead owner's server"
@@ -468,11 +475,17 @@ fn parity_reaps_a_sealed_version_only_for_its_dead_owner() {
     let probe = OwnedScratch::root("lc", "sealed");
     let lane = probe.join("lane");
     fs::create_dir(&lane).unwrap();
-    let home = sigkill_fixture(&probe, &lane, "sealed");
+    // Both children own scratch below base, so its sibling is genuinely external.
+    let base = probe.join("b");
+    fs::create_dir(&base).unwrap();
+    let home = sigkill_fixture(&probe, &lane, &base, "sealed");
     let registry = lane.join(".ae-parity-fixtures");
     let mut owners = fs::read_dir(&registry).unwrap();
     let owner = owners.next().unwrap().unwrap().path();
-    let live = OwnedScratch::root("lc", "live-sealed");
+    let live = base
+        .join(crate::scratch::own_dir().file_name().unwrap())
+        .join("live");
+    fs::create_dir_all(&live).unwrap();
     raw::remember_fixture_in(&lane, &live, raw::own_identity(&lane)).unwrap();
     let outside = probe.join("outside");
     fs::create_dir(&outside).unwrap();
@@ -485,13 +498,13 @@ fn parity_reaps_a_sealed_version_only_for_its_dead_owner() {
     fs::set_permissions(&core, Permissions::from_mode(0o444)).unwrap();
     fs::hard_link(&core, version.join("ae")).unwrap();
     symlink(&outside, version.join("link")).unwrap();
-    for dir in [&version, &outside, live.path()] {
+    for dir in [&version, &outside, &live] {
         fs::set_permissions(dir, Permissions::from_mode(0o555)).unwrap();
     }
 
-    let result = reap_from_fresh_test_process(&probe, &lane, None);
+    let result = reap_from_fresh_test_process(&probe, &lane, &base, None);
     let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-    for dir in [&outside, live.path()] {
+    for dir in [&outside, &live] {
         assert_eq!(mode(dir), 0o555);
         fs::set_permissions(dir, Permissions::from_mode(0o755)).unwrap();
     }
@@ -512,7 +525,7 @@ fn reaper_liveness_probe_child() {
     if std::env::var_os("AE_LIFECYCLE_REAPER_PROBE_CHILD").is_none() {
         return;
     }
-    let scratch = OwnedScratch::root("lc", "reaper-child");
+    let scratch = OwnedScratch::root("lc", "rc");
     let _ = raw::run(
         &Invocation::new("tmux").arg("-V"),
         &scratch,
@@ -555,7 +568,7 @@ fn an_ambiguous_owner_probe_leaves_the_fixture_untouched() {
     std::fs::create_dir_all(probe.join("bin")).expect("an ambiguous-probe directory");
     let lane = probe.join("lane");
     std::fs::create_dir_all(&lane).expect("a private reaper lane");
-    let home = sigkill_fixture(&probe, &lane, "ambiguousowner");
+    let home = sigkill_fixture(&probe, &lane, &crate::scratch::base(), "ambiguousowner");
     let socket = home.join("s");
     assert!(socket.exists(), "the killed fixture leaves its tmux socket");
     std::os::unix::fs::symlink("/usr/bin/false", probe.join("bin/kill"))
@@ -566,7 +579,7 @@ fn an_ambiguous_owner_probe_leaves_the_fixture_untouched() {
         std::env::var("PATH").unwrap_or_default()
     );
     assert!(matches!(
-        reap_from_fresh_test_process(&probe, &lane, Some(&path)),
+        reap_from_fresh_test_process(&probe, &lane, &crate::scratch::base(), Some(&path)),
         ExitOutcome::Code(0)
     ));
     assert!(
@@ -574,7 +587,7 @@ fn an_ambiguous_owner_probe_leaves_the_fixture_untouched() {
         "an inconclusive kill -0 must be treated as owner alive"
     );
     assert!(matches!(
-        reap_from_fresh_test_process(&probe, &lane, None),
+        reap_from_fresh_test_process(&probe, &lane, &crate::scratch::base(), None),
         ExitOutcome::Code(0)
     ));
     assert!(!home.exists(), "the known-dead fixture is finally reaped");
@@ -631,7 +644,7 @@ fn a_write_ahead_registry_survives_sigkill_between_creation_and_return() {
         "the child creates its tmux socket before SIGKILL"
     );
     assert!(matches!(
-        reap_from_fresh_test_process(&probe, &lane, None),
+        reap_from_fresh_test_process(&probe, &lane, &crate::scratch::base(), None),
         ExitOutcome::Code(0)
     ));
     assert!(!home.exists(), "the write-ahead fixture is reaped");

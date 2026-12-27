@@ -404,7 +404,7 @@ pub(crate) mod capture {
                 return false;
             }
             !remove_root
-                || fs::remove_dir_all(walk)
+                || crate::scratch::remove_fixture_tree(walk)
                     .map_or_else(|why| why.kind() == io::ErrorKind::NotFound, |()| true)
         }
 

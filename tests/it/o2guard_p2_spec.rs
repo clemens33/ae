@@ -135,8 +135,26 @@ impl World {
 impl Drop for World {
     fn drop(&mut self) {
         let _ = self.tmux("kill-server", &[]);
-        let _ = std::fs::remove_dir_all(&self.root);
+        let _ = crate::scratch::remove_fixture_tree(&self.root);
     }
+}
+
+#[test]
+fn dropping_a_world_removes_its_sealed_version() {
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let world = World::new("sealed");
+    let root = world.root.clone();
+    let version = root.join("versions/core");
+    fs::create_dir_all(&version).expect("a version directory");
+    fs::write(version.join("ae"), "installed").expect("the installed core");
+    fs::set_permissions(&version, Permissions::from_mode(0o555)).expect("seal the version");
+    drop(world);
+    assert!(
+        !root.exists(),
+        "the owner removes its sealed version on drop"
+    );
 }
 
 /// Everything the seat's pane RECEIVED, after a short settle for late bytes.
