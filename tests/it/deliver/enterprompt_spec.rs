@@ -442,8 +442,8 @@ fn stopped_after_enters(rig: &Rig, envs: &[(String, String)], keys: &str) {
     );
     assert_eq!(
         rig.transitions(),
-        "onenter\n".repeat(keys.len()),
-        "setup: the question drew"
+        vec!["onenter\n"; keys.len()].join("app-key\n"),
+        "setup: the question drew after the last key; the fake records each later key"
     );
     let _ = trace(rig);
     assert_eq!(code, Some(0), "an unconfirmed send: {stderr}");
@@ -909,7 +909,11 @@ fn a_question_quoted_in_the_history_still_gets_its_enter() {
             "{}: {stderr}",
             seat.tool
         );
-        assert_eq!(rig.transitions(), "onpaste\n", "setup: the quote drew");
+        assert_eq!(
+            rig.transitions(),
+            "onpaste\napp-key\n",
+            "setup: the quote drew before the key"
+        );
         let _ = trace(&rig);
         assert_eq!(code, Some(0), "{}: {stderr}", seat.tool);
     }
