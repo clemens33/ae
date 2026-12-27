@@ -2767,7 +2767,7 @@ fn parse_claude_identity(line: &str) -> HarnessIdentity {
 /// manual choice is never followed. STANDING OBLIGATION, like a toolchain pin —
 /// add the label when a new claude model ships, or it stays silently
 /// unfollowable.
-const CLAUDE_MODELS: [&str; 9] = [
+const CLAUDE_MODELS: [&str; 11] = [
     "Fable 5.1",
     "Fable 5.2",
     "Haiku 5.5",
@@ -2776,7 +2776,9 @@ const CLAUDE_MODELS: [&str; 9] = [
     "Opus 5",
     "Opus 5.5",
     "Opus 5.5 (1M context)",
+    "Opus 5.6",
     "Sonnet 5.5",
+    "Sonnet 5.6",
 ];
 
 /// Is this the spelling a display-label harness's own footer draws? Because the
