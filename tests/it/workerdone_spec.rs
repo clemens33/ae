@@ -157,6 +157,15 @@ fn with_nothing_left_to_wait_on_only_the_done_part_stands() {
     assert_eq!(lead("bare", &journal), "1 done, not retired (oldest 5m)");
 }
 
+/// `state done` alone, without the bare `done` record that follows it.
+#[test]
+fn the_state_record_alone_says_done_and_carries_the_age() {
+    let journal = spawn(24 * HOUR, "lead", "ana") + &state(9 * HOUR, "ana", "done");
+    assert_eq!(lead("state", &journal), "1 done, not retired (oldest 9h)");
+    let journal = journal + &state(2 * HOUR, "ana", "done");
+    assert_eq!(lead("again2", &journal), "1 done, not retired (oldest 2h)");
+}
+
 #[test]
 fn open_requests_stay_in_the_waiting_part() {
     let journal = spawn(24 * HOUR, "lead", "ana")
@@ -269,7 +278,9 @@ fn a_journal_that_lost_a_record_keeps_the_old_words() {
     let working = state(HOUR, "ana", "working");
     for (tag, journal) in [
         ("damaged", format!("{journal}not a record\n")),
-        ("torn", journal + &working[..working.len() / 2]),
+        ("torn", journal.clone() + &working[..working.len() / 2]),
+        // A whole record whose newline is not written yet.
+        ("open", journal + working.trim_end()),
     ] {
         assert_eq!(lead(tag, &journal), "waiting on 2 spawns", "{tag}");
     }
@@ -284,6 +295,7 @@ fn a_done_worker_still_defers_and_draws_no_attention_and_no_json_key() {
         &[],
     );
     let finished = entry("fdone", &(spawned + &done(3 * HOUR, "ana")), &[]);
+    let alone = entry("falone", &state(3 * HOUR, "ana", "working"), &[]);
 
     for entry in [&working, &finished] {
         let own = entry.agents[0].own_work.expect("the lead's own work");
@@ -303,6 +315,11 @@ fn a_done_worker_still_defers_and_draws_no_attention_and_no_json_key() {
         lead(&working),
         lead(&finished),
         "the lead's JSON object is byte for byte the same"
+    );
+    assert_eq!(
+        lead(&alone),
+        lead(&finished),
+        "and the same as that of a lead that spawned nobody"
     );
     assert!(!finished.to_json().render().contains("not retired"));
 }

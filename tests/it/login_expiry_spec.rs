@@ -1025,65 +1025,105 @@ fn ten_real_periods_characterize_automatic_nudges_before_silence() {
     // the zero-turn assertion after this characterization has been recorded.
 }
 
-/// #18: the idle nudge names a finished worker as `ae list` does. The seat under
-/// test is the spawner here, and the session's main seat is its worker, because
-/// this rig's fake harness is the one the daemon reads as idle.
-#[test]
-fn an_idle_nudge_names_the_spawners_done_worker_and_a_damaged_journal_the_old_words() {
-    let seat = SeatRig::new("lxdone", "claude", &raw_frame(DONE));
+/// The spawner of the own-work nudge cells is the rig's scout, and the session's
+/// main seat is its worker: the scout's fake harness is the one the daemon reads
+/// as idle. The worker was spawned four hours ago and is done since three.
+fn spawner_of_a_done_worker(tag: &str) -> SeatRig {
+    let seat = SeatRig::new(tag, "claude", &raw_frame(DONE));
     seat.start_lead();
     let meta = seat.rig.dir.join("meta");
     // Zero confirmations: no done challenge to the worker shares the cycles.
     fs::write(&meta, read(&meta) + "done_confirmations=0\n").expect("no done challenges");
-    let record = |hours: i64, actor: &str, action: &str, member: (&str, &str)| {
+    for (hours, actor, action, key, value) in [
+        (4, SEAT, "spawn", "target", "lead"),
+        (3, "lead", "state", "ref", "done"),
+    ] {
         let at = Timestamp::from_epoch(Timestamp::now().epoch() - hours * 3_600);
         let event = Value::obj([
             ("ts", Value::str(at.to_string())),
             ("actor", Value::str(actor)),
             ("action", Value::str(action)),
-            (member.0, Value::str(member.1)),
+            (key, Value::str(value)),
             ("summary", Value::str("fixture")),
         ])
         .render();
         ae::store::open(&seat.rig.dir)
             .append_event(&format!("{event}\n"))
             .expect("append fixture record");
-    };
-    record(4, SEAT, "spawn", ("target", "lead"));
-    record(3, "lead", "state", ("ref", "done"));
+    }
+    seat
+}
 
-    let (_daemon, mut step) = seat.daemon("login-done-words", true);
-    let mut nudge = |nth: usize| {
-        for _ in 0..20 {
-            std::thread::sleep(Duration::from_secs(1));
-            step.step();
-            if let Some(event) = seat.seat_events("nudge").get(nth) {
-                let body = event.body_file.as_deref().expect("stored nudge body");
-                return read(seat.rig.dir.join(body));
-            }
+/// The bodies of the first two idle nudges, one second and one cycle per step.
+fn two_nudges(seat: &SeatRig, step: &mut Stepper) -> Vec<String> {
+    for _ in 0..40 {
+        std::thread::sleep(Duration::from_secs(1));
+        step.step();
+        let nudges = seat.seat_events("nudge");
+        if nudges.len() == 2 {
+            return nudges.iter().map(|event| body_of(seat, event)).collect();
         }
-        panic!("no idle nudge {nth}: {}", seat.rig.events());
-    };
+    }
+    panic!("no two idle nudges: {}", seat.rig.events());
+}
 
-    let first = nudge(0);
-    assert!(
-        first.contains("ae still shows you 1 done, not retired (oldest 3h) — "),
-        "{first}"
-    );
-    assert!(!first.contains("waiting on"), "{first}");
+fn body_of(seat: &SeatRig, event: &Event) -> String {
+    event
+        .body_file
+        .as_deref()
+        .map(|body| read(seat.rig.dir.join(body)))
+        .unwrap_or_default()
+}
 
-    // One cycle runs per step, so no nudge falls between the two readings.
+/// #18: the idle nudge names a finished worker as `ae list` does, every time,
+/// and nobody else hears of it.
+#[test]
+fn every_idle_nudge_names_the_spawners_done_worker_and_nobody_else_is_told() {
+    let seat = spawner_of_a_done_worker("lxdone");
+    let (_daemon, mut step) = seat.daemon("login-done-words", true);
+    for text in two_nudges(&seat, &mut step) {
+        assert!(
+            text.contains("ae still shows you 1 done, not retired (oldest 3h) — "),
+            "{text}"
+        );
+        assert!(!text.contains("waiting on"), "{text}");
+    }
+    for event in seat.events() {
+        if event.actor != "watchdog" {
+            continue;
+        }
+        assert_ne!(event.action, "chat", "no chat line: {event:?}");
+        if event.target.as_deref() == Some("lead") {
+            let told = format!(
+                "{} {}",
+                event.summary.as_deref().unwrap_or_default(),
+                body_of(&seat, &event)
+            );
+            assert!(
+                event.action != "nudge" && !told.contains("not retired"),
+                "nothing to the worker: {event:?} {told}"
+            );
+        }
+    }
+}
+
+/// #18: a journal that lost a record gives the old words in the nudge too.
+#[test]
+fn an_idle_nudge_over_a_damaged_journal_keeps_the_old_own_work_words() {
+    let seat = spawner_of_a_done_worker("lxlost");
     fs::OpenOptions::new()
         .append(true)
         .open(seat.rig.dir.join("events.jsonl"))
         .and_then(|mut journal| std::io::Write::write_all(&mut journal, b"not a record\n"))
         .expect("damage the journal");
-    let second = nudge(1);
-    assert!(
-        second.contains("ae still shows you waiting on 1 spawn — "),
-        "{second}"
-    );
-    assert!(!second.contains("not retired"), "{second}");
+    let (_daemon, mut step) = seat.daemon("login-lost-words", true);
+    for text in two_nudges(&seat, &mut step) {
+        assert!(
+            text.contains("ae still shows you waiting on 1 spawn — "),
+            "{text}"
+        );
+        assert!(!text.contains("not retired"), "{text}");
+    }
 }
 
 #[test]

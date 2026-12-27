@@ -5616,6 +5616,52 @@ fn the_deferral_ceiling_is_the_nudge_budget_or_a_generous_age() {
     );
 }
 
+/// #18: only the WORDS know that a worker is done. Its held seat defers the
+/// spawner's reminder exactly as a working one does, on both clocks.
+#[test]
+fn a_done_worker_defers_its_spawner_exactly_as_a_working_one() {
+    let knobs = Knobs::default();
+    let now = crate::time::Timestamp::parse("2026-05-29T10:00:00Z")
+        .expect("a fixture time")
+        .epoch();
+    let own = |spawned: i64, word: &str| {
+        let events: Vec<Event> = [
+            (spawned, "lead", "spawn", "target", "hand"),
+            (30, "hand", "state", "ref", word),
+        ]
+        .iter()
+        .map(|(age, actor, action, key, value)| {
+            let at = crate::time::Timestamp::from_epoch(now - age);
+            Event::parse_line(&format!(
+                r#"{{"ts":"{at}","actor":"{actor}","action":"{action}","{key}":"{value}"}}"#
+            ))
+            .expect("a fixture line")
+        })
+        .collect();
+        let seats = ["lead".to_owned(), "hand".to_owned()];
+        crate::session::Outstanding::read(&events, "live", &seats).of(crate::session::Seat {
+            session: "live",
+            slot: "main",
+            reference: "lead",
+        })
+    };
+    for (spawned, idle_age, want) in [
+        (60, 300, true),
+        (60, 899, true),
+        (60, 900, false),
+        (1199, 300, true),
+        (1200, 300, false),
+    ] {
+        for word in ["working", "done"] {
+            assert_eq!(
+                deferred(own(spawned, word), now, idle_age, &knobs),
+                want,
+                "{word}: spawned {spawned}s ago, idle {idle_age}s"
+            );
+        }
+    }
+}
+
 /// Past the ceiling the seat spends its ORDINARY budget — deferral, never
 /// silence — and every reminder says what ae thinks it is waiting on.
 #[test]
