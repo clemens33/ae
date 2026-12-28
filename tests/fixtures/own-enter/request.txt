@@ -1,0 +1,9 @@
+⟦ae:msg from tui⟧
+Please review the parser of the box on the topic branch, and look at every frame that it reads in another way than before.
+
+Review instructions:
+    - Focus on correctness, regressions, edge cases, missing tests, and callers/docs needing updates.
+    - Findings first. Keep summaries brief.
+    - Use severity labels: BLOCKER, IMPORTANT, NIT.
+
+Reply only with your findings.

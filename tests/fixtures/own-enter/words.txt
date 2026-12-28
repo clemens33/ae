@@ -1,0 +1,2 @@
+⟦ae:msg from tui⟧
+see https://example.com/a/b?c=d#e and issue #123, ultrathink about it

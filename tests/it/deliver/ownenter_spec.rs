@@ -444,6 +444,17 @@ fn a_paste_that_went_into_the_history_search_gets_no_enter() {
     let _ = stops("oe-search", &SEARCH, SEARCH.pasted);
 }
 
+/// A text whose marks the client draws in another way may pass a comparison that fails. That is for
+/// a box that shows it, never for a panel that stands in its place.
+#[test]
+fn a_question_gets_no_enter_for_a_text_with_combining_marks_either() {
+    let marks = Scene {
+        payload: include_str!("../../fixtures/own-enter/accents.txt"),
+        ..QUESTION
+    };
+    let _ = stops("oe-marks", &marks, QUESTION.pasted);
+}
+
 #[test]
 fn a_person_who_types_at_either_end_of_the_paste_gets_no_enter() {
     for (tag, scene, drawn) in [
@@ -603,6 +614,40 @@ fn a_stop_before_the_enter_is_never_offered_for_an_automatic_paste() {
     }
 }
 
+/// The watchdog owes an idle seat a notice of its new goal, and tries again in a later cycle while
+/// the notice counts as not told. A stop before the Enter ends that: the text was pasted once, and
+/// nothing pastes it again, also not into a box the person has cleared.
+#[test]
+fn a_notice_stopped_before_the_enter_is_never_pasted_by_a_later_cycle() {
+    let idle = Scene {
+        size: ["167", "40"],
+        clear: include_str!("../../fixtures/harness-state/claude-idle-167x40.txt"),
+        ..CLAUDE
+    };
+    let rig = seat("oe-notice", &idle);
+    let goal = r#"{"ts":"2026-10-07T00:00:00Z","actor":"human","action":"goal","summary":"goal"}"#;
+    assert!(
+        ae::store::open(&rig.dir)
+            .append_event(&format!("{goal}\n"))
+            .is_ok(),
+        "setup: a goal the seat was not told"
+    );
+    let cycle = |steps: &[Step<'_>]| {
+        through(
+            &rig,
+            (ae::cli::SEND, &["tui", "a notice is due"]),
+            steps,
+            &[("_AE_EVENT_ACTION", ae::session_notice::TRIGGER_ACTION)],
+        )
+    };
+    let (_, _, stderr) = cycle(&[("paste", frame!("claude", "words-before"))]);
+    assert_eq!(reached(&rig), "P", "one paste and no key: {stderr}");
+
+    redraw(&rig, idle.clear);
+    let (_, _, stderr) = cycle(&[]);
+    assert_eq!(reached(&rig), "P", "{stderr} {}", rig.events());
+}
+
 /// The chat says that no Enter was pressed, and does not paste the line again by itself, also not
 /// into a box the person has cleared. The next line is the proof: once it waits behind the first or
 /// has reached the pane, the chat has been through its queue again.
@@ -695,6 +740,48 @@ fn a_restored_stash_gets_no_enter_and_the_visible_turn_counts_as_sent() {
         );
         assert_eq!(reached(&rig), "PE", "{}: {}", scene.name, said.2);
         told_sent(&rig, &said);
+    }
+}
+
+/// The turn of a question or a review has blank rows, indents and wrapped rows. It proves the send
+/// like a short one: in Claude beside a draft that came back, in Codex beside words a person typed.
+#[test]
+fn a_visible_turn_of_many_rows_counts_as_sent() {
+    for scene in [
+        scene!(
+            "claude",
+            "stash-ask",
+            WIDE,
+            "ask",
+            "stash-ask-clear",
+            "stash-ask-after"
+        ),
+        scene!(
+            "claude",
+            "stash-request",
+            WIDE,
+            "request",
+            "stash-request-clear",
+            "stash-request-after"
+        ),
+        scene!(
+            "codex",
+            "typed-ask",
+            WIDE,
+            "ask",
+            "typed-ask-clear",
+            "typed-ask-after"
+        ),
+        scene!(
+            "codex",
+            "typed-request",
+            WIDE,
+            "request",
+            "typed-request-clear",
+            "typed-request-after"
+        ),
+    ] {
+        lands(&scene);
     }
 }
 
@@ -832,6 +919,120 @@ lands! {
     lands_codex_tall: scene!("codex", "tall", SMALL, "tall", "tall-clear", "tall-after");
     lands_codex_busy: scene!("codex", "busy", WIDE, "plain", "busy-clear", "busy-after");
     lands_codex_compacting: scene!("codex", "compact", WIDE, "plain", "compact-clear", "compact-after");
+}
+
+macro_rules! shapes {
+    ($tool:literal, $size:expr, $clear:literal: $($name:literal $payload:literal,)+) => {
+        [$(scene!($tool, $name, $size, $payload, $clear, $clear)),+]
+    };
+}
+
+/// Every text of the table in one seat, in turn: one paste, one Enter, and a send that says so. The
+/// box is empty again before the next one. Each text that fails is named.
+fn every_shape_lands(tag: &str, shapes: &[Scene]) {
+    let rig = seat(tag, &shapes[0]);
+    let mut wrong = Vec::new();
+    for scene in shapes {
+        redraw(&rig, scene.clear);
+        let before = reached(&rig).len();
+        let (code, stdout, stderr) = send(
+            &rig,
+            scene,
+            &[("paste", scene.pasted), ("enter-1", scene.after)],
+        );
+        let keys = reached(&rig)[before..].to_owned();
+        if keys != "PE" || code != Some(0) || !stdout.ends_with("outcome: sent\n") {
+            wrong.push(format!("{}: {keys} {code:?} {stderr}", scene.name));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} of {} texts do not land: {wrong:#?}",
+        wrong.len(),
+        shapes.len()
+    );
+}
+
+// A client draws a text in its own way: an indent, a tab as blanks, blanks at a wrap, no cell for
+// some characters, another form of a letter. Codex scrolls a tall text and marks the first row it
+// shows. The drawn characters and their order are those of the paste all the same.
+
+#[test]
+fn lands_every_shape_in_claude() {
+    let shapes = shapes!("claude", WIDE, "clear":
+        "indent" "indent",
+        "request" "request",
+        "tab" "tab",
+        "tabline" "tabline",
+        "accents" "accents",
+        "hindi" "hindi",
+        "thai" "thai",
+        "flags" "flags",
+        "columns" "columns",
+        "words" "words",
+        "table" "table",
+    );
+    every_shape_lands("oe-shapes", &shapes);
+}
+
+#[test]
+fn lands_every_shape_in_a_small_claude() {
+    let shapes = shapes!("claude", SMALL, "tall-clear":
+        "indent-small" "indent",
+        "columns-small" "columns",
+    );
+    every_shape_lands("oe-small", &shapes);
+}
+
+#[test]
+fn lands_every_shape_in_codex() {
+    let shapes = shapes!("codex", WIDE, "clear":
+        "indent" "indent",
+        "list" "list",
+        "request" "request",
+        "ask" "ask",
+        "rows" "rows",
+        "tab" "tab",
+        "tabline" "tabline",
+        "unseen" "unseen",
+        "accents" "accents",
+        "hindi" "hindi",
+        "thai" "thai",
+        "flags" "flags",
+        "columns" "columns",
+        "words" "words",
+        "table" "table",
+    );
+    every_shape_lands("oe-cxshapes", &shapes);
+}
+
+#[test]
+fn lands_every_shape_in_a_small_codex() {
+    let shapes = shapes!("codex", SMALL, "tall-clear":
+        "indent-small" "indent",
+        "list-small" "list",
+        "request-small" "request",
+        "ask-small" "ask",
+        "rows-small" "rows",
+        "columns-small" "columns",
+    );
+    every_shape_lands("oe-cxsmall", &shapes);
+}
+
+/// Guard: Claude takes the characters that draw nothing out of the text at the first Enter, keeps
+/// the rest in the box and asks for a second Enter. The rest still is ae's own paste.
+#[test]
+fn lands_claude_unseen() {
+    let scene = scene!("claude", "unseen", WIDE, "unseen", "clear", "clear");
+    let rig = seat(scene.name, &scene);
+    let steps = [
+        ("paste", scene.pasted),
+        ("enter-1", frame!("claude", "unseen-removed")),
+        ("enter-2", scene.after),
+    ];
+    let said = send(&rig, &scene, &steps);
+    assert_eq!(reached(&rig), "PEE", "{}", said.2);
+    told_sent(&rig, &said);
 }
 
 /// Guard: Muse folds a long paste into a chip whose form ae has not measured for a proof. An

@@ -1,0 +1,4 @@
+⟦ae:msg from tui⟧
+Is the slice ready, and which of the open findings do you want to answer before the next run starts on the other host?
+
+Reply only with: yes or no

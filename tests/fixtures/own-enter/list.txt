@@ -1,0 +1,7 @@
+⟦ae:msg from tui⟧
+Do this:
+- one
+  more of one
+- two
+
+    cargo fmt --check

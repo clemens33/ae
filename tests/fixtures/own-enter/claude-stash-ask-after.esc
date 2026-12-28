@@ -1,0 +1,40 @@
+[38;5;174m▎[39m [38;5;248mprompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.[39m
+[38;5;174m▎[39m [38;5;248m]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes\https://code.claude.com/docs/en/permission-modes[39m]8;;\
+
+[38;5;248m[48;5;236m❯ [38;5;231m⟦ae:msg from tui⟧[39m
+  [38;5;231ma zerowidth blank, a mark of direction, a softhyphen and a no break blank[39m
+
+[38;5;231m[49m⏺[39m ok.
+
+[38;5;248m✻[39m [38;5;248mChurned for 0s · done 12:19 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231m⟦ae:msg from tui⟧[39m
+  [38;5;231mPlease review the parser of the box on the topic branch, and look at every frame that it reads in another way than [39m
+  [38;5;231mbefore.[39m
+
+  [38;5;231mReview instructions:[39m
+  [38;5;231m    - Focus on correctness, regressions, edge cases, missing tests, and callers/docs needing updates.[39m
+  [38;5;231m    - Findings first. Keep summaries brief.[39m
+  [38;5;231m    - Use severity labels: BLOCKER, IMPORTANT, NIT.[39m
+
+  [38;5;231mReply only with your findings.[39m
+
+[38;5;231m[49m⏺[39m ok.
+
+[38;5;248m✻[39m [38;5;248mSautéed for 0s · done 12:19 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231m⟦ae:msg from tui⟧[39m
+  [38;5;231mIs the slice ready, and which of the open findings do you want to answer before the next run starts on the other [39m
+  [38;5;231mhost?[39m
+
+  [38;5;231mReply only with: yes or no[39m
+
+[38;5;231m[49m⏺[39m ok.
+
+[38;5;248m✻[39m [38;5;248mChurned for 0s · done 12:19 AM[39m
+                                                                                                        [38;5;248mdraft restored[39m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ my own unfinished words[7m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m🧠 Opus 5.6 (high)  📁 work  ctx 6%%[39m
+  [38;5;220m⏵⏵ auto mode on[38;5;248m (shift+tab to cycle)[39m
