@@ -1889,6 +1889,7 @@ All switches default to `off`. Each command reads the global config again.
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean)
 - `worktree` enables [spawn --worktree](helpers.md#start-a-worker-in-a-new-worktree) in local sessions.
   Run `ae features worktree on` to enable it. Git creates the checkout after spawn validates the profile and client.
+  With the switch on, the session manual and the lead instructions recommend a worktree for workers who edit files.
   The session launch option `ae --worktree` works independently.
 
 Run `ae features fleet on` or `ae features fleet off` to change the setting.
