@@ -1,0 +1,469 @@
+board/claude-wrapped-ae-turn.txt claude Unreadable 0 0 Unknown - Unread
+claude-autocompact-question/claude-autocompact-2.1.358-80col.esc claude Dialog Unknown - Unread
+claude-autocompact-question/claude-autocompact-2.1.358-80col.txt claude Dialog Unknown - Unread
+claude-cloud-memory/claude-cloud-memory-80x24.txt claude Dialog Unknown - Unread
+claude-composer/claude-compact-queued-2.1.280.txt claude Occupied 27 1 Unknown - Unread
+claude-composer/claude-compact-staged-2.1.280.txt claude Occupied 83 1 Unknown - Unread
+claude-composer/claude-idle-2.1.330.esc claude Idle 0 0 Unknown - Clear
+claude-composer/claude-once-fixed-resend-2.1.330.esc claude Idle 0 0 Unknown - Clear
+claude-composer/claude-queued-busy-2.1.330.esc claude Idle 0 0 Unknown - Clear
+claude-composer/claude-queued-busy.esc claude Idle 0 0 Unknown draft Clear
+claude-composer/claude-resend-try-again-2.1.330.esc claude Idle 0 0 Unknown - Clear
+claude-composer/claude-rewind-hint-2.1.330.esc claude Idle 0 0 Unknown - Clear
+claude-composer/claude-typed-resend-cursor-end-2.1.330.esc claude Occupied 27 1 Unknown - Clear
+claude-composer/claude-typed-resend-cursor-home-2.1.330.esc claude Occupied 27 1 Unknown - Clear
+claude-copy-session/claude-2.1.354-account-max-120x40.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.354-account-team-120x40.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.354-account-team-80x24.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.354-external-imports-120x40.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-120col-back.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-120col-continue.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-120col-copy.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-120col-ready.txt claude Idle 0 0 Idle - Clear
+claude-copy-session/claude-2.1.358-80col-back.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-80col-continue.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-80col-copy.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-80col-ready.txt claude Idle 0 0 Idle - Clear
+claude-copy-session/claude-2.1.358-claude-to-mic-80col.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-claude-to-p-80col.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-mic-to-claude-80col.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-mic-to-p-80col.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-p-to-claude-80col.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-p-to-mic-80col.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-2.1.358-resume-99col.txt claude Dialog Unknown - Unread
+claude-copy-session/claude-copy-session-account-2026-12-21-80col.txt claude Dialog Unknown - Unread
+claude-copy-session/copytitle-org-138-first.txt claude Dialog Unknown - Unread
+claude-copy-session/copytitle-org-cut-80-first-copy.txt claude Dialog Unknown - Unread
+claude-copy-session/copytitle-org-cut-80-second-continue.txt claude Dialog Unknown - Unread
+claude-copy-session/copytitle-org-cut-80-second.txt claude Dialog Unknown - Unread
+claude-copy-session/copytitle-org-short-120-first-copy.txt claude Dialog Unknown - Unread
+claude-copy-session/copytitle-org-short-120-second-continue.txt claude Dialog Unknown - Unread
+claude-copy-session/copytitle-org-short-120-second.txt claude Dialog Unknown - Unread
+claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt claude Idle 0 0 Unknown - Clear
+claude-limit-menu/claude-limit-menu-2026-12-21-39col.txt claude Dialog Unknown - Unread
+claude-limit-menu/claude-limit-menu-39col.txt claude Dialog Unknown - Unread
+claude-limit-menu/claude-limit-menu-fable-2026-12-25-180col.txt claude Dialog Unknown - Unread
+claude-resume-question/claude-resume-summary-2.1.352-120x40.txt claude Dialog Unknown - Unread
+claude-resume-question/claude-resume-summary-2.1.357-120x40.txt claude Dialog Unknown - Unread
+claude-resume-question/claude-resume-summary-2.1.358-120x40.txt claude Dialog Unknown - Unread
+claude-resume-question/claude-resume-summary-2.1.358-180x50.txt claude Dialog Unknown - Unread
+claude-resume-question/claude-resume-summary-2.1.358-39x23.txt claude Dialog Unknown - Unread
+claude-resume-question/claude-resume-summary-2.1.358-80x24.txt claude Dialog Unknown - Unread
+claude-resume-question/claude-resume-summary-down-2.1.358-80x24.txt claude Dialog Unknown - Unread
+claude-resume-question/claude-resume-summary-entered-2.1.358-80x24.txt claude Idle 0 0 Unknown - Clear
+claude-resume-question/claude-resume-summary-full-2.1.358-80x24.txt claude Idle 0 0 Unknown - Clear
+claude-trust/claude-home-trust-2.1.330-default-108x44.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-2.1.330-default-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-2.1.330-hooks-108x44.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-2.1.358-120x40.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-2.1.358-180x50.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-2.1.358-60x40.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-2.1.358-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-2.1.337-34x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-2.1.337-35x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-2.1.337-36x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-2.1.337-37x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-2.1.337-38x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-2.1.337-39x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-2.1.337-34x25.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-2.1.337-36x25.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-2.1.337-37x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-2.1.337-38x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-2.1.337-39x23.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-2.1.337-40x22.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-2.1.337-45x20.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-ae-launch-2.1.337-39x23.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-live-2.1.337-39x23.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-yes-2.1.337-34x25.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-yes-2.1.337-38x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-yes-2.1.337-39x23.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-folderless-yes-2.1.337-45x20.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-lostrow-heading-2.1.337-39x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-lostrow-quick-2.1.337-39x22.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-lostrow-rule-2.1.337-39x25.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-yes-2.1.337-34x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-hooks-yes-2.1.337-38x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-longpath-2.1.332-80x15.history.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-longpath-2.1.332-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-longpath-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-home-trust-longpath-2.1.358-60x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-fullrows-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.332-108x15.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.332-108x44.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.332-200x50.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.332-39x23.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.332-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.332-80x15.history.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.332-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.358-39x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.358-60x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-2.1.358-80x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-fiverows-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-settings-2.1.332-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-settings-2.1.332-80x50.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-settings-2.1.358-40x40.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-longpath-yes-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-2.1.322-200x50.esc claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-2.1.322-200x50.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-2.1.322-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-2.1.332-108x44.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-2.1.332-200x50.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-2.1.332-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-2.1.354-120x40.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-200x50.esc claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-200x50.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-39x23.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-80x24.esc claude Dialog Unknown - Unread
+claude-trust/claude-trust-modal-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-onecellover-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-onerow-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-wordbreak-2.1.332-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-wordbreak-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-wordbreak-fullrow-2.1.332-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-wordbreak-fullrow-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-wordbreak-fullword-2.1.332-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-wordbreak-fullword-2.1.358-40x30.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-wordbreak-twospaces-2.1.332-80x24.txt claude Dialog Unknown - Unread
+claude-trust/claude-trust-wordbreak-twospaces-2.1.358-40x30.txt claude Dialog Unknown - Unread
+codex-composer/codex-background-ended-0.180.0-199x39.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-background-ended-0.180.0-80x30.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-background-terminal-0.180.0-199x39.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-background-terminal-0.180.0-80x30.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-background-terminals2-0.180.0-80x30.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-busy-0.180.0-199x39.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-busy-fast-0.177.4-199x39.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-busy-fast-wrapped-0.177.4-80x23.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-busy-fast-wrapped-0.180.0-80x23.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-busy-persistent-fast-0.177.4-199x39.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-busy-persistent-fast-0.180.0-199x39.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-busy-wrapped-0.180.0-80x23.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-held-startup-0.162.1-200x40.esc codex Occupied 24 1 Unknown - Unread
+codex-composer/codex-held-startup-0.174.0-80x30.esc codex Occupied 21 1 Unknown draft Unread
+codex-composer/codex-held-startup-draft-0.174.0-80x30.esc codex Occupied 21 1 Unknown - Unread
+codex-composer/codex-idle-0.155.1-200x40.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-0.156.1-200x40.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-0.174.0-30x30.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-0.174.0-52x30.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-0.174.0-80x30.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-0.174.0-88x30.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-0.180.0-199x39.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-draft-framed-0.177.4-80x30.esc codex Occupied 753 15 Unknown draft Unread
+codex-composer/codex-idle-draft-framed-0.180.0-80x30.esc codex Occupied 753 15 Unknown draft Unread
+codex-composer/codex-idle-draft-framed-persistent-0.178.0-199x39.esc codex Occupied 753 8 Unknown draft Unread
+codex-composer/codex-idle-draft-framed-persistent-fast-0.180.0-199x39.esc codex Occupied 753 8 Unknown draft Unread
+codex-composer/codex-idle-fast-0.177.4-199x39.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-fast-wrapped-0.177.4-80x23.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-fast-wrapped-0.180.0-80x23.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-quoting-service-wait-0.156.1-200w.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-idle-wrapped-0.180.0-80x23.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-interrupted-0.174.0-80x30.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-queued-0.174.0-30x40.esc codex Idle 0 0 Unknown - Unread
+codex-composer/codex-queued-0.174.0-80x30.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-reasoning-0.174.0-80x30.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-service-wait-0.152.1-80w.esc codex Unreadable 0 0 CodexServiceWait - Unread
+codex-composer/codex-service-wait-0.170.0-80w.esc codex Unreadable 0 0 CodexServiceWait - Unread
+codex-composer/codex-service-wait-noretry-0.170.0-80w.esc codex Unreadable 0 0 CodexServiceWait - Unread
+codex-composer/codex-side-focused-0.177.4-100x30.esc codex Unreadable 0 0 Unknown - Unread
+codex-composer/codex-sleeping-draft-framed-persistent-0.178.0-199x39.esc codex Occupied 753 8 Unknown draft Unread
+codex-composer/codex-sleeping-persistent-0.178.0-199x39.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-starfield-216.esc codex Idle 0 0 Idle - Unread
+codex-composer/codex-steer-0.174.0-80x30.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-steer-payload-0.177.4.txt codex Unreadable 0 0 Unknown - Unread
+codex-composer/codex-steered-0.177.4-80x30.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-typed-multiline-0.174.0-80x30.esc codex Occupied 100 4 Unknown draft Unread
+codex-composer/codex-typed-short-0.174.0-80x30.esc codex Occupied 9 1 Unknown draft Unread
+codex-composer/codex-typed-wrapped-0.174.0-52x30.esc codex Occupied 206 6 Unknown draft Unread
+codex-composer/codex-typed-wrapped-0.174.0-80x30.esc codex Occupied 206 4 Unknown draft Unread
+codex-composer/codex-working-0.174.0-80x30.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-working-0.177.4-80x30.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-working-0.178.0-80x30.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-working-0.180.0-80x30.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-working-background-0.177.4-80x30.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-working-draft-0.162.1-200x40.esc codex Occupied 24 1 Unknown - Unread
+codex-composer/codex-working-draft-0.174.0-80x30.esc codex Occupied 24 1 Unknown draft Unread
+codex-composer/codex-working-draft-clipped-0.177.4-52x30.esc codex Occupied 650 18 Unknown - Unread
+codex-composer/codex-working-draft-clipped-0.177.4-80x20.esc codex Occupied 587 11 Unknown - Unread
+codex-composer/codex-working-draft-framed-0.177.4-199x39.esc codex Occupied 753 8 Unknown draft Unread
+codex-composer/codex-working-draft-framed-0.177.4-80x30.esc codex Occupied 753 15 Unknown draft Unread
+codex-composer/codex-working-draft-framed-0.178.0-80x30.esc codex Occupied 753 15 Unknown draft Unread
+codex-composer/codex-working-draft-framed-0.180.0-80x30.esc codex Occupied 753 15 Unknown draft Unread
+codex-composer/codex-working-draft-framed-persistent-0.178.0-80x30.esc codex Occupied 753 15 Unknown draft Unread
+codex-composer/codex-working-draft-framed-persistent-fast-0.177.4-199x39.esc codex Occupied 753 8 Unknown draft Unread
+codex-composer/codex-working-draft-framed-persistent-fast-0.178.0-199x39.esc codex Occupied 753 8 Unknown draft Unread
+codex-composer/codex-working-draft-framed-persistent-fast-0.180.0-199x39.esc codex Occupied 753 8 Unknown draft Unread
+codex-composer/codex-working-goal-0.177.4-199x39.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-working-persistent-fast-0.177.4-199x39.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-working-persistent-fast-0.178.0-199x39.esc codex Idle 0 0 Busy - Unread
+codex-composer/codex-working-plan-0.177.4-199x39.esc codex Idle 0 0 Busy - Unread
+codex-start/codex-ready-0.180.0-200x50.esc codex Idle 0 0 Idle - Unread
+codex-start/codex-ready-0.180.0-39x23.esc codex Idle 0 0 Idle - Unread
+codex-start/codex-ready-0.180.0-80x24.esc codex Idle 0 0 Idle - Unread
+codex-start/codex-ready-default-0.180.0-80x24.esc codex Idle 0 0 Unknown - Unread
+codex-start/codex-start-0.180.0-200x50.esc codex Idle 0 0 Unknown - Unread
+codex-start/codex-start-0.180.0-39x23.esc codex Idle 0 0 Unknown - Unread
+codex-start/codex-start-0.180.0-80x24.esc codex Idle 0 0 Unknown - Unread
+codex-trust/codex-trust-modal-0.180.0-200x50.esc codex Occupied 44 2 Unknown - Unread
+codex-trust/codex-trust-modal-0.180.0-200x50.txt codex Unreadable 0 0 Unknown - Unread
+codex-trust/codex-trust-modal-0.180.0-39x23.esc codex Occupied 44 2 Unknown - Unread
+codex-trust/codex-trust-modal-0.180.0-39x23.txt codex Unreadable 0 0 Unknown - Unread
+codex-trust/codex-trust-modal-0.180.0-80x24.esc codex Occupied 44 2 Unknown - Unread
+codex-trust/codex-trust-modal-0.180.0-80x24.txt codex Unreadable 0 0 Unknown - Unread
+codex-trust/codex-trust-modal-200x50.esc codex Occupied 44 2 Unknown - Unread
+codex-trust/codex-trust-modal-200x50.txt codex Unreadable 0 0 Unknown - Unread
+codex-trust/codex-trust-modal-39x23.txt codex Unreadable 0 0 Unknown - Unread
+codex-trust/codex-trust-modal-80x24.esc codex Occupied 44 2 Unknown - Unread
+codex-trust/codex-trust-modal-80x24.txt codex Unreadable 0 0 Unknown - Unread
+codex-warning/empty-80.txt codex Unreadable 0 0 Unknown - Unread
+codex-warning/model-80.txt codex Unreadable 0 0 Unknown - Unread
+codex-warning/startup-200.txt codex Unreadable 0 0 Unknown - Unread
+codex-warning/startup-80.txt codex Unreadable 0 0 Unknown - Unread
+dialoganswer-false-stuck/account-max.txt claude Dialog Unknown - Unread
+dialoganswer-false-stuck/account-team-narrow.txt claude Dialog Unknown - Unread
+dialoganswer-false-stuck/account-team-wide.txt claude Dialog Unknown - Unread
+dialoganswer-false-stuck/draft-clearhint-above.txt claude Occupied 15 1 Unknown draft Clear
+dialoganswer-false-stuck/idle-clearhint-above.txt claude Idle 0 0 Idle - Clear
+dialoganswer-false-stuck/idle-no-status.txt claude Idle 0 0 Unknown - Clear
+dialoganswer-false-stuck/permission-bgshell.txt claude Dialog Unknown - Unread
+dialoganswer-false-stuck/permission.txt claude Dialog Unknown - Unread
+dialoganswer-false-stuck/trust.txt claude Dialog Unknown - Unread
+dialogseat/claude-2.1.330-hooks-200x50.txt claude Dialog Unknown - Unread
+dialogseat/claude-2.1.330-hooks-80x24.history.txt claude Dialog Unknown - Unread
+dialogseat/claude-2.1.330-hooks-80x50.txt claude Dialog Unknown - Unread
+dialogseat/claude-2.1.330-mcp40-34x12.history.txt claude Dialog Unknown - Unread
+dialogseat/claude-2.1.330-mcp40-80x24.history.txt claude Dialog Unknown - Unread
+dialogseat/claude-2.1.330-plain-80x24.txt claude Dialog Unknown - Unread
+dialogseat/claude-2.1.330-settings-40x12.history.txt claude Dialog Unknown - Unread
+dialogseat/claude-2.1.330-settings-80x24.txt claude Dialog Unknown - Unread
+dialogseat/claude-2.1.330-settings-only-120x40.txt claude Dialog Unknown - Unread
+dialogseat/codex-0.171.0-login-120x40.txt codex Unreadable 0 0 Unknown - Unread
+dialogseat/muse-1.4.24-trust-120x40.txt muse Unreadable 0 0 Unknown - Unread
+harness-state/claude-busy-167x40.txt claude Idle 0 0 Busy - Clear
+harness-state/claude-busy-280x40.txt claude Idle 0 0 Busy - Clear
+harness-state/claude-busy-nbsp-tip-101x41.txt claude Idle 0 0 Busy - Clear
+harness-state/claude-compacted-2.1.280.txt claude Idle 0 0 Unknown - Unread
+harness-state/claude-compacting-2.1.280.txt claude Idle 0 0 Unknown - Unread
+harness-state/claude-compactrows-few-80.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-compactrows-files-120.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-compactrows-files-80.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-compactrows-long-80.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-compactrows-manyskills-80.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-compactrows-skills-80.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-compactrows-small-120.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-compactrows-small-80.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-idle-167x40.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-limit-2.1.296-180x50.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-limit-cancelled-2.1.296-180x50.txt claude Idle 0 0 Unknown - Clear
+harness-state/claude-limit-echo-2.1.317.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-opus55-1m-2.1.280.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-scrolled-above-2.1.336-80x24.esc claude Occupied 363 7 Unknown - Clear
+harness-state/claude-scrolled-above-2.1.337-80x24.esc claude Occupied 363 7 Unknown - Clear
+harness-state/claude-scrolled-below-2.1.337-80x24.esc claude Occupied 384 7 Unknown - Clear
+harness-state/claude-scrolled-both-2.1.337-80x24.esc claude Occupied 411 7 Unknown - Clear
+harness-state/claude-tall-draft-2.1.336-110x35.esc claude Occupied 570 8 Unknown - Clear
+harness-state/claude-voice-holding-2.1.332-120x41.esc claude Idle 0 0 Busy draft Holding
+harness-state/claude-voice-holding-2.1.332-120x41.txt claude Occupied 1 1 Busy draft Holding
+harness-state/claude-voice-idle-2.1.332-120x40.txt claude Idle 0 0 Unknown - Clear
+harness-state/claude-voice-interim-2.1.332-120x41.esc claude Occupied 6 1 Busy draft Holding
+harness-state/claude-voice-interim-2.1.332-120x41.txt claude Occupied 6 1 Busy draft Transcribing
+harness-state/claude-voice-paste-hint-2.1.332-199x38.esc claude Occupied 22 1 Unknown - Clear
+harness-state/claude-voice-speaking-2.1.332-120x41.txt claude Occupied 1 1 Busy draft Holding
+harness-state/claude-voice-startup-effort-2.1.332-120x40.txt claude Idle 0 0 Unknown - Clear
+harness-state/claude-voice-startup-notices-2.1.332-120x41.txt claude Idle 0 0 Unknown - Clear
+harness-state/claude-voice-tap-2.1.332-120x50.esc claude Idle 0 0 Busy draft Tapping
+harness-state/claude-voice-tap-2.1.332-120x50.txt claude Occupied 1 1 Busy draft Tapping
+harness-state/claude-voice-transcribing-2.1.332-120x41.esc claude Idle 0 0 Busy - Transcribing
+harness-state/claude-voice-transcribing-2.1.332-120x41.txt claude Idle 0 0 Busy - Transcribing
+harness-state/claude-voice-warming-2.1.332-120x40.esc claude Idle 0 0 Busy - Warming
+harness-state/claude-voice-warming-2.1.332-120x40.txt claude Idle 0 0 Busy - Warming
+harness-state/clearhint/H-idle-classic-2.1.354-80cols.txt claude Idle 0 0 Idle - Clear
+harness-state/clearhint/above-draft-fullscreen-2.1.354-80x24.esc claude Occupied 15 1 Unknown draft Clear
+harness-state/clearhint/above-idle-fullscreen-2.1.354-120x40.esc claude Idle 0 0 Idle - Clear
+harness-state/clearhint/above-idle-fullscreen-2.1.354-80x24.esc claude Idle 0 0 Idle - Clear
+harness-state/clearhint/above-idle-fullscreen-2.1.357-80x24.esc claude Idle 0 0 Idle - Clear
+harness-state/clearhint/above-shell-running-fullscreen-2.1.354-80x24.esc claude Idle 0 0 Idle - Clear
+harness-state/clearhint/above-shellmode-fullscreen-2.1.354-120x40.esc claude Occupied 92 4 Unknown - Unread
+harness-state/codex-busy-280x40.txt codex Unreadable 0 0 Busy - Unread
+harness-state/codex-idle-0.155.1-200x40.txt codex Unreadable 0 0 Idle - Unread
+harness-state/codex-idle-0.156.1-200x40.txt codex Unreadable 0 0 Idle - Unread
+harness-state/codex-idle-112x20.txt codex Unreadable 0 0 Idle - Unread
+harness-state/codex-idle-112x40.txt codex Unreadable 0 0 Idle - Unread
+harness-state/codex-idle-blank-0.174.0-28w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-idle-blank-0.174.0-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-idle-blank-padded-0.173.0-100w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-idle-blank-warning-0.174.0-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-idle-hint-0.159.2.txt codex Unreadable 0 0 Idle - Unread
+harness-state/codex-idle-hint-wrap-0.172-44w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-idle-hint-wrap-0.172-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-idle-old-busy-280x40.txt codex Unreadable 0 0 Idle - Unread
+harness-state/codex-idle-quoting-service-wait-0.156.1-200w.txt codex Unreadable 0 0 Idle - Unread
+harness-state/codex-idle-wrapped-112x40.txt codex Unreadable 0 0 Idle - Unread
+harness-state/codex-modal-112x40.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-queued-blank-0.174.0-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-reasoning-blank-0.174.0-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-service-wait-0.152.1-80w.txt codex Unreadable 0 0 CodexServiceWait - Unread
+harness-state/codex-service-wait-0.170.0-200w.txt codex Unreadable 0 0 CodexServiceWait - Unread
+harness-state/codex-service-wait-0.170.0-80w.txt codex Unreadable 0 0 CodexServiceWait - Unread
+harness-state/codex-service-wait-noretry-0.170.0-80w.txt codex Unreadable 0 0 CodexServiceWait - Unread
+harness-state/codex-starfield-216x6.txt codex Unreadable 0 0 Idle - Unread
+harness-state/codex-startup-mcp-blank-0.174.0-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-steer-pending-blank-0.174.0-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-stream-blank-0.173.0-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-stream-blank-0.174.0-18w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-stream-blank-0.174.0-28w.txt codex Unreadable 0 0 Busy - Unread
+harness-state/codex-stream-blank-0.174.0-80w.txt codex Unreadable 0 0 Busy - Unread
+harness-state/codex-stream-ruled-0.174.0-28w.txt codex Unreadable 0 0 Busy - Unread
+harness-state/codex-stream-ruled-0.174.0-80w.txt codex Unreadable 0 0 Busy - Unread
+harness-state/codex-waiting-terminal-hint-wrap-0.172-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-working-blank-0.174.0-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/codex-working-hint-0.159.2-215w.txt codex Unreadable 0 0 Busy - Unread
+harness-state/codex-working-tip-hint-wrap-0.172-80w.txt codex Unreadable 0 0 Unknown - Unread
+harness-state/muse-limit-plain.txt muse Idle 0 0 Unknown - Unread
+harness-state/muse-limit-watching.txt muse Idle 0 0 Unknown - Unread
+harness-state/shellmark/shell-ended-classic-2.1.357-120x40.esc claude Idle 0 0 Idle - Clear
+harness-state/shellmark/shell-ended-fullscreen-2.1.357-80x24.esc claude Idle 0 0 Idle - Clear
+harness-state/shellmark/shell-none-fullscreen-2.1.357-39x24.esc claude Idle 0 0 Idle - Clear
+harness-state/shellmark/shell1-classic-2.1.357-120x40.esc claude Idle 0 0 Idle - Clear
+harness-state/shellmark/shell1-fullscreen-2.1.357-37x24.esc claude Idle 0 0 Unknown - Clear
+harness-state/shellmark/shell1-fullscreen-2.1.357-80x24.esc claude Idle 0 0 Idle - Clear
+harness-state/shellmark/shell1-hint-moderow-nostatusline-classic-2.1.357-120x40.esc claude Idle 0 0 Unknown - Clear
+harness-state/shellmark/shell1-hint-statusrow-classic-2.1.357-120x40.esc claude Idle 0 0 Idle - Clear
+harness-state/shellmark/shell10-fullscreen-2.1.357-39x24.esc claude Idle 0 0 Unknown - Clear
+harness-state/shellmark/shell2-fullscreen-2.1.357-80x24.esc claude Idle 0 0 Idle - Clear
+harness-state/taskcell/agent-2.1.358-120x40.esc claude Idle 0 0 Unknown - Unread
+harness-state/taskcell/agent-2.1.358-38x40.esc claude Idle 0 0 Unknown - Unread
+harness-state/taskcell/agent-cursor-child-2.1.358-120x40.esc claude Occupied 28 1 Unknown - Unread
+harness-state/taskcell/agent-cursor-main-2.1.358-120x40.esc claude Occupied 33 2 Unknown - Unread
+harness-state/taskcell/agent-custom-2.1.358-120x40.esc claude Idle 0 0 Unknown - Unread
+harness-state/taskcell/agent-ended-2.1.358-120x40.esc claude Idle 0 0 Idle - Clear
+harness-state/taskcell/agent-ended-2.1.358-31x40.esc claude Idle 0 0 Idle - Clear
+harness-state/taskcell/agent-ended-2.1.358-32x40.esc claude Idle 0 0 Idle - Clear
+harness-state/taskcell/agent-ended-2.1.358-51x40.esc claude Idle 0 0 Idle - Clear
+harness-state/taskcell/agent-ended-2.1.358-62x40.esc claude Idle 0 0 Idle - Clear
+harness-state/taskcell/agent-open-2.1.358-120x40.esc claude Occupied 28 1 Unknown - Unread
+harness-state/taskcell/agent-open-ended-2.1.358-120x40.esc claude Occupied 42 1 Unknown - Unread
+harness-state/taskcell/agent-return-main-2.1.358-120x40.esc claude Idle 0 0 Idle - Clear
+harness-state/taskcell/agent-shell-2.1.358-120x40.esc claude Idle 0 0 Unknown - Unread
+harness-state/taskcell/agent-shell-2.1.358-38x40.esc claude Idle 0 0 Unknown - Unread
+harness-state/taskcell/agents-one-ended-2.1.358-120x40.esc claude Idle 0 0 Unknown - Unread
+harness-state/taskcell/agents-two-2.1.358-120x40.esc claude Idle 0 0 Unknown - Unread
+harness-state/taskcell/monitor-2.1.358-120x40.esc claude Idle 0 0 Idle - Clear
+harness-state/taskcell/monitor-2.1.358-38x40.esc claude Idle 0 0 Unknown - Clear
+harness-state/taskcell/shell-monitor-2.1.358-120x40.esc claude Idle 0 0 Idle - Clear
+harness-state/taskcell/shell-monitor-2.1.358-47x40.esc claude Idle 0 0 Unknown - Clear
+harness-state/unknownframe/A-B-busy-fullscreen-2.1.353-80x23.txt claude Idle 0 0 Busy - Clear
+harness-state/unknownframe/A-B-draft-fullscreen-2.1.353-199x39.txt claude Occupied 6 1 Unknown draft Clear
+harness-state/unknownframe/A-B-idle-fullscreen-2.1.353-199x39.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/A-B-idle-fullscreen-2.1.353-80x23.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/A-idle-fullscreen-2.1.353-80x23.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/Afoot-B-idle-classic-2.1.354-80x24.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/Anext-B-idle-fullscreen-2.1.354-199x39.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/Anext-Bcut-busy-fullscreen-2.1.354-80x23.txt claude Idle 0 0 Busy - Clear
+harness-state/unknownframe/Anext-Bcut-idle-fullscreen-2.1.354-80x23.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/Anext-idle-fullscreen-2.1.354-80x23.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/Anextfoot-B-idle-classic-2.1.354-80x24.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/Astatus-B-idle-classic-2.1.354-120x40.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/B-busy-classic-2.1.353-120x40.txt claude Idle 0 0 Busy - Clear
+harness-state/unknownframe/B-draft-classic-2.1.353-120x40.txt claude Occupied 6 1 Unknown draft Clear
+harness-state/unknownframe/B-idle-classic-2.1.353-120x40.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/B-scrolled-above-fullscreen-2.1.353-80x24.esc claude Occupied 35 6 Unknown - Clear
+harness-state/unknownframe/B-scrolled-above-fullscreen-2.1.353-80x24.txt claude Occupied 35 6 Unknown - Clear
+harness-state/unknownframe/B-scrolled-both-fullscreen-2.1.353-80x24.esc claude Occupied 35 7 Unknown - Clear
+harness-state/unknownframe/B-scrolled-both-fullscreen-2.1.353-80x24.txt claude Occupied 35 7 Unknown - Clear
+harness-state/unknownframe/B-wide-glyphs-classic-2.1.354-120x40.txt claude Idle 0 0 Unknown - Clear
+harness-state/unknownframe/Bcut-scrolled-above-fullscreen-2.1.353-80x24.esc claude Occupied 35 6 Unknown - Clear
+harness-state/unknownframe/Bcut-scrolled-above-fullscreen-2.1.353-80x24.txt claude Occupied 35 6 Unknown - Clear
+harness-state/unknownframe/C-idle-live-classic-2.1.353-80x23.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/C-idle-live-fullscreen-2.1.354-80x23.txt claude Idle 0 0 Idle - Clear
+harness-state/unknownframe/narrow-pictographs-fullscreen-2.1.354-160x40.txt claude Idle 0 0 Unknown - Clear
+harness-state/unknownframe/text-symbols-fullscreen-2.1.354-160x40.txt claude Idle 0 0 Unknown - Clear
+harness-state/unknownframe/vs16-warning-fullscreen-2.1.354-160x40.txt claude Idle 0 0 Unknown - Clear
+harness-state/unknownframe/wide-symbols-1of2-fullscreen-2.1.354-160x40.txt claude Idle 0 0 Unknown - Clear
+harness-state/unknownframe/wide-symbols-2of2-fullscreen-2.1.354-160x40.txt claude Idle 0 0 Unknown - Clear
+harness-state/unknownframe/zwj-sequence-fullscreen-2.1.354-160x40.txt claude Idle 0 0 Unknown - Clear
+input-rows/claude-large-120.raw claude Occupied 450 5 Unknown - Clear
+input-rows/claude-large-200.raw claude Occupied 450 4 Unknown - Clear
+input-rows/claude-large-80.raw claude Occupied 386 6 Unknown - Clear
+input-rows/claude-medium-120.raw claude Occupied 270 4 Unknown - Clear
+input-rows/claude-medium-200.raw claude Occupied 270 3 Unknown - Clear
+input-rows/claude-medium-80.raw claude Occupied 270 5 Unknown - Clear
+input-rows/claude-osc-footer.raw claude Unreadable 0 0 Unknown - Unread
+input-rows/claude-small-120.raw claude Occupied 218 3 Unknown - Clear
+input-rows/claude-small-200.raw claude Occupied 218 2 Unknown - Clear
+input-rows/claude-small-80.raw claude Occupied 218 5 Unknown - Clear
+input-rows/codex-large-120.raw codex Unreadable 0 0 Unknown - Unread
+input-rows/codex-large-200.raw codex Unreadable 0 0 Unknown - Unread
+input-rows/codex-large-80.raw codex Unreadable 0 0 Unknown - Unread
+input-rows/codex-medium-120.raw codex Unreadable 0 0 Unknown - Unread
+input-rows/codex-medium-200.raw codex Unreadable 0 0 Unknown - Unread
+input-rows/codex-medium-80.raw codex Unreadable 0 0 Unknown - Unread
+input-rows/codex-small-120.raw codex Unreadable 0 0 Unknown - Unread
+input-rows/codex-small-200.raw codex Unreadable 0 0 Unknown - Unread
+input-rows/codex-small-80.raw codex Unreadable 0 0 Unknown - Unread
+muse-composer/muse-accepted-composer.esc muse Idle 0 0 Unknown - Unread
+muse-composer/muse-idle-composer.esc muse Idle 0 0 Unknown - Unread
+muse-composer/muse-occupied-composer.esc muse Occupied 24 1 Unknown - Unread
+muse-composer/muse-stuck-composer.esc muse Occupied 24 1 Unknown - Unread
+paste-proof/claude-blank.esc claude Occupied 24 2 Unknown - Clear
+paste-proof/claude-blank.txt claude Unreadable 0 0 Unknown - Unread
+paste-proof/claude-exact.esc claude Occupied 121 3 Unknown - Clear
+paste-proof/claude-exact.txt claude Unreadable 0 0 Unknown - Unread
+paste-proof/claude-lead.esc claude Occupied 36 3 Unknown - Clear
+paste-proof/claude-lead.txt claude Unreadable 0 0 Unknown - Unread
+paste-proof/claude-longtoken.esc claude Occupied 296 5 Unknown - Clear
+paste-proof/claude-longtoken.txt claude Unreadable 0 0 Unknown - Unread
+paste-proof/claude-words.esc claude Occupied 387 6 Unknown - Clear
+paste-proof/claude-words.txt claude Unreadable 0 0 Unknown - Unread
+paste-proof/codex-blank.esc codex Occupied 24 2 Unknown - Unread
+paste-proof/codex-blank.txt codex Unreadable 0 0 Unknown - Unread
+paste-proof/codex-dbl.esc codex Occupied 266 6 Unknown - Unread
+paste-proof/codex-dbl.txt codex Unreadable 0 0 Unknown - Unread
+paste-proof/codex-exact.esc codex Occupied 121 3 Unknown - Unread
+paste-proof/codex-exact.txt codex Unreadable 0 0 Unknown - Unread
+paste-proof/codex-hyphen.esc codex Occupied 161 4 Unknown - Unread
+paste-proof/codex-hyphen.txt codex Unreadable 0 0 Unknown - Unread
+paste-proof/codex-lead.esc codex Occupied 36 3 Unknown - Unread
+paste-proof/codex-lead.txt codex Unreadable 0 0 Unknown - Unread
+paste-proof/codex-limit.esc codex Occupied 24 1 Unknown - Unread
+paste-proof/codex-limit.txt codex Unreadable 0 0 Unknown - Unread
+paste-proof/codex-longtoken.esc codex Occupied 296 6 Unknown - Unread
+paste-proof/codex-longtoken.txt codex Unreadable 0 0 Unknown - Unread
+paste-proof/codex-slash.esc codex Occupied 291 6 Unknown - Unread
+paste-proof/codex-slash.txt codex Unreadable 0 0 Unknown - Unread
+paste-proof/codex-wide.esc codex Occupied 163 5 Unknown - Unread
+paste-proof/codex-wide.txt codex Unreadable 0 0 Unknown - Unread
+paste-proof/codex-words.esc codex Occupied 387 6 Unknown - Unread
+paste-proof/codex-words.txt codex Unreadable 0 0 Unknown - Unread
+runtime-identity/claude-known-model-unknown-effort.txt claude Idle 0 0 Unknown - Clear
+runtime-identity/claude-opus-1m.txt claude Idle 0 0 Unknown - Clear
+runtime-identity/claude-unknown-model.txt claude Occupied 78 3 Unknown - Clear
+runtime-identity/codex-control-token.txt codex Unreadable 0 0 Idle - Unread
+runtime-identity/codex-historical-conflict.txt codex Unreadable 0 0 Idle - Unread
+runtime-identity/codex-hostile-footer.txt codex Unreadable 0 0 Unknown - Unread
+runtime-identity/codex-known-model-unknown-effort.txt codex Unreadable 0 0 Unknown - Unread
+runtime-identity/codex-modal-two-lines-above.txt codex Unreadable 0 0 Idle - Unread
+runtime-identity/codex-sol-medium.txt codex Unreadable 0 0 Idle - Unread
+runtime-identity/codex-unknown-model.txt codex Unreadable 0 0 Idle - Unread
+runtime-identity/muse-idle-plain-80x24.txt muse Idle 0 0 Unknown - Unread
+runtime-identity/muse-occupied-plain-80x24.txt muse Occupied 24 1 Unknown - Unread
+runtime-identity/muse-transcript-only.txt muse Unreadable 0 0 Unknown - Unread
+trustcompact/claude-2.1.332-home-39x23.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-home-50x15.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-homehooks-120x15.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-homehooks-39x23-yes.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-homehooks-39x23.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-homehooks-39x40.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-homehooks-80x15.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-plain-39x20.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-plain-60x15.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-settings-39x23.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-settings-80x15.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-2.1.332-settings-80x24.history.txt claude Dialog Unknown - Unread
+trustcompact/claude-compact-home-default-39.txt claude Dialog Unknown - Unread
+trustcompact/claude-compact-home-hooks-39.txt claude Dialog Unknown - Unread
+trustcompact/claude-compact-home-hooks-yes-39.txt claude Dialog Unknown - Unread
+trustcompact/claude-compact-plain-39.txt claude Dialog Unknown - Unread
+trustcompact/claude-compact-settings-misaligned-39.txt claude Dialog Unknown - Unread
+trustcompact/claude-compact-settings-permissions-39.txt claude Dialog Unknown - Unread
+vendorblock/muse-402.reconstructed.txt muse Idle 0 0 Unknown - Unread
+vendorblock/muse-healthy-hi.raw.txt muse Idle 0 0 Unknown - Unread

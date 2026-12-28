@@ -144,6 +144,7 @@ mod fleetstore_fifo_spec;
 mod floor;
 mod freeteam_spec;
 mod gate;
+mod gateread_spec;
 mod gcmerge_spec;
 mod gcspeed_spec;
 mod git;

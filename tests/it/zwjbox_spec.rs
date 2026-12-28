@@ -1,6 +1,6 @@
 //! FROZEN ACCEPTANCE (zwjbox): a joined emoji on the screen does not make an empty input box of
 //! Claude look occupied. Install byte-identically as `tests/it/zwjbox_spec.rs`, with
-//! `mod zwjbox_spec;` in `tests/it/main.rs`, and `tests/fixtures/zwjbox/readings.txt`.
+//! `mod zwjbox_spec;` in `tests/it/main.rs`.
 //!
 //! The lower rule of the box counts as such only when no row of the screen is wider. The reader
 //! counted characters, and a joined emoji is three characters in two cells. In a full row it makes
@@ -8,9 +8,7 @@
 //! refused.
 //!
 //! The other direction is worse: ae would paste into the words of a person. So a draft stays a
-//! draft here whatever it holds, and no other measured frame changes its reading.
-
-use std::path::Path;
+//! draft here whatever it holds. `gateread_spec.rs` pins every other measured frame.
 
 use ae::deliver::region::{self, Occupancy};
 use ae::tool::InputModel;
@@ -33,11 +31,6 @@ const NARROW: [&str; 5] = [
 ];
 
 const EMOJI: &str = "👩\u{200d}💻";
-
-/// The frames that showed a box to the delivery gate of 2026.12.133, and what it read there:
-/// frame, model, verdict, content cells and their rows. Three of them hold an empty box whose rule
-/// is narrower than another row: such a rule proves nothing, so they stay occupied.
-const READINGS: &str = include_str!("../fixtures/zwjbox/readings.txt");
 
 /// What the reader says about a Claude `frame`: the verdict, the content cells and their rows.
 fn claude(frame: &str) -> (Occupancy, usize, usize) {
@@ -119,32 +112,4 @@ fn a_draft_under_a_joined_emoji_never_reads_as_empty() {
             }
         }
     }
-}
-
-#[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "test code: it reads the named frames"
-)]
-fn every_other_measured_frame_keeps_its_reading() {
-    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let mut moved = Vec::new();
-    for was in READINGS.lines() {
-        let words: Vec<&str> = was.split(' ').collect();
-        let model = if words[1] == "codex" {
-            InputModel::StyleDelimited
-        } else {
-            InputModel::BorderDelimited
-        };
-        let frame = std::fs::read_to_string(fixtures.join(words[0])).expect(words[0]);
-        let read = region::read(&frame, model);
-        let now = format!(
-            "{} {} {:?} {} {}",
-            words[0], words[1], read.occupancy, read.cells, read.rows
-        );
-        if now != was {
-            moved.push(format!("was {was}\nnow {now}"));
-        }
-    }
-    assert!(moved.is_empty(), "{}", moved.join("\n"));
 }
