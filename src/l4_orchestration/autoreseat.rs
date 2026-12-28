@@ -135,6 +135,8 @@ pub enum CauseClass {
     /// The seat's own login is suspected expired: a hold that costs no attempt
     /// while the watchdog's episode stands.
     LoginSuspected,
+    /// A journaled seat change overtook the detached leg before its first read.
+    SeatChanged,
     /// Every other refusal, every failure, and the give-up after the last round.
     Other,
 }
@@ -162,6 +164,7 @@ impl CauseClass {
             Self::OrchestratorStays => "orchestrator-stays",
             Self::ScopeBlocked => "scope-blocked",
             Self::LoginSuspected => "login-suspected",
+            Self::SeatChanged => "seat-changed",
             Self::Other => "other",
         }
     }
@@ -181,6 +184,7 @@ impl CauseClass {
                 | Self::OrchestratorStays
                 | Self::ScopeBlocked
                 | Self::LoginSuspected
+                | Self::SeatChanged
         )
     }
 
@@ -1940,36 +1944,21 @@ impl Episode {
                 let was_open = self.open.is_some();
                 self.open = None;
                 self.held = true;
-                let lead = CauseClass::ObservedChoice.lead("");
-                self.choice_held |= event
-                    .summary
-                    .as_deref()
-                    .is_some_and(|s| s.starts_with(&lead));
-                // A hold of the orchestrator's own rules is no move that failed: it
-                // gives its attempt back and the key waits before the next one.
-                let policy = [
-                    CauseClass::OrchestratorChanged.lead(""),
-                    CauseClass::OrchestratorStays.lead(""),
-                ];
-                if event
-                    .summary
-                    .as_deref()
-                    .is_some_and(|s| policy.iter().any(|lead| s.starts_with(lead.as_str())))
-                {
+                let summary = event.summary.as_deref().unwrap_or_default();
+                self.choice_held |= summary.starts_with(&CauseClass::ObservedChoice.lead(""));
+                // Only the orchestrator rules set the policy hold timer.
+                let policy = summary.starts_with(&CauseClass::OrchestratorChanged.lead(""))
+                    || summary.starts_with(&CauseClass::OrchestratorStays.lead(""));
+                if policy {
                     self.policy_hold_at = Some(event.ts);
                     self.policy_holds = self.policy_holds.saturating_add(1);
                     self.policy_hold_why.clone_from(&event.summary);
-                    if was_open {
-                        self.attempts = self.attempts.saturating_sub(1);
-                    }
                 }
-                // A suspected login gives it back too, and counts as no policy hold:
-                // the episode's own release is what ends the wait.
+                // A suspected login or an overtaken leg also refunds only its open attempt.
                 if was_open
-                    && event
-                        .summary
-                        .as_deref()
-                        .is_some_and(|s| s.starts_with(&CauseClass::LoginSuspected.lead("")))
+                    && (policy
+                        || summary.starts_with(&CauseClass::LoginSuspected.lead(""))
+                        || summary.starts_with(&CauseClass::SeatChanged.lead("")))
                 {
                     self.attempts = self.attempts.saturating_sub(1);
                 }

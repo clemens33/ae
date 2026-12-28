@@ -1983,13 +1983,43 @@ fn read_start(
     ))
 }
 
+/// The open attempt is proven by keyed. Walk back to it in file order:
+/// even a move back to the same profile invalidates the original choice.
+fn seat_changed(events: &[crate::events::Event], argv: &Argv, agent: &str, key: &str) -> bool {
+    for row in events.iter().rev() {
+        let ours = super::addressed(row, &argv.session, &argv.slot, agent);
+        if row.action == ATTEMPT_ACTION
+            && row.actor == WATCHDOG_ACTOR
+            && row.reference.as_deref() == Some(key)
+            && ours
+        {
+            break;
+        }
+        if row.action == "retire" {
+            let local = !row.target_session.is_present() && !row.target_session_id.is_present();
+            if row.target_slot.value() == Some(argv.slot.as_str()) && (local || ours) {
+                return true;
+            }
+        } else if ours
+            && matches!(
+                row.action.as_str(),
+                super::RESEAT_ACTION | super::SPAWN_ACTION | crate::taskrec::SEAT_LAUNCH
+            )
+        {
+            return true;
+        }
+    }
+    false
+}
+
 /// `_auto-reseat <dir> <slot> <key>`: move the seat at `slot` off its usage
 /// limit as the watchdog, and journal ONE outcome for the attempt under `key`.
 ///
 /// The order is the contract. The argv first, reading nothing. Then the seat
 /// and its episode: a seat gone or an episode that is not `key`'s REFUSES, so
 /// the attempt it was handed closes; an attempt already closed, or none open,
-/// is not the leg's to act on and it journals nothing. Then the global config,
+/// is not the leg's to act on and it journals nothing. A later journaled seat
+/// change holds the open attempt and gives it back. Then the global config,
 /// whose switch HOLDS; a headroom episode, unless a start made it urgent, HOLDS
 /// too once its own read finds the seat's account no longer pressed
 /// ([`source_pressed`]). Then the chooser, which refuses when nothing is
@@ -2059,6 +2089,10 @@ pub(crate) fn run(
             }
         )?;
         return Ok(EXIT_FAILED);
+    }
+    if seat_changed(&events, &argv, &agent, &key) {
+        let why = CauseClass::SeatChanged.lead("seat changed after the finding");
+        return close(&argv, &agent, now, (HELD_ACTION, &why), err);
     }
     let global = super::settings(Some(&crate::doors::config_file(
         crate::shape::current(),
