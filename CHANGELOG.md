@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.135] - 2026-12-28
+Release proof: hp whole receipt of 48037adccd8258b0542590e1310784c5df07e648; repeated 3 times after one failure: Linux ae::it watchdog_step_spec::server_fd_detector_observes_and_releases_a_real_wait_client
+- Add the acceptance tests for an input box that holds up deliveries
+- Add the acceptance test for an input box of the colead
+- Tighten the acceptance tests for an input box that holds up deliveries
+- Let the waiting line come after the first sighting, and check the queued note
+- Drop a needless borrow in the phone test of a blocked input box
+- Test drafts of several rows, an early refusal and an open dialog for the input box alert
+- Explain unsent drafts to owners and alert once when a lead misses a delivery
+- Read the delivery gate’s styled input for draft alerts and exclude open dialogs
+- Require a live composer for draft help and end the blockage when delivery lands
+- Test that a joined emoji does not make an empty Claude box look occupied
+- Pair every emoji case with a transcript row, and freeze the widest pasted rule that Claude draws
+- Test more characters that take no cell: joined parts, a skin tone, a selector and a combining mark
+- Recognize a drawn composer rule under joined emoji without hiding a draft
+
 ## [v2026.12.134] - 2026-12-28
 Release proof: hp whole receipt of 5617d9cfe4374ae81ff0f29d0b319c0ccd43bd93
 - Add the acceptance tests for the private effort leg spacing
