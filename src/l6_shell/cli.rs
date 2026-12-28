@@ -1885,6 +1885,13 @@ fn watchdog_knobs(
             // The deferred Telegram revive's cadence.
             "--tg-supervise-secs" => knobs.tg_supervise_secs = number(value)?,
             "--awake-step-secs" => knobs.awake_step_secs = number(value)?,
+            "--effort-leg-secs" => {
+                let secs = i64::try_from(number(value)?).map_err(|_| value.clone())?;
+                if secs == 0 {
+                    return Err(value.clone());
+                }
+                knobs.effort_leg_secs = Some(secs);
+            }
             "--step-channel" if crate::tmux::is_wake_channel(value) => step = Some(value.clone()),
             "--step-channel" => return Err(value.clone()),
             _ => return Err(flag.clone()),

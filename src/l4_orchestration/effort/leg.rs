@@ -73,6 +73,7 @@ pub(crate) struct Sight {
 /// What the step carries between cycles, in memory.
 #[derive(Debug, Default)]
 pub(crate) struct Carry {
+    pub(crate) gap_secs: Option<i64>,
     noted: bool,
     legs: Vec<(String, i64)>,
 }
@@ -439,9 +440,10 @@ fn step_with(
                         }
                     }
                 }
+                let gap = carry.gap_secs.unwrap_or(LEG_GAP);
                 carry
                     .legs
-                    .retain(|(_, at)| cycle.now.saturating_sub(*at) < LEG_GAP);
+                    .retain(|(_, at)| cycle.now.saturating_sub(*at) < gap);
                 if carry.legs.iter().any(|(slot, _)| *slot == sight.slot) {
                     continue;
                 }

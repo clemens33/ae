@@ -197,7 +197,7 @@ fn auto_records(rig: &Rig) -> Vec<Event> {
 }
 
 pub(super) fn watch(rig: &Rig) -> super::cli::OwnedChild {
-    spawn_watchdog(rig, &[])
+    spawn_watchdog(rig, &[], &[])
 }
 
 /// A stepped watchdog and its stepper. The daemon goes first on drop, then the
@@ -210,10 +210,14 @@ struct Watch {
 /// [`watch`] that runs its startup cycle, then one cycle per step; a fresh
 /// step channel per start, so a restart never reads an old done.
 fn watch_stepped(rig: &Rig) -> Watch {
+    watch_stepped_with_env(rig, &[])
+}
+
+fn watch_stepped_with_env(rig: &Rig, env: &[(&str, &str)]) -> Watch {
     static STARTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let start = STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let channel = format!("hr-step-{start}");
-    let daemon = spawn_watchdog(rig, &["--step-channel", &channel]);
+    let daemon = spawn_watchdog(rig, &["--step-channel", &channel], env);
     let mut stepper = Stepper::new(&rig.sock, &channel);
     stepper.ready();
     Watch {
@@ -222,7 +226,7 @@ fn watch_stepped(rig: &Rig) -> Watch {
     }
 }
 
-fn spawn_watchdog(rig: &Rig, step: &[&str]) -> super::cli::OwnedChild {
+fn spawn_watchdog(rig: &Rig, step: &[&str], env: &[(&str, &str)]) -> super::cli::OwnedChild {
     let trace = rig.scratch.join("headroom-quota-trace");
     std::fs::write(&trace, "").expect("fresh per-spawn observation barrier");
     let send = rig.dir.join("send");
@@ -240,6 +244,7 @@ fn spawn_watchdog(rig: &Rig, step: &[&str]) -> super::cli::OwnedChild {
         .args(["--interval", "1", "--stale-secs", "999999"])
         .args(["--tg-supervise-secs", "0", "--quota-every-secs", "1"])
         .args(step)
+        .envs(env.iter().copied())
         .env("HOME", rig.scratch.join("home"))
         .env("AE_HOME", &rig.scratch)
         .env("CONFIG_FILE", rig.scratch.join("config"))
@@ -997,7 +1002,7 @@ fn busy_and_draft_holds_do_not_spend_attempts_and_move_after_idle() {
             rig.mark_busy(&pane);
         }
         let pid = rig.tool_pid(&pane, "claude");
-        let mut daemon = watch_stepped(&rig);
+        let mut daemon = watch_stepped_with_env(&rig, &[("AE_SEND_DEFER_SEC", "3")]);
         until_stepped(&rig, &mut daemon, || booked(&rig, HELD_ACTION).len() == 1);
         sweeps_stepped(&rig, &mut daemon);
         unchanged(&rig, &pane, "fake-claude", pid);
@@ -1023,7 +1028,7 @@ fn a_readable_unknown_frame_holds_headroom_instead_of_stopping_the_tool() {
     .expect("unknown frame fixture");
     let pane = seat(&rig, "claude");
     let pid = rig.tool_pid(&pane, "claude");
-    let mut daemon = watch_stepped(&rig);
+    let mut daemon = watch_stepped_with_env(&rig, &[("AE_SEND_DEFER_SEC", "3")]);
     until_stepped(&rig, &mut daemon, || booked(&rig, HELD_ACTION).len() == 1);
     sweeps_stepped(&rig, &mut daemon);
     unchanged(&rig, &pane, "fake-claude", pid);

@@ -17,8 +17,9 @@ use crate::{lifecycle, meta, session_launch, tmux, transport, watchdog_daemon, w
 /// The usage, both lines, plus the knob passthrough.
 pub const USAGE: &str = "Usage: ae watchdog <start|stop|status> [session-name] [--pane <id>] [-- <knob flags>]\n  (If run inside an ae session, session-name is optional.)";
 
-/// The hidden daemon's test-only flag, which the forwarded knob tail refuses.
+/// The hidden daemon's test-only flags that the forwarded knob tail refuses.
 const STEP_CHANNEL_FLAG: &str = "--step-channel";
+const EFFORT_LEG_FLAG: &str = "--effort-leg-secs";
 
 /// The `@ae_agent` stamp the watchdog's pane carries.
 const AGENT_STAMP: &str = "_watchdog";
@@ -224,11 +225,11 @@ fn run_inner(
         )?;
         return Ok(EXIT_USAGE);
     }
-    // No action is a usage error, and so is the stepped pace's flag in the
-    // forwarded tail: it is a test knob of the hidden `_watchdog-run` only, and
-    // a public start must never hand the daemon a cadence nobody steps.
-    let Some(action) = action.filter(|_| !knobs.iter().any(|word| word == STEP_CHANNEL_FLAG))
-    else {
+    // Both test cadences belong only to the hidden daemon.
+    let private = knobs
+        .iter()
+        .any(|word| matches!(word.as_str(), STEP_CHANNEL_FLAG | EFFORT_LEG_FLAG));
+    let Some(action) = action.filter(|_| !private) else {
         writeln!(err, "{USAGE}")?;
         return Ok(EXIT_USAGE);
     };

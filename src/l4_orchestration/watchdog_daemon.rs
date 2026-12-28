@@ -201,6 +201,8 @@ pub struct Knobs {
     /// each cycle advances the orchestrator and API retry clocks by this many
     /// seconds. Zero reads the monotonic clock, as every public watchdog does.
     pub awake_step_secs: u64,
+    /// Private test override for the spacing of detached effort legs per seat.
+    pub effort_leg_secs: Option<i64>,
 }
 
 /// Seconds between two verdict cycles when no `--interval` says otherwise.
@@ -225,6 +227,7 @@ impl Default for Knobs {
             sweep: SweepKnobs::default(),
             tg_supervise_secs: 120,
             awake_step_secs: 0,
+            effort_leg_secs: None,
         }
     }
 }
@@ -3884,6 +3887,7 @@ impl Cycle<'_> {
             now,
         };
         if !settling {
+            carry.effort.gap_secs = self.knobs.effort_leg_secs;
             crate::effort::leg::step(&effort, &effort_seats, &mut carry.effort, err)?;
             self.auto_reseat(
                 &mut carry.auto_named,

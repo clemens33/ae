@@ -55,7 +55,7 @@ fn retire_applied(seat: &Seat) {
 }
 
 fn spawned_cycle(tag: &str, tool: &'static str, retire: bool) {
-    let seat = setup(tag, tool, "xhigh", "auto_effort = on");
+    let mut seat = setup(tag, tool, "xhigh", "auto_effort = on");
     remap_main(&seat, "spawned.0", "scout");
     let rig = &seat.rig;
     let original = rig.tool_pid(&rig.main_pane, tool);
@@ -102,8 +102,9 @@ fn spawned_cycle(tag: &str, tool: &'static str, retire: bool) {
         retire_applied(&seat);
         return;
     }
+    seat.leg_flags = SHORT_LEGS;
     let _daemon = watch(&seat);
-    std::thread::sleep(Duration::from_secs(17));
+    std::thread::sleep(Duration::from_secs(8));
     sweeps(rig);
     assert_eq!(
         records(rig, "effort-applied").len(),
@@ -147,13 +148,13 @@ fn p2_s1_real_retire_closes_a_watchdog_applied_spawned_episode() {
 
 #[test]
 fn p2_s1_spawned_seat_in_an_orchestrator_session_is_still_excluded() {
-    let seat = setup("p2s1orch", "codex", "xhigh", "auto_effort = on");
+    let seat = setup("p2s1orch", "codex", "xhigh", "auto_effort = on").short_legs();
     remap_main(&seat, "spawned.0", "scout");
     put_row(&seat.rig, "meta_agent", "true");
     let original = seat.rig.tool_pid(&seat.rig.main_pane, seat.tool);
     quota(&seat, 95.0, 0.0);
     let _daemon = watch(&seat);
-    std::thread::sleep(Duration::from_secs(17));
+    std::thread::sleep(Duration::from_secs(8));
     sweeps(&seat.rig);
     assert_eq!(seat.rig.tool_pid(&seat.rig.main_pane, seat.tool), original);
     assert!(records(&seat.rig, "effort-episode").is_empty());

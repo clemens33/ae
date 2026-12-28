@@ -944,7 +944,7 @@ fn orchself_unknown_frame_expiration_surfaces_in_seat_brief_before_notice() {
 
     let req_id = age_request(rig, 1800);
     let settled_unknown = std::cell::OnceCell::new();
-    watch(&seat, || {
+    watch_with_env(&seat, &[("AE_SEND_DEFER_SEC", "3")], || {
         let refused = seat.records(REFUSED).len() == 1 && !rig.dir.join(REQUEST).exists();
         refused && settled_unknown.get_or_init(|| cycles(rig, 2))()
     });

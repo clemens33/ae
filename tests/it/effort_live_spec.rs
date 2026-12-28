@@ -347,6 +347,16 @@ struct Seat {
     rig: Rig,
     account: PathBuf,
     tool: &'static str,
+    leg_flags: &'static [&'static str],
+}
+
+const SHORT_LEGS: &[&str] = &["--effort-leg-secs", "2"];
+
+impl Seat {
+    fn short_legs(mut self) -> Self {
+        self.leg_flags = SHORT_LEGS;
+        self
+    }
 }
 
 fn put_row(rig: &Rig, key: &str, value: &str) {
@@ -463,7 +473,12 @@ fn setup(tag: &str, tool: &'static str, baseline: &str, knobs: &str) -> Seat {
         ae::harness_state::HarnessState::Idle,
         "fixture premise: {frame}"
     );
-    Seat { rig, account, tool }
+    Seat {
+        rig,
+        account,
+        tool,
+        leg_flags: &[],
+    }
 }
 
 fn plant_transcript(root: &Path, account: &Path, tool: &str) {
@@ -509,7 +524,7 @@ fn records(rig: &Rig, action: &str) -> Vec<Event> {
 }
 
 fn watch(seat: &Seat) -> super::cli::OwnedChild {
-    watch_with_path(seat, None)
+    watch_with(seat, None, seat.leg_flags)
 }
 
 fn watch_with_path(seat: &Seat, path: Option<&std::ffi::OsStr>) -> super::cli::OwnedChild {

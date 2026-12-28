@@ -181,7 +181,11 @@ The watchdog reads one environment variable, `AE_WATCHDOG_SWEEP_SEC`. The other 
 | sweep retry max (`--sweep-retry-max`) | 6 | Fast retries allowed before falling back to normal cadence and raising one `meta-agent unreachable` alert |
 | `AE_WATCHDOG_SWEEP_SEC` | 300 | Orchestrator changed-overview minimum-spacing fallback when persisted `sweep_sec` is absent or invalid (`0` falls back to the normal watchdog; positive values below `60` become `60`) |
 
-The hidden `_watchdog-run` takes one more flag, for tests only: `--step-channel <name>`
+Public `ae watchdog start` refuses the following flags of the hidden
+`_watchdog-run` after `--`. The flag `--effort-leg-secs <seconds>` sets the minimum
+spacing between detached effort legs for one seat (positive seconds, default 15).
+
+The flag `--step-channel <name>` takes a channel name
 (a bare tmux channel word). With it the startup cycle runs at once, and then the daemon
 signals `<name>-done` after every completed iteration and waits for a `wait-for -S <name>`
 before the next one. Real time, an attach or another channel never starts a cycle. Each

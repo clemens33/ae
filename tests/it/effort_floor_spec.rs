@@ -76,11 +76,15 @@ fn applied(seat: &Seat, count: usize, expected: &str) {
     last_effort(seat, expected);
 }
 
-/// Cover the existing 15-second detached-leg cadence as well as complete sweeps.
-/// Merely observing two fast sweeps could miss an eligible third-step attempt.
+/// Allow a new leg after the two-second gap and time for a wrong restart
+/// to reach the launch log before the two complete sweeps.
 fn hold(seat: &Seat, count: usize, expected: &str) {
+    hold_for(seat, count, expected, 8);
+}
+
+fn hold_for(seat: &Seat, count: usize, expected: &str, seconds: u64) {
     let launches = seat.rig.launched().lines().count();
-    std::thread::sleep(Duration::from_secs(17));
+    std::thread::sleep(Duration::from_secs(seconds));
     sweeps(&seat.rig);
     assert_eq!(
         records(&seat.rig, "effort-applied").len(),
@@ -166,7 +170,7 @@ fn two_step_journal(rig: &Rig, restored: bool) {
 }
 
 fn two_steps(tag: &str, tool: &'static str, slot: &str, agent: &str) {
-    let seat = floor_seat(tag, tool, "xhigh", FLOORS);
+    let seat = floor_seat(tag, tool, "xhigh", FLOORS).short_legs();
     if slot != "main" {
         remap_main(&seat, slot, agent);
     }
@@ -241,7 +245,7 @@ fn p2_sol_spawned_obeys_both_thresholds_floor_replay_and_single_restart_restore(
 
 #[test]
 fn p2_two_step_cap_stops_above_a_lower_configured_floor() {
-    let seat = floor_seat("p2cap", "codex", "max", FLOORS);
+    let seat = floor_seat("p2cap", "codex", "max", FLOORS).short_legs();
     quota(&seat, 80.0, 0.0);
     let _daemon = watch(&seat);
     applied(&seat, 1, "xhigh");
@@ -269,7 +273,7 @@ fn p2_no_exact_usable_model_row_retains_exactly_one_legacy_step() {
             "[effort_floor]\n\"gpt-6.1-sol\" = \"not-a-level\"\n",
         ),
     ] {
-        let seat = floor_seat(tag, "codex", "xhigh", floors);
+        let seat = floor_seat(tag, "codex", "xhigh", floors).short_legs();
         quota(&seat, 100.0, 0.0);
         let _daemon = watch(&seat);
         applied(&seat, 1, "high");
@@ -310,7 +314,7 @@ fn sonnet_seat(tag: &str, baseline: &str) -> Seat {
 
 #[test]
 fn p2_sonnet_high_floor_clamps_at_high_with_lower_twins_available() {
-    let seat = sonnet_seat("p2sonnet", "xhigh");
+    let seat = sonnet_seat("p2sonnet", "xhigh").short_legs();
     quota(&seat, 80.0, 0.0);
     let _daemon = watch(&seat);
     applied(&seat, 1, "high");
@@ -320,7 +324,7 @@ fn p2_sonnet_high_floor_clamps_at_high_with_lower_twins_available() {
 
 #[test]
 fn p2_sonnet_max_baseline_consumes_its_high_floor_row_for_two_adjacent_steps() {
-    let seat = sonnet_seat("p2sonnetmax", "max");
+    let seat = sonnet_seat("p2sonnetmax", "max").short_legs();
     quota(&seat, 80.0, 0.0);
     let _daemon = watch(&seat);
     applied(&seat, 1, "xhigh");
@@ -332,7 +336,7 @@ fn p2_sonnet_max_baseline_consumes_its_high_floor_row_for_two_adjacent_steps() {
 
 #[test]
 fn p2_effective_weekly_credit_keeps_a_raw_ninety_five_percent_account_below_entry() {
-    let seat = floor_seat("p2credit", "claude", "xhigh", FLOORS);
+    let seat = floor_seat("p2credit", "claude", "xhigh", FLOORS).short_legs();
     let path = seat.rig.scratch.join("config");
     let old = std::fs::read_to_string(&path).expect("config");
     let text = format!(
@@ -370,7 +374,7 @@ fn codex_windows(seat: &Seat, at: i64, reset: i64, windows: &[(&str, f64)]) {
 fn p2_step_two_merges_window_receipts_and_new_window_at_seventy_seven_holds_recovery() {
     // Lead ae-20261113T133321Z-5df4adf6: retain a first-step-only key,
     // replace a key pressed by both steps, and add a newly pressed key.
-    let seat = floor_seat("p2merged", "codex", "xhigh", FLOORS);
+    let seat = floor_seat("p2merged", "codex", "xhigh", FLOORS).short_legs();
     let rig = &seat.rig;
     let first_at = Timestamp::now().epoch();
     let first_reset = first_at + 86_400;
@@ -445,7 +449,7 @@ fn p2_step_two_merges_window_receipts_and_new_window_at_seventy_seven_holds_reco
 fn p2_a_literal_v1_applied_record_can_take_step_two_and_restore_the_v1_baseline() {
     // Final state is the state old ae emits after xhigh -> high. Only vendor
     // launch protocol is simulated; record and journal grammar are literal v1.
-    let seat = floor_seat("p2v1upgrade", "codex", "high", FLOORS);
+    let seat = floor_seat("p2v1upgrade", "codex", "high", FLOORS).short_legs();
     let rig = &seat.rig;
     last_effort(&seat, "high");
     let config_path = rig.scratch.join("config");
@@ -544,7 +548,8 @@ fn p2_each_step_needs_a_command_identical_twin_at_its_actual_target() {
     let _daemon = watch(&seat);
     applied(&seat, 1, "high");
     quota(&seat, 90.0, 0.0);
-    hold(&seat, 1, "high");
+    // Keep the full default gap after the first step in this same daemon.
+    hold_for(&seat, 1, "high", 17);
     assert_eq!(
         records(&seat.rig, "effort-reserved").len(),
         1,
@@ -558,7 +563,7 @@ fn p2_each_step_needs_a_command_identical_twin_at_its_actual_target() {
 fn p2_a_floor_at_or_above_the_baseline_spends_no_step() {
     for (tag, floor) in [("p2equalfloor", "xhigh"), ("p2abovefloor", "ultra")] {
         let floors = format!("[effort_floor]\n\"gpt-6.1-sol\" = \"{floor}\"\n");
-        let seat = floor_seat(tag, "codex", "xhigh", &floors);
+        let seat = floor_seat(tag, "codex", "xhigh", &floors).short_legs();
         quota(&seat, 100.0, 0.0);
         let _daemon = watch(&seat);
         hold(&seat, 0, "xhigh");
@@ -569,7 +574,7 @@ fn p2_a_floor_at_or_above_the_baseline_spends_no_step() {
 
 #[test]
 fn p2_matching_floor_recovers_directly_after_only_the_first_step() {
-    let seat = floor_seat("p2firstrestore", "codex", "xhigh", FLOORS);
+    let seat = floor_seat("p2firstrestore", "codex", "xhigh", FLOORS).short_legs();
     quota(&seat, 80.0, 0.0);
     let _daemon = watch(&seat);
     applied(&seat, 1, "high");
