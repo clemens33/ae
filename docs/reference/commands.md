@@ -194,12 +194,15 @@ ae fleet status answers
 ```
 
 The runner stays in the foreground. A calling agent can run it as a background job.
-A job is not sandboxed. Each agent starts in a fresh `DIR/work/n-k` directory.
+ae does not sandbox a job. Each agent starts in a fresh `DIR/work/n-k` directory.
 Use trusted items and seats. Jobs cannot start another fleet.
 
 A configured profile keeps its own permission options. Claude keeps
 `--permission-mode bypassPermissions`. Codex keeps `--yolo` and passes
-`-a never` to `exec` as `-c approval_policy=never`. Codex also reads
+`-a never` to `exec` as `-c approval_policy=never`.
+Use `codex -s read-only -a never …` in a profile to limit a job even if your Codex
+configuration allows writes. The `-a never` option prevents automatic approval
+of commands outside the sandbox. Codex also reads
 `sandbox_mode` and `approval_policy` from your configuration. These settings apply to
 every job, including composed seats, subject to profile flags and managed policy.
 If neither the profile nor the Codex configuration sets a sandbox, Codex exec
@@ -1946,6 +1949,9 @@ A job is not sandboxed by ae. Only the configured profile can supply a permissio
 For Claude, the resolver keeps one `--permission-mode` with `acceptEdits`, `auto`,
 `bypassPermissions`, `manual`, `dontAsk` or `plan`. For Codex, it keeps one `--yolo`
 or translates `-a never` to `-c approval_policy=never` after `exec`.
+For Codex, use `-s` or `--sandbox` once. Give the value as a separate word. Choose
+`read-only`, `workspace-write` or `danger-full-access`. You can combine the sandbox
+with `-a never`. The resolver refuses a sandbox option with `--yolo`.
 The approval policy tells Codex when to ask for approval. The operator or a
 managed policy can set the sandbox independently. Client settings apply to
 composed seats too. For Claude and Codex, the resolver refuses

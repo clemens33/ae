@@ -89,7 +89,7 @@ pub(super) fn plan(seat: &Seat) -> Result<HeadlessPlan, String> {
             );
             Output::ClaudeJson
         }
-        Unattended::Exec => {
+        Unattended::Exec { .. } => {
             args.insert(0, "exec".into());
             args.extend(["--ephemeral", "--skip-git-repo-check", "-"].map(String::from));
             Output::LastMessage
@@ -188,6 +188,7 @@ fn check_preset(seat: &Seat, grammar: Unattended, args: &mut [String]) -> Result
         EffortSpec::Unsupported => &[],
     };
     let mut permission = false;
+    let mut sandbox = false;
     let mut tail = args.iter_mut();
     while let Some(flag) = tail.next() {
         match (grammar, flag.as_str()) {
@@ -217,13 +218,24 @@ fn check_preset(seat: &Seat, grammar: Unattended, args: &mut [String]) -> Result
                 }
                 permission = true;
             }
-            (Unattended::Exec, "--yolo") => {
-                if permission {
+            (Unattended::Exec { sandbox_modes }, "-s" | "--sandbox") => {
+                if sandbox {
+                    return Err(format!("duplicate or conflicting {flag}"));
+                }
+                let value = tail.next().ok_or_else(|| format!("missing {flag} value"))?;
+                if !sandbox_modes.contains(&value.as_str()) {
+                    return Err(format!("invalid {flag} value"));
+                }
+                sandbox = true;
+            }
+            (Unattended::Exec { .. }, "--yolo") => {
+                if permission || sandbox {
                     return Err("duplicate or conflicting --yolo".into());
                 }
                 permission = true;
+                sandbox = true;
             }
-            (Unattended::Exec, "-a") => {
+            (Unattended::Exec { .. }, "-a") => {
                 let policy = tail.next().ok_or("missing -a value")?;
                 if permission || policy.as_str() != "never" {
                     return Err("invalid or conflicting -a".into());

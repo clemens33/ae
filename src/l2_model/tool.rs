@@ -2169,7 +2169,9 @@ pub(crate) enum Unattended {
     PrintJson {
         permission_modes: &'static [&'static str],
     },
-    Exec,
+    Exec {
+        sandbox_modes: &'static [&'static str],
+    },
     Plain {
         slash_commands: bool,
         switches: &'static [&'static str],
@@ -2245,7 +2247,9 @@ impl ToolAdapter {
                 namespace: "openai",
                 model_prefix: "gpt-",
                 supports_limits: false,
-                unattended: Unattended::Exec,
+                unattended: Unattended::Exec {
+                    sandbox_modes: &["read-only", "workspace-write", "danger-full-access"],
+                },
             }),
             _ => None,
         }
