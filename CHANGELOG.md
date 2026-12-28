@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.128] - 2026-12-28
+Release proof: hp whole receipt of 07846c95ea1deb58ac53c83001af6e9692a7227f
+- Pin the first brief of a spawn from a plain terminal
+- Explain the assignment and permission limits in shell spawn briefs
+- Add the acceptance tests for a stale reseat choice and an aged brief behind a dialog
+- Bind pressure moves from leg choice through stop and expire latched briefs
+- Show that a late launch can damage the working copy that won its name
+- Write the one-minute limit of the late launch test in minutes
+- Claim the working copy directory exclusively before copying or cleanup
+- Preserve the orchestrator refusal for an empty launch
+
 ## [v2026.12.127] - 2026-12-28
 Release proof: hp whole receipt of e13f0fbbda6025d5c7f4e1cb47f9cd8e3672fe4f
 - Freeze the acceptance tests for composed workers
