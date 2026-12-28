@@ -223,9 +223,10 @@ Usage:
                          after a confirmation; an agent seat is refused
   ae usage [name…] [--hourly] [--json]
                          Show API-equivalent list-price usage for live sessions
-  ae worktree gc [--idle <days>] [--remove <token>]
+  ae worktree gc [--idle <days>] [--residue | --remove <token>]
                          List this repo's linked worktrees and which may go: clean,
-                         merged, idle and owned by no session. A dry run by default;
+                         merged, idle and owned by no session. A dry run by default.
+                         --residue shows the largest ignored paths by byte count.
                          --remove with the listed token removes exactly that set
   ae orchestrator        Start or reattach the orchestrator seat (a session named
                          orchestrator; config: ~/.ae/orchestrator.config)

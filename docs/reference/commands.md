@@ -2972,13 +2972,49 @@ journal format is in [events](../internals/events.md#task-records).
 
 ```
 ae worktree gc [--idle <days>]                   # dry run, the default: removes nothing
+ae worktree gc [--idle <days>] --residue         # dry run with ignored data sizes
 ae worktree gc [--idle <days>] --remove <token>  # removes exactly the listed set
 ```
 
 Lists the linked git worktrees of the repository that holds your current directory and says
 which may go. One repository per run: worktrees under `~/.ae/worktrees` belong to their
 origin repositories, so run it from each origin. The command reads git and the durable
-session records only, never tmux, so it works with no server running.
+session records and works without a tmux server. `--residue` also reads filesystem metadata.
+
+Use `--residue` once, before or after `--idle <days>`. It conflicts with `--remove`.
+For each tree that only ignored data keeps, ae runs the full proof, including tracked
+file hashes. If the proof confirms that verdict, ae shows the three largest ignored
+paths and totals all ignored data by tree and across trees. Larger sizes come first.
+Original path bytes break ties. Sizes never affect removal or the confirmation token.
+
+Each ignored directory that Git lists counts as one root with all its contents.
+ae excludes whole cache directories that Git lists separately (`target/`, `.venv/`,
+`node_modules/`). These can go with the tree. A cache inside another ignored root counts.
+Bytes measure regular file lengths per path, including sparse holes and each hard link.
+Actual freed space can differ. Directories, links and special files contribute zero bytes.
+
+The walk shares 4096 entries per tree across roots and their children. It stops descent
+at 64 levels. On a limit, unreadable entry or unsafe path, `partial` marks lower bounds.
+ae counts failed entries against the limit and continues with readable siblings.
+Only observed paths compete for the three places. The limit excludes Git queries and the
+tracked file proof. ae checks each directory for links before descent, including all
+ancestors above the worktree. A link above the worktree makes its total partial even
+when Git can use that path. A concurrent rename or replacement between that check and
+opening a directory can redirect the walk.
+The sizes are observations of a changing tree.
+
+In this example, the second tree has an unreadable directory. Its 9 observed bytes still
+count toward the total. The report adds these lines before the summary.
+
+```
+Sizes omit standalone cache roots gc can remove with a tree: target/, .venv/, node_modules/
+Residue 42 B  /r/ae-wt/docs
+  40 B  .local/
+  2 B  notes.bak
+Residue partial: at least 9 B  /r/ae-wt/logs
+  9 B  .local/
+Residue total: at least 51 B in 2 worktrees
+```
 
 ```
 Worktrees of /r/ae: target main @ 4f60379b, removable after 2 idle days.
@@ -3011,7 +3047,7 @@ whole. Every printed path, branch and owner is reduced to printable ASCII.
   diffs quiet with stat tricks off, every tracked file's raw bytes hashed with no filters
   against its index hash, HEAD and the index re-read unchanged, no untracked file, and no
   ignored path except whole `target/`, `.venv/` and `node_modules/` directories. `clean?` means only the cheap checks ran (everything but
-  the raw-byte hashing and the pins); only a row every other step lets through pays for the
+  the raw-byte hashing and the pins). By default only a row every other step lets through pays for the
   full proof. Otherwise the failed check: `dirty`, `dirty (bytes)` (a clean filter hid a
   change), `index-flags` (assume-unchanged, skip-worktree, a conflict), `unsupported mode` (a
   tracked symlink or a submodule: such repositories are never removable), `untracked`,
@@ -3063,7 +3099,7 @@ non-cache file written or a detached HEAD commit made during that interval can b
 Exit codes: 0 for a listing, or when every confirmed tree was removed; 1 when git listed no
 worktrees for the cwd, the token is stale, or any tree was skipped, refused or left in an
 unknown state; 2 for a usage error (`ae worktree` alone, another sub-command, an unknown or
-repeated flag, a missing value, an `--idle` below 1).
+repeated flag, a missing value, an `--idle` below 1, or `--residue` together with `--remove`).
 
 The retire helper uses the same classifier for one seat: see `retire` under
 [Session helpers](#session-helpers).

@@ -1393,7 +1393,7 @@ impl DraftRecord {
 ///
 /// The directory's listing failure.
 fn draft_names(dir: &Path) -> io::Result<Vec<String>> {
-    let mut names: Vec<_> = draft_entries(dir)?
+    let mut names: Vec<_> = stream_entries(dir)?
         .filter_map(Result::ok)
         .filter_map(|entry| draft_name(&entry))
         .collect();
@@ -1401,11 +1401,11 @@ fn draft_names(dir: &Path) -> io::Result<Vec<String>> {
     Ok(names)
 }
 
-/// The entries of `dir`, for the two listings of its recovery records.
-fn draft_entries(dir: &Path) -> io::Result<std::fs::ReadDir> {
+/// Stream recovery records or ignored worktree entries without buffering a directory.
+pub(crate) fn stream_entries(dir: &Path) -> io::Result<std::fs::ReadDir> {
     #[allow(
         clippy::disallowed_methods,
-        reason = "a door: discovers recovery records by non-lossy file name, before bounded reads and lifetime proof"
+        reason = "a door: stream raw names for recovery or bounded worktree sizing"
     )]
     std::fs::read_dir(dir)
 }
@@ -1951,7 +1951,7 @@ impl SessionStore {
     /// be absent then.
     pub(crate) fn draft_copies(&self) -> io::Result<Vec<Vec<u8>>> {
         let mut copies = Vec::new();
-        for entry in draft_entries(&self.dir)? {
+        for entry in stream_entries(&self.dir)? {
             let Some(name) = draft_name(&entry?) else {
                 continue;
             };

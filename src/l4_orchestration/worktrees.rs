@@ -4,7 +4,8 @@
 //! Git facts come through [`crate::git`], filesystem facts through existing
 //! doors: [`crate::teardown::classify_dir`] (an lstat, because `git worktree
 //! remove` resolves a symlink), [`crate::doors::canonical_strict_dir`],
-//! [`crate::doors::cwd`] and the durable scan. The only removal is
+//! [`crate::doors::cwd`] and the durable scan. Residue uses [`crate::store::node_meta`]
+//! and [`crate::store::stream_entries`]. The only removal is
 //! [`crate::git::worktree_remove_plain`] (no `--force`). gc reaches it only for
 //! a candidate whose FRESH verdict is `remove` and whose identity equals the
 //! one the confirmed token bound. Nothing here prunes, touches a branch or
@@ -14,6 +15,7 @@
 //! [`crate::event_text::sanitize_menu_text`]; the token is computed over the
 //! raw values.
 
+use std::cmp::Reverse;
 use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -27,7 +29,7 @@ use crate::meta::{Anomaly, Meta, RecordedWorkDir};
 use crate::teardown::DirKind;
 
 /// The public usage line.
-pub const USAGE: &str = "Usage: ae worktree gc [--idle <days>] [--remove <token>]";
+pub const USAGE: &str = "Usage: ae worktree gc [--idle <days>] [--residue | --remove <token>]";
 
 /// Whole idle days after which an otherwise eligible worktree may go.
 pub const DEFAULT_IDLE_DAYS: u64 = 2;
@@ -44,6 +46,8 @@ pub struct GcArgs {
     pub idle: u64,
     /// `--remove <token>`: the confirmation, or `None` for the dry run.
     pub remove: Option<String>,
+    /// Show ignored data sizes on the dry run.
+    pub residue: bool,
 }
 
 /// Parse the words after `ae worktree`.
@@ -65,8 +69,19 @@ pub fn parse_args(tail: &[String]) -> Result<GcArgs, String> {
     }
     let mut idle = None;
     let mut remove = None;
+    if flags.iter().any(|f| f == "--residue") && flags.iter().any(|f| f == "--remove") {
+        return Err("ae worktree gc: --residue conflicts with --remove".to_owned());
+    }
+    let mut residue = false;
     let mut words = flags.iter();
     while let Some(flag) = words.next() {
+        if flag == "--residue" {
+            if residue {
+                return Err("ae worktree gc: --residue is repeated".to_owned());
+            }
+            residue = true;
+            continue;
+        }
         match (flag.as_str(), words.next()) {
             ("--idle", Some(days)) if idle.is_none() => idle = Some(parse_days(days)?),
             ("--remove", Some(token)) if remove.is_none() && !token.is_empty() => {
@@ -89,6 +104,7 @@ pub fn parse_args(tail: &[String]) -> Result<GcArgs, String> {
     Ok(GcArgs {
         idle: idle.unwrap_or(DEFAULT_IDLE_DAYS),
         remove,
+        residue,
     })
 }
 
@@ -149,7 +165,7 @@ pub fn run(
     let rows = context.rows();
     let token = context.token(&rows);
     let Some(given) = args.remove.as_deref() else {
-        context.render(&rows, &token, out)?;
+        context.render(&rows, &token, args.residue, out)?;
         return Ok(0);
     };
     if given != token {
@@ -157,7 +173,7 @@ pub fn run(
             err,
             "Error: the removable set changed since that listing; nothing was removed."
         )?;
-        context.render(&rows, &token, out)?;
+        context.render(&rows, &token, false, out)?;
         return Ok(crate::entry::EXIT_FAILED);
     }
     let mut all_removed = true;
@@ -830,7 +846,7 @@ impl Context {
 
     /// The listing: header, one row per linked worktree with the path last,
     /// then the footer with the count and the confirmation command.
-    fn render(&self, rows: &[Row], token: &str, out: &mut impl Write) -> io::Result<()> {
+    fn render(&self, rows: &[Row], token: &str, show: bool, out: &mut dyn Write) -> io::Result<()> {
         let unit = if self.idle == 1 { "day" } else { "days" };
         match &self.target {
             Some(target) => writeln!(
@@ -884,6 +900,9 @@ impl Context {
                 "A missing worktree stays registered until 'git worktree prune'; ae never runs it."
             )?;
         }
+        if show {
+            render_residue(rows, out)?;
+        }
         let can_go = rows.iter().filter(|row| row.keep.is_none()).count();
         if can_go == 0 {
             writeln!(out, "0 of {} can go.", rows.len())
@@ -934,6 +953,97 @@ impl Context {
         ]
         .map(|cell| clean(&cell))
     }
+}
+
+/// Charge before lstat. Return true for a partial subtree. Each caller handles its child's error.
+fn walk(item: io::Result<PathBuf>, left: &mut usize, sum: &mut u128, max: u8) -> io::Result<bool> {
+    *left = left.checked_sub(1).ok_or(io::ErrorKind::Other)?;
+    let path = item?;
+    let node = crate::store::node_meta(&path)?;
+    let mut partial = false;
+    if node.is_file() {
+        *sum += u128::from(node.len());
+    } else if node.is_dir() {
+        let next = max.checked_sub(1).ok_or(io::ErrorKind::Other)?;
+        for child in crate::store::stream_entries(&path)? {
+            if *left == 0 {
+                return Ok(true);
+            }
+            let entry = child.map(|child| child.path());
+            partial |= walk(entry, left, sum, next).unwrap_or(true);
+        }
+    }
+    Ok(partial)
+}
+
+fn residue(row: &Row) -> Option<(Reverse<u128>, &str, bool, String)> {
+    let state = row.state.as_ref()?;
+    if !matches!(state, Cleanliness::IgnoredData(_)) || row.keep.as_ref()? != &state_word(state) {
+        return None;
+    }
+    let tree = &row.entry.path;
+    let mut listing = String::new();
+    let proof =
+        crate::git::full_with_listing(tree.as_bytes(), row.entry.head.as_deref()?, &mut listing);
+    if &proof != state {
+        return None;
+    }
+    let mut left = 4096;
+    let mut partial = false;
+    let mut total = 0;
+    let mut roots = Vec::new();
+    for name in crate::git::data_roots(&listing) {
+        if left == 0 {
+            partial = true;
+            break;
+        }
+        let relative = name.strip_suffix('/').unwrap_or(name);
+        let path = Path::new(tree).join(relative);
+        let parents: Vec<_> = path.ancestors().skip(1).collect();
+        let real = |p: &Path| matches!(crate::teardown::classify_dir(p), DirKind::RealDir);
+        if relative.is_empty()
+            || relative.starts_with('/')
+            || !canonical_spelling(&path)
+            || !parents.into_iter().rev().all(real)
+        {
+            left -= 1;
+            partial = true;
+            continue;
+        }
+        let mut bytes = 0;
+        partial |= walk(Ok(path), &mut left, &mut bytes, 64).unwrap_or(true);
+        total += bytes;
+        roots.push((Reverse(bytes), name));
+    }
+    roots.sort_unstable();
+    let mut detail = String::new();
+    for (Reverse(size), name) in roots.into_iter().take(3) {
+        let _ = writeln!(detail, "  {size} B  {}", clean(name));
+    }
+    Some((Reverse(total), tree, partial, detail))
+}
+
+fn render_residue(rows: &[Row], out: &mut dyn Write) -> io::Result<()> {
+    let caches = crate::git::CACHE_DIRS.join("/, ");
+    let note = "Sizes omit standalone cache roots gc can remove with a tree";
+    writeln!(out, "{note}: {caches}/")?;
+    let mut trees: Vec<_> = rows.iter().filter_map(residue).collect();
+    trees.sort_unstable();
+    let mut total = 0_u128;
+    let mut bound = "";
+    for (Reverse(size), tree, partial, detail) in &trees {
+        total += size;
+        let label = if *partial {
+            bound = "at least ";
+            "Residue partial: at least"
+        } else {
+            "Residue"
+        };
+        write!(out, "{label} {size} B  {}\n{detail}", clean(tree))?;
+    }
+    let count = trees.len();
+    let unit = if count == 1 { "worktree" } else { "worktrees" };
+    writeln!(out, "Residue total: {bound}{total} B in {count} {unit}")
 }
 
 /// The STATE word for one clean-check finding.
@@ -1321,6 +1431,7 @@ mod tests {
             parse_args(&words(&["gc"])),
             Ok(GcArgs {
                 idle: DEFAULT_IDLE_DAYS,
+                residue: false,
                 remove: None
             })
         );
@@ -1328,6 +1439,7 @@ mod tests {
             parse_args(&words(&["gc", "--remove", "00ff", "--idle", "1"])),
             Ok(GcArgs {
                 idle: 1,
+                residue: false,
                 remove: Some("00ff".to_owned())
             })
         );

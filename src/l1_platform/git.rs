@@ -917,7 +917,7 @@ fn diffs_state(path: &OsStr) -> Diffs {
 }
 
 /// The untracked and ignored halves every clean check ends with.
-fn others_clean(path: &OsStr) -> Cleanliness {
+fn others_clean(path: &OsStr, listing: &mut String) -> Cleanliness {
     let (ok, others) = ask(path, &Query::LsFilesOthers);
     if !ok {
         return Cleanliness::Unknown;
@@ -929,13 +929,17 @@ fn others_clean(path: &OsStr) -> Cleanliness {
     if !ok || ignored.contains('\u{fffd}') || !ignored.is_empty() && !ignored.ends_with('\0') {
         return Cleanliness::Unknown;
     }
-    match ignored
-        .split_terminator('\0')
-        .find(|entry| !is_cache_entry(entry))
-    {
+    *listing = ignored;
+    match data_roots(listing).next() {
         Some(data) => Cleanliness::IgnoredData(data.to_owned()),
         None => Cleanliness::Clean { proven: false },
     }
+}
+
+pub(crate) fn data_roots(listing: &str) -> impl Iterator<Item = &str> {
+    listing
+        .split_terminator('\0')
+        .filter(|entry| !is_cache_entry(entry))
 }
 
 /// The CHEAP clean checks at `wdir`: the index row rule, both diffs, the
@@ -954,7 +958,7 @@ pub(crate) fn cheap_cleanliness(wdir: &[u8]) -> Cleanliness {
         Diffs::Changed => return Cleanliness::Dirty,
         Diffs::Unproven => return Cleanliness::Unknown,
     }
-    others_clean(path)
+    others_clean(path, &mut String::new())
 }
 
 /// The FULL clean proof at `wdir` for the commit `head` the caller judged:
@@ -963,6 +967,11 @@ pub(crate) fn cheap_cleanliness(wdir: &[u8]) -> Cleanliness {
 /// unchanged, then the untracked and ignored lists. A HEAD other than `head`
 /// is `Unknown`: the proof would cover a commit nobody judged merged.
 pub(crate) fn full_cleanliness(wdir: &[u8], head: &str) -> Cleanliness {
+    full_with_listing(wdir, head, &mut String::new())
+}
+
+/// Reuse the ignored answer from this proof for the residue report.
+pub(crate) fn full_with_listing(wdir: &[u8], head: &str, listing: &mut String) -> Cleanliness {
     if wdir.is_empty() || !is_hex40(head) {
         return Cleanliness::Unknown;
     }
@@ -991,7 +1000,7 @@ pub(crate) fn full_cleanliness(wdir: &[u8], head: &str) -> Cleanliness {
     if !ok || !head_ok || index_after != index || head_after != head_before {
         return Cleanliness::Unknown;
     }
-    match others_clean(path) {
+    match others_clean(path, listing) {
         Cleanliness::Clean { .. } => Cleanliness::Clean { proven: true },
         other => other,
     }
