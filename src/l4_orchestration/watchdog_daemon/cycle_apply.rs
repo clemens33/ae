@@ -1775,10 +1775,6 @@ impl Cycle<'_> {
         let mut ready: Vec<(i64, String, String)> = Vec::new();
         let record = crate::meta::read_bytes(self.meta_dir).ok();
         for entry in &self.roster {
-            // CHANNEL TWO of two. This cycle already judged the seat, so a
-            // latched human-only prompt costs no capture to honour here. The
-            // leg asks the pane again for itself — that is channel one, and it
-            // is what covers a trigger that never came through this daemon.
             if entry.profile.as_deref().is_some_and(|p| p.contains(':'))
                 && record
                     .as_deref()
@@ -1786,12 +1782,24 @@ impl Cycle<'_> {
             {
                 continue;
             }
-            if slot_latched(verdicts, &entry.slot) {
-                continue;
-            }
             let Some(reading) = crate::brief_retry::read(self.meta_dir, &entry.slot) else {
                 continue;
             };
+            // CHANNEL TWO of two. A human-only latch forbids even starting
+            // the delivery helper. Expiry spends no delivery or cursor turn.
+            if slot_latched(verdicts, &entry.slot) {
+                if let Ok(record) = reading {
+                    crate::brief_retry::expire_latched(
+                        self.meta_dir,
+                        self.session,
+                        &entry.name,
+                        &record,
+                        Timestamp::from_epoch(now),
+                        err,
+                    )?;
+                }
+                continue;
+            }
             match reading {
                 Ok(record) => ready.push((record.created, entry.slot.clone(), entry.name.clone())),
                 Err(damaged) => {

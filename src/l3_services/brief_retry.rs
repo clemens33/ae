@@ -696,6 +696,11 @@ fn gave_up_on_own_pane(why: &str) -> bool {
     why == WHY_AGED || why == WHY_TWICE
 }
 
+/// A cheap screen for the latch sweep and the locked gate's exact boundary.
+fn aged(record: &Record, now: i64) -> bool {
+    now.saturating_sub(record.created) > AGE_BOUND_SECS
+}
+
 /// Weigh one record against what the cycle knows. FAIL CLOSED: every answer
 /// that is not positive proof is [`Decision::Skip`], which changes nothing.
 ///
@@ -729,7 +734,7 @@ fn decide(record: &Record, facts: &Facts<'_>) -> Decision {
     if record.created.saturating_sub(facts.now) > FUTURE_SKEW_SECS {
         return Decision::GiveUp("the record is dated in the future");
     }
-    if facts.now.saturating_sub(record.created) > AGE_BOUND_SECS {
+    if aged(record, facts.now) {
         return Decision::GiveUp(WHY_AGED);
     }
     if record.attempts >= MAX_ATTEMPTS {
@@ -878,6 +883,7 @@ mod leg;
 
 // The leg's vocabulary is re-exported, so every caller outside this module
 // keeps naming `crate::brief_retry::<item>` and the split changes no call site.
+pub(crate) use leg::expire_latched;
 pub use leg::{DELIVERED_ACTION, GAVE_UP_ACTION, RETRY_ACTION, run};
 
 #[cfg(test)]

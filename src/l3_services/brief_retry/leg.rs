@@ -193,6 +193,64 @@ fn run_with_wait(
     }
 }
 
+/// A latched dialog forbids delivery for the entire cycle, even if the
+/// pane clears during this read. Only the age ending may pass this way.
+pub(crate) fn expire_latched(
+    dir: &Path,
+    session: &str,
+    name: &str,
+    seen: &Record,
+    now: crate::time::Timestamp,
+    err: &mut impl Write,
+) -> std::io::Result<()> {
+    if !super::aged(seen, now.epoch()) {
+        return Ok(());
+    }
+    let Ok((resolved, server)) = crate::tracked::resolve_on(name, session, dir) else {
+        return Ok(());
+    };
+    if (!resolved.session.is_empty() && resolved.session != session)
+        || resolved.slot != seen.slot
+        || resolved.pane != seen.pane
+    {
+        return Ok(());
+    }
+    // Never queue behind a flight or judge a successor by its predecessor's age.
+    let Ok(_held) = crate::store::lock(&path(dir, &seen.slot), std::time::Duration::ZERO) else {
+        return Ok(());
+    };
+    let Some(Ok(record)) = read(dir, &seen.slot) else {
+        return Ok(());
+    };
+    if &record != seen {
+        return Ok(());
+    }
+    let seat = seat_facts(dir, &record.slot);
+    if seat.name.as_deref() != Some(name) {
+        return Ok(());
+    }
+    let liveness =
+        crate::deliver::observe_pane_liveness(&server, dir, &resolved.pane, &record.slot);
+    let facts = Facts {
+        meta_name: seat.name.as_deref(),
+        meta_launch_id: seat.launch_id.as_deref(),
+        live_pane: Some(&resolved.pane),
+        liveness,
+        ready: false,
+        human_prompt: true,
+        now: now.epoch(),
+    };
+    if let Decision::GiveUp(super::WHY_AGED) = decide(&record, &facts) {
+        let alive = liveness == crate::deliver::PaneLiveness::Alive;
+        let why = give_up_reason(super::WHY_AGED, alive, || {
+            crate::deliver::pane_blocker(&server, &resolved.pane, seat.tool)
+        });
+        let witness = render(&record);
+        give_up(dir, &record, name, &why, witness.as_bytes(), now, err)?;
+    }
+    Ok(())
+}
+
 /// Whether the live pane is ready for this flight, read through the recording
 /// gate. A dictation the pane shows NOW is `Err`, the skip's clause, decided
 /// before the flight mark so it spends no attempt; the delivery's own reads

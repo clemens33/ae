@@ -2325,11 +2325,14 @@ pub(crate) fn run(
         key: found.key.epoch(),
         opened: found.open.map_or(now.epoch(), Timestamp::epoch),
     });
-    // What a return checks again under the lifecycle lock (#305).
-    let expect = home_now.as_ref().map(|back| Expect {
-        profile: profile.clone(),
-        newest: back.home.newest,
-    });
+    // Bind the move to the original read, never to a seat read after the choice.
+    let automatic = match home_now.as_ref() {
+        Some(back) => crate::reseat::AutomaticMove::Return(Expect {
+            profile: profile.clone(),
+            newest: back.home.newest,
+        }),
+        None => crate::reseat::AutomaticMove::pressure(&bytes, seat),
+    };
     let (ended, report) = crate::reseat::run_as_watchdog(
         root,
         Some(&world),
@@ -2339,7 +2342,7 @@ pub(crate) fn run(
         now,
         urgent.then_some(&mut still_urgent as &mut dyn FnMut() -> bool),
         long_limit,
-        expect,
+        automatic,
         &mut io::sink(),
         &mut said,
     )?;

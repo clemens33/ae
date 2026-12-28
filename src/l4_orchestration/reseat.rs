@@ -165,9 +165,8 @@ struct Parsed {
     /// A limit episode's move, which may end the seat's background tasks on a
     /// long limit (#304); `None` for every other stop.
     long_limit: Option<LongLimit>,
-    /// A return's move: what the seat must still be under the lifecycle lock
-    /// for it to go home (#305); `None` for every other move.
-    expect: Option<crate::autoreseat::leg::Expect>,
+    /// The watchdog's choice, bound again under the lifecycle lock.
+    expect: Option<AutomaticMove>,
     /// What the move reports to its caller beside its ending: the background
     /// tasks the stop ended, and the launch token a finished move minted.
     ended: std::cell::RefCell<Reported>,
@@ -2397,6 +2396,18 @@ fn cancel_as_owner(
     request::cancel(&dir, (session, agent), ("human", ""), now, out, err)
 }
 
+/// A return has its own chain proof. A limit or headroom choice belongs
+/// only to the source whose pressure the leg judged.
+pub(crate) enum AutomaticMove {
+    Return(crate::autoreseat::leg::Expect),
+    Pressure {
+        slot: String,
+        profile: Option<String>,
+        client: crate::meta::RecordedClient,
+        launch: Result<Option<String>, &'static str>,
+    },
+}
+
 /// Move `agent` of `session` to `profile` AS THE WATCHDOG: both `reseat`
 /// records name it, and a running tool is stopped only on a proven frame.
 ///
@@ -2421,7 +2432,7 @@ pub(crate) fn run_as_watchdog(
     now: Timestamp,
     urgent: Option<&mut dyn FnMut() -> bool>,
     long_limit: Option<LongLimit>,
-    expect: Option<crate::autoreseat::leg::Expect>,
+    automatic: AutomaticMove,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<(Ended, Reported)> {
@@ -2445,7 +2456,7 @@ pub(crate) fn run_as_watchdog(
         route: Route::Automatic,
         bound: None,
         long_limit,
-        expect,
+        expect: Some(automatic),
         ended: std::cell::RefCell::default(),
     };
     let caller = Caller {
@@ -3127,6 +3138,55 @@ impl From<io::Error> for Halt {
     }
 }
 
+/// Only a positively absent token is legacy. A damaged row on either
+/// side proves nothing, even when both reads report the same damage.
+fn source_launch(bytes: &[u8], slot: &str) -> Result<Option<String>, &'static str> {
+    use tracked::LaunchRow;
+    match tracked::launch_row(bytes, slot) {
+        LaunchRow::Legacy => Ok(None),
+        LaunchRow::Token(token) => Ok(Some(token.to_owned())),
+        LaunchRow::Damaged(why) => Err(why),
+    }
+}
+
+impl AutomaticMove {
+    pub(crate) fn pressure(bytes: &[u8], seat: &crate::meta::RosterEntry) -> Self {
+        Self::Pressure {
+            slot: seat.slot.clone(),
+            profile: seat.profile.clone(),
+            client: seat.client.clone(),
+            launch: source_launch(bytes, &seat.slot),
+        }
+    }
+
+    fn source_changed(&self, seat: &Admitted<'_>) -> bool {
+        let Self::Pressure {
+            slot,
+            profile,
+            client,
+            launch,
+        } = self
+        else {
+            return false;
+        };
+        let Ok(bytes) = crate::meta::read_bytes(&seat.dir) else {
+            return true;
+        };
+        let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+        seat.target.slot != *slot
+            || *client == crate::meta::RecordedClient::Invalid
+            || launch.is_err()
+            || locked_source(&bytes, slot) != seat.from
+            || source_launch(&bytes, slot) != *launch
+            || !meta.roster().iter().any(|row| {
+                row.slot == *slot
+                    && row.name == seat.target.agent
+                    && row.profile == *profile
+                    && row.client == *client
+            })
+    }
+}
+
 /// Bind a peer's authority to the same start before settling any conversation.
 fn lock_seat(
     ask: &Ask<'_>,
@@ -3148,6 +3208,15 @@ fn lock_seat(
     };
     if ask.parsed.route == Route::Peer && !peer.is_some_and(|order| order.current(ask.root, seat)) {
         writeln!(err, "{NO_STANDING_LIMIT}")?;
+        return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+    }
+    if let Some(chosen) = &ask.parsed.expect
+        && chosen.source_changed(seat)
+    {
+        writeln!(
+            err,
+            "Error: the automatic move can no longer prove its original seat."
+        )?;
         return Err(Halt::End(Ended::Refused(CauseClass::Other)));
     }
     Ok(lifecycle)
@@ -4018,7 +4087,7 @@ fn prepare(
     }
     // A RETURN, read again under the same lock (#305): a human's or an agent's
     // reseat since the return was chosen is a choice, and wins.
-    if let Some(expect) = ask.parsed.expect.as_ref()
+    if let Some(AutomaticMove::Return(expect)) = &ask.parsed.expect
         && let Some(why) = crate::autoreseat::leg::return_changed(
             &seat.dir,
             locked,
@@ -4058,7 +4127,7 @@ fn prepare(
             (&seat.dir, locked),
             (&ask.parsed.session, &target.slot, &target.agent),
             (source.as_deref(), &seat.to, &destination),
-            ask.parsed.expect.is_some(),
+            matches!(ask.parsed.expect, Some(AutomaticMove::Return(_))),
         ) {
             writeln!(err, "Error: {why}")?;
             return Err(Halt::End(Ended::Refused(CauseClass::FloorChanged)));
