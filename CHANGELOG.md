@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.123] - 2026-12-28
+Release proof: hp whole receipt of 5c526f4c6f21e0818647b3aa82692e82ecf01152
+- Add the acceptance tests of the feature switches
+- Cover bad values and the config write lock in the feature switch tests
+- List and change global feature switches with ae features
+- Add the acceptance tests for the store and lean flags
+- Pin that a lean workspace.md drops the tier rule for simple work
+- Let seats choose when to delegate and share a session database behind feature flags
+
 ## [v2026.12.122] - 2026-12-27
 Release proof: hp whole receipt of 9be1ac4ab4cf964313645eafd96f743e5ead7768
 - Test that no phone message is lost without a word to the owner
