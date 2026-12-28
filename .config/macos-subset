@@ -71,6 +71,13 @@ history transport # 332
 # Before dropping a pin, compare test names from `just test-macos print=yes` with and
 # without the pin. Its test can disappear from the Mac run.
 # Keep explicit smoke pins. An ignored test or another helper row cannot replace a pin.
+helper tests/it/apistall_spec.rs::Told::is_booked = apistall_spec::a_held_lead_that_is_alone_is_told_to_the_owner
+helper tests/it/apistall_spec.rs::Watchdog::steps = apistall_spec::a_held_lead_that_is_alone_is_told_to_the_owner
+helper tests/it/apistall_spec.rs::beside = apistall_spec::ownerreach_stall::a_stalled_worker_stays_off_the_phone
+helper tests/it/apistall_spec.rs::is_held = apistall_spec::a_held_lead_that_is_alone_is_told_to_the_owner
+helper tests/it/apistall_spec.rs::session = apistall_spec::a_held_lead_that_is_alone_is_told_to_the_owner
+helper tests/it/apistall_spec.rs::watchdog = apistall_spec::a_held_lead_that_is_alone_is_told_to_the_owner
+helper tests/it/apistall_spec.rs::worker = apistall_spec::ownerreach_stall::a_stalled_worker_stays_off_the_phone
 helper tests/it/app_copy_spec.rs::Rig::key = app_copy_spec::foldertree_fifo_spec::a_folder_fifo_is_listed_without_opening_and_escape_remains_responsive
 helper tests/it/app_copy_spec.rs::Rig::new = app_copy_spec::foldertree_fifo_spec::a_folder_fifo_is_listed_without_opening_and_escape_remains_responsive
 helper tests/it/app_copy_spec.rs::Rig::open = app_copy_spec::foldertree_fifo_spec::a_folder_fifo_is_listed_without_opening_and_escape_remains_responsive
@@ -128,6 +135,15 @@ helper tests/it/app_writer_spec.rs::Rig::wait = app_writer_spec::session_card_cl
 helper tests/it/app_writer_spec.rs::Rig::with_tool = app_writer_spec::submit_waits_for_a_legacy_or_unrecorded_lease_holder
 helper tests/it/board.rs::rig = board::json_empty_board_is_scope_alone
 helper tests/it/board_distill_spec.rs::Fixture::new = board::distill_spec::malformed_complete_lines_count_without_losing_adjacent_valid_records
+helper tests/it/boxalert_spec.rs::Watch::cycles = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
+helper tests/it/boxalert_spec.rs::Watch::start = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
+helper tests/it/boxalert_spec.rs::World::clears = boxalert_spec::a_draft_that_one_cycle_saw_tells_nobody
+helper tests/it/boxalert_spec.rs::World::hides = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
+helper tests/it/boxalert_spec.rs::World::is_untouched = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
+helper tests/it/boxalert_spec.rs::World::new = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
+helper tests/it/boxalert_spec.rs::World::refuses_a_message = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
+helper tests/it/boxalert_spec.rs::World::shows = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
+helper tests/it/boxalert_spec.rs::World::types = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
 helper tests/it/cli.rs::tmux_signalled = chat_first_spec::chat_first_foreign_lookalike_stays_put
 helper tests/it/clientfollow_resume_spec.rs::Rig::command = clientfollow_cover_spec::at_client_is_not_an_automatic_exit
 helper tests/it/clientfollow_resume_spec.rs::Rig::launch = clientfollow_cover_spec::at_client_is_not_an_automatic_exit
@@ -250,6 +266,7 @@ helper tests/it/orch_s1a_spec.rs::refuse = orch_s1a_spec::ownerproof_spec::a_dir
 helper tests/it/orch_s1a_spec.rs::rig = orch_s1a_spec::orchcfg_spec::released_whole_overlays_are_replaced_and_backed_up_even_without_a_seat
 helper tests/it/orch_s1a_spec.rs::stamp_launch = orch_s1a_spec::orchcfg_spec::a_relay_claims_both_lead_seats_that_lack_a_context_row
 helper tests/it/orch_s1a_spec.rs::verify = orch_s1a_spec::ownerproof_spec::a_direct_pane_turn_needs_a_bound_ask_and_the_relay_preserves_only_its_words
+helper tests/it/orchexec_charter_spec.rs::Fixture::stale_receipt = orchexec_charter_spec::desklive_nudge::desklive_nudge_keeps_the_old_line_when_no_candidate_is_unboarded
 helper tests/it/orchexec_charter_spec.rs::start_watchdog = orchexec_charter_spec::owner_rules_watchdog_spec::a_charter_update_explicitly_preserves_the_owner_rules
 helper tests/it/orchexec_lifecycle_spec.rs::create = session_launch::orchexec_lifecycle_spec::an_unproven_dispatcher_pane_cannot_inherit_ordinary_stop_rights
 helper tests/it/orchexec_lifecycle_spec.rs::declare = session_launch::orchexec_lifecycle_spec::an_unproven_dispatcher_pane_cannot_inherit_ordinary_stop_rights

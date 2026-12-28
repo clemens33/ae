@@ -727,4 +727,6 @@ fn config_refuses_malformed_scope_and_also_with_file_line_and_run_fails_before_n
         );
     }
 }
-include!("ownerreach_bridge.rs");
+
+#[path = "ownerreach_bridge.rs"]
+mod ownerreach_bridge;
