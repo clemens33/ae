@@ -552,7 +552,10 @@ fn route(text: &str, reply_to: Option<&str>) -> Route {
 }
 
 fn refuses(text: &str) -> bool {
-    matches!(route(text, None), Route::Answer(said) if said.starts_with("Unknown command"))
+    matches!(
+        route(text, None),
+        Route::Answer(said) | Route::Refused { notice: said, .. } if said.starts_with("Unknown command")
+    )
 }
 
 /// The slash commands `text` names.
@@ -566,6 +569,7 @@ fn commands(text: &str) -> BTreeSet<String> {
 /// The invariant: the phone never names a command that it refuses.
 #[test]
 fn phoneboard_the_phone_names_no_command_that_it_refuses() {
+    assert!(refuses("/nosuch"), "the check sees a refusal");
     let mut pin = Pinned::new("named");
     let crowded: Vec<String> = (1..=12)
         .map(|number| format!("D{number} | {}", "&".repeat(160)))

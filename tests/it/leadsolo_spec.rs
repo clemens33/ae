@@ -1348,7 +1348,7 @@ fn routing_telegram_plain_session_routes_to_main_and_colead_refuses_with_pair_co
             &TgSeat::Vacant,
             now,
         ) {
-            Route::Answer(reply) => {
+            Route::Answer(reply) | Route::Refused { notice: reply, .. } => {
                 assert!(reply.contains("not a lead-pair seat"), "{reply}");
                 assert!(reply.contains("(lead)"), "{reply}");
             }

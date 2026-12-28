@@ -2405,4 +2405,226 @@ mod tests {
         assert_eq!(reached(&fake), both, "a start sends nothing again");
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    // ─── phonerest: what the pane and the wire show ──────────────────────
+    //
+    // The frozen acceptance of C2 and C4 of the slice `phonerest` at the seams of the bridge.
+
+    use crate::telegram::tests::{CHAT, FAKE_TOKEN, Fake, Judge, Reply};
+
+    /// Telegram with `updates` in its queue. It refuses the message number `refused`, from 0.
+    fn telegram(updates: Vec<(i64, String)>, refused: usize) -> Fake {
+        let sent = std::sync::atomic::AtomicUsize::new(0);
+        let answer = move |path: &str, body: &str| {
+            if !path.ends_with("/getUpdates") {
+                let number = sent.fetch_add(1, Ordering::Relaxed);
+                let status = if number == refused { 500 } else { 200 };
+                return Reply::json(status, r#"{"ok":true,"result":{}}"#);
+            }
+            let first = match crate::json::parse(body).unwrap().get("offset") {
+                Some(crate::json::Value::Num(offset)) => *offset,
+                other => panic!("offset: {other:?}"),
+            };
+            let due = updates.iter().filter(|(id, _)| *id >= first);
+            let due: Vec<&str> = due.map(|(_, update)| update.as_str()).collect();
+            Reply::json(
+                200,
+                &format!(r#"{{"ok":true,"result":[{}]}}"#, due.join(",")),
+            )
+        };
+        Fake::one(Reply::Judged(Judge(Arc::new(answer))))
+    }
+
+    const BOSS: &str = "90042";
+
+    fn update_of(id: i64, sender: &str, content: &str) -> (i64, String) {
+        let update = format!(
+            r#"{{"update_id":{id},"message":{{"date":1,"from":{{"id":{sender}}},
+               "chat":{{"id":{CHAT},"type":"private"}},{content}}}}}"#
+        );
+        (id, update)
+    }
+
+    /// What the pane shows of one poll of a bridge that starts over `paths`.
+    fn pane_of_one_poll(paths: &Paths, fake: &Fake, retry_max: u32) -> String {
+        let knobs = Knobs {
+            inbound: crate::telegram::inbound::Knobs {
+                retry_max,
+                ..crate::telegram::inbound::Knobs::default()
+            },
+            once: true,
+            ..Knobs::default()
+        };
+        let (words, inbox) = std::sync::mpsc::channel();
+        let policy = crate::telegram::inbound::Policy::new(CHAT, vec![BOSS.to_owned()]);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let api = Arc::new(fake.api());
+        let poller = super::spawn_inbound(
+            Arc::clone(&api),
+            policy,
+            paths,
+            knobs,
+            &relay(),
+            words,
+            stop,
+        );
+        let mut err = Vec::new();
+        while let Ok(word) = inbox.recv() {
+            super::say(&api, word, &mut err).unwrap();
+        }
+        poller.join().unwrap();
+        String::from_utf8(err).unwrap()
+    }
+
+    /// The lines of `pane` that carry the number `id`.
+    fn lines_with(pane: &str, id: i64) -> Vec<String> {
+        let id = id.to_string();
+        let has = |line: &&str| {
+            line.split(|c: char| !c.is_ascii_digit())
+                .any(|part| part == id)
+        };
+        pane.lines().filter(has).map(str::to_owned).collect()
+    }
+
+    fn bridge_state(tag: &str) -> (PathBuf, Paths) {
+        let root =
+            std::env::temp_dir().join(format!("ae-tg-phonerest-{tag}-{}", std::process::id()));
+        let paths = Paths::under(&root);
+        std::fs::create_dir_all(paths.state()).unwrap();
+        (root, paths)
+    }
+
+    #[test]
+    fn phonerest_the_pane_has_one_line_of_a_fixed_class_for_each_update_that_is_done() {
+        let (root, paths) = bridge_state("classes");
+        let updates = vec![
+            update_of(7101, "90043", r#""text":"secretwords of a stranger""#),
+            update_of(7102, BOSS, r#""new_chat_title":"secretwords""#),
+            update_of(7103, BOSS, r#""text":"@secretname secretwords""#),
+            update_of(7104, BOSS, r#""text":"/help""#),
+            update_of(7105, BOSS, r#""text":"@secretname other secretwords""#),
+        ];
+        // Telegram takes the first refusal and the help. It refuses the second refusal and takes
+        // the handback.
+        let fake = telegram(updates, 2);
+        let pane = pane_of_one_poll(&paths, &fake, 1);
+        let class = |id: i64| {
+            let lines = lines_with(&pane, id);
+            assert_eq!(lines.len(), 1, "update {id}: {pane}");
+            lines[0].replace(&id.to_string(), "ID")
+        };
+        assert_eq!(class(7101), class(7102), "both are ignored");
+        let classes: std::collections::BTreeSet<String> = (7102..=7105).map(class).collect();
+        assert_eq!(
+            classes.len(),
+            4,
+            "ignored, refused, answered, given up: {classes:?}"
+        );
+        for secret in ["secret", FAKE_TOKEN, CHAT, BOSS, "90043"] {
+            assert!(!pane.contains(secret), "{secret}: {pane}");
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn phonerest_the_pane_says_done_only_after_the_offset_is_stored() {
+        use crate::telegram::inbound::load_offset;
+
+        let (root, paths) = bridge_state("stored");
+        let state = paths.state();
+        let offset = || load_offset(&state.join(crate::telegram::inbound::OFFSET_FILE)).unwrap();
+        let updates = vec![update_of(7103, BOSS, r#""text":"@secretname look""#)];
+        let fake = telegram(updates, 0);
+        let refused = pane_of_one_poll(&paths, &fake, 6);
+        assert_eq!(offset(), 0, "the notice was refused");
+        let unstored = crate::telegram::tests::with_unwritable_dir(&state, || {
+            pane_of_one_poll(&paths, &fake, 6)
+        });
+        assert_eq!(offset(), 0, "the offset could not be stored");
+        let pane = pane_of_one_poll(&paths, &fake, 6);
+        assert_eq!(offset(), 7103);
+        let lines = lines_with(&pane, 7103);
+        assert_eq!(lines.len(), 1, "{pane}");
+        for (when, early) in [("refused", refused), ("not stored", unstored)] {
+            assert!(!early.contains(&lines[0]), "{when}: {early}");
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn phonerest_ten_minutes_without_a_read_reach_the_private_chat_once() {
+        use crate::json::{Value, parse};
+        use std::sync::atomic::AtomicBool;
+
+        const FROM: i64 = 1_800_000_000;
+        let (root, paths) = bridge_state("outage");
+        let reads = Arc::new(AtomicBool::new(false));
+        let (open, sent) = (Arc::clone(&reads), std::sync::atomic::AtomicUsize::new(0));
+        let answer = move |path: &str, _: &str| {
+            let polls = path.ends_with("/getUpdates");
+            if polls && open.load(Ordering::Relaxed) {
+                return Reply::json(200, r#"{"ok":true,"result":[]}"#);
+            }
+            // The first message is refused.
+            if polls || sent.fetch_add(1, Ordering::Relaxed) == 0 {
+                return Reply::json(500, r#"{"ok":false}"#);
+            }
+            Reply::ok()
+        };
+        let fake = Fake::one(Reply::Judged(Judge(Arc::new(answer))));
+        let api = fake.api();
+        let policy = crate::telegram::inbound::Policy::new(CHAT, vec![BOSS.to_owned()]);
+        let submit = super::SharedChat {
+            root: root.clone(),
+            echoes: crate::telegram::Echoes::default(),
+        };
+        let nowhere: Vec<RunningSession> = Vec::new();
+        let mut inbox =
+            super::Inbox::new(paths.state(), crate::telegram::inbound::Knobs::default());
+        let mut said = Vec::new();
+        for (after, up, count) in [
+            (0, false, 0),
+            (599, false, 0),
+            (600, false, 1),
+            (601, false, 2),
+            (602, false, 2),
+            (5000, false, 2),
+            (5001, true, 2),
+            (6000, false, 2),
+            (6599, false, 2),
+            (6600, false, 3),
+        ] {
+            reads.store(up, Ordering::Relaxed);
+            let (words, pump) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                let api = &api;
+                scope.spawn(move || {
+                    let mut err = Vec::new();
+                    while let Ok(word) = pump.recv() {
+                        super::say(api, word, &mut err).unwrap();
+                    }
+                });
+                let chat = super::Outgoing(words);
+                inbox.poll(api, &policy, &nowhere, &submit, &chat, FROM + after);
+                drop(chat);
+            });
+            let requests = fake.requests();
+            let posts = requests
+                .iter()
+                .filter(|seen| seen.path.ends_with("/sendMessage"));
+            said = posts
+                .map(|seen| parse(&seen.body).unwrap())
+                .collect::<Vec<Value>>();
+            assert_eq!(said.len(), count, "at {after}: {said:?}");
+        }
+        for one in &said {
+            assert_eq!(one.get("chat_id").map(Value::render).as_deref(), Some(CHAT));
+            assert_eq!(
+                one.get_str("text"),
+                said[0].get_str("text"),
+                "one fixed line"
+            );
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
 }

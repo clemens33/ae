@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn a_corrupt_selection_is_answered_and_never_delivered() {
         let world = vec![session("work", &["claude:lead", "codex:colead"])];
-        let Route::Answer(text) = decide(
+        let (Route::Answer(text) | Route::Refused { notice: text, .. }) = decide(
             plain("status please"),
             &world,
             &Sticky::Corrupt,
@@ -836,7 +836,7 @@ mod tests {
                 agent: "colead".to_owned(),
             }
         );
-        let Route::Answer(text) = decide(
+        let (Route::Answer(text) | Route::Refused { notice: text, .. }) = decide(
             plain("/use work dev"),
             &world,
             &Sticky::Unset,
@@ -918,7 +918,7 @@ mod tests {
             },
             "a row a non-pair actor spoke goes to the chat's own router"
         );
-        let Route::Answer(text) = decide(
+        let (Route::Answer(text) | Route::Refused { notice: text, .. }) = decide(
             reply("not this bridge's"),
             &world,
             &other,
@@ -954,7 +954,7 @@ mod tests {
             assert!(
                 matches!(
                     decide(plain(refused), &world, &Sticky::Unset, &Seat::Vacant, NOW),
-                    Route::Answer(_)
+                    Route::Answer(_) | Route::Refused { .. }
                 ),
                 "{refused}"
             );
@@ -965,7 +965,7 @@ mod tests {
     fn a_session_with_no_lead_pair_takes_no_ask() {
         let mut bare = session("bare", &[]);
         bare.pair.clear();
-        let Route::Answer(text) = decide(
+        let (Route::Answer(text) | Route::Refused { notice: text, .. }) = decide(
             plain("@bare hi"),
             &[bare],
             &Sticky::Unset,
@@ -988,7 +988,7 @@ mod tests {
             ("nothing at all", "/session"),
         ] {
             let route = decide(plain(typed), &world, &Sticky::Unset, &Seat::Vacant, NOW);
-            let Route::Answer(text) = route else {
+            let (Route::Answer(text) | Route::Refused { notice: text, .. }) = route else {
                 panic!("{label}: an incomplete command must not deliver");
             };
             assert!(text.starts_with("Usage: /session"), "{label}: {text}");
@@ -1097,7 +1097,7 @@ mod tests {
     #[test]
     fn an_unknown_slash_command_is_named_back_rather_than_routed_as_text() {
         let world = vec![session("work", &["claude:lead"])];
-        let Route::Answer(text) = decide(
+        let (Route::Answer(text) | Route::Refused { notice: text, .. }) = decide(
             plain("/frobnicate"),
             &world,
             &Sticky::Unset,
@@ -1304,7 +1304,10 @@ mod tests {
             1_792_141_200,
         );
         assert!(
-            matches!(stale, super::Route::Answer(_)),
+            matches!(
+                stale,
+                super::Route::Answer(_) | super::Route::Refused { .. }
+            ),
             "stale sticky fell back to another session: {stale:?}"
         );
     }
@@ -1334,7 +1337,10 @@ mod tests {
                 1_792_141_200,
             );
             assert!(
-                matches!(route, super::Route::Answer(_)),
+                matches!(
+                    route,
+                    super::Route::Answer(_) | super::Route::Refused { .. }
+                ),
                 "unsafe route admitted: {text}: {route:?}"
             );
         }

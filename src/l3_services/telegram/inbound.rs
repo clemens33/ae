@@ -2599,7 +2599,7 @@ mod tests {
     }
 
     #[test]
-    fn the_poll_asks_only_for_messages_and_a_bounded_number_of_them() {
+    fn the_poll_asks_only_for_messages_and_edits_and_a_bounded_number_of_them() {
         let dir = temp("shape");
         let fake = Fake::one(Reply::json(200, &result(&[])));
         let api = fake.api();
@@ -2614,13 +2614,17 @@ mod tests {
             "{:?}",
             asked[0].content_type
         );
-        for expected in [
-            r#""limit":10"#,
-            r#""allowed_updates":["message"]"#,
-            r#""offset":1"#,
-        ] {
+        for expected in [r#""limit":10"#, r#""offset":1"#] {
             assert!(asked[0].body.contains(expected), "{}", asked[0].body);
         }
+        // An edit is asked for so that the owner hears that ae does not read it.
+        let body = json::parse(&asked[0].body).unwrap();
+        let mut kinds: Vec<&str> = match body.get("allowed_updates") {
+            Some(Value::Arr(kinds)) => kinds.iter().filter_map(Value::as_str).collect(),
+            other => panic!("allowed_updates: {other:?}"),
+        };
+        kinds.sort_unstable();
+        assert_eq!(kinds, ["edited_message", "message"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -3409,5 +3413,658 @@ mod tests {
         assert_eq!(told, [line("photo", false)], "{:?}", phone.heard());
         assert_eq!(passed(&inbox), 5);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // ─── phonerest: a refusal, an edit and a dead line reach the owner ───
+    //
+    // The frozen acceptance of C2, C3 and C4 of the slice `phonerest`, from its plan and rulings.
+
+    /// The phone of the owner. Telegram refuses the first `refusals` confirmed lines. A line that
+    /// nobody waits for is kept apart.
+    struct Wire {
+        refusals: std::cell::Cell<usize>,
+        offered: std::cell::RefCell<Vec<String>>,
+        loose: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl Wire {
+        fn refusing(refusals: usize) -> Self {
+            Self {
+                refusals: refusals.into(),
+                offered: Vec::new().into(),
+                loose: Vec::new().into(),
+            }
+        }
+
+        /// Each confirmed line, a refused one too.
+        fn offered(&self) -> Vec<String> {
+            self.offered.borrow().clone()
+        }
+
+        fn loose(&self) -> Vec<String> {
+            self.loose.borrow().clone()
+        }
+    }
+
+    impl Chat for Wire {
+        fn say(&self, text: &str) {
+            self.loose.borrow_mut().push(text.to_owned());
+        }
+
+        fn say_confirmed(&self, text: &str) -> Accepted {
+            self.offered.borrow_mut().push(text.to_owned());
+            let left = self.refusals.get();
+            self.refusals.set(left.saturating_sub(1));
+            if left == 0 {
+                Accepted::Yes
+            } else {
+                Accepted::No
+            }
+        }
+    }
+
+    /// A bridge, the sessions `work`, `twin` and `bare`, and the restart of the orchestrator.
+    /// `abc` names two of the sessions, and `bare` has no lead pair.
+    struct Rig {
+        dir: PathBuf,
+        knobs: Knobs,
+        inbox: Inbox,
+        recorder: Recorder,
+        runs: Arc<Runs>,
+    }
+
+    impl Rig {
+        fn new(tag: &str, knobs: Knobs) -> Self {
+            let dir = temp(&format!("phonerest-{tag}"));
+            let runs = Arc::new(Runs::default());
+            Self {
+                inbox: Inbox::new(&dir, knobs).with_recovery(runs.clone()),
+                recorder: Recorder::default(),
+                dir,
+                knobs,
+                runs,
+            }
+        }
+
+        /// A bridge that starts again knows only what is on disk.
+        fn start_again(&mut self) {
+            self.inbox = Inbox::new(&self.dir, self.knobs).with_recovery(self.runs.clone());
+        }
+
+        fn poll(&mut self, fake: &Fake, wire: &Wire, now: i64) -> Cycle {
+            let mut sessions = world();
+            for (name, id, pair) in [
+                ("twin", "abc999", vec!["lead".to_owned()]),
+                ("bare", "b", vec![]),
+            ] {
+                sessions.push(RunningSession {
+                    name: name.to_owned(),
+                    dir: PathBuf::from("/sessions").join(name),
+                    session_id: id.to_owned(),
+                    pair,
+                    ..sessions[0].clone()
+                });
+            }
+            let api = fake.api();
+            self.inbox
+                .poll(&api, &policy(), &sessions, &self.recorder, wire, now)
+        }
+
+        fn orders(&self) -> Vec<String> {
+            self.runs.0.lock().unwrap().clone()
+        }
+
+        fn selection(&self) -> String {
+            std::fs::read_to_string(self.inbox.sticky_path()).unwrap()
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.dir).ok();
+        }
+    }
+
+    const PICKED: &str = "work\t*\n";
+
+    fn says(text: &str) -> String {
+        format!(r#""text":{}"#, Value::str(text).render())
+    }
+
+    /// Update `id`: the owner edits a message of `date`, which now has the members `content`.
+    fn edits(id: i64, date: i64, content: &str) -> (i64, String) {
+        let (_, sent) = sends(id, SENDER, date, content);
+        let edited = format!(r#""edited_message":{{"edit_date":{NOW},"#);
+        (id, sent.replacen(r#""message":{"#, &edited, 1))
+    }
+
+    /// Update `id` with the members of each of `parts`.
+    fn joined(id: i64, parts: &[&str]) -> (i64, String) {
+        let members = parts.iter().map(|part| {
+            let (_, member) = part.split_once(',').unwrap();
+            member.strip_suffix('}').unwrap()
+        });
+        let members: Vec<&str> = members.collect();
+        (id, format!(r#"{{"update_id":{id},{}}}"#, members.join(",")))
+    }
+
+    /// The line tells the owner what to do: ask for help, or send it again.
+    fn has_a_remedy(line: &str) -> bool {
+        let low = line.to_lowercase();
+        ["/help", "send", "new message"]
+            .iter()
+            .any(|way| low.contains(way))
+    }
+
+    #[test]
+    fn phonerest_a_refused_destination_is_owed_until_the_phone_has_the_refusal() {
+        // The text, its other members, the stored selection, and what the refusal names.
+        let unreadable = r#","reply_to_message":{"message_id":3,"photo":[]}"#;
+        let stopped = r#","reply_to_message":{"message_id":3,"text":"[gone] lead\nhi"}"#;
+        let cases = [
+            ("/nosuch now", "", PICKED, "/nosuch"),
+            ("@nosuch look", "", PICKED, "nosuch"),
+            ("@abc look", "", PICKED, "abc"),
+            ("@work:nobody look", "", PICKED, "nobody"),
+            ("@bare look", "", PICKED, "bare"),
+            ("@:lead look", "", PICKED, ""),
+            ("@work", "", PICKED, ""),
+            ("/session work ask lead", "", PICKED, ""),
+            ("/session work tell lead look", "", PICKED, "tell"),
+            ("/session nosuch ask lead look", "", PICKED, "nosuch"),
+            ("/use nosuch", "", PICKED, "nosuch"),
+            ("/use work nobody", "", PICKED, "nobody"),
+            ("look", unreadable, PICKED, ""),
+            ("look", stopped, PICKED, "gone"),
+            ("look", "", "damaged", ""),
+            ("look", "", "gone\t*\n", "gone"),
+            ("look", "", "work\tnobody\n", "nobody"),
+            ("look", r#","forward_date":1"#, "gone\t*\n", "gone"),
+            ("/orchestrator stop", "", PICKED, ""),
+        ];
+        for (at, (text, extra, selection, named)) in cases.into_iter().enumerate() {
+            let label = format!("case {at}, {text}");
+            let mut rig = Rig::new(&format!("refused-{at}"), Knobs::default());
+            std::fs::write(rig.inbox.sticky_path(), selection).unwrap();
+            let fake = queue(vec![
+                sends(5, SENDER, NOW, &format!("{}{extra}", says(text))),
+                sends(6, SENDER, NOW, &says("@work go on")),
+            ]);
+            let wire = Wire::refusing(1);
+            let owed = rig.poll(&fake, &wire, NOW);
+            assert_eq!(passed(&rig.inbox), 0, "{label}: nobody was told");
+            assert!(
+                owed.failure.is_some() && !owed.retry_after.is_zero(),
+                "{label}: {owed:?}"
+            );
+            assert!(
+                went(&rig.recorder).is_empty(),
+                "{label}: a later message waits"
+            );
+
+            rig.poll(&fake, &wire, NOW);
+            let offered = wire.offered();
+            assert_eq!(offered.len(), 2, "{label}: {offered:?}");
+            assert_eq!(offered[0], offered[1], "{label}: the same refusal");
+            assert!(offered[0].contains(named), "{label}: {offered:?}");
+            assert_eq!(
+                wire.loose().len(),
+                1,
+                "{label}: only the later ask is confirmed so"
+            );
+            assert_eq!(went(&rig.recorder), ["go on"], "{label}");
+            assert_eq!(passed(&rig.inbox), 6, "{label}");
+            assert_eq!(rig.selection(), selection, "{label}");
+        }
+    }
+
+    #[test]
+    fn phonerest_an_answer_that_refuses_nothing_never_holds_the_queue() {
+        for (at, (text, selection)) in [
+            ("/help", PICKED),
+            ("/list", PICKED),
+            ("/quota", PICKED),
+            ("/use", PICKED),
+            // A status that starts with the words of a refusal.
+            ("/use", "damaged"),
+            ("/use twin", PICKED),
+            ("/use clear", PICKED),
+            ("look", PICKED),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut rig = Rig::new(&format!("answer-{at}"), Knobs::default());
+            std::fs::write(rig.inbox.sticky_path(), selection).unwrap();
+            let fake = queue(vec![sends(5, SENDER, NOW, &says(text))]);
+            let wire = Wire::refusing(usize::MAX);
+            let polled = rig.poll(&fake, &wire, NOW);
+            assert!(polled.failure.is_none(), "{text}: {polled:?}");
+            assert_eq!(passed(&rig.inbox), 5, "{text}");
+            assert_eq!(wire.offered(), Vec::<String>::new(), "{text}");
+            assert_eq!(wire.loose().len(), 1, "{text}: {:?}", wire.loose());
+        }
+    }
+
+    /// The handback for `update` 5 when Telegram takes neither its notice nor the first handback.
+    fn handback(tag: &str, update: (i64, String)) -> String {
+        let knobs = Knobs {
+            retry_max: 3,
+            ..Knobs::default()
+        };
+        let mut rig = Rig::new(tag, knobs);
+        let fake = queue(vec![update, sends(6, SENDER, NOW, &says("go on"))]);
+        let wire = Wire::refusing(5);
+        for (turn, lines) in [(1, 1), (2, 2), (3, 4)] {
+            rig.poll(&fake, &wire, NOW);
+            assert_eq!(passed(&rig.inbox), 0, "{tag}, poll {turn}: nobody was told");
+            assert_eq!(wire.offered().len(), lines, "{tag}, poll {turn}");
+        }
+        rig.poll(&fake, &wire, NOW);
+        let offered = wire.offered();
+        assert_eq!(offered.len(), 6, "{tag}: {offered:?}");
+        for again in [1, 2, 4] {
+            assert_eq!(offered[again], offered[0], "{tag}: line {again}");
+        }
+        assert_ne!(offered[3], offered[0], "{tag}: the first handback");
+        assert_eq!(passed(&rig.inbox), 6, "{tag}: the queue is free");
+        assert_eq!(went(&rig.recorder), ["go on"], "{tag}");
+        let last = offered[5].clone();
+        assert_ne!(last, offered[0], "{tag}: the last line is a handback");
+        for word in ["secret", "nosuch", "orchestrator"] {
+            assert!(!last.contains(word), "{tag}: {last}");
+        }
+        assert!(has_a_remedy(&last), "{tag}: {last}");
+        last
+    }
+
+    #[test]
+    fn phonerest_a_notice_that_never_lands_ends_in_one_fixed_handback() {
+        let swipe = r#","reply_to_message":{"message_id":3,"photo":[]}"#;
+        let caption = format!(r#"{PHOTO},"caption":"secret four""#);
+        let sent = |content: &str| sends(5, SENDER, NOW, content);
+        let unknown = handback("back-unknown", sent(&says("@nosuch secret one")));
+        let reply = handback(
+            "back-reply",
+            sent(&format!("{}{swipe}", says("secret two"))),
+        );
+        assert_eq!(unknown, reply, "it names no cause");
+        let words = handback("back-edit", edits(5, NOW, &says("secret three")));
+        let photo = handback("back-photo", edits(5, NOW, &caption));
+        assert_eq!(words, photo, "it names no content");
+    }
+
+    #[test]
+    fn phonerest_a_notice_lands_after_a_refused_handback_and_an_order_behind_it_acts_once() {
+        let knobs = Knobs {
+            retry_max: 1,
+            ..Knobs::default()
+        };
+        let mut rig = Rig::new("order", knobs);
+        let fake = queue(vec![
+            sends(5, SENDER, NOW, &says("@nosuch look")),
+            sends(6, SENDER, NOW, &says("/orchestrator restart")),
+        ]);
+        let wire = Wire::refusing(2);
+        rig.poll(&fake, &wire, NOW);
+        assert_eq!(passed(&rig.inbox), 0, "neither line landed");
+        assert_eq!(rig.orders().len(), 1, "the order does not wait");
+        rig.poll(&fake, &wire, NOW);
+        let offered = wire.offered();
+        assert_eq!(offered.len(), 4, "{offered:?}");
+        assert_eq!(offered[2], "runs again");
+        assert_eq!(offered[3], offered[0], "the refusal itself lands");
+        assert_eq!(passed(&rig.inbox), 6);
+        assert_eq!(rig.orders().len(), 1, "the order acts once");
+    }
+
+    #[test]
+    fn phonerest_an_edit_gets_one_fixed_line_and_never_acts() {
+        let knobs = Knobs {
+            stale_before: NOW - 600,
+            ..Knobs::default()
+        };
+        let mut lines = std::collections::BTreeSet::new();
+        for (at, content) in [
+            says("secret words"),
+            says("/use twin"),
+            says("/orchestrator restart"),
+            says("/send_d33_2_0123456789"),
+            format!(r#"{PHOTO},"caption":"/use twin""#),
+        ]
+        .iter()
+        .enumerate()
+        {
+            for (age, date) in [("new", NOW), ("old", NOW - 3600)] {
+                let label = format!("{age} {content}");
+                let mut rig = Rig::new(&format!("edit-{age}-{at}"), knobs);
+                let fake = queue(vec![
+                    edits(5, date, content),
+                    edits(6, date, content),
+                    sends(7, SENDER, NOW, &says("go on")),
+                ]);
+                let wire = Wire::refusing(1);
+                rig.poll(&fake, &wire, NOW);
+                assert_eq!(passed(&rig.inbox), 0, "{label}: nobody was told");
+                rig.start_again();
+                rig.poll(&fake, &wire, NOW);
+                let offered = wire.offered();
+                assert_eq!(offered.len(), 3, "{label}: one line for each edit");
+                lines.extend(offered);
+                assert_eq!(went(&rig.recorder), ["go on"], "{label}");
+                assert_eq!(wire.loose().len(), 1, "{label}: {:?}", wire.loose());
+                assert_eq!(passed(&rig.inbox), 7, "{label}");
+                assert_eq!(rig.selection(), PICKED, "{label}");
+                assert!(rig.orders().is_empty(), "{label}");
+                for trace in [super::STALE_FILE, "recovery"] {
+                    assert!(!rig.dir.join(trace).exists(), "{label}: {trace}");
+                }
+            }
+        }
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let line = lines.pop_first().unwrap();
+        for word in ["secret", "twin", "restart", "d33", "photo"] {
+            assert!(!line.contains(word), "{line}");
+        }
+        assert!(has_a_remedy(&line), "{line}");
+    }
+
+    /// `update` 5 comes to a phone that refuses each line: it is done without a word or an act.
+    fn assert_silent(tag: &str, update: (i64, String)) {
+        let label = format!("{tag}: {}", update.1);
+        let mut rig = Rig::new(tag, Knobs::default());
+        let wire = Wire::refusing(usize::MAX);
+        let polled = rig.poll(&queue(vec![update]), &wire, NOW);
+        assert!(went(&rig.recorder).is_empty(), "{label}");
+        assert_eq!(wire.offered(), Vec::<String>::new(), "{label}");
+        assert_eq!(wire.loose(), Vec::<String>::new(), "{label}");
+        assert!(rig.orders().is_empty(), "{label}");
+        assert_eq!(rig.selection(), PICKED, "{label}");
+        assert!(polled.failure.is_none(), "{label}: {polled:?}");
+        assert_eq!(passed(&rig.inbox), 5, "{label}");
+    }
+
+    #[test]
+    fn phonerest_an_edit_without_authority_is_silent() {
+        let (_, edit) = edits(5, NOW, &says("/orchestrator restart"));
+        let from = format!(r#""from":{{"id":{SENDER},"is_bot":false,"first_name":"P"}},"#);
+        for (at, (old, new)) in [
+            (from.as_str(), ""),
+            (r#""id":42,"#, r#""id":43,"#),
+            (r#""id":42,"#, r#""id":"42","#),
+            (r#""private""#, r#""group""#),
+            (CHAT, "-5"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let other = edit.replace(old, new);
+            assert_ne!(other, edit, "the fixture changes {old}");
+            assert_silent(&format!("edit-of-other-{at}"), (5, other));
+        }
+        assert_silent("edit-twice", joined(5, &[&edit, &edit]));
+    }
+
+    #[test]
+    fn phonerest_a_message_with_an_edit_beside_it_never_acts() {
+        for (at, content) in [
+            says("go"),
+            says("/use twin"),
+            says("/orchestrator restart"),
+            says("/send_d33_2_0123456789"),
+            format!(r#"{PHOTO},"caption":"look""#),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let ((_, sent), (_, edit)) = (sends(5, SENDER, NOW, content), edits(5, NOW, content));
+            assert_silent(&format!("mixed-{at}"), joined(5, &[&sent, &edit]));
+            assert_silent(&format!("turned-{at}"), joined(5, &[&edit, &sent]));
+            assert_silent(&format!("sent-twice-{at}"), joined(5, &[&sent, &sent]));
+        }
+        let mut rig = Rig::new("null-edit", Knobs::default());
+        let (_, sent) = sends(5, SENDER, NOW, &says("go"));
+        let fake = queue(vec![joined(
+            5,
+            &[&sent, r#"{"update_id":5,"edited_message":null}"#],
+        )]);
+        rig.poll(&fake, &Wire::refusing(0), NOW);
+        assert_eq!(went(&rig.recorder), ["go"], "null is no edit");
+    }
+
+    /// The orders that act while an ask is owed, with `update` 6 and an order of the owner behind it.
+    fn acted_behind_an_owed_ask(tag: &str, update: (i64, String)) -> Vec<String> {
+        let mut rig = Rig::new(tag, Knobs::default());
+        rig.recorder = Recorder::refusing(Refusal::Transient);
+        let order = sends(7, SENDER, NOW, &says("/orchestrator restart"));
+        let fake = queue(vec![sends(5, SENDER, NOW, &says("look")), update, order]);
+        let wire = Wire::refusing(0);
+        rig.poll(&fake, &wire, NOW);
+        assert_eq!(passed(&rig.inbox), 0, "{tag}: the ask is owed");
+        rig.orders()
+    }
+
+    /// The request id of an order that update `id` of the owner gives.
+    fn order_of(id: i64) -> String {
+        let origin = Origin {
+            update_id: id,
+            date: NOW,
+            from_id: SENDER.to_owned(),
+        };
+        origin.request_id()
+    }
+
+    #[test]
+    fn phonerest_an_edited_order_behind_an_owed_ask_never_acts() {
+        let edit = edits(6, NOW, &says("/orchestrator restart"));
+        assert_eq!(acted_behind_an_owed_ask("ahead-edit", edit), [order_of(7)]);
+    }
+
+    #[test]
+    fn phonerest_a_mixed_order_behind_an_owed_ask_never_acts() {
+        let content = says("/orchestrator restart");
+        let ((_, sent), (_, edit)) = (sends(6, SENDER, NOW, &content), edits(6, NOW, &content));
+        let mixed = joined(6, &[&sent, &edit]);
+        assert_eq!(
+            acted_behind_an_owed_ask("ahead-mixed", mixed),
+            [order_of(7)]
+        );
+    }
+
+    /// An answer that is larger than the bridge reads, with an update that is due.
+    fn oversized() -> Reply {
+        Reply::json(200, &result(&[from(8, &"x".repeat(70_000), SENDER)]))
+    }
+
+    fn down() -> Reply {
+        Reply::json(500, r#"{"ok":false}"#)
+    }
+
+    /// The `offset` and the `limit` of each `getUpdates`, in order.
+    fn requested(fake: &Fake) -> Vec<(i64, i64)> {
+        let number = |body: &Value, key: &str| match body.get(key) {
+            Some(Value::Num(number)) => *number,
+            other => panic!("{key}: {other:?}"),
+        };
+        let requests = fake.requests();
+        let bodies = requests.iter().map(|seen| json::parse(&seen.body).unwrap());
+        bodies
+            .map(|body| (number(&body, "offset"), number(&body, "limit")))
+            .collect()
+    }
+
+    #[test]
+    fn phonerest_an_oversized_batch_is_read_one_by_one_from_the_same_offset() {
+        let bad = || Reply::json(200, &result(&[r#"{"update_id":"x"}"#.to_owned()]));
+        let script = vec![
+            oversized(),
+            oversized(),
+            down(),
+            Reply::json(200, r#"{"ok":true}"#),
+            bad(),
+            Reply::json(200, &result(&[from(8, "small", SENDER)])),
+            Reply::json(200, &result(&[])),
+            down(),
+            bad(),
+            Reply::json(200, &result(&[])),
+        ];
+        let polls = script.len();
+        let fake = Fake::start(script);
+        let mut rig = Rig::new("oversized", Knobs::default());
+        store_offset(&rig.inbox.offset_path(), 7).unwrap();
+        for _ in 0..polls {
+            rig.poll(&fake, &Wire::refusing(0), NOW);
+        }
+        let small = [(8_i64, 1_i64); 5];
+        let whole = [(9_i64, 10_i64); 4];
+        assert_eq!(requested(&fake), [&[(8, 10)][..], &small, &whole].concat());
+        assert_eq!(went(&rig.recorder), ["small"]);
+        assert_eq!(passed(&rig.inbox), 8);
+    }
+
+    #[test]
+    fn phonerest_a_reduced_batch_still_looks_ahead_and_the_look_changes_no_limit() {
+        let looks = std::sync::atomic::AtomicUsize::new(0);
+        let answer = move |_: &str, body: &str| {
+            let ask = from(5, "look", SENDER);
+            let (_, order) = sends(6, SENDER, NOW, &says("/orchestrator restart"));
+            match json::parse(body).unwrap().get("limit") {
+                Some(Value::Num(10)) => oversized(),
+                Some(Value::Num(1)) => Reply::json(200, &result(&[ask])),
+                _ if looks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 => {
+                    Reply::json(200, &result(&[ask, order]))
+                }
+                _ => oversized(),
+            }
+        };
+        let judge = crate::telegram::tests::Judge(Arc::new(answer));
+        let fake = Fake::one(Reply::Judged(judge));
+        let mut rig = Rig::new("reduced", Knobs::default());
+        rig.recorder = Recorder::refusing(Refusal::Transient);
+        for _ in 0..5 {
+            rig.poll(&fake, &Wire::refusing(0), NOW);
+        }
+        let round = [(1_i64, 10_i64), (1, 1), (5, 100)];
+        assert_eq!(requested(&fake), [&round[..], &round, &[(1, 10)]].concat());
+        assert_eq!(rig.orders(), [order_of(6)]);
+        assert_eq!(passed(&rig.inbox), 0);
+    }
+
+    #[test]
+    fn phonerest_each_kind_of_failed_read_tells_the_owner_the_same_once() {
+        let batch = |update: &str| Reply::json(200, &result(&[update.to_owned()]));
+        let twice = from(8, "go", SENDER).replacen(':', r#":8,"update_id":"#, 1);
+        let mut lines = std::collections::BTreeSet::new();
+        for (tag, stored, reply) in [
+            ("status", "7\n", down()),
+            ("size", "7\n", oversized()),
+            ("not-ok", "7\n", Reply::json(200, r#"{"ok":false}"#)),
+            ("no-result", "7\n", Reply::json(200, r#"{"ok":true}"#)),
+            ("no-id", "7\n", batch("{}")),
+            ("text-id", "7\n", batch(r#"{"update_id":"8"}"#)),
+            ("two-ids", "7\n", batch(&twice)),
+            ("old-id", "7\n", batch(&from(3, "go", SENDER))),
+            ("offset", "damaged", Reply::json(200, &result(&[]))),
+        ] {
+            let mut rig = Rig::new(&format!("down-{tag}"), Knobs::default());
+            std::fs::write(rig.inbox.offset_path(), stored).unwrap();
+            let (fake, wire) = (Fake::one(reply), Wire::refusing(0));
+            for (after, told) in [(0, 0), (599, 0), (600, 1), (601, 1), (5000, 1)] {
+                let polled = rig.poll(&fake, &wire, NOW + after);
+                assert!(polled.failure.is_some(), "{tag} at {after}");
+                assert_eq!(wire.offered().len(), told, "{tag} at {after}");
+            }
+            lines.extend(wire.offered());
+            assert_eq!(wire.loose(), Vec::<String>::new(), "{tag}");
+            assert!(went(&rig.recorder).is_empty(), "{tag}");
+            let kept = std::fs::read_to_string(rig.inbox.offset_path()).unwrap();
+            assert_eq!(kept, stored, "{tag}: no id is guessed");
+        }
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let line = lines.pop_first().unwrap();
+        assert!(line.chars().count() <= 400, "{line}");
+        for part in [crate::telegram::tests::FAKE_TOKEN, CHAT, "http"] {
+            assert!(!line.contains(part), "{line}");
+        }
+    }
+
+    #[test]
+    fn phonerest_a_read_ends_the_ten_minutes_and_a_look_ahead_does_not_count() {
+        let empty = || Reply::json(200, &result(&[]));
+        let mut rig = Rig::new("episode", Knobs::default());
+        let (fake, wire) = (Fake::one(empty()), Wire::refusing(0));
+        for (after, reply, told) in [
+            (0, down(), 0),
+            (600, empty(), 0),
+            (601, down(), 0),
+            (1200, down(), 0),
+            (1201, down(), 1),
+        ] {
+            fake.script(vec![reply]);
+            rig.poll(&fake, &wire, NOW + after);
+            assert_eq!(wire.offered().len(), told, "at {after}");
+        }
+        let line = wire.offered().remove(0);
+
+        // Each poll that reads owes its ask, and then the look past that ask fails.
+        let knobs = Knobs {
+            limit: 1,
+            ..Knobs::default()
+        };
+        let mut rig = Rig::new("episode-held", knobs);
+        rig.recorder = Recorder::refusing(Refusal::Transient);
+        let wire = Wire::refusing(0);
+        for (after, reads, told) in [
+            (0, false, 0),
+            (300, true, 0),
+            (600, false, 0),
+            (1199, false, 0),
+            (1200, false, 1),
+            (1300, true, 1),
+            (2000, true, 1),
+            (2700, true, 1),
+        ] {
+            let held = Reply::json(200, &result(&[from(5, "look", SENDER)]));
+            fake.script(if reads {
+                vec![held, down()]
+            } else {
+                vec![down()]
+            });
+            rig.poll(&fake, &wire, NOW + after);
+            let heard = wire.offered().iter().filter(|said| **said == line).count();
+            assert_eq!(heard, told, "held, at {after}");
+        }
+
+        // A good update before a bad one is done, and the read has still failed.
+        let mut rig = Rig::new("episode-prefix", Knobs::default());
+        let wire = Wire::refusing(0);
+        let bad = || r#"{"update_id":"x"}"#.to_owned();
+        for (after, batch, told) in [
+            (0, vec![from(8, "go", SENDER), bad()], 0),
+            (600, vec![bad()], 1),
+        ] {
+            fake.script(vec![Reply::json(200, &result(&batch))]);
+            rig.poll(&fake, &wire, NOW + after);
+            assert_eq!(
+                wire.offered().len(),
+                told,
+                "behind a good update, at {after}"
+            );
+            assert_eq!(passed(&rig.inbox), 8);
+        }
+    }
+
+    #[test]
+    fn phonerest_a_bridge_that_never_reads_never_says_that_reading_is_down() {
+        let mut rig = Rig::new("disabled", Knobs::default());
+        let (fake, wire) = (Fake::one(down()), Wire::refusing(0));
+        let nobody = Policy::new(CHAT_ID, Vec::new());
+        for after in [0, 600, 1200] {
+            let api = fake.api();
+            rig.inbox
+                .poll(&api, &nobody, &world(), &rig.recorder, &wire, NOW + after);
+        }
+        assert!(fake.requests().is_empty());
+        assert_eq!(wire.offered(), Vec::<String>::new());
     }
 }

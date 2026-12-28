@@ -304,7 +304,9 @@ mod tests {
     #[test]
     fn a_corrupt_selection_never_falls_through_to_the_default() {
         let world = vec![pair_session("orchestrator")];
-        let Route::Answer(text) = at(ASK, &world, &Sticky::Corrupt, &held("orchestrator")) else {
+        let (Route::Answer(text) | Route::Refused { notice: text, .. }) =
+            at(ASK, &world, &Sticky::Corrupt, &held("orchestrator"))
+        else {
             panic!("an unreadable selection must refuse, not ask the seat");
         };
         assert!(text.contains("nothing was sent"), "{text}");
@@ -405,7 +407,7 @@ mod tests {
                 &held("orchestrator"),
                 NOW,
             );
-            let Route::Answer(text) = route else {
+            let (Route::Answer(text) | Route::Refused { notice: text, .. }) = route else {
                 panic!("a reply to nothing routable must answer, not ask anyone: {route:?}");
             };
             assert!(text.contains("reply"), "{text}");
@@ -862,7 +864,7 @@ mod tests {
                 "{selection:?}: a reply nobody can route asks no chat: {:?}",
                 probe.submits()
             );
-            let said: Vec<String> = probe.unconfirmed();
+            let said: Vec<String> = probe.confirmed();
             assert!(
                 said.iter()
                     .any(|line| line.contains("which session that was a reply to")),
