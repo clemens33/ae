@@ -1,14 +1,15 @@
-//! FROZEN ACCEPTANCE (owed, D1 to D6): a message that ae itself owes to a seat or a spawner stays owed
+//! FROZEN ACCEPTANCE (owed, D1 to D8): a message that ae itself owes to a seat or a spawner stays owed
 //! until it landed or lost its reason. ae never drops it silently.
 //!
-//! Oracle: the rulings D1 to D6 of 28 December 2026.
+//! Oracle: the rulings D1 to D8 of 28 and 29 December 2026.
 //!
 //! * D1. A turn with new instructions that nobody could confirm is never pasted again for the same text.
 //!   The mate of the pair is told once: the seat, what is missing and what to look at. Without a mate
 //!   the owner is told. A turn that lands ends the debt.
 //! * D2. A checkpoint request and a quota advisory stay owed while the refusals are retryable, with at
 //!   most one try for each cycle. They end when they land, when the window has reset, or when the seat
-//!   is gone. The journal gets a row for the first refusal and one for the end.
+//!   is gone. The journal gets a row for the first refusal and one for the end. The other refusals
+//!   write none (D7). A reading that is only old is no end, whatever its age (D8).
 //! * D3. A brief that ae gave up is told to its spawner once, and the notice is retried until it lands.
 //!   An append to the journal that failed is made up for. The event that `spawn` promises comes.
 //! * D4. The notice about a dead worker follows the same rule. An uncertain try is not repeated, and
@@ -900,6 +901,10 @@ mod quota {
 
     /// The harness session of the seat on the account. The receipt of a request needs a real one.
     const HARNESS: &str = "11111111-1111-4111-8111-111111111111";
+    /// The request and the advisory.
+    const BOTH: [&str; 2] = [ASK_ACTION, ADVICE_ACTION];
+    /// How many seconds a test waits until a reading is too old for the base, or until a reset is over.
+    const WAIT: i64 = 30;
 
     impl World {
         /// `seat` runs on an account, and ae reads its quota in each cycle.
@@ -930,16 +935,18 @@ mod quota {
         }
 
         /// From now on `send` is a script. It writes each call down, and while the file `busy` stands
-        /// it answers a call with `action` for the lead with `answer`.
-        fn scripts_send(&self, action: &str, answer: &str) {
+        /// it answers a call with one of the `actions` for the lead with `answer`.
+        fn scripts_send(&self, actions: &[&str], answer: &str) {
             let dir = self.rig.dir(SESSION);
             let send = dir.join("send");
             // A write would follow the link into the shared core.
             fs::remove_file(&send).expect("SETUP: the link of the helper");
+            let calls = actions.iter().map(|action| format!("'{action} {LEAD}'"));
+            let calls = calls.collect::<Vec<_>>().join("|");
             let script = format!(
                 "#!/bin/sh\ndir=\"$(dirname \"$0\")\"\ncall=\"${{_AE_EVENT_ACTION:-none}} $1\"\n\
-                 echo \"$call\" >> \"$dir/tries\"\n\
-                 if [ -f \"$dir/busy\" ] && [ \"$call\" = '{action} {LEAD}' ]; then\n    {answer}\nfi\n"
+                 echo \"$call\" >> \"$dir/tries\"\n[ -f \"$dir/busy\" ] || exit 0\n\
+                 case \"$call\" in\n{calls}) {answer} ;;\nesac\n"
             );
             fs::write(&send, script).expect("SETUP: the script");
             fs::set_permissions(&send, fs::Permissions::from_mode(0o755))
@@ -973,13 +980,11 @@ mod quota {
                 .count()
         }
 
-        /// How many rows say that a checkpoint request ended without a delivery.
-        fn ends(&self) -> usize {
-            let ends = ["quota-checkpoint-dropped", "quota-checkpoint-cancelled"];
+        /// How many rows say that a message with `action` ended without a delivery.
+        fn ends(&self, action: &str) -> usize {
+            let ends = ["dropped", "cancelled"].map(|end| format!("{action}-{end}"));
             let rows = self.events();
-            rows.iter()
-                .filter(|row| ends.contains(&row.action.as_str()))
-                .count()
+            rows.iter().filter(|row| ends.contains(&row.action)).count()
         }
     }
 
@@ -1018,7 +1023,10 @@ mod quota {
             world.got(LEAD, about, 1);
         }
         world.got(COLEAD, ADVICE, 1);
-        assert_eq!(world.ends(), 0, "it landed: {}", world.journal());
+        for action in BOTH {
+            let ends = world.ends(action);
+            assert_eq!(ends, 0, "{action} landed: {}", world.journal());
+        }
     }
 
     /// RED on the base: the next watchdog asks for the checkpoint again, but it has forgotten the
@@ -1048,10 +1056,10 @@ mod quota {
     /// the one that landed.
     #[test]
     fn a_cycle_has_one_try_at_most_and_the_first_free_box_ends_them() {
-        for action in [ASK_ACTION, ADVICE_ACTION] {
+        for action in BOTH {
             let world = World::new(&format!("tries-{action}"));
             world.runs_on_an_account(LEAD);
-            world.scripts_send(action, REFUSES);
+            world.scripts_send(&[action], REFUSES);
             let (at, reset) = (now() - 300, now() + 7_200);
             world.reads(70, at, reset);
             let mut watch = Watch::start(&world, action);
@@ -1076,10 +1084,10 @@ mod quota {
     /// Kills: a second paste of a message that perhaps stands in the box.
     #[test]
     fn a_try_without_a_clear_answer_is_not_repeated() {
-        for action in [ASK_ACTION, ADVICE_ACTION] {
+        for action in BOTH {
             let world = World::new(&format!("unsure-{action}"));
             world.runs_on_an_account(LEAD);
-            world.scripts_send(action, UNSURE);
+            world.scripts_send(&[action], UNSURE);
             let (at, reset) = (now() - 300, now() + 7_200);
             world.reads(70, at, reset);
             let mut watch = Watch::start(&world, action);
@@ -1089,31 +1097,69 @@ mod quota {
         }
     }
 
-    /// The reading was almost an hour old when the request was booked, and now it is older. The window
+    /// The account of the lead fell to 15 percent. That reading was `age` seconds old and its window had
+    /// `left` seconds until the reset when ae saw it. The box of the lead has refused both messages since
+    /// then, `WAIT` seconds are over, and the client has read nothing new.
+    fn owes_both_for_a_while(tag: &str, age: i64, left: i64) -> (World, Watch) {
+        let world = World::new(tag);
+        world.runs_on_an_account(LEAD);
+        world.scripts_send(&BOTH, REFUSES);
+        let mut watch = Watch::start(&world, tag);
+        let start = now();
+        for (used, at) in [(70, start - age - 1), (85, start - age)] {
+            world.reads(used, at, start + left);
+            watch.cycles(1);
+        }
+        watch.cycles(1);
+        for action in BOTH {
+            let tries = world.tries(action);
+            assert!(tries > 0, "SETUP: {action}: {}", world.journal());
+        }
+        world.until("SETUP: the time passes", || now() > start + WAIT);
+        (world, watch)
+    }
+
+    /// The reading was almost an hour old when both messages were booked, and now it is older. The window
     /// has not reset.
     ///
-    /// RED on the base: it drops a request whose reading is older than 60 minutes. The ruling names no
-    /// such end, and a box can hold a draft for longer.
+    /// RED on the base: it gives both up after two refusals. It would also drop them now, because it ends
+    /// a message whose reading is older than 60 minutes and takes a window with such a reading for a
+    /// silent one. A box can hold a draft for longer than that.
     ///
-    /// Kills: an age of the reading that ends the debt.
+    /// Kills: an age of the reading that ends a debt, in the look at the debt or in the look at the
+    /// readings.
     #[test]
     fn a_request_outlives_an_old_reading() {
-        let world = World::new("owed-old");
-        world.runs_on_an_account(LEAD);
-        world.scripts_send(ASK_ACTION, REFUSES);
-        let mut watch = Watch::start(&world, "owed-old");
-        let at = now() - 3_570;
-        world.reads(85, at, now() + 7_200);
-        watch.cycles(1);
-        assert_eq!(world.tries(ASK_ACTION), 1, "SETUP: {}", world.journal());
-        world.until("SETUP: a reading older than an hour", || now() - at > 3_600);
+        let (world, mut watch) = owes_both_for_a_while("owed-old", 3_600 - WAIT, 7_200);
         watch.cycles(2);
-        let tries = world.tries(ASK_ACTION);
+        let before = BOTH.map(|action| world.tries(action));
         world.frees_the_script();
         watch.cycles(4);
-        let landed = world.tries(ASK_ACTION);
-        assert_eq!(landed, tries + 1, "still owed: {}", world.journal());
-        assert_eq!(world.ends(), 0, "no other end: {}", world.journal());
+        for (action, tries) in BOTH.into_iter().zip(before) {
+            let (landed, ends) = (world.tries(action), world.ends(action));
+            assert_eq!(landed, tries + 1, "{action} lands: {}", world.journal());
+            assert_eq!(ends, 0, "{action} has no other end: {}", world.journal());
+        }
+    }
+
+    /// The time of the reset is over. Only the old reading of that window stands in the file.
+    ///
+    /// Guard. The base has given both up by then, with one row each.
+    ///
+    /// Kills: a message about a window that is over, because an old reading keeps its debt, and a debt
+    /// without a row for its end.
+    #[test]
+    fn both_end_with_one_row_when_the_time_of_the_reset_is_over() {
+        let (world, mut watch) = owes_both_for_a_while("owed-over", 60, WAIT);
+        watch.cycles(2);
+        let before = BOTH.map(|action| world.tries(action));
+        world.frees_the_script();
+        watch.cycles(4);
+        for (action, tries) in BOTH.into_iter().zip(before) {
+            let (now_tried, ends) = (world.tries(action), world.ends(action));
+            assert_eq!(now_tried, tries, "{action} is over: {}", world.journal());
+            assert_eq!(ends, 1, "{action} has one end: {}", world.journal());
+        }
     }
 
     /// The client reads a new window with 3 percent used while the box still holds the draft.
@@ -1126,12 +1172,12 @@ mod quota {
         let (world, mut watch) = runs_low_behind_a_draft("owed-reset", LEAD);
         world.reads(3, now() - 100, now() + 18_000);
         watch.cycles(3);
-        assert_eq!(world.ends(), 1, "one end: {}", world.journal());
+        assert_eq!(world.ends(ASK_ACTION), 1, "one end: {}", world.journal());
         world.clears(LEAD);
         watch.cycles(4);
         world.got(LEAD, ASK, 0);
         world.got(LEAD, "85%", 0);
-        assert_eq!(world.ends(), 1, "one end: {}", world.journal());
+        assert_eq!(world.ends(ASK_ACTION), 1, "one end: {}", world.journal());
     }
 
     /// The seat retires while its box holds the draft.
@@ -1147,7 +1193,7 @@ mod quota {
             .helper(SESSION, "retire", &[KID], Some(&world.lead));
         assert_eq!(retired.0, Some(0), "SETUP: the seat retires: {retired:?}");
         watch.cycles(3);
-        assert_eq!(world.ends(), 1, "one end: {}", world.journal());
+        assert_eq!(world.ends(ASK_ACTION), 1, "one end: {}", world.journal());
         let rows = world.rows("quota");
         watch.cycles(3);
         let more = world.rows("quota");
