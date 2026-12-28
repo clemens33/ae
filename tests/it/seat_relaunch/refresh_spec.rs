@@ -1374,3 +1374,6 @@ fn refresh_still_keeps_a_possible_copy_without_a_readable_origin_at_the_stop() {
 fn an_unreadable_first_look_may_recover_at_the_locked_stop() {
     live_witness("rfrecovers", Witness::Unknown, Witness::Same);
 }
+
+#[path = "slim_refresh_spec.rs"]
+mod slim_refresh_spec;

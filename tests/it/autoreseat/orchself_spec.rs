@@ -1200,3 +1200,6 @@ fn a_slot_alone_cannot_cancel_the_queued_request() {
     assert_eq!(rig.tool_pid(&rig.main_pane, "claude"), pid);
     assert_eq!(before, (rig.meta(), rig.events(), rig.launched()));
 }
+
+#[path = "slim_queue_spec.rs"]
+mod slim_queue_spec;

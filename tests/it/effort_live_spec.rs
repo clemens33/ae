@@ -1725,3 +1725,6 @@ mod spawned;
 
 #[path = "effort_floor_spec.rs"]
 mod floors;
+
+#[path = "slim_effort_spec.rs"]
+mod slim_effort_spec;

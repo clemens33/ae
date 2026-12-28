@@ -313,6 +313,7 @@ mod shorthelper;
     reason = "the frozen spec passes its frame by value and its bytes stay as nav froze them"
 )]
 mod sidecompact_spec;
+mod slim_watch_spec;
 mod spawn;
 mod staleack_spec;
 mod stalebrief_spec;

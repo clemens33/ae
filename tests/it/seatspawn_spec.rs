@@ -1746,3 +1746,6 @@ fn a_record_from_an_older_core_keeps_its_composed_workers_down() {
         &["mcp", "skill"],
     );
 }
+
+#[path = "slim_spawn_spec.rs"]
+mod slim_spawn_spec;

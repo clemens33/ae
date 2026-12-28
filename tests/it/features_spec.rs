@@ -541,3 +541,15 @@ fn a_switch_reports_only_the_bad_values_that_remain_after_the_edit() {
     assert!(!words(&output).contains(&"ON"), "{output}");
     assert!(in_order(&output, &["compose", "true"]), "{output}");
 }
+
+/// The slim starts have a switch like every other new behaviour: off until the owner says on.
+#[test]
+fn slim_is_listed_as_off_and_switched_like_the_others() {
+    let before = "[features]\nfleet = on\n";
+    let rig = Switches::new("thin", Some(before));
+    assert_eq!(row(&rig.run(&["features"]), "slim"), "off default");
+    let (code, stdout, stderr) = rig.run(&["features", "slim", "on"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert_eq!(row(&rig.run(&["features"]), "slim"), "on config");
+    assert_eq!(added(before, &rig.text()), Some(vec!["slim = on"]));
+}
