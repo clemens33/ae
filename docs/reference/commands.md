@@ -197,6 +197,8 @@ A configured profile keeps its own permission options. Claude keeps
 `--permission-mode bypassPermissions`. Codex keeps `--yolo` and passes
 `-a never` to `exec` as `-c approval_policy=never`. Without a sandbox
 option, Codex exec runs read-only. It can answer but cannot write.
+`--yolo` disables both approval prompts and the Codex sandbox, so the job
+can write anywhere you can.
 A composed seat uses the client defaults and supplies no tool approvals.
 
 - Give `--using` a comma-separated list of profiles, approved `profile@client`
