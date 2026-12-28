@@ -1078,9 +1078,11 @@ fn run_spawn_routed(
         return Ok(EXIT_FAILED);
     }
     record_spawn(dir, now, caller, staged.birth_of(), &parsed.prompt);
-    // Best effort: the seat is live and recorded, so a stdout that refuses the
-    // line changes no status.
+    // The seat is live and recorded. A failed stdout write cannot change its status.
     let _ = writeln!(out, "Spawned {} in pane {pane}", parsed.name);
+    if let Some(checkout) = &tree {
+        let _ = writeln!(out, "{}", checkout.line);
+    }
     Ok(0)
 }
 

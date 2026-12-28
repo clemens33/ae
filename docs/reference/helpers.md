@@ -312,6 +312,16 @@ Git creates a new branch at the session's HEAD or the specified commit.
 If the main checkout is `/code/project`, scout starts in `/code/project-wt/scout`.
 The brief names the path, branch and commit. The assignment keeps the original task.
 
+When `spawn --worktree` succeeds, the caller sees two lines on stdout.
+
+```text
+Spawned <name> in pane <pane>
+Worktree <absolute path> on branch <branch> at <full commit ID>
+```
+
+The second line describes the initial checkout. The worker may already have switched branches
+or made a commit. The line is for people to read. Paths can contain spaces.
+
 If you omit `--base`, ae refuses before creating the worktree when the session branch tracks
 its remote's locally recorded default and is 0 ahead and at least one commit behind.
 ae checks local Git data without fetching. Local refs can be out of date.
