@@ -1026,3 +1026,147 @@ fn an_unproven_source_never_gets_the_already_collapsed_exemption() {
     leg(&rig, SLOT, key);
     pair_refusal(&rig, &before, NAME, "slice", true);
 }
+
+const CHOICE_GATE: &str = "@auto-reseat-pair";
+
+/// A running claude seat with no partner. `source` and `good` press the
+/// threshold and may both move to `first`, which has room: neither pair, room
+/// nor pressure can refuse the stale choice.
+fn stale_rig(tag: &str) -> (Rig, String) {
+    let rig = Rig::new(tag);
+    let entries = profiles(&rig, "codex", "claude");
+    configure(&rig, &entries, "first\ngood = first", "");
+    pressure(&rig, "home-source", 95.0);
+    pressure(&rig, "home-good", 95.0);
+    pressure(&rig, "home-first", 10.0);
+    row(&rig, "launch_id.spawned.0", "tok-source");
+    let pane = seat(&rig, SLOT, NAME, "source", "claude", true);
+    (rig, pane)
+}
+
+/// The seat's tool once the pane shows its idle frame, so no refusal can come
+/// from a frame that is not drawn yet.
+fn idle_pid(rig: &Rig, pane: &str) -> u32 {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(pid) = rig.tool_pid(pane, "claude")
+            && rig.scratch.join(format!("drawn.{pid}")).exists()
+            && rig.capture(pane).contains("done (0s)")
+        {
+            return pid;
+        }
+        assert!(Instant::now() < until, "no idle tool: {}", rig.events());
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The real manual command. The fake stores no conversation, so its file is
+/// supplied: without it the next move is refused for a missing transcript.
+fn choose(rig: &Rig, pane: &str, profile: &str) {
+    let out = core(rig)
+        .args(["reseat", &rig.session, NAME, "--using", profile])
+        .output()
+        .expect("manual reseat");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "manual {profile}: {said}");
+    assert_eq!(rig.meta_row("profile.spawned.0"), profile);
+    idle_pid(rig, pane);
+    let recorded = rig.meta_row("harness_session.spawned.0");
+    let id = recorded.strip_prefix("claude:").unwrap_or(&recorded);
+    if !id.is_empty() && id != "pending" {
+        let store = std::path::PathBuf::from(rig.meta_row("config_home.spawned.0"))
+            .join("projects")
+            .join(ae::carry::project_key(&rig.scratch.join("work")));
+        std::fs::create_dir_all(&store).expect("private store");
+        std::fs::write(store.join(format!("{id}.jsonl")), "{\"type\":\"user\"}\n")
+            .expect("private transcript");
+    }
+}
+
+/// Let a real leg choose `first` for `source`, make the manual `hops` before
+/// it takes the lifecycle lock, note the seat, and release the leg.
+fn race(rig: &Rig, pane: &str, hops: &[&str]) -> (Timestamp, Vec<String>) {
+    let key = episode(rig, SLOT, NAME, true, true);
+    let gate = barrier(rig, CHOICE_GATE);
+    let mut child = leg_command(rig, SLOT, key)
+        .env("AE_TEST_APP_READ_GATE", &gate)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("real leg child");
+    wait_barrier(rig, &gate, CHOICE_GATE, &mut child);
+    for profile in hops {
+        choose(rig, pane, profile);
+    }
+    let before = standing(rig, pane);
+    std::fs::remove_file(gate.join(CHOICE_GATE)).expect("release choice barrier");
+    child.wait_with_output().expect("leg ending");
+    (key, before)
+}
+
+/// Every row of the seat, then its process, every tool start and every move.
+fn standing(rig: &Rig, pane: &str) -> Vec<String> {
+    let meta = rig.meta();
+    let rows = meta.lines().filter(|line| line.contains(".spawned.0="));
+    let mut all: Vec<String> = rows.map(ToOwned::to_owned).collect();
+    all.push(format!("pid={}", idle_pid(rig, pane)));
+    all.push(rig.launched());
+    all.push(format!("moves={}", of(rig, "reseat").len()));
+    all
+}
+
+fn stale_choice_leaves_the_winner_alone(tag: &str, hops: &[&str]) {
+    let (rig, pane) = stale_rig(tag);
+    let (key, winner) = race(&rig, &pane, hops);
+    assert!(
+        !winner.contains(&"launch_id.spawned.0=tok-source".to_owned()),
+        "fixture: the winner is another launch: {winner:?}"
+    );
+    let events = rig.events();
+    assert_eq!(
+        rig.meta_row("profile.spawned.0"),
+        hops[hops.len() - 1],
+        "a choice made for the old launch moved the new one: {events}"
+    );
+    assert_eq!(standing(&rig, &pane), winner, "{events}");
+    assert!(of(&rig, DONE_ACTION).is_empty(), "{events}");
+    let mut ended = of(&rig, HELD_ACTION);
+    ended.extend(of(&rig, REFUSED_ACTION));
+    ended.retain(|e| e.reference == Some(key.to_string()));
+    assert_eq!(ended.len(), 1, "one ending of the stale try: {events}");
+}
+
+#[test]
+fn a_held_choice_moves_its_seat_when_nothing_changed() {
+    let (rig, pane) = stale_rig("pgstill");
+    race(&rig, &pane, &[]);
+    let events = rig.events();
+    assert_eq!(rig.meta_row("profile.spawned.0"), "first", "{events}");
+    assert_eq!(of(&rig, DONE_ACTION).len(), 1, "{events}");
+    assert!(rig.launched().contains("--pg first"), "{events}");
+}
+
+#[test]
+fn the_seat_that_wins_the_race_may_itself_move_to_the_same_target() {
+    let (rig, pane) = stale_rig("pgwinner");
+    choose(&rig, &pane, "good");
+    let key = Timestamp::now();
+    let why = "headroom 95% weekly_all 7d";
+    append(&rig, SLOT, NAME, "auto-reseat-headroom", key, "", why);
+    let tried = key.to_string();
+    append(&rig, SLOT, NAME, ATTEMPT_ACTION, key, &tried, "");
+    leg(&rig, SLOT, key);
+    let events = rig.events();
+    assert_eq!(rig.meta_row("profile.spawned.0"), "first", "{events}");
+    assert_eq!(of(&rig, DONE_ACTION).len(), 1, "{events}");
+}
+
+#[test]
+fn a_choice_for_the_old_source_never_moves_a_seat_that_changed_profile() {
+    stale_choice_leaves_the_winner_alone("pgstale", &["good"]);
+}
+
+#[test]
+fn a_choice_for_an_old_launch_never_moves_a_seat_back_on_the_same_profile() {
+    stale_choice_leaves_the_winner_alone("pgstaleback", &["good", "source"]);
+}

@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::phase2::{run_tmux, tmux_present};
+use super::watchdog_step::Stepper;
 
 /// How long an arm waits for a real daemon cycle before it fails rather than
 /// hangs. The daemon runs at `--interval 1`, so this is many cycles.
@@ -733,4 +734,137 @@ fn a_failed_append_leaves_the_record_where_it_is() {
         !ledger.contains("brief-gave-up"),
         "a failed append must not leave an event: {ledger}"
     );
+}
+
+/// The trust dialog as measured: only a human may answer it here.
+const DIALOG: &str = include_str!("../fixtures/claude-trust/claude-trust-modal-80x24.txt");
+
+/// Give a seat its own stamped window, wide enough for a composer.
+fn own_pane(rig: &Rig, slot: &str, name: &str) -> String {
+    let made = rig.tmux(&["new-window", "-dPF", "#{pane_id}", "sleep 300"]);
+    let pane = made.trim().to_owned();
+    rig.tmux(&["resize-window", "-t", &pane, "-x", "200", "-y", "50"]);
+    rig.tmux(&["set-option", "-p", "-t", &pane, "@ae_slot", slot]);
+    rig.tmux(&["set-option", "-p", "-t", &pane, "@ae_agent", name]);
+    pane
+}
+
+/// Run the shared fake in the pane: in `frame` mode the dialog, which logs
+/// every byte it gets to `<name>.got.wire`; in the plain mode a composer.
+fn show(rig: &Rig, pane: &str, name: &str, mode: &str) {
+    let at = |file: &str| rig.scratch.join(format!("{name}{file}"));
+    let (script, control) = (at(".pl"), at("-control"));
+    fs::write(&script, super::deliver::FAKE_TUI).expect("the fake");
+    fs::write(&control, DIALOG).expect("the dialog frame");
+    let command = format!(
+        "exec perl {} {} {} 200 claude 0 '{mode}' {}",
+        script.display(),
+        at(".got").display(),
+        at(".enters").display(),
+        control.display(),
+    );
+    rig.tmux(&["respawn-pane", "-k", "-t", pane, &command]);
+    super::deliver::wait_fake_drawn(|args| (true, rig.tmux(args)), pane, &control);
+}
+
+/// Every byte the dialog received, after the fake drained its input.
+fn typed_into_dialog(rig: &Rig) -> String {
+    let control = rig.scratch.join("scribe-control");
+    fs::write(control.with_extension("drain"), "").expect("ask for a drain");
+    rig.tmux(&["wait-for", &format!("{}.ack", control.display())]);
+    fs::read_to_string(rig.scratch.join("scribe.got.wire")).expect("the dialog's wire")
+}
+
+fn told(rig: &Rig, action: &str, target: &str) -> Vec<ae::events::Event> {
+    rig.events()
+        .lines()
+        .filter_map(|line| ae::events::Event::parse_line(line).ok())
+        .filter(|event| event.action == action && event.target.as_deref() == Some(target))
+        .collect()
+}
+
+/// `scribe` sits at the dialog, `beta` at an empty composer, and the real
+/// stepped daemon has latched the dialog. No record exists yet: in the first
+/// cycle, before the latch, the ordinary leg would end an aged one.
+fn latched(tag: &str) -> (Rig, [String; 2], Stepper, super::cli::OwnedChild) {
+    let rig = Rig::new(tag);
+    let roster = [("spawned.1", "scribe"), ("spawned.2", "beta")];
+    let panes = roster.map(|(slot, name)| own_pane(&rig, slot, name));
+    rig.seats(&panes[0], &roster, "tok-1");
+    let meta = fs::read_to_string(rig.dir.join("meta")).expect("the meta");
+    let [shared, own] = [&panes[0], &panes[1]].map(|pane| format!("pane.spawned.2={pane}\n"));
+    fs::write(rig.dir.join("meta"), meta.replace(&shared, &own)).expect("two panes");
+    let config = "[profiles]\ncl = \"claude\"\n[workspace]\nauto_trust = off\n";
+    fs::write(&rig.config, config).expect("the dialog is the human's");
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ae"), rig.dir.join("send"))
+        .expect("the real send helper");
+    show(&rig, &panes[0], "scribe", "frame");
+    show(&rig, &panes[1], "beta", "");
+    let daemon = super::cli::ae()
+        .arg(ae::cli::WATCHDOG_RUN)
+        .arg(&rig.dir)
+        .args(["--interval", "1", "--step-channel", tag])
+        .args(["--stale-secs", "999999", "--idle-nudge-secs", "0"])
+        .args(["--tg-supervise-secs", "0"])
+        .env("HOME", &rig.home)
+        .env("AE_HOME", &rig.root)
+        .env("CONFIG_FILE", &rig.config)
+        .stdout(std::process::Stdio::null())
+        .stderr(fs::File::create(rig.scratch.join("watch.err")).expect("a log"))
+        .spawn()
+        .expect("the stepped watchdog");
+    let mut steps = Stepper::new(&rig.socket, tag);
+    steps.ready();
+    let named = steps.step_until(|| !told(&rig, "human-prompt", "scribe").is_empty());
+    assert!(named.is_some(), "never latched: {}", rig.events());
+    (rig, panes, steps, daemon)
+}
+
+/// Nobody answers the dialog, so the brief ends by age: once, its text kept
+/// where the event says, no byte typed, and the cycle's one delivery left free.
+#[test]
+fn an_aged_brief_behind_a_human_only_dialog_is_given_up_once_without_a_key() {
+    let (rig, [pane, other], mut steps, _daemon) = latched("dialogaged");
+    let kept = rig.dir.join("undelivered.scribe.txt");
+    fs::write(&kept, BRIEF).expect("the brief spawn preserved");
+    rig.record("spawned.1", &pane, "tok-1", 0, now() - 31 * 60);
+    rig.record("spawned.2", &other, "tok-1", 0, now());
+
+    steps.step();
+    let events = rig.events();
+    assert!(
+        !rig.record_path("spawned.1").exists(),
+        "a brief past its 30 minutes stays pending behind the dialog: {events}"
+    );
+    let fresh = told(&rig, "brief-delivered", "beta").len();
+    assert_eq!(fresh, 1, "the fresh brief lost its cycle: {events}");
+    steps.steps(2);
+    let ended = told(&rig, "brief-gave-up", "scribe");
+    assert_eq!(ended.len(), 1, "ended exactly once: {}", rig.events());
+    assert_eq!(ended[0].actor, "lead", "the spawner's own brief");
+    let why = ended[0].summary.as_deref().unwrap_or_default();
+    for part in ["30 minutes", "attempts 0,", "undelivered.scribe.txt"] {
+        assert!(why.contains(part), "{part:?} missing: {why}");
+    }
+    assert_eq!(fs::read_to_string(&kept).ok().as_deref(), Some(BRIEF));
+    assert_eq!(typed_into_dialog(&rig), "", "nothing may reach the dialog");
+}
+
+/// The same dialog holds a YOUNG brief untouched, and the brief lands once the
+/// dialog is gone: the dialog was its only obstacle.
+#[test]
+fn a_young_brief_waits_behind_the_dialog_and_lands_after_it() {
+    let (rig, [pane, _], mut steps, _daemon) = latched("dialogyoung");
+    rig.record("spawned.1", &pane, "tok-1", 0, now() - 60);
+    let record = rig.record_path("spawned.1");
+    let planted = fs::read(&record).expect("the planted record");
+    steps.steps(3);
+    assert_eq!(fs::read(&record).ok(), Some(planted), "{}", rig.events());
+    assert!(told(&rig, "brief-gave-up", "scribe").is_empty());
+    assert_eq!(typed_into_dialog(&rig), "", "nothing may reach the dialog");
+
+    show(&rig, &pane, "scribe", "");
+    let landed = steps.step_until(|| !record.exists());
+    assert!(landed.is_some(), "never delivered: {}", rig.events());
+    assert_eq!(told(&rig, "brief-delivered", "scribe").len(), 1);
 }
