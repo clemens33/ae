@@ -33,22 +33,26 @@ mod unreach_agreement_a3 {
                 600,
             ),
         ];
-        for (action, summary) in [
+        for (action, summary, reason, mark) in [
             (
                 "human-prompt",
                 "Warnings · 1 of 1 · Startup — press: k keep & next · esc dismiss & close · ⌃o copy · ←/→ warning · ↓ scroll",
+                Reason::Blocked,
+                "attn:blocked",
             ),
             (
                 "human-prompt-cleared",
                 "the human-only prompt is gone from the pane",
+                Reason::Stale,
+                "attn:unreachable",
             ),
         ] {
             events.push(targeted(action, summary, 10));
             let snapshot = entry(Some(events.clone()));
-            assert_eq!(snapshot.attention, Some(Reason::Stale), "{action}");
-            assert_eq!(snapshot.agents[0].reason, Some(Reason::Stale), "{action}");
+            assert_eq!(snapshot.attention, Some(reason), "{action}");
+            assert_eq!(snapshot.agents[0].reason, Some(reason), "{action}");
             let text = ae::listing::table_at(&[&snapshot], now());
-            assert!(text.contains("attn:unreachable"), "{action}: {text}");
+            assert!(text.contains(mark), "{action}: {text}");
             let seat = text
                 .lines()
                 .find(|row| row.trim_start().starts_with("lead "))

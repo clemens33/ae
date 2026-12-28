@@ -133,7 +133,7 @@ fn seat_need(entry: &SessionEntry, dir: &Path) -> Option<(Reason, String)> {
 }
 
 #[test]
-fn an_incumbent_stale_reading_alone_is_shown_and_never_claims_the_human() {
+fn an_incumbent_stale_reading_of_an_unreachable_lead_is_shown_and_claims_the_owner() {
     let scratch = Scratch::new("stale-only", &journal(false));
     let entry = scratch.entry(&running());
     let observed = entry.agents[0]
@@ -144,7 +144,10 @@ fn an_incumbent_stale_reading_alone_is_shown_and_never_claims_the_human() {
     let record = observed.record.expect("the nudge failure is the record");
     assert_eq!(record.summary, NUDGE);
     assert!(!record.seat_unreachable, "an incumbent alert is not F9");
-    assert_eq!(seat_need(&entry, &scratch.0), None);
+    assert!(
+        seat_need(&entry, &scratch.0).is_some(),
+        "an unreachable lead claims the owner"
+    );
     let rows = live_rows(&entry, &scratch.0);
     assert!(
         rows.iter().any(|row| row.contains("lead  stale")),
