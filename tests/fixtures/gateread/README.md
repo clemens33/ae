@@ -11,9 +11,10 @@ a name is columns by rows. Do not edit a frame by hand.
 | `claude-status-invoice-2.1.358-120x40.esc` | empty box, the status line of the user names a folder `invoice-service` |
 | `claude-agent-invoice-2.1.358-100x30.esc` | empty box, a background agent `Review the invoice export` runs |
 | `claude-hindi-line-2.1.358-80x40.esc` | empty box under a line of Hindi: more characters than cells |
-| `codex-side-focused-0.180.0-*.esc` | `/side`: the side chat has the focus. Up to 80 columns it hides the main thread; up to 50 columns no row says `Side from main thread` |
+| `codex-side-focused-0.180.0-*.esc` | `/side`: the side chat has the focus. Up to 80 columns it hides the main thread; up to 50 columns no row says `Side from main thread`; below 27 columns the hint in the box is cut |
+| `codex-main-0.180.0-24x30.esc` | the same pane before `/side`: the empty box of the agent, its hint is cut as well |
 | `codex-side-used-0.180.0-40x30.esc` | the same after a first message: the tab has another name |
-| `codex-side-main-0.180.0-*.esc` | `ctrl-/` back to the main thread, its box is empty. From 100 columns on the side chat stays beside it |
+| `codex-side-main-0.180.0-*.esc` | `ctrl-/` back to the main thread, its box is empty. From 100 columns on the side chat stays beside it, and ae refuses the box |
 | `codex-side-main-draft-0.180.0-100x30.esc` | the same with `half a thought` typed into the main box |
 | `codex-side-main-table-0.180.0-100x30.esc` | the same with three pasted rows: a table row with `│`, a line that ends in `│`, and `›` |
 

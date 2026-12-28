@@ -168,40 +168,31 @@ fn an_empty_box_reads_as_empty_whatever_stands_beside_it() {
 }
 
 #[test]
-fn the_main_thread_of_codex_is_read_beside_an_open_side_chat() {
+fn the_main_thread_of_codex_stays_refused_beside_an_open_side_chat() {
     let tool = ToolKind::Codex;
-    // The state is the truth of the main thread. The watchdog may also read none.
-    for (state, frame) in [
-        (
-            HarnessState::Busy,
-            frame!("codex-composer/codex-side-main-0.177.4-100x30.esc"),
-        ),
-        (
-            HarnessState::Idle,
-            frame!("gateread/codex-side-main-0.180.0-120x40.esc"),
-        ),
-        (
-            HarnessState::Idle,
-            frame!("gateread/codex-side-main-0.180.0-200x30.esc"),
-        ),
-        // A narrow pane shows one thread at a time. This one was read before.
-        (
-            HarnessState::Idle,
-            frame!("gateread/codex-side-main-0.180.0-40x30.esc"),
-        ),
-    ] {
-        assert_eq!(gate(tool, frame), (Occupancy::Idle, 0, 0), "{frame}");
-        let plain = printed(frame);
-        assert!(!has_human_draft(&plain, tool), "{frame}");
-        let read = classify(&plain, tool);
-        assert!([state, HarnessState::Unknown].contains(&read), "{read:?}");
-    }
-    let table = "│ half a thought │ in a table\n─────│\n›";
-    let frame = frame!("gateread/codex-side-main-table-0.180.0-100x30.esc");
-    assert_eq!(gate(tool, frame), ink(table), "{frame}");
-    assert_eq!(gate(tool, BESIDE), ink("half a thought"), "{BESIDE}");
+    // Every row also shows the side chat, so the proof before an Enter cannot match a pasted text.
+    // The gate must refuse this box before a paste, and no restart may take the seat for an idle
+    // one: it would end the side chat of a person.
     let row = BESIDE.replace("half a thought  ", "│ half a thought");
-    assert_eq!(gate(tool, &row), ink("│ half a thought"), "{row}");
+    for frame in [
+        frame!("codex-composer/codex-side-main-0.177.4-100x30.esc"),
+        frame!("gateread/codex-side-main-0.180.0-120x40.esc"),
+        frame!("gateread/codex-side-main-0.180.0-200x30.esc"),
+        frame!("gateread/codex-side-main-table-0.180.0-100x30.esc"),
+        BESIDE,
+        row.as_str(),
+    ] {
+        let (read, ..) = gate(tool, frame);
+        assert_ne!(read, Occupancy::Idle, "{frame}");
+        let state = classify(&printed(frame), tool);
+        assert_eq!(state, HarnessState::Unknown, "{frame}");
+    }
+    // A narrow pane shows one thread at a time, so this box is read.
+    let alone = frame!("gateread/codex-side-main-0.180.0-40x30.esc");
+    let plain = printed(alone);
+    assert_eq!(gate(tool, alone), (Occupancy::Idle, 0, 0), "{alone}");
+    assert_eq!(classify(&plain, tool), HarnessState::Idle, "{plain}");
+    assert!(!has_human_draft(&plain, tool), "{plain}");
 }
 
 #[test]
@@ -212,6 +203,8 @@ fn a_side_chat_with_the_focus_is_never_the_empty_box_of_the_agent() {
         // the name of the tab.
         frame!("gateread/codex-side-focused-0.180.0-40x30.esc"),
         frame!("gateread/codex-side-used-0.180.0-40x30.esc"),
+        // Below 27 columns Codex also cuts the hint in the box.
+        frame!("gateread/codex-side-focused-0.180.0-24x30.esc"),
         // These two show both threads. They were not read before.
         frame!("gateread/codex-side-focused-0.180.0-200x30.esc"),
         frame!("codex-composer/codex-side-focused-0.177.4-100x30.esc"),
@@ -219,6 +212,9 @@ fn a_side_chat_with_the_focus_is_never_the_empty_box_of_the_agent() {
         let (read, ..) = gate(ToolKind::Codex, frame);
         assert_ne!(read, Occupancy::Idle, "{frame}");
     }
+    // The same pane before `/side`. The hint in the box of the agent is cut there as well.
+    let own = frame!("gateread/codex-main-0.180.0-24x30.esc");
+    assert_eq!(gate(ToolKind::Codex, own), (Occupancy::Idle, 0, 0), "{own}");
 }
 
 #[test]
