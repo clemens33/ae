@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.133] - 2026-12-28
+Release proof: hp whole receipt of 11f394bf9582cb0944fc18eea80d3d6e0ea8b25a
+- Add the acceptance tests for the caller receipt of spawn --worktree
+- Report the initial worktree checkout to the spawn caller
+- Classify each source text once per test process
+- Add the acceptance tests for a watchdog delivery that a stop cuts
+- Let a watchdog delivery finish before a stop, upgrade or rename
+- Keep delivery closed after rename and retry a deferred continuation
+- Draw ready launch fixtures and wrap shared Codex drafts at pane width
+- Add the acceptance test for words that a failed stop leaves in the box
+- Expect the delivery locks that a live rename leaves in the moved directory
+
 ## [v2026.12.132] - 2026-12-28
 Release proof: hp whole receipt of 370687c1d74047c34b770becdab4c3bd836fa392
 - Add the acceptance tests for a stale spawn --worktree base
