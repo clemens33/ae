@@ -939,10 +939,10 @@ pub(crate) fn run_git(argv: &crate::git::GitArgv) -> (bool, String) {
         Streams::Captured,
         None,
     ) {
-        Some(output) => (
-            output.status.success(),
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-        ),
+        Some(output) => {
+            let ok = output.status.success();
+            (ok, argv.answer(ok, &output.stdout, &output.stderr))
+        }
         None => (false, String::new()),
     }
 }

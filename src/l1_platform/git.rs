@@ -2,13 +2,13 @@
 //! [`crate::transport::run_git`], the fixed-program git leg of the one process
 //! door.
 //!
-//! Six consumers, one door: the archive preview's range and HEAD facts, the
+//! Seven consumers, one door: the archive preview's range and HEAD facts, the
 //! `ae end` path's commit and push, the watchdog's branch-and-dirty segment,
 //! `ae brief`'s dirty marker — which is the watchdog's [`work_tree_dirty`], read
 //! a second time rather than spelled a second way, so the `*` on a card and the
 //! `*` on a status line can never disagree; `ae brief --full` reads it under
 //! `--no-optional-locks` ([`work_tree_dirty_read_only`]) — the stopped rename's worktree
-//! registration and admin dir, and the worktree cleanup facts that
+//! registration and admin dir, the spawn checkout and the cleanup facts that
 //! `ae worktree gc` and the retire guard share ([`crate::worktrees`]).
 //!
 //! A non-local (`worktree`/`copy`) preview runs these in the session's work dir.
@@ -26,8 +26,9 @@
 //!   error echo, a `fatal:` line) falls to `-`. Missing, non-directory and
 //!   non-repository paths are not pre-checked with a filesystem `stat`; `git`
 //!   itself fails on them and the failure becomes `-`, so this module reads
-//!   nothing of the world but a process's exit and stdout.
+//!   only process results. A failed checkout also yields bounded, inert stderr.
 
+use crate::terminal::inert;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt as _;
 
@@ -64,6 +65,12 @@ enum Query<'a> {
     /// `worktree list --porcelain` — the managed-worktree registration the
     /// stopped rename proves ownership and destination absence against.
     WorktreeList,
+    /// Check the full reference literally, without checkout shorthand.
+    CheckBranch(&'a str),
+    /// Resolve a revision with option processing stopped.
+    Peel(&'a str),
+    /// One checkout of a new branch at a pinned commit.
+    AddBranch(&'a str, &'a str, &'a str),
     /// `rev-parse --absolute-git-dir` — the worktree's OWN git dir, which the
     /// stopped rename asks per attempt instead of spelling the admin id from
     /// the leaf git suffixes on collision (#196).
@@ -146,6 +153,7 @@ enum Query<'a> {
 /// A git argv minted ONLY by this module's [`argv`] builder.
 pub(crate) struct GitArgv {
     args: Vec<OsString>,
+    report_failure: bool,
     envs: &'static [(&'static str, &'static str)],
 }
 
@@ -153,6 +161,25 @@ impl GitArgv {
     /// The OS-native argv for the transport door to spawn.
     pub(crate) fn as_os_args(&self) -> &[OsString] {
         &self.args
+    }
+
+    /// Only a failed checkout may expose repository diagnostics.
+    pub(crate) fn answer(&self, success: bool, stdout: &[u8], stderr: &[u8]) -> String {
+        const CUT: &str = "[cut]\n";
+        if success || !self.report_failure {
+            return String::from_utf8_lossy(stdout).into_owned();
+        }
+        let text = String::from_utf8_lossy(&stderr[stderr.len().saturating_sub(2000)..]);
+        let mut lines = text.lines().rev();
+        let mut tail: Vec<_> = lines.by_ref().take(10).map(inert).collect();
+        tail.reverse();
+        let shown = tail.join("\n");
+        if stderr.len() <= 2000 && lines.next().is_none() && shown.len() <= 2000 {
+            return shown;
+        }
+        let end = tail[tail.len().saturating_sub(9)..].join("\n");
+        let offset = end.ceil_char_boundary(end.len().saturating_sub(2000 - CUT.len()));
+        format!("{CUT}{}", &end[offset..])
     }
 
     /// Fixed environment overrides for this query alone.
@@ -231,6 +258,17 @@ fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
             args.push("status".into());
             args.push("--porcelain".into());
             args.push("--untracked-files=no".into());
+        }
+        Query::CheckBranch(reference) => {
+            args.extend(["check-ref-format", reference].map(OsString::from));
+        }
+        Query::Peel(revision) => {
+            args.extend(
+                ["rev-parse", "--verify", "--end-of-options", revision].map(OsString::from),
+            );
+        }
+        Query::AddBranch(branch, path, commit) => {
+            args.extend(["worktree", "add", "-b", branch, path, commit].map(OsString::from));
         }
         Query::WorktreeList => {
             args.push("worktree".into());
@@ -429,7 +467,11 @@ fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
     } else {
         &[]
     };
-    GitArgv { args, envs }
+    GitArgv {
+        args,
+        envs,
+        report_failure: matches!(query, Query::AddBranch(..)),
+    }
 }
 
 /// A commit is a value only as exactly 40 lowercase-hex.
@@ -497,6 +539,42 @@ pub(crate) fn worktree_list(origin: &[u8]) -> Option<String> {
     let origin = OsStr::from_bytes(origin);
     let (succeeded, listed) = crate::transport::run_git(&argv(origin, &Query::WorktreeList));
     succeeded.then_some(listed)
+}
+
+/// Check the literal branch and pin the checkout to a single commit.
+pub(crate) fn new_branch_base(
+    origin: &str,
+    branch: &str,
+    base: Option<&str>,
+) -> Result<String, String> {
+    let path = OsStr::new(origin);
+    let reference = format!("refs/heads/{branch}");
+    if branch == "HEAD"
+        || branch.starts_with('-')
+        || !ask(path, &Query::CheckBranch(&reference)).0
+        || branch_exists(origin, &reference)
+    {
+        return Err(format!("Invalid or existing branch '{}'", inert(branch)));
+    }
+    let revision = base.unwrap_or("HEAD");
+    let (ok, answer) = ask(path, &Query::Peel(&format!("{revision}^{{commit}}")));
+    let sha = answer.strip_suffix('\n').unwrap_or_default();
+    if !ok || !is_hex40(sha) {
+        let label = base.map_or_else(
+            || "Session HEAD".into(),
+            |name| format!("--base '{}'", inert(name)),
+        );
+        return Err(format!("{label} must resolve to one commit."));
+    }
+    Ok(sha.to_owned())
+}
+
+pub(crate) fn branch_exists(origin: &str, reference: &str) -> bool {
+    ask(OsStr::new(origin), &Query::Resolve { reference }).0
+}
+
+pub(crate) fn add_branch(origin: &str, branch: &str, path: &str, commit: &str) -> (bool, String) {
+    ask(OsStr::new(origin), &Query::AddBranch(branch, path, commit))
 }
 
 /// One `git worktree list --porcelain` entry, with every attribute git printed.
@@ -1444,6 +1522,80 @@ mod tests {
                 &format!("{base}..{tip}")
             ]
         );
+    }
+
+    #[test]
+    fn only_a_failed_branch_checkout_returns_bounded_inert_diagnostics() {
+        let w = OsString::from("/origin");
+        let add = argv(&w, &Query::AddBranch("topic", "/tree", "id"));
+        let diagnostic = format!("first\n{}\x1b[31mreason\n", "hook\n".repeat(11));
+        let answer = |cmd: &GitArgv, ok| cmd.answer(ok, b"stdout", diagnostic.as_bytes());
+        let shown = answer(&add, false);
+        assert!(shown.starts_with("[cut]\n"));
+        assert_eq!(shown.lines().count(), 10);
+        assert!(!shown.contains("first") && shown.ends_with(r"\u{1b}[31mreason"));
+        let loud = format!("{}\nreason", "ö".repeat(2001));
+        let answer_tail = add.answer(false, b"", loud.as_bytes());
+        assert!(answer_tail.starts_with("[cut]\n") && answer_tail.ends_with("reason"));
+        assert!(answer_tail.len() <= 2000);
+        assert_eq!(add.answer(false, b"", &[0; 3000]).len(), 2000);
+        assert_eq!(answer(&add, true), "stdout");
+        let (base, tip, branch) = ("main", "HEAD", "topic");
+        let worktree = w.as_os_str();
+        for query in [
+            Query::IsWorkTree,
+            Query::Head,
+            Query::IsAncestor { base, tip },
+            Query::CountRange { base, tip },
+            Query::Upstream { branch },
+            Query::DefaultRef { remote: "origin" },
+            Query::Resolve {
+                reference: "refs/heads/topic",
+            },
+            Query::Cherry { base, tip },
+            Query::Branch,
+            Query::ShortHead,
+            Query::PorcelainStatus,
+            Query::PorcelainStatusReadOnly,
+            Query::WorktreeList,
+            Query::CheckBranch("refs/heads/topic"),
+            Query::Peel("HEAD"),
+            Query::AbsoluteGitDir,
+            Query::WorktreeMove {
+                worktree,
+                new_path: worktree,
+            },
+            Query::WorktreeRemove { worktree },
+            Query::WorktreeRemovePlain { worktree },
+            Query::ReflogExists,
+            Query::ReflogNewest,
+            Query::IgnoredOthers,
+            Query::WorktreePrune,
+            Query::WorktreeAdd { worktree },
+            Query::AddAll,
+            Query::Commit {
+                subject: "subject",
+                body: "body",
+            },
+            Query::DiffQuiet,
+            Query::DiffCachedQuiet,
+            Query::LsFilesOthers,
+            Query::LosslessDiff { cached: true },
+            Query::DiffNames { cached: false },
+            Query::AllOthers,
+            Query::IndexEntries,
+            Query::HashPaths { paths: &["file"] },
+            Query::RemoteGetUrl,
+            Query::FetchOrigin,
+            Query::BranchRemoteContains,
+            Query::MergeBaseOriginHead,
+            Query::DiffNameOnly { base },
+            Query::PushHead { branch },
+            Query::RecentSubjects,
+            Query::LatestTag,
+        ] {
+            assert_eq!(answer(&argv(&w, &query), false), "stdout");
+        }
     }
 
     #[test]

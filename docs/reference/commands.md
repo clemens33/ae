@@ -1887,6 +1887,9 @@ All switches default to `off`. Each command reads the global config again.
   spawn workers when to use the pool.
 - `store` gives seats a command for [shared session notes](delegation.md#shared-session-notes)
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean)
+- `worktree` enables [spawn --worktree](helpers.md#start-a-worker-in-a-new-worktree) in local sessions.
+  Run `ae features worktree on` to enable it. Git creates the checkout after spawn validates the profile and client.
+  The session launch option `ae --worktree` works independently.
 
 Run `ae features fleet on` or `ae features fleet off` to change the setting.
 The command prints the old and new values. It changes only that key under `[features]`.

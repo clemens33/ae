@@ -43,9 +43,10 @@ use crate::transport;
 use crate::watchdog_glue;
 
 pub(crate) mod colead_drop;
+mod worktree;
 
 /// The usage line.
-pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path>] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--] [prompt]";
+pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--] [prompt]";
 
 /// The `retire` usage.
 pub const RETIRE_USAGE: &str =
@@ -93,6 +94,10 @@ pub struct Parsed {
     pub client: Option<String>,
     /// The absolute directory the seat starts in (`--dir`), when one was named.
     pub dir: Option<String>,
+    /// A new branch for a linked worktree and its starting revision.
+    pub worktree: Option<String>,
+    /// An optional revision for the new branch.
+    pub base: Option<String>,
     /// The task's class (`--role`, `--size`), unclassified where no flag named
     /// it.
     pub role: Role,
@@ -151,6 +156,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     }
     let mut profile = String::new();
     let mut dir: Option<String> = None;
+    let (mut worktree, mut base) = (None, None);
     let mut role = Role::Unclassified;
     let mut size = Size::Unclassified;
     let mut tier = None;
@@ -166,6 +172,25 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
             rest = tail;
             continue;
         }
+        if let Some((value, tail)) = class_flag(rest, "--dir") {
+            dir = Some(
+                value
+                    .ok_or("Error: --dir requires an absolute directory path.")?
+                    .to_owned(),
+            );
+            rest = tail;
+            continue;
+        }
+        if let Some((value, tail)) = class_flag(rest, "--worktree") {
+            worktree = Some(worktree::value("--worktree", value)?);
+            rest = tail;
+            continue;
+        }
+        if let Some((value, tail)) = class_flag(rest, "--base") {
+            base = Some(worktree::value("--base", value)?);
+            rest = tail;
+            continue;
+        }
         match rest {
             [flag, value, tail @ ..] if flag == "--using" => {
                 profile.clone_from(value);
@@ -176,17 +201,6 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
             }
             [flag, tail @ ..] if flag.starts_with("--using=") => {
                 flag["--using=".len()..].clone_into(&mut profile);
-                rest = tail;
-            }
-            [flag, value, tail @ ..] if flag == "--dir" => {
-                dir = Some(value.clone());
-                rest = tail;
-            }
-            [flag] if flag == "--dir" => {
-                return Err("Error: --dir requires an absolute directory path.".to_owned());
-            }
-            [flag, tail @ ..] if flag.starts_with("--dir=") => {
-                dir = Some(flag["--dir=".len()..].to_owned());
                 rest = tail;
             }
             [flag, tail @ ..] if flag == TIER_FAST || flag == TIER_STANDARD => {
@@ -200,6 +214,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
             _ => break,
         }
     }
+    worktree::check(dir.as_deref(), worktree.as_deref(), base.as_deref())?;
     if profile.is_empty() {
         return Err(
             "Error: spawn needs --using <profile> (the profiles are listed in workspace.md)."
@@ -227,6 +242,8 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
         profile,
         client,
         dir,
+        worktree,
+        base,
         role,
         size,
         tier,
@@ -686,9 +703,14 @@ fn run_spawn_routed(
 ) -> io::Result<u8> {
     // Every line below is a report: none of them may decide what a spawn does.
     let err = &mut BestEffort(err);
-    if let Ok(parsed) = parse(tail)
-        && crate::config::is_reserved_actor(&parsed.name)
-    {
+    let parsed = match parse(tail) {
+        Ok(parsed) => parsed,
+        Err(why) => {
+            writeln!(err, "{why}")?;
+            return Ok(EXIT_FAILED);
+        }
+    };
+    if crate::config::is_reserved_actor(&parsed.name) {
         writeln!(
             err,
             "Error: agent name '{}' is reserved for ae's journal actors; pick another name.",
@@ -696,26 +718,30 @@ fn run_spawn_routed(
         )?;
         return Ok(EXIT_USAGE);
     }
-    let mut assignment = parse(tail)
-        .ok()
-        .and_then(|parsed| mint_assignment(dir, &parsed, caller, asker, now));
-    let staged = match record_spawned_seat_opening(
+    let mut assignment = mint_assignment(dir, &parsed, caller, asker, now);
+    let mut tree = None;
+    let opening = record_spawned_seat_opening(
         dir,
         tail,
         now,
         (target, state_root, invoker_cwd),
         assignment.as_mut(),
-    ) {
+        &mut tree,
+        err,
+    );
+    let settle = |assignment: Option<&Assignment>, removed, err: &mut _| {
+        if let Some(tree) = &tree {
+            tree.report(dir, &parsed, removed, err);
+        }
+        settle_assignment(dir, assignment, &parsed.name, removed, now, err)
+    };
+    let staged = match opening {
         Ok(staged) => staged,
         Err(why) => {
             writeln!(err, "{why}")?;
-            let name = parse(tail).map(|parsed| parsed.name).unwrap_or_default();
-            settle_assignment(
-                dir,
+            settle(
                 assignment.as_ref(),
-                &name,
                 assignment.as_ref().is_some_and(|a| a.removed),
-                now,
                 err,
             )?;
             return Ok(EXIT_FAILED);
@@ -746,14 +772,7 @@ fn run_spawn_routed(
         Ok(pane) => pane,
         Err(why) => {
             writeln!(err, "{why}")?;
-            settle_assignment(
-                dir,
-                assignment.as_ref(),
-                &staged.argv.name,
-                staged.removed.get(),
-                now,
-                err,
-            )?;
+            settle(assignment.as_ref(), staged.removed.get(), err)?;
             return Ok(EXIT_FAILED);
         }
     };
@@ -804,6 +823,10 @@ fn run_spawn_routed(
             dir.display()
         )
     };
+    let brief = match &tree {
+        Some(checkout) => format!("{}\n{brief}", checkout.line),
+        None => brief,
+    };
     // A pane no stamp names is one no retire can find: it is removed NOW, by
     // the kill that accepts the pane this spawn created, stamped or not.
     if let Err(refused) = stamp_pane(&facts.server, &pane, &parsed.name, slot, &parsed.profile) {
@@ -815,14 +838,7 @@ fn run_spawn_routed(
             "Error: '{}' pane {pane} could not be stamped ({refused}) {tail}",
             parsed.name
         )?;
-        settle_assignment(
-            dir,
-            assignment.as_ref(),
-            &staged.argv.name,
-            verdict.seat_removed(),
-            now,
-            err,
-        )?;
+        settle(assignment.as_ref(), verdict.seat_removed(), err)?;
         return Ok(EXIT_FAILED);
     }
     crate::session_launch::name_agent_window(&facts.server, &pane, &parsed.name);
@@ -848,14 +864,7 @@ fn run_spawn_routed(
             "Error: '{}' could not claim slot {slot} ({why}) {tail}",
             parsed.name
         )?;
-        settle_assignment(
-            dir,
-            assignment.as_ref(),
-            &staged.argv.name,
-            verdict.seat_removed(),
-            now,
-            err,
-        )?;
+        settle(assignment.as_ref(), verdict.seat_removed(), err)?;
         return Ok(EXIT_FAILED);
     }
     // A slot being claimed again takes nothing from the seat that had it: a
@@ -893,14 +902,7 @@ fn run_spawn_routed(
                 "Error: '{}' task body could not be stored ({why}) {tail}",
                 parsed.name
             )?;
-            settle_assignment(
-                dir,
-                assignment.as_ref(),
-                &staged.argv.name,
-                verdict.seat_removed(),
-                now,
-                err,
-            )?;
+            settle(assignment.as_ref(), verdict.seat_removed(), err)?;
             return Ok(EXIT_FAILED);
         }
     }
@@ -919,14 +921,7 @@ fn run_spawn_routed(
     )? {
         Err(failure) => {
             writeln!(err, "{}", failure.message)?;
-            settle_assignment(
-                dir,
-                assignment.as_ref(),
-                &staged.argv.name,
-                staged.removed.get(),
-                now,
-                err,
-            )?;
+            settle(assignment.as_ref(), staged.removed.get(), err)?;
             return Ok(EXIT_FAILED);
         }
         Ok(turned) => matches!(turned, BranchTurn::Folded(_full)),
@@ -936,14 +931,7 @@ fn run_spawn_routed(
         let verdict = rollback(dir, facts, &staged.proven(), &pane, &parsed.name, true, err)?;
         let tail = rollback_tail(&verdict, &pane, &parsed.name, &facts.session);
         writeln!(err, "Error: the core could not name its own binary {tail}")?;
-        settle_assignment(
-            dir,
-            assignment.as_ref(),
-            &staged.argv.name,
-            verdict.seat_removed(),
-            now,
-            err,
-        )?;
+        settle(assignment.as_ref(), verdict.seat_removed(), err)?;
         return Ok(EXIT_FAILED);
     };
     // The pane command is pasted into a SHELL, which is the one delivery in ae
@@ -1198,7 +1186,15 @@ fn record_spawned_seat(
     state_root: Option<&Path>,
     invoker_cwd: &Path,
 ) -> Result<StagedSeat, String> {
-    record_spawned_seat_opening(dir, tail, now, (target, state_root, invoker_cwd), None)
+    record_spawned_seat_opening(
+        dir,
+        tail,
+        now,
+        (target, state_root, invoker_cwd),
+        None,
+        &mut None,
+        &mut io::sink(),
+    )
 }
 
 /// Step A: validate, record the seat and stamp the attempt — no pane yet.
@@ -1215,6 +1211,8 @@ fn record_spawned_seat_opening(
     now: Timestamp,
     (target, state_root, invoker_cwd): (Option<&Path>, Option<&Path>, &Path),
     mut assignment: Option<&mut Assignment>,
+    tree: &mut Option<worktree::Tree>,
+    err: &mut impl Write,
 ) -> Result<StagedSeat, String> {
     let mut parsed = parse(tail)?;
     // `--dir` rides the same typed target as the seam: one explicit-target
@@ -1225,12 +1223,26 @@ fn record_spawned_seat_opening(
     if !crate::config::is_agent_name(&parsed.name) {
         return Err(format!(
             "Error: invalid agent name '{}'. Names must match {}.",
-            parsed.name,
+            crate::terminal::inert(&parsed.name),
             crate::config::AGENT_NAME_GRAMMAR
         ));
     }
-    // A scope the vendor refused (`ae quota clear <scope>` ends it)
-    // owes the refusal BEFORE the meta is read and before any seat exists.
+    // A worktree request must reject a taken name first. The locked write rechecks it.
+    let snapshot = parsed
+        .worktree
+        .as_ref()
+        .map(|_| Meta::read(dir))
+        .transpose()
+        .map_err(|why| why.to_string())?;
+    if let Some(meta) = &snapshot
+        && meta.roster().iter().any(|entry| entry.name == parsed.name)
+    {
+        return Err(format!(
+            "Error: '{}' already holds a seat — under v2 the name IS the identity.",
+            parsed.name
+        ));
+    }
+    // A refused quota scope stops the ordinary spawn before its first meta read.
     if let Some(root) = state_root.filter(|_| !parsed.profile.contains(':')) {
         let global = crate::doors::config_file(crate::shape::current(), root);
         let local = crate::doors::local_config(invoker_cwd, Some(&global));
@@ -1294,6 +1306,9 @@ fn record_spawned_seat_opening(
     {
         return Err(why);
     }
+    // Git runs after admission and outside the seat lock.
+    *tree = worktree::prepare(snapshot.as_ref(), &parsed, state_root, err)?;
+    let target = tree.as_ref().map(|tree| Path::new(&tree.path)).or(target);
     let binary = lexed.binary.clone();
     let session_id = if launch::takes_launch_session_id(tool) {
         launch::generate_uuid()
@@ -4247,6 +4262,39 @@ mod tests {
         assert_eq!(cwd, canon.to_str().unwrap());
     }
 
+    #[test]
+    fn worktree_options_end_at_the_prompt_and_require_a_branch() {
+        let parse =
+            |args: &[&str]| super::parse(&args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        let Ok(parsed) = parse(&[
+            "scout",
+            "--using=fake",
+            "--worktree",
+            "old",
+            "--worktree=topic",
+            "--base",
+            "main",
+            "--base=HEAD~1",
+            "--",
+            "--worktree",
+            "task",
+        ]) else {
+            panic!("valid worktree options");
+        };
+        assert_eq!(parsed.worktree.as_deref(), Some("topic"));
+        assert_eq!(parsed.base.as_deref(), Some("HEAD~1"));
+        assert_eq!(parsed.prompt, "--worktree task");
+        for bad in [
+            &["--worktree"][..],
+            &["--worktree="],
+            &["--base", "main"],
+            &["--worktree=b", "--base", "--"],
+            &["--worktree=b", "--dir=/tmp"],
+        ] {
+            assert!(parse(&[&["scout", "--using=fake"][..], bad].concat()).is_err());
+        }
+    }
+
     /// `--dir <absolute path>` is one more option of the same grammar as
     /// `--using`: either spelling, any order before `--`, and never read out of
     /// the prompt.
@@ -5367,6 +5415,8 @@ mod tests {
             Timestamp::now(),
             (None, None, &rig.scratch),
             Some(&mut stale),
+            &mut None,
+            &mut std::io::sink(),
         );
         let Err(why) = refused else {
             panic!("a stale asker must refuse: {}", rig.meta());
@@ -5384,6 +5434,8 @@ mod tests {
             Timestamp::now(),
             (None, None, &rig.scratch),
             Some(&mut current),
+            &mut None,
+            &mut std::io::sink(),
         );
         assert!(staged.is_ok(), "the live asker spawns: {}", rig.meta());
         assert_eq!(current.journaled.as_deref(), Some("spawned.0"));
@@ -5431,6 +5483,8 @@ mod tests {
             Timestamp::now(),
             (None, None, &rig.scratch),
             Some(&mut assignment),
+            &mut None,
+            &mut std::io::sink(),
         );
         std::fs::set_permissions(&rig.dir, before).expect("restore");
         let Err(why) = refused else {

@@ -15,11 +15,19 @@ pub enum Feature {
     Store,
     /// Let seats choose how to divide the work.
     Lean,
+    /// Create a branch and linked worktree at spawn.
+    Worktree,
 }
 
 impl Feature {
     /// Display order.
-    pub const ALL: [Self; 4] = [Self::Compose, Self::Fleet, Self::Store, Self::Lean];
+    pub const ALL: [Self; 5] = [
+        Self::Compose,
+        Self::Fleet,
+        Self::Store,
+        Self::Lean,
+        Self::Worktree,
+    ];
 
     /// Global config key and command argument.
     #[must_use]
@@ -29,6 +37,7 @@ impl Feature {
             Self::Fleet => "fleet",
             Self::Store => "store",
             Self::Lean => "lean",
+            Self::Worktree => "worktree",
         }
     }
 
@@ -43,6 +52,7 @@ impl Feature {
     pub const fn since(self) -> &'static str {
         match self {
             Self::Compose | Self::Fleet | Self::Store | Self::Lean => "2026.12.123",
+            Self::Worktree => "2026.12.131",
         }
     }
 
@@ -55,6 +65,7 @@ impl Feature {
             }
             Self::Fleet => "Run headless workers for a list of work items",
             Self::Store => "Share a SQLite file for work claims, notes and results in each session",
+            Self::Worktree => "Create a branch and linked git worktree with spawn --worktree",
             Self::Lean => "Let seats choose when to delegate and when to work alone",
         }
     }

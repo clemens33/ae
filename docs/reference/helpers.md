@@ -296,13 +296,36 @@ The board is one replaced record per orchestrator session ([Orchestrator board](
 |---|---|
 | `focus <agent>` | Switch tmux focus to another pane. |
 | `interrupt <agent> [message]` | Cancel current generation, optionally send a replacement instruction. |
-| `spawn <name> --using <word> [--dir <absolute path>] [--role <role>] [--size <size>] [prompt]` | Add a new agent to the workspace, in its own tmux window named after its role. `--dir` starts it in that existing directory, such as its own git worktree, instead of the session's. `--role` (`build`, `review`, `navigate`, `chore`, `research` or `judge`) and `--size` (`S`, `M` or `L`), in either spelling before `--`, class the task on its `assign` record for [`ae stats tasks`](commands.md#ae-stats-tasks); another value refuses before any effect, without a flag the task is `unclassified`, and a spawn that opens no assignment records neither and says so on stderr. Always pass a descriptive role name. New seats (spawn or initial launch) cannot be named `ae`, `human` or `watchdog`: ae owns these journal actors. Matching is exact and case-sensitive; existing seats remain usable. With `auto_reseat` on, a profile with no auto-reseat exit off its own account earns one stderr warning line; the spawn goes on. `--using profile@client` runs the profile on another account of the same harness: see [Spawn on another account](#spawn-on-another-account). With a task, the brief ends with the exact `reply --as "<name>" "<id>" "<your reply>"` command of the spawn's tracked assignment (`assign`): the worker answers its brief with that command, not with `send`; until it does, the spawner's `requests` lists the assignment and `retire` refuses without `--drop-owed`. A caller from another session or without a routing slot still gets the plain `send` line. For a shell outside ae, the `unverified` brief identifies the task as an assignment within the worker's permissions and gives no proof of human approval. |
+| `spawn <name> --using <word> [--dir <absolute path> or --worktree <branch> [--base <ref>]] [--role <role>] [--size <size>] [prompt]` | Add a new agent to the workspace, in its own tmux window named after its role. `--dir` starts it in that existing directory, such as its own git worktree, instead of the session's. `--role` (`build`, `review`, `navigate`, `chore`, `research` or `judge`) and `--size` (`S`, `M` or `L`), in either spelling before `--`, class the task on its `assign` record for [`ae stats tasks`](commands.md#ae-stats-tasks); another value refuses before any effect, without a flag the task is `unclassified`, and a spawn that opens no assignment records neither and says so on stderr. Always pass a descriptive role name. New seats (spawn or initial launch) cannot be named `ae`, `human` or `watchdog`: ae owns these journal actors. Matching is exact and case-sensitive; existing seats remain usable. With `auto_reseat` on, a profile with no auto-reseat exit off its own account earns one stderr warning line; the spawn goes on. `--using profile@client` runs the profile on another account of the same harness: see [Spawn on another account](#spawn-on-another-account). With a task, the brief ends with the exact `reply --as "<name>" "<id>" "<your reply>"` command of the spawn's tracked assignment (`assign`): the worker answers its brief with that command, not with `send`; until it does, the spawner's `requests` lists the assignment and `retire` refuses without `--drop-owed`. A caller from another session or without a routing slot still gets the plain `send` line. For a shell outside ae, the `unverified` brief identifies the task as an assignment within the worker's permissions and gives no proof of human approval. |
 | `retire <agent> [--keep-worktree] [--drop-owed] [reason]` | Remove a spawned agent — kills its pane (and window), cleans meta incl. launch bookkeeping, updates `workspace.md`. The optional reason words are journaled on the retire record as its `retire_reason` member. Before anything is touched it checks the git worktrees the seat owns (its recorded `--dir`, or a branch or path leaf equal to its name; never the session's own work dir): retirement stops for dirty or unmerged work, a lock, an invalid path or an active git operation. Finish or abort an operation in progress. Otherwise merge or clean the tree. The guard accepts ancestry or a branch with a complete patch match under the [worktree gc rules](commands.md#ae-worktree-gc). Once git counts extra commits, a failed `git cherry` blocks retirement. Other unknown git facts produce a `note:`. A clean, integrated tree gets a `note:` pointing to `ae worktree gc`. `--keep-worktree`, only as the first word after the target, retires anyway: you take over the cleanup of the worktrees that refused it, and the record carries their paths as its `kept_worktree` member (an audit note; a clean, integrated tree without a git operation is not listed, and with nothing refused the member is absent). An open ask or review owed by the seat blocks retirement even after `accept`. Use `--drop-owed` with a nonblank reason, after `--keep-worktree` if present, to retire and record the reason for each dropped request. Refuses and keeps the seat when the pane cannot be proven its own or gone; a session whose panes cannot be enumerated refuses the same way — resume it, then retire. |
 
 With `ae features compose on` in the global config, a worker can request
 `spawn scout --using CLIENT:MODEL[:EFFORT]`. The global client selects the
 harness and account. See [Seat composition](commands.md#seat-composition)
 for account approvals, limits and recovery.
+
+### Start a worker in a new worktree
+
+Enable the global switch with `ae features worktree on`. In a local session, use
+`spawn scout --using myprofile --worktree topic [--base main]`.
+Git creates a new branch at the session's HEAD or the specified commit.
+If the main checkout is `/code/project`, scout starts in `/code/project-wt/scout`.
+The brief names the path, branch and commit. The assignment keeps the original task.
+
+Both options also take `=value`. Choose either `--worktree` or an existing `--dir`.
+Git runs the repository's hooks and filters. Uncommitted changes stay in the original directory.
+A client can ask you to trust the directory. Approve access in the pane to continue the pending brief.
+Submodules can put a checkout inside the Git store, SHA-256 repositories fail verification,
+and a hook process that keeps stderr open can delay spawn.
+
+If spawn fails, inspect the reported path and branch. The printed `--dir` command starts
+the same profile and client without the task. Assign the task separately.
+If only the branch remains, choose another branch name or ask the lead or owner to remove it.
+
+Each worker name reserves a directory. While its tree exists, use a different worker name
+for a new tree or reuse the existing directory with `--dir`.
+Run `ae worktree gc` from the repository to check eligibility for removal.
+The default idle period is two days. An owner, an unmerged branch or local data can keep a tree.
 
 ### Spawn on another account
 
