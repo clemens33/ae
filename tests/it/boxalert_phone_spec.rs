@@ -150,7 +150,7 @@ impl World {
         (id, now): (i64, i64),
         send: &dyn Submit,
     ) -> Cycle {
-        let text = Value::str(&format!("@{SESSION}:{SEAT} {WORDS}")).render();
+        let text = Value::str(format!("@{SESSION}:{SEAT} {WORDS}")).render();
         let updates = format!(
             r#"{{"ok":true,"result":[{{"update_id":{id},"message":{{"text":{text},"date":{NOW},"from":{{"id":42}},"chat":{{"id":{CHAT},"type":"private"}}}}}}]}}"#
         );
