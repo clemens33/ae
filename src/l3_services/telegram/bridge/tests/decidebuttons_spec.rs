@@ -858,3 +858,6 @@ fn decidebuttons_an_update_that_comes_again_is_already_asked_like_a_typed_answer
         }
     }
 }
+
+#[path = "boardtap_spec.rs"]
+mod boardtap_spec;
