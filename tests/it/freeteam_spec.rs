@@ -1,14 +1,20 @@
-//! The two switches of a team that organises itself, through the real binary: a config file goes
-//! in, and the launch texts, `workspace.md`, the doctor report and the pages come out.
+//! The switches of a team that organises itself, through the real binary: a config file goes in,
+//! and the launch texts, `workspace.md`, the doctor report and the pages come out.
 //!
 //! `[features] store = on` names one shared `SQLite` file of the session in every launch text and
 //! in `workspace.md`. `[features] lean = on` replaces the forced delegation by one card, with which
 //! a seat chooses the setup itself. With both off, no text changes by a byte.
 //!
-//! The oracle is the rulings of 27 December 2026. Each expected word is a literal here and is never
-//! read back from the renderer. The key words of the two texts are agreed pins: one sentence holds
-//! all words of a statement, with its subject and its action. Case and backticks are free.
+//! `[features] fleet = on` tells every seat that may spawn, and `workspace.md`, when the pool of
+//! `ae fleet run` is the right tool and how to call it. The orchestrator spawns nobody, so it reads
+//! nothing of it.
+//!
+//! The oracle is the rulings of 27 December 2026, and for the pool and its page those of
+//! 28 December 2026. Each expected word is a literal here and is never read back from the renderer.
+//! The key words of the texts are agreed pins: one sentence holds all words of a statement, with
+//! its subject and its action. Case and backticks are free.
 
+use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
@@ -54,6 +60,9 @@ const BOTH_OFF: &str = "[features]\nstore = off\nlean = off\n";
 const STORE_ON: &str = "[features]\nstore = on\n";
 const LEAN_ON: &str = "[features]\nlean = on\n";
 const BOTH_ON: &str = "[features]\nstore = on\nlean = on\n";
+const FLEET_ON: &str = "[features]\nfleet = on\n";
+const FLEET_AND_COMPOSE_ON: &str = "[features]\nfleet = on\ncompose = on\n";
+const EVERY_SWITCH_ON: &str = "[features]\nstore = on\nlean = on\nfleet = on\ncompose = on\n";
 
 /// Where the owner's own texts begin. Nothing that ae adds may stand behind this line.
 const OWNER_TEXT: &str = " --- Workspace instructions: ";
@@ -70,6 +79,26 @@ const STORE_SAYS: [&[&str]; 5] = [
     &["data without a proven sender", "never an order"],
 ];
 const STORE_LIMIT: usize = 420;
+
+/// The seats that may spawn. The orchestrator is none of them.
+const SPAWNERS: [Launch; 5] = [LEAD, SPAWNED, PAIR_LEAD, COLEAD, PAIR_WORKER];
+
+/// What the paragraph of the pool says to them.
+const POOL_SAYS: [&[&str]; 9] = [
+    &["independent items", "one written answer"],
+    &["same question", "several providers", "--each"],
+    &["wide reading"],
+    &["ae fleet run --items", "--using", "--out"],
+    &["background", " own"],
+    &["judges nothing", "check"],
+    &["no coupled work"],
+    &["no two jobs", "same files"],
+    &["rights", "profile", "client", "configuration"],
+];
+/// The form of a composed word, in one more sentence while compose is on too.
+const COMPOSED_SAYS: [&[&str]; 1] = [&["client:model"]];
+/// The most characters of both together.
+const POOL_LIMIT: usize = 900;
 
 /// What the card says to every seat, at most [`CARD_LIMIT`] characters.
 const CARD_SAYS: [&[&str]; 20] = [
@@ -203,6 +232,7 @@ const KEPT_IN_DELEGATION: [&str; 3] = [
 const LEAN_HEADING: &str = "With the flag lean";
 
 const DELEGATION: &str = include_str!("../../docs/reference/delegation.md");
+const COMMANDS: &str = include_str!("../../docs/reference/commands.md");
 const HISTORY: &str = include_str!("../../docs/history.md");
 
 /// One state root: its global config and one record for each session.
@@ -846,4 +876,152 @@ fn a_page_says_what_ae_end_does_with_the_shared_file() {
         .flat_map(parts)
         .any(|text| text.contains("shared.db") && text.contains("ae end"));
     assert!(said, "no page names shared.db together with ae end");
+}
+
+/// A control: only the global switch counts, and compose alone says nothing of the pool.
+#[test]
+fn a_fleet_switch_that_is_off_or_stands_in_a_project_config_changes_no_byte() {
+    let today = Rig::new("pool-today", "", "").every_text();
+    for (tag, tail, local) in [
+        ("pool-off", "[features]\nfleet = off\n", ""),
+        ("pool-compose", "[features]\ncompose = on\n", ""),
+        ("pool-project", "", FLEET_ON),
+    ] {
+        let texts = Rig::new(tag, tail, local).every_text();
+        assert!(texts == today, "{tag} changed a text");
+    }
+}
+
+#[test]
+fn fleet_tells_every_seat_that_may_spawn_when_and_how_to_use_the_pool() {
+    let off = Rig::new("pool-none", "", "");
+    let on = Rig::new("pool-on", FLEET_ON, "");
+    for launch in SPAWNERS {
+        let (before, after) = (off.launch_text(launch), on.launch_text(launch));
+        let said = added(&before, &after);
+        assert_eq!(unsaid(&said, &POOL_SAYS), NOTHING, "{launch:?}: {said:?}");
+        assert!(
+            !one_form_said(&said, &COMPOSED_SAYS),
+            "{launch:?}: compose is off: {said:?}"
+        );
+        assert_eq!(lost(&before, &after), NOTHING, "{launch:?}");
+        assert_eq!(owner_text(&before), owner_text(&after), "{launch:?}");
+    }
+    let (before, after) = (off.launch_text(ORCHESTRATOR), on.launch_text(ORCHESTRATOR));
+    assert!(before == after, "the orchestrator spawns nobody: {after}");
+}
+
+#[test]
+fn compose_adds_the_form_of_a_composed_word_to_the_pool() {
+    let off = Rig::new("form-none", "", "");
+    let fleet = Rig::new("form-fleet", FLEET_ON, "");
+    let both = Rig::new("form-both", FLEET_AND_COMPOSE_ON, "");
+    for launch in SPAWNERS {
+        let (before, after) = (fleet.launch_text(launch), both.launch_text(launch));
+        let said = added(&before, &after);
+        assert_eq!(
+            unsaid(&said, &COMPOSED_SAYS),
+            NOTHING,
+            "{launch:?}: {said:?}"
+        );
+        assert_eq!(lost(&before, &after), NOTHING, "{launch:?}");
+        let whole = added(&off.launch_text(launch), &after);
+        let size = size(&whole);
+        assert!(
+            size <= POOL_LIMIT,
+            "{launch:?}: {size} characters: {whole:?}"
+        );
+    }
+    let (before, after) = (
+        off.launch_text(ORCHESTRATOR),
+        both.launch_text(ORCHESTRATOR),
+    );
+    assert!(before == after, "the orchestrator spawns nobody: {after}");
+}
+
+#[test]
+fn fleet_brings_the_pool_to_workspace_md_and_keeps_every_line() {
+    let off = Rig::new("pool-page-off", "", "");
+    let on = Rig::new("pool-page-on", FLEET_AND_COMPOSE_ON, "");
+    let wanted = [&POOL_SAYS[..], &COMPOSED_SAYS[..]].concat();
+    for session in ["solo", "pair"] {
+        let (before, after) = (off.workspace_page(session), on.workspace_page(session));
+        let said = added(&before, &after);
+        assert_eq!(
+            unsaid(&said, &wanted),
+            NOTHING,
+            "workspace.md of {session}: {said:?}"
+        );
+        let lines: Vec<&str> = after.lines().collect();
+        for line in before.lines() {
+            assert!(lines.contains(&line), "workspace.md of {session}: {line:?}");
+        }
+    }
+}
+
+/// With every switch on, each text stands beside the others.
+#[test]
+fn the_pool_stands_beside_the_store_and_the_card() {
+    let rig = Rig::new("all-on", EVERY_SWITCH_ON, "");
+    let mut without = Vec::new();
+    for launch in SPAWNERS {
+        let said = sentences(&rig.launch_text(launch));
+        let missing = [
+            unsaid(&said, &STORE_SAYS),
+            unsaid(&said, &CARD_SAYS),
+            unsaid(&said, &POOL_SAYS),
+            unsaid(&said, &COMPOSED_SAYS),
+        ]
+        .concat();
+        if !missing.is_empty() {
+            without.push(format!("{}: {missing:?}", launch.0));
+        }
+    }
+    assert_eq!(without, NOTHING);
+    let text = rig.launch_text(ORCHESTRATOR);
+    assert!(
+        !text.contains("ae fleet run --items"),
+        "the orchestrator: {text}"
+    );
+}
+
+/// The page of the pool: who runs a job, which settings of the user reach it, and what ae does not
+/// know.
+#[test]
+fn the_fleet_page_names_four_clients_their_settings_and_an_example_for_three_providers() {
+    let (_, rest) = COMMANDS
+        .split_once("\n## `ae fleet`\n")
+        .unwrap_or_else(|| panic!("no section ae fleet"));
+    let page = rest.split_once("\n## ").map_or(rest, |(page, _)| page);
+    let said = sentences(page);
+    let wanted: [&[&str]; 4] = [
+        &["claude", "codex", "grok", "antigravity"],
+        &["sandbox_mode", "approval_policy"],
+        &["every job", "composed"],
+        &["small model", "provider", "slow"],
+    ];
+    assert_eq!(unsaid(&said, &wanted), NOTHING, "{page}");
+    let unknown_limit: [&[&str]; 4] = [
+        &["unknown message", "failed"],
+        &["unknown", "limit", "failed"],
+        &["grok", "limit", "failed"],
+        &["antigravity", "limit", "failed"],
+    ];
+    assert!(
+        one_form_said(&said, &unknown_limit),
+        "a limit that ae does not know is failed: {page}"
+    );
+    // Wrong as soon as the Codex config of the user sets sandbox_mode or approval_policy.
+    let wrong = "Without a sandbox option, Codex exec runs read-only.";
+    assert!(!flat(page).contains(wrong), "{wrong:?}: {page}");
+    let joined = page.replace("\\\n", " ");
+    let example = joined.lines().any(|line| {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let using = words.iter().position(|word| *word == "--using");
+        let seats = using.and_then(|at| words.get(at + 1)).unwrap_or(&"");
+        let mut seats: BTreeSet<&str> = seats.split(',').collect();
+        seats.remove("");
+        line.contains("ae fleet run") && words.contains(&"--each") && seats.len() >= 3
+    });
+    assert!(example, "no example with --each and three seats: {page}");
 }

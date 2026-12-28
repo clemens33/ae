@@ -1,10 +1,11 @@
 //! Acceptance of `ae fleet run` and `ae fleet status`, written before the product from the
-//! rulings 1 to 26 of the slice.
+//! rulings 1 to 26 of the slice. Grok and Antigravity follow the rulings of 28 December 2026 for
+//! the slice with four providers.
 //!
 //! Black box: a cell calls the built `ae` in a private HOME with an environment of its own, and
-//! two fake clients named `claude` and `codex` stand in for the real ones. A fake logs its start
-//! and its end, keeps the prompt that it was given and does what the cell planned for the first
-//! word of that prompt. No cell reaches a model, a login, a network or a tmux server.
+//! four fake clients named `claude`, `codex`, `grok` and `agy` stand in for the real ones. A fake
+//! logs its start and its end, keeps the prompt that it was given and does what the cell planned
+//! for the first word of that prompt. No cell reaches a model, a login, a network or a tmux server.
 //!
 //! Every call also proves that nothing outlives it. Descriptor 9 of a run is the write end of a
 //! FIFO that every descendant inherits, so the reader sees the end of file only when the runner,
@@ -36,20 +37,45 @@ const MIB: usize = 1_048_576;
 /// The statuses in the order of the summary line.
 const STATUSES: [&str; 5] = ["ok", "failed", "timeout", "limit", "skipped"];
 
-/// Both fake clients. A plan is a directory with `out`, `err` and `code`, or with `run`, a piece
+/// All fake clients. A plan is a directory with `out`, `err` and `code`, or with `run`, a piece
 /// of shell. It belongs to an account (`block/`), to the nth start for a word (`plan/WORD/N`) or
 /// to a word (`plan/WORD`); without one the fake answers. Every wait is bounded.
+///
+/// Grok and Antigravity take a prompt from stdin only in the form that was measured with grok
+/// 1.0.116 and agy 1.6.4: Grok behind a bare `-p` as its last word, Antigravity without a `-p` and
+/// with a server of its own.
 const FAKE: &str = r#"#!/bin/sh
 root='@ROOT@'
 ae='@AE@'
 tool=${0##*/}
 job=${PWD##*/}
-if [ "$tool" = claude ]; then account=${CLAUDE_CONFIG_DIR-}; else account=${CODEX_HOME-}; fi
+case $tool in
+claude) account=${CLAUDE_CONFIG_DIR-} ;;
+codex) account=${CODEX_HOME-} ;;
+*) account= ;;
+esac
 nth=1
 while [ -e "$root/seen/$job.$nth" ]; do nth=$((nth + 1)); done
 prompt=$root/seen/$job.$nth
 : >"$prompt"
 printf 'S\t%s\t%s\t%s\t%s\n' "$job" "$tool" "${account##*/}" "$*" >>"$root/log"
+stop=
+last=
+own=
+for word in "$@"; do
+    last=$word
+    case $tool:$word in
+    agy:-p | agy:--print | agy:--print=* | agy:--prompt | agy:--prompt=*) stop="$word reads no stdin" ;;
+    agy:--no-server) own=yes ;;
+    esac
+done
+[ "$tool:$own" != agy: ] || stop='joined a shared server'
+[ "$tool" != grok ] || [ "$last" = -p ] || stop='no prompt'
+if [ -n "$stop" ]; then
+    printf '%s\n' "$stop" >&2
+    printf 'E\t%s\n' "$job" >>"$root/log"
+    exit 2
+fi
 store=${account##*/}
 act=$root/block/$tool-${store:-default}
 [ -e "$act/deaf" ] || cat >"$prompt"
@@ -228,7 +254,7 @@ struct Rig {
 }
 
 impl Rig {
-    /// A private HOME with both fakes, the seats of this file and the flag on.
+    /// A private HOME with all fakes, the seats of this file and the flag on.
     fn new(tag: &str) -> Self {
         let scratch = OwnedScratch::root("fleet", tag);
         let Ok(root) = fs::canonicalize(scratch.path()) else {
@@ -245,7 +271,7 @@ impl Rig {
         let script = FAKE
             .replace("@ROOT@", &rig.root.display().to_string())
             .replace("@AE@", AE);
-        for tool in ["claude", "codex"] {
+        for tool in ["claude", "codex", "grok", "agy"] {
             let name = format!("bin/{tool}");
             rig.write(&name, &script);
             let mode = fs::Permissions::from_mode(0o755);
@@ -256,7 +282,8 @@ impl Rig {
     }
 
     /// The global config: `features` and the seats. `opus`, `sonnet` and `sol` name no client
-    /// label; `other` and `solb` name one with a config directory of its own.
+    /// label; `other` and `solb` name one with a config directory of its own. The profiles of Grok
+    /// and Antigravity are approved for a second label. The last four run no job.
     fn configure(&self, features: &str) {
         let root = self.root.display();
         self.write(
@@ -265,6 +292,7 @@ impl Rig {
                 "{features}\n[clients]\n\
                  second = {root}/bin/claude config_home={root}/home2\n\
                  cx2 = {root}/bin/codex config_home={root}/codex2\n\
+                 gk2 = {root}/bin/grok\nag2 = {root}/bin/agy\n\
                  cc = claude\ncx = codex\n\n[profiles]\n\
                  opus = \"claude --model claude-opus-5-6 --effort low\"\n\
                  sonnet = \"claude --model claude-sonnet-5-6 --effort low\"\n\
@@ -273,7 +301,13 @@ impl Rig {
                  sol = \"codex -m gpt-6.2-sol -c model_reasoning_effort=low\"\n\
                  other = \"second --model claude-opus-5-6 --effort low\"\n\
                  solb = \"cx2 -m gpt-6.2-sol -c model_reasoning_effort=low\"\n\
-                 grokseat = \"grok -m grok-4.7 --effort low\"\n\n\
+                 grokseat = \"grok --always-approve -m grok-4.7 --effort high\"\n\
+                 agyseat = \"agy --dangerously-skip-permissions --model gemini-helium-medium\"\n\
+                 spark = \"muse --model muse-spark-2\"\n\
+                 router = \"opencode --model opencode-go/glm-5.4\"\n\
+                 pilot = \"opencode --model github-copilot/gpt-6.2-sol\"\n\
+                 pro = \"gemini --model gemini-4-pro\"\n\n\
+                 [client_pairs]\ngrokseat = gk2\nagyseat = ag2\n\n\
                  [roster]\nlead = opus\n\n[workspace]\nmain = lead\n"
             ),
         );
@@ -699,7 +733,16 @@ fn a_bad_call_starts_nothing_and_says_why() {
     rig.fleet(&full, "opus,nosuch", &[]).refused(&["nosuch"]);
     // Every seat is checked, also one that no item would reach.
     rig.fleet(&single, "opus,nosuch", &[]).refused(&["nosuch"]);
-    rig.fleet(&good, "opus,grokseat", &[]).refused(&["grok"]);
+    // Muse, OpenCode with any provider behind it, and the client of Gemini run no job.
+    for (seat, harness) in [
+        ("spark", "muse"),
+        ("router", "opencode"),
+        ("pilot", "opencode"),
+        ("pro", "gemini"),
+    ] {
+        rig.fleet(&good, &format!("opus,{seat}"), &[])
+            .refused(&[harness]);
+    }
     let composed = "opus,cc:claude-opus-5-6:low";
     let refused = rig.fleet(&good, composed, &[]);
     refused.refused(&["ae features compose on"]);
@@ -932,6 +975,93 @@ fn each_gives_every_item_to_every_seat() {
             "the named model: {}",
             start.argv
         );
+    }
+}
+
+// ---- four providers -------------------------------------------------------------------------
+
+/// One question for four providers at once: each client answers in its own way, and the prompt of
+/// none of them is an argument that every process list shows.
+#[test]
+fn one_question_goes_to_four_providers() {
+    let rig = Rig::new("f38");
+    let dir = rig.out();
+    let items = rig.list("items", &["topic-1", "topic-2"]);
+    let seats = ["opus", "sol", "grokseat@gk2", "agyseat@ag2"];
+    let ended = rig.fleet(&items, &seats.join(","), &["--each"]);
+    ended.counts(&dir, [8, 0, 0, 0, 0]);
+
+    let index = rows(&dir);
+    let done: BTreeSet<_> = index
+        .iter()
+        .map(|row| (row.item, row.seat.as_str(), row.client.as_str()))
+        .collect();
+    let mut want = BTreeSet::new();
+    for item in 1..=2 {
+        for (seat, client) in seats.into_iter().zip(["default", "default", "gk2", "ag2"]) {
+            want.insert((item, seat, client));
+        }
+        for (k, tool) in (1..).zip(["claude", "codex", "grok", "agy"]) {
+            let text = read(&Path::new(&dir).join(format!("{item}-{k}.md")));
+            assert_eq!(text.trim_end(), format!("{tool} answers topic-{item}"));
+        }
+    }
+    assert_eq!((index.len(), done), (8, want));
+    let starts = rig.starts();
+    assert_eq!(starts.len(), 8, "one start per answer");
+    for start in starts {
+        let shown = start.argv.contains("topic");
+        assert!(!shown, "{} shows its prompt: {}", start.tool, start.argv);
+    }
+}
+
+/// What Grok and Antigravity print is kept as what Codex prints, and stderr is no part of it.
+#[test]
+fn an_answer_of_grok_or_antigravity_is_kept_like_one_of_codex() {
+    let rig = Rig::new("f39");
+    let dir = rig.out();
+    let words = "\n  Two lines,\nand blank ones around them.  \n\n";
+    rig.act("plan/padded", words, "a line about the progress\n", 0);
+    let items = rig.list("items", &["padded"]);
+    let ended = rig.fleet(&items, "sol,grokseat,agyseat", &["--each"]);
+    ended.counts(&dir, [3, 0, 0, 0, 0]);
+    let kept = [1, 2, 3].map(|k| read(&Path::new(&dir).join(format!("1-{k}.md"))));
+    let whole = "Two lines,\nand blank ones around them.";
+    assert!(kept[0].contains(whole), "the text of Codex: {:?}", kept[0]);
+    assert!(!kept[0].contains("progress"), "{:?}", kept[0]);
+    assert_eq!(kept[1], kept[0], "Grok");
+    assert_eq!(kept[2], kept[0], "Antigravity");
+}
+
+/// A failed exit counts even beside a text, and so does an exit 0 without one. A limit message that
+/// ae does not know is such a failure: it costs its own item and parks nobody.
+#[test]
+fn a_failed_try_of_grok_or_antigravity_keeps_its_stderr_and_parks_nobody() {
+    let failures = [
+        ("badmodel", "", "error: unknown model grok-0\n", 1),
+        ("halfway", "half an answer\n", "error: connection lost\n", 1),
+        ("silent", "", "warning: the response has no text\n", 0),
+        ("capped", "", "Weekly limit reached. Resets in 4 days.\n", 1),
+    ];
+    for (tag, seat, tool) in [("f40", "grokseat", "grok"), ("f41", "agyseat", "agy")] {
+        let rig = Rig::new(tag);
+        let dir = rig.out();
+        for (word, out, err, code) in failures {
+            rig.act(&format!("plan/{word}"), out, err, code);
+        }
+        let lines = ["badmodel", "halfway", "silent", "capped", "topic-5"];
+        let items = rig.list("items", &lines);
+        let ended = rig.fleet(&items, seat, &["--jobs", "1"]);
+        ended.counts(&dir, [1, 4, 0, 0, 0]);
+        for (n, (word, _, err, _)) in (1..).zip(failures) {
+            assert_eq!(rig.started(n), 2, "{tool}: one more try for {word}");
+            assert_eq!(answer(&dir, n), None, "{tool}: {word} is no answer");
+            let why = result(&dir, n, "err").unwrap_or_default();
+            assert!(why.contains(err.trim_end()), "{tool}: {word}: {why}");
+        }
+        let last = answer(&dir, 5);
+        assert_eq!(last, Some(format!("{tool} answers topic-5")), "{tool}");
+        assert_eq!(rig.started(5), 1, "{tool} was not parked");
     }
 }
 

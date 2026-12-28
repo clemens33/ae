@@ -983,7 +983,8 @@ fn a_client_without_an_adapter_never_becomes_a_composed_seat() {
     let seat = rig.seat("grok-seat");
     assert_eq!(seat.tool(), ToolKind::Grok);
     assert_eq!(seat.interactive(), &today(&rig, OPERATOR, "grok-seat"));
-    no_job(&seat);
+    // Its profile does run unattended since the slice with four providers.
+    job(&seat);
 }
 
 #[test]
