@@ -10188,7 +10188,7 @@ fn late_claim<T>(
         held && armed.elapsed() < Duration::from_secs(55),
         "fixture: the late launch was not held until its release"
     );
-    let out = super::cli::bounded(child, Duration::from_secs(60))
+    let out = super::cli::bounded(child, Duration::from_mins(1))
         .unwrap_or_else(|| panic!("the late launch never ended"));
     let [said, warned] =
         [out.stdout, out.stderr].map(|text| String::from_utf8_lossy(&text).into_owned());
