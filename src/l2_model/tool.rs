@@ -2156,7 +2156,52 @@ pub fn is_client_token(token: &str) -> bool {
     KNOWN.iter().any(|adapter| adapter.client == token) || token == UNKNOWN.client
 }
 
+/// Capabilities for a direct seat and its unattended invocation.
+pub(crate) struct SeatSpec {
+    pub(crate) namespace: &'static str,
+    pub(crate) model_prefix: &'static str,
+    pub(crate) supports_limits: bool,
+    pub(crate) unattended: Unattended,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Unattended {
+    PrintJson {
+        permission_modes: &'static [&'static str],
+    },
+    Exec,
+}
+
 impl ToolAdapter {
+    /// The catalog family and unattended grammar are one capability. Existing
+    /// interactive support alone never admits a new harness to either path.
+    pub(crate) const fn seat(&self) -> Option<SeatSpec> {
+        match self.kind {
+            ToolKind::Claude => Some(SeatSpec {
+                namespace: "anthropic",
+                model_prefix: "claude-",
+                supports_limits: true,
+                unattended: Unattended::PrintJson {
+                    permission_modes: &[
+                        "acceptEdits",
+                        "auto",
+                        "bypassPermissions",
+                        "manual",
+                        "dontAsk",
+                        "plan",
+                    ],
+                },
+            }),
+            ToolKind::Codex => Some(SeatSpec {
+                namespace: "openai",
+                model_prefix: "gpt-",
+                supports_limits: false,
+                unattended: Unattended::Exec,
+            }),
+            _ => None,
+        }
+    }
+
     /// Whether a stripped live basename belongs to this row: its exact
     /// binary, or its declared versioned family — the prefix plus a version
     /// whose first byte is an ASCII digit, which is what excludes

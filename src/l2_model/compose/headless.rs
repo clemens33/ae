@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use super::{EFFORT_ENV, Seat, request};
-use crate::tool::{EffortSpec, ToolKind};
+use crate::tool::{EffortSpec, Unattended};
 use crate::{launch_cmd, words};
 
 /// Standard output contract. The caller checks status and interprets the response.
@@ -29,15 +29,14 @@ pub struct HeadlessPlan {
 }
 
 pub(super) fn plan(seat: &Seat) -> Result<HeadlessPlan, String> {
-    let output = match seat.tool {
-        ToolKind::Claude => Output::ClaudeJson,
-        ToolKind::Codex => Output::LastMessage,
-        tool => {
-            return Err(format!(
-                "no unattended adapter for harness {}",
-                tool.as_str()
-            ));
-        }
+    let harness = seat
+        .tool
+        .adapter()
+        .seat()
+        .ok_or_else(|| format!("no unattended adapter for harness {}", seat.tool.as_str()))?;
+    let output = match harness.unattended {
+        Unattended::PrintJson { .. } => Output::ClaudeJson,
+        Unattended::Exec => Output::LastMessage,
     };
     let line = seat.command.as_str();
     let parsed = launch_cmd::lex_simple_command(line).map_err(|_| "expected a simple command")?;
@@ -74,7 +73,7 @@ pub(super) fn plan(seat: &Seat) -> Result<HeadlessPlan, String> {
         return Err("missing client account assignment".into());
     }
     if !seat.is_composed() {
-        check_preset(seat, &args)?;
+        check_preset(seat, harness.unattended, &mut args)?;
     }
     match output {
         Output::ClaudeJson => {
@@ -138,30 +137,43 @@ fn assignment(seat: &Seat, key: &str, value: &str, env: &[(String, String)]) -> 
     {
         return Ok(());
     }
-    if key == EFFORT_ENV && seat.tool == ToolKind::Claude {
+    if let EffortSpec::Flag {
+        env: Some(variable),
+        ..
+    } = seat.tool.adapter().effort
+        && key == variable
+    {
         if seat.effort() == Some(value) {
             return Ok(());
         }
-        return Err("invalid CLAUDE_CODE_EFFORT_LEVEL".into());
+        return Err(format!("invalid {key}"));
     }
     Err(format!("unsupported unattended profile assignment {key}"))
 }
 
-// Allow only options with one scalar value. Any unknown option could consume a
-// prompt, change the output grammar, or carry a restriction that exec would lose.
-fn check_preset(seat: &Seat, args: &[String]) -> Result<(), String> {
-    let mut tail = args.iter();
+// Check literal scalar boundaries before inserting the unattended subcommand.
+// A permission choice belongs to the profile alone. Keep it in place and
+// reject a second declaration even when the two would have the same effect.
+fn check_preset(seat: &Seat, grammar: Unattended, args: &mut [String]) -> Result<(), String> {
+    let adapter = seat.tool.adapter();
+    let effort_flags: &[&str] = match adapter.effort {
+        EffortSpec::Flag { names, .. } => names,
+        EffortSpec::ConfigPair { flags, .. } => flags,
+        EffortSpec::Unsupported => &[],
+    };
+    let mut permission = false;
+    let mut tail = args.iter_mut();
     while let Some(flag) = tail.next() {
-        match (seat.tool, flag.as_str()) {
-            (ToolKind::Claude | ToolKind::Codex, "--model") | (ToolKind::Codex, "-m") => {
+        match (grammar, flag.as_str()) {
+            (_, name) if adapter.model.flags().contains(&name) => {
                 let model = tail.next().ok_or_else(|| format!("missing {flag} value"))?;
                 if !request::model_token(model) || seat.model() != Some(model.as_str()) {
                     return Err(format!("expected one literal {flag} value"));
                 }
             }
-            (ToolKind::Claude, "--effort") | (ToolKind::Codex, "-c" | "--config") => {
+            (_, name) if effort_flags.contains(&name) => {
                 let value = tail.next().ok_or_else(|| format!("missing {flag} value"))?;
-                let requested = match seat.tool.adapter().effort {
+                let requested = match adapter.effort {
                     EffortSpec::Flag { .. } => Some(value.as_str()),
                     EffortSpec::ConfigPair { key, .. } => {
                         value.strip_prefix(key).and_then(|s| s.strip_prefix('='))
@@ -171,6 +183,29 @@ fn check_preset(seat: &Seat, args: &[String]) -> Result<(), String> {
                 if requested.is_none() || requested != seat.effort() || seat.assigns_effort {
                     return Err(format!("invalid {flag} effort or conflicting {EFFORT_ENV}"));
                 }
+            }
+            (Unattended::PrintJson { permission_modes }, "--permission-mode") => {
+                let mode = tail.next().ok_or("missing --permission-mode value")?;
+                if permission || !permission_modes.contains(&mode.as_str()) {
+                    return Err("invalid or duplicate --permission-mode".into());
+                }
+                permission = true;
+            }
+            (Unattended::Exec, "--yolo") => {
+                if permission {
+                    return Err("duplicate or conflicting --yolo".into());
+                }
+                permission = true;
+            }
+            (Unattended::Exec, "-a") => {
+                let policy = tail.next().ok_or("missing -a value")?;
+                if permission || policy.as_str() != "never" {
+                    return Err("invalid or conflicting -a".into());
+                }
+                // exec rejects the root option. Replace it in place with one config pair.
+                *flag = "-c".into();
+                *policy = "approval_policy=never".into();
+                permission = true;
             }
             (_, "-p") => return Err("conflicting -p or --output-format".into()),
             _ => return Err(refusal(flag)),

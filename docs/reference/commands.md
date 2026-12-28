@@ -1877,6 +1877,18 @@ An unattended preset must have literal arguments. The resolver accepts plain
 model and effort options, the selected client directory and a valid Claude
 `CLAUDE_CODE_EFFORT_LEVEL` assignment. It refuses embedded prompts, conflicting
 effort settings and options whose safety or output semantics it cannot preserve.
+
+A job is not sandboxed by ae. Only the configured profile can supply a permission option.
+For Claude, the resolver keeps one `--permission-mode` with `acceptEdits`, `auto`,
+`bypassPermissions`, `manual`, `dontAsk` or `plan`. For Codex, it keeps one `--yolo`
+or translates `-a never` to `-c approval_policy=never` after `exec`.
+The approval policy tells Codex when to ask for approval. The operator or a
+managed policy can set the sandbox independently. Without a sandbox override,
+`codex exec` defaults to read-only.
+The job can then answer but cannot write. Composed words and profiles without
+permission options use the client's defaults. The resolver refuses duplicate
+or conflicting permission options.
+
 The caller removes inherited `CLAUDE_CODE_EFFORT_LEVEL` for explicit Claude effort.
 It clears the inherited harness directory only for a known foreign client store,
 then applies child assignments. The caller supplies the prompt on standard input,

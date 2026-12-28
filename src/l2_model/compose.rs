@@ -139,12 +139,15 @@ pub fn resolve(word: &str, global: &Path, home: Option<&Path>) -> Result<Seat, S
     }
     let tool = parsed.tool();
     let facts = profile::adapter(command.as_str(), tool);
-    let assigns_effort =
-        tool == ToolKind::Claude && launch_cmd::prefix_mentions(&parsed, EFFORT_ENV);
-    let effort = if assigns_effort {
-        // The adapter deliberately treats an override as no proof of an argv
-        // level. Only a single literal prefix can establish the level itself.
-        assigned_effort(&parsed)
+    let override_key = match tool.adapter().effort {
+        EffortSpec::Flag { env: Some(key), .. } if launch_cmd::prefix_mentions(&parsed, key) => {
+            Some(key)
+        }
+        _ => None,
+    };
+    let effort = if let Some(key) = override_key {
+        // Only a single literal prefix can prove the level of an override.
+        assigned_effort(&parsed, tool, key)
     } else {
         facts.effort.known().cloned()
     };
@@ -170,24 +173,28 @@ pub fn resolve(word: &str, global: &Path, home: Option<&Path>) -> Result<Seat, S
         tool,
         model: facts.model.known().cloned(),
         effort,
-        assigns_effort,
+        assigns_effort: override_key.is_some(),
         limits,
         account,
         foreign,
     })
 }
 
-fn assigned_effort(parsed: &launch_cmd::SimpleCommand) -> Option<String> {
+fn assigned_effort(
+    parsed: &launch_cmd::SimpleCommand,
+    tool: ToolKind,
+    variable: &str,
+) -> Option<String> {
     if !parsed.runs_first() {
         return None;
     }
     let prefix = headless::literal_words(&parsed.assign_span).ok()?;
     let mut values = prefix.iter().filter_map(|word| {
         let (key, value) = word.value.split_once('=')?;
-        (key == EFFORT_ENV).then_some(value)
+        (key == variable).then_some(value)
     });
     let value = values.next()?;
-    let levels = ToolKind::Claude.adapter().effort.vocabulary();
+    let levels = tool.adapter().effort.vocabulary();
     (values.next().is_none() && levels.iter().any(|level| level.word() == value))
         .then(|| value.to_owned())
 }
@@ -260,11 +267,11 @@ fn compose(
     let client = cfg
         .client(label)
         .ok_or_else(|| format!("unknown client {label} in [clients]"))?;
-    let (namespace, prefix) = match client.tool {
-        ToolKind::Claude => ("anthropic", "claude-"),
-        ToolKind::Codex => ("openai", "gpt-"),
-        _ => return Err(format!("unsupported harness for client {label}")),
-    };
+    let row = client
+        .tool
+        .adapter()
+        .seat()
+        .ok_or_else(|| format!("unsupported harness for client {label}"))?;
     let command = cfg
         .client_command(label, home)
         .map_err(|_| "cannot resolve client config_home")?
@@ -274,14 +281,14 @@ fn compose(
             "grant {label} in [profiles] or [client_pairs] for the same harness"
         ));
     }
-    let model = native_model(namespace, prefix, spec.model)?;
+    let model = native_model(row.namespace, row.model_prefix, spec.model)?;
     let mut word = format!("{label}:{}", model.id);
     let mut text = command.as_str().to_owned();
     for (key, values) in [("mcp", &spec.mcp), ("skill", &spec.skill)] {
         if values.is_empty() {
             continue;
         }
-        if client.tool != ToolKind::Claude || values.as_slice() != ["none"] {
+        if !row.supports_limits || values.as_slice() != ["none"] {
             return Err(format!("client {label} cannot limit {key} as requested"));
         }
     }
