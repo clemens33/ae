@@ -1170,3 +1170,200 @@ fn a_choice_for_the_old_source_never_moves_a_seat_that_changed_profile() {
 fn a_choice_for_an_old_launch_never_moves_a_seat_back_on_the_same_profile() {
     stale_choice_leaves_the_winner_alone("pgstaleback", &["good", "source"]);
 }
+
+/// One journal row as another writer appends it; `tail` is raw JSON members.
+fn stray(rig: &Rig, actor: &str, action: &str, at: (&str, &str, &str), tail: &str) {
+    let ts = Timestamp::now();
+    let mut text = rig.events();
+    write!(text, "{{\"ts\":\"{ts}\",\"actor\":\"{actor}\"").expect("string");
+    for (key, value) in [
+        ("action", action),
+        ("target", at.0),
+        ("target_slot", at.1),
+        ("target_session", at.2),
+    ] {
+        if !value.is_empty() {
+            write!(text, ",\"{key}\":\"{value}\"").expect("string");
+        }
+    }
+    writeln!(text, "{tail}}}").expect("string");
+    std::fs::write(rig.dir.join("events.jsonl"), text).expect("private journal");
+}
+
+fn headroom(rig: &Rig, events: &[Event]) -> ae::autoreseat::Episode {
+    ae::autoreseat::headroom_episode(events, &rig.session, SLOT, NAME).expect("a standing episode")
+}
+
+/// Another attempt under `key`, in the very second of the newest seat launch:
+/// only its place in the file says that it came later.
+fn again(rig: &Rig, key: Timestamp) {
+    let launches = of(rig, "seat-launch");
+    let ts = launches.last().map_or_else(Timestamp::now, |e| e.ts);
+    append(rig, SLOT, NAME, ATTEMPT_ACTION, ts, &key.to_string(), "");
+}
+
+/// A late leg of a changed seat stops, starts and carries nothing, its `count`th
+/// hold gives the attempt back, and a replay of the same leg writes nothing.
+fn spared(rig: &Rig, pane: &str, key: Timestamp, count: usize) {
+    let (profile, winner) = (rig.meta_row("profile.spawned.0"), standing(rig, pane));
+    leg(rig, SLOT, key);
+    let events = rig.events();
+    assert_eq!(rig.meta_row("profile.spawned.0"), profile, "{events}");
+    assert_eq!(standing(rig, pane), winner, "{events}");
+    assert!(!rig.scratch.join("home-first/projects").exists(), "carried");
+    for action in [DONE_ACTION, REFUSED_ACTION, ae::autoreseat::FAILED_ACTION] {
+        assert!(of(rig, action).is_empty(), "{action}: {events}");
+    }
+    let ended = of(rig, HELD_ACTION);
+    assert_eq!(ended.len(), count, "one hold for each late leg: {events}");
+    for hold in &ended {
+        assert_eq!(hold.reference, Some(key.to_string()), "{events}");
+        let why = hold.summary.as_deref().unwrap_or_default();
+        let told = why.strip_prefix("seat-changed: ").unwrap_or_default();
+        assert!(told.contains("seat changed after the finding"), "{why}");
+    }
+    let found = headroom(rig, &records(rig));
+    assert_eq!((found.attempts, found.rounds), (0, 0), "refund: {events}");
+    assert!(found.open.is_none() && found.terminal.is_none(), "{events}");
+    leg(rig, SLOT, key);
+    assert_eq!(rig.events(), events, "a replay writes nothing");
+    assert_eq!(standing(rig, pane), winner, "{events}");
+}
+
+/// The leg moves the seat to `first`: the state itself is fit for a move.
+fn admitted(rig: &Rig, key: Timestamp, holds: usize) {
+    leg(rig, SLOT, key);
+    let events = rig.events();
+    assert_eq!(rig.meta_row("profile.spawned.0"), "first", "{events}");
+    assert_eq!(of(rig, DONE_ACTION).len(), 1, "{events}");
+    assert_eq!(of(rig, HELD_ACTION).len(), holds, "{events}");
+}
+
+fn late_leg_spares_the_winner(tag: &str, hops: &[&str]) {
+    let (rig, pane) = stale_rig(tag);
+    let key = episode(&rig, SLOT, NAME, true, true);
+    for profile in hops {
+        choose(&rig, &pane, profile);
+    }
+    assert_eq!(of(&rig, "seat-launch").len(), hops.len(), "fixture");
+    spared(&rig, &pane, key, 1);
+    again(&rig, key);
+    admitted(&rig, key, 1);
+}
+
+#[test]
+fn a_leg_that_starts_after_a_manual_move_never_moves_the_winner() {
+    late_leg_spares_the_winner("pglate", &["good"]);
+}
+
+#[test]
+fn a_leg_that_starts_after_a_move_and_a_return_never_moves_the_fresh_launch() {
+    late_leg_spares_the_winner("pglateback", &["good", "source"]);
+}
+
+#[test]
+fn two_late_legs_spend_no_attempt_and_leave_the_limit_episode_alone() {
+    let (rig, pane) = stale_rig("pglatetwo");
+    let key = episode(&rig, SLOT, NAME, true, true);
+    let limit = Timestamp::from_epoch(key.epoch() - 1);
+    append(&rig, SLOT, NAME, "limit", limit, "", "");
+    for (hop, profile) in ["good", "source"].into_iter().enumerate() {
+        if hop > 0 {
+            again(&rig, key);
+        }
+        choose(&rig, &pane, profile);
+        spared(&rig, &pane, key, hop + 1);
+    }
+    let mut events = records(&rig);
+    let beside = ae::autoreseat::episode(&events, &rig.session, SLOT, NAME).expect("limit");
+    assert_eq!((beside.key, beside.terminal), (limit, None));
+    // The same journal with two ordinary holds has spent its attempts.
+    for hold in events.iter_mut().filter(|e| e.action == HELD_ACTION) {
+        hold.summary = Some("busy: held".to_owned());
+    }
+    let spent = headroom(&rig, &events).attempts;
+    assert_eq!(spent, ae::autoreseat::MAX_ATTEMPTS);
+    again(&rig, key);
+    admitted(&rig, key, 2);
+}
+
+#[test]
+fn only_the_watchdogs_own_attempt_for_this_seat_and_key_outdates_a_change() {
+    let (rig, pane) = stale_rig("pglatefalse");
+    let key = episode(&rig, SLOT, NAME, true, true);
+    choose(&rig, &pane, "good");
+    let own = rig.session.as_str();
+    let older = Timestamp::from_epoch(key.epoch() - 1);
+    for (actor, slot, session, reference) in [
+        ("human", SLOT, own, key),
+        ("watchdog", "spawned.9", own, key),
+        ("watchdog", SLOT, "elsewhere", key),
+        ("watchdog", SLOT, own, older),
+    ] {
+        let tail = format!(",\"ref\":\"{reference}\"");
+        stray(&rig, actor, ATTEMPT_ACTION, (NAME, slot, session), &tail);
+    }
+    spared(&rig, &pane, key, 1);
+}
+
+#[test]
+fn each_row_of_a_seat_change_alone_holds_a_late_leg() {
+    let (rig, pane) = stale_rig("pglaterow");
+    let key = episode(&rig, SLOT, NAME, true, false);
+    let own = rig.session.as_str();
+    let fact = ",\"seat_v\":1,\"seat_launch\":\"tok-0\",\"seat_prior_launch\":\"tok-source\",\"seat_tool\":\"claude\",\"seat_profile\":\"source\"";
+    // A retire names the seat's former agent: only its slot ties it to the seat.
+    for (turn, (actor, action, at, tail)) in [
+        ("watchdog", "seat-launch", (NAME, SLOT, own), fact),
+        ("lead", "reseat", (NAME, SLOT, ""), ""),
+        ("human", "retire", ("earlier", SLOT, ""), ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        again(&rig, key);
+        stray(&rig, actor, action, at, tail);
+        row(&rig, "launch_id.spawned.0", &format!("tok-{turn}"));
+        spared(&rig, &pane, key, turn + 1);
+    }
+}
+
+#[test]
+fn rows_before_the_newest_attempt_or_of_other_seats_hold_no_leg() {
+    let (rig, _pane) = stale_rig("pglateother");
+    let key = episode(&rig, SLOT, NAME, true, true);
+    let own = rig.session.as_str();
+    stray(&rig, "human", "seat-launch", (NAME, SLOT, own), "");
+    stray(&rig, "human", "reseat", (NAME, SLOT, ""), "");
+    let (now, tried) = (Timestamp::now(), key.to_string());
+    append(&rig, SLOT, NAME, HELD_ACTION, now, &tried, "busy: held");
+    again(&rig, key);
+    for (action, at) in [
+        ("seat-launch", (NAME, "spawned.9", own)),
+        ("seat-launch", (NAME, SLOT, "elsewhere")),
+        ("reseat", (NAME, "spawned.9", "")),
+        ("retire", (NAME, "spawned.9", "")),
+        ("spawn", ("slice", "", "")),
+    ] {
+        stray(&rig, "human", action, at, "");
+    }
+    admitted(&rig, key, 1);
+}
+
+#[test]
+fn a_late_leg_of_a_replaced_agent_leaves_the_new_agents_attempt_open() {
+    let (rig, pane) = stale_rig("pglatespawn");
+    let key = episode(&rig, SLOT, NAME, true, true);
+    stray(&rig, "human", "spawn", (NAME, "", ""), "");
+    let (now, why) = (Timestamp::now(), "headroom 95% weekly_all 7d");
+    append(&rig, SLOT, NAME, "auto-reseat-headroom", now, "", why);
+    again(&rig, now);
+    let winner = standing(&rig, &pane);
+    leg(&rig, SLOT, key);
+    let events = rig.events();
+    assert_eq!(standing(&rig, &pane), winner, "{events}");
+    assert!(of(&rig, HELD_ACTION).is_empty(), "{events}");
+    let found = headroom(&rig, &records(&rig));
+    assert_eq!((found.key, found.terminal), (now, None), "{events}");
+    assert!(found.open.is_some(), "{events}");
+}
