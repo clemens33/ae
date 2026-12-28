@@ -539,7 +539,7 @@ fn text_of(dir: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "the meta is not valid UTF-8".to_owned())
 }
 
-/// The parsed meta, for the two entries that need no bytes.
+/// The parsed meta, for callers that need no bytes.
 ///
 /// # Errors
 ///
@@ -1545,11 +1545,12 @@ fn list(
         Ok(files) => files,
         Err(word) => return usage(crate::cli::ROSTER, &word, err),
     };
-    let bytes = match meta::read_bytes(dir) {
-        Ok(bytes) => bytes,
-        Err(why) => return refuse(&why.to_string(), err),
+    let text = match text_of(dir) {
+        Ok(text) => text,
+        Err(why) => return refuse(&why, err),
     };
-    let current = Meta::parse(&String::from_utf8_lossy(&bytes));
+    let current = Meta::parse(&text);
+    let bytes = text.as_bytes();
     if current.schema() != Some("2") {
         return refuse(
             &match current.schema() {
@@ -1585,7 +1586,7 @@ fn list(
         }
     };
     let home = crate::doors::home();
-    if let Err(why) = meta::check_composed_roster(&bytes, &current) {
+    if let Err(why) = meta::check_composed_roster(bytes, &current) {
         return refuse(&why, err);
     }
     let mut body = String::new();
@@ -1596,7 +1597,7 @@ fn list(
         // client label resolves through the override substitution, so the
         // emitted command is the one the seat runs. The default client's command
         // would give the wrong account for an override seat.
-        let command = match listed_seat(&cfg, entry, &bytes, home.as_deref(), err)? {
+        let command = match listed_seat(&cfg, entry, bytes, home.as_deref(), err)? {
             SeatResolution::Resolved(command) => command,
             SeatResolution::Refused(exit) => return Ok(exit),
         };
