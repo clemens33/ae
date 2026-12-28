@@ -66,6 +66,9 @@ mod freshpack_spec;
 #[path = "freeteam_launch_spec.rs"]
 mod freeteam_launch_spec;
 
+#[path = "seatwt_spec.rs"]
+mod seatwt_spec;
+
 /// A TUI-shaped fake agent: it records its argv, then sits there drawing the
 /// ornament the input sensor reads.
 const FAKE_AGENT: &str = r#"#!/usr/bin/perl
