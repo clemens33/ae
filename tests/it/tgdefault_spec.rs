@@ -281,8 +281,15 @@ mod tests {
                     &seat,
                     NOW,
                 );
+                // Only the unknown command is refused, by its name, and nothing is asked.
+                let unknown = matches!(
+                    &route,
+                    Route::Answer(said) | Route::Refused { notice: said, .. }
+                        if said.contains("Unknown command: /frobnicate")
+                );
+                assert_eq!(unknown, command == "/frobnicate", "{quoted:?}: {route:?}");
                 assert!(
-                    !matches!(route, Route::Refused { .. })
+                    (unknown || !matches!(route, Route::Refused { .. }))
                         && !matches!(
                             route,
                             Route::Chat {
