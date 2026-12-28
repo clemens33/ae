@@ -657,8 +657,9 @@ The mic reads the styled capture, because only the colours tell interim text
 from the waveform after it. A finished insert, which Claude draws in the
 default colour, is no recording. A tap recording draws `⏺ REC · tap to send` and
 reads `rec`. `Transcribing…` there reads `…`. The hold label without its bar
-(reduced motion, or a draft in the composer) and any voice word below the
-composer also read `…`. No key starts the mic: `v` stays Peek.
+(reduced motion, or a draft in the composer) and any voice word in the
+`⏵` or `⏸` mode row also read `…`. An agent task or a status line can say
+`invoice` without blocking the seat. No key starts the mic: `v` stays Peek.
 
 A click on the mic starts a hold-mode dictation in the orchestrator's Claude.
 Each check below refuses with its own line in the panel and sends no key. The
@@ -781,7 +782,7 @@ A dictation in a Claude pane holds ae's deliveries to it. Before each paste,
 Enter and Escape, ae reads the pane once more under its send lock. A frame
 that shows the warmup, a measured recording or transcribing row above the
 composer (read on its printed rows, where interim text before the bar reads
-as the label alone), the hold label alone, or a voice word below the composer refuses
+as the label alone), the hold label alone, or a voice word in the mode row refuses
 that effect with `Claude dictation on the pane`. On the orchestrator seat that
 a hold-mode launch proved, a frame whose voice footer ae cannot read refuses
 as well. Claude's `paste again to expand` row, drawn in place of the `⏵` mode

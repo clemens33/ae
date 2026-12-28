@@ -884,7 +884,7 @@ pub fn has_human_draft(capture: &str, tool: ToolKind) -> bool {
 /// microphone capture measured the other states on the row directly above the
 /// box's upper border ([`measured_upper`]): `listening…` with one waveform bar
 /// in the box, `⏺ REC · tap to send` and `Transcribing…`. Below the box only
-/// the warmup is measured: every other voice word there keeps a conservative
+/// the warmup is measured: every other voice word in the mode row keeps a conservative
 /// fallback and reads [`Self::Transcribing`], so an unmeasured state fails
 /// closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -902,7 +902,7 @@ pub enum Dictation {
     /// A tap-mode recording, MEASURED: `⏺ REC · tap to send` above the box.
     Tapping,
     /// Claude transcribes a dictation (MEASURED: `Transcribing…` above the
-    /// box), a voice word below the box that no state measures, or a hold that
+    /// box), an unmeasured voice word in the mode row, or a hold that
     /// shows only one half of its measured frame: no key may reach the pane.
     Transcribing,
     /// No Claude composer footer this reading can classify.
@@ -927,7 +927,7 @@ const VOICE_WARMING: &str = " · keep holding…";
 const VOICE_HOLDING: &str = "listening…";
 const VOICE_TAPPING: &str = "⏺ REC · tap to send";
 const VOICE_TRANSCRIBING: &str = "Transcribing…";
-/// Words that name voice in a footer row in a way no state above measures.
+/// Words that name voice in the mode row in a way no state above measures.
 const VOICE_WORDS: [&str; 8] = [
     "listen",
     "record",
@@ -1153,7 +1153,7 @@ fn right_label(row: &str) -> Option<&str> {
 /// Whether the measured `Transcribing…` label stands above the box of the
 /// Claude Code frame `capture` (plain or styled): the insert is on its way.
 /// [`Dictation::Transcribing`] is wider, because it also blocks every
-/// lookalike (a label-only hold, a clipped bar, a voice word in the footer).
+/// lookalike (a label-only hold, a clipped bar, a voice word in the mode row).
 /// This reading accepts the measured label alone, as the evidence that a
 /// transcript follows.
 #[must_use]
@@ -1264,8 +1264,16 @@ fn styled_hold(segments: &[Segment], prompt: usize, bottom: usize) -> bool {
         && !blank(before.glyph)
 }
 
-/// The dictation state one footer row names, if it names one.
+/// Only Claude's mode row can name voice below the box. An agent's task
+/// and a user's status line can carry any words, including "invoice".
 fn voice_row(row: &str) -> Option<Dictation> {
+    let mode = row
+        .strip_prefix("-- ")
+        .and_then(|vim| vim.split_once(" -- "))
+        .map_or(row, |(_, rest)| rest);
+    if !mode.starts_with(['⏵', '⏸']) {
+        return None;
+    }
     if row.starts_with('⏵') && row.ends_with(VOICE_WARMING) {
         return Some(Dictation::Warming);
     }
@@ -3548,12 +3556,9 @@ mod tests {
         /// verdict, the readiness wait and every effect gate agree.
         #[test]
         fn an_active_dictation_classifies_busy_where_the_frame_grammar_reads_none() {
-            let recording = format!("{IDLE}  ◉ recording\n");
-            assert_eq!(super::super::read_claude(&recording), None);
-            assert!(dictation(&recording, ToolKind::Claude).active());
-            assert_eq!(classify(&recording, ToolKind::Claude), HarnessState::Busy);
             let staged = WARMING.replace("❯\u{a0}", "❯\u{a0}a draft the human typed");
             assert_ne!(staged, WARMING, "the composer row takes the draft");
+            assert_eq!(super::super::read_claude(&staged), None);
             assert_eq!(dictation(&staged, ToolKind::Claude), Dictation::Warming);
             assert_eq!(classify(&staged, ToolKind::Claude), HarnessState::Busy);
         }
@@ -3670,8 +3675,6 @@ mod tests {
                 assert_eq!(dictation(&frame, ToolKind::Claude), want, "{suffix}");
                 assert!(want.active());
             }
-            let row = format!("{IDLE}  ◉ recording\n");
-            assert_eq!(dictation(&row, ToolKind::Claude), Dictation::Transcribing);
         }
 
         /// The measured tap row sits above the box: below it a lone `REC`, like
@@ -3785,7 +3788,7 @@ mod tests {
         }
 
         /// What still fails closed on a scrolled box: a voice word in the
-        /// footer, a footer row ae cannot classify, a scrolled border with no
+        /// mode row, a footer row ae cannot classify, a scrolled border with no
         /// row above it for a label, and a box with no lower border.
         #[test]
         fn a_scrolled_box_fails_closed_where_the_plain_box_does() {

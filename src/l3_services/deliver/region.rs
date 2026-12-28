@@ -53,12 +53,14 @@ struct Prompt {
     ornament: &'static str,
 }
 
-/// The composer row — the BOTTOM-MOST row whose first non-blank run starts with
-/// one of `ornaments`.
+/// Prefer column zero for Claude and Muse: an indented ornament can be a
+/// continuation row or status line. Keep the indented fallback for selection
+/// panels: after Enter their text must still trigger the human prompt check.
+/// Codex draws a styled ornament at the first non-blank run.
 ///
-/// Direction is the whole rule: a transcript echo of an already-submitted turn
-/// sits ABOVE the live box on every captured frame, so the live composer is
-/// always the lowest ornament row. `prompt` (the occupancy read) and
+/// Search from the bottom: a transcript echo of an already-submitted turn
+/// sits ABOVE the live box on every captured frame. Take the lowest match
+/// within each pass. `prompt` (the occupancy read) and
 /// `notice::reconstruct` (the notice proof) both select through this one rule,
 /// so selection can no longer drift between two loops. `live_only` stays a
 /// per-caller strictness choice — the occupancy read asks for its styling
@@ -71,6 +73,22 @@ pub(super) fn composer_row(
     live_only: bool,
     ornaments: &[&'static str],
 ) -> Option<(usize, &'static str)> {
+    find_ornament(segments, live_only, ornaments, true)
+        .or_else(|| find_ornament(segments, live_only, ornaments, false))
+}
+
+/// An SGR change can put the indent in a separate run.
+fn at_margin(segments: &[Segment], index: usize) -> bool {
+    let run = &segments[index];
+    !run.text.starts_with(is_space) && (index == 0 || segments[index - 1].line != run.line)
+}
+
+fn find_ornament(
+    segments: &[Segment],
+    live_only: bool,
+    ornaments: &[&'static str],
+    margin_only: bool,
+) -> Option<(usize, &'static str)> {
     let last = segments.last()?;
     for line in (0..=last.line).rev() {
         let Some(index) = segments
@@ -79,12 +97,16 @@ pub(super) fn composer_row(
         else {
             continue;
         };
-        let tail = segments[index].text.trim_start_matches(is_space);
+        let run = &segments[index];
+        let tail = run.text.trim_start_matches(is_space);
         for ornament in ornaments {
             if !tail.starts_with(ornament) {
                 continue;
             }
-            if live_only && (!segments[index].bold || segments[index].dim) {
+            if margin_only && *ornament != "›" && !at_margin(segments, index) {
+                continue;
+            }
+            if live_only && (!run.bold || run.dim) {
                 continue;
             }
             return Some((line, *ornament));
@@ -127,14 +149,21 @@ fn cell_starts(row: &str) -> usize {
     starts
 }
 
-/// A short rule can be a line of a draft. Match the longest drawn rule,
-/// and keep every wider row as a veto unless joined or combining characters
-/// explain the excess.
+/// Claude indents continuation rows. A plain rule in column zero matching the
+/// one immediately above the prompt therefore closes the box even if a Hindi
+/// line or a status row elsewhere looks wider. Take the last match so a pasted
+/// rule cannot hide more text. Without a pair, keep the screen-wide veto.
 fn drawn_border(rows: &[String], prompt_line: usize) -> Option<usize> {
     let rule = rows
         .iter()
         .filter(|row| !row.is_empty() && row.chars().all(|ch| ch == '─'))
         .max_by_key(|row| row.len())?;
+    if prompt_line > 0 && &rows[prompt_line - 1] == rule {
+        return rows
+            .iter()
+            .rposition(|row| row == rule)
+            .filter(|&line| line > prompt_line);
+    }
     let width = rule.chars().count();
     let mut overcounted = false;
     for row in rows {
@@ -290,6 +319,17 @@ impl Gathered {
     }
 }
 
+/// Narrow Codex side chats lose their footer label and clip the hint.
+/// The hint survives a tab rename. The main thread also starts with "› Ask".
+fn codex_side_chat(screen: &str, composer: usize, end: usize) -> bool {
+    let hint = screen.lines().nth(composer).unwrap_or_default();
+    (hint.starts_with("› Ask a ") && "› Ask a follow-up question".starts_with(hint))
+        || screen
+            .lines()
+            .skip(end)
+            .any(|row| row.contains("Side from main thread"))
+}
+
 /// Gather everything the LIVE composer holds, or `None` when the frame names no
 /// live prompt ae can read. The ONE owner of "what the box contains": occupancy,
 /// the staged-chip question and the pasted-text proof all read it, so a later
@@ -297,7 +337,8 @@ impl Gathered {
 fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
     match model {
         InputModel::StyleDelimited => {
-            if crate::harness_state::codex_service_wait(&plain_rows(segments)) {
+            let screen = plain_rows(segments);
+            if crate::harness_state::codex_service_wait(&screen) {
                 return None;
             }
             // The live prompt is the bottom-most row whose first non-blank cell
@@ -325,6 +366,9 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
                     continue; // the placeholder suggestion, not user content
                 }
                 gathered.push(&seg.text, seg.line);
+            }
+            if gathered.rows.is_empty() && codex_side_chat(&screen, composer, end) {
+                return None;
             }
             Some(gathered)
         }
@@ -387,6 +431,10 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
                 gathered.rows.clear();
                 gathered.queued = hint.queued;
             }
+            // An indented selection can prove text, never an empty box.
+            if gathered.rows.is_empty() && !at_margin(segments, found.index) {
+                return None;
+            }
             Some(gathered)
         }
         // No grammar for this box: ae read NOTHING, so it claims nothing. Idle
@@ -418,7 +466,8 @@ fn scrolled_above(segments: &[Segment]) -> Option<Gathered> {
                 || titled(segments, above)
         })
     };
-    if composer_row(segments, false, &["❯"]).is_some_and(|(line, _)| line > border && fenced(line))
+    if find_ornament(segments, false, &["❯"], true)
+        .is_some_and(|(line, _)| line > border && fenced(line))
     {
         return None;
     }
@@ -443,7 +492,7 @@ fn scrolled_above(segments: &[Segment]) -> Option<Gathered> {
 
 /// Whether row `above` of `segments` is the titled upper rule of the Claude box
 /// under it ([`crate::harness_state::claude_title_rule`]). The lower rule is the
-/// next plain one: a wider status row hides it from [`content_end`].
+/// next plain one, even when a wider status row hides it from [`content_end`].
 fn titled(segments: &[Segment], above: usize) -> bool {
     let last = segments.last().map_or(0, |seg| seg.line);
     (above + 1..=last)
@@ -761,8 +810,7 @@ fn chip_count(text: &str) -> Option<String> {
 ///
 /// A modelled composer answers through its own grammar: the live prompt row
 /// found the way occupancy finds it, fenced (`Gathered::fenced`). Not
-/// `boxed`: that also wants the border below to be the frame's widest row, and a
-/// real claude composer fails it once a status row outgrows its rule. An
+/// `boxed`: that also wants a matching border below, which can be clipped. An
 /// unmodelled composer answers through its composed markers ([`composed_ui`]).
 #[must_use]
 pub(crate) fn composer_drawn(capture: &str, model: InputModel, composed: Composed) -> bool {
@@ -2613,6 +2661,24 @@ mod tests {
         assert!(composed_ui(&clean, AGY));
         assert!(composed_ui(&padded, AGY), "trailing blanks are empty");
         assert!(!composed_ui(&drafted, AGY));
+    }
+
+    #[test]
+    fn an_indented_ornament_alone_cannot_prove_an_empty_box() {
+        let border = InputModel::BorderDelimited;
+        assert_eq!(occupancy("  ❯\n────────", border), Occupancy::Unreadable);
+    }
+
+    #[test]
+    fn a_codex_side_chat_footer_still_blocks_a_box_without_its_hint() {
+        let side =
+            include_str!("../../../tests/fixtures/gateread/codex-side-focused-0.180.0-80x24.esc");
+        let blank = side.replace("Ask a follow-up question", "                        ");
+        assert_ne!(blank, side);
+        assert_eq!(
+            occupancy(&blank, InputModel::StyleDelimited),
+            Occupancy::Unreadable
+        );
     }
 
     /// The REAL claude folder-trust modal, escapes included as delivery reads

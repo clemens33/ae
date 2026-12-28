@@ -366,6 +366,11 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
 | **Paste chip** (`InputSpec::paste_chip`) | `[Pasted text #K +N lines]`, N = the payload's CR plus LF characters; `[Pasted text #K]` for none (2.1.332) | `[Pasted Content N chars]`, N = the payload's Unicode scalar values (0.172.0) | none | none | none | none: unmeasured, exact text only | none |
 | **`_run` re-run** | exact resume when the recorded id passes the tool's store probe (or the tool has no probe); a gone conversation takes the fallback above; the installed pane line names the command link, so the re-run survives `ae upgrade`. The `relaunch` helper is that re-run performed FOR a proven-dead seat, under the lifecycle lock | same | same | same | same | same | same |
 
+- **The delivery gate reads the seat's own input box.** Claude Code draws its prompt in the first column.
+  An indented `>`, `❯` or `▌` can belong to a draft or the status line.
+  Matching rules above and below the box bound its contents even under a wider transcript row.
+  When a Codex side chat has focus, its follow-up hint or footer blocks a paste into the wrong thread.
+  When both threads are visible side by side, ae also refuses the main box until the side chat closes.
 - **An overview and a reseat continuation press Enter only for their own text.** In a modelled composer, a fresh
   read right before every Enter must show exactly the pasted payload, or exactly the harness's own chip for it
   (`tool::PasteChip`, alone, with the payload's count); anything else refuses with the text left in place
