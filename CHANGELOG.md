@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.126] - 2026-12-28
+Release proof: hp whole receipt of 5717eb037b2c9df80f3f7edcf2a3af928db0f555; repeated 3 times after one failure: macOS ae l3_services::telegram::bridge::forwardmark_spec::no_forward_restarts_the_orchestrator_not_even_an_own_one
+- Add the acceptance tests for a Codex profile with a sandbox option
+- Preserve an explicit Codex sandbox in fleet profiles and reject conflicting options
+- Show four defects a user can meet in acceptance tests
+- Test that a tilde in token_file means the home of the user
+- Respect Telegram scope and command flags, show stuck dialogs and prevent recursive copies
+
 ## [v2026.12.125] - 2026-12-28
 Release proof: hp whole receipt of 449c82a5bf5c96a66bb9491057152330964120b0
 - Add the acceptance tests for Grok and Antigravity in ae fleet
