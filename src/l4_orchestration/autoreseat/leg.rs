@@ -5754,6 +5754,42 @@ mod tests {
         }
     }
 
+    /// Ruling A1, one notice for one event: the same end of a move is told
+    /// once, and another end in the same episode is an event of its own.
+    #[test]
+    fn each_end_of_a_move_is_told_once_within_its_episode() {
+        let root = Root(std::env::temp_dir().join(format!("ae-leg-said-{}", std::process::id())));
+        let dir = root.0.join("aedev");
+        assert!(std::fs::create_dir_all(&dir).is_ok(), "a session dir");
+        let opener =
+            format!(r#"{{"ts":"{KEY}","actor":"watchdog","action":"limit","target":"scout"}}"#)
+                + "\n";
+        assert!(
+            crate::store::open(&dir).append_event(&opener).is_ok(),
+            "the opener"
+        );
+        let argv = Argv {
+            session: "aedev".to_owned(),
+            dir: dir.clone(),
+            slot: "spawned.3".to_owned(),
+            key: Timestamp::parse(KEY).expect("the key parses"),
+        };
+        let at = |later: i64| Timestamp::from_epoch(argv.key.epoch() + later);
+        for (now, text, count, why) in [
+            (at(700), "one end", 1, "an end is told"),
+            (at(700), "one end", 1, "the same end is not told again"),
+            (at(700), "another end", 2, "other words are another end"),
+            (at(900), "one end", 3, "a later end is another end"),
+        ] {
+            said(&argv, now, text);
+            let told = crate::watchdog_daemon::read_events(&dir)
+                .iter()
+                .filter(|event| event.action == "chat")
+                .count();
+            assert_eq!(told, count, "{why}");
+        }
+    }
+
     /// The attempt is DURABLE before the leg starts, because the leg acts only
     /// under an attempt it can read; a leg that could not start closes the
     /// attempt at once instead of leaving it to age out.
@@ -5832,7 +5868,7 @@ mod tests {
         assert_eq!(code.ok(), Some(EXIT_FAILED));
         let why = "other: failed: the move could not be started";
         // Ruling A1, one notice for one event: the chat row carries the receipt
-        // of this move. What follows the episode in it is no contract.
+        // of this move. The test above holds what separates two ends of it.
         let told = crate::watchdog_daemon::read_events(&dir);
         let chat = told.last().expect("the chat line");
         let receipt = chat.reference.clone().unwrap_or_default();

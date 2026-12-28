@@ -329,16 +329,13 @@ impl Report {
         }
     }
 
-    /// The unboarded ids in report order, one for each candidate row.
-    pub(crate) fn unboarded_ids(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.unboarded.iter().map(|row| row.key.as_str())
-    }
-
-    pub(crate) fn owner_questions(&self) -> impl Iterator<Item = (&str, Timestamp)> {
-        self.unboarded
-            .iter()
-            .filter(|row| matches!(row.kind, Kind::OwnerAsk))
-            .filter_map(|row| Some((row.key.as_str(), row.at?)))
+    /// The unboarded ids in report order, one for each candidate row. A
+    /// question of the owner comes with the time the owner asked it.
+    pub(crate) fn unboarded_ids(&self) -> impl ExactSizeIterator<Item = (&str, Option<Timestamp>)> {
+        self.unboarded.iter().map(|row| {
+            let asked = row.at.filter(|_| matches!(row.kind, Kind::OwnerAsk));
+            (row.key.as_str(), asked)
+        })
     }
 }
 

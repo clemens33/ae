@@ -1063,6 +1063,8 @@ It shows `+M more` when it omits candidates and points the orchestrator to
 `desk check` for the full report. With zero candidates, the line simply asks
 the orchestrator to refresh the record. If the fleet count is unavailable,
 the line says `Unboarded: unknown` and still points to `desk check`.
+Below it, each shown id that is an open question of the owner gets a line of its own,
+which says since when the question is unanswered.
 
 When the board session's journal ties a DECIDE item that still stands to a choice of the
 owner, `desk check` ends with `answered on the board (N)`, one line for each such item, and

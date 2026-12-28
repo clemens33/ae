@@ -43,17 +43,17 @@ pub(crate) fn line(desk: &Desk, read: &WorldRead, own_dir: &Path, root: &Path) -
     if total == 0 {
         return LINE.to_owned();
     }
-    let mut shown: Vec<String> = ids
+    let listed: Vec<(&str, Option<Timestamp>)> = ids
         .take(MAX_SHOWN)
-        .filter(|id| {
+        .filter(|(id, _)| {
             !id.is_empty()
                 && id.len() <= MAX_ID_BYTES
                 && id
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
         })
-        .map(str::to_owned)
         .collect();
+    let mut shown: Vec<String> = listed.iter().map(|(id, _)| (*id).to_owned()).collect();
     let more = total - shown.len();
     if more > 0 {
         shown.push(format!("+{more} more"));
@@ -62,8 +62,8 @@ pub(crate) fn line(desk: &Desk, read: &WorldRead, own_dir: &Path, root: &Path) -
         "{LINE} Unboarded: {total} ({}). Run `desk check`.",
         shown.join(", ")
     );
-    for (id, since) in report.owner_questions().take(MAX_SHOWN) {
-        if shown.iter().any(|key| key == id) {
+    for (id, asked) in listed {
+        if let Some(since) = asked {
             use std::fmt::Write as _;
             let _ = write!(
                 line,

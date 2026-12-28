@@ -7384,7 +7384,7 @@ fn the_give_up_is_journaled_as_a_hold_and_told_once_while_it_is_owed() {
     };
     let reference = at(first).to_string();
     // Ruling A1, one notice for one event: the chat row carries the receipt of
-    // this move. What follows the episode in it is no contract.
+    // this move. A test in `autoreseat/leg.rs` holds what separates two ends.
     let receipt = format!("reseat:spawned.3:{reference}:");
     let mut said = spent(3);
     said.push(line(now - 50, HELD_ACTION, Some(first), GAVE_UP_SUMMARY));

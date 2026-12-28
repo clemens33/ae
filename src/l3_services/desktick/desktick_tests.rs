@@ -439,6 +439,11 @@ fn the_words_for_the_owners_questions_stand_below_the_desk_line_within_its_bound
         [list(3, &format!("{three}, +2 more")), words(three, 2)],
         "a dropped id does not come back through the words"
     );
+    assert_eq!(
+        told(&scratch.0, &["+1 more"]),
+        [list(1, "+1 more")],
+        "nor does one that reads like the count of the dropped ids"
+    );
 }
 
 #[test]
