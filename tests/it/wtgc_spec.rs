@@ -1764,6 +1764,26 @@ fn residue_never_calls_an_unread_directory_zero() {
     ] {
         assert!(detail.contains(part), "{detail}");
     }
+    // `x` and `y` share one root. Each holds 9 readable bytes and a closed directory. A walk that
+    // ends the root at the first one loses the other in any order. The swapped names also show a
+    // walk that leaves only the directory too early.
+    let both = world.tree("both");
+    let files = ".local/x/a=9 .local/x/b/zq=50 .local/y/a/zq=50 .local/y/b=9";
+    fill(&both, files);
+    let closed = [".local/x/b", ".local/y/a"].map(|dir| both.join(dir));
+    let allow = |mode: u32| {
+        for dir in &closed {
+            fs::set_permissions(dir, fs::Permissions::from_mode(mode)).expect("directory mode");
+        }
+    };
+    allow(0o000);
+    let denied = closed.iter().all(|dir| fs::read_dir(dir).is_err());
+    let (plain, report) = (world.gc(&[]).1, world.gc(&["--residue"]));
+    allow(0o755);
+    assert!(denied, "setup: this account can read a closed directory");
+    let detail = residue(&world, &plain, &report);
+    let siblings = "Residue partial: at least 18 B @both; ";
+    assert!(detail.contains(siblings), "{detail}");
 }
 
 #[test]
