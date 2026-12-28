@@ -1302,7 +1302,20 @@ impl Cycle<'_> {
                 }
             }
         }
+        // The helper is a child in this pane. The daemon owns the lock
+        // until the child returns, even if the helper predates the lock.
+        let Ok(_delivery) = self.hold_delivery(agent) else {
+            return transport::Delivery {
+                code: Some(1),
+                stdout: format!("{}\n", crate::send::RETRYABLE_MARKER),
+            };
+        };
         transport::deliver(self.helper.path(), agent, text, false, &vars)
+    }
+
+    /// Also used by the notices and updates that type in the daemon itself.
+    pub(super) fn hold_delivery(&self, agent: &str) -> Result<Option<std::fs::File>, ()> {
+        crate::watchdog_lifecycle::hold_delivery(self.meta_dir, self.session, agent)
     }
 
     /// The launch row this cycle's snapshot read for `slot`: what the send
@@ -1652,7 +1665,12 @@ impl Cycle<'_> {
         } else {
             (crate::deliver::Ask::Trust, "auto-trust")
         };
-        let declined = match crate::deliver::answer_trust(&seat, ask, err) {
+        let Ok(delivery) = self.hold_delivery(on.agent) else {
+            return Ok(());
+        };
+        let answer = crate::deliver::answer_trust(&seat, ask, err);
+        drop(delivery);
+        let declined = match answer {
             crate::deliver::TrustAnswer::Trusted(summary) => {
                 self.notify(on.agent, &format!("{word}: {summary}"));
                 // Never named, so nothing is to clear: a modal still drawn is

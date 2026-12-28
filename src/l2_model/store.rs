@@ -76,6 +76,12 @@ const GOAL_SETTER: &str = ".goal-setter.lock";
 /// Serializes short draft mutations, independently of lifetime ownership.
 const DRAFT_MUTATION: &str = ".console-draft-mutation.lock";
 
+/// Admission, the in-flight delivery and its diagnostic target, per watchdog.
+const WATCHDOG_ADMISSION: &str = ".watchdog.admission.lock";
+const WATCHDOG_DELIVERY: &str = ".watchdog.delivery.lock";
+/// A timeout hint, meaningful only while the dispatch lock is held.
+pub(crate) const WATCHDOG_TARGET: &str = ".watchdog.delivery";
+
 /// Closed registration-file names for End's snapshot inventory. Unknown locks
 /// and publication temps remain user data, rather than suffix-based garbage.
 pub(crate) fn registration_file(name: &str) -> bool {
@@ -85,6 +91,9 @@ pub(crate) fn registration_file(name: &str) -> bool {
         PANE_VIEW,
         GOAL_SETTER,
         DRAFT_MUTATION,
+        WATCHDOG_ADMISSION,
+        WATCHDOG_DELIVERY,
+        WATCHDOG_TARGET,
         LAUNCH_ATTEMPT,
     ]
     .contains(&name)
@@ -2546,6 +2555,45 @@ fn refuse_nonregular_lock_path(path: &Path) -> io::Result<()> {
 /// being openable, or the lock still held at `wait`.
 pub fn lock(path: &Path, wait: Duration) -> io::Result<File> {
     lock_timed(path, wait).map(|(file, _)| file)
+}
+
+/// Close admission before draining the one active dispatch. Keep admission
+/// closed even if the wait expires, so the daemon cannot send again before
+/// its pane is killed.
+pub(crate) fn drain_watchdog(dir: &Path, wait: Duration) -> io::Result<(File, Option<String>)> {
+    let since = Instant::now();
+    let closed = lock(&dir.join(WATCHDOG_ADMISSION), wait)?;
+    let remaining = wait.saturating_sub(since.elapsed());
+    match lock(&dir.join(WATCHDOG_DELIVERY), remaining) {
+        Ok(_) => Ok((closed, None)),
+        Err(why) if why.kind() == io::ErrorKind::WouldBlock => {
+            // Only contention makes this hint relevant. A crash leaves old
+            // bytes but releases the lock. Never echo arbitrary state.
+            let seat = match read_nofollow_capped(&dir.join(WATCHDOG_TARGET), 128 + 1 + 64) {
+                Ok(SourceRead::Ready(bytes)) => String::from_utf8(bytes).ok().filter(|name| {
+                    name.split_once(':').is_some_and(|(session, agent)| {
+                        crate::config::is_session_name(session)
+                            && crate::config::is_agent_name(agent)
+                    })
+                }),
+                _ => None,
+            };
+            Ok((closed, Some(seat.unwrap_or_else(|| "unknown".to_owned()))))
+        }
+        Err(why) => Err(why),
+    }
+}
+
+/// The daemon holds the returned lock across the synchronous helper or
+/// in-process submit. Admission is nonblocking and ends before either runs.
+pub(crate) fn watchdog_delivery(dir: &Path, seat: &str) -> io::Result<File> {
+    let _admitted = lock(&dir.join(WATCHDOG_ADMISSION), Duration::ZERO)?;
+    let delivery = lock(&dir.join(WATCHDOG_DELIVERY), Duration::ZERO)?;
+    // The target is diagnostic only. Discard a stale hint on write failure.
+    if publish_private_in(dir, WATCHDOG_TARGET, seat.as_bytes()).is_err() {
+        let _ = remove_if_present(&dir.join(WATCHDOG_TARGET));
+    }
+    Ok(delivery)
 }
 
 /// The lock file at `path`, made when absent, NOT locked: a writer that must

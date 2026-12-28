@@ -1287,30 +1287,54 @@ fn live(
         .and_then(|()| {
             // A session with no meta has no watchdog.
             crate::lifecycle::path_exists(&old_dir.join(crate::meta::FILE))
-                .then(|| {
-                    hold_watchdog_starts(&old_dir, old, crate::watchdog_lifecycle::BRIEF_LOCK_WAIT)
-                })
+                .then(|| hold_watchdog(&old_dir, old, crate::watchdog_lifecycle::BRIEF_LOCK_WAIT))
                 .transpose()
         })
-        .and_then(|starts| {
+        .and_then(|watchdog| {
             rename_tmux(server, session_id, old, new)?;
             move_state_dir(&old_dir, &new_dir, old, new)?;
-            Ok(starts)
+            Ok(watchdog)
         });
-    let starts = match moved {
-        Ok(starts) => starts,
+    let watchdog = match moved {
+        Ok(watchdog) => watchdog,
         Err(refusal) => return refuse(err, &refusal),
     };
     // 3.
-    let Some(starts) = starts else {
+    let Some(watchdog) = watchdog else {
         crate::lifecycle::aliases::keep_live(root, old, new, err)?;
         // A session with no meta has no uuid to name; the rename is still one.
         feed_renamed(root, &new_dir, old, new, actor, err);
         writeln!(out, "Renamed '{old}' → '{new}'")?;
         return Ok(0);
     };
-    let to = (new, &starts);
+    let to = (new, watchdog);
     republish(root, server, old, to, (look.as_ref(), actor), out, err)
+}
+
+/// Enter re-proves the old address, so drain before the first move and
+/// before taking the event lock the helper needs to journal its submit.
+struct WatchdogHold {
+    starts: crate::watchdog_lifecycle::Starts,
+    closed: std::fs::File,
+    warning: Option<String>,
+}
+
+fn hold_watchdog(
+    dir: &Path,
+    old: &str,
+    wait: std::time::Duration,
+) -> Result<WatchdogHold, Refusal> {
+    let starts = hold_watchdog_starts(dir, old, wait)?;
+    let (closed, warning) = crate::watchdog_lifecycle::drain_delivery(dir, old).map_err(|why| {
+        Refusal(format!(
+            "Error: could not drain the watchdog of '{old}' ({why}). Nothing was renamed."
+        ))
+    })?;
+    Ok(WatchdogHold {
+        starts,
+        closed,
+        warning,
+    })
 }
 
 /// The watchdog starts of the session at `dir`, held before the first change
@@ -1391,11 +1415,19 @@ fn republish(
     root: &Path,
     server: &ServerId,
     old: &str,
-    (new, starts): (&str, &crate::watchdog_lifecycle::Starts),
+    (new, watchdog): (&str, WatchdogHold),
     (look, actor): (Option<&crate::theme::Look>, &str),
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
+    let WatchdogHold {
+        starts,
+        closed,
+        warning,
+    } = watchdog;
+    if let Some(line) = warning {
+        let _ = writeln!(err, "{line}");
+    }
     let new_dir = crate::lifecycle::sessions_dir(root).join(new);
     if let Err(why) = crate::meta::rewrite(&new_dir, "session", Some(new)) {
         return refuse(
@@ -1412,8 +1444,10 @@ fn republish(
     let manifest = publish_manifest(&new_dir, new);
     let journaled = manifest.is_ok() && journal_rename(&new_dir, old, new, err)?;
     let watchdog_expected = crate::session_launch::watchdog_enabled_for_session(&new_dir);
-    let monitors = crate::session_launch::rebind_monitor_panes(root, server, new, &new_dir, starts)
-        .map(|_| ());
+    let monitors =
+        crate::session_launch::rebind_monitor_panes(root, server, new, &new_dir, &starts)
+            .map(|_| ());
+    drop(closed);
     let chat = restart_chats(root, server, new, &new_dir);
     if let Err(why) = &chat {
         writeln!(

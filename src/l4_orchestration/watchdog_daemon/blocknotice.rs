@@ -127,6 +127,9 @@ impl Cycle<'_> {
         else {
             return;
         };
+        let Ok(_delivery) = self.hold_delivery(&entry.name) else {
+            return;
+        };
         let landed = matches!(
             crate::deliver::deliver_checked(&request, Some(&guard), false, &mut err),
             Ok(Ok(_) | Err(crate::deliver::Failure::Unconfirmed { notice: false, .. }))
@@ -211,6 +214,9 @@ impl Cycle<'_> {
         let mut err = std::io::stderr();
         let leg = (seat.0.slot.as_str(), launch);
         let Ok(Some(guard)) = crate::tracked::admit_leg(&request, leg, &mut err) else {
+            return false;
+        };
+        let Ok(_delivery) = self.hold_delivery(&seat.0.name) else {
             return false;
         };
         let _ = crate::deliver::deliver_composed_checked(&request, Some(&guard), compose, &mut err);

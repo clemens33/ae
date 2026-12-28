@@ -534,6 +534,9 @@ impl Cycle<'_> {
         else {
             return;
         };
+        let Ok(_delivery) = self.hold_delivery(&entry.name) else {
+            return;
+        };
         let landed = matches!(
             crate::deliver::deliver_checked(&request, Some(&guard), false, &mut err),
             Ok(Ok(_) | Err(crate::deliver::Failure::Unconfirmed { notice: false, .. }))

@@ -22,7 +22,8 @@
 //!    ONE isolated read proves the live session's server and session
 //!    incarnation and its stamp, or its positive absence; no tmux session
 //!    holds the new name;
-//! 3. the old session's event lock is taken and held: every seat's latest
+//! 3. a live watchdog drains before the event lock is taken, so a send can
+//!    finish its journal entry. Under that lock, every seat's latest
 //!    declaration is `done` or `waiting-user` (a seat that never declared
 //!    too), or a busy one the owner input waives, and no pending request
 //!    would be stranded;
@@ -311,11 +312,11 @@ struct Live {
     stamp: SessionStamp,
     look: Option<crate::theme::Look>,
     hold: EventsHold,
-    /// The session's watchdog starts, held until it runs under the new name.
-    starts: crate::watchdog_lifecycle::Starts,
+    /// Watchdog starts and delivery admission held across the move.
+    watchdog: super::WatchdogHold,
 }
 
-/// Steps 2 and 3 under both lifecycle locks, all without a write: the free
+/// Steps 2 and 3 under both lifecycle locks, before the rename: the free
 /// new name, the proved old session, then its event lock, the declarations
 /// and the pending requests. `Err` is the whole refusal line.
 fn admit(
@@ -354,20 +355,25 @@ fn admit(
     let look = stamp
         .as_ref()
         .and_then(|_| crate::session_launch::look_of(&server, old));
+    let live = stamp
+        .map(|stamp| {
+            super::hold_watchdog(&old_dir, old, std::time::Duration::ZERO)
+                .map(|watchdog| (stamp, watchdog))
+                .map_err(|refusal| refusal.0)
+        })
+        .transpose()?;
     let hold = crate::store::open(&old_dir)
         .hold_events()
         .map_err(|why| refused(why.to_string()))?;
     guard::seats_idle(&old_dir, old, &hold, approved, RENAME.word)
         .and_then(|()| super::stranding(root, old, &old_dir))
         .map_err(refused)?;
-    let proved = match stamp {
-        // Not waited for: the event lock is held here.
-        Some(stamp) => Proved::Live(Box::new(Live {
+    let proved = match live {
+        Some((stamp, watchdog)) => Proved::Live(Box::new(Live {
             stamp,
             look,
             hold,
-            starts: super::hold_watchdog_starts(&old_dir, old, std::time::Duration::ZERO)
-                .map_err(|refusal| refusal.0)?,
+            watchdog,
         })),
         None => Proved::Stopped(hold),
     };
@@ -392,7 +398,7 @@ fn renamed_live(
         stamp,
         look,
         hold,
-        starts,
+        watchdog,
     } = live;
     let renamed = crate::transport::rename_fenced(server, &stamp, new)
         && crate::transport::observe_session_stamp(server, new).as_ref() == Some(&stamp);
@@ -406,7 +412,7 @@ fn renamed_live(
         return super::refuse(err, &refusal);
     }
     drop(hold);
-    let to = (new, &starts);
+    let to = (new, watchdog);
     super::republish(root, server, old, to, (look.as_ref(), actor), out, err)
 }
 

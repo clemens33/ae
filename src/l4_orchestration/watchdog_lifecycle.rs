@@ -814,6 +814,42 @@ fn stop_decision(
     }
 }
 
+/// Only contention cancels a send. A broken lock path leaves the delivery
+/// unprotected, as on old cores. Stop diagnoses that path independently.
+pub(crate) fn hold_delivery(
+    dir: &Path,
+    session: &str,
+    agent: &str,
+) -> Result<Option<std::fs::File>, ()> {
+    let target = format!("{session}:{agent}");
+    match crate::store::watchdog_delivery(dir, &target) {
+        Ok(held) => Ok(Some(held)),
+        Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => Err(()),
+        Err(why) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "ae: watchdog: delivery to {target} is unprotected ({why})"
+            );
+            Ok(None)
+        }
+    }
+}
+
+/// Hold admission through the pane kill or respawn. Older daemons never take
+/// the delivery lock, so their first upgrade proceeds without a drain.
+pub(crate) fn drain_delivery(
+    dir: &Path,
+    session: &str,
+) -> std::io::Result<(std::fs::File, Option<String>)> {
+    let (closed, pending) = crate::store::drain_watchdog(dir, crate::deliver::WATCHDOG_GRACE)?;
+    let warning = pending.map(|target| {
+        format!(
+            "WARNING: watchdog of {session}: delivery to {target} may have been cut. Inspect the composer before sending again."
+        )
+    });
+    Ok((closed, warning))
+}
+
 /// `watchdog stop` — reap, kill the pane, retract the registration and the bar.
 fn stop(
     root: &Path,
@@ -841,29 +877,49 @@ fn stop(
     // verdict, and the fold assembles the session facts only when no refusal
     // stands anywhere. The daemon is the pane's process: killing the pane
     // kills it.
+    let mut warning = None;
     let (second, main) = if main_running {
         let second = stamped_pane(server, session, AGENT_STAMP);
         let main = match &second {
-            PaneLook::Present(pane) => Some(watchdog_glue::kill_owned_pane(
-                server,
-                pane,
-                session,
-                Some(AGENT_STAMP),
-                err,
-            )?),
+            PaneLook::Present(pane) => {
+                let _closed = match drain_delivery(meta_dir, session) {
+                    Ok((closed, note)) => {
+                        warning = note;
+                        Some(closed)
+                    }
+                    Err(why) => {
+                        warning = Some(format!(
+                            "WARNING: could not drain the watchdog of {session} ({why}). A delivery may have been cut."
+                        ));
+                        None
+                    }
+                };
+                Some(watchdog_glue::kill_owned_pane(
+                    server,
+                    pane,
+                    session,
+                    Some(AGENT_STAMP),
+                    err,
+                )?)
+            }
             PaneLook::Absent | PaneLook::Unanswered => None,
         };
         (Some(second), main)
     } else {
         (None, None)
     };
-    let decision = stop_decision(
+    let mut decision = stop_decision(
         session,
         &legacy,
         main_running,
         second.as_ref(),
         main.as_ref(),
     );
+    if let Some(line) = warning {
+        decision.audit.push_str("; ");
+        decision.audit.push_str(&line);
+        decision.err.push(line);
+    }
     if decision.main_gone {
         if let Presence::Running(pid) = seen {
             let _ = watchdog_glue::clear_pid(meta_dir, pid);

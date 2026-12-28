@@ -4165,6 +4165,11 @@ fn unproven_line(target: &str, pane: &str, unproven: Unproven, budget: Duration)
 /// idle right before the paste, and the watchdog's cycle waits with it.
 const PROOF_CAP: Duration = Duration::from_secs(5);
 
+/// Grace for a watchdog turn: the full payload proof and all submit reads.
+/// A helper can also wait for quiet, a notice or a chip, and tmux has no
+/// deadline. Stop warns about the target if the dispatch outlives this grace.
+pub(crate) const WATCHDOG_GRACE: Duration = PROOF_CAP.saturating_add(SUBMIT_SLEEP);
+
 /// Where a proved delivery reads its own payload back.
 struct Proof<'a> {
     server: &'a ServerId,

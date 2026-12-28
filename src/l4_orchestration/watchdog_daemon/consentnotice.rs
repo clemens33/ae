@@ -172,7 +172,8 @@ impl Cycle<'_> {
             // The send helper books its own refusal; a helper that never ran
             // is booked here.
             let delivered = self.deliver(&entry.name, text, action, text, None, Some(&entry.slot));
-            if delivered.code.is_none() {
+            if delivered.code.is_none() || delivered.stdout.trim() == crate::send::RETRYABLE_MARKER
+            {
                 self.untold(
                     action,
                     (&entry.name, &entry.slot),
@@ -320,6 +321,10 @@ impl Cycle<'_> {
             Ok(Some(guard)) => guard,
             Ok(None) => return untold("it was not admitted", err),
             Err(why) => return untold(&why.to_string(), err),
+        };
+        let Ok(_delivery) = crate::watchdog_lifecycle::hold_delivery(self.meta_dir, session, agent)
+        else {
+            return untold("the watchdog could not start a delivery", err);
         };
         match crate::deliver::deliver_checked(&request, Some(&guard), false, err) {
             Ok(Ok(_)) => {}

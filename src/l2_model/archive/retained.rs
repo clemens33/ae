@@ -93,6 +93,7 @@ fn registration(name: &str) -> bool {
                 || [
                     "workspace.md",
                     crate::store::LAUNCH_ATTEMPT.trim_start_matches('.'),
+                    crate::store::WATCHDOG_TARGET.trim_start_matches('.'),
                 ]
                 .contains(&base))
                 && pid

@@ -3154,12 +3154,18 @@ type Told<'a> = (
 /// helper's to refuse; the outcome is already durable.
 fn tell(argv: &Argv, now: Timestamp, told: Told<'_>, text: &str) {
     said(argv, now, text);
-    fan_out(argv, told, text);
+    fan_out(argv, told, text, NoticeSender::Helper);
+}
+
+#[derive(Clone, Copy)]
+enum NoticeSender {
+    Watchdog,
+    Helper,
 }
 
 /// The lead pair and the spawner, each told `text` through the session's own
 /// send helper ([`tell`] without its chat line).
-fn fan_out(argv: &Argv, told: Told<'_>, text: &str) {
+fn fan_out(argv: &Argv, told: Told<'_>, text: &str, sender: NoticeSender) {
     let (roster, lead_pair, spawner, bytes) = told;
     for recipient in super::recipients(roster, lead_pair, &argv.slot, spawner) {
         // The roster row `recipients` named, found by the rule it found it.
@@ -3167,6 +3173,19 @@ fn fan_out(argv: &Argv, told: Told<'_>, text: &str) {
             .iter()
             .find(|entry| entry.name == recipient)
             .map(|entry| entry.slot.as_str());
+        // The daemon may be stopped between recipients. The send helper
+        // already runs under its parent's guard, and a detached leg is independent.
+        let _delivery = match sender {
+            NoticeSender::Watchdog => {
+                let Ok(held) =
+                    crate::watchdog_lifecycle::hold_delivery(&argv.dir, &argv.session, &recipient)
+                else {
+                    return;
+                };
+                held
+            }
+            NoticeSender::Helper => None,
+        };
         let _ = send_bound(argv, (&recipient, slot), bytes, text, text);
     }
 }
@@ -3227,7 +3246,7 @@ pub(crate) fn tell_stays(
         super::spawner(&events, session, slot, agent),
         bytes.as_slice(),
     );
-    fan_out(&argv, told, &text);
+    fan_out(&argv, told, &text, NoticeSender::Watchdog);
 }
 /// Deliver `text` to `agent` through the session's own send helper, bound to
 /// the incarnation `bytes`, the deciding meta snapshot, holds at `slot`. A row
@@ -3284,7 +3303,14 @@ pub(crate) fn tell_unmapped(
     key: Timestamp,
     now: Timestamp,
 ) {
-    tell_ending(dir, seat, key, now, &super::Ending::Unmapped(profile));
+    tell_ending(
+        dir,
+        seat,
+        key,
+        now,
+        &super::Ending::Unmapped(profile),
+        NoticeSender::Watchdog,
+    );
 }
 
 /// Tell the lead pair and the spawner of a hold the daemon journaled under
@@ -3297,13 +3323,20 @@ pub(crate) fn tell_held(
     summary: &str,
 ) {
     let ending = super::Ending::Held(CauseClass::Other, summary);
-    tell_ending(dir, seat, key, now, &ending);
+    tell_ending(dir, seat, key, now, &ending, NoticeSender::Watchdog);
 }
 
 /// Tell, as an ending is told, that the last round of the seat's limit episode
 /// was refused or failed: no attempt follows, so no leg ever opens to say it.
 pub(crate) fn tell_gave_up(dir: &Path, seat: (&str, &str, &str), key: Timestamp, now: Timestamp) {
-    tell_ending(dir, seat, key, now, &super::Ending::GaveUp);
+    tell_ending(
+        dir,
+        seat,
+        key,
+        now,
+        &super::Ending::GaveUp,
+        NoticeSender::Watchdog,
+    );
 }
 
 fn tell_ending(
@@ -3312,6 +3345,7 @@ fn tell_ending(
     key: Timestamp,
     now: Timestamp,
     ending: &super::Ending<'_>,
+    sender: NoticeSender,
 ) {
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
     let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
@@ -3329,7 +3363,8 @@ fn tell_ending(
         bytes.as_slice(),
     );
     let text = super::notice(session, agent, ending);
-    tell(&argv, now, told, &text);
+    said(&argv, now, &text);
+    fan_out(&argv, told, &text, sender);
 }
 
 /// Journal the attempt, release the seat's lock `held`, THEN start the leg:
@@ -3674,7 +3709,14 @@ pub(crate) fn trigger(
         let code = close(&argv(found.key), &row.name, now, (HELD_ACTION, &why), err)?;
         if tells_hold(false, seat.orchestrator) {
             let ending = super::Ending::Held(CauseClass::ObservedChoice, &why);
-            tell_ending(dir, (own_session, slot, &row.name), found.key, now, &ending);
+            tell_ending(
+                dir,
+                (own_session, slot, &row.name),
+                found.key,
+                now,
+                &ending,
+                NoticeSender::Helper,
+            );
         }
         return Ok(code);
     }

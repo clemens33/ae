@@ -256,6 +256,9 @@ impl Cycle<'_> {
         else {
             return Ok(Receipt::BeforeSubmit);
         };
+        let Ok(_delivery) = self.hold_delivery(&seat.agent) else {
+            return Ok(Receipt::BeforeSubmit);
+        };
         let delivery =
             crate::deliver::deliver_composed_checked(&request, Some(&guard), compose, err)?;
         Ok(Receipt::of(delivery.as_ref()))

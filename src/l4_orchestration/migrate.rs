@@ -1594,15 +1594,20 @@ fn restart_watchdog(
     dir: &Path,
     starts: &crate::watchdog_lifecycle::Starts,
 ) -> String {
+    let mut warning = String::new();
     for action in ["stop", "start"] {
         let tail = [action.to_owned(), name.to_owned()];
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let how = (crate::watchdog_lifecycle::UPGRADE_ACTOR, starts);
         match crate::watchdog_lifecycle::run_held(root, &tail, how, &mut out, &mut err) {
-            Ok(0) => {}
+            Ok(0) => {
+                if action == "stop" && !err.is_empty() {
+                    warning = String::from_utf8_lossy(&err).into_owned();
+                }
+            }
             Ok(_) | Err(_) => {
                 return format!(
-                    "WARNING: the watchdog of {name} did not {action} ({}) — start it by hand with `ae watchdog start {name}`",
+                    "{warning}WARNING: the watchdog of {name} did not {action} ({}) — start it by hand with `ae watchdog start {name}`",
                     String::from_utf8_lossy(&err).trim()
                 );
             }
@@ -1610,11 +1615,11 @@ fn restart_watchdog(
     }
     match crate::watchdog_lifecycle::presence(server, name, dir) {
         crate::watchdog_lifecycle::Presence::Running(pid) => {
-            format!("restarted the watchdog of {name} on the new core (pid {pid})")
+            format!("{warning}restarted the watchdog of {name} on the new core (pid {pid})")
         }
         crate::watchdog_lifecycle::Presence::Stopped
         | crate::watchdog_lifecycle::Presence::Unknown => format!(
-            "WARNING: {name} was left with NO watchdog — the restart reported success and none is running; start it by hand with `ae watchdog start {name}`"
+            "{warning}WARNING: {name} was left with NO watchdog — the restart reported success and none is running; start it by hand with `ae watchdog start {name}`"
         ),
     }
 }
