@@ -9,6 +9,7 @@
 //!   reason in this time. The row names the session, the seat and since when, never the text.
 //!   Both seats of a lead pair count. A spawned worker does not.
 //! * It tells this once for each blockage, and again only after it saw the box free.
+//! * A line of `ae chat` that only waits is no refused delivery. The chat itself says why it waits.
 //! * While a client gave input on that pane within `VIEW_GRACE`, a person is typing: no alert.
 //! * A box that cannot be read gives no alert and no all-clear.
 //! * No key is pressed and nothing is cleared.
@@ -18,11 +19,16 @@
 //! (`--step-channel`), so a test counts cycles and never sleeps to wait for one. The fake client
 //! logs every byte it reads, so that log proves that only the test pressed keys.
 //!
-//! What the ruling leaves open stays open here: each test that wants an alert lets a refusal fall
-//! between two cycles that see the draft.
+//! An alert is counted by its writer and not by its words: each row in which the watchdog tells
+//! the owner something counts. A world starts without such a row, so a premature, a repeated or a
+//! reworded alert is seen.
 //!
-//! RED on `d96423d98`, which never tells the owner about a box: the nine tests that read an alert
-//! with `told_once`. GREEN there, as guards on the change: the four `..._tells_nobody` tests.
+//! What stays open here: each test that wants an alert lets a refusal fall between two cycles that
+//! see the draft. No test can tell the start of a blockage from a later minute, because that needs
+//! a wait of a minute. A unit test of the product gives the times in and pins the start.
+//!
+//! RED on `d96423d98`, which never tells the owner about a box: the ten tests that read an alert
+//! with `told_once`. GREEN there, as guards on the change: the five `..._tells_nobody` tests.
 //! `ae chat` and Telegram (part A) are in `boxalert_chat_spec` and `boxalert_phone_spec`.
 
 #![allow(
@@ -35,6 +41,8 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
+use std::process::{Output, Stdio};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -45,8 +53,7 @@ use ae::harness_state::has_human_draft;
 use ae::time::Timestamp;
 use ae::tool::ToolKind;
 
-use super::cli::{OwnedChild, bounded, tmux_attached_client};
-use super::phase2::run_tmux;
+use super::cli::{OwnedChild, Runner, bounded, tmux_attached_client};
 use super::renametell_routing_spec::{A, CEILING, Rig};
 use super::support::edit_once;
 use super::watchdog_step::Stepper;
@@ -63,6 +70,9 @@ const SECRET: &str = "quokka";
 
 /// The frozen words of the alert.
 const HOLDS: &str = "holds unsent text";
+
+/// What a chat shows while a line of the owner waits for the box of the lead.
+const WAITS: &str = "@lead: queued (0 ahead, waiting: draft)";
 
 /// Why a delivery is refused, as its sender and the journal read it today.
 const OCCUPIED: &str = "composer occupied";
@@ -97,9 +107,19 @@ fn now() -> i64 {
     Timestamp::now().epoch()
 }
 
-/// A session whose one seat has the box under test.
+/// What `command` did. A command that hangs is ended after `CEILING`.
+fn finished(command: &mut Runner) -> Output {
+    let child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("SETUP: a command of ae");
+    bounded(child, CEILING).expect("SETUP: a command of ae that ends")
+}
+
+/// A session, seen from the one seat whose box is under test.
 struct World {
-    rig: Rig,
+    rig: Rc<Rig>,
     seat: &'static str,
     /// The pane with the box, and the pane that the deliveries come from.
     pane: String,
@@ -124,7 +144,7 @@ impl World {
         let [pane, sender] = rig.create(SESSION, A);
         let receipt = rig.receipt(A, LEAD);
         Self {
-            rig,
+            rig: Rc::new(rig),
             seat: LEAD,
             pane,
             sender,
@@ -133,18 +153,21 @@ impl World {
         }
     }
 
-    /// The box of the colead, the second seat of the session.
-    fn of_the_colead(tag: &str) -> Self {
-        let mut world = Self::new(tag);
-        world.receipt = world.rig.receipt(A, COLEAD);
-        std::mem::swap(&mut world.pane, &mut world.sender);
-        world.seat = COLEAD;
-        world
+    /// The same session with the box of the colead under test. The lead sends to it.
+    fn colead(&self) -> Self {
+        Self {
+            rig: Rc::clone(&self.rig),
+            seat: COLEAD,
+            pane: self.sender.clone(),
+            sender: self.pane.clone(),
+            receipt: self.rig.receipt(A, COLEAD),
+            typed: RefCell::default(),
+        }
     }
 
     /// The box of a spawned worker: the second seat of the session becomes one.
     fn of_a_worker(tag: &str) -> Self {
-        let mut world = Self::of_the_colead(tag);
+        let mut world = Self::new(tag).colead();
         world.seat = KID;
         world.edit_meta(|meta| meta.replace("worker.0", "spawned.0").replace(COLEAD, KID));
         for (name, value) in [("@ae_slot", "spawned.0"), ("@ae_agent", KID)] {
@@ -180,13 +203,13 @@ impl World {
         }
     }
 
-    fn screen(&self) -> String {
-        self.rig.tmux(&["capture-pane", "-p", "-t", &self.pane])
+    fn screen(&self, pane: &str) -> String {
+        self.rig.tmux(&["capture-pane", "-p", "-t", pane])
     }
 
     /// The text in the box, or `None` while the screen shows no box.
     fn shown(&self) -> Option<String> {
-        self.screen()
+        self.screen(&self.pane)
             .lines()
             .find_map(|row| row.strip_prefix('❯'))
             .map(|text| text.trim().to_owned())
@@ -205,7 +228,7 @@ impl World {
         self.until("SETUP: the draft is in the box", || {
             self.shown().as_deref() == Some(text)
         });
-        let screen = self.screen();
+        let screen = self.screen(&self.pane);
         assert!(
             has_human_draft(&screen, ToolKind::Claude),
             "SETUP: the watchdog's present read sees a draft: {screen}"
@@ -249,13 +272,12 @@ impl World {
     fn refuses_a_message(&self, why: &str) {
         let before = self.refusals(why);
         let at = format!("@{SESSION}");
-        let out = self
-            .rig
-            .command(Some(&self.sender))
-            .env("AE_SEND_DEFER_SEC", "1")
-            .args([at.as_str(), "send", self.seat, "please look at the build"])
-            .output()
-            .expect("SETUP: the send helper");
+        let out = finished(
+            self.rig
+                .command(Some(&self.sender))
+                .env("AE_SEND_DEFER_SEC", "1")
+                .args([at.as_str(), "send", self.seat, "please look at the build"]),
+        );
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             out.status.code() == Some(1) && err.contains(why),
@@ -265,13 +287,34 @@ impl World {
         assert!(!err.contains(SECRET), "the sender reads the draft: {err}");
     }
 
-    /// Each row in which the watchdog tells the owner about unsent text.
+    /// The owner opens `ae chat` in the session. Returns its pane.
+    fn opens_a_chat(&self) -> String {
+        let main = ["set-option", "-t", SESSION, "@ae_main_pane", &self.pane];
+        self.rig.tmux(&main);
+        let out = finished(self.rig.command(Some(&self.pane)).arg("_console"));
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "SETUP: the chat opens: {err}");
+        let stamps = "#{@ae_console}|#{pane_id}";
+        let panes = ["list-panes", "-s", "-t", SESSION, "-F", stamps];
+        let chat = self
+            .rig
+            .tmux(&panes)
+            .lines()
+            .find_map(|row| row.strip_prefix(A)?.strip_prefix('|').map(str::to_owned))
+            .expect("SETUP: the pane of the chat");
+        self.until("SETUP: the chat is ready", || {
+            self.screen(&chat).contains("to lead>")
+        });
+        chat
+    }
+
+    /// Each row in which the watchdog tells the owner something, whatever its words. The journal of
+    /// a new world has none.
     fn told(&self) -> Vec<String> {
         self.events()
             .into_iter()
             .filter(|row| row.actor == "watchdog" && row.action == "chat" && row.target.is_none())
-            .filter_map(|row| row.summary)
-            .filter(|text| text.contains(HOLDS))
+            .map(|row| row.summary.unwrap_or_default())
             .collect()
     }
 
@@ -281,13 +324,20 @@ impl World {
         assert!(told.is_empty(), "nobody is told: {told:?}");
     }
 
-    /// The one alert so far. It names the session, the seat and since when: a time of day in UTC
-    /// from `from` until now.
+    /// The one alert so far, which is about this box.
     #[track_caller]
     fn told_once(&self, from: i64) -> String {
         let told = self.told();
         assert_eq!(told.len(), 1, "one alert: {told:?}\n{}", self.journal());
-        let text = told[0].clone();
+        self.is_named_in(&told[0], from);
+        told[0].clone()
+    }
+
+    /// The alert `text` names the session, the seat and since when: a time of day in UTC from
+    /// `from` until now.
+    #[track_caller]
+    fn is_named_in(&self, text: &str, from: i64) {
+        assert!(text.contains(HOLDS), "it says why: {text}");
         for name in [SESSION, self.seat] {
             let mut words = text.split(|at: char| !at.is_alphanumeric());
             assert!(words.any(|word| word == name), "it names {name}: {text}");
@@ -298,16 +348,22 @@ impl World {
             minutes.any(|at| since.contains(&format!("{:02}:{:02}", at / 60 % 24, at % 60))),
             "it says since when, in UTC: {text}"
         );
-        text
     }
 
     /// Only the test pressed keys, nothing was submitted, and the box holds `text`.
     #[track_caller]
     fn is_untouched(&self, text: &str) {
-        let keys = fs::read_to_string(self.receipt.with_extension("keys")).expect("the key log");
-        assert_eq!(keys, *self.typed.borrow(), "only the test pressed keys");
+        // The client reads its keys in order, so this one proves that it read all before it.
+        self.presses(&["C-l"], "\u{c}");
+        let log = self.receipt.with_extension("keys");
+        let keys = || fs::read_to_string(&log).unwrap_or_default();
+        let typed = self.typed.borrow();
+        self.until("the box read its keys", || keys().len() >= typed.len());
+        assert_eq!(keys(), *typed, "only the test pressed keys");
         assert!(!self.receipt.exists(), "nothing was submitted");
-        assert_eq!(self.shown().as_deref(), Some(text), "the box is unchanged");
+        self.until("the box is unchanged", || {
+            self.shown().as_deref() == Some(text)
+        });
         self.keeps_the_draft_secret();
     }
 
@@ -330,9 +386,8 @@ impl World {
 /// The real watchdog of the session. It runs one cycle for each signal of the test.
 struct Watch<'a> {
     world: &'a World,
-    channel: String,
     child: Option<OwnedChild>,
-    steps: Stepper,
+    stepper: Option<Stepper>,
 }
 
 impl<'a> Watch<'a> {
@@ -361,16 +416,19 @@ impl<'a> Watch<'a> {
             .expect("SETUP: the real watchdog");
         let mut watch = Self {
             world,
-            channel: channel.to_owned(),
             child: Some(child),
-            steps: Stepper::new(&world.rig.socket, channel),
+            stepper: Some(Stepper::new(&world.rig.socket, channel)),
         };
-        watch.steps.ready();
+        watch.stepper().ready();
         watch
     }
 
+    fn stepper(&mut self) -> &mut Stepper {
+        self.stepper.as_mut().expect("a watchdog that runs")
+    }
+
     fn cycles(&mut self, count: u64) {
-        self.steps.steps(count);
+        self.stepper().steps(count);
     }
 
     /// It is gone, and the session is as it was.
@@ -380,8 +438,8 @@ impl<'a> Watch<'a> {
 }
 
 impl Drop for Watch<'_> {
-    /// A watchdog ends at the first cycle that finds no meta. Its waiter must be released before
-    /// the tmux server goes, also after a failed assertion, so nothing here may panic.
+    /// A watchdog ends at the first cycle that finds no meta. The stepper signals that cycle when
+    /// it goes. This runs after a failed assertion too, so nothing here may panic.
     fn drop(&mut self) {
         let Some(child) = self.child.take() else {
             return;
@@ -389,9 +447,7 @@ impl Drop for Watch<'_> {
         let meta = self.world.rig.dir(SESSION).join("meta");
         let saved = fs::read(&meta);
         let _ = fs::remove_file(&meta);
-        let socket = self.world.rig.socket.display().to_string();
-        let signal = ["-S", &socket, "wait-for", "-S", &self.channel].map(str::to_owned);
-        let _ = run_tmux(&signal, &self.world.rig.scratch);
+        drop(self.stepper.take());
         let _ = bounded(child, CEILING);
         if let Ok(saved) = saved {
             let _ = fs::write(&meta, saved);
@@ -399,15 +455,17 @@ impl Drop for Watch<'_> {
     }
 }
 
-/// A person at the terminal. Attaching counts as input of a client, so a new client each half
-/// second keeps that input young, and no key reaches the pane.
-struct Person {
+/// A person who types at the terminal. Attaching counts as input of a client on the pane that it
+/// shows, so a new client each half second keeps that input young, and no key reaches the pane.
+struct Person<'a> {
+    world: &'a World,
     left: Arc<AtomicBool>,
     clients: Option<JoinHandle<()>>,
 }
 
-impl Person {
-    fn sits_down(world: &World) -> Self {
+impl<'a> Person<'a> {
+    /// The person types at the pane with the box.
+    fn sits_down(world: &'a World) -> Self {
         // A client must not change the size of the window, or the box is drawn again.
         let keep = ["set-window-option", "-t", SESSION, "window-size", "manual"];
         world.rig.tmux(&keep);
@@ -425,30 +483,36 @@ impl Person {
             }
         });
         let person = Self {
+            world,
             left,
             clients: Some(clients),
         };
-        world.until("SETUP: a client looks at the pane", || {
-            world
-                .rig
-                .tmux(&["list-clients", "-F", "#{pane_id}"])
-                .lines()
-                .any(|pane| pane == world.pane)
-        });
+        person.looks_at(&world.pane);
         person
     }
 
-    /// The person is gone, and their last input is older than `VIEW_GRACE`.
-    fn leaves(self, world: &World) {
-        drop(self);
-        let last = now();
-        world.until("SETUP: the last input is old", || {
-            now() - last >= VIEW_GRACE
+    /// The person goes on typing, now at the pane of the teammate. Their last input at the box is
+    /// older than `VIEW_GRACE`.
+    fn turns_to_the_teammate(&self) {
+        let pane = &self.world.sender;
+        self.world.rig.tmux(&["select-pane", "-t", pane]);
+        self.looks_at(pane);
+        let turned = now();
+        self.world.until("SETUP: the input at the box is old", || {
+            now() - turned > VIEW_GRACE
+        });
+    }
+
+    fn looks_at(&self, pane: &str) {
+        self.world.until("SETUP: the person looks at a pane", || {
+            let seen = ["list-clients", "-F", "#{pane_id}"];
+            let seen = self.world.rig.tmux(&seen);
+            !seen.is_empty() && seen.lines().all(|at| at == pane)
         });
     }
 }
 
-impl Drop for Person {
+impl Drop for Person<'_> {
     fn drop(&mut self) {
         self.left.store(true, Ordering::Release);
         if let Some(clients) = self.clients.take() {
@@ -513,7 +577,9 @@ fn a_free_box_ends_the_blockage_and_a_new_one_is_told_again() {
     assert_eq!(world.told(), [first], "the new draft held up nothing yet");
     world.refuses_a_message(OCCUPIED);
     watch.cycles(1);
-    assert_eq!(world.told().len(), 2, "a new blockage: {:?}", world.told());
+    let told = world.told();
+    assert_eq!(told.len(), 2, "a new blockage: {told:?}");
+    world.is_named_in(&told[1], freed);
     watch.cycles(2);
     assert_eq!(world.told().len(), 2, "told once: {:?}", world.told());
     watch.stop();
@@ -560,9 +626,10 @@ fn a_new_watchdog_does_not_repeat_the_alert() {
     world.is_untouched(DRAFT);
 }
 
-/// Kills: a restart between the two cycles that loses the alert or doubles it.
+/// Kills: what an earlier watchdog saw of a blockage and never told, when it silences or doubles
+/// the alert of the next one. No test asks the next one to remember that cycle or that refusal.
 #[test]
-fn a_restart_between_the_two_cycles_still_tells_once() {
+fn after_a_restart_an_untold_blockage_is_told_once() {
     let world = World::new("box-between");
     let from = now();
     world.types(DRAFT);
@@ -580,7 +647,8 @@ fn a_restart_between_the_two_cycles_still_tells_once() {
     world.is_untouched(DRAFT);
 }
 
-/// Kills: an alert under the hands of the person who types, and a silence that outlasts them.
+/// Kills: an alert under the hands of the person who types, and a silence for as long as a client
+/// is attached or types at another pane.
 #[test]
 fn a_person_who_types_is_left_alone_and_the_alert_follows() {
     let world = World::new("box-person");
@@ -592,7 +660,7 @@ fn a_person_who_types_is_left_alone_and_the_alert_follows() {
     watch.cycles(3);
     world.told_nobody();
 
-    person.leaves(&world);
+    person.turns_to_the_teammate();
     watch.cycles(1);
     world.refuses_a_message(OCCUPIED);
     watch.cycles(1);
@@ -621,7 +689,7 @@ fn the_box_of_an_orchestrator_is_told_too() {
 /// Kills: a check that knows only the main seat of a session.
 #[test]
 fn the_box_of_the_colead_is_told_too() {
-    let world = World::of_the_colead("box-colead");
+    let world = World::new("box-colead").colead();
     let from = now();
     world.types(DRAFT);
     let mut watch = Watch::start(&world, "box-colead");
@@ -632,6 +700,28 @@ fn the_box_of_the_colead_is_told_too() {
     assert_eq!(world.told(), [alert], "one alert for one blockage");
     watch.stop();
     world.is_untouched(DRAFT);
+}
+
+/// Kills: a refusal of one seat that counts for the box of the other.
+#[test]
+fn a_refusal_counts_only_for_the_seat_that_was_refused() {
+    let lead = World::new("box-both");
+    let colead = lead.colead();
+    let from = now();
+    lead.types(DRAFT);
+    colead.types(SECOND);
+    let mut watch = Watch::start(&lead, "box-both");
+    lead.refuses_a_message(OCCUPIED);
+    watch.cycles(3);
+    lead.told_once(from);
+    colead.refuses_a_message(OCCUPIED);
+    watch.cycles(1);
+    let told = lead.told();
+    assert_eq!(told.len(), 2, "one alert for each box: {told:?}");
+    colead.is_named_in(&told[1], from);
+    watch.stop();
+    lead.is_untouched(DRAFT);
+    colead.is_untouched(SECOND);
 }
 
 /// Kills: an alert at first sight, and one for a box that is free again.
@@ -658,6 +748,25 @@ fn a_draft_that_held_up_no_delivery_tells_nobody() {
     let mut watch = Watch::start(&world, "box-quiet");
     watch.cycles(4);
     world.told_nobody();
+    watch.stop();
+    world.is_untouched(DRAFT);
+}
+
+/// Kills: a line of the owner that only waits, counted as a refused delivery.
+#[test]
+fn a_chat_line_that_waits_for_the_box_tells_nobody() {
+    let world = World::new("box-chat");
+    world.types(DRAFT);
+    let chat = world.opens_a_chat();
+    let line = ["send-keys", "-t", &chat, "-l", "please look at the build"];
+    world.rig.tmux(&line);
+    world.rig.tmux(&["send-keys", "-t", &chat, "Enter"]);
+    let waits = || world.screen(&chat).contains(WAITS);
+    world.until("SETUP: the line waits for the box", waits);
+    let mut watch = Watch::start(&world, "box-chat");
+    watch.cycles(3);
+    world.told_nobody();
+    assert!(waits(), "SETUP: the line waited all the time");
     watch.stop();
     world.is_untouched(DRAFT);
 }

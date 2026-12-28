@@ -6,7 +6,8 @@
 //! `composer_spec` and stay as they are.
 //!
 //! The rig is the real `ae chat` in a private tmux server, before a fake client that draws a real
-//! input box. `ae app` shows the same rows, and no test here reads them there.
+//! input box. `ae app` shows the same rows, and no test here reads them there. No watchdog runs
+//! here. That a waiting line raises no alert of the watchdog is in `boxalert_spec`.
 //!
 //! RED on `d96423d98`: `a_line_that_waits_for_a_leftover_draft_says_so_at_once`, because the row
 //! ends after "waiting: draft)". GREEN there, as a guard on the change:
@@ -61,12 +62,12 @@ fn a_line_that_waits_for_a_leftover_draft_says_so_at_once() {
     let journal = rig.tool.events();
     assert!(!journal.contains(SECRET), "the journal has it: {journal}");
     assert!(!journal.contains(r#""action":"ask""#), "sent: {journal}");
+    // The client reads its keys in order, so this one proves that it read all before it.
+    rig.tmux(&["send-keys", "-t", &rig.tool.pane, "-l", "!"]);
+    seat_shows(&rig, &format!("{DRAFT}!"));
     assert_eq!(rig.tool.enter_count(), 0, "no Enter reached the box");
     let box_now = seat(&rig);
-    assert!(
-        box_now.contains(DRAFT) && !box_now.contains(LINE),
-        "the box is unchanged: {box_now}"
-    );
+    assert!(!box_now.contains(LINE), "the box is unchanged: {box_now}");
 }
 
 /// Kills: a row that blames unsent text for every wait. This box cannot be read at all.

@@ -6,8 +6,11 @@
 //! holds unsent text" and what helps.
 //!
 //! The real poll and the real submitter run against the loopback transport. Only the delivery into
-//! the pane is injected, with the refusal a real one ends with. That refusal carries no word of the
-//! draft, so no test here can leak it. `boxalert_spec` and `boxalert_chat_spec` watch for that.
+//! the pane is injected, with the refusal a real one ends with: its class and the line it prints.
+//! The class decides. The line varies here on its own, so no test passes on its words alone.
+//!
+//! No refusal carries a word of the draft, so no test here can leak it. `boxalert_spec` and
+//! `boxalert_chat_spec` watch for that.
 //!
 //! RED on `d96423d98`: `a_held_message_says_so_at_once_and_once` (the phone hears nothing) and
 //! `a_message_that_is_given_up_says_why` (it hears "composer occupied"). GREEN there, as a guard on
@@ -32,10 +35,31 @@ const WORDS: &str = "phone message";
 const REASON: &str = "its input box holds unsent text";
 const HELP: &str = "send or clear";
 
-const OCCUPIED: &str =
-    "ae: ask to lead ABANDONED — composer occupied; nothing was pasted. Re-send.\n";
-const UNREADABLE: &str =
-    "ae: ask to lead ABANDONED — composer unreadable; nothing was pasted. Re-send.\n";
+/// Why a delivery was refused: the class, and the line that the delivery prints.
+type Cause = (DeferHeld, String);
+
+/// The line of a refused delivery, as the real one words it. `seen` is the evidence in it.
+fn line(seen: &str) -> String {
+    format!(
+        "ae: ask to {SEAT} ABANDONED — target stayed busy ({seen}); not clear within 30s \
+         (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
+    )
+}
+
+/// The refusals that unsent text causes. A person who looks at the pane changes nothing about the
+/// text in the box, and neither does a line that is missing.
+fn blocked() -> [Cause; 3] {
+    let viewed = "composer occupied: 41 content cells on 2 rows and human input or attention on \
+                  the pane: client active 2s ago";
+    [
+        (
+            DeferHeld::ComposerOccupied,
+            line("composer occupied: 18 content cells on 1 row"),
+        ),
+        (DeferHeld::OccupiedAndViewed, line(viewed)),
+        (DeferHeld::ComposerOccupied, String::new()),
+    ]
+}
 
 struct World {
     state: PathBuf,
@@ -89,12 +113,12 @@ impl World {
         Inbox::new(&self.state, knobs)
     }
 
-    /// Message `id` arrives, and its delivery is refused with `held` and prints `said`.
+    /// Message `id` arrives, and its delivery is refused for a [`Cause`].
     fn refuses(
         &self,
         (inbox, phone): (&mut Inbox, &Phone),
         (id, now): (i64, i64),
-        (held, said): (DeferHeld, &str),
+        (held, said): &Cause,
     ) -> Cycle {
         tracked::clear_test_hooks();
         let seen = IdentityTriple {
@@ -112,7 +136,7 @@ impl World {
             session: SESSION.to_owned(),
         };
         tracked::set_test_resolve(resolved, crate::inventory::ServerId::Ambient);
-        tracked::set_test_delivery(Err(Failure::Abandoned { held }));
+        tracked::set_test_delivery(Err(Failure::Abandoned { held: *held }));
         tracked::set_test_delivery_said(said);
         let cycle = self.poll(inbox, phone, (id, now), &self.submit);
         tracked::clear_test_hooks();
@@ -173,13 +197,12 @@ fn names_the_seat(text: &str) -> bool {
 /// message refused, and one that says "queued" about a message that never goes out.
 #[test]
 fn a_held_message_says_so_at_once_and_once() {
-    // A person who looks at the pane changes nothing about the text in the box.
-    let holds = [DeferHeld::ComposerOccupied, DeferHeld::OccupiedAndViewed];
-    for (tag, held) in ["box-phone", "box-phone-viewed"].into_iter().zip(holds) {
-        let world = World::new(tag);
+    let causes = blocked();
+    for (at, cause) in causes.iter().enumerate() {
+        let world = World::new(&format!("box-phone-{at}"));
         let mut inbox = world.inbox(20);
         let phone = Phone::default();
-        let _ = world.refuses((&mut inbox, &phone), (5, NOW), (held, OCCUPIED));
+        let _ = world.refuses((&mut inbox, &phone), (5, NOW), cause);
         assert!(world.offset() < 5, "SETUP: the message is still owed");
         let said = heard(&phone);
         assert_eq!(said.len(), 1, "one note at once: {said:?}");
@@ -191,8 +214,9 @@ fn a_held_message_says_so_at_once_and_once() {
             assert!(!said[0].contains(wrong), "it is queued: {said:?}");
         }
 
-        let again = (DeferHeld::ComposerOccupied, OCCUPIED);
-        let _ = world.refuses((&mut inbox, &phone), (5, NOW + 5), again);
+        // The box still holds the text, and the refusal words it in another way.
+        let next = &causes[(at + 1) % causes.len()];
+        let _ = world.refuses((&mut inbox, &phone), (5, NOW + 5), next);
         assert_eq!(heard(&phone), said, "a retry says nothing new");
 
         let sent = world.poll(&mut inbox, &phone, (5, NOW + 10), &Free);
@@ -200,45 +224,68 @@ fn a_held_message_says_so_at_once_and_once() {
     }
 }
 
-/// Kills: a give-up that hides the reason, and one that still calls the message queued.
+/// Kills: a give-up that hides the reason, one that stays silent because the phone already heard
+/// that the message waits, and one that still calls the message queued.
 #[test]
 fn a_message_that_is_given_up_says_why() {
-    let world = World::new("box-phone-lost");
-    let mut inbox = world.inbox(1);
-    let phone = Phone::default();
-    let held = (DeferHeld::ComposerOccupied, OCCUPIED);
-    let cycle = world.refuses((&mut inbox, &phone), (5, NOW), held);
-    assert_eq!(cycle.undelivered, 1, "SETUP: given up: {cycle:?}");
-    let said = heard(&phone);
-    let why: Vec<_> = said.iter().filter(|text| text.contains(REASON)).collect();
-    assert_eq!(why.len(), 1, "the reason once: {said:?}");
-    assert!(why[0].contains(HELP), "what helps: {said:?}");
-    assert!(names_the_seat(why[0]), "{said:?}");
-    let lost = ["not delivered", "Could not deliver"];
-    assert!(lost.iter().any(|at| why[0].contains(at)), "{said:?}");
-    assert!(
-        said.iter().all(|text| !text.contains("queued")),
-        "nothing waits any more: {said:?}"
-    );
-    assert!(said.iter().any(|text| text.contains(WORDS)), "{said:?}");
+    let [cause, ..] = blocked();
+    for attempts in [1, 2] {
+        let world = World::new(&format!("box-phone-lost-{attempts}"));
+        let mut inbox = world.inbox(attempts);
+        let phone = Phone::default();
+        if attempts > 1 {
+            // This refusal leaves the message queued, and the phone hears that.
+            let _ = world.refuses((&mut inbox, &phone), (5, NOW), &cause);
+        }
+        let before = heard(&phone).len();
+        let cycle = world.refuses((&mut inbox, &phone), (5, NOW + 5), &cause);
+        assert_eq!(cycle.undelivered, 1, "SETUP: given up: {cycle:?}");
+        let said = heard(&phone).split_off(before);
+        let why: Vec<_> = said.iter().filter(|text| text.contains(REASON)).collect();
+        assert_eq!(why.len(), 1, "the reason once, at the end: {said:?}");
+        assert!(why[0].contains(HELP), "what helps: {said:?}");
+        assert!(names_the_seat(why[0]), "{said:?}");
+        let lost = ["not delivered", "Could not deliver"];
+        assert!(lost.iter().any(|at| why[0].contains(*at)), "{said:?}");
+        for text in &said {
+            // The line of the refusal may stand in it, and that line says "ae queued nothing".
+            let claim = text.replace("ae queued nothing", "");
+            assert!(!claim.contains("queued"), "nothing waits: {said:?}");
+        }
+        assert!(said.iter().any(|text| text.contains(WORDS)), "{said:?}");
+    }
 }
 
-/// Kills: a note that blames unsent text for every refusal.
+/// Kills: a note that blames unsent text for every refusal, and one that takes the reason from the
+/// words of the line.
 #[test]
 fn a_message_held_for_another_reason_does_not_blame_the_box() {
-    let world = World::new("box-phone-other");
-    let mut inbox = world.inbox(2);
-    let phone = Phone::default();
-    let mut undelivered = 0;
-    for at in [NOW, NOW + 5] {
-        let held = (DeferHeld::ComposerUnreadable, UNREADABLE);
-        let cycle = world.refuses((&mut inbox, &phone), (5, at), held);
-        undelivered += cycle.undelivered;
+    let others = [
+        (
+            DeferHeld::ComposerUnreadable,
+            line("composer unreadable: no live prompt row"),
+        ),
+        (
+            DeferHeld::Viewed,
+            line("human input or attention on the pane: client active 1s ago"),
+        ),
+        // Nobody could read this box, whatever the line says.
+        (
+            DeferHeld::ComposerUnreadable,
+            line("composer occupied: 18 content cells on 1 row"),
+        ),
+    ];
+    for (at, cause) in others.iter().enumerate() {
+        let world = World::new(&format!("box-phone-other-{at}"));
+        let mut inbox = world.inbox(2);
+        let phone = Phone::default();
+        let _ = world.refuses((&mut inbox, &phone), (5, NOW), cause);
+        let cycle = world.refuses((&mut inbox, &phone), (5, NOW + 5), cause);
+        assert_eq!(cycle.undelivered, 1, "SETUP: held, then given up");
+        let said = heard(&phone);
+        assert!(
+            said.iter().all(|text| !text.contains("unsent text")),
+            "{said:?}"
+        );
     }
-    assert_eq!(undelivered, 1, "SETUP: held, then given up");
-    let said = heard(&phone);
-    assert!(
-        said.iter().all(|text| !text.contains("unsent text")),
-        "{said:?}"
-    );
 }
