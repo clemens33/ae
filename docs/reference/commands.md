@@ -2984,6 +2984,10 @@ which may go. One repository per run: worktrees under `~/.ae/worktrees` belong t
 origin repositories, so run it from each origin. The command reads git and the durable
 session records and works without a tmux server. `--residue` also reads filesystem metadata.
 
+ae checks up to six linked trees at once, limited by available parallelism.
+The listing follows Git's order. Removal proceeds one tree at a time, with a fresh
+check before each removal.
+
 Use `--residue` once, before or after `--idle <days>`. It conflicts with `--remove`.
 For each tree that only ignored data keeps, ae runs the full proof, including tracked
 file hashes. If the proof confirms that verdict, ae shows the three largest ignored

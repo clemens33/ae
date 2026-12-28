@@ -514,7 +514,31 @@ fn spawn<A: AsRef<std::ffi::OsStr>>(
     // THE BODY GOES IN ON STDIN, NOT IN ARGV.
     command.stdin(std::process::Stdio::piped());
     command.stdout(std::process::Stdio::piped());
-    let mut child = command.spawn().ok()?;
+    if program == "git" {
+        command.stderr(std::process::Stdio::piped());
+    }
+    feed_child(command.spawn().ok()?, program == "git", bytes)
+}
+
+fn feed_child(
+    mut child: std::process::Child,
+    git: bool,
+    bytes: &[u8],
+) -> Option<std::process::Output> {
+    if git {
+        // A path list and its answers can each fill a pipe. Drain both
+        // outputs while feeding git, and reap it even on a broken pipe.
+        return std::thread::scope(|scope| {
+            let sink = child.stdin.take();
+            let writer = std::thread::Builder::new().spawn_scoped(scope, move || {
+                let mut pipe = sink?;
+                std::io::Write::write_all(&mut pipe, bytes).ok()
+            });
+            let output = child.wait_with_output().ok();
+            writer.ok()?.join().ok()??;
+            output
+        });
+    }
     if let Some(mut sink) = child.stdin.take() {
         let _wrote = std::io::Write::write_all(&mut sink, bytes);
     }
@@ -937,7 +961,7 @@ pub(crate) fn run_git(argv: &crate::git::GitArgv) -> (bool, String) {
         argv.as_os_args(),
         argv.envs(),
         Streams::Captured,
-        None,
+        argv.feed(),
     ) {
         Some(output) => {
             let ok = output.status.success();

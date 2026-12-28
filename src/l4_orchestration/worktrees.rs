@@ -698,10 +698,37 @@ impl Context {
         })
     }
 
+    /// Only the listing shares work. Each judge takes the next tree as it
+    /// finishes, but writes to that tree's slot in porcelain order.
     fn rows(&self) -> Vec<Row> {
-        self.linked
+        use std::sync::OnceLock;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let width = std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .min(6)
+            .min(self.linked.len());
+        let slots: Vec<_> = self
+            .linked
             .iter()
-            .map(|entry| self.classify(entry))
+            .map(|entry| (entry, OnceLock::new()))
+            .collect();
+        let next = AtomicUsize::new(0);
+        let judge = || {
+            while let Some((entry, slot)) = slots.get(next.fetch_add(1, Ordering::Relaxed)) {
+                slot.get_or_init(|| self.classify(entry));
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..width {
+                // If the host refuses a thread, the caller drains the queue.
+                let _ = std::thread::Builder::new().spawn_scoped(scope, judge);
+            }
+            judge();
+        });
+        slots
+            .into_iter()
+            .map(|(entry, slot)| slot.into_inner().unwrap_or_else(|| self.classify(entry)))
             .collect()
     }
 

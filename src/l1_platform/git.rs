@@ -19,7 +19,9 @@
 //!   and the base/tip shas are their own elements. A hostile `work_dir` or a sha
 //!   with metacharacters is data to `git`, never a command line. The path is
 //!   taken as RAW bytes from the meta value (not a lossy `String`), so a valid
-//!   non-UTF-8 work dir survives to `git` intact.
+//!   non-UTF-8 work dir survives to `git` intact. Only `hash-object --stdin-paths`
+//!   takes paths on stdin. Names with LF, a final CR or a leading double quote
+//!   stay in argv because Git can interpret those lines as different paths.
 //! * **The interpreters are strict, and git answers the filesystem.** A HEAD is
 //!   a value only if it is exactly 40 lowercase hex; a count only if it is all
 //!   ASCII digits — anything else (a bare repo's `HEAD`, an unborn branch's
@@ -128,6 +130,8 @@ enum Query<'a> {
     IndexEntries,
     /// `hash-object --no-filters -- <paths>` — hashes of actual workdir bytes.
     HashPaths { paths: &'a [&'a str] },
+    /// `hash-object --no-filters --stdin-paths` — one literal path per line.
+    HashLines { entries: &'a [(&'a str, &'a str)] },
     /// `remote get-url origin` — whether a push target exists at all.
     RemoteGetUrl,
     /// `fetch origin --quiet` — the silent refresh before the
@@ -153,6 +157,7 @@ enum Query<'a> {
 /// A git argv minted ONLY by this module's [`argv`] builder.
 pub(crate) struct GitArgv {
     args: Vec<OsString>,
+    feed: Option<Vec<u8>>,
     report_failure: bool,
     envs: &'static [(&'static str, &'static str)],
 }
@@ -161,6 +166,11 @@ impl GitArgv {
     /// The OS-native argv for the transport door to spawn.
     pub(crate) fn as_os_args(&self) -> &[OsString] {
         &self.args
+    }
+
+    /// Only the line-based hash query has a body.
+    pub(crate) fn feed(&self) -> Option<&[u8]> {
+        self.feed.as_deref()
     }
 
     /// Only a failed checkout may expose repository diagnostics.
@@ -196,6 +206,7 @@ impl GitArgv {
 )]
 fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
     let mut args = vec![OsString::from("-C"), wdir.to_owned()];
+    let mut feed = None;
     match *query {
         Query::IsWorkTree => {
             args.push("rev-parse".into());
@@ -415,6 +426,15 @@ fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
             args.extend(["hash-object", "--no-filters", "--"].map(OsString::from));
             args.extend(paths.iter().map(OsString::from));
         }
+        Query::HashLines { entries } => {
+            args.extend(["hash-object", "--no-filters", "--stdin-paths"].map(OsString::from));
+            let mut lines = Vec::new();
+            for (_, name) in entries {
+                lines.extend_from_slice(name.as_bytes());
+                lines.push(b'\n');
+            }
+            feed = Some(lines);
+        }
         Query::RemoteGetUrl => {
             args.push("remote".into());
             args.push("get-url".into());
@@ -469,6 +489,7 @@ fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
     };
     GitArgv {
         args,
+        feed,
         envs,
         report_failure: matches!(query, Query::AddBranch(..)),
     }
@@ -939,9 +960,33 @@ fn index_rows(ok: bool, index: &str) -> Result<Vec<(&str, &str)>, IndexDefect> {
     index.split_terminator('\0').map(index_row).collect()
 }
 
-/// Hash every tracked path's workdir bytes with no filters, in chunks of 128,
-/// and compare each with its index hash.
+/// Only a complete match proves equality. On any other answer replay the
+/// original groups in index order: changed bytes in an early group take
+/// precedence over an unreadable file in a later one, including for retire.
 fn tracked_bytes(path: &OsStr, entries: &[(&str, &str)]) -> TrackedBytes {
+    // Git splits at LF, strips a final CR and unquotes a leading double
+    // quote. Backslashes in an unquoted line are literal.
+    let (ordinary, special): (Vec<_>, Vec<_>) = entries.iter().copied().partition(|&(_, name)| {
+        !name.contains('\n') && !name.ends_with('\r') && !name.starts_with('"')
+    });
+    if ordinary.is_empty() {
+        return grouped_bytes(path, entries);
+    }
+    let (ok, hashes) = ask(path, &Query::HashLines { entries: &ordinary });
+    if ok
+        && hashes.ends_with('\n')
+        && hashes
+            .split_terminator('\n')
+            .eq(ordinary.iter().map(|(hash, _)| *hash))
+        && matches!(grouped_bytes(path, &special), TrackedBytes::Equal)
+    {
+        return TrackedBytes::Equal;
+    }
+    grouped_bytes(path, entries)
+}
+
+/// Pass paths verbatim after `--`, bounded by the argument budget.
+fn grouped_bytes(path: &OsStr, entries: &[(&str, &str)]) -> TrackedBytes {
     for chunk in entries.chunks(128) {
         let paths: Vec<_> = chunk.iter().map(|(_, name)| *name).collect();
         let (ok, hashes) = ask(path, &Query::HashPaths { paths: &paths });
@@ -1585,6 +1630,9 @@ mod tests {
             Query::AllOthers,
             Query::IndexEntries,
             Query::HashPaths { paths: &["file"] },
+            Query::HashLines {
+                entries: &[(base, "file")],
+            },
             Query::RemoteGetUrl,
             Query::FetchOrigin,
             Query::BranchRemoteContains,
