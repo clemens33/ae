@@ -3159,7 +3159,7 @@ impl AutomaticMove {
         }
     }
 
-    fn source_changed(&self, seat: &Admitted<'_>) -> bool {
+    fn source_refusal(&self, seat: &Admitted<'_>) -> Option<String> {
         let Self::Pressure {
             slot,
             profile,
@@ -3167,15 +3167,15 @@ impl AutomaticMove {
             launch,
         } = self
         else {
-            return false;
+            return None;
         };
+        let changed = "Error: the automatic move can no longer prove its original seat.";
         let Ok(bytes) = crate::meta::read_bytes(&seat.dir) else {
-            return true;
+            return Some(changed.to_owned());
         };
         let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
-        seat.target.slot != *slot
+        if seat.target.slot != *slot
             || *client == crate::meta::RecordedClient::Invalid
-            || launch.is_err()
             || locked_source(&bytes, slot) != seat.from
             || source_launch(&bytes, slot) != *launch
             || !meta.roster().iter().any(|row| {
@@ -3184,6 +3184,17 @@ impl AutomaticMove {
                     && row.profile == *profile
                     && row.client == *client
             })
+        {
+            Some(changed.to_owned())
+        } else if launch.is_ok() {
+            None
+        } else if crate::autoreseat::leg::is_orchestrator_main(&bytes, slot)
+            && crate::meta::sole_value(&bytes, &format!("launch_id.{slot}")) == Some(b"")
+        {
+            Some(missing_guard(&seat.target.agent))
+        } else {
+            Some(changed.to_owned())
+        }
     }
 }
 
@@ -3211,12 +3222,9 @@ fn lock_seat(
         return Err(Halt::End(Ended::Refused(CauseClass::Other)));
     }
     if let Some(chosen) = &ask.parsed.expect
-        && chosen.source_changed(seat)
+        && let Some(reason) = chosen.source_refusal(seat)
     {
-        writeln!(
-            err,
-            "Error: the automatic move can no longer prove its original seat."
-        )?;
+        writeln!(err, "{reason}")?;
         return Err(Halt::End(Ended::Refused(CauseClass::Other)));
     }
     Ok(lifecycle)
@@ -4631,6 +4639,13 @@ fn conversation(
     })
 }
 
+fn missing_guard(agent: &str) -> String {
+    format!(
+        "Error: '{agent}' records no launch or conversation to guard — nothing was stopped or \
+         reseated."
+    )
+}
+
 /// THE STRICT RESUME RECORD of an orchestrator's move, staged under the
 /// lifecycle lock BEFORE the stop: one line for the seat as it is
 /// (`<conversation> <current launch>`) and one for its successor
@@ -4656,12 +4671,7 @@ fn stage_guard(
     let held = crate::lifecycle::meta_value(locked, &format!("harness_session.{}", target.slot));
     let held = if held.is_empty() { conversation } else { &held };
     if (current.is_empty() && held == conversation) || conversation.is_empty() {
-        writeln!(
-            err,
-            "Error: '{}' records no launch or conversation to guard — nothing was stopped or \
-             reseated.",
-            target.agent
-        )?;
+        writeln!(err, "{}", missing_guard(&target.agent))?;
         return Err(refused);
     }
     let record = format!("{held} {current}\n{conversation} {successor}\n");
