@@ -400,7 +400,7 @@ fn a_codex_compact_reads_the_screen_ahead_of_its_enter() {
     let trace = shim::trace(&rig.scratch);
     assert_eq!(typed, "\r", "a clear screen keeps its Enter: {result}");
     assert!(
-        matches!(shim::reads_before_each_enter(&trace).as_slice(), [1] | [2]),
+        matches!(shim::reads_before_each_enter(&trace).as_slice(), [1 | 2]),
         "a read ahead of the Enter, at most two: {trace:?}"
     );
 }
