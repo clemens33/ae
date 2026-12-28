@@ -1245,6 +1245,29 @@ pub(super) fn prepare_working_copy(
     }))
 }
 
+/// Before mkdir, resolve the deepest existing ancestor of the destination.
+/// A state root or worktrees directory can be a symlink in either direction.
+fn check_copy_paths(cwd: &Path, work_root: &Path) -> Result<(), String> {
+    // Keep an existing ancestor even for a wholly missing relative state root.
+    let target = Path::new(".")
+        .join(work_root)
+        .ancestors()
+        .find(|path| crate::store::source_presence(path) != crate::store::SourcePresence::Absent)
+        .and_then(super::canonical_directory);
+    let problem = match (super::canonical_directory(cwd), target) {
+        (Some(source), Some(parent)) if parent.starts_with(&source) => {
+            "the copy would contain itself"
+        }
+        (Some(_), Some(_)) => return Ok(()),
+        _ => "could not resolve both directories",
+    };
+    Err(format!(
+        "Error: cannot copy '{}' to '{}': {problem}. Use --local or choose a separate source with --dir.",
+        cwd.display(),
+        work_root.display()
+    ))
+}
+
 /// Create a fresh launch's managed copy under `work_root` — a detached git
 /// worktree, or a full copy (also the fallback outside a git repo) — refusing
 /// to touch anything already standing there and removing a copy that failed.
@@ -1264,6 +1287,18 @@ fn create_working_copy(
         )?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
+    let mode = if mode == Mode::Git && !crate::git::is_work_tree(path_bytes(cwd)) {
+        writeln!(err, "Warning: not a git repo, falling back to full copy.")?;
+        Mode::Full
+    } else {
+        mode
+    };
+    if mode == Mode::Full
+        && let Err(why) = check_copy_paths(cwd, work_root)
+    {
+        writeln!(err, "{why}")?;
+        return Ok(ControlFlow::Break(EXIT_FAILED));
+    }
     if let Err(why) = std::fs::create_dir_all(work_root) {
         writeln!(
             err,
@@ -1272,9 +1307,8 @@ fn create_working_copy(
         )?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
-    let mut mode = mode;
     match mode {
-        Mode::Git if crate::git::is_work_tree(path_bytes(cwd)) => {
+        Mode::Git => {
             writeln!(out, "Creating git worktree...")?;
             if !crate::git::worktree_add_detached(path_bytes(cwd), path_bytes(work_root)) {
                 let _ = std::fs::remove_dir_all(work_root);
@@ -1283,16 +1317,6 @@ fn create_working_copy(
                     "Error: could not create a git worktree at {}",
                     work_root.display()
                 )?;
-                return Ok(ControlFlow::Break(EXIT_FAILED));
-            }
-        }
-        Mode::Git => {
-            writeln!(err, "Warning: not a git repo, falling back to full copy.")?;
-            mode = Mode::Full;
-            writeln!(out, "Creating full copy...")?;
-            if let Err(why) = copy_tree(cwd, work_root) {
-                let _ = std::fs::remove_dir_all(work_root);
-                writeln!(err, "Error: could not copy the working tree ({why})")?;
                 return Ok(ControlFlow::Break(EXIT_FAILED));
             }
         }

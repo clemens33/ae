@@ -4206,8 +4206,18 @@ fn run_say(
         return Ok(state::EXIT_FAILED);
     }
     let (mut report, lead_pair) = say_local_report(dir, &viewer, &text);
-    if lead_pair && telegram_configured(dir) {
-        report.push_str(&say_report(&text, bridge_liveness(dir)));
+    if lead_pair {
+        use telegram::bridge::ChatScope;
+        match telegram_scope(dir) {
+            ChatScope::Disabled => {}
+            ChatScope::Unknown => report.push_str(
+                "Telegram bridge scope unknown. Check `scope` and `also` in [telegram].\n",
+            ),
+            ChatScope::Excluded => report.push_str(
+                "The Telegram bridge does not carry this session. Add its name to `also` in [telegram] and restart the bridge, or use the orchestrator.\n",
+            ),
+            ChatScope::Included => report.push_str(&say_report(&text, bridge_liveness(dir))),
+        }
     }
     write!(out, "{report}")?;
     Ok(0)
@@ -4285,17 +4295,18 @@ fn say_head(text: &str) -> String {
     format!("{head}{ellipsis}")
 }
 
-/// Whether this session's `say` lines are meant for Telegram: the `[telegram]`
-/// intent of the config the watchdog revives the bridge from — the one the
-/// launch recorded, else the state root's.
-fn telegram_configured(dir: &std::path::Path) -> bool {
-    meta::read_bytes(dir)
+/// Use the config the watchdog revives the bridge from: the one the launch
+/// recorded, else the state root's.
+fn telegram_scope(dir: &std::path::Path) -> telegram::bridge::ChatScope {
+    let config = meta::read_bytes(dir)
         .ok()
         .map(|bytes| lifecycle::meta_value(&bytes, "config"))
         .filter(|recorded| !recorded.is_empty())
         .map(std::path::PathBuf::from)
-        .or_else(|| global_config_of(dir))
-        .is_some_and(|config| telegram_lifecycle::configured(&config))
+        .or_else(|| global_config_of(dir));
+    config.map_or(telegram::bridge::ChatScope::Unknown, |path| {
+        telegram::bridge::chat_scope(&path, dir, settings_menu::role_holder)
+    })
 }
 
 /// Whether the bridge that forwards this session's events is running: its own

@@ -301,6 +301,47 @@ impl World for Machine {
     }
 }
 
+/// The configured scope of a lead-pair chat row, independent of bridge liveness.
+pub(crate) enum ChatScope {
+    Disabled,
+    Unknown,
+    Excluded,
+    Included,
+}
+
+/// Read the bridge's settings without opening credentials. Resolve the same
+/// selectors against the same running inventory and role census as a forward pass.
+pub(crate) fn chat_scope(config: &Path, dir: &Path, census: Census) -> ChatScope {
+    let text = match super::read_regular_file(config) {
+        Ok((text, _)) => text,
+        Err(super::NotRegular::Absent) => return ChatScope::Disabled,
+        Err(_) => return ChatScope::Unknown,
+    };
+    let Ok(settings) = super::parse_settings(config, &text) else {
+        return ChatScope::Unknown;
+    };
+    if !settings.enabled {
+        return ChatScope::Disabled;
+    }
+    let Some(root) = Roots::home_of(dir) else {
+        return ChatScope::Unknown;
+    };
+    let machine = ForwardingMachine(Machine::under(Roots::under(root)).with_census(census));
+    // Only the extra selectors need a running inventory. Avoid probing every
+    // server on the common path where the census alone settles the scope.
+    let running = if settings.outbound.also.is_empty() {
+        Vec::new()
+    } else {
+        machine.running()
+    };
+    let admitted = settings.outbound.admitted(&machine, &running);
+    if admitted.is_some_and(|dirs| !dirs.contains(dir)) {
+        ChatScope::Excluded
+    } else {
+        ChatScope::Included
+    }
+}
+
 /// Outbound discovery needs identities, not the journal-derived `/list` ages.
 /// Liveness is shared per typed server within this pass, never across passes.
 struct ForwardingMachine(Machine);

@@ -815,18 +815,26 @@ fn with_pane(tail: &[String], pane: Option<&str>, valued: &[&str]) -> Vec<String
     words
 }
 
-/// The telegram tail: the caller's words, then the environment the core will
-/// not read for itself — which config to honour, which home to keep state
-/// under, and which server the daemon's session belongs on.
+/// Supply only missing defaults. The core takes the last value of each flag,
+/// and must see a lone typed server half as an incomplete pair. Expand a
+/// token path under the same user home that bridge autostart derives.
 fn telegram_tail(preamble: &Preamble, tail: &[String]) -> Vec<String> {
     let mut words = tail.to_vec();
-    if let Some(global) = &preamble.global {
+    if let Some(global) = &preamble.global
+        && !typed_flag(tail, &["--config"])
+    {
         words.push("--config".to_owned());
         words.push(global.to_string_lossy().into_owned());
     }
-    words.push("--home".to_owned());
-    words.push(preamble.home.to_string_lossy().into_owned());
-    words.extend(preamble.server_argv());
+    if !typed_flag(tail, &["--home"]) {
+        let home =
+            crate::instance::user_home(&preamble.home).unwrap_or_else(|| preamble.home.clone());
+        words.push("--home".to_owned());
+        words.push(home.to_string_lossy().into_owned());
+    }
+    if !typed_flag(tail, &["--server", "--server-kind"]) {
+        words.extend(preamble.server_argv());
+    }
     words
 }
 
@@ -843,21 +851,24 @@ fn teams_tail(preamble: &Preamble, tail: &[String]) -> Vec<String> {
         words.push("--preamble-config".to_owned());
         words.push(global.to_string_lossy().into_owned());
     }
-    if !typed_server_flag(tail) {
+    if !typed_flag(tail, &["--server", "--server-kind"]) {
         words.extend(preamble.server_argv());
     }
     words.extend_from_slice(tail);
     words
 }
 
-/// Whether `tail` names `--server` or `--server-kind` in a flag position: the
-/// value after any of the lifecycle's four flags is skipped, as it parses.
-fn typed_server_flag(tail: &[String]) -> bool {
+/// Look only in flag positions, skipping each lifecycle flag's value.
+fn typed_flag(tail: &[String], wanted: &[&str]) -> bool {
     let mut rest = tail;
     while let [word, after @ ..] = rest {
+        if wanted.contains(&word.as_str()) {
+            return true;
+        }
         match word.as_str() {
-            "--server" | "--server-kind" => return true,
-            "--config" | "--home" => rest = after.get(1..).unwrap_or_default(),
+            "--config" | "--home" | "--server" | "--server-kind" => {
+                rest = after.get(1..).unwrap_or_default();
+            }
             _ => rest = after,
         }
     }

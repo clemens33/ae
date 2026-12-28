@@ -429,21 +429,6 @@ pub fn autostart(
     Ok(false)
 }
 
-/// Whether `config` asks for the bridge: a `[telegram]` section with `enabled`
-/// on. A config that is absent or unreadable asks for nothing.
-#[must_use]
-pub fn configured(config: &Path) -> bool {
-    configured_in(config, TELEGRAM.section)
-}
-
-/// [`configured`] for the bridge whose config section is `section`.
-#[must_use]
-pub(crate) fn configured_in(config: &Path, section: &str) -> bool {
-    read_config(config)
-        .as_deref()
-        .is_some_and(|text| enabled_in_section(text, section))
-}
-
 /// Whether the bridge's tmux session is live — `None` when tmux did not answer.
 #[must_use]
 pub fn daemon_running(server: &ServerId) -> Option<bool> {

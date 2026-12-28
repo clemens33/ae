@@ -1602,14 +1602,14 @@ const WAITING_STATES: [&str; 2] = ["waiting-user", "blocked"];
 /// **Everything about the seats comes from the WORLD**, the read that built
 /// `entry`: the agent states, the reasons and ages (the typed
 /// [`crate::digest::Declaration`] of the event the state cell reads), the
-/// needs, the declarations and the view tokens' reason, time and digest. A later
-/// read of the journal can therefore neither lend a seat a reason nor supply a
+/// seat needs, the declarations and the view tokens' reason, time and digest.
+/// A later read of the journal can therefore neither lend a seat a reason nor supply a
 /// newer state the header never saw, and a record the world distrusted is never
 /// presented as a readable one.
 ///
-/// What the world does not carry is read from `dir`: the memo, a classification
-/// of the journal for the `unreadable (<why>)` label, and the roster slots and
-/// launch ids a view token names. That detail is joined to the card only while
+/// What the world does not carry is read from `dir`: the memo, the open dialog
+/// episodes, the journal's readability for the `unreadable (<why>)` label, and
+/// the roster slots and launch ids a view token names. The card includes them only while
 /// the meta at `dir` still names the session the world read, checked before the
 /// reads and again after them. On a mismatch the memo and the journal label are
 /// withheld and every view reads `unavailable (session record changed since it
@@ -1650,7 +1650,11 @@ pub fn full_card_for(
         topics_note = Some(format!("unavailable ({CHANGED})"));
     }
     let agents = agent_lines_from_world(entry, now);
-    let needs = seat_needs(&agents, now);
+    let mut needs = seat_needs(&agents, now);
+    if let Some(uuid) = world_uuid {
+        let session = SessionKey::new(&entry.name, uuid);
+        needs.extend(dialog_needs(&journal, session, now));
+    }
     let card = build_card(
         entry,
         home,

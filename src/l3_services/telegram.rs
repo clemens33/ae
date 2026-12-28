@@ -376,10 +376,7 @@ pub fn load_settings(config: &Path, home: &Path) -> Result<Settings, Credentials
             .as_deref()
             .map(parse_id_list)
             .unwrap_or_default(),
-        outbound: scope::Scope {
-            mode: parsed.mode.unwrap_or_default(),
-            also: parsed.also.unwrap_or_default(),
-        },
+        outbound: parsed.outbound,
     })
 }
 
@@ -389,8 +386,7 @@ struct ParsedSettings {
     token_file: Option<String>,
     chat_id: Option<String>,
     allowed: Option<String>,
-    mode: Option<scope::Mode>,
-    also: Option<Vec<scope::Selector>>,
+    outbound: scope::Scope,
 }
 
 /// Validate Telegram config text without opening its token file.
@@ -405,6 +401,8 @@ pub fn validate_settings_in(config: &Path, text: &str) -> Result<(), Credentials
 
 fn parse_settings(config: &Path, text: &str) -> Result<ParsedSettings, CredentialsError> {
     let mut settings = ParsedSettings::default();
+    let mut mode = None;
+    let mut also = None;
     let mut telegram = false;
     for item in crate::config::config_lines(config, text) {
         let item = item.map_err(|why| CredentialsError::Settings(why.to_string()))?;
@@ -444,22 +442,26 @@ fn parse_settings(config: &Path, text: &str) -> Result<ParsedSettings, Credentia
             "token_file" => settings.token_file = Some(value),
             "chat_id" => settings.chat_id = Some(value),
             "allowed_user_ids" => settings.allowed = Some(value),
-            "scope" if settings.mode.is_some() => return Err(refusal("duplicate scope key")),
+            "scope" if mode.is_some() => return Err(refusal("duplicate scope key")),
             "scope" => {
-                let mode = scope::Mode::parse(&value)
-                    .ok_or_else(|| refusal("scope must be orchestrator or all"))?;
-                settings.mode = Some(mode);
+                mode = Some(
+                    scope::Mode::parse(&value)
+                        .ok_or_else(|| refusal("scope must be orchestrator or all"))?,
+                );
             }
-            "also" if settings.also.is_some() => return Err(refusal("duplicate also key")),
+            "also" if also.is_some() => return Err(refusal("duplicate also key")),
             "also" => {
-                let also = scope::Selector::list(&value).ok_or_else(|| {
+                also = Some(scope::Selector::list(&value).ok_or_else(|| {
                     refusal("also must list exact session names or full UUIDs separated by commas")
-                })?;
-                settings.also = Some(also);
+                })?);
             }
             _ => {}
         }
     }
+    settings.outbound = scope::Scope {
+        mode: mode.unwrap_or_default(),
+        also: also.unwrap_or_default(),
+    };
     Ok(settings)
 }
 

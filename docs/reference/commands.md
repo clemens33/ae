@@ -956,11 +956,11 @@ ae brief --all --full      # every running session, most actionable first
   degraded record reads `unknown`. The default card folds a directory at `memo.tsv` into an empty
   section. `--full` does not.
 - **One read of the seats, joined to one session.** Every seat fact on a `--full` card (state,
-  reason, age, `needs you:` row, declaration row) is the one the header and the `agents:` line were
+  reason, age, seat need, declaration row) is the one the header and the `agents:` line were
   built from. A later change to the journal cannot lend a seat another reason or a newer state.
-  The memo, the journal's readability and the roster slots and launch ids behind a view token are
-  read afterwards, and they join the card only while the meta still names the session the card was
-  built from. When it does not, the memo reads
+  ae then reads the memo and the open dialog episodes, checks journal readability and reads the
+  roster slots and launch ids behind a view token. The card includes these details only while
+  the meta still names the same session. On a mismatch, the memo reads
   `topics: unavailable (session record changed since it was read)` and every view reads
   `unavailable (session record changed since it was read)`.
 - **A stopped session reads too.** `--full` asks tmux nothing the default card does not.
