@@ -141,7 +141,7 @@ impl Tree {
             self.line
         );
         if removed
-            || Meta::read(dir).is_ok_and(|m| {
+            || crate::session::read_meta(dir).is_ok_and(|m| {
                 m.anomalies().is_empty() && m.roster().iter().all(|row| row.name != parsed.name)
             })
         {

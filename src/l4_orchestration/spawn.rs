@@ -1231,7 +1231,7 @@ fn record_spawned_seat_opening(
     let snapshot = parsed
         .worktree
         .as_ref()
-        .map(|_| Meta::read(dir))
+        .map(|_| crate::session::read_meta(dir))
         .transpose()
         .map_err(|why| why.to_string())?;
     if let Some(meta) = &snapshot
