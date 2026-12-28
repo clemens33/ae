@@ -2463,6 +2463,25 @@ mod tests {
     }
 
     #[test]
+    fn list_refuses_a_meta_that_is_not_utf8_even_where_a_lossy_decode_lists() {
+        let scratch = seeded("list-utf8");
+        let cfg = scratch.file("config", CONFIG);
+        let cfg = cfg.to_string_lossy();
+        let tail = ["list", "--global", &cfg];
+        // A Latin-1 byte in a value that no seat depends on.
+        let damaged = [&b"goal=caf\xe9 menu\n"[..], scratch.meta().as_bytes()].concat();
+        // Control: with the byte replaced, `list` accepts the whole roster.
+        let path = scratch.file("meta", &String::from_utf8_lossy(&damaged));
+        let (code, out, err) = roster(scratch.dir(), &tail);
+        assert_eq!((code, rows(&out).len(), err.as_str()), (0, 3, ""));
+        std::fs::write(&path, &damaged).expect("damage");
+        let (code, out, err) = roster(scratch.dir(), &tail);
+        let why = "Error: the meta is not valid UTF-8\n";
+        assert_eq!((code, out.as_str(), err.as_str()), (EXIT_REFUSED, "", why));
+        assert_eq!(std::fs::read(&path).expect("meta"), damaged);
+    }
+
+    #[test]
     fn the_roster_subcommands_are_a_closed_set_and_a_wrong_arity_is_a_usage_error() {
         let scratch = seeded("dispatch");
         for tail in [
