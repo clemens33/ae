@@ -1081,8 +1081,11 @@ runs `just test-macos`.
 table, real tmux clients, justfile recipes, fsync, the clipboard, archive tools). The guard
 `tests/it/gate/macos_subset.rs` derives that boundary from the source, and the gate refuses a manifest
 that misses a marker site, a member of the nextest `tmux-clients` group or a shared boundary helper
-(each helper needs its own pinned test, one that provably calls it: a same-named method on another
-type does not count). `just test-macos print=yes` prints the filterset and the
+that lacks both a pin and a proven normal caller selected by a module, test or history row.
+The guard excludes child modes and conservatively requires a pin for ignored or conditional tests
+unless another normal caller qualifies. If the last independent caller disappears, pin a test
+that provably calls the helper. Every explicit pin stays checked, including ignored smoke tests.
+A helper pin covers only its own helper. `just test-macos print=yes` prints the filterset and the
 selected tests and runs nothing (on a MacBook that refuses builds, the filterset only). The lane adds the `gate::macos_subset` guard to the rendered
 filterset itself, so a valid sparse manifest that drops `module gate` still runs its own guard.
 `just pre` and `just test-affected` select it through the `gate` module. A scoped run of your own

@@ -2,7 +2,7 @@
 //!
 //! A release runs the WHOLE suite on the hp and only this subset on the Mac:
 //! every unit test, plus the integration modules that touch a Mac boundary, plus
-//! one pinned test per shared boundary helper, plus the Mac-only regressions.
+//! a caller for each shared boundary helper, plus the Mac-only regressions.
 //! The subset lives in `.config/macos-subset`; `just test-macos` renders it into a
 //! nextest filterset. This guard derives the boundary from the source and refuses
 //! a manifest that misses part of it:
@@ -14,8 +14,8 @@
 //!   `tmux-clients` line this guard cannot read;
 //! * a SHARED BOUNDARY HELPER (a non-test fn in tests/ that reaches
 //!   `Command::new`, `env!("CARGO_BIN_EXE_ae")` or `.spawn()`, called from another
-//!   file) without its pinned member, a member this guard cannot prove drives it,
-//!   or a pinned helper that no longer is one;
+//!   file) without an independently selected normal caller or a pin, a pin without
+//!   a proven call, or a pinned helper that no longer is one;
 //! * an entry that resolves to no module or test.
 //!
 //! A pinned member counts only when this guard PROVES it calls the helper: through a
@@ -34,6 +34,8 @@
 //! * `clone`, `unwrap` and `expect` without a declared method of that name are taken as
 //!   the std methods; `Option` and `Result` are the only wrappers counted, and `Box`,
 //!   `Arc` and `Rc` are seen through;
+//! * a call still counts if a conditional function or statement on the path prevents
+//!   it from running, or if the test skips itself at run time;
 //! * names bound by macros, type aliases and generic parameters are not typed;
 //! * a `CARGO_BIN_EXE_ae` primitive is the `env!` / `option_env!` / `var` / `var_os` read.
 //!
@@ -467,6 +469,7 @@ fn client_modules(filter: &str) -> Option<Vec<String>> {
 pub(crate) use modtree::test_names;
 
 /// Every shared boundary helper of the integration crate, with the tests that drive it.
+#[cfg(test)]
 pub(crate) fn helpers(files: &Files, modules: &BTreeMap<String, Vec<ModPath>>) -> Vec<Helper> {
     Index::build(files, modules).helpers()
 }
@@ -571,6 +574,7 @@ struct Index<'a> {
     by_key: BTreeMap<(String, String, String), Vec<usize>>,
     methods: BTreeMap<String, Vec<usize>>,
     modules: BTreeSet<String>,
+    conditional: BTreeSet<String>,
     types: TypeSet,
     fields: BTreeMap<Type, BTreeMap<String, TypeRef>>,
     imports: BTreeMap<String, BTreeMap<String, Import>>,
@@ -625,14 +629,28 @@ impl<'a> Index<'a> {
                 self.modules.insert(join_path(&context, name));
             }
         }
+        let gated = |key| matches!(lexed.ident(key), Some("ignore" | "cfg" | "cfg_attr"));
         let impls = impl_blocks(lexed);
         let mut attrs: Vec<(usize, usize)> = Vec::new();
         let mut at = 0;
         while at < lexed.tokens.len() {
             if let Some(end) = lexed.attribute_end(at) {
-                attrs.push((at, end));
+                // Inner gates apply to the file or enclosing module.
+                if lexed.is_punct(at + 1, b'!') && gated(at + 3) {
+                    self.conditional.extend(context_at(at));
+                } else {
+                    attrs.push((at, end));
+                }
                 at = end + 1;
                 continue;
+            }
+            if matches!(lexed.ident(at), Some("fn" | "mod"))
+                && attrs.iter().any(|(start, _)| gated(start + 2))
+                && let Some(name) = lexed.ident(at + 1)
+            {
+                for context in context_at(at) {
+                    self.conditional.insert(join_path(&context, name));
+                }
             }
             match lexed.ident(at) {
                 Some("pub") => {
@@ -1922,6 +1940,20 @@ fn parent_module(module: &str) -> Option<String> {
 // The check
 // ---------------------------------------------------------------------------
 
+/// Only non-helper selectors can replace a pin. Reject a gate on any enclosing module.
+fn independent(entries: &[Entry], conditional: &BTreeSet<String>, test: &str) -> bool {
+    let below = |path: &str| test.starts_with(&format!("{path}::"));
+    !conditional
+        .iter()
+        .any(|path| path.is_empty() || test == path || below(path))
+        && entries.iter().any(|entry| match entry {
+            Entry::Module(module) => below(module),
+            Entry::Test(name) => test == name,
+            Entry::History { target, .. } => test == target || below(target),
+            Entry::Unit | Entry::Helper { .. } => false,
+        })
+}
+
 /// Every way `entries` fails to cover `files`; empty is a pass.
 pub(crate) fn check(entries: &[Entry], files: &Files) -> Vec<Finding> {
     let tree = match modtree::tree(files) {
@@ -1943,7 +1975,8 @@ pub(crate) fn check(entries: &[Entry], files: &Files) -> Vec<Finding> {
         .map(|module| module.path.as_str())
         .collect();
     let tests: BTreeSet<String> = test_names(files, &tree.owners).into_iter().collect();
-    let known_helpers = helpers(files, &tree.owners);
+    let index = Index::build(files, &tree.owners);
+    let known_helpers = index.helpers();
     let mut named: BTreeSet<String> = BTreeSet::new();
     for entry in entries {
         match entry {
@@ -2003,6 +2036,12 @@ pub(crate) fn check(entries: &[Entry], files: &Files) -> Vec<Finding> {
         known_helpers
             .into_iter()
             .filter(|helper| !named.contains(&format!("{}::{}", helper.file, helper.item)))
+            .filter(|helper| {
+                !helper
+                    .callers
+                    .iter()
+                    .any(|test| independent(entries, &index.conditional, test))
+            })
             .map(Finding::HelperWithoutMember),
     );
     findings

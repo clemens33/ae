@@ -5509,7 +5509,7 @@ RECEIPT_INVENTORY := '''
 #   unit                                  every unit test: kind(lib) | kind(bin)
 #   module <path>                         an integration module and everything under it
 #   test <path>                           one integration test, exactly
-#   helper <file>::<item> = <test>        the one test pinned for a shared boundary helper
+#   helper <file>::<item> = <test>        an explicit pin for a shared boundary helper
 #   history <path> # <issue>              a Mac-only regression, as a module and as a test
 #
 # bash 3.2 safe (a Mac's /bin/bash): no associative arrays, no mapfile, no empty "${a[@]}".

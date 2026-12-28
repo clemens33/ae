@@ -701,6 +701,9 @@ relevant tests (e.g. like in CI pipeline) - during a release we run the full tes
   module with a boundary marker, one exact pinned test per shared boundary helper, and the
   Mac-only regressions. A guard derives the boundary from the source, so a new boundary
   site, `tmux-clients` member or shared helper fails the gate until the manifest names it.
+  The amendment to ruling C lets a module, test or history row cover a shared helper
+  when it already selects a proven normal caller. The guard checks every explicit pin
+  and requires one again when the last independent caller disappears.
 - **No silent fallback.** A missing hp, a stale or doubtful receipt or a changed checkout
   refuses the release. `AE_RELEASE_HP=local` is a human-only override that runs the whole
   suite on the Mac and says so with a DEVIATION line. A later red run does not invalidate a
