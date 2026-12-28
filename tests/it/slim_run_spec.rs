@@ -465,6 +465,9 @@ fn the_next_start_of_a_conversation_hands_over_the_edited_core_text() {
     assert_added(&second.argv, "the second start");
 }
 
+/// What a case puts in the place of the core text.
+type Plant = fn(&Path);
+
 fn put(path: &Path, bytes: &[u8]) {
     fs::write(path, bytes).expect("the core text of the case");
 }
@@ -486,7 +489,7 @@ fn node(path: &Path) -> (&'static str, Vec<u8>) {
 /// S9: ae names the file, starts nothing and touches nothing. It never writes a core text.
 #[test]
 fn a_core_text_that_is_not_sound_refuses_the_start_and_names_the_file() {
-    let plants: [(&str, fn(&Path)); 8] = [
+    let plants: [(&str, Plant); 8] = [
         ("missing", |_| {}),
         ("empty", |path| put(path, b"")),
         ("only white space", |path| put(path, b" \n\t\r\n")),

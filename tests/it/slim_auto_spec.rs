@@ -1,0 +1,109 @@
+//! The automatic reseat of a slim worker at its usage limit. A profile without a slim form cannot
+//! take it, so the watchdog has to pass over such a profile and not stop there.
+//!
+//! Child of `reseat_headroom_spec`: it uses the rig and the stepped watchdog of that file. No name
+//! here has the word slim, because the notice has to say it by itself.
+
+use ae::autoreseat::{FAILED_ACTION, RETRY_COOLDOWN_SECS};
+
+use super::{
+    ATTEMPT_ACTION, DONE_ACTION, HELD_ACTION, REFUSED_ACTION, Rig, Timestamp, booked, configure,
+    isolate, phase1_remove_unused_profile, records, until, until_stepped, watch_stepped,
+};
+
+/// A slim worker at its limit, and its pane. `targets` is the row of its profile in
+/// `[auto_reseat]`. No account has a quota reading, because a known one would come before an
+/// unknown one, and then the order of the row would prove nothing.
+fn limited_worker(tag: &str, targets: &str) -> (Rig, String) {
+    let rig = Rig::new(tag);
+    configure(&rig, "", "fake-claude-b", targets);
+    std::fs::write(rig.scratch.join("slim-rules.md"), "Hard limits.\n")
+        .expect("SETUP: the core text");
+    rig.seat_rows("spawned.0", "scout", "claude-b", "claude");
+    std::fs::write(
+        rig.dir.join("meta"),
+        format!("{}slim.spawned.0=on\n", rig.meta()),
+    )
+    .expect("SETUP: the slim row");
+    let pane = rig.new_pane("spawned.0", "scout");
+    isolate(&rig, &pane);
+    rig.start(&pane, "spawned.0", "claude");
+    rig.mark_limited(&pane);
+    (rig, pane)
+}
+
+/// Whether the journal has a record of the worker with one of these actions.
+fn has(rig: &Rig, actions: &[&str]) -> bool {
+    actions.iter().any(|action| !booked(rig, action).is_empty())
+}
+
+/// Every line that the chat of the owner got.
+fn chat_lines(rig: &Rig) -> Vec<String> {
+    records(rig)
+        .into_iter()
+        .filter(|event| event.action == "chat")
+        .filter_map(|event| event.summary)
+        .collect()
+}
+
+/// The wait before the next try of the same limit passes: every record gets older by it, and so
+/// does each mention of its time.
+fn cool_down(rig: &Rig) {
+    let mut text = rig.events();
+    for event in records(rig) {
+        let older = Timestamp::from_epoch(event.ts.epoch() - RETRY_COOLDOWN_SECS - 60);
+        text = text.replace(&event.ts.to_string(), &older.to_string());
+    }
+    std::fs::write(rig.dir.join("events.jsonl"), text).expect("SETUP: the older journal");
+}
+
+/// S17. Kills: a move to the first profile, an attempt that fails there, a move that loses the
+/// form, silence, a notice that hides the reason, and a notice for each try.
+#[test]
+fn a_limited_slim_worker_passes_over_a_profile_without_a_slim_form_and_says_once_if_none_is_left() {
+    {
+        let (rig, _pane) = limited_worker("hrthin", "fake-opencode, fake-claude-a");
+        let before = rig.launched().len();
+        let mut daemon = watch_stepped(&rig);
+        until_stepped(&rig, &mut daemon, || {
+            has(&rig, &[ATTEMPT_ACTION, REFUSED_ACTION])
+        });
+        // No further cycle: the next tool draws the same limit and would be moved again.
+        until(&rig, || {
+            has(
+                &rig,
+                &[DONE_ACTION, REFUSED_ACTION, FAILED_ACTION, HELD_ACTION],
+            )
+        });
+        let journal = rig.events();
+        let profile = rig.meta_row("profile.spawned.0");
+        assert_eq!(profile, "fake-claude-a", "{journal}");
+        assert_eq!(booked(&rig, ATTEMPT_ACTION).len(), 1, "{journal}");
+        assert_eq!(booked(&rig, DONE_ACTION).len(), 1, "{journal}");
+        assert_eq!(rig.meta_row("slim.spawned.0"), "on", "{journal}");
+        let start = rig.launched().split_off(before);
+        assert_eq!(start.matches("--no-chrome").count(), 1, "{start}");
+    }
+
+    let (rig, pane) = limited_worker("hrthinnone", "fake-opencode, fake-grok");
+    // The other accounts of the same client would take it without a row.
+    for twin in ["fake-claude", "fake-claude-a"] {
+        phase1_remove_unused_profile(&rig, twin);
+    }
+    let pid = rig.tool_pid(&pane, "claude");
+    for time in ["the first try", "the next try"] {
+        let mut daemon = watch_stepped(&rig);
+        until_stepped(&rig, &mut daemon, || !chat_lines(&rig).is_empty());
+        daemon.stepper.steps(3);
+        let (lines, journal) = (chat_lines(&rig), rig.events());
+        assert_eq!(lines.len(), 1, "{time}: {journal}");
+        for word in ["scout", "slim"] {
+            assert!(lines[0].contains(word), "{time}: no {word} in {lines:?}");
+        }
+        let profile = rig.meta_row("profile.spawned.0");
+        assert_eq!(profile, "fake-claude-b", "{time}: {journal}");
+        assert_eq!(rig.tool_pid(&pane, "claude"), pid, "{time}: it still runs");
+        drop(daemon);
+        cool_down(&rig);
+    }
+}
