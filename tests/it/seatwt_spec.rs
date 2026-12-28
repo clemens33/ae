@@ -256,10 +256,12 @@ impl Said {
         assert_eq!(self.code, Some(0), "{what}: {self:?}");
     }
 
-    /// The command fails, and no name brings a raw control byte to the terminal (ruling 8).
+    /// The command fails, and no name brings a raw control byte to the terminal (ruling 8). All that
+    /// it says stands on stderr: stdout has no success line and no receipt of a tree.
     #[track_caller]
     fn failed(&self, what: &str) {
         assert!(matches!(self.code, Some(1 | 2)), "{what} refuses: {self:?}");
+        assert_eq!(self.out, "", "{what}: nothing on stdout: {self:?}");
         let raw = |c: &char| c.is_control() && !matches!(c, '\n' | '\t');
         assert_eq!(self.text().chars().find(raw), None, "{what}: {self:?}");
     }
@@ -814,6 +816,13 @@ impl Bench {
         assert_eq!(start.cwd, text(&tree), "the client of {name}");
     }
 
+    /// The whole stdout of a spawn that worked: the known line with the live pane, then `receipt`.
+    #[track_caller]
+    fn assert_stdout(&self, said: &Said, name: &str, receipt: &str) {
+        let known = format!("Spawned {name} in pane {}\n", self.pane(name));
+        assert_eq!(said.out, known + receipt, "the stdout for {name}");
+    }
+
     /// The spawn refuses, and neither ae nor tmux holds a trace of a seat.
     #[track_caller]
     fn assert_no_seat(&self, what: &str, said: &Said, before: &Facts) {
@@ -864,7 +873,7 @@ fn a_new_branch_and_tree_start_the_worker_at_the_session_head() {
 }
 
 /// Ruling 3: a base is what git peels it to. It is resolved once: a branch that moves before git
-/// makes the tree changes neither the tree nor the commit that the worker is told.
+/// makes the tree changes neither the tree nor the commit that the worker and the caller are told.
 #[test]
 fn a_base_is_resolved_once_to_its_commit() {
     if skip() {
@@ -884,15 +893,20 @@ fn a_base_is_resolved_once_to_its_commit() {
         bench.assert_seated(&name, &name, &older);
     }
     let options = ["--worktree", BRANCH, "--base", "side"];
-    run(&mut bench.shimmed("move", WORKER, &options)).accepted("a base that moves");
+    let said = run(&mut bench.shimmed("move", WORKER, &options));
+    said.accepted("a base that moves");
     assert_eq!(bench.sha("side"), bench.sha("main"), "SETUP: it moved");
     bench.assert_seated(WORKER, BRANCH, &older);
     let turn = bench.kept_turn(WORKER);
     assert!(turn.contains(&older), "the commit of the tree: {turn}");
+    let path = bench.tree(WORKER).display().to_string();
+    let receipt = format!("Worktree {path} on branch {BRANCH} at {older}\n");
+    bench.assert_stdout(&said, WORKER, &receipt);
 }
 
 /// Rulings 2 and 3: the session runs in a subdirectory of a linked tree with a detached HEAD. The
-/// place comes from the main worktree, whose name has a space, and the base from the session.
+/// place comes from the main worktree, whose name has a space, and the base from the session. The
+/// caller gets the path as it is, without quotes.
 #[test]
 fn the_place_comes_from_the_main_worktree_and_the_base_from_the_session() {
     if skip() {
@@ -911,15 +925,17 @@ fn the_place_comes_from_the_main_worktree_and_the_base_from_the_session() {
     });
     let base = git_in(&bench.rig.project, &["rev-parse", "HEAD"]);
     assert_ne!(base, bench.sha("HEAD"), "SETUP: another commit");
-    bench
-        .spawn(WORKER, &["--worktree", BRANCH])
-        .accepted("a tree beside the main worktree");
+    let said = bench.spawn(WORKER, &["--worktree", BRANCH]);
+    said.accepted("a tree beside the main worktree");
     assert_eq!(
         bench.tree(WORKER),
         bench.work().join("my project-wt/worker"),
         "SETUP: the place of ruling 2"
     );
     bench.assert_seated(WORKER, BRANCH, &base);
+    let path = bench.work().join("my project-wt/worker");
+    let receipt = format!("Worktree {} on branch {BRANCH} at {base}\n", path.display());
+    bench.assert_stdout(&said, WORKER, &receipt);
 }
 
 /// Ruling 1: the record of the seat is the one that `--dir` makes for the same directory.
@@ -2187,7 +2203,8 @@ fn a_base_that_is_not_proven_stale_is_taken_in_silence() {
 }
 
 /// Rule 1: in a stale session the earlier refusals keep their place, and a spawn that names its
-/// base or its directory, or has no tree, works. CONTROL: green before and after the change.
+/// base or its directory, or has no tree, works. The caller gets no receipt without `--worktree`,
+/// also for a linked tree. CONTROL: green before and after the change.
 #[test]
 fn a_stale_session_changes_no_other_answer() {
     if skip() {
@@ -2214,9 +2231,13 @@ fn a_stale_session_changes_no_other_answer() {
         assert!(!said.text().contains("--base"), "{reason}: {said:?}");
     }
     write(&bench.rig.config, &open);
-    bench.spawn("plain", &[]).accepted("no tree");
+    let said = bench.spawn("plain", &[]);
+    said.accepted("no tree");
+    bench.assert_stdout(&said, "plain", "");
     assert_eq!(bench.start("plain", 1).cwd, text(&bench.repo));
-    bench.spawn("given", &["--dir", listed]).accepted("--dir");
+    let said = bench.spawn("given", &["--dir", listed]);
+    said.accepted("--dir");
+    bench.assert_stdout(&said, "given", "");
     assert_eq!(bench.start("given", 1).cwd, listed);
     retry(&bench, WORKER, "main", &own);
 }
