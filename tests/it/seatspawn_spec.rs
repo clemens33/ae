@@ -543,6 +543,7 @@ impl Bench {
         let mut denied = Vec::new();
         if off.contains(&"skill") {
             denied.push("Skill");
+            denied.push("Workflow");
         }
         if off.contains(&"mcp") {
             denied.push("mcp__*");

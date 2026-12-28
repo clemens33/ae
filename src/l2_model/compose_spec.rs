@@ -1210,10 +1210,14 @@ fn an_absent_category_inherits_and_none_switches_it_off() {
     .check(&rig, "cc-work:opus-5-6+mcp=none");
     Expected {
         printed: &typed,
-        ..claude(&inherit, &[model, ("--disallowedTools", "Skill")])
+        ..claude(&inherit, &[model, ("--disallowedTools", "Skill,Workflow")])
     }
     .check(&rig, "cc-work:opus-5-6+skill=none");
-    let values = [model, servers, ("--disallowedTools", "Skill,mcp__*")];
+    let values = [
+        model,
+        servers,
+        ("--disallowedTools", "Skill,Workflow,mcp__*"),
+    ];
     let both = Expected {
         switches: &strict,
         printed: &typed,

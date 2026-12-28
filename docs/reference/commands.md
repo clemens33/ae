@@ -1960,8 +1960,8 @@ either order. Named sets and all Codex limits cause a refusal.
 - `+mcp=none` selects an empty strict MCP configuration, disables Chrome and
   Claude cloud MCP servers in the child, sets `CLAUDE_CODE_DISABLE_ARTIFACT=1`
   and denies `mcp__*` tools.
-- `+skill=none` denies the Skill tool. Claude print mode also disables slash
-  commands. The pane retains ordinary interactive commands.
+- `+skill=none` denies both the Skill and Workflow tools. Claude print mode also
+  disables slash commands. The pane retains ordinary interactive commands.
 
 These limits govern harness tools. Shell access can still reach files.
 An unattended preset must have literal arguments. The resolver accepts plain

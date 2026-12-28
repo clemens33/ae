@@ -323,8 +323,8 @@ fn compose(
     }
     if limits.skill_off || limits.mcp_off {
         let denied = match (limits.skill_off, limits.mcp_off) {
-            (true, true) => "Skill,mcp__*",
-            (true, false) => "Skill",
+            (true, true) => "Skill,Workflow,mcp__*",
+            (true, false) => "Skill,Workflow",
             _ => "mcp__*",
         };
         let _ = write!(text, " --disallowedTools {}", words::shell_quote(denied));
