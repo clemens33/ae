@@ -814,17 +814,20 @@ fn stop_decision(
     }
 }
 
-/// Only contention cancels a send. A broken lock path leaves the delivery
-/// unprotected, as on old cores. Stop diagnoses that path independently.
+/// A rename moves the session directory along with the closed admission lock.
+/// The old daemon must refuse sends from the vanished path too, even to a
+/// different session. Other lock faults leave the delivery unprotected.
 pub(crate) fn hold_delivery(
     dir: &Path,
     session: &str,
     agent: &str,
 ) -> Result<Option<std::fs::File>, ()> {
+    use std::io::ErrorKind::{NotFound, WouldBlock};
+
     let target = format!("{session}:{agent}");
     match crate::store::watchdog_delivery(dir, &target) {
         Ok(held) => Ok(Some(held)),
-        Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => Err(()),
+        Err(why) if matches!(why.kind(), WouldBlock | NotFound) => Err(()),
         Err(why) => {
             let _ = writeln!(
                 std::io::stderr(),
@@ -1314,6 +1317,17 @@ mod tests {
         assert!(matches!(back, Ok(Some(_))));
         assert_ne!(back, first, "away and back is another helper");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_drained_watchdog_cannot_send_to_another_session_after_the_directory_moves() {
+        let root = scratch("drain");
+        let dir = root.join("old");
+        std::fs::create_dir(&dir).expect("a session directory");
+        let (_closed, _) = super::drain_delivery(&dir, "old").expect("an idle watchdog");
+        std::fs::rename(&dir, root.join("new")).expect("a move");
+        assert!(super::hold_delivery(&dir, "other", "lead").is_err());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

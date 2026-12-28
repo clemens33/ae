@@ -3180,7 +3180,12 @@ fn fan_out(argv: &Argv, told: Told<'_>, text: &str, sender: NoticeSender) {
                 let Ok(held) =
                     crate::watchdog_lifecycle::hold_delivery(&argv.dir, &argv.session, &recipient)
                 else {
-                    return;
+                    let line = format!(
+                        "auto reseat: notice to {recipient} not sent, because the watchdog \
+                         is being stopped or renamed"
+                    );
+                    said(argv, Timestamp::now(), &line);
+                    continue;
                 };
                 held
             }

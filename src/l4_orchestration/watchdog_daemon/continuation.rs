@@ -449,11 +449,12 @@ impl Cycle<'_> {
                 self.advance_continuation(owed, ContinuationStep::Confirm, err)?;
                 return Ok(());
             }
-            if delivery
-                .stdout
-                .lines()
-                .any(|line| line == crate::send::RECOVERY_HELD_MARKER)
-            {
+            if delivery.stdout.lines().any(|line| {
+                matches!(
+                    line,
+                    crate::send::RECOVERY_HELD_MARKER | crate::send::RETRYABLE_MARKER
+                )
+            }) {
                 return Ok(());
             }
         }

@@ -1665,13 +1665,11 @@ impl Cycle<'_> {
         } else {
             (crate::deliver::Ask::Trust, "auto-trust")
         };
-        let Ok(delivery) = self.hold_delivery(on.agent) else {
-            return Ok(());
-        };
-        let answer = crate::deliver::answer_trust(&seat, ask, err);
-        drop(delivery);
+        let answer = self
+            .hold_delivery(on.agent)
+            .map(|_held| crate::deliver::answer_trust(&seat, ask, err));
         let declined = match answer {
-            crate::deliver::TrustAnswer::Trusted(summary) => {
+            Ok(crate::deliver::TrustAnswer::Trusted(summary)) => {
                 self.notify(on.agent, &format!("{word}: {summary}"));
                 // Never named, so nothing is to clear: a modal still drawn is
                 // counted again and, its start now spent, named at the bound.
@@ -1680,7 +1678,7 @@ impl Cycle<'_> {
                 }
                 return Ok(());
             }
-            crate::deliver::TrustAnswer::Declined(why) if name => {
+            Ok(crate::deliver::TrustAnswer::Declined(why)) if name => {
                 writeln!(
                     err,
                     "ae: watchdog: {}: auto_trust did not answer the trust prompt: {why}",
