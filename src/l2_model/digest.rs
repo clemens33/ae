@@ -206,6 +206,8 @@ pub struct ObservedAttentionRecord {
     /// (F9). Its words lead the brief's seat need before a declaration even
     /// when the declaration ranks higher.
     pub seat_unreachable: bool,
+    /// The lead pair needs the owner when a proof challenge cannot land.
+    pub unreachable_lead: bool,
 }
 
 /// A pane that runs known harnesses the seat's records do not name — for

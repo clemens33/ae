@@ -2772,6 +2772,18 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// carries.
 pub const WATCHDOG_ACTOR: &str = "watchdog";
 
+/// The reference of a local owner line or a receipt for delivery in the orchestrator.
+pub(crate) fn told_of(event: &Event) -> Option<&str> {
+    if event.actor == WATCHDOG_ACTOR
+        && matches!(event.action.as_str(), "chat" | "owner-receipt")
+        && event.target.as_deref().is_none_or(str::is_empty)
+    {
+        event.reference.as_deref()
+    } else {
+        None
+    }
+}
+
 /// Passive observations of a lead's input box. They do not advance activity.
 pub(crate) const BOX_OCCUPIED: &str = "box-occupied";
 pub(crate) const BOX_UNREADABLE: &str = "box-unreadable";

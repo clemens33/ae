@@ -1850,9 +1850,14 @@ impl SessionStore {
     ///
     /// [`Error::Lock`] when the lock is not acquired within [`LOCK_WAIT`].
     pub fn hold_events(&self) -> Result<EventsHold, Error> {
+        self.hold_events_for(LOCK_WAIT)
+    }
+
+    /// A cross-session writer already holding its own ledger can opt out of waiting.
+    pub(crate) fn hold_events_for(&self, wait: Duration) -> Result<EventsHold, Error> {
         let path = self.events_path();
         let lock_path = lock_path(&path);
-        let held = lock(&lock_path, LOCK_WAIT)
+        let held = lock(&lock_path, wait)
             .map_err(|why| Error::Lock(lock_path.display().to_string(), why))?;
         Ok(EventsHold { _held: held, path })
     }

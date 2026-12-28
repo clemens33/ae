@@ -1322,6 +1322,14 @@ fn seat_needs(agents: &[AgentLine], now: Timestamp) -> Vec<Need> {
             // These declarations keep their words when a record leads. An
             // escalated waiting-agent can yield to the observed reason alone.
             let keep_declaration = matches!(agent.state.as_str(), "waiting-user" | "blocked");
+            let reason = if observed
+                .and_then(|reading| reading.record.as_ref())
+                .is_some_and(|record| record.unreachable_lead)
+            {
+                Reason::Blocked
+            } else {
+                reason
+            };
             if !(reason.needs_you() || keep_declaration && observed.is_some()) {
                 return None;
             }

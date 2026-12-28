@@ -115,6 +115,21 @@ impl Cycle<'_> {
                 && ACTIONS.contains(&e.action.as_str())
                 && watchdog::event_is_addressed_to_in(e, sight.key, on.slot, on.agent)
         };
+        // Repair the owner delivery of an API notice a prior cycle booked.
+        if super::in_lead_pair(on.slot, self.lead_pair)
+            && let Some(row) = on
+                .events
+                .iter()
+                .rfind(|row| ours(row) && matches!(row.action.as_str(), OPEN | CLEAR | NOTICE))
+            && row.action == NOTICE
+            && let (Some(key), Some(text)) = (row.reference.as_deref(), row.summary.as_deref())
+            && !on
+                .events
+                .iter()
+                .any(|event| super::told_of(event) == Some(key))
+        {
+            self.journal().tell_once(key, text, err)?;
+        }
         let Some(buf) = sight.capture else {
             return Ok(());
         };

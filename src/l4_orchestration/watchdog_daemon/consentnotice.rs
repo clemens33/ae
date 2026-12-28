@@ -79,15 +79,10 @@ fn owner_told(events: &[Event], seat: (&str, &str, &str), references: [&str; 2])
         .iter()
         .rposition(|event| boundary(event, seat))
         .map_or(0, |at| at + 1);
-    events[from..].iter().any(|event| {
-        event.actor == ACTOR
-            && event.action == "chat"
-            && event.target.as_deref().is_none_or(str::is_empty)
-            && event
-                .reference
-                .as_deref()
-                .is_some_and(|reference| !reference.is_empty() && references.contains(&reference))
-    })
+    events[from..]
+        .iter()
+        .filter_map(super::told_of)
+        .any(|reference| !reference.is_empty() && references.contains(&reference))
 }
 
 impl Cycle<'_> {

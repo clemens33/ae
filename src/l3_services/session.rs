@@ -629,19 +629,19 @@ pub(crate) struct Alerts {
 }
 
 impl Alerts {
-    /// The record that wins: a dead pane, else the standing failure, which
-    /// outranks every other raise as `Stale`, else the newest raise.
+    /// A newer question takes the foreground while delivery still fails.
     pub(crate) fn winner(self) -> Option<(usize, Reason)> {
         match (self.newest, self.failure) {
             (Some((at, Reason::Dead)), _) => Some((at, Reason::Dead)),
+            (Some((at, reason)), Some(failed)) if at > failed && reason.needs_you() => self.newest,
             (_, Some(at)) => Some((at, Reason::Stale)),
             (newest, None) => newest,
         }
     }
 
-    /// Whether the standing failure is the record that wins.
+    /// A question changes the display, but only recovery ends the failure.
     pub(crate) fn unreachable(self) -> bool {
-        self.failure.is_some() && self.winner().map(|(at, _)| at) == self.failure
+        self.failure.is_some() && !matches!(self.newest, Some((_, Reason::Dead)))
     }
 }
 
@@ -697,7 +697,8 @@ pub(crate) fn alerts_since_in(
 fn observed_attention(
     runtime: Option<Reason>,
     events: Option<&[Event]>,
-    alert: Option<(usize, Reason)>,
+    alerts: Alerts,
+    lead: bool,
     login: Option<crate::watchdog::login::Standing<'_>>,
     reach: Option<usize>,
 ) -> Option<ObservedAttention> {
@@ -705,7 +706,8 @@ fn observed_attention(
     // does, so it beats a `stale` reading and keeps every higher reason.
     let claims = |reason: &Reason| reach.is_none() || reason.needs_you();
     let journal = events.and_then(|events| {
-        let (at, reason) = alert
+        let (at, reason) = alerts
+            .winner()
             .into_iter()
             .chain(login.map(|login| (login.at, Reason::Blocked)))
             .chain(reach.map(|at| (at, Reason::Blocked)))
@@ -728,6 +730,7 @@ fn observed_attention(
             summary: event.summary.clone().unwrap_or_default(),
             at: event.ts,
             seat_unreachable: reach == Some(at),
+            unreachable_lead: lead && alerts.failure == Some(at),
         });
     Some(ObservedAttention { reason, record })
 }
@@ -1455,7 +1458,8 @@ fn agent_entries(
                 observed_attention: observed_attention(
                     runtime_alert,
                     complete_events,
-                    alert_record,
+                    alerts,
+                    crate::roster::in_lead_pair(&slot.slot, meta.layout() == Some("lead-pair")),
                     login,
                     reach,
                 ),

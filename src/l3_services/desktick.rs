@@ -56,10 +56,20 @@ pub(crate) fn line(desk: &Desk, read: &WorldRead, own_dir: &Path, root: &Path) -
     if more > 0 {
         shown.push(format!("+{more} more"));
     }
-    format!(
+    let mut line = format!(
         "{LINE} Unboarded: {total} ({}). Run `desk check`.",
         shown.join(", ")
-    )
+    );
+    for (id, since) in report.owner_questions().take(MAX_SHOWN) {
+        if shown.iter().any(|key| key == id) {
+            use std::fmt::Write as _;
+            let _ = write!(
+                line,
+                " {id} — question of the owner, unanswered since {since}."
+            );
+        }
+    }
+    line
 }
 
 /// A desk this old or younger, in seconds, is never stale.

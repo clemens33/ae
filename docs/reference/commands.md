@@ -664,7 +664,16 @@ you tried, and a long-form path.)
 
 Every reason but `stale` NEEDS YOU: those sessions wear `⚠` (or `✖` for `dead`), count in
 `--needs-attn` and `ae next`, and fill `ae brief`'s `needs you:`. `stale` keeps its `attn:` token
-and the quiet `◌` mark, and claims no human. Request debt is NOT a reason at all: an
+and the quiet `◌` mark. If a lead, colead or orchestrator cannot receive a message,
+`ae brief` and the overview ask you to check that seat. A newer question or usage limit
+takes priority until it clears. A worker's seat alert after three refusals still asks you
+in the brief and overview, but only a lead, colead or orchestrator gets a phone notice.
+
+The watchdog sends one notice to the live orchestrator's chat when it can verify the role.
+Otherwise, the notice appears in the source session's chat. An earlier notice about the
+same unsent text covers a later delivery failure. Check the pane and send or clear the text.
+
+Request debt is NOT a reason at all: an
 `ask`/`review` its target has neither answered nor [`accept`ed](helpers.md) within the fixed
 1800 seconds (30 minutes) is counted as `unanswered:<n>` after the `attn:` token, never marks
 the session and never makes it need you. The count is omitted when the journal could not be read

@@ -24,7 +24,7 @@ use crate::watchdog::{
     NUDGE_WAIT_OPEN, NUDGE_WAITING_CLOSE, NUDGE_WAITING_OPEN, QuietKind, ReachRefusal, SweepAlert,
     SweepEffect, SweepKnobs, SweepObservation, SweepState, SweepVerdict, Throttle, WaitProgress,
     WaitState, classify_dead, declaration_key, is_sweep_target, latest_relevant_event, quiet_hash,
-    quiet_reason, record_sweep, stale_composite, sweep_step, throttle_class,
+    quiet_reason, record_sweep, stale_composite, sweep_step, throttle_class, told_of,
 };
 
 /// The event actor every watchdog emission carries.
@@ -92,6 +92,8 @@ use accounting::{
 };
 mod deadnotice;
 mod heldprompt;
+mod ownernotice;
+pub(crate) use ownernotice::tell_outcome;
 mod left_overview;
 pub use deadnotice::{Death, DeathEpisode};
 use deadnotice::{Reading, Standing};
@@ -2173,48 +2175,17 @@ impl Journal<'_> {
         tracked::event_line_with(&fields, "", extra)
     }
 
-    /// Tell the human `message` under `reference`, once: whether it was told is
-    /// read in the hold that appends it, so a second watchdog that saw the same
-    /// debt adds no second row. A journal that cannot be read tells nothing.
+    /// One owner line under this key, across concurrent cycles and restarts.
     fn tell_once(
         &self,
         reference: &str,
         message: &str,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
-        let line = self.referring_line("chat", ("", ""), reference, message);
-        let decided = store::open(self.meta_dir).append_event_decided(|journal| {
-            let rows = match &journal {
-                store::SourceRead::Ready(bytes) => bytes.as_slice(),
-                store::SourceRead::Absent => &[],
-                store::SourceRead::Invalid(why) | store::SourceRead::Unreadable(why) => {
-                    return Err(Some(why.clone()));
-                }
-            };
-            let told = crate::event_text::read_lines(rows)
-                .into_iter()
-                .filter_map(|row| Event::parse_line(&String::from_utf8_lossy(row)).ok())
-                .any(|event| told_of(&event) == Some(reference));
-            if told { Err(None) } else { Ok(line) }
-        });
-        let why = match decided {
-            Ok(Ok(()) | Err(None)) => return Ok(()),
-            Ok(Err(Some(why))) => why,
-            Err(why) => why.to_string(),
-        };
-        writeln!(
-            err,
-            "ae: watchdog: chat under {reference} not recorded: {why}"
-        )?;
-        Ok(())
+        self.tell_if(reference, message, err, |events| {
+            !events.iter().any(|event| told_of(event) == Some(reference))
+        })
     }
-}
-
-/// The reference `event` told the human under, for a watchdog's own chat row.
-fn told_of(event: &Event) -> Option<&str> {
-    (event.actor == ACTOR && event.action == "chat" && event.target.is_none())
-        .then_some(event.reference.as_deref())
-        .flatten()
 }
 
 /// Everything this daemon carries between cycles that is scoped to ONE SERVER.
@@ -3578,7 +3549,7 @@ impl Cycle<'_> {
                 let recent =
                     input.is_some_and(|at| now.saturating_sub(at) < crate::deliver::VIEW_GRACE);
                 let typing = recent || clients.is_none();
-                self.box_alert(&dialog_sight, seen.is_dead, typing, err)?;
+                self.box_alert(&dialog_sight, seen.is_dead, typing, launch, err)?;
             }
             self.dialog_seat(
                 &dialog_sight,

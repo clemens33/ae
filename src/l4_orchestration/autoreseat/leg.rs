@@ -2944,12 +2944,13 @@ pub(crate) fn notice_env(summary: &str) -> [(&'static str, &str); 3] {
 /// Say how the attempt under `argv` ended on the human's chat: ONE target-less
 /// line, written as the watchdog.
 fn said(argv: &Argv, now: Timestamp, text: &str) {
-    let _ = crate::store::open(&argv.dir).append_event(&crate::chat_line(
-        now,
-        WATCHDOG_ACTOR,
-        "",
-        text,
-    ));
+    let key = format!(
+        "reseat:{}:{}:{now}:{}",
+        argv.slot,
+        argv.key,
+        crate::watchdog::quiet_hash(text)
+    );
+    crate::watchdog_daemon::tell_outcome(&argv.dir, &argv.session, &key, text);
 }
 
 /// The ONE turn a move whose conversation continued hands its seat: no seed

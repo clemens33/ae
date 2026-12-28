@@ -363,10 +363,7 @@ pub(crate) fn told(events: &[Event], episode: &str) -> bool {
 }
 
 fn is_told(event: &Event, episode: &str) -> bool {
-    event.actor == super::WATCHDOG_ACTOR
-        && event.action == "chat"
-        && event.target.is_none()
-        && event.reference.as_deref() == Some(episode)
+    super::told_of(event) == Some(episode)
 }
 
 /// The journal's records, for a decision made in its own lock: a line that does

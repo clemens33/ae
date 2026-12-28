@@ -87,28 +87,168 @@ fn blockage<'a>(
     open
 }
 
+/// The two durable reachability readings share one owner notice. A receipt
+/// for the same occupied box covers this alert even if the draft later clears.
+fn standing_alert(
+    rows: &[Event],
+    sight: &Sight<'_>,
+    launch: Option<&str>,
+    started: Option<i64>,
+    lead_pair: bool,
+) -> Option<usize> {
+    let (key, slot, agent) = (sight.key, sight.slot, sight.agent);
+    let alerts = crate::session::alerts_since_in(rows, key.name, slot, agent, started);
+    let booked = crate::watchdog::reach_stand(rows, key, slot, agent, launch);
+    let failed = alerts.failure.filter(|&at| {
+        let start = rows[at].reference.as_deref().filter(|id| !id.is_empty());
+        sight.start.is_none() || start.is_none() || start == sight.start
+    });
+    owner_alert(slot, lead_pair, failed, booked)
+}
+
+/// Which seats may put a standing failure on the owner's phone. The brief
+/// also shows a worker's seat-level failure to the human.
+fn owner_alert(
+    slot: &str,
+    lead_pair: bool,
+    failure: Option<usize>,
+    booked: Option<usize>,
+) -> Option<usize> {
+    if !super::in_lead_pair(slot, lead_pair) {
+        return None;
+    }
+    failure.into_iter().chain(booked).min()
+}
+
+/// The notice covers unsent text until the next empty box or delivery.
+/// An unreadable sighting cannot prove that the box is free.
+fn same_draft(rows: &[Event], key: SessionKey<'_>, slot: &str, agent: &str) -> bool {
+    !rows.iter().any(|row| {
+        event_is_addressed_to_in(row, key, slot, agent)
+            && ((row.actor == ACTOR && row.action == FREE) || reach_landing(row))
+    })
+}
+
+/// None means the failure needs a notice now. Otherwise the result says
+/// whether to suppress a separate box notice. A failed challenge can book an
+/// alert while the owner types. An empty box gives no evidence of a blocker.
+fn draft_coverage(
+    events: &[Event],
+    at: usize,
+    (key, slot, agent): (SessionKey<'_>, &str, &str),
+    interval: u64,
+    draft: Occupancy,
+    typing: bool,
+    local: impl FnOnce() -> bool,
+) -> Option<bool> {
+    if draft == Occupancy::Idle {
+        return Some(false);
+    }
+    if draft == Occupancy::Occupied && typing {
+        return Some(true);
+    }
+    // A visible draft after a gap also proves the same open box.
+    let prior = blockage(&events[..=at], key, slot, agent, interval)
+        .filter(|active| active.told && (active.visible || draft == Occupancy::Occupied))
+        .and_then(|active| active.first.reference.as_deref())?;
+    if events[..=at]
+        .iter()
+        .any(|row| row.action == "owner-receipt" && told_of(row) == Some(prior))
+        || local()
+    {
+        return Some(same_draft(&events[at..], key, slot, agent));
+    }
+    None
+}
+
 impl Cycle<'_> {
+    /// Reconcile a standing alert, including one the previous installation
+    /// booked. An older clear, landing or receipt can settle only its own run.
+    fn tell_unreachable(
+        &self,
+        sight: &Sight<'_>,
+        launch: Option<&str>,
+        (draft, cause): (Occupancy, &str),
+        typing: bool,
+        err: &mut impl Write,
+    ) -> crate::error::Result<bool> {
+        let events = sight.events;
+        let standing =
+            |rows: &[Event]| standing_alert(rows, sight, launch, self.started, self.lead_pair);
+        let Some(at) = standing(events) else {
+            return Ok(false);
+        };
+        let alert = &events[at];
+        let key = format!("unreachable:{}:{}", sight.slot, alert.ts);
+        let covered = format!("{key}:draft");
+        let receipt = |row: &Event| told_of(row).is_some_and(|id| id == key || id == covered);
+        if let Some(pos) = events[at..].iter().position(receipt) {
+            let from = at + pos;
+            return Ok(told_of(&events[from]) == Some(covered.as_str())
+                && same_draft(&events[from..], sight.key, sight.slot, sight.agent));
+        }
+        let since = alert.ts;
+        let (session, agent) = (self.session, sight.agent);
+        if let Some(result) = draft_coverage(
+            events,
+            at,
+            (sight.key, sight.slot, agent),
+            self.knobs.interval_secs,
+            draft,
+            typing,
+            || self.journal().owner_target().is_none(),
+        ) {
+            return Ok(result);
+        }
+        let occupied = draft == Occupancy::Occupied;
+        let reference = if occupied { &covered } else { &key };
+        let message = format!("@{session}:{agent} is unreachable since {since}. {cause}");
+        self.journal().tell_if(reference, &message, err, |rows| {
+            standing(rows) == Some(at) && rows[at] == *alert && !rows[at..].iter().any(receipt)
+        })?;
+        Ok(occupied)
+    }
+
     /// The history has no styles. The gate needs the visible, styled pane
     /// for live prompts and hints, including Claude's queue placeholder.
-    fn box_occupancy(&self, sight: &Sight<'_>, dead: bool) -> Occupancy {
-        let model = sight.tool.input_model();
+    fn box_occupancy(&self, sight: &Sight<'_>, dead: bool) -> (Occupancy, &'static str) {
+        const UNKNOWN: (Occupancy, &str) = (
+            Occupancy::Unreadable,
+            "The input box is unreadable. Check the pane and restore the tool.",
+        );
+        if dead {
+            return (
+                Occupancy::Unreadable,
+                "Its tool is dead. Check the pane and relaunch the seat.",
+            );
+        }
         let Some(history) = sight.capture else {
-            return Occupancy::Unreadable;
+            return UNKNOWN;
         };
-        if dead
-            || !model.is_modelled()
-            || crate::watchdog::human_prompt_class(history, sight.bin).is_some()
-        {
-            return Occupancy::Unreadable;
+        if crate::watchdog::human_prompt_class(history, sight.bin).is_some() {
+            return (
+                Occupancy::Unreadable,
+                "A dialog needs an answer. Check the pane and answer it.",
+            );
+        }
+        if !sight.tool.input_model().is_modelled() {
+            return UNKNOWN;
         }
         let Some(frame) = crate::transport::capture_screen(
             self.server,
             sight.pane,
             crate::tmux::Styling::Escapes,
         ) else {
-            return Occupancy::Unreadable;
+            return UNKNOWN;
         };
-        deliver::box_occupancy(&frame, sight.tool)
+        match deliver::box_occupancy(&frame, sight.tool) {
+            Occupancy::Occupied => (
+                Occupancy::Occupied,
+                "Its input box holds unsent text. Check the pane and send or clear that text.",
+            ),
+            Occupancy::Idle => (Occupancy::Idle, ""),
+            Occupancy::Unreadable => UNKNOWN,
+        }
     }
 
     pub(super) fn box_alert(
@@ -116,10 +256,12 @@ impl Cycle<'_> {
         sight: &Sight<'_>,
         dead: bool,
         typing: bool,
+        launch: Option<&str>,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         let journal = self.journal();
-        let draft = self.box_occupancy(sight, dead);
+        let (draft, cause) = self.box_occupancy(sight, dead);
+        let covered = self.tell_unreachable(sight, launch, (draft, cause), typing, err)?;
         let seat = (sight.agent, sight.slot);
         let Some(active) = blockage(
             sight.events,
@@ -140,14 +282,13 @@ impl Cycle<'_> {
         };
         match draft {
             Occupancy::Idle => journal.record_routed(FREE, seat, id, "input box empty", err),
-            _ if active.told => Ok(()),
             Occupancy::Unreadable if active.visible => {
                 journal.record_routed(GAP, seat, id, "input box unreadable", err)
             }
             Occupancy::Occupied if !active.visible => {
                 journal.record_routed(HELD, seat, id, "input box occupied", err)
             }
-            Occupancy::Occupied if active.refused && !typing => {
+            Occupancy::Occupied if !active.told && active.refused && !typing && !covered => {
                 let message = active.notice(self.session, sight.agent);
                 journal.tell_once(id, &message, err)
             }
@@ -169,12 +310,83 @@ impl Blockage<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_workers_standing_seat_alert_stays_off_the_phone() {
+        let booked = Some(3);
+        assert_eq!(owner_alert("main", false, None, booked), booked);
+        assert_eq!(owner_alert("worker.0", true, None, booked), booked);
+        assert_eq!(owner_alert("worker.0", false, None, booked), None);
+        assert_eq!(owner_alert("spawned.0", true, None, booked), None);
+    }
+
     fn row(minute: i64, actor: &str, action: &str, summary: &str) -> Event {
         let ts = Timestamp::from_epoch(minute * 60);
         Event::parse_line(&format!(
             r#"{{"ts":"{ts}","actor":"{actor}","action":"{action}","target":"lead","ref":"box-1","summary":"{summary}"}}"#
         ))
         .expect("box observation")
+    }
+
+    #[test]
+    fn a_told_failure_stops_covering_text_after_an_empty_box() {
+        let key = SessionKey::named("port");
+        let gap = row(10, ACTOR, GAP, "unreadable");
+        let clear = row(11, ACTOR, FREE, "empty");
+        let next = row(12, ACTOR, HELD, "occupied");
+        assert!(same_draft(
+            &[gap.clone(), next.clone()],
+            key,
+            "main",
+            "lead"
+        ));
+        assert!(!same_draft(&[gap, clear, next], key, "main", "lead"));
+    }
+
+    #[test]
+    fn a_told_box_before_a_standing_alert_claims_only_its_original_text() {
+        let session = SessionKey::named("port");
+        let seat = ("main", "lead");
+        let mut receipt = row(10, ACTOR, "owner-receipt", "owner told");
+        receipt.target = None;
+        let events = [
+            row(9, ACTOR, HELD, "occupied"),
+            receipt,
+            row(11, ACTOR, "alert", "nudge unreachable/occupied"),
+            row(12, ACTOR, FREE, "empty"),
+            row(13, ACTOR, HELD, "occupied"),
+        ];
+        let decision = |rows: &[Event], draft, typing| {
+            draft_coverage(
+                rows,
+                2,
+                (session, seat.0, seat.1),
+                60,
+                draft,
+                typing,
+                || false,
+            )
+        };
+        assert_eq!(
+            decision(&events[..3], Occupancy::Occupied, false),
+            Some(true)
+        );
+        assert_eq!(decision(&events, Occupancy::Occupied, false), Some(false));
+        let untold = &events[2..];
+        let pending = |draft, typing| {
+            draft_coverage(
+                untold,
+                0,
+                (session, seat.0, seat.1),
+                60,
+                draft,
+                typing,
+                || false,
+            )
+        };
+        assert_eq!(pending(Occupancy::Occupied, true), Some(true));
+        assert_eq!(pending(Occupancy::Idle, false), Some(false));
+        assert_eq!(pending(Occupancy::Occupied, false), None);
+        assert_eq!(pending(Occupancy::Unreadable, false), None);
     }
 
     #[test]

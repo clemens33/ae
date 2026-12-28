@@ -279,19 +279,13 @@ impl Cycle<'_> {
         episode: &str,
         key: SessionKey<'_>,
         err: &mut impl Write,
-    ) -> crate::error::Result<bool> {
-        let line = self.journal().referring_line_with(
-            "chat",
-            ("", ""),
-            episode,
-            &login::message(seat.agent),
-            &[],
-        );
-        self.append_login(&line, "login chat", err, |events| {
-            login::standing(events, key, seat.slot, seat.agent)
-                .is_some_and(|now| now.episode == episode)
-                && !login::told(events, episode)
-        })
+    ) -> crate::error::Result<()> {
+        self.journal()
+            .tell_if(episode, &login::message(seat.agent), err, |events| {
+                login::standing(events, key, seat.slot, seat.agent)
+                    .is_some_and(|now| now.episode == episode)
+                    && !login::told(events, episode)
+            })
     }
 
     /// Append `line` while the journal, read in the same hold, still owes it.

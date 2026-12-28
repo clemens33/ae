@@ -854,12 +854,8 @@ impl Ctx<'_> {
             return Ok(());
         }
         let told = format!("{}: effort {} — {action}", seat.entry.name, pair(t));
-        let _ = crate::store::open(&self.dir).append_event(&crate::chat_line(
-            Timestamp::now(),
-            crate::watchdog::WATCHDOG_ACTOR,
-            "",
-            &told,
-        ));
+        let key = format!("effort:{}:{}", self.slot, Timestamp::now());
+        crate::watchdog_daemon::tell_outcome(&self.dir, &self.session, &key, &told);
         let diagnostic = match self.notice(&seat.entry, &seat.bytes, &words, err)? {
             ComposedReceipt::Landed => None,
             ComposedReceipt::BeforeSubmit => Some("not delivered"),

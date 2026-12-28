@@ -20,7 +20,7 @@
 
 use std::io::Write;
 
-use super::{ACTOR, Acting, Cycle, Event, Journal, read_events};
+use super::{ACTOR, Acting, Cycle, Event, told_of};
 use crate::events::SessionKey;
 
 /// How old an episode's naming must be.
@@ -67,10 +67,7 @@ enum Line {
 }
 
 fn told_line(event: &Event, slot: &str, dialog: &str) -> Option<Line> {
-    if event.actor != ACTOR || event.action != "chat" {
-        return None;
-    }
-    let reference = event.reference.as_deref()?;
+    let reference = told_of(event)?;
     let seat = format!("{slot}:");
     let of_seat = |prefix: &str| reference.strip_prefix(prefix)?.strip_prefix(&seat);
     if of_seat(LINE).is_some() {
@@ -195,25 +192,14 @@ impl Cycle<'_> {
         let session = SessionKey::new(self.session, &id);
         let seat = (on.slot, on.agent);
         let now = on.seen.now_epoch;
-        if owed(on.events, session, seat, &drawn, now).is_none() {
-            return Ok(());
-        }
-        let fresh = read_events(self.meta_dir);
-        let Some((first, summary)) = owed(&fresh, session, seat, &drawn, now) else {
+        let Some((first, summary)) = owed(on.events, session, seat, &drawn, now) else {
             return Ok(());
         };
         let notice = format!("{} is waiting for you: {summary}", on.agent);
-        Journal {
-            meta_dir: self.meta_dir,
-            session: self.session,
-        }
-        .record_referring(
-            "chat",
-            "",
-            &format!("{LINE}{}:{first}", on.slot),
-            &notice,
-            err,
-        )
+        let reference = format!("{LINE}{}:{first}", on.slot);
+        self.journal().tell_if(&reference, &notice, err, |fresh| {
+            owed(fresh, session, seat, &drawn, now) == Some((first, summary))
+        })
     }
 }
 

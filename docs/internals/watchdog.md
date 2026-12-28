@@ -928,6 +928,16 @@ may move, and only at a proven usage limit. With `auto_reseat = off` or no
 global file, the daemon books no auto-reseat record, takes no seat lock and
 runs no leg. The `alert-cleared` rule stays unchanged.
 
+## Delivery of owner notices
+
+The watchdog checks the role and running server through `restore::notice_target`.
+It writes one targetless chat in the proven orchestrator and one `owner-receipt` in
+the source session. Without that proof the source chat is its own receipt.
+The target checks the same episode key before appending. A lost source receipt
+therefore needs only a repair on the next observation. If the destination journal
+is busy or unwritable, a standing notice remains due. A move or effort change
+that ends here uses the source chat as its fallback.
+
 ## Unsent text in a lead's input box
 
 After two consecutive sightings of unsent text in a lead, colead or orchestrator pane,
@@ -939,6 +949,16 @@ or successful delivery. A refusal from another session stays in the sender's jou
 An unreadable box breaks the streak. An empty box, a new seat or a new conversation
 arms a new notice, even across a watchdog restart. ae never presses Enter for you.
 Teams can omit the seat from a refusal, so its message can lack the input box help.
+
+An unreachable lead, colead or orchestrator gets one owner notice even when the
+alert predates this watchdog. The notice names the seat, alert time and visible
+cause. It includes no draft. The notice waits while a person types in the box
+or the box is empty. While the same text blocks the seat, a receipted
+box notice covers the failure. An unreadable pane can signal a different cause.
+An empty box or landed delivery lets a new draft earn its own notice. A local
+chat from an older release outside the proven route cannot settle this debt.
+A worker's seat alert still asks you in the brief and overview because no peer
+gets that alert, but only the lead pair and orchestrator get the phone notice.
 
 ## Seat unreachable: refused deliveries (F9)
 
@@ -990,7 +1010,7 @@ that draw after the launch's eight samples. A delivery to a seat at trust or log
 at its guarded pane check before typing. Claude's warning summaries carry the vendor
 warning text and permission count. Grok's browser code stays in its pane.
 
-A named prompt that still stands 300 s after its naming is told once more, as one target-less `chat`
+A named prompt that still stands 300 s after its naming uses the owner route above for one target-less `chat`
 line `<agent> is waiting for you: <the naming's summary>` (`watchdog_daemon/heldprompt.rs`). The fold
 reads the journal in append order: the age and the words come from the OLDEST naming since the newest
 boundary, so a daemon restart repeats nothing and moves no age. A boundary is a `human-prompt-cleared`,
@@ -1194,8 +1214,9 @@ no vendor.
 - **Onset**. Two consecutive cycles must see the row on the same proven tool start. The second one
   also reads one styled, unjoined capture. The watchdog then journals `login-suspected` and one
   chat row (`<seat> may have an expired login (provisional): check its pane, run /login there,
-  then send it one message`). The chat row carries the episode's own ref. While that exact episode
-  stands, a journal without a chat row of that ref gets one, under the journal's own lock.
+  then send it one message`). The local chat or forwarding receipt carries the episode's ref.
+  While that exact episode stands, the watchdog checks that ref under the source journal
+  lock and repairs a missing delivery through the owner route above.
 - **What stands**. `watchdog::login::standing` folds the journal: the newest `login-suspected`
   without its own `login-released`, and without a later `retire` of that slot or a `worker-birth`
   certificate in it that names this session's id or no id.

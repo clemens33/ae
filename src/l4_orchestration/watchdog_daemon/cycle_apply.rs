@@ -816,24 +816,19 @@ impl Cycle<'_> {
     ) -> crate::error::Result<()> {
         let (prefix, reference) = self.held_prompt_reference(on, dialog);
         let notice = format!("{} is waiting for you: {summary}", on.agent);
-        let standing = on.events.iter().rev().find(|event| {
-            event.actor == ACTOR
-                && ((event.action == "chat"
-                    && event
-                        .reference
-                        .as_deref()
-                        .is_some_and(|value| value.starts_with(&prefix)))
-                    || (event.action == "human-prompt-cleared"
-                        && event.target.as_deref() == Some(on.agent)))
-        });
-        if standing.is_some_and(|event| event.reference.as_deref() == Some(&reference)) {
+        let owed = |rows: &[Event]| {
+            let standing = rows.iter().rev().find(|event| {
+                event.actor == ACTOR
+                    && (super::told_of(event).is_some_and(|value| value.starts_with(&prefix))
+                        || (event.action == "human-prompt-cleared"
+                            && event.target.as_deref() == Some(on.agent)))
+            });
+            standing.is_none_or(|event| event.reference.as_deref() != Some(&reference))
+        };
+        if !owed(on.events) {
             return Ok(());
         }
-        Journal {
-            meta_dir: self.meta_dir,
-            session: self.session,
-        }
-        .record_referring("chat", "", &reference, &notice, err)
+        self.journal().tell_if(&reference, &notice, err, owed)
     }
 
     /// After a delivery to a seat whose unreachable failure stands: ONE

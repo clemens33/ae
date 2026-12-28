@@ -333,6 +333,13 @@ impl Report {
     pub(crate) fn unboarded_ids(&self) -> impl ExactSizeIterator<Item = &str> {
         self.unboarded.iter().map(|row| row.key.as_str())
     }
+
+    pub(crate) fn owner_questions(&self) -> impl Iterator<Item = (&str, Timestamp)> {
+        self.unboarded
+            .iter()
+            .filter(|row| matches!(row.kind, Kind::OwnerAsk))
+            .filter_map(|row| Some((row.key.as_str(), row.at?)))
+    }
 }
 
 fn is_id_char(c: char) -> bool {
