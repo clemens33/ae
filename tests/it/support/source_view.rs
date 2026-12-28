@@ -30,12 +30,13 @@
               source, and the capability boundary is about what PRODUCT code may reach"
 )]
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use syn::spanned::Spanned;
@@ -418,9 +419,55 @@ impl<'ast> Visit<'ast> for Walk<'_> {
     }
 }
 
+// Reuse tree()'s source bytes when available. Fixtures and planted violations
+// get their own keys without making classification depend on a filesystem read.
+fn source_key(file: &str, text: &str) -> Cow<'static, str> {
+    if let Some(Ok(files)) = TREE.get()
+        && let Ok(index) = files.binary_search_by(|(path, _)| path.as_str().cmp(file))
+        && files[index].1 == text
+    {
+        return Cow::Borrowed(&files[index].1);
+    }
+    Cow::Owned(text.to_owned())
+}
+
+// Different files can parse concurrently. Only the lookup holds the map lock.
+type Classification = OnceLock<Result<Classified, Failure>>;
+
+fn classification_slot(file: &str, text: &str) -> Arc<Classification> {
+    type Versions = BTreeMap<Cow<'static, str>, Arc<Classification>>;
+    static CACHE: Mutex<BTreeMap<String, Versions>> = Mutex::new(BTreeMap::new());
+    let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    let versions = cache.entry(file.to_owned()).or_default();
+    if let Some(slot) = versions.get(text) {
+        return Arc::clone(slot);
+    }
+    let slot = Arc::new(OnceLock::new());
+    versions.insert(source_key(file, text), Arc::clone(&slot));
+    slot
+}
+
+#[test]
+fn classification_depends_on_the_full_text_at_a_path() {
+    let file = "src/memo.rs";
+    let text = "mod live;";
+    let first = classify(file, text);
+    assert_eq!(first.as_ref().unwrap().production, text);
+    let failure = classify(file, "mod live!").unwrap_err();
+    assert_eq!(classify(file, "mod live!"), Err(failure));
+    assert_eq!(classification_slot(file, text).get(), Some(&first));
+    assert_eq!(classify(file, text), first);
+}
+
 /// Classify one file: its production text and its module registrations, or the
 /// file and line the view could not read. `file` only names diagnostics.
 pub(crate) fn classify(file: &str, text: &str) -> Result<Classified, Failure> {
+    classification_slot(file, text)
+        .get_or_init(|| classify_uncached(file, text))
+        .clone()
+}
+
+fn classify_uncached(file: &str, text: &str) -> Result<Classified, Failure> {
     let (tokens, lexed) = lexed(file, text)?;
     let tree = syn::parse2::<syn::File>(tokens)
         .map_err(|err| unparsed(file, text, err.span(), &err.to_string()))?;
@@ -752,10 +799,11 @@ pub(crate) fn module_family(root_file: &str, tests: bool) -> String {
     }
 }
 
+static TREE: OnceLock<Result<Vec<(String, String)>, Failure>> = OnceLock::new();
+
 /// Every `.rs` file of `src/` and `tests/` of this crate, read once. Panics
 /// with the failure's `file:line:` when any of it cannot be read.
 pub(crate) fn tree() -> &'static [(String, String)] {
-    static TREE: OnceLock<Result<Vec<(String, String)>, Failure>> = OnceLock::new();
     match TREE.get_or_init(|| load(Path::new(env!("CARGO_MANIFEST_DIR")), &["src", "tests"])) {
         Ok(files) => files,
         Err(failure) => panic!("{failure}"),
