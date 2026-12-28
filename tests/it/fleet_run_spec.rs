@@ -1523,3 +1523,63 @@ fn status_prints_the_counts_and_the_unfinished_items() {
     assert_eq!(byte_tree(Path::new(&dir)), before, "status only reads");
     assert_eq!(rig.starts().len(), 4, "status starts nothing");
 }
+
+// ---- one job or one seat in the way (ruling 28) ---------------------------------------------
+
+/// Makes the directory `closed` of every job writable again, also after a failed check, so that
+/// the scratch tree can be removed. Declared after the [`Rig`], it is dropped before it.
+struct Reopen(PathBuf);
+
+impl Drop for Reopen {
+    fn drop(&mut self) {
+        for job in entries(&self.0) {
+            let _ = fs::set_permissions(job.join("closed"), fs::Permissions::from_mode(0o700));
+        }
+    }
+}
+
+/// The first client of item 2 fails and leaves a read-only directory with a file in it, which
+/// stands in the way of a second try. That may cost item 2 and nothing else.
+#[test]
+fn a_directory_that_cannot_be_removed_stops_no_other_item() {
+    let rig = Rig::new("f36");
+    let dir = rig.out();
+    let _reopen = Reopen(Path::new(&dir).join("work"));
+    rig.write(
+        "plan/locks/1/run",
+        "mkdir closed && : >closed/file && chmod 555 closed && : >\"$root/left\"\n",
+    );
+    rig.act("plan/locks/1", "", "a first problem\n", 1);
+    let items = rig.list("items", &["topic-1", "locks", "topic-3", "topic-4"]);
+    let ended = rig.fleet(&items, "opus", &["--jobs", "1"]);
+    let left = rig.root.join("left").exists();
+    assert!(left, "the client closed its directory: {ended:?}");
+    // A runner that gets the directory out of the way may also succeed with the second try.
+    let failed = usize::from(answer(&dir, 2).is_none());
+    ended.counts(&dir, [4 - failed, failed, 0, 0, 0]);
+    let own = if failed == 1 { "failed" } else { "ok" };
+    assert_eq!(statuses(&dir), ["ok", own, "ok", "ok"]);
+    let why = result(&dir, 2, "err").unwrap_or_default();
+    assert_eq!(why.is_empty(), failed == 0, "a failure has a reason: {why}");
+    for item in [1, 3, 4] {
+        let want = format!("claude answers topic-{item}");
+        assert_eq!(answer(&dir, item), Some(want));
+    }
+}
+
+/// The same seat twice is one seat with more turns, whatever place each answer got.
+#[test]
+fn a_seat_named_twice_never_repeats_a_good_answer() {
+    let rig = Rig::new("f37");
+    let dir = rig.out();
+    let items = rig.list("items", &["topic-1", "topic-2", "topic-3", "topic-4"]);
+    let want = [1, 2, 3, 4].map(|item| Some(format!("claude answers topic-{item}")));
+    let answers = || [1, 2, 3, 4].map(|item| answer(&dir, item));
+    let ended = rig.fleet(&items, "opus,opus", &[]);
+    ended.counts(&dir, [4, 0, 0, 0, 0]);
+    assert_eq!(answers(), want);
+
+    rig.fleet(&items, "opus,opus", &[]).completed(&dir, 4);
+    assert_eq!(rig.starts().len(), 4, "the second call started no client");
+    assert_eq!(answers(), want);
+}
