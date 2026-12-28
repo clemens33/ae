@@ -5831,6 +5831,15 @@ mod tests {
         assert!(released, "the leg finds the seat's lock free");
         assert_eq!(code.ok(), Some(EXIT_FAILED));
         let why = "other: failed: the move could not be started";
+        // Ruling A1, one notice for one event: the chat row carries the receipt
+        // of this move. What follows the episode in it is no contract.
+        let told = crate::watchdog_daemon::read_events(&dir);
+        let chat = told.last().expect("the chat line");
+        let receipt = chat.reference.clone().unwrap_or_default();
+        assert!(
+            receipt.starts_with(&format!("reseat:spawned.3:{KEY}:")),
+            "the receipt names the seat and the episode: {chat:?}"
+        );
         assert_eq!(
             journal(),
             [
@@ -5839,7 +5848,7 @@ mod tests {
                 (FAILED_ACTION.to_owned(), KEY.to_owned(), why.to_owned()),
                 (
                     "chat".to_owned(),
-                    String::new(),
+                    receipt,
                     crate::autoreseat::notice(
                         "aedev",
                         "scout",
@@ -5848,8 +5857,6 @@ mod tests {
                 ),
             ]
         );
-        let told = crate::watchdog_daemon::read_events(&dir);
-        let chat = told.last().expect("the chat line");
         assert_eq!(chat.actor, WATCHDOG_ACTOR, "{chat:?}");
         assert!(
             chat.target.as_deref().unwrap_or_default().is_empty(),

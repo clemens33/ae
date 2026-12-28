@@ -31,6 +31,8 @@ const MAX_ID_BYTES: usize = 193;
 
 /// Add the candidate summary from the same fleet and board the tick judged.
 /// A lost fleet source or a different board root leaves the count unknown.
+/// A listed question of the owner gets a line of its own below the desk line,
+/// so the desk line keeps its form and a dropped id stays dropped.
 pub(crate) fn line(desk: &Desk, read: &WorldRead, own_dir: &Path, root: &Path) -> String {
     if !read.world.inventory_complete() || crate::inventory::Roots::home_of(own_dir) != Some(root) {
         return format!("{LINE} Unboarded: unknown. Run `desk check`.");
@@ -65,7 +67,7 @@ pub(crate) fn line(desk: &Desk, read: &WorldRead, own_dir: &Path, root: &Path) -
             use std::fmt::Write as _;
             let _ = write!(
                 line,
-                " {id} — question of the owner, unanswered since {since}."
+                "\n{id} — question of the owner, unanswered since {since}."
             );
         }
     }
@@ -141,7 +143,8 @@ pub struct Booking {
     pub prior: DeskTick,
     /// The stored latest overview delivery the observation read.
     pub overview_last: Option<i64>,
-    /// The stale-desk line composed from this observation.
+    /// The stale-desk line composed from this observation, with the lines of
+    /// the owner's questions below it.
     pub line: String,
 }
 

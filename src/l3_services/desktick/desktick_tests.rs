@@ -319,23 +319,131 @@ fn the_cursor_keys_a_session_by_uuid_or_its_exact_legacy_path() {
     );
 }
 
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "ae-desktick-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::create_dir(&dir).expect("private state directory");
+        Self(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The lines for a fleet of one running session that holds `asks`, the open
+/// questions of the owner, one second apart from the board's stamp on.
+fn told(dir: &Path, asks: &[&str]) -> Vec<String> {
+    let journal: Vec<String> = (0..)
+        .zip(asks)
+        .map(|(offset, id)| {
+            format!(
+                r#"{{"ts":"{}","actor":"console:local","action":"ask","target":"worker","target_slot":"main","target_session":"{SESSION}","target_session_id":"{ID}","ref":"{id}"}}"#,
+                at(offset)
+            )
+        })
+        .collect();
+    std::fs::write(
+        dir.join(crate::store::EVENTS),
+        format!("{}\n", journal.join("\n")),
+    )
+    .expect("private journal");
+    let mut entry = SessionEntry::new(SESSION, Status::Running);
+    entry.session_uuid = Some(ID.to_owned());
+    let updated = Timestamp::from_epoch(UPDATED);
+    let read = WorldRead {
+        snapshot: Snapshot {
+            sessions: vec![Classified {
+                candidate: Candidate::durable(DurableRecord {
+                    path: dir.to_owned(),
+                    name: SESSION.to_owned(),
+                    layout: Layout::Canonical,
+                    server: ServerSelector::Missing,
+                    meta_read: MetaRead::Absent,
+                    snapshot: RecordSnapshot::default(),
+                }),
+                status: Status::Running,
+            }],
+            incomplete: Vec::new(),
+        },
+        world: World::new(Timestamp::from_epoch(UPDATED + 400), vec![entry]),
+        panes: BTreeMap::new(),
+        pids: BTreeMap::new(),
+        sockets: SocketPaths::live(),
+    };
+    let desk = Desk {
+        updated,
+        items: Vec::new(),
+    };
+    let root = Path::new("/desk-home");
+    super::line(&desk, &read, &root.join("sessions/orch"), root)
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Ruling A3 with the bounds of the list above it: three lines at most, and no
+/// id that the list drops.
+#[test]
+fn the_words_for_the_owners_questions_stand_below_the_desk_line_within_its_bounds() {
+    let scratch = Scratch::new("words");
+    let [one, two, three, four, five] = [
+        "ae-20261121T084012Z-00000001",
+        "ae-20261121T084012Z-00000002",
+        "ae-20261121T084012Z-00000003",
+        "ae-20261121T084012Z-00000004",
+        "ae-20261121T084012Z-00000005",
+    ];
+    let words = |id: &str, offset| {
+        format!(
+            "{id} — question of the owner, unanswered since {}.",
+            at(offset)
+        )
+    };
+    let list = |total: u8, shown: &str| {
+        format!(
+            "{} Unboarded: {total} ({shown}). Run `desk check`.",
+            super::LINE
+        )
+    };
+
+    assert_eq!(
+        told(&scratch.0, &[one, two]),
+        [
+            list(2, &format!("{one}, {two}")),
+            words(one, 0),
+            words(two, 1)
+        ]
+    );
+    assert_eq!(
+        told(&scratch.0, &[one, two, three, four, five]),
+        [
+            list(5, &format!("{one}, {two}, {three}, +2 more")),
+            words(one, 0),
+            words(two, 1),
+            words(three, 2)
+        ],
+        "no more words than ids"
+    );
+    let oversized = "x".repeat(194);
+    assert_eq!(
+        told(&scratch.0, &[&oversized, "legacy!ref", three]),
+        [list(3, &format!("{three}, +2 more")), words(three, 2)],
+        "a dropped id does not come back through the words"
+    );
+}
+
 #[test]
 fn the_desk_tick_ignores_main_done_only_for_the_own_session() {
-    struct Scratch(std::path::PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    let own = std::env::temp_dir().join(format!(
-        "ae-desktick-ack-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir(&own).expect("private state directory");
-    let scratch = Scratch(own);
+    let scratch = Scratch::new("ack");
     let own = &scratch.0;
     std::fs::write(
         own.join(crate::desk::RECORD_FILE),

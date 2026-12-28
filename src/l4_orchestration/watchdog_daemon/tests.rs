@@ -7383,6 +7383,9 @@ fn the_give_up_is_journaled_as_a_hold_and_told_once_while_it_is_owed() {
         profile: "sol6x".to_owned(),
     };
     let reference = at(first).to_string();
+    // Ruling A1, one notice for one event: the chat row carries the receipt of
+    // this move. What follows the episode in it is no contract.
+    let receipt = format!("reseat:spawned.3:{reference}:");
     let mut said = spent(3);
     said.push(line(now - 50, HELD_ACTION, Some(first), GAVE_UP_SUMMARY));
     let mut moved = spent(3);
@@ -7400,7 +7403,10 @@ fn the_give_up_is_journaled_as_a_hold_and_told_once_while_it_is_owed() {
         (
             spent(3),
             act(first),
-            vec![(HELD_ACTION, Some(reference.clone())), ("chat", None)],
+            vec![
+                (HELD_ACTION, Some(reference.clone())),
+                ("chat", Some(receipt.clone())),
+            ],
             "the last round is given up on",
         ),
         (
@@ -7438,7 +7444,13 @@ fn the_give_up_is_journaled_as_a_hold_and_told_once_while_it_is_owed() {
             .collect::<Vec<_>>();
         let seen: Vec<(String, Option<String>)> = recorded
             .iter()
-            .map(|event| (event.action.clone(), event.reference.clone()))
+            .map(|event| {
+                let named = event.reference.as_deref().map(|key| {
+                    let of_move = event.action == "chat" && key.starts_with(&receipt);
+                    if of_move { receipt.as_str() } else { key }
+                });
+                (event.action.clone(), named.map(str::to_owned))
+            })
             .collect();
         let expected: Vec<(String, Option<String>)> = written
             .into_iter()
