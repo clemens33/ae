@@ -1299,6 +1299,7 @@ fn create_working_copy(
         writeln!(err, "{why}")?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
+    crate::read_gate("@work-copy-claim");
     if let Err(why) = std::fs::create_dir_all(work_root) {
         writeln!(
             err,

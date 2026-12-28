@@ -10130,3 +10130,162 @@ fn consent_session_resume(listed: bool) {
     assert!(capture.contains("❯ Exit Claude Code"));
     super::reseat_carry::assert_consent_receipt_empty(&receipt);
 }
+
+const COPY_CLAIM: &str = "@work-copy-claim";
+
+type Ended = (Option<i32>, String, String);
+
+/// Make `dir` a project holding `files`, committed when `flag` asks for a git worktree.
+fn copy_source(dir: &Path, flag: &str, files: &[(&str, &str)]) {
+    std::fs::create_dir_all(dir).unwrap_or_else(|why| panic!("{}: {why}", dir.display()));
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap_or_else(|why| panic!("{name}: {why}"));
+    }
+    if flag == "--worktree" {
+        git_in(dir, &["init", "-q"]);
+        git_in(dir, &["add", "-A"]);
+        git_in(dir, &["commit", "-qm", "base"]);
+    }
+}
+
+/// Launch `session` from `source` and hold it after it saw no working copy at its
+/// destination and before it creates one. Run `meanwhile`, then let the launch end.
+fn late_claim<T>(
+    rig: &Rig,
+    flag: &str,
+    session: &str,
+    source: &Path,
+    meanwhile: impl FnOnce(&Path) -> T,
+) -> (T, Ended) {
+    let gate = rig.scratch.join("read-gate");
+    copy_source(&gate, "", &[(COPY_CLAIM, "")]);
+    let source = source.display().to_string();
+    let server = rig.sock.display().to_string();
+    let armed = Instant::now();
+    let mut child = rig
+        .launch_command_with_server("socket", &server, &[flag, session, "--dir", &source])
+        .env("AE_TEST_APP_READ_GATE", &gate)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|why| panic!("the late launch should start: {why}"));
+    let line = format!("held {COPY_CLAIM}\n");
+    while std::fs::read_to_string(gate.join("trace")).unwrap_or_default() != line {
+        assert!(
+            matches!(child.try_wait(), Ok(None)) && armed.elapsed() < Duration::from_secs(20),
+            "fixture: the late launch never reached its claim"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let work = rig.home.join("worktrees").join(session);
+    assert!(!work.exists(), "fixture: the late launch saw a free name");
+    let seen = meanwhile(&work);
+    let held = matches!(child.try_wait(), Ok(None));
+    std::fs::remove_file(gate.join(COPY_CLAIM)).unwrap_or_else(|why| panic!("release: {why}"));
+    // The product's gate lets go by itself after 60 s: a slower fixture proves nothing.
+    assert!(
+        held && armed.elapsed() < Duration::from_secs(55),
+        "fixture: the late launch was not held until its release"
+    );
+    let out = super::cli::bounded(child, Duration::from_secs(60))
+        .unwrap_or_else(|| panic!("the late launch never ended"));
+    let [said, warned] =
+        [out.stdout, out.stderr].map(|text| String::from_utf8_lossy(&text).into_owned());
+    (seen, (out.status.code(), said, warned))
+}
+
+/// The late launch refused at the occupied `work`, which its error names.
+fn assert_claim_refused(late: &Ended, work: &Path) {
+    assert_eq!(late.0, Some(1), "{late:?}");
+    assert!(late.2.contains("Error: "), "{late:?}");
+    assert!(late.2.contains(&work.display().to_string()), "{late:?}");
+    assert!(!late.1.contains("Working copy ready"), "{late:?}");
+}
+
+/// Two real launches of one new name from two projects. The second one takes the name,
+/// runs and holds an edit nobody committed; then the first one, which saw the name free,
+/// goes on with `late_files`.
+fn late_claim_spares_the_winner(flag: &str, session: &str, late_files: &[(&str, &str)]) {
+    let rig = Rig::idle(session);
+    rig.without_chat();
+    let work = rig.home.join("worktrees").join(session);
+    let late_source = rig.scratch.join("late-source");
+    copy_source(&rig.project, flag, &[("payload", "winner source")]);
+    copy_source(&late_source, flag, late_files);
+    let format = "#{session_name}|#{session_created}|#{pane_id}|#{pane_pid}";
+    let panes = || rig.tmux(&["list-panes", "-a", "-F", format]);
+    let (before, late) = late_claim(&rig, flag, session, &late_source, |work| {
+        let won = rig.launch(&[flag, session]);
+        assert_eq!(won.0, Some(0), "fixture: the winner starts: {won:?}");
+        rig.wait_for_pane_command(session, "main", "sleep");
+        copy_source(work, "", &[("payload", "winner edit")]);
+        copy_source(&work.join("notes"), "", &[("kept", "winner notes")]);
+        (super::cli::byte_tree(work), rig.meta(session), panes())
+    });
+
+    let payload = std::fs::read_to_string(work.join("payload")).ok();
+    assert_eq!(payload.as_deref(), Some("winner edit"), "{flag}: {late:?}");
+    assert_eq!(super::cli::byte_tree(&work), before.0, "{flag}: {late:?}");
+    assert_claim_refused(&late, &work);
+    assert_eq!(rig.meta(session), before.1, "the winner's record");
+    assert_eq!(panes(), before.2, "the winner's seats and no other session");
+}
+
+#[test]
+fn a_late_full_copy_never_overwrites_the_copy_that_won_its_name() {
+    if !skip() {
+        let files = [("late-only", "late source"), ("payload", "late source")];
+        late_claim_spares_the_winner("--copy", "lxLateOver", &files);
+    }
+}
+
+/// The late source holds a file where the winner has a directory, so its copy fails.
+#[test]
+fn a_late_full_copy_that_fails_never_removes_the_copy_that_won_its_name() {
+    if !skip() {
+        late_claim_spares_the_winner("--copy", "lxLateFail", &[("notes", "late source")]);
+    }
+}
+
+#[test]
+fn a_late_git_worktree_never_removes_the_copy_that_won_its_name() {
+    if !skip() {
+        late_claim_spares_the_winner("--worktree", "lxLateGit", &[("payload", "late source")]);
+    }
+}
+
+/// A winner that has only just created its directory owns it already.
+#[test]
+fn a_late_copy_refuses_a_claim_that_is_still_empty() {
+    if !skip() {
+        let rig = Rig::idle("lxLateEmpty");
+        copy_source(&rig.project, "", &[("payload", "late source")]);
+        let (work, late) = late_claim(&rig, "--copy", "lxLateEmpty", &rig.project, |work| {
+            copy_source(work, "", &[]);
+            work.to_path_buf()
+        });
+        let found = super::cli::byte_tree(&work);
+        assert!(found.is_empty(), "{found:?} {late:?}");
+        assert_claim_refused(&late, &work);
+        assert!(!rig.dir("lxLateEmpty").exists() && rig.sessions().is_empty());
+    }
+}
+
+/// CONTROL: with nobody else there, the same held launch makes its copy and starts.
+#[test]
+fn a_held_copy_takes_a_name_that_stays_free() {
+    if !skip() {
+        let rig = Rig::idle("lxLateFree");
+        copy_source(&rig.project, "", &[("payload", "late source")]);
+        let (work, late) = late_claim(
+            &rig,
+            "--copy",
+            "lxLateFree",
+            &rig.project,
+            Path::to_path_buf,
+        );
+        assert_eq!(late.0, Some(0), "{late:?}");
+        assert!(work.join("payload").is_file() && rig.sessions() == ["lxLateFree"]);
+    }
+}

@@ -212,6 +212,7 @@ pub(super) const DEBT: &[Row] = &[
     ("src/l4_orchestration/session_launch/preflight.rs", "crate::entry::near_miss_refusal", 1),
     ("src/l4_orchestration/session_launch/preflight.rs", "crate::entry::near_miss_resume_refusal", 1),
     ("src/l4_orchestration/session_launch/preflight.rs", "crate::entry::routed_verb_refusal", 1),
+    ("src/l4_orchestration/session_launch/preflight.rs", "crate::read_gate", 1),
     ("src/l4_orchestration/session_launch/preflight.rs", "crate::seed_default_config", 1),
     ("src/l4_orchestration/session_launch/stamp.rs", "crate::console::recorded_uuid", 1),
     ("src/l4_orchestration/session_launch/stamp.rs", "crate::console::toggle::Home", 1),
