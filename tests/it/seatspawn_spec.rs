@@ -1093,6 +1093,10 @@ fn a_reseat_takes_a_composed_word_and_keeps_it() {
     bench.spawn(WORKER, "fablex").accepted("an ordinary worker");
     bench.start("claude", "a", 2);
     bench.end_worker();
+    // A Claude that had a turn keeps a transcript, and a move to another account copies it. The
+    // stub writes none. ae looks for it under the work dir as the record spells it.
+    let id = worker_row(&bench, "harness_session");
+    plant_transcript(&bench.rig.scratch.join(".claude"), &bench.rig.project, &id);
     let word = "cc-work:fable-5-2:high+skill=none";
     bench
         .reseat(&["--using", word])
