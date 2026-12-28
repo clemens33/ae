@@ -11118,6 +11118,7 @@ fn harness_smoke_leaks(justfile: &str, others: &[(&str, &str)]) -> Vec<String> {
         "binary(it)",
         "test(=harness_smoke::live_harness_smoke)",
         "test(=harness_smoke::live_harness_smoke_hang_control)",
+        "test(=harness_smoke::slim::live_slim_smoke)",
     ] {
         if !body.is_empty() && !body.contains(needed) {
             leaks.push(format!("the recipe lost `{needed}`"));
@@ -11159,27 +11160,24 @@ fn harness_smoke_leaks(justfile: &str, others: &[(&str, &str)]) -> Vec<String> {
     leaks
 }
 
-/// What the live smoke's test file must keep: exactly two ignored tests, each
-/// opening with the gate check, no process door of its own, and no tmux read
+/// What a file of the live smoke must keep: exactly the ignored tests in `named`,
+/// each opening with the gate check, no process door of its own, and no tmux read
 /// that files a pane's text under the scratch.
-fn harness_smoke_source_leaks(text: &str) -> Vec<String> {
+fn live_smoke_source_leaks(text: &str, named: &[&str]) -> Vec<String> {
     let mut leaks = Vec::new();
     let ignored = text.matches("#[ignore = \"live:").count();
-    if ignored != 2 {
+    if ignored != named.len() {
         leaks.push(format!(
-            "{ignored} live ignored tests, not exactly the two named"
+            "{ignored} live ignored tests, not exactly {named:?}"
         ));
     }
-    for name in ["live_harness_smoke", "live_harness_smoke_hang_control"] {
+    for name in named {
         let body = text
             .split_once(&format!("fn {name}() {{"))
             .map_or("", |(_, rest)| rest);
         if !body.trim_start().starts_with("if !gated() {") {
             leaks.push(format!("`{name}` does not open with the gate check"));
         }
-    }
-    if !text.contains("value == Some(\"1\")") {
-        leaks.push("the gate variable is no longer compared exactly to `1`".to_owned());
     }
     for door in [
         "std::process::Command",
@@ -11197,6 +11195,16 @@ fn harness_smoke_source_leaks(text: &str) -> Vec<String> {
                 "the smoke names `{door}`; it reuses the cli doors and reads panes in memory"
             ));
         }
+    }
+    leaks
+}
+
+/// [`live_smoke_source_leaks`] of the lane's own file, which also reads the gate variable.
+fn harness_smoke_source_leaks(text: &str) -> Vec<String> {
+    let named = ["live_harness_smoke", "live_harness_smoke_hang_control"];
+    let mut leaks = live_smoke_source_leaks(text, &named);
+    if !text.contains("value == Some(\"1\")") {
+        leaks.push("the gate variable is no longer compared exactly to `1`".to_owned());
     }
     leaks
 }
@@ -11226,6 +11234,9 @@ fn the_live_harness_smoke_is_reachable_only_by_typing_its_recipe() {
     let source = read(&root().join("tests/it/harness_smoke.rs"));
     let leaks = harness_smoke_source_leaks(&source);
     assert!(leaks.is_empty(), "{leaks:#?}");
+    let slim = read(&root().join("tests/it/slim_smoke_spec.rs"));
+    let leaks = live_smoke_source_leaks(&slim, &["live_slim_smoke"]);
+    assert!(leaks.is_empty(), "{leaks:#?}");
 }
 
 #[test]
@@ -11234,7 +11245,8 @@ fn the_live_harness_smoke_guards_catch_every_way_of_reaching_it() {
                 harness-smoke mode=\"\":\n    \
                 export TMUX_TMPDIR=lane\n    command -v jobs-budget\n    export NEXTEST_TEST_THREADS=1\n    \
                 AE_HARNESS_SMOKE=1 nice -n 10 cargo nextest run --locked --run-ignored only --no-capture \
-                -E \"binary(it) & test(=harness_smoke::live_harness_smoke) test(=harness_smoke::live_harness_smoke_hang_control)\"\n\
+                -E \"binary(it) & test(=harness_smoke::live_harness_smoke) test(=harness_smoke::live_harness_smoke_hang_control) \
+                test(=harness_smoke::slim::live_slim_smoke)\"\n\
                 rust-test:\n    just _tmux-isolated test\n";
     assert!(
         harness_smoke_leaks(good, &[]).is_empty(),
@@ -11303,6 +11315,21 @@ fn the_live_harness_smoke_guards_catch_every_way_of_reaching_it() {
         !harness_smoke_source_leaks(&format!("{source}fn x() {{ run_tmux(&[], p); }}\n"))
             .is_empty()
     );
+}
+
+/// The file of the slim case keeps its one ignored test, by name and behind the gate check.
+#[test]
+fn the_guard_of_the_slim_smoke_wants_its_one_live_test_behind_the_gate() {
+    let named = ["live_slim_smoke"];
+    let good = "#[ignore = \"live: a\"]\nfn live_slim_smoke() {\n    if !gated() {\n        return;\n    }\n}\n";
+    assert!(live_smoke_source_leaks(good, &named).is_empty());
+    for bad in [
+        good.replace("live_slim_smoke", "live_other"),
+        good.replace("if !gated() {", "{"),
+        format!("{good}{good}"),
+    ] {
+        assert!(!live_smoke_source_leaks(&bad, &named).is_empty(), "{bad}");
+    }
 }
 
 // ── the on-demand live browser smoke ─────────────────────────────────────

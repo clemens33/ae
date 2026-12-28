@@ -7365,16 +7365,19 @@ rust-test:
 # ON-DEMAND live smoke of ae's adapter rows against the REAL harness binaries and
 # logins (docs/development.md, "Live harness smoke"). It spends a few short model
 # turns per tool, so it is NEVER a dependency of `test`, `pre`, `rust-check`,
-# mutants or CI: both tests are `#[ignore]`d and need AE_HARNESS_SMOKE=1, which
+# mutants or CI: its live tests are `#[ignore]`d and need AE_HARNESS_SMOKE=1, which
 # only this recipe sets. `just harness-smoke` drives AE_HARNESS_SMOKE_TOOLS;
-# `just harness-smoke control` runs the hanging-shim control, which spends nothing.
+# `just harness-smoke control` runs the hanging-shim control, which spends nothing;
+# `just harness-smoke slim` asks the real claude what a slim seat sends, against a
+# stand-in of the API on this machine: no login, no model and no spend.
 harness-smoke mode="": _build-host
     #!/usr/bin/env bash
     set -euo pipefail
     case "${1:-}" in
         "") filter='test(=harness_smoke::live_harness_smoke)' ;;
         control) filter='test(=harness_smoke::live_harness_smoke_hang_control)' ;;
-        *) echo "usage: just harness-smoke [control]" >&2; exit 2 ;;
+        slim) filter='test(=harness_smoke::slim::live_slim_smoke)' ;;
+        *) echo "usage: just harness-smoke [control|slim]" >&2; exit 2 ;;
     esac
     # The suite's runners register their scratch under TMUX_TMPDIR, so a run needs one. It is
     # this run's own; a run killed before its Drop leaves registered roots, and this trap kills

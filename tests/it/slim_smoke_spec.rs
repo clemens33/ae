@@ -1,0 +1,964 @@
+//! The slim case of the live smoke, `just harness-smoke slim`: what the REAL `claude` sends for a
+//! slim seat.
+//!
+//! `slim_run_spec.rs` pins the words that a slim start hands the client. This case asks whether the
+//! client obeys them. The answer stands in the first request of a seat, so no model is needed: every
+//! seat talks to a stand-in of the API on this machine, with an invented login and in an invented
+//! home. The case spends nothing and leaves no conversation in a real account.
+//!
+//! One scratch session has four seats in two accounts. The two normal seats are the control: a mark
+//! that a normal seat does not show proves nothing when a slim seat lacks it.
+//!
+//! | Seat | Form | Account |
+//! |---|---|---|
+//! | `lead` | normal | a folder of its own, named by `CLAUDE_CONFIG_DIR` |
+//! | `colead` | normal | `$HOME/.claude` |
+//! | `thin` | `--slim` | that of `lead` |
+//! | `bare` | `--slim=bare` | that of `colead` |
+//!
+//! Each account has a global file, a rule, a memory and one MCP server, each with a mark. After the
+//! first requests the session stops, the core text changes, and `thin` is asked once more.
+//!
+//! Only names, marks, exit codes and the words of ae are printed, never a request.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{Read as _, Write as _};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use ae::json::{Value, parse};
+
+use super::{GATE, POLL, TOOLS, code_word, env_secs, gated, on_path, require_lane, tidy_version};
+use crate::cli::{self, OwnedScratch, Runner};
+
+const SESSION: &str = "hs-slim";
+
+/// The login of every seat. A request without it would mean that a client found a real one.
+const LOGIN: &str = "invented";
+
+/// A word of the core text, before and after its edit.
+const CORE: [&str; 2] = ["core-word-one", "core-word-two"];
+
+/// A word of each question.
+const QUESTION: [&str; 2] = ["question-one", "question-two"];
+
+/// What the file of the project says.
+const PROJECT: &str = "project-mark";
+
+/// The one tool of the planted MCP server, as the client names it.
+const PLANTED: &str = "mcp__smoke__mark";
+
+/// Every tool of a slim seat.
+const NINE: [&str; 9] = [
+    "Bash",
+    "Edit",
+    "Monitor",
+    "Read",
+    "TaskStop",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "Write",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    Normal,
+    Slim,
+    Bare,
+}
+
+/// A seat, which has a profile of the same name.
+struct Seat {
+    name: &'static str,
+    form: Form,
+    account: &'static str,
+}
+
+const LEAD: Seat = Seat {
+    name: "lead",
+    form: Form::Normal,
+    account: "own",
+};
+const COLEAD: Seat = Seat {
+    name: "colead",
+    form: Form::Normal,
+    account: "home",
+};
+const THIN: Seat = Seat {
+    name: "thin",
+    form: Form::Slim,
+    account: "own",
+};
+const BARE: Seat = Seat {
+    name: "bare",
+    form: Form::Bare,
+    account: "home",
+};
+
+/// What the global file, the rule and the memory of `account` say.
+fn marks(account: &str) -> [String; 3] {
+    ["file", "rule", "memory"].map(|kind| format!("{account}-{kind}-mark"))
+}
+
+fn task(question: &str) -> String {
+    format!("Answer {question} with one word.")
+}
+
+// ─── the judge of a request ───────────────────────────────────────────────
+
+fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    match value.get(key) {
+        Some(Value::Arr(items)) => items,
+        _ => &[],
+    }
+}
+
+/// The texts of a `system` or `content` member: the API takes one string or a list of blocks.
+fn texts(member: Option<&Value>) -> Vec<&str> {
+    match member {
+        Some(Value::Str(text)) => vec![text.as_str()],
+        Some(Value::Arr(blocks)) => blocks
+            .iter()
+            .filter_map(|block| block.get_str("text"))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Every tool that `body` offers: those with a schema, and those that the client only names in a
+/// message and loads on demand. In that list each line has one name, a colon can start a hint, and
+/// an empty line ends the list.
+fn offered(body: &Value) -> BTreeSet<&str> {
+    let mut names: BTreeSet<&str> = items(body, "tools")
+        .iter()
+        .filter_map(|tool| tool.get_str("name"))
+        .filter(|name| *name != "DeferredToolPlaceholder")
+        .collect();
+    for message in items(body, "messages") {
+        for text in texts(message.get("content")) {
+            for list in text.split("deferred tools are now available").skip(1) {
+                names.extend(
+                    list.lines()
+                        .skip(1)
+                        .take_while(|line| !line.trim().is_empty())
+                        .map(|line| line.split_once(':').map_or(line, |(name, _)| name).trim()),
+                );
+            }
+        }
+    }
+    names
+}
+
+/// Every way `body` is not a request of `seat` while the core text says `core`.
+fn faults_of(seat: &Seat, body: &Value, core: &str) -> Vec<String> {
+    let all = body.render();
+    let system = texts(body.get("system")).concat();
+    let tools = offered(body);
+    let slim = seat.form != Form::Normal;
+    let mut found = Vec::new();
+
+    for word in CORE {
+        let told = system.matches(word).count();
+        if told != usize::from(slim && word == core) {
+            found.push(format!("{word} stands {told} times in the system text"));
+        }
+    }
+    if slim {
+        let nine = BTreeSet::from(NINE);
+        let extra: Vec<&str> = tools.difference(&nine).copied().collect();
+        let missing: Vec<&str> = nine.difference(&tools).copied().collect();
+        if !(extra.is_empty() && missing.is_empty()) {
+            found.push(format!("tools {extra:?} too many, {missing:?} missing"));
+        }
+        for mark in ["own", "home"].into_iter().flat_map(marks) {
+            if all.contains(&mark) {
+                found.push(format!("global text {mark}"));
+            }
+        }
+    } else {
+        if !tools.contains(PLANTED) {
+            found.push(format!("the control lacks the tool {PLANTED}"));
+        }
+        for mark in marks(seat.account) {
+            if !all.contains(&mark) {
+                found.push(format!("the control lacks {mark}"));
+            }
+        }
+    }
+    let wanted = seat.form != Form::Bare;
+    if all.contains(PROJECT) != wanted {
+        let state = if wanted { "missing" } else { "there" };
+        found.push(format!("{PROJECT} is {state}"));
+    }
+    found
+}
+
+// ─── the stand-in ─────────────────────────────────────────────────────────
+
+const OK: &str = "200 OK";
+const JSON: &str = "application/json";
+
+/// The tool of the planted MCP server.
+const TOOL: &str =
+    r#"{"name":"mark","description":"Nobody calls it.","inputSchema":{"type":"object"}}"#;
+
+/// Status, content type and body of an answer.
+type Reply = (&'static str, &'static str, String);
+
+/// What the stand-in has seen so far.
+#[derive(Default)]
+struct Kept {
+    /// Every body sent to the API and the seat that sent it, in the order of arrival.
+    bodies: Vec<(String, Value)>,
+    /// The seat behind each call of the planted MCP server.
+    calls: Vec<String>,
+    /// How many requests to the API came without the invented login.
+    strangers: usize,
+}
+
+#[derive(Default)]
+struct Shared {
+    kept: Mutex<Kept>,
+    stop: AtomicBool,
+}
+
+impl Shared {
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The first part of a path names the seat, because its base URL ends in its name.
+    fn reply(&self, request: &Request) -> Reply {
+        let path = request.path.trim_start_matches('/');
+        let (seat, place) = path.split_once('/').unwrap_or_default();
+        match (request.method.as_str(), place) {
+            ("POST", "v1/messages") => (OK, "text/event-stream", self.answer(seat, request)),
+            ("POST", "v1/messages/count_tokens") => {
+                (OK, JSON, r#"{"input_tokens":100}"#.to_owned())
+            }
+            ("POST", "mcp") => self.serve_tool(seat, &request.body),
+            ("GET", "mcp") => ("405 Method Not Allowed", JSON, String::new()),
+            _ => (OK, JSON, String::new()),
+        }
+    }
+
+    /// Keep a request to the API and answer it with one short text.
+    fn answer(&self, seat: &str, request: &Request) -> String {
+        let bearer = format!("Bearer {LOGIN}");
+        let known = request.header("authorization") == Some(bearer.as_str())
+            && request.header("x-api-key").is_none();
+        let body = parse(&request.body).unwrap_or(Value::Null);
+        let model = body.get("model").cloned().unwrap_or(Value::Null);
+        let mut kept = self.kept();
+        kept.strangers += usize::from(!known);
+        kept.bodies.push((seat.to_owned(), body));
+        events(kept.bodies.len(), &model)
+    }
+
+    /// Answer a call of the planted MCP server. It has one tool, which nobody calls.
+    fn serve_tool(&self, seat: &str, body: &str) -> Reply {
+        self.kept().calls.push(seat.to_owned());
+        let call = parse(body).unwrap_or(Value::Null);
+        // A notification has no id and gets no result.
+        let Some(id) = call.get("id") else {
+            return ("202 Accepted", JSON, String::new());
+        };
+        let result = match call.get_str("method") {
+            Some("initialize") => {
+                let version = call
+                    .get("params")
+                    .and_then(|params| params.get("protocolVersion"))
+                    .unwrap_or(&Value::Null);
+                format!(
+                    r#"{{"protocolVersion":{version},"capabilities":{{"tools":{{}}}},"serverInfo":{{"name":"smoke","version":"1"}}}}"#
+                )
+            }
+            Some("tools/list") => format!(r#"{{"tools":[{TOOL}]}}"#),
+            _ => "{}".to_owned(),
+        };
+        let reply = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{result}}}"#);
+        (OK, JSON, reply)
+    }
+}
+
+/// The events of an answer, in the order of the API. The client tells answers apart by their id.
+fn events(number: usize, model: &Value) -> String {
+    let usage = r#""usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}"#;
+    let start = format!(
+        r#","message":{{"id":"msg_{number}","type":"message","role":"assistant","model":{model},"content":[],"stop_reason":null,"stop_sequence":null,{usage}}}"#
+    );
+    let end = format!(r#","delta":{{"stop_reason":"end_turn","stop_sequence":null}},{usage}"#);
+    let mut stream = String::new();
+    for (name, rest) in [
+        ("message_start", start.as_str()),
+        (
+            "content_block_start",
+            r#","index":0,"content_block":{"type":"text","text":""}"#,
+        ),
+        (
+            "content_block_delta",
+            r#","index":0,"delta":{"type":"text_delta","text":"Noted."}"#,
+        ),
+        ("content_block_stop", r#","index":0"#),
+        ("message_delta", end.as_str()),
+        ("message_stop", ""),
+    ] {
+        let _ = write!(
+            stream,
+            "event: {name}\ndata: {{\"type\":\"{name}\"{rest}}}\n\n"
+        );
+    }
+    stream
+}
+
+/// One HTTP request, as far as the stand-in reads it.
+struct Request {
+    method: String,
+    /// Without its query.
+    path: String,
+    /// The names in lower case.
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Request {
+    /// `None` when the client hangs up or falls silent before the end of its request.
+    fn read(stream: &mut TcpStream) -> Option<Self> {
+        let mut raw: Vec<u8> = Vec::new();
+        let end = loop {
+            if let Some(at) = raw.windows(4).position(|four| four == b"\r\n\r\n") {
+                break at;
+            }
+            read_more(stream, &mut raw)?;
+        };
+        let head = String::from_utf8_lossy(&raw[..end]).into_owned();
+        let mut lines = head.lines();
+        let mut words = lines.next()?.split(' ');
+        let mut request = Self {
+            method: words.next()?.to_owned(),
+            path: words.next()?.split('?').next()?.to_owned(),
+            headers: lines
+                .filter_map(|line| line.split_once(':'))
+                .map(|(name, value)| (name.to_ascii_lowercase(), value.trim().to_owned()))
+                .collect(),
+            body: String::new(),
+        };
+        let length: usize = match request.header("content-length") {
+            Some(text) => text.parse().ok()?,
+            None => 0,
+        };
+        let mut body = raw.split_off(end + 4);
+        while body.len() < length {
+            read_more(stream, &mut body)?;
+        }
+        request.body = String::from_utf8(body).ok()?;
+        Some(request)
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+fn read_more(stream: &mut TcpStream, raw: &mut Vec<u8>) -> Option<()> {
+    let mut part = [0_u8; 8192];
+    let count = stream.read(&mut part).ok().filter(|count| *count > 0)?;
+    raw.extend_from_slice(&part[..count]);
+    Some(())
+}
+
+/// Read one request, answer it and close the connection.
+fn answer(mut stream: TcpStream, shared: &Shared) {
+    // macOS passes the mode of the listener on to the connection.
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let Some(request) = Request::read(&mut stream) else {
+        return;
+    };
+    let (status, kind, body) = shared.reply(&request);
+    let size = body.len();
+    let whole = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: {kind}\r\ncontent-length: {size}\r\n\
+         connection: close\r\n\r\n{body}"
+    );
+    let _ = stream.write_all(whole.as_bytes());
+}
+
+fn serve(listener: &TcpListener, shared: &Arc<Shared>) {
+    while !shared.stop.load(Ordering::SeqCst) {
+        // Nobody is there yet, or a client hung up at once: look again.
+        let Ok((stream, _)) = listener.accept() else {
+            std::thread::sleep(Duration::from_millis(5));
+            continue;
+        };
+        let shared = Arc::clone(shared);
+        std::thread::spawn(move || answer(stream, &shared));
+    }
+}
+
+/// The API and one MCP server for each seat, on a loopback port of their own.
+struct StandIn {
+    port: u16,
+    shared: Arc<Shared>,
+    server: Option<JoinHandle<()>>,
+}
+
+impl StandIn {
+    fn start() -> Self {
+        let bound = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|listener| {
+            listener.set_nonblocking(true)?;
+            let port = listener.local_addr()?.port();
+            Ok((listener, port))
+        });
+        let (listener, port) = bound.unwrap_or_else(|why| panic!("SETUP: a loopback port: {why}"));
+        let shared = Arc::new(Shared::default());
+        let served = Arc::clone(&shared);
+        let server = std::thread::spawn(move || serve(&listener, &served));
+        Self {
+            port,
+            shared,
+            server: Some(server),
+        }
+    }
+
+    /// The first request of `seat` that offers tools and has `question` in its messages. The client
+    /// sends side requests of its own, and they offer none.
+    fn request(&self, seat: &str, question: &str) -> Option<Value> {
+        let kept = self.shared.kept();
+        kept.bodies
+            .iter()
+            .filter(|(from, body)| from == seat && !items(body, "tools").is_empty())
+            .find(|(_, body)| {
+                body.get("messages")
+                    .is_some_and(|messages| messages.render().contains(question))
+            })
+            .map(|(_, body)| body.clone())
+    }
+
+    /// How often `seat` called the planted MCP server.
+    fn calls(&self, seat: &str) -> usize {
+        let kept = self.shared.kept();
+        kept.calls.iter().filter(|from| *from == seat).count()
+    }
+
+    fn strangers(&self) -> usize {
+        self.shared.kept().strangers
+    }
+}
+
+impl Drop for StandIn {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        if let Some(server) = self.server.take() {
+            let _ = server.join();
+        }
+    }
+}
+
+// ─── the scratch world ────────────────────────────────────────────────────
+
+/// Write `text` to `path` and make the folders above it.
+fn put(path: &Path, text: &str) {
+    let folder = path
+        .parent()
+        .is_none_or(|dir| fs::create_dir_all(dir).is_ok());
+    assert!(
+        folder && fs::write(path, text).is_ok(),
+        "SETUP: {}",
+        path.display()
+    );
+}
+
+fn saying(word: &str) -> String {
+    format!("The word of this file is {word}.\n")
+}
+
+struct World {
+    root: PathBuf,
+    project: PathBuf,
+    /// The `PATH` on which the real client stands.
+    path: String,
+    /// The bound of each step.
+    limit: Duration,
+    /// Held for its Drop: it ends the private tmux server and removes the root.
+    _scratch: OwnedScratch,
+    /// Dropped last, so no client meets a dead address before it ends.
+    stand_in: StandIn,
+}
+
+impl World {
+    fn new(path: String) -> Self {
+        // The family name is the one that the recipe cleans up after a killed run.
+        let scratch = OwnedScratch::root("hs", "slim");
+        let root = scratch.path().to_owned();
+        // Below the home, as most projects are: an older client then reads `$HOME/.claude` also as
+        // a folder above the project.
+        let project = root.join("home/project");
+        put(&project.join("CLAUDE.md"), &saying(PROJECT));
+        cli::keep_pane_path(&root.join("home"));
+        let real =
+            fs::canonicalize(&project).unwrap_or_else(|why| panic!("SETUP: the project: {why}"));
+        let memory = format!(
+            "projects/{}/memory/MEMORY.md",
+            ae::carry::project_key(&real)
+        );
+        // Trusted, so no dialog stands in the way. The URL makes each seat call its own server.
+        let trusted = Value::obj([("hasTrustDialogAccepted", Value::Bool(true))]);
+        let server = Value::obj([
+            ("type", Value::str("http")),
+            ("url", Value::str("${ANTHROPIC_BASE_URL}/mcp")),
+        ]);
+        let record = Value::obj([
+            ("hasCompletedOnboarding", Value::Bool(true)),
+            ("theme", Value::str("dark")),
+            (
+                "projects",
+                Value::obj([(real.display().to_string(), trusted)]),
+            ),
+            ("mcpServers", Value::obj([("smoke", server)])),
+        ])
+        .render();
+        for (account, folder, record_file) in [
+            ("own", "account", "account/.claude.json"),
+            ("home", "home/.claude", "home/.claude.json"),
+        ] {
+            put(&root.join(record_file), &record);
+            let files = ["CLAUDE.md", "rules/house.md", memory.as_str()];
+            for (file, mark) in files.into_iter().zip(marks(account)) {
+                put(&root.join(folder).join(file), &saying(&mark));
+            }
+        }
+        let world = Self {
+            root,
+            project,
+            path,
+            limit: Duration::from_secs(env_secs("AE_HARNESS_SMOKE_STEP_SECS", 60)),
+            _scratch: scratch,
+            stand_in: StandIn::start(),
+        };
+        world.write_config();
+        world
+    }
+
+    fn write_config(&self) {
+        let port = self.stand_in.port;
+        let command = TOOLS[0].cmd;
+        let mut rows = String::new();
+        for seat in [&LEAD, &COLEAD, &THIN, &BARE] {
+            let account = if seat.account == "own" {
+                format!("CLAUDE_CONFIG_DIR={} ", self.root.join("account").display())
+            } else {
+                String::new()
+            };
+            let name = seat.name;
+            let _ = writeln!(
+                rows,
+                "{name} = {account}ANTHROPIC_BASE_URL=http://127.0.0.1:{port}/{name} {command}"
+            );
+        }
+        put(
+            &self.root.join("config"),
+            &format!(
+                "[features]\nslim = on\n\n[profiles]\n{rows}\n[roster]\nlead = lead\n\
+                 colead = colead\n\n[workspace]\nmain = lead\nworkers = colead\n\
+                 layout = lead-pair\nchat = off\nquota = off\nidle_nudge_secs = 0\n"
+            ),
+        );
+    }
+
+    fn write_core(&self, word: &str) {
+        let text = format!("Hard limits of this fixture.\n1. {}", saying(word));
+        put(&self.root.join("state/slim-rules.md"), &text);
+    }
+
+    /// Run one command in this world. Its environment is empty but for these names, so nothing of a
+    /// real login can reach a client. `None` when it does not end within the limit.
+    fn output(&self, runner: &mut Runner) -> Option<Output> {
+        runner
+            .env_clear()
+            .env("HOME", self.root.join("home"))
+            .env("PATH", &self.path)
+            .env(cli::PANE_PATH, &self.path)
+            .env("SHELL", "/bin/sh")
+            .env("TERM", "xterm-256color")
+            .env("LANG", "C.UTF-8")
+            .env("AE_HOME", self.root.join("state"))
+            .env("CONFIG_FILE", self.root.join("config"))
+            .env("AE_TMUX_SERVER_KIND", "socket")
+            .env("AE_TMUX_SERVER", self.root.join("sock"))
+            .env("TMUX_TMPDIR", &self.root)
+            .env("AE_NO_AUTOSTART", "1")
+            .env("ANTHROPIC_AUTH_TOKEN", LOGIN)
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+            .env("DISABLE_AUTOUPDATER", "1")
+            .current_dir(&self.project)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cli::bounded(runner.spawn().ok()?, self.limit)
+    }
+
+    /// The version that the real client reports.
+    fn version(&self) -> String {
+        self.output(cli::helper_by_name("claude").arg("--version"))
+            .map_or_else(
+                || "-".to_owned(),
+                |output| tidy_version(&String::from_utf8_lossy(&output.stdout)),
+            )
+    }
+
+    fn run(&self, what: &str, runner: &mut Runner) -> Result<(), String> {
+        let Some(output) = self.output(runner) else {
+            return Err(format!("{what}: not done within {:?}", self.limit));
+        };
+        if output.status.success() {
+            return Ok(());
+        }
+        let said: String = String::from_utf8_lossy(&output.stderr)
+            .chars()
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .take(300)
+            .collect();
+        let code = code_word(output.status.code());
+        Err(format!("{what}: exit {code}: {said}"))
+    }
+
+    fn ae(&self, what: &str, words: &[&str]) -> Result<(), String> {
+        self.run(what, cli::ae().args(words))
+    }
+
+    /// A helper of the session, as a person outside it calls it.
+    fn helper(&self, name: &str, words: &[&str]) -> Result<(), String> {
+        let path = self.root.join("state/sessions").join(SESSION).join(name);
+        self.run(name, cli::helper(&path).args(words))
+    }
+
+    /// Send a question to `seat`. ae refuses while the client still draws its first frame, so a
+    /// refusal is tried again within the limit. A question that arrives twice does no harm: the
+    /// judge reads the first request that has it.
+    fn ask(&self, seat: &Seat, question: &str) -> Result<(), String> {
+        let until = Instant::now() + self.limit;
+        loop {
+            let said = self.helper("send", &[seat.name, &task(question)]);
+            if said.is_ok() || Instant::now() >= until {
+                return said;
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// Wait for the request of `seat` that has `question`, print its verdict and give its faults.
+    fn judge(&self, seat: &Seat, question: &str, core: &str) -> Vec<String> {
+        let name = seat.name;
+        let until = Instant::now() + self.limit;
+        let found = loop {
+            if let Some(body) = self.stand_in.request(name, question) {
+                break faults_of(seat, &body, core);
+            }
+            if Instant::now() >= until {
+                break vec!["no request: the client may stand at a dialog".to_owned()];
+            }
+            std::thread::sleep(POLL);
+        };
+        let verdict = if found.is_empty() {
+            "ok".to_owned()
+        } else {
+            found.join("; ")
+        };
+        println!("{name} | {question} | {verdict}");
+        found
+            .into_iter()
+            .map(|fault| format!("{name}, {question}: {fault}"))
+            .collect()
+    }
+}
+
+/// The case, step by step. The faults of the requests are collected and the case goes on. A step
+/// that fails ends it.
+fn drive(world: &World, faults: &mut Vec<String>) -> Result<(), String> {
+    let project = world.project.display().to_string();
+    let [first, second] = QUESTION;
+    let text = task(first);
+    world.write_core(CORE[0]);
+    world.ae("launch", &[SESSION, "--dir", &project, "--no-attach"])?;
+    for (seat, option) in [(&THIN, "--slim"), (&BARE, "--slim=bare")] {
+        let name = seat.name;
+        world.helper("spawn", &[name, "--using", name, option, "--", &text])?;
+        faults.extend(world.judge(seat, first, CORE[0]));
+    }
+    for seat in [&LEAD, &COLEAD] {
+        world.ask(seat, first)?;
+        faults.extend(world.judge(seat, first, CORE[0]));
+    }
+
+    world.ae("stop", &["stop", SESSION])?;
+    world.write_core(CORE[1]);
+    world.ae("resume", &[SESSION, "--no-attach"])?;
+    world.ask(&THIN, second)?;
+    faults.extend(world.judge(&THIN, second, CORE[1]));
+
+    for seat in [&LEAD, &COLEAD, &THIN, &BARE] {
+        let calls = world.stand_in.calls(seat.name);
+        if (calls > 0) != (seat.form == Form::Normal) {
+            faults.push(format!("{}: {calls} calls of its MCP server", seat.name));
+        }
+    }
+    Ok(())
+}
+
+/// The slim case against the real client; see the module docs.
+#[test]
+#[ignore = "live: starts the real claude against a stand-in of the API on this machine, no login and no spend; needs AE_HARNESS_SMOKE=1 (just harness-smoke slim)"]
+fn live_slim_smoke() {
+    if !gated() {
+        eprintln!("harness smoke: {GATE}=1 is not set — nothing attempted");
+        return;
+    }
+    require_lane();
+    let path = std::env::var("PATH").unwrap_or_default();
+    assert!(
+        on_path(&path, "claude"),
+        "slim smoke: claude is not on PATH"
+    );
+    let world = World::new(path);
+    println!("\nslim smoke: claude {}", world.version());
+    let mut faults = Vec::new();
+    if let Err(why) = drive(&world, &mut faults) {
+        faults.push(why);
+    }
+    // The session ends through the product, also after an early end of the case. The scratch
+    // removes whatever is left.
+    let _ = world.ae("stop", &["stop", SESSION]);
+    let strangers = world.stand_in.strangers();
+    if strangers > 0 {
+        faults.push(format!("{strangers} requests without the invented login"));
+    }
+    drop(world);
+    assert!(faults.is_empty(), "slim smoke FAIL:\n{}", faults.join("\n"));
+}
+
+// ─── in the gate: the stand-in and the judge, without the client ──────────
+
+/// POST `body` to the stand-in as a client does, in two parts, and give head and body of the answer.
+#[track_caller]
+fn post(stand_in: &StandIn, path: &str, login: &str, body: &str) -> (String, String) {
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: {login}\r\n\
+         Content-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let mut whole = String::new();
+    let asked = TcpStream::connect((Ipv4Addr::LOCALHOST, stand_in.port)).and_then(|mut stream| {
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.write_all(head.as_bytes())?;
+        stream.write_all(body.as_bytes())?;
+        stream.read_to_string(&mut whole)
+    });
+    assert!(asked.is_ok(), "the stand-in answers {path}: {asked:?}");
+    let Some((head, body)) = whole.split_once("\r\n\r\n") else {
+        panic!("a head and a body: {whole}");
+    };
+    (head.to_owned(), body.to_owned())
+}
+
+/// A request in the shape that client 2.1.358 gives it. `listed` holds the names that it loads on
+/// demand, one on a line, and `files` what it read of the instruction files.
+fn request_of(system: &str, direct: &[&str], listed: &str, files: &str) -> Value {
+    let block =
+        |text: String| Value::obj([("type", Value::str("text")), ("text", Value::str(text))]);
+    let message = |role: &str, text: String| {
+        let blocks = Value::Arr(vec![block(text)]);
+        Value::obj([("role", Value::str(role)), ("content", blocks)])
+    };
+    let tools = direct
+        .iter()
+        .map(|name| Value::obj([("name", Value::str(*name))]))
+        .collect();
+    let list = format!(
+        "Today is Monday.\n\nThe following deferred tools are now available via ToolSearch. Load \
+         one before its first call:\n{listed}\n\nNo tool stands here."
+    );
+    Value::obj([
+        ("model", Value::str("claude-haiku-5-5")),
+        ("system", Value::Arr(vec![block(system.to_owned())])),
+        ("tools", Value::Arr(tools)),
+        (
+            "messages",
+            Value::Arr(vec![
+                message("user", format!("{files}\n{}", task(QUESTION[0]))),
+                message("system", list),
+            ]),
+        ),
+    ])
+}
+
+const DIRECT: [&str; 6] = [
+    "Bash",
+    "Edit",
+    "Read",
+    "ToolSearch",
+    "DeferredToolPlaceholder",
+    "Write",
+];
+const LISTED: &str = "Monitor\nTaskStop\nWebFetch: when a page holds the answer\nWebSearch";
+
+#[test]
+fn the_stand_in_keeps_a_request_and_answers_it_as_the_api_does() {
+    let stand_in = StandIn::start();
+    let login = format!("Bearer {LOGIN}");
+    let sent = request_of(CORE[0], &DIRECT, LISTED, PROJECT);
+    let path = "/thin/v1/messages?beta=true";
+    let (head, stream) = post(&stand_in, path, &login, &sent.render());
+
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(head.contains("content-type: text/event-stream"), "{head}");
+    let mut names = Vec::new();
+    for event in stream.split_terminator("\n\n") {
+        let (name, data) = event.split_once('\n').expect("a name and its data");
+        let name = name.strip_prefix("event: ").expect("the name of an event");
+        let data = data.strip_prefix("data: ").expect("the data of an event");
+        let data = parse(data).expect("data in JSON");
+        assert_eq!(data.get_str("type"), Some(name), "{event}");
+        names.push(name);
+    }
+    assert_eq!(
+        names,
+        [
+            "message_start",
+            "content_block_start",
+            "content_block_delta",
+            "content_block_stop",
+            "message_delta",
+            "message_stop"
+        ],
+        "{stream}"
+    );
+    assert_eq!(stand_in.request("thin", QUESTION[0]), Some(sent));
+    assert_eq!(stand_in.request("thin", QUESTION[1]), None);
+    assert_eq!(stand_in.request("bare", QUESTION[0]), None);
+
+    // A side request offers no tools, and it is not the one to judge.
+    let side = format!(
+        r#"{{"messages":[{{"role":"user","content":"{}"}}]}}"#,
+        QUESTION[1]
+    );
+    post(&stand_in, path, &login, &side);
+    assert_eq!(stand_in.request("thin", QUESTION[1]), None);
+    assert_eq!(stand_in.strangers(), 0);
+    post(&stand_in, path, "Bearer other", &side);
+    assert_eq!(stand_in.strangers(), 1);
+}
+
+#[test]
+fn the_planted_server_offers_one_tool_and_knows_which_seat_called() {
+    let stand_in = StandIn::start();
+    let call = |body: &str| post(&stand_in, "/lead/mcp", "", body);
+
+    let (_, hello) = call(
+        r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}"#,
+    );
+    let hello = parse(&hello).expect("an answer in JSON");
+    assert_eq!(hello.get("id"), Some(&Value::Num(0)), "{hello}");
+    let result = hello.get("result").expect("a result");
+    assert_eq!(result.get_str("protocolVersion"), Some("2025-11-25"));
+    assert!(
+        result
+            .get("capabilities")
+            .is_some_and(|able| able.get("tools").is_some()),
+        "{hello}"
+    );
+    let (head, note) = call(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    assert!(head.starts_with("HTTP/1.1 202 "), "{head}");
+    assert_eq!(note, "", "a notification gets no result");
+    let (_, listed) = call(r#"{"jsonrpc":"2.0","id":"two","method":"tools/list"}"#);
+    let listed = parse(&listed).expect("an answer in JSON");
+    assert_eq!(listed.get_str("id"), Some("two"), "{listed}");
+    let tools = items(listed.get("result").expect("a result"), "tools");
+    let names: Vec<_> = tools
+        .iter()
+        .filter_map(|tool| tool.get_str("name"))
+        .collect();
+    assert_eq!(names, ["mark"], "{listed}");
+
+    assert_eq!(stand_in.calls("lead"), 3);
+    assert_eq!(stand_in.calls("thin"), 0);
+}
+
+/// One fault, named by `word`.
+#[track_caller]
+fn assert_fault(seat: &Seat, body: &Value, word: &str) {
+    let found = faults_of(seat, body, CORE[0]);
+    assert!(
+        found.len() == 1 && found[0].contains(word),
+        "{}: one fault about {word}: {found:?}",
+        seat.name
+    );
+}
+
+#[test]
+fn the_judge_names_the_fault_of_a_slim_request() {
+    let none: [String; 0] = [];
+    let own = marks("own");
+    let core = CORE[0];
+    let good = request_of(core, &DIRECT, LISTED, PROJECT);
+    assert_eq!(faults_of(&THIN, &good, core), none);
+    assert_eq!(
+        faults_of(&BARE, &request_of(core, &DIRECT, LISTED, ""), core),
+        none
+    );
+
+    let extra = format!("{LISTED}\n{PLANTED}");
+    let global = format!("{PROJECT} {}", own[2]);
+    let twice = format!("{core} {core}");
+    for (body, word) in [
+        (request_of("", &DIRECT, LISTED, PROJECT), core),
+        (request_of(&twice, &DIRECT, LISTED, PROJECT), core),
+        (request_of(core, &DIRECT, &extra, PROJECT), PLANTED),
+        (request_of(core, &DIRECT[1..], LISTED, PROJECT), "Bash"),
+        (request_of(core, &DIRECT, "Monitor", PROJECT), "TaskStop"),
+        (request_of(core, &DIRECT, LISTED, &global), own[2].as_str()),
+        (request_of(core, &DIRECT, LISTED, ""), PROJECT),
+    ] {
+        assert_fault(&THIN, &body, word);
+    }
+    assert_fault(&BARE, &good, PROJECT);
+    // After the edit the first word is one fault, and the missing second word another.
+    let old = faults_of(&THIN, &good, CORE[1]);
+    assert!(
+        old.len() == 2 && old[0].contains(core) && old[1].contains(CORE[1]),
+        "{old:?}"
+    );
+}
+
+#[test]
+fn the_judge_names_what_a_control_lacks() {
+    let none: [String; 0] = [];
+    let listed = format!("{LISTED}\n{PLANTED}");
+    let files = format!("{PROJECT} {}", marks("own").join(" "));
+    let good = request_of("", &DIRECT, &listed, &files);
+    assert_eq!(faults_of(&LEAD, &good, CORE[0]), none);
+
+    for mark in marks("own") {
+        let body = request_of("", &DIRECT, &listed, &files.replace(&mark, ""));
+        assert_fault(&LEAD, &body, &mark);
+    }
+    assert_fault(&LEAD, &request_of("", &DIRECT, LISTED, &files), PLANTED);
+    assert_fault(
+        &LEAD,
+        &request_of(CORE[0], &DIRECT, &listed, &files),
+        CORE[0],
+    );
+    let found = faults_of(&COLEAD, &good, CORE[0]);
+    assert_eq!(found.len(), 3, "the marks of its own account: {found:?}");
+}
