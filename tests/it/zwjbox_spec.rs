@@ -33,8 +33,9 @@ fn claude(frame: &str) -> (Occupancy, usize, usize) {
     (read.occupancy, read.cells, read.rows)
 }
 
-/// The real frame on `width` columns, with `draft` in its box.
-fn pane(width: usize, draft: &str) -> String {
+/// The real frame on `width` columns with `draft` in its box: once with the emoji in the title, as
+/// it was drawn, and once with it in a full row of the transcript instead.
+fn panes(width: usize, draft: &str) -> [String; 2] {
     let cut = "─".repeat(160 - width);
     let drawn = |row: &str| match row.strip_prefix(cut.as_str()) {
         Some(rule) if row.starts_with('─') => rule.to_owned(),
@@ -42,34 +43,32 @@ fn pane(width: usize, draft: &str) -> String {
         _ => row.chars().take(width - 3).collect(),
     };
     let rows: Vec<String> = REAL.lines().map(drawn).collect();
-    rows.join("\n").replace("❯\u{a0}", &format!("❯ {draft}"))
+    let titled = rows.join("\n");
+    let half = "x".repeat(width / 2 - 1);
+    let spoken = format!("{half}{EMOJI}{half}\n{}", titled.replace(EMOJI, "xx"));
+    [titled, spoken].map(|frame| frame.replace("❯\u{a0}", &format!("❯ {draft}")))
 }
 
 #[test]
 fn an_empty_box_reads_as_empty_under_a_joined_emoji() {
     let empty = (Occupancy::Idle, 0, 0);
     assert_eq!(claude(REAL), empty);
-    for width in [80, 40] {
-        assert_eq!(claude(&pane(width, "")), empty, "{width} columns");
+    for width in [160, 80, 40] {
+        for frame in panes(width, "") {
+            assert_eq!(claude(&frame), empty, "{frame}");
+        }
     }
-    // The emoji in a full row of the transcript, and none in the title.
-    let half = "x".repeat(79);
-    let below = pane(160, "").replace(EMOJI, "xx");
-    assert_eq!(claude(&format!("{half}{EMOJI}{half}\n{below}")), empty);
 }
 
 #[test]
 fn a_draft_under_a_joined_emoji_reads_without_the_rows_below_the_box() {
     for width in [160, 40] {
-        for (draft, cells, rows) in [
-            ("half a thought", 12, 1),
-            ("half a thought\n  and the rest", 22, 2),
-        ] {
-            assert_eq!(
-                claude(&pane(width, draft)),
-                (Occupancy::Occupied, cells, rows),
-                "{width} columns: {draft}"
-            );
+        let wrapped = format!("{}\n  half a thought", "x".repeat(width - 4));
+        for (draft, cells, rows) in [("half a thought", 12, 1), (wrapped.as_str(), width + 8, 2)] {
+            for frame in panes(width, draft) {
+                let whole = (Occupancy::Occupied, cells, rows);
+                assert_eq!(claude(&frame), whole, "{frame}");
+            }
         }
     }
 }
@@ -77,24 +76,27 @@ fn a_draft_under_a_joined_emoji_reads_without_the_rows_below_the_box() {
 #[test]
 fn a_draft_under_a_joined_emoji_never_reads_as_empty() {
     for width in [160, 40] {
-        let wide = "漢".repeat(width / 2 - 1);
-        let after_rule = |cells: usize| format!("\n{}\n  half a thought", "─".repeat(cells));
+        // The widest text of one row. Claude starts every further row of a draft two cells in and
+        // keeps two columns free: all 86 such rows of the 16 measured frames show it, a word longer
+        // than a row included (`paste-proof/claude-longtoken.esc`). So a pasted rule never starts
+        // in the first column and is never as wide as the box, and that form is not asked here.
+        let text = width - 4;
+        let wide = "漢".repeat(text / 2);
+        let after = |rule: &str| format!("\n{rule}\n  half a thought");
         for draft in [
             EMOJI.to_owned(),
             format!("{wide}\n  {wide}"),
-            format!("{}\n  half a thought", "x".repeat(width - 2)),
             "\n  half a thought".to_owned(),
-            // A rule that belongs to the draft: as Claude draws it, and from the first column.
-            format!("\n  {}", "─".repeat(width - 2)),
-            after_rule(8),
-            after_rule(width - 2),
-            after_rule(width - 1),
+            after(&format!("  {}", "─".repeat(text))),
+            // Claude draws none of these three. They keep a rule that nearly fits from closing
+            // the box.
+            after(&"─".repeat(8)),
+            after(&"─".repeat(width - 2)),
+            after(&"─".repeat(width - 1)),
         ] {
-            assert_eq!(
-                claude(&pane(width, &draft)).0,
-                Occupancy::Occupied,
-                "{width} columns: {draft}"
-            );
+            for frame in panes(width, &draft) {
+                assert_eq!(claude(&frame).0, Occupancy::Occupied, "{frame}");
+            }
         }
     }
 }
