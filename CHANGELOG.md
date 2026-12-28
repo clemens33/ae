@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.134] - 2026-12-28
+Release proof: hp whole receipt of 5617d9cfe4374ae81ff0f29d0b319c0ccd43bd93
+- Add the acceptance tests for the private effort leg spacing
+- Shorten effort leg spacing and send deferrals in selected watchdog tests
+- Keep the fixture watchdog owned when setting its environment
+- Extract effort fixture seat construction to keep setup within the lint limit
+- Pin that an end keeps the watchdog delivery files out of the archive
+- Start the long test groups first
+- Deny workflows too for a seat without skills
+
 ## [v2026.12.133] - 2026-12-28
 Release proof: hp whole receipt of 11f394bf9582cb0944fc18eea80d3d6e0ea8b25a
 - Add the acceptance tests for the caller receipt of spawn --worktree
