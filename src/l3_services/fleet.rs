@@ -354,8 +354,9 @@ impl<'a> Run<'a> {
     }
 
     fn item(&self, guard: &Guard, i: usize, k: usize) -> Outcome {
-        self.job(guard, i, k).unwrap_or_else(|e| {
-            let reason = redact::redact_text(&e.to_string()).0;
+        let mut tail = String::new();
+        self.job(guard, i, k, &mut tail).unwrap_or_else(|e| {
+            let reason = redact::redact_text(&format!("{e}\n{tail}")).0;
             let _ = store::publish_private_in(
                 self.dir,
                 &format!("{}-{}.err", i + 1, k + 1),
@@ -365,7 +366,10 @@ impl<'a> Run<'a> {
         })
     }
 
-    fn job(&self, guard: &Guard, i: usize, k: usize) -> Result<Outcome> {
+    fn job(&self, guard: &Guard, i: usize, k: usize, tail: &mut String) -> Result<Outcome> {
+        let at = |path: &Path, e: io::Error| {
+            io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+        };
         let seat = &self.seats[k];
         let stem = format!("{}-{}", i + 1, k + 1);
         let cwd = self.dir.join("work").join(&stem);
@@ -378,10 +382,11 @@ impl<'a> Run<'a> {
         };
         for slot in slots {
             for ext in ["md", "err"] {
-                if let Err(e) = fs::remove_file(self.dir.join(format!("{n}-{slot}.{ext}")))
+                let path = self.dir.join(format!("{n}-{slot}.{ext}"));
+                if let Err(e) = fs::remove_file(&path)
                     && e.kind() != io::ErrorKind::NotFound
                 {
-                    return Err(e);
+                    return Err(at(&path, e));
                 }
             }
         }
@@ -390,9 +395,12 @@ impl<'a> Run<'a> {
             if let Err(e) = fs::remove_dir_all(&cwd)
                 && e.kind() != io::ErrorKind::NotFound
             {
-                return Err(e);
+                return Err(at(&cwd, e));
             }
-            DirBuilder::new().mode(0o700).create(&cwd)?;
+            DirBuilder::new()
+                .mode(0o700)
+                .create(&cwd)
+                .map_err(|e| at(&cwd, e))?;
             let prompt = self.template.replace("{item}", &self.items[i]);
             let launch = Launch {
                 program: &plan.program,
@@ -408,7 +416,11 @@ impl<'a> Run<'a> {
                 Err(why) => return Ok(Outcome::Stop(why)),
             };
             let (status, text) = match raw {
-                Ok(raw) => answer(seat, &raw),
+                Ok(raw) => {
+                    let result = answer(seat, &raw);
+                    *tail = raw.stderr;
+                    result
+                }
                 Err(e) if e.kind() == io::ErrorKind::TimedOut => ("timeout", e.to_string()),
                 Err(e) => ("failed", e.to_string()),
             };
@@ -422,7 +434,9 @@ impl<'a> Run<'a> {
             } else {
                 ("err", redact::redact_text(&text).0)
             };
-            store::publish_private_in(self.dir, &format!("{stem}.{ext}"), body.as_bytes())?;
+            let name = format!("{stem}.{ext}");
+            store::publish_private_in(self.dir, &name, body.as_bytes())
+                .map_err(|e| at(&self.dir.join(name), e))?;
             return Ok(Outcome::Recorded(status));
         }
     }

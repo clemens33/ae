@@ -296,7 +296,12 @@ impl Guard {
         }
         // A descendant outside the group may hold an unread stdin. Never wait for it.
         let sent = delivery.recv_timeout(Duration::from_millis(50)) == Ok(true);
-        let answer = String::from_utf8(capture(stdout, false)?);
+        let answer = String::from_utf8(capture(stdout, false).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("reading client stdout: {e}\n{diagnostics}"),
+            )
+        })?);
         Ok(Capture {
             success: success && sent && answer.is_ok(),
             stdout: answer.unwrap_or_default(),
