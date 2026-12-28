@@ -3890,6 +3890,8 @@ die "run the real send helper: $!";
             |screen| screen.contains(&rendered),
         );
     }
+
+    include!("ownerreach_words.rs");
 }
 
 #[test]
