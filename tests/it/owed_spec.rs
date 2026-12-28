@@ -185,7 +185,7 @@ impl World {
         let run = format!("exec perl {} {}", agent.display(), receipt.display());
         let target = format!("{SESSION}:");
         let made = ["new-window", "-dP", "-F", "#{pane_id}", "-t", &target, &run];
-        self.kid = self.rig.tmux(&made).trim().to_owned();
+        self.rig.tmux(&made).trim().clone_into(&mut self.kid);
         let (slot, _) = place(KID);
         for (name, value) in [("@ae_slot", slot), ("@ae_agent", KID)] {
             let stamp = ["set-option", "-p", "-t", &self.kid, name, value];
