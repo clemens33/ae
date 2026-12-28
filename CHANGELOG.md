@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.125] - 2026-12-28
+Release proof: hp whole receipt of 449c82a5bf5c96a66bb9491057152330964120b0
+- Add the acceptance tests for Grok and Antigravity in ae fleet
+- Test the slash refusal for Grok and the hidden names of an Antigravity caller
+- Run Grok and Antigravity profiles in the fleet and explain the pool to spawning seats
+
 ## [v2026.12.124] - 2026-12-28
 Release proof: hp whole receipt of 38c8487857b245b6ccc444d6624d0cacdd74f885; repeated 3 times after one failure: macOS ae l3_services::telegram::bridge::bridgecpu_spec::one_pass_parses_no_journal_while_the_inbound_world_still_does
 - Add the acceptance tests of composed seats on a refusing scaffold
