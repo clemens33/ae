@@ -264,8 +264,8 @@ Usage:
                          compact it. Without an agent it means the main seat. A seat
                          that is not provably idle is refused and nothing changes.
                          Run it from a shell outside every seat. It takes up to 16 min
-  ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]
-  ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]
+  ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--no-slim] [--stop-unknown]
+  ae reseat <session> <agent> --fast|--no-fast|--no-slim [--stop-unknown]
   ae reseat <session> <agent> --conversation <id>[@<login>] [--using <profile[@client]>] [--stop-unknown]
                          Move ONE seat to another profile in place: same slot, pane, name
                          and records. Another account of the same tool keeps the whole
@@ -276,6 +276,7 @@ Usage:
                          two identical reads. That witness is a pane option: a forged one can
                          make this opted-in reseat stop a Busy seat whose two reads match,
                          and a running turn whose screen stays still can be stopped too
+                         --no-slim restores the full worker context.
                          --fast / --no-fast run the seat at its client's Fast mode or
                          standard tier from its next start on (today codex only); without
                          --using the seat keeps its profile and account.

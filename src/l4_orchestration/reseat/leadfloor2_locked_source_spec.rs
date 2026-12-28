@@ -106,6 +106,7 @@ fn leadfloor2_late_floor_uses_locked_source_not_admitted_source() {
                 },
             };
             let parsed = Parsed {
+                no_slim: false,
                 session: "check".to_owned(),
                 agent: "subject".to_owned(),
                 profile: "destination".to_owned(),

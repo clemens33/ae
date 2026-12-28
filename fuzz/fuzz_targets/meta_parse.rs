@@ -59,6 +59,9 @@ fuzz_target!(|data: &[u8]| {
         let _ = std::hint::black_box(ae::meta::raw_seat_tier(data, slot));
         let _ = std::hint::black_box(parsed.tier(slot));
         let _ = std::hint::black_box(ae::meta::tier_claims(data, slot));
+        let _ = std::hint::black_box(ae::meta::slim_claims(data, slot));
+        let _ = std::hint::black_box(ae::meta::raw_seat_slim(data, slot));
+        let _ = std::hint::black_box(parsed.slim(slot));
         let _ = std::hint::black_box(parsed.observed_record(slot));
         let _ = std::hint::black_box(parsed.launch_baseline(slot));
         let _ = std::hint::black_box(parsed.launch_id(slot));

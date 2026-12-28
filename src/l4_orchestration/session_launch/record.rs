@@ -325,7 +325,10 @@ pub(super) fn meta_document(
         // refuse by name) and never re-reads `[fast]`; a fresh launch records
         // the `[fast]` row the plan resolved.
         if shape.resuming {
-            for line in crate::meta::tier_claims(&prior_meta, &agent.slot) {
+            for line in crate::meta::tier_claims(&prior_meta, &agent.slot)
+                .into_iter()
+                .chain(crate::meta::slim_claims(&prior_meta, &agent.slot))
+            {
                 effort.push_str(&String::from_utf8_lossy(line));
                 effort.push('\n');
             }

@@ -297,21 +297,30 @@ pub(crate) fn publish_seat_move(
     agent: &str,
     move_to: &SeatMove<'_>,
 ) -> Result<(), RewriteError> {
-    publish_seat_move_from(dir, slot, agent, move_to, false)
+    publish_seat_move_from(dir, slot, agent, move_to, false, false)
 }
 
 /// [`publish_seat_move`] for a move whose origin is `requested`
-/// ([`reseated_from`]): one rewrite publishes the launch and its origin.
+/// ([`reseated_from`]). One rewrite publishes the launch, its origin and
+/// any explicit return to an ordinary launch.
 pub(crate) fn publish_seat_move_from(
     dir: &Path,
     slot: &str,
     agent: &str,
     move_to: &SeatMove<'_>,
     requested: bool,
+    no_slim: bool,
 ) -> Result<(), RewriteError> {
     rewrite_journaled(
         dir,
-        |current| seat_move_from(current, slot, agent, move_to, requested),
+        |current| {
+            let next = seat_move_from(current, slot, agent, move_to, requested)?;
+            Some(if no_slim {
+                rewritten(&next, &format!("slim.{slot}"), None)
+            } else {
+                next
+            })
+        },
         |current| {
             effort_discard(
                 dir,

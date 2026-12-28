@@ -99,7 +99,7 @@ pub mod request;
 mod shellmark_spec;
 
 /// The usage line.
-pub const RESEAT_USAGE: &str = "Usage: ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--stop-unknown]\n  ae reseat <session> <agent> --fast|--no-fast [--stop-unknown]\n  ae reseat <session> <agent> --conversation <id>[@<login>] [--using <profile[@client]>] [--stop-unknown]";
+pub const RESEAT_USAGE: &str = "Usage: ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--no-slim] [--stop-unknown]\n  ae reseat <session> <agent> --fast|--no-fast|--no-slim [--stop-unknown]\n  ae reseat <session> <agent> --conversation <id>[@<login>] [--using <profile[@client]>] [--stop-unknown]";
 
 /// The event action a reseat records, whatever its outcome.
 pub(crate) const RESEAT_ACTION: &str = "reseat";
@@ -152,6 +152,8 @@ struct Parsed {
     /// The codex service tier `--fast` or `--no-fast` chose, with the flag as
     /// typed for its refusal; `None` keeps whatever the seat records.
     tier: Option<(crate::meta::Tier, &'static str)>,
+    /// Clear a worker's slim row in the same move as the new profile.
+    no_slim: bool,
     /// The profile and client were not typed: [`recorded_profile`] filled in
     /// the pair the seat records, so the admission read must still show it.
     implicit: bool,
@@ -326,12 +328,14 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
     let mut profile = String::new();
     let mut stop = StopPolicy::Proven;
     let mut tier = None;
+    let mut no_slim = false;
     let mut choice = None;
     let mut words = tail.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
             // Anywhere, like `--using`, because that is where a hand puts it.
             "--stop-unknown" => stop = StopPolicy::Unknown,
+            "--no-slim" => no_slim = true,
             flag if flag == crate::spawn::TIER_FAST || flag == crate::spawn::TIER_STANDARD => {
                 tier = crate::spawn::set_tier(tier, flag)?;
             }
@@ -359,10 +363,13 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
     let [session, agent] = names.as_slice() else {
         return Err(RESEAT_USAGE.to_owned());
     };
+    if choice.is_some() && no_slim {
+        return Err("Error: --conversation takes no --no-slim.".to_owned());
+    }
     if choice.is_some() && tier.is_some() {
         return Err("Error: --conversation takes no --fast or --no-fast.".to_owned());
     }
-    if profile.is_empty() && tier.is_none() && choice.is_none() {
+    if profile.is_empty() && tier.is_none() && choice.is_none() && !no_slim {
         return Err("Error: reseat needs --using <profile>.".to_owned());
     }
     // A tier-only move names no profile: [`recorded_profile`] fills in the one
@@ -374,6 +381,7 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
             profile,
             client: None,
             tier,
+            no_slim,
             implicit: true,
             stop,
             route: Route::Manual,
@@ -403,6 +411,7 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
         profile,
         client,
         tier,
+        no_slim,
         implicit: false,
         stop,
         route: Route::Manual,
@@ -2233,6 +2242,7 @@ pub(crate) fn restart_locked(
         profile: crate::lifecycle::meta_value(&locked, &format!("profile.{}", target.slot)),
         client: None,
         tier: None,
+        no_slim: false,
         implicit: false,
         stop,
         route: Route::Manual,
@@ -2451,6 +2461,7 @@ pub(crate) fn run_as_watchdog(
         profile,
         client,
         tier: None,
+        no_slim: false,
         implicit: false,
         stop,
         route: Route::Automatic,
@@ -2494,6 +2505,7 @@ pub(crate) fn run_requested(
         profile,
         client,
         tier: None,
+        no_slim: false,
         implicit: false,
         stop: StopPolicy::Proven,
         route: Route::Requested,
@@ -2617,6 +2629,7 @@ impl PeerMove {
         let parsed = &mut self.parsed;
         if parsed.stop != StopPolicy::Proven
             || parsed.tier.is_some()
+            || parsed.no_slim
             || parsed.ended.borrow().choice.is_some()
         {
             writeln!(
@@ -2809,6 +2822,9 @@ fn command(parsed: &Parsed, named: Option<&choice::Word>) -> String {
         line.push_str(" --using ");
         line.push_str(&pasteable(&using(parsed)));
     }
+    if parsed.no_slim {
+        line.push_str(" --no-slim");
+    }
     if let Some((_, flag)) = parsed.tier {
         line.push(' ');
         line.push_str(flag);
@@ -2956,6 +2972,13 @@ pub(crate) fn resolution(dir: &Path, name: &str, agent: &str) -> Result<Resolved
         identity,
         block,
     })
+}
+
+/// Only a resolved command can lack a slim form. Leave an unresolved
+/// destination to the usual checks so a return keeps the pair gate's reason.
+pub(crate) fn lacks_slim(dir: &Path, bytes: &[u8], name: &str, agent: &str) -> bool {
+    moving_named(dir, bytes, name, agent)
+        .is_ok_and(|moving| crate::run::slim::check_profile(&moving.command).is_err())
 }
 
 /// `name` resolved for the seat `agent`: a bare profile, or a `profile@client`
@@ -3671,6 +3694,10 @@ fn destination(
     // start, and the dead proof after a stop, would refuse it later.
     let recorded_tier = crate::meta::raw_seat_tier(bytes, &seated.slot)
         .map_err(|why| format!("Error: seat {}: {why} Nothing was reseated.", seated.slot))?;
+    let slim_moves = crate::meta::raw_seat_slim(bytes, &seated.slot)
+        .map_err(|why| format!("Error: seat {}: {why}. Nothing was reseated.", seated.slot))?
+        .is_some()
+        && parsed.no_slim;
     // A tier the seat does not already record is a move of its own: the same
     // profile on the same account, restarted with the new tier.
     let tier_moves = parsed
@@ -3698,6 +3725,7 @@ fn destination(
     if recorded == parsed.profile
         && (recorded.contains(':') || same_client(parsed.client.as_deref(), &seated.client))
         && !tier_moves
+        && !slim_moves
         && parsed.ended.borrow().choice.is_none()
     {
         return Err(match parsed.client.as_deref() {
@@ -3717,6 +3745,12 @@ fn destination(
         Some(moving) => moving,
         None => resolve()?,
     };
+    slim_guard(bytes, &seated.slot, parsed, &moving.command).map_err(|why| {
+        format!(
+            "Error: {}. Nothing was reseated.",
+            why.trim_end_matches('.')
+        )
+    })?;
     // A move onto a seat whose client row ae cannot read is refused HERE,
     // before anything is stopped, with the words the seat's own read uses: a
     // move must not stop a tool to then publish over a record it never read.
@@ -3858,13 +3892,8 @@ impl Prepared {
     }
 }
 
-/// A REQUESTED move's own checks, first under the lifecycle lock: its binding
-/// (a relaunch, an owner's reseat or an automatic move since the request
-/// minted another launch, and the request has no authority over that
-/// incarnation), then its adapter rule against the profile as it resolves now
-/// and the binary the seat records now. Any other move passes.
-/// The tier move's two checks under the lock, before a running tool is ended.
-/// A tier move read its source, and a tier-only move its whole destination,
+/// Tier and --no-slim moves recheck the source under the lock before a stop.
+/// Both read the source, and an implicit move its whole destination,
 /// from the record before the lock: a move that landed since refuses, so this
 /// one never moves the seat back onto a stale profile or account. And a
 /// TIER-ONLY MOVE never changes accounts: a config edit that makes the
@@ -3876,7 +3905,9 @@ fn tier_guard(
     locked: &[u8],
     err: &mut impl Write,
 ) -> Result<(), Halt> {
-    if ask.parsed.tier.is_some() && locked_source(locked, &seat.target.slot) != seat.from {
+    if (ask.parsed.tier.is_some() || ask.parsed.no_slim)
+        && locked_source(locked, &seat.target.slot) != seat.from
+    {
         writeln!(
             err,
             "Error: '{}' moved while this reseat waited for the lock (it no longer runs {}) — \
@@ -3949,6 +3980,25 @@ fn locked_source(locked: &[u8], slot: &str) -> String {
         .unwrap_or_default()
 }
 
+fn slim_guard(bytes: &[u8], slot: &str, parsed: &Parsed, command: &str) -> Result<(), String> {
+    let slim = crate::meta::raw_seat_slim(bytes, slot)?.is_some();
+    if !slim && parsed.no_slim && parsed.implicit && parsed.tier.is_none() {
+        return Err(format!("{} already runs without --slim", parsed.agent));
+    }
+    if slim && !parsed.no_slim {
+        if parsed.profile.contains(':') {
+            return Err("A composed profile needs --no-slim.".to_owned());
+        }
+        crate::run::slim::validate(command)?;
+    }
+    Ok(())
+}
+
+/// A REQUESTED move's own checks, first under the lifecycle lock: its binding
+/// (a relaunch, an owner's reseat or an automatic move since the request
+/// minted another launch, and the request has no authority over that
+/// incarnation), then its adapter rule against the profile as it resolves now
+/// and the binary the seat records now. Any other move passes.
 fn requested_guard(
     ask: &Ask<'_>,
     seat: &Admitted<'_>,
@@ -3964,6 +4014,14 @@ fn requested_guard(
         writeln!(
             err,
             "Error: stale request: {why} — nothing was stopped or reseated."
+        )?;
+        return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+    }
+    if let Err(why) = slim_guard(locked, &seat.target.slot, ask.parsed, &seat.moving.command) {
+        writeln!(
+            err,
+            "Error: {}. Nothing was stopped or reseated.",
+            why.trim_end_matches('.')
         )?;
         return Err(Halt::End(Ended::Refused(CauseClass::Other)));
     }
@@ -4245,7 +4303,7 @@ fn locked_keeps(ask: &Ask<'_>, seat: &Admitted<'_>, locked: &[u8], prior: &str) 
             .map(|account| (account.row.as_str(), account.base.as_deref())),
         from_command: seat.from_command.as_deref(),
         to_command: &moving.command,
-        same_seat_tier: ask.parsed.tier.is_some() && seat.from == seat.to,
+        same_seat_tier: (ask.parsed.tier.is_some() || ask.parsed.no_slim) && seat.from == seat.to,
     })
 }
 
@@ -4991,6 +5049,7 @@ fn publish_move(
             tier: ask.parsed.tier.map(|(tier, _)| tier),
         },
         orchestrator_continuation && ask.parsed.route == Route::Requested,
+        ask.parsed.no_slim,
     );
     if let Err(why) = moved {
         writeln!(

@@ -1411,6 +1411,8 @@ pub enum Provenance {
     /// the lead floor exempts it like a derived twin (#309). Only
     /// `leg::listed_for` makes one; everywhere else it is [`Self::Declared`].
     DeclaredTwin,
+    /// Keep a target a slim worker cannot run in the refusal report.
+    NoSlim,
 }
 
 impl Provenance {
@@ -1419,7 +1421,7 @@ impl Provenance {
     #[must_use]
     pub const fn word(self) -> &'static str {
         match self {
-            Self::Declared | Self::DeclaredTwin => "",
+            Self::Declared | Self::DeclaredTwin | Self::NoSlim => "",
             Self::Derived(Kin::Twin, _) => ", derived twin",
             Self::Derived(Kin::Sibling, _) | Self::LeadSibling(_) | Self::BarredSibling(_) => {
                 ", derived sibling"
@@ -1429,7 +1431,7 @@ impl Provenance {
 
     const fn step(self) -> Option<Step> {
         match self {
-            Self::Declared | Self::DeclaredTwin => None,
+            Self::Declared | Self::DeclaredTwin | Self::NoSlim => None,
             Self::Derived(_, step) | Self::LeadSibling(step) | Self::BarredSibling(step) => {
                 Some(step)
             }
@@ -3010,6 +3012,7 @@ pub struct Candidate {
 /// Why a candidate was passed over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Skip {
+    NoSlim,
     Unconfigured,
     PeerLatched,
     Exhausted,
@@ -3460,6 +3463,7 @@ fn choose_guarded(
 /// moves onto an account whose short window is spent.
 fn passed_over(candidate: &Candidate, now: i64, room: Option<u8>) -> Option<Skip> {
     match candidate.provenance {
+        Provenance::NoSlim => return Some(Skip::NoSlim),
         Provenance::LeadSibling(_) => return Some(Skip::LeadSibling),
         Provenance::BarredSibling(_) => return Some(Skip::BarredSibling),
         _ => {}

@@ -6,6 +6,16 @@ The watchdog's live path is entirely in the Rust core. `_watchdog-run` owns the 
 cycle, liveness decisions, alerts, nudges, pending session-id recovery, and Telegram
 supervision.
 
+## Slim worker startup
+
+With a complete journal, the watchdog reads up to the first MiB of each slim
+conversation until it finds the first real assistant request. It counts input,
+cache creation and cache reads once. Above 30,000 tokens it sends the lead a
+`slim-notice`. The conversation id in the journal suppresses a second notice.
+Each watchdog tries at most three times per conversation and sets the send
+defer budget to zero. Only a proven refusal before submission permits a retry.
+After three such refusals, `slim-notice-missed` records the count and ends retries.
+
 ## Lifecycle
 
 - **On by default.** Created with the session, unless `workspace.watchdog = false` in config or the session meta says otherwise (`watchdog = false`). Explicit `false`/`no`/`off`/`0` disables it.

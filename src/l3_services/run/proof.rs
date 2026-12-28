@@ -15,6 +15,8 @@ pub(super) enum Conversation {
     Fresh,
     /// The recorded one, which the probe found.
     Found,
+    /// A slim resume replaces the prompt because the snapshot is off.
+    Replaced,
     /// One this start cannot name: the probe could not look, or the fresh id
     /// was not recorded.
     Unnamed,
@@ -52,7 +54,12 @@ pub(super) enum Written {
     Created {
         start: String,
     },
-    /// The file of an earlier start, now of this one.
+    /// An exact resume that handed a new origin. Undo restores the whole proof.
+    Replaced {
+        start: String,
+        before: Box<Proof>,
+    },
+    /// A resume that kept the origin and added at most one exposure.
     Resumed {
         start: String,
         before: Box<Proof>,
@@ -205,6 +212,17 @@ fn publish(
         OnDisk::Blocked(why) => Err(io::Error::other(why)),
         // It proves nothing and is not this start's to replace.
         OnDisk::Damaged => Ok(Some(Written::Nothing)),
+        OnDisk::Proof(before) if start.conversation == Conversation::Replaced => {
+            files::write_proof(dir, slot, &Proof::fresh(now, handed))?;
+            Ok(Some(Written::Replaced {
+                start: own,
+                before: Box::new(before),
+            }))
+        }
+        OnDisk::Absent if start.conversation == Conversation::Replaced => {
+            files::write_proof(dir, slot, &Proof::fresh(now, handed))?;
+            Ok(Some(Written::Created { start: own }))
+        }
         OnDisk::Proof(before) if before.continues(&now) => {
             let (after, added) = before.clone().resumed(now, handed);
             files::write_proof(dir, slot, &after)?;
@@ -246,7 +264,9 @@ pub(super) fn undo(
 fn take_back(dir: &Path, slot: &str, written: Written) -> io::Result<()> {
     let start = match &written {
         Written::Nothing => return Ok(()),
-        Written::Created { start } | Written::Resumed { start, .. } => start.clone(),
+        Written::Created { start }
+        | Written::Replaced { start, .. }
+        | Written::Resumed { start, .. } => start.clone(),
     };
     let _held = crate::meta::lock(dir)?;
     let OnDisk::Proof(mut proof) = files::read_proof(dir, slot) else {
@@ -256,6 +276,7 @@ fn take_back(dir: &Path, slot: &str, written: Written) -> io::Result<()> {
         return Ok(());
     }
     match written {
+        Written::Replaced { before, .. } => files::write_proof(dir, slot, &before),
         Written::Resumed { before, added, .. } => {
             proof.unresume(&before, added);
             files::write_proof(dir, slot, &proof)
@@ -408,6 +429,16 @@ mod tests {
             OnDisk::Proof(later),
             "another start's file"
         );
+    }
+
+    #[test]
+    fn slim_resume_replaces_the_origin_and_failed_exec_restores_the_prior_proof() {
+        let session = Session::new("slim-resume");
+        let before = session.earlier(A);
+        let (written, _) = session.starts(Conversation::Replaced, B);
+        assert_eq!(session.reads(B), Verdict::Current);
+        session.fails(written);
+        assert_eq!(session.proof(), OnDisk::Proof(before));
     }
 
     #[test]

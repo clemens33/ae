@@ -749,7 +749,7 @@ pub(crate) fn retryable(action: &str, failure: &deliver::Failure) -> bool {
     };
     use deliver::Failure::{Abandoned, DeadPane, Lock, Obscured};
     match action {
-        "quota-advisory" | "quota-checkpoint" | "dead-notice" => {
+        "quota-advisory" | "quota-checkpoint" | "dead-notice" | "slim-notice" => {
             matches!(failure, DeadPane | Obscured | Lock | Abandoned { .. })
         }
         AUTO_RESEAT_NOTICE_ACTION | API_RETRY_ACTION | SWEEP_NUDGE_ACTION | DESK_TICK_ACTION => {

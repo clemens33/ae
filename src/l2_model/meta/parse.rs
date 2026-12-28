@@ -107,6 +107,11 @@ impl RecordedClient {
     }
 }
 
+fn append_claim(rows: &mut String, raw: &str) {
+    rows.push_str(raw);
+    rows.push('\n');
+}
+
 impl Meta {
     /// Parse meta text.
     ///
@@ -137,22 +142,23 @@ impl Meta {
                 .iter()
                 .any(|prefix| claimed.starts_with(prefix.as_bytes()))
             {
-                meta.observed_raw.push_str(raw);
-                meta.observed_raw.push('\n');
+                append_claim(&mut meta.observed_raw, raw);
             }
             // The version row and the start that measured it are their reader's,
             // RAW, as the observed family is.
             if claimed.starts_with(VERSION_PREFIX.as_bytes())
                 || claimed.starts_with(VERSION_START_PREFIX.as_bytes())
             {
-                meta.version_raw.push_str(raw);
-                meta.version_raw.push('\n');
+                append_claim(&mut meta.version_raw, raw);
+            }
+            if claimed.starts_with(b"slim.") {
+                append_claim(&mut meta.slim_raw, raw);
+                continue;
             }
             // The tier row is its reader's, RAW: a duplicate or a bad value is
             // that reader's refusal, never a silent pick.
             if claimed.starts_with(TIER_PREFIX.as_bytes()) {
-                meta.tier_raw.push_str(raw);
-                meta.tier_raw.push('\n');
+                append_claim(&mut meta.tier_raw, raw);
             }
             // One trailing carriage return is line ENDING, not value: a CRLF
             // meta would otherwise put an invisible byte on the end of a path.
@@ -911,6 +917,15 @@ impl Meta {
         raw_seat_tier(self.tier_raw.as_bytes(), slot)
     }
 
+    /// The launch form, refusing every damaged claim.
+    ///
+    /// # Errors
+    ///
+    /// Names a damaged or duplicate row.
+    pub fn slim(&self, slot: &str) -> Result<Option<super::Slim>, String> {
+        raw_seat_slim(self.slim_raw.as_bytes(), slot)
+    }
+
     /// The seat's release with the start that measured it, judged by
     /// [`version_proof`].
     #[must_use]
@@ -1291,7 +1306,33 @@ pub fn raw_seat_tier(bytes: &[u8], slot: &str) -> Result<Option<Tier>, String> {
 /// resume carries forward verbatim and what [`raw_seat_tier`] judges.
 #[must_use]
 pub fn tier_claims<'a>(bytes: &'a [u8], slot: &str) -> Vec<&'a [u8]> {
-    let key = format!("{TIER_PREFIX}{slot}");
+    slot_claims(bytes, &format!("{TIER_PREFIX}{slot}"))
+}
+
+/// Judge the raw form before launch, without reducing repeated claims.
+///
+/// # Errors
+///
+/// A damaged claim must never silently become an ordinary start.
+pub fn raw_seat_slim(bytes: &[u8], slot: &str) -> Result<Option<super::Slim>, String> {
+    let key = format!("slim.{slot}");
+    match slim_claims(bytes, slot).as_slice() {
+        [] => Ok(None),
+        [line] if *line == format!("{key}=on").as_bytes() => Ok(Some(super::Slim::On)),
+        [line] if *line == format!("{key}=bare").as_bytes() => Ok(Some(super::Slim::Bare)),
+        _ => Err(format!(
+            "{key} is damaged: expected one row {key}=on or {key}=bare. Fix or remove it in the session meta"
+        )),
+    }
+}
+
+/// Keep every claim on a resume, even duplicates and bare keys.
+#[must_use]
+pub fn slim_claims<'a>(bytes: &'a [u8], slot: &str) -> Vec<&'a [u8]> {
+    slot_claims(bytes, &format!("slim.{slot}"))
+}
+
+fn slot_claims<'a>(bytes: &'a [u8], key: &str) -> Vec<&'a [u8]> {
     bytes
         .split(|byte| *byte == b'\n')
         .filter(|line| {

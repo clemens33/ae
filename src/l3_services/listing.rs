@@ -502,6 +502,12 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
     }
     effort_cell(agent.effort.as_ref(), out);
     tier_cell(agent.tier, out);
+    match agent.slim {
+        Some(Ok(crate::meta::Slim::On)) => out.push_str(" · slim"),
+        Some(Ok(crate::meta::Slim::Bare)) => out.push_str(" · slim bare"),
+        Some(Err(())) => out.push_str(" · slim:damaged"),
+        None => {}
+    }
     if let Some(cell) = agent
         .conversation
         .as_ref()

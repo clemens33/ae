@@ -307,13 +307,52 @@ The board is one replaced record per orchestrator session ([Orchestrator board](
 |---|---|
 | `focus <agent>` | Switch tmux focus to another pane. |
 | `interrupt <agent> [message]` | Cancel current generation, optionally send a replacement instruction. |
-| `spawn <name> --using <word> [--dir <absolute path> or --worktree <branch> [--base <ref>]] [--role <role>] [--size <size>] [prompt]` | Add a new agent to the workspace, in its own tmux window named after its role. `--dir` starts it in that existing directory, such as its own git worktree, instead of the session's. `--role` (`build`, `review`, `navigate`, `chore`, `research` or `judge`) and `--size` (`S`, `M` or `L`), in either spelling before `--`, class the task on its `assign` record for [`ae stats tasks`](commands.md#ae-stats-tasks); another value refuses before any effect, without a flag the task is `unclassified`, and a spawn that opens no assignment records neither and says so on stderr. Always pass a descriptive role name. New seats (spawn or initial launch) cannot be named `ae`, `human` or `watchdog`: ae owns these journal actors. Matching is exact and case-sensitive; existing seats remain usable. With `auto_reseat` on, a profile with no auto-reseat exit off its own account earns one stderr warning line; the spawn goes on. `--using profile@client` runs the profile on another account of the same harness: see [Spawn on another account](#spawn-on-another-account). With a task, the brief ends with the exact `reply --as "<name>" "<id>" "<your reply>"` command of the spawn's tracked assignment (`assign`): the worker answers its brief with that command, not with `send`; until it does, the spawner's `requests` lists the assignment and `retire` refuses without `--drop-owed`. A caller from another session or without a routing slot still gets the plain `send` line. For a shell outside ae, the `unverified` brief identifies the task as an assignment within the worker's permissions and gives no proof of human approval. |
+| `spawn <name> --using <word> [--dir <absolute path> or --worktree <branch> [--base <ref>]] [--role <role>] [--size <size>] [--slim or --slim=bare] [prompt]` | Add a new agent to the workspace, in its own tmux window named after its role. `--dir` starts it in that existing directory, such as its own git worktree, instead of the session's. `--role` (`build`, `review`, `navigate`, `chore`, `research` or `judge`) and `--size` (`S`, `M` or `L`), in either spelling before `--`, class the task on its `assign` record for [`ae stats tasks`](commands.md#ae-stats-tasks); another value refuses before any effect, without a flag the task is `unclassified`, and a spawn that opens no assignment records neither and says so on stderr. Always pass a descriptive role name. New seats (spawn or initial launch) cannot be named `ae`, `human` or `watchdog`: ae owns these journal actors. Matching is exact and case-sensitive; existing seats remain usable. With `auto_reseat` on, a profile with no auto-reseat exit off its own account earns one stderr warning line; the spawn goes on. `--using profile@client` runs the profile on another account of the same harness: see [Spawn on another account](#spawn-on-another-account). With a task, the brief ends with the exact `reply --as "<name>" "<id>" "<your reply>"` command of the spawn's tracked assignment (`assign`): the worker answers its brief with that command, not with `send`; until it does, the spawner's `requests` lists the assignment and `retire` refuses without `--drop-owed`. A caller from another session or without a routing slot still gets the plain `send` line. For a shell outside ae, the `unverified` brief identifies the task as an assignment within the worker's permissions and gives no proof of human approval. |
 | `retire <agent> [--keep-worktree] [--drop-owed] [reason]` | Remove a spawned agent — kills its pane (and window), cleans meta incl. launch bookkeeping, updates `workspace.md`. The optional reason words are journaled on the retire record as its `retire_reason` member. Before anything is touched it checks the git worktrees the seat owns (its recorded `--dir`, or a branch or path leaf equal to its name; never the session's own work dir): retirement stops for dirty or unmerged work, a lock, an invalid path or an active git operation. Finish or abort an operation in progress. Otherwise merge or clean the tree. The guard accepts ancestry or a branch with a complete patch match under the [worktree gc rules](commands.md#ae-worktree-gc). Once git counts extra commits, a failed `git cherry` blocks retirement. Other unknown git facts produce a `note:`. A clean, integrated tree gets a `note:` pointing to `ae worktree gc`. `--keep-worktree`, only as the first word after the target, retires anyway: you take over the cleanup of the worktrees that refused it, and the record carries their paths as its `kept_worktree` member (an audit note; a clean, integrated tree without a git operation is not listed, and with nothing refused the member is absent). An open ask or review owed by the seat blocks retirement even after `accept`. Use `--drop-owed` with a nonblank reason, after `--keep-worktree` if present, to retire and record the reason for each dropped request. Refuses and keeps the seat when the pane cannot be proven its own or gone; a session whose panes cannot be enumerated refuses the same way — resume it, then retire. |
 
 With `ae features compose on` in the global config, a worker can request
 `spawn scout --using CLIENT:MODEL[:EFFORT]`. The global client selects the
 harness and account. See [Seat composition](commands.md#seat-composition)
 for account approvals, limits and recovery.
+
+### Start a slim Claude worker
+
+Run `ae features slim on` once. The owner supplies `~/.ae/slim-rules.md` in the ae state directory.
+Use a regular UTF-8 file of 1–4096 bytes with some nonblank text and no NUL bytes.
+ae refuses links. ae reads the file again before each start and never writes it.
+Give the worker the complete task after the options.
+
+```text
+spawn scout --using myprofile --slim -- Read src/main.rs and list its entry points.
+```
+
+Choose a named Claude profile, optionally with an approved account.
+Use a profile that leaves settings, tools, MCP, browser and system prompt options to ae.
+ae disables Chrome, configured MCP servers, auto memory and artifacts for this process.
+The worker gets short ae instructions, the owner's limits and your brief.
+`--slim` keeps project instructions. `--slim=bare` also excludes the project's
+`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/rules/**`.
+ae leaves the client files alone.
+
+Supply the goal and acceptance criteria, directory, base, allowed edits and commit policy.
+Include essential facts and absolute paths, verification commands, expected results and reply instructions.
+Choose a normal worker for tasks that need connectors, a browser, skills or subagents.
+
+`ae list` shows the form. A restart or a move to another Claude profile keeps it,
+even after `ae features slim off`. To restore the ordinary prompt, run
+`ae reseat SESSION NAME --no-slim`. Include `--using PROFILE` to change clients.
+Run the command directly. A queued reseat refuses this flag.
+If the resumed seat shows older instructions after `--no-slim`, use `ae refresh`.
+Automatic reseat skips incompatible profiles and reports once when it exhausts the list.
+A slim worker uses `--system-prompt-snapshot off` to receive updated limits.
+Each resume costs one extra cache write.
+
+The watchdog tells the lead once per conversation if the first request exceeds
+30,000 input tokens, including cache writes and reads. A small global file can
+escape detection below that threshold. A client waiting at a dialog sends no
+first request to measure. A linked working directory or a project key longer than
+200 characters can put the transcript outside the expected path. A damaged journal
+prevents the watchdog from checking for a prior notice, so it suspends this check.
 
 ### Start a worker in a new worktree
 

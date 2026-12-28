@@ -438,6 +438,27 @@ pub fn reduce(parent: &Parsed, sidechains: &[Parsed]) -> Vec<ModelUsage> {
     models
 }
 
+/// Only the first main-thread request matters at startup. Never add the
+/// repeated usage of its other response blocks or a later request.
+pub(crate) fn first_input(prefix: &[u8]) -> Option<u64> {
+    for line in prefix.split_inclusive(|byte| *byte == b'\n') {
+        let row = json::parse(std::str::from_utf8(line.strip_suffix(b"\n")?).ok()?).ok()?;
+        if row.get_str("type") == Some("assistant")
+            && row.get("isSidechain") != Some(&Value::Bool(true))
+        {
+            let Some(found) = entry(&row) else { continue };
+            let tokens = found.tokens;
+            return Some(
+                tokens
+                    .input
+                    .saturating_add(tokens.cache_write)
+                    .saturating_add(tokens.cache_read),
+            );
+        }
+    }
+    None
+}
+
 fn entry(value: &Value) -> Option<Entry> {
     if value.get_str("type") != Some("assistant") {
         return None;
@@ -473,6 +494,17 @@ pub(crate) fn count(value: Option<&Value>) -> u64 {
         Some(Value::Raw(raw)) => raw.parse().unwrap_or(0),
         _ => 0,
     }
+}
+
+#[test]
+fn first_input_skips_a_failed_request_and_counts_the_first_real_one_once() {
+    let rows = concat!(
+        r#"{"type":"assistant","message":{"model":"<synthetic>","usage":{}}}"#,
+        "\n",
+        r#"{"type":"assistant","message":{"model":"claude-opus-4-6","usage":{"input_tokens":3,"cache_creation_input_tokens":18000,"cache_read_input_tokens":12500}}}"#,
+        "\n"
+    );
+    assert_eq!(first_input(rows.as_bytes()), Some(30_503));
 }
 
 #[cfg(test)]

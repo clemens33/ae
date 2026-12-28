@@ -245,6 +245,26 @@ pub struct RosterEntry {
 /// adds no tier word and codex keeps its own configured tier.
 pub const TIER_PREFIX: &str = "tier.";
 
+/// Launch form of a spawned Claude seat.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Slim {
+    /// Exclude the account instructions.
+    On,
+    /// Also exclude project instructions.
+    Bare,
+}
+
+impl Slim {
+    /// The spelling shared by the record and the roster.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::Bare => "bare",
+        }
+    }
+}
+
 /// The two values a `tier.<slot>` row may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
@@ -536,6 +556,8 @@ pub struct Meta {
     version_raw: String,
     /// Every `tier.<slot>` row, duplicates included, for [`raw_seat_tier`].
     tier_raw: String,
+    /// The raw claims survive even if duplicated or damaged.
+    slim_raw: String,
     /// `harness_session_prior.<slot>` rows, kept RAW until the accessor splits
     /// them; the family is this parser's own, so it never doubts the roster.
     harness_session_priors: Vec<(String, String)>,

@@ -24,6 +24,7 @@ fn a_copy_that_appears_right_before_the_kill_refuses_once_with_nothing_stopped()
     // The empty pane proves no idle box, so the hand's flag carries the frame:
     // the flag never carries a conversation.
     let parsed = Parsed {
+        no_slim: false,
         session: "current".to_owned(),
         agent: "lead".to_owned(),
         profile: "other".to_owned(),
@@ -196,6 +197,7 @@ fn a_reseat_waits_for_the_first_conversation_row_after_clear() {
         server: seat.tmux.server.clone(),
     };
     let parsed = Parsed {
+        no_slim: false,
         session: "current".to_owned(),
         agent: "lead".to_owned(),
         profile: "other".to_owned(),

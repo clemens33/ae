@@ -1,0 +1,158 @@
+//! Bound the startup probe to the first MiB. Keep a result only for the
+//! current conversation of each slim seat. The send helper journals a
+//! successful delivery with the conversation id, also across daemon restarts.
+
+use super::{Cycle, Event, QuotaDelivery};
+use crate::meta::{Meta, RecordedConfigHome};
+use std::io::Read;
+use std::path::Path;
+
+const ATTEMPTS: u8 = 3;
+
+pub(super) struct Start {
+    name: String,
+    id: String,
+    path: std::path::PathBuf,
+    attempts: u8,
+}
+
+pub(super) fn prepare(meta: &Meta, starts: &mut Vec<Start>) {
+    starts.retain(|start| {
+        meta.roster().iter().any(|row| {
+            row.harness_session.as_deref() == Some(start.id.as_str())
+                && row.name == start.name
+                && matches!(meta.slim(&row.slot), Ok(Some(_)))
+        })
+    });
+    for row in meta.roster() {
+        if !matches!(meta.slim(&row.slot), Ok(Some(_))) {
+            continue;
+        }
+        let Some(id) = crate::usage::valid_id(row.harness_session.as_deref()) else {
+            continue;
+        };
+        if starts.iter().any(|start| start.id == id) {
+            continue;
+        }
+        let (RecordedConfigHome::Path(home) | RecordedConfigHome::Implicit(home)) =
+            &row.config_home
+        else {
+            continue;
+        };
+        let Ok(dir) = crate::meta::resolve_seat_dir(meta, &row.slot) else {
+            continue;
+        };
+        starts.push(Start {
+            name: row.name.clone(),
+            path: crate::run::claude_transcript(home, Path::new(&dir), &id),
+            id,
+            attempts: 0,
+        });
+    }
+}
+
+fn first_input(path: &Path) -> Option<u64> {
+    let file = crate::store::open_regular(path).ok()?;
+    let mut prefix = Vec::new();
+    file.take(1 << 20).read_to_end(&mut prefix).ok()?;
+    crate::usage::claude::first_input(&prefix)
+}
+
+impl Start {
+    /// Return the undelivered text only on the last proven refusal.
+    fn cycle(
+        &mut self,
+        events: &[Event],
+        read: impl FnOnce(&Path) -> Option<u64>,
+        send: impl FnOnce(&str, &str) -> QuotaDelivery,
+    ) -> Option<String> {
+        if self.attempts >= ATTEMPTS {
+            return None;
+        }
+        if events.iter().any(|event| {
+            event.actor == super::ACTOR
+                && matches!(event.action.as_str(), "slim-notice" | "slim-notice-missed")
+                && event.outcome.as_deref() != Some("refused")
+                && event.reference.as_deref() == Some(self.id.as_str())
+        }) {
+            self.attempts = ATTEMPTS;
+            return None;
+        }
+        let size = read(&self.path)?;
+        if size > 30_000 {
+            self.attempts += 1;
+            let text = format!(
+                "Slim worker {} started with {size} input tokens. Check its global instructions and tools.",
+                self.name
+            );
+            if send(&self.id, &text) == QuotaDelivery::Retryable {
+                return (self.attempts == ATTEMPTS).then_some(text);
+            }
+        }
+        self.attempts = ATTEMPTS;
+        None
+    }
+}
+
+impl Cycle<'_> {
+    pub(super) fn check_slim(
+        &self,
+        starts: &mut [Start],
+        events: &[Event],
+        err: &mut impl std::io::Write,
+    ) -> crate::error::Result<()> {
+        let Some(lead) = self
+            .roster
+            .iter()
+            .find(|row| row.slot == crate::watchdog::MAIN_SLOT)
+        else {
+            return Ok(());
+        };
+        for start in starts {
+            let missed = start.cycle(events, first_input, |id, text| {
+                let result = self.deliver_with(
+                    &lead.name,
+                    text,
+                    ("slim-notice", text),
+                    (Some(id), None),
+                    Some(&lead.slot),
+                    &[("AE_SEND_DEFER_SEC", "0")],
+                );
+                super::quota_delivery(&result)
+            });
+            if let Some(text) = missed {
+                self.record_referring(
+                    "slim-notice-missed",
+                    &lead.name,
+                    &start.id,
+                    &format!("Three refusals. {text}"),
+                    err,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn a_draft_on_the_lead_stops_after_three_proven_refusals() {
+    let mut start = Start {
+        name: "scout".into(),
+        id: "c1".into(),
+        path: std::path::PathBuf::new(),
+        attempts: 0,
+    };
+    let mut sends = 0;
+    for step in 1..=6 {
+        let missed = start.cycle(
+            &[],
+            |_| Some(30_503),
+            |_, _| {
+                sends += 1;
+                QuotaDelivery::Retryable
+            },
+        );
+        assert_eq!(missed.is_some(), step == 3);
+    }
+    assert_eq!(sends, 3);
+}

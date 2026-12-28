@@ -9,6 +9,8 @@ use std::path::Path;
 pub enum Feature {
     /// Compose a seat at spawn.
     Compose,
+    /// Start a Claude worker with a reduced context.
+    Slim,
     /// Run a pool of workers.
     Fleet,
     /// Advertise a session's shared `SQLite` file.
@@ -21,12 +23,13 @@ pub enum Feature {
 
 impl Feature {
     /// Display order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Compose,
         Self::Fleet,
         Self::Store,
         Self::Lean,
         Self::Worktree,
+        Self::Slim,
     ];
 
     /// Global config key and command argument.
@@ -34,6 +37,7 @@ impl Feature {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Compose => "compose",
+            Self::Slim => "slim",
             Self::Fleet => "fleet",
             Self::Store => "store",
             Self::Lean => "lean",
@@ -53,6 +57,7 @@ impl Feature {
         match self {
             Self::Compose | Self::Fleet | Self::Store | Self::Lean => "2026.12.123",
             Self::Worktree => "2026.12.131",
+            Self::Slim => "2026.12.137",
         }
     }
 
@@ -63,6 +68,7 @@ impl Feature {
             Self::Compose => {
                 "Choose a client, model, effort, MCP servers and skills for ae fleet run --using, spawn or manual reseat"
             }
+            Self::Slim => "Start a Claude worker with spawn --slim or --slim=bare",
             Self::Fleet => "Run headless workers for a list of work items",
             Self::Store => "Share a SQLite file for work claims, notes and results in each session",
             Self::Worktree => "Create a branch and linked git worktree with spawn --worktree",

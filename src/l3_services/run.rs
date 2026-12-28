@@ -17,6 +17,7 @@ pub(crate) mod composed;
 pub(crate) mod instructions;
 pub(crate) mod pair_judge;
 mod proof;
+pub(crate) mod slim;
 pub(crate) mod steer;
 
 /// Which form of the tool command a run builds.
@@ -1067,7 +1068,7 @@ fn build_with_snapshot(
     } else {
         (None, None)
     };
-    let texts = seat_texts(dir, slot, &seat);
+    let texts = seat_texts(dir, slot, &seat)?;
     let spend = texts.spend_digest();
     let charter = seat_charter(dir, slot, texts.instructions.as_deref());
     let ctx = texts.context;
@@ -1093,6 +1094,7 @@ fn build_with_snapshot(
     let ctx = told_context(dir, slot, &seat, probe, taken.as_deref(), ctx);
     // What this start hands the seat, read from the very text that goes out.
     let chat_style = handed.is_some() && ctx.contains(crate::tracked::CHAT_REPLY_STYLE);
+    slim::apply(&mut seat, &identity.effective, &current.base)?;
     apply_tier(&mut seat);
     let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
     let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
@@ -1187,6 +1189,7 @@ fn instructions_start(
         store: crate::policy::files::store_of(store),
         id: id.to_owned(),
         conversation: match probe {
+            Some(Probe::Found) if seat.slim.is_some() => proof::Conversation::Replaced,
             Some(Probe::Found) => proof::Conversation::Found,
             Some(Probe::Unprobed) => proof::Conversation::Unnamed,
             _ => proof::Conversation::Fresh,
@@ -1319,18 +1322,27 @@ pub(crate) fn current_context(dir: &Path, slot: &str) -> Result<(String, Option<
 ///
 /// As [`current_context`].
 pub(crate) fn current_texts(dir: &Path, slot: &str) -> Result<crate::render::SeatTexts, String> {
-    Ok(seat_texts(dir, slot, &read_seat(dir, slot, None)?))
+    seat_texts(dir, slot, &read_seat(dir, slot, None)?)
 }
 
-fn seat_texts(dir: &Path, slot: &str, seat: &Seat) -> crate::render::SeatTexts {
-    crate::render::seat_texts(
+fn seat_texts(dir: &Path, slot: &str, seat: &Seat) -> Result<crate::render::SeatTexts, String> {
+    if seat.slim.is_some() {
+        return Ok(crate::render::slim_texts(
+            dir,
+            &seat.session,
+            slot,
+            &seat.agent,
+            &slim::rules()?,
+        ));
+    }
+    Ok(crate::render::seat_texts(
         dir,
         &seat.session,
         &seat.work_dir,
         slot,
         &seat.config_files,
         seat.dir_source,
-    )
+    ))
 }
 
 /// The charter version the winning `[prompt] instructions` text
@@ -1613,6 +1625,9 @@ fn launch_baseline(seat: &Seat) -> Option<LaunchBaseline> {
 /// its real start proves the target first. The one slot classification decides
 /// who is a worker; a seat with no pointer in its context needs no target.
 fn spawn_reference(dir: &Path, slot: &str, seat: &Seat) -> Option<SpawnReference> {
+    if seat.slim.is_some() {
+        return None;
+    }
     let meta_bytes = crate::meta::read_bytes(dir).unwrap_or_default();
     (crate::render::seat_role(&meta_bytes, slot) == crate::render::SeatRole::Worker
         && crate::render::spawn_instructions(&seat.config_files).is_some())
@@ -3304,6 +3319,8 @@ pub(crate) struct Seat {
     /// The `tier.<slot>` row, read from the same byte snapshot as the rest of
     /// the seat; a damaged row refused the read.
     pub(crate) tier: Option<crate::meta::Tier>,
+    /// A reduced context travels with this seat through every start.
+    slim: Option<crate::meta::Slim>,
 }
 
 /// Read the seat `slot` names, refusing anything that is not launchable.
@@ -3399,7 +3416,11 @@ pub(crate) fn read_seat(
     slot: &str,
     command_snapshot: Option<&str>,
 ) -> Result<Seat, String> {
-    authorized_seat(dir, slot, command_snapshot).map(|(seat, _)| seat)
+    let (seat, _) = authorized_seat(dir, slot, command_snapshot)?;
+    if seat.slim.is_some() {
+        slim::rules()?;
+    }
+    Ok(seat)
 }
 
 fn checked_tool(
@@ -3407,6 +3428,7 @@ fn checked_tool(
     name: &str,
     profile: &str,
     recorded: Option<ToolKind>,
+    slim: bool,
 ) -> Result<ToolKind, String> {
     // An ordinary/manual `_run` reads the profile fresh, so it re-asks the same
     // validator. A launch-provided snapshot already passed that validator, but
@@ -3427,6 +3449,9 @@ fn checked_tool(
         ));
     }
 
+    if slim {
+        slim::check(&parsed)?;
+    }
     Ok(tool)
 }
 
@@ -3450,6 +3475,7 @@ fn authorized_seat(
     // the start by name.
     let tier =
         crate::meta::raw_seat_tier(&bytes, slot).map_err(|why| format!("seat {slot}: {why}"))?;
+    let slim = crate::meta::raw_seat_slim(&bytes, slot)?;
     let roster_entry = parsed_meta.roster().iter().find(|entry| entry.slot == slot);
     let (config_home, config_home_base, recorded_client) = roster_entry
         .map(|entry| {
@@ -3512,10 +3538,11 @@ fn authorized_seat(
     };
     let recorded_tool = ToolKind::from_binary_name(&value(&format!("agent_bin.{slot}")));
     let expected = command_snapshot.map(|_| recorded_tool);
-    let tool = checked_tool(command.as_str(), &name, &profile, expected)?;
+    let tool = checked_tool(command.as_str(), &name, &profile, expected, slim.is_some())?;
     Ok((
         Seat {
             session: value("session"),
+            slim,
             work_dir,
             dir_source: seat_dir_source,
             config_files,
@@ -5285,6 +5312,7 @@ mod tests {
             launch_id: "L1".to_owned(),
             config_home: crate::meta::RecordedConfigHome::Missing,
             tier: None,
+            slim: None,
             config_home_base: crate::meta::RecordedConfigHomeBase::Missing,
             agent: "lead".to_owned(),
             observed: observed.map_or(crate::meta::Rows::Absent, |model| {

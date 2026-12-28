@@ -4,6 +4,11 @@
 not only a binary swap, and the reasoning behind that is here rather than in
 [AGENTS.md](../AGENTS.md), which carries the rule and not the argument.
 
+## Downgrading sessions with slim workers
+
+An older ae ignores `slim.<slot>` and starts that worker with its ordinary instructions and tools.
+Before a downgrade, retire workers whose brief depends on the slim form.
+
 ## Automatic orchestrator recovery
 
 By default, the watchdog of another session can restart a silent or

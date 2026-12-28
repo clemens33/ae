@@ -46,7 +46,7 @@ pub(crate) mod colead_drop;
 mod worktree;
 
 /// The usage line.
-pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--] [prompt]";
+pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--slim|--slim=bare] [--] [prompt]";
 
 /// The `retire` usage.
 pub const RETIRE_USAGE: &str =
@@ -105,6 +105,8 @@ pub struct Parsed {
     /// The codex service tier `--fast` or `--no-fast` chose, with the flag as
     /// typed for the refusal; `None` when neither was given.
     pub tier: Option<(crate::meta::Tier, &'static str)>,
+    /// The Claude launch form selected for this worker.
+    pub slim: Option<meta::Slim>,
     /// The task, as typed.
     pub prompt: String,
 }
@@ -140,6 +142,45 @@ fn class_value<T>(
     parse(value).ok_or_else(|| format!("Error: {flag} '{value}' is not one of {admitted}."))
 }
 
+fn spawn_profile(
+    profile: &str,
+    dir: Option<&str>,
+    slim: Option<meta::Slim>,
+    rest: &[String],
+) -> Result<(String, Option<String>), String> {
+    if profile.is_empty() {
+        return Err(
+            "Error: spawn needs --using <profile> (the profiles are listed in workspace.md)."
+                .to_owned(),
+        );
+    }
+    // The one grammar a launch `--seat` selection uses: one `@` splits the
+    // profile from its client, so every later row carries the bare profile.
+    if slim.is_some() {
+        if profile.contains(':') {
+            return Err("Error: --slim requires a named Claude profile.".to_owned());
+        }
+        if rest.iter().all(|word| word.trim().is_empty()) {
+            return Err("Error: --slim requires a task after the options.".to_owned());
+        }
+    }
+    if profile.contains(':') {
+        crate::compose::SeatRequest::parse(profile)
+            .map_err(|why| format!("global config: {profile}: {why}"))?;
+    }
+    let Some((profile, client)) = crate::session_launch::split_profile_client(profile) else {
+        return Err(format!(
+            "Error: --using '{profile}' is not <profile> or <profile>@<client> (e.g. --using opus56x@cc-work)."
+        ));
+    };
+    if let Some(dir) = dir.filter(|dir| !Path::new(dir).is_absolute()) {
+        return Err(format!(
+            "Error: --dir '{dir}' is not an absolute path (an empty or relative one names no directory the seat could start in)."
+        ));
+    }
+    Ok((profile, client))
+}
+
 /// Parse `<name> --using <profile[@client]> [--] [prompt…]`.
 ///
 /// # Errors
@@ -160,6 +201,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     let mut role = Role::Unclassified;
     let mut size = Size::Unclassified;
     let mut tier = None;
+    let mut slim = None;
     let mut rest = rest;
     loop {
         if let Some((value, tail)) = class_flag(rest, "--role") {
@@ -203,6 +245,17 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
                 flag["--using=".len()..].clone_into(&mut profile);
                 rest = tail;
             }
+            [flag, tail @ ..] if flag == "--slim" || flag.starts_with("--slim=") => {
+                if slim.is_some() {
+                    return Err("Error: choose only one of --slim and --slim=bare.".to_owned());
+                }
+                slim = Some(match flag.as_str() {
+                    "--slim" => meta::Slim::On,
+                    "--slim=bare" => meta::Slim::Bare,
+                    _ => return Err("Error: use --slim or --slim=bare.".to_owned()),
+                });
+                rest = tail;
+            }
             [flag, tail @ ..] if flag == TIER_FAST || flag == TIER_STANDARD => {
                 tier = set_tier(tier, flag)?;
                 rest = tail;
@@ -215,28 +268,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
         }
     }
     worktree::check(dir.as_deref(), worktree.as_deref(), base.as_deref())?;
-    if profile.is_empty() {
-        return Err(
-            "Error: spawn needs --using <profile> (the profiles are listed in workspace.md)."
-                .to_owned(),
-        );
-    }
-    // The one grammar a launch `--seat` selection uses: one `@` splits the
-    // profile from its client, so every later row carries the bare profile.
-    if profile.contains(':') {
-        crate::compose::SeatRequest::parse(&profile)
-            .map_err(|why| format!("global config: {profile}: {why}"))?;
-    }
-    let Some((profile, client)) = crate::session_launch::split_profile_client(&profile) else {
-        return Err(format!(
-            "Error: --using '{profile}' is not <profile> or <profile>@<client> (e.g. --using opus56x@cc-work)."
-        ));
-    };
-    if let Some(dir) = dir.as_deref().filter(|dir| !Path::new(dir).is_absolute()) {
-        return Err(format!(
-            "Error: --dir '{dir}' is not an absolute path (an empty or relative one names no directory the seat could start in)."
-        ));
-    }
+    let (profile, client) = spawn_profile(&profile, dir.as_deref(), slim, rest)?;
     Ok(Parsed {
         name: name.clone(),
         profile,
@@ -247,6 +279,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
         role,
         size,
         tier,
+        slim,
         prompt: rest.join(" "),
     })
 }
@@ -1308,6 +1341,12 @@ fn record_spawned_seat_opening(
     {
         return Err(why);
     }
+    if parsed.slim.is_some() {
+        let global = facts.global.as_deref().unwrap_or_else(|| Path::new(""));
+        crate::features::require(global, crate::features::Feature::Slim)?;
+        crate::run::slim::check(&lexed)?;
+        crate::run::slim::rules()?;
+    }
     // Git runs after admission and outside the seat lock.
     *tree = worktree::prepare(snapshot.as_ref(), &parsed, state_root, err)?;
     let target = tree.as_ref().map(|tree| Path::new(&tree.path)).or(target);
@@ -1344,6 +1383,7 @@ fn record_spawned_seat_opening(
         sid,
         launch_id: Some(&launch_id),
         tier: parsed.tier.map(|(tier, _)| tier),
+        slim: parsed.slim,
     };
     // The assignment's opening is journaled inside the seat write, before the
     // roster row is published: nothing that reads the roster can see this seat

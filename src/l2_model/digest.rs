@@ -148,6 +148,8 @@ pub struct AgentEntry {
     /// effort, and the JSON adds a `tier` member only when it is `Some`, so a
     /// seat without a tier keeps the published key set.
     pub tier: Option<TierCell>,
+    /// A reduced context, when the owner chose one at spawn.
+    pub slim: Option<Result<crate::meta::Slim, ()>>,
     /// What the seat's newest declaration says in its own words, for the human
     /// surfaces. TABLE only, same rule as `own_work`: the JSON key set is a
     /// published contract. `None` means nobody asked, which only a hand-built
@@ -466,8 +468,13 @@ impl AgentEntry {
             "background_task".to_owned(),
             Value::Bool(self.background_task),
         ));
-        // Additive, LAST, and present only for a seat that records a tier: the
-        // key set of every other seat stays the published one.
+        // Optional additions keep an ordinary seat’s published key set intact.
+        if let Some(form) = self.slim {
+            fields.push((
+                "slim".to_owned(),
+                Value::str(form.map_or("damaged", crate::meta::Slim::word)),
+            ));
+        }
         if let Some(cell) = self.tier {
             fields.push(("tier".to_owned(), Value::str(cell.word())));
         }

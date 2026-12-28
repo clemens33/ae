@@ -93,6 +93,7 @@ use accounting::{
 mod deadnotice;
 mod heldprompt;
 mod ownernotice;
+mod slim;
 pub(crate) use ownernotice::tell_outcome;
 mod left_overview;
 pub use deadnotice::{Death, DeathEpisode};
@@ -1714,6 +1715,7 @@ fn run_cycle(
         cycle.server,
         cycle.session,
     ));
+    slim::prepare(meta, &mut carry.slim);
     let ran = cycle.run(carry, err);
     // The pane's own per-cycle duties, in order: the branch pair, which is a
     // git read no cycle owns, then the recovery and the revive.
@@ -2190,6 +2192,7 @@ impl Journal<'_> {
 
 /// Everything this daemon carries between cycles that is scoped to ONE SERVER.
 struct Carry {
+    slim: Vec<slim::Start>,
     api_clock: Option<i64>,
     /// What this watchdog has observed of the orchestrator while awake.
     idle: crate::orchestrator::idle::Monitor,
@@ -2327,6 +2330,7 @@ impl Carry {
     fn new() -> Self {
         Self {
             idle: crate::orchestrator::idle::Monitor::default(),
+            slim: Vec::new(),
             api_clock: None,
             panes: Vec::new(),
             missing: Vec::new(),
@@ -3019,6 +3023,9 @@ impl Cycle<'_> {
             events: &events,
         };
         if !settling {
+            if complete {
+                self.check_slim(&mut carry.slim, &events, err)?;
+            }
             self.run_quota_cadence(&mut carry.quota, &inputs, now, err)?;
         }
 

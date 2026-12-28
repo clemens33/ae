@@ -664,13 +664,22 @@ pub(crate) fn listed_with_holds(
                 .collect();
             Some((list, same))
         });
-    let (list, same) = derived.unwrap_or_else(|| {
+    let (mut list, same) = derived.unwrap_or_else(|| {
         let plain = declared
             .iter()
             .map(|name| (name.clone(), Provenance::Declared))
             .collect();
         (plain, Vec::new())
     });
+    // Keep incompatible entries visible so the usual episode notice explains
+    // an exhausted list. Forecast and execution both use this list.
+    if matches!(crate::meta::raw_seat_slim(bytes, &seat.slot), Ok(Some(_))) {
+        for (name, provenance) in &mut list {
+            if crate::reseat::lacks_slim(dir, bytes, name, &seat.name) {
+                *provenance = Provenance::NoSlim;
+            }
+        }
+    }
     if siblings {
         return list;
     }
@@ -1597,9 +1606,18 @@ pub(crate) fn home(
     let since = now.saturating_sub(super::RETURN_WINDOW_SECS);
     let flapped =
         super::returns_since(events, session, &row.slot, &row.name, since) >= super::MAX_RETURNS;
-    let resolved = match crate::reseat::resolution(dir, &chain.origin, &row.name) {
+    let incompatible = crate::meta::read_bytes(dir).ok().is_some_and(|bytes| {
+        matches!(crate::meta::raw_seat_slim(&bytes, &row.slot), Ok(Some(_)))
+            && crate::reseat::lacks_slim(dir, &bytes, &chain.origin, &row.name)
+    });
+    let target = if incompatible {
+        Err(skip_word(Skip::NoSlim).into_owned())
+    } else {
+        crate::reseat::resolution(dir, &chain.origin, &row.name)
+    };
+    let resolved = match target {
         Ok(found) => found,
-        Err(why) if chain.origin.contains('@') => {
+        Err(why) if incompatible || chain.origin.contains('@') => {
             return Some(HomeRead {
                 home: Home {
                     origin: chain.origin,
@@ -1866,6 +1884,7 @@ pub(crate) fn pair_pressure(root: &Path, dir: &Path, now: Timestamp) -> Vec<(Str
 fn skip_word(skip: Skip) -> std::borrow::Cow<'static, str> {
     use std::borrow::Cow::{Borrowed, Owned};
     match skip {
+        Skip::NoSlim => Borrowed("no slim form"),
         Skip::Unconfigured => Borrowed("not configured here"),
         Skip::PeerLatched => Borrowed("another seat is latched on its account"),
         Skip::Exhausted => Borrowed("exhausted"),
@@ -2319,7 +2338,14 @@ pub(crate) fn run(
             return close(&argv, &agent, now, (HELD_ACTION, &held), err);
         }
         let seat_of = (argv.session.as_str(), argv.slot.as_str(), agent.as_str());
-        let retell = !pair_told(&events, seat_of, class, &key, &why);
+        let retell = !refusal_told(
+            &events,
+            seat_of,
+            class,
+            &key,
+            &why,
+            matches!(crate::meta::raw_seat_slim(&bytes, &argv.slot), Ok(Some(_))),
+        );
         let code = close(&argv, &agent, now, (REFUSED_ACTION, &why), err)?;
         if retell {
             tell(
@@ -2836,26 +2862,27 @@ fn refusal(choice: &super::Choice, pair: Option<&super::PairGuard>) -> (CauseCla
     }
 }
 
-/// Whether the watchdog already journaled the pair refusal `why` for this
+/// Whether the watchdog already journaled the pair or slim refusal `why` for this
 /// `(session, slot, agent)` seat under the episode `key`: a later round that
 /// refuses for the very same reason is recorded, not told again (#305). `why`
 /// is compared as [`record`] keeps it, [`bounded`].
-fn pair_told(
+fn refusal_told(
     events: &[crate::events::Event],
     (session, slot, agent): (&str, &str, &str),
     class: CauseClass,
     key: &str,
     why: &str,
+    slim: bool,
 ) -> bool {
     let kept = bounded(why);
-    class == CauseClass::PairProvider
-        && events.iter().any(|event| {
-            event.actor == WATCHDOG_ACTOR
-                && event.action == REFUSED_ACTION
-                && event.reference.as_deref() == Some(key)
-                && event.summary.as_deref() == Some(kept.as_str())
-                && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
-        })
+    let once = class == CauseClass::PairProvider || (slim && class == CauseClass::NoCandidate);
+    once && events.iter().any(|event| {
+        event.actor == WATCHDOG_ACTOR
+            && event.action == REFUSED_ACTION
+            && event.reference.as_deref() == Some(key)
+            && event.summary.as_deref() == Some(kept.as_str())
+            && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
+    })
 }
 
 /// Whether the watchdog already closed this seat's return episode `key` with
@@ -3737,7 +3764,14 @@ pub(crate) fn trigger(
                 let held = CauseClass::OrchestratorStays.lead(&why);
                 return close(&argv, &row.name, now, (HELD_ACTION, &held), err);
             }
-            let retell = !pair_told(&events, seat_of, class, &key.to_string(), &why);
+            let retell = !refusal_told(
+                &events,
+                seat_of,
+                class,
+                &key.to_string(),
+                &why,
+                matches!(crate::meta::raw_seat_slim(&bytes, slot), Ok(Some(_))),
+            );
             let code = close(&argv, &row.name, now, (REFUSED_ACTION, &why), err)?;
             if retell {
                 let ending = super::Ending::Refused(class, &why);
@@ -6331,7 +6365,7 @@ mod tests {
     fn told(events: &[Event], (slot, agent): (&str, &str), why: &str) -> bool {
         let key = Timestamp::from_epoch(TOLD_AT).to_string();
         let seat = ("aedev", slot, agent);
-        pair_told(events, seat, CauseClass::PairProvider, &key, why)
+        refusal_told(events, seat, CauseClass::PairProvider, &key, why, false)
     }
 
     /// A pair refusal counts as told for the seat it is addressed to, by slot
@@ -6351,13 +6385,33 @@ mod tests {
         assert!(!told(by_name, ("spawned.2", "scout-nav"), AMBIGUOUS));
         let other = CauseClass::NoCandidate;
         let seat = ("aedev", "spawned.1", "scout");
-        assert!(!pair_told(
+        assert!(!refusal_told(
             &theirs,
             seat,
             other,
             &key.to_string(),
-            AMBIGUOUS
+            AMBIGUOUS,
+            false
         ));
+    }
+
+    #[test]
+    fn slim_refusals_are_told_once_per_episode() {
+        let seat = ("aedev", "spawned.1", "scout");
+        let why = "no usable candidate: x (no slim form)";
+        let events = [refused_as_journaled(seat.1, seat.2, why)];
+        let sent = |at| {
+            refusal_told(
+                &events,
+                seat,
+                CauseClass::NoCandidate,
+                &Timestamp::from_epoch(at).to_string(),
+                why,
+                true,
+            )
+        };
+        assert!(sent(TOLD_AT));
+        assert!(!sent(TOLD_AT + 1));
     }
 
     /// Only the watchdog's own refusal counts as told (#305).

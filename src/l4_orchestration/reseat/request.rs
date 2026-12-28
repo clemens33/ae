@@ -437,7 +437,10 @@ fn checked(
     // drop is refused here, with the command that carries it as typed.
     let named = parsed.ended.borrow().choice.is_some();
     let named = named.then_some("--conversation");
-    if let Some(flag) = named.or(parsed.tier.map(|(_, flag)| flag)) {
+    if let Some(flag) = named
+        .or(parsed.tier.map(|(_, flag)| flag))
+        .or(parsed.no_slim.then_some("--no-slim"))
+    {
         writeln!(
             err,
             "Error: a queued reseat does not carry {flag} — the owner runs, from a shell outside \

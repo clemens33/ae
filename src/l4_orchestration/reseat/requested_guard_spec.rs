@@ -61,6 +61,7 @@ fn guard(
         },
     };
     let parsed = Parsed {
+        no_slim: false,
         session: "check".to_owned(),
         agent: "orchestrator".to_owned(),
         profile: to.to_owned(),

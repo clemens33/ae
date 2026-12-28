@@ -672,6 +672,8 @@ pub(crate) struct NewSeat<'a> {
     /// The codex service tier a `--fast` / `--no-fast` spawn chose
     /// (`tier.<slot>`); `None` writes no row.
     pub(crate) tier: Option<crate::meta::Tier>,
+    /// The launch form, published with the seat.
+    pub(crate) slim: Option<crate::meta::Slim>,
 }
 
 /// Take the lowest free `spawned.<n>` for `name` and publish the seat, under
@@ -853,6 +855,7 @@ fn append_seat(
         sid,
         launch_id,
         tier,
+        slim,
     } = *seat;
     let account = admission.map(|(store, _)| store);
     if let Some(store) = account {
@@ -897,6 +900,9 @@ fn append_seat(
     if let Some(id) = launch_id {
         next.push_str(&["launch_id.", slot, "=", id, "\n"].concat());
     }
+    if let Some(form) = slim {
+        next.push_str(&["slim.", slot, "=", form.word(), "\n"].concat());
+    }
     if let Some(tier) = tier {
         next.push_str(&[crate::meta::TIER_PREFIX, slot, "=", tier.word(), "\n"].concat());
     }
@@ -933,6 +939,7 @@ pub fn add_seat_slot(
             sid,
             launch_id: None,
             tier: None,
+            slim: None,
         },
         target,
     )
@@ -2660,6 +2667,7 @@ mod tests {
                 sid: None,
                 launch_id: None,
                 tier: None,
+                slim: None,
             },
             super::TargetSpec::Explicit {
                 target,
@@ -2821,6 +2829,7 @@ mod tests {
                 sid: None,
                 launch_id: id,
                 tier: None,
+                slim: None,
             };
             super::add_seat_slot_plain(scratch.dir(), &seat, none)
         };
@@ -2852,6 +2861,7 @@ mod tests {
                 sid: None,
                 launch_id: None,
                 tier: None,
+                slim: None,
             };
             super::add_seat_slot_plain(scratch.dir(), &seat, super::TargetSpec::None)
         };
@@ -2941,6 +2951,7 @@ mod tests {
                 sid: None,
                 launch_id: None,
                 tier: None,
+                slim: None,
             },
             super::TargetSpec::None,
         )

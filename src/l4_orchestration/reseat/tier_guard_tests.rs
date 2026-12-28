@@ -55,6 +55,16 @@ struct Move<'a> {
 }
 
 fn guard(root: &Path, case: &Move<'_>) -> (Result<(), Halt>, String) {
+    move_guard(root, case, false, false)
+}
+
+fn move_guard(
+    root: &Path,
+    case: &Move<'_>,
+    no_slim: bool,
+    slim: bool,
+) -> (Result<(), Halt>, String) {
+    let slim_row = if slim { "slim.main=on\n" } else { "" };
     let dir = root.join("sessions/check");
     let home_a = root.join("home-a");
     let tier_row = case
@@ -64,7 +74,7 @@ fn guard(root: &Path, case: &Move<'_>) -> (Result<(), Halt>, String) {
     let locked = format!(
         "schema=2\nsession=check\nsession_id={UUID}\nconfig={}\norigin={}\nmeta_agent=true\n\
          seat.main=orchestrator\nprofile.main=codex-a\nagent_bin.main=codex\n\
-         config_home.main={}\n{tier_row}",
+         config_home.main={}\n{tier_row}{slim_row}",
         root.join("config").display(),
         root.display(),
         home_a.display(),
@@ -101,11 +111,12 @@ fn guard(root: &Path, case: &Move<'_>) -> (Result<(), Halt>, String) {
         Tier::Standard => crate::spawn::TIER_STANDARD,
     };
     let parsed = Parsed {
+        no_slim,
         session: "check".to_owned(),
         agent: "orchestrator".to_owned(),
         profile: case.to.to_owned(),
         client: None,
-        tier: Some((case.tier, flag)),
+        tier: (!no_slim).then_some((case.tier, flag)),
         implicit: case.implicit,
         stop: StopPolicy::Proven,
         route: Route::Manual,
@@ -137,6 +148,41 @@ const SAME_PAIR: Move<'static> = Move {
     tier: Tier::Fast,
     implicit: true,
 };
+
+#[test]
+fn the_slim_filter_preserves_the_reason_for_an_unapproved_return() {
+    let (_owned, root) = root();
+    let dir = root.join("sessions/check");
+    let bytes = format!(
+        "schema=2\nsession=check\nconfig={}\norigin={}\nseat.main=lead\nslim.main=on\n",
+        root.join("config").display(),
+        root.display()
+    );
+    let name = "codex-a@carry";
+    let Err(why) = moving_named(&dir, bytes.as_bytes(), name, "lead") else {
+        panic!("unapproved pair")
+    };
+    assert!(why.contains("approved"), "{why}");
+    assert!(!lacks_slim(&dir, bytes.as_bytes(), name, "lead"));
+    assert!(!lacks_slim(&dir, bytes.as_bytes(), "missing", "lead"));
+    assert!(lacks_slim(&dir, bytes.as_bytes(), "codex-a", "lead"));
+}
+
+#[test]
+fn no_slim_refuses_a_moved_or_already_normal_seat_under_the_lock() {
+    let (_owned, root) = root();
+    let moved = Move {
+        read_from: "codex-b",
+        ..SAME_PAIR
+    };
+    let (result, err) = move_guard(&root, &moved, true, true);
+    assert!(
+        refused(&result) && err.contains("moved while this reseat waited for the lock"),
+        "{err}"
+    );
+    let (result, err) = move_guard(&root, &SAME_PAIR, true, false);
+    assert!(refused(&result) && err.contains("already"), "{err}");
+}
 
 #[test]
 fn a_tier_move_rechecks_source_tier_and_account_under_the_lock() {
@@ -255,6 +301,7 @@ fn admit_to(
         .find(|row| row.slot == "main")
         .expect("the fixture seat");
     let parsed = Parsed {
+        no_slim: false,
         session: "check".to_owned(),
         agent: "orchestrator".to_owned(),
         profile: to.to_owned(),
@@ -444,6 +491,7 @@ fn a_locked_tier_move_onto_its_own_pair_keeps_and_nothing_else_does() {
             },
         };
         let parsed = Parsed {
+            no_slim: false,
             session: "check".to_owned(),
             agent: "orchestrator".to_owned(),
             profile: to.to_owned(),

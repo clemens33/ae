@@ -624,6 +624,7 @@ A seat that records a service tier adds ` · fast` or ` · standard` after its e
 start refuses. JSON adds `"tier"` (`fast`, `standard` or `damaged`) as the last member of that
 agent, and only when the row exists. The `ae app` sidebar adds the same word after a seat's effort:
 `fast`, `standard`, `fast inactive` or `tier:damaged`.
+A slim seat adds ` · slim` or ` · slim bare`. A damaged row shows ` · slim:damaged`.
 Each session's indented detail line ends with three lifecycle ages:
 `created` is the first launch, `started` is the latest launch or resume, and
 `active` is the newest ae event. Legacy sessions derive creation from the
@@ -687,9 +688,9 @@ The human table and `ae brief` judge the instructions of every running seat and 
 whose instructions ae cannot show to be current. A Claude Code or Codex start writes the proof
 file `policy.<slot>`: the SHA-256 of the context it handed a fresh conversation, bound to the
 session, the seat, the tool and its store, the launch, the process and the conversation. The
-hashed render holds no core version, no version directory and no clock. Only the start of a fresh
-conversation proves instructions. A resume carries that proof on and creates none, because the
-tool keeps what the conversation has read. The check compares the proof with the render the
+hashed render holds no core version, no version directory and no clock. A fresh conversation proves its instructions.
+A normal resume carries the original proof because the tool keeps the instructions it read.
+A slim Claude resume replaces the prompt and records the new proof. The check compares the proof with the render the
 running core would hand the seat now. One atom of the form
 ` · instructions <state> · <age> · recover: <way>` goes to the agent line:
 
@@ -864,7 +865,8 @@ Each cycle replaces or clears the counter, even while the watchdog retains the m
 If the counter disappears or the roster lacks room, both renderings omit it.
 ae never estimates the counter from a custom status line or acts on the reading.
 
-`background_task` comes last unless the seat records a `tier`, which follows it.
+After `background_task`, a seat with a slim row adds `"slim"` (`on`, `bare` or `damaged`).
+A recorded `tier` follows these members.
 It is `true` only when a fresh `@ae_agents` v3 or v4 roster
 fact, under the same match rules as `client` below, says the watchdog proved a live job of
 the seat's tool (a command its harness runs, for example a background tool call; Claude Code's
@@ -1896,6 +1898,7 @@ All switches default to `off`. Each command reads the global config again.
   spawn workers when to use the pool.
 - `store` gives seats a command for [shared session notes](delegation.md#shared-session-notes)
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean)
+- `slim` admits [slim Claude workers](helpers.md#start-a-slim-claude-worker) with `spawn --slim` or `--slim=bare`.
 - `worktree` enables [spawn --worktree](helpers.md#start-a-worker-in-a-new-worktree) in local sessions.
   Run `ae features worktree on` to enable it. Git creates the checkout after spawn validates the profile and client.
   With the switch on, the session manual and the lead instructions recommend a worktree for workers who edit files.
@@ -3967,6 +3970,9 @@ that record.
 A bare `--using <profile>` on a seat that records a client for that same profile moves it
 back to the profile's own account; with no client recorded it is still "already runs".
 Automatic reseats always choose bare profiles and clear the client.
+
+**Slim workers.** Use `ae reseat SESSION NAME --no-slim` to restore the normal launch.
+Add `--using PROFILE` when you move to another client. See [slim workers](helpers.md#start-a-slim-claude-worker).
 
 **Fast mode.** `--fast` runs the seat at its client's Fast mode from its next start on, and
 `--no-fast` at the explicit standard tier. Today only codex has a switch: ae appends

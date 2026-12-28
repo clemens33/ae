@@ -434,8 +434,18 @@ fn leadership_rules(switches: &features::Switches) -> String {
         RULE_DELEGATION
     };
     let advice = worktree_advice(switches);
+    let slim = if switches.value(Feature::Slim).0 {
+        "\nFor a scoped Claude task, use spawn NAME --using PROFILE --slim (or --slim=bare to omit project rules). \
+        Give a brief with Goal (result and acceptance), Scope (directory, base, allowed files and commits), \
+        Knowledge (needed facts, preferences and absolute paths, or none), Verify (commands and pass conditions), \
+        Return (format, size, deadline and contact). The worker gets only short ae rules, owner limits, \
+        project instructions unless bare, and your brief. Use a normal worker for connectors, browsers, skills, \
+        subagents, owner prose or knowledge you cannot name."
+    } else {
+        ""
+    };
     format!(
-        "{RULE_MEMO}\n{RULE_BOUNDARY} {ORCHESTRATOR_DUTY}\n{delegation}{advice}\n\
+        "{RULE_MEMO}\n{RULE_BOUNDARY} {ORCHESTRATOR_DUTY}\n{delegation}{advice}{slim}\n\
          {RULE_STYLE}\n{RULE_REVIEW}"
     )
 }
@@ -1155,6 +1165,33 @@ pub(crate) struct SeatTexts {
     pub(crate) spend: Option<String>,
     /// Whether the context carries that pointer in the place of the text.
     pub(crate) worker: bool,
+}
+
+/// Keep the file opaque. In particular its bytes never enter template expansion.
+pub(crate) fn slim_texts(
+    dir: &Path,
+    session: &str,
+    slot: &str,
+    agent: &str,
+    rules: &str,
+) -> SeatTexts {
+    // The third paragraph of the shared prompt defines every turn marker.
+    let markers = CORE.split("\n\n").nth(2).unwrap_or_default();
+    let [ask, state, reply] = ["ask", "state", "reply"]
+        .map(|helper| crate::words::shell_quote(&dir.join(helper).to_string_lossy()));
+    let context = format!(
+        "Session {session}. You are {agent} ({slot}). Read the entire brief.\n\n{markers}\n\n\
+         Ask your assignment owner via {ask} NAME 'question'. \
+         Declare {state} working when you start. After asking, declare \
+         {state} waiting-agent --on NAME 'reason of 80–600 characters' if blocked. Reply with {reply} ID 'result', \
+         then declare {state} done.\n\nOwner limits take precedence over the brief.\n{rules}"
+    );
+    SeatTexts {
+        context,
+        instructions: None,
+        spend: None,
+        worker: true,
+    }
 }
 
 impl SeatTexts {
@@ -3552,6 +3589,29 @@ mod tests {
         let main = context_document(&dir, "s", "/w", "main", &[]);
         let worker = context_document(&dir, "s", "/w", "worker.1", &[]);
         (dir, main, worker)
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "remove only the private scratch directory"
+    )]
+    fn the_lead_teaches_slim_only_when_enabled() {
+        let dir = scratch("slim-advice");
+        assert!(!super::leadership_rules(&super::features::Switches::default()).contains("--slim"));
+        let path = write(&dir, "config", "[features]\nslim = on\n");
+        let text = super::leadership_rules(&super::features::load(&path).expect("enabled"));
+        for word in [
+            "--slim=bare",
+            "Goal",
+            "Scope",
+            "Knowledge",
+            "Verify",
+            "Return",
+        ] {
+            assert!(text.contains(word), "{word}");
+        }
+        std::fs::remove_dir_all(dir).expect("scratch");
     }
 
     /// The launch goldens use session `s`, `/w` and `<DIR>`. A spawned reviewer
