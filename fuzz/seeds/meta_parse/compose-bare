@@ -1,0 +1,9 @@
+seat.spawned.1=reader
+profile.spawned.1=cc-work:claude-fable-5-2:high+mcp=none+skill=none
+compose_word.spawned.1=cc-work:claude-fable-5-2:high+mcp=none+skill=none
+client.spawned.1=cc-work
+agent_bin.spawned.1=claude
+config_home.spawned.1=/work/cc
+launch_id.spawned.1=01234567-89ab-4cde-8123-456789abcdef
+harness_session.spawned.1=01234567-89ab-4cde-8123-456789abcdef
+seat.spawned.1

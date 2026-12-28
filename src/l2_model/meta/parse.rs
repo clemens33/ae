@@ -409,8 +409,11 @@ impl Meta {
                 } else if STEER_FAMILY.iter().any(|prefix| key.starts_with(prefix)) {
                     // RAW: the busy-steer launch record beside the release;
                     // `steer_start` and `steer_off` are its readers.
-                } else if key.starts_with(TIER_PREFIX) {
-                    // RAW: `raw_seat_tier` is its reader and judges damage.
+                } else if key.starts_with(super::COMPOSE_PREFIX)
+                    || key.starts_with(super::HELD_PREFIX)
+                    || key.starts_with(TIER_PREFIX)
+                {
+                    // RAW: raw_composed_seat and raw_seat_tier judge damage.
                 } else if let Some(slot) = key.strip_prefix(ROSTER_PREFIX) {
                     self.note_legacy(slot, line);
                 } else if let Some(slot) = key.strip_prefix(SEAT_PREFIX) {
@@ -1925,6 +1928,175 @@ pub(crate) fn effort_identity(bytes: &[u8], slot: &str) -> Vec<Vec<u8>> {
         })
         .map(<[u8]>::to_vec)
         .collect()
+}
+
+/// A retained worker without an execution pane. Even a bare claim holds.
+#[must_use]
+pub fn composed_held(bytes: &[u8], slot: &str) -> bool {
+    let key = format!("{}{slot}", super::HELD_PREFIX);
+    raw_lines(bytes).any(|line| raw_key(line) == key.as_bytes())
+        || raw_composed_seat(bytes, slot).is_err()
+}
+
+/// Validate all direct requests before rebuilding the roster.
+///
+/// # Errors
+/// An ambiguous or orphan claim blocks the rewrite. A structurally intact
+/// word without a witness qualifies for retention alone.
+pub fn check_composed_roster(bytes: &[u8], parsed: &Meta) -> Result<(), String> {
+    for line in raw_lines(bytes) {
+        let key = raw_key(line);
+        let suffix = key
+            .strip_prefix(super::COMPOSE_PREFIX.as_bytes())
+            .or_else(|| key.strip_prefix(super::HELD_PREFIX.as_bytes()))
+            .or_else(|| {
+                key.strip_prefix(PROFILE_PREFIX.as_bytes())
+                    .filter(|_| line.contains(&b':'))
+            });
+        if let Some(raw) = suffix {
+            let slot = std::str::from_utf8(raw).map_err(|_| "invalid composed seat slot")?;
+            if !parsed.roster().iter().any(|entry| entry.slot == slot) {
+                return Err("composed seat missing from roster".into());
+            }
+        }
+    }
+    for entry in parsed.roster() {
+        if let Some(record) = retained_composed_seat(bytes, &entry.slot)?
+            && entry.profile.as_deref() != Some(record.word)
+        {
+            return Err("damaged seat identity".into());
+        }
+    }
+    Ok(())
+}
+
+/// A direct request and its independent downgrade witness. Inspect every claim
+/// before permitting even the ordinary profile or snapshot path.
+///
+/// # Errors
+/// A partial, contradictory or ambiguous seat cannot identify a launch.
+pub fn raw_composed_seat<'a>(bytes: &'a [u8], slot: &str) -> Result<Option<&'a str>, String> {
+    let Some(record) = retained_composed_seat(bytes, slot)? else {
+        return Ok(None);
+    };
+    if !record.witnessed {
+        let name = sole_value(bytes, &format!("{SEAT_PREFIX}{slot}"))
+            .and_then(|v| std::str::from_utf8(v).ok())
+            .unwrap_or(slot);
+        return Err(format!(
+            "holding {name}: missing compose_word witness. Retire {name} and spawn again."
+        ));
+    }
+    Ok(Some(record.word))
+}
+
+/// Only the roster rebuild may retain a word whose independent proof was
+/// discarded by an older core. It cannot authorize a command or a binding.
+pub(crate) struct RetainedRequest<'a> {
+    pub word: &'a str,
+    pub witnessed: bool,
+}
+
+pub(crate) fn retained_composed_seat<'a>(
+    bytes: &'a [u8],
+    slot: &str,
+) -> Result<Option<RetainedRequest<'a>>, String> {
+    let keys = [
+        PROFILE_PREFIX,
+        super::COMPOSE_PREFIX,
+        SEAT_PREFIX,
+        CLIENT_PREFIX,
+        ROSTER_BIN_PREFIX,
+        CONFIG_HOME_PREFIX,
+        CONFIG_HOME_BASE_PREFIX,
+        LAUNCH_ID_PREFIX,
+        HARNESS_SESSION_PREFIX,
+        "capture_floor.",
+        super::HELD_PREFIX,
+    ]
+    .map(|prefix| format!("{prefix}{slot}"));
+    if !raw_lines(bytes).any(|line| {
+        let key = raw_key(line);
+        key == keys[1].as_bytes()
+            || key == keys[10].as_bytes()
+            || (key == keys[0].as_bytes() && line.contains(&b':'))
+    }) {
+        return Ok(None);
+    }
+    let damaged = || {
+        format!(
+            "damaged composed seat {slot}: check the word, client, binary and account before recovery"
+        )
+    };
+    let rows = sole_rows(bytes, &keys).map_err(|_| damaged())?;
+    let word = rows[0].ok_or_else(damaged)?;
+    let store = RecordedConfigHome::parse(rows[5].ok_or_else(damaged)?);
+    let base = rows[6].map(RecordedConfigHomeBase::parse);
+    let binary = rows[4].ok_or_else(damaged)?;
+    let tool = crate::tool::ToolKind::from_binary_name(binary);
+    let session = rows[8].ok_or_else(damaged)?;
+    let missing_floor =
+        rows[9].is_none() && rows[1].is_some() && tool.adapter().capture.is_needed();
+    if !slot
+        .strip_prefix("spawned.")
+        .is_some_and(|n| n.parse::<u32>().is_ok_and(|idx| idx.to_string() == n))
+        || rows[1].is_some_and(|proof| proof != word)
+        || rows[10].is_some_and(|value| value != "1")
+        || !composed_profile(word, Some(tool))
+        || !rows[2].is_some_and(crate::config::is_agent_name)
+        || rows[3] != word.split(':').next()
+        || !rows[7].is_some_and(crate::archive::is_canonical_uuid)
+        || !(crate::archive::is_canonical_uuid(session)
+            || (session == crate::policy::PENDING && !tool.adapter().launch.takes_session_id()))
+        || missing_floor
+        || rows[9].is_some_and(|floor| floor.parse::<i64>().ok().is_none_or(|epoch| epoch < 0))
+        || !matches!(
+            (store, base),
+            (RecordedConfigHome::Path(_), None)
+                | (
+                    RecordedConfigHome::Implicit(_),
+                    Some(RecordedConfigHomeBase::Path(_))
+                )
+        )
+    {
+        return Err(damaged());
+    }
+    Ok(Some(RetainedRequest {
+        word,
+        witnessed: rows[1].is_some(),
+    }))
+}
+
+/// Structural proof for stored and displayed words. Only a fresh resolution
+/// can grant a start. A catalog withdrawal does not corrupt a prior record.
+pub(crate) fn composed_profile(word: &str, tool: Option<crate::tool::ToolKind>) -> bool {
+    if !crate::compose::SeatRequest::parse(word).is_ok_and(|seat| seat.is_composed()) {
+        return false;
+    }
+    let Some((_, tail)) = word.split_once(':') else {
+        return false;
+    };
+    let mut parts = tail.split('+');
+    let model = parts.next().unwrap_or_default();
+    let id = model.split(':').next().unwrap_or_default();
+    let mcp = parts.next();
+    let skill = parts.next();
+    let fits = |row: crate::tool::SeatSpec| {
+        id.strip_prefix(row.model_prefix)
+            .is_some_and(|suffix| !suffix.is_empty())
+            && match (mcp, skill) {
+                (None, None) => true,
+                (Some("mcp=none"), None | Some("skill=none")) | (Some("skill=none"), None) => {
+                    row.supports_limits
+                }
+                _ => false,
+            }
+    };
+    parts.next().is_none()
+        && match tool {
+            Some(kind) => kind.adapter().seat().is_some_and(fits),
+            None => crate::tool::seat_specs().any(fits),
+        }
 }
 
 /// Each key's one value, `None` when absent; a repeated key is a duplicate

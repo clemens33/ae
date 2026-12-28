@@ -487,9 +487,17 @@ pub(crate) fn profile_pins(
     profile: &str,
     tool: ToolKind,
 ) -> crate::model_drift::Pins {
-    let command = crate::config::read_identity(global, local)
-        .ok()
-        .and_then(|cfg| cfg.command(profile, crate::doors::home().as_deref()).ok()?);
+    let home = crate::doors::home();
+    let command = if profile.contains(':') {
+        global
+            .and_then(|path| crate::compose::resolve(profile, path, home.as_deref()).ok())
+            .filter(|request| request.word() == profile && request.tool() == tool)
+            .map(|request| request.interactive().clone())
+    } else {
+        crate::config::read_identity(global, local)
+            .ok()
+            .and_then(|cfg| cfg.command(profile, home.as_deref()).ok()?)
+    };
     command.map_or_else(crate::model_drift::Pins::default, |command| {
         // The seat's RECORDED tool reads the flags, not the command's binary.
         let read = crate::profile::adapter(command.as_str(), tool);

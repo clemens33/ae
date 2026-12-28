@@ -13,6 +13,7 @@ use crate::conversation::{Probe, Start};
 use crate::launch;
 use crate::tool::{ContextChannel, ResumeForm, StoreProbe, ToolKind};
 
+pub(crate) mod composed;
 pub(crate) mod instructions;
 pub(crate) mod pair_judge;
 mod proof;
@@ -1057,11 +1058,11 @@ fn build_with_snapshot(
     // Before the seat: an id that changes from here on differs from the one the
     // proof's writer finds, so the texts of this seat never bind to that session.
     let session_id = meta_session_id(dir);
-    let mut seat = read_seat(dir, slot, command_snapshot)?;
+    let (mut seat, admission) = authorized_seat(dir, slot, command_snapshot)?;
     let mode = launch_mode(dir, slot);
     // A resumed seat honors a recorded manual model; a fresh one never does —
     // a new conversation starts from the profile, exactly as before.
-    let (model_notice, refusal) = if mode == Mode::Resume {
+    let (model_notice, refusal) = if admission.is_none() && mode == Mode::Resume {
         apply_observed_model(dir, slot, &mut seat)
     } else {
         (None, None)
@@ -1073,13 +1074,18 @@ fn build_with_snapshot(
     let rendered = instructions_fingerprint(&ctx);
     let reference = spawn_reference(dir, slot, &seat);
     let (current, identity) = launch_store(slot, &seat)?;
-    let config_home_notice = config_home_notice(slot, &seat, mode, &identity);
     // ONE probe: the compose, the effort decision and the journaled choice
     // must agree on whether the recorded conversation is the one this launch keeps.
     let (probe, taken) = start_probe(dir, slot, &seat, mode, &identity.effective, claim)?;
     let exact = matches!(probe, Some(Probe::Found | Probe::Unprobed));
     let variant_notice = variant_notice_for(slot, &seat, exact);
-    let (effort, effort_notice) = effort_on_resume(dir, slot, &mut seat, exact)?;
+    let (config_home_notice, effort, effort_notice) = if admission.is_some() {
+        (None, None, None)
+    } else {
+        let home = config_home_notice(slot, &seat, mode, &identity);
+        let (effort, notice) = effort_on_resume(dir, slot, &mut seat, exact)?;
+        (home, effort, notice)
+    };
     let launch = launch_baseline(&seat);
     let proof = context_proof(dir, slot, seat.tool, exact);
     let handed = hands_context(seat.tool, exact).then_some(rendered);
@@ -1107,7 +1113,11 @@ fn build_with_snapshot(
         Some((inner, _)) => (inner, Some(&prefix)),
         None => (&mut prefix, None),
     };
-    reconcile_config_home(client, seat.tool, &current, &identity);
+    if let Some(admitted) = admission {
+        admitted.apply(client, outer)?;
+    } else {
+        reconcile_config_home(client, seat.tool, &current, &identity);
+    }
     if exact && let Some(question) = seat.tool.resume_question() {
         client.apply_default(question.age_default, outer);
     }
@@ -2174,6 +2184,7 @@ fn record_launch(dir: &Path, slot: &str, plan: &Plan, err: &mut impl Write) -> s
 fn measure_version(plan: &Plan) -> crate::toolversion::Seen {
     use crate::toolversion::{Seen, Why};
     use crate::transport::VersionRun;
+
     if !plan.tool.is_known() {
         return Seen::Unknown(Why::Unclassified);
     }
@@ -2223,7 +2234,19 @@ fn record_version(
     let steers = meta
         .as_deref()
         .is_some_and(|bytes| steer::applies(bytes, slot, plan.tool));
-    let seen = (probe.asks() || steers).then(|| measure_version(plan));
+    // The version transport cannot unset inherited values. Do not start a
+    // composed probe under an account or effort the real child must clear.
+    let restricted = !plan.unset.is_empty()
+        && meta
+            .as_deref()
+            .is_some_and(|bytes| !matches!(crate::meta::raw_composed_seat(bytes, slot), Ok(None)));
+    let seen = (probe.asks() || steers).then(|| {
+        if restricted {
+            crate::toolversion::Seen::Unknown(crate::toolversion::Why::Failed)
+        } else {
+            measure_version(plan)
+        }
+    });
     if seen.is_none() {
         let stale = meta.as_deref().is_some_and(|bytes| {
             crate::meta::tool_version(bytes, slot) != crate::meta::Rows::Absent
@@ -3040,6 +3063,16 @@ pub(crate) struct EnvPrefix {
 }
 
 impl EnvPrefix {
+    fn effective(&self, name: &str, inherited: Option<String>) -> Option<String> {
+        if let Some((_, value)) = self.assign.iter().rev().find(|(key, _)| key == name) {
+            return Some(value.clone());
+        }
+        if self.clear || self.unset.iter().any(|key| key == name) {
+            return None;
+        }
+        inherited
+    }
+
     /// An explicit `env -u NAME` is a choice just like `NAME=value`, even an
     /// empty value. A blanket `env -i` only cuts off the inherited environment.
     fn apply_default(&mut self, (name, value): (&str, &str), outer: Option<&Self>) {
@@ -3366,6 +3399,42 @@ pub(crate) fn read_seat(
     slot: &str,
     command_snapshot: Option<&str>,
 ) -> Result<Seat, String> {
+    authorized_seat(dir, slot, command_snapshot).map(|(seat, _)| seat)
+}
+
+fn checked_tool(
+    command: &str,
+    name: &str,
+    profile: &str,
+    recorded: Option<ToolKind>,
+) -> Result<ToolKind, String> {
+    // An ordinary/manual `_run` reads the profile fresh, so it re-asks the same
+    // validator. A launch-provided snapshot already passed that validator, but
+    // validating the transported bytes again keeps this entry safe on its own.
+    let parsed = crate::launch_cmd::lex_simple_command(command).map_err(|why| {
+        format!(
+            "profile '{profile}' is not one simple command — {why} — '{name}' cannot be launched"
+        )
+    })?;
+    let tool = parsed.tool();
+    if let Some(recorded_tool) = recorded
+        && recorded_tool != tool
+    {
+        return Err(format!(
+            "profile '{profile}' command snapshot changed tool kind from {} to {} — '{name}' cannot be launched",
+            recorded_tool.as_str(),
+            tool.as_str()
+        ));
+    }
+
+    Ok(tool)
+}
+
+fn authorized_seat(
+    dir: &Path,
+    slot: &str,
+    command_snapshot: Option<&str>,
+) -> Result<(Seat, Option<composed::Admission>), String> {
     if !crate::lifecycle::dir_exists(dir) {
         return Err(format!("no session state at {}", dir.display()));
     }
@@ -3421,7 +3490,10 @@ pub(crate) fn read_seat(
         identity_config_pair(dir, local.as_deref(), &global)
     };
     let home = crate::doors::home();
-    let command = if let Some(command) = command_snapshot {
+    let admission = composed::recover(&bytes, slot, home.as_deref())?;
+    let command = if let Some(proof) = &admission {
+        proof.fresh_command(command_snapshot)?
+    } else if let Some(command) = command_snapshot {
         crate::config::IdentityConfig::resolved_snapshot(command)
     } else if let Some(entry) = labeled {
         pair_judge::labeled_spawned_command(&bytes, entry, home.as_deref())?
@@ -3438,41 +3510,30 @@ pub(crate) fn read_seat(
             home.as_deref(),
         )?
     };
-    // An ordinary/manual `_run` reads the profile fresh, so it re-asks the same
-    // validator. A launch-provided snapshot already passed that validator, but
-    // validating the transported bytes again keeps this entry safe on its own.
-    let parsed = crate::launch_cmd::lex_simple_command(command.as_str()).map_err(|why| {
-        format!(
-            "profile '{profile}' is not one simple command — {why} — '{name}' cannot be launched"
-        )
-    })?;
-    let tool = parsed.tool();
     let recorded_tool = ToolKind::from_binary_name(&value(&format!("agent_bin.{slot}")));
-    if command_snapshot.is_some() && tool != recorded_tool {
-        return Err(format!(
-            "profile '{profile}' command snapshot changed tool kind from {} to {} — '{name}' cannot be launched",
-            recorded_tool.as_str(),
-            tool.as_str()
-        ));
-    }
-    Ok(Seat {
-        session: value("session"),
-        work_dir,
-        dir_source: seat_dir_source,
-        config_files,
-        tool,
-        command,
-        harness_session: value(&format!("harness_session.{slot}")),
-        launch_id: value(&format!("launch_id.{slot}")),
-        config_home,
-        config_home_base,
-        agent: name,
-        observed: crate::meta::observed_pair(&bytes, slot),
-        identity_global,
-        identity_local,
-        recorded_tool,
-        tier,
-    })
+    let expected = command_snapshot.map(|_| recorded_tool);
+    let tool = checked_tool(command.as_str(), &name, &profile, expected)?;
+    Ok((
+        Seat {
+            session: value("session"),
+            work_dir,
+            dir_source: seat_dir_source,
+            config_files,
+            tool,
+            command,
+            harness_session: value(&format!("harness_session.{slot}")),
+            launch_id: value(&format!("launch_id.{slot}")),
+            config_home,
+            config_home_base,
+            agent: name,
+            observed: crate::meta::observed_pair(&bytes, slot),
+            identity_global,
+            identity_local,
+            recorded_tool,
+            tier,
+        },
+        admission,
+    ))
 }
 
 /// The first user message a spawn recorded for this seat, if it recorded one.

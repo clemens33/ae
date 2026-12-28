@@ -2323,8 +2323,9 @@ fn retired_fields(summary: &str) -> Option<(String, String, String, String)> {
     let (tool, rest) = rest.split_once(" profile=")?;
     let (profile, rest) = rest.split_once(" config_home=")?;
     let (config_home, config_home_base) = rest.rsplit_once(" config_home_base=")?;
-    if ToolKind::from_known_binary_name(tool).is_none()
-        || !crate::config::is_config_key(profile)
+    let kind = ToolKind::from_known_binary_name(tool)?;
+    if !(crate::config::is_config_key(profile)
+        || crate::meta::composed_profile(profile, Some(kind)))
         || [tool, profile, config_home, config_home_base]
             .into_iter()
             .any(|value| value.chars().any(char::is_control))

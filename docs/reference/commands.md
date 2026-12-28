@@ -1904,6 +1904,27 @@ The resolver reads the global configuration once per decision.
 Enable direct requests with
 `ae features compose on`. The switch defaults to off.
 
+Use `ae @SESSION spawn NAME --using WORD` to add a worker or
+`ae reseat SESSION NAME --using WORD` to move one manually. ae records the full request with the resolved model ID.
+The list can clip the request to 14 characters. The fleet shows the request
+separately from the model and effort observed in the harness.
+
+Each composed start checks the global config, client, binary and recorded
+account again. If approval or the model is unavailable on resume, ae holds
+that worker without a pane. Stop the session, restore authority and resume it.
+You can also retire the worker and spawn a new one when the usual checks allow it.
+
+An older core can discard the `compose_word` witness on resume. If ae reports
+that missing witness, it keeps the worker down on each resume. Retire that
+worker and spawn a new one. Configuration cannot restore the lost record.
+
+If authority lapses while the worker still has a stamped pane, ae must prove
+the harness has stopped and the pane is idle. From a human shell outside ae panes, use
+`ae reseat SESSION NAME --using PROFILE` with an explicit ordinary profile.
+Omit `@CLIENT`, `--fast`, `--no-fast`, `--conversation` and `--stop-unknown`.
+Only this manual replacement can start a fresh conversation without the old
+grant. An agent or an automatic move cannot use that exception.
+
 - `PROFILE` selects a global preset. `PROFILE@CLIENT` requires a valid global
   `[client_pairs]` approval, matching harnesses and a compatible account.
   Both forms work with compose off.

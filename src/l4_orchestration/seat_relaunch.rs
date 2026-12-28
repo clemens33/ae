@@ -270,7 +270,21 @@ pub(crate) fn run(
 /// Resolve `name` to a seat of the CALLER'S OWN session.
 fn resolve(dir: &Path, name: &str, own_session: &str) -> Result<Target, String> {
     let (resolved, server) = tracked::resolve_on(name, own_session, dir)
-        .map_err(|why| tracked::ResolveError::message(&why))?;
+        .map_err(|why| {
+            if let tracked::ResolveError::NotFound { session, target } = &why
+                && session == own_session
+                && let Ok(bytes) = crate::meta::read_bytes(dir)
+                && let Some(entry) = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes))
+                    .roster().iter().find(|row| row.name == *target)
+                && crate::meta::composed_held(&bytes, &entry.slot)
+            {
+                return match crate::meta::raw_composed_seat(&bytes, &entry.slot) {
+                    Err(reason) => format!("Error: {reason}"),
+                    Ok(_) => format!("Error: {target} is held without a pane. Stop {session}, restore authority and resume it, or retire {target} and spawn again."),
+                };
+            }
+            why.message()
+        })?;
     // An EMPTY session is not another session: a raw `%pane` of a pane that is
     // gone, or of one ae never stamped, resolves with no stamps at all. Those
     // are the ladder's to name, and naming them "cross-session" would be false.
@@ -300,17 +314,46 @@ pub(crate) struct Proven {
     pub(crate) id_before: String,
 }
 
-/// THE PROOF, under the lock. `Ok(None)` means a refusal was printed.
-#[allow(
-    clippy::too_many_lines,
-    reason = "the refusal ladder, kept in one place"
-)]
+/// Require both an idle pane and fresh authority before a relaunch.
 pub(crate) fn prove_dead(
     dir: &Path,
     target: &Target,
     verb: Verb,
     err: &mut impl Write,
 ) -> io::Result<Option<Proven>> {
+    let Some((agent_bin, work_dir, id_before)) = prove_idle(dir, target, verb, err)? else {
+        return Ok(None);
+    };
+    // The ONE seat-command resolution, so `_run` is handed the same command the
+    // launch would have composed and its own snapshot check can refuse a tool
+    // that changed underneath the seat.
+    let seat = match crate::run::read_seat(dir, &target.slot, None) {
+        Ok(seat) => seat,
+        Err(why) => {
+            writeln!(err, "Error: {why}. Nothing was {}.", verb.past)?;
+            return Ok(None);
+        }
+    };
+    Ok(Some(Proven {
+        seat,
+        agent_bin,
+        work_dir,
+        id_before,
+    }))
+}
+
+/// Pane and process evidence only. A replacement can discard a dead source
+/// without obtaining a command or a conversation from its broken authority.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the refusal ladder, kept in one place"
+)]
+pub(crate) fn prove_idle(
+    dir: &Path,
+    target: &Target,
+    verb: Verb,
+    err: &mut impl Write,
+) -> io::Result<Option<(String, String, String)>> {
     // DOES THE PANE EXIST? This read answers that and nothing else answers it:
     // measured 2026-09-18, `display-message -p -t %<missing>` EXITS 0 and
     // renders every field EMPTY, so the pane probe below cannot tell a pane
@@ -370,16 +413,7 @@ pub(crate) fn prove_dead(
             return Ok(None);
         }
     };
-    // The ONE seat-command resolution, so `_run` is handed the same command the
-    // launch would have composed and its own snapshot check can refuse a tool
-    // that changed underneath the seat.
-    let seat = match crate::run::read_seat(dir, &target.slot, None) {
-        Ok(seat) => seat,
-        Err(why) => {
-            writeln!(err, "Error: {why}. Nothing was {}.", verb.past)?;
-            return Ok(None);
-        }
-    };
+
     let table = procs::snapshot();
     let walk = match probe.pid {
         Some(pid) => {
@@ -426,12 +460,7 @@ pub(crate) fn prove_dead(
     }
     let id_before =
         crate::lifecycle::meta_value(&bytes, &format!("harness_session.{}", target.slot));
-    Ok(Some(Proven {
-        seat,
-        agent_bin,
-        work_dir,
-        id_before,
-    }))
+    Ok(Some((agent_bin, work_dir, id_before)))
 }
 
 /// The session's recorded working copy, or the ONE refusal that names it gone.

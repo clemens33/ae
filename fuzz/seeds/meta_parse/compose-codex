@@ -1,0 +1,10 @@
+seat.spawned.1=reader
+profile.spawned.1=cx-work:gpt-6.2-sol:xhigh
+compose_word.spawned.1=cx-work:gpt-6.2-sol:xhigh
+client.spawned.1=cx-work
+agent_bin.spawned.1=codex
+config_home.spawned.1=implicit:/home/u/.codex
+config_home_base.spawned.1=/home/u
+launch_id.spawned.1=01234567-89ab-4cde-8123-456789abcdef
+harness_session.spawned.1=pending
+capture_floor.spawned.1=1700000000

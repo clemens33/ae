@@ -143,7 +143,16 @@ pub(crate) fn recorded_selection(
 ) -> Result<RecordedSelection, String> {
     match &entry.client {
         crate::meta::RecordedClient::Missing => Ok(RecordedSelection::Missing),
-        crate::meta::RecordedClient::Label(label) if cfg.client(label).is_some() => {
+        // A direct worker records a label for identity. Its global grant and
+        // account are checked per worker so missing authority can hold that seat.
+        crate::meta::RecordedClient::Label(label)
+            if cfg.client(label).is_some()
+                || entry.slot.starts_with("spawned.")
+                    && entry
+                        .profile
+                        .as_deref()
+                        .is_some_and(|word| word.contains(':')) =>
+        {
             Ok(RecordedSelection::Label(label.clone()))
         }
         crate::meta::RecordedClient::Label(label) => Err(format!(
@@ -654,6 +663,9 @@ pub(crate) fn recorded_seat_successors(
         .roster()
         .iter()
         .filter_map(|entry| {
+            if !matches!(meta::raw_composed_seat(bytes, &entry.slot), Ok(None)) {
+                return None;
+            }
             let held = if is_labeled_spawned(entry) {
                 authority.as_ref()
             } else {

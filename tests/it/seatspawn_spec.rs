@@ -1386,3 +1386,358 @@ fn an_approved_preset_in_a_composed_record_starts_no_worker() {
     bench.assert_claude(&again, Some("high"), &["mcp", "skill"]);
     bench.assert_codex(&bench.start("codex", "b", 2), Some("xhigh"));
 }
+
+/// The value of one row of the worker in the record.
+#[track_caller]
+fn worker_row(bench: &Bench, key: &str) -> String {
+    let meta = bench.rig.meta(bench.session);
+    let row = format!("{key}.spawned.0=");
+    meta.lines()
+        .find_map(|line| line.strip_prefix(&row))
+        .unwrap_or_else(|| panic!("{row} in {meta}"))
+        .to_owned()
+}
+
+/// A rollout as Codex writes it for the launch `token`, in the store of `cx-work`. The test sets
+/// its birth and its file time in whole seconds, because ae compares both in whole seconds.
+fn write_rollout(bench: &Bench, id: &str, token: &str, born: i64, written: i64) {
+    let stamp = ae::time::Timestamp::from_epoch(born).to_string();
+    let store = bench.rig.scratch.join(".codex-work/sessions");
+    let day = store.join(stamp[..10].replace('-', "/"));
+    assert!(fs::create_dir_all(&day).is_ok(), "SETUP: a rollout day");
+    let cwd = Value::str(bench.rig.project.to_string_lossy()).render();
+    let rollout = format!(
+        "{{\"timestamp\":\"{stamp}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{id}\",\"cwd\":{cwd}}}}}\n\
+         {{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"developer\",\
+         \"content\":[{{\"type\":\"input_text\",\"text\":\"AE_CODEX_LAUNCH_ID={token}\"}}]}}}}\n"
+    );
+    let file = day.join(format!("rollout-{id}.jsonl"));
+    let time = std::time::UNIX_EPOCH + Duration::from_secs(written.unsigned_abs());
+    let dated = fs::write(&file, rollout)
+        .and_then(|()| fs::File::options().write(true).open(&file))
+        .and_then(|open| open.set_modified(time));
+    assert!(dated.is_ok(), "SETUP: a rollout: {dated:?}");
+}
+
+/// The last supplement. A Codex worker can stop before ae knows its conversation, with its first
+/// rollout already in the store. The resume opens a new conversation, so it takes a new token and
+/// a new floor, and the old rollout never becomes the conversation of the worker.
+#[test]
+fn a_resumed_pending_codex_worker_never_takes_its_old_rollout() {
+    if skip() {
+        return;
+    }
+    let old_token = "0199c0de-0001-4890-abcd-ef0123456789";
+    let next = "0199c0de-0002-4890-abcd-ef0123456789";
+    let word = "cx-work:gpt-6.2-sol:xhigh";
+    let bench = Bench::new("sspending");
+    bench
+        .spawn(WORKER, word)
+        .accepted("a composed Codex worker");
+    bench.start("codex", "b", 1);
+    bench.stop();
+    // The first life moves two minutes back, under a token of its own. The detached capture of the
+    // real start reads the record again before each look, and it ends when the token differs. So
+    // only the resume decides about the old rollout.
+    let token = worker_row(&bench, "launch_id");
+    let floor = worker_row(&bench, "capture_floor");
+    let born = floor.parse::<i64>().expect("SETUP: a floor") - 120;
+    let mut first = bench.rig.meta(bench.session);
+    for (key, was, now) in [
+        ("launch_id", token, old_token.to_owned()),
+        ("capture_floor", floor, born.to_string()),
+    ] {
+        let line = |value: &str| format!("\n{key}.spawned.0={value}\n");
+        first = edit_once(&first, &line(&was), &line(&now));
+    }
+    let path = bench.rig.dir(bench.session).join("meta");
+    fs::write(&path, &first).expect("SETUP: an older first life");
+    // Its file time lies ahead of every later rollout, so a scan that accepts both takes this one.
+    write_rollout(&bench, CONVERSATION, old_token, born, born + 7200);
+
+    // The control: ae's own scan takes the old rollout on a copy of this very record.
+    let copy = bench.rig.scratch.join("control/copy");
+    fs::create_dir_all(&copy).expect("SETUP: a place for the copy");
+    fs::write(copy.join("meta"), &first).expect("SETUP: a copy");
+    bench
+        .human(&[ae::cli::REGISTER_SID, &copy.to_string_lossy(), "spawned.0"])
+        .accepted("SETUP: the old rollout is eligible");
+    let copied = fs::read_to_string(copy.join("meta")).expect("SETUP: the copy");
+    let bound = format!("\nharness_session.spawned.0={CONVERSATION}\n");
+    assert!(copied.contains(&bound), "SETUP: it is taken: {copied}");
+    let known = worker_row(&bench, "harness_session");
+    assert_eq!(known, "pending", "SETUP: the worker itself is pending");
+
+    draw_codex(&bench.rig, &bench.rig.bin.join("b/codex"));
+    let resumed = ae::time::Timestamp::now().epoch();
+    bench.launch().accepted("the session resumes");
+    let again = bench.start("codex", "b", 2);
+    bench.assert_codex(&again, Some("xhigh"));
+    assert!(again.values(&["resume"]).is_empty(), "{again:?}");
+    let token = worker_row(&bench, "launch_id");
+    let floor = worker_row(&bench, "capture_floor");
+    assert!(
+        token != old_token && floor.parse::<i64>().is_ok_and(|floor| floor >= resumed),
+        "a new token, and a floor from {resumed} on: {token} {floor}"
+    );
+    // The new conversation is filed under the token that the harness was handed.
+    let handed = again
+        .argv
+        .iter()
+        .find_map(|word| word.rsplit_once("AE_CODEX_LAUNCH_ID="))
+        .and_then(|(_, rest)| rest.get(..36))
+        .expect("the harness is handed a token");
+    let now = ae::time::Timestamp::now().epoch();
+    write_rollout(&bench, next, handed, now, now);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while worker_row(&bench, "harness_session") == "pending" && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let known = worker_row(&bench, "harness_session");
+    assert_eq!(known, next, "of both rollouts, ae takes the new one");
+    bench.assert_roster(word);
+}
+
+/// The rows that say who a worker is. An older core keeps them all.
+const IDENTITY: [&str; 8] = [
+    "seat",
+    "profile",
+    "client",
+    "agent_bin",
+    "config_home",
+    "config_home_base",
+    "launch_id",
+    "harness_session",
+];
+
+/// A composed worker, and what a resume by an older core takes from its record.
+struct Composed {
+    name: &'static str,
+    slot: &'static str,
+    word: &'static str,
+    tool: &'static str,
+    variable: &'static str,
+    store: &'static str,
+    model: &'static str,
+    effort: &'static str,
+    lost: &'static [&'static str],
+}
+
+const COMPOSED: [Composed; 2] = [
+    Composed {
+        name: "composed-claude",
+        slot: "spawned.0",
+        word: "cc-work:fable-5-2:high+mcp=none+skill=none",
+        tool: "claude",
+        variable: "CLAUDE_CONFIG_DIR",
+        store: ".claude-work",
+        model: "claude-fable-5-2",
+        effort: "high",
+        lost: &[
+            "compose_word",
+            "instructions",
+            "launched",
+            "launched_model",
+            "launched_effort",
+        ],
+    },
+    Composed {
+        name: "composed-codex",
+        slot: "spawned.1",
+        word: "cx-work:gpt-6.2-sol:xhigh",
+        tool: "codex",
+        variable: "CODEX_HOME",
+        store: ".codex-work",
+        model: "gpt-6.2-sol",
+        effort: "xhigh",
+        lost: &[
+            "compose_word",
+            "instructions",
+            "launched",
+            "launched_model",
+            "launched_effort",
+            "capture_floor",
+        ],
+    },
+];
+
+impl Composed {
+    /// Every row of the record that says who this worker is, what proves it or how it started.
+    fn claims(&self, bench: &Bench) -> Vec<String> {
+        let mut found: Vec<String> = bench
+            .rig
+            .meta(bench.session)
+            .lines()
+            .filter(|line| {
+                let key = line.split('=').next().unwrap_or_default();
+                key.strip_suffix(self.slot)
+                    .and_then(|key| key.strip_suffix('.'))
+                    .is_some_and(|key| IDENTITY.contains(&key) || self.lost.contains(&key))
+            })
+            .map(str::to_owned)
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// The first start is sound: the request is on record and reaches the harness, and so does
+    /// the account. The record spells the account canonically. The harness must get an absolute
+    /// path of a readable directory, and it must be the same one. The cells above judge its
+    /// spelling.
+    #[track_caller]
+    fn start_sound(&self, bench: &Bench) {
+        bench.spawn(self.name, self.word).accepted(self.name);
+        let start = bench.start(self.tool, "b", 1);
+        let claims = self.claims(bench);
+        for key in ["profile", "compose_word"] {
+            let row = format!("{key}.{}=", self.slot);
+            let request = claims.iter().find_map(|line| line.strip_prefix(&row));
+            let wanted = Some(asked(self.word));
+            assert_eq!(request.map(asked), wanted, "SETUP: {row} in {claims:?}");
+        }
+        let models = start.values(&["-m", "--model"]);
+        assert_eq!(models, [self.model], "SETUP: {start:?}");
+        let efforts = [
+            start.values(&["--effort"]),
+            start.settings("model_reasoning_effort"),
+        ];
+        assert_eq!(efforts.concat(), [self.effort], "SETUP: {start:?}");
+        let proven = bench.store(self.store);
+        let account = format!("config_home.{}={proven}", self.slot);
+        assert!(claims.contains(&account), "SETUP: {account} in {claims:?}");
+        let same = |path: &Path| {
+            path.is_absolute()
+                && fs::read_dir(path).is_ok()
+                && fs::canonicalize(path).is_ok_and(|real| real == Path::new(&proven))
+        };
+        assert!(
+            start.var(self.variable).map(Path::new).is_some_and(same),
+            "SETUP: {} is the directory {proven}: {start:?}",
+            self.variable
+        );
+    }
+
+    /// The record `meta` as an older core leaves it. Every row that goes was there.
+    #[track_caller]
+    fn lose(&self, meta: &str) -> String {
+        let (gone, kept): (Vec<&str>, Vec<&str>) = meta.split_inclusive('\n').partition(|line| {
+            let of = |key: &&str| line.starts_with(&format!("{key}.{}=", self.slot));
+            self.lost.iter().any(of)
+        });
+        assert_eq!(gone.len(), self.lost.len(), "SETUP: {gone:?} of {meta}");
+        kept.concat()
+    }
+
+    /// The lines that name this worker say why it stays down and what to do about it.
+    #[track_caller]
+    fn assert_advice(&self, said: &Said) {
+        let text = said.text().to_lowercase();
+        let named: Vec<&str> = text
+            .lines()
+            .filter(|line| line.contains(self.name))
+            .collect();
+        // The name of a slot is no advice to spawn.
+        let advice = named.join("\n").replace("spawned", "");
+        let reasons = [
+            "record",
+            "proof",
+            "witness",
+            "older",
+            "missing",
+            "lost",
+            "gone",
+            "absent",
+            "incomplete",
+            "damaged",
+        ];
+        assert!(
+            reasons.iter().any(|reason| advice.contains(reason))
+                && ["retire", "spawn"].iter().all(|verb| advice.contains(verb)),
+            "why {} is down, and what to do: {said:?}",
+            self.name
+        );
+    }
+}
+
+/// The last supplement. An older core knows no composed request. When it resumes a session, it
+/// starts no composed worker and drops the row that proves the request. A newer core cannot get
+/// that proof back. So it resumes the lead and the ordinary worker, keeps each composed worker
+/// down as it is on record, and says how to replace it. A second resume changes nothing.
+#[test]
+fn a_record_from_an_older_core_keeps_its_composed_workers_down() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("ssolder");
+    for worker in &COMPOSED {
+        worker.start_sound(&bench);
+    }
+    bench
+        .spawn("ordinary-peer", "fablex@cc-work")
+        .accepted("an approved pair");
+    bench.start("claude", "b", 2);
+    bench.stop();
+    let intact = bench.rig.meta(bench.session);
+    let older = COMPOSED
+        .iter()
+        .fold(intact, |meta, worker| worker.lose(&meta));
+    let path = bench.rig.dir(bench.session).join("meta");
+    fs::write(path, older).expect("SETUP: the record of an older core");
+    let kept = COMPOSED.map(|worker| worker.claims(&bench));
+    let pending = "harness_session.spawned.1=pending".to_owned();
+    assert!(kept[1].contains(&pending), "SETUP: {pending} in {kept:?}");
+    let config = bench.config();
+
+    for round in 1..=2 {
+        let known = bench.log().len();
+        let said = bench.launch();
+        said.accepted("the session comes back without its composed workers");
+        bench.start("claude", "a", round + 1);
+        bench.start("claude", "b", round + 2);
+        let fresh = bench.starts_after(known);
+        let peer = |start: &Start| start.side == "b" && start.values(&["--model"]) == ["fable"];
+        assert!(
+            fresh.len() == 2 && fresh.iter().any(Start::is_ordinary) && fresh.iter().any(peer),
+            "round {round}, only the lead and the ordinary worker start: {fresh:?}"
+        );
+        let panes = bench.rig.panes(bench.session);
+        for (worker, before) in COMPOSED.iter().zip(&kept) {
+            let name = worker.name;
+            assert!(
+                panes
+                    .iter()
+                    .all(|(_, slot, agent)| slot != worker.slot && agent != name),
+                "round {round}, {name} has a pane: {panes:?}"
+            );
+            let now = worker.claims(&bench);
+            assert_eq!(now, *before, "round {round}, the record of {name}");
+            worker.assert_advice(&said);
+        }
+        let blamed = |line: &str| line.contains("ordinary-peer") && line.contains("retire");
+        assert!(!said.text().lines().any(blamed), "round {round}: {said:?}");
+        assert_eq!(bench.config(), config, "round {round}, no new grant");
+        if round == 1 {
+            bench.stop();
+        }
+    }
+
+    // The advice works: both workers can go, and the same request starts a new one.
+    let session = format!("@{}", bench.session);
+    for worker in &COMPOSED {
+        let reason = "its request is lost";
+        bench
+            .human(&[&session, "retire", worker.name, "--drop-owed", reason])
+            .accepted(worker.name);
+        let left = worker.claims(&bench);
+        assert!(left.is_empty(), "{} is retired: {left:?}", worker.name);
+    }
+    let [claude, _] = &COMPOSED;
+    bench
+        .spawn(claude.name, claude.word)
+        .accepted("a new worker on the same request");
+    bench.assert_claude(
+        &bench.start("claude", "b", 5),
+        Some("high"),
+        &["mcp", "skill"],
+    );
+}

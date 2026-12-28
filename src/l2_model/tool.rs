@@ -2131,6 +2131,11 @@ const UNKNOWN: ToolAdapter = ToolAdapter {
 
 const KNOWN: [&ToolAdapter; 7] = [&CLAUDE, &CODEX, &GEMINI, &AGY, &GROK, &MUSE, &OPENCODE];
 
+/// Interactive seat grammars, including models no longer in the live catalog.
+pub(crate) fn seat_specs() -> impl Iterator<Item = SeatSpec> {
+    KNOWN.into_iter().filter_map(ToolAdapter::seat)
+}
+
 /// Every explicit config-home environment variable declared by a known adapter.
 ///
 /// Consumers that must isolate a whole process environment use this instead of

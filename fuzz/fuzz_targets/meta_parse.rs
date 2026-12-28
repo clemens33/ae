@@ -22,6 +22,16 @@ fuzz_target!(|data: &[u8]| {
     // crashed write reaches that split directly. The tool a writer would tag
     // with comes off the same hostile document, so it is driven from it here.
     let parsed = ae::meta::Meta::parse(&text);
+    let _ = std::hint::black_box(ae::meta::check_composed_roster(data, &parsed));
+    if let Ok(Some(word)) = ae::meta::raw_composed_seat(data, "spawned.1") {
+        for prefix in ["profile", "compose_word"] {
+            let key = format!("{prefix}.spawned.1");
+            assert_eq!(ae::meta::sole_value(data, &key), Some(word.as_bytes()));
+        }
+        let mut duplicate = data.to_vec();
+        duplicate.extend_from_slice(b"\nclient.spawned.1\n");
+        assert!(ae::meta::raw_composed_seat(&duplicate, "spawned.1").is_err());
+    }
     // The resume's settled mark decides whether a seat waits out its grace.
     let _ = std::hint::black_box(ae::autoreseat::start_fact(
         parsed.started_epoch(),

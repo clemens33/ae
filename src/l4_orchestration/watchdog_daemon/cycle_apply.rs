@@ -1773,11 +1773,19 @@ impl Cycle<'_> {
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         let mut ready: Vec<(i64, String, String)> = Vec::new();
+        let record = crate::meta::read_bytes(self.meta_dir).ok();
         for entry in &self.roster {
             // CHANNEL TWO of two. This cycle already judged the seat, so a
             // latched human-only prompt costs no capture to honour here. The
             // leg asks the pane again for itself — that is channel one, and it
             // is what covers a trigger that never came through this daemon.
+            if entry.profile.as_deref().is_some_and(|p| p.contains(':'))
+                && record
+                    .as_deref()
+                    .is_none_or(|bytes| crate::meta::composed_held(bytes, &entry.slot))
+            {
+                continue;
+            }
             if slot_latched(verdicts, &entry.slot) {
                 continue;
             }

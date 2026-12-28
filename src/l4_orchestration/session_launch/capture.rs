@@ -462,6 +462,9 @@ fn facts(dir: &Path, slot: &str) -> Option<Facts> {
 /// Read one seat's capture facts from meta bytes the caller already holds, so
 /// the facts and the sibling set below come from ONE snapshot.
 fn facts_from(bytes: &[u8], slot: &str) -> Option<Facts> {
+    if crate::meta::composed_held(bytes, slot) {
+        return None;
+    }
     let (work_dir, provenance) = crate::meta::effective_seat_dir(bytes, slot).ok()?;
     let parsed = crate::meta::Meta::parse(&String::from_utf8_lossy(bytes));
     let value = |key: &str| {
@@ -628,6 +631,9 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
     let Ok(bytes) = crate::meta::read_bytes(dir) else {
         return false;
     };
+    if crate::meta::composed_held(&bytes, slot) {
+        return false;
+    }
     let Ok((now_dir, now_prov)) = crate::meta::effective_seat_dir(&bytes, slot) else {
         return false;
     };

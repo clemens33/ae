@@ -699,7 +699,7 @@ fn add_seat_slot_plain(
     seat: &NewSeat<'_>,
     target: TargetSpec<'_>,
 ) -> Result<String, String> {
-    add_seat_slot_core(dir, seat, target, None).map_err(|refusal| refusal.why)
+    add_seat_slot_core(dir, seat, target, None, None).map_err(|refusal| refusal.why)
 }
 
 /// A refused seat write: its words, and whether the seat row may be published
@@ -746,6 +746,7 @@ pub(crate) fn add_seat_slot_core(
     dir: &Path,
     seat: &NewSeat<'_>,
     target: TargetSpec<'_>,
+    admission: Option<(&crate::run::composed::Account, i64)>,
     opening: Option<Opening<'_>>,
 ) -> Result<String, SeatWriteError> {
     let NewSeat {
@@ -755,7 +756,7 @@ pub(crate) fn add_seat_slot_core(
         binary,
         sid,
         launch_id,
-        tier,
+        ..
     } = *seat;
     let _held = meta::lock(dir).map_err(|why| format!("cannot take the meta lock: {why}"))?;
     let text = text_of(dir)?;
@@ -818,43 +819,89 @@ pub(crate) fn add_seat_slot_core(
             )?)
         }
     };
+    let prior_len = text.len();
+    let mut next = text;
+    append_seat(&mut next, &slot, seat, work_dir, admission)?;
+    if meta::raw_composed_seat(next.as_bytes(), &slot)?.is_some() != admission.is_some() {
+        return Err(SeatWriteError::from(
+            "missing composed seat identity".to_owned(),
+        ));
+    }
     if let Some(opening) = opening {
-        opening(&slot, &text, &journal)?;
+        opening(&slot, &next[..prior_len], &journal)?;
     }
     drop(journal);
-    let mut next = text;
-    if !next.is_empty() && !next.ends_with('\n') {
-        next.push('\n');
-    }
-    let block = roster::render(&[SeatLines {
-        slot: slot.clone(),
-        name: name.to_owned(),
-        profile: profile.to_owned(),
-        // The BARE profile above; a `profile@client` spawn records its
-        // client label in the seat's own write, so no seat is observable
-        // without the account it runs on.
-        client: client.map(ToOwned::to_owned),
-        binary: Some(binary.to_owned()),
-        harness_session: sid.map(ToOwned::to_owned),
-        config_home: None,
-        config_home_base: None,
-        work_dir,
-    }]);
-    // `render` opens the block it builds with `schema=2`.
-    next.push_str(block.strip_prefix("schema=2\n").unwrap_or(&block));
-    // BORN with the seat, in this one write: no seat is observable without
-    // the incarnation a removal proves.
-    if let Some(id) = launch_id {
-        next.push_str(&["launch_id.", &slot, "=", id, "\n"].concat());
-    }
-    if let Some(tier) = tier {
-        next.push_str(&[crate::meta::TIER_PREFIX, &slot, "=", tier.word(), "\n"].concat());
-    }
     meta::publish_locked(dir, &next).map_err(|why| SeatWriteError {
         row_may_exist: matches!(why, meta::RewriteError::Unknown(_)),
         why: publish_words(why),
     })?;
     Ok(slot)
+}
+
+fn append_seat(
+    next: &mut String,
+    slot: &str,
+    seat: &NewSeat<'_>,
+    work_dir: Option<String>,
+    admission: Option<(&crate::run::composed::Account, i64)>,
+) -> Result<(), SeatWriteError> {
+    let NewSeat {
+        name,
+        profile,
+        client,
+        binary,
+        sid,
+        launch_id,
+        tier,
+    } = *seat;
+    let account = admission.map(|(store, _)| store);
+    if let Some(store) = account {
+        for value in std::iter::once(&store.row).chain(&store.base) {
+            if !control_free(value) {
+                return Err(SeatWriteError::from("invalid seat account".to_owned()));
+            }
+        }
+    }
+
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    let block = roster::render(&[SeatLines {
+        slot: slot.to_owned(),
+        name: name.to_owned(),
+        profile: profile.to_owned(),
+        // A labeled worker records its client in the same mutation as
+        // its bare profile or its complete composed request.
+        client: client.map(ToOwned::to_owned),
+        binary: Some(binary.to_owned()),
+        harness_session: sid.map(ToOwned::to_owned),
+        config_home: account.map(|store| store.row.clone()),
+        config_home_base: account.and_then(|store| store.base.clone()),
+        work_dir,
+    }]);
+    // `render` opens the block it builds with `schema=2`.
+    next.push_str(block.strip_prefix("schema=2\n").unwrap_or(&block));
+    if let Some((_, epoch)) = admission {
+        if crate::tool::ToolKind::from_binary_name(binary)
+            .adapter()
+            .capture
+            .is_needed()
+        {
+            use std::fmt::Write as _;
+            let _ = writeln!(next, "capture_floor.{slot}={epoch}");
+        }
+        next.push_str(&[meta::COMPOSE_PREFIX, slot, "=", profile, "\n"].concat());
+    }
+    // BORN with the seat, in this one write: no seat is observable without
+    // the incarnation a removal proves.
+    if let Some(id) = launch_id {
+        next.push_str(&["launch_id.", slot, "=", id, "\n"].concat());
+    }
+    if let Some(tier) = tier {
+        next.push_str(&[crate::meta::TIER_PREFIX, slot, "=", tier.word(), "\n"].concat());
+    }
+
+    Ok(())
 }
 
 /// Add a seat with an optional caller spelling: the pre-typed entry point,
@@ -1400,6 +1447,25 @@ enum SeatResolution {
     Refused(u8),
 }
 
+fn listed_seat(
+    cfg: &IdentityConfig,
+    entry: &meta::RosterEntry,
+    bytes: &[u8],
+    home: Option<&Path>,
+    err: &mut impl Write,
+) -> crate::error::Result<SeatResolution> {
+    match crate::run::composed::recover(bytes, &entry.slot, home) {
+        Ok(Some(proof)) => Ok(SeatResolution::Resolved(Some(
+            proof.request.interactive().clone(),
+        ))),
+        Err(why) => {
+            writeln!(err, "{}: {why}", entry.name)?;
+            Ok(SeatResolution::Resolved(None))
+        }
+        Ok(None) => list_seat_command(cfg, entry, home, err),
+    }
+}
+
 /// Resolve one listed seat's command: the recorded label through the
 /// override substitution when one is recorded, else the legacy default.
 ///
@@ -1479,10 +1545,11 @@ fn list(
         Ok(files) => files,
         Err(word) => return usage(crate::cli::ROSTER, &word, err),
     };
-    let current = match parse_meta(dir) {
-        Ok(current) => current,
-        Err(why) => return refuse(&why, err),
+    let bytes = match meta::read_bytes(dir) {
+        Ok(bytes) => bytes,
+        Err(why) => return refuse(&why.to_string(), err),
     };
+    let current = Meta::parse(&String::from_utf8_lossy(&bytes));
     if current.schema() != Some("2") {
         return refuse(
             &match current.schema() {
@@ -1518,15 +1585,18 @@ fn list(
         }
     };
     let home = crate::doors::home();
+    if let Err(why) = meta::check_composed_roster(&bytes, &current) {
+        return refuse(&why, err);
+    }
     let mut body = String::new();
     for entry in current.roster() {
         // The seat's own profile row, resolved as an OPTION — never through the
         // rendered `-`, or a config that happened to define a profile literally
         // named `-` would resolve a seat that has no profile at all. A recorded
         // client label resolves through the override substitution, so the
-        // emitted command is the one the seat runs — the default client's
-        // would be a lie about an override seat.
-        let command = match list_seat_command(&cfg, entry, home.as_deref(), err)? {
+        // emitted command is the one the seat runs. The default client's command
+        // would give the wrong account for an override seat.
+        let command = match listed_seat(&cfg, entry, &bytes, home.as_deref(), err)? {
             SeatResolution::Resolved(command) => command,
             SeatResolution::Refused(exit) => return Ok(exit),
         };

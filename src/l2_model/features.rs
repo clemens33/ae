@@ -51,7 +51,7 @@ impl Feature {
     pub const fn summary(self) -> &'static str {
         match self {
             Self::Compose => {
-                "Choose a client, model, effort, MCP servers and skills for ae fleet run --using"
+                "Choose a client, model, effort, MCP servers and skills for ae fleet run --using, spawn or manual reseat"
             }
             Self::Fleet => "Run headless workers for a list of work items",
             Self::Store => "Share a SQLite file for work claims, notes and results in each session",

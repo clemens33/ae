@@ -67,6 +67,8 @@ const ROSTER_BIN_PREFIX: &str = "agent_bin.";
 /// instead of one `alias:name:sid` value.
 const SEAT_PREFIX: &str = "seat.";
 const PROFILE_PREFIX: &str = "profile.";
+pub(crate) const COMPOSE_PREFIX: &str = "compose_word.";
+pub(crate) const HELD_PREFIX: &str = "compose_held.";
 /// The recorded client-override label (`client.<slot>`), written only when a
 /// launch honored a `profile@client` selection. Absent means no override was
 /// recorded — never a derived value.
@@ -337,6 +339,9 @@ pub enum RecordedClient {
 /// The profile left by a move, including a recorded client override. The
 /// immediate outcome and the continuation must name the same chain root.
 pub(crate) fn left_ref(profile: &str, client: &RecordedClient) -> String {
+    if profile.contains(':') {
+        return profile.to_owned();
+    }
     match client {
         RecordedClient::Label(label) => format!("{profile}@{label}"),
         RecordedClient::Missing | RecordedClient::Invalid => profile.to_owned(),
@@ -1050,5 +1055,7 @@ pub fn read_base(path: &Path) -> io::Result<String> {
     text
 }
 
+#[cfg(test)]
+mod composed_record_spec;
 #[cfg(test)]
 mod tests;

@@ -405,6 +405,12 @@ impl Report {
         for (i, (label, reason)) in issues.iter().enumerate() {
             let waiting = (failed..sessions).contains(&i);
             let cmd = match label.split_once('/') {
+                Some((name, agent)) if reason == "composed worker held" => format!(
+                    "stop {name}, restore client authority and resume {name}, or retire {agent} and spawn again"
+                ),
+                Some((_, agent)) if reason == "incomplete composed record" => {
+                    format!("retire {agent} and spawn again")
+                }
                 Some((name, agent)) => format!("ae @{name} relaunch {agent}"),
                 None if waiting && label != name => format!("ae {label} --tmux"),
                 None => format!("ae {label}"),

@@ -889,7 +889,7 @@ pub fn manifest_document(
         };
         let shown_profile = if profile.is_empty() {
             "-".to_owned()
-        } else if client.is_empty() {
+        } else if client.is_empty() || profile.contains(':') {
             profile.clone()
         } else {
             format!("{profile}@{client}")

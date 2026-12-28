@@ -189,6 +189,9 @@ fn read_with(dir: &Path, session: &str, slot: &str, events: &[Event]) -> Option<
         .iter()
         .find(|entry| entry.slot == slot)?
         .clone();
+    if !matches!(crate::meta::raw_composed_seat(&bytes, slot), Ok(None)) {
+        return None;
+    }
     let run = crate::run::read_seat(dir, slot, None).ok()?;
     let session_id = meta.session_id()?.to_owned();
     let stored = meta.effort(slot);

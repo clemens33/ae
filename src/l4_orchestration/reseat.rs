@@ -388,9 +388,11 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
             }),
         });
     }
-    // The one grammar a launch `--seat` selection and a spawn use: one `@`
-    // splits the profile from its client, so every later row carries the bare
-    // profile.
+    if profile.contains(':') {
+        crate::compose::SeatRequest::parse(&profile)
+            .map_err(|why| format!("global config: {profile}: {why}"))?;
+    }
+    // Only a profile can carry a separate client override.
     let Some((profile, client)) = crate::session_launch::split_profile_client(&profile) else {
         return Err(format!(
             "Error: --using '{profile}' is not <profile> or <profile>@<client> (e.g. --using opus56x@cc-work)."
@@ -630,6 +632,11 @@ fn source_command(
     bytes: &[u8],
     seated: &crate::meta::RosterEntry,
 ) -> Result<Option<String>, String> {
+    if let Some(admission) =
+        crate::run::composed::recover(bytes, &seated.slot, crate::doors::home().as_deref())?
+    {
+        return Ok(Some(admission.request.interactive().as_str().to_owned()));
+    }
     if crate::run::pair_judge::is_labeled_spawned(seated) {
         return crate::run::pair_judge::labeled_spawned_command(
             bytes,
@@ -843,6 +850,8 @@ fn resolve_profile(dir: &Path, bytes: &[u8], profile: &str, agent: &str) -> Resu
     // rows for its behaviour rather than refusing a binary it does not know.
     let configured = crate::birth::configured(&command, parsed.tool(), profile);
     Ok(Moving {
+        origin: Vec::new(),
+        canonical: None,
         account: account_of(&command, parsed.tool(), home.as_deref()),
         tool: parsed.tool(),
         pin: crate::launch_cmd::model_flag_value(command.as_str(), parsed.tool()),
@@ -881,6 +890,8 @@ fn resolve_pair(bytes: &[u8], profile: &str, label: &str, agent: &str) -> Result
     };
     let configured = crate::birth::configured(&command, parsed.tool(), profile);
     Ok(Moving {
+        origin: Vec::new(),
+        canonical: None,
         account: Some(account),
         tool: parsed.tool(),
         pin: crate::launch_cmd::model_flag_value(command.as_str(), parsed.tool()),
@@ -891,8 +902,38 @@ fn resolve_pair(bytes: &[u8], profile: &str, label: &str, agent: &str) -> Result
     })
 }
 
+fn direct_move(bytes: &[u8], parsed: &Parsed) -> Result<Moving, String> {
+    let global = crate::meta::sole_value(bytes, "config")
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .filter(|value| !value.is_empty())
+        .ok_or("missing global config for composed seat")?;
+    let proof = crate::run::composed::admit(
+        &parsed.profile,
+        Some(Path::new(global)),
+        crate::doors::home().as_deref(),
+    )?;
+    let request = proof.request;
+    let command = request.interactive();
+    let simple =
+        crate::launch_cmd::lex_simple_command(command.as_str()).map_err(|why| why.to_string())?;
+    Ok(Moving {
+        origin: Vec::new(),
+        canonical: Some(request.word().to_owned()),
+        tool: request.tool(),
+        pin: request.model().map(str::to_owned),
+        binary: simple.binary,
+        command: command.as_str().to_owned(),
+        account: Some(proof.store),
+        pair: request.client().map(str::to_owned),
+        configured: crate::birth::configured(command, request.tool(), request.word()),
+    })
+}
+
 /// The new profile's recorded facts.
 struct Moving {
+    canonical: Option<String>,
+    /// Source facts observed at admission for moves involving a direct word.
+    origin: Vec<Option<Vec<u8>>>,
     tool: ToolKind,
     /// The model its `--model` flag pins, when it pins one.
     pin: Option<String>,
@@ -909,21 +950,7 @@ struct Moving {
     configured: crate::birth::Configured,
 }
 
-/// The account a profile selects, resolved once and kept whole: the path a
-/// carry copies INTO, and the two rows that record it.
-///
-/// Held together because they are one identity — an implicit store and an
-/// explicit one over the same path are different accounts, and a row published
-/// without its base would say the wrong one.
-pub(crate) struct Account {
-    /// The canonical directory itself.
-    pub(crate) path: PathBuf,
-    /// `config_home.<slot>`, in [`crate::meta::RecordedConfigHome`]'s grammar.
-    row: String,
-    /// `config_home_base.<slot>` — the canonical effective `HOME` an implicit
-    /// store was selected against, and `None` for an explicit one.
-    base: Option<String>,
-}
+pub(crate) use crate::run::composed::Account;
 
 impl Account {
     /// The account as the quota observation keys it, read from the two rows
@@ -958,33 +985,12 @@ pub(crate) fn account_of(
     tool: ToolKind,
     home: Option<&Path>,
 ) -> Option<Account> {
-    let home_value = home.map(|path| path.display().to_string());
-    let resolution = crate::launch_cmd::config_home_resolution(command, tool, &|name| {
-        (name == "HOME").then(|| home_value.clone()).flatten()
-    });
-    let crate::launch_cmd::Resolved::Path(path) =
-        crate::run::canonical_config_home(&resolution.home).ok()?
-    else {
-        return None;
-    };
-    if resolution.explicit {
-        return Some(Account {
-            row: path.display().to_string(),
-            path,
-            base: None,
-        });
-    }
-    // An IMPLICIT store is only an identity together with the HOME that
-    // selected it, so a base ae cannot canonicalize is not half an answer.
-    let crate::launch_cmd::Resolved::Path(base) =
-        crate::run::canonical_config_home(&resolution.base).ok()?
-    else {
-        return None;
-    };
-    Some(Account {
-        row: format!("implicit:{}", path.display()),
-        path,
-        base: Some(base.display().to_string()),
+    crate::run::composed::account(command, tool, &|name| {
+        if name == "HOME" {
+            home.map(|path| path.display().to_string())
+        } else {
+            None
+        }
     })
 }
 
@@ -2215,6 +2221,13 @@ pub(crate) fn restart_locked(
     err: &mut impl Write,
 ) -> io::Result<Restarted> {
     let locked = crate::meta::read_bytes(dir).unwrap_or_default();
+    if !matches!(
+        crate::meta::raw_composed_seat(&locked, &target.slot),
+        Ok(None)
+    ) || crate::meta::composed_held(&locked, &target.slot)
+    {
+        return Ok(Restarted::Kept(CauseClass::Other));
+    }
     let parsed = Parsed {
         session: session.to_owned(),
         agent: target.agent.clone(),
@@ -2276,6 +2289,22 @@ pub(crate) fn run(
     };
     let mut parsed = parsed;
     recorded_profile(root, &mut parsed);
+    if parsed.profile.contains(':')
+        && !parsed.implicit
+        && crate::session_launch::name::is_session_name(&parsed.session)
+    {
+        let dir = crate::inventory::Roots::under(root)
+            .sessions()
+            .join(&parsed.session);
+        let bytes = crate::meta::read_bytes(&dir).unwrap_or_default();
+        match direct_move(&bytes, &parsed) {
+            Ok(moving) => parsed.profile = moving.canonical.unwrap_or_default(),
+            Err(why) => {
+                writeln!(err, "Error: {why}")?;
+                return Ok(EXIT_FAILED);
+            }
+        }
+    }
     let caller = caller_of(&parsed.session, &mut parsed.ended.borrow_mut().slot);
     Ok(
         match run_parsed(root, world, &parsed, caller, now, &mut || true, out, err)? {
@@ -2305,6 +2334,9 @@ fn recorded_profile(root: &Path, parsed: &mut Parsed) {
         return;
     };
     parsed.profile = seated.profile.clone().unwrap_or_default();
+    if parsed.profile.contains(':') {
+        return;
+    }
     parsed.client = match &seated.client {
         crate::meta::RecordedClient::Label(label) => Some(label.clone()),
         _ => None,
@@ -2857,6 +2889,17 @@ pub(crate) fn scope_blocked(
     now: i64,
 ) -> Option<crate::vendorblock::Record> {
     let root = dir.parent()?.parent()?;
+    if let Some((label, _)) = profile.split_once(':') {
+        let cfg = crate::lifecycle::meta_value(bytes, "config");
+        let request =
+            crate::compose::resolve(profile, Path::new(&cfg), crate::doors::home().as_deref())
+                .ok()?;
+        return crate::vendorblock::block(
+            root,
+            &crate::vendorblock::Scope::new(label, request.tool(), None),
+            now,
+        );
+    }
     // A `profile@client` pair launches what the global file alone says
     // ([`resolve_pair`]), so its scope is judged on that file too: a project
     // overlay that renames a pair's provider must not move the check.
@@ -3127,6 +3170,7 @@ fn move_seat(
     // which is the copy the running tool went on in, if it did.
     choice::settle(ask, &seat, err)?;
     let locked = crate::meta::read_bytes(&seat.dir).unwrap_or_default();
+    check_source(ask, &seat, &locked, err)?;
     let prepared = prepare(ask, &seat, &locked, err)?;
     let mut at = Record {
         caller: &seat.caller,
@@ -3172,7 +3216,7 @@ fn move_seat(
     };
     err.write_all(&staging)?;
     let (before, broke) = stopped?;
-    let travel = conversation(&seat, &locked, &prepared, &before, broke, out, err)?;
+    let (work_dir, travel) = before.travel(&seat, &locked, &prepared, broke, out, err)?;
     at.carry = travel.carried.clone();
     let seed = build_seed(ask, &seat, &travel, broke, err)?;
     clear_launch_files(&seat, &travel, broke, err)?;
@@ -3181,7 +3225,7 @@ fn move_seat(
         &seat,
         &travel,
         (&prepared.prior, staged, prepared.guard.is_some()),
-        before,
+        work_dir,
         broke,
         err,
     )?;
@@ -3247,7 +3291,157 @@ struct Admitted<'w> {
     moving: Moving,
     /// The command the recorded profile resolves to now, for the keep question.
     from_command: Option<String>,
+
     target: Target,
+}
+
+impl Admitted<'_> {
+    fn discard(&self) -> bool {
+        self.from.contains(':') && self.from_command.is_none()
+    }
+}
+
+fn move_identity(bytes: &[u8], slot: &str) -> Vec<Option<Vec<u8>>> {
+    [
+        "launch_id",
+        "agent_bin",
+        "profile",
+        "client",
+        "config_home",
+        "config_home_base",
+        "harness_session",
+    ]
+    .map(|field| crate::meta::sole_value(bytes, &format!("{field}.{slot}")).map(<[u8]>::to_vec))
+    .into()
+}
+
+fn check_source(
+    ask: &Ask<'_>,
+    seat: &Admitted<'_>,
+    locked: &[u8],
+    err: &mut impl Write,
+) -> Result<(), Halt> {
+    let slot = &seat.target.slot;
+    let refuse = |why: &str, err: &mut dyn Write| -> Result<(), Halt> {
+        writeln!(err, "Error: {why}. Nothing was stopped or reseated.")?;
+        Err(Halt::End(Ended::Refused(CauseClass::Other)))
+    };
+    let direct = match crate::meta::raw_composed_seat(locked, slot) {
+        Ok(word) => word,
+        Err(why) => return refuse(&why, err),
+    };
+    if crate::meta::composed_held(locked, slot) {
+        return refuse(
+            "held seat: stop, restore authority and resume, or retire and spawn again",
+            err,
+        );
+    }
+    if direct.is_some() || seat.from.contains(':') || seat.to.contains(':') {
+        if ask.parsed.route != Route::Manual || locked_source(locked, slot) != seat.from {
+            return refuse("composed seat moved or automatic move requested", err);
+        }
+        let current = crate::meta::Meta::parse(&String::from_utf8_lossy(locked));
+        let Some(row) = current
+            .roster()
+            .iter()
+            .find(|row| row.slot == *slot && row.name == seat.target.agent)
+        else {
+            return refuse("source changed", err);
+        };
+        if seat.moving.origin != move_identity(locked, slot) {
+            return refuse("seat identity changed", err);
+        }
+        if direct.is_some() {
+            match source_command(&seat.dir, locked, row) {
+                Ok(Some(command)) if seat.from_command.as_ref() == Some(&command) => {}
+                Err(_) if seat.discard() => {}
+                _ => return refuse("source authority changed", err),
+            }
+        }
+        let Ok(next) = destination(
+            &seat.dir,
+            locked,
+            ask.parsed,
+            row,
+            row.profile.as_deref().unwrap_or_default(),
+        ) else {
+            return refuse("destination is no longer admitted", err);
+        };
+        if next.canonical != seat.moving.canonical
+            || next.command != seat.moving.command
+            || next.pair != seat.moving.pair
+            || next.account.as_ref().map(|a| (&a.row, &a.base))
+                != seat.moving.account.as_ref().map(|a| (&a.row, &a.base))
+        {
+            return refuse("destination changed", err);
+        }
+    }
+    Ok(())
+}
+
+fn direct_source(
+    bytes: &[u8],
+    seated: &crate::meta::RosterEntry,
+    parsed: &Parsed,
+    err: &mut impl Write,
+) -> Result<bool, Halt> {
+    let refused = Halt::End(Ended::Refused(CauseClass::Other));
+    let direct = match crate::meta::raw_composed_seat(bytes, &seated.slot) {
+        Ok(word) => word,
+        Err(why) => {
+            writeln!(err, "Error: {why}")?;
+            return Err(refused);
+        }
+    };
+    if (direct.is_some() || parsed.profile.contains(':'))
+        && (parsed.route != Route::Manual
+            || !seated.slot.starts_with("spawned.")
+            || crate::meta::composed_held(bytes, &seated.slot)
+            || parsed.ended.borrow().choice.is_some())
+    {
+        writeln!(
+            err,
+            "Error: composed requests require a manual worker move without a conversation choice. For a held worker, stop, restore authority and resume, or retire and spawn again."
+        )?;
+        return Err(refused);
+    }
+    Ok(direct.is_some())
+}
+
+fn admitted_source(
+    dir: &Path,
+    bytes: &[u8],
+    seated: &crate::meta::RosterEntry,
+    parsed: &Parsed,
+    caller: &Caller,
+    direct: bool,
+    err: &mut impl Write,
+) -> Result<Option<String>, Halt> {
+    let refused = Halt::End(Ended::Refused(CauseClass::Other));
+    Ok(match source_command(dir, bytes, seated) {
+        Ok(command) => command,
+        Err(_)
+            if direct
+                && !parsed.implicit
+                && !parsed.profile.contains(':')
+                && parsed.tier.is_none()
+                && parsed.stop != StopPolicy::Unknown
+                && parsed.client.is_none()
+                && caller.display.is_empty() =>
+        {
+            None
+        }
+        Err(why) => {
+            writeln!(err, "Error: {why}. Nothing was reseated.")?;
+            if direct {
+                writeln!(
+                    err,
+                    "Only a human shell outside ae panes can replace a stopped harness in an idle stamped pane with an explicit ordinary profile and a fresh conversation. Omit @CLIENT, --fast, --no-fast, --conversation and --stop-unknown."
+                )?;
+            }
+            return Err(refused);
+        }
+    })
 }
 
 /// Step 1 of the order: the session, the caller, the seat and the profile
@@ -3322,7 +3516,8 @@ fn admit<'w>(
     } else {
         format!("profile '{recorded}'")
     };
-    let moving = match destination(&dir, &bytes, parsed, seated, &recorded) {
+    let direct = direct_source(&bytes, seated, parsed, err)?;
+    let mut moving = match destination(&dir, &bytes, parsed, seated, &recorded) {
         Ok(moving) => moving,
         Err(line) => {
             writeln!(err, "{line}")?;
@@ -3330,13 +3525,7 @@ fn admit<'w>(
         }
     };
     admission_block(&dir, &bytes, parsed, err)?;
-    let from_command = match source_command(&dir, &bytes, seated) {
-        Ok(command) => command,
-        Err(why) => {
-            writeln!(err, "Error: {why}. Nothing was reseated.")?;
-            return Err(refused);
-        }
-    };
+    let from_command = admitted_source(&dir, &bytes, seated, parsed, &caller, direct, err)?;
     // The moment of a human's choice: say once if the seat has no exit off
     // the account it moves to — a `profile@client` move's own, not the
     // profile's default. The watchdog's own move is no choice of anyone's.
@@ -3352,14 +3541,19 @@ fn admit<'w>(
         writeln!(err, "{line}")?;
     }
     let target = place(&dir, parsed, &caller, &seated.slot, err)?;
-    let spelled = |profile: &str, client: Option<&str>| {
-        client.map_or_else(|| profile.to_owned(), |label| format!("{profile}@{label}"))
+
+    let from = crate::meta::left_ref(&recorded, &seated.client);
+    let to = if parsed.profile.contains(':') {
+        parsed.profile.clone()
+    } else {
+        parsed.client.as_ref().map_or_else(
+            || parsed.profile.clone(),
+            |label| format!("{}@{label}", parsed.profile),
+        )
     };
-    let from = match &seated.client {
-        crate::meta::RecordedClient::Label(label) => spelled(&recorded, Some(label)),
-        _ => recorded.clone(),
-    };
-    let to = spelled(&parsed.profile, parsed.client.as_deref());
+    if direct || parsed.profile.contains(':') {
+        moving.origin = move_identity(&bytes, &seated.slot);
+    }
     Ok(Admitted {
         entry,
         dir,
@@ -3387,7 +3581,8 @@ fn destination(
     // A tier-only move took its pair from an earlier read: a move that landed
     // since refuses, so this one never moves the seat back onto it.
     if parsed.implicit
-        && (recorded != parsed.profile || !same_client(parsed.client.as_deref(), &seated.client))
+        && (recorded != parsed.profile
+            || !recorded.contains(':') && !same_client(parsed.client.as_deref(), &seated.client))
     {
         return Err(format!(
             "Error: '{}' moved while this reseat read it — nothing was stopped or reseated. Run \
@@ -3405,6 +3600,7 @@ fn destination(
         .tier
         .is_some_and(|(tier, _)| recorded_tier != Some(tier));
     let resolve = || match parsed.client.as_deref() {
+        _ if parsed.profile.contains(':') => direct_move(bytes, parsed),
         None => resolve_profile(dir, bytes, &parsed.profile, &parsed.agent)
             .map_err(|why| format!("Error: {why}. Nothing was reseated.")),
         Some(label) => resolve_pair(bytes, &parsed.profile, label, &parsed.agent),
@@ -3423,7 +3619,7 @@ fn destination(
         None => None,
     };
     if recorded == parsed.profile
-        && same_client(parsed.client.as_deref(), &seated.client)
+        && (recorded.contains(':') || same_client(parsed.client.as_deref(), &seated.client))
         && !tier_moves
         && parsed.ended.borrow().choice.is_none()
     {
@@ -3672,13 +3868,7 @@ fn locked_source(locked: &[u8], slot: &str) -> String {
     meta.roster()
         .iter()
         .find(|row| row.slot == slot)
-        .map(|row| {
-            let profile = row.profile.clone().unwrap_or_default();
-            match &row.client {
-                crate::meta::RecordedClient::Label(label) => format!("{profile}@{label}"),
-                _ => profile,
-            }
-        })
+        .map(|row| crate::meta::left_ref(row.profile.as_deref().unwrap_or_default(), &row.client))
         .unwrap_or_default()
 }
 
@@ -3905,14 +4095,14 @@ fn prepare(
     if let Some(who) = &taken {
         writeln!(err, "ae: {who} records {prior}.")?;
     }
-    let keeping = taken.is_none() && locked_keeps(ask, seat, locked, &prior);
+    let keeping = !seat.discard() && taken.is_none() && locked_keeps(ask, seat, locked, &prior);
     // A CARRY THAT WOULD FAIL refuses HERE, before a running tool is ended: the
     // whole copy set is proven by the copy's own walk, writing nothing. A
     // working copy ae cannot use is left to the stop and the dead proof, which
     // name it in their own words.
     // What it proved is KEPT: the copy after the stop archives exactly what
     // this Check decided, or nothing.
-    let checked = if taken.is_some() {
+    let checked = if seat.discard() || taken.is_some() {
         None
     } else {
         carry_check(locked, target, moving, &prior, err)?
@@ -3927,7 +4117,7 @@ fn prepare(
     let successor = dispatched_gate(ask, seat, locked, (keeping, checked.is_some()), err)?;
     change_note(ask, seat, locked, &prior, err)?;
     Ok(Prepared {
-        taken: taken.is_some(),
+        taken: seat.discard() || taken.is_some(),
         prior,
         guard,
         successor,
@@ -4118,6 +4308,38 @@ fn orchestrator_guard(
     }
 }
 
+enum PriorPane {
+    Resolved(Box<Proven>),
+    Discarded(String),
+}
+impl PriorPane {
+    fn travel(
+        self,
+        seat: &Admitted<'_>,
+        locked: &[u8],
+        prepared: &Prepared,
+        broke: Ended,
+        out: &mut impl Write,
+        err: &mut impl Write,
+    ) -> Result<(String, Travel), Halt> {
+        Ok(match self {
+            PriorPane::Resolved(before) => {
+                let travel = conversation(seat, locked, prepared, &before, broke, out, err)?;
+                (before.work_dir, travel)
+            }
+            PriorPane::Discarded(work_dir) => (
+                work_dir,
+                Travel {
+                    carried: Carried::No,
+                    planned: false,
+                    keep_on: false,
+                    marker: crate::run::started_marker(&seat.dir, &seat.target.slot),
+                },
+            ),
+        })
+    }
+}
+
 /// THE STOP, before the dead proof and before the launch files are cleared or
 /// the meta moves (an orchestrator's strict resume record is already staged),
 /// then the dead proof itself. Returns the proof with how every later refusal
@@ -4130,8 +4352,20 @@ fn stop_and_prove_dead(
     at: &Record<'_>,
     hook: &mut dyn FnMut() -> bool,
     err: &mut impl Write,
-) -> Result<(Proven, Ended), Halt> {
+) -> Result<(PriorPane, Ended), Halt> {
     let (dir, target) = (&seat.dir, &seat.target);
+    if seat.discard() {
+        let Some((_, work_dir, _)) =
+            crate::seat_relaunch::prove_idle(dir, target, RESEAT_VERB, err)?
+        else {
+            return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+        };
+        if !hook() {
+            return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+        }
+        ask.parsed.ended.borrow_mut().left = Some(false);
+        return Ok((PriorPane::Discarded(work_dir), past_the_stop(false)));
+    }
     let stopped = match stop_running_tool(dir, target, locked, ask.parsed, &mut *hook, err)? {
         Stop::Refused(class) => return Err(Halt::End(Ended::Refused(class))),
         Stop::NotRespawned | Stop::Failed => return Err(Halt::End(Ended::Failed)),
@@ -4162,7 +4396,7 @@ fn stop_and_prove_dead(
         }
         return Err(Halt::End(broke));
     };
-    Ok((before, broke))
+    Ok((PriorPane::Resolved(Box::new(before)), broke))
 }
 
 /// PURE: the line a move owes when its stop ran and the dead proof then
@@ -4515,7 +4749,10 @@ fn build_seed(
     broke: Ended,
     err: &mut impl Write,
 ) -> Result<Option<String>, Halt> {
-    if travel.carried.fate() == Fate::Carried || matches!(travel.carried, Carried::Chosen { .. }) {
+    if seat.discard()
+        || travel.carried.fate() == Fate::Carried
+        || matches!(travel.carried, Carried::Chosen { .. })
+    {
         return Ok(None);
     }
     let pack = match crate::seat_pack(
@@ -4622,7 +4859,7 @@ fn publish_move(
     seat: &Admitted<'_>,
     travel: &Travel,
     (prior, staged, guarded): (&str, Option<&str>, bool),
-    before: Proven,
+    work_dir: String,
     broke: Ended,
     err: &mut impl Write,
 ) -> Result<Proven, Halt> {
@@ -4692,7 +4929,7 @@ fn publish_move(
         Ok(read) => Ok(Proven {
             seat: read,
             agent_bin: moving.binary.clone(),
-            work_dir: before.work_dir,
+            work_dir,
             id_before: if carried.travelled() {
                 prior.to_owned()
             } else {

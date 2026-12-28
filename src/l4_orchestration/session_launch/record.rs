@@ -5,6 +5,55 @@ use super::{
     meta_value, path_bytes, roster, transport,
 };
 
+// A pending capture seat with a new pane starts a new conversation.
+// Keep the original token in Launching until the locked prior comparison.
+fn renewed(shape: &Session, seat: &Launching) -> bool {
+    shape.resuming
+        && seat.profile.contains(':')
+        && !seat.pane.is_empty()
+        && seat.session_id == launch::PENDING
+        && seat.tool.adapter().capture.is_needed()
+}
+
+/// Link the new token before publishing it, as for a reseat. An unstarted
+/// token cannot activate a task segment if publication subsequently fails.
+pub(super) fn journal_pending(
+    dir: &Path,
+    shape: &Session,
+    launching: &[Launching],
+    document: &str,
+    caller: super::Caller<'_>,
+    err: &mut impl std::io::Write,
+) -> Result<(), String> {
+    for seat in launching.iter().filter(|seat| renewed(shape, seat)) {
+        let next = meta::sole_value(document.as_bytes(), &format!("launch_id.{}", seat.slot))
+            .and_then(|id| std::str::from_utf8(id).ok());
+        let (Some(next), Some(command)) = (next, seat.command_snapshot.as_ref()) else {
+            return Err(format!("Error: missing resume proof for {}", seat.name));
+        };
+        let line = crate::taskrec::seat_launch_line(
+            crate::time::Timestamp::now(),
+            &super::caller::actor_of(caller),
+            &crate::taskrec::Seat {
+                name: &seat.name,
+                slot: &seat.slot,
+                session: &shape.name,
+                session_id: &document_uuid(document),
+            },
+            (next, &seat.launch_id),
+            &crate::birth::configured(command, seat.tool, &seat.profile),
+        );
+        if let Err(why) = crate::store::open(dir).append_event(&line) {
+            let _ = writeln!(
+                err,
+                "ae: warning: the seat-launch record of '{}' could not be journaled ({why}); the resume goes on",
+                seat.name
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Build the WHOLE initial meta — base facts, then the v2 roster block.
 ///
 /// # Errors
@@ -168,9 +217,47 @@ pub(super) fn meta_document(
     // its record is carried RAW, every line in order, damage and CR included,
     // so the resume decision reads what was written. A fresh launch inherits
     // none, and a line that is not UTF-8 is carried as lossy text, still damage.
+    if shape.resuming {
+        meta::check_composed_roster(
+            &prior_meta,
+            &crate::meta::Meta::parse(&String::from_utf8_lossy(&prior_meta)),
+        )?;
+    }
     let mut effort = String::new();
     for agent in launching {
         if shape.resuming {
+            if let Some(record) = meta::retained_composed_seat(&prior_meta, &agent.slot)? {
+                let fact = |prefix: &str| {
+                    meta::sole_value(&prior_meta, &format!("{prefix}.{}", agent.slot))
+                        .and_then(|row| std::str::from_utf8(row).ok())
+                };
+                if (!record.witnessed && !agent.pane.is_empty())
+                    || record.word != agent.profile
+                    || fact("seat") != Some(agent.name.as_str())
+                    || fact("client") != agent.client.as_deref()
+                    || fact("agent_bin") != Some(agent.binary.as_str())
+                    || fact("config_home") != agent.config_home.as_deref()
+                    || fact("config_home_base") != agent.config_home_base.as_deref()
+                    || fact("launch_id") != Some(agent.launch_id.as_str())
+                    || fact("harness_session") != Some(agent.session_id.as_str())
+                {
+                    return Err(format!(
+                        "composed seat {} changed during recovery",
+                        agent.slot
+                    ));
+                }
+                if agent.pane.is_empty() {
+                    row(&format!("{}{}", meta::HELD_PREFIX, agent.slot), "1");
+                }
+                if record.witnessed {
+                    row(
+                        &format!("{}{}", meta::COMPOSE_PREFIX, agent.slot),
+                        record.word,
+                    );
+                }
+            } else if agent.profile.contains(':') {
+                return Err(format!("missing composed identity for {}", agent.slot));
+            }
             for line in crate::meta::effort_claims(&prior_meta, &agent.slot) {
                 effort.push_str(&String::from_utf8_lossy(line));
                 effort.push('\n');
@@ -183,10 +270,21 @@ pub(super) fn meta_document(
             effort.push('\n');
         }
         if !agent.launch_id.is_empty() {
-            row(&format!("launch_id.{}", agent.slot), &agent.launch_id);
+            let fresh = renewed(shape, agent).then(launch::generate_uuid);
+            row(
+                &format!("launch_id.{}", agent.slot),
+                fresh.as_deref().unwrap_or(&agent.launch_id),
+            );
         }
-        if agent.tool.adapter().capture.is_needed() {
-            let key = format!("capture_floor.{}", agent.slot);
+        let key = format!("capture_floor.{}", agent.slot);
+        if shape.resuming && agent.profile.contains(':') && agent.pane.is_empty() {
+            // An older writer may have dropped the floor along with the witness.
+            if let Some(value) =
+                meta::sole_value(&prior_meta, &key).and_then(|v| std::str::from_utf8(v).ok())
+            {
+                row(&key, value);
+            }
+        } else if agent.tool.adapter().capture.is_needed() {
             let retained = shape.resuming && launch::id_probeable(&agent.session_id);
             let floor = if retained {
                 // A retained exact conversation was born under the original

@@ -227,10 +227,7 @@ pub(super) fn fact_at(
     let mut names: Vec<&str> = Vec::new();
     for entry in roster {
         let profile = entry.profile.as_deref()?;
-        if !crate::config::is_agent_name(&entry.name)
-            || !crate::config::is_config_key(profile)
-            || names.contains(&entry.name.as_str())
-        {
+        if !crate::config::is_agent_name(&entry.name) || names.contains(&entry.name.as_str()) {
             return None;
         }
         names.push(&entry.name);
@@ -245,7 +242,21 @@ pub(super) fn fact_at(
         value.push(';');
         value.push_str(&entry.name);
         value.push(':');
-        value.push_str(profile);
+        if crate::config::is_config_key(profile) {
+            value.push_str(profile);
+        } else if let RecordedClient::Label(label) = &entry.client
+            && profile.split(':').next() == Some(label.as_str())
+            && let Some(tool) = entry
+                .binary
+                .as_deref()
+                .map(crate::tool::ToolKind::from_binary_name)
+            && crate::meta::composed_profile(profile, Some(tool))
+        {
+            value.push('@');
+            value.push_str(&profile.replace(':', "@"));
+        } else {
+            return None;
+        }
         value.push(':');
         value.push_str(state);
         value.push(':');

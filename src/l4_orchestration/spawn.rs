@@ -208,6 +208,10 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     }
     // The one grammar a launch `--seat` selection uses: one `@` splits the
     // profile from its client, so every later row carries the bare profile.
+    if profile.contains(':') {
+        crate::compose::SeatRequest::parse(&profile)
+            .map_err(|why| format!("global config: {profile}: {why}"))?;
+    }
     let Some((profile, client)) = crate::session_launch::split_profile_client(&profile) else {
         return Err(format!(
             "Error: --using '{profile}' is not <profile> or <profile>@<client> (e.g. --using opus56x@cc-work)."
@@ -1207,7 +1211,7 @@ fn record_spawned_seat_opening(
     (target, state_root, invoker_cwd): (Option<&Path>, Option<&Path>, &Path),
     mut assignment: Option<&mut Assignment>,
 ) -> Result<StagedSeat, String> {
-    let parsed = parse(tail)?;
+    let mut parsed = parse(tail)?;
     // `--dir` rides the same typed target as the seam: one explicit-target
     // path, one set of refusals (absence, containment, mode), whichever way the
     // target arrived. The seam, when given, is the caller's and wins.
@@ -1222,7 +1226,7 @@ fn record_spawned_seat_opening(
     }
     // A scope the vendor refused (`ae quota clear <scope>` ends it)
     // owes the refusal BEFORE the meta is read and before any seat exists.
-    if let Some(root) = state_root {
+    if let Some(root) = state_root.filter(|_| !parsed.profile.contains(':')) {
         let global = crate::doors::config_file(crate::shape::current(), root);
         let local = crate::doors::local_config(invoker_cwd, Some(&global));
         if let Some(why) = crate::vendorblock::scope_refusal(
@@ -1245,9 +1249,35 @@ fn record_spawned_seat_opening(
         return Err(format!("Error: session '{}' not running", facts.session));
     }
     let home = crate::doors::home();
-    let (command, lexed) = match parsed.client.as_deref() {
-        None => bare_command(&facts, &parsed, home.as_deref())?,
-        Some(label) => pair_command(&facts, &parsed, label, home.as_deref())?,
+    let mut account = None;
+    let (command, lexed) = if parsed.profile.contains(':') {
+        if parsed.client.is_some() {
+            return Err("global config: use CLIENT:MODEL without @".into());
+        }
+        let bytes = meta::read_bytes(dir).map_err(|why| why.to_string())?;
+        let global = meta::sole_value(&bytes, "config")
+            .and_then(|row| std::str::from_utf8(row).ok())
+            .map(Path::new);
+        let admitted = crate::run::composed::admit(&parsed.profile, global, home.as_deref())?;
+        let request = admitted.request;
+        request.word().clone_into(&mut parsed.profile);
+        parsed.client = request.client().map(str::to_owned);
+        if let (Some(root), Some(label)) = (state_root, parsed.client.as_deref()) {
+            let scope = crate::vendorblock::Scope::new(label, request.tool(), None);
+            if let Some(block) = crate::vendorblock::block(root, &scope, now.epoch()) {
+                return Err(block.refusal());
+            }
+        }
+        account = Some(admitted.store);
+        let command = request.interactive().clone();
+        let lexed = crate::launch_cmd::lex_simple_command(command.as_str())
+            .map_err(|why| why.to_string())?;
+        (command, lexed)
+    } else {
+        match parsed.client.as_deref() {
+            None => bare_command(&facts, &parsed, home.as_deref())?,
+            Some(label) => pair_command(&facts, &parsed, label, home.as_deref())?,
+        }
     };
     // Tool and binary come from the one validated parse.
     let tool = lexed.tool();
@@ -1268,7 +1298,7 @@ fn record_spawned_seat_opening(
     // Identity v2: the SEAT is the core's to allocate and write — the name
     // grammar, uniqueness and the lowest free index are decided under one hold
     // of the meta lock, BEFORE the pane exists, so the roster is never racy.
-    let sid = (session_id != launch::PENDING).then_some(session_id.as_str());
+    let sid = (account.is_some() || session_id != launch::PENDING).then_some(session_id.as_str());
     // The target the seat records: none on the shipped path, the typed
     // explicit spelling through the seam.
     let spec = match target {
@@ -1334,26 +1364,31 @@ fn record_spawned_seat_opening(
         assignment.journaled = Some(slot.to_owned());
         Ok(())
     };
-    let slot =
-        match crate::identity::add_seat_slot_core(dir, &new_seat, spec, Some(&mut journal_opening))
-        {
-            Ok(slot) => slot,
-            Err(refusal) => {
-                // A refused seat write published no row unless its publish landed
-                // unsynced: only then can a journaled opening still name a seat.
-                if let Some(assignment) = assignment.as_deref_mut() {
-                    assignment.removed = !refusal.row_may_exist;
-                }
-                return Err(format!("Error: {}", refusal.why));
+    let slot = match crate::identity::add_seat_slot_core(
+        dir,
+        &new_seat,
+        spec,
+        account.as_ref().map(|store| (store, now.epoch())),
+        Some(&mut journal_opening),
+    ) {
+        Ok(slot) => slot,
+        Err(refusal) => {
+            // A refused seat write published no row unless its publish landed
+            // unsynced: only then can a journaled opening still name a seat.
+            if let Some(assignment) = assignment.as_deref_mut() {
+                assignment.removed = !refusal.row_may_exist;
             }
-        };
+            return Err(format!("Error: {}", refusal.why));
+        }
+    };
     let seat = ProvenSeat {
         slot: slot.clone(),
         launch_id: Some(launch_id.clone()),
     };
     // The capture lower bound is a BIRTH fact: publish it before the pane can
     // exec the tool. `launch_time` remains the post-exec lifecycle stamp.
-    if tool.adapter().capture.is_needed()
+    if account.is_none()
+        && tool.adapter().capture.is_needed()
         && meta::rewrite(
             dir,
             &format!("capture_floor.{slot}"),

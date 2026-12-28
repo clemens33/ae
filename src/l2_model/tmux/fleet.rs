@@ -501,7 +501,7 @@ pub const PICKER_AGENTS_MAX_MODEL: usize = 32;
 pub struct PickerAgent {
     /// The allowlisted agent identity.
     pub name: String,
-    /// The allowlisted recorded profile alias.
+    /// The recorded profile alias or decoded canonical composed request.
     pub profile: String,
     /// The watchdog verdict word.
     pub state: String,
@@ -649,8 +649,18 @@ fn parse_roster(raw: &str, now_epoch: i64) -> Option<Vec<(PickerAgent, Option<Au
                 Some(AutoCompact::from_cell(cell)?)
             }
         };
+        let profile = if let Some(tagged) = profile.strip_prefix('@') {
+            let word = tagged.replace('@', ":");
+            if !crate::meta::composed_profile(&word, None)
+                || (!client.is_empty() && word.split(':').next() != Some(client))
+            {
+                return None;
+            }
+            word
+        } else {
+            crate::config::is_config_key(profile).then(|| profile.to_owned())?
+        };
         if !crate::config::is_agent_name(name)
-            || !crate::config::is_config_key(profile)
             || (!pane.is_empty() && !pane_id_is_valid(pane))
             || !observed_cells_are_coherent(client, model, effort, drift)
             || !matches!(task, "" | "1")
@@ -660,7 +670,7 @@ fn parse_roster(raw: &str, now_epoch: i64) -> Option<Vec<(PickerAgent, Option<Au
         }
         let agent = PickerAgent {
             name: name.to_owned(),
-            profile: profile.to_owned(),
+            profile,
             state: state.to_owned(),
             pane: pane.to_owned(),
             client: client.to_owned(),

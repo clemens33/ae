@@ -1428,8 +1428,10 @@ pub(super) fn lex_spawned_seats(
     for entry in spawned {
         // An unconfigured profile is not a refusal: the seat is preserved
         // verbatim and never launched, which the restore already handles.
-        let command = match restored_command(cfg, &entry, judged, session, home) {
+        let command = match restored_command(dir, cfg, &entry, judged, session, home) {
             Ok(command) => command,
+            // The locked restore reports a held worker once, against current authority.
+            Err(_) if entry.profile.contains(':') => continue,
             Err(why) => {
                 writeln!(err, "{why}")?;
                 return Ok(ControlFlow::Break(EXIT_FAILED));

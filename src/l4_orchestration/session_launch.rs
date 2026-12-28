@@ -1740,6 +1740,7 @@ fn build(
             home.as_deref(),
             (seat_overrides, spawned_labels),
             &mut launching,
+            err,
         )
     {
         return rollback_launch(shape, &dir, &server, &line, err);
@@ -1750,8 +1751,8 @@ fn build(
         shape,
         &launching,
         watchdog,
-        parent,
-        &live_session_id,
+        (parent, &live_session_id),
+        (caller, err),
     ) {
         Ok(uuid) => uuid,
         Err(line) => return rollback_launch(shape, &dir, &server, &line, err),
@@ -2210,6 +2211,7 @@ fn restore_spawned(
     home: Option<&Path>,
     (seat_overrides, judged): (Option<&SeatOverrideSnapshot>, &[JudgedSpawned]),
     launching: &mut Vec<Launching>,
+    err: &mut impl Write,
 ) -> Result<(), String> {
     let spawned = spawned_entries(at.dir, &shape.name, Some(cfg), judged)?;
     for entry in spawned {
@@ -2217,8 +2219,14 @@ fn restore_spawned(
         // VERBATIM at its original index — a later resume with the profile
         // configured restores the worker, and preserving the index keeps
         // the slot key stable for any in-flight request addressed to it.
-        let command = restored_command(cfg, &entry, judged, &shape.name, home)?
-            .unwrap_or_else(|| IdentityConfig::resolved_snapshot(""));
+        let command = match restored_command(at.dir, cfg, &entry, judged, &shape.name, home) {
+            Err(why) if entry.profile.contains(':') => {
+                let _ = writeln!(err, "{why}");
+                None
+            }
+            result => result?,
+        }
+        .unwrap_or_else(|| IdentityConfig::resolved_snapshot(""));
         let pane = if command.as_str().is_empty() {
             String::new()
         } else {
@@ -2232,18 +2240,30 @@ fn restore_spawned(
                     stamp_pane(at.server, &pane, &entry.name, &entry.slot, &entry.profile);
                     pane
                 }
+                None if entry.profile.contains(':') => {
+                    return Err(format!(
+                        "Error: could not create the window for {} ({}). Retry resume.",
+                        entry.name, entry.profile
+                    ));
+                }
                 None => String::new(),
             }
         };
-        let tool = ToolKind::from_cmd(command.as_str());
-        let launch_id = launch_token(
-            tool,
-            meta_value(at.dir, &format!("launch_id.{}", entry.slot)),
-        );
-        // A labeled seat runs exactly the command preflight judged: `_run`
-        // never resolves its pair a second time.
-        // So does a seat its successor moved: the command proved for it here is
-        // the one it starts, never a later resolution of the profile name.
+        let tool = if entry.profile.contains(':') {
+            ToolKind::from_binary_name(entry.binary.rsplit('/').next().unwrap_or_default())
+        } else {
+            ToolKind::from_cmd(command.as_str())
+        };
+        let prior = meta_value(at.dir, &format!("launch_id.{}", entry.slot));
+        let launch_id = if entry.profile.contains(':') {
+            prior.unwrap_or_default()
+        } else {
+            launch_token(tool, prior)
+        };
+
+        // A composed snapshot is only a comparison for a new resolution.
+        // Ordinary labeled seats run the preflight command unchanged.
+
         let command_snapshot =
             (seat_overrides.is_some() || entry.client.is_some() || entry.successor_of.is_some())
                 && !command.as_str().is_empty();
@@ -2286,11 +2306,12 @@ fn publish_meta(
     shape: &Session,
     launching: &[Launching],
     watchdog: WatchdogFacts<'_>,
-    parent: Option<&FromProof>,
-    live_session_id: &ProvenIdentity,
+    (parent, live_session_id): (Option<&FromProof>, &ProvenIdentity),
+    (caller, err): (Caller<'_>, &mut impl Write),
 ) -> Result<String, String> {
     let document = meta_document(env, shape, launching, watchdog, parent)
         .map_err(|why| format!("Error: {why}"))?;
+    record::journal_pending(at.dir, shape, launching, &document, caller, err)?;
     let published = publish_meta_and_seed_uuid(
         at.server,
         Some(live_session_id),
@@ -3847,6 +3868,7 @@ fn spawned_entries(
         .map_err(|why| format!("cannot read the meta to restore spawned seats: {why}"))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let parsed = Meta::parse(&text);
+    meta::check_composed_roster(&bytes, &parsed)?;
     // An UNLABELED seat's move is decided here, from the meta read under the
     // lock and the identity its command resolves from. A LABELED seat's move
     // is the one its pre-lock judgement made, on the authority that judged its
@@ -3871,7 +3893,18 @@ fn spawned_entries(
                 return Err(invalid_client_refusal(session, &entry.name, &entry.slot));
             }
         };
+        meta::retained_composed_seat(&bytes, &entry.slot)?;
         let mut spawned = Spawned::of(entry, client);
+        if spawned.profile.contains(':')
+            && !judged
+                .iter()
+                .any(|held| held.identity == spawned.identity())
+        {
+            return Err(format!(
+                "composed seat {} changed during recovery",
+                spawned.name
+            ));
+        }
         let target = if spawned.client.is_some() {
             judged
                 .iter()
@@ -3944,7 +3977,17 @@ impl Spawned {
             profile: entry.profile.clone().unwrap_or_default(),
             client,
             binary: entry.binary.clone().unwrap_or_default(),
-            harness_session: entry.harness_session.clone().unwrap_or_default(),
+            harness_session: entry.harness_session.clone().unwrap_or_else(|| {
+                if entry
+                    .profile
+                    .as_deref()
+                    .is_some_and(|word| word.contains(':'))
+                {
+                    PENDING.to_owned()
+                } else {
+                    String::new()
+                }
+            }),
             config_home: entry.config_home.record_value(),
             config_home_base: entry.config_home_base.record_value(),
             successor_of: None,
@@ -4006,13 +4049,27 @@ fn judge_spawned_labels(
         return Ok(Vec::new());
     };
     let parsed = Meta::parse(&String::from_utf8_lossy(&bytes));
-    let labeled: Vec<&meta::RosterEntry> = parsed
-        .roster()
-        .iter()
-        .filter(|entry| is_labeled_spawned(entry))
-        .collect();
+    meta::check_composed_roster(&bytes, &parsed).map_err(SeatOverrideRefusal::Failed)?;
+    let mut judged = Vec::new();
+    let mut labeled = Vec::new();
+    for entry in parsed.roster().iter().filter(|row| is_labeled_spawned(row)) {
+        if entry
+            .profile
+            .as_deref()
+            .is_some_and(|word| word.contains(':'))
+        {
+            // Bind the record now. Recheck authority before pane creation and exec.
+            judged.push(JudgedSpawned {
+                identity: Spawned::of(entry, entry.client.record_value()).identity(),
+                command: None,
+                moved_from: None,
+            });
+        } else {
+            labeled.push(entry);
+        }
+    }
     let Some(first) = labeled.first() else {
-        return Ok(Vec::new());
+        return Ok(judged);
     };
     let cfg = global_authority(&bytes).map_err(|why| {
         SeatOverrideRefusal::Failed(unavailable_authority_refusal(session, first, &why))
@@ -4025,7 +4082,7 @@ fn judge_spawned_labels(
         authority: Some(&cfg),
     };
     let moved = crate::run::pair_judge::recorded_seat_successors(dir, &bytes, session, home, held);
-    let mut judged = Vec::with_capacity(labeled.len());
+
     for entry in labeled {
         // The recorded seat keeps its own judgement first: every refusal it
         // owes stands whether or not a successor would move it.
@@ -4080,12 +4137,27 @@ fn spawned_judgement(
 ///
 /// The refusal line: a stale or missing judgement, or [`spawned_command`]'s.
 fn restored_command(
+    dir: &Path,
     cfg: &IdentityConfig,
     entry: &Spawned,
     judged: &[JudgedSpawned],
     session: &str,
     home: Option<&Path>,
 ) -> Result<Option<config::ResolvedCommand>, String> {
+    if entry.profile.contains(':') {
+        let bytes = meta::read_bytes(dir).map_err(|why| why.to_string())?;
+        meta::raw_composed_seat(&bytes, &entry.slot)?;
+        let proof = crate::run::composed::restore(&bytes, &entry.slot, home)
+            .and_then(|proof| {
+                proof.filter(|proof| proof.request.word() == entry.profile)
+                    .ok_or_else(|| "seat identity changed".to_owned())
+            })
+            .map_err(|why| format!(
+                "holding {} ({}): {why}. Stop, restore authority and resume, or retire the worker and spawn again.",
+                entry.name, entry.profile
+            ))?;
+        return Ok(Some(proof.request.interactive().clone()));
+    }
     let held = judged.iter().find(|held| held.identity.slot == entry.slot);
     match (&entry.client, held) {
         (None, None) => spawned_command(cfg, entry, home),
@@ -4137,6 +4209,15 @@ pub(crate) fn login_seats(
         let agent = &seat.name;
         if !config::is_agent_name(agent) {
             return None;
+        }
+        if meta::composed_held(&bytes, &seat.slot) {
+            let reason = if meta::raw_composed_seat(&bytes, &seat.slot).is_err() {
+                "incomplete composed record"
+            } else {
+                "composed worker held"
+            };
+            missing.push((format!("{name}/{agent}"), reason.into()));
+            continue;
         }
         let mut why = "start not proven".to_owned();
         if let Some(p) = panes.iter().find(|p| p.slot.as_ref() == Some(&seat.slot)) {

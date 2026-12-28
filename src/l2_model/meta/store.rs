@@ -117,6 +117,25 @@ pub(crate) fn reseated(text: &str, slot: &str, move_to: &SeatMove<'_>) -> String
     reseated_from(text, slot, move_to, false)
 }
 
+fn cleared_launch_rows(slot: &str) -> Vec<(String, Option<String>)> {
+    vec![
+        (format!("{LAUNCH_TIME_PREFIX}{slot}"), None),
+        (format!("{OBSERVED_MODEL_PREFIX}{slot}"), None),
+        (format!("{OBSERVED_MODEL_PIN_PREFIX}{slot}"), None),
+        (format!("{OBSERVED_EFFORT_PREFIX}{slot}"), None),
+        (format!("{OBSERVED_EFFORT_PIN_PREFIX}{slot}"), None),
+        (format!("{LAUNCHED_PREFIX}{slot}"), None),
+        (format!("{LAUNCHED_MODEL_PREFIX}{slot}"), None),
+        (format!("{LAUNCHED_EFFORT_PREFIX}{slot}"), None),
+        // The release belongs to the harness that LEFT; the successor's own
+        // start measures its own.
+        (format!("{VERSION_PREFIX}{slot}"), None),
+        (format!("{VERSION_START_PREFIX}{slot}"), None),
+        // So does the chat style its start was handed.
+        (format!("{CHAT_STYLE_PREFIX}{slot}"), None),
+    ]
+}
+
 /// [`reseated`], for a move whose origin is `requested`: the orchestrator's
 /// own queued reseat writes the launch-bound [`RESEAT_ORIGIN`] row beside its
 /// continuation, and every other move of `main` clears it.
@@ -135,26 +154,21 @@ pub(crate) fn reseated_from(
             format!("{ROSTER_BIN_PREFIX}{slot}"),
             Some(move_to.binary.to_owned()),
         ),
+        (format!("{}{slot}", super::HELD_PREFIX), None),
+        (
+            format!("{}{slot}", super::COMPOSE_PREFIX),
+            move_to
+                .profile
+                .contains(':')
+                .then(|| move_to.profile.to_owned()),
+        ),
         (format!("{CLIENT_PREFIX}{slot}"), None),
         (
             format!("launch_id.{slot}"),
             Some(move_to.launch_id.to_owned()),
         ),
-        (format!("{LAUNCH_TIME_PREFIX}{slot}"), None),
-        (format!("{OBSERVED_MODEL_PREFIX}{slot}"), None),
-        (format!("{OBSERVED_MODEL_PIN_PREFIX}{slot}"), None),
-        (format!("{OBSERVED_EFFORT_PREFIX}{slot}"), None),
-        (format!("{OBSERVED_EFFORT_PIN_PREFIX}{slot}"), None),
-        (format!("{LAUNCHED_PREFIX}{slot}"), None),
-        (format!("{LAUNCHED_MODEL_PREFIX}{slot}"), None),
-        (format!("{LAUNCHED_EFFORT_PREFIX}{slot}"), None),
-        // The release belongs to the harness that LEFT; the successor's own
-        // start measures its own.
-        (format!("{VERSION_PREFIX}{slot}"), None),
-        (format!("{VERSION_START_PREFIX}{slot}"), None),
-        // So does the chat style its start was handed.
-        (format!("{CHAT_STYLE_PREFIX}{slot}"), None),
     ];
+    rows.extend(cleared_launch_rows(slot));
     if slot == crate::watchdog::MAIN_SLOT {
         let continuation = moved_continuation(text, move_to, requested);
         let origin = continuation
@@ -416,6 +430,8 @@ fn seat_move_from(
         return None;
     }
     let next = reseated_from(current, slot, move_to, requested);
+    super::raw_composed_seat(current.as_bytes(), slot).ok()?;
+    super::raw_composed_seat(next.as_bytes(), slot).ok()?;
     (next != current).then_some(next)
 }
 

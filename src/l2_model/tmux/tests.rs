@@ -4141,3 +4141,25 @@ fn a_whole_client_listing_leaves_no_client_out_of_its_answer() {
     }
     assert_eq!(super::interpret_clients_whole(false, whole), None);
 }
+
+/// A composed word holds the byte that splits the fields, so the snapshot spells it with a mark:
+/// `@CLIENT@MODEL`. The same text without the mark is an ordinary pair. This column never carries
+/// a pair, so the snapshot stays unavailable.
+#[test]
+fn only_a_marked_word_is_a_composed_profile_in_the_snapshot() {
+    let read = |profile: &str| {
+        let raw = format!(
+            "v4;2000;60;lead:fable5:working:%1:cc:Opus 5:xhigh::1:0;\
+             helper:{profile}:idle:%2:dev:GPT Example:high:!::;peer:sol:dead::cx:::::"
+        );
+        super::parse_picker_agents(&raw, 2_000)
+    };
+    let mut expected = read("sol").expect("SETUP: a sound snapshot");
+    assert_eq!(read("dev@gpt-example"), None, "an ordinary pair");
+    "dev:gpt-example".clone_into(&mut expected[1].profile);
+    assert_eq!(
+        read("@dev@gpt-example"),
+        Some(expected),
+        "the exact word, and no other byte differs"
+    );
+}
