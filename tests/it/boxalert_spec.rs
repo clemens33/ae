@@ -752,18 +752,19 @@ fn a_draft_that_held_up_no_delivery_tells_nobody() {
     world.is_untouched(DRAFT);
 }
 
-/// Kills: a line of the owner that only waits, counted as a refused delivery.
+/// Kills: a line of the owner that only waits, counted as a refused delivery. The line comes after
+/// the watchdog saw the draft, so a watchdog that counts only new waits fails too.
 #[test]
 fn a_chat_line_that_waits_for_the_box_tells_nobody() {
     let world = World::new("box-chat");
     world.types(DRAFT);
     let chat = world.opens_a_chat();
+    let mut watch = Watch::start(&world, "box-chat");
     let line = ["send-keys", "-t", &chat, "-l", "please look at the build"];
     world.rig.tmux(&line);
     world.rig.tmux(&["send-keys", "-t", &chat, "Enter"]);
     let waits = || world.screen(&chat).contains(WAITS);
     world.until("SETUP: the line waits for the box", waits);
-    let mut watch = Watch::start(&world, "box-chat");
     watch.cycles(3);
     world.told_nobody();
     assert!(waits(), "SETUP: the line waited all the time");

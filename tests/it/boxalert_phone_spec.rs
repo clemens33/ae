@@ -236,6 +236,8 @@ fn a_message_that_is_given_up_says_why() {
         if attempts > 1 {
             // This refusal leaves the message queued, and the phone hears that.
             let _ = world.refuses((&mut inbox, &phone), (5, NOW), &cause);
+            let note = heard(&phone);
+            assert!(note.len() == 1 && note[0].contains("queued"), "{note:?}");
         }
         let before = heard(&phone).len();
         let cycle = world.refuses((&mut inbox, &phone), (5, NOW + 5), &cause);
