@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.124] - 2026-12-28
+Release proof: hp whole receipt of 38c8487857b245b6ccc444d6624d0cacdd74f885; repeated 3 times after one failure: macOS ae l3_services::telegram::bridge::bridgecpu_spec::one_pass_parses_no_journal_while_the_inbound_world_still_does
+- Add the acceptance tests of composed seats on a refusing scaffold
+- Resolve composed seats and prepare interactive and headless plans
+- Add the acceptance test of permission options in unattended presets
+- Preserve explicit unattended profile permissions and centralize seat capabilities in the tool adapter
+- Drop the superseded fleet check from the command word test
+- Add the acceptance tests of ae fleet
+- Clear three clippy errors in the fleet run tests
+- Run and resume foreground fleets of headless seats
+- Test a blocked work directory and a seat named twice in ae fleet
+- Require client stderr when fleet cannot clean the retry directory
+- Keep the path and client stderr when fleet cannot finish a job
+- Explain what a Codex fleet job can write with --yolo
+
 ## [v2026.12.123] - 2026-12-28
 Release proof: hp whole receipt of 5c526f4c6f21e0818647b3aa82692e82ecf01152
 - Add the acceptance tests of the feature switches
