@@ -220,7 +220,7 @@ ${sessions_dir}/spawn reviewer --using review-profile --role review --size S 'Re
 ```
 Both labels are optional. Omit a label you do not know so it stays unclassified.
 
-`--dir` starts the agent in that existing directory, such as its own git worktree, instead of the session's.
+`--dir` starts the agent in that existing directory, such as its own git worktree, instead of the session's.${worktree_advice}
 
 Always give spawned agents a descriptive role NAME — it is their identity, addressed as `send <name>` (e.g. `spawn reviewer --using <review-profile>`, `spawn pair-programmer --using <build-profile>`).
 
@@ -343,6 +343,15 @@ fn session_switches(meta_bytes: &[u8]) -> features::Switches {
     features::load(Path::new(&path)).unwrap_or_default()
 }
 
+/// Include the separator only when the manual and lead rules need the advice.
+fn worktree_advice(switches: &features::Switches) -> &'static str {
+    if switches.value(Feature::Worktree).0 {
+        "\nIn local sessions, add `--worktree <branch>` to `spawn` for workers who edit files. Omit it for reviewers and readers."
+    } else {
+        ""
+    }
+}
+
 /// Launches and the Settings preview share the same additions to the CORE.
 fn append_shared(text: &mut String, dir: &Path, switches: &features::Switches, orchestrator: bool) {
     if switches.value(Feature::Store).0 {
@@ -418,14 +427,15 @@ const RULE_REVIEW: &str = r"(11) Cross-provider review: when doctrine requires a
 
 /// The lead pair's rules in rule order, joined as the one block they were
 /// before the dispatcher took its own subset.
-fn leadership_rules(lean: bool) -> String {
-    let delegation = if lean {
+fn leadership_rules(switches: &features::Switches) -> String {
+    let delegation = if switches.value(Feature::Lean).0 {
         "(9) Choose the setup above. Follow the brief, verification and retirement contract in workspace.md. Read the diff yourself before you gate it."
     } else {
         RULE_DELEGATION
     };
+    let advice = worktree_advice(switches);
     format!(
-        "{RULE_MEMO}\n{RULE_BOUNDARY} {ORCHESTRATOR_DUTY}\n{delegation}\n\
+        "{RULE_MEMO}\n{RULE_BOUNDARY} {ORCHESTRATOR_DUTY}\n{delegation}{advice}\n\
          {RULE_STYLE}\n{RULE_REVIEW}"
     )
 }
@@ -659,8 +669,8 @@ fn manifest_without_quota() -> String {
 
 /// [`leadership_rules`] with its two quota sentences rewritten quota-free. See
 /// [`manifest_without_quota`] for why this table exists.
-fn rules_without_quota(lean: bool) -> String {
-    leadership_rules(lean)
+fn rules_without_quota(switches: &features::Switches) -> String {
+    leadership_rules(switches)
         .replace(". Profiles on one client share quota.", ".")
         .replace(
             "xAI counts when quota allows and should periodically break the Anthropic/OpenAI dyad.",
@@ -936,6 +946,7 @@ pub fn manifest_document(
             ("parent_block", parent_block(&meta_bytes).as_str()),
             ("agent_rows", agent_rows.as_str()),
             ("sessions_dir", dir_display.as_str()),
+            ("worktree_advice", worktree_advice(&switches)),
             ("available_aliases", profile_inventory(&entries).as_str()),
             ("approved_pairs", approved_pairs_block(&meta_bytes).as_str()),
         ],
@@ -1033,14 +1044,21 @@ fn quota_policy(text: &str, lean: bool) -> &str {
 /// What a lead-pair seat reads after the CORE: the state guidance, the
 /// leadership rules, the quota guidance when `aware`, and the lead or `peer`
 /// role with the chat turns. `meta_dir` and `session` fill the markers.
-fn leadership_block(meta_dir: &str, session: &str, aware: bool, peer: bool, lean: bool) -> String {
+fn leadership_block(
+    meta_dir: &str,
+    session: &str,
+    aware: bool,
+    peer: bool,
+    switches: &features::Switches,
+) -> String {
+    let lean = switches.value(Feature::Lean).0;
     // Unaware leadership keeps the same detail with the quota sentences
     // rewritten; CORE and the worker card never mention quota.
     let mut block = STATE_GUIDANCE.to_owned();
     let rules = if aware {
-        leadership_rules(lean)
+        leadership_rules(switches)
     } else {
-        rules_without_quota(lean)
+        rules_without_quota(switches)
     };
     block.push_str(&expand(
         &rules,
@@ -1197,7 +1215,8 @@ pub(crate) fn seat_texts(
     append_shared(&mut ctx, dir, &switches, orchestrator);
     if leadership {
         let aware = quota_aware_in(dir, config_files);
-        ctx.push_str(&leadership_block(&dir_display, session, aware, peer, lean));
+        let block = leadership_block(&dir_display, session, aware, peer, &switches);
+        ctx.push_str(&block);
     } else if orchestrator {
         let aware = quota_aware_in(dir, config_files);
         ctx.push_str(&dispatcher_block(&dir_display, session, aware, lean));
@@ -1411,7 +1430,7 @@ pub(crate) fn generic_rules_from(
         rule(
             Audience::LeadPair,
             Some(context_owner(&[], true, false)),
-            leadership_block(helpers, session, aware, peer, lean),
+            leadership_block(helpers, session, aware, peer, &switches),
         ),
     ];
     if orchestrator {
