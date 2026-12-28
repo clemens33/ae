@@ -3226,3 +3226,4 @@ fn an_automatic_move_keeps_the_codex_tier_and_routes_it_only_to_codex() {
         }
     }
 }
+include!("ownerreach_reseat.rs");
