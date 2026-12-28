@@ -713,7 +713,12 @@ fn web_app_and_chat_leave_an_existing_busy_human_draft_in_place() {
     let web = Web::live(&rig, &TestClock::new(), 0);
     let draft = web.draft(&web.route(&rig), BODY);
     web.submit(&draft).expect(202, "state", "queued");
-    await_queued(&web, &draft, "queued (0 ahead, waiting: draft)");
+    await_queued(
+        &web,
+        &draft,
+        "queued (0 ahead, waiting: draft) — its input box holds unsent text. Check the pane and \
+         send or clear that text.",
+    );
     assert!(matches!(super::lookup(&rig, &draft), super::Lookup::Absent));
     assert!(openings(&rig).is_empty());
     assert_no_input(&rig);

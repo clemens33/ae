@@ -8,6 +8,10 @@
 //!   unsent text over two consecutive cycles and a delivery to that seat was refused for that
 //!   reason in this time. The row names the session, the seat and since when, never the text.
 //!   Both seats of a lead pair count. A spawned worker does not.
+//! * A refusal counts too when it is at most one interval older than the first sight of the text.
+//! * "Unsent text" means what it means to the gate that refuses a delivery: a draft of several rows
+//!   is one, for each client, and the hint about its own queue that a client draws is none. An open
+//!   question of the client is none either, although the gate refuses for it with the same words.
 //! * It tells this once for each blockage, and again only after it saw the box free.
 //! * A line of `ae chat` that only waits is no refused delivery. The chat itself says why it waits.
 //! * While a client gave input on that pane within `VIEW_GRACE`, a person is typing: no alert.
@@ -23,12 +27,12 @@
 //! the owner something counts. A world starts without such a row, so a premature, a repeated or a
 //! reworded alert is seen.
 //!
-//! What stays open here: each test that wants an alert lets a refusal fall between two cycles that
-//! see the draft. No test can tell the start of a blockage from a later minute, because that needs
-//! a wait of a minute. A unit test of the product gives the times in and pins the start.
+//! What stays open here: no test can tell the start of a blockage from a later minute, because that
+//! needs a wait of a minute. A unit test of the product gives the times in and pins the start. A
+//! refusal before the last delivery that landed must not count, and no test here lands one.
 //!
-//! RED on `d96423d98`, which never tells the owner about a box: the ten tests that read an alert
-//! with `told_once`. GREEN there, as guards on the change: the five `..._tells_nobody` tests.
+//! RED on `d96423d98`, which never tells the owner about a box: the fifteen tests that read an
+//! alert with `told_once`. GREEN there, as guards on the change: the six `..._tells_nobody` tests.
 //! `ae chat` and Telegram (part A) are in `boxalert_chat_spec` and `boxalert_phone_spec`.
 
 #![allow(
@@ -66,6 +70,9 @@ const KID: &str = "kid";
 /// What a person left in the box. The first word stands nowhere else.
 const DRAFT: &str = "quokka half a thought";
 const SECOND: &str = "quokka another thought";
+/// The clients draw this one over three rows.
+const LONG: &str = "quokka a thought that goes on for longer than one row of the box can show, and that \
+                    nobody has sent, because the person who typed it went to lunch";
 const SECRET: &str = "quokka";
 
 /// The frozen words of the alert.
@@ -98,10 +105,40 @@ const BELOW: [&str; 2] = [
     r"  \xf0\x9f\xa7\xa0 fake-model\r\n  \xe2\x8f\xb5\xe2\x8f\xb5 bypass permissions on\r\n",
 ];
 
-/// While `<receipt>.blind` stands, its screen has no prompt row, so nobody can read the box.
-const BLIND: &str = r#"sub draw {
+/// While `<receipt>.screen` stands, it shows that text in the place of its box.
+const SCREEN: &str = r#"sub draw {
     my ($text) = @_;
-    if (-e "$out.blind") { print "\e[H\e[2Jfake output\r\nstill working\r\n"; return; }"#;
+    if (open(my $other, '<:raw', "$out.screen")) { local $/; print "\e[H\e[2J", <$other>; return; }"#;
+
+/// It breaks a draft of more than 60 columns into rows, as the real clients do.
+const WRAP: [&str; 2] = [
+    r"$text =~ s/[\r\n]/ /g;",
+    r"$text =~ s/[\r\n]/ /g;
+    $text =~ s/(.{1,60})(?: |\z)/$1\r\n  /g, $text =~ s/\r\n  \z// if length($text) > 60;",
+];
+
+/// The box of Codex: no rules, a bold sign of its own, and a blank row over the footer.
+const CODEX: [[&str; 2]; 3] = [
+    [
+        r"$border\r\n\e[1m\xe2\x9d\xaf\e[0m\xc2\xa0$text",
+        r"\r\n\e[1m\xe2\x80\xba\e[0m $text",
+    ],
+    [r"$text\r\n$border\r\n", r"$text\r\n\r\n"],
+    [
+        r"  \xf0\x9f\xa7\xa0 fake-model\r\n  \xe2\x8f\xb5\xe2\x8f\xb5 bypass permissions on\r\n",
+        r"  gpt-5.6-sol high \xc2\xb7 ~/x\r\n",
+    ],
+];
+
+/// A screen without any box, so nobody can read it.
+const BLIND: &str = "fake output\r\nstill working\r\n";
+
+/// A question of Claude Code over a long command, as a live pane showed it on 28 December 2026. The
+/// gate refused a message at that pane with "composer occupied", because it takes the rows from the
+/// selected answer down for the content of a box.
+const DIALOG: &str = " │ --the-end-of-a-long-command\r\n\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   \
+                      2. No\r\n ↑ 35 more lines\r\n tab to amend · ctrl+x r to report unwanted prompt \
+                      · esc to cancel\r\n";
 
 fn now() -> i64 {
     Timestamp::now().epoch()
@@ -137,7 +174,8 @@ impl World {
         let agent = rig.scratch.join("claude");
         let fake = fs::read_to_string(&agent).expect("SETUP: the fake client");
         let fake = edit_once(&fake, "    $buf .= $ch;\n", KEYS);
-        let fake = edit_once(&fake, "sub draw {\n    my ($text) = @_;", BLIND);
+        let fake = edit_once(&fake, "sub draw {\n    my ($text) = @_;", SCREEN);
+        let fake = edit_once(&fake, WRAP[0], WRAP[1]);
         let fake = edit_once(&fake, ABOVE[0], ABOVE[1]);
         let fake = edit_once(&fake, BELOW[0], BELOW[1]);
         fs::write(&agent, fake).expect("SETUP: the fake client with a key log");
@@ -163,6 +201,26 @@ impl World {
             receipt: self.rig.receipt(A, COLEAD),
             typed: RefCell::default(),
         }
+    }
+
+    /// The box of the lead in a session whose lead runs Codex.
+    fn of_codex(tag: &str) -> Self {
+        let world = Self::new(tag);
+        let [claude, codex] = ["claude", "codex"].map(|name| world.rig.scratch.join(name));
+        let mut fake = fs::read_to_string(claude).expect("SETUP: the fake client");
+        for [from, to] in CODEX {
+            fake = edit_once(&fake, from, to);
+        }
+        fs::write(&codex, fake).expect("SETUP: the fake Codex");
+        world.edit_meta(|meta| meta.replace("agent_bin.main=claude", "agent_bin.main=codex"));
+        let run = format!("exec perl {} {}", codex.display(), world.receipt.display());
+        world
+            .rig
+            .tmux(&["respawn-pane", "-k", "-t", &world.pane, &run]);
+        world.until("SETUP: the box of Codex", || {
+            world.screen(&world.pane).contains('›')
+        });
+        world
     }
 
     /// The box of a spawned worker: the second seat of the session becomes one.
@@ -207,12 +265,21 @@ impl World {
         self.rig.tmux(&["capture-pane", "-p", "-t", pane])
     }
 
-    /// The text in the box, or `None` while the screen shows no box.
-    fn shown(&self) -> Option<String> {
+    /// The rows of the box, or none while the screen shows no box.
+    fn rows(&self) -> Vec<String> {
+        let signs = ['❯', '›'];
         self.screen(&self.pane)
             .lines()
-            .find_map(|row| row.strip_prefix('❯'))
-            .map(|text| text.trim().to_owned())
+            .skip_while(|row| !row.starts_with(signs))
+            .take_while(|row| !row.starts_with('─') && !row.is_empty())
+            .map(|row| row.trim_start_matches(signs).trim().to_owned())
+            .collect()
+    }
+
+    /// The text in the box, or `None` while the screen shows no box.
+    fn shown(&self) -> Option<String> {
+        let rows = self.rows();
+        (!rows.is_empty()).then(|| rows.join(" "))
     }
 
     /// A person presses `keys`, which reach the box as `bytes`.
@@ -223,11 +290,16 @@ impl World {
         self.typed.borrow_mut().push_str(bytes);
     }
 
-    fn types(&self, text: &str) {
+    /// A person leaves `text` in the box, over as many rows as it needs.
+    fn leaves(&self, text: &str) {
         self.presses(&["-l", text], text);
         self.until("SETUP: the draft is in the box", || {
             self.shown().as_deref() == Some(text)
         });
+    }
+
+    fn types(&self, text: &str) {
+        self.leaves(text);
         let screen = self.screen(&self.pane);
         assert!(
             has_human_draft(&screen, ToolKind::Claude),
@@ -242,15 +314,23 @@ impl World {
         });
     }
 
-    /// From now on the screen shows no box. What the box holds stays.
-    fn hides(&self) {
-        fs::write(self.receipt.with_extension("blind"), "").expect("SETUP: hide the box");
+    /// From now on the pane shows `other`, which has the words `sign`. What the box holds stays.
+    fn hides_behind(&self, other: &str, sign: &str) {
+        fs::write(self.receipt.with_extension("screen"), other).expect("SETUP: hide the box");
         self.presses(&["C-l"], "\u{c}");
-        self.until("SETUP: no box on the screen", || self.shown().is_none());
+        self.until("SETUP: the other screen", || {
+            self.screen(&self.pane).contains(sign)
+        });
+    }
+
+    /// From now on nobody can read the box.
+    fn hides(&self) {
+        self.hides_behind(BLIND, "still working");
+        assert_eq!(self.shown(), None, "SETUP: no box on the screen");
     }
 
     fn shows(&self, text: &str) {
-        fs::remove_file(self.receipt.with_extension("blind")).expect("SETUP: show the box");
+        fs::remove_file(self.receipt.with_extension("screen")).expect("SETUP: show the box");
         self.presses(&["C-l"], "\u{c}");
         self.until("SETUP: the box is back", || {
             self.shown().as_deref() == Some(text)
@@ -393,6 +473,11 @@ struct Watch<'a> {
 impl<'a> Watch<'a> {
     /// Start it and let it finish its first cycle.
     fn start(world: &'a World, channel: &str) -> Self {
+        Self::every(world, channel, "1")
+    }
+
+    /// The same with an interval of `seconds`. The test still gives the signal for each cycle.
+    fn every(world: &'a World, channel: &str, seconds: &str) -> Self {
         let log = |name: &str| {
             fs::OpenOptions::new()
                 .create(true)
@@ -405,7 +490,7 @@ impl<'a> Watch<'a> {
             .command(None)
             .arg(ae::cli::WATCHDOG_RUN)
             .arg(world.rig.dir(SESSION))
-            .args(["--interval", "1", "--step-channel", channel])
+            .args(["--interval", seconds, "--step-channel", channel])
             .args(["--stale-secs", "999999", "--idle-nudge-secs", "0"])
             .args(["--tg-supervise-secs", "0"])
             .env("AE_SEND_DEFER_SEC", "1")
@@ -535,6 +620,67 @@ fn a_draft_that_holds_up_a_delivery_is_told_once_by_the_second_cycle() {
     world.refuses_a_message(OCCUPIED);
     watch.cycles(3);
     assert_eq!(world.told(), [alert], "one alert for one blockage");
+    watch.stop();
+    world.is_untouched(DRAFT);
+}
+
+/// A draft of several rows holds up a delivery, and the owner is told.
+#[track_caller]
+fn several_rows_are_told(world: &World, channel: &str) {
+    let from = now();
+    world.leaves(LONG);
+    assert_eq!(world.rows().len(), 3, "SETUP: a draft of three rows");
+    let mut watch = Watch::start(world, channel);
+    world.refuses_a_message(OCCUPIED);
+    watch.cycles(1);
+    let alert = world.told_once(from);
+    watch.cycles(2);
+    assert_eq!(world.told(), [alert], "one alert for one blockage");
+    watch.stop();
+    world.is_untouched(LONG);
+}
+
+/// Kills: a check that can read a draft of one row only.
+#[test]
+fn a_draft_of_several_rows_is_told_too() {
+    several_rows_are_told(&World::new("box-rows"), "box-rows");
+}
+
+/// Kills: a check that knows the box of one client only.
+#[test]
+fn a_draft_in_the_box_of_codex_is_told_too() {
+    several_rows_are_told(&World::of_codex("box-codex"), "box-codex");
+}
+
+/// Kills: a check that forgets the one refusal that came before its first look at the box.
+#[test]
+fn a_delivery_refused_just_before_the_first_look_is_told_too() {
+    let world = World::new("box-before");
+    let from = now();
+    world.types(DRAFT);
+    world.refuses_a_message(OCCUPIED);
+    // An interval of ten minutes, so the refusal is younger than that on the slowest machine.
+    let mut watch = Watch::every(&world, "box-before", "600");
+    world.told_nobody();
+    watch.cycles(1);
+    let alert = world.told_once(from);
+    watch.cycles(2);
+    assert_eq!(world.told(), [alert], "one alert for one blockage");
+    watch.stop();
+    world.is_untouched(DRAFT);
+}
+
+/// Kills: a refusal that counts for ever. This one is older than one interval of a second.
+#[test]
+fn a_delivery_refused_long_before_the_first_look_tells_nobody() {
+    let world = World::new("box-old");
+    world.types(DRAFT);
+    world.refuses_a_message(OCCUPIED);
+    let refused = now();
+    world.until("SETUP: the refusal is old", || now() > refused + 3);
+    let mut watch = Watch::start(&world, "box-old");
+    watch.cycles(3);
+    world.told_nobody();
     watch.stop();
     world.is_untouched(DRAFT);
 }
@@ -738,6 +884,53 @@ fn a_draft_that_one_cycle_saw_tells_nobody() {
     world.told_nobody();
     watch.stop();
     world.is_untouched("");
+}
+
+/// The box held no draft until now, whatever the screen showed. So the next cycle is the first that
+/// sees one, and only the one after it tells the owner.
+#[track_caller]
+fn a_draft_starts_now(world: &World, mut watch: Watch<'_>, from: i64) {
+    world.shows("");
+    world.types(DRAFT);
+    world.refuses_a_message(OCCUPIED);
+    watch.cycles(1);
+    world.told_nobody();
+    world.refuses_a_message(OCCUPIED);
+    watch.cycles(1);
+    world.told_once(from);
+    watch.stop();
+    world.is_untouched(DRAFT);
+}
+
+/// Kills: an open question of the client that counts as unsent text, or as the first sight of it.
+#[test]
+fn an_open_dialog_is_no_unsent_text() {
+    let world = World::new("box-dialog");
+    let from = now();
+    world.hides_behind(DIALOG, "esc to cancel");
+    let mut watch = Watch::start(&world, "box-dialog");
+    // The gate may name another reason than an occupied box here.
+    world.refuses_a_message("");
+    watch.cycles(3);
+    world.told_nobody();
+    a_draft_starts_now(&world, watch, from);
+}
+
+/// Kills: the hint that Claude Code draws in an empty box while a message waits in its own queue,
+/// when that hint counts as the first sight of a draft. Only its look tells it from typed text.
+#[test]
+fn the_queue_hint_of_the_client_is_no_unsent_text() {
+    let world = World::new("box-hint");
+    let from = now();
+    let rule = "─".repeat(400);
+    let hint = format!(
+        "fake transcript\r\n{rule}\r\n❯\u{a0}\u{1b}[7mP\u{1b}[0;2mress up to edit queued messages\
+         \u{1b}[0m\r\n{rule}\r\n  🧠 fake-model\r\n  ⏵⏵ bypass permissions on\r\n"
+    );
+    world.hides_behind(&hint, "Press up to edit queued messages");
+    let watch = Watch::start(&world, "box-hint");
+    world.told_nobody();
+    a_draft_starts_now(&world, watch, from);
 }
 
 /// Kills: an alert for every draft that a person leaves for a while.
