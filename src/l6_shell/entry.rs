@@ -1354,7 +1354,7 @@ mod tests {
                 "--config",
                 "/h/config",
                 "--home",
-                "/h",
+                "/",
                 "--server-kind",
                 "name",
                 "--server",

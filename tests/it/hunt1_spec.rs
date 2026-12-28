@@ -635,3 +635,52 @@ fn telegram_status_asks_the_typed_server_and_refuses_half_a_pair() {
         assert!(stderr.contains("--server"), "{half:?}: {stdout}{stderr}");
     }
 }
+
+// ---- 5. The home that `~` in `token_file` means -----------------------------------------
+
+#[test]
+fn a_tilde_in_token_file_is_the_home_of_the_user_and_nothing_else_moves() {
+    let mut scratch = OwnedScratch::root("hunt1", "tilde");
+    assert!(tmux_present(&scratch), "the tilde cell needs a real tmux");
+    let socket = scratch.join("s.sock");
+    scratch.add_tmux_server(socket.clone());
+    sleeper(&socket, &scratch, "ae-telegram");
+    // The layout of a user: the state root is `.ae` in the home.
+    let root = scratch.join(".ae");
+    let block = format!("{ENABLED}token_file = \"~/bot.token\"\nchat_id = 4242\n");
+    put(&root.join("config"), &block);
+    let told = |verb: &str| {
+        answer(
+            ae().env("HOME", &scratch)
+                .env("AE_HOME", &root)
+                .env("AE_TMUX_SERVER", &socket)
+                .env_remove("TMUX")
+                .env_remove("TMUX_PANE")
+                .args(["telegram", verb]),
+        )
+    };
+
+    // No token exists yet, so no build can start a bridge here. The refusal names the file.
+    let token = scratch.join("bot.token");
+    let (code, stdout, stderr) = told("start");
+    let said = format!("start: {code:?}\n{stdout}{stderr}");
+    assert!(stderr.contains(&token.display().to_string()), "{said}");
+    assert_eq!(code, Some(1), "{said}");
+
+    put_token(&token);
+    let (code, stdout, stderr) = told("status");
+    let said = format!("status: {code:?}\n{stdout}{stderr}");
+    let row = stdout.lines().find(|line| line.starts_with("  token:"));
+    assert!(row.is_some_and(|line| line.contains("OK")), "{said}");
+
+    // The state directory and the server stay the ones of the state root.
+    let state = root.join("telegram");
+    let kept = format!("(state in {})", state.display());
+    assert!(stdout.contains(&kept), "{said}");
+    assert!(stdout.contains("daemon running"), "{said}");
+    let (code, stdout, stderr) = told("stop");
+    let said = format!("stop: {code:?}\n{stdout}{stderr}");
+    assert_eq!(code, Some(0), "{said}");
+    assert!(stdout.contains("ae telegram: stopped"), "{said}");
+    assert!(state.join("control.lock").exists(), "{said}");
+}
