@@ -2335,6 +2335,7 @@ pub fn outcome_line(outcome: &Outcome, seat: &str) -> String {
         Outcome::Sent(_, None) => "sent".to_owned(),
         Outcome::Sent(_, Some(kept)) => format!("sent; {kept}"),
         Outcome::Uncertain(_) => format!("uncertain: {check}"),
+        Outcome::Held(_) => crate::deliver::HELD_PASTE.to_owned(),
         Outcome::Steered(_) => {
             format!("held, not resent: it may have landed in {seat}'s running turn; {check}")
         }

@@ -961,7 +961,9 @@ pub(crate) fn unreachable_word(event: &Event) -> bool {
 /// Whether `event` is a pasted turn whose submit was confirmed: the delivery
 /// that ends an unreachable failure.
 pub(crate) fn landed(event: &Event) -> bool {
-    pasted_turn(event) && !crate::tracked::summary_is_unconfirmed(event.summary.as_deref())
+    pasted_turn(event)
+        && event.unverifiable.as_deref() != Some(crate::tracked::PASTE_HELD)
+        && !crate::tracked::summary_is_unconfirmed(event.summary.as_deref())
 }
 
 /// Whether `event` is the record of a turn pasted into its target, whatever it

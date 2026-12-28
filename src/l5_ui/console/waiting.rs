@@ -232,6 +232,8 @@ enum Doubt {
     Unknown,
     /// A busy steer may have pasted it into a running turn: never resent.
     Steered,
+    /// Pasted but stopped before Enter. Never retry this paste.
+    Held,
 }
 
 impl Doubt {
@@ -239,6 +241,7 @@ impl Doubt {
         match self {
             Self::Uncertain => "uncertain",
             Self::Unknown => "unknown",
+            Self::Held => crate::tracked::PASTE_HELD,
             Self::Steered => "steered",
         }
     }
@@ -723,6 +726,7 @@ impl Waiting {
                             head.ready_at = now.checked_add(backoff(head.attempts));
                             State::Queued
                         }
+                        Settled::Held => State::Paused(Doubt::Held),
                         Settled::Uncertain => State::Paused(Doubt::Uncertain),
                         Settled::Steered => State::Paused(Doubt::Steered),
                         _ => State::Paused(Doubt::Unknown),
@@ -830,6 +834,7 @@ impl Waiting {
             return Err(format!("no waiting message {id}"));
         };
         match item.state {
+            State::Paused(Doubt::Held) => Err(crate::deliver::HELD_PASTE.to_owned()),
             State::Paused(Doubt::Uncertain) => Err(format!(
                 "an ask row for {id} exists; if it did not arrive, send it again as a new message"
             )),
@@ -1110,6 +1115,14 @@ impl Waiting {
 }
 
 fn paused(item: &Item, doubt: Doubt) -> String {
+    if doubt == Doubt::Held {
+        return format!(
+            "{} Check {}. /close {}",
+            crate::deliver::HELD_PASTE,
+            item.seat,
+            item.id
+        );
+    }
     if doubt == Doubt::Steered {
         return format!(
             "paused: the message may have landed in {}'s running turn (steered), so it is not resent — check {}; /close {}",
@@ -1213,6 +1226,8 @@ pub(crate) enum Row {
     Unconfirmed,
     /// A busy steer of the id stands: its paste may have landed.
     Steered,
+    /// Pasted but stopped before Enter. Never retry this paste.
+    Held,
 }
 
 impl Row {
@@ -1220,6 +1235,7 @@ impl Row {
         match outcome {
             Outcome::Sent(..) => Self::Verified,
             Outcome::Uncertain(_) => Self::Unconfirmed,
+            Outcome::Held(_) => Self::Held,
             Outcome::Steered(_) => Self::Steered,
             Outcome::NotDelivered(_) | Outcome::Unknown(..) => Self::Absent,
         }
@@ -1251,6 +1267,8 @@ pub(crate) enum Settled {
     /// A busy steer may have pasted the words into a running turn: they
     /// are never sent again.
     Steered,
+    /// Pasted but stopped before Enter. Never retry this paste.
+    Held,
 }
 
 /// Decide an attempt. First match wins: an ask row; a proven change of the
@@ -1267,6 +1285,7 @@ pub(crate) fn settle(attempt: &Attempt<'_>, seat: &str) -> Settled {
         Row::Verified => return Settled::Sent,
         _ if steered => return Settled::Steered,
         Row::Unconfirmed => return Settled::Uncertain,
+        Row::Held => return Settled::Held,
         Row::Steered => return Settled::Steered,
         Row::Absent => {}
     }

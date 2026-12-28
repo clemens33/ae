@@ -822,6 +822,7 @@ fn pre_paste_reason(failure: &deliver::Failure) -> Option<&'static str> {
         | deliver::Failure::Abandoned { .. }
         | deliver::Failure::Paste { .. }
         | deliver::Failure::Unstaged { .. }
+        | deliver::Failure::Held { .. }
         | deliver::Failure::Unproved { .. }
         | deliver::Failure::Unconfirmed { .. }
         | deliver::Failure::Gone { .. }
@@ -914,6 +915,13 @@ fn record_send_delivery(
             deliver::DeliveryVerification::Verified,
             true,
         ),
+        Err(deliver::Failure::Held { body_file }) => {
+            let named = EventFields {
+                body_file: &body_file,
+                ..*event
+            };
+            return tracked::record_held(dir, &named, cross_session, None, &[], err);
+        }
         Err(deliver::Failure::Abandoned { held }) => {
             // The one pre-paste refusal with a deferral behind it: it records
             // the diagnostic, naming which half held.
@@ -940,26 +948,9 @@ fn record_send_delivery(
         summary.insert_str(0, tracked::UNPROVED_SUMMARY_PREFIX);
     }
     let fields = EventFields {
-        ts: event.ts,
-        actor: event.actor,
-        action: event.action,
-        target: event.target,
-        reference: event.reference,
-        actor_slot: event.actor_slot,
-        actor_session: event.actor_session,
-        target_slot: event.target_slot,
-        target_session: event.target_session,
-        actor_session_id: "",
-        target_session_id: "",
-        target_server: "",
-        target_pane: "",
-        target_session_uuid: "",
-        caller_server: "",
-        caller_pane: "",
-        caller_session_uuid: "",
-        identity_gap: "",
         summary: &summary,
         body_file: &body_file,
+        ..*event
     };
     let line = if let Some(key) = carried_overview(env, &fields) {
         tracked::overview_event_line(

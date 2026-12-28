@@ -72,6 +72,8 @@ pub enum Outcome {
     /// A busy steer may have pasted it into a running turn, and nothing
     /// proves where it landed: it is never sent again.
     Steered(String),
+    /// Pasted into this request, stopped before the first Enter.
+    Held(String),
 }
 
 /// The console's own record of ask `id` as an outcome; `said` is what the
@@ -88,6 +90,9 @@ pub fn read_back(events: &[Event], id: &str, said: &str) -> Outcome {
     match own {
         None => Outcome::Unknown(id, said.trim_end().to_owned()),
         Some(event) if event.action == tracked::ABANDONED_ACTION => Outcome::NotDelivered(id),
+        Some(event) if event.unverifiable.as_deref() == Some(tracked::PASTE_HELD) => {
+            Outcome::Held(id)
+        }
         Some(event) if uncertain(event) => Outcome::Uncertain(id),
         Some(_) => Outcome::Sent(id, None),
     }

@@ -3494,6 +3494,7 @@ impl Receipt {
             },
             Err(
                 Failure::Unconfirmed { notice: false, .. }
+                | Failure::Held { .. }
                 | Failure::Unproved { .. }
                 | Failure::Paste { .. }
                 | Failure::Unstaged { .. }
@@ -4900,6 +4901,13 @@ fn record_tracked_delivery_with_launches(
             crate::deliver::DeliveryVerification::Verified,
             true,
         ),
+        Err(crate::deliver::Failure::Held { body_file }) => {
+            let named = EventFields {
+                body_file: &body_file,
+                ..*fields
+            };
+            return record_held(dir, &named, cross_session, launches, extra, err);
+        }
         Err(crate::deliver::Failure::Abandoned { held }) => {
             // The one pre-paste refusal with a deferral behind it: it records
             // the diagnostic, naming which half held.
@@ -4959,6 +4967,43 @@ fn record_tracked_delivery_with_launches(
         )?;
     }
     Ok(0)
+}
+
+/// A typed journal marker. A sender can put the same words in a summary.
+pub(crate) const PASTE_HELD: &str = "paste-held";
+
+/// A held question is still open. A held answer cannot close it, and
+/// a held notice cannot earn the success action that drives recovery.
+pub(crate) fn record_held(
+    dir: &Path,
+    fields: &EventFields<'_>,
+    cross: Option<CrossSession<'_>>,
+    launches: Option<(&str, &str)>,
+    extra: &[(&'static str, &str)],
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let action = fields.action;
+    let req_id = fields.reference;
+    let summary = format!("[paste-held] {action} {}", fields.summary);
+    let held = EventFields {
+        action: if matches!(action, "ask" | "review") {
+            action
+        } else {
+            "delivery-held"
+        },
+        summary: &summary,
+        ..*fields
+    };
+    let line = render_event_line(&held, cross.is_some(), Some(PASTE_HELD), launches, extra);
+    if let Err(why) = append_delivery_event(dir, &line, cross) {
+        writeln!(
+            err,
+            "ae: could not record the held {action} {req_id}: {why}"
+        )?;
+    } else if !req_id.is_empty() {
+        writeln!(err, "ae: {action} {req_id} recorded with its paste held.")?;
+    }
+    Ok(EXIT_FAILED)
 }
 
 /// The diagnostic action an abandoned delivery records. The deferral names

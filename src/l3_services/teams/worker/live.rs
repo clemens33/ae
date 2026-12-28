@@ -276,6 +276,7 @@ const fn input_possible(failure: &deliver::Failure) -> bool {
     matches!(
         failure,
         deliver::Failure::Unconfirmed { notice: false, .. }
+            | deliver::Failure::Held { .. }
             | deliver::Failure::Unproved { .. }
             | deliver::Failure::Paste { .. }
             | deliver::Failure::Unstaged { .. }

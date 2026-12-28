@@ -1,4 +1,5 @@
-//! The proof before an Enter: the composer shows exactly the pasted payload.
+//! Evidence before Enter. Ordinary sends check the visible part of a fresh
+//! paste. Automatic recovery below needs the entire payload.
 //!
 //! The watchdog's overview and its reseat continuation are pasted without a
 //! person asking for them at that moment, so a person may be typing in the same
@@ -15,6 +16,143 @@ use crate::event_text::{terminal_cell_width, terminal_cells};
 use crate::tool::{InputModel, PasteChip};
 
 use super::region;
+
+/// Evidence scoped to one ordinary paste into a box just observed empty.
+/// A clipped draft can authorize this key, never a later recovery.
+pub(super) struct Draft<'a> {
+    model: InputModel,
+    chip: PasteChip,
+    payload: &'a str,
+    shown: Option<Shown>,
+    turns: usize,
+}
+
+impl<'a> Draft<'a> {
+    pub(super) fn new(model: InputModel, chip: PasteChip, payload: &'a str) -> Self {
+        Self {
+            model,
+            chip,
+            payload,
+            shown: None,
+            turns: 0,
+        }
+    }
+
+    fn read(&self, frame: &str) -> Option<Shown> {
+        if super::history_search(frame, self.model) {
+            return None;
+        }
+        let (rows, clipped) = region::visible_rows(frame, self.model)?;
+        if let [row] = rows.as_slice() {
+            // Muse draws the same scalar count as Codex. The stricter
+            // watchdog proof still requires the adapter's measured form.
+            let chip = match self.chip {
+                PasteChip::None => PasteChip::Scalars,
+                chip => chip,
+            };
+            let token = row.trim();
+            if chip.stands_for(token, self.payload) {
+                return Some(Shown::Chip(token.to_owned()));
+            }
+        }
+        let text = self.payload.replace(['\r', '\n'], " ");
+        let first = rows.first()?.as_str();
+        let fits = |part: &str| {
+            let Some(mut left) = part.strip_prefix(first) else {
+                return false;
+            };
+            for row in rows.iter().skip(1) {
+                // A wrap may split a word or consume the blanks at the
+                // break. Never discard a blank inside a drawn row.
+                let Some(rest) = left
+                    .strip_prefix(row.as_str())
+                    .or_else(|| left.trim_start_matches(' ').strip_prefix(row.as_str()))
+                else {
+                    return false;
+                };
+                left = rest;
+            }
+            clipped || self.model == InputModel::StyleDelimited || left.trim().is_empty()
+        };
+        let fits_box = if clipped {
+            text.match_indices(first).any(|(at, _)| fits(&text[at..]))
+        } else {
+            fits(&text)
+        };
+        fits_box.then_some(Shown::Text)
+    }
+
+    /// Count only complete echoes led by a turn ornament above the live box.
+    /// An equal message already in the transcript cannot prove this Enter.
+    fn echoes(&self, frame: &str) -> usize {
+        let Some(end) = region::live_prompt_line(frame, self.model) else {
+            return 0;
+        };
+        let rows = super::printed_rows(frame);
+        let mut lines = rows.lines().take(end);
+        let mut count = 0;
+        while let Some(line) = lines.next() {
+            let Some(head) = line.trim_start().strip_prefix(['❯', '›']) else {
+                continue;
+            };
+            let mut turn = self.payload.lines();
+            if turn.next() == Some(head.trim())
+                && turn.all(|row| {
+                    lines.next().is_some_and(|next| {
+                        next.strip_prefix("  ")
+                            .is_some_and(|text| text.trim_end() == row.trim_end())
+                    })
+                })
+            {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    pub(super) fn submitted(&self, frame: Option<&str>) -> bool {
+        frame.is_some_and(|frame| self.echoes(frame) > self.turns)
+    }
+
+    pub(super) fn matches(&self, frame: Option<&str>) -> bool {
+        self.shown.is_some() && self.shown == frame.and_then(|frame| self.read(frame))
+    }
+
+    /// Reuse the prompt read on the fast path. Two identical incomplete
+    /// frames are still a redraw until the existing proof deadline.
+    pub(super) fn wait<'b>(
+        &mut self,
+        server: &super::ServerId,
+        pane: &str,
+        first: Option<&'b str>,
+        gate: super::VoiceGate,
+    ) -> Option<std::borrow::Cow<'b, str>> {
+        use std::borrow::Cow;
+        let start = std::time::Instant::now();
+        let capture = || super::transport::capture_screen(server, pane, super::Styling::Escapes);
+        let mut frame = match first {
+            Some(frame) => Cow::Borrowed(frame),
+            None if gate.enter_hold(None).is_some() => return None,
+            None => Cow::Owned(capture()?),
+        };
+        loop {
+            if gate.enter_hold(Some(&frame)).is_some() {
+                return Some(frame);
+            }
+            if let Some(shown) = self.read(&frame) {
+                self.shown = Some(shown);
+                self.turns = self.echoes(&frame);
+                return Some(frame);
+            }
+            let left = super::NOTICE_FLOOR.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return Some(frame);
+            }
+            std::thread::sleep(super::NOTICE_POLL.min(left));
+            frame = Cow::Owned(capture()?);
+        }
+    }
+}
 
 /// What a capture proved the composer shows.
 #[derive(Debug, Clone, PartialEq, Eq)]

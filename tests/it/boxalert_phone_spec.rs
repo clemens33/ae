@@ -291,3 +291,42 @@ fn a_message_held_for_another_reason_does_not_blame_the_box() {
         );
     }
 }
+
+#[test]
+fn the_phone_names_a_paste_held_before_enter_and_advances() {
+    let world = World::new("held-before-enter");
+    let mut inbox = world.inbox(20);
+    let phone = Phone::default();
+    tracked::clear_test_hooks();
+    let seen = IdentityTriple {
+        server: "/tmp/ae".to_owned(),
+        pane: "%9".to_owned(),
+        session_uuid: UUID.to_owned(),
+    };
+    tracked::queue_observe(Ok(seen.clone()));
+    tracked::queue_observe(Ok(seen));
+    tracked::fixture_address("main", SEAT);
+    let resolved = Resolved {
+        pane: "%9".to_owned(),
+        agent: SEAT.to_owned(),
+        slot: "main".to_owned(),
+        session: SESSION.to_owned(),
+    };
+    tracked::set_test_resolve(resolved, crate::inventory::ServerId::Ambient);
+    tracked::set_test_delivery(Err(Failure::Held {
+        body_file: "recovery-body".to_owned(),
+    }));
+    let _ = world.poll(&mut inbox, &phone, (5, NOW), &world.submit);
+    tracked::clear_test_hooks();
+    let said = heard(&phone);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(names_the_seat(&said[0]), "{said:?}");
+    assert!(
+        said[0].contains("Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying."),
+        "{said:?}"
+    );
+    assert!(
+        world.offset() > 5,
+        "a held paste must never be attempted again"
+    );
+}

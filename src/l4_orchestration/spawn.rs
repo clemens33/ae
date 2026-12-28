@@ -2158,14 +2158,13 @@ fn deliver_brief(
             }
             deliver::Failure::Gone {
                 stage, liveness, ..
-            } => {
-                return Ok(Some(gone_refusal(*liveness, *stage, &body_file)));
-            }
+            } => return Ok(Some(gone_refusal(*liveness, *stage, &body_file))),
             // Even a failed notice proof follows the paste. A failed paste
             // command cannot prove that the pane received nothing either.
             deliver::Failure::Unconfirmed { .. }
             | deliver::Failure::Paste { .. }
             | deliver::Failure::Unstaged { .. }
+            | deliver::Failure::Held { .. }
             | deliver::Failure::Unproved { .. }
             | deliver::Failure::Steered { .. } => (
                 format!("brief delivery UNCONFIRMED ({body_file}). {CHECK_BRIEF}"),

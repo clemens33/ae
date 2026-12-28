@@ -216,27 +216,30 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
 
 1. **Dead-pane refusal.** If the target agent has exited and its pane fell back to a shell, `send` refuses — a stray Enter would run the message as a shell command. Nothing is pasted:
    `ae: send to <target> REFUSED — target pane is a shell, not a running agent …`
-2. **Busy / human-input defer.** For a modelled TUI (claude, codex) `send` waits while the input box is non-empty, mid-generation, or unreadable — fail-closed, so it never clips a half-typed human question or pastes into a busy prompt. It waits up to `AE_SEND_DEFER_SEC` (default 30 s), re-reading the pane after 0.4 s, 0.8 s, 1.6 s, 3.2 s and then every 4 s — 11 reads in the default wait, about 70 tmux calls in all for a refused send to an unreadable composer, against about 330 at a fixed 0.4 s. A composer read occupied adds one settle wait for a staged chip (below), which captures the pane after 0.3 s, 0.6 s, 1.2 s, 2.4 s and then every 4 s for the rest of the wait while the pane keeps changing — 12 captures in the default wait, against 101 at a fixed 0.3 s; a pane that settles late is seen up to two gaps (at most 8 s) after it settled, when two captures remain in the wait; a settle inside the last gap is missed and the send abandons as before. If the input never clears it abandons rather than clobbering:
+2. **Busy / human-input defer.** For a modelled TUI (claude, codex) `send` waits while the input box is non-empty, mid-generation, or unreadable — fail-closed, so it never clips a half-typed human question or pastes into a busy prompt. It waits up to `AE_SEND_DEFER_SEC` (default 30 s), re-reading the pane after 0.4 s, 0.8 s, 1.6 s, 3.2 s and then every 4 s — 11 reads in the default wait, about 70 tmux calls in all for a refused send to an unreadable composer, against about 330 at a fixed 0.4 s. If the input never clears it abandons rather than clobbering:
    `ae: send to <target> ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); …` — the parenthesis names each half that held and what ae saw, never the text
-   When the box holds only a paste chip (`[Pasted Content N chars]`), `send` can press Enter once to submit the chip before pasting.
-   The pane must have stopped redrawing, with no recent human input. A person's untouched chip can also qualify.
-   If ae marks the pane after withholding Enter, ae blocks later sends until it has evidence that the paste is gone.
-   An empty box, a change in a recorded chip count or a new tool start can clear the mark.
+   A lone paste chip also blocks the paste. Even a resend waits for the box to clear.
 3. **Submit verification.** After pasting, `send` checks that the text left the input box. It can retry Enter twice.
-   Before each Enter, including a retry or a chip submission, ae checks the current screen for questions only a person can answer.
+   Before each Enter, including a retry, ae checks the current screen for questions only a person can answer.
    For tools with known questions, ae withholds Enter if it recognizes one or cannot read the screen.
    Tools without measured questions, such as OpenCode, skip this check.
    ae also checks before each compact submission, spawn brief retry, pasted first turn and continuation recovery.
    If a question hides a continuation before ae records the attempt, the watchdog checks again on a later cycle.
-   If ae withholds Enter after the paste or cannot confirm submission, it keeps the body and reports the path.
-   `ae: send to <target> UNCONFIRMED — submit not verified; body preserved at <path>.` Look at the pane first. A `send`, `ask`, `review` or `reply` then ends its stderr with what it recorded, `It may have landed. ae will not retry it. Do not resend.` and one command that checks it.
+   For an ordinary send to Claude, Codex or Muse, ae must see an empty box before the paste.
+   Before each Enter, the visible rows must match a contiguous part of that paste or a single chip with its count.
+   A replacement with identical visible cells can pass this check. Interrupts, launches and tools with no composer model keep their existing checks.
+   If ae cannot verify the draft before the first Enter, it keeps the recovery body, reports its path and exits with a failure.
+   `Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying.`
+   The journal records `unverifiable=paste-held`. An ask or review keeps its request ID. A held reply leaves the request open.
+   Chat, web and Telegram report the hold. ae never repeats the paste automatically.
+   After an Enter with an uncertain result, ae keeps the body and reports `Submission unconfirmed. Check before resending.`
 4. **No durable outbox.** `ask`, `review`, `reply`, `interrupt` and `relay` share these delivery checks.
    If a question arrives before its journal entry, `reply` and `accept` wait up to three seconds for the entry.
    If ae reports that it delivered the question but could not record it, do not ask again.
    The recipient can use `send` to give the answer directly to the sender.
    Owner chat writers (`ae chat`, `ae app` and `ae web`) are the one exception: their process keeps each human line until its seat takes it, then carries it through this same path ([waiting lines](../chat.md#waiting-lines)). `ae chat` and `ae app` save each line in a record of its own; a line waiting in `ae web` has no draft file: its listener holds it in memory and the page keeps the text. At a line's first carry `ae web` writes a durable claim without the text, which a retry reuses; as in any send, a delivery stores the framed message under `messages/` before input, unless it refuses earlier ([web sending](../web.md#sending)).
 
-When `send` exits 0 it prints one line to stdout:
+A held paste exits with a nonzero status and prints its recovery path on stderr. When `send` exits 0 it prints one line to stdout:
 
 - `send to <agent> (pane %N): outcome: sent`: ae proved the submit.
 - `send to <agent> (pane %N): outcome: uncertain`: ae pasted the text and either withheld Enter or could not verify submission. Check the pane and follow the advice on stderr.

@@ -972,6 +972,7 @@ impl App {
                 return vec![crate::console::input::unrecorded_line(&said, &check)];
             }
             submit::Outcome::Uncertain(_) => format!("uncertain: {check}"),
+            submit::Outcome::Held(_) => crate::deliver::HELD_PASTE.to_owned(),
             submit::Outcome::Steered(_) => {
                 format!("held, not resent: it may have landed in {seat}'s running turn; {check}")
             }

@@ -702,6 +702,52 @@ pub(super) fn box_rows(region: &str, model: InputModel) -> Option<(usize, Vec<St
     Some((column, rows))
 }
 
+/// The visible draft and whether a scroll rule clips it. A clipped Claude
+/// box can witness part of a turn during this paste only. It cannot support
+/// the whole-box proof used by recovery.
+pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String>, bool)> {
+    let segments = parse(frame);
+    let found = gather(&segments, model)?;
+    if found.queued
+        || found.rows.is_empty()
+        || (model == InputModel::BorderDelimited && found.end > segments.last()?.line)
+    {
+        return None;
+    }
+    // A border-delimited box must already have its closing rule. A
+    // style-delimited one can show its first row before its footer.
+    let first = if found.clipped && model == InputModel::BorderDelimited {
+        (0..found.end)
+            .rev()
+            .find(|&at| scroll_row(&segments, at, '↑'))
+            .map(|at| (at + 1, None))
+    } else {
+        None
+    };
+    let (start, ornament) = first.or_else(|| {
+        let prompt = match model {
+            InputModel::StyleDelimited => prompt(&segments, true, &["›"]),
+            InputModel::BorderDelimited => prompt(&segments, false, &["❯", ">", "▌"]),
+            InputModel::Unmodelled => None,
+        }?;
+        Some((segments.get(prompt.index)?.line, Some(prompt.ornament)))
+    })?;
+    let mut rows = Vec::new();
+    for at in start..found.end {
+        let row = row_text(&segments, at);
+        let text = if at == start
+            && let Some(prefix) = ornament
+        {
+            let tail = row.trim_start_matches(' ').strip_prefix(prefix)?;
+            tail.strip_prefix([' ', '\u{a0}']).unwrap_or(tail)
+        } else {
+            row.strip_prefix("  ").unwrap_or(&row)
+        };
+        rows.push(text.trim_end_matches(' ').to_owned());
+    }
+    Some((rows, found.clipped))
+}
+
 /// The row, counting from 0, of the LIVE prompt [`box_rows`] reads: for a
 /// style-delimited box the bottom-most `›` drawn bold and not dim.
 pub(super) fn live_prompt_line(region: &str, model: InputModel) -> Option<usize> {

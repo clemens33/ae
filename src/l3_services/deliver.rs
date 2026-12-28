@@ -36,23 +36,18 @@ pub const DEFAULT_DEFER: Duration = Duration::from_secs(30);
 /// within a second or two is still met within about 0.4 s.
 const DEFER_POLL: Duration = Duration::from_millis(400);
 
-/// The longest gap between two reads of a held target, and between two
-/// captures of a staged-chip settle wait.
-///
-/// Every read of a held target costs tmux children (a capture, a client list
-/// and, under an address guard, three re-proof reads), and a pane that stays
+/// The longest gap between two reads of a held target.
+/// A pane that stays
 /// unreadable stays unreadable. A fixed [`DEFER_POLL`] made one refused
 /// delivery read about 75 times in the default 30 s deferral, about 330 tmux
 /// children measured in a sandbox. Doubling to this cap makes it 11 reads:
-/// [`defer_gap`]. The settle wait of a pane that never stops redrawing took
-/// 101 captures at a fixed [`VERIFY_POLL`]; the same doubling makes it 12:
-/// [`settle_gap`].
+/// [`defer_gap`].
 const DEFER_POLL_CAP: Duration = Duration::from_secs(4);
 
 /// The gap after `reads` reads of a wait that starts at `first`: `first`,
 /// doubled per read up to [`DEFER_POLL_CAP`], and never past `left`, the wait
 /// still to run, so the last read lands on the deadline. The ONE backoff of
-/// the deferral and of the settle wait.
+/// the deferral.
 fn backoff(first: Duration, reads: u32, left: Duration) -> Duration {
     let doubled = 1u32.checked_shl(reads).unwrap_or(u32::MAX);
     first.saturating_mul(doubled).min(DEFER_POLL_CAP).min(left)
@@ -62,15 +57,6 @@ fn backoff(first: Duration, reads: u32, left: Duration) -> Duration {
 /// backed off ([`backoff`]) within `left`, the deferral still to run.
 fn defer_gap(reads: u32, left: Duration) -> Duration {
     backoff(DEFER_POLL, reads, left)
-}
-
-/// The gap after `reads` captures of the staged-chip settle wait that found
-/// the pane still changing: [`VERIFY_POLL`] backed off ([`backoff`]) within
-/// `left`, the budget still to run. It is never under [`VERIFY_POLL`], even
-/// at the deadline: "the pane stopped redrawing" is two captures a real
-/// interval apart, never two back-to-back reads.
-fn settle_gap(reads: u32, left: Duration) -> Duration {
-    backoff(VERIFY_POLL, reads, left).max(VERIFY_POLL)
 }
 
 /// Delivery and request waits use a wall clock in production and a virtual
@@ -130,8 +116,8 @@ const LOCK_WAIT: Duration = Duration::from_mins(2);
 
 /// How a delivery may treat its target. [`Policy::DIRECT`] is every attended
 /// path. [`Policy::QUEUED`] is an unattended queued attempt: it pastes only
-/// into a modelled composer read empty, never flushes a chip, presses Enter
-/// once, and waits [`QUEUED_LOCK_WAIT`] for the target lock.
+/// into a modelled composer read empty, presses Enter once and waits
+/// [`QUEUED_LOCK_WAIT`] for the target lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Policy {
     /// Whether this is an unattended queued attempt.
@@ -358,6 +344,11 @@ pub enum Failure {
         /// it without a second look.
         blocker: Option<&'static str>,
     },
+    /// The paste reached the pane, but the last composer check stopped the first Enter.
+    Held {
+        /// Recovery body kept for the sender.
+        body_file: String,
+    },
     /// The submit was never confirmed.
     Unconfirmed {
         /// The published recovery body, still readable.
@@ -451,6 +442,10 @@ impl fmt::Debug for Failure {
                 .field("body_file", body_file)
                 .field("blocker", blocker)
                 .finish(),
+            Self::Held { body_file } => formatter
+                .debug_struct("Held")
+                .field("body_file", body_file)
+                .finish(),
             Self::Unconfirmed {
                 body_file, notice, ..
             } => formatter
@@ -500,6 +495,7 @@ impl Failure {
             | Self::Unstaged { body_file }
             | Self::NotComposed { body_file, .. }
             | Self::Unproven { body_file }
+            | Self::Held { body_file }
             | Self::Unconfirmed { body_file, .. }
             | Self::Unproved { body_file, .. }
             | Self::Refused { body_file, .. }
@@ -527,6 +523,7 @@ impl crate::tracked::FailedFault for Failure {
         let class = match self {
             Self::Paste { .. }
             | Self::Unstaged { .. }
+            | Self::Held { .. }
             | Self::Unproved { .. }
             | Self::Unconfirmed { notice: false, .. }
             | Self::Gone {
@@ -567,6 +564,7 @@ impl crate::tracked::FailedFault for Failure {
             | Self::Paste { .. }
             | Self::Unstaged { .. }
             | Self::Unconfirmed { .. }
+            | Self::Held { .. }
             | Self::Unproved { .. }
             | Self::Refused { .. }
             | Self::Gone { .. }
@@ -809,13 +807,8 @@ fn deliver_with(
         Ok(mode) => mode,
         Err(failure) => return Ok(Err(failure)),
     };
-    if let Err(failure) = quiet_or_abandoned(
-        request,
-        (input.model, tool),
-        (guard, policy),
-        &body_file,
-        err,
-    )? {
+    if let Err(failure) = quiet_or_abandoned(request, (input.model, tool), guard, &body_file, err)?
+    {
         return Ok(Err(failure));
     }
     // Every other shape reads for a human-only prompt BEFORE its first key.
@@ -877,6 +870,7 @@ fn deliver_with(
             | Failure::DeadPane
             | Failure::Obscured
             | Failure::Unproven { .. }
+            | Failure::Held { .. }
             | Failure::Gone { .. }),
         ) => Ok(Err(failure)),
         Err(failure) => {
@@ -1060,15 +1054,7 @@ pub(crate) fn deliver_composed_waiting(
     };
     // Read under the lock, as `deliver_checked` reads it.
     let gate = VoiceGate::of(&target_meta_dir(request), request.pane_slot, tool);
-    if quiet_or_abandoned(
-        request,
-        (input.model, tool),
-        (guard, Policy::DIRECT),
-        "",
-        err,
-    )?
-    .is_err()
-    {
+    if quiet_or_abandoned(request, (input.model, tool), guard, "", err)?.is_err() {
         return Ok(None);
     }
     let Some(body) = compose() else {
@@ -1863,10 +1849,6 @@ struct Snapshot {
     viewed_ago: Option<i64>,
     /// The human-only prompt drawn, which then holds alone.
     prompt: Option<HumanPrompt>,
-    /// The last read before the chip's Enter ([`flush_staged_chip`]) refused
-    /// the pane, as dead or as unproven: the wait ended there, nothing was
-    /// pressed.
-    gone: Option<LivenessRefusal>,
 }
 
 impl Snapshot {
@@ -1879,11 +1861,10 @@ impl Snapshot {
             reading,
             viewed_ago,
             prompt: None,
-            gone: None,
         })
     }
 
-    /// Refine only the report. The wait and chip drain use the original hold.
+    /// Refine only the report. The wait uses the original hold.
     fn hold_for(&self, actor: &str) -> DeferHeld {
         if actor == crate::tracked::CONSOLE_DISPLAY {
             self.reported_hold()
@@ -1950,9 +1931,7 @@ impl Snapshot {
 
 /// Wait until the target's input box is safe to paste into, or give up.
 ///
-/// A box busy ONLY because of an ae-staged paste chip is not a human draft:
-/// once, and bounded, the wait drains it ([`flush_staged_chip`]) instead of
-/// deferring the whole budget; a chip plus other text still defers.
+/// A folded paste holds the gate like any other draft. A count does not prove its owner.
 ///
 /// Returns what held at timeout — `None` cleared the gate. The report names
 /// the observed halves so the operator can pick a workaround: a draft wants
@@ -1960,9 +1939,7 @@ impl Snapshot {
 /// pane active within its grace window.
 ///
 /// The wait lasts the whole deferral, but its reads back off ([`defer_gap`]):
-/// 11 in the default 30 s. A composer read occupied adds ONE settle wait,
-/// [`flush_staged_chip`], whose captures back off too ([`settle_gap`]): 12 in
-/// the default 30 s; an unreadable composer adds none.
+/// 11 in the default 30 s.
 fn wait_for_quiet(
     request: &Request<'_>,
     model: InputModel,
@@ -1990,17 +1967,16 @@ fn wait_for_quiet_paced(
     wait_for_quiet_paced_with(request, (model, tool), guard, Policy::DIRECT, pace, err)
 }
 
-/// [`wait_for_quiet_paced`] under `policy`: [`Policy::QUEUED`] only reads,
-/// and never flushes a staged chip.
+/// Both policies now wait for a lone chip to clear. The queue's shorter
+/// deadline comes from the request, just like a direct send's deadline.
 fn wait_for_quiet_paced_with(
     request: &Request<'_>,
     (model, tool): (InputModel, Option<ToolKind>),
     guard: Option<&crate::tracked::AddressGuard<'_>>,
-    policy: Policy,
+    _policy: Policy,
     pace: &mut impl Pace,
     err: &mut impl Write,
 ) -> io::Result<Option<Snapshot>> {
-    let mut flushed = false;
     let mut reads: u32 = 0;
     let gate = VoiceGate::of(&target_meta_dir(request), request.pane_slot, tool);
     loop {
@@ -2010,31 +1986,8 @@ fn wait_for_quiet_paced_with(
         let Some(snapshot) = quiet_held(request.server, request.pane, (model, tool), gate) else {
             return Ok(None);
         };
-        let held = snapshot.held;
-        if held == DeferHeld::HumanPrompt {
-            return Ok(Some(snapshot)); // only the human clears it: no flush, no wait
-        }
-        // Only a composer POSITIVELY read occupied can hold a chip ae can own:
-        // an unreadable one holds none it can prove, and its settle wait would
-        // poll the pane for the whole deferral for nothing. A later read that
-        // finds the chip still flushes, because `flushed` stays false here.
-        if held == DeferHeld::ComposerOccupied
-            && !flushed
-            && !policy.queued
-            && !proves_payload(request)
-        {
-            flushed = true;
-            let budget = request.defer.saturating_sub(pace.waited());
-            let chip = (model, budget, Stage::BeforeInput);
-            let mut gone = None;
-            let may_press = || chip_ready(request, (model, tool), gate, &mut None, &mut gone);
-            let (server, target) = (request.server, request.pane);
-            let _ = flush_staged_chip(server, target, chip, (guard, gate), may_press, pace, err)?;
-            // Only a refused pane ends the wait: no later read of this pane
-            // could clear it.
-            if gone.is_some() {
-                return Ok(Some(Snapshot { gone, ..snapshot }));
-            }
+        if snapshot.held == DeferHeld::HumanPrompt {
+            return Ok(Some(snapshot)); // only the human clears it
         }
         let waited = pace.waited();
         if waited >= request.defer {
@@ -2043,6 +1996,16 @@ fn wait_for_quiet_paced_with(
         pace.pause(defer_gap(reads, request.defer.saturating_sub(waited)));
         reads = reads.saturating_add(1);
     }
+}
+
+// Codex keeps the empty prompt above its active search field.
+fn history_search(frame: &str, model: InputModel) -> bool {
+    model == InputModel::StyleDelimited
+        && printed_rows(frame)
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .is_some_and(|row| row.trim_start().starts_with("reverse-i-search:"))
 }
 
 /// One quiet-gate snapshot: the composer's occupancy plus the attention half,
@@ -2075,10 +2038,10 @@ fn quiet_held(
             reading: None,
             viewed_ago: None,
             prompt,
-            gone: None,
         });
     }
     let reading = match capture.as_deref() {
+        Some(frame) if history_search(frame, model) => None,
         Some(region) if model.is_modelled() => Some(region::read(region, model)),
         None if model.is_modelled() || prompt_row(tool) => None,
         _ => Some(region::Reading {
@@ -2402,96 +2365,6 @@ fn finish_chip(request: &Request<'_>, model: InputModel, start: &str, submitted:
     {
         let _ = transport::publish_option(server, Pane, pane, CHIP, &format!("{count}|{start}"));
     }
-}
-
-/// Is the composer holding NOTHING but a staged paste chip ae can own?
-fn staged_chip_present(server: &ServerId, pane: &str, model: InputModel) -> bool {
-    transport::capture_screen(server, pane, Styling::Escapes)
-        .is_some_and(|region| region::staged_paste(&region, model))
-}
-
-/// The last chip proof shares its frame with both checks. A draft beside the
-/// chip is not ours to submit, and the chip can have drained on its own.
-fn chip_ready(
-    request: &Request<'_>,
-    (model, tool): (InputModel, Option<ToolKind>),
-    gate: VoiceGate,
-    hold: &mut Option<String>,
-    gone: &mut Option<LivenessRefusal>,
-) -> bool {
-    let frame = transport::capture_screen(request.server, request.pane, Styling::Escapes);
-    *hold = prompt_at_enter(tool, frame.as_deref());
-    if hold.is_some()
-        || gate.held_by(frame.as_deref()).is_some()
-        || !frame.is_some_and(|frame| region::staged_paste(&frame, model))
-    {
-        return false;
-    }
-    *gone = late_gone(request);
-    gone.is_none()
-}
-
-/// Submit a staged chip ONCE, after the pane has settled.
-///
-/// Waiting for the pane to stop redrawing is the recognizable "the tool is no
-/// longer answering" state; then one Enter drains the chip — never a second
-/// paste over it. `None` when the settle wait ran out, so the write is bounded.
-/// Residue: a human's own untouched chip would drain too, which is why no human
-/// attention may be recent at the call sites.
-///
-/// "Settled" is two captures a gap apart that match. The first gap is
-/// [`VERIFY_POLL`], so a pane already quiet is met at 0.3 s; the gaps then
-/// double to [`DEFER_POLL_CAP`] ([`settle_gap`]), so a pane that never stops
-/// redrawing costs 12 captures in a 30 s budget, not 101. The price is a late
-/// settle: it is seen within two gaps of settling, at most 8 s, and only while
-/// two captures remain in the budget. A settle inside the last gap is missed
-/// and the wait ends `None`, as it did at the fixed 0.3 s.
-///
-/// `may_press` repeats the chip proof and checks liveness before the Enter. A
-/// refusal presses nothing and ends `None`, and the caller knows why.
-fn flush_staged_chip(
-    server: &ServerId,
-    pane: &str,
-    (model, budget, stage): (InputModel, Duration, Stage),
-    (guard, gate): (Option<&crate::tracked::AddressGuard<'_>>, VoiceGate),
-    may_press: impl FnOnce() -> bool,
-    clock: &mut impl Pace,
-    err: &mut impl Write,
-) -> io::Result<Option<SubmitState>> {
-    let started = clock.waited();
-    let proven = |err: &mut _| guard.map_or(Ok(true), |guard| guard.check_at(stage, err));
-    let mut previous = transport::capture_screen(server, pane, Styling::Plain);
-    let mut reads: u32 = 0;
-    loop {
-        let waited = clock.waited().saturating_sub(started);
-        clock.pause(settle_gap(reads, budget.saturating_sub(waited)));
-        reads = reads.saturating_add(1);
-        let current = transport::capture_screen(server, pane, Styling::Plain);
-        if pane_settled(previous.as_deref(), current.as_deref()) {
-            break;
-        }
-        // A capture that stopped answering may be a retired pane: stop waiting.
-        if clock.waited().saturating_sub(started) >= budget || (current.is_none() && !proven(err)?)
-        {
-            return Ok(None);
-        }
-        previous = current;
-    }
-    if !proven(err)? {
-        return Ok(None);
-    }
-    let (verdict, frame) = staged_read(server, pane, model);
-    Ok(match verdict {
-        SubmitState::StillStaged if gate.held_by(frame.as_deref()).is_none() => {
-            if !may_press() {
-                return Ok(None);
-            }
-            let _ = transport::send_key(server, pane, Key::Enter);
-            clock.pause(VERIFY_POLL);
-            Some(still_staged(server, pane, model))
-        }
-        observed => Some(observed),
-    })
 }
 
 /// Is it UNSAFE to paste into this pane right now — `_paste_input_busy`?
@@ -2833,7 +2706,7 @@ fn blocker_in(capture: &str, kind: ToolKind) -> Option<PaneBlocker> {
 fn quiet_or_abandoned(
     request: &Request<'_>,
     (model, tool): (InputModel, Option<ToolKind>),
-    (guard, policy): (Option<&crate::tracked::AddressGuard<'_>>, Policy),
+    guard: Option<&crate::tracked::AddressGuard<'_>>,
     body_file: &str,
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
@@ -2845,16 +2718,10 @@ fn quiet_or_abandoned(
     if !matches!(request.shape, Shape::Send | Shape::Context) {
         return Ok(Ok(()));
     }
-    let clock = &mut WallClock(Instant::now());
-    if let Some(snapshot) =
-        wait_for_quiet_paced_with(request, (model, tool), guard, policy, clock, err)?
-    {
+    if let Some(snapshot) = wait_for_quiet(request, model, tool, guard, err)? {
         // Re-prove first: a retired pane is refused, never abandoned.
         if !address_check(guard, err)? {
             return Ok(Err(refused(body_file, Stage::BeforeInput)));
-        }
-        if let Some(refusal) = snapshot.gone {
-            return Ok(Err(pre_input_failure(request, refusal, body_file, err)?));
         }
         if let Some(prompt) = snapshot.prompt.clone() {
             let read = PromptRead::Drawn(prompt);
@@ -3172,7 +3039,11 @@ pub(crate) fn stage_into_empty<Gone>(
             .map(StageFailure::Held)
             .or_else(|| {
                 let occupancy = capture.as_deref().map_or(Occupancy::Unreadable, |region| {
-                    region::occupancy(region, composer)
+                    if history_search(region, composer) {
+                        Occupancy::Unreadable
+                    } else {
+                        region::occupancy(region, composer)
+                    }
                 });
                 DeferHeld::of(occupancy, false).map(StageFailure::Occupied)
             })
@@ -3270,7 +3141,14 @@ fn submit(
         if let Err((unproven, frame)) = prove_notice(server, pane, model, pointer, budget) {
             if let Some(why) = prompt_at_enter(tool, frame.as_deref()) {
                 report_hold(request, model, Stage::Pasted, &why, err)?;
-                return Ok(Err(unconfirmed(body_file, framed, false)));
+                return Ok(Err(
+                    if model.is_modelled() && matches!(request.shape, Shape::Send | Shape::Context)
+                    {
+                        held_paste(body_file, err)?
+                    } else {
+                        unconfirmed(body_file, framed, false)
+                    },
+                ));
             }
             let advice = unproven_advice(request, unproven, budget);
             writeln!(
@@ -3281,10 +3159,10 @@ fn submit(
         }
     }
     let mut stage = Stage::Pasted;
-    let mut result = press_staged(
+    let result = press_staged(
         request,
         (input, tool),
-        proves.then_some(payload),
+        payload,
         (body_file, framed),
         (guard, gate, &mut stage),
         policy,
@@ -3293,29 +3171,6 @@ fn submit(
     if let Some(start) = start {
         let submitted = matches!(result, Ok(SubmitState::Submitted));
         finish_chip(request, model, &start, submitted);
-    } else if !policy.queued
-        && matches!(result, Ok(SubmitState::StillStaged))
-        && staged_chip_present(server, pane, model)
-    {
-        // An ordinary paste whose turn the tool refused gets the quiet gate's one drain.
-        let chip = (model, request.defer, Stage::Entered);
-        let clock = &mut WallClock(Instant::now());
-        let mut dead = None;
-        let mut hold = None;
-        let may_press = || chip_ready(request, (model, tool), gate, &mut hold, &mut dead);
-        let flushed = flush_staged_chip(server, pane, chip, (guard, gate), may_press, clock, err)?;
-        if guard.is_some_and(crate::tracked::AddressGuard::refused) {
-            return Ok(Err(refused(body_file, Stage::Entered)));
-        }
-        if let Some(refusal) = dead {
-            return Ok(Err(gone(request, refusal, Stage::Entered, body_file, err)?));
-        }
-        result = if let Some(why) = hold {
-            report_hold(request, model, stage, &why, err)?;
-            Err(unconfirmed(body_file, framed, false))
-        } else {
-            Ok(flushed.unwrap_or(SubmitState::StillStaged))
-        };
     }
     // The last Enter may have reached a shell, even when the box cleared.
     // Only proven death changes an ordinary result. Launch has its own stricter check.
@@ -3325,6 +3180,15 @@ fn submit(
         && let Some(refusal @ LivenessRefusal::Dead) = late_gone(request)
     {
         return Ok(Err(gone(request, refusal, Stage::Entered, body_file, err)?));
+    }
+    if stage == Stage::Entered
+        && late_draft_composer(request.shape, model).is_modelled()
+        && matches!(
+            result,
+            Err(Failure::Unconfirmed { .. }) | Ok(SubmitState::StillStaged)
+        )
+    {
+        writeln!(err, "ae: Submission unconfirmed. Check before resending.")?;
     }
     if matches!(result, Err(Failure::Unproved { .. })) {
         unproved_line(request, diagnostic, stage, err)?;
@@ -3344,6 +3208,16 @@ fn submit(
             )?;
             Err(unconfirmed(body_file, framed, false))
         }
+    })
+}
+
+/// One sentence shared by the helper, the console and the phone.
+pub const HELD_PASTE: &str = "Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying.";
+
+fn held_paste(body_file: &str, err: &mut impl Write) -> io::Result<Failure> {
+    writeln!(err, "ae: {HELD_PASTE} Body preserved at {body_file}.")?;
+    Ok(Failure::Held {
+        body_file: body_file.to_owned(),
     })
 }
 
@@ -3393,7 +3267,7 @@ fn report_hold(
         if !transport::publish_option(request.server, Pane, pane, CHIP, &format!("-|{start}")) {
             writeln!(
                 err,
-                "ae: warning: a later send may submit the unmarked chip in pane {pane}."
+                "ae: warning: could not mark the held paste in pane {pane}."
             )?;
         }
     }
@@ -3411,16 +3285,32 @@ enum EnterHold {
     Prompt(String),
     Voice(Dictation),
     Lost(SubmitState),
+    Changed,
     Gone(LivenessRefusal),
 }
 
+/// Keep the post-Enter voice diagnostic shared by the old and new checks.
+fn voice_hold(
+    pane: &str,
+    diagnostic: &str,
+    voice: Dictation,
+    stage: Stage,
+    err: &mut impl Write,
+) -> io::Result<()> {
+    let held = DeferHeld::of_voice(voice).halves();
+    let clause = stage.clause();
+    writeln!(
+        err,
+        "ae: submit HELD for pane {pane} ({diagnostic}) — {held}; {clause}."
+    )
+}
+
 /// [`submit`]'s Enters. Report a lost payload only after the result check.
-/// With `expected` given, the composer shows exactly that
-/// payload right before every Enter ([`Proof`]).
+/// Ordinary sends check the visible draft. Recovery uses the stricter [`Proof`].
 fn press_staged(
     request: &Request<'_>,
     (input, tool): (TargetInput, Option<ToolKind>),
-    expected: Option<&str>,
+    payload: &str,
     (body_file, framed): (&str, &str),
     (guard, gate, progress): (
         Option<&crate::tracked::AddressGuard<'_>>,
@@ -3431,25 +3321,28 @@ fn press_staged(
     err: &mut impl Write,
 ) -> io::Result<Result<SubmitState, Failure>> {
     let (server, pane, model) = (request.server, request.pane, input.model);
-    let diagnostic = input.diagnostic;
     let unproved = || Failure::Unproved {
         body_file: body_file.to_owned(),
         framed: framed.to_owned(),
     };
-    let proof = expected.map(|payload| Proof {
-        server,
-        pane,
-        model,
-        chip: input.chip,
-        payload,
-    });
+    let strict = model.is_modelled() && proves_payload(request);
+    let proof = strict.then(|| Proof::new(server, pane, input, payload));
     let budget = notice_budget(request.defer).min(PROOF_CAP);
     let Ok(proved) = proof.as_ref().map(|proof| proof.wait(budget)).transpose() else {
         return Ok(Err(unproved()));
     };
+    let own = proof.is_none() && late_draft_composer(request.shape, model).is_modelled();
+    let mut draft = payload::Draft::new(model, input.chip, payload);
     let mut reason = EnterHold::Address;
     let may_press = |stage, capture: Option<&str>| {
-        if !guard.is_none_or(|guard| guard.check_at(stage, err).unwrap_or(false)) {
+        let drawn;
+        let capture = if own && stage == Stage::Pasted {
+            drawn = draft.wait(server, pane, capture, gate);
+            drawn.as_deref()
+        } else {
+            capture
+        };
+        if guard.is_some_and(|guard| !guard.check_at(stage, err).unwrap_or(false)) {
             return false;
         }
         let mut voiced = gate.held_by(capture);
@@ -3474,6 +3367,12 @@ fn press_staged(
             EnterHold::Prompt(why)
         } else if let Some(voice) = voiced {
             EnterHold::Voice(voice)
+        } else if own && !draft.matches(frame) {
+            if stage == Stage::Entered && draft.submitted(frame) {
+                EnterHold::Lost(SubmitState::Submitted)
+            } else {
+                EnterHold::Changed
+            }
         } else if let Some(dead) = late_gone(request) {
             EnterHold::Gone(dead)
         } else {
@@ -3491,10 +3390,12 @@ fn press_staged(
     } else {
         gate
     };
-    let stage = match submit_staged_with(server, pane, (model, first), policy, may_press) {
+    let attempt = submit_staged_with(server, pane, (model, first), policy, may_press);
+    let stage = match (attempt, &reason) {
         // A submit read empty counts as verified only once its guard lets it
         // stand: a queued ask's guard re-proves the seat after the Enter.
-        Ok(SubmitState::Submitted) => {
+        (Ok(SubmitState::Submitted), _)
+        | (Err(Stage::Entered), EnterHold::Lost(SubmitState::Submitted)) => {
             if let Some(guard) = guard
                 && !guard.entered(err)?
             {
@@ -3502,8 +3403,8 @@ fn press_staged(
             }
             return Ok(Ok(SubmitState::Submitted));
         }
-        Ok(state) => return Ok(Ok(state)),
-        Err(stage) => stage,
+        (Ok(state), _) => return Ok(Ok(state)),
+        (Err(stage), _) => stage,
     };
     match reason {
         EnterHold::Address => return Ok(Err(refused(body_file, stage))),
@@ -3511,22 +3412,18 @@ fn press_staged(
         EnterHold::Gone(why) => return Ok(Err(gone(request, why, stage, body_file, err)?)),
         // The Enter already sent took effect after the read that asked for
         // another: the box is empty or gone, which is that Enter's verdict.
-        EnterHold::Lost(seen @ (SubmitState::Submitted | SubmitState::Unknown(_)))
-            if stage == Stage::Entered =>
-        {
+        EnterHold::Lost(seen @ SubmitState::Unknown(_)) if stage == Stage::Entered => {
             return Ok(Ok(seen));
         }
         EnterHold::Lost(_) => return Ok(Err(unproved())),
-        EnterHold::Voice(voice) => {
-            let held = DeferHeld::of_voice(voice).halves();
-            let clause = stage.clause();
-            writeln!(
-                err,
-                "ae: submit HELD for pane {pane} ({diagnostic}) — {held}; {clause}."
-            )?;
-        }
+        EnterHold::Changed => {}
+        EnterHold::Voice(voice) => voice_hold(pane, input.diagnostic, voice, stage, err)?,
     }
-    Ok(Err(unconfirmed(body_file, framed, false)))
+    Ok(Err(if own && stage == Stage::Pasted {
+        held_paste(body_file, err)?
+    } else {
+        unconfirmed(body_file, framed, false)
+    }))
 }
 
 /// What the last read before a paste refused it with.
@@ -3664,7 +3561,7 @@ fn settle_for(model: InputModel) -> Duration {
 /// the first Enter for voice or prompt checks, then each verification read's
 /// own, so the recording gate costs one capture per submit.
 ///
-/// A refused FIRST Enter ends the submit as [`SubmitState::StillStaged`]: with
+/// A refused FIRST Enter returns [`Stage::Pasted`]. With
 /// no Enter delivered, a box that reads empty may only not have drawn the
 /// paste yet, so no read may call the turn submitted. Under
 /// [`Policy::QUEUED`] the reads after the one Enter press nothing.
@@ -3898,12 +3795,8 @@ pub fn deliver_guarded(
         wait_for_quiet(&view, request.model, tool, Some(&guard), &mut io::sink())
             .map_err(|_| EnterFailed)?
     {
-        return Ok(Outcome::Skipped(match snapshot.gone {
-            Some(LivenessRefusal::Dead) => Leg::Dead,
-            Some(LivenessRefusal::Obscured | LivenessRefusal::Unproven) => Leg::Unreadable,
-            None => Leg::Busy {
-                held: snapshot.held,
-            },
+        return Ok(Outcome::Skipped(Leg::Busy {
+            held: snapshot.held,
         }));
     }
     if !guard.check(&mut io::sink()).unwrap_or(false) {
@@ -4227,7 +4120,7 @@ fn unproven_line(target: &str, pane: &str, unproven: Unproven, budget: Duration)
 const PROOF_CAP: Duration = Duration::from_secs(5);
 
 /// Grace for a watchdog turn: the full payload proof and all submit reads.
-/// A helper can also wait for quiet, a notice or a chip, and tmux has no
+/// A helper can also wait for quiet or a notice, and tmux has no
 /// deadline. Stop warns about the target if the dispatch outlives this grace.
 pub(crate) const WATCHDOG_GRACE: Duration = PROOF_CAP.saturating_add(SUBMIT_SLEEP);
 
@@ -4240,7 +4133,17 @@ struct Proof<'a> {
     payload: &'a str,
 }
 
-impl Proof<'_> {
+impl<'a> Proof<'a> {
+    fn new(server: &'a ServerId, pane: &'a str, input: TargetInput, payload: &'a str) -> Self {
+        Self {
+            server,
+            pane,
+            model: input.model,
+            chip: input.chip,
+            payload,
+        }
+    }
+
     /// One fresh capture, and what it proves.
     fn read(&self) -> (Option<String>, Option<payload::Shown>) {
         let drawing = payload::Drawing {
@@ -5066,58 +4969,6 @@ mod tests {
         );
     }
 
-    /// The staged-chip settle wait of a pane that never stops redrawing (a
-    /// tool that is busy elsewhere with a composer read occupied) costs a
-    /// bounded number of captures. It polled every 0.3 s for the whole budget:
-    /// the default 30 s deferral made 101 captures per refused delivery, one
-    /// tmux child each. The wait still lasts the whole budget and presses
-    /// nothing; only the number of reads inside it is bounded. A pane ae
-    /// cannot capture never settles either (`None` is not a settled frame), so
-    /// the absent server is the never-settling pane here.
-    #[test]
-    fn a_chip_settle_wait_on_a_pane_that_never_settles_reads_it_a_bounded_number_of_times() {
-        const MAX_CAPTURES: usize = 12;
-        let server = absent_server();
-        let mut clock = Virtual(Duration::ZERO);
-        let chip = (
-            InputModel::BorderDelimited,
-            super::DEFAULT_DEFER,
-            super::Stage::BeforeInput,
-        );
-        let (flushed, spawns) = crate::transport::spawns_during(|| {
-            super::flush_staged_chip(
-                &server,
-                "%3",
-                chip,
-                (None, super::VoiceGate::OPEN),
-                || true,
-                &mut clock,
-                &mut std::io::sink(),
-            )
-        });
-        assert_eq!(
-            flushed.unwrap(),
-            None,
-            "a pane that never settles ends the wait with nothing pressed"
-        );
-        assert!(
-            clock.0 >= super::DEFAULT_DEFER,
-            "the wait still lasts its whole budget, waited {:?}",
-            clock.0
-        );
-        assert!(
-            spawns
-                .iter()
-                .all(|argv| argv[0] == "tmux" && argv.iter().any(|word| word == "capture-pane")),
-            "the wait only captures the pane: {spawns:?}"
-        );
-        assert!(
-            spawns.len() <= MAX_CAPTURES,
-            "one settle wait spawned {} captures; at most {MAX_CAPTURES} are allowed",
-            spawns.len()
-        );
-    }
-
     /// The schedule: fast first reads (a target that frees up within a second
     /// is still met at once), a cap on the gap, and a last read ON the
     /// deadline, never past it.
@@ -5163,76 +5014,6 @@ mod tests {
         );
     }
 
-    /// The settle wait's schedule: the same doubling as the deferral from its
-    /// own first gap, so a pane already quiet is still met at 0.3 s; a last
-    /// capture ON the deadline; and never a gap under the first one, because
-    /// two captures taken back to back prove nothing about a pane settling.
-    #[test]
-    fn the_chip_settle_wait_backs_off_from_its_first_gap_and_ends_on_its_deadline() {
-        use super::{DEFER_POLL_CAP, VERIFY_POLL, settle_gap};
-        let plenty = Duration::from_hours(1);
-        assert_eq!(
-            settle_gap(0, plenty),
-            VERIFY_POLL,
-            "the first comparison stays at 0.3 s"
-        );
-        assert_eq!(settle_gap(1, plenty), VERIFY_POLL * 2);
-        assert_eq!(settle_gap(2, plenty), VERIFY_POLL * 4);
-        assert_eq!(settle_gap(3, plenty), VERIFY_POLL * 8);
-        for reads in [4, 5, 31, 32, u32::MAX] {
-            assert_eq!(settle_gap(reads, plenty), DEFER_POLL_CAP, "read {reads}");
-        }
-        assert_eq!(
-            settle_gap(9, Duration::from_millis(1500)),
-            Duration::from_millis(1500),
-            "a gap stops at the deadline while it holds more than the first gap"
-        );
-        for left in [Duration::from_millis(50), Duration::ZERO] {
-            assert_eq!(settle_gap(9, left), VERIFY_POLL, "left {left:?}");
-        }
-        // Walk the default budget as the loop does: one capture before the
-        // first gap, one after each.
-        let (mut at, mut reads, mut seen) = (Duration::ZERO, 0u32, vec![Duration::ZERO]);
-        while at < super::DEFAULT_DEFER {
-            at += settle_gap(reads, super::DEFAULT_DEFER.saturating_sub(at));
-            reads += 1;
-            seen.push(at);
-        }
-        assert_eq!(
-            at,
-            super::DEFAULT_DEFER,
-            "the last capture lands on the deadline"
-        );
-        assert_eq!(seen.len(), 12, "captures at {seen:?}");
-    }
-
-    /// A settle wait handed no budget still lets the pane show it settled:
-    /// one first gap passes between its two captures, as it always did.
-    #[test]
-    fn a_chip_settle_wait_with_no_budget_left_still_waits_one_gap_between_two_captures() {
-        let server = absent_server();
-        let mut clock = Virtual(Duration::ZERO);
-        let chip = (
-            InputModel::BorderDelimited,
-            Duration::ZERO,
-            super::Stage::BeforeInput,
-        );
-        let (flushed, spawns) = crate::transport::spawns_during(|| {
-            super::flush_staged_chip(
-                &server,
-                "%3",
-                chip,
-                (None, super::VoiceGate::OPEN),
-                || true,
-                &mut clock,
-                &mut std::io::sink(),
-            )
-        });
-        assert_eq!(flushed.unwrap(), None);
-        assert_eq!(clock.0, VERIFY_POLL, "one first gap, no more");
-        assert_eq!(spawns.len(), 2, "the capture before and the one after");
-    }
-
     #[test]
     fn the_deferral_names_which_half_held_at_timeout() {
         // The full mapping: quiet is None, everything else names its halves.
@@ -5259,7 +5040,7 @@ mod tests {
             DeferHeld::of(Occupancy::Unreadable, true),
             Some(DeferHeld::UnreadableAndViewed)
         );
-        // The flush question and the attention question read off the same value.
+        // The draft question and the attention question read off the same value.
         assert!(DeferHeld::OccupiedAndViewed.composer_held());
         assert!(DeferHeld::OccupiedAndViewed.viewed());
         assert!(!DeferHeld::Viewed.composer_held());

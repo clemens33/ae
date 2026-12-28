@@ -408,6 +408,8 @@ pub enum Submitted {
     },
     /// Pasted, its submit not confirmed: never carried again.
     Unconfirmed { id: String, seat: String },
+    /// The pane holds the paste and ae pressed no Enter.
+    Held { id: String, seat: String },
     /// The chat already records this ask: nothing was carried again.
     Replayed { id: String, seat: String },
     /// It did not land: which bound applies, and the reason as the delivery
@@ -1063,6 +1065,7 @@ impl Inbox {
             None => send.submit_with_draft(&target, &text, &order.origin, order.foreign),
         };
         if let Submitted::Sent { id, seat: to, .. }
+        | Submitted::Held { id, seat: to }
         | Submitted::Unconfirmed { id, seat: to }
         | Submitted::Replayed { id, seat: to } = &submitted
         {
@@ -1078,6 +1081,12 @@ impl Inbox {
             Submitted::Sent { id, seat, note } => {
                 let note = note.map(|note| format!(" — {note}")).unwrap_or_default();
                 format!("→ asked {seat} in {session} ({id}){note}")
+            }
+            Submitted::Held { id, seat } => {
+                format!(
+                    "→ {seat} in {session} ({id}): {}",
+                    crate::deliver::HELD_PASTE
+                )
             }
             Submitted::Unconfirmed { id, seat } => {
                 format!("→ pasted to {seat} in {session} ({id}), submit not confirmed")

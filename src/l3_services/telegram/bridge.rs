@@ -218,6 +218,7 @@ impl SharedChat {
                 seat,
                 note: carried.note,
             },
+            Outcome::Held(_) => Submitted::Held { id, seat },
             Outcome::Uncertain(_) | Outcome::Unknown(..) | Outcome::Steered(_) => {
                 Submitted::Unconfirmed { id, seat }
             }

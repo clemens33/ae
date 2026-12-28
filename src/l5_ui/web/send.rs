@@ -914,7 +914,7 @@ impl Sending {
             Step::Settled(other, _) => {
                 if matches!(
                     other,
-                    Settled::Unknown(_) | Settled::Uncertain | Settled::Steered
+                    Settled::Unknown(_) | Settled::Uncertain | Settled::Held | Settled::Steered
                 ) && let Some(entry) = gate.entries.get_mut(record)
                 {
                     entry.doubt = true;
@@ -1489,6 +1489,9 @@ fn waiting_answer(gate: &Gate, record: &str) -> Response {
         Some(Standing::Sending) => ("sending", "sending…".to_owned()),
         // A steer's paste may have landed in the running turn: nothing offers
         // it again, so the words name no Retry.
+        Some(Standing::Paused(tracked::PASTE_HELD)) => {
+            ("paused", crate::deliver::HELD_PASTE.to_owned())
+        }
         Some(Standing::Paused(STEERED_DOUBT)) => (
             "paused",
             format!(
@@ -1804,6 +1807,7 @@ fn settled(outcome: submit::Outcome, receipt: Option<Receipt>, said: &str) -> (W
     match outcome {
         submit::Outcome::Sent(..) => (Word::Sent, String::new()),
         submit::Outcome::Uncertain(_) => (Word::Unknown, UNCERTAIN.to_owned()),
+        submit::Outcome::Held(_) => (Word::Unknown, crate::deliver::HELD_PASTE.to_owned()),
         submit::Outcome::Steered(_) => (Word::Unknown, STEERED.to_owned()),
         // As the app's redirect keeps it: a typed receipt that input may
         // have reached the seat outranks the journal's abandonment.
