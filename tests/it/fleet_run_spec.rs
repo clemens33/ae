@@ -1717,3 +1717,77 @@ fn a_seat_named_twice_never_repeats_a_good_answer() {
     assert_eq!(rig.starts().len(), 4, "the second call started no client");
     assert_eq!(answers(), want);
 }
+
+// ---- the caller's names and a line with a slash (four providers, rulings 12 and 13) ---------
+
+/// Grok runs a prompt that starts with `/` as a command of its own and exits 0, so its message
+/// would count as the answer. Antigravity and Codex take the same lines as text.
+#[test]
+fn a_prompt_that_grok_would_read_as_a_command_is_refused() {
+    const LINES: [&str; 2] = ["/workflow list", " /workflow list"];
+    let rig = Rig::new("f42");
+    for line in LINES {
+        let items = rig.list("items", &["topic-1", line]);
+        // Alone, and as the second seat behind one that could already start.
+        for seats in ["grokseat", "sol,grokseat"] {
+            let ended = rig.fleet(&items, seats, &[]);
+            ended.refused(&["--prompt"]);
+            let named = ended.err.contains("/workflow") || ended.err.contains("item 2");
+            assert!(named, "names the item: {ended:?}");
+        }
+    }
+    // The finished prompt counts: here the slash comes from the template.
+    let items = rig.list("items", &["list"]);
+    let template = rig.list("template", &[" /workflow {item}"]);
+    rig.fleet(&items, "grokseat", &["--prompt", &template])
+        .refused(&["--prompt"]);
+    assert_eq!(rig.starts().len(), 0, "no client started");
+
+    let [bare, spaced] = LINES;
+    let items = rig.list("items", &[bare, bare, spaced, spaced]);
+    let ended = rig.fleet(&items, "agyseat,sol", &[]);
+    ended.counts(&rig.out(), [4, 0, 0, 0, 0]);
+    let want = [
+        ("agy", bare),
+        ("codex", bare),
+        ("agy", spaced),
+        ("codex", spaced),
+    ];
+    for (n, (tool, line)) in (1..).zip(want) {
+        assert_eq!(rig.prompt(n), line, "{tool} gets the line as it is");
+        let text = answer(&rig.out(), n);
+        assert_eq!(text, Some(format!("{tool} answers odd")), "item {n}");
+    }
+}
+
+/// The server, the token and the conversations of an Antigravity that calls the fleet reach no job,
+/// whatever its client is. `GROK_AGENT` stays, because Grok answers normally with it.
+#[test]
+fn a_job_does_not_see_the_antigravity_that_called_the_fleet() {
+    const CALLER: [&str; 4] = [
+        "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+    ];
+    let rig = Rig::new("f43");
+    let items = rig.list("items", &["topic-1"]);
+    let mut names = CALLER.to_vec();
+    names.push("GROK_AGENT");
+    rig.watch_env(&names);
+    let mut env = CALLER.map(|name| (name, "caller")).to_vec();
+    env.push(("GROK_AGENT", "kept"));
+    for seat in ["opus", "sol", "grokseat", "agyseat"] {
+        let dir = rig.path(seat);
+        let call = [
+            "fleet", "run", "--items", &items, "--using", seat, "--out", &dir,
+        ];
+        rig.call(&call, &env).end().counts(&dir, [1, 0, 0, 0, 0]);
+        for name in CALLER {
+            let value = rig.noted(1, name);
+            assert_eq!(value.as_deref(), Some("UNSET"), "{name} reaches {seat}");
+        }
+        let value = rig.noted(1, "GROK_AGENT");
+        assert_eq!(value.as_deref(), Some("kept"), "GROK_AGENT for {seat}");
+    }
+}
