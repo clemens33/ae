@@ -4929,4 +4929,133 @@ mod tests {
             }
         }
     }
+
+    // ---- seatmanual frozen spec: the advice of `[features] worktree` ----
+
+    const SEATMANUAL: &str = "In local sessions, add `--worktree <branch>` to `spawn` for workers who edit files. Omit it for reviewers and readers.";
+    const SEATMANUAL_DIR: &str = "`--dir` starts the agent in that existing directory, such as its own git worktree, instead of the session's.";
+    /// Operator text that repeats the product's words. As the working directory
+    /// and the spend policy it stands before and after the advice.
+    const SEATMANUAL_OWN: &str = "/w `--dir` starts the agent in that existing directory, such as its own git worktree, instead of the session's. Read the diff yourself before you gate it. Gated diffs still need diff review.";
+
+    /// `workspace.md`, the context and the Settings rules of one moment, with
+    /// `rows` in the global file and the switch at `project` in the overlay.
+    fn seatmanual_render(
+        (dir, slot, mode): (&Path, &str, &str),
+        rows: &str,
+        project: &str,
+    ) -> (String, String, Vec<GenericRule>) {
+        let own = format!("[prompt]\nspawn_instructions = {SEATMANUAL_OWN}\n{rows}\n");
+        let overlay = format!("[features]\nworktree = {project}\n");
+        let files = [write(dir, "global", &own), write(dir, "project", &overlay)];
+        let manual = manifest_document(dir, "zq-sess", SEATMANUAL_OWN, "/o", mode, "%0", &files);
+        let context = context_document(dir, "zq-sess", SEATMANUAL_OWN, slot, &files);
+        (manual, context, generic_rules(dir, &files))
+    }
+
+    /// Whether the manual `on` is `off` plus the advice beside the `--dir` one.
+    fn seatmanual_beside(on: &str, off: &str) -> bool {
+        ["\n\n", "\n", " "].iter().any(|gap| {
+            [(SEATMANUAL_DIR, SEATMANUAL), (SEATMANUAL, SEATMANUAL_DIR)]
+                .map(|(first, last)| format!("\n{first}{gap}{last}\n"))
+                .iter()
+                .any(|both| off.replacen(&format!("\n{SEATMANUAL_DIR}\n"), both, 1) == on)
+        })
+    }
+
+    /// The leadership text `off` with the advice as its own line after rule 9.
+    fn seatmanual_ruled(off: &str) -> String {
+        off.replacen("\n(10) ", &format!("\n{SEATMANUAL}\n(10) "), 1)
+    }
+
+    /// The manual, both leads and the Settings preview follow the recorded
+    /// global switch at each render, against a project that says the opposite.
+    #[test]
+    fn seatmanual_the_manual_and_the_leads_follow_the_global_switch() {
+        for (peer, slot, lean, quota, mode) in [
+            (false, "main", "off", "on", "local"),
+            (false, "main", "on", "off", "git"),
+            (true, "main", "off", "off", "full"),
+            (true, "worker.0", "on", "on", "local"),
+            (true, "worker.0", "off", "on", "git"),
+        ] {
+            let dir = scratch("seatmanual");
+            let config = dir.join("global").display().to_string();
+            let layout = if peer { "lead-pair" } else { "vertical" };
+            let meta = format!(
+                "mode={mode}\nconfig={config}\nlayout={layout}\nseat.main=lead\nseat.worker.0=other\n"
+            );
+            write(&dir, "meta", &meta);
+            let name = format!("{slot} peer={peer} lean={lean} quota={quota} {mode}");
+            let rows = format!("[workspace]\nquota = {quota}\n[features]\nlean = {lean}\n");
+            let render = |switch: &str, project: &str| {
+                seatmanual_render((&dir, slot, mode), &format!("{rows}{switch}"), project)
+            };
+            let plain = render("", "on");
+            for (mark, wanted) in [
+                ("CHOOSE THE SETUP YOURSELF.", lean == "on"),
+                ("Before each delegation batch", quota == "on"),
+                ("LEADERSHIP PEER:", peer),
+                (SEATMANUAL, false),
+            ] {
+                assert_eq!(plain.1.contains(mark), wanted, "{name}: {mark}");
+            }
+            assert!(render("worktree = off", "on") == plain, "{name}: off");
+            let shown = render("worktree = on", "off");
+            assert!(seatmanual_beside(&shown.0, &plain.0), "{name}: manual");
+            assert!(shown.1 == seatmanual_ruled(&plain.1), "{name}: context");
+            let card = &zq_rule(&shown.2, Audience::LeadPair).text;
+            let before = &zq_rule(&plain.2, Audience::LeadPair).text;
+            assert!(*card == seatmanual_ruled(before), "{name}: preview");
+            assert!(shown.1.contains(&zq_concrete(card, &dir, "")), "{name}");
+            assert!(render("worktree = off", "on") == plain, "{name}: off again");
+        }
+    }
+
+    /// No other audience reads the advice, and without a recorded global file
+    /// nobody does. The manual proves that the switch was on.
+    #[test]
+    fn seatmanual_no_other_audience_and_no_unrecorded_config_gets_the_advice() {
+        for (label, dir, slot, _) in every_role("seatmanual-other") {
+            let render = |word: &str| {
+                let rows = format!("instructions = {SEATMANUAL}\n[features]\nworktree = {word}");
+                seatmanual_render((&dir, slot, "local"), &rows, "on")
+            };
+            if matches!(label, "solo lead" | "peer main" | "peer colead") {
+                assert!(render("on") == render("off"), "{label}: unrecorded");
+                assert!(!render("on").0.contains(SEATMANUAL), "{label}");
+                continue;
+            }
+            let meta = String::from_utf8(crate::meta::read_bytes(&dir).unwrap()).unwrap();
+            let config = dir.join("global").display().to_string();
+            write(&dir, "meta", &format!("{meta}config={config}\n"));
+            let (mut plain, mut shown) = (render("off"), render("on"));
+            let copies = shown.1.matches(SEATMANUAL).count();
+            assert_eq!(copies, 1, "{label}: the owner's copy alone");
+            assert!(shown.1 == plain.1, "{label}: context");
+            for texts in [&mut plain.2, &mut shown.2] {
+                texts.retain(|rule| rule.audience != Audience::LeadPair);
+            }
+            assert!(shown.2 == plain.2, "{label}: another audience");
+            assert!(seatmanual_beside(&shown.0, &plain.0), "{label}: manual");
+        }
+    }
+
+    /// The advice has its own budget beside the default one: on the inputs of
+    /// `delegtext_launches_keep_their_byte_budgets_and_review_evidence` it costs
+    /// its 118 bytes and one newline.
+    #[test]
+    fn seatmanual_the_advice_costs_119_bytes_on_the_golden_lead_launch() {
+        let dir = scratch("seatmanual-budget");
+        let meta = "mode=local\nseat.main=lead\nseat.spawned.4=builder\nseat.spawned.5=reviewer\n";
+        let launch = |record: &str| {
+            write(&dir, "meta", record);
+            let context = context_document(&dir, "s", "/w", "main", &[]);
+            context.replace(&dir.display().to_string(), "<DIR>").len()
+        };
+        let config = write(&dir, "global", "[features]\nworktree = on\n");
+        let advised = launch(&format!("{meta}config={}\n", config.display()));
+        assert_eq!(advised, launch(meta) + 119);
+        assert!(advised <= 21_970 + 119, "{advised}");
+    }
 }
