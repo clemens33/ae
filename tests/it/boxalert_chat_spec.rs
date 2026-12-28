@@ -14,6 +14,10 @@
 //! ends after "waiting: draft)". GREEN there, as guards on the change:
 //! `a_line_that_waits_for_another_reason_does_not_blame_the_box` and
 //! `a_line_that_waits_for_a_dialog_does_not_blame_the_box`.
+//!
+//! The words of the wait (gateread, rulings F1 and F5): the delivery gate may call the screen of a
+//! dialog unreadable. The line still waits for a "prompt" there, and for "unreadable" where no row
+//! starts with the mark of a selection. Both are green on `d55dc9d66`, as guards.
 
 use super::Rig;
 use std::fs;
@@ -97,20 +101,45 @@ fn a_line_that_waits_for_another_reason_does_not_blame_the_box() {
     assert!(!screen.contains("unsent text"), "{screen}");
 }
 
-/// Kills: a row that calls an open question of Claude Code unsent text, and tells the owner to send
-/// or clear it. The question is the one that `boxalert_spec` shows to the watchdog.
-#[test]
-fn a_line_that_waits_for_a_dialog_does_not_blame_the_box() {
-    let rig = Rig::new("boxdialog", 200, 32);
+/// The screen of the chat once a line of the owner waits for `word`. The lead runs Claude Code and
+/// shows `shown`, which is no input box.
+#[track_caller]
+fn the_line_waits_for(word: &str, tag: &str, shown: &str) -> String {
+    let rig = Rig::new(tag, 200, 32);
     let meta = rig.tool.dir.join("meta");
     let text = fs::read_to_string(&meta).expect("SETUP: the meta");
     let text = text.replace("agent_bin.main=codex", "agent_bin.main=claude");
     fs::write(&meta, text).expect("SETUP: a lead that runs Claude Code");
-    let dialog = r#"exec perl -e 'print " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 35 more lines\n tab to amend · esc to cancel\n"; sleep 300'"#;
-    rig.tmux(&["respawn-pane", "-k", "-t", &rig.tool.pane, dialog]);
-    seat_shows(&rig, "esc to cancel");
+    let file = rig.root.join("shown.txt");
+    fs::write(&file, shown).expect("SETUP: the screen of the lead");
+    let show = format!("exec perl -e 'print <>; sleep 300' '{}'", file.display());
+    rig.tmux(&["respawn-pane", "-k", "-t", &rig.tool.pane, &show]);
+    seat_shows(&rig, shown.lines().last().expect("SETUP: a row"));
     rig.paste(LINE);
     rig.key("Enter");
-    let screen = the_line_waits(&rig);
+    let row = format!("@lead: queued (0 ahead, waiting: {word})");
+    rig.wait(&row, |screen| screen.contains(&row))
+}
+
+/// Kills: a row that calls an open question of Claude Code unsent text, and tells the owner to send
+/// or clear it, and a row that says only that ae cannot read the box. The first question is the one
+/// that `boxalert_spec` shows to the watchdog. ae does not know the second one by name.
+#[test]
+fn a_line_that_waits_for_a_dialog_does_not_blame_the_box() {
+    let panel = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 35 more lines\n tab to amend · esc to cancel\n";
+    let memory = include_str!("../fixtures/claude-cloud-memory/claude-cloud-memory-80x24.txt");
+    for (tag, dialog) in [("boxdialog", panel), ("boxmemory", memory)] {
+        let screen = the_line_waits_for("prompt", tag, dialog);
+        assert!(!screen.contains("unsent text"), "{screen}");
+    }
+}
+
+/// Kills: a row that calls every screen without an input box a dialog. No row starts with the mark
+/// of a selection here, one only names it.
+#[test]
+fn a_line_that_waits_for_an_unknown_screen_does_not_call_it_a_dialog() {
+    let shown = "still working...\nThe sign ❯ marks a choice.\n";
+    let screen = the_line_waits_for("unreadable", "boxunknown", shown);
+    assert!(!screen.contains("waiting: prompt"), "{screen}");
     assert!(!screen.contains("unsent text"), "{screen}");
 }
