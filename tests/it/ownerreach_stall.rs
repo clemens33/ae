@@ -41,10 +41,10 @@ mod ownerreach_stall {
 
             told.is_booked(&rig, own);
             told.reaches_the_owner(&role);
-            let sent = phone_gets(&role, " tries");
-            assert_eq!(sent.len(), 1, "{name}: one message: {sent:?}");
-            told.reads(&sent[0]);
-            assert!(!sent[0].contains(DRAFT), "{name}: the draft: {sent:?}");
+            let heard = phone_gets(&role, " tries");
+            assert_eq!(heard.len(), 1, "{name}: one message: {heard:?}");
+            told.reads(&heard[0]);
+            assert!(!heard[0].contains(DRAFT), "{name}: the draft: {heard:?}");
             let twice = phone_gets(own, " tries");
             assert!(twice.is_empty(), "{name}: twice with `also`: {twice:?}");
         }
@@ -59,8 +59,8 @@ mod ownerreach_stall {
         let watch = is_held(&rig, &rig.tool.dir, &seat);
         held(&seat, &watch).reaches_the_lead(&rig);
         for dir in [&rig.tool.dir, &role] {
-            let sent = phone_gets(dir, " tries");
-            assert!(sent.is_empty(), "nothing for the owner: {sent:?}");
+            let heard = phone_gets(dir, " tries");
+            assert!(heard.is_empty(), "nothing for the owner: {heard:?}");
         }
     }
 }
