@@ -106,9 +106,57 @@ fn prompt(segments: &[Segment], live_only: bool, ornaments: &[&'static str]) -> 
     })
 }
 
-/// Is this row the input box's structural BORDER — `_input_region_is_border`?
-fn is_border(row: &str, max_width: usize) -> bool {
-    !row.is_empty() && row.chars().all(|ch| ch == '─') && row.chars().count() == max_width
+/// A row can disprove a rule's span by its cell starts alone. Count a wide
+/// glyph once, as before. Marks, skin tones and joined emoji parts share
+/// their base cell. A stray joiner must never hide ordinary ASCII text.
+fn cell_starts(row: &str) -> usize {
+    let mut starts = 0;
+    let mut joined = false;
+    for ch in row.chars() {
+        if ch == '\u{200d}' {
+            joined = true;
+        } else if crate::event_text::terminal_cell_width(ch) != 0
+            && !matches!(ch, '\u{1f3fb}'..='\u{1f3ff}')
+        {
+            if !joined || ch.is_ascii() {
+                starts += 1;
+            }
+            joined = false;
+        }
+    }
+    starts
+}
+
+/// A short rule can be a line of a draft. Match the longest drawn rule,
+/// and keep every wider row as a veto unless joined or combining characters
+/// explain the excess.
+fn drawn_border(rows: &[String], prompt_line: usize) -> Option<usize> {
+    let rule = rows
+        .iter()
+        .filter(|row| !row.is_empty() && row.chars().all(|ch| ch == '─'))
+        .max_by_key(|row| row.len())?;
+    let width = rule.chars().count();
+    let mut overcounted = false;
+    for row in rows {
+        if row.chars().count() > width {
+            if cell_starts(row) > width {
+                return None;
+            }
+            overcounted = true;
+        }
+    }
+    let mut lower = rows
+        .iter()
+        .enumerate()
+        .skip(prompt_line + 1)
+        .filter_map(|(line, row)| (row == rule).then_some(line));
+    // When the scalar count overflows the rule, only the LAST matching rule
+    // can close the box. A pasted rule could precede more unsent text.
+    if overcounted {
+        lower.next_back()
+    } else {
+        lower.next()
+    }
 }
 
 /// Where the input box ends — `_input_region_content_end`.
@@ -124,15 +172,7 @@ fn content_end(segments: &[Segment], prompt_line: usize, stop_at: StopAt) -> usi
             row.push_str(&seg.text);
         }
     }
-    let max_width = segments
-        .iter()
-        .map(|seg| seg.line)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter_map(|line| rows.get(line))
-        .map(|row| row.chars().count())
-        .max()
-        .unwrap_or(0);
+    let border = drawn_border(&rows, prompt_line);
     let mut nonblank = vec![false; end];
     for seg in segments {
         if seg.line <= prompt_line || seg.line >= end {
@@ -148,7 +188,7 @@ fn content_end(segments: &[Segment], prompt_line: usize, stop_at: StopAt) -> usi
             *flag = true;
         }
         if stop_at == StopAt::Border
-            && (is_border(&rows[seg.line], max_width)
+            && (border == Some(seg.line)
                 || crate::harness_state::claude_scroll_border(trim_posix(&rows[seg.line]), '↓'))
         {
             end = seg.line;
@@ -1867,6 +1907,19 @@ mod tests {
             occupancy(&region, InputModel::BorderDelimited),
             Occupancy::Occupied,
             "a draft whose first row is blank keeps its real rows BELOW the prompt"
+        );
+    }
+
+    #[test]
+    fn a_full_rule_before_unsent_text_stays_inside_the_box_under_a_joined_emoji() {
+        let rule = "─".repeat(40);
+        let half = "x".repeat(19);
+        let frame = format!(
+            "{half}👩\u{200d}💻{half}\n{rule}\n❯ \n{rule}\n  unsent text\n{rule}\n  model\n"
+        );
+        assert_eq!(
+            occupancy(&frame, InputModel::BorderDelimited),
+            Occupancy::Occupied
         );
     }
 
