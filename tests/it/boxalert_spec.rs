@@ -7,6 +7,7 @@
 //! * The watchdog tells the owner once when the box of a local lead or orchestrator seat holds
 //!   unsent text over two consecutive cycles and a delivery to that seat was refused for that
 //!   reason in this time. The row names the session, the seat and since when, never the text.
+//!   Both seats of a lead pair count. A spawned worker does not.
 //! * It tells this once for each blockage, and again only after it saw the box free.
 //! * While a client gave input on that pane within `VIEW_GRACE`, a person is typing: no alert.
 //! * A box that cannot be read gives no alert and no all-clear.
@@ -18,9 +19,9 @@
 //! logs every byte it reads, so that log proves that only the test pressed keys.
 //!
 //! What the ruling leaves open stays open here: each test that wants an alert lets a refusal fall
-//! between two cycles that see the draft, and no test asks about the colead.
+//! between two cycles that see the draft.
 //!
-//! RED on `d96423d98`, which never tells the owner about a box: the eight tests that read an alert
+//! RED on `d96423d98`, which never tells the owner about a box: the nine tests that read an alert
 //! with `told_once`. GREEN there, as guards on the change: the four `..._tells_nobody` tests.
 //! `ae chat` and Telegram (part A) are in `boxalert_chat_spec` and `boxalert_phone_spec`.
 
@@ -52,6 +53,7 @@ use super::watchdog_step::Stepper;
 
 const SESSION: &str = "harbour";
 const LEAD: &str = "lead";
+const COLEAD: &str = "colead";
 const KID: &str = "kid";
 
 /// What a person left in the box. The first word stands nowhere else.
@@ -131,13 +133,20 @@ impl World {
         }
     }
 
+    /// The box of the colead, the second seat of the session.
+    fn of_the_colead(tag: &str) -> Self {
+        let mut world = Self::new(tag);
+        world.receipt = world.rig.receipt(A, COLEAD);
+        std::mem::swap(&mut world.pane, &mut world.sender);
+        world.seat = COLEAD;
+        world
+    }
+
     /// The box of a spawned worker: the second seat of the session becomes one.
     fn of_a_worker(tag: &str) -> Self {
-        let mut world = Self::new(tag);
-        world.receipt = world.rig.receipt(A, "colead");
-        std::mem::swap(&mut world.pane, &mut world.sender);
+        let mut world = Self::of_the_colead(tag);
         world.seat = KID;
-        world.edit_meta(|meta| meta.replace("worker.0", "spawned.0").replace("colead", KID));
+        world.edit_meta(|meta| meta.replace("worker.0", "spawned.0").replace(COLEAD, KID));
         for (name, value) in [("@ae_slot", "spawned.0"), ("@ae_agent", KID)] {
             let args = ["set-option", "-p", "-t", &world.pane, name, value];
             world.rig.tmux(&args);
@@ -600,6 +609,22 @@ fn the_box_of_an_orchestrator_is_told_too() {
     let from = now();
     world.types(DRAFT);
     let mut watch = Watch::start(&world, "box-orch");
+    world.refuses_a_message(OCCUPIED);
+    watch.cycles(1);
+    let alert = world.told_once(from);
+    watch.cycles(2);
+    assert_eq!(world.told(), [alert], "one alert for one blockage");
+    watch.stop();
+    world.is_untouched(DRAFT);
+}
+
+/// Kills: a check that knows only the main seat of a session.
+#[test]
+fn the_box_of_the_colead_is_told_too() {
+    let world = World::of_the_colead("box-colead");
+    let from = now();
+    world.types(DRAFT);
+    let mut watch = Watch::start(&world, "box-colead");
     world.refuses_a_message(OCCUPIED);
     watch.cycles(1);
     let alert = world.told_once(from);
