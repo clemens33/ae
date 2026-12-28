@@ -22,12 +22,12 @@
 //! The review of the first product change added six tests: the bound rename, the auto reseat
 //! notice, a stop that fails, a stop that hangs, and the files of the change when they are
 //! unusable. Only those last two tests know a name of the approved plan: its two locks and its seat
-//! hint.
+//! hint. The second review added the words after a move that are left in the box.
 //!
 //! RED on `733edc319`: every `..._be_sent` test (the text is left in the box), every
 //! `..._may_have_cut` test (no such line), `no_delivery_starts_while_the_stop_is_at_its_kill` (the
 //! due brief is delivered) and `a_stop_that_cannot_use_its_lock_says_so_and_goes_on` (it says
-//! nothing). GREEN there, as guards on the change: the other five.
+//! nothing). GREEN there, as guards on the change: the other six.
 
 #![allow(
     clippy::disallowed_methods,
@@ -44,7 +44,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::cli::{OwnedChild, Runner, bounded};
-use super::renametell_routing_spec::{A, CEILING, Rig};
+use super::renametell_routing_spec::{A, B, CEILING, Rig};
 use super::support::edit_once;
 
 const SESSION: &str = "s";
@@ -61,6 +61,9 @@ const SHORT: &str = "build the thing";
 const DEAD: &str = "colead is DEAD";
 /// How the pointer to the long brief reads, and no other text a watchdog sends.
 const POINTER: &str = "[spawn-worker.0] LONG BODY";
+
+/// What the orchestrator is told after its move to another model.
+const CONTINUATION: &str = "Restore your state first";
 
 /// The version the upgrade under test moves the session to.
 const NEW: &str = "2026.99.1";
@@ -96,7 +99,9 @@ const PAUSE: f64 = 2.0;
 
 /// What the fake client does with a finished paste. While `<receipt>.hold` stands it draws nothing
 /// and reads nothing. `<receipt>.beside` makes a person type next to a held paste. With
-/// `<receipt>.limit` its transcript shows a session limit.
+/// `<receipt>.limit` its transcript shows a session limit. While `<receipt>.deaf` stands it ignores
+/// Enter, and it draws its box as the real client does: under a rule, each line in a row of its
+/// own.
 const TAKE: &str = r#"
 sub mark { open(my $f, '>', "$out.$_[0]") or die; close($f) or die; }
 sub take {
@@ -107,7 +112,16 @@ sub take {
     draw($buf);
     mark('drawn') if $held;
 }
-sub transcript { -e "$out.limit" ? "  \xe2\x8e\xbf  You've hit your session limit" : 'fake transcript' }
+sub rows {
+    my ($text) = @_;
+    my $next = -e "$out.deaf" ? "\r\n  " : ' ';
+    $text =~ s/[\r\n]/$next/g;
+    return $text;
+}
+sub transcript {
+    my $last = -e "$out.limit" ? "  \xe2\x8e\xbf  You've hit your session limit" : 'fake transcript';
+    return -e "$out.deaf" ? "$last\r\n$border" : $last;
+}
 "#;
 
 /// A `tmux` before the real one. It notes the time of each call. While `<verb>.hold` stands, it
@@ -271,6 +285,9 @@ impl World {
         let drawn = "{ $pasting = 0; draw($buf); next; }";
         let fake = edit_once(&fake, drawn, "{ $pasting = 0; take(); next; }");
         let fake = edit_once(&fake, "fake transcript", "@{[transcript()]}");
+        let fake = edit_once(&fake, r"$text =~ s/[\r\n]/ /g;", "$text = rows($text);");
+        let enter = r"$buf =~ s/[\r\n]\z//;";
+        let fake = edit_once(&fake, enter, &format!("{enter} next if -e \"$out.deaf\";"));
         fs::write(&agent, fake + TAKE).expect("SETUP: the client that can hold a paste");
         let [main, peer] = rig.create(SESSION, A);
         let world = Self { rig, main, peer };
@@ -418,6 +435,14 @@ impl World {
     fn while_it_waits(&self, args: &[&str], let_go: impl FnOnce()) -> Ended {
         let shim = Shim::new(&self.rig, "run");
         let mut run = self.start(Some(&shim), None, args);
+        self.until_it_waits(&shim, &mut run);
+        let_go();
+        Ended::of(run)
+    }
+
+    /// Wait until `run`, started behind `shim`, is over or waits.
+    #[track_caller]
+    fn until_it_waits(&self, shim: &Shim, run: &mut OwnedChild) {
         let (mut calls, mut last, mut first) = (0, Instant::now(), None);
         self.until("the run to end or to wait", || {
             run.try_wait().expect("SETUP: the run's state").is_some() || {
@@ -429,8 +454,6 @@ impl World {
                 first.is_some_and(|at| last.elapsed() >= QUIET || at.elapsed() >= LONG_RUN)
             }
         });
-        let_go();
-        Ended::of(run)
     }
 
     /// Stop the watchdog in the middle of its first paste, a notice with `part` for the lead that
@@ -795,6 +818,65 @@ fn what_came_due_during_a_stop_that_failed_is_sent_later() {
         !world.sent(LEAD, DEAD).is_empty()
     });
     assert_eq!(world.sent(LEAD, DEAD).len(), 1);
+}
+
+// B. The orchestrator's watchdog has pasted the words after a move, and the client ignored the
+// Enter. A later cycle may press it once more, but meets a stop at its kill. That kill fails, so
+// the watchdog lives on. Kills: an Enter refused for the stop and booked as one that may have
+// arrived, which leaves the text in the box for good.
+#[test]
+fn words_left_in_the_box_are_sent_after_a_stop_that_failed() {
+    let world = World::new("ucwait");
+    let meta = world.dir().join("meta");
+    let rows = fs::read_to_string(&meta).expect("SETUP: the meta");
+    let launch = format!("launch_id.main={B}");
+    let rows = edit_once(&rows, "launch_id.main=tok-main", &launch);
+    let owed = format!("meta_agent=true\nsweep_sec=0\nreseat_continuation.main=owed:kept:{B}\n");
+    fs::write(&meta, rows + &owed).expect("SETUP: an orchestrator after its move");
+    fs::write(world.mark(LEAD, "deaf"), "").expect("SETUP: a client that ignores Enter");
+    let own = Shim::new(&world.rig, "own");
+    own.hold("paste-buffer");
+    world.watch_every("3", Some(&own));
+    world.until("the watchdog's own paste", || own.reached("paste-buffer"));
+
+    // The stop comes while the paste is open, so no cycle can press Enter before the stop is there.
+    let shim = Shim::new(&world.rig, "run");
+    shim.hold("kill-pane");
+    shim.refuse("kill-pane");
+    let mut stop = world.start(Some(&shim), None, &STOP);
+    world.until_it_waits(&shim, &mut stop);
+    own.let_go("paste-buffer");
+    world.until("the words to be booked", || {
+        world
+            .events(SESSION)
+            .contains("\"action\":\"auto-reseat-notice\"")
+    });
+    let rows = fs::read_to_string(&meta).expect("SETUP: the meta");
+    assert!(
+        rows.contains("\nreseat_continuation.main=claimed:")
+            && !world.composer(&world.main).is_empty(),
+        "SETUP: words left in the box: {}",
+        world.facts(SESSION)
+    );
+    let mut cycle = world.beat();
+    fs::remove_file(world.mark(LEAD, "deaf")).expect("SETUP: a client that takes Enter again");
+    world.until("the stop at its kill", || shim.reached("kill-pane"));
+    // The first of these cycles wants to press Enter, and the second begins after it.
+    for _ in 0..2 {
+        world.until("the next cycle", || world.beat() != cycle);
+        cycle = world.beat();
+    }
+    shim.let_go("kill-pane");
+    let stop = Ended::of(stop);
+    assert_ne!(stop.code, Some(0), "SETUP: a failed stop: {}", stop.said());
+    assert!(world.watchdog().is_some(), "SETUP: a live watchdog");
+    world.three_cycles(|| !world.sent(LEAD, CONTINUATION).is_empty());
+    assert_eq!(
+        world.sent(LEAD, CONTINUATION).len(),
+        1,
+        "the words were not sent once: {}",
+        world.facts(SESSION)
+    );
 }
 
 // The hint only names a seat in a warning. Kills: a watchdog that delivers nothing without it.
