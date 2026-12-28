@@ -142,8 +142,7 @@ fn taps(line: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The lines with a command other than the explain command. No ruling asks for that one on the
-/// page or forbids it at an open decision, so the tests leave it open.
+/// The lines with a command other than the explain command, which only the decision message has.
 fn offers<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
     let offers = |line: &&str| taps(line).any(|tap| !tap.contains("_explain_"));
     lines.into_iter().filter(offers).collect()
@@ -217,6 +216,7 @@ fn boardtap_each_open_decision_shows_the_commands_of_its_message() {
     let hint = "Type D7 <answer>.";
     assert!(item(&page, "D7").contains(&hint), "{page}");
     assert_eq!(page.matches("<answer>").count(), 1, "one hint: {page}");
+    assert!(!page.contains("_explain_"), "{page}");
     let running = ["R1 Which way? 1) left 2) right (recommend 1)"];
     assert_eq!(item(&page, "R1"), running, "{page}");
 }
