@@ -4951,7 +4951,7 @@ mod tests {
 
     // ---- seatmanual frozen spec: the advice of `[features] worktree` ----
 
-    const SEATMANUAL: &str = "In local sessions, add `--worktree <branch>` to `spawn` for workers who edit files. Omit it for reviewers and readers.";
+    const SEATMANUAL: &str = "In local sessions, add `--worktree <branch> [--base <ref>]` to `spawn` for editors. Omit it for reviewers and readers.";
     const SEATMANUAL_DIR: &str = "`--dir` starts the agent in that existing directory, such as its own git worktree, instead of the session's.";
     /// Operator text that repeats the product's words. As the working directory
     /// and the spend policy it stands before and after the advice.

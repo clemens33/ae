@@ -2004,3 +2004,265 @@ fn a_failure_that_leaves_no_tree_says_what_is_left() {
         .accepted("the first request after the repair");
     bench.assert_seated(WORKER, BRANCH, &bench.sha("HEAD"));
 }
+
+// ---- j: a stale remote default is no silent base ---------------------------------------------
+// The oracle of these tests is rules 1 to 5 for the base of a new tree, 28 December 2026, and real
+// git. The words of the refusal are free. Its facts and its two options are not.
+
+/// Run git calls that are written as one text.
+fn git_steps(at: &Path, steps: &str) {
+    for step in steps.split("; ").filter(|step| !step.is_empty()) {
+        git_in(at, &step.split(' ').collect::<Vec<_>>());
+    }
+}
+
+/// A clone whose `main` is 0 ahead and 2 behind: it has fetched two later commits of the server,
+/// which are on `main` and on `other`.
+fn late_clone(work: &Path) -> PathBuf {
+    let (server, repo) = (work.join("server"), work.join("project"));
+    repository(&server);
+    git_in(work, &["clone", "-q", text(&server), text(&repo)]);
+    commit(&server, "a.txt", "three\n");
+    commit(&server, "a.txt", "four\n");
+    git_steps(&server, "branch other");
+    git_steps(&repo, "fetch -q");
+    repo
+}
+
+fn late_session(tag: &str) -> Bench {
+    Bench::prepared(tag, "--local", |work| {
+        let repo = late_clone(work);
+        (repo.clone(), repo)
+    })
+}
+
+/// The spawn refuses before any effect. The message has `names`, both commits and both counts, and
+/// not the task. It offers two bases: `HEAD` and the one that this returns.
+#[track_caller]
+fn assert_stale(bench: &Bench, said: &Said, before: &Facts, names: &[&str], late: &str) -> String {
+    bench.assert_refused("a stale default", said, before);
+    said.names(names);
+    let message = said.text();
+    for side in ["HEAD", "@{upstream}"] {
+        let id = git_in(&bench.rig.project, &["rev-parse", side]);
+        assert!(message.contains(&id[..7]), "{side} is {id}: {said:?}");
+    }
+    let words: Vec<&str> = message.split(|c: char| !c.is_alphanumeric()).collect();
+    for word in ["0", "ahead", late, "behind"] {
+        assert!(words.contains(&word), "the message counts {word}: {said:?}");
+    }
+    assert!(!message.contains(TASK), "the task is not shown: {said:?}");
+    let offers = message.split("--base ").skip(1);
+    let offers: Vec<&str> = offers.filter_map(|o| o.split_whitespace().next()).collect();
+    match offers[..] {
+        ["HEAD", other] | [other, "HEAD"] => other.to_owned(),
+        _ => panic!("two bases, and one is HEAD: {offers:?} in {said:?}"),
+    }
+}
+
+/// In a real shell, the lead puts a printed option in front of the task. It works.
+#[track_caller]
+fn retry(bench: &Bench, name: &str, offer: &str, base: &str) {
+    let own = bench.dir().join("spawn").display().to_string();
+    let words = format!("{name} --using solx --worktree {name} --base {offer} -- '{TASK}'");
+    let mut shell = helper(Path::new("/bin/sh"));
+    bench.as_lead(&mut shell);
+    run(shell.args(["-c", &format!("exec '{own}' {words}")])).accepted(offer);
+    bench.assert_seated(name, name, base);
+}
+
+/// Rules 1 to 3: the upstream decides, not the name of a branch or a remote. The default is offered
+/// by its short name. While another ref has that name, its full id is offered, and that line says
+/// why. A shell reads an unusual name back, and one that could act on a terminal is not shown raw.
+#[test]
+fn a_stale_default_refuses_before_any_effect_and_both_ways_out_work() {
+    if skip() {
+        return;
+    }
+    let bench = late_session("swstale");
+    let (own, default) = (bench.sha("HEAD"), bench.sha("origin/main"));
+    let odd = ["it's;$HOME&x", "\u{9b}31mred\u{202e}"].map(|name| {
+        let track = format!("branch -m {name}; branch -qu hub/{name}");
+        format!("update-ref refs/remotes/hub/{name} {default}; remote set-head hub {name}; {track}")
+    });
+    let topic = "checkout -qb topic; branch -qu origin/main; tag topic HEAD~1";
+    let hub = "remote rename origin hub";
+    let branch = "tag -d hub/main; branch -q --no-track hub/main HEAD~1";
+    let mut usual = String::new();
+    for (name, kind, names, steps) in [
+        ("w0", "short", ["main", "origin/main"], ""),
+        ("w1", "short", ["topic", "origin/main"], topic),
+        ("w2", "short", ["topic", "hub/main"], hub),
+        ("w3", "shadow", ["topic", "hub/main"], "tag hub/main HEAD~1"),
+        ("w4", "shadow", ["topic", "hub/main"], branch),
+        ("w5", "quoted", ["0", "2"], odd[0].as_str()),
+        ("w6", "hidden", ["0", "2"], odd[1].as_str()),
+    ] {
+        git_steps(&bench.repo, steps);
+        let before = bench.facts();
+        let said = bench.spawn(name, &["--worktree", name]);
+        let offer = assert_stale(&bench, &said, &before, &names, "2");
+        let (message, option) = (said.text(), format!("--base {offer}"));
+        assert!(!message.contains('\u{202e}'), "raw: {said:?}");
+        let line = message.lines().find(|line| line.contains(&option));
+        let line = line.unwrap_or_default().replace(&offer, "<default>");
+        if kind == "short" {
+            assert_eq!(offer, names[1], "{said:?}");
+            usual = line;
+        } else if kind == "hidden" {
+            assert_eq!(offer, default, "the full id: {said:?}");
+        } else if kind == "shadow" {
+            assert_eq!(offer, default, "the full id: {said:?}");
+            let mut more = line.split(' ').filter(|word| !usual.contains(word));
+            let why = more.any(|word| word.contains("ref") || word.contains("name"));
+            assert!(why, "the line says that another ref has the name: {said:?}");
+        }
+        retry(&bench, name, &offer, &default);
+    }
+    retry(&bench, "w7", "HEAD", &own);
+}
+
+/// Rule 2: the session's directory decides, here a subdirectory of a linked tree. The main worktree
+/// is up to date, and later it is the stale one. Rule 1: no place is looked at before the refusal.
+#[test]
+fn the_checkout_of_the_session_decides_whether_the_default_is_stale() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::prepared("swlate", "--local", |work| {
+        let (repo, linked) = (late_clone(work), work.join("elsewhere/linked"));
+        git_steps(&repo, "merge -q --ff-only origin/main; branch topic HEAD~3");
+        git_in(&repo, &["worktree", "add", "-q", text(&linked), "topic"]);
+        git_steps(&linked, "branch -qu origin/main");
+        make_dir(&linked.join("sub"));
+        (repo, linked.join("sub"))
+    });
+    let oldest = bench.sha("topic");
+    write(&bench.beside(), "own");
+    let before = bench.facts();
+    let said = bench.spawn("w0", &["--worktree", "w0"]);
+    assert_stale(&bench, &said, &before, &["topic", "origin/main"], "3");
+    remove(&bench.beside());
+    retry(&bench, "w0", "HEAD", &oldest);
+    git_steps(&bench.repo, "reset -q --hard HEAD~2");
+    git_steps(&bench.rig.project, "branch --unset-upstream");
+    let said = bench.spawn("w1", &["--worktree", "w1"]);
+    said.accepted("only the main worktree is stale");
+    bench.assert_seated("w1", "w1", &oldest);
+}
+
+/// Rule 4: a base without the whole proof is taken as before, and nothing is said about it. Each
+/// row has git's own summary of the branch. CONTROL: green before and after the change.
+#[test]
+fn a_base_that_is_not_proven_stale_is_taken_in_silence() {
+    if skip() {
+        return;
+    }
+    let bench = late_session("swquiet");
+    let own = bench.sha("HEAD");
+    let table = "local|checkout -qb local
+        other...origin/other [behind 2]|checkout -qb other; branch -qu origin/other
+        equal...origin/main|checkout -qb equal origin/main
+        more...origin/main [ahead 1]|checkout -qb more origin/main; commit -qm own --allow-empty
+        fork...origin/main [ahead 1, behind 2]|checkout -qb fork; branch -qu origin/main; commit -qm own --allow-empty
+        HEAD (no branch)|
+        near...newer [behind 2]|branch -q newer origin/main; checkout -qb near; branch -qu newer
+        blind...origin/main [behind 2]|checkout -qb blind; branch -qu origin/main; remote set-head origin -d
+        lost...origin/main [gone]|remote set-head origin main; checkout -qb lost; branch -qu origin/main; update-ref -d refs/remotes/origin/main";
+    let mut answers = Vec::new();
+    for (at, row) in table.lines().enumerate() {
+        let (state, steps) = row.trim().split_once('|').unwrap_or_default();
+        git_steps(&bench.repo, &format!("checkout -q --detach {own}; {steps}"));
+        let status = git_in(&bench.repo, &["status", "--porcelain", "--branch"]);
+        assert_eq!(status, format!("## {state}"), "SETUP");
+        let (name, head) = (format!("w{at}"), bench.sha("HEAD"));
+        let said = bench.spawn(&name, &["--worktree", &name]);
+        said.accepted(state);
+        bench.assert_seated(&name, &name, &head);
+        let answer = bench.blank(&name, &said.text()).replace(&name, "<name>");
+        let answer = answer.replace(&bench.pane(&name), "<pane>");
+        answers.push(answer.replace(&head, "<commit>"));
+        assert_eq!(answers.last(), answers.first(), "silent: {state}");
+    }
+}
+
+/// Rule 1: in a stale session the earlier refusals keep their place, and a spawn that names its
+/// base or its directory, or has no tree, works. CONTROL: green before and after the change.
+#[test]
+fn a_stale_session_changes_no_other_answer() {
+    if skip() {
+        return;
+    }
+    let bench = late_session("swothers");
+    let (own, listed) = (bench.sha("HEAD"), bench.tree("listed"));
+    let listed = text(&listed);
+    git_steps(&bench.repo, "branch taken HEAD~1; branch by-hand");
+    git_in(&bench.repo, &["worktree", "add", "-q", listed, "by-hand"]);
+    let before = bench.facts();
+    let open = read(&bench.rig.config);
+    for (name, branch, reason) in [
+        (WORKER, "taken", "taken"),
+        ("listed", BRANCH, listed),
+        (WORKER, BRANCH, WAY_OUT),
+    ] {
+        if reason == WAY_OUT {
+            write(&bench.rig.config, &edit_once(&open, SWITCH, ""));
+        }
+        let said = bench.spawn(name, &["--worktree", branch]);
+        bench.assert_refused(reason, &said, &before);
+        said.names(&[reason]);
+        assert!(!said.text().contains("--base"), "{reason}: {said:?}");
+    }
+    write(&bench.rig.config, &open);
+    bench.spawn("plain", &[]).accepted("no tree");
+    assert_eq!(bench.start("plain", 1).cwd, text(&bench.repo));
+    bench.spawn("given", &["--dir", listed]).accepted("--dir");
+    assert_eq!(bench.start("given", 1).cwd, listed);
+    retry(&bench, WORKER, "main", &own);
+}
+
+/// Rules 2 and 4: one answer of git at a time is no proof: a call that fails although it printed
+/// its answer, a count that is no positive number, and a branch that moves behind the pinned
+/// commit. The refusal itself fetches nothing, not even lazily, and compares no patches.
+#[test]
+fn evidence_that_git_does_not_confirm_refuses_nobody() {
+    if skip() {
+        return;
+    }
+    let bench = late_session("swdoubt");
+    let (own, default) = (bench.sha("HEAD"), bench.sha("origin/main"));
+    let spawn = |name: &str, verbs: &str, act: &str| {
+        let last = "exec { $git } $git, @ARGV";
+        let step = format!("if (grep {{ /\\A(?:{verbs})\\z/ }} @ARGV) {{ {act} }}\n{last}");
+        let shim = bench.rig.scratch.join("git-bin-git");
+        script(&shim, &edit_once(GIT_SHIM, last, &step));
+        run(&mut bench.shimmed("pass", name, &["--worktree", name]))
+    };
+    let before = bench.facts();
+    let lazy = "note('lazy', $ENV{GIT_NO_LAZY_FETCH} // 'unset');";
+    let said = spawn(WORKER, "rev-list|merge-base", lazy);
+    assert_stale(&bench, &said, &before, &["main", "origin/main"], "2");
+    let noted = read(&bench.note("lazy"));
+    assert!(noted.lines().all(|value| value == "1"), "lazy: {noted}");
+    let calls = bench.calls().concat();
+    for forbidden in ["fetch", "pull", "ls-remote", "cherry"] {
+        assert!(!calls.iter().any(|word| word == forbidden), "{calls:?}");
+    }
+    let fails = "system($git, @ARGV); exit 1;";
+    let moves = "system($git, '-C', $repo, 'update-ref', 'refs/heads/main', 'origin/main');";
+    for (name, verb, act) in [
+        ("w0", "rev-list", fails),
+        ("w1", "rev-list", r#"print "0\n"; exit 0;"#),
+        ("w2", "rev-list", r#"print "2x\n"; exit 0;"#),
+        ("w3", "merge-base", "exit 128;"),
+        ("w4", "for-each-ref", fails),
+        ("w5", "symbolic-ref", fails),
+        ("w6", "for-each-ref", moves),
+    ] {
+        let said = spawn(name, verb, act);
+        said.accepted(&format!("{verb}: {act}"));
+        assert!(!said.text().contains("--base"), "{verb}: {act}: {said:?}");
+        bench.assert_seated(name, name, &own);
+    }
+    assert_eq!(bench.sha("main"), default, "SETUP: the branch moved");
+}
