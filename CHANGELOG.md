@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.130] - 2026-12-28
+Release proof: hp whole receipt of 1827ce887c2123b0422513a209c5296041af5e89; repeated 3 times after one failure: macOS ae l3_services::teams::worker::tests::self_hold_spec::episode_seq_old_intent_settles_ended_episode_without_settling_next
+- Freeze when a selected test may stand in for an absent Mac helper pin
+- Use independently selected Mac callers to cover shared boundary helpers
+- Add the acceptance tests for worktree cleanup after a rebase
+- Recognise rebased branches in worktree cleanup and keep trees with a git operation
+
 ## [v2026.12.129] - 2026-12-28
 Release proof: hp whole receipt of d2dce31c982ce612f69fe58d4b01f990518b55ee
 - Add the acceptance tests for a reseat leg that starts after its seat changed
