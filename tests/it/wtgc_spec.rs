@@ -12,7 +12,7 @@ use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::cli::{OwnedScratch, Runner, ae, bounded, git_in};
+use super::cli::{OwnedScratch, Runner, ae, bounded, git_in, mkfifo};
 use super::renametell_routing_spec::Rig;
 
 type Result = (Option<i32>, String, String);
@@ -749,6 +749,11 @@ sub mark {
 if ($mode eq 'fail-all') { mark(); exit 128; }
 if ($mode eq 'fail-merge' && grep { $_ eq 'merge-base' || $_ eq 'rev-list' } @ARGV) { mark(); exit 128; }
 if ($mode eq 'fail-diff' && grep { /\Adiff(?:-|\z)/ || $_ eq 'status' } @ARGV) { mark(); exit 128; }
+if ($mode eq 'roots' && join(' ', @ARGV) =~ /^-C \Q$ENV{WTGC_OTHER}\E .*--ignored/) {
+    mark();
+    print join("\0", split(/\|/, $ENV{WTGC_ROOTS})), "\0";
+    exit 0;
+}
 my $listing = join(' ', @ARGV) =~ /worktree list --porcelain/;
 if ($listing && $mode =~ /^proof-/) {
     my $count = 0;
@@ -1549,4 +1554,284 @@ fn post_remove_listing(mode: &str) {
         format!("{}{}", result.1, result.2).contains("state unknown"),
         "missing unknown-state report mode {mode}: {result:?}"
     );
+}
+
+// `--residue`: what takes the space in the trees that only ignored data keeps. Oracle: the rulings
+// of 28 December 2026 for this slice. Each expected number is a constant that the fixture writes.
+
+/// Write files of exact sizes: `path=bytes`, split at blanks.
+fn fill(tree: &Path, files: &str) {
+    for (name, size) in files.split(' ').filter_map(|file| file.split_once('=')) {
+        let path = tree.join(name);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("fixture directories");
+        let bytes = vec![b'x'; size.parse().expect("a size")];
+        fs::write(path, bytes).expect("sized fixture file");
+    }
+}
+
+/// `sub/` is tracked, a link `jump` and a FILE `node_modules` are ignored too, and a clean filter
+/// hides each edit of a `*.txt` file from git.
+fn residue_world(tag: &str) -> World {
+    let world = World::new(&format!("residue-{tag}"));
+    let rules = "target/\n.venv/\nnode_modules/\n.local/\n*.bak\n/jump\n/node_modules\n";
+    fs::write(world.repo.join(".gitignore"), rules).expect("ignore file");
+    fs::write(world.repo.join(".gitattributes"), "*.txt filter=hide\n").expect("attributes");
+    fill(&world.repo, "sub/keep=1");
+    let filter = ["config", "filter.hide.clean", "printf constant"];
+    git_in(&world.repo, &filter);
+    git_in(&world.repo, &["add", "."]);
+    git_in(&world.repo, &["commit", "-q", "-m", "residue"]);
+    world
+}
+
+/// The lines that `--residue` adds, joined by `; `, with single blanks and `@` for the scratch
+/// root. They must stand between the table and the summary of the plain listing, which keeps each
+/// byte. The one line about the caches is dropped here, and it must not be the last.
+#[track_caller]
+fn residue(world: &World, plain: &str, report: &Result) -> String {
+    assert_eq!(report.0, Some(0), "--residue is no listing: {report:?}");
+    let (table, summary) = plain.trim_end().rsplit_once('\n').expect("a summary");
+    let added = report.1.strip_prefix(table);
+    let Some(added) = added.and_then(|rest| rest.strip_suffix(&format!("{summary}\n"))) else {
+        panic!("the table, the summary or the token changed: {report:?}\n{plain}");
+    };
+    let lines = added.lines().filter(|line| !line.trim().is_empty());
+    let mut lines: Vec<String> = lines
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    let caches = ["target/", ".venv/", "node_modules/"];
+    let note = lines
+        .iter()
+        .position(|line| caches.iter().all(|name| line.contains(name)));
+    let note = note.expect("no line explains the caches");
+    assert!(note + 1 < lines.len(), "the total is not last: {report:?}");
+    lines.remove(note);
+    let scratch = text(&world.repo).trim_end_matches("repo");
+    lines.join("; ").replace(scratch, "@")
+}
+
+#[test]
+fn residue_ranks_trees_and_roots_by_all_their_ignored_bytes() {
+    let world = residue_world("rank");
+    let [clean, large, equal, mixed, odd] =
+        ["clean", "large", "equal", "mixed", "od\u{e9}"].map(|name| world.tree(name));
+    fill(&clean, "target/zq=1000");
+    fill(&large, "big.bak=1234567");
+    // Equal sizes follow the raw path bytes, where the control byte is below the `!`.
+    fill(&equal, "c.bak=5 b\n.bak=5 a!.bak=5 a\u{1}.bak=5");
+    fill(&mixed, "target/zq=1000 .venv/zq=1000 .local/zq=29");
+    fill(&mixed, "sub/node_modules/zq=1000 .local/target/zq=11");
+    fill(&mixed, "sub/two.bak=7 one.bak=5 node_modules=3 low.bak=2");
+    fill(&odd, ".local/zq=20");
+    let plain = world.list();
+    assert!(removable(&plain, &clean), "{plain}");
+    assert_eq!(
+        residue(&world, &plain, &world.gc(&["--residue"])),
+        "Residue 1234567 B @large; 1234567 B big.bak; \
+         Residue 57 B @mixed; 40 B .local/; 7 B sub/two.bak; 5 B one.bak; \
+         Residue 20 B @equal; 5 B a?.bak; 5 B a!.bak; 5 B b?.bak; \
+         Residue 20 B @od?; 20 B .local/; Residue total: 1234664 B in 4 worktrees"
+    );
+}
+
+#[test]
+fn residue_skips_each_tree_that_another_reason_keeps_too() {
+    let world = residue_world("veto");
+    let control = world.tree("control");
+    fill(&control, ".local/zq=11");
+    let kept = [
+        ("edited", "dirty", "sub/keep=2", ""),
+        ("loose", "untracked", "notes=1", ""),
+        ("fresh", "recent", "", ""),
+        ("seated", "owner", "", ""),
+        ("ahead", "unmerged", "", "commit -qm new --allow-empty"),
+        ("pinned", "locked", "", "worktree lock ."),
+        ("halted", "git operation", "", "bisect start"),
+        ("masked", "ignored-data .local/", "a.txt=500", ""),
+    ];
+    for (name, _, files, command) in kept {
+        let tree = world.tree(name);
+        fill(&tree, &format!(".local/zq=500 {files}"));
+        if !command.is_empty() {
+            git_in(&tree, &command.split(' ').collect::<Vec<_>>());
+        }
+        age(&tree, if name == "fresh" { 0 } else { 3 });
+    }
+    let seat = world.repo.with_file_name("seated");
+    world.session("owner", "worker", Some(&seat));
+    let plain = world.list();
+    for (name, reason, ..) in kept {
+        let line = row(&plain, &world.repo.with_file_name(name));
+        assert!(line.starts_with(&format!("keep: {reason} ")), "{plain}");
+        let data = !matches!(reason, "dirty" | "untracked");
+        assert_eq!(line.contains("ignored-data .local/"), data, "{plain}");
+    }
+    let detail = residue(&world, &plain, &world.gc(&["--residue"]));
+    let only = "Residue 11 B @control; 11 B .local/; Residue total: 11 B in 1 worktree";
+    assert_eq!(detail, only);
+    // Only a candidate gets the second proof. Git hears no new question about any other tree.
+    let heard = [&[][..], &["--residue"]].map(|args| {
+        let mut command = world.command(&world.repo);
+        command.args(["worktree", "gc"]).args(args);
+        interpose(&mut command, &world.scratch, "", &world.repo, &control);
+        let trace = world.scratch.join("git-trace");
+        fs::write(&trace, "").expect("empty trace");
+        assert_eq!(run(command).0, Some(0));
+        fs::read_to_string(trace).expect("git calls")
+    });
+    for (name, ..) in kept {
+        let tree = format!("-C {} ", world.repo.with_file_name(name).display());
+        let [before, after] = [&heard[0], &heard[1]].map(|calls| calls.matches(&tree).count());
+        assert!(before > 0, "setup {name}: {heard:?}");
+        assert_eq!(after > before, name == "masked", "{name}: {heard:?}");
+    }
+    // A caller inside that tree keeps it too, and then the report has nothing to count.
+    let inside = world.gc_at(&control, &[]).1;
+    assert!(row(&inside, &control).contains("current dir"), "{inside}");
+    let detail = residue(&world, &inside, &world.gc_at(&control, &["--residue"]));
+    assert_eq!(detail, "Residue total: 0 B in 0 worktrees");
+}
+
+#[test]
+fn residue_adds_file_lengths_by_path_and_follows_no_link() {
+    let world = residue_world("lengths");
+    let (tree, away) = (world.tree("lengths"), world.scratch.join("away"));
+    fill(&away, "zq=5000");
+    fill(&tree, ".local/first=17 .local/closed=23");
+    let data = tree.join(".local");
+    fs::hard_link(data.join("first"), data.join("second")).expect("hard link");
+    fs::set_permissions(data.join("closed"), fs::Permissions::from_mode(0o000)).expect("closed");
+    let sparse = fs::File::create(data.join("sparse")).expect("sparse file");
+    sparse.set_len(5_000_000_000).expect("sparse length");
+    mkfifo(&data.join("pipe"));
+    for (target, link) in [(text(&away), "out"), ("none", "hole"), (".", "loop")] {
+        symlink(target, data.join(link)).expect("nested link");
+        symlink(target, tree.join(format!("{link}.bak"))).expect("root link");
+    }
+    let leaf = format!(".local/{}leaf=7", "d/".repeat(200));
+    fill(&world.tree("deep"), &leaf);
+    let detail = residue(&world, &world.list(), &world.gc(&["--residue"]));
+    // 17 bytes at two paths, 23 unreadable bytes and a sparse length. Each link counts zero.
+    let whole = "Residue 5000000057 B @lengths; 5000000057 B .local/; ";
+    assert!(detail.starts_with(whole), "{detail}");
+    assert!(!detail.contains(" 5000 B "), "{detail}");
+    // A depth limit is allowed, but it must not hide the leaf behind an exact number.
+    let deep = ["Residue 7 B @deep; ", "Residue partial: at least "];
+    assert!(deep.iter().any(|part| detail.contains(part)), "{detail}");
+}
+
+#[test]
+fn residue_walks_4096_entries_of_each_tree_and_then_gives_a_lower_bound() {
+    let world = residue_world("cap");
+    // Both roots share the budget: `.local/`, 4094 files and `z.bak` are 4096 entries.
+    for (name, count) in [("a-full", 4094), ("b-over", 4095)] {
+        let files: Vec<_> = (0..count).map(|file| format!(".local/{file}=1")).collect();
+        fill(&world.tree(name), &format!("z.bak=1 {}", files.join(" ")));
+    }
+    let detail = residue(&world, &world.list(), &world.gc(&["--residue"]));
+    let start = "Residue 4095 B @a-full; 4094 B .local/; 1 B z.bak; \
+                 Residue partial: at least 4095 B @b-over; ";
+    assert!(detail.starts_with(start), "{detail}");
+    let total = "; Residue total: at least 8190 B in 2 worktrees";
+    assert!(detail.ends_with(total), "{detail}");
+}
+
+#[test]
+fn residue_never_calls_an_unread_directory_zero() {
+    let world = residue_world("closed");
+    let closed = [("half", 9), ("shut", 0)].map(|(name, size)| {
+        let tree = world.tree(name);
+        fill(&tree, &format!(".local/zq={size} .local/closed/zq=50"));
+        tree.join(".local/closed")
+    });
+    fill(&world.tree("void"), ".local/zq=0");
+    let allow = |mode: u32| {
+        for dir in &closed {
+            fs::set_permissions(dir, fs::Permissions::from_mode(mode)).expect("directory mode");
+        }
+    };
+    allow(0o000);
+    let denied = closed.iter().all(|dir| fs::read_dir(dir).is_err());
+    let (plain, report) = (world.gc(&[]).1, world.gc(&["--residue"]));
+    allow(0o755);
+    assert!(denied, "setup: this account can read a closed directory");
+    let detail = residue(&world, &plain, &report);
+    for part in [
+        "Residue partial: at least 9 B @half; ",
+        "Residue partial: at least 0 B @shut; ",
+        "Residue 0 B @void; ",
+        "Residue total: at least 9 B in 3 worktrees",
+    ] {
+        assert!(detail.contains(part), "{detail}");
+    }
+}
+
+#[test]
+fn residue_never_leaves_the_tree_for_a_git_answer() {
+    // Git never gives these rows itself. The first three stand for a swap after its answer: a root
+    // or a parent that is now a link counts nothing. The last two lie outside the tree and stay
+    // unmeasured, so an exact zero would be false.
+    for (roots, expected) in [
+        (".local/|jump/|jump/x.bak", " 12 B @tree; 12 B .local/; "),
+        ("../away/|@/", "Residue partial: at least 0 B @tree; "),
+    ] {
+        let world = residue_world("answer");
+        let (tree, away) = (world.tree("tree"), world.scratch.join("away"));
+        fill(&away, "x.bak=5000");
+        fill(&tree, ".local/zq=12");
+        symlink(&away, tree.join("jump")).expect("ignored link");
+        let [plain, report] = [&[][..], &["--residue"]].map(|args| {
+            let mut command = world.command(&world.repo);
+            command.args(["worktree", "gc"]).args(args);
+            command.env("WTGC_ROOTS", roots.replace('@', text(&away)));
+            let marker = interpose(&mut command, &world.scratch, "roots", &world.repo, &tree);
+            let result = run(command);
+            assert!(marker.exists(), "setup: {result:?}");
+            result
+        });
+        let detail = residue(&world, &plain.1, &report);
+        assert!(detail.contains(expected), "{detail}");
+    }
+}
+
+#[test]
+fn residue_is_one_switch_and_confirms_no_removal() {
+    let world = residue_world("switch");
+    let (control, tree) = (world.tree("control"), world.tree("tree"));
+    fill(&tree, ".local/zq=6");
+    let one = "Residue 6 B @tree; 6 B .local/; Residue total: 6 B in 1 worktree";
+    for (days, expected) in [("1", one), ("4", "Residue total: 0 B in 0 worktrees")] {
+        let plain = world.gc(&["--idle", days]).1;
+        for args in [["--residue", "--idle", days], ["--idle", days, "--residue"]] {
+            let detail = residue(&world, &plain, &world.gc(&args));
+            assert_eq!(detail, expected, "{args:?}");
+        }
+    }
+    let confirm = token(&world.list());
+    for args in [
+        &["--residue", "--remove", &confirm][..],
+        &["--remove", &confirm, "--residue"],
+        &["--residue", "--residue"],
+        &["--residue", "3"],
+        &["--residue=3"],
+        &["--residues"],
+    ] {
+        let (code, out, err) = world.gc(args);
+        assert_eq!((code, out.as_str()), (Some(2), ""), "{args:?}: {err}");
+        assert!(!err.contains("argument '--residue'"), "{args:?}: {err}");
+        let usage = err.lines().find(|line| line.starts_with("Usage:"));
+        assert!(usage.unwrap_or_default().contains("--residue"), "{err}");
+        assert!(control.exists() && tree.exists(), "{args:?}");
+    }
+    // Without the switch, a stale token lists as before, and the refused token is good.
+    let stale = world.gc(&["--remove", "0000000000000000"]);
+    assert_eq!((stale.0, stale.1), (Some(1), world.list()));
+    let removed = world.gc(&["--remove", &confirm]);
+    assert_eq!(removed.0, Some(0), "{removed:?}");
+    assert!(!control.exists() && tree.join(".local/zq").exists());
+    let mut help = world.command(&world.repo);
+    help.arg("--help");
+    assert!(run(help).1.contains("--residue"), "the help");
+    let reference = include_str!("../../docs/reference/commands.md");
+    assert!(reference.contains("--residue"), "the command reference");
 }
