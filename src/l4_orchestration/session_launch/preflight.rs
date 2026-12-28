@@ -1268,6 +1268,14 @@ fn check_copy_paths(cwd: &Path, work_root: &Path) -> Result<(), String> {
     ))
 }
 
+/// Only the launch that creates the leaf may populate it or remove it on failure.
+fn claim_work_root(work_root: &Path) -> std::io::Result<()> {
+    if let Some(parent) = work_root.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::create_dir(work_root)
+}
+
 /// Create a fresh launch's managed copy under `work_root` — a detached git
 /// worktree, or a full copy (also the fallback outside a git repo) — refusing
 /// to touch anything already standing there and removing a copy that failed.
@@ -1300,7 +1308,7 @@ fn create_working_copy(
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
     crate::read_gate("@work-copy-claim");
-    if let Err(why) = std::fs::create_dir_all(work_root) {
+    if let Err(why) = claim_work_root(work_root) {
         writeln!(
             err,
             "Error: could not create {} ({why})",
