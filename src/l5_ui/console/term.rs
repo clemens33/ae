@@ -515,6 +515,15 @@ pub(crate) fn submit_external(
     root: &std::path::Path,
     ask: External<'_>,
 ) -> Result<Carried, String> {
+    submit_external_reply(root, ask, None)
+}
+
+/// Display the reply context only at delivery, after routing and admission.
+pub(crate) fn submit_external_reply(
+    root: &std::path::Path,
+    ask: External<'_>,
+    quote: Option<&str>,
+) -> Result<Carried, String> {
     let (dir, session, pair) = (ask.dir, ask.session, ask.pair);
     let mut wrote = String::new();
     let mut wait = None;
@@ -522,7 +531,7 @@ pub(crate) fn submit_external(
         ask,
         || read_standing(root, dir, session, pair),
         |carry| {
-            let (said, _, failed) = carry.run_relayed();
+            let (said, _, failed) = carry.run_framed(quote);
             wait = failed.as_ref().and_then(|failure| failure.wait);
             wrote = failed.map_or_else(|| said.clone(), |failed| failed.said);
             said
@@ -772,6 +781,7 @@ impl Carry {
             role: self.redirect.as_ref().map(RoleRoute::pin),
             origin: None,
             forwarded: self.forwarded,
+            telegram_quote: None,
             direct: false,
             before: Some(&mut before),
         };
@@ -869,6 +879,13 @@ impl Carry {
     /// [`Carry::run_typed`], and a failed delivery's [`tracked::Failed`]: what
     /// its variant names and exactly what the delivery itself wrote.
     pub(crate) fn run_relayed(self) -> (String, Option<tracked::Receipt>, Option<tracked::Failed>) {
+        self.run_framed(None)
+    }
+
+    fn run_framed(
+        self,
+        quote: Option<&str>,
+    ) -> (String, Option<tracked::Receipt>, Option<tracked::Failed>) {
         let sender = tracked::Sender {
             display: tracked::CONSOLE_SINK.to_owned(),
             slot: String::new(),
@@ -888,6 +905,7 @@ impl Carry {
             role: self.redirect.as_ref().map(RoleRoute::pin),
             origin: None,
             forwarded: self.forwarded,
+            telegram_quote: quote,
             direct: false,
             before: None,
         };

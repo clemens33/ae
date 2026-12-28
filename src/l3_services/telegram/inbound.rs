@@ -360,6 +360,17 @@ pub trait Submit {
         Submitted::No(Refusal::Hard, "cannot mark forwarded text".to_owned())
     }
 
+    /// A swipe's display context travels separately from the owner's words.
+    fn submit_reply(
+        &self,
+        target: &Target,
+        text: &str,
+        origin: &Origin,
+        _quote: &str,
+    ) -> (Submitted, Option<String>) {
+        self.submit_with_draft(target, text, origin, false)
+    }
+
     /// Also return the routed seat when a draft prevented this submission.
     fn submit_with_draft(
         &self,
@@ -507,7 +518,17 @@ enum Handled {
     Owed(Owing),
 }
 
-/// The restart order an update gives.
+/// Skip the route on the first line but keep a board card's decision title.
+fn reply_context(message: &str) -> Option<String> {
+    let (header, body) = message.split_once('\n').unwrap_or((message, ""));
+    let text = match header.split_once("] ")?.1.split_once(" Decision ") {
+        Some((_, id)) => format!("Decision {id} {body}"),
+        None => body.to_owned(),
+    };
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The order an update gives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Order {
     /// The update that gives it.
@@ -515,6 +536,7 @@ struct Order {
     /// Whether it was forwarded or sent through a bot.
     relayed: bool,
     foreign: bool,
+    quote: Option<String>,
 }
 
 impl Order {
@@ -528,6 +550,7 @@ impl Order {
             },
             relayed: message.relayed,
             foreign: message.foreign,
+            quote: None,
         }
     }
 }
@@ -830,7 +853,7 @@ impl Inbox {
         let sessions = world.running();
         let sticky = routing::read_sticky(&self.sticky_path());
         let holder = world.seat();
-        let order = Order::of(update.id, message);
+        let mut order = Order::of(update.id, message);
         let tap = super::decide::route(message, &sessions, &holder, &order.origin);
         let route = if let Some(tap) = tap {
             tap
@@ -843,6 +866,10 @@ impl Inbox {
             };
             routing::decide(input, &sessions, &sticky, &holder, now)
         };
+        let reply = matches!(route, Route::Chat { chosen, .. } if chosen == routing::Chosen::Reply);
+        if reply && !order.relayed {
+            order.quote = message.reply_to.as_deref().and_then(reply_context);
+        }
         self.execute(route, order, (&holder, &sessions), send, chat, now)
     }
 
@@ -962,8 +989,10 @@ impl Inbox {
     ) -> Handled {
         let session = target.session.clone();
         let seat = target.seat.clone().unwrap_or_default();
-        let (submitted, draft_seat) =
-            send.submit_with_draft(&target, &text, &order.origin, order.foreign);
+        let (submitted, draft_seat) = match &order.quote {
+            Some(quote) => send.submit_reply(&target, &text, &order.origin, quote),
+            None => send.submit_with_draft(&target, &text, &order.origin, order.foreign),
+        };
         if let Submitted::Sent { id, seat: to, .. }
         | Submitted::Unconfirmed { id, seat: to }
         | Submitted::Replayed { id, seat: to } = &submitted

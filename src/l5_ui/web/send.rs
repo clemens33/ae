@@ -1229,6 +1229,7 @@ impl Sending {
             seat: None,
             role: Some(role.pin()),
             forwarded: false,
+            telegram_quote: None,
             direct: false,
             origin: Some(tracked::WEB_ORIGIN),
             before: Some(before),

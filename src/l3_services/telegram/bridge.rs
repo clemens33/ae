@@ -162,6 +162,29 @@ impl Submit for SharedChat {
         origin: &Origin,
         forwarded: bool,
     ) -> (Submitted, Option<String>) {
+        self.carry(target, text, origin, forwarded, None)
+    }
+
+    fn submit_reply(
+        &self,
+        target: &Target,
+        text: &str,
+        origin: &Origin,
+        quote: &str,
+    ) -> (Submitted, Option<String>) {
+        self.carry(target, text, origin, false, Some(quote))
+    }
+}
+
+impl SharedChat {
+    fn carry(
+        &self,
+        target: &Target,
+        text: &str,
+        origin: &Origin,
+        forwarded: bool,
+        quote: Option<&str>,
+    ) -> (Submitted, Option<String>) {
         // Remembered BEFORE the ask can reach the journal, so no pass of the
         // pump sees it first.
         super::remember_ask(&self.echoes, &target.session_id, origin.request_id());
@@ -175,7 +198,12 @@ impl Submit for SharedChat {
             body: text.to_owned(),
             minted: origin.minted(),
         };
-        let carried = match crate::console::term::submit_external(&self.root, ask) {
+        let delivery = if quote.is_some() {
+            crate::console::term::submit_external_reply(&self.root, ask, quote)
+        } else {
+            crate::console::term::submit_external(&self.root, ask)
+        };
+        let carried = match delivery {
             Ok(carried) => carried,
             Err(why) => return (Submitted::No(Refusal::Transient, one_line(&why)), None),
         };

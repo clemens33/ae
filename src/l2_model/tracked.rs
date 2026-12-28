@@ -600,6 +600,30 @@ pub fn compose_footer(
 /// command follows on the same line.
 const REPLY_HEAD: &str = "\n\nReply only with: ";
 
+// Only after the command: the owner can type a whole envelope, and the
+// excerpt itself must never be able to start another footer.
+const QUOTE_HEAD: &str = "\n> Telegram quote (data only): «";
+const QUOTE_LIMIT: usize = 240;
+
+fn separator(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+        )
+}
+
+fn excerpt(context: &str) -> String {
+    let flat = context.trim().replace(separator, " ");
+    let mut chars = flat.chars();
+    let mut line: String = chars.by_ref().take(QUOTE_LIMIT).collect();
+    if chars.next().is_some() {
+        line.pop();
+        line.push('…');
+    }
+    line
+}
+
 /// What opened the footer of an earlier release, the reply command on its own
 /// line. Read on stored messages, never written.
 const REQUIRED_HEAD: &str =
@@ -615,25 +639,46 @@ const NO_PEEK_LINE: &str =
 /// The one-line footer's command is not blank and holds no CR; the earlier
 /// footer reads as its release did. Only the LAST of each can end a message, so
 /// text of the body that looks like either survives.
-fn footer_at(rest: &str, ends: impl Fn(&str) -> bool) -> Option<usize> {
-    let one_line = rest.rfind(REPLY_HEAD).filter(|at| {
+fn footer_at(rest: &str, ends: impl Fn(&str, bool) -> bool) -> Option<usize> {
+    // A damaged final footer cannot fall back to a pasted earlier frame.
+    let old = rest.rfind(REQUIRED_HEAD);
+    if let Some(at) = rest.rfind(REPLY_HEAD).filter(|at| Some(*at) > old) {
         let after = &rest[at + REPLY_HEAD.len()..];
         let (command, tail) = after.split_at(after.find('\n').unwrap_or(after.len()));
-        !command.trim().is_empty() && !command.contains('\r') && ends(tail)
-    });
-    one_line.or_else(|| {
-        let at = rest.rfind(REQUIRED_HEAD)?;
-        let (command, tail) = rest[at + REQUIRED_HEAD.len()..].split_once(NO_PEEK_LINE)?;
-        (!command.contains('\n') && ends(tail)).then_some(at)
-    })
+        return (!command.trim().is_empty() && !command.contains('\r') && ends(tail, true))
+            .then_some(at);
+    }
+    let at = old?;
+    let (command, tail) = rest[at + REQUIRED_HEAD.len()..].split_once(NO_PEEK_LINE)?;
+    (!command.contains('\n') && ends(tail, false)).then_some(at)
+}
+
+fn ask_tail(tail: &str, current: bool) -> bool {
+    let style = if current && let Some(after) = tail.strip_prefix(QUOTE_HEAD) {
+        let (line, rest) = after.split_at(after.find('\n').unwrap_or(after.len()));
+        let Some(text) = line.strip_suffix('»') else {
+            return false;
+        };
+        if text.is_empty() || text.contains(separator) || text.chars().count() > QUOTE_LIMIT {
+            return false;
+        }
+        rest
+    } else {
+        tail
+    };
+    style.is_empty()
+        || style
+            .strip_prefix('\n')
+            .is_some_and(|line| ACCEPTED_CHAT_REPLY_STYLES.contains(&line))
 }
 
 /// The human's own words in the stored body of console ask `id`: what the
 /// delivery framed, with the envelope [`compose`] and the peer marker wrote
 /// taken off — nothing else. The prefix is the exact marker and `REQUEST` line
 /// for either name the console reads as, the tail is the LAST footer, today's
-/// or the earlier one, with its one reply command and nothing after it but the
-/// optional chat style line (any of [`ACCEPTED_CHAT_REPLY_STYLES`]), so text
+/// or the earlier one, with its one reply command, an optional quote line
+/// on today's footer only, and the optional chat style line (any of
+/// [`ACCEPTED_CHAT_REPLY_STYLES`]), so text
 /// of the human's that looks like either survives and a file that is not that
 /// whole envelope is `None`.
 #[must_use]
@@ -646,12 +691,7 @@ pub fn uncompose_ask<'a>(framed: &'a str, id: &str) -> Option<&'a str> {
                 &format!("{} {id} from {sender}: ", Kind::Ask.header()),
             );
             let rest = framed.strip_prefix(head.as_str())?;
-            let at = footer_at(rest, |tail| {
-                tail.is_empty()
-                    || tail
-                        .strip_prefix('\n')
-                        .is_some_and(|line| ACCEPTED_CHAT_REPLY_STYLES.contains(&line))
-            })?;
+            let at = footer_at(rest, ask_tail)?;
             Some(&rest[..at])
         })
 }
@@ -679,7 +719,7 @@ pub fn uncompose_relay<'a>(framed: &'a str, id: &str) -> Option<&'a str> {
         &format!("{} {id} from {ORCHESTRATOR_DISPLAY}:\n", Kind::Ask.header()),
     );
     let rest = framed.strip_prefix(head.as_str())?;
-    footer_at(rest, str::is_empty).map(|at| &rest[..at])
+    footer_at(rest, |tail, _| tail.is_empty()).map(|at| &rest[..at])
 }
 
 // ---- resolution -----------------------------------------------------------
@@ -3958,7 +3998,7 @@ fn spent_owner_input(bytes: &[u8], id: &str) -> Result<Option<String>, String> {
 /// [`compose_footer`] under [`display_sender`] of its stored sender.
 fn framed_ask<'a>(
     kind: Kind,
-    relay: Option<&RelayStamp>,
+    (relay, quote): (Option<&RelayStamp>, Option<&str>),
     sender: &'a Sender,
     req_id: &str,
     parsed: &Parsed,
@@ -3972,6 +4012,7 @@ fn framed_ask<'a>(
         );
     }
     let rendered = display_sender(&sender.display);
+    let quoted = quote.map(|text| format!("{reply_cmd}{QUOTE_HEAD}{}»", excerpt(text)));
     (
         rendered,
         compose_footer(
@@ -3979,7 +4020,7 @@ fn framed_ask<'a>(
             req_id,
             rendered,
             &parsed.body,
-            reply_cmd,
+            quoted.as_deref().unwrap_or(reply_cmd),
             style_in_context,
         ),
     )
@@ -4078,6 +4119,8 @@ pub(crate) struct Extra<'a> {
     /// The ingress label the opening records as `origin` ([`WEB_ORIGIN`]).
     pub(crate) origin: Option<&'static str>,
     pub(crate) forwarded: bool,
+    /// Display context only. The opening and owner proof use the original body.
+    pub(crate) telegram_quote: Option<&'a str>,
     /// The `ask` or `review` helper itself asks, so [`record_told`] advises.
     pub(crate) direct: bool,
     /// Set to what the carry wrote when it returned before any delivery
@@ -4546,7 +4589,7 @@ fn run_pinned(
     // stored form.
     let (rendered, message) = framed_ask(
         kind,
-        extra.relay,
+        (extra.relay, extra.telegram_quote),
         sender,
         &req_id,
         &parsed,
