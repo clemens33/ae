@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.129] - 2026-12-28
+Release proof: hp whole receipt of d2dce31c982ce612f69fe58d4b01f990518b55ee
+- Add the acceptance tests for a reseat leg that starts after its seat changed
+- Hold a delayed auto reseat attempt after a journaled seat change
+- Test that roster list refuses a meta with invalid UTF-8
+
 ## [v2026.12.128] - 2026-12-28
 Release proof: hp whole receipt of 07846c95ea1deb58ac53c83001af6e9692a7227f
 - Pin the first brief of a spawn from a plain terminal
