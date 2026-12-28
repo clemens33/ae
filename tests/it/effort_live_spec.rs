@@ -353,6 +353,15 @@ struct Seat {
 const SHORT_LEGS: &[&str] = &["--effort-leg-secs", "2"];
 
 impl Seat {
+    fn new(rig: Rig, account: PathBuf, tool: &'static str) -> Self {
+        Self {
+            rig,
+            account,
+            tool,
+            leg_flags: &[],
+        }
+    }
+
     fn short_legs(mut self) -> Self {
         self.leg_flags = SHORT_LEGS;
         self
@@ -473,12 +482,7 @@ fn setup(tag: &str, tool: &'static str, baseline: &str, knobs: &str) -> Seat {
         ae::harness_state::HarnessState::Idle,
         "fixture premise: {frame}"
     );
-    Seat {
-        rig,
-        account,
-        tool,
-        leg_flags: &[],
-    }
+    Seat::new(rig, account, tool)
 }
 
 fn plant_transcript(root: &Path, account: &Path, tool: &str) {
