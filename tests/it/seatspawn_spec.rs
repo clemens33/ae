@@ -61,7 +61,7 @@ my $codex = $0 =~ /codex\z/;
 my $ornament = $codex ? "\xe2\x80\xba" : "\xe2\x9d\xaf";
 my $nbsp = "\xc2\xa0";
 print "\e[H\e[2J";
-print "fake agent transcript\r\n";
+print "fake agent transcript\r\n"; print "$border\r\n" unless $codex;
 print "\e[1m$ornament\e[0m$nbsp\r\n";
 if ($codex) { print "\r\n"; } else { print "$border\r\n"; }
 print "  fake-model  ~/x\r\n";

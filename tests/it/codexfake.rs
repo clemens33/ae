@@ -144,6 +144,7 @@ my $words = 'my own words';
 my $typed = '';
 my $placeholder = "\e[2mAsk Codex to do anything\e[0m";
 my ($state, $draft, $held, $asked, $turns) = ('start', undef, 0, 0, 0);
+__PRIVATE_STATE__
 my $since = time;
 # When the box shows the paste that it has already taken; 0 once it does.
 my $drawn_at = 0;
@@ -151,13 +152,17 @@ sub scalars { my $n = () = $_[0] =~ /[^\x80-\xBF]/g; return $n; }
 # A long paste is one chip, a short one its text wrapped at the box's edge.
 sub box {
     return '[Pasted Content ' . scalars($draft) . ' chars]' . $typed if scalars($draft) > 1000;
+    # A shared executable can serve two panes, or see a split after exec.
+    # Explicit plans keep the measured width. Only shared drafts ask the tty.
+    my $width = $columns // (split ' ', `stty size`)[1];
+    die 'no room for the draft' unless defined $width && $width > 3;
     my @rows;
     for my $line (split /\n/, $draft . $typed, -1) {
         my $row = '';
         # codex also breaks after a slash, a hyphen and an em dash.
         while ($line =~ m{( *)([^ ]*?(?:[-/]|\xe2\x80\x94)|[^ ]+)}g) {
             my ($blank, $piece) = ($1, $2);
-            if ($row ne '' && scalars($row . $blank . $piece) > $columns - 3) { push @rows, $row; $row = $piece; }
+            if ($row ne '' && scalars($row . $blank . $piece) > $width - 3) { push @rows, $row; $row = $piece; }
             else { $row .= $blank . $piece; }
         }
         push @rows, $row;
@@ -249,6 +254,33 @@ while (1) {
 
 /// Write the fake as the executable `file`, with its files in `dir`.
 pub fn install(file: &Path, dir: &Path, plan: Plan<'_>) {
+    let script = script(dir, plan, "");
+    std::fs::write(file, script).unwrap_or_else(|why| panic!("the fake codex: {why}"));
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|why| panic!("an executable fake: {why}"));
+}
+
+/// Shared launches need only a ready box. Panes and resumes share the
+/// read-only captures, but each process owns its log, state and turn files.
+pub fn ready(scratch: &Path) -> String {
+    let dir = scratch.join("codex-frames");
+    std::fs::create_dir(&dir).expect("a directory for the measured screens");
+    let plan = Plan {
+        frames: AT_39,
+        starting: Duration::ZERO,
+        late: Duration::ZERO,
+        ..Plan::KNOWN
+    };
+    script(
+        &dir,
+        plan,
+        r#"$dir .= "/pane-$$"; mkdir($dir) or die $!;
+$state = 'ready';
+$columns = undef;"#,
+    )
+}
+
+fn script(dir: &Path, plan: Plan<'_>, private_state: &str) -> String {
     let question = QUESTION_200.replace("/tmp/codex-trust-probe", plan.folder);
     for (name, text) in [
         ("codex.start", plan.frames.start),
@@ -258,7 +290,8 @@ pub fn install(file: &Path, dir: &Path, plan: Plan<'_>) {
     ] {
         std::fs::write(dir.join(name), text).unwrap_or_else(|why| panic!("{name}: {why}"));
     }
-    let script = SCRIPT
+    SCRIPT
+        .replace("__PRIVATE_STATE__", private_state)
         .replace("__DIR__", &dir.display().to_string())
         .replace("__COLUMNS__", &plan.frames.columns.to_string())
         .replace("__STARTING__", &plan.starting.as_secs_f64().to_string())
@@ -281,10 +314,7 @@ pub fn install(file: &Path, dir: &Path, plan: Plan<'_>) {
                 Person::BehindThePaste => "behind",
                 Person::AtTheAnswer => "answer",
             },
-        );
-    std::fs::write(file, script).unwrap_or_else(|why| panic!("the fake codex: {why}"));
-    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|why| panic!("an executable fake: {why}"));
+        )
 }
 
 /// One input the fake took: when, in milliseconds since the epoch, and what.

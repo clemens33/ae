@@ -207,7 +207,7 @@ if (open(my $question, '<:raw', "$root/question")) {
     (my $frame = <$question>) =~ s/\r?\n/\r\n/g;
     print $frame;
 } else {
-    print "fake agent transcript\r\n";
+    print "fake agent transcript\r\n$border\r\n";
     print "\e[1m\xe2\x9d\xaf\e[0m\xc2\xa0\r\n$border\r\n";
     print "  fake-model  ~/x\r\n";
 }
@@ -2985,7 +2985,10 @@ fn the_words_of_a_codex_turn_elsewhere_on_the_screen_need_no_flag() {
     let working = "• Working (19s • esc to interrupt)";
     let rule = "─".repeat(80);
     let foot = "  GPT-6.2-Sol high · ~/projects/workspace/ae · main";
-    let rig = codex("peer-codex-words");
+    let rig = Rig::new("peer-codex-words");
+    let start = include_str!("../fixtures/codex-start/codex-ready-0.180.0-39x23.esc");
+    fs::write(rig.root.join("startup"), start).expect("a ready box with a different footer");
+    let rig = codex_in(rig);
     for (why, frame, end) in [
         (
             "the transcript quotes the row",

@@ -2,9 +2,8 @@
 //!
 //! The operation runs end to end — the working copy, the tmux session, its
 //! panes and their stamps, the meta, the helper links, and the paste that hands
-//! each pane the core command which becomes its agent. The agents are the same
-//! perl fake the spawn suite uses, named for the tool whose classification the
-//! test needs.
+//! each pane the core command which becomes its agent. The Perl fakes carry
+//! the tool's name. Codex also echoes a resume paste and takes the turn.
 
 #![allow(
     clippy::disallowed_methods,
@@ -92,6 +91,7 @@ my $ornament = $codex ? "\xe2\x80\xba" : "\xe2\x9d\xaf";
 my $nbsp = "\xc2\xa0";
 print "\e[H\e[2J";
 print "fake agent transcript\r\n";
+print "$border\r\n" if $0 =~ /claude\z/;
 print "\e[1m$ornament\e[0m$nbsp\r\n";
 if ($codex) { print "\r\n"; } else { print "$border\r\n"; }
 print "  fake-model  ~/x\r\n";
@@ -153,7 +153,16 @@ impl Rig {
                     .display()
                     .to_string()
             });
-            let body = FAKE_AGENT
+            let agent = if *tool == "codex" {
+                // Keep the argv/config log and SID handshake on every exec.
+                let Some((receipt, _)) = FAKE_AGENT.split_once(r#"print "\e[?2004h";"#) else {
+                    panic!("the launch receipt before the first draw");
+                };
+                format!("{receipt}{}", crate::codexfake::ready(&scratch))
+            } else {
+                FAKE_AGENT.to_owned()
+            };
+            let body = agent
                 .replace("__LAUNCHED__", &launched.display().to_string())
                 .replace("__SID__", if *tool == "codex" { &sid } else { "" });
             assert!(std::fs::write(&bin, body).is_ok(), "the fake {tool}");
@@ -1457,6 +1466,7 @@ fn a_claude_launch_records_its_identity_and_reports_without_replaying_its_model(
     let body = super::support::edit_once(
         &body,
         r#"print "fake agent transcript\r\n";
+print "$border\r\n" if $0 =~ /claude\z/;
 print "\e[1m$ornament\e[0m$nbsp\r\n";
 if ($codex) { print "\r\n"; } else { print "$border\r\n"; }
 print "  fake-model  ~/x\r\n";"#,

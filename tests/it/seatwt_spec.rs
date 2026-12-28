@@ -58,7 +58,7 @@ $| = 1;
 my $codex = $0 =~ /codex\z/;
 my $ornament = $codex ? "\xe2\x80\xba" : "\xe2\x9d\xaf";
 my $border = $codex ? '' : "\xe2\x94\x80" x 400;
-print "\e[?2004h\e[H\e[2Jfake agent transcript\r\n";
+print "\e[?2004h\e[H\e[2Jfake agent transcript\r\n"; print "$border\r\n" if $0 =~ /claude\z/;
 print "\e[1m$ornament\e[0m\xc2\xa0\r\n$border\r\n  fake-model  ~/x\r\n";
 while (1) { sleep 1; }
 "#;
