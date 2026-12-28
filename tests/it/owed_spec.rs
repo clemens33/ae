@@ -1,0 +1,1473 @@
+//! FROZEN ACCEPTANCE (owed, D1 to D6): a message that ae itself owes to a seat or a spawner stays owed
+//! until it landed or lost its reason. ae never drops it silently.
+//!
+//! Oracle: the rulings D1 to D6 of 28 December 2026.
+//!
+//! * D1. A turn with new instructions that nobody could confirm is never pasted again for the same text.
+//!   The mate of the pair is told once: the seat, what is missing and what to look at. Without a mate
+//!   the owner is told. A turn that lands ends the debt.
+//! * D2. A checkpoint request and a quota advisory stay owed while the refusals are retryable, with at
+//!   most one try for each cycle. They end when they land, when the window has reset, or when the seat
+//!   is gone. The journal gets a row for the first refusal and one for the end.
+//! * D3. A brief that ae gave up is told to its spawner once, and the notice is retried until it lands.
+//!   An append to the journal that failed is made up for. The event that `spawn` promises comes.
+//! * D4. The notice about a dead worker follows the same rule. An uncertain try is not repeated, and
+//!   `ae brief` calls it uncertain.
+//! * D5. `ae rename` restarts a chat or app window only when its composer is empty. Else the window runs
+//!   on, and the rename says which window still shows the old name and how it is refreshed.
+//! * D6. An alert "unreachable" that a refusal before the paste caused ends when the seat was idle with
+//!   an empty box for two cycles in a row. After an unconfirmed paste only a delivery that lands ends it.
+//! * The watchdog cycle carries the retries. No notice goes to the phone, except D1 without a mate.
+//!
+//! Each world is a private tmux server with fake clients, the real helpers and the real watchdog. The
+//! watchdog runs one cycle for each signal of the test (`--step-channel`), so a test counts cycles. Times
+//! are data: the age of a brief, of a reading or of an alert stands in the file that ae reads. A fake
+//! client logs every paste when it ends, before any Enter, so that log proves how often a text came.
+//!
+//! RED and GREEN are read from the code of `eaa9d01a2` and were not run, because the brief allows no
+//! build. GREEN there, as guards on the change, are the tests whose doc comment starts with "Guard".
+//! All others are RED, and each says why.
+
+#![allow(
+    clippy::disallowed_methods,
+    clippy::expect_used,
+    reason = "acceptance fixtures build a private world, read its files and fail on setup errors"
+)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use ae::brief_retry::{Phase, Record};
+use ae::events::Event;
+use ae::harness_state::{HarnessState, classify};
+use ae::time::Timestamp;
+use ae::tool::ToolKind;
+
+use super::app_mode::writing;
+use super::cli::{OwnedChild, bounded};
+use super::renametell_routing_spec::{A, B, CEILING, Rig};
+use super::watchdog_step::Stepper;
+
+include!("ownerreach_phone.rs");
+
+const SESSION: &str = "harbour";
+const LEAD: &str = "lead";
+const COLEAD: &str = "colead";
+const KID: &str = "kid";
+/// The slot of each seat and its launch.
+const SEATS: [(&str, &str, &str); 3] = [
+    (LEAD, "main", "tok-main"),
+    (COLEAD, "worker.0", "tok-peer"),
+    (KID, "spawned.0", "tok-kid"),
+];
+
+/// What a person left in a box.
+const DRAFT: &str = "quokka half a thought";
+/// The task of the worker, and the file that keeps it when ae cannot hand it over.
+const ORDER: &str = "count the crates in the harbour";
+const KEPT: &str = "undelivered.kid.txt";
+
+/// How a turn with new instructions starts.
+const TURN: &str = "INSTRUCTIONS UPDATE (ae ";
+/// The words that tell the owed messages apart.
+const DEAD: &str = "worker kid is DEAD";
+const ASK: &str = "Checkpoint NOW";
+const ADVICE: &str = "quota: ";
+
+const ASK_ACTION: &str = "quota-checkpoint";
+const ADVICE_ACTION: &str = "quota-advisory";
+/// `send` refused before the paste, so the watchdog may try again.
+const REFUSES: &str = "echo 'ae-send: retryable-before-submit'; exit 1";
+/// `send` ended without any word about the paste.
+const UNSURE: &str = "exit 3";
+
+/// The words that end an unreachable alert without a delivery.
+const FREE_AGAIN: &str = "the box is free again";
+
+const POLL: Duration = Duration::from_millis(25);
+
+/// A fake Claude Code with an idle frame. It logs each paste to `.pastes` when the paste ends, and each
+/// submitted text to its receipt. While `.swallow` stands it ignores Enter. While `.screen` stands it
+/// shows that text in the place of its box. `Ctrl-U` empties the box, `Ctrl-L` draws it again.
+const AGENT: &str = r#"#!/usr/bin/perl
+use strict; use warnings; use FindBin;
+my $out = (@ARGV && $ARGV[0] =~ m{^/}) ? $ARGV[0] : "$FindBin::Bin/spawned";
+system('stty raw -echo 2>/dev/null');
+binmode(STDIN, ':raw'); binmode(STDOUT, ':raw'); $| = 1;
+my $border = "\xe2\x94\x80" x 1199;
+my ($buf, $from, $pasting) = ('', 0, 0);
+sub keeps {
+    my ($path, $text) = @_;
+    open(my $log, '>>', $path) or die; binmode($log); print $log $text, "\0"; close($log) or die;
+}
+sub draw {
+    print "\e[H\e[2J\e[?2004h";
+    if (open(my $other, '<:raw', "$out.screen")) {
+        local $/; my $text = <$other>; $text =~ s/\r?\n/\r\n/g; print $text; return;
+    }
+    my $text = $buf; $text =~ s/[\r\n]/ /g;
+    print "✻ Crunched for 1s · done 4:01 PM\r\n$border\r\n\e[1m❯\e[0m $text\r\n$border\r\n🧠 fake-model xhigh ~/x\r\n⏵⏵ bypass permissions on\r\n";
+}
+draw();
+while (sysread(STDIN, my $ch, 1)) {
+    $buf .= $ch;
+    if ($buf =~ s/\e\[200~\z//) { $pasting = 1; $from = length($buf); next; }
+    if ($buf =~ s/\e\[201~\z//) { $pasting = 0; keeps("$out.pastes", substr($buf, $from)); draw(); next; }
+    if ($pasting) { $buf =~ s/\r\z/\n/; next; }
+    if ($ch eq "\x15") { $buf = ''; draw(); next; }
+    if ($ch eq "\x0c") { chop($buf); draw(); next; }
+    if ($ch eq "\r" || $ch eq "\n") {
+        chop($buf);
+        next if -e "$out.swallow";
+        keeps($out, $buf); $buf = ''; draw(); next;
+    }
+    # Half an escape sequence must not reach the frame.
+    draw() unless $buf =~ /\e(?:\[|\[2|\[20|\[200)?\z/;
+}
+"#;
+
+fn now() -> i64 {
+    Timestamp::now().epoch()
+}
+
+/// The slot of `seat` and its launch.
+fn place(seat: &str) -> (&'static str, &'static str) {
+    SEATS
+        .iter()
+        .find(|(name, ..)| *name == seat)
+        .map(|(_, slot, launch)| (*slot, *launch))
+        .expect("SETUP: a seat of this world")
+}
+
+/// A session with a lead, a colead and a worker. All three boxes are empty and idle.
+struct World {
+    rig: Rig,
+    lead: String,
+    colead: String,
+    kid: String,
+}
+
+impl World {
+    fn new(tag: &str) -> Self {
+        let rig = Rig::new(tag);
+        fs::write(rig.scratch.join("claude"), AGENT).expect("SETUP: the fake client");
+        let [lead, colead] = rig.create(SESSION, A);
+        let mut world = Self {
+            rig,
+            lead,
+            colead,
+            kid: String::new(),
+        };
+        world.opens_the_kid();
+        let (slot, launch) = place(KID);
+        for (key, value) in [
+            ("seat", KID),
+            ("profile", "fake"),
+            ("agent_bin", "claude"),
+            ("harness_session", "pending"),
+            ("launch_id", launch),
+        ] {
+            world.records(&format!("{key}.{slot}"), value);
+        }
+        for seat in [LEAD, COLEAD] {
+            world.widens(seat);
+        }
+        world
+    }
+
+    /// The worker runs in a window of its own. A second call starts it again.
+    fn opens_the_kid(&mut self) {
+        let agent = self.rig.scratch.join("claude");
+        let receipt = self.rig.receipt(A, KID);
+        let run = format!("exec perl {} {}", agent.display(), receipt.display());
+        let target = format!("{SESSION}:");
+        let made = ["new-window", "-dP", "-F", "#{pane_id}", "-t", &target, &run];
+        self.kid = self.rig.tmux(&made).trim().to_owned();
+        let (slot, _) = place(KID);
+        for (name, value) in [("@ae_slot", slot), ("@ae_agent", KID)] {
+            let stamp = ["set-option", "-p", "-t", &self.kid, name, value];
+            self.rig.tmux(&stamp);
+        }
+        self.records(&format!("pane.{slot}"), &self.kid);
+        self.widens(KID);
+    }
+
+    /// Each message fits on one row, and the box is empty and idle.
+    fn widens(&self, seat: &str) {
+        let pane = self.pane(seat);
+        let wide = ["resize-window", "-t", pane, "-x", "1200", "-y", "40"];
+        self.rig.tmux(&wide);
+        self.until("SETUP: the client runs", || {
+            self.screen(pane).contains("fake-model")
+        });
+        self.rig.tmux(&["send-keys", "-t", pane, "C-l"]);
+        self.until("SETUP: an empty box of an idle client", || self.idles(seat));
+    }
+
+    fn pane(&self, seat: &str) -> &str {
+        match seat {
+            LEAD => &self.lead,
+            COLEAD => &self.colead,
+            _ => &self.kid,
+        }
+    }
+
+    fn screen(&self, pane: &str) -> String {
+        self.rig.tmux(&["capture-pane", "-p", "-t", pane])
+    }
+
+    fn idles(&self, seat: &str) -> bool {
+        classify(&self.screen(self.pane(seat)), ToolKind::Claude) == HarnessState::Idle
+    }
+
+    fn records(&self, key: &str, value: &str) {
+        let dir = self.rig.dir(SESSION);
+        ae::meta::rewrite(&dir, key, Some(value)).expect("SETUP: a row of the meta");
+    }
+
+    fn journal(&self) -> String {
+        fs::read_to_string(self.rig.dir(SESSION).join("events.jsonl")).unwrap_or_default()
+    }
+
+    fn events(&self) -> Vec<Event> {
+        self.journal()
+            .lines()
+            .map(|row| Event::parse_line(row).expect("every journal row parses"))
+            .collect()
+    }
+
+    /// How many rows of the journal hold the words `about`.
+    fn rows(&self, about: &str) -> usize {
+        let journal = self.journal();
+        journal.lines().filter(|row| row.contains(about)).count()
+    }
+
+    #[track_caller]
+    fn until(&self, what: &str, met: impl Fn() -> bool) {
+        let deadline = Instant::now() + CEILING;
+        while !met() {
+            assert!(Instant::now() < deadline, "{what}: {}", self.journal());
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// A person leaves a draft in the box of `seat`.
+    fn types(&self, seat: &str) {
+        let pane = self.pane(seat);
+        self.rig.tmux(&["send-keys", "-t", pane, "-l", DRAFT]);
+        self.until("SETUP: the draft is in the box", || {
+            self.screen(pane).contains(DRAFT)
+        });
+    }
+
+    /// The person deletes what stands in the box of `seat`.
+    fn clears(&self, seat: &str) {
+        self.rig.tmux(&["send-keys", "-t", self.pane(seat), "C-u"]);
+        self.until("SETUP: the box is empty", || self.idles(seat));
+    }
+
+    /// The texts with the words `about` that were pasted into the box of `seat`, submitted or not.
+    fn pasted(&self, seat: &str, about: &str) -> Vec<String> {
+        let log = self.rig.receipt(A, seat).with_extension("pastes");
+        fs::read_to_string(log)
+            .unwrap_or_default()
+            .split('\0')
+            .filter(|text| !text.is_empty() && text.contains(about))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// `seat` got the owed message with the words `about` exactly `count` times.
+    #[track_caller]
+    fn got(&self, seat: &str, about: &str, count: usize) {
+        let texts = self.pasted(seat, about);
+        let journal = self.journal();
+        assert_eq!(
+            texts.len(),
+            count,
+            "{seat}, {about:?}: {texts:?}\n{journal}"
+        );
+    }
+
+    /// The box of `seat` refuses the owed messages with the words `about` in eight cycles. The journal
+    /// gets a row for the first refusal of each message and none for the others.
+    #[track_caller]
+    fn is_refused(&self, watch: &mut Watch, seat: &str, about: &[&str]) {
+        watch.cycles(2);
+        let before = self.events().len();
+        watch.cycles(6);
+        for words in about {
+            self.got(seat, words, 0);
+        }
+        let (events, journal) = (self.events(), self.journal());
+        let refusals = events
+            .iter()
+            .filter(|row| row.action == "delivery-abandoned")
+            .filter(|row| row.target.as_deref() == Some(seat))
+            .count();
+        assert_eq!(refusals, about.len(), "only the first refusals: {journal}");
+        let more = events.len() - before;
+        assert!(more < 6, "{more} rows in six cycles: {journal}");
+    }
+
+    /// The box of `seat` takes each paste. While `ignores` holds it ignores Enter.
+    fn ignores_enter(&self, seat: &str, ignores: bool) {
+        let swallow = self.rig.receipt(A, seat).with_extension("swallow");
+        let done = if ignores {
+            fs::write(swallow, "")
+        } else {
+            fs::remove_file(swallow)
+        };
+        done.expect("SETUP: how the box takes Enter");
+    }
+
+    /// The lead and the colead hold the instructions of now, so ae owes them no turn about these.
+    fn holds_instructions(&self) {
+        let dir = self.rig.dir(SESSION).display().to_string();
+        let work = self.rig.scratch.display().to_string();
+        let config = self.rig.config.display().to_string();
+        for seat in [LEAD, COLEAD] {
+            let (slot, launch) = place(seat);
+            let render = [
+                ae::cli::CONTEXT,
+                &dir,
+                SESSION,
+                &work,
+                slot,
+                "--global",
+                &config,
+            ];
+            let (code, text, err) = self.rig.run(&render, None);
+            assert_eq!(code, Some(0), "SETUP: the instructions of {seat}: {err}");
+            let print = ae::install::sha256_hex(text.as_bytes());
+            self.records(
+                &format!("instructions.{slot}"),
+                &format!("{launch}:{print}"),
+            );
+        }
+    }
+
+    /// The journal says that `spawner` started the worker at `at`.
+    fn was_spawned_by(&self, spawner: &str, at: i64) {
+        let (ts, (own, _), (slot, _)) = (Timestamp::from_epoch(at), place(spawner), place(KID));
+        self.rig.append(
+            SESSION,
+            &format!(
+                r#"{{"ts":"{ts}","actor":"{spawner}","actor_slot":"{own}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"spawn","target":"{KID}","target_slot":"{slot}","target_session":"{SESSION}","target_session_id":"{A}","ref":"spawn-{slot}","summary":"{ORDER}"}}"#
+            ),
+        );
+    }
+
+    /// `spawner` started the worker 31 minutes ago, and ae has kept the brief since then. That is over
+    /// the 30 minutes that `spawn` names.
+    fn keeps_an_old_brief_of(&self, spawner: &str) {
+        let created = now() - 31 * 60;
+        self.was_spawned_by(spawner, created);
+        let (slot, launch) = place(KID);
+        let record = Record {
+            slot: slot.into(),
+            reference: format!("spawn-{slot}"),
+            pane: self.kid.clone(),
+            launch_id: launch.into(),
+            actor: spawner.into(),
+            attempts: 0,
+            created,
+            phase: Phase::Armed,
+            body: ORDER.into(),
+        };
+        let dir = self.rig.dir(SESSION);
+        ae::brief_retry::publish(&dir, &record).expect("SETUP: the record of the brief");
+        fs::write(dir.join(KEPT), ORDER).expect("SETUP: the kept brief");
+    }
+
+    /// How often the journal says that ae gave up the brief of `name`.
+    fn gave_up(&self, name: &str) -> usize {
+        self.events()
+            .iter()
+            .filter(|row| row.action == "brief-gave-up" && row.target.as_deref() == Some(name))
+            .count()
+    }
+
+    fn brief(&self) -> String {
+        let (code, text, err) = self.rig.run(&["brief", SESSION], Some(&self.lead));
+        assert_eq!(code, Some(0), "SETUP: `ae brief`: {err}");
+        text
+    }
+
+    /// The proven orchestrator runs beside the session. Returns its directory.
+    fn with_a_role(&self) -> PathBuf {
+        self.rig.create("orchestrator", B);
+        let dir = self.rig.dir("orchestrator");
+        let meta = dir.join("meta");
+        let text = fs::read_to_string(&meta).expect("SETUP: the meta of the orchestrator");
+        fs::write(&meta, text + &role_rows(&self.rig.root)).expect("SETUP: its role");
+        dir
+    }
+}
+
+/// The real watchdog of the session. It runs one cycle for each signal of the test.
+struct Watch {
+    meta: PathBuf,
+    child: Option<OwnedChild>,
+    stepper: Option<Stepper>,
+}
+
+impl Watch {
+    /// Start it and let it finish its first cycle. ae owes nobody instructions. Each watchdog of a
+    /// world needs its own `channel`.
+    fn start(world: &World, channel: &str) -> Self {
+        world.holds_instructions();
+        let watch = Self::begin(world, channel);
+        for seat in [LEAD, COLEAD] {
+            world.got(seat, TURN, 0);
+        }
+        watch
+    }
+
+    /// The same without a look at the instructions.
+    fn begin(world: &World, channel: &str) -> Self {
+        let log = |name: &str| {
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(world.rig.scratch.join(name))
+                .expect("SETUP: a log of the watchdog")
+        };
+        let dir = world.rig.dir(SESSION);
+        let child = world
+            .rig
+            .command(None)
+            .arg(ae::cli::WATCHDOG_RUN)
+            .arg(&dir)
+            .args(["--interval", "1", "--step-channel", channel])
+            .args(["--stale-secs", "999999", "--idle-nudge-secs", "0"])
+            .args(["--tg-supervise-secs", "0"])
+            .env("AE_SEND_DEFER_SEC", "1")
+            .env_remove("AE_SENDER_OVERRIDE")
+            .stdout(log("watch.out"))
+            .stderr(log("watch.err"))
+            .spawn()
+            .expect("SETUP: the real watchdog");
+        let mut stepper = Stepper::new(&world.rig.socket, channel);
+        stepper.ready();
+        Self {
+            meta: dir.join("meta"),
+            child: Some(child),
+            stepper: Some(stepper),
+        }
+    }
+
+    fn cycles(&mut self, count: u64) {
+        self.stepper
+            .as_mut()
+            .expect("a watchdog that runs")
+            .steps(count);
+    }
+
+    /// It is gone, and the session is as it was.
+    fn stop(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Watch {
+    /// A watchdog ends at the first cycle that finds no meta. The stepper signals that cycle when
+    /// it goes. This runs after a failed assertion too, so nothing here may panic.
+    fn drop(&mut self) {
+        let Some(child) = self.child.take() else {
+            return;
+        };
+        let saved = fs::read(&self.meta);
+        let _ = fs::remove_file(&self.meta);
+        drop(self.stepper.take());
+        let _ = bounded(child, CEILING);
+        if let Ok(saved) = saved {
+            let _ = fs::write(&self.meta, saved);
+        }
+    }
+}
+
+/// D1: a turn with new instructions that nobody could confirm.
+mod instructions {
+    use super::*;
+
+    /// A part of the word that each notice about such a turn needs.
+    const ABOUT: &str = "nstruction";
+
+    impl World {
+        /// `seat` holds other instructions than those of now, so ae owes it a turn. Its box ignores
+        /// Enter, so nobody can confirm that turn.
+        fn cannot_confirm_a_turn(&self, seat: &str) {
+            self.holds_instructions();
+            let ((slot, launch), others) = (place(seat), "0".repeat(64));
+            self.records(
+                &format!("instructions.{slot}"),
+                &format!("{launch}:{others}"),
+            );
+            self.ignores_enter(seat, true);
+        }
+
+        /// The lead is alone in the lead pair.
+        fn loses_the_mate(&self) {
+            let meta = self.rig.dir(SESSION).join("meta");
+            let text = fs::read_to_string(&meta).expect("SETUP: the meta");
+            let rows = text.lines().filter(|row| !row.contains(".worker.0="));
+            let solo = rows.collect::<Vec<_>>().join("\n") + "\n";
+            fs::write(&meta, solo.replace("layout=lead-pair", "layout=vertical"))
+                .expect("SETUP: a lead without a mate");
+            self.rig.tmux(&["kill-pane", "-t", &self.colead]);
+        }
+
+        /// The notices to `mate` about the instructions of the other lead. A turn of its own is none:
+        /// that one speaks of `your session instructions`.
+        fn hears(&self, mate: &str) -> Vec<String> {
+            let mut texts = self.pasted(mate, ABOUT);
+            texts.retain(|text| !text.contains("your session instructions"));
+            texts
+        }
+    }
+
+    /// `said` names `seat`, the instructions and what to look at.
+    #[track_caller]
+    fn is_named_in(said: &str, seat: &str) {
+        let text = said.to_lowercase();
+        let words: Vec<&str> = text.split(|at: char| !at.is_alphanumeric()).collect();
+        assert!(words.contains(&seat), "it names {seat}: {said}");
+        assert!(text.contains(ABOUT), "it names what is missing: {said}");
+        let places = ["peek", "pane", "box", "window", "screen", "list"];
+        let is_place = places.iter().any(|place| words.contains(place));
+        assert!(is_place, "it names what to look at: {said}");
+    }
+
+    /// RED on the base: it writes a row and tells nobody.
+    ///
+    /// Kills: silence about a lead that perhaps never read its instructions, a second paste of the same
+    /// text, a notice for each cycle or each watchdog, and one on the phone although a mate is there.
+    #[test]
+    fn the_mate_hears_once_of_a_turn_that_nobody_could_confirm() {
+        let world = World::new("owed-turn");
+        let role = world.with_a_role();
+        world.cannot_confirm_a_turn(LEAD);
+        let mut watch = Watch::begin(&world, "owed-turn-a");
+        watch.cycles(4);
+        world.got(LEAD, TURN, 1);
+        let told = world.hears(COLEAD);
+        assert_eq!(told.len(), 1, "one notice: {told:?}\n{}", world.journal());
+        is_named_in(&told[0], LEAD);
+        world.ignores_enter(LEAD, false);
+        world.clears(LEAD);
+        watch.cycles(3);
+        watch.stop();
+        let mut watch = Watch::begin(&world, "owed-turn-b");
+        watch.cycles(3);
+        world.got(LEAD, TURN, 1);
+        assert_eq!(world.hears(COLEAD), told, "no second notice");
+        for dir in [role, world.rig.dir(SESSION)] {
+            let phone = phone_gets(&dir, ABOUT);
+            assert!(phone.is_empty(), "{}: {phone:?}", dir.display());
+        }
+    }
+
+    /// Here the turn of the colead is the uncertain one, so the lead is the mate.
+    ///
+    /// RED on the base: it tells nobody.
+    ///
+    /// Kills: a notice that ends with a number of refusals or with its watchdog, one that is pasted
+    /// again after it landed, one that always goes to the colead, and a journal that grows with each
+    /// refused try.
+    #[test]
+    fn a_notice_to_the_mate_stays_owed_until_it_lands() {
+        let world = World::new("owed-turn-held");
+        world.cannot_confirm_a_turn(COLEAD);
+        world.types(LEAD);
+        let mut watch = Watch::begin(&world, "owed-turn-held-a");
+        world.is_refused(&mut watch, LEAD, &[ABOUT]);
+        watch.stop();
+        let mut watch = Watch::begin(&world, "owed-turn-held-b");
+        watch.cycles(1);
+        world.clears(LEAD);
+        for _ in 0..2 {
+            watch.cycles(3);
+            let told = world.hears(LEAD);
+            assert_eq!(told.len(), 1, "one notice: {told:?}\n{}", world.journal());
+            is_named_in(&told[0], COLEAD);
+        }
+        world.got(COLEAD, TURN, 1);
+    }
+
+    /// The proven orchestrator runs beside a session with a lead and a worker, but without a colead.
+    ///
+    /// RED on the base: it tells nobody.
+    ///
+    /// Kills: silence when no mate is there, a notice without the session, and one more for each
+    /// cycle or each watchdog.
+    #[test]
+    fn the_owner_hears_once_of_a_lead_without_a_mate() {
+        let world = World::new("owed-turn-solo");
+        let role = world.with_a_role();
+        world.cannot_confirm_a_turn(LEAD);
+        world.loses_the_mate();
+        let mut watch = Watch::begin(&world, "owed-turn-solo-a");
+        watch.cycles(4);
+        world.got(LEAD, TURN, 1);
+        let told = phone_gets(&role, ABOUT);
+        assert_eq!(told.len(), 1, "one notice: {told:?}\n{}", world.journal());
+        is_named_in(&told[0], LEAD);
+        assert!(told[0].contains(SESSION), "it names the session: {told:?}");
+        watch.stop();
+        let mut watch = Watch::begin(&world, "owed-turn-solo-b");
+        watch.cycles(3);
+        for dir in [role, world.rig.dir(SESSION)] {
+            let more = phone_gets(&dir, ABOUT);
+            assert!(more.is_empty(), "{}: {more:?}", dir.display());
+        }
+        world.got(KID, ABOUT, 0);
+    }
+
+    /// The mate has a draft in its box, so it cannot be told. Then the lead gets newer instructions,
+    /// and that turn lands.
+    ///
+    /// Guard. The base tells nobody at all.
+    ///
+    /// Kills: a debt that a landed turn does not end, and a notice about a turn that landed.
+    #[test]
+    fn a_turn_that_lands_ends_the_debt() {
+        let world = World::new("owed-turn-lands");
+        world.cannot_confirm_a_turn(LEAD);
+        world.types(COLEAD);
+        let mut watch = Watch::begin(&world, "owed-turn-lands");
+        watch.cycles(3);
+        world.got(LEAD, TURN, 1);
+        world.ignores_enter(LEAD, false);
+        world.clears(LEAD);
+        let config = fs::read_to_string(&world.rig.config).expect("SETUP: the config");
+        let config = config + "[prompt]\ninstructions = \"Count the crates twice.\"\n";
+        fs::write(&world.rig.config, config).expect("SETUP: newer instructions");
+        watch.cycles(3);
+        world.got(LEAD, TURN, 2);
+        let read = world.rig.received(A, LEAD);
+        assert_eq!(read.len(), 1, "SETUP: the second turn lands: {read:?}");
+        world.clears(COLEAD);
+        watch.cycles(4);
+        let told = world.hears(COLEAD);
+        assert!(told.is_empty(), "the lead has its instructions: {told:?}");
+    }
+}
+
+/// D4: the worker died.
+mod dead {
+    use super::*;
+
+    /// The worker dies while the box of its spawner holds a draft.
+    fn dies_behind_a_draft(tag: &str) -> (World, Watch) {
+        let world = World::new(tag);
+        world.was_spawned_by(LEAD, now() - 600);
+        world.types(LEAD);
+        let watch = Watch::start(&world, &format!("{tag}-a"));
+        world.rig.tmux(&["kill-pane", "-t", &world.kid]);
+        (world, watch)
+    }
+
+    /// RED on the base: it gives the notice up after three refusals, and each of them is a row.
+    ///
+    /// Kills: a notice that ends after a number of refusals, one that is pasted again after it landed,
+    /// and a journal that grows with each refused try.
+    #[test]
+    fn the_spawner_hears_of_it_after_any_number_of_refusals_and_once() {
+        let (world, mut watch) = dies_behind_a_draft("owed-dead");
+        world.is_refused(&mut watch, LEAD, &[DEAD]);
+        world.clears(LEAD);
+        watch.cycles(3);
+        world.got(LEAD, DEAD, 1);
+        watch.cycles(3);
+        world.got(LEAD, DEAD, 1);
+    }
+
+    /// Guard. The base starts its three tries again in each watchdog.
+    ///
+    /// Kills: a debt that only the memory of one watchdog holds, and a second notice by the next one.
+    #[test]
+    fn a_new_watchdog_keeps_the_debt_and_pays_it_once() {
+        let (world, mut watch) = dies_behind_a_draft("owed-dead-again");
+        watch.cycles(4);
+        watch.stop();
+        let mut watch = Watch::start(&world, "owed-dead-again-b");
+        world.clears(LEAD);
+        watch.cycles(3);
+        world.got(LEAD, DEAD, 1);
+        watch.stop();
+        let mut watch = Watch::start(&world, "owed-dead-again-c");
+        watch.cycles(3);
+        world.got(LEAD, DEAD, 1);
+    }
+
+    /// Guard. The base starts over when it sees the seat live again.
+    ///
+    /// Kills: a debt that outlives its reason.
+    #[test]
+    fn a_worker_that_lives_again_is_not_told_as_dead() {
+        let (mut world, mut watch) = dies_behind_a_draft("owed-dead-back");
+        watch.cycles(2);
+        world.opens_the_kid();
+        watch.cycles(2);
+        world.clears(LEAD);
+        watch.cycles(4);
+        world.got(LEAD, DEAD, 0);
+    }
+
+    /// The box of the spawner takes the paste and ignores the Enter, so nobody knows whether the
+    /// spawner reads the notice. The next watchdog sees the same.
+    fn stays_uncertain(tag: &str) -> World {
+        let world = World::new(tag);
+        world.was_spawned_by(LEAD, now() - 600);
+        world.ignores_enter(LEAD, true);
+        let mut watch = Watch::start(&world, &format!("{tag}-a"));
+        world.rig.tmux(&["kill-pane", "-t", &world.kid]);
+        watch.cycles(4);
+        watch.stop();
+        let mut watch = Watch::start(&world, &format!("{tag}-b"));
+        watch.cycles(3);
+        watch.stop();
+        world
+    }
+
+    /// Guard. The base counts such a notice as told.
+    ///
+    /// Kills: a retry that pastes the notice a second time, on top of the first one.
+    #[test]
+    fn an_uncertain_notice_is_not_pasted_again() {
+        let world = stays_uncertain("owed-unsure");
+        world.got(LEAD, DEAD, 1);
+        let taken = world.rig.received(A, LEAD);
+        assert!(taken.is_empty(), "SETUP: nothing was submitted: {taken:?}");
+    }
+
+    /// RED on the base: its brief says nothing about the notice.
+    ///
+    /// Kills: silence about a notice that perhaps nobody read.
+    #[test]
+    fn the_brief_calls_an_uncertain_notice_uncertain() {
+        let world = stays_uncertain("owed-unsure-brief");
+        let brief = world.brief().to_lowercase();
+        // The brief breaks a long entry into rows, so the words are judged and not the rows.
+        let words: Vec<&str> = brief.split_whitespace().collect();
+        let near = |at: usize| &words[at.saturating_sub(20)..words.len().min(at + 20)];
+        let is_named = |at: usize| near(at).iter().any(|word| word.contains(KID));
+        let mut told = (0..words.len()).filter(|&at| words[at].contains("uncertain"));
+        assert!(told.any(is_named), "an uncertain notice about kid: {brief}");
+    }
+}
+
+/// D3: ae gave a brief up.
+mod brief {
+    use super::*;
+
+    /// RED on the base: it writes the event and tells nobody.
+    ///
+    /// Kills: silence, a notice for the lead when somebody else is the spawner, one without the worker
+    /// or the kept brief, and one more for each cycle or each watchdog.
+    #[test]
+    fn the_spawner_of_a_brief_that_ae_gave_up_is_told_once() {
+        let world = World::new("owed-brief");
+        world.keeps_an_old_brief_of(COLEAD);
+        let mut watch = Watch::start(&world, "owed-brief-a");
+        watch.cycles(4);
+        assert_eq!(world.gave_up(KID), 1, "the event: {}", world.journal());
+        world.got(COLEAD, KEPT, 1);
+        let said = world.pasted(COLEAD, KEPT);
+        let rest = said[0].replace(KEPT, "");
+        assert!(rest.contains(KID), "it names the worker: {said:?}");
+        world.got(LEAD, KEPT, 0);
+        watch.stop();
+        let mut watch = Watch::start(&world, "owed-brief-b");
+        watch.cycles(3);
+        world.got(COLEAD, KEPT, 1);
+        assert_eq!(world.gave_up(KID), 1, "one event: {}", world.journal());
+    }
+
+    /// RED on the base: it tells nobody.
+    ///
+    /// Kills: a notice that ends with a number of refusals or with its watchdog, and a journal that
+    /// grows with each refused try.
+    #[test]
+    fn a_notice_behind_a_draft_stays_owed_until_it_lands() {
+        let world = World::new("owed-brief-held");
+        world.keeps_an_old_brief_of(LEAD);
+        world.types(LEAD);
+        let mut watch = Watch::start(&world, "owed-brief-held-a");
+        world.is_refused(&mut watch, LEAD, &[KEPT]);
+        watch.stop();
+        let mut watch = Watch::start(&world, "owed-brief-held-b");
+        watch.cycles(1);
+        world.clears(LEAD);
+        watch.cycles(3);
+        world.got(LEAD, KEPT, 1);
+        watch.cycles(3);
+        world.got(LEAD, KEPT, 1);
+        assert_eq!(world.gave_up(KID), 1, "one event: {}", world.journal());
+    }
+
+    /// RED on the base: it removes the record first, and the append that failed is lost.
+    ///
+    /// Kills: a brief that disappears without the event that `spawn` promises.
+    #[test]
+    fn an_event_that_could_not_be_written_comes_later() {
+        let world = World::new("owed-brief-lost");
+        world.keeps_an_old_brief_of(LEAD);
+        let journal = world.rig.dir(SESSION).join("events.jsonl");
+        let mode = |bits: u32| {
+            fs::set_permissions(&journal, fs::Permissions::from_mode(bits))
+                .expect("SETUP: the mode of the journal");
+        };
+        mode(0o444);
+        let mut watch = Watch::start(&world, "owed-brief-lost");
+        watch.cycles(2);
+        assert_eq!(world.gave_up(KID), 0, "SETUP: a journal that takes no row");
+        mode(0o644);
+        watch.cycles(4);
+        assert_eq!(world.gave_up(KID), 1, "one event: {}", world.journal());
+        let told = world.pasted(LEAD, KEPT);
+        assert!(told.len() < 2, "not told twice: {told:?}");
+    }
+
+    /// A question stands on the screen of the new seat, so `spawn` cannot hand the brief over. It says
+    /// that ae retries for 30 minutes and that an event is the signal to act. Then the 30 minutes are
+    /// over.
+    ///
+    /// RED on the base: the event comes, but the spawner is not told.
+    ///
+    /// Kills: a changed promise of `spawn`, and a real record whose spawner the notice does not find.
+    #[test]
+    fn the_event_that_spawn_promises_comes_and_the_spawner_hears_of_it() {
+        let world = World::new("owed-spawn");
+        let question =
+            "Experimental setup\n\nEnable experimental tool sandboxing?\n\n❯ Yes\n  No\n";
+        let screen = world.rig.scratch.join("spawned.screen");
+        fs::write(screen, question).expect("SETUP: a question on the screen");
+        let words = ["fresh", "--using", "fake", "--", ORDER];
+        let lead = Some(world.lead.as_str());
+        let (code, _, said) = world.rig.helper(SESSION, "spawn", &words, lead);
+        assert_eq!(code, Some(1), "SETUP: a spawn without its brief: {said}");
+        for promise in ["RECORDED", "within 30 minutes", "brief-gave-up event"] {
+            assert!(said.contains(promise), "spawn says {promise:?}: {said}");
+        }
+
+        let dir = world.rig.dir(SESSION);
+        let meta = fs::read_to_string(dir.join("meta")).expect("SETUP: the meta");
+        let mut seats = meta.lines().filter_map(|row| row.strip_prefix("seat."));
+        let slot = seats.find_map(|row| row.strip_suffix("=fresh"));
+        let slot = slot.expect("SETUP: the slot of the new seat");
+        let record = ae::brief_retry::read(&dir, slot).and_then(Result::ok);
+        let record = record.expect("SETUP: the record of the brief");
+        fs::remove_file(ae::brief_retry::path(&dir, slot)).expect("SETUP: no record");
+        let created = now() - 31 * 60;
+        ae::brief_retry::publish(&dir, &Record { created, ..record }).expect("SETUP: an old one");
+        let mut watch = Watch::start(&world, "owed-spawn");
+        watch.cycles(4);
+        assert_eq!(world.gave_up("fresh"), 1, "{}", world.journal());
+        world.got(LEAD, "undelivered.fresh.txt", 1);
+    }
+
+    /// The worker is dead and its brief is given up, and a draft holds both notices up at first. The
+    /// proven orchestrator runs beside the session.
+    ///
+    /// Guard. The base sends neither notice to the phone.
+    ///
+    /// Kills: a notice for a spawner that also rings the owner.
+    #[test]
+    fn no_notice_for_a_spawner_goes_to_the_phone() {
+        let world = World::new("owed-phone");
+        let role = world.with_a_role();
+        world.keeps_an_old_brief_of(LEAD);
+        world.types(LEAD);
+        let mut watch = Watch::start(&world, "owed-phone");
+        world.rig.tmux(&["kill-pane", "-t", &world.kid]);
+        watch.cycles(4);
+        world.clears(LEAD);
+        watch.cycles(4);
+        for dir in [role, world.rig.dir(SESSION)] {
+            let phone = phone_gets(&dir, KID);
+            assert!(phone.is_empty(), "{}: {phone:?}", dir.display());
+        }
+    }
+}
+
+/// D2: the account of a seat runs low.
+mod quota {
+    use super::*;
+
+    /// The harness session of the seat on the account. The receipt of a request needs a real one.
+    const HARNESS: &str = "11111111-1111-4111-8111-111111111111";
+
+    impl World {
+        /// `seat` runs on an account, and ae reads its quota in each cycle.
+        fn runs_on_an_account(&self, seat: &str) {
+            let home = self.rig.scratch.canonicalize();
+            let home = home.expect("SETUP: the home of the account");
+            let home = home.display().to_string();
+            self.records("quota", "on");
+            self.records("quota_every_secs", "1");
+            let (slot, _) = place(seat);
+            self.records(&format!("config_home.{slot}"), &home);
+            self.records(&format!("harness_session.{slot}"), HARNESS);
+            let config = "[profiles]\nfake = claude\n[workspace]\nquota = on\n";
+            fs::write(&self.rig.config, config).expect("SETUP: the config");
+        }
+
+        /// At `at` the client read that `used` percent are used and that the window resets at `reset`.
+        fn reads(&self, used: u8, at: i64, reset: i64) {
+            let (millis, reset) = (at * 1_000, Timestamp::from_epoch(reset));
+            let limit = format!(
+                r#"{{"kind":"session","group":"session","percent":{used},"resets_at":"{reset}","scope":null}}"#
+            );
+            let cache = format!(
+                r#"{{"cachedUsageUtilization":{{"fetchedAtMs":{millis},"utilization":{{"limits":[{limit}]}}}}}}"#
+            );
+            let file = self.rig.scratch.join(".claude.json");
+            fs::write(file, cache + "\n").expect("SETUP: the reading of the client");
+        }
+
+        /// From now on `send` is a script. It writes each call down, and while the file `busy` stands
+        /// it answers a call with `action` for the lead with `answer`.
+        fn scripts_send(&self, action: &str, answer: &str) {
+            let dir = self.rig.dir(SESSION);
+            let send = dir.join("send");
+            // A write would follow the link into the shared core.
+            fs::remove_file(&send).expect("SETUP: the link of the helper");
+            let script = format!(
+                "#!/bin/sh\ndir=\"$(dirname \"$0\")\"\ncall=\"${{_AE_EVENT_ACTION:-none}} $1\"\n\
+                 echo \"$call\" >> \"$dir/tries\"\n\
+                 if [ -f \"$dir/busy\" ] && [ \"$call\" = '{action} {LEAD}' ]; then\n    {answer}\nfi\n"
+            );
+            fs::write(&send, script).expect("SETUP: the script");
+            fs::set_permissions(&send, fs::Permissions::from_mode(0o755))
+                .expect("SETUP: an executable script");
+            crate::warm::script(&send);
+            fs::write(dir.join("busy"), "").expect("SETUP: a busy box");
+        }
+
+        /// How often the watchdog tried to send `action` to the lead.
+        fn tries(&self, action: &str) -> usize {
+            let tries = fs::read_to_string(self.rig.dir(SESSION).join("tries")).unwrap_or_default();
+            let call = format!("{action} {LEAD}");
+            tries.lines().filter(|row| *row == call).count()
+        }
+
+        /// The box of the lead is free, so the script takes each message.
+        fn frees_the_script(&self) {
+            let busy = self.rig.dir(SESSION).join("busy");
+            fs::remove_file(busy).expect("SETUP: a free box");
+        }
+
+        /// How many rows of the journal tell `seat` something about the quota, or that it was refused.
+        fn quota_rows(&self, seat: &str) -> usize {
+            let rows = self.events();
+            rows.iter()
+                .filter(|row| row.target.as_deref() == Some(seat))
+                .filter(|row| {
+                    let said = row.summary.as_deref().unwrap_or_default();
+                    row.action.contains("quota") || said.contains("quota")
+                })
+                .count()
+        }
+
+        /// How many rows say that a checkpoint request ended without a delivery.
+        fn ends(&self) -> usize {
+            let ends = ["quota-checkpoint-dropped", "quota-checkpoint-cancelled"];
+            let rows = self.events();
+            rows.iter()
+                .filter(|row| ends.contains(&row.action.as_str()))
+                .count()
+        }
+    }
+
+    /// The account of `seat` fell to 15 percent while the box of `seat` holds a draft. The watchdog had
+    /// two cycles since then. The window resets in two hours.
+    fn runs_low_behind_a_draft(tag: &str, seat: &str) -> (World, Watch) {
+        let world = World::new(tag);
+        world.runs_on_an_account(seat);
+        let (at, reset) = (now() - 300, now() + 7_200);
+        world.reads(70, at, reset);
+        world.types(seat);
+        let mut watch = Watch::start(&world, &format!("{tag}-a"));
+        world.reads(85, at + 60, reset);
+        watch.cycles(2);
+        let refused = world.quota_rows(seat);
+        assert!(refused > 0, "SETUP: a refusal: {}", world.journal());
+        (world, watch)
+    }
+
+    /// RED on the base: it gives both up after two refusals.
+    ///
+    /// Kills: a message that ends with a number of refusals, one that comes twice, and a journal that
+    /// grows with each refused try.
+    #[test]
+    fn a_request_and_an_advisory_land_once_when_the_box_is_free() {
+        let (world, mut watch) = runs_low_behind_a_draft("owed-quota", LEAD);
+        world.got(COLEAD, ADVICE, 1);
+        world.is_refused(&mut watch, LEAD, &[ASK, ADVICE]);
+        world.clears(LEAD);
+        watch.cycles(4);
+        for about in [ASK, ADVICE] {
+            world.got(LEAD, about, 1);
+        }
+        watch.cycles(3);
+        for about in [ASK, ADVICE] {
+            world.got(LEAD, about, 1);
+        }
+        world.got(COLEAD, ADVICE, 1);
+        assert_eq!(world.ends(), 0, "it landed: {}", world.journal());
+    }
+
+    /// RED on the base: the next watchdog asks for the checkpoint again, but it has forgotten the
+    /// advisory.
+    ///
+    /// Kills: a debt that only the memory of one watchdog holds, and a message that each watchdog
+    /// sends again.
+    #[test]
+    fn a_new_watchdog_keeps_both_debts_and_pays_them_once() {
+        let (world, watch) = runs_low_behind_a_draft("owed-quota-again", LEAD);
+        watch.stop();
+        for channel in ["owed-quota-again-b", "owed-quota-again-c"] {
+            let mut watch = Watch::start(&world, channel);
+            world.clears(LEAD);
+            watch.cycles(4);
+            for about in [ASK, ADVICE] {
+                world.got(LEAD, about, 1);
+            }
+            world.got(COLEAD, ADVICE, 1);
+            watch.stop();
+        }
+    }
+
+    /// RED on the base: after two refusals there is no try any more.
+    ///
+    /// Kills: tries that end while the refusals are retryable, two tries in one cycle, and a try after
+    /// the one that landed.
+    #[test]
+    fn a_cycle_has_one_try_at_most_and_the_first_free_box_ends_them() {
+        for action in [ASK_ACTION, ADVICE_ACTION] {
+            let world = World::new(&format!("tries-{action}"));
+            world.runs_on_an_account(LEAD);
+            world.scripts_send(action, REFUSES);
+            let (at, reset) = (now() - 300, now() + 7_200);
+            world.reads(70, at, reset);
+            let mut watch = Watch::start(&world, action);
+            world.reads(85, at + 60, reset);
+            for _ in 0..6 {
+                let before = world.tries(action);
+                watch.cycles(1);
+                let more = world.tries(action) - before;
+                assert!(more < 2, "{action}: {more} tries in one cycle");
+            }
+            let tries = world.tries(action);
+            assert!(tries > 0, "SETUP: {action}: {}", world.journal());
+            world.frees_the_script();
+            watch.cycles(4);
+            let landed = world.tries(action);
+            assert_eq!(landed, tries + 1, "{action}: one try lands, no more");
+        }
+    }
+
+    /// Guard. The base never repeats a try without a clear answer.
+    ///
+    /// Kills: a second paste of a message that perhaps stands in the box.
+    #[test]
+    fn a_try_without_a_clear_answer_is_not_repeated() {
+        for action in [ASK_ACTION, ADVICE_ACTION] {
+            let world = World::new(&format!("unsure-{action}"));
+            world.runs_on_an_account(LEAD);
+            world.scripts_send(action, UNSURE);
+            let (at, reset) = (now() - 300, now() + 7_200);
+            world.reads(70, at, reset);
+            let mut watch = Watch::start(&world, action);
+            world.reads(85, at + 60, reset);
+            watch.cycles(5);
+            assert_eq!(world.tries(action), 1, "{action}: {}", world.journal());
+        }
+    }
+
+    /// The reading was almost an hour old when the request was booked, and now it is older. The window
+    /// has not reset.
+    ///
+    /// RED on the base: it drops a request whose reading is older than 60 minutes. The ruling names no
+    /// such end, and a box can hold a draft for longer.
+    ///
+    /// Kills: an age of the reading that ends the debt.
+    #[test]
+    fn a_request_outlives_an_old_reading() {
+        let world = World::new("owed-old");
+        world.runs_on_an_account(LEAD);
+        world.scripts_send(ASK_ACTION, REFUSES);
+        let mut watch = Watch::start(&world, "owed-old");
+        let at = now() - 3_570;
+        world.reads(85, at, now() + 7_200);
+        watch.cycles(1);
+        assert_eq!(world.tries(ASK_ACTION), 1, "SETUP: {}", world.journal());
+        world.until("SETUP: a reading older than an hour", || now() - at > 3_600);
+        watch.cycles(2);
+        let tries = world.tries(ASK_ACTION);
+        world.frees_the_script();
+        watch.cycles(4);
+        let landed = world.tries(ASK_ACTION);
+        assert_eq!(landed, tries + 1, "still owed: {}", world.journal());
+        assert_eq!(world.ends(), 0, "no other end: {}", world.journal());
+    }
+
+    /// The client reads a new window with 3 percent used while the box still holds the draft.
+    ///
+    /// Guard. The base has given the request up by then, with one row.
+    ///
+    /// Kills: a request about a window that has reset, and a debt without a row for its end.
+    #[test]
+    fn a_request_ends_with_one_row_when_the_window_has_reset() {
+        let (world, mut watch) = runs_low_behind_a_draft("owed-reset", LEAD);
+        world.reads(3, now() - 100, now() + 18_000);
+        watch.cycles(3);
+        assert_eq!(world.ends(), 1, "one end: {}", world.journal());
+        world.clears(LEAD);
+        watch.cycles(4);
+        world.got(LEAD, ASK, 0);
+        world.got(LEAD, "85%", 0);
+        assert_eq!(world.ends(), 1, "one end: {}", world.journal());
+    }
+
+    /// The seat retires while its box holds the draft.
+    ///
+    /// Guard. The base has given the request up by then, with one row.
+    ///
+    /// Kills: a request that stays owed to a seat that is gone, and one that goes to somebody else.
+    #[test]
+    fn a_request_ends_with_one_row_when_its_seat_is_gone() {
+        let (world, mut watch) = runs_low_behind_a_draft("owed-gone", KID);
+        let retired = world
+            .rig
+            .helper(SESSION, "retire", &[KID], Some(&world.lead));
+        assert_eq!(retired.0, Some(0), "SETUP: the seat retires: {retired:?}");
+        watch.cycles(3);
+        assert_eq!(world.ends(), 1, "one end: {}", world.journal());
+        let rows = world.rows("quota");
+        watch.cycles(3);
+        let more = world.rows("quota");
+        assert_eq!(more, rows, "it is over: {}", world.journal());
+        for seat in [LEAD, COLEAD, KID] {
+            world.got(seat, ASK, 0);
+        }
+    }
+}
+
+/// D6: an alert that no message reaches the seat.
+mod unreachable {
+    use super::*;
+
+    /// The launch of the worker in the form that the seat-level alert needs.
+    const LAUNCH: &str = "0199c0de-7777-4890-abcd-ef0123456789";
+    const OCCUPIED: &str = "target stayed busy (composer occupied)";
+    const PROMPT: &str = "target stayed busy (human-only prompt on the pane)";
+    const UNREADABLE: &str = "target stayed busy (composer unreadable)";
+
+    /// A row at `at` in the journal: `actor` did `action` to `seat`.
+    fn row(at: i64, actor: &str, action: &str, seat: &str, reference: &str, said: &str) -> String {
+        let (ts, (slot, _)) = (Timestamp::from_epoch(at), place(seat));
+        format!(
+            r#"{{"ts":"{ts}","actor":"{actor}","actor_session":"{SESSION}","action":"{action}","target":"{seat}","target_slot":"{slot}","target_session":"{SESSION}","target_session_id":"{A}","ref":"{reference}","summary":"{said}"}}"#
+        )
+    }
+
+    impl World {
+        /// `seat` runs with `launch`. Returns the name of this start, as the journal writes it.
+        fn start_of(&self, seat: &str, launch: &str) -> String {
+            let ask = [
+                "display-message",
+                "-p",
+                "-t",
+                self.pane(seat),
+                "#{pane_pid}",
+            ];
+            let pid = self.rig.tmux(&ask);
+            format!("{}:{launch}:{}", place(seat).0, pid.trim())
+        }
+
+        /// `seat` said `working` a day ago. An hour later three nudges of the watchdog failed, each with
+        /// a row of `action` that says `said`, and the watchdog booked the alert. Since then nobody
+        /// has written to the seat.
+        fn is_unreachable_since_a_day(&self, seat: &str, action: &str, said: &str) {
+            let (day, (slot, launch)) = (now() - 86_400, place(seat));
+            let ts = Timestamp::from_epoch(day);
+            self.rig.append(
+                SESSION,
+                &format!(
+                    r#"{{"ts":"{ts}","actor":"{seat}","actor_slot":"{slot}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"state","ref":"working","summary":"the next part of the plan"}}"#
+                ),
+            );
+            for try_ in 1..=3 {
+                let at = day + 3_600 + try_ * 60;
+                let failed = row(at, "watchdog", action, seat, launch, said);
+                self.rig.append(SESSION, &failed);
+            }
+            let alert = "nudge unreachable/occupied — 3 undelivered attempts (idle 10m)";
+            let start = self.start_of(seat, launch);
+            let booked = row(day + 3_800, "watchdog", "alert", seat, &start, alert);
+            self.rig.append(SESSION, &booked);
+        }
+
+        /// Three messages of the lead to the worker were refused in ten minutes yesterday, and the
+        /// watchdog booked the seat-level alert. No message reached the worker since then.
+        fn is_unreachable_for_peers(&self, clause: &str) {
+            let (day, (slot, _)) = (now() - 86_400, place(KID));
+            self.records(&format!("launch_id.{slot}"), LAUNCH);
+            let start = self.start_of(KID, LAUNCH);
+            let begun = format!("{start} - pending");
+            let begun = row(day, "watchdog", "conversation-new", KID, &begun, "started");
+            self.rig.append(SESSION, &begun);
+            for try_ in 1..=3 {
+                let (at, said) = (day + try_ * 60, format!("refused: {clause}; send: status?"));
+                let refused = row(at, LEAD, "delivery-abandoned", KID, LAUNCH, &said);
+                self.rig.append(SESSION, &refused);
+            }
+            let alert = format!(
+                "seat unreachable — 3 refused deliveries within 10m, 3 since the last delivery that \
+                 landed; newest: {clause}"
+            );
+            let booked = row(day + 300, "watchdog", "alert", KID, &start, &alert);
+            self.rig.append(SESSION, &booked);
+        }
+
+        /// `ae brief` says that `seat` needs the owner.
+        fn needs_the_owner(&self, seat: &str) -> bool {
+            let brief = self.brief();
+            let (_, needs) = brief.split_once("  needs you:").expect("the needs");
+            let rows = needs.lines().skip(1);
+            let mut rows = rows.take_while(|row| row.starts_with("    "));
+            rows.any(|row| row.split_whitespace().next() == Some(seat))
+        }
+
+        /// The rows of the watchdog that end the alert of `seat` because its box is free.
+        fn freed(&self, seat: &str) -> Vec<String> {
+            self.events()
+                .into_iter()
+                .filter(|row| row.actor == "watchdog" && row.target.as_deref() == Some(seat))
+                .filter_map(|row| row.summary)
+                .filter(|said| said.contains(FREE_AGAIN))
+                .collect()
+        }
+    }
+
+    /// Each seat was blocked for another reason, and each box is empty and idle now. One alert is of the
+    /// kind that nudges of the watchdog book, for the lead and for the colead, and one is of the
+    /// kind that refused messages of peers book.
+    ///
+    /// RED on the base: only a delivery or the seat itself ends such an alert.
+    ///
+    /// Kills: a claim that stands for days because nobody writes to the seat, an end after a single
+    /// look, a row for each cycle, a row that speaks of a delivery, and a rule for one kind of alert.
+    #[test]
+    fn an_alert_after_a_refusal_ends_when_the_box_was_free_for_two_cycles() {
+        let world = World::new("free-again");
+        let refused = |clause: &str| format!("refused: {clause}; idle 10m");
+        for (seat, clause) in [(LEAD, OCCUPIED), (COLEAD, PROMPT)] {
+            world.is_unreachable_since_a_day(seat, "delivery-abandoned", &refused(clause));
+        }
+        world.is_unreachable_for_peers(UNREADABLE);
+        for seat in [LEAD, COLEAD, KID] {
+            assert!(world.needs_the_owner(seat), "SETUP: {seat} is unreachable");
+        }
+        let mut watch = Watch::start(&world, "free-again");
+        for seat in [LEAD, COLEAD, KID] {
+            let freed = world.freed(seat);
+            assert!(freed.is_empty(), "one look is not two, {seat}: {freed:?}");
+        }
+        for cycles in [2, 3] {
+            watch.cycles(cycles);
+            for seat in [LEAD, COLEAD, KID] {
+                let freed = world.freed(seat);
+                assert_eq!(freed.len(), 1, "{seat}: {freed:?}\n{}", world.journal());
+                assert!(!freed[0].contains("landed"), "no delivery: {freed:?}");
+                assert!(!world.needs_the_owner(seat), "{seat}: {}", world.brief());
+            }
+        }
+        for seat in [LEAD, COLEAD, KID] {
+            world.got(seat, "", 0);
+        }
+    }
+
+    /// The box is free in every other cycle only.
+    ///
+    /// Guard. The base has no such end at all.
+    ///
+    /// Kills: two free cycles that are counted without the draft between them.
+    #[test]
+    fn a_box_that_is_free_for_a_single_cycle_ends_no_alert() {
+        let world = World::new("free-once");
+        let refused = format!("refused: {OCCUPIED}; idle 10m");
+        world.is_unreachable_since_a_day(LEAD, "delivery-abandoned", &refused);
+        world.types(LEAD);
+        let mut watch = Watch::start(&world, "free-once");
+        for _ in 0..3 {
+            world.clears(LEAD);
+            watch.cycles(1);
+            world.types(LEAD);
+            watch.cycles(1);
+        }
+        let freed = world.freed(LEAD);
+        assert!(freed.is_empty(), "never two in a row: {freed:?}");
+        assert!(world.needs_the_owner(LEAD), "{}", world.brief());
+    }
+
+    /// The last nudges were pasted, and nobody saw them submitted. The box is empty now.
+    ///
+    /// Guard. That is the rule of the base.
+    ///
+    /// Kills: an empty box that ends an alert about an unconfirmed paste, and an alert that a delivery
+    /// ends no longer.
+    #[test]
+    fn an_alert_after_an_unconfirmed_paste_ends_only_with_a_delivery() {
+        let world = World::new("free-unsure");
+        world.is_unreachable_since_a_day(LEAD, "nudge", "[unconfirmed] idle 10m");
+        let mut watch = Watch::start(&world, "free-unsure");
+        watch.cycles(4);
+        let freed = world.freed(LEAD);
+        assert!(freed.is_empty(), "the box proves nothing: {freed:?}");
+        assert!(world.needs_the_owner(LEAD), "{}", world.brief());
+        let hello = [LEAD, "please look at the build"];
+        let sent = world
+            .rig
+            .helper(SESSION, "send", &hello, Some(&world.colead));
+        assert_eq!(sent.0, Some(0), "SETUP: a message lands: {sent:?}");
+        watch.cycles(2);
+        assert!(!world.needs_the_owner(LEAD), "{}", world.brief());
+    }
+}
+
+/// D5: a chat or app window at a rename.
+mod rename {
+    use super::*;
+
+    const RENAMED: &str = "haven";
+
+    impl World {
+        /// The owner opens the window of the session, which `kind` makes a `chat` or an `app`. Returns
+        /// its pane.
+        fn opens_a_window(&self, kind: &str) -> String {
+            let config = fs::read_to_string(&self.rig.config).expect("SETUP: the config");
+            let config = config.replace("chat = off", &format!("chat = {kind}"));
+            fs::write(&self.rig.config, config).expect("SETUP: the kind of the window");
+            let home = self.rig.scratch.display().to_string();
+            for args in [
+                ["set-option", "-t", SESSION, "@ae_main_pane", &self.lead],
+                ["set-option", "-t", SESSION, "default-size", "160x45"],
+                ["set-environment", "-t", SESSION, "HOME", &home],
+            ] {
+                self.rig.tmux(&args);
+            }
+            let opened = self.rig.run(&["_console"], Some(&self.lead));
+            assert_eq!(opened.0, Some(0), "SETUP: the window opens: {opened:?}");
+            let stamps = "#{@ae_console}|#{pane_id}";
+            let panes = ["list-panes", "-s", "-t", SESSION, "-F", stamps];
+            let panes = self.rig.tmux(&panes);
+            let pane = panes
+                .lines()
+                .find_map(|row| row.strip_prefix(A)?.strip_prefix('|'))
+                .expect("SETUP: the pane of the window")
+                .to_owned();
+            self.until("SETUP: the window is ready", || {
+                self.screen(&pane).contains(if kind == "app" {
+                    "Enter writes"
+                } else {
+                    "to lead>"
+                })
+            });
+            pane
+        }
+
+        /// The process in `pane`. A restart of the window changes it.
+        fn process(&self, pane: &str) -> String {
+            let ask = ["display-message", "-p", "-t", pane, "#{pane_pid}"];
+            self.rig.tmux(&ask).trim().to_owned()
+        }
+
+        /// `ae rename`. Returns all that it says.
+        fn renames(&self) -> String {
+            let (code, out, err) = self.rig.run(&["rename", SESSION, RENAMED], None);
+            assert_eq!(code, Some(0), "the rename succeeds: {out}{err}");
+            out + &err
+        }
+    }
+
+    /// The owner has a line in the window that is not sent yet.
+    ///
+    /// RED on the base: it restarts the window at once, and the line is gone from the screen.
+    ///
+    /// Kills: a lost draft, a kept window that nobody hears of, and words without the kind of the window,
+    /// the old name or a way to refresh it.
+    #[test]
+    fn a_window_with_a_draft_runs_on_and_the_rename_says_so() {
+        for kind in ["chat", "app"] {
+            let world = World::new(&format!("rename-{kind}"));
+            let pane = world.opens_a_window(kind);
+            if kind == "app" {
+                world.rig.tmux(&["send-keys", "-t", &pane, "-l", "i"]);
+                world.until("SETUP: the app takes text", || {
+                    writing(&world.screen(&pane))
+                });
+            }
+            world.rig.tmux(&["send-keys", "-t", &pane, "-l", DRAFT]);
+            world.until("SETUP: the draft is in the window", || {
+                world.screen(&pane).contains(DRAFT)
+            });
+            let process = world.process(&pane);
+
+            let said = world.renames();
+            assert_eq!(world.process(&pane), process, "{kind} runs on: {said}");
+            let more = " and the rest";
+            world.rig.tmux(&["send-keys", "-t", &pane, "-l", more]);
+            let whole = format!("{DRAFT}{more}");
+            world.until("the owner goes on with the draft", || {
+                world.screen(&pane).contains(&whole)
+            });
+            let hint: Vec<&str> = said.lines().filter(|row| !row.contains(" → ")).collect();
+            let hint = hint.join(" ").to_lowercase();
+            let is_gap = |at: char| !at.is_alphanumeric() && at != '%';
+            let words: Vec<&str> = hint.split(is_gap).collect();
+            let window = [kind, "chat", &pane];
+            assert!(
+                window.iter().any(|name| words.contains(name)),
+                "which: {said}"
+            );
+            assert!(words.contains(&SESSION), "it shows the old name: {said}");
+            let ways = [
+                "restart", "reopen", "refresh", "open", "close", "clear", "send",
+            ];
+            let is_way = |word: &&str| ways.iter().any(|way| word.starts_with(way));
+            assert!(words.iter().any(is_way), "how it is refreshed: {said}");
+        }
+    }
+
+    /// Nobody typed in the window.
+    ///
+    /// Guard. The base restarts each window.
+    ///
+    /// Kills: an empty window that is left under the old name.
+    #[test]
+    fn an_empty_window_restarts_under_the_new_name() {
+        for kind in ["chat", "app"] {
+            let world = World::new(&format!("rename-empty-{kind}"));
+            let pane = world.opens_a_window(kind);
+            let process = world.process(&pane);
+            let said = world.renames();
+            assert_ne!(world.process(&pane), process, "{kind} restarts: {said}");
+            let ask = [
+                "display-message",
+                "-p",
+                "-t",
+                &pane,
+                "#{pane_start_command}",
+            ];
+            let command = world.rig.tmux(&ask);
+            let mut words = command.split(|at: char| !at.is_alphanumeric());
+            assert!(words.any(|word| word == RENAMED), "{kind}: {command}");
+        }
+    }
+}
