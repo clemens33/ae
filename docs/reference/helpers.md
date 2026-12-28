@@ -312,6 +312,20 @@ Git creates a new branch at the session's HEAD or the specified commit.
 If the main checkout is `/code/project`, scout starts in `/code/project-wt/scout`.
 The brief names the path, branch and commit. The assignment keeps the original task.
 
+If you omit `--base`, ae refuses before creating the worktree when the session branch tracks
+its remote's locally recorded default and is 0 ahead and at least one commit behind.
+ae checks local Git data without fetching. Local refs can be out of date.
+An equally old topic with no upstream or one that tracks `origin/topic` instead of the
+default `origin/main` still starts at the session HEAD. So does an inconclusive check.
+
+Retry with either command, using the default or commit id from the refusal in the first one.
+An explicit base accepts your choice even if the commit is old.
+
+```text
+spawn scout --using myprofile --worktree topic --base origin/main
+spawn scout --using myprofile --worktree topic --base HEAD
+```
+
 Both options also take `=value`. Choose either `--worktree` or an existing `--dir`.
 Git runs the repository's hooks and filters. Uncommitted changes stay in the original directory.
 A client can ask you to trust the directory. Approve access in the pane to continue the pending brief.

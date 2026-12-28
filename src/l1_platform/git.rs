@@ -55,6 +55,10 @@ enum Query<'a> {
     /// `symbolic-ref --quiet --short HEAD` — the branch NAME, judged by its
     /// printed value.
     Branch,
+    /// The complete symbolic session branch.
+    HeadRef,
+    /// The unique full ref behind a retry name.
+    Symbolic(&'a str),
     /// `rev-parse --short HEAD` — the detached-HEAD fallback the branch segment
     /// reaches for when `symbolic-ref` names nothing.
     ShortHead,
@@ -246,6 +250,11 @@ fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
         }
         Query::Cherry { base, tip } => {
             args.extend(["cherry", "--no-abbrev", base, tip].map(OsString::from));
+        }
+        Query::HeadRef => args.extend(["symbolic-ref", "--quiet", "HEAD"].map(OsString::from)),
+        Query::Symbolic(name) => {
+            args.extend(["rev-parse", "--symbolic-full-name", "--verify"].map(OsString::from));
+            args.extend(["--end-of-options", name].map(OsString::from));
         }
         Query::Branch => {
             args.push("symbolic-ref".into());
@@ -760,11 +769,20 @@ pub(crate) fn is_ancestor(wdir: &[u8], base: &str, tip: &str) -> bool {
 
 /// Promote only the listed branch, and only to a locally known remote default.
 pub(crate) fn default_upstream(wdir: &[u8], branch: &str, local: &str) -> Option<(String, String)> {
+    let path = OsStr::from_bytes(wdir);
+    let (reference, tip) = tracking_default(branch, local, |q| ask(path, q))?;
+    is_ancestor(wdir, local, &tip).then_some((reference, tip))
+}
+
+fn tracking_default(
+    branch: &str,
+    local: &str,
+    read: impl Fn(&Query) -> (bool, String),
+) -> Option<(String, String)> {
     if !branch.starts_with("refs/heads/") || branch.contains('\u{fffd}') {
         return None;
     }
-    let path = OsStr::from_bytes(wdir);
-    let (ok, out) = ask(path, &Query::Upstream { branch });
+    let (ok, out) = read(&Query::Upstream { branch });
     let line = out.strip_suffix('\n')?;
     let fields = line.split('\0').collect::<Vec<_>>();
     let [name, commit, reference, remote] = fields.as_slice() else {
@@ -779,13 +797,50 @@ pub(crate) fn default_upstream(wdir: &[u8], branch: &str, local: &str) -> Option
     {
         return None;
     }
-    let (ok, default) = ask(path, &Query::DefaultRef { remote });
+    let (ok, default) = read(&Query::DefaultRef { remote });
     if !ok || default.strip_suffix('\n') != Some(*reference) {
         return None;
     }
-    let (ok, answer) = ask(path, &Query::Resolve { reference });
+    let (ok, answer) = read(&Query::Resolve { reference });
     let sha = answer.strip_suffix('\n')?;
-    (ok && is_ancestor(wdir, local, sha)).then(|| ((*reference).to_owned(), sha.to_owned()))
+    (ok && is_hex40(sha)).then(|| ((*reference).to_owned(), sha.to_owned()))
+}
+
+pub(crate) fn stale_base(origin: &str, base: &str) -> Option<String> {
+    let local_read = |query: &Query| {
+        let mut command = argv(OsStr::new(origin), query);
+        command.envs = &[("GIT_NO_LAZY_FETCH", "1")];
+        crate::transport::run_git(&command)
+    };
+    let (ok, head) = local_read(&Query::HeadRef);
+    let branch = head.strip_suffix('\n').filter(|_| ok)?;
+    let (reference, tip) = tracking_default(branch, base, local_read)?;
+    let topic = branch.strip_prefix("refs/heads/")?;
+    let tip = tip.as_str();
+    if base == tip || !local_read(&Query::IsAncestor { base, tip }).0 {
+        return None;
+    }
+    let (ok, out) = local_read(&Query::CountRange { base, tip });
+    let count = out.strip_suffix('\n')?;
+    if !ok || !is_count(count) || count.trim_start_matches('0').is_empty() {
+        return None;
+    }
+    let name = reference.strip_prefix("refs/remotes/")?;
+    let (ok, target) = local_read(&Query::Symbolic(name));
+    let shadow = ok.then_some(target.trim_end_matches('\n'))? != reference;
+    let why = if shadow { " (ref name clash)" } else { "" };
+    let safe = !shadow && inert(name) == name && !name.starts_with(['-', '=']);
+    let revision = if safe { name } else { tip };
+    let retry = crate::words::shell_word(revision);
+    let (ok, answer) = local_read(&Query::Peel(&format!("{revision}^{{commit}}")));
+    (ok && answer.strip_suffix('\n') == Some(tip)).then(|| {
+        format!(
+            "Session {} ({base}) is 0 ahead, {count} behind the locally recorded {} ({tip}).\n\
+             Retry with --base {retry} for the default{why} or --base HEAD for the session checkout.",
+            inert(topic),
+            inert(name)
+        )
+    })
 }
 
 /// A failed ancestry check alone cannot distinguish a git error from non-ancestry.

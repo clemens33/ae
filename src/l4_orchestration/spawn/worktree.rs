@@ -75,6 +75,11 @@ pub(super) fn prepare(
     if trees.iter().any(|entry| entry.path == path) {
         return Err(format!("Git already lists {path}."));
     }
+    if parsed.base.is_none()
+        && let Some(message) = git::stale_base(origin, &commit)
+    {
+        return Err(message);
+    }
     let parent = Path::new(&parent);
     let target = Path::new(&path);
     if fs::create_dir(parent).is_err() && store::prove_real_directory(parent).is_err() {

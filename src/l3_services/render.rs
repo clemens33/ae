@@ -346,7 +346,7 @@ fn session_switches(meta_bytes: &[u8]) -> features::Switches {
 /// Include the separator only when the manual and lead rules need the advice.
 fn worktree_advice(switches: &features::Switches) -> &'static str {
     if switches.value(Feature::Worktree).0 {
-        "\nIn local sessions, add `--worktree <branch>` to `spawn` for workers who edit files. Omit it for reviewers and readers."
+        "\nIn local sessions, add `--worktree <branch> [--base <ref>]` to `spawn` for editors. Omit it for reviewers and readers."
     } else {
         ""
     }
