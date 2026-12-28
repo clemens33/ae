@@ -150,6 +150,7 @@ mod goquota_spec;
 mod harness_smoke;
 mod honeststatus_spec;
 mod honestwords_spec;
+mod hunt1_spec;
 #[allow(
     clippy::expect_used,
     reason = "the frozen spec uses expect in its fixtures and its bytes stay as nav froze them"
