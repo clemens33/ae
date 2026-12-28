@@ -21,7 +21,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use crate::doors::StrictDirError;
-use crate::git::{Cleanliness, WorktreeEntry};
+use crate::git::{Cleanliness, Integration, WorktreeEntry};
 use crate::inventory::{DurableRecord, FailedSource, MetaRead};
 use crate::meta::{Anomaly, Meta, RecordedWorkDir};
 use crate::teardown::DirKind;
@@ -29,13 +29,13 @@ use crate::teardown::DirKind;
 /// The public usage line.
 pub const USAGE: &str = "Usage: ae worktree gc [--idle <days>] [--remove <token>]";
 
-/// Whole idle days after which a clean, merged, unowned worktree may go.
+/// Whole idle days after which an otherwise eligible worktree may go.
 pub const DEFAULT_IDLE_DAYS: u64 = 2;
 
 const DAY_SECS: i64 = 86_400;
 
 /// The token payload's version tag: a change of payload changes the tag.
-const TOKEN_TAG: &[u8] = b"ae-worktree-gc-v1";
+const TOKEN_TAG: &[u8] = b"ae-worktree-gc-v2";
 
 /// A parsed `ae worktree gc` command line.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,11 +189,7 @@ fn remove_one(
         )?;
         return Ok(false);
     };
-    let Some(entry) = fresh
-        .linked
-        .iter()
-        .find(|entry| entry.path == bound.path && fresh.identity(entry) == *bound)
-    else {
+    let Some(entry) = fresh.linked.iter().find(|entry| entry.path == bound.path) else {
         writeln!(out, "skipped {shown}: identity changed")?;
         return Ok(false);
     };
@@ -207,7 +203,7 @@ fn remove_one(
         writeln!(out, "skipped {shown}: keep: not a real dir")?;
         return Ok(false);
     }
-    if !still_bound(bound) {
+    if fresh.identity(entry, row.merged) != *bound || !still_bound(bound) {
         writeln!(out, "skipped {shown}: identity changed")?;
         return Ok(false);
     }
@@ -267,8 +263,7 @@ const fn kind_word(kind: &DirKind) -> &'static str {
     }
 }
 
-/// The branch the main worktree has checked out: what every candidate must be
-/// merged into.
+/// The local branch of the main tree or its qualifying remote default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Target {
     /// The full ref name.
@@ -283,16 +278,80 @@ fn target_of(main: &WorktreeEntry) -> Option<Target> {
     if main.unknown || main.bare || main.detached {
         return None;
     }
-    Some(Target {
-        reference: main.branch.clone()?,
-        sha: main.head.clone()?,
-    })
+    let branch = main.branch.as_deref()?;
+    let head = main.head.as_deref()?;
+    let (reference, sha) = crate::git::default_upstream(main.path.as_bytes(), branch, head)
+        .unwrap_or_else(|| (branch.to_owned(), head.to_owned()));
+    Some(Target { reference, sha })
+}
+
+fn integration(
+    main: &WorktreeEntry,
+    target: Option<&Target>,
+    entry: &WorktreeEntry,
+) -> Option<Integration> {
+    Some(crate::git::merged_into(
+        main.path.as_bytes(),
+        entry.head.as_deref()?,
+        &target?.sha,
+        entry.branch.is_some() && !entry.detached,
+    ))
+}
+
+/// Each linked tree has its own admin directory. A missing or unreadable
+/// directory cannot prove that the tree has no git operation in progress.
+/// Reftable stores the cherry-pick and revert refs outside these loose files,
+/// so this check can miss a stopped operation there.
+fn operation(entry: &WorktreeEntry) -> Option<bool> {
+    let answer = crate::git::absolute_git_dir(entry.path.as_bytes())?;
+    let dir = crate::rename::parse_git_dir_answer(&answer)?;
+    if answer.contains('\u{fffd}')
+        || !matches!(crate::teardown::classify_dir(&dir), DirKind::RealDir)
+    {
+        return None;
+    }
+    Some(has_operation(|name| {
+        !matches!(
+            crate::teardown::classify_dir(&dir.join(name)),
+            DirKind::Absent
+        )
+    }))
+}
+
+fn has_operation(present: impl FnMut(&str) -> bool) -> bool {
+    [
+        "rebase-merge",
+        "rebase-apply",
+        "MERGE_HEAD",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "BISECT_LOG",
+        "sequencer",
+    ]
+    .into_iter()
+    .any(present)
+}
+
+fn merge_word(proof: Option<Integration>) -> &'static str {
+    match proof {
+        Some(Integration::Ancestor) => "yes",
+        Some(Integration::Patch) => "patch",
+        Some(Integration::Unmerged | Integration::Unknown) => "no",
+        None => "-",
+    }
 }
 
 /// `entry`'s identity under the main worktree `main` and its `target`.
-fn identity_of(main: &WorktreeEntry, target: Option<&Target>, entry: &WorktreeEntry) -> Identity {
+fn identity_of(
+    main: &WorktreeEntry,
+    target: Option<&Target>,
+    entry: &WorktreeEntry,
+    proof: Option<Integration>,
+) -> Identity {
     Identity {
         root: main.path.clone(),
+        local_branch: main.branch.clone().unwrap_or_default(),
+        proof,
         target_ref: target
             .map(|target| target.reference.clone())
             .unwrap_or_default(),
@@ -303,9 +362,8 @@ fn identity_of(main: &WorktreeEntry, target: Option<&Target>, entry: &WorktreeEn
     }
 }
 
-/// Whether git, asked once more from the bound repo root, still lists the
-/// bound candidate with the bound identity: path, HEAD, branch, and the main
-/// worktree's target ref and sha. The last read before the removal.
+/// After the clean proof, re-read the listing, target, proof and operation.
+/// A write during these checks can still race plain removal.
 fn still_bound(bound: &Identity) -> bool {
     let Some(listed) = crate::git::worktree_list(bound.root.as_bytes()) else {
         return false;
@@ -319,7 +377,16 @@ fn still_bound(bound: &Identity) -> bool {
     let mut matching = entries.iter().filter(|entry| entry.path == bound.path);
     match (matching.next(), matching.next()) {
         (Some(entry), None) => {
-            !entry.unknown && identity_of(&main, target.as_ref(), entry) == *bound
+            !entry.unknown
+                && !entry.locked
+                && !entry.prunable
+                && identity_of(
+                    &main,
+                    target.as_ref(),
+                    entry,
+                    integration(&main, target.as_ref(), entry),
+                ) == *bound
+                && operation(entry) == Some(false)
         }
         _ => false,
     }
@@ -554,6 +621,8 @@ enum Idle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Identity {
     root: String,
+    local_branch: String,
+    proof: Option<Integration>,
     target_ref: String,
     target_sha: String,
     path: String,
@@ -565,7 +634,7 @@ struct Identity {
 #[derive(Debug)]
 struct Row {
     entry: WorktreeEntry,
-    merged: Option<bool>,
+    merged: Option<Integration>,
     idle: Idle,
     state: Option<Cleanliness>,
     owner: Option<String>,
@@ -630,14 +699,9 @@ impl Context {
             .flatten();
         let observable = canonical.is_some() && !entry.unknown && !entry.bare;
         let bytes = entry.path.as_bytes();
-        let merged = match (&self.target, entry.head.as_deref()) {
-            (Some(target), Some(head)) if observable => Some(crate::git::is_ancestor(
-                self.main.path.as_bytes(),
-                head,
-                &target.sha,
-            )),
-            _ => None,
-        };
+        let merged = observable
+            .then(|| integration(&self.main, self.target.as_ref(), entry))
+            .flatten();
         let idle = if observable {
             crate::git::head_reflog_newest(bytes).map_or(Idle::Unknown, |at| {
                 Idle::Days(self.now.saturating_sub(at).max(0) / DAY_SECS)
@@ -703,7 +767,12 @@ impl Context {
         if self.target.is_none() {
             return keep("no target");
         }
-        if row.merged != Some(true) {
+        match operation(&row.entry) {
+            Some(true) => return keep("git operation"),
+            None => return keep("operation unknown"),
+            Some(false) => {}
+        }
+        if !matches!(row.merged, Some(Integration::Ancestor | Integration::Patch)) {
             return keep("unmerged");
         }
         match row.idle {
@@ -718,8 +787,8 @@ impl Context {
         }
     }
 
-    fn identity(&self, entry: &WorktreeEntry) -> Identity {
-        identity_of(&self.main, self.target.as_ref(), entry)
+    fn identity(&self, entry: &WorktreeEntry, proof: Option<Integration>) -> Identity {
+        identity_of(&self.main, self.target.as_ref(), entry, proof)
     }
 
     /// The removable rows' identities, sorted by raw path bytes: the token's
@@ -728,21 +797,22 @@ impl Context {
         let mut found: Vec<Identity> = rows
             .iter()
             .filter(|row| row.keep.is_none())
-            .map(|row| self.identity(&row.entry))
+            .map(|row| self.identity(&row.entry, row.merged))
             .collect();
         found.sort_by(|left, right| left.path.cmp(&right.path));
         found
     }
 
-    /// 16 lowercase hex of FNV-1a 64 over the version tag, the repo root, the
-    /// target ref and sha, the idle value, then each candidate's path, HEAD
-    /// and branch — every field length-prefixed, raw bytes.
+    /// 16 lowercase hex of FNV-1a 64 over the version tag, repo root, local branch,
+    /// target ref and sha, idle value, then each candidate's path, HEAD, branch
+    /// and proof — every field length-prefixed, raw bytes.
     fn token(&self, rows: &[Row]) -> String {
         let mut payload = TOKEN_TAG.to_vec();
         let idle = self.idle.to_string();
-        let target = self.identity(&self.main);
+        let target = self.identity(&self.main, None);
         for field in [
             target.root.as_str(),
+            target.local_branch.as_str(),
             target.target_ref.as_str(),
             target.target_sha.as_str(),
             idle.as_str(),
@@ -753,6 +823,7 @@ impl Context {
             for field in [&candidate.path, &candidate.head, &candidate.branch] {
                 push_field(&mut payload, field.as_bytes());
             }
+            push_field(&mut payload, merge_word(candidate.proof).as_bytes());
         }
         format!("{:016x}", fnv1a(&payload))
     }
@@ -832,11 +903,7 @@ impl Context {
             .keep
             .as_ref()
             .map_or_else(|| "remove".to_owned(), |reason| format!("keep: {reason}"));
-        let merged = match row.merged {
-            Some(true) => "yes",
-            Some(false) => "no",
-            None => "-",
-        };
+        let merged = merge_word(row.merged);
         let idle = match row.idle {
             Idle::Days(days) => format!("{days}d"),
             Idle::Unknown => "?".to_owned(),
@@ -920,21 +987,41 @@ pub(crate) struct Blocking {
 /// What the retire guard found for one seat.
 #[derive(Debug, Default)]
 pub(crate) struct RetireCheck {
-    /// Owned worktrees that are not proven clean and merged.
+    /// Owned trees with a failed lock, path, operation, integration or clean check.
     pub(crate) blocking: Vec<Blocking>,
     /// Lines for stderr when the retire goes ahead.
     pub(crate) notes: Vec<String>,
 }
 
 impl RetireCheck {
+    fn record(&mut self, shown: &str, path: &str, branch: Option<&str>, verdict: Owned) {
+        match verdict {
+            Owned::Blocks(why) => self.blocking.push(Blocking {
+                path: path.to_owned(),
+                branch: branch.unwrap_or("detached").to_owned(),
+                why,
+            }),
+            Owned::Unproven(facts) => self.notes.push(unchecked_note(shown, &format!("git could not prove {path} {facts}"))),
+            Owned::CleanMerged(proof) => self.notes.push(format!(
+                "note: '{shown}' left worktree {} (clean, {proof}). Check 'ae worktree gc' for removal.",
+                clean(path)
+            )),
+        }
+    }
+
     /// One refusal line per blocking worktree.
     pub(crate) fn refusals(&self, agent: &str) -> Vec<String> {
         let agent = clean(agent);
         self.blocking
             .iter()
             .map(|blocking| {
+                let action = if blocking.why.split(", ").any(|reason| reason == "git operation") {
+                    "finish or abort the git operation"
+                } else {
+                    "merge or clean it"
+                };
                 format!(
-                    "Error: '{agent}' still owns worktree {} (branch {}, {}); nothing was retired. Have '{agent}' merge or clean it, or retire with --keep-worktree to take over its cleanup: retire {agent} --keep-worktree [reason]",
+                    "Error: '{agent}' still owns worktree {} (branch {}, {}); nothing was retired. Have '{agent}' {action}, or retire with --keep-worktree to take over its cleanup: retire {agent} --keep-worktree [reason]",
                     clean(&blocking.path),
                     clean(&blocking.branch),
                     clean(&blocking.why),
@@ -1008,22 +1095,22 @@ impl SeatDirs {
     }
 }
 
+fn unchecked_note(shown: &str, what: &str) -> String {
+    let reason = clean(what);
+    format!("note: worktrees of '{shown}' were not checked ({reason}); check them by hand.")
+}
+
 /// The retire guard for the seat in `slot` named `agent`: every linked
 /// worktree that seat owns — by its recorded `work_dir.<slot>`, or by a
 /// branch or path leaf equal to its name — minus the session's own work dir
-/// and missing trees, judged independently of any co-owner (ruling R3). Clean and
-/// merged leaves a note; anything else blocks, a worktree path that is not a
-/// real dir included. Git facts that cannot be established never block: they
-/// leave a note instead (ruling R6).
+/// and missing trees, judged independently of any co-owner (ruling R3).
+/// A locked or invalid tree, an active operation, dirt or unmerged work blocks.
+/// A positive extra commit count requires a complete patch proof. Other
+/// unproven git facts leave a note instead (ruling R6).
 pub(crate) fn retire_check(meta: Option<&Meta>, slot: &str, agent: &str) -> RetireCheck {
     let mut check = RetireCheck::default();
     let shown = clean(agent);
-    let unchecked = |what: &str| {
-        format!(
-            "note: worktrees of '{shown}' were not checked ({}); check them by hand.",
-            clean(what)
-        )
-    };
+    let unchecked = |what: &str| unchecked_note(&shown, what);
     let Some(meta) = meta else {
         check
             .notes
@@ -1092,37 +1179,23 @@ pub(crate) fn retire_check(meta: Option<&Meta>, slot: &str, agent: &str) -> Reti
         if !(recorded.iter().any(inside) || branch == Some(agent) || leaf == Some(agent)) {
             continue;
         }
-        match judge_owned(&main, target.as_ref(), entry, canonical.is_some()) {
-            Owned::Blocks(why) => check.blocking.push(Blocking {
-                path: entry.path.clone(),
-                branch: branch.map_or_else(|| "detached".to_owned(), str::to_owned),
-                why,
-            }),
-            Owned::Unproven(facts) => check.notes.push(unchecked(&format!(
-                "git could not prove {} {facts}",
-                entry.path
-            ))),
-            Owned::CleanMerged => check.notes.push(format!(
-                "note: '{shown}' left worktree {} (clean, merged); 'ae worktree gc' removes it.",
-                clean(&entry.path)
-            )),
-        }
+        let verdict = judge_owned(&main, target.as_ref(), entry, canonical.is_some());
+        check.record(&shown, &entry.path, branch, verdict);
     }
     check
 }
 
 /// The retire guard's judgement of one owned worktree.
 enum Owned {
-    /// Not clean and merged: every failed condition, joined.
+    /// Every failed condition, including an active operation, joined.
     Blocks(String),
-    /// Nothing failed, but git could not prove these facts (`merged`,
-    /// `clean`): the R6 note, never a block.
+    /// No veto, but an operation, integration or clean fact is unknown.
     Unproven(&'static str),
-    /// The full clean proof and the merge test both held.
-    CleanMerged,
+    /// A clean tree without a git operation, integrated by ancestry or patch.
+    CleanMerged(&'static str),
 }
 
-/// Judge one owned worktree: locked, a real dir, merged into the target, and
+/// Check the lock, directory, git operation, integration into the target and
 /// the full clean proof. Idle and owners are not the guard's business.
 fn judge_owned(
     main: &WorktreeEntry,
@@ -1131,20 +1204,23 @@ fn judge_owned(
     real_dir: bool,
 ) -> Owned {
     let mut why = Vec::new();
-    let (mut merged, mut clean) = (true, true);
+    let (mut merged, mut clean) = (None, true);
     if entry.locked {
         why.push("locked".to_owned());
     }
+    let mut operation_known = true;
     if real_dir {
-        match (target, entry.head.as_deref()) {
-            (Some(target), Some(head)) => {
-                match crate::git::merged_into(main.path.as_bytes(), head, &target.sha) {
-                    Some(true) => {}
-                    Some(false) => why.push("unmerged".to_owned()),
-                    None => merged = false,
-                }
-            }
-            _ => why.push("no target".to_owned()),
+        match operation(entry) {
+            Some(true) => why.push("git operation".to_owned()),
+            Some(false) => {}
+            None => operation_known = false,
+        }
+        match integration(main, target, entry) {
+            Some(Integration::Ancestor) => merged = Some("merged"),
+            Some(Integration::Patch) => merged = Some("patch match"),
+            Some(Integration::Unmerged) => why.push("unmerged".to_owned()),
+            Some(Integration::Unknown) => {}
+            None => why.push("no target".to_owned()),
         }
         match crate::git::full_cleanliness(
             entry.path.as_bytes(),
@@ -1160,22 +1236,80 @@ fn judge_owned(
     if !why.is_empty() {
         return Owned::Blocks(why.join(", "));
     }
+    if !operation_known {
+        return Owned::Unproven("free of git operations");
+    }
     match (merged, clean) {
-        (true, true) => Owned::CleanMerged,
-        (false, true) => Owned::Unproven("merged"),
-        (true, false) => Owned::Unproven("clean"),
-        (false, false) => Owned::Unproven("merged or clean"),
+        (Some(proof), true) => Owned::CleanMerged(proof),
+        (None, true) => Owned::Unproven("merged"),
+        (Some(_), false) => Owned::Unproven("clean"),
+        (None, false) => Owned::Unproven("merged or clean"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_IDLE_DAYS, GcArgs, at_or_below, canonical_spelling, fnv1a, parse_args,
-        porcelain_keep, push_field, short_branch,
+        DEFAULT_IDLE_DAYS, GcArgs, Owned, RetireCheck, at_or_below, canonical_spelling, fnv1a,
+        parse_args, porcelain_keep, push_field, short_branch,
     };
     use crate::git::WorktreeEntry;
     use std::path::Path;
+
+    #[test]
+    fn retire_refusals_choose_advice_for_each_owned_tree() {
+        let mut check = RetireCheck::default();
+        for why in ["locked, git operation, unmerged", "unmerged"] {
+            check.record("worker", "/worker", None, Owned::Blocks(why.to_owned()));
+        }
+        let lines = check.refusals("worker");
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].contains("finish or abort the git operation"));
+        assert!(lines[1].contains("merge or clean it"));
+    }
+
+    #[test]
+    fn retire_suggests_gc_only_for_proven_integration_and_cleanliness() {
+        let mut check = RetireCheck::default();
+        check.record(
+            "worker",
+            "/worker",
+            Some("topic"),
+            Owned::CleanMerged("patch match"),
+        );
+        check.record(
+            "worker",
+            "/worker",
+            None,
+            Owned::Unproven("free of git operations"),
+        );
+        assert!(check.blocking.is_empty());
+        assert_eq!(check.notes.len(), 2);
+        assert!(check.notes[0].contains("/worker (clean, patch match)"));
+        assert!(check.notes[0].contains("ae worktree gc"));
+        assert!(check.notes[1].contains("not checked"));
+        assert!(check.notes[1].contains("free of git operations"));
+        assert!(!check.notes[1].contains("ae worktree gc"));
+    }
+
+    #[test]
+    fn operation_markers_are_exact_names() {
+        for name in [
+            "rebase-apply",
+            "rebase-merge",
+            "MERGE_HEAD",
+            "CHERRY_PICK_HEAD",
+            "REVERT_HEAD",
+            "BISECT_LOG",
+            "sequencer",
+        ] {
+            assert!(super::has_operation(|item| item == name), "{name}");
+        }
+        assert!(!super::has_operation(|item| matches!(
+            item,
+            "HEAD" | "MERGE_MSG" | "ORIG_HEAD"
+        )));
+    }
 
     fn words(args: &[&str]) -> Vec<String> {
         args.iter().map(|word| (*word).to_owned()).collect()

@@ -74,8 +74,8 @@ pub(crate) const SPAWN_FAILED_ACTION: &str = "spawn-failed";
 const RETIRE_ACTION: &str = "retire";
 
 /// Recognized only as the first word after the target:
-/// retire a worker that still owns a dirty or unmerged worktree, and record
-/// that the caller now owns its cleanup.
+/// retire despite a worktree veto, including an active git operation or
+/// unmerged work, and record that the caller now owns its cleanup.
 const KEEP_WORKTREE_FLAG: &str = "--keep-worktree";
 const DROP_OWED_FLAG: &str = "--drop-owed";
 
@@ -2911,10 +2911,10 @@ fn retire_owed_guard(
     Ok(Some(replies))
 }
 
-/// The worktree guard between the proof and the first mutation: a seat that
-/// still owns a worktree which is not clean and merged is refused unless the
-/// caller passed `--keep-worktree`. `Ok(None)` means the refusal was written;
-/// `Ok(Some(kept))` carries the paths a `--keep-worktree` caller took over.
+/// Before the first mutation, refuse retirement for a failing worktree check
+/// (including an active git operation) unless the caller passed `--keep-worktree`.
+/// `Ok(None)` means the refusal was written. `Ok(Some(kept))` carries the
+/// paths that caller took over.
 fn retire_worktree_guard(
     meta: Option<&Meta>,
     slot: &str,

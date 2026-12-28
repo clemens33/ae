@@ -2306,7 +2306,7 @@ fn admin_dir(origin: &str, work: &str) -> PathBuf {
 /// empty, relative, interior-newline or NUL answers refused. A non-UTF-8
 /// origin refuses here too (the door hands lossy stdout) — parity with
 /// `worktree_list`/`registered_spot`, which cannot match such paths either.
-fn parse_git_dir_answer(out: &str) -> Option<PathBuf> {
+pub(crate) fn parse_git_dir_answer(out: &str) -> Option<PathBuf> {
     let line = out.strip_suffix('\n').unwrap_or(out);
     if line.is_empty() || line.contains(['\n', '\0']) {
         return None;

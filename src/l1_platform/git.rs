@@ -41,6 +41,14 @@ enum Query<'a> {
     IsAncestor { base: &'a str, tip: &'a str },
     /// `rev-list --count <base>..<tip>` — the range size (printed value).
     CountRange { base: &'a str, tip: &'a str },
+    /// Local tracking facts, the remote default, its commit and the patch comparison.
+    Upstream { branch: &'a str },
+    /// Immediate symbolic target of the named remote's HEAD.
+    DefaultRef { remote: &'a str },
+    /// Resolve a full tracking ref without contacting the remote.
+    Resolve { reference: &'a str },
+    /// Compare patches between pinned commits.
+    Cherry { base: &'a str, tip: &'a str },
     /// `symbolic-ref --quiet --short HEAD` — the branch NAME, judged by its
     /// printed value.
     Branch,
@@ -136,12 +144,20 @@ enum Query<'a> {
 }
 
 /// A git argv minted ONLY by this module's [`argv`] builder.
-pub(crate) struct GitArgv(Vec<OsString>);
+pub(crate) struct GitArgv {
+    args: Vec<OsString>,
+    envs: &'static [(&'static str, &'static str)],
+}
 
 impl GitArgv {
     /// The OS-native argv for the transport door to spawn.
     pub(crate) fn as_os_args(&self) -> &[OsString] {
-        &self.0
+        &self.args
+    }
+
+    /// Fixed environment overrides for this query alone.
+    pub(crate) fn envs(&self) -> &[(&str, &str)] {
+        self.envs
     }
 }
 
@@ -172,6 +188,26 @@ fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
             args.push("rev-list".into());
             args.push("--count".into());
             args.push(format!("{base}..{tip}").into());
+        }
+        Query::Upstream { branch } => {
+            args.extend(
+                [
+                    "for-each-ref",
+                    "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)",
+                    branch,
+                ]
+                .map(OsString::from),
+            );
+        }
+        Query::DefaultRef { remote } => {
+            args.extend(["symbolic-ref", "--quiet", "--no-recurse"].map(OsString::from));
+            args.push(format!("refs/remotes/{remote}/HEAD").into());
+        }
+        Query::Resolve { reference } => {
+            args.extend(["show-ref", "--verify", "--hash", reference].map(OsString::from));
+        }
+        Query::Cherry { base, tip } => {
+            args.extend(["cherry", "--no-abbrev", base, tip].map(OsString::from));
         }
         Query::Branch => {
             args.push("symbolic-ref".into());
@@ -386,7 +422,14 @@ fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
             args.push("--abbrev=0".into());
         }
     }
-    GitArgv(args)
+    // Computing patch IDs can fetch missing blobs in a partial clone.
+    // Git 2.45 and later honor this switch. Older versions ignore it.
+    let envs: &[(&str, &str)] = if matches!(query, Query::Cherry { .. }) {
+        &[("GIT_NO_LAZY_FETCH", "1")]
+    } else {
+        &[]
+    };
+    GitArgv { args, envs }
 }
 
 /// A commit is a value only as exactly 40 lowercase-hex.
@@ -616,26 +659,95 @@ pub(crate) fn is_ancestor(wdir: &[u8], base: &str, tip: &str) -> bool {
         .0
 }
 
-/// Whether `head` is merged into `target`, asked in `wdir`: `Some(true)` when
-/// git confirms the ancestry, `Some(false)` only when git then counts commits
-/// in `head` that `target` lacks, `None` when neither is proven (a failed
-/// call, or a zero count after a failed ancestry check).
-pub(crate) fn merged_into(wdir: &[u8], head: &str, target: &str) -> Option<bool> {
-    if is_ancestor(wdir, head, target) {
-        return Some(true);
-    }
-    if wdir.is_empty() || !is_hex40(head) || !is_hex40(target) {
+/// Promote only the listed branch, and only to a locally known remote default.
+pub(crate) fn default_upstream(wdir: &[u8], branch: &str, local: &str) -> Option<(String, String)> {
+    if !branch.starts_with("refs/heads/") || branch.contains('\u{fffd}') {
         return None;
     }
+    let path = OsStr::from_bytes(wdir);
+    let (ok, out) = ask(path, &Query::Upstream { branch });
+    let line = out.strip_suffix('\n')?;
+    let fields = line.split('\0').collect::<Vec<_>>();
+    let [name, commit, reference, remote] = fields.as_slice() else {
+        return None;
+    };
+    if !ok || *name != branch || *commit != local || line.contains(['\n', '\u{fffd}']) {
+        return None;
+    }
+    if remote.is_empty()
+        || *remote == "."
+        || !reference.starts_with(&format!("refs/remotes/{remote}/"))
+    {
+        return None;
+    }
+    let (ok, default) = ask(path, &Query::DefaultRef { remote });
+    if !ok || default.strip_suffix('\n') != Some(*reference) {
+        return None;
+    }
+    let (ok, answer) = ask(path, &Query::Resolve { reference });
+    let sha = answer.strip_suffix('\n')?;
+    (ok && is_ancestor(wdir, local, sha)).then(|| ((*reference).to_owned(), sha.to_owned()))
+}
+
+/// A failed ancestry check alone cannot distinguish a git error from non-ancestry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Integration {
+    Ancestor,
+    Patch,
+    Unmerged,
+    Unknown,
+}
+
+/// Include merges in the count. `git cherry` omits them, so a merge makes its answer short.
+pub(crate) fn merged_into(wdir: &[u8], head: &str, target: &str, attached: bool) -> Integration {
+    if is_ancestor(wdir, head, target) {
+        return Integration::Ancestor;
+    }
+    if wdir.is_empty() || !is_hex40(head) || !is_hex40(target) {
+        return Integration::Unknown;
+    }
+    let path = OsStr::from_bytes(wdir);
     let (ok, out) = ask(
-        OsStr::from_bytes(wdir),
+        path,
         &Query::CountRange {
             base: target,
             tip: head,
         },
     );
-    let count = out.trim();
-    (ok && is_count(count) && count.bytes().any(|digit| digit != b'0')).then_some(false)
+    let count = out.strip_suffix('\n').unwrap_or(&out);
+    if !ok || !is_count(count) {
+        return Integration::Unknown;
+    }
+    let Some(total) = count.parse::<usize>().ok().filter(|n| *n > 0) else {
+        return Integration::Unknown;
+    };
+    if attached {
+        let (success, lines) = ask(
+            path,
+            &Query::Cherry {
+                base: target,
+                tip: head,
+            },
+        );
+        if success && all_matched(&lines, total) {
+            return Integration::Patch;
+        }
+    }
+    Integration::Unmerged
+}
+
+fn all_matched(lines: &str, total: usize) -> bool {
+    if total == 0 || !lines.ends_with('\n') {
+        return false;
+    }
+    let mut seen = 0;
+    for line in lines.split_terminator('\n') {
+        if !line.strip_prefix("- ").is_some_and(is_hex40) {
+            return false;
+        }
+        seen += 1;
+    }
+    seen == total
 }
 
 /// The unix time of the newest entry in the worktree's OWN HEAD reflog, or
@@ -1243,6 +1355,24 @@ mod tests {
     }
 
     #[test]
+    fn cherry_needs_one_complete_negative_row_per_commit() {
+        let hash = "a".repeat(40);
+        let row = format!("- {hash}\n");
+        assert!(super::all_matched(&row, 1));
+        assert!(!super::all_matched("", 0));
+        assert!(!super::all_matched(&row, 2));
+        for bad in [
+            row.repeat(2),
+            format!("+ {hash}\n"),
+            format!("- {hash}0\n"),
+            format!("- {hash}"),
+            format!("- {}\n", "z".repeat(40)),
+        ] {
+            assert!(!super::all_matched(&bad, 1), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn count_accepts_only_ascii_digits() {
         assert!(is_count("0"));
         assert!(is_count("42"));
@@ -1336,6 +1466,18 @@ mod tests {
     #[test]
     fn absolute_git_dir_refuses_an_empty_work_dir() {
         assert_eq!(super::absolute_git_dir(b""), None);
+    }
+
+    #[test]
+    fn only_the_patch_probe_disables_lazy_fetch() {
+        let w = OsString::from("/origin");
+        let base = "base";
+        let tip = "tip";
+        let cherry = argv(&w, &Query::Cherry { base, tip });
+        assert_eq!(cherry.envs(), &[("GIT_NO_LAZY_FETCH", "1")]);
+        let count = argv(&w, &Query::CountRange { base, tip });
+        assert!(count.envs().is_empty());
+        assert!(argv(&w, &Query::FetchOrigin).envs().is_empty());
     }
 
     #[test]

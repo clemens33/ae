@@ -2992,9 +2992,16 @@ keep: unmerged       no      3d    clean?   skilltab  -           /r/ae-wt/skill
 The main worktree is never listed. PATH is the last column, so a path with spaces stays
 whole. Every printed path, branch and owner is reduced to printable ASCII.
 
-- **MERGED:** `yes` when the worktree's HEAD is an ancestor of the TARGET, the branch the main
-  worktree has checked out. `no` covers both "not an ancestor" and a failed git call. `-`
-  means it was not asked.
+- **Target.** ae starts with the branch in the main worktree. If its upstream is the remote
+  default named by `refs/remotes/<remote>/HEAD` and contains the local tip, ae uses that
+  tracking ref. ae never fetches. It sets `GIT_NO_LAZY_FETCH=1` for `git cherry`. Git before
+  2.45 ignores that and can fetch missing blobs in a partial clone.
+- **MERGED** shows `yes` for ancestry and `patch` for a branch whose every extra commit
+  has a matching patch on the target. Patch IDs ignore whitespace and miss later reverts.
+  With `submodule.<name>.ignore=all`, different submodule pointers can both look like
+  empty patches. The clean check still blocks removal and retirement for a tracked submodule.
+  A merge in that range prevents a patch proof. Detached HEADs need ancestry.
+  `no` means the proof failed. `-` means ae did not check.
 - **IDLE:** whole days since the newest entry of the worktree's OWN HEAD reflog (commit,
   checkout, reset, rebase or creation). Edits without a HEAD move are invisible here, but they
   make the tree dirty, which keeps it. `?` means the worktree has no reflog of its own
@@ -3017,8 +3024,14 @@ whole. Every printed path, branch and owner is reduced to printable ASCII.
 gone; `git worktree prune` drops the registration, ae never runs it), `locked`, `unknown`
 (a porcelain entry ae cannot read exactly), `not a real dir` (a symlink or a file: git would
 follow a link), `current dir` (your cwd is in it) or `caller unknown`, `owner`, `owners
-unknown`, `no target` (the main worktree is detached or bare), `unmerged`, `idle unknown`,
+unknown`, `no target` (the main worktree is detached or bare), `git operation`,
+`operation unknown`, `unmerged`, `idle unknown`,
 `recent` (fewer idle days than `--idle`), a STATE failure, then `remove`.
+
+**Git operations.** ae checks the worktree's own git directory for `rebase-merge`,
+`rebase-apply`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`, `BISECT_LOG` and `sequencer`.
+With reftable storage, ae can miss a stopped cherry-pick or revert because Git stores
+the corresponding refs outside these files.
 
 **Owners.** Every durable session record keeps a worktree, live or stopped, when the tree
 holds its session `work_dir`, its state directory (the older in-worktree layout), or a seat's
@@ -3031,19 +3044,21 @@ symlink hop), a recorded path that cannot be read — makes EVERY tree `keep: ow
 and the footer names the session. Repair that record and run again.
 
 **Removal.** `--idle <days>` is a whole number of at least 1 (default 2). The listing ends
-with the exact confirm command; its 16-hex token binds the repository, the target ref and
-commit, the idle value and each candidate's path, HEAD and branch. With `--remove <token>`
+with the exact confirm command; its 16-hex token binds the repository, the branch of the main worktree,
+the target ref and commit, the idle value and each candidate's path, HEAD, branch and merge proof. With `--remove <token>`
 ae lists everything again first: a different token prints `Error: the removable set changed
 since that listing; nothing was removed.` plus the fresh listing, exit 1. Otherwise it takes
 the candidates in path order and, for each one right before its removal, re-reads git and
-the owners and re-runs the whole verdict, then lists the worktrees once more as its last
-read; a tree whose verdict or identity changed is `skipped`. Removal is plain `git worktree
+the owners and re-runs the whole verdict, then checks the listing, target, proof and operation again.
+A tree whose verdict or identity changed is `skipped`. Removal is plain `git worktree
 remove` — never `--force`, never `prune`, never a branch command. It deletes the ignored
 caches with the tree and keeps the branch. Afterwards ae looks again: `removed <path>
 (branch <b> kept)` only when git succeeded and the directory and its registration are both
 gone; `git refused <path>; it is kept` only when git failed and both remain; anything else is `state unknown after git worktree remove …; inspect it by hand`.
-Residual: an ignored non-cache file written, or a commit made on a detached HEAD, between the
-last check and git's removal is deleted with the tree.
+Removal also deletes the worktree's private HEAD reflog, which can hold the only references
+to earlier commits made on a detached HEAD.
+After the clean proof, ae runs up to nine more git queries before removal. An ignored
+non-cache file written or a detached HEAD commit made during that interval can be lost.
 
 Exit codes: 0 for a listing, or when every confirmed tree was removed; 1 when git listed no
 worktrees for the cwd, the token is stale, or any tree was skipped, refused or left in an

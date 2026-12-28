@@ -932,7 +932,13 @@ const GIT_LOCAL_ENV_VARS: &[&str] = &[
 /// and the program is FIXED here so a caller chooses the arguments, never the
 /// binary.
 pub(crate) fn run_git(argv: &crate::git::GitArgv) -> (bool, String) {
-    match spawn("git", argv.as_os_args(), &[], Streams::Captured, None) {
+    match spawn(
+        "git",
+        argv.as_os_args(),
+        argv.envs(),
+        Streams::Captured,
+        None,
+    ) {
         Some(output) => (
             output.status.success(),
             String::from_utf8_lossy(&output.stdout).into_owned(),
