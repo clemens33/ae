@@ -13,6 +13,10 @@ use super::{
 use super::{DeathEpisode, deadnotice, left_overview};
 use crate::{tool::ToolKind, vendorblock};
 
+fn paste_spent(sent: &transport::Delivery) -> bool {
+    sent.code == Some(0) || sent.stdout.trim() == crate::send::PASTE_HELD_MARKER
+}
+
 /// A wrapped cell can include hints, a prompt or the rule above the dialog.
 /// The display projection turns that rule into a row of question marks.
 fn limit_quote(summary: &str) -> &str {
@@ -580,7 +584,7 @@ impl Cycle<'_> {
                     Some(on.slot),
                     &[("AE_SEND_DEFER_SEC", "0")],
                 );
-                // The helper records delivered and unconfirmed pastes. Only a
+                // The helper records every paste, including a held one. Only a
                 // refusal needs a row here so a restart keeps the retry cap.
                 let now = on.seen.now_epoch;
                 let start = start.unwrap_or_default();
@@ -588,7 +592,7 @@ impl Cycle<'_> {
                     meta_dir: self.meta_dir,
                     session: self.session,
                 };
-                if sent.code == Some(0) {
+                if paste_spent(&sent) {
                     state.probe_sent = Some(now);
                 } else {
                     state.probe_refusals.push(now);
@@ -625,22 +629,17 @@ impl Cycle<'_> {
                     Timestamp::from_epoch(*reset)
                 );
                 let reference = reset.to_string();
-                let code = self
-                    .deliver(
-                        agent,
-                        &text,
-                        crate::watchdog::LIMIT_WAKE_ACTION,
-                        &summary,
-                        Some(&reference),
-                        Some(on.slot),
-                    )
-                    .code;
-                self.reachable_again(on, crate::watchdog::LIMIT_WAKE_ACTION, code, err)?;
-                // The helper's success covers a delivered AND an unconfirmed
-                // paste: either may have reached the seat, so the reset is
-                // spent. A refusal pasted nothing and counts one attempt. The
-                // nudge budget is not this path's: neither touches it.
-                if code == Some(0) {
+                let sent = self.deliver(
+                    agent,
+                    &text,
+                    crate::watchdog::LIMIT_WAKE_ACTION,
+                    &summary,
+                    Some(&reference),
+                    Some(on.slot),
+                );
+                self.reachable_again(on, crate::watchdog::LIMIT_WAKE_ACTION, sent.code, err)?;
+                // Each paste spends its reset, even before Enter.
+                if paste_spent(&sent) {
                     state.limit_woken = Some(*reset);
                 } else {
                     state.limit_wake_attempts = state.limit_wake_attempts.saturating_add(1);
@@ -976,7 +975,7 @@ impl Cycle<'_> {
         if delivery.stdout.lines().any(staged) {
             self.tell_left_overview(on, &key, err)?;
         }
-        self.record_overview(on, state, overview, delivery.code == Some(0), err)
+        self.record_overview(on, state, overview, paste_spent(&delivery), err)
     }
 
     /// Whether an overview turn that carries no desk claim may still paste:
@@ -1179,13 +1178,13 @@ impl Cycle<'_> {
         }
     }
 
-    /// Book the overview after the helper's checked delivery.
+    /// Spend this overview hash once per paste, including held drafts.
     pub(super) fn record_overview(
         &self,
         on: &Acting<'_>,
         state: &mut PaneState,
         overview: &super::OverviewReading,
-        delivered: bool,
+        spent: bool,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         // This is intentionally AFTER the checked delivery. A deferred submit
@@ -1193,8 +1192,8 @@ impl Cycle<'_> {
         // and the minimum spacing begins when the paste actually landed.
         let settled_epoch = Timestamp::now().epoch();
         let settled_now = system_time_from_epoch(settled_epoch).unwrap_or(UNIX_EPOCH);
-        let booked = record_sweep(&mut state.sweep, delivered, settled_now, &self.knobs.sweep);
-        if delivered {
+        let booked = record_sweep(&mut state.sweep, spent, settled_now, &self.knobs.sweep);
+        if spent {
             let outstanding_since = state
                 .sweep
                 .outstanding_since
@@ -1207,7 +1206,7 @@ impl Cycle<'_> {
             ) {
                 writeln!(
                     err,
-                    "ae: watchdog: delivered fleet overview but could not persist its hash: {why}"
+                    "ae: watchdog: pasted fleet overview but could not persist its hash: {why}"
                 )?;
             }
         }
@@ -2099,4 +2098,18 @@ fn sole_client_of(
         .map(|(label, _)| label);
     let first = of_tool.next()?;
     of_tool.next().is_none().then(|| first.clone())
+}
+
+#[test]
+fn the_held_marker_spends_a_turn_even_on_failure() {
+    for (marker, spent) in [
+        (crate::send::PASTE_HELD_MARKER, true),
+        (crate::send::RETRYABLE_MARKER, false),
+    ] {
+        let sent = transport::Delivery {
+            code: Some(1),
+            stdout: format!("{marker}\n"),
+        };
+        assert_eq!(paste_spent(&sent), spent);
+    }
 }

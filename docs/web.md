@@ -640,6 +640,8 @@ saved at a time, and **Send** waits for it.
     the record that a free lease keeps from a holder that is gone leave the row bare, and the
     next attempt's outcome replaces any name.
   - `sending…`: this draft is being delivered now.
+  - `Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying.`
+    Inspect the pane. Choose Withdraw to release the queue. ae never repeats this paste automatically.
   - `paused: the message before may have landed (unknown|uncertain) — check <seat>; Withdraw or
     Retry`: its outcome is not proven, so it and every draft behind it wait for you.
 

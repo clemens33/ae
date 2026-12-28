@@ -174,6 +174,8 @@ pub enum Notice {
     },
     /// What became of the episode's local row, when it was not delivered.
     OutageDelivery(LocalOutcome),
+    /// The local row was pasted once, stopped before Enter and retired.
+    OutageHeld(&'static str),
 }
 
 /// The read-only projection of the bridge state.

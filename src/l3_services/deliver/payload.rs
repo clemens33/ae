@@ -54,32 +54,25 @@ impl<'a> Draft<'a> {
             if chip.stands_for(token, self.payload) {
                 return Some(Shown::Chip(token.to_owned()));
             }
-        }
-        let text = self.payload.replace(['\r', '\n'], " ");
-        let first = rows.first()?.as_str();
-        let fits = |part: &str| {
-            let Some(mut left) = part.strip_prefix(first) else {
-                return false;
-            };
-            for row in rows.iter().skip(1) {
-                // A wrap may split a word or consume the blanks at the
-                // break. Never discard a blank inside a drawn row.
-                let Some(rest) = left
-                    .strip_prefix(row.as_str())
-                    .or_else(|| left.trim_start_matches(' ').strip_prefix(row.as_str()))
-                else {
-                    return false;
-                };
-                left = rest;
+            // A foreign count cannot use the combining-mark exception.
+            if token.starts_with("[Pasted ") && token.ends_with(']') {
+                return None;
             }
-            clipped || self.model == InputModel::StyleDelimited || left.trim().is_empty()
-        };
-        let fits_box = if clipped {
-            text.match_indices(first).any(|(at, _)| fits(&text[at..]))
+        }
+        let text = drawn(self.payload);
+        let visible = drawn(&rows.concat());
+        if visible.is_empty() {
+            return None;
+        }
+        let fits = if clipped {
+            text.contains(&visible)
+        } else if self.model == InputModel::StyleDelimited {
+            // Codex can show only the head during the first redraw.
+            text.starts_with(&visible)
         } else {
-            fits(&text)
+            text == visible
         };
-        fits_box.then_some(Shown::Text)
+        (fits || self.payload.chars().any(reshaped)).then_some(Shown::Text)
     }
 
     /// Count only complete echoes led by a turn ornament above the live box.
@@ -89,22 +82,36 @@ impl<'a> Draft<'a> {
             return 0;
         };
         let rows = super::printed_rows(frame);
-        let mut lines = rows.lines().take(end);
+        let lines: Vec<_> = rows.lines().take(end).collect();
+        let wanted = drawn(self.payload);
         let mut count = 0;
-        while let Some(line) = lines.next() {
+        for (index, line) in lines.iter().enumerate() {
             let Some(head) = line.trim_start().strip_prefix(['❯', '›']) else {
                 continue;
             };
-            let mut turn = self.payload.lines();
-            if turn.next() == Some(head.trim())
-                && turn.all(|row| {
-                    lines.next().is_some_and(|next| {
-                        next.strip_prefix("  ")
-                            .is_some_and(|text| text.trim_end() == row.trim_end())
-                    })
-                })
-            {
-                count += 1;
+            let mut turn = String::new();
+            for row in std::iter::once(head).chain(lines[index + 1..].iter().copied()) {
+                // Both clients wrap the echo, leave blank lines empty and
+                // indent continuation rows. Codex draws a list dash as •.
+                let text = row.trim();
+                if self.model == InputModel::StyleDelimited
+                    && let Some(item) = text.strip_prefix("• ")
+                    && wanted
+                        .strip_prefix(&turn)
+                        .is_some_and(|tail| tail.starts_with('-'))
+                {
+                    turn.push('-');
+                    turn.push_str(&drawn(item));
+                } else {
+                    turn.push_str(&drawn(text));
+                }
+                if turn == wanted {
+                    count += 1;
+                    break;
+                }
+                if !wanted.starts_with(&turn) {
+                    break;
+                }
             }
         }
         count
@@ -152,6 +159,32 @@ impl<'a> Draft<'a> {
             frame = Cow::Owned(capture()?);
         }
     }
+}
+
+/// The cells a paste can prove. Tabs, indents, wraps and invisible format
+/// characters differ between the clients and can disappear on a retry.
+fn drawn(text: &str) -> String {
+    text.chars()
+        .filter(|&ch| {
+            !ch.is_whitespace()
+                && !matches!(
+                    ch,
+                    '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+                        | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+                        | '\u{fff9}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{e0000}'..='\u{e007f}'
+                )
+                && terminal_cell_width(ch) != 0
+        })
+        .collect()
+}
+
+/// A client may compose an accent or shape a Devanagari cluster differently.
+/// For these payloads the usual prompt and dictation checks still apply.
+fn reshaped(ch: char) -> bool {
+    matches!(ch, '\u{900}'..='\u{903}' | '\u{93a}'..='\u{94f}' | '\u{951}'..='\u{957}' | '\u{962}'..='\u{963}')
+        || (terminal_cell_width(ch) == 0
+            && !ch.is_control()
+            && !matches!(ch, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'))
 }
 
 /// What a capture proved the composer shows.
@@ -296,7 +329,7 @@ fn breaks_after(model: InputModel, ch: Option<char>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Drawing, Shown, shown, spells};
+    use super::{Draft, Drawing, Shown, shown, spells};
     use crate::tool::{InputModel, PasteChip};
 
     #[test]
@@ -363,6 +396,14 @@ mod tests {
         claude
             .chain(codex.into_iter().map(|frame| (CODEX, frame)))
             .collect()
+    }
+
+    #[test]
+    fn a_fresh_paste_matches_every_recorded_inline_draft() {
+        for (drawing, (name, frame, payload)) in inline() {
+            let draft = Draft::new(drawing.model, drawing.chip, payload);
+            assert_eq!(draft.read(frame), Some(Shown::Text), "{name}");
+        }
     }
 
     #[test]

@@ -472,6 +472,14 @@ impl Worker {
                 (Effect::Sent, Post::None)
             }
             Submitted::Replayed { .. } => (Effect::Replayed, Post::None),
+            // Terminal: the retry counters apply only before a paste.
+            Submitted::Held { id, seat } => (
+                Effect::Refused,
+                owed(format!(
+                    "{session}/{seat} ({id}). {} ae will not paste it again automatically.",
+                    crate::deliver::HELD_PASTE
+                )),
+            ),
             Submitted::Unconfirmed { .. } => {
                 out.asked += 1;
                 (Effect::Uncertain, owed(texts::uncertain(session)))

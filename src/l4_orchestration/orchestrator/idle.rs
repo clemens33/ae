@@ -1408,17 +1408,30 @@ impl Recipient {
         let Ok(Some(guard)) = tracked::admit_leg(&request, (MAIN_SLOT, &self.launch), err) else {
             return Some(REFUSED);
         };
-        match deliver::deliver_checked(&request, Some(&guard), false, err) {
-            Ok(Ok(sent)) if sent.verification == deliver::DeliveryVerification::Verified => {
-                Some(DELIVERED)
-            }
-            Ok(Ok(_) | Err(deliver::Failure::Unconfirmed { notice: false, .. })) | Err(_)
-                if action == ALERT_ACTION =>
-            {
-                None
-            }
-            _ => Some(REFUSED),
+        notice_outcome(
+            action,
+            &deliver::deliver_checked(&request, Some(&guard), false, err),
+        )
+    }
+}
+
+fn notice_outcome(
+    action: &str,
+    result: &std::io::Result<Result<deliver::Delivered, deliver::Failure>>,
+) -> Option<&'static str> {
+    match result {
+        Ok(Ok(sent)) if sent.verification == deliver::DeliveryVerification::Verified => {
+            Some(DELIVERED)
         }
+        // Keep the reservation. A held question earns neither a
+        // restart for refusal nor a grace period for a delivered one.
+        Ok(Err(deliver::Failure::Held { .. })) => Some(crate::tracked::PASTE_HELD),
+        Ok(Ok(_) | Err(deliver::Failure::Unconfirmed { notice: false, .. })) | Err(_)
+            if action == ALERT_ACTION =>
+        {
+            None
+        }
+        _ => Some(REFUSED),
     }
 }
 
@@ -1789,5 +1802,22 @@ pub(crate) fn run<L: restart::Launcher>(
             writeln!(err, "ae: watchdog: orchestrator check: {why}")?;
             Ok(1)
         }
+    }
+}
+
+#[test]
+fn a_held_alert_or_question_keeps_its_booking_without_starting_grace() {
+    for action in [ALERT_ACTION, QUESTION_ACTION] {
+        let held = deliver::Failure::Held {
+            body_file: "saved".to_owned(),
+        };
+        assert_eq!(
+            notice_outcome(action, &Ok(Err(held))),
+            Some(crate::tracked::PASTE_HELD)
+        );
+        assert_eq!(
+            notice_outcome(action, &Ok(Err(deliver::Failure::DeadPane))),
+            Some(REFUSED)
+        );
     }
 }

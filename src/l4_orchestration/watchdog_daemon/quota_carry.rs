@@ -395,8 +395,8 @@ pub(super) fn delivered_receipts(events: &[Event]) -> Vec<&str> {
 /// The reset epoch of the seat's newest wake the journal holds: a
 /// `limit-wake` row this daemon's actor wrote to the seat, whose `ref` parses
 /// as an epoch. With `landed`, only one [`crate::events::landed`] reads as a
-/// confirmed paste; without, an unconfirmed one counts too, because it may
-/// have reached the seat. The send helper writes neither for a refusal.
+/// confirmed paste. The reservation also counts a held or unconfirmed
+/// paste. The helper writes no reservation for a refusal.
 pub(super) fn limit_wake_in(
     events: &[Event],
     (session, slot, agent): (&str, &str, &str),
@@ -406,7 +406,7 @@ pub(super) fn limit_wake_in(
         .iter()
         .rev()
         .filter(|event| {
-            event.action == crate::watchdog::LIMIT_WAKE_ACTION
+            crate::tracked::reserved_action(event).0 == crate::watchdog::LIMIT_WAKE_ACTION
                 && event.actor == ACTOR
                 && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
                 && (!landed || crate::events::landed(event))
@@ -419,13 +419,13 @@ fn probes<'a>(
     (session, slot, agent): (&'a str, &'a str, &'a str),
 ) -> impl Iterator<Item = &'a Event> {
     events.iter().rev().filter(move |event| {
-        event.action == crate::watchdog::LIMIT_PROBE_ACTION
+        crate::tracked::reserved_action(event).0 == crate::watchdog::LIMIT_PROBE_ACTION
             && event.actor == ACTOR
             && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
     })
 }
 
-/// An unconfirmed paste may have reached the seat. A refused one never did.
+/// A held or unconfirmed paste consumes the probe, including after a restart.
 pub(super) fn limit_probe_in(events: &[Event], seat: (&str, &str, &str)) -> Option<i64> {
     probes(events, seat)
         .find(|event| event.outcome.as_deref() != Some("refused"))
@@ -1077,4 +1077,13 @@ pub(super) fn throttle_quota_line(
     });
     let worst = matches.first()?;
     Some(observation.state_line_at(worst.group, &worst.classified, meta_dir, now))
+}
+
+#[test]
+fn a_held_wake_consumes_the_reset_after_restart_but_cannot_prove_arrival() {
+    let wake = Event::parse_line(r#"{"ts":"2026-12-28T22:00:00Z","actor":"watchdog","action":"delivery-held","target":"lead","ref":"200","summary":"[paste-held] limit-wake reset","unverifiable":"paste-held"}"#).expect("held wake");
+    let seat = ("demo", "main", "lead");
+    let events = [wake];
+    assert_eq!(limit_wake_in(&events, seat, false), Some(200));
+    assert_eq!(limit_wake_in(&events, seat, true), None);
 }

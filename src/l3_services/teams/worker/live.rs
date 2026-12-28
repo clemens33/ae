@@ -211,6 +211,12 @@ fn notify_seat(root: &Path, target: &LocalTarget, text: &str, id: &str) -> Submi
     }
     let delivered = match deliver_leg(&request, &guard, &mut said) {
         Ok(Ok(delivered)) => delivered,
+        Ok(Err(deliver::Failure::Held { .. })) => {
+            return Submitted::Held {
+                id: id.to_owned(),
+                seat,
+            };
+        }
         // Input may have reached the seat: never tried again.
         Ok(Err(failure)) if input_possible(&failure) => {
             return Submitted::Unconfirmed {

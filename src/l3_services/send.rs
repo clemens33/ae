@@ -95,6 +95,9 @@ pub(crate) fn outcome_line(
 /// The watchdog retries only this exact marker.
 pub(crate) const RETRYABLE_MARKER: &str = "ae-send: retryable-before-submit";
 
+/// A wake, probe or overview spends its reservation even before Enter.
+pub(crate) const PASTE_HELD_MARKER: &str = "ae-send: paste-held";
+
 /// The helper flags an unproved watchdog paste or a direct overview or
 /// limit probe or API retry that may still be in the box after an attempted submit.
 /// The watchdog tells the owner once.
@@ -774,6 +777,13 @@ fn write_retryable_marker(
     let Err(failure) = delivery else {
         return Ok(());
     };
+    if matches!(
+        action,
+        crate::watchdog::LIMIT_WAKE_ACTION | LIMIT_PROBE_ACTION | SWEEP_NUDGE_ACTION
+    ) && matches!(failure, deliver::Failure::Held { .. })
+    {
+        writeln!(out, "{PASTE_HELD_MARKER}")?;
+    }
     if retryable(action, failure) {
         writeln!(out, "{RETRYABLE_MARKER}")?;
     }
@@ -1200,6 +1210,27 @@ mod tests {
                 "{tag}: a refused wake paints nothing"
             );
         }
+    }
+
+    #[test]
+    fn held_turns_spend_their_reservations_without_a_retry_marker() {
+        use crate::watchdog::{LIMIT_PROBE_ACTION, LIMIT_WAKE_ACTION, SWEEP_NUDGE_ACTION};
+        let held = crate::deliver::Failure::Held {
+            body_file: "saved".to_owned(),
+        };
+        let result = Err(held);
+        for action in [LIMIT_WAKE_ACTION, LIMIT_PROBE_ACTION, SWEEP_NUDGE_ACTION] {
+            let mut out = Vec::new();
+            write_retryable_marker(action, &result, &mut out).expect("marker output");
+            assert_eq!(
+                out,
+                format!("{}\n", super::PASTE_HELD_MARKER).as_bytes(),
+                "{action}"
+            );
+        }
+        let mut out = Vec::new();
+        write_retryable_marker("send", &result, &mut out).expect("ordinary send");
+        assert!(out.is_empty());
     }
 
     #[test]

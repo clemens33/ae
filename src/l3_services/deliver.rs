@@ -680,6 +680,15 @@ pub(crate) fn ready_now(request: &Request<'_>) -> Readiness {
     }
 }
 
+/// One-shot notices consume their reservation on paste. Even a person
+/// clearing a held draft cannot make the same notice due again.
+pub(crate) fn notice_spent(result: &io::Result<Result<Delivered, Failure>>) -> bool {
+    matches!(
+        result,
+        Ok(Ok(_) | Err(Failure::Unconfirmed { notice: false, .. } | Failure::Held { .. }))
+    )
+}
+
 /// Admitted helper delivery; `locked` means reply owns the lock through its
 /// journal close. Ordinary product/owner delivery retains the original entry.
 /// A guard that proves a queued ask's bound seat runs the delivery under
@@ -1961,19 +1970,6 @@ fn wait_for_quiet_paced(
     request: &Request<'_>,
     (model, tool): (InputModel, Option<ToolKind>),
     guard: Option<&crate::tracked::AddressGuard<'_>>,
-    pace: &mut impl Pace,
-    err: &mut impl Write,
-) -> io::Result<Option<Snapshot>> {
-    wait_for_quiet_paced_with(request, (model, tool), guard, Policy::DIRECT, pace, err)
-}
-
-/// Both policies now wait for a lone chip to clear. The queue's shorter
-/// deadline comes from the request, just like a direct send's deadline.
-fn wait_for_quiet_paced_with(
-    request: &Request<'_>,
-    (model, tool): (InputModel, Option<ToolKind>),
-    guard: Option<&crate::tracked::AddressGuard<'_>>,
-    _policy: Policy,
     pace: &mut impl Pace,
     err: &mut impl Write,
 ) -> io::Result<Option<Snapshot>> {
@@ -4494,6 +4490,15 @@ mod tests {
     use crate::inventory::ServerId;
     use crate::tool::{Composed, InputModel, ToolKind};
     use std::time::Duration;
+
+    #[test]
+    fn block_and_dialog_notices_spend_their_receipt_before_enter() {
+        let held = Failure::Held {
+            body_file: "saved".to_owned(),
+        };
+        assert!(super::notice_spent(&Ok(Err(held))));
+        assert!(!super::notice_spent(&Ok(Err(Failure::DeadPane))));
+    }
 
     #[test]
     fn boxalert_a_notice_above_the_composer_does_not_hide_a_draft() {

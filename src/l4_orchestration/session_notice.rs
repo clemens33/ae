@@ -580,6 +580,10 @@ fn finish(
         Ok(Ok(landed)) if landed.verification.unverifiable_marker().is_none() => {
             (TOLD_ACTION, kind.to_owned(), landed.body_file)
         }
+        // Consume the notice even when the draft was held before Enter.
+        Ok(Err(Failure::Held { body_file })) => {
+            (TOLD_ACTION, format!("[paste-held] {kind}"), body_file)
+        }
         // The box may hold the text or it may have landed: told, never twice.
         Ok(Ok(Delivered { body_file, .. }) | Err(Failure::Unconfirmed { body_file, .. })) => {
             (TOLD_ACTION, unconfirmed, body_file)

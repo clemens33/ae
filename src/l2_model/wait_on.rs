@@ -466,9 +466,10 @@ impl Run {
         let Ok(number) = event.reference.as_deref().unwrap_or_default().parse() else {
             return;
         };
-        let summary = event.summary.as_deref().unwrap_or_default();
+        let (action, summary) = crate::tracked::reserved_action(event);
+        let summary = summary.unwrap_or_default();
         let fixed = summary.rsplit("; ").next().and_then(Class::of_summary);
-        let refused = match event.action.as_str() {
+        let refused = match action {
             TARGET_MOVED_ACTION if summary.contains(crate::send::REFUSED_PRE_PASTE) => true,
             TARGET_MOVED_ACTION => {
                 self.booked = self.booked.max(number);
@@ -607,6 +608,18 @@ pub fn moved(
 #[cfg(test)]
 mod tests {
     use super::{End, Kind, Link, Target, end_from, ends_elsewhere, held_on};
+
+    #[test]
+    fn a_held_target_move_spends_only_its_number() {
+        let mut run = super::Run::default();
+        for (action, number, expected) in [("send", 7, 0), (super::TARGET_MOVED_ACTION, 3, 3)] {
+            let line = format!(
+                r#"{{"ts":"2026-12-28T22:00:00Z","actor":"watchdog","action":"delivery-held","ref":"{number}","summary":"[paste-held] {action} moved"}}"#
+            );
+            run.book(&super::Event::parse_line(&line).expect("a held paste"));
+            assert_eq!(run.booked, expected);
+        }
+    }
 
     fn on(raw: &str, session: &str) -> Target {
         Target::parse(raw, session).unwrap()

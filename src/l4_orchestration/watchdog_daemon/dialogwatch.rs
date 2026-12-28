@@ -451,9 +451,8 @@ impl Cycle<'_> {
     /// R2: tell each lead-pair seat of this session, once per episode, about
     /// the orchestrator seat of another session whose main seat's episode
     /// stands. A seat that is dead or on a human prompt waits for a later
-    /// cycle; only a delivered, or possibly delivered, notice leaves a
-    /// receipt. A session with no usable uuid could not record that receipt,
-    /// so it tells nothing.
+    /// cycle. A paste spends the notice even before Enter. A session with
+    /// no usable uuid cannot record a receipt, so it tells nothing.
     pub(super) fn dialog_leads(
         &self,
         census: Census,
@@ -527,11 +526,8 @@ impl Cycle<'_> {
         let Ok(_delivery) = self.hold_delivery(&entry.name) else {
             return;
         };
-        let landed = matches!(
-            crate::deliver::deliver_checked(&request, Some(&guard), false, &mut err),
-            Ok(Ok(_) | Err(crate::deliver::Failure::Unconfirmed { notice: false, .. }))
-        );
-        if landed {
+        let sent = crate::deliver::deliver_checked(&request, Some(&guard), false, &mut err);
+        if crate::deliver::notice_spent(&sent) {
             let _ = self.dialog_row(
                 Timestamp::now(),
                 dialog::NOTICE_ACTION,

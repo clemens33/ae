@@ -154,7 +154,7 @@ fn a_queued_verification_reads_again_without_pressing_again() {
 
 #[test]
 fn an_occupied_composer_uses_only_the_quiet_poll_budget() {
-    use super::{Pace, Policy, Request, Shape, wait_for_quiet_paced_with};
+    use super::{Pace, Request, Shape, wait_for_quiet_paced};
     use crate::inventory::ServerId;
     use crate::meta::Selector;
     use crate::session_tmux::{Op, argv};
@@ -225,11 +225,10 @@ fn an_occupied_composer_uses_only_the_quiet_poll_budget() {
     };
     let mut clock = Clock::default();
     let (held, spawns) = transport::spawns_during(|| {
-        wait_for_quiet_paced_with(
+        wait_for_quiet_paced(
             &request,
             (model, tool),
             None,
-            Policy::QUEUED,
             &mut clock,
             &mut std::io::sink(),
         )

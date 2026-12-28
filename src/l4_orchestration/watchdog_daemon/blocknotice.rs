@@ -8,7 +8,7 @@
 //! refusals name the block meanwhile.
 //!
 //! The receipt is the watchdog's own journal event ([`NOTICE_ACTION`], ref
-//! `<identity>#<slot>`), written once the leg delivered or submitted the
+//! `<identity>#<slot>`), written once the leg pasted the
 //! notice, so a later cycle and a restart find it and never repeat it; a
 //! clear and a reblock make a new identity. Resume
 //! retention keeps a receipt whose block still stands
@@ -108,8 +108,8 @@ impl Cycle<'_> {
     /// launch this cycle's snapshot read (a legacy launch is the empty token),
     /// the way the charter update and the session notice reach a seat. The
     /// public send would refuse the orchestrator's main seat, whose initiation
-    /// it cannot prove. A delivery, or a submit that may have reached the pane
-    /// unconfirmed, journals the receipt; anything else tries again later.
+    /// it cannot prove. A paste spends the receipt even if the draft stays in
+    /// the box. Only a refusal before input leaves it due.
     fn tell_lead(
         &self,
         (entry, observed): (&crate::meta::RosterEntry, &[crate::tmux::WatchPane]),
@@ -130,11 +130,8 @@ impl Cycle<'_> {
         let Ok(_delivery) = self.hold_delivery(&entry.name) else {
             return;
         };
-        let landed = matches!(
-            crate::deliver::deliver_checked(&request, Some(&guard), false, &mut err),
-            Ok(Ok(_) | Err(crate::deliver::Failure::Unconfirmed { notice: false, .. }))
-        );
-        if landed {
+        let sent = crate::deliver::deliver_checked(&request, Some(&guard), false, &mut err);
+        if crate::deliver::notice_spent(&sent) {
             let _ = super::Journal {
                 meta_dir: self.meta_dir,
                 session: self.session,

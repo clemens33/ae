@@ -326,6 +326,10 @@ impl Worker {
         })?;
         let next = match effects.notify(&target, &outage_row(start), &id) {
             Submitted::Sent { .. } => Local::Done,
+            Submitted::Held { .. } => {
+                self.notice(Notice::OutageHeld(crate::deliver::HELD_PASTE), now, out);
+                Local::Undelivered
+            }
             Submitted::Replayed { .. } if effects.notified(&target, &id) == Ok(true) => Local::Done,
             // A definite refusal before any input: the same id again, on the
             // same pinned seat, at most three times.

@@ -3480,7 +3480,9 @@ fn challenge_step(event: &Event, launch: Option<&str>) -> Step {
 /// direction, and still raises the alert.
 fn done_step(event: &Event, own: bool, launch: Option<&str>) -> Step {
     let watchdog = event.actor == WATCHDOG_ACTOR;
-    if watchdog && event.action == DONE_CHALLENGE_ACTION {
+    // A held challenge reserves this turn until the next proof. This
+    // credits no confirmation and prevents the same paste on a later cycle.
+    if watchdog && crate::tracked::reserved_action(event).0 == DONE_CHALLENGE_ACTION {
         challenge_step(event, launch)
     } else if watchdog && event.action == crate::tracked::ABANDONED_ACTION {
         if launch_matches(event, launch) {
@@ -3519,15 +3521,16 @@ fn wait_step(
     own_requests: &[&str],
 ) -> Step {
     let watchdog = event.actor == WATCHDOG_ACTOR;
-    let names_state = || wait_challenge_names(event.summary.as_deref(), state);
-    if crate::tracked::is_paste_diagnostic(&event.action) {
-        Step::Skip
-    } else if watchdog && event.action == WAIT_CHALLENGE_ACTION {
+    let (action, summary) = crate::tracked::reserved_action(event);
+    let names_state = || wait_challenge_names(summary, state);
+    if watchdog && action == WAIT_CHALLENGE_ACTION {
         if names_state() {
             challenge_step(event, launch)
         } else {
             Step::Skip
         }
+    } else if crate::tracked::is_paste_diagnostic(&event.action) {
+        Step::Skip
     } else if watchdog && event.action == crate::tracked::ABANDONED_ACTION {
         if launch_matches(event, launch) && names_state() {
             Step::Attempt
@@ -5455,6 +5458,23 @@ mod tests {
         event(&format!(
             r#"{{"ts":"2026-08-29T04:00:00Z","actor":"{actor}","action":"{action}"{reference}{summary}}}"#
         ))
+    }
+
+    #[test]
+    fn a_held_challenge_reserves_its_own_turn_only() {
+        let held = |summary| step_record("watchdog", "delivery-held", "L1", summary);
+        let done = held("[paste-held] done-challenge confirmation 1/2");
+        assert_eq!(done_step(&done, false, Some("L1")), Step::Delivered);
+        assert_eq!(done_step(&done, false, Some("L2")), Step::Reset);
+        let wait = held("[paste-held] wait-challenge blocked confirmation 1/2");
+        assert_eq!(
+            wait_step(&wait, false, Some("L1"), Blocked, &[]),
+            Step::Delivered
+        );
+        assert_eq!(
+            wait_step(&wait, false, Some("L1"), WaitingAgent, &[]),
+            Step::Skip
+        );
     }
 
     #[test]

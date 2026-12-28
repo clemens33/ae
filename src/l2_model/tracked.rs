@@ -4971,6 +4971,22 @@ fn record_tracked_delivery_with_launches(
 
 /// A typed journal marker. A sender can put the same words in a summary.
 pub(crate) const PASTE_HELD: &str = "paste-held";
+pub(crate) const HELD_ACTION: &str = "delivery-held";
+
+/// Recover the action and its original summary without treating the row
+/// as a delivery. Repeating callers must consume the reservation once.
+pub(crate) fn reserved_action(event: &crate::events::Event) -> (&str, Option<&str>) {
+    if event.action == HELD_ACTION
+        && let Some((action, summary)) = event
+            .summary
+            .as_deref()
+            .and_then(|line| line.strip_prefix("[paste-held] "))
+            .and_then(|rest| rest.split_once(' '))
+    {
+        return (action, Some(summary));
+    }
+    (&event.action, event.summary.as_deref())
+}
 
 /// A held question is still open. A held answer cannot close it, and
 /// a held notice cannot earn the success action that drives recovery.
@@ -4989,7 +5005,7 @@ pub(crate) fn record_held(
         action: if matches!(action, "ask" | "review") {
             action
         } else {
-            "delivery-held"
+            HELD_ACTION
         },
         summary: &summary,
         ..*fields
@@ -5022,12 +5038,11 @@ pub const RECEIPT_ACTION: &str = "paste-receipt";
 /// composer read after its Enter. A diagnostic ([`is_paste_diagnostic`]).
 pub const RESUBMIT_ACTION: &str = "resubmit";
 
-/// Whether `action` is one of the two rows about a paste ae did not see
-/// submitted. Neither opens, closes or withdraws a request, ends a quiet state
-/// or counts as news to a seat.
+/// Diagnostics about a paste ae did not see submitted. They cannot open,
+/// close or withdraw a request, end a quiet state or count as news to a seat.
 #[must_use]
 pub fn is_paste_diagnostic(action: &str) -> bool {
-    action == RECEIPT_ACTION || action == RESUBMIT_ACTION
+    matches!(action, RECEIPT_ACTION | RESUBMIT_ACTION | HELD_ACTION)
 }
 
 /// The row a busy steer writes into its session's journal BEFORE its paste,

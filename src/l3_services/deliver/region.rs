@@ -733,8 +733,22 @@ pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String
         Some((segments.get(prompt.index)?.line, Some(prompt.ornament)))
     })?;
     let mut rows = Vec::new();
+    let mut clipped = found.clipped;
     for at in start..found.end {
-        let row = row_text(&segments, at);
+        let mut row = row_text(&segments, at);
+        // Codex marks the top of a scrolled box with a dim arrow
+        // in its own run. An arrow in the text is part of the paste.
+        if at == start
+            && model == InputModel::StyleDelimited
+            && segments
+                .iter()
+                .rev()
+                .find(|seg| seg.line == at)
+                .is_some_and(|seg| seg.dim && seg.text == "↑")
+        {
+            row.pop();
+            clipped = true;
+        }
         let text = if at == start
             && let Some(prefix) = ornament
         {
@@ -745,7 +759,7 @@ pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String
         };
         rows.push(text.trim_end_matches(' ').to_owned());
     }
-    Some((rows, found.clipped))
+    Some((rows, clipped))
 }
 
 /// The row, counting from 0, of the LIVE prompt [`box_rows`] reads: for a

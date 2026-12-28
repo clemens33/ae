@@ -227,10 +227,12 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
    If a question hides a continuation before ae records the attempt, the watchdog checks again on a later cycle.
    For an ordinary send to Claude, Codex or Muse, ae must see an empty box before the paste.
    Before each Enter, the visible rows must match a contiguous part of that paste or a single chip with its count.
-   A replacement with identical visible cells can pass this check. Interrupts, launches and tools with no composer model keep their existing checks.
+   ae ignores blanks, line breaks and invisible characters. A replacement with identical visible text can pass this check.
+   If a client reshapes combining marks or Devanagari signs and the text comparison fails, the prompt, voice and readability checks still apply.
+   Interrupts, launches and tools with no composer model keep their existing checks.
    If ae cannot verify the draft before the first Enter, it keeps the recovery body, reports its path and exits with a failure.
    `Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying.`
-   The journal records `unverifiable=paste-held`. An ask or review keeps its request ID. A held reply leaves the request open.
+   The journal records `delivery-held` with `unverifiable=paste-held`. An ask or review keeps its request ID. A held reply leaves the request open.
    Chat, web and Telegram report the hold. ae never repeats the paste automatically.
    After an Enter with an uncertain result, ae keeps the body and reports `Submission unconfirmed. Check before resending.`
 4. **No durable outbox.** `ask`, `review`, `reply`, `interrupt` and `relay` share these delivery checks.

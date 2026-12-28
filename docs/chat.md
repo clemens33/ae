@@ -521,6 +521,8 @@ the line's id, because only a paused line needs one:
   the row as it was. Nothing is typed while it
   waits.
 - `sending…`: its attempt runs.
+- `Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying.`
+  Inspect the draft and use `/close <id>` to release the queue. ae never repeats this paste automatically.
 - `paused: the message before may have landed (uncertain|unknown) — check <seat>; /close <id> or /retry <id>`:
   an earlier line's outcome is not proven, so the lines behind it wait for you.
 - `paused: the message may have landed in <seat>'s running turn (steered), so it is not resent — check <seat>; /close <id>`:
