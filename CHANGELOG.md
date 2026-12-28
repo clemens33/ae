@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.131] - 2026-12-28
+Release proof: hp whole receipt of 6f828732c3f721e86c7ff27c9ca93c04809a31f5
+- Add the acceptance tests for the residue report of worktree cleanup
+- Require residue sizes from both siblings of an unreadable directory
+- Show bounded ignored data sizes with ae worktree gc --residue
+- Add the acceptance tests for spawn --worktree
+- Give a new worker its own worktree with spawn --worktree
+- Pin what a failed spawn --worktree leaves and says
+- Add the acceptance tests for the parallel worktree report
+- Judge worktrees in parallel and hash each tree in one process
+- Read the session record through its one owner in spawn --worktree
+- Add the acceptance tests for the spawn --worktree advice
+- Show worktree advice in the workspace manual and lead rules when enabled
+- Document worktree advice for workers who edit files
+
 ## [v2026.12.130] - 2026-12-28
 Release proof: hp whole receipt of 1827ce887c2123b0422513a209c5296041af5e89; repeated 3 times after one failure: macOS ae l3_services::teams::worker::tests::self_hold_spec::episode_seq_old_intent_settles_ended_episode_without_settling_next
 - Freeze when a selected test may stand in for an absent Mac helper pin
