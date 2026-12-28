@@ -1884,6 +1884,24 @@ impl Snapshot {
     }
 
     /// Refine only the report. The wait and chip drain use the original hold.
+    fn hold_for(&self, actor: &str) -> DeferHeld {
+        if actor == crate::tracked::CONSOLE_DISPLAY {
+            self.reported_hold()
+        } else {
+            self.held
+        }
+    }
+
+    fn with_panel(mut self, frame: &str, kind: ToolKind) -> Self {
+        if self
+            .reading
+            .is_some_and(|read| read.occupancy == Occupancy::Occupied)
+        {
+            self.dialog = box_dialog(frame, kind);
+        }
+        self
+    }
+
     fn reported_hold(&self) -> DeferHeld {
         if self.dialog {
             DeferHeld::HumanPrompt
@@ -2069,28 +2087,27 @@ fn quiet_held(
             rows: 0,
         }),
     };
-    let mut snapshot = Snapshot::of(reading, recently_viewed(server, pane))?;
-    if reading.is_some_and(|read| read.occupancy == Occupancy::Occupied)
-        && let (Some(kind), Some(frame)) = (tool, capture.as_deref())
-    {
-        snapshot.dialog = box_dialog(frame, kind);
-    }
-    Some(snapshot)
+    let snapshot = Snapshot::of(reading, recently_viewed(server, pane))?;
+    Some(match (tool, capture.as_deref()) {
+        (Some(kind), Some(frame)) => snapshot.with_panel(frame, kind),
+        _ => snapshot,
+    })
 }
 
-/// A selection arrow can look like a prompt. Claude's permission panel also
-/// has a live cancel footer, even when the question has scrolled off screen.
+/// The live input box can be fenced or clipped by a long draft. Only a
+/// harness whose grammar proves its composer without styles can use this.
+pub(crate) fn claude_composer_drawn(kind: ToolKind, frame: &str) -> bool {
+    let input = kind.adapter().input;
+    kind.plain_composer_proved()
+        && (region::composer_drawn(frame, input.model, input.composed)
+            || region::clipped(&region::parse(frame)))
+}
+
+/// A selection arrow can look like a prompt. Require the live box itself
+/// where measured. A service notice in the transcript can coexist with it.
 fn box_dialog(frame: &str, kind: ToolKind) -> bool {
-    let plain = region::plain_text(frame);
-    crate::dialog::recognized(&plain, kind.as_str())
-        || region::named_dialog(frame, kind.adapter().input.composed).is_some()
-        || (plain.trim_end().ends_with("esc to cancel")
-            && plain.lines().any(|row| {
-                row.trim_start()
-                    .strip_prefix("❯ ")
-                    .and_then(|option| option.split_once(". "))
-                    .is_some_and(|(number, _)| number.parse::<u8>().is_ok())
-            }))
+    (kind.plain_composer_proved() && !claude_composer_drawn(kind, frame))
+        || crate::watchdog::human_prompt_class(&region::plain_text(frame), kind.as_str()).is_some()
 }
 
 /// Read the gate's visible, styled capture for a draft notice. A dialog
@@ -2846,11 +2863,7 @@ fn quiet_or_abandoned(
             }
         }
         let failure = Failure::Abandoned {
-            held: if request.actor == crate::tracked::CONSOLE_DISPLAY {
-                snapshot.reported_hold()
-            } else {
-                snapshot.held
-            },
+            held: snapshot.hold_for(request.actor),
         };
         writeln!(
             err,
@@ -4580,6 +4593,43 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn boxalert_a_notice_above_the_composer_does_not_hide_a_draft() {
+        let typed = include_str!(
+            "../../tests/fixtures/claude-composer/claude-typed-resend-cursor-end-2.1.330.esc"
+        );
+        let failed = typed.replace("529 probe overloaded_error", "Overloaded");
+        assert_ne!(failed, typed);
+        assert_eq!(
+            super::box_occupancy(&failed, ToolKind::Claude),
+            Occupancy::Occupied
+        );
+    }
+
+    #[test]
+    fn boxalert_a_selection_marker_alone_does_not_prove_a_composer() {
+        for frame in [
+            include_str!(
+                "../../tests/fixtures/claude-copy-session/claude-2.1.354-external-imports-120x40.txt"
+            ),
+            include_str!(
+                "../../tests/fixtures/harness-state/taskcell/agent-cursor-child-2.1.358-120x40.esc"
+            ),
+            include_str!(
+                "../../tests/fixtures/harness-state/taskcell/agent-open-2.1.358-120x40.esc"
+            ),
+            include_str!(
+                "../../tests/fixtures/harness-state/clearhint/above-shellmode-fullscreen-2.1.354-120x40.esc"
+            ),
+        ] {
+            assert_ne!(
+                super::box_occupancy(frame, ToolKind::Claude),
+                Occupancy::Occupied,
+                "{frame}"
+            );
+        }
+    }
+
+    #[test]
     fn boxalert_a_permission_selector_is_neither_a_draft_nor_an_empty_box() {
         let panel = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 35 more lines\n \
                      tab to amend · ctrl+x r to report unwanted prompt · esc to cancel\n";
@@ -4591,6 +4641,13 @@ mod tests {
             super::box_occupancy(panel, ToolKind::Claude),
             Occupancy::Unreadable
         );
+        let reading = super::region::read(panel, InputModel::BorderDelimited);
+        let snapshot = Snapshot::of(Some(reading), None)
+            .expect("the delivery gate holds the selection")
+            .with_panel(panel, ToolKind::Claude);
+        let owner = crate::tracked::display_sender(crate::tracked::CONSOLE_SINK);
+        assert_eq!(snapshot.hold_for(owner), DeferHeld::HumanPrompt);
+        assert_eq!(snapshot.hold_for("peer"), DeferHeld::ComposerOccupied);
     }
 
     #[test]

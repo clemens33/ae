@@ -63,11 +63,12 @@ fn blockage<'a>(
         if !event_is_addressed_to_in(row, key, slot, agent) {
             continue;
         }
+        if (row.actor == ACTOR && row.action == FREE) || reach_landing(row) {
+            open = None;
+            prior = None;
+            continue;
+        }
         match (row.actor.as_str(), row.action.as_str(), &mut open) {
-            (ACTOR, FREE, _) => {
-                open = None;
-                prior = None;
-            }
             (ACTOR, HELD, None) if row.reference.is_some() => {
                 open = Some(Blockage {
                     first: row,
@@ -79,7 +80,6 @@ fn blockage<'a>(
             (ACTOR, HELD, Some(active)) => active.visible = true,
             (ACTOR, GAP, Some(active)) => active.visible = false,
             (_, _, Some(active)) if draft_refusal(row) => active.refused = true,
-            (_, _, None) if reach_landing(row) => prior = None,
             (_, _, None) if draft_refusal(row) => prior = Some(row.ts.epoch()),
             _ => {}
         }
@@ -95,7 +95,10 @@ impl Cycle<'_> {
         let Some(history) = sight.capture else {
             return Occupancy::Unreadable;
         };
-        if dead || !model.is_modelled() || crate::dialog::recognized(history, sight.bin) {
+        if dead
+            || !model.is_modelled()
+            || crate::watchdog::human_prompt_class(history, sight.bin).is_some()
+        {
             return Occupancy::Unreadable;
         }
         let Some(frame) = crate::transport::capture_screen(
@@ -198,6 +201,21 @@ mod tests {
         ] {
             assert!(!refused(&[pair[0].clone(), reset, pair[1].clone()], 60));
         }
+    }
+
+    #[test]
+    fn boxalert_a_landed_delivery_ends_an_open_blockage() {
+        let events = [
+            row(10, ACTOR, HELD, "occupied"),
+            row(
+                11,
+                "peer",
+                tracked::ABANDONED_ACTION,
+                "refused: target stayed busy (composer occupied); ask",
+            ),
+            row(12, "peer", "send", "landed"),
+        ];
+        assert!(blockage(&events, SessionKey::named("port"), "main", "lead", 60).is_none());
     }
 
     #[test]

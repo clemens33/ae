@@ -24,6 +24,7 @@
 use super::blocknotice::can_hear;
 use super::self_reseat::Hold;
 use super::{Cycle, SeatVerdict};
+use crate::deliver::claude_composer_drawn;
 use crate::dialog::{self, Episode, HeldProof, Reading, Sample, Start, Step};
 use crate::events::{Event, SessionKey};
 use crate::harness_state::HarnessState;
@@ -194,17 +195,6 @@ fn start_of(token: &str) -> Option<Start> {
 /// table's [`crate::tool::ToolKind::unknown_streak_counts`], Claude only.
 fn modelled(tool: crate::tool::ToolKind) -> bool {
     tool.unknown_streak_counts()
-}
-
-/// Whether the checked plain `screen` draws a Claude seat's live composer:
-/// the delivery grammar's drawn-composer proof, or its clipped proof of a box
-/// that a long draft scrolls. Claude only: a selected Codex dialog row reads
-/// as Codex's composer, and the plain capture cannot prove Codex's style.
-fn claude_composer_drawn(tool: crate::tool::ToolKind, screen: &str) -> bool {
-    let input = tool.adapter().input;
-    tool.plain_composer_proved()
-        && (crate::deliver::region::composer_drawn(screen, input.model, input.composed)
-            || crate::deliver::region::clipped(&crate::deliver::region::parse(screen)))
 }
 
 /// The streak count of this cycle's unknown reading of `start` in `slot`: one
