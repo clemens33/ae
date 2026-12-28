@@ -72,11 +72,13 @@ fn typed(tool: ToolKind, frame: &str, draft: &str) -> String {
         '❯'
     };
     let mut rows: Vec<String> = frame.split('\n').map(str::to_owned).collect();
-    let prompt = rows
-        .iter()
-        .rposition(|row| printed(row).starts_with(glyph))
-        .expect("a prompt row");
-    let (before, _) = rows[prompt].split_once(glyph).expect("the glyph");
+    let prompt = rows.iter().rposition(|row| printed(row).starts_with(glyph));
+    let Some(prompt) = prompt else {
+        panic!("SETUP: a prompt row: {frame}");
+    };
+    let Some((before, _)) = rows[prompt].split_once(glyph) else {
+        panic!("SETUP: the glyph: {frame}");
+    };
     rows[prompt] = format!("{before}{glyph}\u{1b}[0m {}", draft.replace('\n', "\n  "));
     rows.join("\n")
 }
@@ -95,14 +97,20 @@ fn ink(draft: &str) -> (Occupancy, usize, usize) {
 fn measured() -> Vec<(&'static str, ToolKind, &'static str, String)> {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let measured = |line: &'static str| {
-        let (name, rest) = line.split_once(' ').expect("a name");
-        let (tool, was) = rest.split_once(' ').expect("a tool");
+        let Some((name, rest)) = line.split_once(' ') else {
+            panic!("SETUP: a name: {line}");
+        };
+        let Some((tool, was)) = rest.split_once(' ') else {
+            panic!("SETUP: a tool: {line}");
+        };
         let tool = match tool {
             "claude" => ToolKind::Claude,
             "codex" => ToolKind::Codex,
             _ => ToolKind::Muse,
         };
-        let frame = std::fs::read_to_string(fixtures.join(name)).expect(name);
+        let Ok(frame) = std::fs::read_to_string(fixtures.join(name)) else {
+            panic!("SETUP: the frame {name}");
+        };
         (name, tool, was, frame)
     };
     READINGS.lines().map(measured).collect()
