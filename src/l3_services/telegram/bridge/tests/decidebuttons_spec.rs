@@ -1028,9 +1028,11 @@ fn phoneswipe_no_other_message_carries_a_quote() {
         let heard = phone.message(OWNER, "private", text, &extra);
         assert_eq!(heard.said, phone.went(words).said, "{text}{extra}");
         let (id, sender) = (ask_id(phone.update), tracked::CONSOLE_DISPLAY);
-        let head = format!("REQUEST {id} from {sender}: {words}\n\nReply only with: ");
+        let prefix = format!("REQUEST {id} from {sender}: {words}\n\nReply only with: ");
         let body = phone.pasted.borrow();
-        let footer = body.strip_prefix(&head).unwrap_or_else(|| panic!("{body}"));
+        let footer = body
+            .strip_prefix(&prefix)
+            .unwrap_or_else(|| panic!("{body}"));
         assert!(footer.lines().count() <= 2, "{footer}");
         assert!(!footer.contains("Shall I go on"), "{footer}");
     }
