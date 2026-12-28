@@ -352,3 +352,121 @@ fn a_composed_word_for_grok_or_antigravity_points_to_a_profile() {
         }
     }
 }
+
+/// What ae adds behind the options of a Codex profile.
+const CODEX_TAIL: &str = "--ephemeral --skip-git-repo-check -";
+
+/// Whether a refusal names `option` as a whole word, because `-s` is also a part of other words.
+fn names_option(why: &str, option: &str) -> bool {
+    why.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .any(|word| word == option)
+}
+
+/// The sandbox of Codex follows the rulings of 28 December 2026 for a job with a limit. The help
+/// of codex-cli 0.180.0 lists both spellings and the three values for `exec` too, so the option
+/// stays as it is written, where it is written. Only `-a never` changes its form.
+#[test]
+fn a_codex_job_keeps_the_sandbox_option_of_its_profile_in_place() {
+    let folder = Folder::new();
+    for written in [
+        "-s read-only",
+        "-s workspace-write",
+        "-s danger-full-access",
+        "--sandbox read-only",
+        "--sandbox workspace-write",
+        "--sandbox danger-full-access",
+        // The approval policy is another setting, on either side.
+        "-s read-only -a never",
+        "-a never --sandbox workspace-write",
+    ] {
+        // Before the model on the default account, and as the last option on a second account.
+        for (form, account) in [(CODEX, None), (CODEX_LAB, Some(CODEX_STORE))] {
+            let command = form.replace('@', written);
+            let options = command.split_once(' ').map_or("", |(_, options)| options);
+            let job = format!("exec {options} {CODEX_TAIL}")
+                .replace("-a never", "-c approval_policy=never");
+            let plan = folder.job(&command);
+            assert_eq!(plan.args, job.split(' ').collect::<Vec<_>>(), "`{command}`");
+            assert_eq!(plan.program, "codex", "`{command}`");
+            let env: Vec<_> = account
+                .into_iter()
+                .map(|(name, path)| (name.to_owned(), path.to_owned()))
+                .collect();
+            assert_eq!(plan.env, env, "`{command}`");
+        }
+    }
+}
+
+/// `--yolo` switches the sandbox off, so a profile with both contradicts itself, whatever the
+/// value and the order. The first two rows are the rule of today for the approval policy.
+#[test]
+fn a_codex_sandbox_beside_yolo_is_refused_as_conflicting() {
+    let folder = Folder::new();
+    for written in [
+        "--yolo -a never",
+        "-a never --yolo",
+        "--yolo -s read-only",
+        "-s read-only --yolo",
+        "--yolo --sandbox danger-full-access",
+        "--sandbox danger-full-access --yolo",
+        "-s workspace-write -a never --yolo",
+    ] {
+        let why = folder.refusal(&CODEX.replace('@', written));
+        let mut options = written.split(' ').filter(|word| word.starts_with('-'));
+        let named = options.any(|option| names_option(&why, option));
+        assert!(named, "`{written}`: {why}");
+        assert!(why.contains("conflict"), "`{written}` is a conflict: {why}");
+    }
+}
+
+/// Refused by name before this slice, because no sandbox was accepted, and refused by name after it.
+#[test]
+fn a_second_a_missing_or_another_codex_sandbox_is_refused_by_name() {
+    let folder = Folder::new();
+    for (form, written) in [
+        // Both spellings are one option.
+        (CODEX, "-s read-only -s read-only"),
+        (CODEX, "-s read-only --sandbox workspace-write"),
+        (CODEX_LAB, "--sandbox read-only -s read-only"),
+        (CODEX, "--sandbox read-only -a never --sandbox read-only"),
+        // No value: the next word is an option, or there is no next word.
+        (CODEX, "-s"),
+        (CODEX, "--sandbox -a never"),
+        (CODEX_LAB, "-s"),
+        (CODEX_LAB, "--sandbox"),
+        (CODEX, "-s invented"),
+        (CODEX_LAB, "--sandbox invented"),
+        (CODEX, "-s Read-Only"),
+    ] {
+        let why = folder.refusal(&form.replace('@', written));
+        let named = names_option(&why, "-s") || names_option(&why, "--sandbox");
+        assert!(named, "`{written}`: {why}");
+        assert!(!why.contains("invented"), "a value in the refusal: {why}");
+    }
+    // The other clients gain nothing. The `--sandbox` of Grok and Antigravity has its cells above.
+    for (command, option) in [
+        ("claude -s read-only --model claude-opus-5-6", "-s"),
+        ("cc-lab --sandbox read-only", "--sandbox"),
+        ("grok -m grok-4.7 -s read-only", "-s"),
+        ("agy --model gemini-helium-medium -s read-only", "-s"),
+    ] {
+        let why = folder.refusal(command);
+        assert!(names_option(&why, option), "`{command}`: {why}");
+    }
+}
+
+/// The page says how to limit one job although the Codex config of the user allows more.
+#[test]
+fn the_fleet_page_shows_a_codex_profile_with_a_sandbox() {
+    let page = include_str!("../../docs/reference/commands.md");
+    let (_, rest) = page
+        .split_once("\n## `ae fleet`\n")
+        .unwrap_or_else(|| panic!("no section ae fleet"));
+    let section = rest.split_once("\n## ").map_or(rest, |(text, _)| text);
+    let plain = section.replace('`', "").to_lowercase();
+    let flat = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let said = flat
+        .split(". ")
+        .any(|sentence| sentence.contains("codex -s read-only") && sentence.contains("config"));
+    assert!(said, "no sentence with the example and the config: {flat}");
+}
