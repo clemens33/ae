@@ -157,6 +157,9 @@ const REGISTRATION: &[&str] = &[
     ".pane-view.lock",
     ".goal-setter.lock",
     ".watchdog.start.lock",
+    ".watchdog.admission.lock",
+    ".watchdog.delivery.lock",
+    ".watchdog.delivery",
     ".watchdog-beat",
     "meta-agent-state.json",
     "seatcompact.lock",
@@ -164,6 +167,7 @@ const REGISTRATION: &[&str] = &[
     ".send.tmp.4242",
     ".workspace.md.tmp.4242",
     ".launch-attempt.tmp.4242",
+    ".watchdog.delivery.tmp.4242",
 ];
 
 const ARCHIVE_TOP: &[&str] = &[
