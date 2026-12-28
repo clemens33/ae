@@ -1561,6 +1561,10 @@ fn a_directory_that_cannot_be_removed_stops_no_other_item() {
     assert_eq!(statuses(&dir), ["ok", own, "ok", "ok"]);
     let why = result(&dir, 2, "err").unwrap_or_default();
     assert_eq!(why.is_empty(), failed == 0, "a failure has a reason: {why}");
+    assert!(
+        failed == 0 || why.contains("a first problem"),
+        "the last stderr: {why}"
+    );
     for item in [1, 3, 4] {
         let want = format!("claude answers topic-{item}");
         assert_eq!(answer(&dir, item), Some(want));
