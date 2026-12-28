@@ -353,6 +353,11 @@ fn locked_live_meta_failure_keeps_the_moved_state_and_retry_refuses_missing_old(
         PathBuf::from(".watchdog.start.lock"),
         ('f', 0o600, Vec::new()),
     );
+    // It also admits no new delivery of the watchdog and waits for the one in
+    // progress. Those two lock files stay as well.
+    for lock in [".watchdog.admission.lock", ".watchdog.delivery.lock"] {
+        moved.insert(PathBuf::from(lock), ('f', 0o600, Vec::new()));
+    }
     let original = id(&rig, &rig.name);
     let new_dir = rig.home.join("sessions/fresh");
     let reason = format!(
