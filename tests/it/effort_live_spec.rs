@@ -513,6 +513,14 @@ fn watch(seat: &Seat) -> super::cli::OwnedChild {
 }
 
 fn watch_with_path(seat: &Seat, path: Option<&std::ffi::OsStr>) -> super::cli::OwnedChild {
+    watch_with(seat, path, &[])
+}
+
+fn watch_with(
+    seat: &Seat,
+    path: Option<&std::ffi::OsStr>,
+    knobs: &[&str],
+) -> super::cli::OwnedChild {
     let rig = &seat.rig;
     let trace = rig.scratch.join("effort-quota-trace");
     std::fs::write(&trace, "").expect("new observation barrier");
@@ -544,6 +552,7 @@ fn watch_with_path(seat: &Seat, path: Option<&std::ffi::OsStr>) -> super::cli::O
             "--idle-nudge-secs",
             "0",
         ])
+        .args(knobs)
         .env("HOME", rig.scratch.join("home"))
         .env("AE_HOME", &rig.scratch)
         .env("CONFIG_FILE", rig.scratch.join("config"))
@@ -1627,6 +1636,63 @@ fn r3_up_with_record_already_cleared_is_unproven_never_failed_or_restored() {
     );
     assert_eq!(rig.launched().lines().count(), 1);
     assert!(!rig.meta().contains("\neffort.main="));
+}
+
+/// A PATH whose tmux records in `bin` when each `_auto-effort` leg first calls it, and refuses
+/// that leg: it cannot reserve, so the seat stays due. Every other caller gets the real tmux.
+fn leg_recorder(bin: &Path) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    std::fs::create_dir(bin).expect("recorder directory");
+    let shim = bin.join("tmux");
+    let script = r#"#!/bin/sh
+case "$(ps -ww -o args= -p "$PPID")" in
+"") exit 1 ;;
+*" _auto-effort "*)
+    mkdir "${0%/*}/leg.$PPID" && date +%s >> "${0%/*}/legs"
+    exit 1 ;;
+esac
+PATH=${PATH#*:} exec tmux "$@"
+"#;
+    std::fs::write(&shim, script).expect("recorder shim");
+    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let mut path = bin.as_os_str().to_owned();
+    path.push(":");
+    path.push(std::env::var_os("PATH").expect("test PATH"));
+    path
+}
+
+fn leg_starts(bin: &Path) -> Vec<i64> {
+    let text = std::fs::read_to_string(bin.join("legs")).unwrap_or_default();
+    let mut starts: Vec<i64> = text.lines().filter_map(|at| at.parse().ok()).collect();
+    starts.sort_unstable();
+    starts
+}
+
+/// Legs 15 s apart put start `n` (from 0) at least `15 * n` s after the daemon's spawn. A slow
+/// host only records a start later: the default never looks early, an ignored knob never passes.
+#[test]
+fn effort_leg_secs_shortens_the_spacing_only_where_it_is_given() {
+    let seat = setup("efflegsecs", "claude", "xhigh", "auto_effort = on");
+    let rig = &seat.rig;
+    let original = rig.tool_pid(&rig.main_pane, seat.tool);
+    let short = ["--effort-leg-secs", "2"];
+    for knobs in [&short[..0], &short[..]] {
+        let bin = rig.scratch.join(format!("leg-recorder-{}", knobs.len()));
+        let path = leg_recorder(&bin);
+        quota(&seat, 85.0, 0.0);
+        let from = Timestamp::now().epoch();
+        let early = || (leg_starts(&bin).iter().zip(0..)).any(|(at, n)| at - from < 15 * n);
+        let daemon = watch_with(&seat, Some(&path), knobs);
+        if knobs.is_empty() {
+            until(rig, || leg_starts(&bin).len() >= 2);
+            assert!(!early(), "default 15 s: {from} {:?}", leg_starts(&bin));
+        } else {
+            until(rig, early);
+        }
+        drop(daemon);
+        unchanged(&seat, original);
+    }
 }
 
 #[path = "effort_noticelock_spec.rs"]

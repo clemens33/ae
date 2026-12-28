@@ -1356,6 +1356,40 @@ fn watchdog_run_reads_every_knob_and_the_last_repeat_wins() {
 }
 
 #[test]
+fn watchdog_run_takes_a_positive_effort_leg_spacing_without_a_step_channel() {
+    let run = |tail: &[&str]| {
+        let mut words = vec!["_watchdog-run", "/d"];
+        words.extend(tail);
+        Request::parse(&argv(&words))
+    };
+    let two = run(&["--effort-leg-secs", "2"]);
+    assert_eq!(two.exit_code(), None, "{two:?}");
+    assert_ne!(two, run(&[]), "the value is kept");
+    assert_ne!(two, run(&["--effort-leg-secs", "3"]), "the value is read");
+    assert_eq!(run(&["--effort-leg-secs"]).exit_code(), Some(2));
+    for value in ["0", "-1", "x"] {
+        let request = run(&["--effort-leg-secs", value]);
+        assert_eq!(request.exit_code(), Some(2), "{request:?}");
+    }
+}
+
+#[test]
+fn a_public_watchdog_start_refuses_the_effort_leg_spacing_like_the_step_channel() {
+    // A root that does not exist: a knob that passes on ends at the session lookup.
+    let start = |flag: &str, value: &str| {
+        let tail = argv(&["start", "s", "--", "--interval", "1", flag, value]);
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let root = Path::new("/nonexistent/ae-effort-leg");
+        let code = ae::watchdog_lifecycle::run(root, &tail, &mut out, &mut err);
+        (code.ok(), out, String::from_utf8_lossy(&err).into_owned())
+    };
+    let refused = start("--step-channel", "x");
+    assert_eq!(refused.0, Some(2), "{refused:?}");
+    assert_eq!(start("--stale-secs", "9").0, Some(1), "a public knob");
+    assert_eq!(start("--effort-leg-secs", "2"), refused);
+}
+
+#[test]
 fn telegram_run_derives_paths_reads_every_flag_and_once_takes_no_value() {
     let paths = Paths::under("/h/.ae");
     let knobs = TelegramKnobs::default();
