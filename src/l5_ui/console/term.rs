@@ -501,6 +501,8 @@ pub(crate) struct Carried {
     /// What the carry wrote of itself, a failed delivery's own lines first:
     /// empty for a replay.
     pub(crate) wrote: String,
+    /// What held a refused attempt, independent of the diagnostic's wording.
+    pub(crate) wait: Option<tracked::WaitClass>,
 }
 
 /// [`submit_external_with`] on the world as it stands: the fleet's verdicts,
@@ -515,16 +517,22 @@ pub(crate) fn submit_external(
 ) -> Result<Carried, String> {
     let (dir, session, pair) = (ask.dir, ask.session, ask.pair);
     let mut wrote = String::new();
+    let mut wait = None;
     let carried = submit_external_with(
         ask,
         || read_standing(root, dir, session, pair),
         |carry| {
             let (said, _, failed) = carry.run_relayed();
+            wait = failed.as_ref().and_then(|failure| failure.wait);
             wrote = failed.map_or_else(|| said.clone(), |failed| failed.said);
             said
         },
     )?;
-    Ok(Carried { wrote, ..carried })
+    Ok(Carried {
+        wrote,
+        wait,
+        ..carried
+    })
 }
 
 /// The fleet's verdict and the judged quota of each `pair` seat of `session`.
@@ -649,6 +657,7 @@ pub(crate) fn submit_external_with(
         outcome,
         replayed,
         wrote: String::new(),
+        wait: None,
     })
 }
 

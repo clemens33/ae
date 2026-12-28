@@ -492,6 +492,10 @@ banner names every lead-pair seat for that reason.
 
 ## Waiting lines
 
+If a seat's input box holds unsent text, chat and Telegram name the seat and
+say whether your message waits or delivery failed. Check the pane and send or
+clear the text yourself. ae alerts you and never presses Enter on the unsent text.
+
 The owner chat and an `ae app` keep each line you send until its seat takes
 it. Enter binds the line to the seat the address names now (server, tmux
 session, pane, slot, name and launch) and empties the composer. The window's

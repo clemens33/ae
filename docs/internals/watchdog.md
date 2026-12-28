@@ -928,6 +928,14 @@ may move, and only at a proven usage limit. With `auto_reseat = off` or no
 global file, the daemon books no auto-reseat record, takes no seat lock and
 runs no leg. The `alert-cleared` rule stays unchanged.
 
+## Unsent text in a lead's input box
+
+When two consecutive cycles see unsent text in a lead, colead or orchestrator pane
+and that text blocked a delivery, the watchdog tells the owner once, with the time
+of the first sighting. Recent input delays the notice, and only a box seen empty
+arms a new one, even across a watchdog restart. ae alerts you and never presses
+Enter on the unsent text.
+
 ## Seat unreachable: refused deliveries (F9)
 
 A peer's delivery that the send gate refuses is journaled as one `delivery-abandoned` record whose summary is `refused: <clause>; <sender words>`. Three refusals of one seat incarnation within ten minutes, on a pane that drew nothing since the first of them, book ONE standing `alert` that claims the human: `seat unreachable — 3 refused deliveries within 10m, <n> since the last delivery that landed; newest: <clause>`. `<n>` is the whole run since the last delivery that landed, and `<clause>` is the run's newest clause.

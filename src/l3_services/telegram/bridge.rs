@@ -148,16 +148,20 @@ pub struct SharedChat {
 
 impl Submit for SharedChat {
     fn submit(&self, target: &Target, text: &str, origin: &Origin) -> Submitted {
-        self.carry(target, text, origin, false)
+        self.submit_with_draft(target, text, origin, false).0
     }
 
     fn submit_forwarded(&self, target: &Target, text: &str, origin: &Origin) -> Submitted {
-        self.carry(target, text, origin, true)
+        self.submit_with_draft(target, text, origin, true).0
     }
-}
 
-impl SharedChat {
-    fn carry(&self, target: &Target, text: &str, origin: &Origin, forwarded: bool) -> Submitted {
+    fn submit_with_draft(
+        &self,
+        target: &Target,
+        text: &str,
+        origin: &Origin,
+        forwarded: bool,
+    ) -> (Submitted, Option<String>) {
         // Remembered BEFORE the ask can reach the journal, so no pass of the
         // pump sees it first.
         super::remember_ask(&self.echoes, &target.session_id, origin.request_id());
@@ -173,13 +177,13 @@ impl SharedChat {
         };
         let carried = match crate::console::term::submit_external(&self.root, ask) {
             Ok(carried) => carried,
-            Err(why) => return Submitted::No(Refusal::Transient, one_line(&why)),
+            Err(why) => return (Submitted::No(Refusal::Transient, one_line(&why)), None),
         };
         let (id, seat) = (carried.id, carried.seat);
         if carried.replayed {
-            return Submitted::Replayed { id, seat };
+            return (Submitted::Replayed { id, seat }, None);
         }
-        match carried.outcome {
+        let result = match carried.outcome {
             Outcome::Sent(..) => Submitted::Sent {
                 id,
                 seat,
@@ -188,8 +192,16 @@ impl SharedChat {
             Outcome::Uncertain(_) | Outcome::Unknown(..) | Outcome::Steered(_) => {
                 Submitted::Unconfirmed { id, seat }
             }
-            Outcome::NotDelivered(_) => Submitted::No(Refusal::Transient, one_line(&carried.wrote)),
-        }
+            Outcome::NotDelivered(_) => {
+                let draft =
+                    (carried.wait == Some(crate::tracked::WaitClass::Draft)).then_some(seat);
+                return (
+                    Submitted::No(Refusal::Transient, one_line(&carried.wrote)),
+                    draft,
+                );
+            }
+        };
+        (result, None)
     }
 }
 

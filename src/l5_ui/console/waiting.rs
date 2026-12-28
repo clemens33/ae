@@ -11,6 +11,10 @@ use crate::deliver::Stage;
 use crate::store::{CONSOLE_DRAFT_CAP, Claim};
 use crate::tracked::{Bound, Failed, Fault, Refused, WaitClass};
 
+/// Owner guidance for a delivery held by a draft, shared with Telegram.
+pub(crate) const DRAFT_HELP: &str =
+    "its input box holds unsent text. Check the pane and send or clear that text.";
+
 /// The most messages that wait at once, reservations and unsaved ones included.
 pub(crate) const MAX_ITEMS: usize = 50;
 /// The most record bytes that wait at once, reservations included.
@@ -1079,13 +1083,19 @@ impl Waiting {
             .iter()
             .flat_map(|lane| {
                 let waiting = lane.waiting();
+                let help = match lane.items.front().map(|head| (head.state, head.wait)) {
+                    Some((State::Queued | State::InFlight, Some(WaitClass::Draft))) => {
+                        format!(" — {DRAFT_HELP}")
+                    }
+                    _ => String::new(),
+                };
                 let place = lane.place().map(|place| format!(" · held at {place}"));
                 lane.items.iter().enumerate().map(move |(ahead, item)| {
                     let words = match item.state {
                         State::Handoff => "queuing…".to_owned(),
                         State::Queued => {
                             let place = place.as_deref().unwrap_or_default();
-                            format!("queued ({ahead} ahead, waiting: {waiting}){place}")
+                            format!("queued ({ahead} ahead, waiting: {waiting}){place}{help}")
                         }
                         State::Kept => "kept for the next start".to_owned(),
                         State::InFlight => "sending…".to_owned(),

@@ -359,6 +359,22 @@ pub trait Submit {
     fn submit_forwarded(&self, _: &Target, _: &str, _: &Origin) -> Submitted {
         Submitted::No(Refusal::Hard, "cannot mark forwarded text".to_owned())
     }
+
+    /// Also return the routed seat when a draft prevented this submission.
+    fn submit_with_draft(
+        &self,
+        target: &Target,
+        text: &str,
+        origin: &Origin,
+        forwarded: bool,
+    ) -> (Submitted, Option<String>) {
+        let result = if forwarded {
+            self.submit_forwarded(target, text, origin)
+        } else {
+            self.submit(target, text, origin)
+        };
+        (result, None)
+    }
 }
 
 /// What one submission produced.
@@ -526,9 +542,15 @@ struct Owing {
     /// Which bound applies.
     refusal: Refusal,
     /// What the delivery said of its refusal, for an ask a chat did not take.
-    why: Option<String>,
+    why: Option<Declined>,
     /// The session id of that chat, empty when what is owed is no ask.
     session_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Declined {
+    said: String,
+    draft_seat: Option<String>,
 }
 
 /// How many times the CURRENTLY owed update has been attempted.
@@ -536,8 +558,26 @@ struct Owing {
 struct Attempts {
     id: i64,
     count: u32,
+    draft_told: bool,
     /// The session id of the chat the update asks, empty when it asks none.
     session_id: String,
+}
+
+impl Attempts {
+    /// One notice on the first occupied hold, even if an earlier attempt
+    /// waited for a different reason. A final refusal has its own notice.
+    fn tell_draft(&mut self, owing: &Owing, chat: &dyn Chat) {
+        if !self.draft_told
+            && let Some(seat) = owing.why.as_ref().and_then(|why| why.draft_seat.as_ref())
+        {
+            let help = crate::console::waiting::DRAFT_HELP;
+            chat.say(&format!(
+                "Message queued for {seat} in {} — {help}",
+                owing.target
+            ));
+            self.draft_told = true;
+        }
+    }
 }
 
 /// The inbound loop's state: the paths it works between, and its failure
@@ -706,6 +746,9 @@ impl Inbox {
                     Refusal::Hard => self.knobs.hard_retry_max,
                 };
                 if attempts < bound {
+                    if let Some(attempt) = &mut self.attempts {
+                        attempt.tell_draft(owing, chat);
+                    }
                     // INSIDE THE BOUND: hold the offset and retry on the short
                     // cadence.
                     self.look_ahead(&updates, api, policy, world, chat, (update.id, now));
@@ -914,11 +957,8 @@ impl Inbox {
     ) -> Handled {
         let session = target.session.clone();
         let seat = target.seat.clone().unwrap_or_default();
-        let submitted = if order.foreign {
-            send.submit_forwarded(&target, &text, &order.origin)
-        } else {
-            send.submit(&target, &text, &order.origin)
-        };
+        let (submitted, draft_seat) =
+            send.submit_with_draft(&target, &text, &order.origin, order.foreign);
         if let Submitted::Sent { id, seat: to, .. }
         | Submitted::Unconfirmed { id, seat: to }
         | Submitted::Replayed { id, seat: to } = &submitted
@@ -961,7 +1001,10 @@ impl Inbox {
                     target: format!("the chat of {session}"),
                     text,
                     refusal,
-                    why: Some(why),
+                    why: Some(Declined {
+                        said: why,
+                        draft_seat,
+                    }),
                     session_id: target.session_id,
                 });
             }
@@ -1121,13 +1164,14 @@ impl Inbox {
 
     /// Count one attempt at `id`, RESETTING when a different update is owed.
     fn attempt(&mut self, id: i64, session_id: &str) -> u32 {
-        let count = match &self.attempts {
-            Some(prior) if prior.id == id => prior.count.saturating_add(1),
-            _ => 1,
+        let (count, draft_told) = match &self.attempts {
+            Some(prior) if prior.id == id => (prior.count.saturating_add(1), prior.draft_told),
+            _ => (1, false),
         };
         self.attempts = Some(Attempts {
             id,
             count,
+            draft_told,
             session_id: session_id.to_owned(),
         });
         count
@@ -1311,7 +1355,11 @@ fn give_up_notice(owing: &Owing, attempts: u32) -> String {
         Refusal::Transient => "it would not accept the message",
         Refusal::Hard => "its pane is gone",
     };
-    let refusal = owing.why.as_deref().map_or_else(String::new, |said| {
+    let refusal = owing.why.as_ref().map_or_else(String::new, |reason| {
+        if let Some(seat) = &reason.draft_seat {
+            return format!("\n{seat} — {}", crate::console::waiting::DRAFT_HELP);
+        }
+        let said = reason.said.as_str();
         let said = if said.is_empty() {
             "no reason was given"
         } else {

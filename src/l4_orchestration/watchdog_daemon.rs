@@ -96,6 +96,7 @@ mod left_overview;
 pub use deadnotice::{Death, DeathEpisode};
 use deadnotice::{Reading, Standing};
 mod blocknotice;
+mod boxalert;
 mod capnotice;
 mod charter;
 pub(crate) use charter::pane_frame_is_idle;
@@ -3573,6 +3574,12 @@ impl Cycle<'_> {
                 release: &release,
                 held: dialogwatch::held_unknown(self_hold, seen.harness.human_draft),
             };
+            if complete && in_lead_pair(&slot, self.lead_pair) {
+                let recent =
+                    input.is_some_and(|at| now.saturating_sub(at) < crate::deliver::VIEW_GRACE);
+                let typing = recent || clients.is_none();
+                self.box_alert(&dialog_sight, seen.is_dead, typing, err)?;
+            }
             self.dialog_seat(
                 &dialog_sight,
                 (&dialog_prior, &mut carry.dialog.streaks),
