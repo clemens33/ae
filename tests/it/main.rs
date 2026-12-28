@@ -143,6 +143,7 @@ mod fleetstore_fifo_spec;
 mod floor;
 mod freeteam_spec;
 mod gate;
+mod gcmerge_spec;
 mod git;
 mod glmvariant_spec;
 mod glmvariant_supplement_spec;
