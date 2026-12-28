@@ -667,7 +667,7 @@ pub(crate) fn ready_now(request: &Request<'_>) -> Readiness {
     }
     let gate = VoiceGate::of(&target_meta_dir(request), request.pane_slot, tool);
     if let Some(snapshot) = quiet_held(request.server, request.pane, (input.model, tool), gate) {
-        return Readiness::Held(snapshot.held);
+        return Readiness::Held(snapshot.reported_hold());
     }
     // A running turn holds a waiting line too: a queued attempt never pastes
     // into one.
@@ -1855,6 +1855,8 @@ impl DeferHeld {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Snapshot {
     held: DeferHeld,
+    /// A dialog whose selection marker also reads as an occupied composer.
+    dialog: bool,
     /// The composer read, or `None` when no capture came back.
     reading: Option<region::Reading>,
     /// Seconds since a viewing client's last input, inside [`VIEW_GRACE`].
@@ -1873,11 +1875,21 @@ impl Snapshot {
         let occupancy = reading.map_or(Occupancy::Unreadable, |read| read.occupancy);
         DeferHeld::of(occupancy, viewed_ago.is_some()).map(|held| Self {
             held,
+            dialog: false,
             reading,
             viewed_ago,
             prompt: None,
             gone: None,
         })
+    }
+
+    /// Refine only the report. The wait and chip drain use the original hold.
+    fn reported_hold(&self) -> DeferHeld {
+        if self.dialog {
+            DeferHeld::HumanPrompt
+        } else {
+            self.held
+        }
     }
 
     /// The operator's clause: each held half with what was observed.
@@ -2041,14 +2053,15 @@ fn quiet_held(
     if let Some((held, prompt)) = panel_hold {
         return Some(Snapshot {
             held,
+            dialog: false,
             reading: None,
             viewed_ago: None,
             prompt,
             gone: None,
         });
     }
-    let reading = match capture {
-        Some(region) if model.is_modelled() => Some(region::read(&region, model)),
+    let reading = match capture.as_deref() {
+        Some(region) if model.is_modelled() => Some(region::read(region, model)),
         None if model.is_modelled() || prompt_row(tool) => None,
         _ => Some(region::Reading {
             occupancy: Occupancy::Idle,
@@ -2056,7 +2069,38 @@ fn quiet_held(
             rows: 0,
         }),
     };
-    Snapshot::of(reading, recently_viewed(server, pane))
+    let mut snapshot = Snapshot::of(reading, recently_viewed(server, pane))?;
+    if reading.is_some_and(|read| read.occupancy == Occupancy::Occupied)
+        && let (Some(kind), Some(frame)) = (tool, capture.as_deref())
+    {
+        snapshot.dialog = box_dialog(frame, kind);
+    }
+    Some(snapshot)
+}
+
+/// A selection arrow can look like a prompt. Claude's permission panel also
+/// has a live cancel footer, even when the question has scrolled off screen.
+fn box_dialog(frame: &str, kind: ToolKind) -> bool {
+    let plain = region::plain_text(frame);
+    crate::dialog::recognized(&plain, kind.as_str())
+        || region::named_dialog(frame, kind.adapter().input.composed).is_some()
+        || (plain.trim_end().ends_with("esc to cancel")
+            && plain.lines().any(|row| {
+                row.trim_start()
+                    .strip_prefix("❯ ")
+                    .and_then(|option| option.split_once(". "))
+                    .is_some_and(|(number, _)| number.parse::<u8>().is_ok())
+            }))
+}
+
+/// Read the gate's visible, styled capture for a draft notice. A dialog
+/// proves neither a draft nor an empty box, even when it draws a prompt.
+pub(crate) fn box_occupancy(frame: &str, kind: ToolKind) -> Occupancy {
+    if box_dialog(frame, kind) {
+        Occupancy::Unreadable
+    } else {
+        region::occupancy(frame, kind.input_model())
+    }
 }
 
 /// Whether `tool` has a MEASURED human-only prompt row to read for.
@@ -2802,7 +2846,11 @@ fn quiet_or_abandoned(
             }
         }
         let failure = Failure::Abandoned {
-            held: snapshot.held,
+            held: if request.actor == crate::tracked::CONSOLE_DISPLAY {
+                snapshot.reported_hold()
+            } else {
+                snapshot.held
+            },
         };
         writeln!(
             err,
@@ -4530,6 +4578,36 @@ mod tests {
     use crate::inventory::ServerId;
     use crate::tool::{Composed, InputModel, ToolKind};
     use std::time::Duration;
+
+    #[test]
+    fn boxalert_a_permission_selector_is_neither_a_draft_nor_an_empty_box() {
+        let panel = " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n ↑ 35 more lines\n \
+                     tab to amend · ctrl+x r to report unwanted prompt · esc to cancel\n";
+        assert_eq!(
+            super::region::occupancy(panel, InputModel::BorderDelimited),
+            Occupancy::Occupied
+        );
+        assert_eq!(
+            super::box_occupancy(panel, ToolKind::Claude),
+            Occupancy::Unreadable
+        );
+    }
+
+    #[test]
+    fn boxalert_reads_wrapped_text_and_excludes_the_styled_queue_hint() {
+        let tall =
+            include_str!("../../tests/fixtures/harness-state/claude-tall-draft-2.1.336-110x35.esc");
+        let hint =
+            include_str!("../../tests/fixtures/claude-composer/claude-queued-busy-2.1.330.esc");
+        assert_eq!(
+            super::box_occupancy(tall, ToolKind::Claude),
+            Occupancy::Occupied
+        );
+        assert_eq!(
+            super::box_occupancy(hint, ToolKind::Claude),
+            Occupancy::Idle
+        );
+    }
 
     #[test]
     fn prompt_row_reports_a_startup_dialog_for_a_tool_with_only_the_new_signature() {

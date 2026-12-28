@@ -4,15 +4,15 @@
 
 use super::dialogwatch::Sight;
 use super::{ACTOR, Cycle, Event, Timestamp, told_of, tracked};
-use crate::deliver::DeferHeld;
+use crate::deliver::region::Occupancy;
+use crate::deliver::{self, DeferHeld};
 use crate::events::SessionKey;
-use crate::watchdog::{event_is_addressed_to_in, reach_cut};
+use crate::watchdog::{
+    BOX_FREE as FREE, BOX_OCCUPIED as HELD, BOX_UNREADABLE as GAP, event_is_addressed_to_in,
+    reach_cut, reach_landing,
+};
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
-
-const HELD: &str = "box-occupied";
-const GAP: &str = "box-unreadable";
-const FREE: &str = "box-free";
 
 /// Only the delivery's own clause counts. The sender's words after it
 /// can name any refusal, including one for a different seat.
@@ -44,9 +44,13 @@ fn blockage<'a>(
     key: SessionKey<'_>,
     slot: &str,
     agent: &str,
+    interval_secs: u64,
 ) -> Option<Blockage<'a>> {
     let start = reach_cut(events, key, slot, agent).map_or(0, |cut| cut.pos + 1);
     let mut open: Option<Blockage<'_>> = None;
+    // The delivery can time out before the next cycle, even between
+    // the cycle's journal read and its first recorded sighting.
+    let mut prior = None;
     for row in &events[start..] {
         if let Some(reference) = told_of(row) {
             if let Some(active) = &mut open
@@ -60,18 +64,23 @@ fn blockage<'a>(
             continue;
         }
         match (row.actor.as_str(), row.action.as_str(), &mut open) {
-            (ACTOR, FREE, _) => open = None,
+            (ACTOR, FREE, _) => {
+                open = None;
+                prior = None;
+            }
             (ACTOR, HELD, None) if row.reference.is_some() => {
                 open = Some(Blockage {
                     first: row,
                     visible: true,
-                    refused: false,
+                    refused: prior.is_some_and(|at| row.ts.epoch().abs_diff(at) <= interval_secs),
                     told: false,
                 });
             }
             (ACTOR, HELD, Some(active)) => active.visible = true,
             (ACTOR, GAP, Some(active)) => active.visible = false,
             (_, _, Some(active)) if draft_refusal(row) => active.refused = true,
+            (_, _, None) if reach_landing(row) => prior = None,
+            (_, _, None) if draft_refusal(row) => prior = Some(row.ts.epoch()),
             _ => {}
         }
     }
@@ -79,6 +88,26 @@ fn blockage<'a>(
 }
 
 impl Cycle<'_> {
+    /// The history has no styles. The gate needs the visible, styled pane
+    /// for live prompts and hints, including Claude's queue placeholder.
+    fn box_occupancy(&self, sight: &Sight<'_>, dead: bool) -> Occupancy {
+        let model = sight.tool.input_model();
+        let Some(history) = sight.capture else {
+            return Occupancy::Unreadable;
+        };
+        if dead || !model.is_modelled() || crate::dialog::recognized(history, sight.bin) {
+            return Occupancy::Unreadable;
+        }
+        let Some(frame) = crate::transport::capture_screen(
+            self.server,
+            sight.pane,
+            crate::tmux::Styling::Escapes,
+        ) else {
+            return Occupancy::Unreadable;
+        };
+        deliver::box_occupancy(&frame, sight.tool)
+    }
+
     pub(super) fn box_alert(
         &self,
         sight: &Sight<'_>,
@@ -87,13 +116,16 @@ impl Cycle<'_> {
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         let journal = self.journal();
-        let draft = sight
-            .capture
-            .filter(|_| !dead)
-            .and_then(|screen| crate::harness_state::human_draft(screen, sight.tool));
+        let draft = self.box_occupancy(sight, dead);
         let seat = (sight.agent, sight.slot);
-        let Some(active) = blockage(sight.events, sight.key, sight.slot, sight.agent) else {
-            if draft == Some(true) {
+        let Some(active) = blockage(
+            sight.events,
+            sight.key,
+            sight.slot,
+            sight.agent,
+            self.knobs.interval_secs,
+        ) else {
+            if draft == Occupancy::Occupied {
                 let entropy = RandomState::new().hash_one(seat);
                 let id = tracked::request_id("box", Timestamp::now(), entropy);
                 journal.record_routed(HELD, seat, &id, "input box occupied", err)?;
@@ -104,15 +136,15 @@ impl Cycle<'_> {
             return Ok(());
         };
         match draft {
-            Some(false) => journal.record_routed(FREE, seat, id, "input box empty", err),
+            Occupancy::Idle => journal.record_routed(FREE, seat, id, "input box empty", err),
             _ if active.told => Ok(()),
-            None if active.visible => {
+            Occupancy::Unreadable if active.visible => {
                 journal.record_routed(GAP, seat, id, "input box unreadable", err)
             }
-            Some(true) if !active.visible => {
+            Occupancy::Occupied if !active.visible => {
                 journal.record_routed(HELD, seat, id, "input box occupied", err)
             }
-            Some(true) if active.refused && !typing => {
+            Occupancy::Occupied if active.refused && !typing => {
                 let message = active.notice(self.session, sight.agent);
                 journal.tell_once(id, &message, err)
             }
@@ -134,15 +166,42 @@ impl Blockage<'_> {
 mod tests {
     use super::*;
 
+    fn row(minute: i64, actor: &str, action: &str, summary: &str) -> Event {
+        let ts = Timestamp::from_epoch(minute * 60);
+        Event::parse_line(&format!(
+            r#"{{"ts":"{ts}","actor":"{actor}","action":"{action}","target":"lead","ref":"box-1","summary":"{summary}"}}"#
+        ))
+        .expect("box observation")
+    }
+
+    #[test]
+    fn boxalert_a_refusal_can_precede_the_first_sighting_by_one_interval() {
+        let refusal = row(
+            9,
+            "peer",
+            tracked::ABANDONED_ACTION,
+            "refused: target stayed busy (composer occupied); ask",
+        );
+        let first = row(10, ACTOR, HELD, "occupied");
+        let refused = |events: &[Event], interval| {
+            blockage(events, SessionKey::named("port"), "main", "lead", interval)
+                .expect("open blockage")
+                .refused
+        };
+        let pair = [refusal, first];
+        assert!(refused(&pair, 60));
+        assert!(!refused(&pair, 59));
+        for reset in [
+            row(9, ACTOR, FREE, "empty"),
+            row(9, "peer", "send", "landed"),
+            row(9, "peer", "spawn", "new seat"),
+        ] {
+            assert!(!refused(&[pair[0].clone(), reset, pair[1].clone()], 60));
+        }
+    }
+
     #[test]
     fn boxalert_since_is_the_first_sighting_even_after_a_gap() {
-        let row = |minute: i64, actor: &str, action: &str, summary: &str| {
-            let ts = Timestamp::from_epoch(minute * 60);
-            Event::parse_line(&format!(
-                r#"{{"ts":"{ts}","actor":"{actor}","action":"{action}","target":"lead","ref":"box-1","summary":"{summary}"}}"#
-            ))
-            .expect("box observation")
-        };
         let events = [
             row(10, ACTOR, HELD, "occupied"),
             row(
@@ -154,7 +213,7 @@ mod tests {
             row(13, ACTOR, GAP, "unreadable"),
             row(15, ACTOR, HELD, "occupied"),
         ];
-        let active = blockage(&events, SessionKey::named("port"), "main", "lead")
+        let active = blockage(&events, SessionKey::named("port"), "main", "lead", 60)
             .expect("the same blockage");
         assert!(active.visible && active.refused);
         let notice = active.notice("port", "lead");

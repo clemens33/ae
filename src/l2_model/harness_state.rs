@@ -844,28 +844,32 @@ pub fn observable(tool: ToolKind) -> bool {
 /// Whether the current modeled input box contains a human draft.
 #[must_use]
 pub fn has_human_draft(capture: &str, tool: ToolKind) -> bool {
-    human_draft(capture, tool) == Some(true)
-}
-
-/// The same positive draft proof, keeping an unreadable box distinct from
-/// one seen empty. A failure hint proves neither.
-pub(crate) fn human_draft(capture: &str, tool: ToolKind) -> Option<bool> {
-    match tool.input_model() {
+    let model = tool.input_model();
+    match model {
         InputModel::StyleDelimited => {
-            let frame = codex_frame(capture)?;
-            if !codex_footer(&frame.footer) || frame.above.as_deref().is_some_and(codex_modal) {
-                return None;
-            }
-            let input = frame.prompt.strip_prefix('›')?;
-            Some(!codex_placeholder(&frame.prompt) && !crate::deliver::region::is_furniture(input))
+            let Some(frame) = codex_frame(capture) else {
+                return false;
+            };
+            codex_footer(&frame.footer)
+                && !frame.above.as_deref().is_some_and(codex_modal)
+                && !codex_placeholder(&frame.prompt)
+                && frame
+                    .prompt
+                    .strip_prefix('›')
+                    .is_some_and(|input| !crate::deliver::region::is_furniture(input))
         }
         InputModel::BorderDelimited => {
             let lines = claude_lines(capture);
-            let index = lines.iter().rposition(|line| line.starts_with('❯'))?;
-            (claude_input_frame(&lines, index) && !claude_failure_hint_row(&lines[index]))
-                .then(|| lines[index] != "❯")
+            lines
+                .iter()
+                .rposition(|line| line.starts_with('❯'))
+                .is_some_and(|index| {
+                    claude_input_frame(&lines, index)
+                        && lines[index] != "❯"
+                        && !claude_failure_hint_row(&lines[index])
+                })
         }
-        InputModel::Unmodelled => None,
+        InputModel::Unmodelled => false,
     }
 }
 

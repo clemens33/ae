@@ -1035,7 +1035,7 @@ impl State {
             Settled::Rearm(WaitClass::Draft) if item.direct => Settled::Failed(format!(
                 "not delivered to {} — {}",
                 meta.seat,
-                waiting::DRAFT_HELP
+                tracked::DRAFT_HELP
             )),
             Settled::Rearm(class) if item.direct => Settled::Failed(format!(
                 "not delivered: {} stayed {}",

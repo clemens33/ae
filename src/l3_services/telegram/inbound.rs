@@ -553,6 +553,11 @@ struct Declined {
     draft_seat: Option<String>,
 }
 
+/// Only the delivery's typed refusal can identify a blocked input box.
+pub(super) fn draft_seat(wait: Option<crate::tracked::WaitClass>, seat: String) -> Option<String> {
+    (wait == Some(crate::tracked::WaitClass::Draft)).then_some(seat)
+}
+
 /// How many times the CURRENTLY owed update has been attempted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Attempts {
@@ -570,7 +575,7 @@ impl Attempts {
         if !self.draft_told
             && let Some(seat) = owing.why.as_ref().and_then(|why| why.draft_seat.as_ref())
         {
-            let help = crate::console::waiting::DRAFT_HELP;
+            let help = crate::tracked::DRAFT_HELP;
             chat.say(&format!(
                 "Message queued for {seat} in {} — {help}",
                 owing.target
@@ -1357,7 +1362,7 @@ fn give_up_notice(owing: &Owing, attempts: u32) -> String {
     };
     let refusal = owing.why.as_ref().map_or_else(String::new, |reason| {
         if let Some(seat) = &reason.draft_seat {
-            return format!("\n{seat} — {}", crate::console::waiting::DRAFT_HELP);
+            return format!("\n{seat} — {}", crate::tracked::DRAFT_HELP);
         }
         let said = reason.said.as_str();
         let said = if said.is_empty() {
@@ -1437,6 +1442,33 @@ mod tests {
     /// reason.
     const CHAT_ID: &str = CHAT;
     const SENDER: &str = "42";
+
+    #[test]
+    fn boxalert_an_open_dialog_keeps_the_phone_refusal_without_draft_advice() {
+        let held = crate::deliver::DeferHeld::HumanPrompt;
+        let owing = super::Owing {
+            target: "the chat of work".to_owned(),
+            text: "status".to_owned(),
+            refusal: Refusal::Transient,
+            why: Some(super::Declined {
+                said: held.describe(),
+                draft_seat: super::draft_seat(held.waitable(), "lead".to_owned()),
+            }),
+            session_id: "abc123".to_owned(),
+        };
+        let mut attempt = super::Attempts {
+            id: 1,
+            count: 1,
+            draft_told: false,
+            session_id: owing.session_id.clone(),
+        };
+        let phone = Recorder::default();
+        attempt.tell_draft(&owing, &phone);
+        assert!(phone.said.lock().unwrap().is_empty());
+        let notice = super::give_up_notice(&owing, 3);
+        assert!(notice.contains(&held.describe()), "{notice}");
+        assert!(!notice.contains("unsent text"), "{notice}");
+    }
 
     pub(super) fn temp(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(

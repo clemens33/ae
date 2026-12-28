@@ -2771,6 +2771,11 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// The actor every watchdog-originated event carries, and the action its nudge
 /// carries.
 pub const WATCHDOG_ACTOR: &str = "watchdog";
+
+/// Passive observations of a lead's input box. They do not advance activity.
+pub(crate) const BOX_OCCUPIED: &str = "box-occupied";
+pub(crate) const BOX_UNREADABLE: &str = "box-unreadable";
+pub(crate) const BOX_FREE: &str = "box-free";
 const NUDGE_ACTION: &str = "nudge";
 /// The final line of every fleet overview turn. The send helper reads it to
 /// know that a reseat continuation carries a joined overview, which waits for

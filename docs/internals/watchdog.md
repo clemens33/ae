@@ -930,11 +930,15 @@ runs no leg. The `alert-cleared` rule stays unchanged.
 
 ## Unsent text in a lead's input box
 
-When two consecutive cycles see unsent text in a lead, colead or orchestrator pane
-and that text blocked a delivery, the watchdog tells the owner once, with the time
-of the first sighting. Recent input delays the notice, and only a box seen empty
-arms a new one, even across a watchdog restart. ae alerts you and never presses
-Enter on the unsent text.
+After two consecutive sightings of unsent text in a lead, colead or orchestrator pane,
+the watchdog reports the first sighting time once recent typing stops and a local
+delivery has failed because of the text. A refusal up to one cycle before that
+first sighting counts after the last empty box, seat start, conversation change
+or successful delivery. A refusal from another session stays in the sender's journal.
+
+An unreadable box breaks the streak. An empty box, a new seat or a new conversation
+arms a new notice, even across a watchdog restart. ae never presses Enter for you.
+Teams can omit the seat from a refusal, so its message can lack the input box help.
 
 ## Seat unreachable: refused deliveries (F9)
 

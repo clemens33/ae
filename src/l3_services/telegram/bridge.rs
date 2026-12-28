@@ -193,8 +193,7 @@ impl Submit for SharedChat {
                 Submitted::Unconfirmed { id, seat }
             }
             Outcome::NotDelivered(_) => {
-                let draft =
-                    (carried.wait == Some(crate::tracked::WaitClass::Draft)).then_some(seat);
+                let draft = inbound::draft_seat(carried.wait, seat);
                 return (
                     Submitted::No(Refusal::Transient, one_line(&carried.wrote)),
                     draft,

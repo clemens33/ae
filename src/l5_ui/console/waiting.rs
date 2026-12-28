@@ -9,11 +9,7 @@ use std::time::{Duration, Instant};
 use super::submit::Outcome;
 use crate::deliver::Stage;
 use crate::store::{CONSOLE_DRAFT_CAP, Claim};
-use crate::tracked::{Bound, Failed, Fault, Refused, WaitClass};
-
-/// Owner guidance for a delivery held by a draft, shared with Telegram.
-pub(crate) const DRAFT_HELP: &str =
-    "its input box holds unsent text. Check the pane and send or clear that text.";
+use crate::tracked::{Bound, DRAFT_HELP, Failed, Fault, Refused, WaitClass};
 
 /// The most messages that wait at once, reservations and unsaved ones included.
 pub(crate) const MAX_ITEMS: usize = 50;

@@ -408,11 +408,20 @@ impl SessionRead {
     /// with a value, so an empty name matches no target at all.
     #[must_use]
     pub fn from_drain_in(drain: &Drain, session: SessionKey<'_>) -> Self {
+        use crate::watchdog::{BOX_FREE, BOX_OCCUPIED, BOX_UNREADABLE, WATCHDOG_ACTOR};
+
         Self {
             last_active: drain
                 .events
                 .iter()
                 .filter(|event| !crate::birth::is_family(&event.action))
+                .filter(|event| {
+                    event.actor != WATCHDOG_ACTOR
+                        || !matches!(
+                            event.action.as_str(),
+                            BOX_OCCUPIED | BOX_UNREADABLE | BOX_FREE
+                        )
+                })
                 .map(|event| event.ts)
                 .max(),
             pending: pending_requests(&drain.events, session),
@@ -1949,6 +1958,19 @@ mod tests {
     #[test]
     fn a_session_with_no_events_has_no_activity_clock() {
         assert_eq!(read(&[]).last_active, None);
+    }
+
+    #[test]
+    fn boxalert_observations_do_not_advance_the_activity_clock() {
+        let done = event(&at(600), "lead", "done", "");
+        for action in ["box-occupied", "box-unreadable", "box-free"] {
+            let observation = event(&at(60), "watchdog", action, "");
+            let session = read(&[done.clone(), observation]);
+            assert_eq!(
+                session.last_active,
+                Some(Timestamp::from_epoch(NOW.epoch() - 600))
+            );
+        }
     }
 
     #[test]

@@ -3617,6 +3617,10 @@ pub(crate) enum WaitClass {
     PaneFit,
 }
 
+/// What the owner can do about a delivery held by [`WaitClass::Draft`].
+pub(crate) const DRAFT_HELP: &str =
+    "its input box holds unsent text. Check the pane and send or clear that text.";
+
 impl WaitClass {
     /// The word a queued row shows for this wait.
     #[cfg_attr(
