@@ -238,13 +238,16 @@ fn spawn_watchdog(rig: &Rig, step: &[&str], env: &[(&str, &str)]) -> super::cli:
         .append(true)
         .open(rig.scratch.join("headroom-daemon-err"))
         .expect("scratch daemon log");
-    super::cli::ae()
+    let mut runner = super::cli::ae();
+    for &(name, value) in env {
+        runner.env(name, value);
+    }
+    runner
         .arg("_watchdog-run")
         .arg(&rig.dir)
         .args(["--interval", "1", "--stale-secs", "999999"])
         .args(["--tg-supervise-secs", "0", "--quota-every-secs", "1"])
         .args(step)
-        .envs(env.iter().copied())
         .env("HOME", rig.scratch.join("home"))
         .env("AE_HOME", &rig.scratch)
         .env("CONFIG_FILE", rig.scratch.join("config"))
