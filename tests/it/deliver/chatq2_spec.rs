@@ -258,6 +258,7 @@ fn an_unproved_oversized_notice_pauses_and_confirmed_retry_dedupes_a_late_ask() 
     // Keep an empty, readable composer even after a paste. The notice cannot
     // be positively identified there and must never acquire an Enter.
     fs::remove_file(writer.tool.scratch.join("control.show-overview-paste")).unwrap();
+    fs::write(writer.tool.scratch.join("control.frames-only"), []).unwrap();
     let pane = start(&writer, false);
     let large = format!("@lead oversized queue witness {}", "x".repeat(8193));
     send(&writer, &pane, &large);

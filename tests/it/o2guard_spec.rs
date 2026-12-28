@@ -374,13 +374,13 @@ fn view(rig: &super::deliver::Rig) -> std::mem::ManuallyDrop<World> {
     })
 }
 
-// G5 wait-internal (C1, A1, A2). `role` and `escape` are the CAUSAL cells: the target becomes
-// a role once the flush Enter is RECEIVED (before the paste), or once the message interrupt's
-// Escape is RECEIVED (500 ms settle, before the paste). `token` (launch_id change, plan r4:49):
-// the send-lock seen held, 150 ms more, no key yet (before `flush_staged_chip`'s Enter; timing,
-// not causal). Each refuses with no further key, no body, and exactly one caller audit.
-// Catches binding checked once at the lock, a missing recheck before the flush Enter, after
-// it, or before the paste that follows an Escape, and a recheck that refuses unaudited.
+// G5 wait-internal (C1, A1, A2). `escape` is the CAUSAL cell: the target becomes a role once the
+// message interrupt's Escape is RECEIVED (500 ms settle, before the paste). `token` (launch_id
+// change, plan r4:49) and `role` change it while a chip holds the delivery back: the send-lock
+// seen held, 150 ms more, no key yet (timing, not causal). Then the person clears the box, which
+// ends the wait. Each refuses with no further key, no body, and exactly one caller audit.
+// Catches binding checked once at the lock, a missing recheck before the paste, also the one that
+// follows an Escape, and a recheck that refuses unaudited.
 #[test]
 fn a_target_that_changes_inside_the_delivery_wait_gets_no_further_key() {
     let rig = super::deliver::Rig::new("o2chip", "muse", 0);
@@ -395,7 +395,7 @@ fn a_target_that_changes_inside_the_delivery_wait_gets_no_further_key() {
     let mut wrong = Vec::new();
     let tok = ("launch_id.main=tok-rig\n", "launch_id.main=tok-new\n");
     let role = ("seat.main=tui\n", "seat.main=tui\nmeta_agent=true\n");
-    for (label, (from, to), phrase, keys) in [("token", tok, "", 0), ("role", role, ROLE, 1)] {
+    for (label, (from, to), phrase) in [("token", tok, ""), ("role", role, ROLE)] {
         assert!(std::fs::write(&enters, "").is_ok());
         let tui = format!("perl {r}/faketui.pl {r}/received {r}/enters 400 muse 0 staged");
         let tui = format!("exec {tui} {r}/control");
@@ -409,21 +409,18 @@ fn a_target_that_changes_inside_the_delivery_wait_gets_no_further_key() {
         let before = audits(&caller.dir);
         let out = std::thread::scope(|scope| {
             let run = scope.spawn(|| chip.run(Some(&caller.pane), &argv, &[]));
-            let inside = if keys == 0 {
-                let held = || ae::store::lock(&lock, Duration::ZERO).is_err();
-                let seen = wait_for(10, held);
-                std::thread::sleep(Duration::from_millis(150));
-                seen && read(&enters).is_empty()
-            } else {
-                wait_for(10, || !read(&enters).is_empty()) && !read(&got).contains(label)
-            };
+            let held = || ae::store::lock(&lock, Duration::ZERO).is_err();
+            let seen = wait_for(10, held);
+            std::thread::sleep(Duration::from_millis(150));
+            let inside = seen && read(&enters).is_empty();
             wrong.extend((!inside).then(|| format!("{label}: setup: not inside the wait")));
             swap_meta(&rig.dir, from, to);
+            tmux(&chip, "send-keys -t", &[&rig.pane, "C-u"]);
             run.join().expect("run")
         });
         wrong.extend(refusal(label, &out, phrase));
         let (n, body) = (count(&read(&enters), "enter"), read(&got).contains(label));
-        wrong.extend((n != keys || body).then(|| format!("{label}: {n} Enters, body {body}")));
+        wrong.extend((n != 0 || body).then(|| format!("{label}: {n} Enters, body {body}")));
         let n = audits(&caller.dir) - before;
         wrong.extend((n != 1).then(|| format!("{label}: {n} caller audits, not 1")));
     }

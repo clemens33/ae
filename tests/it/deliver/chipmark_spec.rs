@@ -2,9 +2,9 @@
 //! with the next message.
 //!
 //! The watchdog pastes a turn, cannot prove it and leaves it in the box as a
-//! chip. No later delivery may press Enter on it or paste beside it. A chip an
-//! ordinary send left there by itself is drained as before. Where ae repeats a
-//! refused delivery by itself, the refusal says so instead of "Re-send.".
+//! chip. No later delivery may press Enter on it or paste beside it, and neither
+//! on a chip an ordinary send or a person left (`ownenter_spec`). Where ae repeats
+//! a refused delivery by itself, the refusal says so instead of "Re-send.".
 //!
 //! The hold is the pane option `@ae_refused_chip`: it stands from before the
 //! paste until the paste is proved, and ends when the box is seen empty, shows
@@ -365,10 +365,22 @@ fn k1_an_interrupt_stops_the_turn_and_pastes_nothing_beside_a_refused_chip() {
     }
 }
 
+/// A later send found a chip it does not hold: the pane gets no byte and the box stays as it is.
+fn assert_left_alone(rig: &Rig) {
+    let before = chip_untouched(rig);
+    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert_eq!(
+        chip_untouched(rig),
+        before,
+        "the pane was typed into: {stderr}"
+    );
+}
+
 /// K3: an ordinary send whose turn the harness refused leaves its own chip.
-/// The next send drains it, as it did before.
+/// The next send does not press Enter on it either.
 #[test]
-fn k3_a_chip_an_ordinary_send_left_is_still_drained_by_the_next_send() {
+fn k3_a_chip_an_ordinary_send_left_gets_nothing_from_the_next_send() {
     for (tag, tool) in [("cmownmu", "muse"), ("cmowncx", "codex")] {
         let rig = chip_seat(tag, tool);
         chip_control(&rig, "stuck");
@@ -382,18 +394,10 @@ fn k3_a_chip_an_ordinary_send_left_is_still_drained_by_the_next_send() {
         );
         assert_eq!(chip_read(&rig, "received"), "", "{stderr}");
         assert_eq!(chip_hold(&rig), "", "an ordinary send holds nothing");
-        let pressed = rig.enter_count();
 
         chip_uncontrol(&rig, "stuck");
-        let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
-        assert_eq!(code, Some(0), "{stderr}");
-        let _ = chip_wire(&rig);
-        let received = chip_read(&rig, "received");
-        assert!(
-            received.contains(REFUSED) && received.ends_with("after the chip"),
-            "the earlier turn, then this one: {received}"
-        );
-        assert_eq!(rig.enter_count(), pressed + 2, "one drains, one sends");
+        assert_left_alone(&rig);
+        assert_eq!(chip_read(&rig, "received"), "", "no text went out");
     }
 }
 
@@ -506,21 +510,6 @@ fn k2_the_hold_ends_when_the_box_is_seen_empty() {
     assert_eq!(chip_hold(&rig), "", "the hold has ended");
 }
 
-/// The typed `chip` went out once, and then the new message once.
-fn assert_drained_then_sent(rig: &Rig, chip: &str) {
-    let _ = chip_wire(rig);
-    let received = chip_read(rig, "received");
-    assert!(
-        received.starts_with(chip)
-            && received.ends_with("after the chip")
-            && !received.contains(REFUSED),
-        "{received}"
-    );
-    assert_eq!(received.matches(chip).count(), 1, "{received}");
-    assert_eq!(received.matches("after the chip").count(), 1, "{received}");
-    assert_eq!(rig.enter_count(), 2, "one drains, one sends: {received}");
-}
-
 /// The chip in the box as the harness draws it.
 fn chip_drawn(rig: &Rig) -> String {
     let screen = chip_screen(rig);
@@ -539,9 +528,7 @@ fn k2_the_hold_ends_with_a_chip_of_another_count() {
     chip_clear_box(&rig);
     let other = "[Pasted Content 999 chars]";
     chip_types(&rig, &["-l", other], |screen| screen.contains(other));
-    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
-    assert_eq!(code, Some(0), "{stderr}");
-    assert_drained_then_sent(&rig, other);
+    assert_left_alone(&rig);
     assert_eq!(chip_hold(&rig), "", "the hold has ended");
 }
 
@@ -612,9 +599,7 @@ fn k2_the_hold_ends_when_the_tool_starts_anew() {
     chip_record_start(&rig, "tok-new");
     chip_types(&rig, &["-l", &same], |screen| screen.contains(&same));
 
-    let (code, stderr) = rig.run(ae::cli::SEND, &["tui", "after the chip"], &[DEFER]);
-    assert_eq!(code, Some(0), "{stderr}");
-    assert_drained_then_sent(&rig, &same);
+    assert_left_alone(&rig);
     assert_eq!(chip_hold(&rig), "", "the hold has ended");
 }
 

@@ -10,6 +10,10 @@
 //! sender's `PATH` makes the timing causal: it returns from `paste-buffer`, or
 //! from `send-keys Enter`, only when the pane shows the next frame. The same
 //! shim records every screen read and can stop answering them.
+//!
+//! ae reads the box of Claude and Codex and must see its own paste there, so a
+//! stop before the first Enter is a status of its own (`ownenter_spec`). agy has
+//! no box model and keeps the unconfirmed end, as an interrupt and a launch do.
 
 #![allow(
     clippy::disallowed_methods,
@@ -26,6 +30,7 @@ use ae::inventory::ServerId;
 use ae::meta::Selector;
 use ae::tool::Composed;
 
+use super::ownenter_spec::{HELD, request_id};
 use super::{HUMAN_REQUEST, Rig, WITNESS_WAIT, await_evidence};
 
 const CLAUDE_CLEAR: &str = include_str!("../../fixtures/harness-state/claude-idle-167x40.txt");
@@ -205,27 +210,36 @@ pub(super) fn on_enter(rig: &Rig, frame: &str, mark: &str) -> Vec<(String, Strin
     shim(rig, &[("EP_AWAIT_ON", "enter"), ("EP_AWAIT", mark)])
 }
 
-/// `seat`'s clear frame with a draft standing in its box.
+/// `seat`'s clear frame with ae's own paste still standing in its box. The words
+/// `still here` above the box tell this frame from the one before the Enter.
 fn staged_frame(seat: Seat) -> String {
+    let paste = format!("⟦ae:msg from tui⟧\n  {BODY}");
     let staged = if seat.tool == "claude" {
-        seat.clear.replace("❯\u{a0}", "❯\u{a0}still here")
+        seat.clear.replace("❯\u{a0}", &format!("❯\u{a0}{paste}"))
     } else {
-        seat.clear.replace(CODEX_PLACEHOLDER, "still here")
+        seat.clear.replace(CODEX_PLACEHOLDER, &paste)
     };
     assert_ne!(
         staged, seat.clear,
-        "setup: the draft is drawn: {}",
+        "setup: the paste is drawn: {}",
+        seat.tool
+    );
+    let unmarked = staged;
+    let staged = unmarked.replacen("\n\n", "\nstill here\n", 1);
+    assert_ne!(
+        staged, unmarked,
+        "setup: a blank row above the box: {}",
         seat.tool
     );
     assert!(
         ae::watchdog::human_prompt_class(&plain(&staged), seat.tool).is_none(),
-        "setup: a draft is no question: {}",
+        "setup: the own paste is no question: {}",
         seat.tool
     );
     staged
 }
 
-/// The draft still stands after the first Enter, so ae presses again; the
+/// ae's paste still stands after the first Enter, so ae presses again; the
 /// question is drawn when the second Enter lands.
 fn on_second_enter(rig: &Rig, seat: Seat) -> Vec<(String, String)> {
     rig.arm_frame("onenter", &staged_frame(seat));
@@ -305,7 +319,8 @@ fn preserved(stderr: &str) -> String {
 }
 
 /// Ways to say that the pasted text was not submitted.
-const UNSUBMITTED: [&str; 7] = [
+const UNSUBMITTED: [&str; 8] = [
+    "ae pressed no enter",
     "no enter was sent",
     "no enter sent",
     "enter was not sent",
@@ -320,7 +335,16 @@ const UNSUBMITTED: [&str; 7] = [
 /// slice owns are left to it.
 fn told_to_look(stderr: &str) {
     let lower = stderr.to_lowercase();
-    assert!(lower.contains("look at the pane first"), "advice: {stderr}");
+    assert!(
+        [
+            "look at the pane first",
+            "check the pane before retrying",
+            "check before resending",
+        ]
+        .iter()
+        .any(|advice| lower.contains(advice)),
+        "advice: {stderr}"
+    );
     let advice_owned = |line: &str| {
         (line.contains("interrupt message to") && line.contains("submit not verified"))
             || (line.contains("submit unconfirmed to pane")
@@ -334,7 +358,8 @@ fn told_to_look(stderr: &str) {
                 assert!(
                     after.starts_with(" only")
                         || before.ends_with("not ")
-                        || before.ends_with("never "),
+                        || before.ends_with("never ")
+                        || before.ends_with("check before "),
                     "no unconditional second send: {stderr}"
                 );
             }
@@ -375,6 +400,40 @@ fn recorded_unconfirmed(rig: &Rig, action: &str) {
     assert_not_refused(rig);
 }
 
+/// The end of a delivery that was stopped before its first Enter, at a client
+/// whose box ae reads: no success, the frozen words, and neither a journal row
+/// that reads as possibly landed nor a refusal before the input.
+fn held_as_its_own_status(rig: &Rig, (code, stdout, stderr): (Option<i32>, &str, &str)) {
+    assert!(
+        code.is_some_and(|code| code != 0),
+        "no success: {code:?} {stderr}"
+    );
+    assert_eq!(stderr.matches(HELD).count(), 1, "{stderr}");
+    for outcome in ["outcome: sent", "outcome: uncertain"] {
+        assert!(!stdout.contains(outcome), "{stdout} {stderr}");
+    }
+    told_not_submitted(stderr);
+    assert!(!rig.events().contains("[unconfirmed] "), "{}", rig.events());
+    assert_not_refused(rig);
+}
+
+/// The end of a send that was stopped before its first Enter.
+fn stopped_before_the_first_enter(rig: &Rig, seat: Seat, said: &(Option<i32>, String, String)) {
+    let (code, stdout, stderr) = said;
+    if seat.tool != AGY.tool {
+        held_as_its_own_status(rig, (*code, stdout, stderr));
+        return;
+    }
+    assert_eq!(*code, Some(0), "an unconfirmed send: {stderr}");
+    assert_eq!(
+        *stdout,
+        format!("send to tui (pane {}): outcome: uncertain\n", rig.pane),
+        "{stderr}"
+    );
+    told_not_submitted(stderr);
+    recorded_unconfirmed(rig, "send");
+}
+
 fn assert_not_refused(rig: &Rig) {
     let events = rig.events();
     assert!(
@@ -389,23 +448,17 @@ fn assert_not_refused(rig: &Rig) {
 fn held_before_the_first_enter(tag: &str, seat: Seat) {
     let rig = rig_on(tag, seat);
     let envs = on_paste(&rig, seat.question, seat.mark);
-    let (code, stdout, stderr) = send(&rig, &envs);
+    let said = send(&rig, &envs);
 
     assert_eq!(
         keys_after_one_paste(&rig, b""),
         "",
-        "no Enter into the question: {stderr}"
+        "no Enter into the question: {}",
+        said.2
     );
     assert_eq!(rig.transitions(), "onpaste\n", "setup: the question drew");
     let _ = trace(&rig);
-    assert_eq!(code, Some(0), "an unconfirmed send: {stderr}");
-    assert_eq!(
-        stdout,
-        format!("send to tui (pane {}): outcome: uncertain\n", rig.pane),
-        "{stderr}"
-    );
-    told_not_submitted(&stderr);
-    recorded_unconfirmed(&rig, "send");
+    stopped_before_the_first_enter(&rig, seat, &said);
 }
 
 #[test]
@@ -501,26 +554,20 @@ fn a_codex_folder_trust_drawn_after_the_second_enter_gets_no_third_enter() {
 fn held_on_an_unreadable_screen(tag: &str, seat: Seat) {
     let rig = rig_on(tag, seat);
     let envs = blind_on(&rig, "paste");
-    let (code, stdout, stderr) = send(&rig, &envs);
+    let said = send(&rig, &envs);
 
     assert_eq!(
         keys_after_one_paste(&rig, b""),
         "",
-        "no Enter on a screen ae cannot read: {stderr}"
+        "no Enter on a screen ae cannot read: {}",
+        said.2
     );
     assert!(
         trace(&rig).contains("blind"),
         "ae must try to read the screen before the Enter: {}",
         trace(&rig)
     );
-    assert_eq!(code, Some(0), "an unconfirmed send: {stderr}");
-    assert_eq!(
-        stdout,
-        format!("send to tui (pane {}): outcome: uncertain\n", rig.pane),
-        "{stderr}"
-    );
-    told_not_submitted(&stderr);
-    recorded_unconfirmed(&rig, "send");
+    stopped_before_the_first_enter(&rig, seat, &said);
 }
 
 #[test]
@@ -589,18 +636,17 @@ fn an_ask_and_a_review_held_at_the_enter_stay_pending() {
             "{action}: no Enter: {stderr}"
         );
         let _ = trace(&rig);
-        assert_eq!(code, Some(0), "{action}: {stderr}");
-        let id = stdout.trim();
-        let request = ae::reply::find(&rig.dir, id)
+        let id = request_id(&stdout, &stderr);
+        let request = ae::reply::find(&rig.dir, &id)
             .unwrap_or_else(|| panic!("{action}: no request {id:?}: {stderr}"));
         assert_eq!(request.status, ae::requests::Status::Pending, "{action}");
-        told_not_submitted(&stderr);
-        recorded_unconfirmed(&rig, action);
+        held_as_its_own_status(&rig, (code, &stdout, &stderr));
     }
 }
 
+/// Nothing was submitted, so the request stays open for the reply that follows.
 #[test]
-fn a_reply_held_at_the_enter_is_recorded_as_an_unconfirmed_reply() {
+fn a_reply_held_at_the_enter_leaves_its_request_open() {
     let rig = rig_on("ep-reply", CLAUDE);
     rig.seed_human_request();
     let envs = on_paste(&rig, CLAUDE.question, CLAUDE.mark);
@@ -608,16 +654,8 @@ fn a_reply_held_at_the_enter_is_recorded_as_an_unconfirmed_reply() {
 
     assert_eq!(keys_after_one_paste(&rig, b""), "", "no Enter: {stderr}");
     let _ = trace(&rig);
-    assert_eq!(code, Some(0), "{stderr}");
+    held_as_its_own_status(&rig, (code, &stdout, &stderr));
     assert_eq!(
-        stdout,
-        format!("reply to tui (pane {}): outcome: uncertain\n", rig.pane),
-        "{stderr}"
-    );
-    told_not_submitted(&stderr);
-    // As today for an unconfirmed reply: the request is closed, so that no
-    // literal retry is invited.
-    assert_ne!(
         ae::reply::find(&rig.dir, HUMAN_REQUEST)
             .expect("the request")
             .status,
@@ -625,7 +663,6 @@ fn a_reply_held_at_the_enter_is_recorded_as_an_unconfirmed_reply() {
         "{}",
         rig.events()
     );
-    recorded_unconfirmed(&rig, "reply");
 }
 
 #[test]
@@ -728,12 +765,22 @@ fn held_in_process(test: &str, tag: &str, shape: Shape) {
 
     assert_eq!(keys_after_one_paste(&rig, b""), "", "no Enter: {stderr}");
     let _ = trace(&rig);
-    // The variant the callers key on: a spawn brief's retry gives up on it and
-    // a notice is counted as possibly landed, so neither pastes it again.
-    assert!(
-        result.starts_with("Some(Err(Unconfirmed {") && result.contains("notice: false"),
-        "pasted and unconfirmed, not a refusal: {result} {stderr}"
-    );
+    // The variant the callers key on, so that none of them pastes it again. A
+    // launch keeps the unconfirmed one: a spawn brief's retry gives up on it.
+    if shape == Shape::Launch {
+        assert!(
+            result.starts_with("Some(Err(Unconfirmed {") && result.contains("notice: false"),
+            "pasted and unconfirmed, not a refusal: {result} {stderr}"
+        );
+    } else {
+        assert!(
+            result.starts_with("Some(Err(")
+                && !result.contains("Unconfirmed")
+                && !result.contains("Abandoned"),
+            "pasted and not submitted, a status of its own: {result} {stderr}"
+        );
+        assert_eq!(stderr.matches(HELD).count(), 1, "{stderr}");
+    }
     told_not_submitted(&stderr);
 }
 
@@ -747,9 +794,9 @@ fn a_launch_brief_held_at_the_enter_is_unconfirmed() {
 }
 
 #[test]
-fn a_context_notice_held_at_the_enter_is_unconfirmed() {
+fn a_context_notice_held_at_the_enter_has_a_status_of_its_own() {
     held_in_process(
-        "deliver::enterprompt_spec::a_context_notice_held_at_the_enter_is_unconfirmed",
+        "deliver::enterprompt_spec::a_context_notice_held_at_the_enter_has_a_status_of_its_own",
         "ep-ctx",
         Shape::Context,
     );
@@ -779,8 +826,8 @@ fn a_held_enter_is_never_offered_for_an_automatic_retry() {
     }
 }
 
-/// The held text stands in the box, folded into a chip. A later delivery drains
-/// a chip an ordinary send left there with an Enter; it must not drain this one.
+/// The held text stands in the box, folded into a chip. No later delivery presses
+/// Enter on it.
 #[test]
 fn a_held_paste_gets_no_enter_from_a_later_delivery() {
     // Muse has detector rows, and this fake folds a long paste into a chip.
@@ -884,7 +931,7 @@ fn a_held_pane_still_asking_names_the_question_and_never_says_press_enter() {
     );
 }
 
-// ---- one read per Enter -------------------------------------------------------
+// ---- the reads ahead of an Enter ----------------------------------------------
 
 /// The screen reads ahead of each Enter, counted from the paste or from the
 /// Enter before.
@@ -902,8 +949,11 @@ fn reads_before_each_enter(rig: &Rig) -> Vec<usize> {
     counts
 }
 
+/// One frame can show both that no question stands there and that the box holds
+/// ae's paste. A second one is allowed where ae reads the box, and no Enter goes
+/// out unseen.
 #[test]
-fn each_enter_costs_exactly_one_screen_read_for_a_tool_with_rows() {
+fn every_enter_follows_one_or_two_screen_reads_for_a_tool_with_rows() {
     let (claude_staged, codex_staged) = (staged_frame(CLAUDE), staged_frame(CODEX_FOLDER));
     let mut seen = Vec::new();
     // A staged box after Enter is retried twice; agy and opencode have no
@@ -930,15 +980,14 @@ fn each_enter_costs_exactly_one_screen_read_for_a_tool_with_rows() {
         let _ = rig.wire();
         seen.push((tool, reads_before_each_enter(&rig)));
     }
-    assert_eq!(
-        seen,
-        [
-            ("claude", vec![1, 1, 1]),
-            ("codex", vec![1, 1, 1]),
-            ("agy", vec![1]),
-            ("opencode", vec![0]),
-        ]
-    );
+    for (tool, reads) in &seen[..2] {
+        assert_eq!(reads.len(), 3, "{tool}: {reads:?}");
+        assert!(
+            reads.iter().all(|count| (1..=2).contains(count)),
+            "{tool}: {reads:?}"
+        );
+    }
+    assert_eq!(seen[2..], [("agy", vec![1]), ("opencode", vec![0])]);
 }
 
 // ---- a quoted question is no question -----------------------------------------
@@ -980,15 +1029,13 @@ fn a_question_quoted_in_the_history_still_gets_its_enter() {
     }
 }
 
-/// Control: one quoted question line inside the box does not stop the Enter.
+/// Control: one question line that ae's own paste quotes does not stop the Enter.
 #[test]
 fn a_question_line_quoted_in_the_box_still_gets_its_enter() {
-    let claude = CLAUDE_CLEAR.replace(
-        "❯\u{a0}",
-        "❯\u{a0}Quick safety check: Is this a project you created or one you trust?",
-    );
+    const QUOTE: &str = "Quick safety check: Is this a project you created or one you trust?";
+    let claude = CLAUDE_CLEAR.replace("❯\u{a0}", &format!("❯\u{a0}⟦ae:msg from tui⟧\n  {QUOTE}"));
     let agy = AGY_CLEAR.replace("\n>\n", "\n> Do you trust the contents of this project?\n");
-    for (seat, quoted) in [(CLAUDE, claude), (AGY, agy)] {
+    for (seat, body, quoted) in [(CLAUDE, QUOTE, claude), (AGY, BODY, agy)] {
         assert_ne!(quoted, seat.clear, "setup: the quote is in the box");
         assert!(
             ae::watchdog::human_prompt_class(&quoted, seat.tool).is_none(),
@@ -998,7 +1045,7 @@ fn a_question_line_quoted_in_the_box_still_gets_its_enter() {
         let rig = rig_on(&format!("ep-boxed-{}", seat.tool), seat);
         rig.arm_frame("onenter", seat.clear);
         let envs = on_paste(&rig, &quoted, seat.mark);
-        let (code, _, stderr) = send(&rig, &envs);
+        let (code, _, stderr) = run(&rig, ae::cli::SEND, &["tui", body], &envs);
 
         assert_eq!(
             keys_after_one_paste(&rig, b""),

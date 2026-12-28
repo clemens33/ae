@@ -39,6 +39,7 @@ mod d54_voice;
 mod enterprompt_spec;
 mod enterrest_spec;
 mod groktrust_spec;
+mod ownenter_spec;
 mod resubmit_classes;
 #[allow(
     clippy::expect_used,
@@ -1420,168 +1421,18 @@ fn a_send_defers_while_the_input_box_holds_a_draft_and_abandons_loudly() {
     assert!(screen.contains("half a question"), "{screen}");
 }
 
-/// A composer holding ONLY an ae-staged paste chip is not a human draft: the
-/// send submits that chip once — never pasting a second message over it — and
-/// then delivers normally.
+/// A lone paste chip in the box is nobody's to submit but the person's, whoever left it there: the
+/// send presses nothing, pastes nothing over it, and abandons as for any occupied box.
 #[test]
-fn a_send_flushes_an_ae_staged_chip_once_and_then_delivers_over_it() {
-    let rig = Rig::with_mode("staged-flush", "muse", 0, "staged");
+fn a_lone_chip_gets_no_enter_and_the_send_abandons_loudly() {
+    let rig = Rig::with_mode("staged-stuck", "muse", 0, "staged-stuck");
     assert!(
         deliver::input_busy(&rig.server(), &rig.pane, InputModel::BorderDelimited),
         "the staged chip reads OCCUPIED, as it did in the field"
     );
-    // The defer bounds the chip's settle wait and the clear after its Enter; a
-    // send that finds the box clear returns at once, so a generous budget costs
-    // nothing here and only a starved machine ever spends it.
     let (code, stderr) = rig.run(
         ae::cli::SEND,
-        &["tui", "after the chip"],
-        &[("AE_SEND_DEFER_SEC", "30")],
-    );
-    assert_eq!((code, stderr.as_str()), (Some(0), ""), "{stderr}");
-    assert_eq!(
-        rig.submitted(),
-        "⟦ae:msg from tui⟧\nafter the chip",
-        "the new message alone crossed the pane"
-    );
-    assert_eq!(
-        rig.enter_count(),
-        2,
-        "one Enter drains the stalled chip, one submits the send — never a third"
-    );
-}
-
-/// The last chip proof was true when captured. The agent leaves before the
-/// quiet gate can submit the chip. This send has not pasted its own body.
-#[test]
-#[allow(
-    clippy::expect_used,
-    clippy::too_many_lines,
-    reason = "the staged-chip test keeps its private shim beside the assertions that use it"
-)]
-fn spawnwin_the_quiet_gate_withholds_chip_enter_after_the_agent_exits() {
-    use std::os::unix::fs::PermissionsExt;
-
-    const SHIM: &str = r#"#!/usr/bin/perl
-use strict;
-use warnings;
-use Time::HiRes qw(time sleep);
-
-my ($tmux, $sock, $pane, $trace) = @ENV{qw(CHIP_TMUX CHIP_SOCKET CHIP_PANE CHIP_TRACE)};
-my @words = @ARGV;
-my @encoding;
-push @encoding, shift @words if @words && $words[0] eq '-u';
-sub capture {
-    open my $fh, '-|', $tmux, @encoding, '-S', $sock, @_ or die "tmux: $!";
-    local $/;
-    my $out = <$fh> // '';
-    close $fh or die "tmux @_ failed: $?";
-    return $out;
-}
-sub note {
-    open my $fh, '>>', $trace or die "trace: $!";
-    print {$fh} "$_[0]\n";
-    close $fh or die "trace: $!";
-}
-sub trace_has {
-    open my $fh, '<', $trace or return 0;
-    return scalar grep { $_ eq "$_[0]\n" } <$fh>;
-}
-if (@words >= 3 && $words[0] eq '-S' && $words[1] eq $sock) {
-    my @args = @words[2 .. $#words];
-    my ($cmd) = @args;
-    my $target = grep { $args[$_] eq '-t' && $args[$_ + 1] eq $pane } 1 .. $#args - 1;
-    if ($target && $cmd eq 'capture-pane' && !trace_has('shell')) {
-        my $screen = capture(@args);
-        if (index($screen, '[Pasted Content 42 chars]') != -1) {
-            if (!grep { $_ eq '-e' } @args) {
-                note('settle capture');
-            } elsif (trace_has('settle capture')) {
-                if (trace_has('staged verdict')) {
-                    note('chip proof');
-                    my $command = capture('display-message', '-p', '-t', $pane, '#{pane_current_command}');
-                    die "fixture was already a shell" unless $command =~ /perl/;
-                    capture('respawn-pane', '-k', '-t', $pane, '/bin/sh');
-                    my $deadline = time() + 8;
-                    until (capture('display-message', '-p', '-t', $pane, '#{pane_current_command}')
-                           =~ /(?:^|\/)-?(?:bash|zsh|fish|sh|dash)\s*\z/) {
-                        die "fixture did not witness the shell" if time() > $deadline;
-                        sleep(0.025);
-                    }
-                    note('shell');
-                } else {
-                    note('staged verdict');
-                }
-            }
-        }
-        print $screen;
-        exit 0;
-    }
-    if ($target && ($cmd eq 'paste-buffer' || ($cmd eq 'send-keys' && $args[-1] eq 'Enter'))) {
-        note($cmd eq 'paste-buffer' ? 'paste attempt' : 'enter attempt');
-        exit 1;
-    }
-}
-exec {$tmux} $tmux, @ARGV;
-"#;
-
-    let rig = Rig::with_mode("swflushchip", "muse", 0, "staged");
-    let inherited = std::env::var_os("PATH").expect("fixture PATH");
-    let tmux = std::env::split_paths(&inherited)
-        .map(|directory| directory.join("tmux"))
-        .find(|candidate| candidate.is_file())
-        .expect("real tmux");
-    let bin = rig.scratch.join("chip-shim");
-    std::fs::create_dir(&bin).expect("shim directory");
-    let shim = bin.join("tmux");
-    std::fs::write(&shim, SHIM).expect("tmux fault shim");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755))
-        .expect("executable shim");
-    crate::warm::script(&shim);
-    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&inherited)))
-        .expect("shim PATH");
-    let trace_file = rig.scratch.join("chip-trace");
-    let (code, stderr) = rig.run(
-        ae::cli::SEND,
-        &["tui", "Please check the delivery receipt."],
-        &[
-            ("PATH", path.to_str().expect("PATH")),
-            ("AE_SEND_DEFER_SEC", "5"),
-            ("CHIP_TMUX", tmux.to_str().expect("tmux path")),
-            ("CHIP_SOCKET", rig.sock.to_str().expect("private socket")),
-            ("CHIP_PANE", &rig.pane),
-            ("CHIP_TRACE", trace_file.to_str().expect("trace path")),
-        ],
-    );
-    let trace = std::fs::read_to_string(trace_file).unwrap_or_default();
-    let diagnostic = format!("trace: {trace:?}\nstderr: {stderr}");
-    assert!(
-        trace.contains("staged verdict\nchip proof\nshell\n"),
-        "{diagnostic}"
-    );
-    assert!(
-        trace.matches("settle capture\n").count() >= 2,
-        "{diagnostic}"
-    );
-    assert!(!trace.contains("attempt"), "{diagnostic}");
-    assert_eq!(code, Some(1), "{diagnostic}");
-    let detail = stderr.to_ascii_lowercase();
-    assert!(
-        detail.contains("nothing pasted") || detail.contains("nothing was pasted"),
-        "{diagnostic}"
-    );
-    assert_eq!(rig.enter_count(), 0, "{diagnostic}");
-}
-
-/// A chip the harness never drains is submitted exactly ONCE, and the send then
-/// abandons loudly: the retry is bounded, not a loop, and nothing is pasted
-/// over the chip.
-#[test]
-fn a_chip_the_harness_never_drains_is_submitted_once_and_abandons_loudly() {
-    let rig = Rig::with_mode("staged-stuck", "muse", 0, "staged-stuck");
-    let (code, stderr) = rig.run(
-        ae::cli::SEND,
-        &["tui", "over a refused chip"],
+        &["tui", "over a chip"],
         &[("AE_SEND_DEFER_SEC", "1")],
     );
     assert_eq!(code, Some(1), "{stderr}");
@@ -1591,8 +1442,8 @@ fn a_chip_the_harness_never_drains_is_submitted_once_and_abandons_loudly() {
     );
     assert_eq!(
         rig.enter_count(),
-        1,
-        "exactly one flush Enter; a second would be the unbounded retry"
+        0,
+        "ae pressed Enter on the chip: {stderr}"
     );
     assert!(
         rig.submitted().is_empty(),

@@ -1,0 +1,2 @@
+⟦ae:msg from tui⟧
+please review the delivery path and report every row that the composer detector counts as content, including the footer rows below the box and the wrapped rows of a long paste, before you change anything in the parser/its fixtures or re-record a frame, so that the cause is shown on a recorded frame first

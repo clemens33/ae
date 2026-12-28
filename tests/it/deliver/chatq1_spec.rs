@@ -48,7 +48,7 @@ fn attempt(rig: &Rig, queued: bool, defer: Duration) -> (Result<Delivered, Failu
 }
 
 #[test]
-fn a_chip_that_reaches_the_composer_before_paste_never_gets_a_queued_enter() {
+fn a_chip_that_reaches_the_composer_before_paste_never_gets_an_enter() {
     for (tag, queued) in [("cq-pre-queued", true), ("cq-pre-direct", false)] {
         let rig = Rig::with_frame(tag, "claude", IDLE);
         std::fs::write(rig.scratch.join("control"), frame(CHIP)).unwrap();
@@ -56,62 +56,47 @@ fn a_chip_that_reaches_the_composer_before_paste_never_gets_a_queued_enter() {
         rig.arm_frame("onenter", IDLE);
         let (result, err) = attempt(&rig, queued, Duration::from_secs(2));
         let wire = rig.wire();
-        if queued {
-            assert_eq!(
-                result.err(),
-                Some(Failure::Abandoned {
-                    held: DeferHeld::ComposerOccupied
-                }),
-                "{err}"
-            );
-            assert!(wire.is_empty(), "the draft received bytes {wire:?}");
-        } else {
-            assert!(
-                result.is_ok(),
-                "direct chip flush control: {result:?} {err}"
-            );
-            assert_eq!(rig.enter_count(), 2, "one flush and one submit");
-        }
+        assert_eq!(
+            result.err(),
+            Some(Failure::Abandoned {
+                held: DeferHeld::ComposerOccupied
+            }),
+            "{tag}: {err}"
+        );
+        assert!(wire.is_empty(), "{tag}: the draft received bytes {wire:?}");
     }
 }
 
 #[test]
 fn a_staged_composer_gets_one_queued_enter_even_after_repeated_reads() {
-    let mut direct_enters = Vec::new();
-    for (label, staged) in [("text", frame(BODY)), ("chip", frame(CHIP))] {
-        for (policy, queued) in [("queued", true), ("direct", false)] {
-            let rig = Rig::with_frame(&format!("cq-{label}-{policy}"), "claude", IDLE);
-            rig.arm_frame("onpaste", &staged);
-            rig.arm_frame("onenter", &staged);
-            let (result, err) = attempt(&rig, queued, Duration::from_secs(2));
-            let wire = rig.wire();
+    let staged = frame(&format!("⟦ae:msg from tui⟧\n  {BODY}"));
+    for (policy, queued) in [("queued", true), ("direct", false)] {
+        let rig = Rig::with_frame(&format!("cq-text-{policy}"), "claude", IDLE);
+        rig.arm_frame("onpaste", &staged);
+        rig.arm_frame("onenter", &staged);
+        let (result, err) = attempt(&rig, queued, Duration::from_secs(2));
+        let wire = rig.wire();
+        assert!(
+            wire.windows(BODY.len())
+                .any(|bytes| bytes == BODY.as_bytes())
+        );
+        assert!(
+            rig.transitions().contains("onenter"),
+            "first Enter reached the pane"
+        );
+        if queued {
             assert!(
-                wire.windows(BODY.len())
-                    .any(|bytes| bytes == BODY.as_bytes())
+                matches!(result, Err(Failure::Unconfirmed { notice: false, .. })),
+                "{result:?} {err}"
             );
+            assert_eq!(rig.enter_count(), 1, "{err}");
+        } else {
             assert!(
-                rig.transitions().contains("onenter"),
-                "first Enter reached the pane"
+                rig.enter_count() > 1,
+                "direct verification retries while ae's own paste stands: {err}"
             );
-            if queued {
-                assert!(
-                    matches!(result, Err(Failure::Unconfirmed { notice: false, .. })),
-                    "{result:?} {err}"
-                );
-                assert_eq!(rig.enter_count(), 1, "{label}");
-            } else {
-                direct_enters.push(rig.enter_count());
-            }
         }
     }
-    assert!(
-        direct_enters[0] > 1,
-        "direct verification retries an ordinary staged draft"
-    );
-    assert!(
-        direct_enters[1] > direct_enters[0],
-        "direct submit performs a separate chip flush"
-    );
 }
 
 #[test]

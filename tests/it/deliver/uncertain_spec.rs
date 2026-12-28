@@ -207,7 +207,7 @@ fn a_capture_lost_after_enter_keeps_the_only_ask_id() {
 }
 
 #[test]
-fn a_prompt_or_dictation_after_paste_says_to_check_without_another_send() {
+fn a_prompt_or_dictation_after_paste_is_held_and_never_says_it_may_have_landed() {
     let warmup = IDLE.replace(" · ← for agents", " · keep holding…");
     for (tag, frame, mark, reason) in [
         ("prompt", HUMAN_CLAUDE, "Quick safety check:", "human"),
@@ -217,15 +217,18 @@ fn a_prompt_or_dictation_after_paste_says_to_check_without_another_send() {
         let envs = super::enterprompt_spec::on_paste(&rig, frame, mark);
         let (code, stdout, stderr) =
             super::enterprompt_spec::run(&rig, SEND, &["tui", "hold this"], &envs);
-        assert_eq!(code, Some(0), "{tag}: {stderr}");
+        assert!(code.is_some_and(|code| code != 0), "{tag}: {stderr}");
         assert_eq!(rig.transitions(), "onpaste\n");
         assert_eq!(rig.enter_count(), 0);
-        assert!(
-            stderr.contains("submit HELD") && stderr.to_lowercase().contains(reason),
+        assert!(stderr.to_lowercase().contains(reason), "{stderr}");
+        assert_eq!(
+            stderr.matches(super::ownenter_spec::HELD).count(),
+            1,
             "{stderr}"
         );
-        assert!(rig.events().contains("[unconfirmed]"), "{}", rig.events());
-        recorded(&rig, "send", &stdout, &stderr);
+        assert!(!stderr.contains(MAYBE), "no Enter went out: {stderr}");
+        assert!(!stdout.contains("outcome: uncertain"), "{stdout}");
+        assert!(!rig.events().contains("[unconfirmed]"), "{}", rig.events());
     }
 }
 

@@ -83,8 +83,25 @@ sub markers {
     print "\xe2\x94\x82 model:       loading   /model to change \xe2\x94\x82\r\n";
     print "\xe2\x80\xa2 Starting MCP servers (0/7): fake\r\n";
 }
+# A client draws a paste into its empty box, a line break as a row under the text
+# column. A frame without an empty box, such as a panel or a draft, stays as it is.
+# While `.frames-only` stands, the pane shows the given frames and nothing else.
+sub fill_box {
+    my ($screen, $paste) = @_;
+    $paste =~ s/\n/\n  /g;
+    my $style = qr/(?:\e\[[0-9;:]*m)*/;
+    my $prompt = $kind eq 'codex' ? qr/$style\xe2\x80\xba$style / : qr/$style\xe2\x9d\xaf(?:\xc2\xa0| )/;
+    # Nothing, the cursor alone, or a dim hint with or without the cursor on its first letter.
+    my $empty = qr/(?:$style(?:\xc2\xa0|[ \t])*)*|(?:\e\[7m.\e\[0;2m|\e\[2m)[^\e]*$style[ \t]*/;
+    my @rows = split /\n/, $screen, -1;
+    for my $row (reverse @rows) {
+        last if $row =~ s/^($prompt)$empty\r?\z/$1\e[0m$paste/;
+    }
+    return join "\n", @rows;
+}
 sub draw {
     my ($content) = @_;
+    my $pasted = $_[1];
     # `chipfold` draws a pasted line break as these composers do, a row under
     # the text column, so a short paste can be proved.
     if ($mode eq 'chipfold') { $content =~ s/\n/\r\n  /g }
@@ -111,6 +128,9 @@ sub draw {
                 $screen =~ s/^  \e\[1m\xe2\x86\x90.*for shortcuts(?:[ \t].*)?$/  \e[1mtab\e[0m to queue message/m;
             }
         }
+        $screen = fill_box($screen, $_[0])
+            if $pasted && !$busy_spec && !$resubmit
+            && !-e "$control.show-overview-paste" && !-e "$control.frames-only";
         $screen =~ s/\r?\n/\r\n/g;
         print "\e[H\e[2J$screen";
         return;
@@ -263,7 +283,7 @@ while (1) {
         $buf .= ' HUMAN-DRAFT' if $mode eq 'humanafter' && !$human_done++;   # a human typed beside the FIRST paste
         if ($mode eq 'wsedit' && !$human_done++) { $buf =~ s/ LONG BODY/  LONG BODY/; }   # a human widened one space inside the pointer
         if ($mode eq 'partial' && !$human_done++) { $buf = substr($buf, 0, 120); }   # a human cut the pointer short
-        draw($buf) if $marker_secs == 0;
+        draw($buf, 1) if $marker_secs == 0;
         next;
     }
     if ($pasting && $ch eq "\r") {

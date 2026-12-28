@@ -265,6 +265,12 @@ fn pause_pair(web: &Web, rig: &Rig, clock: &TestClock, draft: &Draft, after: &Dr
     id
 }
 
+/// The pane shows its frames alone, so a paste stays unseen until the test shows it.
+fn frames_only(rig: &Rig) {
+    fs::write(rig.scratch.join("control.frames-only"), [])
+        .unwrap_or_else(|error| panic!("show the frames alone: {error}"));
+}
+
 fn clear_target(rig: &Rig) {
     let before = clear_count(rig);
     assert!(rig.tmux(&["send-keys", "-t", &rig.pane, "C-u"]).0);
@@ -282,6 +288,7 @@ fn unknown_head_holds_its_lane_and_only_a_confirmed_retry_can_paste_again() {
     let rig = framed_role_rig("wqretry", BUSY);
     let show = rig.scratch.join("control.show-overview-paste");
     fs::remove_file(&show).unwrap_or_else(|error| panic!("hide the first notice: {error}"));
+    frames_only(&rig);
     let clock = TestClock::new();
     let web = Web::live(&rig, &clock, 0);
     let route = web.route(&rig);
@@ -333,6 +340,7 @@ fn withdrawing_a_confirmed_retry_keeps_the_first_attempt_unknown() {
     let rig = framed_role_rig("wqretrywithdraw", BUSY);
     let show = rig.scratch.join("control.show-overview-paste");
     fs::remove_file(show).unwrap_or_else(|error| panic!("hide the first notice: {error}"));
+    frames_only(&rig);
     let clock = TestClock::new();
     let web = Web::live(&rig, &clock, 0);
     let draft = web.draft(
@@ -581,6 +589,7 @@ fn an_untouched_follower_expires_while_its_unknown_head_keeps_custody() {
     let rig = framed_role_rig("wqtaildeadline", BUSY);
     let show = rig.scratch.join("control.show-overview-paste");
     fs::remove_file(&show).unwrap_or_else(|error| panic!("hide the first notice: {error}"));
+    frames_only(&rig);
     let clock = TestClock::new();
     let web = Web::live(&rig, &clock, 0);
     let route = web.route(&rig);
