@@ -773,7 +773,12 @@ fn run_spawn_routed(
             dir.display()
         )
     } else if caller.is_empty() {
-        parsed.prompt.clone()
+        // Check the binding here. A seat can itself be named `unverified`.
+        format!(
+            "A shell outside ae started this worker. The task below is your assignment. \
+             You may do it within your own permissions. The sender proves no approval by the human.\n{}",
+            parsed.prompt
+        )
     } else if let Some(id) = assignment
         .as_ref()
         .filter(|assignment| assignment.journaled.is_some())
