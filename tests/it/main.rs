@@ -60,6 +60,7 @@ mod bgmark_doctrine_spec;
 mod bgmark_spec;
 mod board;
 mod board_stream_spec;
+mod boxalert_spec;
 mod brief;
 mod brief_retry;
 mod callerident;

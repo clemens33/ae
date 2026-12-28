@@ -15,6 +15,9 @@ use crate::telegram::tests::{CHAT, Fake, Reply};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+#[path = "boxalert_phone_spec.rs"]
+mod boxalert_phone_spec;
+
 const NOW: i64 = 1_800_000_000;
 const UUID: &str = "01950000-0000-7000-8000-000000000075";
 const SESSION: &str = "phone-alarm-target";

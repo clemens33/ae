@@ -17,6 +17,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ae::console::input::{Effect, Input, Reading};
 use ae::events::Event;
 
+#[path = "boxalert_chat_spec.rs"]
+mod boxalert_chat_spec;
 #[path = "chat_redirect_control.rs"]
 mod chat_redirect_control;
 #[path = "chattarget_chat_spec.rs"]
