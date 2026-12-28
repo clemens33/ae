@@ -3093,6 +3093,8 @@ mod enterrest_spawn_spec;
 mod firstrun_spec;
 #[path = "s4_spawn.rs"]
 mod s4_spawn;
+#[path = "shellbrief_spec.rs"]
+mod shellbrief_spec;
 #[path = "spawntask_spec.rs"]
 mod spawntask_spec;
 #[path = "spawnwin_spec.rs"]
