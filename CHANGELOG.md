@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.132] - 2026-12-28
+Release proof: hp whole receipt of 370687c1d74047c34b770becdab4c3bd836fa392
+- Add the acceptance tests for a stale spawn --worktree base
+- Refuse an implicit spawn base proven behind its local remote default
+
 ## [v2026.12.131] - 2026-12-28
 Release proof: hp whole receipt of 6f828732c3f721e86c7ff27c9ca93c04809a31f5
 - Add the acceptance tests for the residue report of worktree cleanup
