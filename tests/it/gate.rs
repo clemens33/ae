@@ -1295,13 +1295,16 @@ fn exact_selector<'a>(block: &ConfigBlock<'a>) -> Result<&'a str, String> {
 /// harmless-looking or group-only block can be accepted. `success-output` was
 /// reviewed: it only shows the output of a passing test and changes no verdict
 /// and no kill.
-const RECOGNIZED_KEYS: [&str; 6] = [
+/// `priority` was reviewed: it only orders test starts and changes no verdict,
+/// kill or group limit.
+const RECOGNIZED_KEYS: [&str; 7] = [
     "test-threads",
     "fail-fast",
     "filter",
     "test-group",
     "slow-timeout",
     "success-output",
+    "priority",
 ];
 
 /// Refuse every key a canonical profile or override table has not been

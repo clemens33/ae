@@ -34,6 +34,20 @@ dir = "target/nextest"
 [profile.default.junit]
 path = "junit.xml"
 
+# After unit tests, start reseat_carry and the long watchdog test early.
+# tmux-seats runs only two at a time and once ran alone at the end.
+[[profile.default.overrides]]
+filter = 'kind(lib)'
+priority = 2
+
+[[profile.default.overrides]]
+filter = 'test(/^reseat_carry::/)'
+priority = 1
+
+[[profile.default.overrides]]
+filter = 'test(=watchdog_step_spec::secondmove_an_ordinary_seat_follows_limits_that_stand_from_the_first_frame)'
+priority = 1
+
 # Writer acceptance starts two or three real app panes per fixture and holds
 # their read/dispatch boundaries. Keep concurrent fixtures small enough that
 # the bounded chat refusal and rendered frames can make progress.
