@@ -1810,3 +1810,197 @@ fn retire_and_the_cleanup_listing_treat_the_tree_like_a_given_one() {
     assert_eq!(bench.slot("alpha"), None, "the seat is free");
     assert!(bench.tree("alpha").is_dir(), "a retire removes no tree");
 }
+
+// ---- i: added after the review of the product ------------------------------------------------
+// The oracle of these four tests is rulings 1 to 4 on that review, also of 28 December 2026.
+
+/// Review ruling 1: what ae refuses to every spawn, it refuses to this one before any effect, too.
+/// Each row is asked without the option first, and both answers name the same reason.
+#[test]
+fn a_refusal_that_every_spawn_gets_comes_before_the_tree() {
+    if skip() {
+        return;
+    }
+    let trees: [&[&str]; 2] = [&[], &["--worktree", BRANCH]];
+    let bench = Bench::new("swalways");
+    let blocks = bench.rig.home.join("vendorblock");
+    make_dir(&blocks);
+    let blocked = "version=1\ntool=codex\nclient=cx-work\nsince=1\nkind=account\nseat=fixture\n\
+                   reason=synthetic quota\n";
+    write(&blocks.join("client-cx-work.rec"), blocked);
+    let before = bench.facts();
+    let table: [(&str, &[&str], &str); 5] = [
+        ("nosuch", &[], "not defined"),
+        ("solx@cc-work", &[], "not an approved pair"),
+        ("nosuch:fable-5-2:high", &[], "unknown client"),
+        ("fablex", &["--fast"], "sets a service tier"),
+        ("solx@cx-work", &[], "synthetic quota"),
+    ];
+    for (word, tier, reason) in table {
+        for tree in trees {
+            let options = [tier, tree].concat();
+            let said = run(&mut request(bench.lead("spawn"), WORKER, word, &options));
+            bench.assert_refused(&format!("{word} {options:?}"), &said, &before);
+            said.names(&[reason]);
+        }
+    }
+    bench
+        .spawn(WORKER, &["--worktree", BRANCH])
+        .accepted("the same request with a profile that can start");
+    bench.assert_seated(WORKER, BRANCH, &bench.sha("HEAD"));
+
+    let bench = Bench::new("swstopped");
+    let ended = bench.rig.tmux(&["kill-session", "-t", SESSION]).0;
+    assert!(ended, "SETUP: the session has ended");
+    let before = bench.facts();
+    for tree in trees {
+        let said = bench.spawn_from_shell(WORKER, tree);
+        bench.assert_refused("a session that does not run", &said, &before);
+        said.names(&["not running"]);
+    }
+}
+
+/// Review ruling 2: the printed command belongs to the core that prints it. The shell here finds
+/// another `ae`, as next to an installed release, and the command still works.
+#[test]
+fn the_printed_command_works_where_ae_is_another_core() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("swanother");
+    let head = bench.sha("HEAD");
+    let blocker = bench.dir().join("messages");
+    write(&blocker, "a file where the task belongs");
+    let said = bench.spawn(WORKER, &["--worktree", BRANCH]);
+    said.failed("a task that cannot be stored");
+    bench.assert_tree(&bench.tree(WORKER), BRANCH, &head);
+    remove(&blocker);
+    let command = bench.printed_command(&said);
+    let bin = bench.rig.scratch.join("another-bin");
+    make_dir(&bin);
+    let another = "#!/bin/sh\necho \"another ae: $*\" >&2\nexit 1\n";
+    script(&bin.join("ae"), another);
+    let mut shell = helper(Path::new("/bin/sh"));
+    bench.as_lead(&mut shell);
+    let path = format!("{}:{}", bin.display(), shadowed_path());
+    run(shell.args(["-c", &command]).env("PATH", path)).accepted(&command);
+    bench.assert_seated(WORKER, BRANCH, &head);
+}
+
+/// Review ruling 3: of a long output of git the end is shown, because the reason stands there. At
+/// most ten lines are shown, and one of them says that there was a cut. Its words are free.
+#[test]
+fn a_long_output_of_git_keeps_its_end_and_marks_the_cut() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("swloud");
+    let root = real(&bench.rig.scratch);
+    let reason = "the reason is last";
+    let mut answers = Vec::new();
+    for (name, steps) in [("w1", 3), ("w2", 30)] {
+        bench.hook(&format!(
+            "i=0\nwhile [ $i -lt {steps} ]; do i=$((i + 1)); echo \"step $i\" >&2; done\n\
+             echo {reason} >&2\nexit 1"
+        ));
+        let before = bench.facts();
+        let said = bench.spawn(name, &["--worktree", name]);
+        bench.assert_no_seat(name, &said, &before);
+        said.names(&[reason]);
+        let answer = said.text().replace(text(&root), "<root>");
+        answers.push(answer.replace(name, "<name>"));
+    }
+    let [short, long] = &answers[..] else {
+        panic!("two answers: {answers:?}");
+    };
+    let steps = short.lines().filter(|line| line.contains("step ")).count();
+    assert_eq!(steps, 3, "a short output is shown whole: {short}");
+    let words = ["Preparing worktree", "step ", reason];
+    let is_git = |line: &str| words.iter().any(|word| line.contains(*word));
+    // What ae says itself is the same in both answers. The rest of the long one is git's part.
+    let own: Vec<&str> = short.lines().filter(|line| !is_git(line)).collect();
+    let shown: Vec<&str> = long.lines().filter(|line| !own.contains(line)).collect();
+    assert!(shown.len() <= 10, "at most ten lines: {shown:?}");
+    let has = |end: &str| shown.iter().any(|line| line.ends_with(end));
+    assert!(has("step 30") && !has("step 1"), "the end: {shown:?}");
+    let last = shown.last().is_some_and(|line| line.ends_with(reason));
+    assert!(last, "the reason is the last line: {shown:?}");
+    let marks = shown.iter().filter(|line| !is_git(line)).count();
+    assert_eq!(marks, 1, "one line marks the cut: {shown:?}");
+}
+
+/// After a failure, ae writes one line about the directory, which starts with the path, and one
+/// line about the branch. No line of git starts like that. Both lines agree with the disk and with
+/// git: `left` says whether the directory and the branch are still there. Git lists no tree at the
+/// path, so nobody is sent to the cleanup listing.
+#[track_caller]
+fn assert_report(bench: &Bench, said: &Said, name: &str, branch: &str, left: (bool, bool)) {
+    let tree = bench.tree(name);
+    let full = format!("refs/heads/{branch}");
+    let exists = git_can(&bench.repo, &["show-ref", "--verify", &full]);
+    assert_eq!((tree.is_dir(), exists), left, "what is left of {name}");
+    let entry = format!("worktree {}\n", text(&tree));
+    assert!(!bench.trees().contains(&entry), "no tree of {name}");
+    let message = said.text();
+    let rests = |start: String| {
+        let lines = message.lines();
+        let rests = lines.filter_map(|line| line.strip_prefix(start.as_str()));
+        rests.collect::<Vec<&str>>()
+    };
+    let places = rests(format!("{}: ", text(&tree)));
+    let states = rests(format!("Branch {branch}: "));
+    let ([place], [state]) = (&places[..], &states[..]) else {
+        panic!("one line about the directory, one about the branch: {said:?}");
+    };
+    let directory = if left.0 { "remains" } else { "absent" };
+    let wanted = format!("directory {directory}, unregistered");
+    assert_eq!(place.trim_end_matches('.'), wanted, "{name}: {said:?}");
+    if left.1 {
+        assert!(state.starts_with("The branch exists."), "{name}: {said:?}");
+    } else {
+        assert_eq!(*state, "Git did not find the branch.", "{name}: {said:?}");
+    }
+    if left == (false, true) {
+        let ways = ["another branch name", "remove this branch"];
+        let both = ways.iter().all(|way| state.contains(*way));
+        assert!(both, "{name}: both ways out {ways:?}: {said:?}");
+    }
+    let listing = message.contains("ae worktree gc");
+    assert!(!listing, "{name}: there is no tree to judge: {said:?}");
+}
+
+/// Review ruling 4: the text says what is left. A required filter is not installed, so git removes
+/// the directory and keeps the new branch. The name of the branch is in conflict with another one,
+/// so nothing is left. The same with a file in the reserved directory leaves the directory. With a
+/// free name, git makes the branch before it refuses the directory, so both are left.
+#[test]
+fn a_failure_that_leaves_no_tree_says_what_is_left() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("swfilter");
+    let repo = &bench.repo;
+    git_in(repo, &["config", "filter.gone.clean", "cat"]);
+    commit(repo, ".gitattributes", "*.bin filter=gone\n");
+    commit(repo, "data.bin", "data\n");
+    git_in(repo, &["config", "filter.gone.smudge", "no-such-filter"]);
+    git_in(repo, &["config", "filter.gone.required", "true"]);
+    git_in(repo, &["branch", "wide"]);
+    for (name, branch, mode, left) in [
+        (WORKER, BRANCH, "pass", (false, true)),
+        ("second", "wide/one", "pass", (false, false)),
+        ("third", "wide/two", "fill", (true, false)),
+        ("fourth", "free", "fill", (true, true)),
+    ] {
+        let before = bench.facts();
+        let said = run(&mut bench.shimmed(mode, name, &["--worktree", branch]));
+        bench.assert_no_seat(name, &said, &before);
+        assert_report(&bench, &said, name, branch, left);
+    }
+    git_in(repo, &["config", "filter.gone.smudge", "cat"]);
+    git_in(repo, &["branch", "-d", BRANCH]);
+    bench
+        .spawn(WORKER, &["--worktree", BRANCH])
+        .accepted("the first request after the repair");
+    bench.assert_seated(WORKER, BRANCH, &bench.sha("HEAD"));
+}
