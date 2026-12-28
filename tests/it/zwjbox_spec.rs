@@ -20,6 +20,18 @@ const REAL: &str = include_str!(
     "../fixtures/harness-state/unknownframe/zwj-sequence-fullscreen-2.1.354-160x40.txt"
 );
 
+/// What the title or a transcript row may hold in two cells, with more characters than cells: the
+/// emoji of the real frame, three joined parts, a skin tone, a variation selector, and an umlaut
+/// that is spelled with a combining mark, as macOS spells file names. The real gate of 2026.12.133
+/// refused an empty box under each of them.
+const NARROW: [&str; 5] = [
+    EMOJI,
+    "👨\u{200d}👩\u{200d}👧",
+    "👩\u{1f3fd}\u{200d}💻",
+    "🤷\u{200d}♂\u{fe0f}",
+    "u\u{308}x",
+];
+
 const EMOJI: &str = "👩\u{200d}💻";
 
 /// The frames that showed a box to the delivery gate of 2026.12.133, and what it read there:
@@ -33,9 +45,9 @@ fn claude(frame: &str) -> (Occupancy, usize, usize) {
     (read.occupancy, read.cells, read.rows)
 }
 
-/// The real frame on `width` columns with `draft` in its box: once with the emoji in the title, as
-/// it was drawn, and once with it in a full row of the transcript instead.
-fn panes(width: usize, draft: &str) -> [String; 2] {
+/// The real frame on `width` columns with `draft` in its box, for each of [`NARROW`]: once in the
+/// title, where the emoji was drawn, and once in a full row of the transcript instead.
+fn panes(width: usize, draft: &str) -> Vec<String> {
     let cut = "─".repeat(160 - width);
     let drawn = |row: &str| match row.strip_prefix(cut.as_str()) {
         Some(rule) if row.starts_with('─') => rule.to_owned(),
@@ -43,10 +55,18 @@ fn panes(width: usize, draft: &str) -> [String; 2] {
         _ => row.chars().take(width - 3).collect(),
     };
     let rows: Vec<String> = REAL.lines().map(drawn).collect();
-    let titled = rows.join("\n");
+    let titled = |text: &str| rows.join("\n").replace(EMOJI, text);
     let half = "x".repeat(width / 2 - 1);
-    let spoken = format!("{half}{EMOJI}{half}\n{}", titled.replace(EMOJI, "xx"));
-    [titled, spoken].map(|frame| frame.replace("❯\u{a0}", &format!("❯ {draft}")))
+    NARROW
+        .iter()
+        .flat_map(|text| {
+            [
+                titled(text),
+                format!("{half}{text}{half}\n{}", titled("xx")),
+            ]
+        })
+        .map(|frame| frame.replace("❯\u{a0}", &format!("❯ {draft}")))
+        .collect()
 }
 
 #[test]
@@ -84,7 +104,7 @@ fn a_draft_under_a_joined_emoji_never_reads_as_empty() {
         let wide = "漢".repeat(text / 2);
         let after = |rule: &str| format!("\n{rule}\n  half a thought");
         for draft in [
-            EMOJI.to_owned(),
+            NARROW.concat(),
             format!("{wide}\n  {wide}"),
             "\n  half a thought".to_owned(),
             after(&format!("  {}", "─".repeat(text))),
