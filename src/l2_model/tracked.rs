@@ -2365,11 +2365,6 @@ impl<'a> AddressGuard<'a> {
         refuse_as(self.dir, self.actor, &reason, stage, err)?;
         Ok(false)
     }
-
-    /// Whether a check already refused: nothing more may be typed.
-    pub(crate) fn refused(&self) -> bool {
-        self.aborted.get()
-    }
 }
 
 pub(crate) fn refuse_address(
