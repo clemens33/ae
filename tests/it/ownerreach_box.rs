@@ -7,8 +7,10 @@
 // `orchestrator`, and the seat, since when, why and what helps. It never quotes the draft.
 //
 // RED on `59d56f319`, which writes it into the own session: `the_box_alert_of_any_session_reaches_
-// the_phone_once` and `a_new_blockage_reaches_the_phone_again`. GREEN there, as guards on the
-// change: the two others.
+// the_phone_once` and `a_new_blockage_reaches_the_phone_again`. RED there too, because it tells the
+// owner about no unreachable seat: `an_alert_that_already_stands_is_told_to_the_owner_once`, which
+// has its oracle in ruling A2 and in the ruling of the same day that a standing alert is told once.
+// GREEN there, as guards on the change: the two others.
 #[cfg(test)]
 mod ownerreach_box {
     use super::super::renametell_routing_spec::B;
@@ -140,5 +142,75 @@ mod ownerreach_box {
         told.extend(phone_gets(&world.rig.dir(SESSION), ""));
         assert_eq!(told.len(), 1, "the owner hears of it once: {told:?}");
         world.is_untouched(DRAFT);
+    }
+
+    /// Twice no message reached the seat of `world`. After the first alert it came back. The second
+    /// one stands since `since`, and no row says that the owner was told. The alerts have the form
+    /// that 2026.12.97 writes: with the start of the tool and without a slot.
+    fn stands_since(world: &World, since: i64) {
+        let seat = world.seat;
+        let (slot, launch) = if seat == LEAD {
+            ("main", "tok-main")
+        } else {
+            ("worker.0", "tok-peer")
+        };
+        let ask = ["display-message", "-p", "-t", &world.pane, "#{pane_pid}"];
+        let start = format!("{slot}:{launch}:{}", world.rig.tmux(&ask).trim());
+        let alert = |at: i64| {
+            let ts = Timestamp::from_epoch(at);
+            format!(
+                r#"{{"ts":"{ts}","actor":"watchdog","actor_session":"{SESSION}","action":"alert","target":"{seat}","ref":"{start}","summary":"nudge unreachable/occupied — 3 undelivered attempts (idle 10m)"}}"#
+            )
+        };
+        let ts = Timestamp::from_epoch(since - 600);
+        let back = format!(
+            r#"{{"ts":"{ts}","actor":"{seat}","actor_slot":"{slot}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"state","ref":"working","summary":"the next part of the plan"}}"#
+        );
+        let rows = [alert(since - 1200), back, alert(since)].join("\n") + "\n";
+        let journal = world.rig.dir(SESSION).join("events.jsonl");
+        fs::write(journal, rows).expect("SETUP: the journal of an older ae");
+    }
+
+    /// Kills: a notice only for an alert that this watchdog books itself, so that a seat which is
+    /// unreachable since an older ae stays untold. Also a rule for the main seat only, a message for
+    /// each old alert of the journal, one without the day or since the start of this watchdog, and
+    /// one more from the next watchdog.
+    #[test]
+    fn an_alert_that_already_stands_is_told_to_the_owner_once() {
+        for name in [LEAD, COLEAD] {
+            let lead = World::new(&format!("old-{name}"));
+            let colead = lead.colead();
+            let world = if name == LEAD { &lead } else { &colead };
+            let role = with_a_role(world);
+            // Five days and two hours, so that neither the day nor the time of day is that of now.
+            let since = now() - 122 * 3_600;
+            stands_since(world, since);
+            world.types(DRAFT);
+            for run in ["a", "b"] {
+                let mut watch = Watch::start(world, &format!("old-{name}-{run}"));
+                watch.cycles(3);
+                watch.stop();
+            }
+
+            let told = phone_gets(&role, "");
+            assert_eq!(told.len(), 1, "one message: {told:?}\n{}", world.journal());
+            let said = &told[0];
+            world.is_named_in(said, since);
+            let stamp = Timestamp::from_epoch(since).to_string();
+            let (day, clock) = (stamp[8..10].trim_start_matches('0'), &stamp[11..16]);
+            let (_, when) = said.split_once("since ").expect("it says since when");
+            assert!(when.contains(clock), "since the alert, {stamp}: {said}");
+            let mut numbers = when.split(|at: char| !at.is_ascii_digit());
+            let is_dated = numbers.any(|part| part.trim_start_matches('0') == day);
+            assert!(is_dated, "with the day, {stamp}: {said}");
+            let lower = said.to_lowercase();
+            let helps = ["check", "send", "clear", "attach"];
+            let is_help = helps.iter().any(|word| lower.contains(word));
+            assert!(is_help, "what helps: {said}");
+            assert!(!said.contains(SECRET), "the draft: {said}");
+            let twice = phone_gets(&world.rig.dir(SESSION), "");
+            assert!(twice.is_empty(), "twice with `also`: {twice:?}");
+            world.is_untouched(DRAFT);
+        }
     }
 }
