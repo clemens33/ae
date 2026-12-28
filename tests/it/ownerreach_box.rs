@@ -6,11 +6,13 @@
 // each blockage over both journals. It names the session, because the phone shows the label
 // `orchestrator`, and the seat, since when, why and what helps. It never quotes the draft.
 //
-// RED on `59d56f319`, which writes it into the own session: `the_box_alert_of_any_session_reaches_
-// the_phone_once` and `a_new_blockage_reaches_the_phone_again`. RED there too, because it tells the
-// owner about no unreachable seat: `an_alert_that_already_stands_is_told_to_the_owner_once`, which
-// has its oracle in ruling A2 and in the ruling of the same day that a standing alert is told once.
-// GREEN there, as guards on the change: the two others.
+// Rulings A2, A5 and A7 add the notice about a lead that no message reaches. An alert that already
+// stands is told once. While the same text blocks the box, a box alert with a receipt counts as that
+// notice. Without a receipt, after a free box or for another cause the notice is sent.
+//
+// GREEN on `59d56f319`, as guards on the change: `without_a_proven_orchestrator_the_alert_stays_in_
+// its_own_session` and `an_alert_that_could_not_be_written_is_not_lost`. RED there: all others. The
+// base writes the box alert into the own session and tells the owner about no unreachable seat.
 #[cfg(test)]
 mod ownerreach_box {
     use super::super::renametell_routing_spec::B;
@@ -144,31 +146,106 @@ mod ownerreach_box {
         world.is_untouched(DRAFT);
     }
 
-    /// Twice no message reached the seat of `world`. After the first alert it came back. The second
-    /// one stands since `since`, and no row says that the owner was told. The alerts have the form
-    /// that 2026.12.97 writes: with the start of the tool and without a slot.
-    fn stands_since(world: &World, since: i64) {
-        let seat = world.seat;
-        let (slot, launch) = if seat == LEAD {
+    /// The slot and the launch of the seat of `world`.
+    fn place(world: &World) -> (&'static str, &'static str) {
+        if world.seat == LEAD {
             ("main", "tok-main")
         } else {
             ("worker.0", "tok-peer")
-        };
+        }
+    }
+
+    /// The alert of the watchdog at `at` that no message reaches the seat of `world`, in the form that
+    /// 2026.12.134 writes: with the start of the tool and without a slot.
+    fn alert(world: &World, at: i64) -> String {
+        let (slot, launch) = place(world);
         let ask = ["display-message", "-p", "-t", &world.pane, "#{pane_pid}"];
         let start = format!("{slot}:{launch}:{}", world.rig.tmux(&ask).trim());
-        let alert = |at: i64| {
-            let ts = Timestamp::from_epoch(at);
+        let (ts, seat) = (Timestamp::from_epoch(at), world.seat);
+        format!(
+            r#"{{"ts":"{ts}","actor":"watchdog","actor_session":"{SESSION}","action":"alert","target":"{seat}","ref":"{start}","summary":"nudge unreachable/occupied — 3 undelivered attempts (idle 10m)"}}"#
+        )
+    }
+
+    /// The three questions of the watchdog that were refused before an alert at `at`, because nobody
+    /// could read the screen.
+    fn unread(world: &World, at: i64) -> [String; 3] {
+        let (ts, seat, (_, launch)) = (Timestamp::from_epoch(at), world.seat, place(world));
+        [1, 2, 3].map(|_| {
             format!(
-                r#"{{"ts":"{ts}","actor":"watchdog","actor_session":"{SESSION}","action":"alert","target":"{seat}","ref":"{start}","summary":"nudge unreachable/occupied — 3 undelivered attempts (idle 10m)"}}"#
+                r#"{{"ts":"{ts}","actor":"watchdog","action":"delivery-abandoned","target":"{seat}","ref":"{launch}","summary":"refused: target stayed busy ({UNREADABLE}); confirmation 1/2"}}"#
             )
+        })
+    }
+
+    /// The seat of `world` itself declares `state` at `at`.
+    fn says(world: &World, at: i64, state: &str) -> String {
+        let (ts, seat, (slot, _)) = (Timestamp::from_epoch(at), world.seat, place(world));
+        format!(
+            r#"{{"ts":"{ts}","actor":"{seat}","actor_slot":"{slot}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"state","ref":"{state}","summary":"the next part of the plan"}}"#
+        )
+    }
+
+    /// The rows of 2026.12.135 about a draft that refused a message at `at`: the sight of it, the
+    /// refusal and the box alert. That version writes the alert into the own session alone.
+    fn box_alert_of_135(world: &World, at: i64) -> [String; 3] {
+        let (ts, seat, (slot, _)) = (Timestamp::from_epoch(at), world.seat, place(world));
+        let row = |rest: String| {
+            format!(r#"{{"ts":"{ts}","actor":"watchdog","actor_session":"{SESSION}",{rest}}}"#)
         };
-        let ts = Timestamp::from_epoch(since - 600);
-        let back = format!(
-            r#"{{"ts":"{ts}","actor":"{seat}","actor_slot":"{slot}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"state","ref":"working","summary":"the next part of the plan"}}"#
-        );
-        let rows = [alert(since - 1200), back, alert(since)].join("\n") + "\n";
+        [
+            row(format!(
+                r#""action":"box-occupied","target":"{seat}","target_slot":"{slot}","target_session":"{SESSION}","target_session_id":"{A}","ref":"box-1","summary":"input box occupied""#
+            )),
+            row(format!(
+                r#""action":"delivery-abandoned","target":"{seat}","summary":"refused: target stayed busy ({OCCUPIED}); quota advisory""#
+            )),
+            row(format!(
+                r#""action":"chat","ref":"box-1","summary":"@{SESSION}:{seat} — its input box {HOLDS} since {ts}. Check the pane and send or clear that text.""#
+            )),
+        ]
+    }
+
+    /// Adds `rows` to the journal of the session, between two cycles of the watchdog.
+    fn adds(world: &World, rows: &[String]) {
         let journal = world.rig.dir(SESSION).join("events.jsonl");
-        fs::write(journal, rows).expect("SETUP: the journal of an older ae");
+        let text = world.journal() + &rows.join("\n") + "\n";
+        fs::write(journal, text).expect("SETUP: the journal");
+    }
+
+    /// Twice no message reached the seat of `world`. After the first alert it came back. The second
+    /// one stands since `since`, and no row says that the owner was told.
+    fn stands_since(world: &World, since: i64) {
+        let back = says(world, since - 600, "working");
+        adds(
+            world,
+            &[alert(world, since - 1200), back, alert(world, since)],
+        );
+    }
+
+    /// The seat of `world` needs the owner in the overview and in `ae brief`.
+    #[track_caller]
+    fn claims_the_owner(world: &World) {
+        let (root, dir) = (&world.rig.root, world.rig.dir(SESSION));
+        let (_, fleet) = ae::current_world(root);
+        let entry = fleet.sessions.iter().find(|entry| entry.name == SESSION);
+        let entry = entry.expect("SETUP: the session is in the fleet");
+        let home = Some(root.as_path());
+        let cards = [ae::brief::card_for(
+            entry, &dir, home, false, fleet.now, None,
+        )];
+        let names_it = |row: &str| row.split_whitespace().next() == Some(world.seat);
+
+        let view = ae::overview::render(&cards, ROLE);
+        let rows = view.lines().skip_while(|row| *row != "NEEDS YOU");
+        let others = ["WORKING", "INSTRUCTIONS", "QUIET"];
+        let mut rows = rows.take_while(|row| !others.contains(row));
+        assert!(rows.any(names_it), "the overview: {view}");
+        let brief = ae::brief::render(&cards);
+        let (_, needs) = brief.split_once("  needs you:").expect("the needs");
+        let rows = needs.lines().skip(1);
+        let mut rows = rows.take_while(|row| row.starts_with("    "));
+        assert!(rows.any(names_it), "the brief: {brief}");
     }
 
     /// Kills: a notice only for an alert that this watchdog books itself, so that a seat which is
@@ -211,6 +288,141 @@ mod ownerreach_box {
             let twice = phone_gets(&world.rig.dir(SESSION), "");
             assert!(twice.is_empty(), "twice with `also`: {twice:?}");
             world.is_untouched(DRAFT);
+        }
+    }
+
+    /// The lead is done, so the watchdog asks it for a proof in each cycle, and the draft refuses each
+    /// question. First the owner hears of the box, or the write of that fails. After three refusals
+    /// the watchdog books the lead as unreachable. That is one blocked box.
+    ///
+    /// Kills: a second message, from the same watchdog or from the next one, no message at all when
+    /// the first write failed, and a claim that ends because the owner was told.
+    #[test]
+    fn one_blocked_box_is_one_message() {
+        for case in ["told", "lost"] {
+            let world = World::new(&format!("one-{case}"));
+            let role = with_a_role(&world);
+            let from = now();
+            adds(&world, &[says(&world, from - 7_200, "done")]);
+            world.types(DRAFT);
+            let journal = role.join("events.jsonl");
+            if case == "lost" {
+                let _ = fs::remove_file(&journal);
+                fs::create_dir(&journal).expect("SETUP: a journal that takes no row");
+            }
+            let mut watch = Watch::start(&world, &format!("one-{case}-a"));
+            watch.cycles(5);
+            let alerts = world.events();
+            let alerts = alerts.iter().filter(|row| row.action == "alert").count();
+            assert_eq!(alerts, 1, "SETUP: unreachable: {}", world.journal());
+            if case == "lost" {
+                fs::remove_dir(&journal).expect("SETUP: the end of that");
+                fs::write(&journal, "").expect("SETUP: a journal that takes rows");
+            }
+            watch.cycles(3);
+            watch.stop();
+            let mut watch = Watch::start(&world, &format!("one-{case}-b"));
+            watch.cycles(3);
+            watch.stop();
+
+            let mut told = phone_gets(&role, "");
+            let own = phone_gets(&world.rig.dir(SESSION), "");
+            if case == "lost" {
+                // Either journal may hold it at last, and either notice may be the one.
+                told.extend(own);
+            } else {
+                assert!(own.is_empty(), "in the own session: {own:?}");
+            }
+            assert_eq!(told.len(), 1, "{case}: {told:?}\n{}", world.journal());
+            world.is_named_in(&told[0], from);
+            claims_the_owner(&world);
+            world.is_untouched(DRAFT);
+        }
+    }
+
+    /// The colead is unreachable for days, and 2026.12.135 told that its box is blocked, but only in a
+    /// session that the bridge does not cover. The phone has heard nothing, so that is no receipt.
+    ///
+    /// Kills: a row in the own session that counts as told while a proven orchestrator runs.
+    #[test]
+    fn a_box_alert_that_stayed_in_its_own_session_is_no_receipt() {
+        let world = World::new("one-own").colead();
+        let role = with_a_role(&world);
+        let since = now() - 122 * 3_600;
+        stands_since(&world, since);
+        adds(&world, &box_alert_of_135(&world, now() - 3_600));
+        world.types(DRAFT);
+        let own = world.rig.dir(SESSION);
+        let before = phone_gets(&own, "");
+        assert_eq!(before.len(), 1, "SETUP: the row of 2026.12.135: {before:?}");
+        let mut watch = Watch::start(&world, "one-own");
+        watch.cycles(3);
+        watch.stop();
+        let told = phone_gets(&role, "");
+        assert_eq!(told.len(), 1, "one message: {told:?}\n{}", world.journal());
+        world.is_named_in(&told[0], since);
+        let twice = phone_gets(&own, "");
+        assert!(twice.is_empty(), "in the own session: {twice:?}");
+        claims_the_owner(&world);
+        world.is_untouched(DRAFT);
+    }
+
+    /// The owner heard of the draft. Then the box is free and gets another text, or another thing
+    /// blocks the messages: nobody can read the screen. The next alert is a new event.
+    ///
+    /// Kills: a receipt that silences each later alert of the seat, and a message that still blames the
+    /// text while nobody can read the box.
+    #[test]
+    fn a_new_event_after_a_box_alert_is_a_new_message() {
+        for (case, text) in [("free", SECOND), ("hidden", DRAFT)] {
+            let world = World::new(&format!("new-{case}"));
+            let role = with_a_role(&world);
+            let mut watch = Watch::start(&world, &format!("new-{case}-a"));
+            holds_up_a_delivery(&world, &mut watch, DRAFT);
+            let first = phone_gets(&role, "");
+            assert_eq!(first.len(), 1, "{case}: the box alert: {first:?}");
+            // The journal counts in seconds, so the new event starts in a later one.
+            let from = now();
+            world.until("SETUP: a later second", || now() > from);
+            if case == "free" {
+                world.clears();
+                watch.cycles(1);
+                world.types(SECOND);
+            } else {
+                world.hides();
+                world.refuses_a_message(UNREADABLE);
+            }
+            watch.cycles(2);
+            // Nobody writes to the second text, so no alert about that box is due.
+            if case == "hidden" {
+                adds(&world, &unread(&world, now()));
+            }
+            adds(&world, &[alert(&world, now())]);
+            watch.cycles(2);
+            watch.stop();
+            let mut watch = Watch::start(&world, &format!("new-{case}-b"));
+            watch.cycles(2);
+            watch.stop();
+
+            let next = phone_gets(&role, "");
+            assert_eq!(next.len(), 1, "{case}: {next:?}\n{}", world.journal());
+            if case == "free" {
+                world.is_named_in(&next[0], from);
+            } else {
+                let is_named = [SESSION, LEAD, "since "]
+                    .iter()
+                    .all(|word| next[0].contains(word));
+                assert!(is_named, "it names the lead and the time: {next:?}");
+                assert!(
+                    !next[0].contains(HOLDS),
+                    "nobody can read the box: {next:?}"
+                );
+                world.shows(DRAFT);
+            }
+            let twice = phone_gets(&world.rig.dir(SESSION), "");
+            assert!(twice.is_empty(), "{case}: in the own session: {twice:?}");
+            claims_the_owner(&world);
+            world.is_untouched(text);
         }
     }
 }
