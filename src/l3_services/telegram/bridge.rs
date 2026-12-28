@@ -888,13 +888,12 @@ pub(super) fn board_reply(
     backlog: bool,
     now: i64,
 ) -> Result<Vec<String>, &'static str> {
-    use crate::desk::backlog;
+    use crate::desk::{Section, backlog};
     let (Some((root, scope)), Seat::Held { dir, name }) = (source, holder) else {
         return Err("Board unavailable: no proven orchestrator.");
     };
-    if seat_pair(running, name, dir).is_none() {
-        return Err("Board unavailable: the orchestrator is not running.");
-    }
+    let pair = seat_pair(running, name, dir)
+        .ok_or("Board unavailable: the orchestrator is not running.")?;
     if backlog {
         let record = crate::deskstore::read_backlog(dir)
             .map_err(|_| "Cannot read the backlog record.")?
@@ -911,18 +910,25 @@ pub(super) fn board_reply(
         cache: &mut crate::desklive::Cache::default(),
     };
     let live = fleet.rows(dir, running, name, &desk, now);
-    let display = super::desk::aged(dir, &desk, now).unwrap_or(desk);
+    let events = super::desk::journal(dir);
+    let display = super::desk::aged(&desk, &events, now).unwrap_or(desk);
     let mut blocks = vec!["BOARD".to_owned()];
     let mut previous = None;
-    for item in display.items {
-        let mut block = format!("{} {}", item.id, item.text);
+    for item in &display.items {
+        let mut block = format!("{} ", item.id);
+        if item.id.section == Section::Decide {
+            let text = super::decide::on_board(dir, &display, item, &events, !pair.is_empty());
+            block.push_str(&text);
+        } else {
+            block.push_str(&item.text);
+        }
         if previous != Some(item.id.section) {
             block = format!("{}\n{block}", item.id.section.heading());
             previous = Some(item.id.section);
         }
-        for link in item.links {
+        for link in &item.links {
             block.push_str("\n  ");
-            block.push_str(&link);
+            block.push_str(link);
         }
         blocks.push(block);
     }

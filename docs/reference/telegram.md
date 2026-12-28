@@ -186,6 +186,8 @@ An agent seat can carry out the same restart on your word: [`ae orchestrator --r
 
 When the orchestrator has a lead pair, the bridge sends a separate message for each new or changed DECIDE item. Each numbered option has a command. Tap it to see the option in words. Tap the `/send_d33_2_…` command in the reply to ask the orchestrator's lead exactly `D33 2`. Typing or copying the complete send command has the same effect. **Explain** asks `D33 explain?` immediately, even after an answer. For a question without numbered options, type `D33 <answer>` with your own answer.
 
+If later messages bury a decision, send `/board`. When the orchestrator has a lead pair, each open DECIDE item repeats its option commands and marks any recommendation. For a question without options, the page gives a typing hint. Without a lead pair, the page omits both commands and hints. If the journal proves a choice, the page shows the answer in place of the commands. **Explain** appears only in the separate decision message.
+
 Only authorized senders in the private chat can use the commands. A forward or a message through a bot has no effect. Commands always go to the current orchestrator and ignore replies and the `/use` selection. A swipe reply with plain text selects the chat and seat in the message header.
 
 Each command checks the board again, including after a busy seat. If the question, options or links changed, you get the current message. A closed question or an unreadable board stops the command. The same number, text and links restore the same commands, even under a successor. If the journal proves a choice since the last addition or change, the bridge shows that choice and declines a second one. Without that proof, a send works like a typed answer.
@@ -196,7 +198,7 @@ The orchestrator seat sets the board with its `desk` helper ([Helpers](helpers.m
 
 Below the board the message shows the live part of the fleet. After `LIVE  as of <time>`, `unboarded: N, oldest <age>` counts the obligations missing from the board, using the `desk check` rules. An obligation counts only when the outbound scope admits its session. A relay needs both its origin and target in scope. The line is omitted when the count is zero or the evidence needed for it is unavailable. Each session has `running workers` and `open asks to you` counts, one row per seat and one per open ask to you ([Chat](../chat.md#what-it-shows)). A seat row gives the standing observed condition and its detail, or the declaration if there is no observation. The time reads `since HH:MM` (UTC) when known.
 
-`/board` reads the whole board and the live rows in the same scope as the pin. `/board backlog` reads the parked items alone. The bridge sends pages in order and waits for Telegram to accept each one. A refusal retries the answer from the start, so earlier pages can repeat. At the retry limit the bridge names the failed page.
+`/board` reads the whole board and the live rows in the same scope as the pin. Each question, its decision commands and its links stay on one page. The pin omits the decision commands. `/board backlog` reads the parked items alone. The bridge sends pages in order and waits for Telegram to accept each one. A refusal retries the answer from the start, so earlier pages can repeat. At the retry limit the bridge names the failed page.
 
 After twelve hours, COMING, RUNNING and WAITING items show `unchanged N h` when the journal proves the last change. The pin samples ages on the hour. `/board` uses the request time.
 

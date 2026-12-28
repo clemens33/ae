@@ -1,30 +1,41 @@
 //! Plain Telegram commands bind a choice to the current board line.
 use std::fmt::Write as _;
+use std::path::Path;
 
 use super::inbound::{Message, Origin};
 use super::routing::{self, Route, RunningSession, Seat, Target};
-use crate::desk::{self, Id, Item};
+use crate::choice::Choices;
+use crate::desk::{self, Desk, Id, Item};
+use crate::events::Event;
 
 pub(super) fn code(item: &Item) -> String {
     crate::install::sha256_hex(desk::record_line(item).as_bytes())[..10].to_owned()
 }
 
+fn options(id: Id, choices: &Choices, hash: &str) -> String {
+    let mut out = choices.question.clone();
+    for (index, label) in choices.options.iter().enumerate() {
+        let k = index + 1;
+        let mark = if choices.recommend == Some(k) {
+            " (recommended)"
+        } else {
+            ""
+        };
+        let _ = write!(out, "\n{k}) {label}{mark} /d{}_{k}_{hash}", id.number);
+    }
+    out
+}
+
+fn hint(id: Id) -> String {
+    format!("\nType {id} <answer>.")
+}
+
 pub(super) fn card(item: &Item, session: &str, lead: &str, hash: &str) -> String {
     let id = item.id;
-    let key = format!("d{}", id.number);
     let mut out = format!("[{session}] {lead} Decision {id}\n");
     let parsed = crate::choice::parse(&item.text);
     if let Some(choices) = &parsed {
-        out.push_str(&choices.question);
-        for (index, label) in choices.options.iter().enumerate() {
-            let k = index + 1;
-            let mark = if choices.recommend == Some(k) {
-                " (recommended)"
-            } else {
-                ""
-            };
-            let _ = write!(out, "\n{k}) {label}{mark} /{key}_{k}_{hash}");
-        }
+        out.push_str(&options(id, choices, hash));
     } else {
         out.push_str(&item.text);
     }
@@ -33,9 +44,31 @@ pub(super) fn card(item: &Item, session: &str, lead: &str, hash: &str) -> String
         out.push_str(if link.starts_with('/') { "file" } else { link });
     }
     if parsed.is_none() {
-        let _ = write!(out, "\nType {id} <answer>.");
+        out.push_str(&hint(id));
     }
-    format!("{out}\nExplain: /{key}_explain_{hash}")
+    format!("{out}\nExplain: /d{}_explain_{hash}", id.number)
+}
+
+/// The page offers only the first tap. A proved answer replaces the options.
+pub(super) fn on_board(
+    dir: &Path,
+    board: &Desk,
+    item: &Item,
+    events: &[Event],
+    can_ask: bool,
+) -> String {
+    if let Some(choices) = crate::choice::parse(&item.text) {
+        if let Some(n) = crate::deskcheck::answered::answer(dir, board, item, events) {
+            let label = &choices.options[n - 1];
+            return format!("{}\nAnswered: {n}) {label}", choices.question);
+        }
+        if can_ask {
+            return options(item.id, &choices, &code(item));
+        }
+    } else if can_ask {
+        return format!("{}{}", item.text, hint(item.id));
+    }
+    item.text.clone()
 }
 
 pub(super) fn route(
@@ -90,8 +123,7 @@ fn check(
     origin: &Origin,
 ) -> Result<String, String> {
     let desk = crate::deskstore::read(&target.dir);
-    let events =
-        crate::relay::strict_journal(&target.dir).map_or_else(|_| Vec::new(), |(_, rows)| rows);
+    let events = super::desk::journal(&target.dir);
     let words = option.map_or_else(|| format!("{id} explain?"), |k| format!("{id} {k}"));
     // Admission replays a recorded ask and repairs its receipt even after the board changes.
     let request = origin.request_id();

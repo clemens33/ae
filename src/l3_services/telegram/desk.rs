@@ -30,6 +30,7 @@ use std::path::{Path, PathBuf};
 
 use super::{Api, DeskFailure, backoff_delay, durable_write};
 use crate::desk::{Desk, Item, Section};
+use crate::events::Event;
 use crate::store::{self, SourceRead};
 
 #[cfg(test)]
@@ -331,12 +332,16 @@ fn item_html(item: &Item) -> String {
     out
 }
 
+/// An unreadable journal proves neither ages nor answers.
+pub(super) fn journal(dir: &Path) -> Vec<Event> {
+    crate::relay::strict_journal(dir).map_or_else(|_| Vec::new(), |(_, rows)| rows)
+}
+
 /// An annotated display copy. Only a whole journal that explains this board
 /// can prove the latest addition or change. A retained change alone suffices.
-pub(super) fn aged(dir: &Path, board: &Desk, now: i64) -> Option<Desk> {
+pub(super) fn aged(board: &Desk, events: &[Event], now: i64) -> Option<Desk> {
     use crate::deskcheck::answered;
-    let (_, events) = crate::relay::strict_journal(dir).ok()?;
-    let audits = answered::audits(&events);
+    let audits = answered::audits(events);
     if answered::unexplained(board, &audits).is_some() {
         return None;
     }
@@ -690,7 +695,7 @@ impl Machine {
             return display.as_ref().unwrap_or(board).clone();
         }
         // A read between publication and its journal row may lack proof for one minute.
-        let display = aged(dir, board, hour.saturating_mul(3600));
+        let display = aged(board, &journal(dir), hour.saturating_mul(3600));
         self.ages = Some((dir.to_owned(), board.clone(), minute, display.clone()));
         display.unwrap_or_else(|| board.clone())
     }
