@@ -506,20 +506,12 @@ pub(crate) struct Carried {
 }
 
 /// [`submit_external_with`] on the world as it stands: the fleet's verdicts,
-/// the pair's quota and the helpers' tracked path.
+/// the pair's quota and the helpers' tracked path. Only delivery sees the quote.
 ///
 /// # Errors
 ///
 /// Why nothing was carried.
 pub(crate) fn submit_external(
-    root: &std::path::Path,
-    ask: External<'_>,
-) -> Result<Carried, String> {
-    submit_external_reply(root, ask, None)
-}
-
-/// Display the reply context only at delivery, after routing and admission.
-pub(crate) fn submit_external_reply(
     root: &std::path::Path,
     ask: External<'_>,
     quote: Option<&str>,

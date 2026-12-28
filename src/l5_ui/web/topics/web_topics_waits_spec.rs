@@ -214,6 +214,7 @@ impl Ledger {
                 body: body.to_owned(),
                 minted: (now, entropy),
             },
+            None,
         )
         .unwrap_or_else(|error| panic!("a valid console ask: {error}"));
         tracked::clear_test_hooks();

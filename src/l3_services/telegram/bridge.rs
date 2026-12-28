@@ -198,12 +198,7 @@ impl SharedChat {
             body: text.to_owned(),
             minted: origin.minted(),
         };
-        let delivery = if quote.is_some() {
-            crate::console::term::submit_external_reply(&self.root, ask, quote)
-        } else {
-            crate::console::term::submit_external(&self.root, ask)
-        };
-        let carried = match delivery {
+        let carried = match crate::console::term::submit_external(&self.root, ask, quote) {
             Ok(carried) => carried,
             Err(why) => return (Submitted::No(Refusal::Transient, one_line(&why)), None),
         };
