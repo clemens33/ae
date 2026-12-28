@@ -10,7 +10,7 @@ use crate::{launch_cmd, words};
 pub enum Output {
     /// Claude print result object.
     ClaudeJson,
-    /// Codex final text.
+    /// Final text on stdout.
     LastMessage,
 }
 
@@ -24,20 +24,18 @@ pub struct HeadlessPlan {
     pub env: Vec<(String, String)>,
     /// Inherited effort overrides to remove first.
     pub unset_env: &'static [&'static str],
+    /// A leading slash can invoke a command instead of asking the model.
+    pub slash_commands: bool,
     /// What to read from standard output.
     pub output: Output,
 }
 
 pub(super) fn plan(seat: &Seat) -> Result<HeadlessPlan, String> {
-    let harness = seat
+    let grammar = seat
         .tool
         .adapter()
-        .seat()
+        .unattended()
         .ok_or_else(|| format!("no unattended adapter for harness {}", seat.tool.as_str()))?;
-    let output = match harness.unattended {
-        Unattended::PrintJson { .. } => Output::ClaudeJson,
-        Unattended::Exec => Output::LastMessage,
-    };
     let line = seat.command.as_str();
     let parsed = launch_cmd::lex_simple_command(line).map_err(|_| "expected a simple command")?;
     if !parsed.runs_first() {
@@ -73,10 +71,10 @@ pub(super) fn plan(seat: &Seat) -> Result<HeadlessPlan, String> {
         return Err("missing client account assignment".into());
     }
     if !seat.is_composed() {
-        check_preset(seat, harness.unattended, &mut args)?;
+        check_preset(seat, grammar, &mut args)?;
     }
-    match output {
-        Output::ClaudeJson => {
+    let output = match grammar {
+        Unattended::PrintJson { .. } => {
             if seat.limits.as_ref().is_some_and(|limits| limits.skill_off) {
                 args.push("--disable-slash-commands".into());
             }
@@ -89,17 +87,24 @@ pub(super) fn plan(seat: &Seat) -> Result<HeadlessPlan, String> {
                 ]
                 .map(String::from),
             );
+            Output::ClaudeJson
         }
-        Output::LastMessage => {
+        Unattended::Exec => {
             args.insert(0, "exec".into());
             args.extend(["--ephemeral", "--skip-git-repo-check", "-"].map(String::from));
+            Output::LastMessage
         }
-    }
+        Unattended::Plain { tail, .. } => {
+            args.extend(tail.iter().copied().map(String::from));
+            Output::LastMessage
+        }
+    };
     Ok(HeadlessPlan {
         program,
         args,
         env,
         unset_env: seat.unset_env(),
+        slash_commands: grammar.slash_commands(),
         output,
     })
 }
@@ -152,9 +157,30 @@ fn assignment(seat: &Seat, key: &str, value: &str, env: &[(String, String)]) -> 
 }
 
 // Check literal scalar boundaries before inserting the unattended subcommand.
-// A permission choice belongs to the profile alone. Keep it in place and
-// reject a second declaration even when the two would have the same effect.
+// Plain profiles keep every literal argument. For the other grammars, validate
+// permission choices before translating the root option to the subcommand.
 fn check_preset(seat: &Seat, grammar: Unattended, args: &mut [String]) -> Result<(), String> {
+    if let Unattended::Plain {
+        switches, values, ..
+    } = grammar
+    {
+        let mut words = args.iter().map(String::as_str);
+        while let Some(flag) = words.next() {
+            if switches.contains(&flag) {
+                continue;
+            }
+            if !values.contains(&flag) {
+                return Err(refusal(flag));
+            }
+            if words
+                .next()
+                .is_none_or(|value| value.is_empty() || value.starts_with('-'))
+            {
+                return Err(format!("expected one literal {flag} value"));
+            }
+        }
+        return Ok(());
+    }
     let adapter = seat.tool.adapter();
     let effort_flags: &[&str] = match adapter.effort {
         EffortSpec::Flag { names, .. } => names,

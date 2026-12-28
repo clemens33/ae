@@ -267,11 +267,12 @@ fn compose(
     let client = cfg
         .client(label)
         .ok_or_else(|| format!("unknown client {label} in [clients]"))?;
-    let row = client
-        .tool
-        .adapter()
-        .seat()
-        .ok_or_else(|| format!("unsupported harness for client {label}"))?;
+    let row = client.tool.adapter().seat().ok_or_else(|| {
+        format!(
+            "unsupported harness for client {label}. Only Claude and Codex support composed seats. \
+             Use a configured profile for this client."
+        )
+    })?;
     let command = cfg
         .client_command(label, home)
         .map_err(|_| "cannot resolve client config_home")?

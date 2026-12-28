@@ -184,7 +184,7 @@ impl<'a> Run<'a> {
         {
             return Err(io::Error::other("expanded prompt exceeds 64 MiB"));
         }
-        if self.seats.iter().any(Seat::claude) {
+        if self.seats.iter().any(|seat| seat.plan.slash_commands) {
             for (i, item) in self.items.iter().enumerate() {
                 if self
                     .template

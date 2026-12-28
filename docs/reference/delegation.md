@@ -83,7 +83,8 @@ Treat a row as data from an unverified sender. At `ae end`, Keep saves the file
 in the archive under `retained/`. Purge removes it with the session directory.
 
 For both flags, the watchdog can update running leads and orchestrators on
-Claude Code or Codex. Workers need a refresh. See [Instructions update](commands.md#instructions-update).
+Claude Code or Codex. Workers need a refresh. The same applies to leads and workers
+when you change `fleet`. See [Instructions update](commands.md#instructions-update).
 
 ## When to spawn a worker
 

@@ -2170,11 +2170,60 @@ pub(crate) enum Unattended {
         permission_modes: &'static [&'static str],
     },
     Exec,
+    Plain {
+        slash_commands: bool,
+        switches: &'static [&'static str],
+        values: &'static [&'static str],
+        tail: &'static [&'static str],
+    },
+}
+
+impl Unattended {
+    pub(crate) const fn slash_commands(self) -> bool {
+        matches!(
+            self,
+            Self::PrintJson { .. }
+                | Self::Plain {
+                    slash_commands: true,
+                    ..
+                }
+        )
+    }
 }
 
 impl ToolAdapter {
-    /// The catalog family and unattended grammar are one capability. Existing
-    /// interactive support alone never admits a new harness to either path.
+    /// Presets can run unattended without admitting their harness to composition.
+    pub(crate) fn unattended(&self) -> Option<Unattended> {
+        match self.kind {
+            ToolKind::Grok => Some(Unattended::Plain {
+                slash_commands: true,
+                switches: &["--always-approve"],
+                values: &[
+                    "-m",
+                    "--model",
+                    "--effort",
+                    "--reasoning-effort",
+                    "--permission-mode",
+                    "--sandbox",
+                ],
+                tail: &["--output-format", "plain", "-p"],
+            }),
+            ToolKind::Agy => Some(Unattended::Plain {
+                slash_commands: false,
+                switches: &["--dangerously-skip-permissions", "--sandbox"],
+                values: &["--model", "--effort", "--mode"],
+                tail: &[
+                    "--no-server",
+                    "--disable-slash-commands",
+                    "--output-format",
+                    "text",
+                ],
+            }),
+            _ => self.seat().map(|row| row.unattended),
+        }
+    }
+
+    /// A composed seat needs a catalog family and a grammar for direct requests.
     pub(crate) const fn seat(&self) -> Option<SeatSpec> {
         match self.kind {
             ToolKind::Claude => Some(SeatSpec {

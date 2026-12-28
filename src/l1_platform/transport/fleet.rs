@@ -195,6 +195,10 @@ impl Guard {
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_MESSAGING_SOCKET",
             "CLAUDE_CODE_MESSAGING_TOKEN",
+            "ANTIGRAVITY_LS_ADDRESS",
+            "ANTIGRAVITY_CSRF_TOKEN",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "ANTIGRAVITY_ROOT_CONVERSATION_ID",
         ]
         .into_iter()
         .chain(job.remove.iter().copied())

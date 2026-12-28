@@ -181,11 +181,15 @@ fall-through reason.
 
 ## `ae fleet`
 
-Enable the global switch with `ae features fleet on`. Put one question per line
-in `questions.txt` and name two configured profiles.
+Enable the global switch with `ae features fleet on`. The pool runs Claude,
+Codex, Grok and Antigravity (`agy`). Use configured profiles for Grok and
+Antigravity. Only Claude and Codex support composed seats.
+
+Put one question per line in `questions.txt`. To compare answers from three
+providers, name a Claude profile, a Codex profile and a Grok profile in that order.
 
 ```text
-ae fleet run --items questions.txt --using fable52md,luna6orch --out answers --jobs 4
+ae fleet run --items questions.txt --using fable52md,luna6orch,grok47h --each --out answers
 ae fleet status answers
 ```
 
@@ -195,11 +199,18 @@ Use trusted items and seats. Jobs cannot start another fleet.
 
 A configured profile keeps its own permission options. Claude keeps
 `--permission-mode bypassPermissions`. Codex keeps `--yolo` and passes
-`-a never` to `exec` as `-c approval_policy=never`. Without a sandbox
-option, Codex exec runs read-only. It can answer but cannot write.
+`-a never` to `exec` as `-c approval_policy=never`. Codex also reads
+`sandbox_mode` and `approval_policy` from your configuration. These settings apply to
+every job, including composed seats, subject to profile flags and managed policy.
+If neither the profile nor the Codex configuration sets a sandbox, Codex exec
+normally runs read-only. The job can answer but cannot write. In a trusted
+directory or repository, Codex can instead allow writes in the working directory.
 `--yolo` disables both approval prompts and the Codex sandbox, so the job
 can write anywhere you can.
-A composed seat uses the client defaults and supplies no tool approvals.
+A composed seat uses the client settings and supplies no tool approvals.
+Grok keeps `--always-approve`, `--permission-mode` and `--sandbox PROFILE` if set.
+Antigravity keeps `--dangerously-skip-permissions`, `--sandbox` and `--mode` if set.
+Antigravity jobs disable slash commands and run without a shared server.
 
 - Give `--using` a comma-separated list of profiles, approved `profile@client`
   pairs or [composed seats](#seat-composition). A job uses the account of the
@@ -207,12 +218,17 @@ A composed seat uses the client defaults and supplies no tool approvals.
   inherited from the caller before it applies the seat settings.
 - Supply 1 to 4096 non-empty lines. Each line goes to the next seat in rotation.
   `--each` sends each line to every seat. `--prompt FILE` replaces every
-  `{item}` in the template with the line. Put words before a leading slash
-  for Claude. The runner sends the prompt on stdin.
+  `{item}` in the template with the line. If any seat uses Claude or Grok,
+  the runner refuses the entire run before any job starts when the first non-blank
+  character of any prompt is `/`. Put words before `{item}` to treat the line as
+  text. The runner sends the prompt on stdin.
 - `--jobs N` permits 1 to 100 concurrent jobs and defaults to 4.
   `--timeout SECONDS` sets the per-attempt limit, normally 1200 seconds.
   The runner retries a bad answer or a failed exit once. A timeout or login
   failure ends that job. A usage limit parks the client for this run.
+  For Grok and Antigravity, an unknown limit message counts as a failed attempt.
+  The runner uses only the limit messages it already recognizes.
+  When many jobs start together, a provider can slow down even a small model.
 
 Use a new or empty output directory. The private directory holds the manifest,
 `index.tsv` and the final answers `n-k.md` or failure reports `n-k.err`.
@@ -1864,7 +1880,8 @@ Run `ae features` to see each switch, its current value, its source and a short 
 All switches default to `off`. Each command reads the global config again.
 
 - `compose` lets `ae fleet run --using` accept a composed seat.
-- `fleet` enables `ae fleet run` and `ae fleet status`.
+- `fleet` enables `ae fleet run` and `ae fleet status`. It tells seats that can
+  spawn workers when to use the pool.
 - `store` gives seats a command for [shared session notes](delegation.md#shared-session-notes)
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean)
 
@@ -1921,24 +1938,25 @@ either order. Named sets and all Codex limits cause a refusal.
 These limits govern harness tools. Shell access can still reach files.
 An unattended preset must have literal arguments. The resolver accepts plain
 model and effort options, the selected client directory and a valid Claude
-`CLAUDE_CODE_EFFORT_LEVEL` assignment. It refuses embedded prompts, conflicting
-effort settings and options whose safety or output semantics it cannot preserve.
+`CLAUDE_CODE_EFFORT_LEVEL` assignment. It refuses embedded prompts and
+options whose safety or output semantics it cannot preserve. For Claude and
+Codex, it also refuses conflicting effort settings.
 
 A job is not sandboxed by ae. Only the configured profile can supply a permission option.
 For Claude, the resolver keeps one `--permission-mode` with `acceptEdits`, `auto`,
 `bypassPermissions`, `manual`, `dontAsk` or `plan`. For Codex, it keeps one `--yolo`
 or translates `-a never` to `-c approval_policy=never` after `exec`.
 The approval policy tells Codex when to ask for approval. The operator or a
-managed policy can set the sandbox independently. Without a sandbox override,
-`codex exec` defaults to read-only.
-The job can then answer but cannot write. Composed words and profiles without
-permission options use the client's defaults. The resolver refuses duplicate
-or conflicting permission options.
+managed policy can set the sandbox independently. Client settings apply to
+composed seats too. For Claude and Codex, the resolver refuses
+duplicate or conflicting permission options. For Grok and Antigravity, ae passes
+the supported options in profile order. The client resolves conflicts.
 
 The caller removes inherited `CLAUDE_CODE_EFFORT_LEVEL` for explicit Claude effort.
 It clears the inherited harness directory only for a known foreign client store,
 then applies child assignments. The caller supplies the prompt on standard input,
-checks exit status and reads Claude's JSON result or Codex's final message.
+checks exit status and reads the Claude JSON result or the final text from
+Codex, Grok or Antigravity.
 
 ## `ae profiles`
 

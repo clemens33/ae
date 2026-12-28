@@ -344,13 +344,30 @@ fn session_switches(meta_bytes: &[u8]) -> features::Switches {
 }
 
 /// Launches and the Settings preview share the same additions to the CORE.
-fn append_shared(text: &mut String, dir: &Path, switches: &features::Switches) {
+fn append_shared(text: &mut String, dir: &Path, switches: &features::Switches, orchestrator: bool) {
     if switches.value(Feature::Store).0 {
         text.push_str(&shared_store(dir));
     }
     if switches.value(Feature::Lean).0 {
         text.push_str("\n\n");
         text.push_str(LEAN.trim_end());
+    }
+    if !orchestrator && switches.value(Feature::Fleet).0 {
+        append_pool(text, switches);
+    }
+}
+
+fn append_pool(text: &mut String, switches: &features::Switches) {
+    text.push_str(
+        "\n\nUse the pool for many independent items with one written answer each, including wide reading. \
+         Run `ae fleet run --items FILE --using PROFILE1,PROFILE2 --out DIR` as your own background job. \
+         Add `--each` to ask the same question of several providers. \
+         The pool judges nothing, so check the answers. \
+         Give the pool no coupled work and assign no two jobs to the same files. \
+         Each job inherits the rights of its profile or the client's own configuration.",
+    );
+    if switches.value(Feature::Compose).0 {
+        text.push_str(" For Claude or Codex you can also use `CLIENT:MODEL[:EFFORT]`.");
     }
 }
 
@@ -923,16 +940,25 @@ pub fn manifest_document(
             ("approved_pairs", approved_pairs_block(&meta_bytes).as_str()),
         ],
     );
-    if switches.value(Feature::Store).0 {
-        document.push_str("\n## Shared session notes");
-        document.push_str(&shared_store(dir));
-        document.push('\n');
-    }
+    workspace_features(&mut document, dir, &switches);
     // Appended AFTER the fill: operator text is never scanned for markers.
     if let Some((_, text)) = spawn {
         document.push_str(&spawn_section(&text));
     }
     document
+}
+
+fn workspace_features(document: &mut String, dir: &Path, switches: &features::Switches) {
+    if switches.value(Feature::Store).0 {
+        document.push_str("\n## Shared session notes");
+        document.push_str(&shared_store(dir));
+        document.push('\n');
+    }
+    if switches.value(Feature::Fleet).0 {
+        document.push_str("\n## Worker pool");
+        append_pool(document, switches);
+        document.push('\n');
+    }
 }
 
 /// Keep the profile inventory and lifecycle contract around the new card.
@@ -1168,7 +1194,7 @@ pub(crate) fn seat_texts(
 
     let switches = session_switches(&meta_bytes);
     let lean = switches.value(Feature::Lean).0;
-    append_shared(&mut ctx, dir, &switches);
+    append_shared(&mut ctx, dir, &switches, orchestrator);
     if leadership {
         let aware = quota_aware_in(dir, config_files);
         ctx.push_str(&leadership_block(&dir_display, session, aware, peer, lean));
@@ -1367,7 +1393,8 @@ pub(crate) fn generic_rules_from(
             ("_owner_line", "<owner line>"),
         ],
     );
-    append_shared(&mut core, Path::new(helpers), &switches);
+    let orchestrator = seat_role_of(dir, meta_bytes, "main") == SeatRole::Orchestrator;
+    append_shared(&mut core, Path::new(helpers), &switches, orchestrator);
     let rule = |audience, owner, text| GenericRule {
         audience,
         owner,
@@ -1387,7 +1414,7 @@ pub(crate) fn generic_rules_from(
             leadership_block(helpers, session, aware, peer, lean),
         ),
     ];
-    if seat_role_of(dir, meta_bytes, "main") == SeatRole::Orchestrator {
+    if orchestrator {
         rules.push(rule(
             Audience::Orchestrator,
             Some(context_owner(&[], true, false)),
