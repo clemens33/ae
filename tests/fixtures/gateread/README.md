@@ -21,8 +21,9 @@ a name is columns by rows. Do not edit a frame by hand.
 `readings.txt` holds one line for each measured frame of Claude, Codex and Muse in `tests/fixtures`:
 frame, tool, verdict of the gate, content cells, rows of these cells, state that the watchdog reads,
 `draft` or `-`, dictation. The gate column says `Dialog` where the screen shows a dialog and no input
-box. The values are those of ae 2026.12.134 with the change of `region.rs` in 2026.12.135. Copies of
-the reading rules computed them. The watchdog of the released binary read the same state on a private
-pane that showed each frame.
+box: the gate reads it as occupied, and the count of its cells and rows is left open. The values are
+those of ae 2026.12.134 with the change of `region.rs` in 2026.12.135. Copies of the reading rules
+computed them. The watchdog of the released binary read the same state on a private pane that showed
+each frame.
 Left out are the frames that the spec names itself, and two screens in `login-expiry/` whose rule
 somebody shortened by hand: their reading may change from occupied to empty.

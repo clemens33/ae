@@ -35,9 +35,10 @@ const BESIDE: &str = frame!("gateread/codex-side-main-draft-0.180.0-100x30.esc")
 
 /// Every measured frame of Claude, Codex and Muse, and what ae 2026.12.135 reads on it: the frame,
 /// the tool, the verdict of the gate with its content cells and their rows, the state the watchdog
-/// reads, whether it sees a draft, and the dictation. `Dialog` is the one reading that may change:
-/// the screen shows a dialog and no input box, and the gate took the marked answer for one. It may
-/// call such a screen unreadable, or count other rows, but never empty.
+/// reads, whether it sees a draft, and the dictation. `Dialog` stands for an occupied box whose cells
+/// and rows may change: the screen shows a dialog and no input box, and the gate takes the marked
+/// answer for a draft. The verdict stays (ruling F8), because ae names a dialog that opens after its
+/// Enter only while the gate reads the box as occupied.
 const READINGS: &str = frame!("gateread/readings.txt");
 
 /// What the gate reads: the verdict, the content cells and their rows.
@@ -264,7 +265,7 @@ fn every_other_measured_frame_keeps_its_reading() {
     let mut moved = Vec::new();
     for (name, tool, was, frame) in measured() {
         let (read, cells, rows) = gate(tool, &frame);
-        let gate = if was.starts_with("Dialog") && read != Occupancy::Idle {
+        let gate = if was.starts_with("Dialog") && read == Occupancy::Occupied {
             "Dialog".to_owned()
         } else {
             format!("{read:?} {cells} {rows}")

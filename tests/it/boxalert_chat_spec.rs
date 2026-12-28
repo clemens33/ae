@@ -15,9 +15,9 @@
 //! `a_line_that_waits_for_another_reason_does_not_blame_the_box` and
 //! `a_line_that_waits_for_a_dialog_does_not_blame_the_box`.
 //!
-//! The words of the wait (gateread, rulings F1 and F5): the delivery gate may call the screen of a
-//! dialog unreadable. The line still waits for a "prompt" there, and for "unreadable" where no row
-//! starts with the mark of a selection. Both are green on `d55dc9d66`, as guards.
+//! The words of the wait (gateread, ruling F8): the delivery gate reads the screen of a dialog as
+//! occupied, and the line waits for a "prompt" there. It waits for "unreadable" where no row starts
+//! with the mark of a selection. Both are green on `d55dc9d66`, as guards.
 
 use super::Rig;
 use std::fs;
