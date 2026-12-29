@@ -934,6 +934,77 @@ fn an_older_message_that_appears_with_the_paste_gets_no_enter() {
     let _ = stops("oe-both", &CLAUDE, &typed(CLAUDE.clear, both));
 }
 
+/// `frame`, Claude's recorded scrolled box, with the words of a person in every row it shows.
+fn own_draft(frame: &str) -> String {
+    let mut boxed = false;
+    let rows: Vec<_> = frame
+        .split('\n')
+        .map(|row| {
+            if row.contains('─') {
+                boxed = row.contains('↑');
+            } else if boxed {
+                return "  my own unfinished words";
+            }
+            row
+        })
+        .collect();
+    let drawn = rows.join("\n");
+    assert!(
+        drawn.contains("my own unfinished words") && !drawn.contains("with the numbers"),
+        "setup: the draft stands in place of the paste"
+    );
+    drawn
+}
+
+/// Claude puts a tall draft of a person back into the box after the Enter, and the box scrolls. A
+/// text with marks, which a client may compose in another way, never makes that draft ae's own.
+#[test]
+fn a_scrolled_draft_after_an_enter_gets_no_enter_for_a_text_with_accents() {
+    let scene = scene!("claude", "accents", WIDE, "accents", "clear", "clear");
+    let draft = own_draft(frame!("claude", "tall"));
+    let rig = seat("oe-scrolled", &scene);
+    let steps = [
+        ("paste", scene.pasted),
+        ("enter-1", draft.as_str()),
+        ("enter-2", scene.after),
+    ];
+    let (code, stdout, stderr) = send(&rig, &scene, &steps);
+    let trace = trace(&rig);
+    assert!(
+        trace.iter().any(|row| row == "drawn enter-1"),
+        "setup: the draft was drawn: {trace:?}"
+    );
+    assert_eq!(reached(&rig), "PE", "{stderr}");
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout,
+        format!("send to tui (pane {}): outcome: uncertain\n", rig.pane),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches(UNCONFIRMED).count(), 1, "{stderr}");
+    assert!(
+        rig.events().contains("\"summary\":\"[unconfirmed] "),
+        "{}",
+        rig.events()
+    );
+}
+
+/// Guard: a scrolled box that shows a part of the own paste exactly still gets its second Enter, also
+/// for a text with a mark in a row the box hides.
+#[test]
+fn a_swallowed_enter_is_pressed_again_on_a_scrolled_paste_of_a_text_with_accents() {
+    let tall = scene!("claude", "tall", SMALL, "tall", "tall-clear", "tall-after");
+    let body = tall.body().replace("please review", "please re\u{301}view");
+    assert_ne!(body, tall.body(), "setup: a mark in a hidden row");
+    let rig = seat("oe-tallmarks", &tall);
+    let steps = [("paste", tall.pasted), ("enter-2", tall.after)];
+    let said = through(&rig, (ae::cli::SEND, &["tui", &body]), &steps, &[]);
+    let wire = String::from_utf8_lossy(&rig.wire()).into_owned();
+    assert!(wire.contains("re\u{301}view"), "setup: the mark was pasted");
+    assert_eq!(reached(&rig), "PEE", "{}", said.2);
+    told_sent(&rig, &said);
+}
+
 // ---- a chip that stood there before ---------------------------------------------------------------
 
 /// A paste of a person stands folded and alone in the box. It counts as text like any other.
