@@ -5,6 +5,7 @@ use crate::json::Value;
 use crate::launch_cmd::{Resolved, SimpleCommand};
 use crate::meta::Slim;
 use crate::store::SourceRead;
+use crate::tool::SlimSpec;
 
 pub(crate) fn rules() -> Result<String, String> {
     let root = crate::doors::state_root(crate::shape::current())
@@ -27,9 +28,15 @@ pub(crate) fn rules() -> Result<String, String> {
 }
 
 pub(crate) fn check(command: &SimpleCommand) -> Result<(), String> {
-    if command.tool() != crate::tool::ToolKind::Claude {
-        return Err("--slim needs Claude. Use reseat with --no-slim to change clients.".into());
+    match command.tool().adapter().launch.slim {
+        SlimSpec::Claude => check_claude(command),
+        SlimSpec::None => {
+            Err("--slim needs Claude. Use reseat with --no-slim to change clients.".into())
+        }
     }
+}
+
+fn check_claude(command: &SimpleCommand) -> Result<(), String> {
     for word in command.operands() {
         let flag = word.split('=').next().unwrap_or_default();
         if matches!(

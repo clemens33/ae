@@ -86,6 +86,16 @@ pub(crate) enum InitialTurn {
     None,
 }
 
+/// How a harness implements a slim launch.
+/// Each new form also needs its own launch flags, resume proof and startup token reader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SlimSpec {
+    /// Exclude instruction files and restrict tools through Claude settings and flags.
+    Claude,
+    /// This harness has no slim form.
+    None,
+}
+
 /// Static launch behaviour for one harness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct LaunchSpec {
@@ -99,6 +109,8 @@ pub(crate) struct LaunchSpec {
     pub(crate) command: CommandForm,
     /// A first user turn needed before assigned work starts.
     pub(crate) initial_turn: InitialTurn,
+    /// The slim launch strategy, independent of the seat's requested mode.
+    pub(crate) slim: SlimSpec,
 }
 
 impl LaunchSpec {
@@ -1402,6 +1414,7 @@ const CLAUDE: ToolAdapter = ToolAdapter {
         context: ContextChannel::SystemPromptFlag("--append-system-prompt"),
         command: CommandForm::SanitizedEnvironment,
         initial_turn: InitialTurn::None,
+        slim: SlimSpec::Claude,
     },
     resume: ResumeSpec {
         // A gone conversation starts fresh, never `--continue` into
@@ -1532,6 +1545,7 @@ const CODEX: ToolAdapter = ToolAdapter {
         context: ContextChannel::DeveloperInstructions,
         command: CommandForm::InlinePrompt,
         initial_turn: InitialTurn::RegisterSessionId,
+        slim: SlimSpec::None,
     },
     resume: ResumeSpec {
         form: ResumeForm::Subcommand {
@@ -1659,6 +1673,7 @@ const GEMINI: ToolAdapter = ToolAdapter {
         context: ContextChannel::UserTurn { flag: Some("-i") },
         command: CommandForm::InlinePrompt,
         initial_turn: InitialTurn::None,
+        slim: SlimSpec::None,
     },
     resume: ResumeSpec {
         // A pending seat starts fresh, never `--resume latest` into
@@ -1719,6 +1734,7 @@ const AGY: ToolAdapter = ToolAdapter {
         context: ContextChannel::UserTurn { flag: Some("-i") },
         command: CommandForm::InlinePrompt,
         initial_turn: InitialTurn::None,
+        slim: SlimSpec::None,
     },
     resume: ResumeSpec {
         // A gone conversation starts fresh, never `--continue` into
@@ -1831,6 +1847,7 @@ const GROK: ToolAdapter = ToolAdapter {
         context: ContextChannel::UserTurn { flag: None },
         command: CommandForm::InlinePrompt,
         initial_turn: InitialTurn::None,
+        slim: SlimSpec::None,
     },
     resume: ResumeSpec {
         // A pending seat starts fresh, never `--continue` into
@@ -1916,6 +1933,7 @@ const MUSE: ToolAdapter = ToolAdapter {
         context: ContextChannel::UserTurn { flag: None },
         command: CommandForm::InlinePrompt,
         initial_turn: InitialTurn::None,
+        slim: SlimSpec::None,
     },
     resume: ResumeSpec {
         form: ResumeForm::Subcommand {
@@ -1989,6 +2007,7 @@ const OPENCODE: ToolAdapter = ToolAdapter {
         context: ContextChannel::ConfigFile,
         command: CommandForm::NoInlinePrompt,
         initial_turn: InitialTurn::None,
+        slim: SlimSpec::None,
     },
     resume: ResumeSpec {
         // #56: opencode's list is project-scoped by caller cwd, so `--continue`
@@ -2088,6 +2107,7 @@ const UNKNOWN: ToolAdapter = ToolAdapter {
         context: ContextChannel::None,
         command: CommandForm::InlinePrompt,
         initial_turn: InitialTurn::None,
+        slim: SlimSpec::None,
     },
     resume: ResumeSpec {
         form: ResumeForm::None,
@@ -3238,6 +3258,7 @@ mod tests {
                         context: ContextChannel::SystemPromptFlag("--append-system-prompt"),
                         command: CommandForm::SanitizedEnvironment,
                         initial_turn: InitialTurn::None,
+                        slim: SlimSpec::Claude,
                     },
                     resume: ResumeSpec {
                         // A gone conversation starts fresh, never
@@ -3376,6 +3397,7 @@ mod tests {
                         context: ContextChannel::DeveloperInstructions,
                         command: CommandForm::InlinePrompt,
                         initial_turn: InitialTurn::RegisterSessionId,
+                        slim: SlimSpec::None,
                     },
                     resume: ResumeSpec {
                         form: ResumeForm::Subcommand {
@@ -3488,6 +3510,7 @@ mod tests {
                         context: ContextChannel::UserTurn { flag: Some("-i") },
                         command: CommandForm::InlinePrompt,
                         initial_turn: InitialTurn::None,
+                        slim: SlimSpec::None,
                     },
                     resume: ResumeSpec {
                         // A pending seat starts fresh, never
@@ -3547,6 +3570,7 @@ mod tests {
                         context: ContextChannel::UserTurn { flag: Some("-i") },
                         command: CommandForm::InlinePrompt,
                         initial_turn: InitialTurn::None,
+                        slim: SlimSpec::None,
                     },
                     resume: ResumeSpec {
                         form: ResumeForm::StrippedExact {
@@ -3642,6 +3666,7 @@ mod tests {
                         context: ContextChannel::UserTurn { flag: None },
                         command: CommandForm::InlinePrompt,
                         initial_turn: InitialTurn::None,
+                        slim: SlimSpec::None,
                     },
                     resume: ResumeSpec {
                         form: ResumeForm::StrippedExact {
@@ -3709,6 +3734,7 @@ mod tests {
                         context: ContextChannel::UserTurn { flag: None },
                         command: CommandForm::InlinePrompt,
                         initial_turn: InitialTurn::None,
+                        slim: SlimSpec::None,
                     },
                     resume: ResumeSpec {
                         form: ResumeForm::Subcommand {
@@ -3773,6 +3799,7 @@ mod tests {
                         context: ContextChannel::ConfigFile,
                         command: CommandForm::NoInlinePrompt,
                         initial_turn: InitialTurn::None,
+                        slim: SlimSpec::None,
                     },
                     resume: ResumeSpec {
                         form: ResumeForm::ExactOnly { exact: "--session" },
@@ -3849,6 +3876,7 @@ mod tests {
                     context: ContextChannel::None,
                     command: CommandForm::InlinePrompt,
                     initial_turn: InitialTurn::None,
+                    slim: SlimSpec::None,
                 },
                 resume: ResumeSpec {
                     form: ResumeForm::None,
