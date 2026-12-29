@@ -571,9 +571,10 @@ After the per-pane pass:
 
    After a refusal before a paste, the watchdog checks the input box on each cycle.
    Two consecutive readings of the same tool start must show an empty box and no
-   dialog or running turn. The delivery check can prove the box empty even before
-   the first turn, when the frame still reads `Unknown`. The watchdog then records
-   “the box is free again” and resets the failed nudge count.
+   dialog or running turn. Two unknown starts count as the same start. A known start
+   and an unknown one cannot pair. The delivery check can prove the box empty even
+   before the first turn, when the frame still reads `Unknown`. The watchdog then
+   records “the box is free again” and resets the failed nudge count.
    An unconfirmed paste still needs proof of a later delivery.
 
    When an unreachable alert ends, the watchdog resets the failed delivery counts for

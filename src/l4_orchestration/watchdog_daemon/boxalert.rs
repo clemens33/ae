@@ -144,7 +144,8 @@ fn draft_coverage(
     None
 }
 
-pub(super) type Free = (String, String, usize, Timestamp);
+/// Two unknown starts may agree. A known start never pairs with an unknown one.
+pub(super) type Free = (String, Option<String>, usize, Timestamp);
 
 #[derive(PartialEq, Eq)]
 enum Attempt {
@@ -246,19 +247,21 @@ impl Cycle<'_> {
         };
         let alert = &events[at];
         let reference = alert.reference.as_deref().unwrap_or_default();
-        let Some(start) = sight.start else {
-            return Ok(false);
-        };
         // Before the first turn the frame is unknown. The delivery check can
         // still prove the box is empty, but a running turn vetoes that proof.
-        if (!reference.is_empty() && start != reference)
+        if (!reference.is_empty() && sight.start.is_some_and(|start| start != reference))
             || sight.frame.is_busy()
             || last_attempt(events, sight, at) != Attempt::Refused
             || self.box_occupancy(sight, dead).0 != Occupancy::Idle
         {
             return Ok(false);
         }
-        let proof = (sight.slot.to_owned(), start.to_owned(), at, alert.ts);
+        let proof = (
+            sight.slot.to_owned(),
+            sight.start.map(str::to_owned),
+            at,
+            alert.ts,
+        );
         if before.contains(&proof) {
             self.journal().record_routed(
                 "alert-cleared",
