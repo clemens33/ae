@@ -636,7 +636,7 @@ impl Fixture {
         if self.origin == self.session {
             words(&["lead", BODY])
         } else {
-            words(&["--cross-session", "lead", BODY])
+            words(&["--cross-session", &format!("@{}:lead", self.session), BODY])
         }
     }
 
