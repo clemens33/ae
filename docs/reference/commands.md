@@ -2563,7 +2563,8 @@ claude session or feed ae from your statusline`, see below); the hint and the ob
 derived per render and are never part of the scope identity, and no percentage is shown while the status
 is `unknown`.
 Cached Claude numbers become `unknown` when the file's current and cached account UUIDs disagree;
-the UUIDs are neither retained nor displayed. Untrusted cache labels and terminal escape sequences
+the UUIDs are neither retained nor displayed. A feed record keeps no account id, only a digest of it
+and of the `.claude.json` path. Untrusted cache labels and terminal escape sequences
 are reduced to printable table cells before widths or wrapping are calculated.
 
 ### Profile coverage: `ae quota --profiles`
@@ -2787,6 +2788,13 @@ The feed has these limits.
 - If two accounts remain active in one config home after a switch, both can supply readings.
   The payload names no account. ae takes the one that `.claude.json` names on receipt, so a late
   answer of the old account can count for the new one.
+- A record with a live window and another mark, as after the upgrade or a change of account, stays
+  hidden until an answer takes it over. That answer needs a session ae already holds and a clock
+  above the value held for it, so a clock that went backwards must first pass it. A first answer,
+  or one without an ID or a clock, cannot. After every held window resets, an answer starts afresh.
+- A `.claude.json` that links to the file of another home shares its record, but its answers carry
+  no mark. A reader that names the account hides them, and an unmarked answer that takes the record
+  over drops the marked windows.
 - If an upgrade leaves an older watchdog running, restart it to read the new record format.
 - API-key, Bedrock and Vertex sessions supply no windows. Only `/usage` supplies model-specific
   windows such as `weekly_scoped Fable`.
