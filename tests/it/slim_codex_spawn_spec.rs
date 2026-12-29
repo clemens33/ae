@@ -168,14 +168,16 @@ fn a_slim_codex_request_that_cannot_be_kept_creates_nothing_and_says_why() {
 #[track_caller]
 fn opens(bench: &Bench, id: &str) {
     let floor = worker_row(bench, "capture_floor");
-    let born = floor.parse::<i64>().expect("SETUP: a capture floor");
+    let born = floor
+        .parse::<i64>()
+        .unwrap_or_else(|why| panic!("SETUP: a capture floor: {why}"));
     let now = ae::time::Timestamp::now().epoch();
     write_rollout(bench, id, &worker_row(bench, "launch_id"), born, now);
     let output = helper(&bench.rig.dir(bench.session).join("_register-sid"))
         .args(["spawned.0", id])
         .env("HOME", &bench.rig.scratch)
         .output()
-        .expect("SETUP: the registration runs");
+        .unwrap_or_else(|why| panic!("SETUP: the registration runs: {why}"));
     Said::of(&output).accepted("SETUP: the registration");
 }
 
