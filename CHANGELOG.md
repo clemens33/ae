@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.140] - 2026-12-29
+Release proof: hp whole receipt of c6f4e947db9925980915a1788957f528d5438f83; repeated 3 times after one failure: macOS ae::it deliver::d54_voice::quitting_during_transcribing_reaps_the_client_and_releases_the_lock, ae::it deliver::d54_voice::the_bound_hold_mic_leaves_the_unsent_transcript_in_claude, ae::it deliver::d54_voice::the_panel_starts_one_child_and_reaps_it_after_read_only_settle
+- Add the acceptance tests for a session that departs during a send
+- Name the receiver session in the cross-session send cells
+- Watch the stdin of the tmux children of the detached auto reseat leg
+- Prove that the stdin detector of the auto reseat control sees a directory
+- Refuse a mismatched or missing producer proof on the reseat legs
+- Bind send and tracked delivery to the original session across helper handoffs
+- Refuse a lost self-reseat origin in the trigger before spawning the leg
+- Do not read the no-retry promise of ae as advice to repeat
+- Pin the launch's trust watch to a number of pane reads (#346)
+- Pin a drag whose press was read before a newer frame of the same cells (#348)
+- Pin a draft record's short wait for its own lifetime lock
+- Pin which cells decide whether a late press begins its drag (#348)
+- Count launch trust waits and keep late drag presses on unchanged panels (#346, #348)
+- Pin a draft record's lock wait at 250 ms and contest the lock once
+- Allow 250 ms for a draft instance to regain its lifetime lock after a fork
+- Pin a paste chip that a narrow pane breaks onto several rows
+- Recognize a lone counted paste marker across wrapped Claude and Codex rows
+- Pin that a Muse chip counts on one row only
+- Add the acceptance tests for the servers and skills of a slim worker
+- Judge the first Codex request as well as the list of its tools
+- Pin that a linked record of a Claude account counts as its record
+- Let leads select account MCP servers and skills for slim workers
+- Distinguish the move message from the live seat in autoreseat
+- Join both spellings of the bench scratch before the compare
+- Pin that an answered request confirms a done and that a wait reads blocked only without an answer
+- Confirm quiet seats with closed requests and let a released wait answer before escalation
+- Pin that without a request only the last held row after a real answer counts
+- Pin that an unreadable row between two held confirmations brings the question
+- Leave a newly drawn session id out of the compare of two starts
+- Preserve the resumed effort when appending slim launch flags
+- Add the acceptance tests for a session that departs under its watchdog
+- Bind watchdog effects to the original session across helper calls and retries
+- Test refusal audits and source journal stamps across session changes
+- Require no record where a send cannot prove its original session
+- Use distinct names for the session metadata read and watchdog delivery result
+- Stop the watchdog on session departure and report journal lock failures accurately
+- Let the launch and spawn fixtures wait for evidence instead of a few seconds
+- Let the lifecycle tests wait for evidence instead of a few seconds
+- Give the repaint tests that hold the loader a minute for their evidence
+- Judge the settling, the order and the failed reads again
+- Fence session publication and name changes without leaving sibling locks
+- Preserve viewer refusal precedence for incomplete send, ask and review calls
+
 ## [v2026.12.139] - 2026-12-29
 Release proof: hp whole receipt of 8e92cecf6c23ad10513ec606826911cf778efb31
 - Pin the paste chip of a message with one line break
