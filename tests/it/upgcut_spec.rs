@@ -538,8 +538,10 @@ impl World {
             self.composer(&self.peer),
             self.facts(session)
         );
-        let end = format!("⟧spawn-{SLOT}⟧");
-        assert!(sent[0].ends_with(&end), "not the whole pointer: {sent:?}");
+        assert!(
+            sent[0].ends_with("then begin ⟧-⟧"),
+            "not the whole pointer: {sent:?}"
+        );
         self.until("an empty box", || self.composer(&self.peer).is_empty());
         let events = self.events(session);
         let booked = |action: &str| events.matches(&format!("\"action\":\"{action}\"")).count();
