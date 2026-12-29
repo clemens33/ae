@@ -1305,11 +1305,12 @@ fn work_that_waits_for_thirty_minutes_brings_the_question_early() {
 
 /// The box of the orchestrator refused a notice of the watchdog. It names its own matter in `ref`: the
 /// conversation of a slim worker, a dead worker or a window of a quota. Nobody waits for an answer to
-/// it. The refused message of a lead is work that waits.
+/// it. The refused message of a lead is work that waits, and so is each refused turn of the watchdog:
+/// a challenge, news of a target, and a wake after a limit or at a time that the owner chose.
 ///
-/// RED on `05f459ae9`: the question comes 30 minutes after the refusal.
+/// RED on `05f459ae9`: the question comes 30 minutes after a refused notice, too.
 ///
-/// Kills: a notice that counts as work, and a refused message of an agent that counts no longer.
+/// Kills: a notice that counts as work, and a refused message or turn that counts no longer.
 #[test]
 fn a_refused_notice_of_the_watchdog_is_no_work_that_waits() {
     for (actor, reference, words, minute) in [
@@ -1322,6 +1323,21 @@ fn a_refused_notice_of_the_watchdog_is_no_work_that_waits() {
         (ACTOR, "scout", "worker scout is DEAD", 204),
         (ACTOR, "advice-Low-window", "quota: 5h window at 81%", 204),
         ("lead", "send-1", "send: please answer", 70),
+        (ACTOR, "tok-main", "confirmation 1/2", 70),
+        (ACTOR, "tok-main", "waiting-agent confirmation 2/3", 70),
+        (ACTOR, "1", "target done", 70),
+        (
+            ACTOR,
+            "1766973600",
+            "usage limit reset at 2026-12-29T02:00:00Z — continuation turn",
+            70,
+        ),
+        (
+            ACTOR,
+            "briefing@2026-12-29T08:00",
+            "briefing slot 2026-12-29T08:00 wake turn",
+            70,
+        ),
     ] {
         let more = format!(
             r#","target":"orchestrator","ref":"{reference}","target_slot":"main","target_session":"orchestrator","target_session_id":"{UUID}","summary":"refused: target stayed busy (composer occupied); {words}""#

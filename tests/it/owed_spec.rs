@@ -1291,12 +1291,24 @@ mod unreachable {
     /// What a nudge says that was pasted and that nobody saw submitted.
     const UNCONFIRMED: &str = "[unconfirmed] idle 10m";
 
-    /// A row at `at` in the journal: `actor` did `action` to `seat`.
+    /// A row at `at` in the journal: `actor` did `action` to `seat`. Without a `reference` it has no
+    /// `ref`.
     fn row(at: i64, actor: &str, action: &str, seat: &str, reference: &str, said: &str) -> String {
         let (ts, (slot, _)) = (Timestamp::from_epoch(at), place(seat));
+        let about = if reference.is_empty() {
+            String::new()
+        } else {
+            format!(r#""ref":"{reference}","#)
+        };
         format!(
-            r#"{{"ts":"{ts}","actor":"{actor}","actor_session":"{SESSION}","action":"{action}","target":"{seat}","target_slot":"{slot}","target_session":"{SESSION}","target_session_id":"{A}","ref":"{reference}","summary":"{said}"}}"#
+            r#"{{"ts":"{ts}","actor":"{actor}","actor_session":"{SESSION}","action":"{action}","target":"{seat}","target_slot":"{slot}","target_session":"{SESSION}","target_session_id":"{A}",{about}"summary":"{said}"}}"#
         )
+    }
+
+    /// Whether `said` holds `name` as a word of its own.
+    fn names(said: &str, name: &str) -> bool {
+        let mut words = said.split(|at: char| !at.is_alphanumeric());
+        words.any(|word| word == name)
     }
 
     impl World {
@@ -1317,15 +1329,15 @@ mod unreachable {
         /// a row of `action` that says `said`, and the watchdog booked the alert. Since then nobody
         /// has written to the seat.
         fn is_unreachable_since_a_day(&self, seat: &str, action: &str, said: &str) {
-            self.is_unreachable_behind(seat, (action, said), &[]);
+            self.is_unreachable_behind(seat, (action, "", said), &[]);
         }
 
-        /// The same, but between the last nudge and the alert a draft refused `notices` of ae. Each is
-        /// its reference and its words.
+        /// The same with a reference on the three messages. Between the last one and the alert a draft
+        /// refused `notices` of ae. Each is its reference and its words.
         fn is_unreachable_behind(
             &self,
             seat: &str,
-            (action, said): (&str, &str),
+            (action, about, said): (&str, &str, &str),
             notices: &[(&str, &str)],
         ) {
             let (day, (slot, launch)) = (now() - 86_400, place(seat));
@@ -1338,7 +1350,7 @@ mod unreachable {
             );
             for try_ in 1..=3 {
                 let at = day + 3_600 + try_ * 60;
-                let failed = row(at, "watchdog", action, seat, launch, said);
+                let failed = row(at, "watchdog", action, seat, about, said);
                 self.rig.append(SESSION, &failed);
             }
             for (reference, words) in notices {
@@ -1480,25 +1492,31 @@ mod unreachable {
         assert!(!world.needs_the_owner(LEAD), "{}", world.brief());
     }
 
-    /// The box refused two notices of ae after the last nudge: about a slim start and about a dead worker.
-    /// The nudges of the lead were pasted, and nobody saw them submitted. Those of the colead were
-    /// refused. Both boxes are empty now.
+    /// Each box refused two notices of ae before the alert: about a slim start and about a dead worker.
+    /// The nudges of the lead were pasted, and nobody saw them submitted. The challenges of the colead
+    /// were refused, and so was the news for the worker that its target is done. All boxes are empty
+    /// now.
     ///
     /// RED on `05f459ae9`: the newest refusal decides, so the free box ends the alert of the lead.
     ///
-    /// Kills: a notice that counts as the cause of an alert, and an alert after refused nudges that a
-    /// free box ends no longer because a notice was refused too.
+    /// Kills: a notice that counts as the cause of an alert, and a refused challenge or refused news of a
+    /// target that counts as a notice, so that a free box ends the alert no longer.
     #[test]
     fn a_refused_notice_does_not_hide_an_unconfirmed_nudge() {
         let world = World::new("free-notice");
         let slim = "Slim worker scout started with 30503 input tokens.";
         let notices = [(TALK, slim), ("scout", "worker scout is DEAD")];
-        let refused = format!("refused: {OCCUPIED}; idle 10m");
-        for (seat, nudge) in [
-            (LEAD, ("nudge", UNCONFIRMED)),
-            (COLEAD, ("delivery-abandoned", refused.as_str())),
+        let challenge = format!("refused: {OCCUPIED}; waiting-agent confirmation 1/3");
+        let news = format!("refused: {OCCUPIED}; target done");
+        let (_, launch) = place(COLEAD);
+        for (seat, failed) in [
+            (LEAD, ("nudge", "", UNCONFIRMED)),
+            (COLEAD, ("delivery-abandoned", launch, challenge.as_str())),
+            (KID, ("delivery-abandoned", "1", news.as_str())),
         ] {
-            world.is_unreachable_behind(seat, nudge, &notices);
+            world.is_unreachable_behind(seat, failed, &notices);
+        }
+        for seat in [LEAD, COLEAD] {
             assert!(world.needs_the_owner(seat), "SETUP: {seat} is unreachable");
         }
         let mut watch = Watch::start(&world, "free-notice");
@@ -1506,8 +1524,11 @@ mod unreachable {
         let freed = world.freed(LEAD);
         assert!(freed.is_empty(), "the box proves nothing: {freed:?}");
         assert!(world.needs_the_owner(LEAD), "{}", world.brief());
-        let freed = world.freed(COLEAD);
-        assert_eq!(freed.len(), 1, "control: {freed:?}\n{}", world.journal());
+        for seat in [COLEAD, KID] {
+            let freed = world.freed(seat);
+            let journal = world.journal();
+            assert_eq!(freed.len(), 1, "control, {seat}: {freed:?}\n{journal}");
+        }
         assert!(!world.needs_the_owner(COLEAD), "{}", world.brief());
     }
 
@@ -1541,11 +1562,10 @@ mod unreachable {
         let told = phone_gets(&role, "");
         assert_eq!(told.len(), 1, "one message: {told:?}\n{}", world.journal());
         let said = &told[0];
-        let names = |name: &str| {
-            let mut words = said.split(|at: char| !at.is_alphanumeric());
-            words.any(|word| word == name)
-        };
-        assert!(names(LEAD) && names(SESSION), "who it is: {said}");
+        assert!(
+            names(said, LEAD) && names(said, SESSION),
+            "who it is: {said}"
+        );
         let clock = |at: i64| Timestamp::from_epoch(at).to_string()[11..16].to_owned();
         let is_dated = [since, since + 60]
             .map(clock)
@@ -1561,6 +1581,44 @@ mod unreachable {
         let twice = phone_gets(&world.rig.dir(SESSION), "");
         assert!(twice.is_empty(), "twice with `also`: {twice:?}");
         assert!(world.needs_the_owner(LEAD), "{}", world.brief());
+    }
+
+    /// A9 for alerts that stood before this watchdog. ae repeats a challenge while the box is empty, and
+    /// workers go on writing to their lead, so most such alerts have a later message that nobody saw
+    /// submitted. Here a worker wrote to the lead, and ae challenged the colead, whose earlier nudges a
+    /// draft had refused. Both boxes are empty.
+    ///
+    /// RED on `05f459ae9`: an empty box keeps each alert off the phone.
+    ///
+    /// Kills: a rule that looks at the attempts before the alert only, or that takes a later unconfirmed
+    /// message for a reason to say nothing.
+    #[test]
+    fn a_later_unconfirmed_message_does_not_silence_the_notice() {
+        let world = World::new("free-later");
+        let role = world.with_a_role();
+        world.is_unreachable_since_a_day(LEAD, "nudge", UNCONFIRMED);
+        let refused = format!("refused: {OCCUPIED}; idle 10m");
+        world.is_unreachable_since_a_day(COLEAD, "delivery-abandoned", &refused);
+        let (at, (_, launch)) = (now() - 3_600, place(COLEAD));
+        let written = "[unconfirmed] the build is green";
+        let asked = "[unconfirmed] waiting-agent confirmation 1/3";
+        for later in [
+            row(at, KID, "send", LEAD, "", written),
+            row(at, "watchdog", "wait-challenge", COLEAD, launch, asked),
+        ] {
+            world.rig.append(SESSION, &later);
+        }
+        let mut watch = Watch::start(&world, "free-later");
+        watch.cycles(3);
+        let told = phone_gets(&role, "");
+        for seat in [LEAD, COLEAD] {
+            let about = told.iter().filter(|said| names(said, seat)).count();
+            assert_eq!(about, 1, "{seat}: {told:?}\n{}", world.journal());
+            let freed = world.freed(seat);
+            assert!(freed.is_empty(), "the box proves nothing: {freed:?}");
+            assert!(world.needs_the_owner(seat), "{}", world.brief());
+        }
+        assert_eq!(told.len(), 2, "one message for each: {told:?}");
     }
 }
 
