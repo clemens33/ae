@@ -880,11 +880,20 @@ fn a_real_cycle_asks_after_a_target_hold_and_does_not_read_blocked() {
 /// One real cycle over a lead that answered its only ask and declared `done`
 /// six periods ago: its `done-held` rows, the turns sent to its pane, and the
 /// daemon's notes. `torn` ends the journal with a row nobody can read.
+fn answered_done_cycle(tag: &str, torn: bool) -> (Vec<String>, String, String) {
+    later_done_cycle(tag, torn, |_, _| {})
+}
+
+/// [`answered_done_cycle`] with the rows that `later` adds after the `done`.
 #[allow(
     clippy::disallowed_methods,
     reason = "reads only the receipt from this test's private send helper"
 )]
-fn answered_done_cycle(tag: &str, torn: bool) -> (Vec<String>, String, String) {
+fn later_done_cycle(
+    tag: &str,
+    torn: bool,
+    later: impl Fn(&Seats, i64),
+) -> (Vec<String>, String, String) {
     let seats = Seats::new(tag);
     capture_challenge(&seats);
     let now = Timestamp::now().epoch();
@@ -906,6 +915,7 @@ fn answered_done_cycle(tag: &str, torn: bool) -> (Vec<String>, String, String) {
         "main",
         r#""action":"state","ref":"done","summary":"reported""#,
     );
+    later(&seats, now);
     if torn {
         crate::store::open(&seats.meta)
             .append_event("{\"ts\":\"torn\n")
@@ -941,5 +951,24 @@ fn a_real_cycle_asks_an_answered_done_when_a_journal_row_is_unreadable() {
     // The row nobody can read may be a request.
     let (held, sent, err) = answered_done_cycle("done-torn", true);
     assert_eq!(held, Vec::<String>::new(), "{err}");
+    assert!(sent.contains("done-challenge"), "{sent:?}, {err}");
+}
+
+#[test]
+fn a_real_cycle_asks_the_last_confirmation_when_a_row_after_the_held_first_is_unreadable() {
+    let first = |seats: &Seats, now: i64| {
+        seats.append(&format!(
+            r#"{{"ts":"{}","actor":"watchdog","action":"done-held","target":"lead","ref":"L1","actor_session":"current","summary":"confirmation 1/2"}}"#,
+            Timestamp::from_epoch(now - 15)
+        ));
+    };
+    let both = ["lead L1 confirmation 1/2", "lead L1 confirmation 2/2"];
+    let (held, sent, err) = later_done_cycle("done-first-held", false, first);
+    assert_eq!(held, both, "{sent}, {err}");
+    assert_eq!(sent, "", "{err}");
+    // The requests alone gave the first one, and the row nobody can read may
+    // be a request. The seat itself has not answered yet.
+    let (held, sent, err) = later_done_cycle("done-first-torn", true, first);
+    assert_eq!(held, both[..1], "{err}");
     assert!(sent.contains("done-challenge"), "{sent:?}, {err}");
 }
