@@ -1897,11 +1897,13 @@ mod running_work {
 
     const ID: &str = "d04bc042-f51e-4fea-a814-b8bcac07557e";
     const START: i64 = 1_800_000_000;
+    const WORK: &str = r#","summary":"The orchestrator has shown running work for 3 hours without an entry of its own. Look at its window. If it makes no progress, run ae orchestrator --restart --reason '<why>' --interrupt""#;
+    const DRAFTED: &str = r#","summary":"ae pasted the orchestrator health check 3 hours ago and pressed no Enter. Check the orchestrator pane and its draft. ae will not repeat the question automatically.""#;
 
     fn row(minute: u32, action: &str, extra: &str) -> Event {
         let ts = Timestamp::from_epoch(START + i64::from(minute) * 60);
         Event::parse_line(&format!(
-            r#"{{"ts":"{ts}","actor":"watchdog","action":"{action}","target_session_id":"{ID}","ref":"q1"{extra}}}"#
+            r#"{{"ts":"{ts}","actor":"watchdog","action":"{action}","target_session_id":"{ID}","ref":"q{minute}"{extra}}}"#
         ))
         .expect("a journal row")
     }
@@ -1916,6 +1918,14 @@ mod running_work {
     }
 
     fn look(rows: &[Event], watch: &mut Watch, minute: u32) -> Option<Step> {
+        seen(rows, watch, minute, Pane::Untimed("no-counter".to_owned()))
+    }
+
+    fn draft(rows: &[Event], minute: u32) -> Option<Step> {
+        seen(rows, &mut Watch::default(), minute, Pane::Draft)
+    }
+
+    fn seen(rows: &[Event], watch: &mut Watch, minute: u32, pane: Pane) -> Option<Step> {
         let facts = Facts {
             rows,
             uuid: ID,
@@ -1925,7 +1935,7 @@ mod running_work {
             session: Session::Live {
                 created: Timestamp::from_epoch(START),
                 start: "start".to_owned(),
-                pane: Pane::Untimed("no-counter".to_owned()),
+                pane,
             },
         };
         decide(&facts, watch).map(|due| due.step)
@@ -1951,5 +1961,38 @@ mod running_work {
         assert_eq!(look(&rows, &mut watch, 526), Some(Step::Alert));
         rows.push(row(526, ALERT_ACTION, ""));
         assert_eq!(look(&rows, &mut watch, 705), None, "booked");
+    }
+
+    #[test]
+    fn a_work_booking_after_the_paste_leaves_the_draft_reminder_owed_once() {
+        let (mut rows, mut watch) = (asked(tracked::PASTE_HELD), Watch::default());
+        rows.push(row(180, ALERT_ACTION, WORK));
+        assert_eq!(draft(&rows, 359), None, "reserved");
+        assert_eq!(draft(&rows, 360), Some(Step::Alert));
+        rows.push(row(360, ALERT_ACTION, DRAFTED));
+        assert_eq!(draft(&rows, 540), None, "told");
+        assert_eq!(look(&rows, &mut watch, 541), None);
+        assert_eq!(look(&rows, &mut watch, 721), Some(Step::Alert));
+        rows.push(row(721, ALERT_ACTION, WORK));
+        assert_eq!(draft(&rows, 901), None, "still told");
+    }
+
+    #[test]
+    fn an_old_reminder_counts_only_after_the_paste_in_journal_order() {
+        let mut rows = asked(tracked::PASTE_HELD);
+        rows.push(row(345, ALERT_ACTION, DRAFTED));
+        assert_eq!(draft(&rows, 1440), None);
+        let mut rows = asked(tracked::PASTE_HELD);
+        rows.insert(2, row(165, ALERT_ACTION, DRAFTED));
+        assert_eq!(draft(&rows, 345), Some(Step::Alert), "before the result");
+    }
+
+    #[test]
+    fn a_refused_reminder_stays_owed_over_a_later_work_booking() {
+        let mut rows = asked(tracked::PASTE_HELD);
+        rows.push(row(345, ALERT_ACTION, DRAFTED));
+        rows.push(row(345, ALERT_RESULT_ACTION, r#","outcome":"refused""#));
+        rows.push(row(530, ALERT_ACTION, WORK));
+        assert_eq!(draft(&rows, 710), Some(Step::Alert));
     }
 }
