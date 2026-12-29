@@ -3338,6 +3338,54 @@ fn stop_all_never_takes_a_missing_identity_for_the_confirmed_one() {
     fleet_changed_while_asked("fleetleg", FleetAsk::Outside, false);
 }
 
+/// F11: a fleet worker takes its whole payload or stops nothing. The producer
+/// sends a count, a skipped count, then `<hex name>:<session id>,` per member.
+#[test]
+fn a_fleet_worker_stops_nothing_unless_it_takes_the_whole_payload() {
+    use std::fmt::Write as _;
+    let rig = Rig::new("fleetpay");
+    guard_spec::keepalive(&rig);
+    fleet_member(&rig, "kleg", Some(REPLACEMENT_UUID));
+    let pair = |name: &str, id: &str| {
+        let hex = name.bytes().fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+        format!("{hex}:{id},")
+    };
+    let first = pair(&rig.name, UUID);
+    let whole = format!("--fleet=2:0:{first}{}", pair("kleg", REPLACEMENT_UUID));
+    let short = format!("--fleet=2:0:{first}");
+    let repeated = format!("--fleet=2:0:{first}{first}");
+    let sentinel = format!("--fleet=2:0:{first}{}", pair("kleg", "-"));
+    let dangling = format!("--fleet=1:0:{first}6b6c6567,");
+    let refused: [&[&str]; 7] = [
+        &["--supervise", "all"],
+        &["--supervise", "all", &short],
+        &["--supervise", "all", &repeated],
+        &["--supervise", "all", &sentinel],
+        &["--supervise", "all", &dangling],
+        // Outer syntax: a word too many, and a payload with no worker word.
+        &["--supervise", "all", &whole, "-y"],
+        &["all", &whole],
+    ];
+    let live = || {
+        [rig.name.as_str(), "kleg"]
+            .map(|name| rig.tmux(&["has-session", "-t", &format!("={name}")]).0)
+    };
+    for tail in refused {
+        let mut argv = vec!["_stop"];
+        argv.extend_from_slice(tail);
+        let (code, _, err) = rig.run(&argv);
+        assert_ne!(code, Some(0), "{tail:?}: {err}");
+        assert_eq!(live(), [true, true], "{tail:?}: {err}");
+        assert!(!rig.journal().contains("\"stop-"), "{tail:?}: no row");
+    }
+    // The grammar above is real: the whole payload stops both members.
+    let (code, _, err) = rig.run(&["_stop", "--supervise", "all", &whole]);
+    assert_eq!((code, live()), (Some(0), [false, false]), "{err}");
+}
+
 /// The lifecycle lock EXCLUDES an end from a concurrent start or resume.
 #[test]
 fn a_held_lifecycle_lock_refuses_the_end_and_preserves_the_whole_session() {
