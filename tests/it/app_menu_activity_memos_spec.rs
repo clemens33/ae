@@ -59,6 +59,8 @@ static TMUX_CALL_SEQ: AtomicU64 = AtomicU64::new(0);
 const ALPHA_UUID: &str = "0199c0de-aaaa-4890-abcd-ef0123456789";
 const BETA_UUID: &str = "0199c0de-bbbb-4890-abcd-ef0123456789";
 const OTHER_UUID: &str = "0199c0de-ffff-4890-abcd-ef0123456789";
+/// The running session of every rig: its sidebar card is on each app frame.
+const RUNNING_CARD: &str = "alpha";
 
 struct Rig {
     root: PathBuf,
@@ -259,8 +261,17 @@ impl Rig {
         pane
     }
 
+    /// What stands on `pane`, or why tmux could not say.
+    fn look(&self, pane: &str) -> Result<String, String> {
+        match self.tmux(&["capture-pane", "-p", "-t", pane]) {
+            (0, screen, _) => Ok(screen),
+            (_, _, why) => Err(format!("no capture of {pane}: {why}")),
+        }
+    }
+
+    #[track_caller]
     fn capture(&self, pane: &str) -> String {
-        self.tmux(&["capture-pane", "-p", "-t", pane]).1
+        self.look(pane).unwrap_or_else(|why| panic!("{why}"))
     }
 
     /// Observe pane OUTPUT bytes before tmux consumes CSI/OSC. `capture-pane -e`
@@ -296,7 +307,7 @@ impl Rig {
     #[track_caller]
     fn wait_until(&self, pane: &str, what: &str, shows: impl Fn(&str) -> bool) -> String {
         evidence(what, || {
-            let screen = self.capture(pane);
+            let screen = self.look(pane)?;
             if shows(&screen) {
                 Ok(screen)
             } else {
@@ -331,6 +342,21 @@ impl Rig {
         self.wait_until(pane, "a hint row without the refusal", |s| !refused(s));
         answer
     }
+
+    /// Close the `dialog` of `session` with `send` and return the app's frame
+    /// without it. The dialog lies over that frame, so the frame's own words
+    /// prove nothing, and a row can scroll away. The title cannot: it is on
+    /// screen right before the press and has to go.
+    #[track_caller]
+    fn close_dialog(&self, pane: &str, dialog: &str, session: &str, send: impl Fn()) -> String {
+        let title = format!(" {dialog} · {session} ");
+        let open = self.capture(pane);
+        assert!(open.contains(&title), "{title:?} before the press:\n{open}");
+        let what = format!("the app's frame without {title:?}");
+        self.press(pane, &what, send, |s| {
+            s.contains(RUNNING_CARD) && !s.contains(&title)
+        })
+    }
 }
 
 impl Drop for Rig {
@@ -345,8 +371,10 @@ fn menu_has_activity_and_memos(screen: &str) -> bool {
     screen.contains("Activity…") && screen.contains("Memos…")
 }
 
+/// The app's frame with no row of a card menu on it.
 fn menu_closed(screen: &str) -> bool {
-    !screen.contains("s  Stop") && !screen.contains("s  Start")
+    let rows = ["s  Stop", "s  Start", "Activity…", "Memos…"];
+    screen.contains(RUNNING_CARD) && rows.iter().all(|row| !screen.contains(row))
 }
 
 fn right_click_card(rig: &Rig, pane: &str, session: &str) {
@@ -370,8 +398,7 @@ fn right_click_card(rig: &Rig, pane: &str, session: &str) {
 /// Activate `target_label` (`"Activity"` or `"Memos"`) from an already-open
 /// session card menu with a click on its painted `Hit::MenuItem` row, which is
 /// invariant across shortcut-key choices. The menu stays open until the reader
-/// has answered with the dialog's rows, so its end is the evidence that the
-/// dialog is drawn.
+/// has answered with the dialog's rows, and then the title stands in its place.
 fn activate_menu_dialog(rig: &Rig, pane: &str, target_label: &str) -> String {
     let menu_screen = rig.wait_until(
         pane,
@@ -387,11 +414,12 @@ fn activate_menu_dialog(rig: &Rig, pane: &str, target_label: &str) -> String {
         })
         .unwrap_or_else(|| panic!("no {target_label} row in the menu:\n{menu_screen}"));
     let click = format!("\x1b[<0;{};{}M", col + 1, row + 1);
+    let title = format!(" {target_label} · ");
     rig.press(
         pane,
         "the dialog in place of its menu",
         || rig.send_literal(pane, &click),
-        menu_closed,
+        |s| menu_closed(s) && s.contains(&title),
     )
 }
 
@@ -756,12 +784,9 @@ fn activity_dialog_renders_newest_30_of_15_curated_kinds_filters_ae_watchdog_and
     assert_safe_output(&output);
 
     // `Esc` returns to the app unchanged.
-    let after_esc = rig.press(
-        &pane,
-        "the app after Esc closed Activity",
-        || rig.send_keys(&pane, &["Escape"]),
-        |s| s.contains("Enter writes") && !s.contains("KIND_GOAL_OK"),
-    );
+    let after_esc = rig.close_dialog(&pane, "Activity", "alpha", || {
+        rig.send_keys(&pane, &["Escape"]);
+    });
     assert!(
         after_esc.contains("alpha") && after_esc.contains("Enter writes"),
         "Esc must close Activity dialog and return to the app:\n{after_esc}"
@@ -812,12 +837,7 @@ fn activity_dialog_renders_newest_30_of_15_curated_kinds_filters_ae_watchdog_and
     assert_scrolled_to_end(&rig, &pane, "ACT_ROW_35", "ACT_ROW_06");
 
     // `q` also returns to the app unchanged without quitting `ae app`.
-    let after_q = rig.press(
-        &pane,
-        "the app after q closed Activity",
-        || rig.send_literal(&pane, "q"),
-        |s| s.contains("Enter writes") && !s.contains("ACT_ROW_35"),
-    );
+    let after_q = rig.close_dialog(&pane, "Activity", "alpha", || rig.send_literal(&pane, "q"));
     assert!(
         after_q.contains("alpha") && after_q.contains("Enter writes"),
         "q must close Activity dialog and return to the app without quitting:\n{after_q}"
@@ -921,12 +941,9 @@ fn memos_dialog_matches_ae_brief_latest_per_topic_caps_at_30_and_stays_read_only
     assert_safe_output(&output);
 
     // Close with `Esc`, then open `Activity…` on the stopped session and close with `q`.
-    rig.press(
-        &pane,
-        "Memos closed by Esc",
-        || rig.send_keys(&pane, &["Escape"]),
-        |s| !s.contains("LATEST_ARCH_MEMO_WINS"),
-    );
+    rig.close_dialog(&pane, "Memos", "beta", || {
+        rig.send_keys(&pane, &["Escape"]);
+    });
     rig.send_literal(&pane, "m");
     let _ = activate_menu_dialog(&rig, &pane, "Activity");
     let (_, stopped_activity) = collect_dialog_pages(&rig, &pane);
@@ -934,12 +951,7 @@ fn memos_dialog_matches_ae_brief_latest_per_topic_caps_at_30_and_stays_read_only
         stopped_activity.contains("BETA_STOPPED_GOAL"),
         "Activity dialog on stopped session must render its durable events:\n{stopped_activity}"
     );
-    rig.press(
-        &pane,
-        "Activity closed by q",
-        || rig.send_literal(&pane, "q"),
-        |s| !s.contains("BETA_STOPPED_GOAL"),
-    );
+    rig.close_dialog(&pane, "Activity", "beta", || rig.send_literal(&pane, "q"));
 
     // Read-only invariant: zero bytes written or journaled in `beta`, zero keys typed into `alpha:main`.
     assert_eq!(
@@ -989,12 +1001,7 @@ fn memos_dialog_matches_ae_brief_latest_per_topic_caps_at_30_and_stays_read_only
         );
     }
     assert_scrolled_to_end(&rig, &pane, "MEMO_CAP_BODY_34", "MEMO_CAP_BODY_05");
-    rig.press(
-        &pane,
-        "the app after q closed Memos",
-        || rig.send_literal(&pane, "q"),
-        |s| s.contains("Enter writes") && !s.contains("MEMO_CAP_BODY_05"),
-    );
+    rig.close_dialog(&pane, "Memos", "alpha", || rig.send_literal(&pane, "q"));
     assert_eq!(
         before_alpha_files,
         snapshot_dir_bytes(&alpha_dir),
@@ -1015,12 +1022,7 @@ fn assert_dialog_gap(rig: &Rig, pane: &str, item: &str, expected_gap: &str) {
         screen.contains(expected_gap),
         "{item} dialog must render '{expected_gap}':\n{screen}"
     );
-    rig.press(
-        pane,
-        "the gap dialog closed by Esc",
-        || rig.send_keys(pane, &["Escape"]),
-        |s| !s.contains(expected_gap),
-    );
+    rig.close_dialog(pane, item, "alpha", || rig.send_keys(pane, &["Escape"]));
 }
 
 #[test]
@@ -1086,15 +1088,6 @@ fn incarnation_mismatch_empty_and_unreadable_sources_render_honest_gaps() {
             )),
             "incarnation mismatch in {item} must name the gap or refusal:\n{screen}"
         );
-        let gap = format!(
-            "{}: unavailable (meta: identity mismatch)",
-            item.to_ascii_lowercase()
-        );
-        rig.press(
-            &pane,
-            &format!("the {item} dialog closed by Esc"),
-            || rig.send_keys(&pane, &["Escape"]),
-            |s| !s.contains(&gap),
-        );
+        rig.close_dialog(&pane, item, "alpha", || rig.send_keys(&pane, &["Escape"]));
     }
 }

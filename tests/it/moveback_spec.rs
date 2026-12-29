@@ -878,44 +878,61 @@ fn busy_and_draft_return_holds_are_silent_then_idle_returns() {
 
 #[test]
 fn return_grace_is_silent_and_starts_when_return_first_becomes_eligible() {
-    let (rig, pane, _) = fixture("mbgrace", "");
-    let path = rig.scratch.join("config");
-    let config = std::fs::read_to_string(&path).expect("config");
-    std::fs::write(
-        path,
-        config.replace("auto_reseat_grace_secs = 0", "auto_reseat_grace_secs = 6"),
-    )
-    .expect("return grace");
-    let before = quiet_counts(&rig);
-    let pid = rig.tool_pid(&pane, "claude");
-    let _daemon = watch(&rig);
-    until(&rig, "return opener starts grace", || {
-        !booked(&rig, RETURN).is_empty()
-    });
-    let opened = booked(&rig, RETURN)[0].ts;
-    // Three daemon cycles inside the grace, then a look. It judges only when the
-    // clock after it still reads inside the six seconds: on a slow machine the
-    // grace can end first, and then the attempt's own time below is the judge.
-    sweeps(&rig);
-    let seen = (
-        rig.meta_row(&format!("profile.{SLOT}")),
-        rig.tool_pid(&pane, "claude"),
-        quiet_counts(&rig),
-    );
-    if Timestamp::now().epoch() < opened.epoch() + 6 {
-        let kept = ("substitute".to_owned(), pid, before);
-        assert_eq!(seen, kept, "silent in the grace: {}", rig.events());
+    // Every row has its own time, so the short grace is judged in the journal,
+    // however late the test reads it. The seat has none: a look at it counts
+    // only when it ended inside the grace. A slow machine can miss the short
+    // grace, and then the wide one gives that look.
+    for grace in [6, 60] {
+        let (rig, pane, _) = fixture(&format!("mbgrace{grace}"), "");
+        let path = rig.scratch.join("config");
+        let config = std::fs::read_to_string(&path).expect("config");
+        let graced = format!("auto_reseat_grace_secs = {grace}");
+        std::fs::write(path, config.replace("auto_reseat_grace_secs = 0", &graced))
+            .expect("return grace");
+        let seeded = [ATTEMPT_ACTION, HELD_ACTION, NOTICE_ACTION, DONE_ACTION]
+            .map(|action| (action, booked(&rig, action).len()));
+        let before = quiet_counts(&rig);
+        let pid = rig.tool_pid(&pane, "claude");
+        let _daemon = watch(&rig);
+        until(&rig, "return opener starts grace", || {
+            !booked(&rig, RETURN).is_empty()
+        });
+        let opened = booked(&rig, RETURN)[0].ts;
+        let ends = opened.epoch() + grace;
+        sweeps(&rig);
+        let seen = (
+            rig.meta_row(&format!("profile.{SLOT}")),
+            rig.tool_pid(&pane, "claude"),
+            quiet_counts(&rig),
+        );
+        let looked = Timestamp::now().epoch() < ends;
+        if looked {
+            let kept = ("substitute".to_owned(), pid, before);
+            assert_eq!(seen, kept, "silent in the grace: {}", rig.events());
+        }
+        if grace == 6 {
+            returned(&rig, 1);
+            for (action, old) in seeded {
+                for event in &booked(&rig, action)[old..] {
+                    let early = event.ts.epoch() < ends;
+                    assert!(!early, "{action} inside the grace: {}", rig.events());
+                }
+            }
+            let attempt = booked(&rig, ATTEMPT_ACTION)
+                .last()
+                .expect("return attempt")
+                .clone();
+            assert!(attempt.ts.epoch() >= ends);
+            assert_eq!(
+                attempt.reference.as_deref(),
+                Some(opened.to_string().as_str())
+            );
+        }
+        if looked {
+            return;
+        }
     }
-    returned(&rig, 1);
-    let attempt = booked(&rig, ATTEMPT_ACTION)
-        .last()
-        .expect("return attempt")
-        .clone();
-    assert!(attempt.ts.epoch() >= opened.epoch() + 6);
-    assert_eq!(
-        attempt.reference.as_deref(),
-        Some(opened.to_string().as_str())
-    );
+    panic!("no look at the seat ended inside a grace");
 }
 
 #[test]

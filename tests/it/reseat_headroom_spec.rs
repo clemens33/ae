@@ -708,46 +708,60 @@ fn same_tool_headroom_move_carries_the_original_conversation() {
 
 #[test]
 fn headroom_grace_starts_at_the_first_crossing_record() {
-    let rig = Rig::new("hrgrace");
-    configure(&rig, "", "fake-claude", "fake-opencode");
-    let path = rig.scratch.join("config");
-    let text = std::fs::read_to_string(&path).expect("config");
-    std::fs::write(
-        path,
-        text.replace("auto_reseat_grace_secs = 0", "auto_reseat_grace_secs = 6"),
-    )
-    .expect("grace");
-    quota(&rig, "home", &[("weekly_all", 95.0)], 0);
-    let pane = seat(&rig, "claude");
-    let pid = rig.tool_pid(&pane, "claude");
-    let mut daemon = watch_stepped(&rig);
-    until_stepped(&rig, &mut daemon, || !auto_records(&rig).is_empty());
-    let opened = auto_records(&rig)[0].ts;
-    // Two real seconds of cycles back to back, each with a look. A look judges
-    // only when the clock after it still reads inside the six-second grace: on a
-    // slow machine the grace can end first, and then the attempt's own time
-    // below is the judge.
-    let through = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < through {
-        daemon.stepper.step();
-        let seen = (
-            rig.meta_row("profile.spawned.0"),
-            rig.tool_pid(&pane, "claude"),
-            booked(&rig, ATTEMPT_ACTION).len(),
-            booked(&rig, DONE_ACTION).len(),
-        );
-        if Timestamp::now().epoch() < opened.epoch() + 6 {
-            let kept = ("fake-claude".to_owned(), pid, 0, 0);
-            assert_eq!(seen, kept, "nothing moves in the grace: {}", rig.events());
+    // Every row has its own time, so the short grace is judged in the journal,
+    // however late the test reads it. The seat has none: a look at it counts
+    // only when it ended inside the grace. A slow machine can miss the short
+    // grace with every look, and then the wide one gives it.
+    for grace in [6, 60] {
+        let rig = Rig::new(&format!("hrgrace{grace}"));
+        configure(&rig, "", "fake-claude", "fake-opencode");
+        let path = rig.scratch.join("config");
+        let text = std::fs::read_to_string(&path).expect("config");
+        let graced = format!("auto_reseat_grace_secs = {grace}");
+        std::fs::write(path, text.replace("auto_reseat_grace_secs = 0", &graced)).expect("grace");
+        quota(&rig, "home", &[("weekly_all", 95.0)], 0);
+        let pane = seat(&rig, "claude");
+        let pid = rig.tool_pid(&pane, "claude");
+        let mut daemon = watch_stepped(&rig);
+        until_stepped(&rig, &mut daemon, || !auto_records(&rig).is_empty());
+        let opened = auto_records(&rig)[0].ts;
+        let ends = opened.epoch() + grace;
+        let mut looked = false;
+        // Two real seconds of cycles back to back, each with a look.
+        let through = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < through {
+            daemon.stepper.step();
+            let seen = (
+                rig.meta_row("profile.spawned.0"),
+                rig.tool_pid(&pane, "claude"),
+                booked(&rig, ATTEMPT_ACTION).len(),
+                booked(&rig, DONE_ACTION).len(),
+            );
+            if Timestamp::now().epoch() < ends {
+                let kept = ("fake-claude".to_owned(), pid, 0, 0);
+                assert_eq!(seen, kept, "nothing moves in the grace: {}", rig.events());
+                looked = true;
+            }
+        }
+        if grace == 6 {
+            until_stepped(&rig, &mut daemon, || booked(&rig, DONE_ACTION).len() == 1);
+            for action in [ATTEMPT_ACTION, HELD_ACTION, DONE_ACTION] {
+                for event in booked(&rig, action) {
+                    let early = event.ts.epoch() < ends;
+                    assert!(!early, "{action} inside the grace: {}", rig.events());
+                }
+            }
+            let attempt = &booked(&rig, ATTEMPT_ACTION)[0];
+            assert_eq!(
+                attempt.reference.as_deref(),
+                Some(opened.to_string().as_str())
+            );
+        }
+        if looked {
+            return;
         }
     }
-    until_stepped(&rig, &mut daemon, || booked(&rig, DONE_ACTION).len() == 1);
-    let attempt = &booked(&rig, ATTEMPT_ACTION)[0];
-    assert!(attempt.ts.epoch() >= opened.epoch() + 6, "grace honoured");
-    assert_eq!(
-        attempt.reference.as_deref(),
-        Some(opened.to_string().as_str())
-    );
+    panic!("no look at the seat ended inside a grace");
 }
 
 #[test]

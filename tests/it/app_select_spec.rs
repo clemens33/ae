@@ -452,10 +452,15 @@ impl Rig {
             .collect()
     }
     /// Move the pressed pointer to `head`; `None` when the app does not draw
-    /// that within [`TAKEN`].
-    fn pull(&self, head: (u16, u16), drawn: impl Fn(&str) -> bool) -> Option<String> {
+    /// that within `bound`.
+    fn pull(
+        &self,
+        head: (u16, u16),
+        bound: Duration,
+        drawn: impl Fn(&str) -> bool,
+    ) -> Option<String> {
         self.mouse(32, head, false);
-        let until = Instant::now() + TAKEN;
+        let until = Instant::now() + bound;
         loop {
             let styled = self.styled();
             assert!(!styled.contains("selection cleared:"), "{styled}");
@@ -471,8 +476,9 @@ impl Rig {
     /// Drag over `word` until the app draws the highlight. The app starts no
     /// drag from a press it read while it drew a newer frame, and then no
     /// highlight ever comes (#348): only a loaded machine gets there, and the
-    /// next press is taken. The pointer stops one cell short first, so the
-    /// whole highlight proves that the app has taken every earlier input.
+    /// next press is taken. So only a press that lights nothing is repeated.
+    /// The pointer stops one cell short first: that highlight proves the press
+    /// was taken, and from there on the motion must show, with no second try.
     fn drag(&self, word: &str) -> (u16, u16) {
         let until = Instant::now() + WITNESS_WAIT;
         loop {
@@ -486,24 +492,30 @@ impl Rig {
             );
             let lit = |s: &str, to: u16| (start.0..=to).all(|x| reversed(s, (x, start.1)));
             self.mouse(0, start, false);
-            let drawn = self
-                .pull((end.0 - 1, end.1), |s| {
-                    lit(s, end.0 - 1) && !reversed(s, end)
-                })
-                .and_then(|_| self.pull(end, |s| lit(s, end.0)));
-            if let Some(styled) = drawn {
-                assert!(!reversed(&styled, (start.0 - 1, start.1)));
+            let short = (end.0 - 1, end.1);
+            let taken = self.pull(short, TAKEN, |s| lit(s, short.0) && !reversed(s, end));
+            if taken.is_none() {
                 assert!(
-                    !reversed(&styled, (end.0 + 1, end.1)),
-                    "R1 no over-highlight"
+                    Instant::now() < until,
+                    "R1 drawn reverse highlight missing\n{}",
+                    self.styled()
                 );
-                return end;
+                continue;
             }
+            let styled = self
+                .pull(end, WITNESS_WAIT, |s| lit(s, end.0))
+                .unwrap_or_else(|| {
+                    panic!(
+                        "R1 the taken drag stops short of the pointer\n{}",
+                        self.styled()
+                    )
+                });
+            assert!(!reversed(&styled, (start.0 - 1, start.1)));
             assert!(
-                Instant::now() < until,
-                "R1 drawn reverse highlight missing\n{}",
-                self.styled()
+                !reversed(&styled, (end.0 + 1, end.1)),
+                "R1 no over-highlight"
             );
+            return end;
         }
     }
 }
