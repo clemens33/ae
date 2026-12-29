@@ -965,7 +965,9 @@ runs no leg. The `alert-cleared` rule stays unchanged.
 
 ## Delivery of owner notices
 
-The watchdog checks the role and running server through `restore::notice_target`.
+The watchdog looks for the orchestrator through `Journal::owner_target` (`watchdog_daemon/ownernotice.rs`).
+`owner_seat` proves the role, also for a seat that records the linked spelling of its state home, and
+`restore::notice_session_running` proves the running session on its recorded server.
 It writes one targetless chat in the proven orchestrator and one `owner-receipt` in
 the source session. Without that proof the source chat is its own receipt.
 The target checks the same episode key before appending. A lost source receipt
