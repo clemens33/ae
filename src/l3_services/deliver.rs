@@ -4386,7 +4386,9 @@ fn publish_body(dir: &Path, reference: &str, action: &str, body: &str) -> Result
         .map_err(|why| format!("could not create {} ({why})", messages.display()))?;
     crate::store::prove_real_directory(&messages)
         .map_err(|why| format!("refused {} ({why})", messages.display()))?;
-    let stem = if is_name_safe(reference) {
+    // Keep an update's launch id in the journal. Use the short timestamp
+    // stem on disk so the pointer fits the input box of a lead pair.
+    let stem = if is_name_safe(reference) && !crate::watchdog::context_update(action) {
         reference.to_owned()
     } else {
         // The fallback is a UTC stamp.

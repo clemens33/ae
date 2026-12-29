@@ -62,7 +62,9 @@ pub fn prepare(
     bytes: u64,
     reply_dir: &Path,
 ) -> Result<Mode, Refused> {
-    if !model.is_modelled() || bytes <= LIMIT {
+    // Even a short context turn can become a paste chip. Recovery needs
+    // every byte on screen, so those three turns always use a pointer.
+    if !model.is_modelled() || (bytes <= LIMIT && !crate::watchdog::context_update(action)) {
         return Ok(Mode::Direct);
     }
     compose(
@@ -108,16 +110,85 @@ pub fn compose(
         return None;
     }
     let same_session = !own_session.is_empty() && target_session == own_session;
+    // The helper directories of two sessions are siblings. The saved body
+    // already gives the exact reply command, including its session.
+    let location = if same_session {
+        format!(" in your session dir: messages/{name}")
+    } else if crate::config::is_session_name(own_session)
+        && reply_dir.file_name()? == own_session
+        && body_file == reply_dir.join("messages").join(name)
+    {
+        format!(": ../{own_session}/messages/{name}")
+    } else {
+        format!(": {}", body_file.display())
+    };
+    let notice = match action {
+        "spawn" => format!(
+            "{}[{reference}] LONG BODY {bytes} B{location} — read it fully, then begin ⟧-⟧",
+            crate::provenance::brief(actor)
+        ),
+        "ask" | "review" | "reply" => {
+            if reference.is_empty() {
+                return None;
+            }
+            format!(
+                "{}[{reference}] LONG BODY {bytes} B{location} — read it first ⟧-⟧",
+                crate::provenance::peer(actor)
+            )
+        }
+        // A control action keeps its own verb even as a pointer: demoting it to
+        // the peer envelope would tell the reader to weigh it as a colleague's
+        // message instead of stopping for it.
+        "interrupt" => format!(
+            "{}[-] LONG BODY {bytes} B{location} — read it first ⟧-⟧",
+            crate::provenance::interrupt(actor)
+        ),
+        // The orchestrator seat's charter update is one submit: the pointer
+        // itself says what the saved body is.
+        crate::watchdog::CHARTER_UPDATE_ACTION => format!(
+            "{}[-] LONG BODY {bytes} B{location} — CHARTER UPDATE (ae {}): read it ⟧-⟧",
+            crate::provenance::peer(actor),
+            crate::shape::VERSION
+        ),
+        // So is a lead-role seat's instructions update: its saved body is the
+        // whole current render.
+        crate::watchdog::INSTRUCTIONS_UPDATE_ACTION => format!(
+            "{}[-] LONG BODY {bytes} B{location} — INSTRUCTIONS UPDATE (ae {}): read it ⟧-⟧",
+            crate::provenance::peer(actor),
+            crate::shape::VERSION
+        ),
+        // So is the owner rules update: its saved body is the whole new block.
+        crate::watchdog::RULES_UPDATE_ACTION => format!(
+            "{}[-] LONG BODY {bytes} B{location} — RULES UPDATE (ae {}): read it ⟧-⟧",
+            crate::provenance::peer(actor),
+            crate::shape::VERSION
+        ),
+        _ => format!(
+            "{}[-] LONG BODY {bytes} B{location} — read it first ⟧-⟧",
+            crate::provenance::peer(actor)
+        ),
+    };
+    (notice.len() <= NOTICE_CAP).then_some(notice)
+}
+
+/// Reconstruct an older peer pointer for an outstanding receipt only. The
+/// saved body, routing and reference must still produce exactly those bytes.
+pub(crate) fn previous(
+    action: &str,
+    reference: &str,
+    actor: &str,
+    body_file: &Path,
+    bytes: u64,
+    same_session: bool,
+) -> Option<String> {
+    let name = body_file.file_name()?.to_str()?;
+    let reply_dir = body_file.parent()?.parent()?;
     let path = if same_session {
         format!("messages/{name}")
     } else {
         body_file.display().to_string()
     };
     let notice = match action {
-        "spawn" => format!(
-            "{}[{reference}] LONG BODY {bytes} B in your session dir: {path} — read it fully, then begin ⟧{reference}⟧",
-            crate::provenance::brief(actor)
-        ),
         "ask" | "review" | "reply" => {
             if reference.is_empty() {
                 return None;
@@ -135,37 +206,11 @@ pub fn compose(
                 )
             }
         }
-        // A control action keeps its own verb even as a pointer: demoting it to
-        // the peer envelope would tell the reader to weigh it as a colleague's
-        // message instead of stopping for it.
-        "interrupt" => format!(
-            "{}[-] LONG BODY {bytes} B in your session dir: {path} — read it first ⟧-⟧",
-            crate::provenance::interrupt(actor)
-        ),
-        // The orchestrator seat's charter update is one submit: the pointer
-        // itself says what the saved body is.
-        crate::watchdog::CHARTER_UPDATE_ACTION => format!(
-            "{}[-] LONG BODY {bytes} B in your session dir: {path} — CHARTER UPDATE (ae {}): read it fully; it replaces your instructions ⟧-⟧",
-            crate::provenance::peer(actor),
-            crate::shape::VERSION
-        ),
-        // So is a lead-role seat's instructions update: its saved body is the
-        // whole current render.
-        crate::watchdog::INSTRUCTIONS_UPDATE_ACTION => format!(
-            "{}[-] LONG BODY {bytes} B in your session dir: {path} — INSTRUCTIONS UPDATE (ae {}): read it fully; it replaces your session instructions ⟧-⟧",
-            crate::provenance::peer(actor),
-            crate::shape::VERSION
-        ),
-        // So is the owner rules update: its saved body is the whole new block.
-        crate::watchdog::RULES_UPDATE_ACTION => format!(
-            "{}[-] LONG BODY {bytes} B in your session dir: {path} — RULES UPDATE (ae {}): read it fully; it replaces your OWNER STANDING RULES ⟧-⟧",
-            crate::provenance::peer(actor),
-            crate::shape::VERSION
-        ),
-        _ => format!(
+        "send" => format!(
             "{}[-] LONG BODY {bytes} B in your session dir: {path} — read it first ⟧-⟧",
             crate::provenance::peer(actor)
         ),
+        _ => return None,
     };
     (notice.len() <= NOTICE_CAP).then_some(notice)
 }

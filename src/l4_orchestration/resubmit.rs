@@ -313,11 +313,24 @@ fn names_its_paste(seat: &Seat<'_>, claim: &Claim, model: InputModel, bytes: usi
                 bytes as u64,
                 reply_dir,
             );
-            match mode {
-                Ok(notice::Mode::Direct) => claim.paste.pointer.is_none(),
-                Ok(notice::Mode::Notice(composed)) => claim.paste.pointer == Some(composed),
-                Err(notice::Refused) => false,
+            if mode == Ok(notice::Mode::Direct) {
+                return claim.paste.pointer.is_none();
             }
+            let Some(pointer) = claim.paste.pointer.as_ref() else {
+                return false;
+            };
+            if matches!(mode, Ok(notice::Mode::Notice(text)) if &text == pointer) {
+                return true;
+            }
+            let old = notice::previous(
+                &claim.paste.action,
+                record.reference.as_deref().unwrap_or_default(),
+                actor,
+                body_file,
+                bytes as u64,
+                !claim.sender.is_empty() && claim.sender == seat.session,
+            );
+            old.as_ref() == Some(pointer)
         })
 }
 

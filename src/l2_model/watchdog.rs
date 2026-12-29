@@ -2936,6 +2936,15 @@ pub(crate) const RULES_UPDATE_ACTION: &str = "rules-update";
 /// rendered instructions: its own, so it never reads as a charter update, a
 /// nudge or a peer message.
 pub(crate) const INSTRUCTIONS_UPDATE_ACTION: &str = "instructions-update";
+
+/// The watchdog turns that replace a seat's context with a saved document.
+pub(crate) fn context_update(action: &str) -> bool {
+    matches!(
+        action,
+        CHARTER_UPDATE_ACTION | INSTRUCTIONS_UPDATE_ACTION | RULES_UPDATE_ACTION
+    )
+}
+
 /// The action of the one record a start leaves when the seat's instructions
 /// proof could be neither written nor removed, and the watchdog when the claim
 /// of an update turn could not be settled.
