@@ -97,17 +97,28 @@ pub fn generate_uuid() -> String {
 
 // ---- flag stripping -------------------------------------------------------
 
-/// Split on runs of spaces, dropping empties.
-fn words(cmd: &str) -> Vec<&str> {
-    cmd.split(' ').filter(|word| !word.is_empty()).collect()
+/// Keep the prefix and executable, then inspect only complete raw arguments.
+/// A space inside a rule cannot start an option. Keep the source spelling so
+/// the runner still sees quotes, escapes and variables for its own expansion.
+fn session_words(command: &crate::launch_cmd::SimpleCommand) -> (Vec<&str>, Vec<&str>) {
+    let binary = crate::launch_cmd::launch_binary(command);
+    let (head, args) = command.words.split_at(binary.index + 1);
+    let mut kept = Vec::with_capacity(command.words.len() + 1);
+    if !command.assign_span.is_empty() {
+        kept.push(command.assign_span.as_str());
+    }
+    kept.extend(head.iter().map(String::as_str));
+    (kept, args.iter().map(String::as_str).collect())
 }
 
 /// Strip `--session-id`, `--resume` and `--continue`, whole-token so
 /// `--continue-on-error` survives.
 #[must_use]
 pub fn strip_session_flags(cmd: &str) -> String {
-    let words = words(cmd);
-    let mut kept: Vec<&str> = Vec::with_capacity(words.len());
+    let Ok(command) = crate::launch_cmd::lex_simple_command(cmd) else {
+        return cmd.to_owned();
+    };
+    let (mut kept, words) = session_words(&command);
     let mut index = 0;
     while index < words.len() {
         let word = words[index];
@@ -130,8 +141,10 @@ pub fn strip_session_flags(cmd: &str) -> String {
 /// Strip grok's session surface.
 #[must_use]
 pub fn strip_grok_session_flags(cmd: &str) -> String {
-    let words = words(cmd);
-    let mut kept: Vec<&str> = Vec::with_capacity(words.len());
+    let Ok(command) = crate::launch_cmd::lex_simple_command(cmd) else {
+        return cmd.to_owned();
+    };
+    let (mut kept, words) = session_words(&command);
     let mut index = 0;
     while index < words.len() {
         let word = words[index];
@@ -190,8 +203,10 @@ pub fn strip_grok_session_flags(cmd: &str) -> String {
 /// command ends in `--` is unsupported for all of them.
 #[must_use]
 pub fn strip_agy_session_flags(cmd: &str) -> String {
-    let words = words(cmd);
-    let mut kept: Vec<&str> = Vec::with_capacity(words.len());
+    let Ok(command) = crate::launch_cmd::lex_simple_command(cmd) else {
+        return cmd.to_owned();
+    };
+    let (mut kept, words) = session_words(&command);
     let mut index = 0;
     while index < words.len() {
         let word = words[index];
