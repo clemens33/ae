@@ -153,6 +153,9 @@ struct Case {
     setting: fn(&World, &Seat) -> String,
     /// Every way a body is not a request of a seat while the core text has a word.
     faults: fn(&Seat, &Value, &str) -> Vec<String>,
+    /// Whether a request is the last one that the judge needs of a question. It reads each one from
+    /// the first to this one.
+    is_last: fn(&Value) -> bool,
     /// What follows the name of a seat in the address of each of its MCP servers.
     servers: &'static [&'static str],
     /// The one of `servers` that a seat with [`Form::Kit`] names.
@@ -174,6 +177,7 @@ const CLAUDE: Case = Case {
     accounts: World::claude_accounts,
     setting: World::claude_setting,
     faults: faults_of,
+    is_last: |_| true,
     servers: &["", OTHER],
     chosen: "",
     resumed: CORE[1],
@@ -197,12 +201,11 @@ fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     }
 }
 
-/// Whether `body` is a request to judge, from a conversation that has `question`. Each client also
-/// sends requests aside: those of Claude offer no tools. Of Codex only a request that brings the
-/// list of its tools counts.
+/// Whether `body` comes from a conversation that has `question`. Each client also sends requests
+/// aside: those of Claude offer no tools, and those of Codex want a title.
 fn asks(body: &Value, question: &str) -> bool {
     let (messages, aside) = if let Some(input) = body.get("input") {
-        (Some(input), codex::listing(body).is_none())
+        (Some(input), codex::wants_title(body))
     } else {
         (body.get("messages"), items(body, "tools").is_empty())
     };
@@ -544,13 +547,20 @@ impl StandIn {
         }
     }
 
-    /// The first request of `seat` that [`asks`] `question`.
-    fn request(&self, seat: &str, question: &str) -> Option<Value> {
+    /// Every request of `seat` that [`asks`] `question`, from the first one to the last one that
+    /// `case` needs. Nothing until that one is there.
+    fn requests(&self, case: &Case, seat: &str, question: &str) -> Vec<Value> {
         let kept = self.shared.kept();
-        kept.bodies
-            .iter()
-            .find(|(from, body)| from == seat && asks(body, question))
-            .map(|(_, body)| body.clone())
+        let mut found = Vec::new();
+        for (from, body) in &kept.bodies {
+            if from == seat && asks(body, question) {
+                found.push(body.clone());
+                if (case.is_last)(body) {
+                    return found;
+                }
+            }
+        }
+        Vec::new()
     }
 
     /// How often `seat` called the planted MCP server.
@@ -571,6 +581,32 @@ impl Drop for StandIn {
             let _ = server.join();
         }
     }
+}
+
+/// Every fault of the requests of `seat` that have `question`, or `None` until all of them are
+/// there. A fault of more than one request is told once.
+fn verdict(
+    case: &Case,
+    stand_in: &StandIn,
+    seat: &Seat,
+    question: &str,
+    core: &str,
+) -> Option<Vec<String>> {
+    let bodies = stand_in.requests(case, seat.name, question);
+    if bodies.is_empty() {
+        return None;
+    }
+    let mut found: Vec<String> = Vec::new();
+    for body in &bodies {
+        let mut faults = (case.faults)(seat, body, core);
+        // The second question belongs to the conversation that has the first one.
+        if !asks(body, QUESTION[0]) {
+            faults.push(format!("a new conversation, without {}", QUESTION[0]));
+        }
+        faults.retain(|fault| !found.contains(fault));
+        found.append(&mut faults);
+    }
+    Some(found)
 }
 
 // ─── the scratch world ────────────────────────────────────────────────────
@@ -776,7 +812,7 @@ impl World {
 
     /// Send a question to `seat`. ae refuses while the client still draws its first frame, so a
     /// refusal is tried again within the limit. A question that arrives twice does no harm: the
-    /// judge reads the first request that has it.
+    /// judge begins with the first request that has it.
     fn ask(&self, seat: &Seat, question: &str) -> Result<(), String> {
         let until = Instant::now() + self.limit;
         loop {
@@ -808,21 +844,16 @@ impl World {
         }
     }
 
-    /// Wait for the request of `seat` that has `question`, print its verdict and give its faults.
+    /// Wait for the requests of `seat` that have `question`, print the verdict and give the faults.
     fn judge(&self, seat: &Seat, question: &str, core: &str) -> Vec<String> {
         let name = seat.name;
         let until = Instant::now() + self.limit;
         let found = loop {
-            if let Some(body) = self.stand_in.request(name, question) {
-                let mut found = (self.case.faults)(seat, &body, core);
-                // The second question belongs to the conversation that has the first one.
-                if !asks(&body, QUESTION[0]) {
-                    found.push(format!("a new conversation, without {}", QUESTION[0]));
-                }
+            if let Some(found) = verdict(self.case, &self.stand_in, seat, question, core) {
                 break found;
             }
             if Instant::now() >= until {
-                break vec!["no request: the client may stand at a dialog".to_owned()];
+                break vec!["a request is missing: the client may stand at a dialog".to_owned()];
             }
             std::thread::sleep(POLL);
         };
@@ -1042,9 +1073,10 @@ fn the_stand_in_keeps_a_request_and_answers_it_as_the_api_does() {
         ],
         "{stream}"
     );
-    assert_eq!(stand_in.request("thin", QUESTION[0]), Some(sent));
-    assert_eq!(stand_in.request("thin", QUESTION[1]), None);
-    assert_eq!(stand_in.request("bare", QUESTION[0]), None);
+    let kept = |seat, question| stand_in.requests(&CLAUDE, seat, question);
+    assert_eq!(kept("thin", QUESTION[0]), [sent]);
+    assert!(kept("thin", QUESTION[1]).is_empty());
+    assert!(kept("bare", QUESTION[0]).is_empty());
 
     // A side request offers no tools, and it is not the one to judge.
     let side = format!(
@@ -1052,7 +1084,7 @@ fn the_stand_in_keeps_a_request_and_answers_it_as_the_api_does() {
         QUESTION[1]
     );
     post(&stand_in, path, &login, &side);
-    assert_eq!(stand_in.request("thin", QUESTION[1]), None);
+    assert!(kept("thin", QUESTION[1]).is_empty());
     assert_eq!(stand_in.strangers(), 0);
     post(&stand_in, path, "Bearer other", &side);
     assert_eq!(stand_in.strangers(), 1);

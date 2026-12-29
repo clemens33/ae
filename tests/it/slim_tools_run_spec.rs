@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ae::json::Value;
 
@@ -76,6 +76,14 @@ fn assert_servers(
     for flag in ADDED {
         let count = argv.iter().filter(|word| *word == flag).count();
         assert_eq!(count, 1, "{case}: one {flag}: {argv:?}");
+    }
+    // `rest` leaves the values of the slim words out.
+    for flag in ["--tools", "--system-prompt-snapshot"] {
+        assert_eq!(
+            value(argv, flag),
+            value(&plain.argv, flag),
+            "{case}: {flag}"
+        );
     }
     let mut words = argv.iter().skip_while(|word| *word != "--mcp-config");
     let file = words.nth(1).map(Path::new);
@@ -291,7 +299,7 @@ fn a_skill_comes_from_the_first_place_that_has_it() {
             let shared = rig.home.join(".agents/skills");
             vec![own.clone(), shared, own.join(".system")]
         };
-        let mut hidden = Vec::new();
+        let mut hidden: Vec<PathBuf> = Vec::new();
         for place in places.iter().rev() {
             let file = place.join("pdf/SKILL.md");
             plant(&file, SKILL.as_bytes());

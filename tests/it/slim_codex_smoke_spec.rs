@@ -7,7 +7,8 @@
 //!
 //! The screen of the client brings an MCP server too. Its tools start other tasks and talk to them,
 //! and a slim seat has to lack these. A request does not name the tools of a server. So the first
-//! answer to a question is a call that lists every tool, and the judge reads the next request.
+//! answer to a question is a call that lists every tool. The judge reads the request before it and
+//! the one that brings the list.
 //!
 //! The address of the stand-in stands in the `config.toml` of an account, so each seat has an
 //! account of its own. The files are the same but for the name of the seat in each mark:
@@ -30,7 +31,7 @@ use ae::json::{Value, parse};
 
 use super::{
     CORE, Case, Form, LOGIN, PROJECT, QUESTION, SKILL, Seat, StandIn, TOOLS, World, assert_one,
-    items, miscounts, names_of, post, put, saying, stream, task, texts,
+    items, miscounts, names_of, post, put, saying, stream, task, texts, verdict,
 };
 
 /// The account of a client without `CODEX_HOME`.
@@ -82,6 +83,7 @@ pub(super) const CASE: Case = Case {
     accounts,
     setting,
     faults: faults_of,
+    is_last: |body| listing(body).is_some(),
     servers: &["", NAMED, PLUGIN],
     chosen: NAMED,
     resumed: CORE[0],
@@ -188,16 +190,22 @@ fn offered(body: &Value) -> BTreeSet<&str> {
     names
 }
 
+/// Whether `body` asks for a title of the conversation. It has the question too, but it wants a text
+/// in a JSON schema.
+pub(super) fn wants_title(body: &Value) -> bool {
+    let format = body.get("text").and_then(|text| text.get("format"));
+    format.and_then(|format| format.get_str("type")) == Some("json_schema")
+}
+
 /// What the call of [`LISTING`] gave, when `body` is the request that brings it.
-pub(super) fn listing(body: &Value) -> Option<String> {
+fn listing(body: &Value) -> Option<String> {
     let last = items(body, "input").last()?;
     let is_result = last.get_str("type") == Some("custom_tool_call_output");
     is_result.then(|| texts(last.get("output")).concat())
 }
 
-/// The names in the [`listing`] of `body`. The client writes a line about the run before them.
-fn listed(body: &Value) -> BTreeSet<String> {
-    let said = listing(body).unwrap_or_default();
+/// The names in what a [`listing`] `said`. The client writes a line about the run before them.
+fn listed(said: &str) -> BTreeSet<String> {
     let names = said.find('[').and_then(|at| parse(&said[at..]).ok());
     let Some(Value::Arr(names)) = names else {
         return BTreeSet::new();
@@ -224,19 +232,25 @@ fn is_extra(name: &str) -> bool {
     name.starts_with("mcp__") || others.any(|tool| is_tool(name, tool))
 }
 
-/// A fault for the tools that `seat` can call and should not, or the other way round.
+/// A fault for the tools that `seat` can call and should not, or the other way round. A request
+/// offers only a part of them, so a tool is missing only when the list lacks it too.
 fn misfits(seat: &Seat, body: &Value) -> Vec<String> {
-    let own = listed(body);
-    if own.is_empty() {
+    let said = listing(body);
+    let own = said.as_deref().map(listed).unwrap_or_default();
+    if said.is_some() && own.is_empty() {
         return vec!["it does not list its tools".to_owned()];
     }
     let mut tools = offered(body);
     tools.extend(own.iter().map(String::as_str));
     tools.retain(|name| is_extra(name));
     if seat.form == Form::Normal {
-        return DELEGATION
+        let mut due = vec![SUBAGENT];
+        if said.is_some() {
+            due.extend(DELEGATION);
+            due.push(SERVED);
+        }
+        return due
             .into_iter()
-            .chain([SERVED, SUBAGENT])
             .filter(|tool| !tools.iter().any(|name| is_tool(name, tool)))
             .map(|tool| format!("the control lacks the tool {tool}"))
             .collect();
@@ -245,11 +259,14 @@ fn misfits(seat: &Seat, body: &Value) -> Vec<String> {
         .then_some(SERVED)
         .into_iter()
         .collect();
-    if tools == due {
+    let extra: Vec<&str> = tools.difference(&due).copied().collect();
+    let mut missing: Vec<&str> = due.difference(&tools).copied().collect();
+    if said.is_none() {
+        missing.clear();
+    }
+    if extra.is_empty() && missing.is_empty() {
         return Vec::new();
     }
-    let extra: Vec<&str> = tools.difference(&due).copied().collect();
-    let missing: Vec<&str> = due.difference(&tools).copied().collect();
     vec![format!("tools {extra:?} too many, {missing:?} missing")]
 }
 
@@ -274,13 +291,10 @@ fn faults_of(seat: &Seat, body: &Value, core: &str) -> Vec<String> {
 }
 
 /// The events of the answer to `body`, in the order of the API: the call of [`LISTING`] first, and
-/// one short text when its result is there. A request for a title has the question too, but it wants
-/// a text in a JSON schema.
+/// one short text when its result is there or when the client wants a title.
 pub(super) fn events(number: usize, body: &Value) -> String {
-    let format = body.get("text").and_then(|text| text.get("format"));
-    let is_title = format.and_then(|format| format.get_str("type")) == Some("json_schema");
     let start = format!(r#","response":{{"id":"resp_{number}"}}"#);
-    let item = if is_title || listing(body).is_some() {
+    let item = if wants_title(body) || listing(body).is_some() {
         format!(
             r#","item":{{"type":"message","role":"assistant","id":"msg_{number}","content":[{{"type":"output_text","text":"Noted."}}]}}"#
         )
@@ -371,31 +385,38 @@ fn listing_of(body: &Value, names: &[&str]) -> Value {
     ])
 }
 
-/// The request to judge of a seat without subagents.
+/// The request that brings the list of a seat without subagents.
 fn plain_of(told: &str, files: &str) -> Value {
     listing_of(&request_of(&["exec"], told, files), &PLAIN)
 }
 
+/// The request for a title of the same conversation.
+#[track_caller]
+fn title_of(body: &Value) -> Value {
+    let title = body.render().replace(
+        r#""verbosity":"low""#,
+        r#""format":{"type":"json_schema","name":"title"}"#,
+    );
+    assert_ne!(title, body.render(), "a request of another kind");
+    parse(&title).unwrap_or_else(|why| panic!("a title: {why:?}"))
+}
+
 #[test]
-fn the_stand_in_asks_codex_for_its_tools_and_keeps_the_request_that_brings_them() {
+fn the_stand_in_asks_codex_for_its_tools_and_keeps_both_requests() {
     let stand_in = StandIn::start();
     let login = format!("Bearer {LOGIN}");
     let path = "/thin/v1/responses";
     let asked = request_of(&["exec"], CORE[0], PROJECT);
-    let title = asked.render().replace(
-        r#""verbosity":"low""#,
-        r#""format":{"type":"json_schema","name":"title"}"#,
-    );
-    assert_ne!(title, asked.render(), "a request of another kind");
     let brought = listing_of(&asked, &PLAIN);
+    let kept = |question| stand_in.requests(&CASE, "thin", question);
 
     for (body, call) in [
-        (title, false),
-        (asked.render(), true),
-        (brought.render(), false),
+        (&title_of(&asked), false),
+        (&asked, true),
+        (&brought, false),
     ] {
-        assert_eq!(stand_in.request("thin", QUESTION[0]), None, "{body}");
-        let (head, stream) = post(&stand_in, path, &login, &body);
+        assert!(kept(QUESTION[0]).is_empty(), "before {body}");
+        let (head, stream) = post(&stand_in, path, &login, &body.render());
         assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
         assert!(head.contains("content-type: text/event-stream"), "{head}");
         assert_eq!(
@@ -409,9 +430,43 @@ fn the_stand_in_asks_codex_for_its_tools_and_keeps_the_request_that_brings_them(
         );
         assert_eq!(stream.contains(LISTING), call, "{stream}");
     }
-    assert_eq!(stand_in.request("thin", QUESTION[0]), Some(brought));
-    assert_eq!(stand_in.request("thin", QUESTION[1]), None);
+    assert_eq!(kept(QUESTION[0]), [asked, brought]);
+    assert!(kept(QUESTION[1]).is_empty());
     assert_eq!(stand_in.strangers(), 0);
+}
+
+/// The first request can have a tool or a text that the next one lacks. So the judge reads both, and
+/// it leaves out a request for a title, whatever that has.
+#[test]
+fn a_fault_of_the_first_codex_request_counts_beside_a_clean_list() {
+    let [thin, ..] = &SEATS;
+    let core = CORE[0];
+    let login = format!("Bearer {LOGIN}");
+    let files = format!("{} {PROJECT}", mark(thin, "file"));
+    let skill = mark(thin, "skill");
+    let clean = request_of(&["exec"], core, &files);
+    let subagents = request_of(&["exec", SUBAGENT], core, &files);
+    let skilled = request_of(&["exec"], &format!("{core} {skill}"), &files);
+    for (first, next, word) in [
+        (&clean, &clean, None),
+        (&subagents, &clean, Some(SUBAGENT)),
+        (&skilled, &clean, Some(skill.as_str())),
+        (&clean, &skilled, Some(skill.as_str())),
+        // The same fault in both is one fault.
+        (&skilled, &skilled, Some(skill.as_str())),
+    ] {
+        let stand_in = StandIn::start();
+        let judged = || verdict(&CASE, &stand_in, thin, QUESTION[0], core);
+        for body in [&title_of(&subagents), first, &listing_of(next, &PLAIN)] {
+            assert_eq!(judged(), None, "{word:?}: a request is still to come");
+            post(&stand_in, "/thin/v1/responses", &login, &body.render());
+        }
+        let found = judged().unwrap_or_else(|| panic!("{word:?}: a verdict"));
+        match word {
+            Some(word) => assert_one(&found, word),
+            None => assert!(found.is_empty(), "{found:?}"),
+        }
+    }
 }
 
 #[test]
@@ -489,10 +544,9 @@ fn the_judge_names_every_tool_that_a_slim_codex_seat_should_not_have() {
     let body = listing_of(&direct, &PLAIN);
     assert_one(&faults_of(thin, &body, core), SUBAGENT);
 
-    // No list says nothing about the tools, so it is a fault and not a pass.
-    for body in [listing_of(&asked, &[]), asked] {
-        assert_one(&faults_of(thin, &body, core), "does not list");
-    }
+    // An empty list says nothing about the tools, so it is a fault and not a pass.
+    let body = listing_of(&asked, &[]);
+    assert_one(&faults_of(thin, &body, core), "does not list");
 }
 
 #[test]
