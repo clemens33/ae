@@ -144,6 +144,9 @@ pub(crate) struct Layout {
     pub body_max: usize,
     /// What a drag may select in this frame.
     pub(crate) map: Map,
+    /// One text fingerprint per selectable region, retained with this layout
+    /// so a delayed press needs no copy of an earlier screen.
+    pub(super) prints: Vec<u64>,
     /// The seats the tab body drew, in drawn order, and the one it highlighted.
     pub seats: Vec<String>,
     pub focused: Option<String>,
@@ -190,6 +193,35 @@ pub(crate) struct Layout {
 }
 
 impl Layout {
+    /// Record the selectable text after both columns and overlays have drawn.
+    pub(crate) fn record_text(&mut self, buf: &Buffer) {
+        self.prints = self
+            .map
+            .regions
+            .iter()
+            .map(|region| select::fingerprint(buf, region.area, &self.map.blanks))
+            .collect();
+    }
+
+    /// The selectable panel under the pointer, with its drawn area and text.
+    pub(crate) fn selectable_at(&self, at: Position) -> Option<(&Region, u64)> {
+        let region = self.map.region_at(at)?;
+        self.print(region).map(|fp| (region, fp))
+    }
+
+    /// The fingerprint that belongs to this region in the drawn map.
+    pub(crate) fn print(&self, region: &Region) -> Option<u64> {
+        let index = self.map.regions.iter().position(|r| r == region)?;
+        self.prints.get(index).copied()
+    }
+
+    /// A delayed press can still select if its own panel matches the latest
+    /// frame, even when another panel triggered the redraw.
+    pub(crate) fn same_text(&self, current: &Self, at: Position) -> bool {
+        self.selectable_at(at)
+            .is_some_and(|seen| current.selectable_at(at) == Some(seen))
+    }
+
     /// The runs of the visible lane rows `links`, the first on row `y0`, left
     /// of the column at `left` and `room` cells wide: each link clipped to the
     /// cells the row actually draws.

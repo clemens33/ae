@@ -630,31 +630,33 @@ impl App {
         })
     }
 
-    /// The selection against the frame just drawn into `buf`. The held
-    /// fingerprint is compared with these NEW cells, before they replace
-    /// `shot` or wear the highlight: a retained shot could never differ from
-    /// itself. Passing, a requested copy becomes the very text the highlight
-    /// covers; failing, the selection and its copy are gone. The cells are
-    /// checked against the map of the column that drew them: the panel's for
-    /// a selection made in the panel, gone with the panel.
+    /// Keep each column's selectable text with its layout before highlighting.
+    /// A pending copy uses the newly drawn cells only if its panel still has
+    /// the area and text where the drag began.
     pub(super) fn settle_selection(&mut self, buf: &mut Buffer) {
+        self.layout.record_text(buf);
+        if let Some(panel) = self.orch.panel.as_mut() {
+            panel.column.layout.record_text(buf);
+        }
         let epoch = self.model.epoch();
         let owner = if self.select_on_panel {
-            (self.orch.panel.as_ref()).map(|panel| &panel.column.layout.map)
+            (self.orch.panel.as_ref()).map(|panel| &panel.column.layout)
         } else {
-            Some(&self.layout.map)
+            Some(&self.layout)
         };
         let proven = (self.select.as_ref()).map(|held| {
-            owner.is_some_and(|map| {
-                let region = map.region(held.sel.panel());
+            owner.is_some_and(|layout| {
+                let region = layout.map.region(held.sel.panel());
                 held.epoch == epoch
-                    && region.is_some_and(|region| region.area == held.sel.area())
-                    && select::fingerprint(buf, held.sel.area(), &map.blanks) == held.sel.fp()
+                    && region.is_some_and(|region| {
+                        region.area == held.sel.area()
+                            && layout.print(region) == Some(held.sel.fp())
+                    })
             })
         });
-        self.shot.clone_from(buf);
         match (proven, self.select.as_mut(), owner) {
-            (Some(true), Some(held), Some(map)) => {
+            (Some(true), Some(held), Some(layout)) => {
+                let map = &layout.map;
                 if held.stage == Stage::Requested {
                     held.stage = Stage::Ready(select::text(buf, &held.sel, &map.blanks));
                 }

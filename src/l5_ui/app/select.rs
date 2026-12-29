@@ -166,10 +166,10 @@ fn reach(area: Rect, at: Position) -> Position {
 }
 
 /// One drawn symbol and the cells it covers.
-struct Unit {
+struct Unit<'a> {
     x: u16,
     width: u16,
-    symbol: String,
+    symbol: &'a str,
     masked: bool,
 }
 
@@ -177,33 +177,38 @@ struct Unit {
 /// unit over all its cells (ratatui leaves the cells after it as blanks); a
 /// masked cell reads as a blank and a control symbol is a blank, as the
 /// backend would write it.
-fn units(buf: &Buffer, area: Rect, y: u16, blanks: &[Rect]) -> Vec<Unit> {
-    let mut row = Vec::new();
+fn units<'a>(
+    buf: &'a Buffer,
+    area: Rect,
+    y: u16,
+    blanks: &'a [Rect],
+) -> impl Iterator<Item = Unit<'a>> {
     let mut x = area.x;
-    while x < area.right() {
+    std::iter::from_fn(move || {
+        if x >= area.right() {
+            return None;
+        }
         let masked = blanks
             .iter()
             .any(|blank| blank.contains(Position::new(x, y)));
         let symbol = match buf.cell((x, y)) {
-            Some(cell) if !masked => backend::clean(cell.symbol()).to_owned(),
-            _ => " ".to_owned(),
+            Some(cell) if !masked => backend::clean(cell.symbol()),
+            _ => " ",
         };
-        let width = u16::try_from(Span::raw(symbol.as_str()).width())
-            .unwrap_or(1)
-            .max(1);
-        row.push(Unit {
+        let width = u16::try_from(Span::raw(symbol).width()).unwrap_or(1).max(1);
+        let unit = Unit {
             x,
             width,
             symbol,
             masked,
-        });
+        };
         x = x.saturating_add(width);
-    }
-    row
+        Some(unit)
+    })
 }
 
 /// Whether `unit` covers any column of `first..=last`.
-fn covers(unit: &Unit, first: u16, last: u16) -> bool {
+fn covers(unit: &Unit<'_>, first: u16, last: u16) -> bool {
     unit.x <= last && unit.x.saturating_add(unit.width) > first
 }
 
@@ -231,9 +236,9 @@ pub fn text(buf: &Buffer, selection: &Selection, blanks: &[Rect]) -> String {
     let area = selection.area.intersection(buf.area);
     let rows: Vec<String> = (selection.rows().into_iter())
         .map(|(y, first, last)| {
-            let spelled: String = (units(buf, area, y, blanks).iter())
+            let spelled: String = units(buf, area, y, blanks)
                 .filter(|unit| covers(unit, first, last))
-                .map(|unit| unit.symbol.as_str())
+                .map(|unit| unit.symbol)
                 .collect();
             spelled.trim_end().to_owned()
         })
@@ -247,18 +252,22 @@ pub fn text(buf: &Buffer, selection: &Selection, blanks: &[Rect]) -> String {
 pub fn highlight(buf: &mut Buffer, selection: &Selection, blanks: &[Rect]) {
     let area = selection.area.intersection(buf.area);
     for (y, first, last) in selection.rows() {
-        let row = units(buf, area, y, blanks);
-        let inside: Vec<&Unit> = (row.iter())
-            .filter(|unit| covers(unit, first, last))
+        // Keep only cell ranges so the draw can mutate the buffer once the
+        // symbol iterator has released it.
+        let inside: Vec<_> = units(buf, area, y, blanks)
+            .filter(|unit| !unit.masked && covers(unit, first, last))
+            .map(|unit| {
+                (
+                    unit.x..unit.x.saturating_add(unit.width),
+                    !unit.symbol.trim().is_empty(),
+                )
+            })
             .collect();
-        let ink = inside
-            .iter()
-            .rposition(|unit| !unit.symbol.trim().is_empty());
-        let Some(ink) = ink else {
+        let Some(ink) = inside.iter().rposition(|(_, ink)| *ink) else {
             continue;
         };
-        for unit in inside.iter().take(ink + 1).filter(|unit| !unit.masked) {
-            for x in unit.x..unit.x.saturating_add(unit.width) {
+        for (columns, _) in inside.into_iter().take(ink + 1) {
+            for x in columns {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.modifier.toggle(Modifier::REVERSED);
                 }

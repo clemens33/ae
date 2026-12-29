@@ -9,7 +9,7 @@
 use std::io::{self, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::config::{self, IdentityConfig, Seat};
 use crate::inventory::ServerId;
@@ -2448,11 +2448,12 @@ fn open_views(
     Ok(chat)
 }
 
-/// The launch-wide budget a FRESH launch spends watching its turnless seats
-/// for a measured folder-trust block. Seats are watched in turn under ONE
-/// deadline: no attempt STARTS past it, and an attempt already started is never
-/// cut short, so the attach waits at most this plus one answer sequence.
-const TRUST_WATCH: std::time::Duration = std::time::Duration::from_secs(15);
+/// One fresh launch shares 15 failed readiness waits across its turnless
+/// seats. Each wait takes a second of polls plus the pane reads. A ready
+/// seat costs no wait.
+const TRUST_WAITS: u8 = 15;
+const TRUST_PROGRESS: Duration = Duration::from_secs(15);
+const TRUST_GUARD: Duration = Duration::from_mins(2);
 
 /// Startup reporting samples the whole roster in these rounds. A seat that
 /// has drawn either a known dialog or a composer uses no more samples.
@@ -2576,9 +2577,9 @@ fn launch_prompt_read(
 /// cycle later at best. Each seat whose tool measured a trust block is read
 /// until it shows its composer, its block is answered or declined through
 /// [`crate::autotrust::in_wait`], another human-only prompt holds, or
-/// [`TRUST_WATCH`] ends. A resumed launch is not watched: its seats already
-/// ran in their folders, and a restore must not pay every seat's boot; a
-/// resumed seat's block is the watchdog's, from its first sight.
+/// the launch spends its [`TrustBudget`]. A resumed launch skips the watch:
+/// its seats already ran in their folders, and the watchdog handles a
+/// remaining block from its first sight.
 fn watch_trust(
     at: Building<'_>,
     shape: &Session,
@@ -2587,7 +2588,9 @@ fn watch_trust(
     err: &mut impl Write,
 ) {
     let answering = crate::autotrust::on(at.dir);
-    let deadline = trust_deadline(std::time::Instant::now());
+    let start = Instant::now();
+    let budget = TrustBudget::start(start);
+    let mut reported = false;
     for agent in launching.iter().filter(|agent| {
         watches(
             (shape.resuming, answering),
@@ -2599,6 +2602,14 @@ fn watch_trust(
         let input = agent.tool.adapter().input;
         watched(
             || {
+                if !reported && start.elapsed() >= TRUST_PROGRESS {
+                    let _ = writeln!(
+                        err,
+                        "ae: still reading seat {} ({}) for folder trust",
+                        agent.name, agent.slot
+                    );
+                    reported = true;
+                }
                 if deliver::wait_input_ready(
                     at.server,
                     &agent.pane,
@@ -2608,12 +2619,13 @@ fn watch_trust(
                 ) {
                     return WatchRead::Ready;
                 }
+                budget.waited();
                 let prompt = launch_human_prompt(at.server, &agent.pane, agent.tool);
                 classify(prompt, || {
                     crate::autotrust::in_wait(at.dir, at.server, &agent.slot, &agent.pane, err)
                 })
             },
-            || before(std::time::Instant::now(), deadline),
+            || budget.open(Instant::now()),
         );
     }
 }
@@ -2633,14 +2645,29 @@ fn watches(launch: (bool, bool), pane: &str, tool: ToolKind, turn: bool) -> bool
         && !turn
 }
 
-/// The one deadline a launch's whole watch runs under.
-fn trust_deadline(now: std::time::Instant) -> std::time::Instant {
-    now + TRUST_WATCH
+/// One budget across the seat loop. Both closures of [`watched`] share it:
+/// one checks before a read, the other charges a failed readiness wait.
+/// The time guard only prevents new reads. A started answer always finishes.
+struct TrustBudget {
+    left: std::cell::Cell<u8>,
+    guard: Instant,
 }
 
-/// Whether `now` is still before `deadline`: another read may START.
-fn before(now: std::time::Instant, deadline: std::time::Instant) -> bool {
-    now < deadline
+impl TrustBudget {
+    fn start(now: Instant) -> Self {
+        Self {
+            left: std::cell::Cell::new(TRUST_WAITS),
+            guard: now + TRUST_GUARD,
+        }
+    }
+
+    fn open(&self, now: Instant) -> bool {
+        self.left.get() > 0 && now < self.guard
+    }
+
+    fn waited(&self) {
+        self.left.set(self.left.get().saturating_sub(1));
+    }
 }
 
 /// What a non-ready read shows: a measured trust block, handed to `answer`

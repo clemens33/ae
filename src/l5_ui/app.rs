@@ -531,8 +531,6 @@ struct App {
     select_on_panel: bool,
     /// A link press bound to its pointer and panel epoch until release.
     read_press: Option<(Press, Position, u64)>,
-    /// The cells of the frame on screen, before any highlight.
-    shot: Buffer,
     /// The last frame left a hint it did not draw: draw again.
     again: bool,
     /// The handed-over view, until a fleet read applies or drops it.
@@ -704,7 +702,6 @@ impl App {
             select: None,
             select_on_panel: false,
             read_press: None,
-            shot: Buffer::default(),
             again: false,
             keep: None,
             touched: false,

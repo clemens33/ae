@@ -414,7 +414,8 @@ impl App {
         let seen = panel.column.frames.seen(origin)?;
         let older = panel.column.frames.take(seen);
         let current = std::mem::replace(&mut panel.column.layout, older);
-        let acted = self.frame_made(mouse, origin);
+        let fresh = panel.column.layout.same_text(&current, at);
+        let acted = self.frame_made(mouse, origin, Some(fresh));
         if let Some(panel) = self.orch.panel.as_mut() {
             let older = std::mem::replace(&mut panel.column.layout, current);
             panel.column.frames.put(seen, older);

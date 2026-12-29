@@ -1490,6 +1490,10 @@ control characters with U+FFFD. On macOS, configure the terminal to send Option
 as Meta for `Option+y`. Copying leaves the draft and cursor in place. An empty
 draft reports `nothing to copy: the draft is empty`.
 
+If the app redraws between your press and the start of the drag, the drag
+can still start when the panel under the press has the same size, position
+and selectable text. Changes in other panels do not cancel the press.
+
 A press with no motion is the click it always was, a border still grabs first,
 and the wheel is unchanged. `Esc` with a selection held only clears it (a second
 `Esc` does what it always did); so does the next press. The selection also

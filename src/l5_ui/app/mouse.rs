@@ -75,7 +75,7 @@ impl App {
         let acted = match self.panel_made(mouse, origin) {
             Some(acted) => acted,
             None if self.covered_since(mouse, origin) => self.frame_gone(),
-            None => self.frame_made(mouse, origin),
+            None => self.frame_made(mouse, origin, None),
         };
         acted || cleared
     }
@@ -104,17 +104,30 @@ impl App {
     /// [`App::mouse_made`] against the main column's frames: a press made
     /// before a frame replaced the layout is hit against the layout that frame
     /// replaced, one made on a frame the bound dropped is not taken.
-    pub(super) fn frame_made(&mut self, mouse: Mouse, origin: Instant) -> bool {
+    /// When the press belongs to the side panel, that column has already
+    /// compared its own selectable text before lending us its old layout.
+    pub(super) fn frame_made(
+        &mut self,
+        mouse: Mouse,
+        origin: Instant,
+        panel: Option<bool>,
+    ) -> bool {
         if mouse.kind == MouseKind::Click && self.frames.gone(origin) {
             return self.frame_gone();
         }
         let seen = self.frames.seen(origin);
         let Some(at) = seen.filter(|_| mouse.kind == MouseKind::Click) else {
-            return self.mouse(mouse);
+            return match panel {
+                Some(fresh) => self.mouse_in(mouse, fresh),
+                None => self.mouse(mouse),
+            };
         };
         let older = self.frames.take(at);
+        let fresh = panel.unwrap_or_else(|| {
+            older.same_text(&self.layout, Position::new(mouse.column, mouse.row))
+        });
         let current = std::mem::replace(&mut self.layout, older);
-        let acted = self.mouse_in(mouse, false);
+        let acted = self.mouse_in(mouse, fresh);
         let older = std::mem::replace(&mut self.layout, current);
         self.frames.put(at, older);
         acted
@@ -149,10 +162,8 @@ impl App {
         self.mouse_in(mouse, true)
     }
 
-    /// [`App::mouse`] for a press made on the frame that is on screen (`fresh`)
-    /// or on one a later frame replaced, which can arm no selection. A
-    /// selection a panel change left behind goes first, and so does one a
-    /// press ends.
+    /// A press may arm a drag when its selectable region still matches
+    /// the screen (`fresh`). Click targets always come from the press's own frame.
     pub(super) fn mouse_in(&mut self, mouse: Mouse, fresh: bool) -> bool {
         if mouse.kind != MouseKind::Release {
             self.read_press = None;
@@ -418,23 +429,20 @@ impl App {
         }
     }
 
-    /// Begin a selection at the press `mouse` made on the frame on screen:
-    /// not on a border's grab, not on a frame a later one replaced, and only
-    /// where that frame recorded a selectable region. `before` is the marked
-    /// turn from before the press.
+    /// A border grab wins over a selection. `before` is the turn marked
+    /// before the press, restored if the press becomes a drag.
     pub(super) fn arm(&mut self, mouse: Mouse, before: Option<u64>, fresh: bool) {
+        if !fresh || self.layout.grab(mouse).is_some() {
+            return;
+        }
         let at = Position::new(mouse.column, mouse.row);
-        let region = (fresh && self.layout.grab(mouse).is_none())
-            .then(|| self.layout.map.region_at(at).cloned())
-            .flatten();
-        let Some(region) = region else {
+        let Some((region, fp)) = self.layout.selectable_at(at) else {
             return;
         };
-        let fp = select::fingerprint(&self.shot, region.area, &self.layout.map.blanks);
         let turn = self.layout.file(mouse).is_none()
             && matches!(self.layout.hit(mouse), Some(draw::Hit::Turn(_)));
         self.select = Some(Held {
-            sel: select::Selection::start(&region, at, fp),
+            sel: select::Selection::start(region, at, fp),
             epoch: self.model.epoch(),
             toggled: turn,
             before,
