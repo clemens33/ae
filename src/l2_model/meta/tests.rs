@@ -1672,6 +1672,24 @@ mod reseat_heir {
             }
         }
     }
+
+    #[test]
+    fn a_damaged_launch_claim_never_passes_for_a_legacy_seat() {
+        // A seat older than launch ids has no row at all. These claims are there
+        // and name no single launch, so they must not pass for such a seat.
+        for (tag, claim) in [
+            ("claim-bare", "launch_id.spawned.0\n"),
+            ("claim-empty", "launch_id.spawned.0=\n"),
+            (
+                "claim-repeated",
+                "launch_id.spawned.0=L-DEAD\nlaunch_id.spawned.0=L-HEIR\n",
+            ),
+        ] {
+            let damaged = seated() + claim;
+            let (after, answer) = landed(tag, None, &damaged).expect("scratch meta");
+            assert_eq!(after, damaged, "{tag}, answered {answer:?}");
+        }
+    }
 }
 
 #[test]
