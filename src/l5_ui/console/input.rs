@@ -142,6 +142,9 @@ pub struct Keys {
     pending: Vec<u8>,
     /// The stamp of the read that began `pending` outside a paste.
     begun: Option<Instant>,
+    /// Chat only: read stamps of a proper prefix of `PASTE_START` beginning
+    /// at the second Esc of a consumed pair.
+    paste_prefix: Vec<Instant>,
     /// The open paste's origin.
     paste: Option<Instant>,
     /// The app's decoder: [`Keys::app`].
@@ -196,11 +199,14 @@ impl Keys {
     }
 
     /// The keys `chunk` completes, read at `stamp`. Each byte goes to the one
-    /// step its state names, first match wins: inside a paste, inside a legacy
-    /// X10 report, inside an SGR report, in an escape sequence, else a plain key.
+    /// step its state names. Resolve a possible paste after two chat Escs
+    /// first, then a paste, X10 or SGR report, escape sequence or plain key.
     pub fn feed(&mut self, chunk: &[u8], stamp: Instant) -> Vec<(Key, Instant)> {
         let mut keys = Vec::new();
         for &byte in chunk {
+            if self.after_double_esc(&mut keys, byte, stamp) {
+                continue;
+            }
             if let Some(origin) = self.paste {
                 self.pasting(&mut keys, byte, origin);
             } else if self.x10 > 0 {
@@ -214,6 +220,35 @@ impl Keys {
             }
         }
         keys
+    }
+
+    /// Chat drops two Escs, but the second can still open a paste. A partial
+    /// suffix like `[20` waits across reads until completion or mismatch.
+    /// On mismatch type the suffix at its original stamps and let the caller
+    /// decode the mismatching byte normally.
+    fn after_double_esc(
+        &mut self,
+        keys: &mut Vec<(Key, Instant)>,
+        byte: u8,
+        stamp: Instant,
+    ) -> bool {
+        let Some(&origin) = self.paste_prefix.first() else {
+            return false;
+        };
+        let matched = self.paste_prefix.len();
+        if PASTE_START.get(matched) != Some(&byte) {
+            for (part, at) in PASTE_START.iter().zip(self.paste_prefix.drain(..)).skip(1) {
+                text(keys, std::slice::from_ref(part), at);
+            }
+            return false;
+        }
+        if matched + 1 == PASTE_START.len() {
+            self.paste_prefix.clear();
+            (self.paste, self.lf_skip) = (Some(origin), false);
+        } else {
+            self.paste_prefix.push(stamp);
+        }
+        true
     }
 
     /// One byte inside a paste: literal, unless it may still be the close.
@@ -266,7 +301,13 @@ impl Keys {
     /// paste, a report) or the key it completes, stamped by the read that
     /// began it.
     fn escaping(&mut self, keys: &mut Vec<(Key, Instant)>, byte: u8, stamp: Instant) {
-        if self.app && byte == 0x1b && self.pending == [0x1b] {
+        if byte == 0x1b && self.pending == [0x1b] {
+            if !self.app {
+                self.pending.clear();
+                self.begun = None;
+                self.paste_prefix.push(stamp);
+                return;
+            }
             // Nothing continues an escape with a second one: the
             // first was a lone Esc.
             keys.extend(self.begun.map(|began| (Key::Escape, began)));
