@@ -1291,8 +1291,9 @@ fn live(
                 .transpose()
         })
         .and_then(|watchdog| {
+            let publication = hold_movement(&old_dir, &new_dir)?;
             rename_tmux(server, session_id, old, new)?;
-            move_state_dir(&old_dir, &new_dir, old, new)?;
+            move_state_dir(&old_dir, &new_dir, old, new, publication)?;
             Ok(watchdog)
         });
     let watchdog = match moved {
@@ -1396,11 +1397,24 @@ fn rename_tmux(server: &ServerId, session_id: &str, old: &str, new: &str) -> Res
     }
 }
 
-/// 2. The state directory, when there is one.
-fn move_state_dir(old_dir: &Path, new_dir: &Path, old: &str, new: &str) -> Result<(), Refusal> {
-    let _publication = crate::store::binding::movement(old_dir, new_dir)
-        .map_err(|why| Refusal(why.to_string()))?;
-    if crate::lifecycle::dir_exists(old_dir) && std::fs::rename(old_dir, new_dir).is_err() {
+/// Take the sessions parent after the drains and before tmux can change names.
+/// A stalled tmux can block publication for every session under this parent.
+fn hold_movement(old_dir: &Path, new_dir: &Path) -> Result<std::fs::File, Refusal> {
+    crate::store::binding::movement(old_dir, new_dir).map_err(|why| Refusal(why.to_string()))
+}
+
+/// 2. The state directory, when there is one. Release the parent before publication.
+fn move_state_dir(
+    old_dir: &Path,
+    new_dir: &Path,
+    old: &str,
+    new: &str,
+    publication: std::fs::File,
+) -> Result<(), Refusal> {
+    let failed =
+        crate::lifecycle::dir_exists(old_dir) && std::fs::rename(old_dir, new_dir).is_err();
+    drop(publication);
+    if failed {
         return Err(Refusal(format!(
             "Error: the tmux session was renamed to '{new}' but its state directory could not be moved ({}). Retry 'ae rename {old} {new}' after fixing it.",
             old_dir.display()

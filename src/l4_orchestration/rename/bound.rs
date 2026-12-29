@@ -400,15 +400,20 @@ fn renamed_live(
         hold,
         watchdog,
     } = live;
+    let sessions = crate::lifecycle::sessions_dir(root);
+    let (old_dir, new_dir) = (sessions.join(old), sessions.join(new));
+    let publication = match super::hold_movement(&old_dir, &new_dir) {
+        Ok(publication) => publication,
+        Err(refusal) => return super::refuse(err, &refusal),
+    };
     let renamed = crate::transport::rename_fenced(server, &stamp, new)
         && crate::transport::observe_session_stamp(server, new).as_ref() == Some(&stamp);
     if !renamed {
+        drop(publication);
         writeln!(err, "{}", fence_refusal(server, request, &stamp))?;
         return Ok(EXIT_FAILED);
     }
-    let sessions = crate::lifecycle::sessions_dir(root);
-    if let Err(refusal) = super::move_state_dir(&sessions.join(old), &sessions.join(new), old, new)
-    {
+    if let Err(refusal) = super::move_state_dir(&old_dir, &new_dir, old, new, publication) {
         return super::refuse(err, &refusal);
     }
     drop(hold);
