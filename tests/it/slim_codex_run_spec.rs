@@ -22,9 +22,12 @@ const PROFILE: &str = "--yolo -m sol -c model_reasoning_effort=low";
 const FIRST_SETTING: (&str, &str) = ("model_reasoning_effort", "low");
 
 /// The settings that both slim forms add, and the one that `bare` adds.
-const ADDED: [(&str, &str); 5] = [
+const ADDED: [(&str, &str); 6] = [
     ("agents.enabled", "false"),
     ("features.apps", "false"),
+    // The old name of `apps`. Codex applies it after the new one, so without this word a home or a
+    // trusted project with the old name keeps the connectors.
+    ("features.connectors", "false"),
     // Without this one, a home with the second multi-agent mode keeps the subagent tools.
     ("features.multi_agent_v2", "false"),
     ("features.plugins", "false"),
@@ -338,6 +341,24 @@ fn every_server_of_every_layer_is_switched_off_by_its_name() {
     }
 }
 
+/// X4: Codex looks for its layers above the real folder, not above a link that leads there. ae
+/// records the folder of a session as the user wrote it, so that can be a link.
+#[test]
+fn a_start_through_a_link_finds_the_layers_above_the_real_folder() {
+    let rig = codex_worker("thin-cxlink", "");
+    let real = rig.scratch.join("real");
+    plant(
+        &real.join(".codex/config.toml"),
+        b"[mcp_servers.here]\ncommand = \"one\"\n",
+    );
+    let folder = real.join("part");
+    fs::rename(&rig.project, &folder).expect("the real folder");
+    std::os::unix::fs::symlink(&folder, &rig.project).expect("a link in its place");
+    let servers = table(&[(r#""here""#, "command")]);
+    let started = begin(&rig, &row("on"), false);
+    assert_added(&started, "on", Some(&servers), "through a link");
+}
+
 /// X3, X4, X5: ae starts nothing when it cannot say which servers a layer has and of which kind. It
 /// names the file and shows nothing of it.
 #[test]
@@ -410,6 +431,7 @@ fn a_profile_that_sets_one_of_the_slim_keys_itself_refuses() {
         ("skills.include_instructions=true", "skills"),
         ("skills={include_instructions=true}", "skills"),
         ("features.apps=true", "apps"),
+        ("features.connectors=true", "connectors"),
         ("features.plugins=true", "plugins"),
         ("features.multi_agent_v2=true", "multi_agent_v2"),
         ("features={multi_agent_v2=true}", "features"),
@@ -421,6 +443,8 @@ fn a_profile_that_sets_one_of_the_slim_keys_itself_refuses() {
             "mcp_servers.own.http_headers.Authorization=SECRET-MARK",
             "mcp_servers",
         ),
+        // Codex splits a key at its dots and takes this name as it is. TOML wants quotes around it.
+        ("mcp_servers.@x.command=SECRET-MARK", "mcp_servers"),
         ("mcp_servers={}", "mcp_servers"),
         ("project_doc_max_bytes=9", "project_doc_max_bytes"),
         (
@@ -442,7 +466,7 @@ fn a_profile_that_sets_one_of_the_slim_keys_itself_refuses() {
     started.assert_refused(named.unwrap_or("one of the two keys"), both);
     assert_no_secret(&rig, &started, both);
     // `--enable` beats a setting behind `-c`, wherever the two stand.
-    for feature in ["apps", "plugins", "multi_agent_v2"] {
+    for feature in ["apps", "connectors", "plugins", "multi_agent_v2"] {
         refuses(&format!("--enable {feature}"), "--enable");
         refuses(&format!("--enable={feature}"), "--enable");
     }

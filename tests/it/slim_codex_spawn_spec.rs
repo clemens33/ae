@@ -24,9 +24,10 @@ const LAYER: &str = ".codex-work/config.toml";
 const NEXT: &str = "0199c0de-7171-4890-abcd-ef0123456789";
 
 /// The settings that every slim Codex start adds.
-const ADDED: [&str; 5] = [
+const ADDED: [&str; 6] = [
     "agents.enabled",
     "features.apps",
+    "features.connectors",
     "features.multi_agent_v2",
     "features.plugins",
     "skills.include_instructions",

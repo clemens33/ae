@@ -57,32 +57,38 @@ fn cool_down(rig: &Rig) {
     std::fs::write(rig.dir.join("events.jsonl"), text).expect("SETUP: the older journal");
 }
 
+/// ae moves the worker to `fake-claude-a` at the first try, and it stays slim.
+#[track_caller]
+fn assert_goes_to_claude(rig: &Rig) {
+    let before = rig.launched().len();
+    let mut daemon = watch_stepped(rig);
+    until_stepped(rig, &mut daemon, || {
+        has(rig, &[ATTEMPT_ACTION, REFUSED_ACTION])
+    });
+    // No further cycle: the next tool draws the same limit and would be moved again.
+    until(rig, || {
+        has(
+            rig,
+            &[DONE_ACTION, REFUSED_ACTION, FAILED_ACTION, HELD_ACTION],
+        )
+    });
+    let journal = rig.events();
+    let profile = rig.meta_row("profile.spawned.0");
+    assert_eq!(profile, "fake-claude-a", "{journal}");
+    assert_eq!(booked(rig, ATTEMPT_ACTION).len(), 1, "{journal}");
+    assert_eq!(booked(rig, DONE_ACTION).len(), 1, "{journal}");
+    assert_eq!(rig.meta_row("slim.spawned.0"), "on", "{journal}");
+    let start = rig.launched().split_off(before);
+    assert_eq!(start.matches("--no-chrome").count(), 1, "{start}");
+}
+
 /// S17. Kills: a move to the first profile, an attempt that fails there, a move that loses the
 /// form, silence, a notice that hides the reason, and a notice for each try.
 #[test]
 fn a_limited_slim_worker_passes_over_a_profile_without_a_slim_form_and_says_once_if_none_is_left() {
     {
         let (rig, _pane) = limited_worker("hrthin", "fake-opencode, fake-claude-a");
-        let before = rig.launched().len();
-        let mut daemon = watch_stepped(&rig);
-        until_stepped(&rig, &mut daemon, || {
-            has(&rig, &[ATTEMPT_ACTION, REFUSED_ACTION])
-        });
-        // No further cycle: the next tool draws the same limit and would be moved again.
-        until(&rig, || {
-            has(
-                &rig,
-                &[DONE_ACTION, REFUSED_ACTION, FAILED_ACTION, HELD_ACTION],
-            )
-        });
-        let journal = rig.events();
-        let profile = rig.meta_row("profile.spawned.0");
-        assert_eq!(profile, "fake-claude-a", "{journal}");
-        assert_eq!(booked(&rig, ATTEMPT_ACTION).len(), 1, "{journal}");
-        assert_eq!(booked(&rig, DONE_ACTION).len(), 1, "{journal}");
-        assert_eq!(rig.meta_row("slim.spawned.0"), "on", "{journal}");
-        let start = rig.launched().split_off(before);
-        assert_eq!(start.matches("--no-chrome").count(), 1, "{start}");
+        assert_goes_to_claude(&rig);
     }
 
     let (rig, pane) = limited_worker("hrthinnone", "fake-opencode, fake-grok");
@@ -134,4 +140,17 @@ fn a_limited_slim_worker_takes_a_codex_profile_in_its_form() {
     let words = "skills.include_instructions=false";
     assert_eq!(start.matches(words).count(), 1, "{start} {journal}");
     assert!(!start.contains("--no-chrome"), "{start}");
+}
+
+/// S17, X11: Codex has a slim form, but ae cannot use it beside this project layer, because the kind
+/// of the server is unknown. Kills: a look at the profile alone. It picks the same target at every
+/// try, and the worker stays at its limit although the next profile could take it.
+#[test]
+fn a_limited_slim_worker_passes_over_a_codex_profile_beside_a_layer_that_refuses() {
+    let (rig, _pane) = limited_worker("hrthinlayer", "fake-codex, fake-claude-a");
+    let layers = rig.scratch.join("work/.codex");
+    std::fs::create_dir_all(&layers).expect("SETUP: the folder of the layer");
+    let text = "[mcp_servers.lone]\nenabled = true\n";
+    std::fs::write(layers.join("config.toml"), text).expect("SETUP: the layer");
+    assert_goes_to_claude(&rig);
 }
