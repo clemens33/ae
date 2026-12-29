@@ -42,7 +42,8 @@ impl<'a> Draft<'a> {
         if super::history_search(frame, self.model) {
             return None;
         }
-        let (rows, clipped) = region::visible_rows(frame, self.model)?;
+        let (rows, extent) = region::visible_rows(frame, self.model)?;
+        let clipped = extent == region::Extent::Clipped;
         if let [row] = rows.as_slice() {
             // Muse draws the same scalar count as Codex. The stricter
             // watchdog proof still requires the adapter's measured form.
@@ -71,6 +72,9 @@ impl<'a> Draft<'a> {
         if fits {
             return Some(Shown::Text);
         }
+        if extent == region::Extent::LowerRuleOnly {
+            return None;
+        }
         // Only a lone chip with the measured count can represent a paste.
         // A message may itself quote the chip syntax.
         if ["[Pasted text #", "[Pasted Content "]
@@ -79,6 +83,12 @@ impl<'a> Draft<'a> {
                 !self.payload.contains(prefix) && rows.iter().any(|row| row.contains(prefix))
             })
         {
+            return None;
+        }
+        // A panel can echo the paste beside a numbered choice. The
+        // first line of an unscrolled message still has to lead.
+        let head = self.payload.lines().next().unwrap_or_default();
+        if !clipped && !head.chars().any(reshaped) && !visible.starts_with(&drawn(head)) {
             return None;
         }
         self.payload.chars().any(reshaped).then_some(Shown::Text)
@@ -127,8 +137,20 @@ impl<'a> Draft<'a> {
         frame.is_some_and(|frame| self.echoes(frame) > self.turns)
     }
 
-    pub(super) fn matches(&self, frame: Option<&str>) -> bool {
-        self.shown.is_some() && self.shown == frame.and_then(|frame| self.read(frame))
+    /// After the redraw deadline a client can still show its idle box.
+    /// This permits the first Enter only. A retry needs the paste itself.
+    pub(super) fn permits(&self, frame: Option<&str>, stage: super::Stage) -> bool {
+        let Some(frame) = frame else {
+            return false;
+        };
+        match &self.shown {
+            Some(shown) => self.read(frame).as_ref() == Some(shown),
+            None => {
+                stage == super::Stage::Pasted
+                    && !super::history_search(frame, self.model)
+                    && region::occupancy(frame, self.model) == region::Occupancy::Idle
+            }
+        }
     }
 
     /// Reuse the prompt read on the fast path. Two identical incomplete
@@ -409,6 +431,45 @@ mod tests {
         claude
             .chain(codex.into_iter().map(|frame| (CODEX, frame)))
             .collect()
+    }
+
+    #[test]
+    fn only_a_readable_empty_box_can_take_the_first_enter_without_a_drawn_paste() {
+        use super::super::Stage;
+        let idle = include_str!("../../../tests/fixtures/own-enter/claude-clear.esc");
+        let question = include_str!("../../../tests/fixtures/own-enter/claude-question.esc");
+        let search = include_str!("../../../tests/fixtures/own-enter/codex-search.esc");
+        let codex = Draft::new(CODEX.model, CODEX.chip, "the notice");
+        assert!(!codex.permits(Some(search), Stage::Pasted));
+        let (_, other, _) = recorded!("claude-lead");
+        let draft = Draft::new(CLAUDE.model, CLAUDE.chip, "the notice");
+        assert!(draft.permits(Some(idle), Stage::Pasted));
+        assert!(!draft.permits(Some(idle), Stage::Entered));
+        for frame in [None, Some(""), Some(other), Some(question)] {
+            assert!(!draft.permits(frame, Stage::Pasted));
+        }
+    }
+
+    #[test]
+    fn a_live_prompt_with_only_a_closing_rule_needs_the_entire_text() {
+        let draft = Draft::new(CLAUDE.model, CLAUDE.chip, "the notice\nsecond row");
+        let pane = "\x1b[1m❯\x1b[0m the notice\n  second row\n────────────────\n  model";
+        assert_eq!(draft.read(pane), Some(Shown::Text));
+        for other in [
+            pane.replace("second row", "second"),
+            pane.replace("second row", "second row and more"),
+            pane.replace("\x1b[1m", ""),
+            format!(" {pane}"),
+            format!("{pane}\n  ❯ 1. Yes"),
+        ] {
+            assert_eq!(draft.read(&other), None, "{other:?}");
+        }
+        let token = "[Pasted text #1 +1 lines]";
+        let chip = pane.replace("the notice\n  second row", token);
+        assert_eq!(draft.read(&chip), Some(Shown::Chip(token.to_owned())));
+        assert_eq!(draft.read(&chip.replace("+1", "+2")), None);
+        let marks = Draft::new(CLAUDE.model, CLAUDE.chip, "the notice\nseco\u{308}nd row");
+        assert_eq!(marks.read(&pane.replace("second", "secönd")), None);
     }
 
     #[test]

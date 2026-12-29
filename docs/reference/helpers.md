@@ -226,11 +226,14 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
    ae also checks before each compact submission, spawn brief retry, pasted first turn and continuation recovery.
    If a question hides a continuation before ae records the attempt, the watchdog checks again on a later cycle.
    For an ordinary send to Claude, Codex or Muse, ae must see an empty box before the paste.
-   Before each Enter, the visible rows must match a contiguous part of that paste or a single chip with its count.
+   If the box stays empty, ae waits up to two seconds for the client to draw the paste.
+   If ae still sees an empty box at the deadline, it can press Enter once.
+   For a visible draft, each Enter requires a contiguous part of that paste or a single chip with its count.
    ae ignores blanks, line breaks and invisible characters. A replacement with identical visible text can pass this check.
    Some clients redraw combining marks, joined scripts, decomposed kana or Korean letters and control characters.
    They can also change the Unicode spelling of a character, for example the ohm sign (Ω) to Greek omega (Ω).
    If a paste contains these characters and the text comparison fails, ae can press Enter without verifying the text.
+   When only the lower border is visible, ae requires a bold prompt at the left edge and a match for the entire paste.
    The prompt, voice and readability checks still apply. A paste chip must still stand alone and match its count.
    Interrupts, launches and tools with no composer model keep their existing checks.
    If ae cannot verify the draft before the first Enter, it keeps the recovery body, reports its path and exits with a failure.

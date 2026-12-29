@@ -325,8 +325,9 @@ fn the_phone_names_a_paste_held_before_enter_and_advances() {
         said[0].contains("Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying."),
         "{said:?}"
     );
-    assert!(
-        world.offset() > 5,
+    assert_eq!(
+        world.offset(),
+        5,
         "a held paste must never be attempted again"
     );
 }

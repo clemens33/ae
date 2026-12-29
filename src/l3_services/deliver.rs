@@ -3370,7 +3370,7 @@ fn press_staged(
             EnterHold::Prompt(why)
         } else if let Some(voice) = voiced {
             EnterHold::Voice(voice)
-        } else if own && !draft.matches(frame) {
+        } else if own && !draft.permits(frame, stage) {
             if stage == Stage::Entered && draft.submitted(frame) {
                 EnterHold::Lost(SubmitState::Submitted)
             } else {

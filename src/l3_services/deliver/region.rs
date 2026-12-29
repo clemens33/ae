@@ -702,10 +702,19 @@ pub(super) fn box_rows(region: &str, model: InputModel) -> Option<(usize, Vec<St
     Some((column, rows))
 }
 
-/// The visible draft and whether a scroll rule clips it. A clipped Claude
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Extent {
+    Full,
+    Clipped,
+    /// The upper rule is missing. Require the complete paste verbatim
+    /// apart from blanks and invisible cells.
+    LowerRuleOnly,
+}
+
+/// The visible draft and what bounds it. A clipped Claude
 /// box can witness part of a turn during this paste only. It cannot support
 /// the whole-box proof used by recovery.
-pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String>, bool)> {
+pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String>, Extent)> {
     let segments = parse(frame);
     let found = gather(&segments, model)?;
     if found.queued
@@ -724,13 +733,25 @@ pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String
     } else {
         None
     };
+    let lower_only = model == InputModel::BorderDelimited && !found.fenced && !found.clipped;
     let (start, ornament) = first.or_else(|| {
         let prompt = match model {
             InputModel::StyleDelimited => prompt(&segments, true, &["›"]),
             InputModel::BorderDelimited => prompt(&segments, false, &["❯", ">", "▌"]),
             InputModel::Unmodelled => None,
         }?;
-        Some((segments.get(prompt.index)?.line, Some(prompt.ornament)))
+        // The transcript above a question can echo the entire turn.
+        // Without an upper rule require a live prompt at the margin.
+        let run = segments.get(prompt.index)?;
+        if lower_only
+            && (!run.bold
+                || run.dim
+                || !at_margin(&segments, prompt.index)
+                || selection_below(&segments, found.end))
+        {
+            return None;
+        }
+        Some((run.line, Some(prompt.ornament)))
     })?;
     let mut rows = Vec::new();
     let mut clipped = found.clipped;
@@ -759,7 +780,14 @@ pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String
         };
         rows.push(text.trim_end_matches(' ').to_owned());
     }
-    Some((rows, clipped))
+    let extent = if clipped {
+        Extent::Clipped
+    } else if lower_only {
+        Extent::LowerRuleOnly
+    } else {
+        Extent::Full
+    };
+    Some((rows, extent))
 }
 
 /// The row, counting from 0, of the LIVE prompt [`box_rows`] reads: for a
