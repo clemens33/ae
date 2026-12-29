@@ -78,10 +78,10 @@ fn furnish(bench: &Bench) {
 /// Whether `text` has this path of the bench, in either spelling of its scratch folder.
 fn has_path(bench: &Bench, text: &str, path: &str) -> bool {
     let scratch = &bench.rig.scratch;
-    let real = fs::canonicalize(scratch).unwrap_or_else(|_| scratch.clone());
-    [scratch, &real]
+    let real = fs::canonicalize(scratch).unwrap_or_else(|_| scratch.to_path_buf());
+    [scratch.join(path), real.join(path)]
         .iter()
-        .any(|root| text.contains(&root.join(path).display().to_string()))
+        .any(|file| text.contains(&file.display().to_string()))
 }
 
 /// The start has `house` and `pdf` of this Claude account, and its settings let no other server in.
