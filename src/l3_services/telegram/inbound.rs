@@ -210,7 +210,7 @@ fn envelope(value: &Value) -> Option<(&Value, &Value)> {
 }
 
 // Missing or null means absent. A repeated key proves neither absence nor a value.
-fn member<'a>(object: &'a Value, key: &str) -> Option<&'a Value> {
+pub(super) fn member<'a>(object: &'a Value, key: &str) -> Option<&'a Value> {
     let Value::Obj(fields) = object else {
         return None;
     };
@@ -656,6 +656,10 @@ pub struct Inbox {
     state: PathBuf,
     quota: Option<(PathBuf, PathBuf, PathBuf)>,
     knobs: Knobs,
+    /// The actual batch size also decides when to look past a held update.
+    primary_limit: u32,
+    unread_since: Option<i64>,
+    outage_told: bool,
     failures: u32,
     attempts: Option<Attempts>,
     /// Whether the chat was told that messages before the cutoff are kept.
@@ -691,7 +695,10 @@ impl Inbox {
             state: state.into(),
             quota: None,
             board: None,
+            primary_limit: knobs.limit,
             knobs,
+            unread_since: None,
+            outage_told: false,
             failures: 0,
             attempts: None,
             stale_told: false,
@@ -730,9 +737,44 @@ impl Inbox {
             return Self::quiet();
         }
         let cycle = self.route_updates(api, policy, world, send, chat, now);
+        if let Some(since) = self.unread_since {
+            if !self.outage_told && now.saturating_sub(since) >= 600 {
+                self.outage_told = chat.say_confirmed(READ_ALARM) == Accepted::Yes;
+            }
+        } else {
+            // Restore only AFTER lookahead has seen the actual primary limit.
+            self.primary_limit = self.knobs.limit;
+            self.outage_told = false;
+        }
         // Whatever the cycle came to: a block outlives the update that met it.
         self.raise_alarms(chat, now);
         cycle
+    }
+
+    /// Frame the entire primary response before a held delivery can hide a bad tail.
+    /// A valid prefix still earns its checkpoints, but never proves recovery alone.
+    fn primary(&self, api: &Api) -> Result<(Vec<Value>, Vec<Update>), CycleFailure> {
+        let mut previous = load_offset(&self.offset_path())
+            .map_err(|why| CycleFailure::Offset(why.to_string()))?;
+        let rows = api
+            .get_updates(
+                previous.saturating_add(1),
+                self.primary_limit,
+                self.knobs.long_poll,
+            )
+            .map_err(CycleFailure::Api)?;
+        let prefix = rows
+            .iter()
+            .map_while(|row| {
+                let update = Update::parse(row)?;
+                if update.id <= previous {
+                    return None;
+                }
+                previous = update.id;
+                Some(update)
+            })
+            .collect();
+        Ok((rows, prefix))
     }
 
     /// Fetch the owed updates, route them in order and checkpoint each.
@@ -745,16 +787,26 @@ impl Inbox {
         chat: &dyn Chat,
         now: i64,
     ) -> Cycle {
-        let stored = match load_offset(&self.offset_path()) {
-            Ok(stored) => stored,
-            Err(why) => return self.failed(CycleFailure::Offset(why.to_string())),
+        let (rows, prefix) = match self.primary(api) {
+            Ok(batch) => batch,
+            Err(failure) => {
+                if let CycleFailure::Api(why) = &failure
+                    && why.kind == super::SendFailure::TooLarge
+                {
+                    self.primary_limit = 1;
+                }
+                self.unread_since.get_or_insert(now);
+                return self.failed(failure);
+            }
         };
-        // The lowest id this poll may legitimately be answered with.
-        let mut expected = stored.saturating_add(1);
-        let updates = match api.get_updates(expected, self.knobs.limit, self.knobs.long_poll) {
-            Ok(updates) => updates,
-            Err(failure) => return self.failed(CycleFailure::Api(failure)),
-        };
+        let malformed = prefix.len() != rows.len();
+        if malformed {
+            self.unread_since.get_or_insert(now);
+        } else {
+            // Even an empty response or a still-owed delivery proves we can read.
+            self.unread_since = None;
+        }
+        let updates = &rows[..prefix.len()];
 
         let mut cycle = Cycle {
             routed: 0,
@@ -763,19 +815,8 @@ impl Inbox {
             failure: None,
             retry_after: Duration::ZERO,
         };
-        let notices = media_notices(&updates, policy);
-        for (index, value) in updates.iter().enumerate() {
-            let Some(update) = Update::parse(value) else {
-                // An update whose id cannot be held cannot be checkpointed, and
-                // an update after it cannot be checkpointed either without
-                // silently stepping over this one.
-                return self.failed_after(cycle, CycleFailure::Malformed);
-            };
-            // A REPLAYED OR REORDERED ID, which is the one hostile shape that
-            // does not look malformed.
-            if update.id < expected {
-                return self.failed_after(cycle, CycleFailure::Malformed);
-            }
+        let notices = media_notices(updates, policy);
+        for (index, (value, update)) in updates.iter().zip(prefix).enumerate() {
             let handled = if self.ahead.remove(&update.id) {
                 // Answered while an earlier update was still owed.
                 Handled::Routed
@@ -803,7 +844,7 @@ impl Inbox {
                         let tries = self.attempt(update.id, "");
                         let limit = self.knobs.retry_max.max(1);
                         if tries < limit {
-                            self.look_ahead(&updates, api, policy, world, chat, (update.id, now));
+                            self.look_ahead(updates, api, policy, world, chat, (update.id, now));
                             let failure = CycleFailure::Offset(UNBOOKED.to_owned());
                             return self.failed_after(cycle, failure);
                         }
@@ -828,7 +869,7 @@ impl Inbox {
                     }
                     // INSIDE THE BOUND: hold the offset and retry on the short
                     // cadence.
-                    self.look_ahead(&updates, api, policy, world, chat, (update.id, now));
+                    self.look_ahead(updates, api, policy, world, chat, (update.id, now));
                     return self
                         .failed_after(cycle, CycleFailure::Undelivered(owing.target.clone()));
                 }
@@ -836,7 +877,7 @@ impl Inbox {
                 if chat.say_confirmed(&give_up_notice(owing, attempts)) == Accepted::No {
                     // Nobody was told, so nothing is handed back and the offset
                     // does not move.
-                    self.look_ahead(&updates, api, policy, world, chat, (update.id, now));
+                    self.look_ahead(updates, api, policy, world, chat, (update.id, now));
                     return self
                         .failed_after(cycle, CycleFailure::Undelivered(owing.target.clone()));
                 }
@@ -848,8 +889,10 @@ impl Inbox {
             if let Err(why) = store_offset(&self.offset_path(), update.id) {
                 return self.failed_after(cycle, CycleFailure::Offset(why.to_string()));
             }
-            expected = update.id.saturating_add(1);
             chat.checkpoint(update.id, handled.record(&mut cycle, gave_up));
+        }
+        if malformed {
+            return self.failed_after(cycle, CycleFailure::Malformed);
         }
         self.failures = 0;
         cycle.retry_after = Duration::ZERO;
@@ -1086,7 +1129,7 @@ impl Inbox {
     ) {
         self.answer_orders(fetched, policy, world, chat, (owed, now));
         // A full batch may have more behind it.
-        let full = u32::try_from(fetched.len()).is_ok_and(|count| count >= self.knobs.limit);
+        let full = u32::try_from(fetched.len()).is_ok_and(|count| count >= self.primary_limit);
         if full && let Ok(more) = api.get_updates(owed, LOOK_AHEAD_LIMIT, Duration::ZERO) {
             self.answer_orders(&more, policy, world, chat, (owed, now));
         }
@@ -1308,6 +1351,9 @@ fn media_line(kind: &str, caption: bool) -> String {
     let name = kind.replace('_', " ");
     format!("Your message ({name}) {what} not passed on. Please send it as text.")
 }
+
+const READ_ALARM: &str = "The bridge has been unable to read phone updates for ten minutes. \
+    Check the bridge pane for errors and check that only one bridge uses this bot.";
 
 const EDIT_NOTICE: &str =
     "An edit never reaches a session or runs a command. Please send a new message.";

@@ -975,7 +975,11 @@ impl Api {
         if !(200..300).contains(&status) {
             return Err(SendFailure::Status(StatusClass::of(status), status));
         }
-        match envelope(&bytes)?.get("result") {
+        let body = envelope(&bytes)?;
+        if inbound::member(&body, "ok") != Some(&Value::Bool(true)) {
+            return Err(SendFailure::Malformed);
+        }
+        match inbound::member(&body, "result") {
             Some(Value::Arr(updates)) => Ok(updates.clone()),
             // A 200 with `ok:true` and no array to go with it is not a quiet
             // empty poll — it is a response this reader does not understand,

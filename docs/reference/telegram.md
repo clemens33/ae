@@ -144,7 +144,8 @@ The suggestion only changes the reply.
 
 For a bad destination, reply, selection or command, the bridge waits for Telegram to accept the refusal.
 By default, after six failed attempts the bridge also asks you to send a new message or use `/help`.
-It retries both until Telegram accepts one. A blocked update delays later messages. A valid restart order can still run ahead.
+It retries both until Telegram accepts one. A blocked update delays later messages.
+A valid restart order can still run ahead, but a malformed update number can cut the search short.
 The default seat keeps its original handback. Help, list, selection status and acknowledgments remain best effort.
 If a send response is lost or the bridge stops before saving the offset, the bridge decides again on replay.
 You can see both a refusal and a delivered ask if the session starts between polls.
@@ -316,6 +317,19 @@ Likely causes: wrong `chat_id`, bot was blocked from the user side, network outa
 
 **Daemon won't stay up**
 `ae telegram status` shows it not running. A startup refusal prints a single `ae: telegram: …` line to the `ae-telegram` pane before the daemon exits (missing/unreadable token file, wrong token permissions, no usable ae core, an uncreatable state dir). Autostart refusals are also persisted as a fixed redacted category and timestamp in `~/.ae/telegram/autostart-refusal`; `ae telegram status` and `ae doctor` show that last refusal even while the bridge is down. Note the pane is **not** a persistent log — it dies with the tmux session, so use the status/doctor row for the durable refusal record.
+
+**The bridge can send reports but cannot read messages**
+
+The first failed primary poll starts a timer. If another read fails at least 600 seconds later, the bridge warns the private chat.
+It retries on each failed poll until Telegram accepts one warning. A readable poll, even an empty one or one waiting for delivery, ends the episode.
+A broken offset file or missing, repeated or out-of-order update number counts as a read failure. The bridge saves each good update before the fault.
+The wall clock can jump. A bridge restart clears the timer. Lost connectivity can delay or prevent the warning itself.
+
+Look in the `ae-telegram` pane for `getUpdates` errors. Check connectivity, bot access, competing bridges and the saved offset.
+The retry delay doubles from one second to one minute. After a response exceeds 64 KiB the bridge asks for one update at the same offset.
+It returns to ten per poll after a complete read. Restart lookahead has its own limit and cannot clear the alarm.
+A split album can get a reminder in each batch. One update over the cap can block the queue indefinitely.
+The bridge never guesses an offset. Check the original chat for unanswered questions after service returns.
 
 **Two ae machines run the same bot**
 They'll fight over `getUpdates` (Telegram 409) and duplicate outbound messages. Use one bot per machine, or stop the daemon on the inactive host.
