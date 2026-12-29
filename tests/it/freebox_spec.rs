@@ -273,10 +273,10 @@ impl Boxed {
     }
 
     /// Write each new text over the old one that the journal holds once.
-    fn journal_reads(&self, changes: &[(&str, &str)]) {
+    fn journal_reads(&self, edits: &[(&str, &str)]) {
         let journal = self.rig.tool.dir.join("events.jsonl");
         let json = |text: &str| Value::str(text).render();
-        let changed = changes.iter().fold(read(&journal), |rows, (old, new)| {
+        let changed = edits.iter().fold(read(&journal), |rows, (old, new)| {
             edit_once(&rows, &json(old), &json(new))
         });
         fs::write(&journal, changed).expect("SETUP: the receipt of another release");
