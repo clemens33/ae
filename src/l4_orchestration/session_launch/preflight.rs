@@ -412,6 +412,7 @@ pub(super) fn check_colead_drop(
     plan: &Plan,
     dir: &Path,
     preflight_meta_present: bool,
+    running_preflight: bool,
     (caller, direct): (&super::Caller<'_>, bool),
     (out, err): (&mut impl Write, &mut impl Write),
 ) -> crate::error::Result<ControlFlow<u8, Option<crate::spawn::colead_drop::Armed>>> {
@@ -433,6 +434,13 @@ pub(super) fn check_colead_drop(
         _ => false,
     };
     let session = plan.name.as_deref().unwrap_or_default();
+    // Avoid asking about a drop that the working copy rules already forbid.
+    if preflight_meta_present
+        && !running_preflight
+        && let ControlFlow::Break(code) = check_copy_request(dir, session, plan.mode, err)?
+    {
+        return Ok(ControlFlow::Break(code));
+    }
     let request = Request {
         dir,
         session,
@@ -1137,6 +1145,26 @@ fn standing_copy(session: &str, resumed: bool) -> String {
     }
 }
 
+/// A local session's working directory belongs to the user. A managed
+/// resume would publish that directory as a copy that ae owns.
+pub(super) fn check_copy_request(
+    dir: &Path,
+    session: &str,
+    requested: Option<Mode>,
+    err: &mut impl Write,
+) -> crate::error::Result<ControlFlow<u8>> {
+    if matches!(requested, Some(Mode::Git | Mode::Full))
+        && meta_value(dir, "mode").as_deref() == Some(Mode::Local.as_str())
+    {
+        writeln!(
+            err,
+            "Error: session '{session}' is local. Resume with --local or choose a new session name."
+        )?;
+        return Ok(ControlFlow::Break(EXIT_FAILED));
+    }
+    Ok(ControlFlow::Continue(()))
+}
+
 /// Find the working copy a resume recorded, or make the one a fresh launch
 /// asked for. Local mode works in `cwd` and never copies; a managed copy is
 /// created under `work_root` only when nothing stands there, and a failed one
@@ -1206,6 +1234,9 @@ pub(super) fn prepare_working_copy(
             work_dir = cwd.to_path_buf();
         }
     } else if let Some(dir) = resumed {
+        if let ControlFlow::Break(code) = check_copy_request(dir, session, Some(mode), err)? {
+            return Ok(ControlFlow::Break(code));
+        }
         let stored_work = meta_value(dir, "work_dir").filter(|value| !value.is_empty());
         if let Some(stored) = stored_work.as_deref() {
             if !dir_exists(Path::new(stored)) {

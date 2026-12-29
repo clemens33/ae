@@ -1050,6 +1050,7 @@ fn launch(
         plan,
         &dir,
         preflight_meta_present,
+        running_preflight,
         (&caller, direct),
         (&mut *out, &mut *err)
     ));
@@ -1158,6 +1159,11 @@ fn launch(
             )?;
             return Ok(EXIT_FAILED);
         };
+        // The record may have changed while the human answered. Check under
+        // the lock before the drop can retire a seat or rewrite the roster.
+        step!(preflight::check_copy_request(
+            &dir, &session, plan.mode, err
+        ));
         let request = colead_drop::Request {
             dir: &dir,
             session: &session,
