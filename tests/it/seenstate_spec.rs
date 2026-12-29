@@ -27,9 +27,11 @@ use ae::brief::{self, Need};
 use ae::console::deskview;
 use ae::desklive::{self, Elapsed, Input};
 use ae::digest::{SessionEntry, Status};
+use ae::events::Event;
 use ae::overview;
 use ae::session::{AgentRuntime, DEFAULT_UNANSWERED_SECS, SessionRuntime, entry_for};
 use ae::time::Timestamp;
+use ae::watchdog::{self as dog, QuietKind, WaitProgress, WaitState};
 
 use super::cli::OwnedScratch;
 
@@ -454,4 +456,70 @@ fn a_declared_block_keeps_its_declared_detail() {
     );
     let view = overview::render(std::slice::from_ref(&card), "orchestrator");
     assert!(view.contains("waiting on the vendor"), "{view}");
+}
+
+/// H29: retirement ends a seat's declaration for any successor; a relaunch does not.
+#[test]
+fn a_reused_name_and_slot_inherits_no_blocked_declaration() {
+    // Row shapes: `state::event_body_of` and the `retire`, `spawn` and `relaunch` writers.
+    let says = |ago, who, value: &str, launch: &str| {
+        let fields = format!(r#","ref":"{value}","actor_launch_id":"{launch}""#);
+        event(ago, who, "state", &fields)
+    };
+    let row = |ago, action, name: &str, slot: &str| {
+        let fields = format!(r#","target":"{name}","target_slot":"{slot}""#);
+        event(ago, "lead", action, &fields)
+    };
+    let old = says(900, "older", "blocked", "old");
+    let same = says(900, "older", "blocked", "new");
+    let born = event(700, "lead", "spawn", r#","target":"older""#);
+    let gone = row(800, "retire", "older", "spawned.0");
+    let pre = row(1_000, "retire", "older", "spawned.0");
+    let kept = row(800, "relaunch", "older", "spawned.0");
+    let other = row(800, "retire", "other", "spawned.1");
+    let anew = says(400, "older", "blocked", "new");
+    let asks = says(900, "lead", "waiting-user", "new");
+    let held = Some((QuietKind::Blocked, "blocked", Reason::Blocked));
+    let user = Some((QuietKind::WaitingUser, "waiting-user", Reason::WaitingUser));
+    let roster = [("main", "lead"), ("spawned.0", "older")];
+    let cases = [
+        ("replaced", vec![&pre, &old, &gone, &born], None, None),
+        ("relaunched", vec![&same, &kept], held, Some(900)),
+        ("pre-launch", vec![&old], held, Some(900)),
+        ("other gone", vec![&old, &other], held, Some(900)),
+        (
+            "said anew",
+            vec![&old, &gone, &born, &anew],
+            held,
+            Some(400),
+        ),
+        ("retirer", vec![&asks, &gone], user, None),
+    ];
+    for (why, journal, want, age) in cases {
+        let journal: Vec<String> = journal.into_iter().cloned().collect();
+        let dir = plant(&format!("h29-{}", &why[..3]), &roster, &journal);
+        let ids = meta(&roster) + "launch_id.main=new\nlaunch_id.spawned.0=new\n";
+        fs::write(dir.join("meta"), ids).expect("the launch ids");
+        let events = journal
+            .iter()
+            .map(|line| Event::parse_line(line).expect("a row"));
+        let events: Vec<Event> = events.collect();
+        let at = usize::from(want != user);
+        let (slot, name) = roster[at];
+        let found = dog::latest_relevant_event(&events, SESSION, slot, name);
+        let quiet = found.and_then(|found| dog::quiet_reason(&found));
+        assert_eq!(quiet, want.map(|want| want.0), "{why}: daemon quiet");
+        let (now, state) = (Timestamp::from_epoch(NOW), WaitState::Blocked);
+        let launch = Some("new");
+        let told = dog::wait_progress(&events, SESSION, slot, name, launch, now, 300, 2, state);
+        let due = match told {
+            WaitProgress::None => None,
+            WaitProgress::ChallengeDue { wait_age_secs, .. } => Some(wait_age_secs),
+            _ => Some(0),
+        };
+        assert_eq!(due, age, "{why}: daemon challenge");
+        let seat = entry(&dir, &running()).agents.swap_remove(at);
+        let shown = seat.state.as_deref().zip(seat.reason);
+        assert_eq!(shown, want.map(|want| (want.1, want.2)), "{why}: ae list");
+    }
 }
