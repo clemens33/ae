@@ -5,6 +5,7 @@
 //! Default homes and homes holding only credentials are never offered.
 //! Nothing is added without a yes. `y`, `yes`, `n` and `no` count in any letter case.
 //! Each added account comes with a start that works: `ae <name> --lead <profile>@<client>`.
+//! It keeps the profile of the chosen lead when that lead runs on the same harness.
 
 #![allow(
     clippy::expect_used,
@@ -278,6 +279,8 @@ fn each_added_account_comes_with_a_lead_start_that_works() {
 
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
     let config = ae::config::parse_identity(&text).expect("the written config parses");
+    assert_eq!(config.roster_profile("lead"), Some("opus56x"), "{text}");
+    assert_eq!(offered[0].0, "opus56x", "{seen}");
     let home = rig.scratch.join("home");
     for (profile, client) in &offered {
         // A launch resolves the pair like this and refuses two different harnesses.
@@ -292,6 +295,34 @@ fn each_added_account_comes_with_a_lead_start_that_works() {
         // `-a never` marks the seat of an orchestrator.
         assert!(!command.contains("-a never"), "{command}");
     }
+}
+
+#[test]
+fn a_forced_replacement_starts_the_lead_picked_at_the_terminal() {
+    let rig = Rig::new("homes-force", &["claude"]);
+    home_with(&rig, ".claude-a", "history.jsonl");
+    let dir = rig.config.parent().expect("config directory");
+    std::fs::create_dir_all(dir).expect("config directory");
+    std::fs::write(&rig.config, b"# mine\n").expect("existing config");
+    start_init(
+        &rig,
+        &["--force", "--solo", "--no-orchestrator", "--palette", "a"],
+    );
+    for (prompt, reply) in [
+        ("Lead harness", ""),
+        ("Lead model", ""),
+        ("Lead effort", "xhigh"),
+        ("claude-a", "y"),
+    ] {
+        answer(&rig, prompt, reply);
+    }
+
+    let seen = ended(&rig);
+    assert!(seen.contains("Replaced config at"), "{seen}");
+    let text = std::fs::read_to_string(&rig.config).expect("replaced config");
+    let config = ae::config::parse_identity(&text).expect("the written config parses");
+    let lead = config.roster_profile("lead").expect("a lead").to_owned();
+    assert_eq!(starts(&seen), [(lead, "claude-a".to_owned())], "{seen}");
 }
 
 #[test]
