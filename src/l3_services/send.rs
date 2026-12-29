@@ -1397,6 +1397,7 @@ mod tests {
         for action in [
             crate::watchdog::SWEEP_NUDGE_ACTION,
             crate::watchdog::DESK_TICK_ACTION,
+            "slim-notice",
         ] {
             for (failure, expected) in [
                 (
