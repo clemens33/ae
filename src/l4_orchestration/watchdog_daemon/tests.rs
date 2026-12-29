@@ -2098,6 +2098,80 @@ fn a_real_entry_asks_again_whatever_the_journal_holds() {
     assert_eq!(pass(&mut carry, "88", 9_903, None), ["lead"]);
 }
 
+/// A send helper that refuses before its paste while `busy` stands, writing no row of its own, and
+/// otherwise journals the delivery under the keys it was handed.
+fn owing_helper(dir: &Path) -> SendHelper {
+    use std::os::unix::fs::PermissionsExt;
+    let send = dir.join(super::HELPER_NAME);
+    let script = format!(
+        "#!/bin/sh\nd=\"$(dirname \"$0\")\"\n[ -f \"$d/busy\" ] && {{ echo '{}'; exit 1; }}\n\
+         printf '{{\"ts\":\"2026-09-23T00:00:00Z\",\"actor\":\"watchdog\",\"action\":\"%s\",\"target\":\"%s\",\"ref\":\"%s\"}}\\n' \
+         \"$_AE_EVENT_ACTION\" \"$1\" \"$_AE_EVENT_REF\" >> \"$d/events.jsonl\"\n",
+        crate::send::RETRYABLE_MARKER
+    );
+    std::fs::write(&send, script).expect("the fake helper");
+    std::fs::set_permissions(&send, std::fs::Permissions::from_mode(0o755)).expect("exec");
+    SendHelper::for_session(dir)
+}
+
+#[test]
+fn a_refusal_after_a_delivery_is_owed_again_across_a_restart() {
+    // A declared reset clears the band and its withdrawal enters it again, under the reference of
+    // the ask already delivered. The older refusal does not stand for the new one.
+    let scratch = Scratch::new("quota-owed-again");
+    let helper = owing_helper(&scratch.0);
+    let server = ServerId::Ambient;
+    let cycle = identity_cycle(&scratch, &helper, &server, "L1");
+    let roster = [claude_seat("main", "lead", CONVERSATION_A)];
+    let candidates = candidates_running(&roster, &[None]);
+    let busy = scratch.0.join("busy");
+    let rows = || {
+        let journal = read_events(&scratch.0);
+        [
+            crate::tracked::ABANDONED_ACTION,
+            crate::quota::action::CHECKPOINT,
+        ]
+        .map(|action| journal.iter().filter(|row| row.action == action).count())
+    };
+    // One daemon cycle in its order: restore, reconcile, deliver. Returns the asks it tried.
+    let pass = |carry: &mut QuotaCarry, declared: Option<u8>| {
+        let window = fable_window(&roster[0], "85", 9_900, declared);
+        let journal = read_events(&scratch.0);
+        let receipts = delivered_receipts(&journal);
+        carry.tried.clear();
+        carry.restore_owed(&window, &[], &candidates, &journal);
+        let actions = carry.reconcile_pass(&window, &[], &candidates, &receipts, &scratch.0);
+        let asks = checkpoint_asks(&actions);
+        let tried: Vec<String> = asks.iter().map(|ask| ask.receipt()).collect();
+        cycle
+            .apply_quota_actions(carry, actions, 10_000, &mut Vec::new())
+            .expect("applied");
+        tried
+    };
+    let mut carry = QuotaCarry::default();
+    std::fs::write(&busy, "").expect("a busy box");
+    let first = pass(&mut carry, None);
+    assert_eq!(first.len(), 1, "SETUP: first sight inside the band asks");
+    assert_eq!(pass(&mut carry, None), first, "SETUP: a retry");
+    assert_eq!(rows(), [1, 0], "an unbroken refusal is one row");
+    std::fs::remove_file(&busy).expect("a free box");
+    assert_eq!(pass(&mut carry, None), first);
+    assert_eq!(rows(), [1, 1], "SETUP: it lands");
+    assert!(pass(&mut carry, Some(1)).is_empty(), "SETUP: declared");
+    std::fs::write(&busy, "").expect("a busy box again");
+    assert_eq!(pass(&mut carry, None), first, "SETUP: one reference");
+    assert_eq!(pass(&mut carry, None), first);
+    assert_eq!(rows(), [2, 1], "the new refusal is owed, on one row");
+    // The watchdog restarts while the window is still low.
+    let mut restarted = QuotaCarry::default();
+    assert_eq!(pass(&mut restarted, None), first, "the ask survives");
+    std::fs::remove_file(&busy).expect("a free box");
+    assert_eq!(pass(&mut restarted, None), first);
+    assert!(pass(&mut restarted, None).is_empty(), "it lands once");
+    assert!(pass(&mut QuotaCarry::default(), None).is_empty());
+    assert_eq!(rows(), [2, 2]);
+}
+
 #[test]
 // D8, D10, D9. A proven refusal retains the booking.
 fn a_seat_that_left_is_asked_on_return_and_a_still_owed_ask_outlives_the_reading() {
