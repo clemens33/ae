@@ -45,6 +45,12 @@
 //! lands, a record of the seat itself and a new start of its tool end them too. An end counts for its own
 //! seat alone. Without a standing alert no such row changes a count.
 //!
+//! The slice alertreset2 closes the states in which ae neither tries nor calls for the owner. The count of
+//! refused reminders follows the same rule, also when the alert ends while no watchdog runs. A session
+//! that starts again leaves its alerts and refused tries behind, whether or not ae had booked an alert. A
+//! new watchdog alone is no such start. After such an end or start ae tries first, and three new refusals
+//! make one call.
+//!
 //! RED and GREEN are read from the code of `eaa9d01a2` and were not run, because the brief allows no
 //! build. GREEN there, as guards on the change, are the tests whose doc comment starts with "Guard".
 //! All others are RED, and each says why.
@@ -553,6 +559,11 @@ impl Watch {
     /// It is gone, and the session is as it was.
     fn stop(self) {
         drop(self);
+    }
+
+    /// It ends without a clean stop, so what it wrote on the panes stays there for the next one.
+    fn crashes(mut self) {
+        drop(self.child.take());
     }
 }
 
@@ -1075,11 +1086,20 @@ mod quota {
         /// From now on `send` is a script. It writes each call down, and while the file `busy` stands
         /// it answers a call with one of the `actions` for the lead with `answer`.
         pub(super) fn scripts_send(&self, actions: &[&str], answer: &str) {
+            self.scripts_send_to(&[LEAD], actions, answer);
+        }
+
+        /// The same for each of the `seats`.
+        pub(super) fn scripts_send_to(&self, seats: &[&str], actions: &[&str], answer: &str) {
             let dir = self.rig.dir(SESSION);
             let send = dir.join("send");
             // A write would follow the link into the shared core.
             fs::remove_file(&send).expect("SETUP: the link of the helper");
-            let calls = actions.iter().map(|action| format!("'{action} {LEAD}'"));
+            let calls = seats.iter().flat_map(|seat| {
+                actions
+                    .iter()
+                    .map(move |action| format!("'{action} {seat}'"))
+            });
             let calls = calls.collect::<Vec<_>>().join("|");
             let script = format!(
                 "#!/bin/sh\ndir=\"$(dirname \"$0\")\"\ncall=\"${{_AE_EVENT_ACTION:-none}} $1\"\n\
@@ -1097,8 +1117,13 @@ mod quota {
 
         /// How often the watchdog tried to send `action` to the lead.
         fn tries(&self, action: &str) -> usize {
+            self.tries_to(LEAD, action)
+        }
+
+        /// The same for any `seat`.
+        pub(super) fn tries_to(&self, seat: &str, action: &str) -> usize {
             let tries = fs::read_to_string(self.rig.dir(SESSION).join("tries")).unwrap_or_default();
-            let call = format!("{action} {LEAD}");
+            let call = format!("{action} {seat}");
             tries.lines().filter(|row| *row == call).count()
         }
 
@@ -1635,10 +1660,13 @@ mod unreachable {
             assert_eq!(self.rows(BOOKED), 3, "SETUP: {}", self.journal());
         }
 
-        /// The watchdog `name` brings each message of [`OWED`] to its seat, and it books no new alert.
+        /// The watchdog `name` brings each message of [`OWED`] to its seat, and it calls for the owner about
+        /// none of [`SEATS`].
         #[track_caller]
         fn gets_each_question(&self, name: &str) {
             let reached = || OWED.map(|(seat, words)| !self.pasted(seat, words).is_empty());
+            let calls = || SEATS.map(|(seat, ..)| self.calls(seat));
+            let before = calls();
             let mut watch = Watch::start(self, name);
             for _ in 0..12 {
                 if reached() != [true; 4] {
@@ -1646,10 +1674,93 @@ mod unreachable {
                     std::thread::sleep(POLL * 8);
                 }
             }
-            assert_eq!(reached(), [true; 4], "{}", self.journal());
             watch.cycles(2);
-            let alerts = self.rows(BOOKED);
-            assert_eq!(alerts, 3, "no try was refused: {}", self.journal());
+            let after = (reached(), calls());
+            assert_eq!(after, ([true; 4], before), "{}", self.journal());
+        }
+
+        /// How often ae called for the owner because no message reaches `seat`.
+        fn calls(&self, seat: &str) -> usize {
+            let rows = self.events().into_iter();
+            rows.filter(|row| row.action == "alert" && row.target.as_deref() == Some(seat))
+                .filter_map(|row| row.summary)
+                .filter(|said| said.contains(BOOKED))
+                .count()
+        }
+
+        /// For each of [`SEATS`]: how many messages of ae were refused, and how often it called for the owner.
+        /// The real `send` writes a row for each refusal, and a script writes each call down.
+        fn in_vain(&self) -> [(usize, usize); 3] {
+            let events = self.events();
+            SEATS.map(|(seat, ..)| {
+                let refused = events
+                    .iter()
+                    .filter(|row| row.action == "delivery-abandoned")
+                    .filter(|row| row.target.as_deref() == Some(seat))
+                    .count();
+                (refused + self.tries_to(seat, "nudge"), self.calls(seat))
+            })
+        }
+
+        /// The watchdog runs until [`World::in_vain`] says `wanted`.
+        #[track_caller]
+        fn runs_until(&self, watch: &mut Watch, wanted: [(usize, usize); 3]) {
+            for _ in 0..20 {
+                if self.in_vain() != wanted {
+                    watch.cycles(1);
+                    std::thread::sleep(POLL * 8);
+                }
+            }
+            assert_eq!(self.in_vain(), wanted, "{}", self.journal());
+        }
+
+        /// The same, and then nothing more happens.
+        #[track_caller]
+        fn comes_to(&self, watch: &mut Watch, wanted: [(usize, usize); 3]) {
+            self.runs_until(watch, wanted);
+            watch.cycles(3);
+            assert_eq!(self.in_vain(), wanted, "no more: {}", self.journal());
+        }
+
+        /// ae reminds a seat that is idle for a second, and `send` is a script that refuses each reminder at
+        /// once. ae knows the start of the worker alone.
+        fn refuses_reminders(&self) {
+            self.records("idle_nudge_secs", "1");
+            self.starts_as_the_tool(KID);
+            self.scripts_send_to(&SEATS.map(|(seat, ..)| seat), &["nudge"], REFUSES);
+        }
+
+        /// A peer reaches the lead, and the colead writes a memo.
+        fn hears_of_the_leads(&self) {
+            for sign in [
+                row(now(), "scout", "send", LEAD, "", "the build is green"),
+                own(now(), COLEAD, "memo", "plan", ""),
+            ] {
+                self.rig.append(SESSION, &sign);
+            }
+        }
+
+        /// How many refused reminders the pane of each of [`SEATS`] names for the next watchdog.
+        fn hands_on(&self) -> [Option<u32>; 3] {
+            SEATS.map(|(seat, ..)| {
+                let pane = self.pane(seat);
+                let ask = ["display-message", "-p", "-t", pane, "#{@ae_observed}"];
+                let carry = ae::harness_state::decode_idle(self.rig.tmux(&ask).trim());
+                carry.map(|carry| carry.undelivered)
+            })
+        }
+
+        /// The session stopped and starts again, so the meta names a new start. Each client is a new process,
+        /// and ae knows the start of the worker alone. The launches keep their names. ae also writes a row
+        /// about the conversation of a start, but only if it can, so this world has none.
+        fn restarts(&self) {
+            self.records("started", &now().to_string());
+            for seat in [LEAD, COLEAD] {
+                self.rig
+                    .tmux(&["respawn-pane", "-k", "-t", self.pane(seat)]);
+                self.widens(seat);
+            }
+            self.starts_as_the_tool(KID);
         }
 
         /// How often the watchdog failed to reach `seat`, called for the owner or took that back.
@@ -2008,6 +2119,190 @@ mod unreachable {
         world.gets_each_question("ends-start-b");
         let ended = world.rows("new tool start");
         assert_eq!(ended, 3, "control: {}", world.journal());
+    }
+
+    /// ae asked the worker in vain, and then its tool died. A watchdog booked the death. The tool runs again
+    /// before the next watchdog looks. All boxes are empty.
+    ///
+    /// RED on `1ce3ae086`: in the cycle that finds the tool back, the death still hides the older alert
+    /// (`watchdog_daemon.rs:3435`). So ae books that alert again without a try (`accounting.rs:1842`).
+    ///
+    /// Kills: that second call for the owner about a seat whose box is empty.
+    #[test]
+    fn a_tool_that_died_unreachable_is_asked_before_a_new_alert() {
+        const DIED: &str = "agent process dead";
+        let world = World::new("ends-dead");
+        world.is_asked_in_vain();
+        let shell = ["respawn-pane", "-k", "-t", world.pane(KID), "exec /bin/sh"];
+        world.rig.tmux(&shell);
+        let mut watch = Watch::start(&world, "ends-dead-a");
+        for _ in 0..8 {
+            if world.rows(DIED) == 0 {
+                watch.cycles(1);
+                std::thread::sleep(POLL * 8);
+            }
+        }
+        assert_ne!(world.rows(DIED), 0, "SETUP: {}", world.journal());
+        watch.stop();
+        world.starts_as_the_tool(KID);
+        world.gets_each_question("ends-dead-b");
+    }
+
+    /// ae cannot remind any seat, so it calls for the owner about each. Then a peer reaches the lead, the
+    /// colead writes a memo, and the tool of the worker starts again. No box takes a reminder yet.
+    ///
+    /// RED on `1ce3ae086`: each alert ends, but the count of refused reminders stays at three. Then
+    /// `accounting.rs:782` neither reminds the seat nor calls for the owner.
+    ///
+    /// Kills: that silence after each end of an alert, a call without three new tries, and tries that go on
+    /// after the call.
+    #[test]
+    fn a_seat_whose_alert_ended_is_reminded_before_a_new_alert() {
+        let world = World::new("ends-remind");
+        world.refuses_reminders();
+        let mut watch = Watch::start(&world, "ends-remind");
+        world.comes_to(&mut watch, [(3, 1); 3]);
+        world.hears_of_the_leads();
+        world.starts_as_the_tool(KID);
+        world.comes_to(&mut watch, [(6, 2); 3]);
+        let ended = world.rows("new tool start");
+        assert_eq!(ended, 1, "control: {}", world.journal());
+    }
+
+    /// The same, but a crash ends the watchdog after its three calls, and each alert ends before the next
+    /// watchdog starts.
+    ///
+    /// RED on `1ce3ae086`: the next watchdog reads the count of three from the pane (`accounting.rs:1670`),
+    /// and `accounting.rs:782` is silent again.
+    ///
+    /// Kills: a count that falls only in a watchdog that saw the alert stand.
+    #[test]
+    fn a_new_watchdog_reminds_a_seat_whose_alert_ended_before_it() {
+        let world = World::new("ends-carry");
+        world.refuses_reminders();
+        let mut watch = Watch::start(&world, "ends-carry-a");
+        world.comes_to(&mut watch, [(3, 1); 3]);
+        watch.crashes();
+        assert_eq!(world.hands_on(), [Some(3); 3], "SETUP: the count stays");
+        world.hears_of_the_leads();
+        world.starts_as_the_tool(KID);
+        let mut watch = Watch::start(&world, "ends-carry-b");
+        world.comes_to(&mut watch, [(6, 2); 3]);
+    }
+
+    /// Two reminders to each seat were refused, so no alert stands. A crash ends the watchdog, a peer reaches
+    /// the lead, and the colead writes a memo. Then the next watchdog goes on.
+    ///
+    /// Guard. Without an alert nothing ends, and a new watchdog is no new session.
+    ///
+    /// Kills: a count below its limit that starts again with each such row or with each watchdog. ae would
+    /// then never call for the owner.
+    #[test]
+    fn a_count_of_reminders_below_its_limit_goes_on() {
+        let world = World::new("ends-below");
+        world.refuses_reminders();
+        let mut watch = Watch::start(&world, "ends-below-a");
+        world.runs_until(&mut watch, [(2, 0); 3]);
+        watch.crashes();
+        assert_eq!(world.hands_on(), [Some(2); 3], "SETUP: the count stays");
+        world.hears_of_the_leads();
+        let mut watch = Watch::start(&world, "ends-below-b");
+        world.comes_to(&mut watch, [(3, 1); 3]);
+    }
+
+    /// ae asked each seat in vain, and the session stopped in three states. The lead has its alert. The colead
+    /// refused a fourth question after its alert. ae had not yet booked the alert of the worker. Then the
+    /// session starts again, and all boxes are empty.
+    ///
+    /// RED on `1ce3ae086`: ae calls for the owner about the lead and about the worker without a try
+    /// (`accounting.rs:1842`). The colead gets neither its question nor a call (`accounting.rs:1845`).
+    ///
+    /// Kills: both, and a new start that frees only a seat with a booked alert.
+    #[test]
+    fn a_session_that_starts_again_asks_each_seat_before_a_new_alert() {
+        let world = World::new("again-asked");
+        world.is_asked_in_vain();
+        let is_known = |row: &&str| !(row.contains(BOOKED) && row.contains(r#""target":"kid""#));
+        let journal = world.journal();
+        let known: String = journal.split_inclusive('\n').filter(is_known).collect();
+        let file = world.rig.dir(SESSION).join("events.jsonl");
+        fs::write(file, known).expect("SETUP: no alert about the worker yet");
+        let (at, launch) = (now() - 82_000, place(COLEAD).1);
+        let said = format!("refused: {OCCUPIED}; confirmation 1/2");
+        let fourth = row(at, "watchdog", "delivery-abandoned", COLEAD, launch, &said);
+        world.rig.append(SESSION, &fourth);
+        assert_eq!(refusals(&world.events()), [3, 4, 3, 3], "SETUP: the tries");
+        assert_eq!(world.in_vain().map(|(_, calls)| calls), [1, 1, 0], "SETUP");
+        world.restarts();
+        world.gets_each_question("again-asked");
+    }
+
+    /// The same with an alert for each seat, and a person left a draft in each box after the new start. After
+    /// two refusals each seat writes a memo.
+    ///
+    /// RED on `1ce3ae086`: ae calls for the owner about each seat at once, without a try
+    /// (`accounting.rs:1842`).
+    ///
+    /// Kills: a call before the third refusal, no call after it, more than three tries for a question, a memo
+    /// that ends an alert from before the start and with it the new count, and a new watchdog that counts as
+    /// a new start.
+    #[test]
+    fn a_session_that_starts_again_tries_each_question_three_times() {
+        let world = World::new("again-draft");
+        world.is_asked_in_vain();
+        assert_eq!(world.in_vain(), [(3, 1), (3, 1), (6, 1)], "SETUP");
+        world.restarts();
+        for (seat, ..) in SEATS {
+            world.types(seat);
+        }
+        let mut watch = Watch::start(&world, "again-draft-a");
+        world.runs_until(&mut watch, [(5, 1), (5, 1), (8, 1)]);
+        for (seat, ..) in SEATS {
+            let memo = own(now(), seat, "memo", "plan", "");
+            world.rig.append(SESSION, &memo);
+        }
+        // ae owes the worker two messages, and one alert covers both.
+        let bound = [(6, 2), (6, 2), (12, 2)];
+        world.comes_to(&mut watch, bound);
+        watch.stop();
+        let mut watch = Watch::start(&world, "again-draft-b");
+        world.comes_to(&mut watch, bound);
+    }
+
+    /// No reminder reached any seat yesterday, and ae booked the alerts. Then the session starts again, and
+    /// all boxes are empty.
+    ///
+    /// RED on `1ce3ae086`: the old alert still holds back each reminder (`accounting.rs:1536`), because
+    /// `cycle_observe.rs:561` does not ask when the session started. ae shows no alert, so nobody hears of
+    /// these seats.
+    ///
+    /// Kills: that silence, and a call for the owner about a seat whose box is empty.
+    #[test]
+    fn a_session_that_starts_again_reminds_each_seat() {
+        let world = World::new("again-remind");
+        world.records("idle_nudge_secs", "1");
+        let refused = format!("refused: {OCCUPIED}; idle 10m");
+        for (seat, ..) in SEATS {
+            world.is_unreachable_since_a_day(seat, "delivery-abandoned", &refused);
+        }
+        assert!(world.needs_the_owner(LEAD), "SETUP: {}", world.brief());
+        world.restarts();
+        assert!(!world.needs_the_owner(LEAD), "SETUP: {}", world.brief());
+        let after = || {
+            SEATS.map(|(seat, ..)| {
+                let reminded = !world.pasted(seat, REMINDER).is_empty();
+                (seat, reminded, world.calls(seat))
+            })
+        };
+        let wanted: [(&str, bool, usize); 3] = SEATS.map(|(seat, ..)| (seat, true, 1));
+        let mut watch = Watch::start(&world, "again-remind");
+        for _ in 0..12 {
+            if after() != wanted {
+                watch.cycles(1);
+                std::thread::sleep(POLL * 8);
+            }
+        }
+        assert_eq!(after(), wanted, "{}", world.journal());
     }
 
     /// Peers did not reach the seat either, so the alert of the seat itself stands. ae counts its own
