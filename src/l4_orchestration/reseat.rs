@@ -5100,9 +5100,14 @@ fn publish_move(
     // ([`stage_guard`]), so the row that names it is never exposed without its
     // strict resume record.
     let launch_id = crate::session_launch::launch_token(moving.tool, staged.map(ToOwned::to_owned));
-    let replaced = recorded_launch(&seat.dir, &target.slot);
-    record_seat_launch(ask, seat, (&launch_id, &replaced), &moving.configured, err);
-    let moved = crate::meta::publish_seat_move_from(
+    record_seat_launch(
+        ask,
+        seat,
+        (&launch_id, proven.unwrap_or_default()),
+        &moving.configured,
+        err,
+    );
+    let moved = crate::meta::publish_proven_seat_move(
         &seat.dir,
         &target.slot,
         &target.agent,
@@ -5124,17 +5129,7 @@ fn publish_move(
         orchestrator_continuation && ask.parsed.route == Route::Requested,
         ask.parsed.no_slim,
     );
-    if let Err(why) = moved {
-        writeln!(
-            err,
-            "Error: the seat move could not be recorded ({}) — slot {} has no launch files now \
-             and still records {}. Re-run the reseat.",
-            why.cause(),
-            target.slot,
-            seat.was
-        )?;
-        return Err(Halt::End(broke));
-    }
+    require_publication(ask.parsed, target, moved, broke, err)?;
     ask.parsed.ended.borrow_mut().orchestrator_continuation = orchestrator_continuation;
     match start_seat(&seat.dir, &target.slot, moving) {
         Ok(read) => Ok(Proven {
@@ -5157,6 +5152,60 @@ fn publish_move(
             Err(Halt::End(Ended::Failed))
         }
     }
+}
+
+/// A failed publication cannot vouch for the current occupant. Withdraw the
+/// owner's conversation retry while preserving the peer's evidence of a stop.
+fn require_publication(
+    parsed: &Parsed,
+    target: &Target,
+    result: Result<bool, crate::meta::RewriteError>,
+    broke: Ended,
+    err: &mut impl Write,
+) -> Result<(), Halt> {
+    use crate::meta::RewriteError;
+    let unwritten = matches!(result, Err(RewriteError::NotWritten(_)));
+    let (reason, ending) = match result {
+        Ok(true) => return Ok(()),
+        Ok(false) => (
+            "ae could not verify the seat move and skipped the update".to_owned(),
+            Ended::Failed,
+        ),
+        Err(RewriteError::NotWritten(why)) => {
+            (format!("ae could not write the update ({why})"), broke)
+        }
+        Err(RewriteError::Unknown(why)) => (
+            format!("ae wrote the update but it may not survive a crash ({why})"),
+            Ended::Failed,
+        ),
+    };
+    let mut report = parsed.ended.borrow_mut();
+    let chosen = report.choice.is_some();
+    if chosen {
+        report.left = None;
+    }
+    drop(report);
+    let recovery = if unwritten {
+        let retry = if chosen {
+            "repeat the intended reseat with the same conversation and destination"
+        } else {
+            "repeat the intended reseat with the same destination"
+        };
+        format!(
+            "Confirm that the original seat still owns the slot and its pane is at a shell. \
+             The name alone cannot prove ownership. Only then {retry}."
+        )
+    } else {
+        "Check the seat and profile now recorded. Use `relaunch` only if you confirm the \
+         intended seat owns the slot and its pane is at a shell."
+            .to_owned()
+    };
+    writeln!(
+        err,
+        "Error: reseat of '{}' in slot {} of session '{}' stopped before start: {reason}. {recovery}",
+        target.agent, target.slot, parsed.session
+    )?;
+    Err(Halt::End(ending))
 }
 
 /// The seat a move starts, read under the command its admission resolved, for
@@ -5631,15 +5680,6 @@ fn summary(
         }
     };
     format!("{outcome} [from {} to {to}{about}]", named(from))
-}
-
-/// The launch id the seat's meta records for `slot` now; empty when none.
-fn recorded_launch(dir: &Path, slot: &str) -> String {
-    let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
-    crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes))
-        .launch_id(slot)
-        .unwrap_or_default()
-        .to_owned()
 }
 
 /// Journal the [`crate::taskrec::SEAT_LAUNCH`] fact of `launch`, which replaces

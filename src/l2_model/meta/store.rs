@@ -295,18 +295,7 @@ pub(crate) fn seat_move_launch<'a>(
         .ok_or("damaged or duplicate launch row")
 }
 
-/// Publish [`reseated`] as ONE guarded replacement: the seat must still be the
-/// one the caller proved, or nothing is written.
-///
-/// The guard is the shape `record_observed_model` uses. A reseat holds the
-/// session's lifecycle lock across its whole sequence, so this cannot race a
-/// second reseat; what it CAN race is a `retire` plus a re-`spawn` landing a
-/// different seat on the slot, and that successor must not inherit the move.
-///
-/// # Errors
-///
-/// [`RewriteError::NotWritten`] when the guard does not hold, or the lock,
-/// read, write, sync or rename failed.
+/// Test a move from the current launch. A guard miss is a successful no-op.
 #[cfg(test)]
 pub(crate) fn publish_seat_move(
     dir: &Path,
@@ -320,9 +309,8 @@ pub(crate) fn publish_seat_move(
     publish_seat_move_from(dir, slot, agent, proven, move_to, false, false)
 }
 
-/// [`publish_seat_move`] for a move whose origin is `requested`
-/// ([`reseated_from`]). One rewrite publishes the launch, its origin and
-/// any explicit return to an ordinary launch.
+/// The test callers check the resulting document and accept a skipped write.
+#[cfg(test)]
 pub(crate) fn publish_seat_move_from(
     dir: &Path,
     slot: &str,
@@ -332,15 +320,34 @@ pub(crate) fn publish_seat_move_from(
     requested: bool,
     no_slim: bool,
 ) -> Result<(), RewriteError> {
+    publish_proven_seat_move(dir, slot, agent, proven, move_to, requested, no_slim).map(|_| ())
+}
+
+/// Publish the launch, its origin and any explicit return to an ordinary
+/// launch together. Only `Ok(true)` permits the caller to start the seat.
+/// A rejected or unchanged transform skips both the effort journal and write
+/// and returns `Ok(false)`. Journal and publication errors propagate.
+///
+/// The lifecycle lock excludes another reseat. A retire and spawn can still
+/// reuse both the slot and the name, so verify both proofs under the meta lock.
+pub(crate) fn publish_proven_seat_move(
+    dir: &Path,
+    slot: &str,
+    agent: &str,
+    proven: Option<&str>,
+    move_to: &SeatMove<'_>,
+    requested: bool,
+    no_slim: bool,
+) -> Result<bool, RewriteError> {
+    let mut matched = false;
     rewrite_journaled(
         dir,
         |current| {
-            // A retire and spawn can reuse both the slot and the name while
-            // the caller holds the lifecycle lock. Check under the meta lock.
             if seat_move_launch(current.as_bytes(), slot).ok()? != proven {
                 return None;
             }
             let next = seat_move_from(current, slot, agent, move_to, requested)?;
+            matched = true;
             Some(if no_slim {
                 rewritten(&next, &format!("slim.{slot}"), None)
             } else {
@@ -356,7 +363,8 @@ pub(crate) fn publish_seat_move_from(
                 crate::effort_journal::Discarded::Reseat,
             )
         },
-    )
+    )?;
+    Ok(matched)
 }
 
 /// Journal the end of the seat's effort record before a reseat or a retire drops
