@@ -3611,6 +3611,9 @@ prompt names, then declares state, and the turn carries no owner authority.
   a quiet wake due in the same cycle goes first.
   When the row's next slot comes due first, one `scheduled-wake-skip` record names the
   condition and spends the deferred slot.
+- A resume trim keeps the `scheduled-wake-due` and `scheduled-wake-skip` records for 54 hours,
+  so the cut does not free a slot that ae can still pick. The limits are in
+  [what a resume trim keeps open](../internals/events.md#what-a-resume-trim-keeps-open).
 - After downtime only each row's newest due slot can fire; the slots it passed over get no
   record. A newly added row likewise fires its newest past slot at once.
 - When the zone cannot be read, nothing is delivered: one `scheduled-wake-zone-unknown`
