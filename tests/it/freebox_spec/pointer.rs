@@ -1,10 +1,14 @@
 //! For a long text ae pastes a pointer to the saved body. Each pointer must
 //! stand whole in the Claude box of a lead pair, because ae presses no Enter on
-//! a box that scrolls. The body carries what the pointer leaves out.
+//! a box that scrolls, and ae must prove it there. The body carries what the
+//! pointer leaves out.
 
-use super::{Boxed, HEIGHT, LAUNCH, PAIR_PANES, WIDE, edit_once, member, pair, read, recorded};
-use ae::deliver::notice::compose;
+use super::{
+    Boxed, FOOTER, HEIGHT, LAUNCH, PAIR_PANES, WIDE, edit_once, member, pair, read, recorded,
+};
+use ae::deliver::notice::{compose, prove};
 use ae::json::Value;
+use ae::tool::InputModel;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -126,6 +130,34 @@ struct Long {
     reader: &'static str,
 }
 
+impl Long {
+    /// The pointer that ae pastes for this text, and the file that it names.
+    fn pointer(&self) -> (String, PathBuf) {
+        let home = Path::new(SESSIONS).join(SENDING);
+        let stem = if self.id.is_empty() {
+            "msg-20261229T110540Z"
+        } else {
+            self.id
+        };
+        let file = home
+            .join("messages")
+            .join(format!("{stem}.{}.2ab5d8.txt", self.action));
+        let pointer = compose(
+            &self.action,
+            self.id,
+            self.sender,
+            &file,
+            123_456,
+            self.reader,
+            SENDING,
+            &home,
+        );
+        let pointer =
+            pointer.unwrap_or_else(|| panic!("a pointer for {} from {}", self.action, self.sender));
+        (pointer, file)
+    }
+}
+
 /// Every kind of pointer, from the senders that make it longest.
 fn long_texts() -> Vec<Long> {
     let mut actions = named_actions();
@@ -182,28 +214,9 @@ fn leads_to(pointer: &str, from: &Path, file: &Path) -> bool {
 
 #[test]
 fn every_pointer_stands_whole_in_the_claude_pane_of_a_lead_pair() {
-    let home = Path::new(SESSIONS).join(SENDING);
     let mut faults = Vec::new();
     for text in long_texts() {
-        let stem = if text.id.is_empty() {
-            "msg-20261229T110540Z"
-        } else {
-            text.id
-        };
-        let file = home
-            .join("messages")
-            .join(format!("{stem}.{}.2ab5d8.txt", text.action));
-        let pointer = compose(
-            &text.action,
-            text.id,
-            text.sender,
-            &file,
-            123_456,
-            text.reader,
-            SENDING,
-            &home,
-        )
-        .unwrap_or_else(|| panic!("a pointer for {} from {}", text.action, text.sender));
+        let (pointer, file) = text.pointer();
         for columns in PAIR_PANES {
             let rows = wrapped(&pointer, columns).len();
             if rows > ROOM {
@@ -221,6 +234,69 @@ fn every_pointer_stands_whole_in_the_claude_pane_of_a_lead_pair() {
         }
         if !leads_to(&pointer, &Path::new(SESSIONS).join(text.reader), &file) {
             faults.push(format!("a path to {}: {pointer}", file.display()));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// `rows` as a draft in the two kinds of boxes. Claude's stands between two rules,
+/// and a blank row ends the one of Codex.
+fn boxes(rows: &[String]) -> [(InputModel, String); 2] {
+    let draft = rows.join("\n  ");
+    let rule = "─".repeat(PAIR_PANES[0]);
+    [
+        (
+            InputModel::BorderDelimited,
+            format!("done\n\n{rule}\n❯\u{a0}{draft}\n{rule}\n  {FOOTER}\n"),
+        ),
+        (
+            InputModel::StyleDelimited,
+            format!("done\n\n› {draft}\n\n  gpt-6-sol high · ~/x\n"),
+        ),
+    ]
+}
+
+/// Drafts that are not the text of `rows`: another letter in one row, one row gone,
+/// and the word of a person before or behind the text.
+fn spoiled(rows: &[String]) -> Vec<Vec<String>> {
+    let mut drafts = Vec::new();
+    for at in 0..rows.len() {
+        let mut other = rows.to_vec();
+        other[at].pop();
+        other[at].push('~');
+        let mut gone = rows.to_vec();
+        gone.remove(at);
+        drafts.extend([other, gone]);
+    }
+    let mut before = rows.to_vec();
+    before[0].insert_str(0, "wait ");
+    let mut behind = rows.to_vec();
+    behind[rows.len() - 1].push_str(" wait");
+    drafts.extend([before, behind]);
+    drafts
+}
+
+/// ae presses Enter only on a box that it proves to hold the pointer and nothing
+/// else. In a narrow pane the sender and the id of a request do not fit on one row.
+#[test]
+fn ae_proves_every_pointer_in_the_box_of_a_lead_pair() {
+    let mut faults = Vec::new();
+    for text in long_texts() {
+        let (pointer, _) = text.pointer();
+        for columns in PAIR_PANES {
+            let rows = wrapped(&pointer, columns);
+            for (model, screen) in boxes(&rows) {
+                if !prove(model, &screen, &pointer) {
+                    faults.push(format!("{model:?}, {columns} columns, refused: {pointer}"));
+                }
+            }
+            for draft in spoiled(&rows) {
+                for (model, screen) in boxes(&draft) {
+                    if prove(model, &screen, &pointer) {
+                        faults.push(format!("{model:?}, {columns} columns, taken:\n{screen}"));
+                    }
+                }
+            }
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
@@ -254,6 +330,23 @@ fn a_long_ask_lands_in_the_claude_pane_of_a_lead_pair() {
             .split_once("Reply only with: ")
             .expect("the body names the reply command");
         assert!(order.contains(id), "{order}");
+    }
+}
+
+/// The Enter was lost in the same pane, and `resubmit` reads that box by its own rule.
+#[test]
+fn resubmit_accepts_a_long_ask_in_the_claude_pane_of_a_lead_pair() {
+    for columns in PAIR_PANES {
+        let seat = pair(&format!("fbaskre{columns}"), columns);
+        seat.lose_enters();
+        let (_, said, why) = ask_long(&seat);
+        let lost = seat.enters();
+        assert!(lost > 0, "the ask presses Enter: {said}{why}");
+        seat.take_enters();
+        let (code, said, why) = seat.helper(&["resubmit", seat.agent]);
+        assert_eq!(code, Some(0), "{said}{why}\n{}", seat.screen());
+        assert_eq!(seat.enters(), lost + 1, "one more Enter");
+        assert_eq!(seat.received(), member(&seat.receipt(), "paste_pointer"));
     }
 }
 
