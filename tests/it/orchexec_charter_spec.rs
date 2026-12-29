@@ -2081,6 +2081,21 @@ die "forward real tmux: $!";
                 == ae::harness_state::HarnessState::Idle
     }
 
+    /// Keep a screen for a later comparison. The terminal erases the pane and
+    /// then draws from the top, so a frame is whole once the screen ends with
+    /// its last row: the footer, or the only line of a hidden composer.
+    fn chatlag_whole_screen(rig: &Rig, why: &str, met: impl Fn(&str) -> bool) -> String {
+        const LAST_ROWS: [&str; 3] = [
+            "gpt-6-sol high · ~/x",
+            "bypass permissions on",
+            "no readable composer",
+        ];
+        rig.wait(&rig.tool.pane, why, |screen| {
+            let drawn = screen.trim_end();
+            met(screen) && LAST_ROWS.iter().any(|row| drawn.ends_with(row))
+        })
+    }
+
     fn chatlag_enters(rig: &Rig) -> String {
         fs::read_to_string(rig.root.join("enters")).expect("physical pane Enter log")
     }
@@ -2558,15 +2573,11 @@ die "run the real send helper: $!";
         );
         assert!(fixture.receipt().is_empty());
         let tail = format!("{OVERVIEW_TRAILER}it");
-        let captured = rig.wait(
-            &rig.tool.pane,
-            "the mixed draft remains visible",
-            |screen| {
-                screen.contains("›\u{a0}I h⟦ae:msg from watchdog⟧")
-                    && screen.contains("mixed draft fixture need")
-                    && screen.contains(&tail)
-            },
-        );
+        let captured = chatlag_whole_screen(rig, "the mixed draft remains visible", |screen| {
+            screen.contains("›\u{a0}I h⟦ae:msg from watchdog⟧")
+                && screen.contains("mixed draft fixture need")
+                && screen.contains(&tail)
+        });
 
         steps.steps(3);
         assert!(fixture.receipt().is_empty(), "no mixed draft may submit");
@@ -3001,7 +3012,9 @@ die "run the real send helper: $!";
         chatlag_mix_paste(rig);
 
         let (watchdog, _steps) = fixture.start_with_env("lag-mixed-pointer", CHATLAG_FAST_SEND);
-        let before = rig.screen(&rig.tool.pane);
+        let before = chatlag_whole_screen(rig, "the mixed pointer is visible", |screen| {
+            screen.contains("⟧-⟧it")
+        });
         assert!(
             before.contains("I h⟦ae:msg from watchdog⟧") && before.contains(" LONG BODY "),
             "{before}"
@@ -3759,11 +3772,9 @@ die "run the real send helper: $!";
         let captured = if case == "unreadable" {
             fs::write(rig.root.join("control.hide-composer"), [])
                 .expect("the terminal obscures its draft");
-            rig.wait(
-                &rig.tool.pane,
-                "the composer becomes unreadable",
-                |screen| screen.contains("no readable composer"),
-            )
+            chatlag_whole_screen(rig, "the composer becomes unreadable", |screen| {
+                screen.contains("no readable composer")
+            })
         } else {
             let draft = match case {
                 "partial" => body
@@ -3782,7 +3793,7 @@ die "run the real send helper: $!";
             fs::rename(edit, rig.root.join("control.edit-composer"))
                 .expect("publish the complete owner edit");
             let rendered = chatlag_rendered_draft(prompt, &draft);
-            rig.wait(&rig.tool.pane, "the owner changed the draft", |screen| {
+            chatlag_whole_screen(rig, "the owner changed the draft", |screen| {
                 screen.contains(&rendered)
             })
         };
