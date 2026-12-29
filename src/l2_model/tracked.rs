@@ -1404,6 +1404,8 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static TEST_SAID: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
     static TEST_BODY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static AFTER_RESOLVE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 /// The composed body of the last injected delivery, taken once: what a real one frames and stores.
@@ -1432,6 +1434,12 @@ pub(crate) fn fixture_address(slot: &str, agent: &str) {
 #[cfg(test)]
 pub(crate) fn set_during_delivery(act: impl FnOnce() + 'static) {
     DURING_DELIVERY.with(|slot| *slot.borrow_mut() = Some(Box::new(act)));
+}
+
+/// What happens to the world as the injected resolution returns, once.
+#[cfg(test)]
+pub(crate) fn set_after_resolve(act: impl FnOnce() + 'static) {
+    AFTER_RESOLVE.with(|slot| *slot.borrow_mut() = Some(Box::new(act)));
 }
 
 /// What the injected delivery writes to its error stream, as a real one does.
@@ -1488,7 +1496,13 @@ fn address_observation(
 
 #[cfg(test)]
 fn take_test_resolve() -> Option<(Resolved, ServerId)> {
-    TEST_RESOLVE.with(|slot| slot.borrow_mut().take())
+    let hit = TEST_RESOLVE.with(|slot| slot.borrow_mut().take());
+    if hit.is_some()
+        && let Some(act) = AFTER_RESOLVE.with(|slot| slot.borrow_mut().take())
+    {
+        act();
+    }
+    hit
 }
 
 #[cfg(test)]
@@ -1502,6 +1516,7 @@ pub(crate) fn clear_test_hooks() {
     TEST_RESOLVE.with(|slot| *slot.borrow_mut() = None);
     TEST_DELIVER.with(|slot| *slot.borrow_mut() = None);
     DURING_DELIVERY.with(|slot| *slot.borrow_mut() = None);
+    AFTER_RESOLVE.with(|slot| *slot.borrow_mut() = None);
     TEST_SAID.with(|slot| slot.borrow_mut().clear());
     TEST_BODY.with(|slot| *slot.borrow_mut() = None);
     TEST_ADDRESS.with(|slot| *slot.borrow_mut() = None);

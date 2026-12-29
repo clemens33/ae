@@ -10,6 +10,7 @@
 )]
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -538,4 +539,401 @@ fn ordinary_reply_releases_guard_before_its_journal_append() {
             .status,
         crate::requests::Status::Replied
     );
+}
+
+// ---- binding: a session that departs after its address was taken ------------
+
+const OTHER_UUID: &str = "9c1b0f2e-4a57-4b8e-9d3a-2f6e8c7a5b10";
+
+/// What takes a participant's name: a directory with the same metadata, the
+/// same directory under another id, nothing, or a completed rename's alias.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Departs {
+    Replaced,
+    Reminted,
+    Gone,
+    Renamed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Receiver,
+    Caller,
+}
+
+/// Every entry below a directory with its bytes.
+type Tree = BTreeMap<PathBuf, Vec<u8>>;
+
+fn tree(root: &Path) -> Tree {
+    let mut found = Tree::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).expect("private directory") {
+            let path = entry.expect("private entry").path();
+            let bytes = if path.is_dir() {
+                pending.push(path.clone());
+                Vec::new()
+            } else {
+                std::fs::read(&path).expect("private file")
+            };
+            let name = path.strip_prefix(root).expect("below the root");
+            found.insert(name.to_path_buf(), bytes);
+        }
+    }
+    found
+}
+
+/// Move `dir` from under its name; what then stands there.
+fn depart(dir: &Path, how: Departs) -> Option<Tree> {
+    let meta = std::fs::read_to_string(dir.join("meta")).expect("original meta");
+    if how == Departs::Reminted {
+        std::fs::write(dir.join("meta"), meta.replace(UUID, OTHER_UUID)).expect("new id");
+    } else {
+        std::fs::rename(dir, dir.with_extension("was")).expect("the original departs");
+    }
+    if how == Departs::Replaced {
+        std::fs::create_dir(dir).expect("replacement directory");
+        std::fs::write(dir.join("meta"), meta).expect("replacement meta");
+    }
+    dir.is_dir().then(|| tree(dir))
+}
+
+struct Answer {
+    code: u8,
+    out: String,
+    err: String,
+}
+
+impl Answer {
+    fn new(code: io::Result<u8>, out: Vec<u8>, err: Vec<u8>) -> Self {
+        let code = code.expect("the command ran");
+        let out = String::from_utf8(out).expect("stdout");
+        let err = String::from_utf8(err).expect("stderr");
+        Self { code, out, err }
+    }
+}
+
+impl Fixture {
+    /// A fixture whose two participants both record a session id.
+    fn identified(tag: &str, cross: bool) -> Self {
+        let fixture = Self::new(tag, cross, "normal");
+        if cross {
+            let path = fixture.caller_dir.join("meta");
+            let meta = std::fs::read_to_string(&path).expect("caller meta");
+            std::fs::write(&path, format!("{meta}session_id={UUID}\n")).expect("caller id");
+        }
+        fixture
+    }
+
+    fn dir_of(&self, side: Side) -> &Path {
+        match side {
+            Side::Receiver => &self.target_dir,
+            Side::Caller => &self.caller_dir,
+        }
+    }
+
+    fn tail(&self) -> Vec<String> {
+        if self.origin == self.session {
+            words(&["lead", BODY])
+        } else {
+            words(&["--cross-session", "lead", BODY])
+        }
+    }
+
+    /// An ordinary send through the caller's own helper directory.
+    fn send(&self, tail: &[String]) -> Answer {
+        self.resolve();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = crate::send::run(
+            &self.caller_dir,
+            tail,
+            &crate::send::Env::default(),
+            "human",
+            &self.origin,
+            &self.origin,
+            NOW,
+            Duration::ZERO,
+            &mut out,
+            &mut err,
+        );
+        Answer::new(code, out, err)
+    }
+
+    /// A tracked ask, with a step between the carry and its publication.
+    fn ask(&self, after_carry: Option<&mut dyn FnMut() -> io::Result<()>>) -> Answer {
+        let sender = Sender {
+            display: "console:local".into(),
+            slot: String::new(),
+            session: self.origin.clone(),
+        };
+        self.resolve();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let carried = Carried {
+            after_carry,
+            ..Carried::default()
+        };
+        let code = run_carried(
+            Kind::Ask,
+            &self.caller_dir,
+            &self.tail(),
+            Some(&sender),
+            &self.origin,
+            NOW,
+            ENTROPY,
+            Duration::ZERO,
+            Extra::default(),
+            carried,
+            &mut out,
+            &mut err,
+        );
+        Answer::new(code, out, err)
+    }
+
+    /// Let the receiving client itself move `dir` at the submit, and keep what
+    /// stands at the name right after the move in the returned directory.
+    fn at_submit(&self, dir: &Path, how: Departs) -> PathBuf {
+        let kept = self.rig.path("at-swap");
+        let next = self.rig.path("next-meta");
+        let meta = std::fs::read_to_string(dir.join("meta")).expect("original meta");
+        let name = dir.file_name().and_then(|name| name.to_str());
+        let name = name.expect("session name");
+        let was = dir.with_extension("was");
+        let (dir, was) = (dir.display(), was.display());
+        let (new, to) = (next.display(), kept.display());
+        let step = match how {
+            Departs::Reminted => {
+                std::fs::write(&next, meta.replace(UUID, OTHER_UUID)).expect("next meta");
+                format!("cp '{new}' '{dir}/meta'")
+            }
+            Departs::Renamed => {
+                let renamed = format!("session={name}-new\n");
+                let meta = meta.replace(&format!("session={name}\n"), &renamed);
+                std::fs::write(&next, meta).expect("next meta");
+                format!(
+                    "mv '{dir}' '{dir}-new' && ln -s '{name}-new' '{dir}' && cp '{new}' '{dir}/meta'"
+                )
+            }
+            _ => {
+                format!("mv '{dir}' '{was}' && mkdir '{dir}' && cp '{was}/meta' '{dir}/meta'")
+            }
+        };
+        let script = format!("{step} && mkdir '{to}' && cp -R '{dir}/.' '{to}'\n");
+        std::fs::write(self.rig.path("control.onsubmit"), script).expect("submit step");
+        kept
+    }
+
+    /// The text landed once, and the command says it was not recorded.
+    fn assert_unrecorded(&self, answer: &Answer) {
+        assert_ne!(answer.code, 0, "STATUS: {}", answer.err);
+        let marker = crate::send::RETRYABLE_MARKER;
+        assert!(!answer.out.contains(marker), "RETRY: {}", answer.out);
+        assert!(answer.out.is_empty(), "SUCCESS: {}", answer.out);
+        assert!(says_landed(&answer.err), "ADVICE: {}", answer.err);
+        assert!(!advises_repeat(&answer.err), "REPEAT: {}", answer.err);
+        assert!(self.received().contains(BODY), "SETUP: the text landed");
+        assert_eq!(self.enters(), "enter\n", "INPUT: exactly one Enter");
+    }
+
+    fn assert_nothing_typed(&self, answer: &Answer) {
+        assert_ne!(answer.code, 0, "STATUS: {}", answer.err);
+        assert!(!answer.err.contains("was delivered"), "{}", answer.err);
+        assert!(!answer.out.contains("outcome: sent"), "{}", answer.out);
+        assert!(
+            self.received().is_empty() && self.enters().is_empty(),
+            "INPUT: text reached the pane after its session departed"
+        );
+    }
+}
+
+/// Whether `said` states that the text reached the pane.
+fn says_landed(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    let denied = ["not delivered", "undelivered", "not landed"];
+    (said.contains("delivered") || said.contains("landed"))
+        && !denied.iter().any(|claim| said.contains(claim))
+}
+
+/// Whether `said` asks for the same effect once more; a forbidding does not.
+fn advises_repeat(said: &str) -> bool {
+    let said = said.to_ascii_lowercase().replace("do not ", "never ");
+    let again = ["retry", "again", "resend", "re-send"];
+    said.split(['.', ';', '\n'])
+        .filter(|clause| !clause.contains("never "))
+        .any(|clause| again.iter().any(|word| clause.contains(word)))
+}
+
+/// The ledger of `dir` holds the message.
+fn recorded(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join("events.jsonl")).is_ok_and(|rows| rows.contains(BODY))
+}
+
+fn send_departs(tag: &str, cross: bool, side: Side, how: Departs) {
+    let fixture = Fixture::identified(tag, cross);
+    let dir = fixture.dir_of(side);
+    let kept = fixture.at_submit(dir, how);
+    let answer = fixture.send(&fixture.tail());
+    assert!(kept.is_dir(), "SETUP: the submit step ran: {}", answer.err);
+    assert_eq!(tree(dir), tree(&kept), "REPLACEMENT: {}", answer.err);
+    fixture.assert_unrecorded(&answer);
+    if cross && side == Side::Receiver {
+        assert!(recorded(&fixture.caller_dir), "the caller's record stays");
+    }
+}
+
+#[test]
+fn bound_send_leaves_a_replaced_session_untouched() {
+    send_departs("b-send", false, Side::Receiver, Departs::Replaced);
+}
+
+#[test]
+fn bound_send_refuses_a_reminted_session_id() {
+    send_departs("b-mint", false, Side::Receiver, Departs::Reminted);
+}
+
+#[test]
+fn bound_cross_send_leaves_a_replaced_receiver_untouched() {
+    send_departs("b-xrecv", true, Side::Receiver, Departs::Replaced);
+}
+
+#[test]
+fn bound_cross_send_leaves_a_replaced_caller_untouched() {
+    send_departs("b-xcall", true, Side::Caller, Departs::Replaced);
+}
+
+fn ask_departs(tag: &str, side: Side, how: Departs) {
+    let fixture = Fixture::identified(tag, true);
+    let dir = fixture.dir_of(side);
+    let mut kept = None;
+    let mut step = || -> io::Result<()> {
+        kept = depart(dir, how);
+        Ok(())
+    };
+    let answer = fixture.ask(Some(&mut step));
+    assert!(kept.is_some(), "SETUP: the carry step ran: {}", answer.err);
+    assert_eq!(Some(tree(dir)), kept, "REPLACEMENT: {}", answer.err);
+    fixture.assert_unrecorded(&answer);
+    if side == Side::Receiver {
+        assert!(recorded(&fixture.caller_dir), "the caller's opening stays");
+    }
+}
+
+#[test]
+fn bound_ask_leaves_a_replaced_receiver_untouched() {
+    ask_departs("b-arecv", Side::Receiver, Departs::Replaced);
+}
+
+#[test]
+fn bound_ask_leaves_a_replaced_caller_untouched() {
+    ask_departs("b-acall", Side::Caller, Departs::Replaced);
+}
+
+/// The receiver is replaced only after the caller's append has landed.
+fn second_ledger(tag: &str, run: impl FnOnce(&Fixture) -> Answer) {
+    let fixture = Fixture::identified(tag, true);
+    let kept = Rc::new(RefCell::new(None));
+    let seen = kept.clone();
+    let first = fixture.caller_dir.join("events.jsonl");
+    let dir = fixture.target_dir.clone();
+    let answer = crate::store::observe_appends(
+        move |path, landed| {
+            if path == first && landed && seen.borrow().is_none() {
+                *seen.borrow_mut() = depart(&dir, Departs::Replaced);
+            }
+        },
+        || run(&fixture),
+    );
+    let kept = kept.take();
+    assert!(kept.is_some(), "SETUP: the caller's append was seen");
+    assert_eq!(Some(tree(&fixture.target_dir)), kept, "REPLACEMENT");
+    assert!(recorded(&fixture.caller_dir), "the first append stays");
+    fixture.assert_unrecorded(&answer);
+}
+
+#[test]
+fn bound_send_rechecks_the_second_ledger_after_the_first_append() {
+    second_ledger("b-two", |fixture| fixture.send(&fixture.tail()));
+}
+
+#[test]
+fn bound_ask_rechecks_the_second_ledger_after_the_first_append() {
+    second_ledger("b-atwo", |fixture| fixture.ask(None));
+}
+
+/// The name departs as the resolution returns: before any body or input.
+fn departs_before_input(
+    fixture: &Fixture,
+    side: Side,
+    how: Departs,
+    run: impl FnOnce(&Fixture) -> Answer,
+) {
+    let dir = fixture.dir_of(side).to_path_buf();
+    let kept = Rc::new(RefCell::new(None));
+    let (seen, moved) = (kept.clone(), dir.clone());
+    crate::tracked::set_after_resolve(move || {
+        *seen.borrow_mut() = Some(depart(&moved, how));
+    });
+    let answer = run(fixture);
+    let kept = kept.take().expect("SETUP: the resolution step ran");
+    let found = dir.is_dir().then(|| tree(&dir));
+    assert_eq!(found, kept, "REPLACEMENT: {}", answer.err);
+    fixture.assert_nothing_typed(&answer);
+}
+
+#[test]
+fn bound_send_stores_and_types_nothing_for_a_replaced_session() {
+    let fixture = Fixture::identified("b-pre", false);
+    departs_before_input(&fixture, Side::Receiver, Departs::Replaced, |f| {
+        f.send(&f.tail())
+    });
+}
+
+#[test]
+fn bound_send_does_not_recreate_a_removed_session() {
+    let fixture = Fixture::identified("b-gone", false);
+    departs_before_input(&fixture, Side::Receiver, Departs::Gone, |f| {
+        f.send(&f.tail())
+    });
+}
+
+#[test]
+fn bound_ask_stores_and_types_nothing_for_a_replaced_receiver() {
+    let fixture = Fixture::identified("b-apre", true);
+    departs_before_input(&fixture, Side::Receiver, Departs::Replaced, |f| f.ask(None));
+}
+
+#[test]
+fn bound_cross_session_refusal_writes_no_row_into_a_replaced_caller() {
+    let fixture = Fixture::identified("b-deny", true);
+    departs_before_input(&fixture, Side::Caller, Departs::Replaced, |f| {
+        f.send(&words(&["lead", BODY]))
+    });
+}
+
+#[test]
+fn bound_send_records_while_the_lifecycle_of_its_unchanged_session_is_busy() {
+    let fixture = Fixture::identified("b-busy", false);
+    let file = format!(".lifecycle.{}.lock", fixture.session);
+    let lock = fixture.rig.path("sessions").join(file);
+    let _busy = crate::store::lock(&lock, Duration::ZERO).expect("SETUP: lifecycle held");
+    let answer = fixture.send(&fixture.tail());
+    assert_eq!(answer.code, 0, "{}", answer.err);
+    assert!(answer.out.contains("outcome: sent"), "{}", answer.out);
+    assert!(recorded(&fixture.target_dir), "record lost");
+    let answer = fixture.ask(None);
+    assert_eq!(answer.code, 0, "{}", answer.err);
+    let id = answer.out.trim();
+    assert!(opening_in(&fixture.target_dir, id).is_some(), "{id}");
+}
+
+#[test]
+fn bound_send_records_through_the_alias_of_a_completed_live_rename() {
+    let fixture = Fixture::identified("b-alias", false);
+    fixture.at_submit(&fixture.target_dir, Departs::Renamed);
+    let renamed = format!("{}-new", fixture.session);
+    let renamed = fixture.rig.path("sessions").join(renamed);
+    let answer = fixture.send(&fixture.tail());
+    assert!(renamed.is_dir(), "SETUP: the rename ran: {}", answer.err);
+    assert_eq!(answer.code, 0, "{}", answer.err);
+    assert!(answer.out.contains("outcome: sent"), "{}", answer.out);
+    assert!(recorded(&renamed), "the original journal holds the record");
 }

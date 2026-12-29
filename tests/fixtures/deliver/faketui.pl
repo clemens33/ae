@@ -329,6 +329,10 @@ while (1) {
             draw($buf) if $marker_secs == 0;
             next;
         }
+        # A test's own step at the submit: it ends before the box is drawn clear.
+        if ($control && -e "$control.onsubmit") {
+            system('sh', "$control.onsubmit") == 0 or die "onsubmit step failed";
+        }
         open(my $fh, '>>', $out) or die;
         binmode($fh);
         print $fh $buf;

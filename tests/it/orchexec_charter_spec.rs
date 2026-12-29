@@ -2702,6 +2702,102 @@ die "run the real send helper: $!";
         );
     }
 
+    /// The recovery helper's `verb` reaches tmux, where the journal is kept
+    /// aside and, when `departs`, the session is replaced by a copy of itself
+    /// with the same claim and journal.
+    fn bound_recovery(tag: &str, verb: &str, departs: bool) {
+        const PASTE: &str = "    if ($words[2] eq 'paste-buffer') {";
+        const DEPART: &str = r#"
+    if (($ENV{_AE_EVENT_ACTION} // '') eq 'auto-reseat-recover'
+        && $words[2] eq $ENV{BIND_VERB} && $words[-1] =~ /\A(?:Enter|%\d+)\z/
+        && unlink "$root/depart-armed") {
+        my $dir = $ENV{BIND_DIR};
+        system('cp', "$dir/events.jsonl", "$root/at-depart") == 0 or die "witness";
+        if ($ENV{BIND_DEPARTS}) {
+            rename $dir, "$dir.was" or die "depart: $!";
+            system('cp', '-R', "$dir.was", $dir) == 0 or die "replace";
+        }
+    }
+"#;
+        let fixture = Fixture::new(tag);
+        let rig = &fixture.rig;
+        let dir = rig.tool.dir.clone();
+        let start = || {
+            let shell = joined_load_env(rig);
+            assert!(JOINED_LOAD_TMUX.contains(PASTE), "SETUP: wrapper seam");
+            let wrapper = JOINED_LOAD_TMUX.replacen(PASTE, &format!("{DEPART}{PASTE}"), 1);
+            fs::write(rig.root.join("joined-load-bin/tmux"), wrapper).expect("private wrapper");
+            let env = shell
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .chain([
+                    ("AE_SEND_DEFER_SEC", "0"),
+                    ("BIND_VERB", verb),
+                    ("BIND_DIR", dir.to_str().expect("private path")),
+                    ("BIND_DEPARTS", if departs { "yes" } else { "" }),
+                ])
+                .collect::<Vec<_>>();
+            fixture.start_with_env(tag, &env)
+        };
+        let (_watchdog, mut steps, body) =
+            chatlag_unconfirmed_continuation_at(&fixture, "codex", "›\u{a0}", start);
+        fs::write(rig.root.join("depart-armed"), []).expect("arm the step");
+        steps.step();
+
+        let rows = |file: &std::path::Path, action: &str| {
+            fs::read_to_string(file)
+                .expect("private journal")
+                .lines()
+                .filter_map(|row| ae::events::Event::parse_line(row).ok())
+                .filter(|event| event.action == action)
+                .count()
+        };
+        let (marker, landing) = (
+            "auto-reseat-recover",
+            ae::watchdog::AUTO_RESEAT_NOTICE_ACTION,
+        );
+        let after_enter = verb == "send-keys";
+        let expected = usize::from(after_enter);
+        let at = rig.root.join("at-depart");
+        assert_eq!(
+            rows(&at, marker),
+            expected,
+            "SETUP: the step's side of the spend"
+        );
+        assert_eq!(dir.with_extension("was").is_dir(), departs, "SETUP: {verb}");
+        let now = dir.join("events.jsonl");
+        if departs {
+            assert_eq!(rows(&now, marker), expected, "REPLACEMENT: no spend");
+            assert_eq!(rows(&now, landing), 1, "REPLACEMENT: no landed row");
+            let entered = if after_enter { "enter\n" } else { "" };
+            assert_eq!(chatlag_enters(rig), entered);
+        } else {
+            assert_eq!((rows(&now, marker), rows(&now, landing)), (1, 2));
+            assert_eq!(chatlag_enters(rig), "enter\n");
+            assert_eq!(fixture.receipt(), body);
+        }
+    }
+
+    #[test]
+    fn bound_recovery_spends_nothing_in_a_replacement_before_enter() {
+        bound_recovery("bind-spend", "capture-pane", true);
+    }
+
+    #[test]
+    fn bound_recovery_records_no_landing_in_a_replacement_after_enter() {
+        bound_recovery("bind-land", "send-keys", true);
+    }
+
+    #[test]
+    fn bound_recovery_still_lands_past_an_unchanged_capture() {
+        bound_recovery("bind-stay-capture", "capture-pane", false);
+    }
+
+    #[test]
+    fn bound_recovery_still_lands_past_an_unchanged_enter() {
+        bound_recovery("bind-stay-enter", "send-keys", false);
+    }
+
     fn chatlag_append(path: &std::path::Path, bytes: &[u8]) {
         fs::OpenOptions::new()
             .append(true)
