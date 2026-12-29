@@ -1,6 +1,6 @@
 //! Frozen private-controller acceptance. No transport mock; the live spec proves buffer effects.
 #![allow(clippy::expect_used, reason = "pure bounded frame fixtures")]
-use super::{App, Stage, fleet, loader::Answer, model, peek, take_keys};
+use super::{App, HISTORY, Stage, fleet, loader::Answer, model, peek, take_keys};
 use crate::console::{
     input::{Key, Mouse, MouseKind},
     lane::{Item, Kind, Lane},
@@ -321,5 +321,129 @@ fn new_peek_gap_cancels_but_success_waits_only_until_ship() {
                 "bound: next frame adopts newest after ship"
             );
         }
+    }
+}
+
+// R7 (#348): the app draws while input arrives, so a press can be read just
+// before a newer frame goes out. The oracle is docs/app.md, "Selecting text",
+// and one equivalence: such a press ends as it would have ended if the app had
+// taken it first and drawn that frame then.
+
+/// Mouse input the app read at `made`, through the door its loop uses.
+fn read_at(app: &mut App, kind: MouseKind, at: (u16, u16), made: Instant) {
+    let mouse = Mouse {
+        kind,
+        column: at.0,
+        row: at.1,
+    };
+    let taken = take_keys(app, vec![(Key::Mouse(mouse), made)]);
+    assert!(taken.is_some(), "a mouse report never quits");
+}
+
+/// The columns of row `y` whose modifier differs between two frames.
+fn changed(before: &Buffer, after: &Buffer, y: u16) -> Vec<u16> {
+    (0..after.area.width)
+        .filter(|&x| before[(x, y)].modifier != after[(x, y)].modifier)
+        .collect()
+}
+
+/// [`app`] with two seats in the Agents body.
+fn seated() -> App {
+    let mut app = app();
+    app.fleet.rows[0].home = false;
+    app.fleet.rows[0].counts = fleet::Counts::Marks(vec![]);
+    let agents = ["first", "BODYSEAT"].map(|name| crate::tmux::PickerAgent {
+        name: name.to_owned(),
+        profile: "p".to_owned(),
+        state: "working".to_owned(),
+        pane: "%7".to_owned(),
+        client: "claude".to_owned(),
+        model: String::new(),
+        effort: String::new(),
+        drift: false,
+        task: false,
+    });
+    app.facts.insert(
+        "one".to_owned(),
+        fleet::Facts::Seats {
+            id: "$1".to_owned(),
+            agents: agents.into(),
+        },
+    );
+    app
+}
+
+type Open = fn() -> App;
+
+#[test]
+fn a_press_read_before_frames_of_the_same_cells_begins_its_drag() {
+    let panels: [(&str, Open, &str, &str); 4] = [
+        ("the chat", app, "alphaZ", "alp"),
+        ("the session list", seated, "one", "one"),
+        ("the Agents body", seated, "BODYSEAT", "BOD"),
+        ("a viewed seat", peeking, "alphaZ", "alp"),
+    ];
+    for (panel, open, word, copied) in panels {
+        for since in [0, 1, HISTORY] {
+            let case = format!("{panel}, {since} frames after the press was read");
+            let mut app = open();
+            let mut newest = frame(&mut app);
+            let start = at(&newest, word);
+            let made = Instant::now();
+            for _ in 0..since {
+                newest = frame(&mut app);
+            }
+            assert_eq!(at(&newest, word), start, "control, the same cells: {case}");
+            let end = (start.0 + 2, start.1);
+            read_at(&mut app, MouseKind::Click, start, made);
+            read_at(&mut app, MouseKind::Drag, end, Instant::now());
+            let shown = frame(&mut app);
+            assert_eq!(
+                changed(&newest, &shown, start.1),
+                (start.0..=end.0).collect::<Vec<_>>(),
+                "R7 exactly the dragged cells light up: {case}"
+            );
+            read_at(&mut app, MouseKind::Release, end, Instant::now());
+            let _ = frame(&mut app);
+            let held = app.select.as_ref().expect("R7 a finished drag");
+            assert!(
+                matches!(&held.stage, Stage::Ready(text) if text == copied),
+                "R7 the lit cells are the copy: {case}: {:?}",
+                held.stage
+            );
+            assert!(app.ship_staged(), "R7 the copy ships: {case}");
+        }
+    }
+}
+
+#[test]
+fn a_press_read_before_a_frame_of_other_cells_begins_nothing() {
+    for viewed in [false, true] {
+        let mut app = if viewed { peeking() } else { app() };
+        let start = at(&frame(&mut app), "alphaZ");
+        let made = Instant::now();
+        if viewed {
+            app.peek.shown = Some(peek::Body::Lines(vec!["omegaQ".to_owned()]));
+        } else {
+            app.lane = Rc::new(Lane {
+                items: vec![item("omegaQ")],
+                coverage: vec![],
+            });
+        }
+        let newest = frame(&mut app);
+        assert_eq!(at(&newest, "omegaQ"), start, "control, viewed {viewed}");
+        let end = (start.0 + 2, start.1);
+        read_at(&mut app, MouseKind::Click, start, made);
+        read_at(&mut app, MouseKind::Drag, end, Instant::now());
+        let shown = frame(&mut app);
+        assert!(
+            changed(&newest, &shown, start.1).is_empty(),
+            "R7 no cell lights that the press was not made on, viewed {viewed}"
+        );
+        read_at(&mut app, MouseKind::Release, end, Instant::now());
+        let _ = frame(&mut app);
+        no_ship(&mut app);
+        // A press on the frame on screen still selects.
+        let _ = drag(&mut app, "omegaQ");
     }
 }

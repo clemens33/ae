@@ -1404,6 +1404,82 @@ fn a_panel_drag_keeps_its_selection_across_a_redraw_and_copies() {
     }
 }
 
+/// The same drag when its press was read just before a newer frame of the same
+/// cells went out, as when it arrives while the app draws. The panel's own
+/// frames name the one it was made on, and that one still stands: the words of
+/// the panel's chat, side by side and full, and its draft light up and copy as
+/// after a press read a moment later. Frames are published as the loop does.
+#[test]
+fn a_panel_press_read_before_a_frame_of_the_same_cells_begins_its_drag() {
+    let orch = crate::orchestrator::ORCHESTRATOR_SESSION;
+    let published = |app: &mut App| {
+        let buf = at(160, 45, app);
+        app.frame_shown(Instant::now());
+        buf
+    };
+    for (full, word) in [
+        (false, "PANELWORDS"),
+        (true, "PANELWORDS"),
+        (false, "qzdraftwords"),
+    ] {
+        for late in [false, true] {
+            let case = format!("full {full}, {word}, read before the newest frame {late}");
+            let root = Root::new("o7latepress");
+            let (mut app, _reader) = orchestrated(&root, full);
+            app.answer(view(orch, ID, 100, "PANELWORDS alpha beta"));
+            app.answer(view("api", ID, 100, "MAINWORDS alpha beta"));
+            if word != "PANELWORDS" {
+                panel_writes(&mut app);
+                press(&mut app, word.as_bytes());
+            }
+            let seen =
+                |buf: &Buffer| (0..45).find_map(|y| cell_of(buf, word, y, 0).map(|x| (x, y)));
+            let first = published(&mut app);
+            let (x, y) = seen(&first).unwrap_or_else(|| panic!("{case}: {}", text(&first)));
+            let older = Instant::now();
+            let newest = published(&mut app);
+            assert_eq!(
+                seen(&newest),
+                Some((x, y)),
+                "control, the same cells: {case}"
+            );
+            let end = x + u16::try_from(word.len()).expect("a short word") - 1;
+            let event = |app: &mut App, kind, column, read| {
+                let mouse = Mouse {
+                    kind,
+                    column,
+                    row: y,
+                };
+                assert!(take_keys(app, vec![(Key::Mouse(mouse), read)]).is_some());
+            };
+            let made = if late { older } else { Instant::now() };
+            event(&mut app, MouseKind::Click, x, made);
+            event(&mut app, MouseKind::Drag, end, Instant::now());
+            let shown = published(&mut app);
+            let reversed = |buf: &Buffer, column: u16| {
+                let cell = &buf[(column, y)];
+                cell.modifier
+                    .contains(ratatui_core::style::Modifier::REVERSED)
+            };
+            let lit: Vec<u16> = (0..160)
+                .filter(|&column| reversed(&newest, column) != reversed(&shown, column))
+                .collect();
+            assert_eq!(
+                lit,
+                (x..=end).collect::<Vec<_>>(),
+                "{case}: the word lights"
+            );
+            event(&mut app, MouseKind::Release, end, Instant::now());
+            let _ = published(&mut app);
+            let copied = app.select.as_ref().and_then(|held| match &held.stage {
+                super::super::Stage::Ready(text) => Some(text.clone()),
+                _ => None,
+            });
+            assert_eq!(copied.as_deref(), Some(word), "{case}: and is the copy");
+        }
+    }
+}
+
 /// The main sidebar cell of `ops` in `app`'s closed frame at 160x45.
 fn ops_cell(app: &mut App) -> Mouse {
     let closed = at(160, 45, app);
