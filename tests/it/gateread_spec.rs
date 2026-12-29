@@ -177,24 +177,40 @@ fn an_empty_box_reads_as_empty_whatever_stands_beside_it() {
 }
 
 #[test]
-fn the_main_thread_of_codex_stays_refused_beside_an_open_side_chat() {
+fn the_main_thread_of_codex_is_read_beside_an_open_side_chat() {
     let tool = ToolKind::Codex;
-    // Every row also shows the side chat, so the proof before an Enter cannot match a pasted text.
-    // The gate must refuse this box before a paste, and no restart may take the seat for an idle
-    // one: it would end the side chat of a person.
-    let row = BESIDE.replace("half a thought  ", "│ half a thought");
-    for frame in [
-        frame!("codex-composer/codex-side-main-0.177.4-100x30.esc"),
-        frame!("gateread/codex-side-main-0.180.0-120x40.esc"),
-        frame!("gateread/codex-side-main-0.180.0-200x30.esc"),
-        frame!("gateread/codex-side-main-table-0.180.0-100x30.esc"),
-        BESIDE,
-        row.as_str(),
+    // Every row also shows the side chat. Slice sidesplit reads the main half of a proven screen alone
+    // (`sidesplit_spec`), where ae refused this box before. A restart would end the side chat of a
+    // person, so it has a guard of its own (`reseat/shellmark_spec`).
+    for (frame, state) in [
+        (
+            frame!("codex-composer/codex-side-main-0.177.4-100x30.esc"),
+            HarnessState::Busy,
+        ),
+        (
+            frame!("gateread/codex-side-main-0.180.0-120x40.esc"),
+            HarnessState::Idle,
+        ),
+        (
+            frame!("gateread/codex-side-main-0.180.0-200x30.esc"),
+            HarnessState::Idle,
+        ),
     ] {
-        let (read, ..) = gate(tool, frame);
-        assert_ne!(read, Occupancy::Idle, "{frame}");
+        assert_eq!(gate(tool, frame), (Occupancy::Idle, 0, 0), "{frame}");
+        assert_eq!(classify(&printed(frame), tool), state, "{frame}");
+    }
+    let row = BESIDE.replace("half a thought  ", "│ half a thought");
+    for (frame, draft) in [
+        (BESIDE, "half a thought"),
+        (row.as_str(), "│ half a thought"),
+        (
+            frame!("gateread/codex-side-main-table-0.180.0-100x30.esc"),
+            "│ half a thought │ in a table\n─────│\n›",
+        ),
+    ] {
+        assert_eq!(gate(tool, frame), ink(draft), "{frame}");
         let state = classify(&printed(frame), tool);
-        assert_eq!(state, HarnessState::Unknown, "{frame}");
+        assert_ne!(state, HarnessState::Idle, "{frame}");
     }
     // A narrow pane shows one thread at a time, so this box is read.
     let alone = frame!("gateread/codex-side-main-0.180.0-40x30.esc");

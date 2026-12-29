@@ -36,6 +36,9 @@ use super::enterprompt_spec::run;
 use super::{HUMAN_REQUEST, Rig};
 use crate::app_writer_spec::Rig as Writer;
 
+/// The same exchange beside an open side chat of Codex.
+mod sidesplit_spec;
+
 /// The frozen words of a stop before any Enter.
 pub(super) const HELD: &str = "Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying.";
 /// The frozen words of an open end after an Enter.

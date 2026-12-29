@@ -4491,6 +4491,9 @@ fn fail_next_write() -> Option<io::Error> {
 mod chatq1_spec;
 
 #[cfg(test)]
+mod sidesplit_spec;
+
+#[cfg(test)]
 mod tests {
     use super::{
         DeferHeld, Failure, LivenessRefusal, Occupancy, PaneBlocker, PaneLiveness, Request, Shape,
