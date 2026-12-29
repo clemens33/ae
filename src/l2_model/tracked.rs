@@ -2606,6 +2606,8 @@ pub(crate) fn check_request_binding(
     repair: Option<&[u8]>,
     asker_side: bool,
 ) -> Result<(), String> {
+    use crate::requests::Pin;
+
     if is_external(&String::from_utf8_lossy(&request.from)) {
         return Ok(());
     }
@@ -2617,22 +2619,30 @@ pub(crate) fn check_request_binding(
     // Legacy or renamed role requests still require the complete strict opening.
     let home = crate::own_session(dir);
     let id = meta::session_id_in(dir);
-    let other = crate::request_verb::other_ledger(dir, request, &home, &id)?;
-    let asker = match request.from_session_id.pin() {
-        crate::requests::Pin::Id(v) if v != id => other
-            .map(|(name, _)| name)
-            .ok_or("asker session unproven")?,
-        crate::requests::Pin::Id(_) => home,
-        _ if asker.is_empty() => home,
-        _ => asker.to_owned(),
+    let other = crate::request_verb::other_ledger(dir, request, &home, &id)?.map(|(name, _)| name);
+    let asker_pin = request.from_session_id.pin();
+    let asker = match asker_pin {
+        Pin::Id(v) if v != id => other.as_deref().ok_or("asker session unproven")?,
+        Pin::None if !asker.is_empty() => asker,
+        _ => home.as_str(),
     };
-    if meta::meta_agent_role(&address_meta(dir, &asker)?.1) == meta::MetaAgentRole::Absent {
+    if meta::meta_agent_role(&address_meta(dir, asker)?.1) == meta::MetaAgentRole::Absent {
         return Ok(());
     }
+    // other_ledger visits the asker first. Only a local asker pin proves that
+    // the peer lookup reached the recipient, including on withdrawal or repair.
+    let recipient = match request.to_session_id.pin() {
+        Pin::Id(v) if v == id => home.as_str(),
+        Pin::Id(_) if asker_pin == Pin::Id(&id) => {
+            other.as_deref().ok_or("recipient session unproven")?
+        }
+        Pin::None => recipient,
+        _ => return Err("recipient session unproven".to_owned()),
+    };
     check_role_request(
         dir,
         &String::from_utf8_lossy(&request.id),
-        &asker,
+        asker,
         recipient,
         repair,
         asker_side,
