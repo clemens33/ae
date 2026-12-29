@@ -363,7 +363,7 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
 | **Exact resume** | `--resume UUID` | `resume UUID` (subcommand; the profile's `-c` pairs ride behind the id) | `--resume UUID` | `--conversation UUID` | `--resume UUID` | `resume UUID` (subcommand; no positional context turn) | `--session ID` |
 | **Resume fallback** | fresh start (mints `--session-id`) | fresh start | fresh start | fresh start | fresh start (mints `--session-id`) | fresh start | fresh start |
 | **TUI modelled for delivery** | yes | yes | no | no | no | yes | no |
-| **Paste chip** (`InputSpec::paste_chip`) | `[Pasted text #K +N lines]`, N = the payload's CR plus LF characters; `[Pasted text #K]` for none (2.1.332) | `[Pasted Content N chars]`, N = the payload's Unicode scalar values (0.172.0) | none | none | none | none: unmeasured, exact text only | none |
+| **Paste chip** (`InputSpec::paste_chip`) | `[Pasted text #K +N lines]` (2.1.332). Version 2.1.358 draws `+1 line` for one break. ae accepts `line` or `lines` for the exact positive count N of CR and LF characters. With none, both versions draw `[Pasted text #K]`. | `[Pasted Content N chars]`, N = the payload's Unicode scalar values (0.172.0) | none | none | none | none: unmeasured, exact text only | none |
 | **`_run` re-run** | exact resume when the recorded id passes the tool's store probe (or the tool has no probe); a gone conversation takes the fallback above; the installed pane line names the command link, so the re-run survives `ae upgrade`. The `relaunch` helper is that re-run performed FOR a proven-dead seat, under the lifecycle lock | same | same | same | same | same | same |
 
 - **The delivery gate reads the seat's own input box.** Claude Code draws its prompt in the first column.

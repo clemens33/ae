@@ -290,9 +290,11 @@ impl InputModel {
 pub(crate) enum PasteChip {
     /// No measured form.
     None,
-    /// claude 2.1.332: `[Pasted text #K +N lines]`, N the CR and LF characters
-    /// pasted (a CRLF counts two, a trailing break one), and `[Pasted text #K]`
-    /// where there is none. K numbers the pastes of one conversation.
+    /// Claude Code 2.1.332 drew `[Pasted text #K +N lines]`. In 2.1.358 one
+    /// break draws `+1 line`. Accept either noun when N matches the count of
+    /// CR and LF characters (two for CRLF, one for a trailing break).
+    /// With none the chip is `[Pasted text #K]`. K numbers the pastes of
+    /// one conversation.
     Breaks,
     /// codex 0.172.0: `[Pasted Content N chars]`, N the Unicode scalar values
     /// pasted: no bytes, no UTF-16 units, a CRLF counts two.
@@ -315,7 +317,10 @@ impl PasteChip {
                 let number = if breaks == 0 {
                     Some(inner)
                 } else {
-                    inner.strip_suffix(&format!(" +{breaks} lines"))
+                    inner
+                        .strip_suffix(" line")
+                        .or_else(|| inner.strip_suffix(" lines"))
+                        .and_then(|rest| rest.strip_suffix(&format!(" +{breaks}")))
                 };
                 number.is_some_and(is_paste_number)
             }
