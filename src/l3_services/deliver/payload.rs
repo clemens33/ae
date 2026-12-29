@@ -91,7 +91,7 @@ impl<'a> Draft<'a> {
         if !clipped && !head.chars().any(reshaped) && !visible.starts_with(&drawn(head)) {
             return None;
         }
-        self.payload.chars().any(reshaped).then_some(Shown::Text)
+        (!clipped && self.payload.chars().any(reshaped)).then_some(Shown::Text)
     }
 
     /// Count only complete echoes led by a turn ornament above the live box.
