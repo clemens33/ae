@@ -993,4 +993,109 @@ fn a_draft_of_a_spawned_worker_tells_nobody() {
     watch.stop();
     world.is_untouched(DRAFT);
 }
+
+/// The slot and the launch of the seat of `world`.
+fn place(world: &World) -> (&'static str, &'static str) {
+    if world.seat == LEAD {
+        ("main", "tok-main")
+    } else {
+        ("worker.0", "tok-peer")
+    }
+}
+
+/// Add a row about the seat of `world` to the journal, in the form of the product.
+fn books(world: &World, actor: &str, action: &str, reference: &str, summary: &str) {
+    let (ts, seat, (slot, _)) = (Timestamp::now(), world.seat, place(world));
+    let row = format!(
+        r#"{{"ts":"{ts}","actor":"{actor}","actor_session":"{SESSION}","action":"{action}","target":"{seat}","target_slot":"{slot}","target_session":"{SESSION}","target_session_id":"{A}","ref":"{reference}","summary":"{summary}"}}"#
+    );
+    world.rig.append(SESSION, &row);
+}
+
+/// Record the instructions of both seats, or the watchdog pastes a turn into an idle empty box, and
+/// a turn that lands ends an alert by itself.
+fn holds_instructions(world: &World) {
+    let dir = world.rig.dir(SESSION).display().to_string();
+    let work = world.rig.scratch.display().to_string();
+    let config = world.rig.config.display().to_string();
+    for (slot, launch) in [("main", "tok-main"), ("worker.0", "tok-peer")] {
+        let render = [ae::cli::CONTEXT, &dir, SESSION, &work, slot];
+        let (code, text, err) = world
+            .rig
+            .run(&[&render[..], &["--global", &config]].concat(), None);
+        assert_eq!(code, Some(0), "SETUP: the instructions of {slot}: {err}");
+        let print = ae::install::sha256_hex(text.as_bytes());
+        world.edit_meta(|meta| format!("{meta}instructions.{slot}={launch}:{print}\n"));
+    }
+}
+
+/// An alert that no message reaches a seat, then a challenge that ae refused before its paste
+/// because another delivery held the pane. Nothing was pasted, so the free box still ends the
+/// alert. A paste that nobody saw submitted needs a delivery that lands, whatever follows it.
+///
+/// Kills: a later refusal before the paste read as doubt; a look that skips every row after the
+/// alert, one that ends at the first refusal with a yes, and one that takes the words of a peer
+/// for a refusal.
+///
+/// RED on `db054c22f` at the second alert of the lead. Its first alert is the healthy control, and
+/// the colead is a guard.
+#[test]
+fn a_refusal_before_the_paste_after_an_alert_does_not_keep_it() {
+    let lead = World::new("box-refused");
+    let colead = lead.colead();
+    holds_instructions(&lead);
+    let rule = "─".repeat(400);
+    let idle = format!(
+        "✻ Crunched for 1s · done 4:01 PM\r\n{rule}\r\n❯\u{a0}\r\n{rule}\r\n  🧠 fake-model\r\n  \
+         ⏵⏵ bypass permissions on\r\n"
+    );
+    for world in [&lead, &colead] {
+        world.hides_behind(&idle, "Crunched for");
+    }
+    let challenge = |world: &World, summary: &str| {
+        books(world, "watchdog", "done-challenge", place(world).1, summary);
+    };
+    let refused = "[unconfirmed] confirmation 1/2; refused pre-paste: target lock held";
+    let alerts = |world: &World| {
+        let ask = ["display-message", "-p", "-t", &world.pane, "#{pane_pid}"];
+        let (slot, launch) = place(world);
+        let start = format!("{slot}:{launch}:{}", world.rig.tmux(&ask).trim());
+        let said = "nudge unreachable/occupied — 3 undelivered attempts (idle 10m)";
+        books(world, "watchdog", "alert", &start, said);
+    };
+    let freed = || {
+        let rows = lead.events();
+        [LEAD, COLEAD].map(|seat| {
+            let ends = rows.iter().filter(|row| row.action == "alert-cleared");
+            ends.filter(|row| row.target.as_deref() == Some(seat))
+                .count()
+        })
+    };
+
+    challenge(&lead, refused);
+    alerts(&lead);
+    // A paste that nobody saw submitted, then the alert, then a refusal.
+    challenge(&colead, "[unconfirmed] confirmation 1/2");
+    alerts(&colead);
+    challenge(&colead, refused);
+    let mut watch = Watch::start(&lead, "box-refused");
+    assert_eq!(freed(), [0, 0], "one look is not two: {}", lead.journal());
+    watch.cycles(2);
+    assert_eq!(freed(), [1, 0], "the control: {}", lead.journal());
+
+    alerts(&lead);
+    challenge(&lead, refused);
+    // The alert, then a paste of a peer that quotes a refusal, then a refusal.
+    alerts(&colead);
+    let quoted = "[unconfirmed] see; refused pre-paste: target lock held";
+    books(&colead, KID, "ask", "ask-1", quoted);
+    challenge(&colead, refused);
+    watch.cycles(1);
+    assert_eq!(freed(), [1, 0], "one look is not two: {}", lead.journal());
+    watch.cycles(1);
+    assert_eq!(freed(), [2, 0], "nothing was pasted: {}", lead.journal());
+    watch.cycles(2);
+    assert_eq!(freed(), [2, 0], "once for each alert: {}", lead.journal());
+    watch.stop();
+}
 include!("ownerreach_box.rs");
