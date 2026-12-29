@@ -1,0 +1,29 @@
+ ⠙ Synthetic reply.              +
+     The input box looks like this:
+
+       ┃
+       ┃
+       ┃
+       ┃  Build · Probe Probe
+       ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+     That is all.
+
+     + 1 command
+
+     Synthetic reply.
+
+     Build · Probe · 7.3s · 545.5 tok/s
+
+  ┃
+  ┃  CASE-wait:5|
+  ┃
+
+     Working.
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Probe Probe
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ■■■■⬝⬝⬝⬝ esc interrupt                                                 13 (0%)  ctrl+p commands

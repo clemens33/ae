@@ -1,0 +1,22 @@
+ ! Synthetic reply.              +
+  ┃
+ ┃┃  △ Permission required
+ ┃┃
+ ┃┃  $ echo one > one.txt
+  ┃
+ ┃┃
+ ┃┃
+ ┃┃
+  ┃
+  ┃
+  ┃
+  ┃
+  ┃
+  ┃
+  ┃
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Rejec
+  ┃
+  ┃  ctrl+f minimize  ⇆ select  enter c
+  ┃

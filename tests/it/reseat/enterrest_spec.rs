@@ -184,6 +184,11 @@ fn assert_held(rig: &Rig, code: Option<i32>, stderr: &str) {
         "",
         "no Enter for the seed: {stderr}"
     );
+    assert_told(rig, code, stderr);
+}
+
+/// The move of a held seed fails, says why, and keeps the seed.
+fn assert_told(rig: &Rig, code: Option<i32>, stderr: &str) {
     assert_eq!(code, Some(1), "{stderr}");
     assert!(
         stderr.contains("a turn never landed"),
@@ -296,20 +301,25 @@ fn a_question_quoted_above_the_seed_box_still_gets_its_enter() {
     assert_eq!(after_paste(&rig, &seat_pane(&rig)), "\r", "{stderr}");
 }
 
-/// Control: opencode has no detector row. Its seed keeps its Enter, on a screen
-/// ae cannot read.
+/// opencode asks questions of its own (`prompt224_spec`), so a screen ae cannot
+/// read can hold one. Its seed gets no Enter there, as the seed of claude.
 #[test]
-fn an_opencode_seed_keeps_its_enter_on_an_unread_screen() {
+fn an_opencode_seed_gets_no_enter_on_an_unread_screen() {
     let rig = rig("esseedoc");
     let envs = [
         ("ES_MARK", SEED),
         ("ES_SHOWN", "Ask anything"),
         ("ES_PASTE", "blind"),
     ];
-    let (_, stderr) = moved(&rig, "fake-opencode", &envs);
+    let (code, stderr) = moved(&rig, "fake-opencode", &envs);
     let trace = shim::trace(&rig.scratch);
     assert!(
-        trace.iter().any(|line| line == "enter"),
-        "the Enter was sent: {trace:?} {stderr}"
+        !trace.iter().any(|line| line == "enter"),
+        "no Enter for the seed: {trace:?} {stderr}"
     );
+    assert!(
+        trace.iter().any(|line| line == "blind"),
+        "ae must try to read the screen before the Enter: {trace:?} {stderr}"
+    );
+    assert_told(&rig, code, &stderr);
 }

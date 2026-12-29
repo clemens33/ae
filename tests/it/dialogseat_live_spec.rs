@@ -65,7 +65,8 @@ const LAUNCH_READS: usize = 60;
 /// frame taller than the pane scrolls its first rows into history exactly as
 /// the real harness does, then records every input byte in `<root>/wire`.
 /// `<root>/drain` is acknowledged by `<root>/drained` after the bytes already
-/// queued on its terminal were read.
+/// queued on its terminal were read. A frame renamed to `<root>/next` is drawn
+/// in place of the first one.
 const VENDOR: &str = r#"use strict;
 use warnings;
 my $root = shift @ARGV;
@@ -74,8 +75,9 @@ binmode STDIN; binmode STDOUT; $| = 1;
 sub get { my ($p) = @_; open(my $f, '<:raw', $p) or return ''; local $/; return <$f> // ''; }
 sub put { my ($p,$s) = @_; open(my $f, '>:raw', $p) or die $p; print $f $s; close $f; }
 sub logline { my ($p,$s) = @_; open(my $f, '>>:raw', $p) or die $p; print $f $s; close $f; }
-my $frame = get("$root/frame"); $frame =~ s/\r?\n/\r\n/g; $frame =~ s/\r\n\z//;
-print "\e[H\e[2J", $frame;
+sub draw { my $frame = get("$root/frame"); $frame =~ s/\r?\n/\r\n/g; $frame =~ s/\r\n\z//;
+    print "\e[H\e[2J", $frame; }
+draw();
 put("$root/ready.tmp", "$$"); rename("$root/ready.tmp", "$root/ready") or die 'ready';
 while (1) {
     my $bits = ''; vec($bits, fileno(STDIN), 1) = 1;
@@ -84,6 +86,7 @@ while (1) {
         logline("$root/wire", $bytes);
         next;
     }
+    if (-e "$root/next") { rename("$root/next", "$root/frame") or die 'next'; draw(); }
     if (-e "$root/drain") { unlink "$root/drain"; put("$root/drained", 'yes'); }
 }
 "#;
@@ -384,6 +387,42 @@ impl Seat {
         );
     }
 
+    /// Exactly `count` further looks of the watchdog.
+    fn looks(&self, count: u64) {
+        let mut stepper = self.stepper.borrow_mut();
+        let Some(stepper) = stepper.as_mut() else {
+            panic!("setup: a stepped watchdog");
+        };
+        stepper.steps(count);
+    }
+
+    /// The fake shows `frame` from now on, and the pane holds nothing else: the real tools draw on
+    /// the alternate screen, which keeps no history.
+    fn redraw(&self, frame: &str) {
+        write(self.root.join("next.tmp"), frame);
+        assert!(
+            fs::rename(self.root.join("next.tmp"), self.root.join("next")).is_ok(),
+            "setup: the next frame"
+        );
+        wait_within("the pane shows the next frame", WITNESS_WAIT, || {
+            let screen = self.tmux(&["capture-pane", "-p", "-t", &self.pane]);
+            screen.trim_end() == frame.trim_end()
+        });
+        self.tmux(&["clear-history", "-t", &self.pane]);
+    }
+
+    /// What the journal says under `action`, one text per row.
+    fn said(&self, action: &str) -> Vec<String> {
+        let rows = self.events().into_iter().filter(|e| e.action == action);
+        rows.filter_map(|e| e.summary).collect()
+    }
+
+    /// Whether the overview marks the seat as waiting for a person.
+    fn needs_you(&self) -> bool {
+        self.tmux(&["show-options", "-qv", "-t", "s", ae::theme::AGENTS_OPTION])
+            .contains(":prompt:")
+    }
+
     fn stop_watchdog(&mut self) {
         if let Some(handle) = self.daemon.take() {
             let meta = self.dir.join("meta");
@@ -572,6 +611,91 @@ fn groktrust_the_watchdog_names_the_question_and_auto_trust_never_answers_it() {
         );
         assert!(wire(&seat.root).is_empty(), "{tag}: NO byte, auto_trust on");
         no_auto_answer(&events);
+    }
+}
+
+macro_rules! prompt224 {
+    ($name:literal) => {
+        include_str!(concat!("../fixtures/prompt224/", $name, ".txt"))
+    };
+}
+
+/// The screens of one seat in the order a person sees them: free, a permission, the same permission
+/// after a key of the person, free again, and a question of the model.
+struct Turn {
+    tool: &'static str,
+    tag: &'static str,
+    idle: &'static str,
+    permission: &'static str,
+    moved: &'static str,
+    question: &'static str,
+}
+
+/// prompt224 (issue #224): the watchdog says that a seat waits for a person in its second look at
+/// a question, once for as long as the question stands, and takes it back when the question is
+/// gone. The next question is told again. No key answers one with `auto_trust = on`.
+#[test]
+fn prompt224_the_watchdog_tells_each_question_once_in_its_second_look() {
+    for turn in [
+        Turn {
+            tool: "opencode",
+            tag: "p224-oc",
+            idle: prompt224!("opencode-2.6.7-idle-39x23"),
+            permission: prompt224!("opencode-2.6.7-permission-39x23"),
+            moved: prompt224!("opencode-2.6.7-permission-full-39x23"),
+            question: prompt224!("opencode-2.6.7-question-39x23"),
+        },
+        Turn {
+            tool: "grok",
+            tag: "p224-gk",
+            idle: prompt224!("grok-1.0.122-idle-39x23"),
+            permission: prompt224!("grok-1.0.122-permission-39x23"),
+            moved: prompt224!("grok-1.0.122-permission-focus-39x23"),
+            question: prompt224!("grok-1.0.122-question-39x23"),
+        },
+    ] {
+        let tool = turn.tool;
+        let mut seat = Seat::on(tool, turn.tag, (39, 23), turn.idle);
+        seat.watchdog();
+        seat.looks(2);
+        assert!(!seat.needs_you(), "{tool}: nothing is asked");
+
+        seat.redraw(turn.permission);
+        seat.looks(2);
+        let named = seat.said("human-prompt");
+        assert_eq!(named.len(), 1, "{tool}: told in the second look: {named:?}");
+        assert!(
+            named[0].to_lowercase().contains("permission"),
+            "{tool}: what is asked: {named:?}"
+        );
+        assert!(seat.needs_you(), "{tool}: the overview says so");
+
+        seat.redraw(turn.moved);
+        seat.looks(3);
+        let named = seat.said("human-prompt");
+        assert_eq!(named.len(), 1, "{tool}: one question, told once: {named:?}");
+        assert!(seat.needs_you(), "{tool}: it still stands");
+
+        seat.redraw(turn.idle);
+        seat.looks(2);
+        let gone = seat.said("human-prompt-cleared");
+        assert_eq!(gone.len(), 1, "{tool}: taken back once: {gone:?}");
+        assert!(!seat.needs_you(), "{tool}: nobody is asked any more");
+
+        seat.redraw(turn.question);
+        seat.looks(2);
+        let named = seat.said("human-prompt");
+        assert_eq!(named.len(), 2, "{tool}: the next question: {named:?}");
+        assert!(
+            named[1].to_lowercase().contains("question"),
+            "{tool}: what is asked: {named:?}"
+        );
+        assert!(seat.needs_you(), "{tool}: the overview says so again");
+
+        seat.stop_watchdog();
+        let typed = wire(&seat.root);
+        assert!(typed.is_empty(), "{tool}: no byte: {typed:?}");
+        no_auto_answer(&seat.events());
     }
 }
 

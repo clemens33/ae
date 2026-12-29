@@ -40,6 +40,7 @@ mod enterprompt_spec;
 mod enterrest_spec;
 mod groktrust_spec;
 mod ownenter_spec;
+mod prompt224_spec;
 mod resubmit_classes;
 #[allow(
     clippy::expect_used,

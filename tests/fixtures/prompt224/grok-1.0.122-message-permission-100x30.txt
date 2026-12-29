@@ -1,0 +1,29 @@
+
+  main /p/t/a/gkquotep/work                                                13 / 200k │ [Dashboard]
+
+
+     ❯ ⟦ae:msg from lead⟧                                                                2:26 PM
+       Your screen shows this:
+
+       ┃  │ echo sizes > marker3.txt
+       ┃  → narrow scope
+       ┃
+       ┃  2 (●) Yes, proceed
+       ┃  3 (○) No, reject (type to add feedback)
+       ┃  4 (○) Never allow: echo
+       ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+       ┃
+
+       2/4:select  │  Tab:next option  │  →:scope  │  Ctrl+c:cancel  │  Esc:scrollbac
+     ◇ code   [Copy]
+
+     It is answered.
+
+     Worked for 0.2s
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ Synthetic reply.                                                                           │
+  ╰────────────────────────────────────────────────────────────────────────────────────── probe ─╯
+
+  Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+x:shortcuts

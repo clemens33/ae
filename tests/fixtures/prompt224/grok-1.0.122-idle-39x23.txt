@@ -1,0 +1,22 @@
+
+  main /p/t/… 13 / 200k │ [Dashboard]
+
+
+     ❯ CASE-shell:echo      2:24 PM
+       one > one.txt|
+
+
+     ◆ Ran write one marker file
+
+     Synthetic reply.       2:25 PM
+
+     Worked for 15s
+
+
+
+
+  ╭─────────────────────────────────╮
+  │ ❯ Synthetic reply.              │
+  ╰───────────────────────── probe ─╯
+
+  Tab/→:accept suggestion

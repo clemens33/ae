@@ -1,0 +1,22 @@
+ ! Synthetic reply.              +
+ ┃
+ ┃  CASE-shell:echo one > one.txt|
+ ┃
+
+ ┃
+ ┃  ⠸ echo one > one.txt
+ ┃
+
+    Press ctrl+b to move running work
+    to the background
+
+ ┃
+ ┃  △ Permission required
+ ┃
+ ┃  $ echo one > one.txt
+ ┃
+ ┃
+ ┃   Allow once   Always allow   Reject
+ ┃
+ ┃  ctrl+f fullscreen  ⇆ select  enter
+ ┃

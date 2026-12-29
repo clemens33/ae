@@ -1,0 +1,29 @@
+   Synthetic reply.              +
+  ┃
+
+     This is how the question looked:
+
+       ┃
+       ┃  Questions
+       ┃
+       ┃  Which colour should the probe use?
+       ┃
+       ┃  1. Red (Recommended)
+       ┃     Use red
+       ┃  2. Blue
+       ┃     Use blue
+       ┃  3. Type your own answer
+       ┃
+       ┃  ↑↓ select  enter submit  esc dismiss
+       ┃
+
+     It is answered.
+
+     Build · Probe · 64ms · 1500.0 tok/s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · Probe Probe
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /private/tmp/aeprobe224/ocquoteq/work:main                              13 (0%)  ctrl+p commands

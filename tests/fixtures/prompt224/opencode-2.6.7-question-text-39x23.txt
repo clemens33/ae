@@ -1,0 +1,22 @@
+ ? Synthetic reply.              +
+
+ ┃
+ ┃  CASE-ask|
+ ┃
+
+    → Asked 1 question
+
+ ┃
+ ┃  Questions
+ ┃
+ ┃  Which colour should the probe
+ ┃  use?
+ ┃
+ ┃  1. Red (Recommended)
+ ┃     Use red
+ ┃  2. Blue
+ ┃     Use blue
+ ┃  3. Type your own answer
+ ┃
+ ┃  enter submit  esc close
+ ┃

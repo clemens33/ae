@@ -1,0 +1,8 @@
+┆ aiCASE-shell:echo one >    2:24 PM  ┆
+│   one.txt|                          │
+└                                     ┘
+    ◆ Running write one marker file
+
+
+   ◆ Write one ma…   11s ⇣13 [↓][stop]
+ Tab:permission

@@ -1,0 +1,29 @@
+
+  main /p/t/a/gkmore/work                                                  13 / 200k │ [Dashboard]
+
+
+     ❯ CASE-both:boxgk:shell:echo two > two.txt|                                         2:25 PM
+
+
+       ╰───────────────────────────────────────────────────────────────────
+     ◇ code   [Copy]
+
+     That is all.
+
+     ◆ Running write one marker file
+
+
+    ◆ Write one marker file… 6.9s                                               7.0s ⇣13 [↓][stop]
+
+  ┃
+  ┃  ›  Write one marker file
+  ┃  │ echo two > two.txt
+  ┃  → narrow scope
+  ┃
+  ┃  2 (●) Yes, proceed
+  ┃  3 (○) No, reject (type to add feedback)
+  ┃  4 (○) Never allow: echo
+  ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+  ┃
+
+  2/4:select  │  Tab:next option  │  →:scope  │  Ctrl+c:cancel  │  Esc:scrollback

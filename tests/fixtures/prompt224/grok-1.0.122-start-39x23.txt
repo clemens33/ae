@@ -1,0 +1,22 @@
+
+   main /p/t/a/gkperm/work
+
+
+
+
+  Resume session               ctrl+r
+  New worktree                 ctrl+w
+  Changelog
+  Quit                         ctrl+q
+
+
+
+
+
+
+
+  ╭─────────────────────────────────╮
+  │ ❯                               │
+  ╰───────────────────────── probe ─╯
+
+Signed in with API key  │  Grok Build

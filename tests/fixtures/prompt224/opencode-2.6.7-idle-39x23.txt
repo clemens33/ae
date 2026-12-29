@@ -1,0 +1,22 @@
+   Synthetic reply.              +
+
+ ┃
+ ┃  CASE-shell:echo one > one.txt|
+ ┃
+
+    + 1 command
+
+    Synthetic reply.
+
+    Build · Probe · 20.3s · 857.1 tok/
+    s
+
+
+
+
+ ┃
+ ┃
+ ┃
+ ┃ Probe
+ ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ /…/aeprobe…/ocperm/work:main  13 (0%)

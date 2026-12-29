@@ -1,0 +1,22 @@
+
+  main /p/t/… 13 / 200k │ [Dashboard]
+
+
+     ❯ CASE-shell:echo      2:24 PM
+       one > one.txt|
+
+
+
+    ◆ Write one …   14s ⇣13 [↓][stop]
+
+  ┃  ›  Write one marker file
+  ┃  │ echo one > one.txt
+  ┃  → narrow scope
+  ┃  2 (○) Yes, proceed
+  ┃  3 (●) ❯ use the other
+  ┃  4 (○) Never allow: echo
+  ┃    (○) Yes, and don't ask
+  ┃        again for anything
+  ┃        (always-approve mode)
+
+  Enter:send  │  Esc:back

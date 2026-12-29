@@ -1,0 +1,29 @@
+
+  main /p/t/a/gkquotep/work                                                13 / 200k │ [Dashboard]
+
+
+     ❯ CASE-quote:qpermissiongk|                                                         2:26 PM
+
+                                                  ▲
+       ┃  → narrow scope
+       ┃
+       ┃  2 (●) Yes, proceed
+       ┃  3 (○) No, reject (type to add feedback)
+       ┃  4 (○) Never allow: echo
+       ┃    (○) Yes, and don't ask again for anything (always-approve mode)
+       ┃
+
+       2/4:select  │  Tab:next option  │  →:scope  │  Ctrl+c:cancel  │  Esc:scrollbac
+     ◇ code   [Copy]
+
+     It is answered.
+
+     Worked for 0.3s
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ ⟦ae:msg from lead⟧                                                                         │
+  │   The row 2 (●) Yes, proceed stands there.                                                   │
+  ╰────────────────────────────────────────────────────────────────────────────────────── probe ─╯
+
+  Enter:send  │  Opt+Enter:newline  │  Shift+Tab:mode  │  Ctrl+x:shortcuts

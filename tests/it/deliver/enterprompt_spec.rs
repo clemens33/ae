@@ -598,16 +598,21 @@ fn a_screen_lost_after_the_first_enter_gets_no_second_enter() {
     assert_eq!(code, Some(0), "{stderr}");
 }
 
-/// Control: opencode has no detector row. It keeps its Enter, on a screen ae
-/// cannot read and under another tool's question.
+/// Control: gemini has no detector row. It keeps its Enter, on a screen ae cannot
+/// read and under another tool's question. opencode has rows of its own
+/// (`prompt224_spec`), and the question of another tool is none of them.
 #[test]
-fn opencode_has_no_detector_row_and_keeps_its_enter() {
-    for (tag, blind) in [("ep-ocblind", true), ("ep-ocask", false)] {
+fn a_tool_without_a_row_for_the_screen_keeps_its_enter() {
+    for (tag, tool, blind) in [
+        ("ep-geblind", "gemini", true),
+        ("ep-geask", "gemini", false),
+        ("ep-ocask", "opencode", false),
+    ] {
         assert!(
-            ae::watchdog::human_prompt_class(CLAUDE_TRUST, "opencode").is_none(),
-            "setup: opencode has no row"
+            ae::watchdog::human_prompt_class(CLAUDE_TRUST, tool).is_none(),
+            "setup: {tool} has no row for this question"
         );
-        let rig = Rig::with_frame(tag, "opencode", OPENCODE_CLEAR);
+        let rig = Rig::with_frame(tag, tool, OPENCODE_CLEAR);
         let envs = if blind {
             blind_on(&rig, "paste")
         } else {
@@ -956,13 +961,14 @@ fn reads_before_each_enter(rig: &Rig) -> Vec<usize> {
 fn every_enter_follows_one_or_two_screen_reads_for_a_tool_with_rows() {
     let (claude_staged, codex_staged) = (staged_frame(CLAUDE), staged_frame(CODEX_FOLDER));
     let mut seen = Vec::new();
-    // A staged box after Enter is retried twice; agy and opencode have no
-    // modelled box, so theirs is the one Enter.
+    // A staged box after Enter is retried twice; agy, opencode and gemini have no
+    // modelled box, so theirs is the one Enter. gemini has no row to read for.
     for (tool, clear, staged) in [
         ("claude", CLAUDE_CLEAR, Some(claude_staged.as_str())),
         ("codex", CODEX_CLEAR, Some(codex_staged.as_str())),
         ("agy", AGY_CLEAR, None),
         ("opencode", OPENCODE_CLEAR, None),
+        ("gemini", OPENCODE_CLEAR, None),
     ] {
         let rig = Rig::with_frame(&format!("ep-reads-{tool}"), tool, clear);
         if let Some(staged) = staged {
@@ -987,7 +993,10 @@ fn every_enter_follows_one_or_two_screen_reads_for_a_tool_with_rows() {
             "{tool}: {reads:?}"
         );
     }
-    assert_eq!(seen[2..], [("agy", vec![1]), ("opencode", vec![0])]);
+    assert_eq!(
+        seen[2..],
+        [("agy", vec![1]), ("opencode", vec![1]), ("gemini", vec![0])]
+    );
 }
 
 // ---- a quoted question is no question -----------------------------------------

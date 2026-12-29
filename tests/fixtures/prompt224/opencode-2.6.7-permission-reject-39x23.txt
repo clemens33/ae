@@ -1,0 +1,22 @@
+ ! Synthetic reply.              +
+ ┃  three.txt|
+ ┃
+
+    + 1 tool
+
+    Synthetic reply.
+
+    Build · Probe · 332ms · 1000.0
+    tok/s
+
+ ┃
+ ┃  △ Reject permission
+ ┃
+ ┃  Tell OpenCode what to do
+ ┃  differently
+ ┃
+ ┃
+ ┃
+ ┃
+ ┃  enter confirm  esc cancel
+ ┃

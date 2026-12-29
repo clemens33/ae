@@ -1,0 +1,29 @@
+   Synthetic reply.              +
+
+  ┃
+  ┃  CASE-quote:qpermissionoc|
+  ┃
+
+     This is how the question looked:
+
+       ┃
+       ┃  △ Permission required
+       ┃
+       ┃  $ echo sizes > marker3.txt
+       ┃
+       ┃
+       ┃   Allow once   Always allow   Reject             ctrl+f fullscreen  ⇆ select
+       ┃
+
+     It is answered.
+
+     Build · Probe · 142ms · 333.3 tok/s
+
+
+  ┃
+  ┃  ⟦ae:msg from lead⟧
+  ┃  The row △ Permission required stands there.
+  ┃
+  ┃  Build · Probe Probe
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /private/tmp/aeprobe224/ocquotep/work:main                              13 (0%)  ctrl+p commands

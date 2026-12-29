@@ -1,0 +1,23 @@
+ ? Synthetic reply.              +
+
+ ┃
+ ┃  Questions
+ ┃
+ ┃  Which colour should the probe
+ ┃  use for the long table that it
+ ┃  draws on every screen of this
+ ┃  harmless test?
+ ┃
+ ┃  1. Colour number 1 of the long
+ ┃     list
+ ┃     Use colour 1, a harmless
+ ┃     choice with a text that is
+ ┃     wider than a narrow pane
+ ┃  2. Colour number 2 of the long
+ ┃     list
+ ┃     Use colour 2, a harmless
+ ┃     choice with a text that is
+ ┃     wider than a narrow pane
+ ┃  3. Colour number 3 of the long
+ ┃     list
+ ┃     Use colour 3, a harmless

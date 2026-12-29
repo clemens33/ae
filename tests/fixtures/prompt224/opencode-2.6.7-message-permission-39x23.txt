@@ -1,0 +1,22 @@
+   Synthetic reply.              +
+      ┃  △ Permission required
+      ┃
+      ┃  $ echo sizes > marker3.txt
+      ┃
+      ┃
+      ┃   Allow once   Always allow
+    Reject             ctrl+f
+    fullscreen  ⇆ select
+      ┃
+
+    It is answered.
+
+    Build · Probe · 98ms · 3000.0 tok/
+    s
+
+ ┃
+ ┃
+ ┃
+ ┃ Probe
+ ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ /…/aepro…/ocquotep/work:main  13 (0%)

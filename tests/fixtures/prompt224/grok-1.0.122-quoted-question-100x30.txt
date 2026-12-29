@@ -1,0 +1,29 @@
+
+  main /p/t/a/gkquoteq/work                                                13 / 200k │ [Dashboard]
+
+
+     ❯ CASE-quote:qquestiongk|                                                           2:26 PM
+
+
+       ┃
+       ┃
+       ┃  1 (○) Red (Recommended)  Use red
+       ┃  2 (○) Blue               Use blue
+       ┃  z (○) Type your answer here
+       ┃
+       ┃  ↑/↓ navigate · y copy
+       ┃
+
+       Tab:next answer  │  Esc:scrollback  │  Shift+x:dismiss
+     ◇ code   [Copy]
+
+     It is answered.
+
+     Worked for 0.3s
+
+
+  ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ ❯ Synthetic reply.                                                                           │
+  ╰────────────────────────────────────────────────────────────────────────────────────── probe ─╯
+
+  Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+x:shortcuts

@@ -1,0 +1,11 @@
+ main /p/t/a/gkmore/work                                13 / 200k │ [Dashboard]
+    ◆ Create new-file.txt
+
+      1  probe
+      2  second row
+
+
+   ◆ Running Write `new-file.txt` 4.6s                          4.8s ⇣13 [stop]
+ ┃
+ ┃  ›  Allow Edit to new-file.txt?
+ 2/4:select  │  Tab:next option  │  Ctrl+c:cancel  │  Esc:scrollback

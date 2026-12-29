@@ -1,0 +1,22 @@
+ ? Synthetic reply.              +
+    Synthetic reply.
+
+    Build · Probe · 6.0s · 181.8 tok/s
+
+ ┃
+ ┃  CASE-ask2|
+ ┃
+
+    → Asked 2 questions
+
+ ┃
+ ┃  Questions
+ ┃
+ ┃  Choice  Shape  Submit
+ ┃
+ ┃  Choice: Red (Recommended)
+ ┃  Shape: Circle
+ ┃
+ ┃  ⇆ tab  enter        esc dismiss
+ ┃         submit
+ ┃

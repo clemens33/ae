@@ -1,0 +1,29 @@
+ ! Synthetic reply.              +
+  ┃
+  ┃  CASE-both:boxoc:shell:echo two > two.txt|
+  ┃
+
+     The input box looks like this:
+
+       ┃
+       ┃
+       ┃
+       ┃  Build · Probe Probe
+       ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+     That is all.
+
+  ┃
+  ┃  ⠸ echo two > two.txt
+  ┃
+
+     Press ctrl+b to move running work to the background
+
+  ┃
+  ┃  △ Permission required
+  ┃
+  ┃  $ echo two > two.txt
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Reject             ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃
