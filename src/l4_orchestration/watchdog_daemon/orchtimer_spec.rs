@@ -350,6 +350,36 @@ fn a_resume_trim_never_delivers_a_claimed_slot_again() {
     }
 }
 
+/// A spent slot can stay the newest due one of its row for a day plus the
+/// widest zone change (2 x 14:59), so 53 h 58 min. A resume holds its record for
+/// 54 h, a skip like a claim. An hour each way covers the trim's real clock.
+#[test]
+fn a_resume_trim_holds_claimed_and_skipped_slots_for_54_hours() {
+    let rows = "[orchestrator_wake]\nrounds = every 30m 00:00-23:59 | Run the fleet pass.\n";
+    let wake = WakeSeat::new("ot-trim-age", "claude", IDLE, rows);
+    let now = Timestamp::now().epoch();
+    let ago = |hours: i64| Timestamp::from_epoch(now - hours * 3_600).to_string();
+    for hours in [55, 53] {
+        wake.cycle(&mut Carry::new(), &ago(hours), ZONE);
+        let journal = wake.record(crate::store::EVENTS);
+        let claim = journal.lines().rfind(|line| line.contains(DUE));
+        let skip = claim.expect("one claim").replace(DUE, SKIP);
+        wake.seat.append(&skip.replace("rounds", "nights"));
+    }
+    let spent = [DUE, SKIP].map(|action| wake.slots(action));
+    let (at, keep) = (ago(52), crate::store::EVENTS_KEEP);
+    let note = format!("{{\"ts\":\"{at}\",\"actor\":\"human\",\"action\":\"memo\"}}\n");
+    crate::store::open(&wake.seat.dir)
+        .append_event(&note.repeat(keep))
+        .expect("real journal append");
+    assert_eq!(wake.actions("memo").len(), keep, "only notes in the window");
+    let _ = crate::session_launch::trim_notice_probe(&wake.seat.dir);
+    for (action, slots) in [DUE, SKIP].into_iter().zip(spent) {
+        assert_eq!(slots.len(), 2, "{action} records 55 h and 53 h old");
+        assert_eq!(wake.slots(action), slots[1..], "{action}: only 53 h stays");
+    }
+}
+
 #[test]
 fn after_downtime_only_each_rows_newest_due_slot_can_fire() {
     let wake = WakeSeat::new("ot-downtime", "claude", IDLE, ROUNDS);
