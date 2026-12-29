@@ -832,6 +832,8 @@ fn other_words_after_an_enter_get_no_enter_and_leave_the_send_unconfirmed() {
     for (tag, scene, pasted, enter, keys) in [
         ("oe-other", &STASH, STASH.pasted, "enter-1", "PE"),
         ("oe-older", &CLAUDE, older.as_str(), "enter-1", "PE"),
+        // This client never draws the paste. The first Enter goes out on an empty box.
+        ("oe-undrawn", &CLAUDE, CLAUDE.clear, "enter-1", "PE"),
         ("oe-third", &STASH, STASH.pasted, "enter-2", "PEE"),
     ] {
         let rig = seat(tag, scene);
