@@ -2033,10 +2033,8 @@ fn a_new_watchdog_knows_what_is_owed_although_the_reset_moved() {
         }
         [carry.pending[0].receipt(), carry.asks[0].receipt()]
     };
-    let row = |action: &str, reference: &str| {
-        parsed(&journal_line(
-            "watchdog", action, "lead", reference, "quota",
-        ))
+    let row = |actor: &str, action: &str, reference: &str| {
+        parsed(&journal_line(actor, action, "lead", reference, "quota"))
     };
     let owed = |rows: &[Event], reset: i64| {
         let mut next = QuotaCarry::default();
@@ -2045,18 +2043,22 @@ fn a_new_watchdog_knows_what_is_owed_although_the_reset_moved() {
         [next.pending.len(), next.asks.len()]
     };
 
-    let refused = |reference: String| row(crate::tracked::ABANDONED_ACTION, &reference);
+    let refused = |reference: String| row("watchdog", crate::tracked::ABANDONED_ACTION, &reference);
     let mut rows = Vec::from(references(13_600).map(refused));
     for (moved, count) in [(-60, 1), (0, 1), (60, 1), (61, 0)] {
         assert_eq!(owed(&rows, 13_600 + moved), [count; 2], "{moved}");
     }
     // Both landed later, under another second of the same reset. The older
-    // refusal does not bring them back.
-    let [advice, ask] = references(13_601);
-    rows.push(row(crate::quota::action::ADVISORY, &advice));
-    rows.push(row(crate::quota::action::CHECKPOINT, &ask));
-    for moved in [0, 1] {
-        assert_eq!(owed(&rows, 13_600 + moved), [0; 2], "{moved}: both landed");
+    // refusal does not bring them back. Only the watchdog can write that: the
+    // same two rows of another actor end nothing.
+    for (actor, count) in [("lead", 1), ("watchdog", 0)] {
+        let [advice, ask] = references(13_601);
+        rows.push(row(actor, crate::quota::action::ADVISORY, &advice));
+        rows.push(row(actor, crate::quota::action::CHECKPOINT, &ask));
+        for moved in [0, 1] {
+            let left = owed(&rows, 13_600 + moved);
+            assert_eq!(left, [count; 2], "{moved}: {actor} wrote both rows");
+        }
     }
 }
 
