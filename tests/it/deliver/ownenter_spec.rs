@@ -908,6 +908,14 @@ fn a_paste_drawn_after_the_first_enter_is_pressed_again() {
     }
 }
 
+/// An older message of ae comes into view only together with this paste. ae did not paste it in this
+/// send, so it is no part of the own paste.
+#[test]
+fn an_older_message_that_appears_with_the_paste_gets_no_enter() {
+    let both = "⟦ae:msg from lead⟧ an older note⟦ae:msg from tui⟧\n  own paste canary";
+    let _ = stops("oe-both", &CLAUDE, &typed(CLAUDE.clear, both));
+}
+
 // ---- a chip that stood there before ---------------------------------------------------------------
 
 /// A paste of a person stands folded and alone in the box. It counts as text like any other.

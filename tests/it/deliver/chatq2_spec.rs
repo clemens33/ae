@@ -290,8 +290,6 @@ fn an_unproved_oversized_notice_pauses_and_confirmed_retry_dedupes_a_late_ask() 
             .any(|body| body == b"@lead after the unknown head")
     );
 
-    fs::write(writer.tool.scratch.join("control.show-overview-paste"), []).unwrap();
-    writer.tool.frame_barrier();
     exercise_late_retry(&writer, &pane, id, wire.as_bytes());
 }
 

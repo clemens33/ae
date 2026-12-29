@@ -31,6 +31,14 @@ fn a_style_proof_with_one_wrong_part_keeps_the_long_footer() {
     });
     let dir = r.world.root.join("sessions/stamp-check");
     let meta_path = dir.join("meta");
+    // The long footer takes more rows than a default window has. A real client scrolls inside its
+    // box. This one lets its prompt row leave the screen, and then there is no box to read.
+    let pane = read(&meta_path)
+        .lines()
+        .find_map(|line| line.strip_prefix("main_pane=").map(str::to_owned))
+        .expect("setup: the pane of the lead");
+    let resize = r.world.tmux("resize-window -x 80 -y 50 -t", &[&pane]);
+    assert!(resize.0, "setup: room for the long footer");
     let rows = || {
         read(&meta_path)
             .lines()
