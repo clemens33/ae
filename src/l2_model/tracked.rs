@@ -5443,7 +5443,8 @@ pub(crate) fn records_paste(
 ) -> bool {
     let summary = event.summary.as_deref();
     event.body_file.as_deref() == Some(body_file)
-        && ((event.action == action && summary_is_unconfirmed(summary))
+        && ((event.action == action
+            && (summary_is_unconfirmed(summary) || crate::watchdog::pending_update(event)))
             || (notice
                 && event.action == ABANDONED_ACTION
                 && summary.is_some_and(|text| text.starts_with(&refusal_prefix(NOTICE_UNPROVEN)))))

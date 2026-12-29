@@ -360,6 +360,30 @@ fn attempt<W: Write>(
     let wanted = crate::run::instructions_fingerprint(&rendered);
     let meta = crate::meta::read_bytes(journal.meta_dir).unwrap_or_default();
     if crate::meta::instructions_unsettled(&meta, seat.slot, &seat.launch, &wanted) {
+        if let Some(version) = prompt.as_deref().map(crate::config::charter_version)
+            && super::recovery::submitted(
+                journal.meta_dir,
+                crate::watchdog::CHARTER_UPDATE_ACTION,
+                (seat.slot, &seat.launch),
+                &charter_body(&rendered),
+            )
+        {
+            if let Err(why) = settle(
+                journal.meta_dir,
+                (seat.slot, &seat.launch),
+                &wanted,
+                Some(version),
+                Receipt::Landed,
+            ) {
+                writeln!(
+                    err,
+                    "ae: watchdog: could not settle the resubmitted charter update ({}); will retry settlement",
+                    why.cause()
+                )?;
+                return Ok(Charter::Unresolved);
+            }
+            return Ok(Charter::Idle);
+        }
         return Ok(Charter::Unresolved);
     }
     let charter_behind = behind(orchestrator.running);
@@ -419,9 +443,9 @@ fn attempt<W: Write>(
             why.cause()
         )?;
     }
-    journal.record_referring(
+    journal.record_routed(
         crate::watchdog::CHARTER_UPDATE_ACTION,
-        &seat.agent,
+        (&seat.agent, seat.slot),
         &reference,
         receipt.summary(),
         err,

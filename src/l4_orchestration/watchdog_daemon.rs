@@ -93,6 +93,7 @@ mod deadnotice;
 mod heldprompt;
 mod owed;
 mod ownernotice;
+mod recovery;
 mod slim;
 pub(crate) use ownernotice::tell_outcome;
 mod left_overview;
@@ -2156,7 +2157,35 @@ impl Journal<'_> {
         reference: &str,
         summary: &str,
     ) -> Result<(), store::Error> {
-        let line = self.referring_line(action, (target, slot), reference, summary);
+        // An update reference also names its launch. Tie its unconfirmed
+        // delivery to the unique stored body before permitting resubmit.
+        let receipt = if crate::watchdog::context_update(action)
+            && summary.contains(" update unconfirmed;")
+        {
+            read_events(self.meta_dir).into_iter().rev().find(|row| {
+                row.actor == ACTOR
+                    && row.action == tracked::RECEIPT_ACTION
+                    && row.reference.as_deref() == Some(reference)
+                    && row.target_slot.value() == Some(slot)
+                    && row
+                        .paste
+                        .as_ref()
+                        .is_some_and(|paste| paste.action == action)
+            })
+        } else {
+            None
+        };
+        let body = receipt
+            .as_ref()
+            .and_then(|row| row.body_file.as_deref())
+            .unwrap_or_default();
+        let line = self.referring_line_with(
+            action,
+            (target, slot),
+            reference,
+            summary,
+            &[("body_file", body)],
+        );
         store::open(self.meta_dir).append_event(&line)
     }
 
@@ -3070,6 +3099,11 @@ impl Cycle<'_> {
         let mut held_copy = continuation
             .take_if(|(owed, requested)| continuation::named_copy(&events, owed, *requested));
         let continuation_owed = continuation.is_some();
+        // Only the journal at cycle entry can authorize a recovery. A
+        // delivery in this cycle gets its first look in the next one.
+        if complete && !settling {
+            self.recover_updates(&events, &observed, err)?;
+        }
         // An owed continuation gets the seat's turn. Otherwise, the charter's
         // attempt owns the cycle and an unresolved charter names the remedy.
         let charter = if continuation

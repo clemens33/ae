@@ -1468,7 +1468,8 @@ fn enrich_list_seats(
 /// The requested reseat and each running seat's instruction currency for the
 /// `ae list` table and `ae brief`, nothing written. One meta read per session
 /// and one process read for the whole listing, then per running seat one seat
-/// read with its config files and one render.
+/// read with its config files and one render. A stale seat that can refresh
+/// gets one capture of its listed pane to check for a draft.
 fn enrich_table_and_brief(
     snapshot: &liveness::Snapshot,
     world: &mut listing::World,
@@ -1522,13 +1523,15 @@ fn enrich_table_and_brief(
             .filter(|agent| agent.alive != Some(false))
             .filter_map(|agent| {
                 let seat = meta.roster().iter().find(|seat| seat.name == agent.name)?;
+                let listed = panes.and_then(|rows| rows.get(&seat.slot)?.as_ref());
                 // The meta read again must still seat this agent in this slot.
                 (meta::sole_value(&bytes, &format!("seat.{}", seat.slot))
                     == Some(agent.name.as_bytes()))
                 .then(|| SeatLook {
                     agent: agent.name.clone(),
                     slot: seat.slot.clone(),
-                    pane: panes.and_then(|panes| panes.get(&seat.slot)?.as_ref()?.pid),
+                    pane: listed.and_then(|pane| pane.pid),
+                    pane_id: listed.and_then(|pane| pane.pane_id.clone()),
                     held: policy::files::read_proof(&record.path, &seat.slot),
                 })
             })
@@ -1549,6 +1552,7 @@ fn enrich_table_and_brief(
 
 /// One running seat before its instructions are judged.
 struct SeatLook {
+    pane_id: Option<String>,
     agent: String,
     slot: String,
     /// The root process of its pane, where one pane was listed.
@@ -1583,7 +1587,15 @@ fn seat_facts(
             } else {
                 run::instructions::observe(dir, bytes, (slot, seat.pane), &seat.held, starts)
                     .and_then(|observed| {
-                        run::instructions::fact(dir, bytes, slot, name, observed, clock)
+                        run::instructions::fact(
+                            dir,
+                            bytes,
+                            slot,
+                            name,
+                            observed,
+                            clock,
+                            seat.pane_id.as_deref(),
+                        )
                     })
             };
             fact.map(|fact| (seat.agent, fact))

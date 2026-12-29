@@ -721,7 +721,8 @@ does not prove that the seat follows it, so the mark stays. `ae brief` also name
 was handed only the pointer: `spend policy by pointer, not verified: <agent>`.
 
 `<way>` for a `stale` or `not proved` Claude Code or Codex seat is
-[`ae refresh <session> <agent>`](#ae-refresh-session-agent---expect-uuid-uuid). A successful refresh
+[`ae refresh <session> <agent>`](#ae-refresh-session-agent---expect-uuid-uuid). When ae sees a draft, check it and clear the input box before the refresh.
+A successful refresh
 or a fresh conversation removes the mark. The mark also goes when its reason goes: the changed
 text is changed back before the conversation saw another one, or ae refuses the update turn before
 the paste. A seat that `ae refresh` cannot take (a seat of a named
@@ -3392,9 +3393,12 @@ most one update turn.
 - A turn refused before any paste leaves the confirmed stamp unchanged and releases its claim; a
   later cycle tries again. The orchestrator journals the refusal as a `charter-update` row. The
   refusal of a lead seat writes no row.
-- A turn whose submit ae cannot confirm stays claimed in `instructions_pending.<slot>`. `ae list`
-  reads the orchestrator seat stale or unverified until a later turn lands or the seat starts
-  again.
+- A turn whose submit ae cannot confirm stays claimed in `instructions_pending.<slot>`.
+  For a recorded paste the watchdog waits until the next idle cycle. It uses the same
+  proof as `ae resubmit` and can press Enter once. It never submits a scrolled box.
+  A confirmed submit closes the claim for the same launch and render only. A changed
+  render still needs its own turn. If the box stays blocked the watchdog alerts the lead.
+  An older box without a receipt needs a person to check and clear the input first.
 - Before the claim, the watchdog notes the render in the proof file of a lead seat, because the
   paste changes what the conversation has read. A turn refused before any paste takes the note
   back. After a turn that may have been pasted, only a fresh conversation proves the seat again.

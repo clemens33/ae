@@ -171,6 +171,24 @@ pub fn compose(
     (notice.len() <= NOTICE_CAP).then_some(notice)
 }
 
+/// Read the release from the update heading, after its provenance line,
+/// or from the corresponding pointer. Only this one field may vary across
+/// upgrades. The other bytes must still agree exactly.
+pub(crate) fn update_release(text: &str) -> Option<&str> {
+    let (_, versioned) = text.split_once(" UPDATE (ae ")?;
+    let (release, _) = versioned.split_once("): ")?;
+    crate::install::is_version(release).then_some(release)
+}
+
+/// Rebuild a fresh update with just the release of the original paste.
+pub(crate) fn at_release(text: &str, release: &str) -> String {
+    text.replacen(
+        &format!(" UPDATE (ae {}): ", crate::shape::VERSION),
+        &format!(" UPDATE (ae {release}): "),
+        1,
+    )
+}
+
 /// Reconstruct an older peer pointer for an outstanding receipt only. The
 /// saved body, routing and reference must still produce exactly those bytes.
 pub(crate) fn previous(

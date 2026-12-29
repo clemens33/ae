@@ -271,9 +271,10 @@ fn witness(seat: &Seat<'_>, paste: &PasteReceipt) -> Result<SeatStart, Bar> {
 /// Whether the receipt names what a delivery of this body pastes: the
 /// delivery's own mode decision taken again ([`notice::prepare`]) from a stored
 /// body of `bytes`, the seat's composer and the pasting delivery's own row. A
-/// body within the limit is its own text and takes no pointer; a longer one is
+/// direct turn is its own text and takes no pointer. A context update or long turn is
 /// exactly the pointer ae composes. The receipt's copy alone never chooses.
-fn names_its_paste(seat: &Seat<'_>, claim: &Claim, model: InputModel, bytes: usize) -> bool {
+fn names_its_paste(seat: &Seat<'_>, claim: &Claim, model: InputModel, body: &[u8]) -> bool {
+    let bytes = body.len();
     let (_, record) = &claim.record;
     let body_file = Path::new(&claim.body_file);
     // The helper directory the body was stored under, as the delivery spelled it.
@@ -319,8 +320,29 @@ fn names_its_paste(seat: &Seat<'_>, claim: &Claim, model: InputModel, bytes: usi
             let Some(pointer) = claim.paste.pointer.as_ref() else {
                 return false;
             };
-            if matches!(mode, Ok(notice::Mode::Notice(text)) if &text == pointer) {
-                return true;
+            if let Ok(notice::Mode::Notice(text)) = mode {
+                if crate::watchdog::context_update(&claim.paste.action) {
+                    // The stored body has already passed its digest check.
+                    let heading = match claim.paste.action.as_str() {
+                        crate::watchdog::CHARTER_UPDATE_ACTION => "CHARTER",
+                        crate::watchdog::INSTRUCTIONS_UPDATE_ACTION => "INSTRUCTIONS",
+                        crate::watchdog::RULES_UPDATE_ACTION => "RULES",
+                        _ => return false,
+                    };
+                    return body
+                        .split(|byte| *byte == b'\n')
+                        .nth(1)
+                        .and_then(|line| std::str::from_utf8(line).ok())
+                        .and_then(|line| line.strip_prefix(heading))
+                        .filter(|tail| tail.starts_with(" UPDATE (ae "))
+                        .and_then(notice::update_release)
+                        .is_some_and(|version| {
+                            notice::at_release(&text, version) == pointer.as_str()
+                        });
+                }
+                if &text == pointer {
+                    return true;
+                }
             }
             let old = notice::previous(
                 &claim.paste.action,
@@ -350,7 +372,7 @@ fn pasted(seat: &Seat<'_>, claim: &Claim, model: InputModel) -> Result<String, B
     if crate::install::sha256_hex(&bytes) != claim.paste.sha256 {
         return Err(Bar::new("body", "the stored body changed since the paste"));
     }
-    if !names_its_paste(seat, claim, model, bytes.len()) {
+    if !names_its_paste(seat, claim, model, &bytes) {
         return Err(Bar::new(
             "body",
             "the receipt does not name the text a delivery of this body pastes",
@@ -608,6 +630,82 @@ fn press(
         by.target, claim.paste.body
     )?;
     Ok(code)
+}
+
+/// Result of one watchdog look. Only a busy seat or a contended lock
+/// can defer the look to a later cycle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Recovery {
+    Wait,
+    Stopped,
+    Submitted,
+}
+
+/// Reuse the helper's proof, journal spend and last look, but admit only
+/// this exact local update and the watchdog's already identified launch.
+pub(crate) fn update(
+    dir: &Path,
+    server: &ServerId,
+    target: &Resolved,
+    launch: &str,
+    update: &Event,
+    err: &mut impl Write,
+) -> io::Result<Recovery> {
+    let seat = Seat {
+        server,
+        pane: &target.pane,
+        dir: dir.to_owned(),
+        session: &target.session,
+        slot: &target.slot,
+        agent: &target.agent,
+    };
+    let Some(_lock) = deliver::lock_target(dir, seat.pane, Duration::ZERO) else {
+        return Ok(Recovery::Wait);
+    };
+    let proof = match proven(dir, &seat) {
+        Ok(proof) => proof,
+        Err(bar) if bar.busy => return Ok(Recovery::Wait),
+        Err(bar) => {
+            writeln!(
+                err,
+                "ae: watchdog: resubmit to {} refused — {}: {}",
+                seat.agent, bar.class, bar.why
+            )?;
+            return Ok(Recovery::Stopped);
+        }
+    };
+    let held = &proof.0;
+    if !crate::watchdog::pending_update(update)
+        || held.sender.as_str() != seat.session
+        || held.paste.action != update.action
+        || update.body_file.as_deref() != Some(held.body_file.as_str())
+        || held.record.1.actor != WATCHDOG_ACTOR
+    {
+        return Ok(Recovery::Stopped);
+    }
+    let Ok(guard) =
+        tracked::admit_agent_address(dir, server, target, AddressMode::Leg(seat.slot, launch))
+    else {
+        return Ok(Recovery::Stopped);
+    };
+    let by = Presser {
+        actor: WATCHDOG_ACTOR,
+        session: seat.session,
+        target: seat.agent,
+    };
+    let code = press(
+        by,
+        &seat,
+        &guard.acting(WATCHDOG_ACTOR),
+        &proof,
+        &mut io::sink(),
+        err,
+    )?;
+    Ok(if code == 0 {
+        Recovery::Submitted
+    } else {
+        Recovery::Stopped
+    })
 }
 
 /// The seat's name as its own session's rows spell it.
@@ -1208,7 +1306,12 @@ mod tests {
             sender_dir: PathBuf::from("/s"),
             record: (String::new(), record),
         };
-        names_its_paste(&seat, &claim, InputModel::BorderDelimited, bytes)
+        names_its_paste(
+            &seat,
+            &claim,
+            InputModel::BorderDelimited,
+            &vec![b'x'; bytes],
+        )
     }
 
     #[test]

@@ -330,10 +330,12 @@ watchdog's actions does not reach it, because it submits through `submit_bounded
 The capture and the paste stay two tmux commands, so a keystroke that lands between them is
 not seen.
 
-The transport threshold is 8192 framed bytes. Bodies at or below it are pasted directly;
-larger Claude/Codex bodies are published once in the sender's `messages/` directory and
-only a <=300-byte notice is pasted. Same-session notices use `messages/<file>`; a
-cross-session ask/review carries the sender-owned absolute body and reply-helper paths.
+For modelled tools ae pastes a pointer for every watchdog charter, instructions and rules
+update and for other bodies above 8192 framed bytes. Shorter ordinary messages go directly.
+The pointer uses at most 300 bytes. It names the saved file under `messages/` in the
+sender's session directory. For a sibling session the path starts with `../<sender>/`.
+The saved request gives the exact reply command. The reader resolves a relative path
+from its own session directory.
 Before Enter, `_capture_input_region` rows from the prompt to the tool's border/blank
 separator are stripped of trailing spaces and their two-space continuation indents; the
 joined bytes must equal the intended notice, including the v4 head and terminal id

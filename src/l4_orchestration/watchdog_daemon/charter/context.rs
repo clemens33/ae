@@ -163,6 +163,47 @@ fn head() -> String {
     )
 }
 
+/// A matching confirmed resubmit closes this render's claim. Keep the
+/// exposure and stamp the proof only for the process whose turn it was.
+fn instructions_due(
+    dir: &Path,
+    seat: &Seat,
+    wanted: &str,
+    rendered: &str,
+    err: &mut impl Write,
+) -> std::io::Result<bool> {
+    let Ok(meta) = crate::meta::read_bytes(dir) else {
+        return Ok(false);
+    };
+    let target = (seat.slot, seat.launch.as_str());
+    if crate::meta::instructions_unsettled(&meta, seat.slot, &seat.launch, wanted) {
+        let start = crate::policy::files::proved_start(dir, seat.slot);
+        if super::super::recovery::submitted(
+            dir,
+            crate::watchdog::INSTRUCTIONS_UPDATE_ACTION,
+            target,
+            &format!("{}\n\n{rendered}", head()),
+        ) && let Err(why) =
+            crate::meta::settle_pasted(dir, target, wanted, start.as_deref(), true)
+                .map_err(|why| std::io::Error::other(why.cause().to_string()))
+                .flatten()
+        {
+            writeln!(
+                err,
+                "ae: watchdog: could not settle the resubmitted instructions update for {} ({why}); will retry settlement",
+                seat.slot
+            )?;
+        }
+        return Ok(false);
+    }
+    Ok(crate::meta::instructions_owed(
+        &meta,
+        seat.slot,
+        &seat.launch,
+        wanted,
+    ))
+}
+
 /// One instructions attempt for the lead-role `seat`. The current render must
 /// be readable (`render`; a refused render sends nothing and claims nothing)
 /// and owed to the launch ([`crate::meta::instructions_owed`], read without a
@@ -187,8 +228,7 @@ pub(super) fn attempt<W: Write>(
         return Ok(false);
     };
     let wanted = crate::run::instructions_fingerprint(&rendered);
-    let owed = crate::meta::read_bytes(journal.meta_dir)
-        .is_ok_and(|meta| crate::meta::instructions_owed(&meta, seat.slot, &seat.launch, &wanted));
+    let owed = instructions_due(journal.meta_dir, seat, &wanted, &rendered, err)?;
     if !owed || !admits(sight, Turn::Instructions) {
         return Ok(false);
     }

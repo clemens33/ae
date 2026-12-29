@@ -27,13 +27,22 @@ use super::{
 pub(crate) struct Bar {
     pub(crate) class: &'static str,
     pub(crate) why: String,
+    pub(crate) busy: bool,
 }
 
 impl Bar {
+    fn busy(class: &'static str, why: &str) -> Self {
+        Self {
+            busy: true,
+            ..Self::new(class, why)
+        }
+    }
+
     pub(crate) fn new(class: &'static str, why: impl Into<String>) -> Self {
         Self {
             class,
             why: why.into(),
+            busy: false,
         }
     }
 }
@@ -87,7 +96,7 @@ pub(crate) fn barred(
             ));
         }
         PromptRead::CodexServiceWait => {
-            return Some(Bar::new("prompt", CODEX_SERVICE_WAIT_REASON));
+            return Some(Bar::busy("prompt", CODEX_SERVICE_WAIT_REASON));
         }
         PromptRead::Unmodelled => {
             return Some(Bar::new("tool", "ae reads no prompt of this tool"));
@@ -104,14 +113,22 @@ pub(crate) fn barred(
         chip: PasteChip::None,
         columns: transport::observe_pane_size(at.server, at.id).map(|size| size.width),
     };
+    // A long turn can outlive any number of watchdog cycles. It must
+    // not consume the automatic check even if the draft has changed.
+    let idle = region::emptied(capture, model, rest)
+        .map(|screen| harness_state::classify_seat(&screen, at.tool, release));
+    if matches!(
+        idle,
+        Some(HarnessState::Busy | HarnessState::CodexServiceWait)
+    ) {
+        return Some(Bar::busy("not-idle", "the seat is still busy"));
+    }
     if payload::shown(capture, drawing, pasted) != Some(payload::Shown::Text) {
         return Some(Bar::new(
             "composer",
             "the input box does not show exactly the text ae pasted",
         ));
     }
-    let idle = region::emptied(capture, model, rest)
-        .map(|screen| harness_state::classify_seat(&screen, at.tool, release));
     if idle != Some(HarnessState::Idle) {
         return Some(Bar::new(
             "not-idle",

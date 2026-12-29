@@ -228,6 +228,7 @@ pub(crate) struct WorldRead {
 /// What one listed pane shows of a seat: its root pid and foreground command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SeatPane {
+    pub(crate) pane_id: Option<String>,
     pub(crate) pid: Option<u32>,
     pub(crate) command: Option<String>,
 }
@@ -467,6 +468,7 @@ fn observed_runtimes(
                             .and_modify(|held| *held = None)
                             .or_insert_with(|| {
                                 Some(SeatPane {
+                                    pane_id: pane.pane_id.clone(),
                                     pid: pane.pid,
                                     command: pane.command.clone(),
                                 })

@@ -556,9 +556,14 @@ After the per-pane pass:
 9. **Missing pane check** — agents registered in `meta` whose tmux panes have vanished. Alert once each.
    When a dead notice has an uncertain result, `ae brief` names the worker so the spawner
    can inspect its pane. A failed brief records `brief-gave-up` before ae removes the retry
-   record. Its spawner gets the worker and the preserved path. If an instructions turn is
-   unconfirmed, the other lead gets one notice to inspect the pane. Without a mate the
-   spawner receives it, then the owner if there is no spawner. These notices stay owed
+   record. Its spawner gets the worker and the preserved path. For an unconfirmed instructions, charter or rules update with a paste receipt,
+   the next cycle checks the box. A busy tool defers the check until idle. The watchdog
+   spends the receipt before it presses Enter once. The entire pointer must be visible,
+   alone and unchanged. A hidden row, an unknown frame or extra text bars the key.
+   A confirmed submit settles the claim for that exact render and launch. If the check
+   fails or the submit stays unconfirmed, the other lead gets one notice to inspect the
+   pane. Without a mate the spawner receives it, then the owner if there is no spawner.
+   An instructions update without a receipt keeps its immediate notice. These notices stay owed
    after a refusal. The first dead notice waits up to `AE_SEND_DEFER_SEC`
    (30 seconds by default) for a free box. Its retries, even after a restart,
    and all brief and instructions notices refuse a busy box immediately.

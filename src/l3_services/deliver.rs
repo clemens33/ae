@@ -1105,6 +1105,7 @@ pub(crate) fn deliver_composed_waiting(
         return Ok(Some(Err(refused(&body_file, Stage::BeforeInput))));
     }
     let _ = transport::send_key(request.server, request.pane, Key::CancelCopyMode);
+    let seen = receipt::before(&request, input.model.is_modelled());
     let submitted = submit(
         &request,
         (input, tool),
@@ -1115,6 +1116,9 @@ pub(crate) fn deliver_composed_waiting(
         (gate, Policy::DIRECT),
         err,
     )?;
+    if matches!(submitted, Err(Failure::Unconfirmed { .. })) {
+        receipt::leave(&request, seen.as_ref(), &mode, (&body_file, &framed), err)?;
+    }
     if matches!(submitted, Err(Failure::Unconfirmed { notice: false, .. })) {
         writeln!(err, "{}", unconfirmed_line(&request, &body_file))?;
     }

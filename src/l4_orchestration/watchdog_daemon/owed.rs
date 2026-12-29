@@ -6,7 +6,7 @@ use crate::tracked::reserved_action;
 use std::io::Write;
 
 const BRIEF: &str = "brief-notice";
-const UPDATE: &str = "instructions-notice";
+pub(super) const UPDATE: &str = "instructions-notice";
 const UNCERTAIN: &str = "notice-uncertain";
 
 pub(super) fn settles(row: &Event, action: &str) -> bool {
@@ -18,7 +18,7 @@ pub(super) fn settles(row: &Event, action: &str) -> bool {
                 .is_some_and(|text| text.starts_with(action))
 }
 
-fn told(rows: &[Event], action: &str, reference: &str) -> bool {
+pub(super) fn told(rows: &[Event], action: &str, reference: &str) -> bool {
     rows.iter().any(|row| {
         row.actor == ACTOR
             && row.reference.as_deref() == Some(reference)
@@ -100,6 +100,37 @@ impl Cycle<'_> {
         Ok(result)
     }
 
+    /// A named lead, or the owner where the seat has no mate.
+    pub(super) fn update_notice(
+        &self,
+        rows: &[Event],
+        (slot, agent): (&str, &str),
+        row: &Event,
+        reference: &str,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        let spawner =
+            || deadnotice::recipient_seat(rows, &self.roster, self.session, (slot, agent));
+        let mate = self.roster.iter().find(|r| {
+            r.slot != slot
+                && in_lead_pair(slot, self.lead_pair)
+                && in_lead_pair(&r.slot, self.lead_pair)
+        });
+        let kind = row.action.replace('-', " ");
+        let line = format!(
+            "@{}: {kind} for {agent} at {} unconfirmed. Check the pane before sending anything again.",
+            self.session, row.ts
+        );
+        if let Some(to) = mate.or_else(spawner) {
+            self.pay_notice(address(to), &line, UPDATE, reference, err)?;
+        } else {
+            self.journal().tell_if(reference, &line, err, |current| {
+                !told(current, UPDATE, reference)
+            })?;
+        }
+        Ok(())
+    }
+
     pub(super) fn owed_notices(
         &self,
         rows: &[Event],
@@ -159,7 +190,8 @@ impl Cycle<'_> {
                     );
                     self.pay_notice(address(to), &line, BRIEF, &reference, err)?;
                 }
-            } else if row.actor == ACTOR
+            } else if row.body_file.is_none()
+                && row.actor == ACTOR
                 && row
                     .summary
                     .as_deref()
@@ -169,22 +201,7 @@ impl Cycle<'_> {
                     .iter()
                     .any(|next| next.action == row.action && next.target_slot.value() == Some(slot))
             {
-                let mate = self.roster.iter().find(|r| {
-                    r.slot != slot
-                        && in_lead_pair(slot, self.lead_pair)
-                        && in_lead_pair(&r.slot, self.lead_pair)
-                });
-                let line = format!(
-                    "@{}: instructions update for {agent} at {} unconfirmed. Check the pane before sending anything again.",
-                    self.session, row.ts
-                );
-                if let Some(to) = mate.or_else(spawner) {
-                    self.pay_notice(address(to), &line, UPDATE, &reference, err)?;
-                } else {
-                    self.journal().tell_if(&reference, &line, err, |current| {
-                        !told(current, UPDATE, &reference)
-                    })?;
-                }
+                self.update_notice(rows, seat, row, &reference, err)?;
             }
         }
         Ok(())

@@ -43,12 +43,36 @@ impl Cycle<'_> {
         let Some(root) = crate::doors::state_root(crate::shape::current()) else {
             return Ok(false);
         };
-        let wanted = owner_rules::read(&root).fingerprint();
+        let rules = owner_rules::read(&root);
+        let wanted = rules.fingerprint();
         // The cheap half first: no pane capture and no lock while the seat
         // holds what the file holds.
-        let owed = crate::meta::read_bytes(self.meta_dir)
-            .is_ok_and(|bytes| crate::meta::rules_owed(&bytes, SLOT, &seat.launch, &wanted));
-        if !owed {
+        let Ok(meta) = crate::meta::read_bytes(self.meta_dir) else {
+            return Ok(false);
+        };
+        if !crate::meta::rules_owed(&meta, SLOT, &seat.launch, &wanted) {
+            let claim = format!("{}:{wanted}", seat.launch);
+            if crate::meta::sole_value(&meta, &format!("rules_pending.{SLOT}"))
+                == Some(claim.as_bytes())
+                && let Some(text) = owner_rules::update_turn(
+                    crate::shape::VERSION,
+                    &owner_rules::path(&root),
+                    &rules,
+                )
+                && super::super::recovery::submitted(
+                    self.meta_dir,
+                    crate::watchdog::RULES_UPDATE_ACTION,
+                    (seat.slot, &seat.launch),
+                    &text,
+                )
+                && let Err(why) = settle(self.meta_dir, &seat.launch, &wanted, Receipt::Landed)
+            {
+                writeln!(
+                    err,
+                    "ae: watchdog: could not settle the resubmitted rules update ({}); will retry settlement",
+                    why.cause()
+                )?;
+            }
             return Ok(false);
         }
         let sight = super::Live {
@@ -177,9 +201,9 @@ fn attempt<W: Write>(
             why.cause()
         )?;
     }
-    journal.record_referring(
+    journal.record_routed(
         crate::watchdog::RULES_UPDATE_ACTION,
-        &seat.agent,
+        (&seat.agent, seat.slot),
         &reference,
         summary(receipt),
         err,

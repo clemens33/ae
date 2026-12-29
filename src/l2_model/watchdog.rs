@@ -2945,6 +2945,16 @@ pub(crate) fn context_update(action: &str) -> bool {
     )
 }
 
+/// Only the watchdog writes these summaries, after the delivery returned.
+pub(crate) fn pending_update(row: &Event) -> bool {
+    row.actor == WATCHDOG_ACTOR
+        && context_update(&row.action)
+        && row
+            .summary
+            .as_deref()
+            .is_some_and(|text| text.contains(" update unconfirmed;"))
+}
+
 /// The action of the one record a start leaves when the seat's instructions
 /// proof could be neither written nor removed, and the watchdog when the claim
 /// of an update turn could not be settled.

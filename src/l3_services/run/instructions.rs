@@ -156,6 +156,7 @@ pub(crate) fn fact(
     name: Name<'_>,
     observed: Observed,
     clock: Clock,
+    pane: Option<&str>,
 ) -> Option<StaleInstructions> {
     let Observed {
         verdict,
@@ -173,9 +174,18 @@ pub(crate) fn fact(
     } else {
         Age::NoWatchdog
     };
-    let recover = verdict
+    let mut recover = verdict
         .class()
         .and_then(|class| owed_way_back(dir, meta, slot, name, class));
+    if let Some(command) = &recover
+        && command.starts_with("ae refresh ")
+        && let Some(id) = pane
+        && draft_present(dir, meta, name.word, slot, id)
+    {
+        recover = Some(format!(
+            "Check and clear the input box first, then {command}"
+        ));
+    }
     Some(StaleInstructions::Owed {
         verdict,
         age,
@@ -204,6 +214,21 @@ pub(crate) fn owed_way_back(
     way_back(class, &channel, || {
         recovery(dir, meta, slot, super::context_route(tool), name)
     })
+}
+
+/// Only a positive sighting calls for clearing a draft. Old boxes
+/// have no paste receipt, even when the words look familiar.
+fn draft_present(dir: &Path, meta: &[u8], session: &str, slot: &str, pane: &str) -> bool {
+    let Ok(server) = crate::tracked::named_server(dir, session, session) else {
+        return false;
+    };
+    let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
+    crate::transport::capture_screen(&server, pane, crate::tmux::Styling::Escapes).is_some_and(
+        |frame| {
+            crate::deliver::box_occupancy(&frame, tool)
+                == crate::deliver::region::Occupancy::Occupied
+        },
+    )
 }
 
 /// The command that gives `slot` its current instructions and keeps its
@@ -716,7 +741,7 @@ mod tests {
                 now: 1_000,
                 watched,
             };
-            fact(&dir, &meta, "main", name("sess"), observed, clock)
+            fact(&dir, &meta, "main", name("sess"), observed, clock, None)
         };
         let age = |watched: bool| match shows(Verdict::Stale, true, watched) {
             Some(StaleInstructions::Owed { age, .. }) => age,

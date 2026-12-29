@@ -217,9 +217,11 @@ pub(crate) fn look(seat: Seat<'_>) -> Result<SeatStart, Unseen> {
 }
 
 /// The seat of `request`'s target, when its delivery may leave a receipt: a
-/// [`Shape::Send`] turn into a seat with a modelled composer.
+/// send or a watchdog update into a seat with a modelled composer.
 fn eligible<'a>(request: &'a Request<'_>, dir: &'a Path, modelled: bool) -> Option<Seat<'a>> {
-    (request.shape == Shape::Send && modelled && !request.pane_slot.is_empty()).then_some(Seat {
+    let allowed = request.shape == Shape::Send
+        || (request.shape == Shape::Context && crate::watchdog::context_update(request.action));
+    (allowed && modelled && !request.pane_slot.is_empty()).then_some(Seat {
         server: request.server,
         pane: request.pane,
         dir,
