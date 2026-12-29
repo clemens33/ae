@@ -67,22 +67,25 @@ fn skips_after_scan(races: &[(&str, &str)]) {
         fleet.missing("held", 600, Some(60));
         let dir = fleet.dir("held");
         let meta = dir.join("meta");
-        let before = std::fs::read(&meta).expect("saved metadata");
+        let before = std::fs::read(&meta).unwrap_or_else(|why| panic!("saved metadata: {why}"));
         let journal = dir.join("events.jsonl");
-        let journal_before = std::fs::read(&journal).expect("saved journal");
+        let journal_before =
+            std::fs::read(&journal).unwrap_or_else(|why| panic!("saved journal: {why}"));
         let stamp = dir.join(".launch-attempt");
-        let stamp_before = std::fs::read(&stamp).expect("saved launch attempt");
+        let stamp_before =
+            std::fs::read(&stamp).unwrap_or_else(|why| panic!("saved launch attempt: {why}"));
         let mut command = fleet.command(&["--no-attach"]);
         let log = crate::session_launch::launchx_trace_command(&mut command, &fleet.scratch);
         let wrapper = fleet.scratch.join("trace-bin/tmux");
-        let original = std::fs::read_to_string(&wrapper).expect("existing tmux wrapper");
+        let original = std::fs::read_to_string(&wrapper)
+            .unwrap_or_else(|why| panic!("existing tmux wrapper: {why}"));
         let marker = "exec {$ENV{AE_LAUNCHX_REAL_TMUX}}";
         assert_eq!(original.matches(marker).count(), 1, "one insertion point");
         std::fs::write(
             &wrapper,
             original.replace(marker, &format!("{AFTER_SCAN}\n{marker}")),
         )
-        .expect("controlled competing effect after real scan");
+        .unwrap_or_else(|why| panic!("controlled competing effect after real scan: {why}"));
         let once = fleet.scratch.join("after-scan");
         command
             .env("AE_LSP_ONCE", &once)
@@ -92,9 +95,14 @@ fn skips_after_scan(races: &[(&str, &str)]) {
             .env("AE_LSP_STAMP", &stamp)
             .env("AE_LSP_SOCKET", &fleet.socket)
             .env("AE_LSP_PROJECT", &fleet.project);
-        let result = command.output().expect("guarded restore");
+        let result = command
+            .output()
+            .unwrap_or_else(|why| panic!("guarded restore: {why}"));
         success(&result);
-        assert_eq!(std::fs::read(&once).expect("effect applied"), b"applied\n");
+        assert_eq!(
+            std::fs::read(&once).unwrap_or_else(|why| panic!("effect applied: {why}")),
+            b"applied\n"
+        );
         let alias = std::fs::read_link(&dir).ok();
         let renamed = fault.ends_with("-rename");
         let kept = fleet.dir(if renamed { "held-new" } else { "held" });
