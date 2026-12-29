@@ -1590,6 +1590,90 @@ fn the_seat_move_guard_refuses_a_slot_a_different_agent_now_holds() {
     );
 }
 
+/// A retire plus a re-`spawn` of one name takes the same lowest free slot, so
+/// only the launch id tells that successor from the seat a reseat proved dead.
+mod reseat_heir {
+    use super::super::{RewriteError, SeatMove, publish_seat_move_from};
+    use super::{Scratch, moving_to, seated};
+    use std::path::Path;
+
+    type Answer = Result<(), RewriteError>;
+
+    /// The reseat's own publication call, told which launch its caller proved.
+    /// Six arguments cannot say it. Once only the second arm applies, delete
+    /// this trait with both arms and call the function in `landed`.
+    trait Publication<Arguments> {
+        fn land(self, dir: &Path, proven: Option<&str>, to: &SeatMove<'_>) -> Answer;
+    }
+
+    impl<F> Publication<[(); 6]> for F
+    where
+        F: Fn(&Path, &str, &str, &SeatMove<'_>, bool, bool) -> Answer,
+    {
+        fn land(self, dir: &Path, _: Option<&str>, to: &SeatMove<'_>) -> Answer {
+            self(dir, "spawned.0", "scout", to, false, false)
+        }
+    }
+
+    impl<F> Publication<[(); 7]> for F
+    where
+        F: Fn(&Path, &str, &str, Option<&str>, &SeatMove<'_>, bool, bool) -> Answer,
+    {
+        fn land(self, dir: &Path, proven: Option<&str>, to: &SeatMove<'_>) -> Answer {
+            self(dir, "spawned.0", "scout", proven, to, false, false)
+        }
+    }
+
+    /// `scout` as its spawn and its first start record it.
+    fn scout(launch: &str) -> String {
+        let start = "launch_time.spawned.0=1300";
+        format!("{}launch_id.spawned.0={launch}\n{start}\n", seated())
+    }
+
+    /// The meta once the move of the seat with the `proven` launch met
+    /// `current`, and the call's answer: shown in a failure, never judged.
+    fn landed(tag: &str, proven: Option<&str>, current: &str) -> std::io::Result<(String, Answer)> {
+        let scratch = Scratch::new(tag);
+        let path = scratch.0.join("meta");
+        std::fs::write(&path, current)?;
+        let to = moving_to("fable5", "claude", "22222222-2222-4222-8222-222222222222");
+        let answer = publish_seat_move_from.land(&scratch.0, proven, &to);
+        Ok((std::fs::read_to_string(&path)?, answer))
+    }
+
+    #[test]
+    fn a_same_named_successor_never_inherits_a_pending_seat_move() {
+        // Profile, conversation, launch and start are all the successor's own.
+        let heir = scout("L-HEIR");
+        for (tag, proven) in [("heir", Some("L-DEAD")), ("heir-legacy", None)] {
+            let (after, answer) = landed(tag, proven, &heir).expect("scratch meta");
+            assert_eq!(after, heir, "proven {proven:?}, answered {answer:?}");
+        }
+    }
+
+    #[test]
+    fn the_seat_the_reseat_proved_still_moves() {
+        // A seat older than launch ids recorded none, at the proof and now.
+        for (tag, proven, current) in [
+            ("proven", Some("L-DEAD"), scout("L-DEAD")),
+            ("proven-legacy", None, seated()),
+        ] {
+            let (after, answer) = landed(tag, proven, &current).expect("scratch meta");
+            for row in [
+                "seat.spawned.0=scout",
+                "profile.spawned.0=fable5",
+                "agent_bin.spawned.0=claude",
+                "launch_id.spawned.0=L-NEW",
+                "harness_session.spawned.0=22222222-2222-4222-8222-222222222222",
+                "harness_session_prior.spawned.0=codex:99999999-9999-4999-8999-999999999999",
+            ] {
+                let there = after.lines().any(|line| line == row);
+                assert!(there, "no {row}, answered {answer:?}:\n{after}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_seat_move_that_writes_nothing_new_is_still_the_same_document() {
     // Idempotence is what makes the publication's "changed?" guard safe: a
