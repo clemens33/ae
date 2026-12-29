@@ -893,8 +893,19 @@ fn return_grace_is_silent_and_starts_when_return_first_becomes_eligible() {
         !booked(&rig, RETURN).is_empty()
     });
     let opened = booked(&rig, RETURN)[0].ts;
-    std::thread::sleep(Duration::from_secs(2));
-    assert_quiet(&rig, &pane, before, pid);
+    // Three daemon cycles inside the grace, then a look. It judges only when the
+    // clock after it still reads inside the six seconds: on a slow machine the
+    // grace can end first, and then the attempt's own time below is the judge.
+    sweeps(&rig);
+    let seen = (
+        rig.meta_row(&format!("profile.{SLOT}")),
+        rig.tool_pid(&pane, "claude"),
+        quiet_counts(&rig),
+    );
+    if Timestamp::now().epoch() < opened.epoch() + 6 {
+        let kept = ("substitute".to_owned(), pid, before);
+        assert_eq!(seen, kept, "silent in the grace: {}", rig.events());
+    }
     returned(&rig, 1);
     let attempt = booked(&rig, ATTEMPT_ACTION)
         .last()

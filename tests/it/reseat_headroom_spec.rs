@@ -723,12 +723,24 @@ fn headroom_grace_starts_at_the_first_crossing_record() {
     let mut daemon = watch_stepped(&rig);
     until_stepped(&rig, &mut daemon, || !auto_records(&rig).is_empty());
     let opened = auto_records(&rig)[0].ts;
-    // Two real seconds inside the six-second grace, cycling back to back.
+    // Two real seconds of cycles back to back, each with a look. A look judges
+    // only when the clock after it still reads inside the six-second grace: on a
+    // slow machine the grace can end first, and then the attempt's own time
+    // below is the judge.
     let through = Instant::now() + Duration::from_secs(2);
     while Instant::now() < through {
         daemon.stepper.step();
+        let seen = (
+            rig.meta_row("profile.spawned.0"),
+            rig.tool_pid(&pane, "claude"),
+            booked(&rig, ATTEMPT_ACTION).len(),
+            booked(&rig, DONE_ACTION).len(),
+        );
+        if Timestamp::now().epoch() < opened.epoch() + 6 {
+            let kept = ("fake-claude".to_owned(), pid, 0, 0);
+            assert_eq!(seen, kept, "nothing moves in the grace: {}", rig.events());
+        }
     }
-    unchanged(&rig, &pane, "fake-claude", pid);
     until_stepped(&rig, &mut daemon, || booked(&rig, DONE_ACTION).len() == 1);
     let attempt = &booked(&rig, ATTEMPT_ACTION)[0];
     assert!(attempt.ts.epoch() >= opened.epoch() + 6, "grace honoured");

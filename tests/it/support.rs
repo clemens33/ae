@@ -62,6 +62,14 @@ pub(crate) const SETUP_WAIT: Duration = Duration::from_secs(10);
 /// the pane reads `tmux` for a second or more (#267), longer under load.
 pub(crate) const PANE_WAIT: Duration = Duration::from_mins(1);
 
+/// The one bound of a wait for evidence (#234). A passing run spends none of
+/// it, because the wait ends with the read that shows the evidence. Only a red
+/// run waits this long, so a slow machine is no new way to fail.
+pub(crate) const WITNESS_WAIT: Duration = Duration::from_mins(1);
+
+/// How long [`evidence`] rests between two reads.
+const LOOK: Duration = Duration::from_millis(20);
+
 /// What the last read said when no read satisfied the predicate in time.
 #[derive(Debug)]
 pub(crate) struct Unmet {
@@ -127,6 +135,24 @@ pub(crate) fn observe(
     match try_observe(tmux, args, deadline, predicate) {
         Ok(out) => out,
         Err(why) => panic!("{why}"),
+    }
+}
+
+/// Read a file, a process or a record until a read shows the evidence, and
+/// answer with what it showed; a tmux read has [`observe`]. `read` answers
+/// `Err` with what it saw instead, and a miss names the last of those.
+#[track_caller]
+pub(crate) fn evidence<T>(what: &str, mut read: impl FnMut() -> Result<T, String>) -> T {
+    let deadline = Instant::now() + WITNESS_WAIT;
+    loop {
+        match read() {
+            Ok(shown) => return shown,
+            Err(seen) => assert!(
+                Instant::now() < deadline,
+                "no evidence of {what} within {WITNESS_WAIT:?}; the last read: {seen}"
+            ),
+        }
+        std::thread::sleep(LOOK);
     }
 }
 

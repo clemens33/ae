@@ -14,6 +14,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use ae::inventory::{DiscoveredSession, Discovery, QueryFailed, ServerId};
 use ae::liveness::Snapshot;
@@ -23,6 +24,7 @@ use ae::transport::Tmux;
 
 use super::parity::{Invocation, capture::raw};
 use super::phase2::{current_world, run_tmux, tmux_present};
+use super::support::{WITNESS_WAIT, observe};
 
 /// A short-lived scratch directory, short enough to hold a socket path.
 fn scratch(tag: &str) -> PathBuf {
@@ -399,44 +401,44 @@ fn only_pane_id(socket: &Path, scratch: &Path, session: &str) -> String {
     ids[0].to_owned()
 }
 
-/// Wait until `session` reports a dead pane, or fail loudly.
-fn wait_for_a_dead_pane(socket: &Path, scratch: &Path, session: &str) {
+/// Read the server on `socket` with `words` until a read `shows` the evidence,
+/// or fail loudly.
+#[track_caller]
+fn wait_for(socket: &Path, scratch: &Path, words: &[&str], shows: impl Fn(&str) -> bool) {
     let server = ServerId::Selected(Selector::Socket(socket.to_path_buf()));
-    let mut args = ae::tmux::server_args(&server);
-    args.extend(["list-panes", "-s", "-t", session, "-F", "#{pane_dead}"].map(ToOwned::to_owned));
-    for _ in 0..100 {
-        let (ok, out) = run_tmux(&args, scratch);
-        if ok && out.lines().any(|line| line.trim() == "1") {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!("no pane ever reported pane_dead=1; the #109 arm cannot be proven");
+    let read = |words: &[&str]| {
+        let mut args = ae::tmux::server_args(&server);
+        args.extend(words.iter().map(|word| (*word).to_owned()));
+        run_tmux(&args, scratch)
+    };
+    observe(read, words, Instant::now() + WITNESS_WAIT, shows);
 }
 
-/// Wait until `pane` reports `pane_current_command` == `command` with `pane_dead` == 0,
-/// or fail loudly.
+/// Wait until `session` reports a dead pane: without one the #109 arm cannot be
+/// proven.
+fn wait_for_a_dead_pane(socket: &Path, scratch: &Path, session: &str) {
+    wait_for(
+        socket,
+        scratch,
+        &["list-panes", "-s", "-t", session, "-F", "#{pane_dead}"],
+        |out| out.lines().any(|line| line.trim() == "1"),
+    );
+}
+
+/// Wait until `pane` reports `pane_current_command` == `command` with `pane_dead` == 0.
 fn wait_for_pane_command(socket: &Path, scratch: &Path, pane: &str, command: &str) {
-    let server = ServerId::Selected(Selector::Socket(socket.to_path_buf()));
-    let mut args = ae::tmux::server_args(&server);
-    args.extend(
-        [
+    wait_for(
+        socket,
+        scratch,
+        &[
             "display-message",
             "-p",
             "-t",
             pane,
             "#{pane_dead}\t#{pane_current_command}",
-        ]
-        .map(ToOwned::to_owned),
+        ],
+        |out| out.trim() == format!("0\t{command}"),
     );
-    for _ in 0..200 {
-        let (ok, out) = run_tmux(&args, scratch);
-        if ok && out.trim() == format!("0\t{command}") {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    panic!("pane {pane} never reported pane_current_command={command} with pane_dead=0");
 }
 
 /// Turn on `remain-on-exit`, so a pane whose process exits is RETAINED.

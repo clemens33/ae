@@ -2306,33 +2306,26 @@ fn a_working_verdict_pulse_changes_between_ticks() {
     let mut child = spawn_watchdog(&meta_dir, &root, &daemon_out, &daemon_err, "60")
         .expect("the watchdog binary should spawn");
 
-    let deadline = Instant::now() + BUDGET;
-    let first = loop {
-        let state = read();
-        if state.ends_with(" working") {
-            break Some(state);
-        }
-        if Instant::now() >= deadline {
-            break None;
+    // The next verdict cycle is 60 s after the first, so a second working
+    // state inside two budgets comes from the ticker alone.
+    let mut states = Vec::new();
+    let mut last = String::new();
+    let mut deadline = Instant::now() + BUDGET;
+    while states.len() < 2 && Instant::now() < deadline {
+        last = read();
+        if last.ends_with(" working") && states.last() != Some(&last) {
+            states.push(last.clone());
+            deadline = Instant::now() + BUDGET;
         }
         std::thread::sleep(Duration::from_millis(50));
-    };
-    let mut states = first.into_iter().collect::<Vec<_>>();
-    for _ in 0..5 {
-        std::thread::sleep(Duration::from_millis(200));
-        states.push(read());
     }
-    let advanced = states
-        .iter()
-        .collect::<std::collections::HashSet<_>>()
-        .len()
-        >= 2;
 
     stop_watchdog(&mut child, &socket, &scratch, "spinning");
     let diagnostics = fs::read_to_string(&daemon_err).unwrap_or_default();
-    assert!(
-        advanced,
-        "pulse stayed frozen across watchdog ticks: {states:?}\n\
+    assert_eq!(
+        states.len(),
+        2,
+        "pulse stayed frozen across watchdog ticks: {states:?}; last read {last:?}\n\
          daemon stderr: {diagnostics}"
     );
 }

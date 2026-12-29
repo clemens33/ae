@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use super::cli::{OwnedChild, OwnedScratch, Runner, ae, git_in, helper, tmux_signalled};
 use super::phase2::run_tmux;
-use super::support::{PANE_WAIT, has_execed, pane_command, seat_recorded};
+use super::support::{PANE_WAIT, WITNESS_WAIT, has_execed, observe, pane_command, seat_recorded};
 
 #[path = "renamerecover_crash_spec.rs"]
 mod renamerecover_crash_spec;
@@ -1505,13 +1505,13 @@ print "  ⏵⏵ bypass permissions on\r\n";"#,
         "the meta-only id must not enter Claude's context: {argv}"
     );
 
-    for _ in 0..100 {
-        let (_, pane) = rig.tmux(&["capture-pane", "-p", "-t", &format!("={session}")]);
-        if pane.contains("🧠 Opus 5 (xhigh)") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    // The colon makes `=name` a pane target: tmux finds no pane without it.
+    observe(
+        |args| rig.tmux(args),
+        &["capture-pane", "-p", "-t", &format!("={session}:")],
+        Instant::now() + WITNESS_WAIT,
+        |frame| frame.contains("🧠 Opus 5 (xhigh)"),
+    );
     let (code, stdout, stderr) = public(&rig, &["stop", session]);
     assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
     let stopped = rig.meta(session);

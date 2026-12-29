@@ -766,7 +766,7 @@ fn an_enabled_installed_list_starts_one_pinless_bounded_child() {
     let done = rig.scratch.join("autoupgrade.done");
     rig.replace_public_pointer_with_marker(&record, &done);
     // macOS serializes first execution of freshly written scripts under
-    // parallel load. Prime that test-only platform check before timing the
+    // parallel load. Prime that test-only platform check before the
     // detached path; a real public pointer is an already-published native core.
     let (direct_code, direct_out, direct_err) = rig.run_as(&rig.public_command(), &[], &["probe"]);
     assert_eq!(
@@ -790,11 +790,13 @@ fn an_enabled_installed_list_starts_one_pinless_bounded_child() {
         &["list"],
     );
     assert_eq!(code, Some(0), "list failed: {stdout}{stderr}");
-    let limit = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while !done.exists() && std::time::Instant::now() < limit {
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(done.exists(), "the detached marker did not finish in 2s");
+    super::support::evidence("the end of the detached marker", || {
+        if done.exists() {
+            Ok(())
+        } else {
+            Err(format!("no {}", done.display()))
+        }
+    });
     assert_eq!(
         std::fs::read_to_string(&record).unwrap_or_default(),
         "_autoupgrade\tabsent\n",

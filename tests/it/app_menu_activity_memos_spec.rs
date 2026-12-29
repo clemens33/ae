@@ -46,12 +46,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::cli::OwnedScratch;
 use super::parity::Invocation;
 use super::parity::capture::ExitOutcome;
 use super::parity::capture::raw::{kill_servers_under, run as run_raw};
+use super::support::evidence;
 
 static TMUX_CALL_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -252,7 +253,7 @@ impl Rig {
         ]);
         assert_eq!(code, 0, "spawn ae app window: {err}");
         let pane = pane.trim().to_owned();
-        let _ = self.wait_until(&pane, Duration::from_secs(6), |screen| {
+        self.wait_until(&pane, "the app's first frame", |screen| {
             screen.contains(session) && screen.contains("Enter writes")
         });
         pane
@@ -290,22 +291,45 @@ impl Rig {
         self.tmux(&["send-keys", "-l", "-t", pane, text]);
     }
 
-    fn wait_until(
+    /// The first screen of `pane` that `shows` accepts. A miss fails here and
+    /// prints the last screen: a slow machine only makes the wait longer.
+    #[track_caller]
+    fn wait_until(&self, pane: &str, what: &str, shows: impl Fn(&str) -> bool) -> String {
+        evidence(what, || {
+            let screen = self.capture(pane);
+            if shows(&screen) {
+                Ok(screen)
+            } else {
+                Err(format!("\n{screen}"))
+            }
+        })
+    }
+
+    /// Send a press to the open modal and wait until `shows` holds. The app
+    /// refuses a press that it read before it had dated the modal's own frame,
+    /// says `not taken: … press again` and takes the next one. Only a loaded
+    /// machine gets there, so the repeat follows these words, never a delay.
+    #[track_caller]
+    fn press(
         &self,
         pane: &str,
-        timeout: Duration,
-        mut predicate: impl FnMut(&str) -> bool,
+        what: &str,
+        send: impl Fn(),
+        shows: impl Fn(&str) -> bool,
     ) -> String {
-        let deadline = Instant::now() + timeout;
-        let mut last = String::new();
-        while Instant::now() < deadline {
-            last = self.capture(pane);
-            if predicate(&last) {
-                return last;
-            }
-            thread::sleep(Duration::from_millis(25));
+        let refused = |screen: &str| screen.contains("not taken:");
+        // Ensure the modal's `shown_at` frame timestamp strictly precedes the input.
+        thread::sleep(Duration::from_millis(25));
+        send();
+        let answer = self.wait_until(pane, what, |s| shows(s) || refused(s));
+        if shows(&answer) {
+            return answer;
         }
-        last
+        send();
+        let answer = self.wait_until(pane, what, shows);
+        // The hint row keeps the refusal for a while: it is no answer to the next press.
+        self.wait_until(pane, "a hint row without the refusal", |s| !refused(s));
+        answer
     }
 }
 
@@ -319,6 +343,10 @@ impl Drop for Rig {
 fn menu_has_activity_and_memos(screen: &str) -> bool {
     // Kills ASCII labels with icons explicitly on, rather than accepting either.
     screen.contains("Activity…") && screen.contains("Memos…")
+}
+
+fn menu_closed(screen: &str) -> bool {
+    !screen.contains("s  Stop") && !screen.contains("s  Start")
 }
 
 fn right_click_card(rig: &Rig, pane: &str, session: &str) {
@@ -340,42 +368,31 @@ fn right_click_card(rig: &Rig, pane: &str, session: &str) {
 }
 
 /// Activate `target_label` (`"Activity"` or `"Memos"`) from an already-open
-/// session card menu. Clicks the painted `Hit::MenuItem` row first (which is
-/// invariant across shortcut-key choices), and if the card menu remains open
-/// falls back to the item's shortcut key (`a` for Activity, `m`/`e` or
-/// `Down`+`Enter` for Memos).
+/// session card menu with a click on its painted `Hit::MenuItem` row, which is
+/// invariant across shortcut-key choices. The menu stays open until the reader
+/// has answered with the dialog's rows, so its end is the evidence that the
+/// dialog is drawn.
 fn activate_menu_dialog(rig: &Rig, pane: &str, target_label: &str) -> String {
-    let menu_screen = rig.wait_until(pane, Duration::from_secs(2), menu_has_activity_and_memos);
-    assert!(
-        menu_has_activity_and_memos(&menu_screen),
-        "card menu did not offer Activity… and Memos… before selecting {target_label}:\n{menu_screen}"
+    let menu_screen = rig.wait_until(
+        pane,
+        "a card menu with Activity… and Memos…",
+        menu_has_activity_and_memos,
     );
-    // Ensure the modal's `shown_at` frame timestamp strictly precedes the input.
-    thread::sleep(Duration::from_millis(25));
-
-    if let Some((row, col)) = menu_screen.lines().enumerate().find_map(|(r, line)| {
-        line.find(target_label)
-            .map(|byte| (r, line[..byte].chars().count()))
-    }) {
-        rig.send_literal(pane, &format!("\x1b[<0;{};{}M", col + 1, row + 1));
-    }
-
-    let after_click = rig.wait_until(pane, Duration::from_millis(500), |s| {
-        !s.contains("s  Stop") && !s.contains("s  Start")
-    });
-    if !after_click.contains("s  Stop") && !after_click.contains("s  Start") {
-        return after_click;
-    }
-
-    thread::sleep(Duration::from_millis(25));
-    if target_label == "Activity" {
-        rig.send_literal(pane, "a");
-    } else {
-        rig.send_keys(pane, &["Down", "Down", "Enter"]);
-    }
-    rig.wait_until(pane, Duration::from_secs(2), |s| {
-        !s.contains("s  Stop") && !s.contains("s  Start")
-    })
+    let (row, col) = menu_screen
+        .lines()
+        .enumerate()
+        .find_map(|(r, line)| {
+            line.find(target_label)
+                .map(|byte| (r, line[..byte].chars().count()))
+        })
+        .unwrap_or_else(|| panic!("no {target_label} row in the menu:\n{menu_screen}"));
+    let click = format!("\x1b[<0;{};{}M", col + 1, row + 1);
+    rig.press(
+        pane,
+        "the dialog in place of its menu",
+        || rig.send_literal(pane, &click),
+        menu_closed,
+    )
 }
 
 /// Exercise ordinary Down navigation through the bounded 30-row dialog.
@@ -397,12 +414,13 @@ fn collect_dialog_pages(rig: &Rig, pane: &str) -> (String, String) {
     (first_page, combined)
 }
 
+/// Down must demonstrably reach the last kept row in the short viewport: a
+/// frozen viewport cannot prove the 30-row cap.
 fn assert_scrolled_to_end(rig: &Rig, pane: &str, newest: &str, oldest_kept: &str) {
-    let end = rig.capture(pane);
-    assert!(
-        end.contains(oldest_kept) && !end.contains(newest),
-        "Down must demonstrably reach the last kept row in the short viewport; \
-         a frozen viewport cannot prove the 30-row cap:\n{end}"
+    rig.wait_until(
+        pane,
+        "Down at the last kept row of the short viewport",
+        |end| end.contains(oldest_kept) && !end.contains(newest),
     );
 }
 
@@ -484,15 +502,15 @@ fn escape_oracle_rejects_raw_csi_and_osc_before_tmux_consumes_them() {
     let pane = pane.trim();
     let output = rig.record_output(pane);
     fs::write(gate, b"go").expect("release oracle control");
-    let screen = rig.wait_until(pane, Duration::from_secs(2), |s| s.contains("OSC_END"));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let bytes = loop {
+    let screen = rig.wait_until(pane, "the control's last marker", |s| s.contains("OSC_END"));
+    let bytes = evidence("the control's last marker in the raw output", || {
         let bytes = fs::read(&output).unwrap_or_default();
-        if bytes.windows(7).any(|part| part == b"OSC_END") || Instant::now() >= deadline {
-            break bytes;
+        if bytes.windows(7).any(|part| part == b"OSC_END") {
+            Ok(bytes)
+        } else {
+            Err(String::from_utf8_lossy(&bytes).into_owned())
         }
-        thread::sleep(Duration::from_millis(20));
-    };
+    });
     // Independently reject each sequence, not just a combined contaminated blob.
     for (start, end) in [("CSI_START", "CSI_END"), ("OSC_START", "OSC_END")] {
         let raw = String::from_utf8_lossy(&bytes);
@@ -543,11 +561,12 @@ fn card_menu_offers_activity_and_memos_for_running_and_stopped_inside_and_outsid
         rig.plant_stopped_session("beta", BETA_UUID);
 
         let pane = rig.open_app("alpha", inside_tmux);
+        let escape = || rig.send_keys(&pane, &["Escape"]);
 
         // 1. Running session ("alpha") via keyboard `m`.
         rig.send_literal(&pane, "m");
-        let running_menu = rig.wait_until(&pane, Duration::from_secs(2), |s| {
-            s.contains("s  Stop") || menu_has_activity_and_memos(s)
+        let running_menu = rig.wait_until(&pane, "the running card's whole menu", |s| {
+            s.contains("s  Stop") && menu_has_activity_and_memos(s)
         });
         assert!(
             running_menu.contains("s  Stop…") || running_menu.contains("s  Stop..."),
@@ -559,29 +578,27 @@ fn card_menu_offers_activity_and_memos_for_running_and_stopped_inside_and_outsid
         );
 
         // Dismiss with Esc and verify right-click on the running card also offers both.
-        thread::sleep(Duration::from_millis(25));
-        rig.send_keys(&pane, &["Escape"]);
-        let _ = rig.wait_until(&pane, Duration::from_secs(2), |s| !s.contains("s  Stop"));
+        rig.press(&pane, "the menu closed by Esc", escape, menu_closed);
         right_click_card(&rig, &pane, "alpha");
-        let right_menu = rig.wait_until(&pane, Duration::from_secs(2), |s| {
-            s.contains("s  Stop") || menu_has_activity_and_memos(s)
-        });
+        let right_menu = rig.wait_until(
+            &pane,
+            "the running card's menu by right-click",
+            menu_has_activity_and_memos,
+        );
         assert!(
             menu_has_activity_and_memos(&right_menu),
             "[{mode_tag}] right-click card menu on running session must offer Activity… and Memos…:\n{right_menu}"
         );
-        thread::sleep(Duration::from_millis(25));
-        rig.send_keys(&pane, &["Escape"]);
-        let _ = rig.wait_until(&pane, Duration::from_secs(2), |s| !s.contains("s  Stop"));
+        rig.press(&pane, "the menu closed by Esc", escape, menu_closed);
 
         // 2. Stopped session ("beta"): expand stopped group with `z`, select `beta` with `j`, open menu with `m`.
         rig.send_literal(&pane, "z");
-        let _ = rig.wait_until(&pane, Duration::from_secs(2), |s| s.contains("beta"));
+        rig.wait_until(&pane, "beta in the stopped group", |s| s.contains("beta"));
         rig.send_literal(&pane, "j");
         thread::sleep(Duration::from_millis(50));
         rig.send_literal(&pane, "m");
-        let stopped_menu = rig.wait_until(&pane, Duration::from_secs(2), |s| {
-            s.contains("s  Start") || menu_has_activity_and_memos(s)
+        let stopped_menu = rig.wait_until(&pane, "the stopped card's whole menu", |s| {
+            s.contains("s  Start") && menu_has_activity_and_memos(s)
         });
         assert!(
             stopped_menu.contains("s  Start"),
@@ -591,12 +608,12 @@ fn card_menu_offers_activity_and_memos_for_running_and_stopped_inside_and_outsid
             menu_has_activity_and_memos(&stopped_menu),
             "[{mode_tag}] stopped card menu must offer Activity… and Memos…:\n{stopped_menu}"
         );
-        thread::sleep(Duration::from_millis(25));
-        rig.send_keys(&pane, &["Escape"]);
-        let _ = rig.wait_until(&pane, Duration::from_secs(2), |s| !s.contains("s  Start"));
+        rig.press(&pane, "the menu closed by Esc", escape, menu_closed);
         right_click_card(&rig, &pane, "beta");
         let stopped_right_menu =
-            rig.wait_until(&pane, Duration::from_secs(2), menu_has_activity_and_memos);
+            rig.wait_until(&pane, "the stopped card's menu by right-click", |s| {
+                s.contains("s  Start") && menu_has_activity_and_memos(s)
+            });
         assert!(
             stopped_right_menu.contains("s  Start")
                 && menu_has_activity_and_memos(&stopped_right_menu),
@@ -739,11 +756,12 @@ fn activity_dialog_renders_newest_30_of_15_curated_kinds_filters_ae_watchdog_and
     assert_safe_output(&output);
 
     // `Esc` returns to the app unchanged.
-    thread::sleep(Duration::from_millis(25));
-    rig.send_keys(&pane, &["Escape"]);
-    let after_esc = rig.wait_until(&pane, Duration::from_secs(2), |s| {
-        s.contains("Enter writes") && !s.contains("KIND_GOAL_OK")
-    });
+    let after_esc = rig.press(
+        &pane,
+        "the app after Esc closed Activity",
+        || rig.send_keys(&pane, &["Escape"]),
+        |s| s.contains("Enter writes") && !s.contains("KIND_GOAL_OK"),
+    );
     assert!(
         after_esc.contains("alpha") && after_esc.contains("Enter writes"),
         "Esc must close Activity dialog and return to the app:\n{after_esc}"
@@ -794,11 +812,12 @@ fn activity_dialog_renders_newest_30_of_15_curated_kinds_filters_ae_watchdog_and
     assert_scrolled_to_end(&rig, &pane, "ACT_ROW_35", "ACT_ROW_06");
 
     // `q` also returns to the app unchanged without quitting `ae app`.
-    thread::sleep(Duration::from_millis(25));
-    rig.send_literal(&pane, "q");
-    let after_q = rig.wait_until(&pane, Duration::from_secs(2), |s| {
-        s.contains("Enter writes") && !s.contains("ACT_ROW_35")
-    });
+    let after_q = rig.press(
+        &pane,
+        "the app after q closed Activity",
+        || rig.send_literal(&pane, "q"),
+        |s| s.contains("Enter writes") && !s.contains("ACT_ROW_35"),
+    );
     assert!(
         after_q.contains("alpha") && after_q.contains("Enter writes"),
         "q must close Activity dialog and return to the app without quitting:\n{after_q}"
@@ -891,7 +910,7 @@ fn memos_dialog_matches_ae_brief_latest_per_topic_caps_at_30_and_stays_read_only
     let pane = rig.open_app("alpha", false);
     let output = rig.record_output(&pane);
     rig.send_literal(&pane, "z");
-    let _ = rig.wait_until(&pane, Duration::from_secs(2), |s| s.contains("beta"));
+    rig.wait_until(&pane, "beta in the stopped group", |s| s.contains("beta"));
     rig.send_literal(&pane, "j");
     thread::sleep(Duration::from_millis(50));
 
@@ -902,11 +921,12 @@ fn memos_dialog_matches_ae_brief_latest_per_topic_caps_at_30_and_stays_read_only
     assert_safe_output(&output);
 
     // Close with `Esc`, then open `Activity…` on the stopped session and close with `q`.
-    thread::sleep(Duration::from_millis(25));
-    rig.send_keys(&pane, &["Escape"]);
-    let _ = rig.wait_until(&pane, Duration::from_secs(2), |s| {
-        !s.contains("LATEST_ARCH_MEMO_WINS")
-    });
+    rig.press(
+        &pane,
+        "Memos closed by Esc",
+        || rig.send_keys(&pane, &["Escape"]),
+        |s| !s.contains("LATEST_ARCH_MEMO_WINS"),
+    );
     rig.send_literal(&pane, "m");
     let _ = activate_menu_dialog(&rig, &pane, "Activity");
     let (_, stopped_activity) = collect_dialog_pages(&rig, &pane);
@@ -914,11 +934,12 @@ fn memos_dialog_matches_ae_brief_latest_per_topic_caps_at_30_and_stays_read_only
         stopped_activity.contains("BETA_STOPPED_GOAL"),
         "Activity dialog on stopped session must render its durable events:\n{stopped_activity}"
     );
-    thread::sleep(Duration::from_millis(25));
-    rig.send_literal(&pane, "q");
-    let _ = rig.wait_until(&pane, Duration::from_secs(2), |s| {
-        !s.contains("BETA_STOPPED_GOAL")
-    });
+    rig.press(
+        &pane,
+        "Activity closed by q",
+        || rig.send_literal(&pane, "q"),
+        |s| !s.contains("BETA_STOPPED_GOAL"),
+    );
 
     // Read-only invariant: zero bytes written or journaled in `beta`, zero keys typed into `alpha:main`.
     assert_eq!(
@@ -968,10 +989,12 @@ fn memos_dialog_matches_ae_brief_latest_per_topic_caps_at_30_and_stays_read_only
         );
     }
     assert_scrolled_to_end(&rig, &pane, "MEMO_CAP_BODY_34", "MEMO_CAP_BODY_05");
-    rig.send_literal(&pane, "q");
-    let _ = rig.wait_until(&pane, Duration::from_secs(2), |s| {
-        s.contains("Enter writes") && !s.contains("MEMO_CAP_BODY_05")
-    });
+    rig.press(
+        &pane,
+        "the app after q closed Memos",
+        || rig.send_literal(&pane, "q"),
+        |s| s.contains("Enter writes") && !s.contains("MEMO_CAP_BODY_05"),
+    );
     assert_eq!(
         before_alpha_files,
         snapshot_dir_bytes(&alpha_dir),
@@ -992,9 +1015,12 @@ fn assert_dialog_gap(rig: &Rig, pane: &str, item: &str, expected_gap: &str) {
         screen.contains(expected_gap),
         "{item} dialog must render '{expected_gap}':\n{screen}"
     );
-    thread::sleep(Duration::from_millis(25));
-    rig.send_keys(pane, &["Escape"]);
-    let _ = rig.wait_until(pane, Duration::from_secs(2), |s| !s.contains(expected_gap));
+    rig.press(
+        pane,
+        "the gap dialog closed by Esc",
+        || rig.send_keys(pane, &["Escape"]),
+        |s| !s.contains(expected_gap),
+    );
 }
 
 #[test]
@@ -1060,16 +1086,15 @@ fn incarnation_mismatch_empty_and_unreadable_sources_render_honest_gaps() {
             )),
             "incarnation mismatch in {item} must name the gap or refusal:\n{screen}"
         );
-        thread::sleep(Duration::from_millis(25));
-        rig.send_keys(&pane, &["Escape"]);
         let gap = format!(
             "{}: unavailable (meta: identity mismatch)",
             item.to_ascii_lowercase()
         );
-        let closed = rig.wait_until(&pane, Duration::from_secs(2), |s| !s.contains(&gap));
-        assert!(
-            !closed.contains(&gap),
-            "{item} dialog did not close after Escape:\n{closed}"
+        rig.press(
+            &pane,
+            &format!("the {item} dialog closed by Esc"),
+            || rig.send_keys(&pane, &["Escape"]),
+            |s| !s.contains(&gap),
         );
     }
 }

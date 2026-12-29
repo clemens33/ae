@@ -26,7 +26,7 @@ use super::parity::Invocation;
 use super::parity::capture::ExitOutcome;
 use super::parity::capture::raw;
 use super::phase2::run_tmux;
-use super::support::{SETUP_WAIT, first_pane};
+use super::support::{SETUP_WAIT, WITNESS_WAIT, first_pane, observe};
 
 /// How long a delivery may take to reach its body store. A slow machine spends
 /// this; a passing run does not.
@@ -2367,16 +2367,12 @@ fn a_retire_purges_the_seat_and_refuses_what_is_not_its_to_take() {
         std::fs::read_to_string(rig.dir.join("launch.spawned.0.sh")).is_err(),
         "the launch script went with the pane"
     );
-    for _ in 0..40 {
-        if rig.windows().len() < windows_with_worker {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        rig.windows().len() < windows_with_worker,
-        "the pane is gone: {:?}",
-        rig.windows()
+    // The pane is gone, and its window with it.
+    observe(
+        |args| rig.tmux(args),
+        &["list-windows", "-t", &rig.session, "-F", "#{window_name}"],
+        Instant::now() + WITNESS_WAIT,
+        |windows| windows.lines().count() < windows_with_worker,
     );
     let events = rig.events();
     assert!(events.contains("\"action\":\"retire\""), "{events}");

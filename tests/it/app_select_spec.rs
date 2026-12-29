@@ -18,6 +18,8 @@ use ratatui_core::{
 };
 use std::time::{Duration, Instant};
 
+use super::support::{WITNESS_WAIT, evidence};
+
 fn selection(area: Rect, anchor: (u16, u16), head: (u16, u16)) -> select::Selection {
     let region = select::Region {
         panel: select::Panel::Lane,
@@ -218,7 +220,13 @@ const UUID: &str = "0199c0de-cccc-4890-abcd-ef0123456789";
 const TID: &str = "0199c0de-aaaa-4890-abcd-ef0123456789";
 const WORD: &str = "DRAG_ALPHA_91827";
 const PEEK: &str = "PEEK_ALPHA_91827";
+const NEW: &str = "PEEK_NEW_92837";
 const CANCEL: &str = "CANCEL_SENTINEL_91829";
+/// How long a drag may show nothing before it is made again.
+const TAKEN: Duration = Duration::from_secs(5);
+/// Lets the app take a release in a read of its own: a key in the same read
+/// would end the drag before its frame and so hide a wrong copy.
+const APART: Duration = Duration::from_millis(100);
 
 fn cell_of(screen: &str, needle: &str) -> (u16, u16) {
     screen
@@ -234,6 +242,12 @@ fn cell_of(screen: &str, needle: &str) -> (u16, u16) {
             })
         })
         .expect("drawn fixture marker")
+}
+
+/// The whole seconds the peek panel gives its newest capture, drawn or held.
+fn captured_age(screen: &str) -> Option<u64> {
+    let (_, age) = screen.split_once("captured ")?;
+    age.split_once("s ago")?.0.parse().ok()
 }
 
 /// Independent ECMA-48 SGR decoder: only reverse state and cell coordinates.
@@ -350,7 +364,7 @@ impl Rig {
             rig.tmux(&["set-option", "-p", "-t", &lead, opt, val]);
         }
         let fixture = format!(
-            "printf '{PEEK}\\n'; while test ! -e '{}'; do sleep 0.1; done; printf 'PEEK_NEW_92837\\n'; exec sleep 600",
+            "printf '{PEEK}\\n'; while test ! -e '{}'; do sleep 0.1; done; printf '{NEW}\\n'; exec sleep 600",
             rig.scratch.join("new-peek").display()
         );
         rig.peer = rig.spawn("new-window", &["-t", &rig.home, "sh", "-c", &fixture]);
@@ -394,6 +408,9 @@ impl Rig {
     fn styled(&self) -> String {
         self.tmux(&["capture-pane", "-e", "-p", "-t", &self.app])
     }
+    fn peeked(&self) -> String {
+        self.tmux(&["capture-pane", "-p", "-t", &self.peer])
+    }
     fn raw(&self, text: &str) {
         self.tmux(&["send-keys", "-t", &self.app, "-l", "--", text]);
     }
@@ -414,7 +431,7 @@ impl Rig {
         why: &str,
         met: impl Fn(&str) -> bool,
     ) -> String {
-        let until = Instant::now() + Duration::from_secs(15);
+        let until = Instant::now() + WITNESS_WAIT;
         loop {
             let screen = capture(self);
             if met(&screen) {
@@ -427,30 +444,67 @@ impl Rig {
     fn buffer(&self) -> String {
         self.tmux(&["show-buffer"])
     }
+    /// Every buffer tmux keeps, the newest first: one for each copy made.
+    fn buffers(&self) -> Vec<String> {
+        self.tmux(&["list-buffers", "-F", "#{buffer_sample}"])
+            .lines()
+            .map(ToOwned::to_owned)
+            .collect()
+    }
+    /// Move the pressed pointer to `head`; `None` when the app does not draw
+    /// that within [`TAKEN`].
+    fn pull(&self, head: (u16, u16), drawn: impl Fn(&str) -> bool) -> Option<String> {
+        self.mouse(32, head, false);
+        let until = Instant::now() + TAKEN;
+        loop {
+            let styled = self.styled();
+            assert!(!styled.contains("selection cleared:"), "{styled}");
+            if drawn(&styled) {
+                return Some(styled);
+            }
+            if Instant::now() >= until {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    /// Drag over `word` until the app draws the highlight. The app starts no
+    /// drag from a press it read while it drew a newer frame, and then no
+    /// highlight ever comes (#348): only a loaded machine gets there, and the
+    /// next press is taken. The pointer stops one cell short first, so the
+    /// whole highlight proves that the app has taken every earlier input.
     fn drag(&self, word: &str) -> (u16, u16) {
-        // The attached client or a new peek can change the layout. Aim at
-        // the frame that actually shows the marker, even after a redraw.
-        let screen = self.wait("drag target visible", |s| s.contains(word));
-        let start = cell_of(&screen, word);
-        let end = (
-            start.0 + u16::try_from(word.len() - 1).expect("ASCII width"),
-            start.1,
-        );
-        self.mouse(0, start, false);
-        self.mouse(32, end, false);
-        // The loaded miss at five seconds (#348) cannot distinguish a slow
-        // frame from a lost drag. Use the same budget as other redraws but
-        // fail on either clear reason before the transient hint disappears.
-        let styled = self.wait_for(Self::styled, "R1 drawn reverse highlight missing", |s| {
-            assert!(!s.contains("selection cleared:"), "{s}");
-            (start.0..=end.0).all(|x| reversed(s, (x, start.1)))
-        });
-        assert!(!reversed(&styled, (start.0 - 1, start.1)));
-        assert!(
-            !reversed(&styled, (end.0 + 1, end.1)),
-            "R1 no over-highlight"
-        );
-        end
+        let until = Instant::now() + WITNESS_WAIT;
+        loop {
+            // The attached client or a new peek can change the layout. Aim at
+            // the frame that actually shows the marker, even after a redraw.
+            let screen = self.wait("drag target visible", |s| s.contains(word));
+            let start = cell_of(&screen, word);
+            let end = (
+                start.0 + u16::try_from(word.len() - 1).expect("ASCII width"),
+                start.1,
+            );
+            let lit = |s: &str, to: u16| (start.0..=to).all(|x| reversed(s, (x, start.1)));
+            self.mouse(0, start, false);
+            let drawn = self
+                .pull((end.0 - 1, end.1), |s| {
+                    lit(s, end.0 - 1) && !reversed(s, end)
+                })
+                .and_then(|_| self.pull(end, |s| lit(s, end.0)));
+            if let Some(styled) = drawn {
+                assert!(!reversed(&styled, (start.0 - 1, start.1)));
+                assert!(
+                    !reversed(&styled, (end.0 + 1, end.1)),
+                    "R1 no over-highlight"
+                );
+                return end;
+            }
+            assert!(
+                Instant::now() < until,
+                "R1 drawn reverse highlight missing\n{}",
+                self.styled()
+            );
+        }
     }
 }
 
@@ -481,14 +535,6 @@ fn live_drag_copies_exact_cells_cancel_leaves_buffer_and_peek_resumes() {
         let at = cell_of(s, WORD);
         !reversed(&rig.styled(), at)
     });
-    rig.mouse(0, end, true);
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(rig.buffer(), CANCEL, "cancel preserves unrelated buffer");
-    let at = cell_of(&rig.screen(), WORD);
-    rig.mouse(0, at, false);
-    rig.mouse(0, at, true);
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(rig.buffer(), CANCEL, "R4 plain click never ships selection");
     rig.wait("Agents body", |s| {
         s.lines().any(|row| {
             let left = row.split('│').next().unwrap_or_default();
@@ -505,22 +551,50 @@ fn live_drag_copies_exact_cells_cancel_leaves_buffer_and_peek_resumes() {
             })
         })
     };
+    // The app ships a copy right after the frame its release brought, before
+    // it takes another input. So the step that is drawn after a release proves
+    // that a wrong copy would be in tmux before the next copy, and tmux keeps
+    // every one: the peek's copy below judges the cancel and the click.
+    rig.mouse(0, end, true);
+    std::thread::sleep(APART);
     rig.raw("n");
     rig.wait("lead focused", |s| cursor(s, "lead"));
+    let at = cell_of(&rig.screen(), WORD);
+    rig.mouse(0, at, false);
+    rig.mouse(0, at, true);
+    std::thread::sleep(APART);
     rig.raw("n");
     rig.wait("colead focused", |s| cursor(s, "colead"));
     rig.raw("v");
     rig.wait("peek opened", |s| s.contains(PEEK));
     let end = rig.drag(PEEK);
     std::fs::write(rig.scratch.join("new-peek"), "ready").expect("new capture fixture");
-    let until = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < until {
+    rig.wait_for(Rig::peeked, "the new line on the peeked pane", |s| {
+        s.contains(NEW)
+    });
+    // Every capture from here on holds the new line. The panel names the age of
+    // its newest capture, a held one too, so a frame drawn long enough after
+    // the line proves that the panel has it. The pointer moves on: the app
+    // clears a drag that stands still for 10 s.
+    let stands = Instant::now();
+    evidence("a held capture that is younger than the new line", || {
+        let sent = Instant::now();
+        for (head, lit) in [((end.0 - 1, end.1), false), (end, true)] {
+            rig.mouse(32, head, false);
+            rig.wait_for(Rig::styled, "the held drag follows the pointer", |s| {
+                reversed(s, end) == lit
+            });
+        }
+        let screen = rig.screen();
         assert!(
-            !rig.screen().contains("PEEK_NEW_92837"),
-            "new Lines held during live selection"
+            !screen.contains(NEW),
+            "new Lines held during live selection\n{screen}"
         );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        match captured_age(&screen) {
+            Some(age) if sent.duration_since(stands) > Duration::from_secs(age + 1) => Ok(()),
+            _ => Err(screen),
+        }
+    });
     rig.mouse(0, end, true);
     rig.wait("peek copy hint visible", |s| {
         s.contains("copied 1 line to the tmux buffer; terminal clipboard") && rig.buffer() == PEEK
@@ -530,15 +604,31 @@ fn live_drag_copies_exact_cells_cancel_leaves_buffer_and_peek_resumes() {
         PEEK,
         "held capture copies originally highlighted cells"
     );
-    rig.wait("next frame adopts newest capture", |s| {
-        s.contains("PEEK_NEW_92837")
-    });
-    let end = rig.drag("PEEK_NEW_92837");
+    assert_eq!(
+        rig.buffers(),
+        [PEEK, CANCEL, WORD],
+        "cancel preserves unrelated buffer and R4 plain click never ships selection"
+    );
+    rig.wait("next frame adopts newest capture", |s| s.contains(NEW));
+    let end = rig.drag(NEW);
     rig.tmux(&["set-option", "-p", "-t", &rig.peer, "@ae_agent", "intruder"]);
     rig.wait("Gap invalidates selection", |s| {
         s.contains("refused: peek colead: its pane carries another agent")
     });
+    // The same proof: a step drawn after the release, then a copy that ships.
     rig.mouse(0, end, true);
-    std::thread::sleep(Duration::from_millis(500));
-    assert_eq!(rig.buffer(), PEEK, "Gap/refusal frame change ships nothing");
+    std::thread::sleep(APART);
+    rig.raw("y");
+    rig.wait("the peek's own answer to y", |s| {
+        s.contains("drag to copy text")
+    });
+    rig.raw("v");
+    rig.wait("the lane again", |s| s.contains(WORD));
+    rig.raw("y");
+    rig.wait("the lane's copy", |_| rig.buffer() == WORD);
+    assert_eq!(
+        rig.buffers(),
+        [WORD, PEEK, CANCEL, WORD],
+        "Gap/refusal frame change ships nothing"
+    );
 }

@@ -432,6 +432,7 @@ mod regressions {
         reason = "the regressions read and write only their own scratch fixture"
     )]
 
+    use std::cell::Cell;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
@@ -632,33 +633,36 @@ mod regressions {
 
     #[test]
     fn a_done_that_comes_after_the_wait_went_on_is_counted_before_the_next_step() {
-        // The grace is spent (300 ms), the wait goes on its proof, and the done
-        // was only late: the next call takes it, so it is never read as the done
-        // of the step after.
+        // The grace is spent (300 ms) and the wait goes on its proof. The done is
+        // sent only after that, so it is late on any machine: the next call takes
+        // it, so it is never read as the done of the step after.
         let rig = super::super::seat_relaunch::Rig::new("steplate");
-        let flag = Arc::new(AtomicBool::new(false));
-        let raiser = raise_after(&flag, Duration::from_millis(100));
+        let mut stepper = Stepper::with_timeout(&rig.sock, "steplate", Duration::from_secs(30))
+            .with_done_grace(Duration::from_millis(300));
+        // The proof fails the first look and holds after it: one step is in flight.
+        let looks = Cell::new(0);
+        let proof = || looks.replace(looks.get() + 1) > 0;
+        // Less than the 30 s grace a stepper has when a test sets none.
+        let bound = Duration::from_secs(20);
+        let start = Instant::now();
+        let got = stepper.step_until_within(bound, proof);
+        assert!(start.elapsed() < bound, "the grace ended the wait");
+        assert_eq!(got, Some(1), "the step in flight counts");
+        assert!(stepper.owed, "its done is still owed");
+        let sent = Arc::new(AtomicBool::new(false));
         let late = {
-            let socket = rig.sock.clone();
+            let (socket, sent) = (rig.sock.clone(), Arc::clone(&sent));
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(1800));
+                std::thread::sleep(Duration::from_millis(100));
+                sent.store(true, Ordering::SeqCst);
                 signal(&socket, "steplate-done")
             })
         };
-        let mut stepper = Stepper::with_timeout(&rig.sock, "steplate", Duration::from_secs(30))
-            .with_done_grace(Duration::from_millis(300));
-        let start = Instant::now();
-        let got =
-            stepper.step_until_within(Duration::from_secs(10), || flag.load(Ordering::SeqCst));
-        assert_eq!(got, Some(1), "the step in flight counts");
-        assert!(stepper.owed, "its done is still owed");
-        assert!(start.elapsed() < Duration::from_millis(1500));
-        let again = stepper.step_until_within(Duration::from_secs(10), || true);
+        let again = stepper.step_until_within(bound, || true);
+        assert!(sent.load(Ordering::SeqCst), "it waited");
         assert_eq!(again, Some(0), "the proof already holds");
         assert!(!stepper.owed);
         assert_eq!(stepper.cycles(), 1, "the late done was counted once");
-        assert!(start.elapsed() >= Duration::from_millis(1700), "it waited");
-        raiser.join().expect("proof raiser");
         assert!(late.join().expect("late signaller"), "the done was sent");
     }
 
