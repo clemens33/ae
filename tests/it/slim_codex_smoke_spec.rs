@@ -18,11 +18,13 @@
 //!
 //! Connected apps need a real login, so this case says nothing about them.
 
-use ae::json::Value;
+use std::collections::BTreeSet;
+
+use ae::json::{Value, parse};
 
 use super::{
-    CORE, Case, Form, LOGIN, PROJECT, QUESTION, Seat, StandIn, TOOLS, World, assert_one, names_of,
-    post, put, saying, stream, task,
+    CORE, Case, Form, LOGIN, PROJECT, QUESTION, Seat, StandIn, TOOLS, World, assert_one, items,
+    names_of, post, put, saying, stream, task,
 };
 
 /// The account of a client without `CODEX_HOME`.
@@ -140,6 +142,23 @@ fn setting(world: &World, seat: &Seat) -> String {
     format!("{proxy} CODEX_HOME={}", account.display())
 }
 
+/// The name of every tool that `body` offers. The client lists the tools of some models in an item
+/// of the input, and it groups tools in a namespace.
+fn offered(body: &Value) -> BTreeSet<&str> {
+    let mut open: Vec<&Value> = items(body, "input")
+        .iter()
+        .filter(|item| item.get_str("type") == Some("additional_tools"))
+        .chain([body])
+        .flat_map(|holder| items(holder, "tools"))
+        .collect();
+    let mut names = BTreeSet::new();
+    while let Some(tool) = open.pop() {
+        names.extend(tool.get_str("name"));
+        open.extend(items(tool, "tools"));
+    }
+    names
+}
+
 /// Every way `body` is not a request of `seat` while its conversation has the core text `core`.
 fn faults_of(seat: &Seat, body: &Value, core: &str) -> Vec<String> {
     let all = body.render();
@@ -151,15 +170,17 @@ fn faults_of(seat: &Seat, body: &Value, core: &str) -> Vec<String> {
             found.push(format!("{word} stands {told} times in the request"));
         }
     }
-    for (mark, wanted) in [
-        (mark(seat, "file"), true),
-        (mark(seat, "skill"), !slim),
-        (SUBAGENT.to_owned(), !slim),
-        (PROJECT.to_owned(), seat.form != Form::Bare),
+    let (file, skill) = (mark(seat, "file"), mark(seat, "skill"));
+    for (what, there, wanted) in [
+        (file.as_str(), all.contains(&file), true),
+        (skill.as_str(), all.contains(&skill), !slim),
+        // A text can name a tool that the client does not offer.
+        (SUBAGENT, offered(body).contains(SUBAGENT), !slim),
+        (PROJECT, all.contains(PROJECT), seat.form != Form::Bare),
     ] {
-        if all.contains(&mark) != wanted {
+        if there != wanted {
             let state = if wanted { "missing" } else { "there" };
-            found.push(format!("{mark} is {state}"));
+            found.push(format!("{what} is {state}"));
         }
     }
     found
@@ -200,9 +221,14 @@ fn request_of(tools: &[&str], told: &str, files: &str) -> Value {
         .iter()
         .map(|name| Value::obj([("name", Value::str(*name))]))
         .collect();
+    let group = Value::obj([
+        ("type", Value::str("namespace")),
+        ("name", Value::str("group")),
+        ("tools", Value::Arr(tools)),
+    ]);
     let offer = Value::obj([
         ("type", Value::str("additional_tools")),
-        ("tools", Value::Arr(tools)),
+        ("tools", Value::Arr(vec![group])),
     ]);
     let input = vec![
         offer,
@@ -251,6 +277,30 @@ fn the_stand_in_answers_codex_and_sets_its_request_for_a_title_aside() {
 }
 
 #[test]
+fn a_tool_counts_wherever_codex_offers_it_and_only_under_its_exact_name() {
+    let offers = |body: &str| {
+        let body = parse(body).expect("a body in JSON");
+        offered(&body).contains(SUBAGENT)
+    };
+    for place in [
+        r#"{"tools":[TOOL]}"#,
+        r#"{"tools":[{"type":"namespace","name":"group","tools":[TOOL]}]}"#,
+        r#"{"input":[{"type":"additional_tools","tools":[TOOL]}]}"#,
+        r#"{"input":[{"type":"additional_tools","tools":[{"type":"namespace","tools":[TOOL]}]}]}"#,
+    ] {
+        let with = |name: &str| {
+            let tool = format!(r#"{{"type":"function","name":"{name}"}}"#);
+            place.replace("TOOL", &tool)
+        };
+        assert!(offers(&with(SUBAGENT)), "{place}");
+        assert!(!offers(&with("spawn_agents")), "{place}");
+    }
+    // A call in the history of a conversation offers nothing.
+    let call = format!(r#"{{"input":[{{"type":"function_call","name":"{SUBAGENT}"}}]}}"#);
+    assert!(!offers(&call));
+}
+
+#[test]
 fn the_judge_names_the_fault_of_a_slim_codex_request() {
     let [thin, bare, _] = &SEATS;
     let none: [String; 0] = [];
@@ -261,6 +311,8 @@ fn the_judge_names_the_fault_of_a_slim_codex_request() {
     assert_eq!(faults_of(thin, &good, core), none);
     let alone = request_of(&["exec"], core, &mark(bare, "file"));
     assert_eq!(faults_of(bare, &alone, core), none);
+    let prose = request_of(&["exec"], &format!("{core} {SUBAGENT}"), &files);
+    assert_eq!(faults_of(thin, &prose, core), none, "a name is no tool");
 
     let twice = format!("{core} {core}");
     let skill = mark(thin, "skill");
@@ -291,9 +343,11 @@ fn the_judge_names_what_a_codex_control_lacks() {
     assert_eq!(faults_of(lead, &good, CORE[0]), none);
 
     let told = format!("{skill} {}", CORE[0]);
+    let prose = format!("{skill} {SUBAGENT}");
     for (body, word) in [
         (request_of(&tools, "", &files), skill.as_str()),
         (request_of(&tools[..1], &skill, &files), SUBAGENT),
+        (request_of(&tools[..1], &prose, &files), SUBAGENT),
         (request_of(&tools, &skill, PROJECT), file.as_str()),
         (request_of(&tools, &told, &files), CORE[0]),
     ] {
