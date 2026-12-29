@@ -1,4 +1,6 @@
 use super::*;
+use ae::harness_state::{HarnessState, classify};
+use ae::tool::ToolKind;
 use std::fmt::Write as _;
 
 const HEAD: &str = "RULES UPDATE (ae ";
@@ -176,4 +178,65 @@ fn a_live_rule_change_waits_for_idle_and_submits_once_per_change() {
     let after_removal = receipt(&rig);
     stepper.step();
     assert_eq!(receipt(&rig), after_removal, "no repeat after removal");
+}
+
+/// An unconfirmed charter turn holds back its own render, never a later edit of the owner.
+#[test]
+fn an_unconfirmed_charter_turn_does_not_withhold_a_later_owner_rule() {
+    let rig = Rig::new("ownerrulesopen");
+    let rules = rig.root.join("orchestrator-rules.md");
+    fs::write(&rules, HELD_RULE).expect("the file matches the existing launch stamp");
+    let (_watchdog, mut stepper) = start_with_old_charter(&rig, Some(HELD_HASH));
+    let pane = &rig.tool.pane;
+    let claim = || {
+        let meta = fs::read_to_string(rig.tool.dir.join("meta")).expect("the seat record");
+        let row = meta
+            .lines()
+            .find(|line| line.starts_with("instructions_pending.main="));
+        row.map(str::to_owned)
+    };
+    let holds = |stepper: &mut Stepper, why: &str| {
+        let before = (receipt(&rig), rig.screen(pane));
+        stepper.step();
+        assert_eq!((receipt(&rig), rig.screen(pane)), before, "{why}");
+    };
+    let clear = |state: HarnessState| {
+        rig.key(pane, "C-u");
+        rig.wait(pane, "SETUP: an empty box", |screen| {
+            !screen.contains(CHARTER_HEAD) && classify(screen, ToolKind::Codex) == state
+        });
+    };
+
+    // The same charter in other words, for a box that keeps its text at Enter.
+    assert_eq!(claim(), None, "SETUP: the first charter turn landed");
+    let [swallow, busy] = ["control.swallow", "control.busy"].map(|name| rig.root.join(name));
+    fs::write(&swallow, []).expect("SETUP: Enter is lost");
+    let overlay = rig.root.join("orchestrator.config");
+    let prompt = fs::read_to_string(&overlay).expect("the seat overlay");
+    fs::write(&overlay, prompt.replace(OWNER_LINE, "Another sentence."))
+        .expect("SETUP: the render changes, its charter version does not");
+    stepper.step();
+    let uncertain = claim();
+    assert!(uncertain.is_some(), "SETUP: the new turn is unconfirmed");
+    assert!(
+        rig.screen(pane).contains(CHARTER_HEAD),
+        "SETUP: its pointer stands in the box"
+    );
+
+    let edited = "Fixture owner rule written after the uncertain turn.";
+    fs::write(&rules, edited).expect("the owner edits the rules");
+    holds(&mut stepper, "no turn on top of a pointer in the box");
+    // An Enter that landed unread leaves an empty box, a running turn and the old `done`.
+    fs::remove_file(swallow).expect("SETUP: Enter arrives again");
+    fs::write(&busy, []).expect("SETUP: a turn runs");
+    clear(HarnessState::Busy);
+    holds(&mut stepper, "an empty box admits no turn while one runs");
+
+    fs::remove_file(busy).expect("SETUP: the turn ends");
+    clear(HarnessState::Idle);
+    let before = receipt(&rig);
+    stepper.steps(2);
+    assert_update(&rig, &before, &rules, edited);
+    holds(&mut stepper, "one turn for one edit, no charter replay");
+    assert_eq!(claim(), uncertain, "the charter turn stays uncertain");
 }
