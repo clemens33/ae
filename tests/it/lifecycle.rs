@@ -3197,6 +3197,147 @@ fn stop_all_from_inside_a_target_with_no_terminal_still_needs_the_flag() {
     );
 }
 
+/// The identity a fleet member records when its name is first confirmed.
+const CONFIRMED_UUID: &str = "55555555-5555-5555-5555-555555555555";
+/// The identity of the session which takes that name during the question.
+const REPLACEMENT_UUID: &str = "44444444-4444-4444-4444-444444444444";
+
+/// Who asks: a terminal outside ae, a terminal in a pane of a target, or the
+/// tmux client of a target whose command has no terminal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FleetAsk {
+    Outside,
+    Inside,
+    Client,
+}
+
+/// One more live session of this rig's fleet, recording `id` if it has one.
+fn fleet_member(rig: &Rig, name: &str, id: Option<&str>) -> PathBuf {
+    let open = ["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", name];
+    let (started, pane) = rig.tmux(&[open.as_slice(), &["sh"]].concat());
+    assert!(started, "{name} starts");
+    let identity = id.map_or_else(String::new, |id| {
+        format!("session_id={id}\nsession_id_origin=session\n")
+    });
+    let meta = format!(
+        "session={name}\n{identity}work_dir={home}\norigin={home}\nmode=local\n\
+         layout=vertical\nconfig={home}/config\nmain_pane={pane}\ntmux_server_kind=socket\n\
+         tmux_server={sock}\nschema=2\nseat.main=lead\nprofile.main=fake\nagent_bin.main=sh\n",
+        home = rig.home.display(),
+        pane = pane.trim(),
+        sock = rig.sock.display(),
+    );
+    let dir = rig.home.join("sessions").join(name);
+    let recorded =
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join("meta"), meta));
+    assert!(recorded.is_ok(), "{name} is recorded: {recorded:?}");
+    dir
+}
+
+/// Ask `stop all` on a terminal of its own, in a session no record owns. The
+/// pane stays after the command, with its exit status on the screen.
+fn fleet_asking_pane(rig: &Rig, ask: FleetAsk) -> String {
+    let home = rig.home.display();
+    let (caller, flag) = if ask == FleetAsk::Inside {
+        let sock = rig.sock.display();
+        let caller = format!(
+            "TMUX='{sock},fixture,0' TMUX_PANE='{pane}' AE_TMUX_SERVER_KIND=socket \
+             AE_TMUX_SERVER='{sock}'",
+            pane = rig.pane,
+        );
+        (caller, format!(" --pane '{}'", rig.pane))
+    } else {
+        ("-u TMUX -u TMUX_PANE".to_owned(), String::new())
+    };
+    let line = format!(
+        "env {caller} HOME='{home}' AE_HOME='{home}' CONFIG_FILE='{home}/config' \
+         '{ae}' _stop all{flag}; echo EXIT:$?:END; exec cat",
+        ae = env!("CARGO_BIN_EXE_ae"),
+    );
+    let open = ["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "asker"];
+    let (started, pane) = rig.tmux(&[open.as_slice(), &["sh", "-c", &line]].concat());
+    assert!(started, "the asking pane starts");
+    pane.trim().to_owned()
+}
+
+/// F9 and F10 of `docs/internals/stop-identity-contract.md` on one route. While
+/// the question is open `aanew` appears, and `bswap` is ended and started again
+/// under its name. `lc<tag>` is the caller of the inside routes and sorts last,
+/// so its stop result says that the sweep is past all the others.
+fn fleet_changed_while_asked(tag: &str, ask: FleetAsk, identified: bool) {
+    let rig = Rig::new(tag);
+    let confirmed = identified.then_some(CONFIRMED_UUID);
+    let swapped = fleet_member(&rig, "bswap", confirmed);
+    fleet_member(&rig, "kleg", None);
+    let (keys, question) = if ask == FleetAsk::Client {
+        let (controller, _) = rig.attach_client();
+        let (code, out, err) = rig.run_inside(&["_stop", "all", "--pane", &rig.pane]);
+        assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
+        (controller, "the session you are in. (y/n)")
+    } else {
+        (fleet_asking_pane(&rig, ask), "[y/N]")
+    };
+    rig.shown(&keys, question);
+
+    assert!(rig.tmux(&["kill-session", "-t", "=bswap"]).0);
+    assert!(std::fs::remove_dir_all(&swapped).is_ok(), "bswap is ended");
+    fleet_member(&rig, "bswap", identified.then_some(REPLACEMENT_UUID));
+    let newcomer = fleet_member(&rig, "aanew", None);
+    let mut answer = vec!["send-keys", "-t", &keys, "y"];
+    if ask != FleetAsk::Client {
+        answer.push("Enter");
+    }
+    assert!(rig.tmux(&answer).0, "the question is answered");
+
+    let screen = (ask == FleetAsk::Outside).then(|| rig.shown(&keys, ":END"));
+    rig.journal_with("stop-result");
+    let report = evidence("the stop result under the reused name", || {
+        let journal = std::fs::read_to_string(swapped.join("events.jsonl")).unwrap_or_default();
+        let result = journal.lines().find(|row| row.contains("\"stop-result\""));
+        result.map(str::to_owned).ok_or(journal)
+    });
+    let live = ["aanew", "bswap", "kleg", &rig.name]
+        .map(|name| rig.tmux(&["has-session", "-t", &format!("={name}")]).0);
+    assert_eq!(
+        live,
+        [true, true, false, false],
+        "live: newcomer, replacement, stable legacy, stable caller; {report}"
+    );
+    assert!(report.contains("FAILED"), "a named failure: {report}");
+    let failed = screen.is_none_or(|screen| screen.contains("EXIT:1:"));
+    assert!(failed, "a refused member fails the command");
+    if let Some(confirmed) = confirmed {
+        assert!(
+            report.contains(confirmed) && report.contains(REPLACEMENT_UUID),
+            "both instances are named: {report}"
+        );
+    }
+    let untouched = std::fs::read_to_string(newcomer.join("events.jsonl")).unwrap_or_default();
+    assert!(!untouched.contains("\"stop-"), "no newcomer: {untouched}");
+}
+
+#[test]
+fn stop_all_asked_outside_stops_only_the_instances_it_asked_about() {
+    fleet_changed_while_asked("fleetout", FleetAsk::Outside, true);
+}
+
+#[test]
+fn stop_all_asked_inside_on_a_terminal_stops_only_the_instances_it_asked_about() {
+    fleet_changed_while_asked("fleetin", FleetAsk::Inside, true);
+}
+
+#[test]
+fn stop_all_asked_on_a_client_stops_only_the_instances_it_asked_about() {
+    fleet_changed_while_asked("fleetcl", FleetAsk::Client, true);
+}
+
+/// Neither instance under the reused name records an identity: the absence they
+/// share never authorizes the kill, and a legacy session is still stopped.
+#[test]
+fn stop_all_never_takes_a_missing_identity_for_the_confirmed_one() {
+    fleet_changed_while_asked("fleetleg", FleetAsk::Outside, false);
+}
+
 /// The lifecycle lock EXCLUDES an end from a concurrent start or resume.
 #[test]
 fn a_held_lifecycle_lock_refuses_the_end_and_preserves_the_whole_session() {
