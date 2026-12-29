@@ -3059,7 +3059,10 @@ fn cleanup(
     }
     // A grammar-invalid name: removed here, so it is never made un-endable.
     // The end is reported only when the state is gone, or positively absent.
-    match std::fs::remove_dir_all(&dir) {
+    let publication = crate::store::binding::exclude(&dir)?;
+    let removed = std::fs::remove_dir_all(&dir);
+    drop(publication);
+    match removed {
         Ok(()) => {}
         Err(why) if why.kind() == io::ErrorKind::NotFound => {}
         Err(why) => {

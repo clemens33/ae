@@ -3396,6 +3396,8 @@ fn press_staged(
             }
         } else if let Some(dead) = late_gone(request) {
             EnterHold::Gone(dead)
+        } else if guard.is_some_and(|guard| !guard.check_origin(stage, err).unwrap_or(false)) {
+            EnterHold::Address
         } else {
             *progress = Stage::Entered;
             if let Some(guard) = guard {
@@ -3499,10 +3501,13 @@ fn staged(
             if let Some(refusal) = late_gone(request) {
                 return Some(LastRead::Gone(refusal));
             }
-            match guard
-                .filter(|_| policy.queued)?
-                .check_at(Stage::BeforeInput, err)
-            {
+            let guard = guard?;
+            let proof = if policy.queued {
+                guard.check_at(Stage::BeforeInput, err)
+            } else {
+                guard.check_origin(Stage::BeforeInput, err)
+            };
+            match proof {
                 Ok(true) => None,
                 Ok(false) => Some(LastRead::Refused),
                 Err(why) => Some(LastRead::Unwritten(why)),
@@ -4321,7 +4326,7 @@ pub(crate) fn recover_staged(
     }
     // The frame proves the text, not the agent: one read of the pane right
     // before the key. The attempt is spent either way.
-    if late_gone(request).is_some() {
+    if late_gone(request).is_some() || !crate::store::binding::matches_origin(request.dir) {
         return Ok(Recovery::Lost);
     }
     if !transport::send_key(request.server, request.pane, Key::Enter) {
@@ -4372,6 +4377,10 @@ pub fn store_body(
     action: &str,
     body: &str,
 ) -> Result<PathBuf, String> {
+    crate::store::binding::publish(dir, |real| publish_body(real, reference, action, body))
+}
+
+fn publish_body(dir: &Path, reference: &str, action: &str, body: &str) -> Result<PathBuf, String> {
     let messages = dir.join("messages");
     std::fs::create_dir_all(&messages)
         .map_err(|why| format!("could not create {} ({why})", messages.display()))?;

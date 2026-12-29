@@ -2090,6 +2090,19 @@ pub fn publish_locked(dir: &Path, content: &str) -> Result<(), RewriteError> {
 /// `path`, then fsync the directory so the entry is durable.
 fn publish_bytes(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), RewriteError> {
     static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // Only the session record can mint an identity. Beside-writers can
+    // already be inside another publication and must never re-enter it.
+    let publication = (path == dir.join(FILE))
+        .then(|| crate::store::binding::settled(dir))
+        .transpose()
+        .map_err(RewriteError::NotWritten)?;
+    let dir = publication.as_ref().map_or(dir, |(real, _)| real.as_path());
+    let concrete = dir.join(FILE);
+    let path = if publication.is_some() {
+        concrete.as_path()
+    } else {
+        path
+    };
     let temp = dir.join(format!(
         "{FILE}.tmp.{}.{}",
         std::process::id(),

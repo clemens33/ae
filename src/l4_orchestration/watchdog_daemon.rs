@@ -1588,7 +1588,8 @@ fn run_paced(
     if step.is_none() {
         knobs.awake_step_secs = 0;
     }
-    let Ok(bytes) = crate::meta::read_bytes(meta_dir) else {
+    let admission = crate::store::binding::producer(meta_dir, None);
+    let (Ok(_producer), Ok(bytes)) = (admission, crate::meta::read_bytes(meta_dir)) else {
         writeln!(
             err,
             "ae: watchdog: no session state at {}",

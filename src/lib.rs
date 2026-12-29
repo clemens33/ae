@@ -5258,6 +5258,7 @@ fn run_tracked(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
+    let _scope = store::binding::begin(dir);
     let sender = if let Some(display) = sender_override() {
         if let Some(code) = refuse_seat_override(kind.action(), tail, err)? {
             return Ok(code);
@@ -5366,29 +5367,30 @@ pub(crate) fn send_defer() -> std::time::Duration {
         .map_or(deliver::DEFAULT_DEFER, std::time::Duration::from_secs)
 }
 
+/// The door's one read: a variable's raw value, unset being `None`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a door: the frozen _AE_EVENT_*/AE_SENDER_OVERRIDE contract every caller of the send helper writes, and the private _AE_EXPECT_* seat and origin members that only narrow admission — see clippy.toml"
+)]
+fn raw_send_member(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name)
+}
+
 /// The event-field contract of the send body, read off this process's
 /// environment:
 /// `AE_SENDER_OVERRIDE` and the eight `_AE_EVENT_*` members, an unset or empty
-/// variable being none; and the three private `_AE_EXPECT_*` expected-seat members,
+/// variable being none; and the private `_AE_EXPECT_*` seat members,
 /// kept raw (an empty or non-UTF-8 value stays distinct from unset) so that
 /// [`send::expectation`] can refuse a supplied but unusable expectation.
 fn send_env() -> send::Env {
-    /// The door's one read: a variable's raw value, unset being `None`.
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "a door: the frozen _AE_EVENT_*/AE_SENDER_OVERRIDE contract every caller of the send helper writes, and the private _AE_EXPECT_* expected-seat members that only narrow admission — see clippy.toml"
-    )]
-    fn raw(name: &str) -> Option<std::ffi::OsString> {
-        std::env::var_os(name)
-    }
     let read = |name: &str| {
-        raw(name)
+        raw_send_member(name)
             .filter(|value| !value.is_empty())
             .map(|value| value.to_string_lossy().into_owned())
     };
     send::Env {
         sender_override: read("AE_SENDER_OVERRIDE"),
-        sender_override_set: raw("AE_SENDER_OVERRIDE").is_some(),
+        sender_override_set: raw_send_member("AE_SENDER_OVERRIDE").is_some(),
         action: read("_AE_EVENT_ACTION"),
         reference: read("_AE_EVENT_REF"),
         summary: read("_AE_EVENT_SUMMARY"),
@@ -5397,8 +5399,12 @@ fn send_env() -> send::Env {
         actor_session: read("_AE_EVENT_ACTOR_SESSION").unwrap_or_default(),
         target_slot: read("_AE_EVENT_TARGET_SLOT").unwrap_or_default(),
         target_session: read("_AE_EVENT_TARGET_SESSION").unwrap_or_default(),
-        expect: ["_AE_EXPECT_SLOT", "_AE_EXPECT_LAUNCH", "_AE_EXPECT_LEGACY"].map(raw),
+        expect: ["_AE_EXPECT_SLOT", "_AE_EXPECT_LAUNCH", "_AE_EXPECT_LEGACY"].map(raw_send_member),
     }
+}
+
+fn send_origin_member() -> Option<std::ffi::OsString> {
+    raw_send_member(store::binding::MEMBER)
 }
 
 /// Sixty-four bits nobody chose: `RandomState` is seeded from the OS per
@@ -5965,6 +5971,7 @@ fn writing_caller(
         Ok(None) => Ok(Ok((requests::Viewer::default(), None))),
         Ok(Some((pane, server))) => {
             let viewer = requests::Viewer::from_pane(&pane, &own);
+            tracked::pin_participant(dir, &viewer.session, &own);
             let id = doors::calling_pane_id().unwrap_or_default();
             match state_root().map(|root| relay::seat_class(&root, &pane, &server, &id)) {
                 Some(relay::SeatClass::Dispatcher(seat)) => Ok(Ok((viewer, Some(seat)))),
@@ -6049,6 +6056,7 @@ fn run_seat_helper(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
+    store::binding::include(&seat.dir);
     let mut dispatch = seat_dispatch(seat, verb, "", "", "");
     let (mut held_out, mut held_err) = (Vec::new(), Vec::new());
     let code = run(&mut dispatch, &mut held_out, &mut held_err).map_err(Into::into);
@@ -6280,6 +6288,39 @@ fn with_writing_viewer<E: Write, X: Into<Error>>(
     }
 }
 
+/// Ordinary commands ignore inherited producer state. A private action
+/// or a seat expectation alone selects the private protocol. Legacy notices
+/// and attempts get a local witness only when the member is truly absent.
+fn send_origin(
+    dir: &std::path::Path,
+    env: &send::Env,
+    stamp: Option<&std::ffi::OsStr>,
+) -> std::io::Result<(
+    Option<store::binding::Producer>,
+    Option<store::binding::Scope>,
+)> {
+    let action = env.action.as_deref();
+    if matches!(
+        action,
+        Some(watchdog::AUTO_RESEAT_RECOVER_ACTION | reseat::request::ATTEMPT_ACTION)
+    ) && stamp.is_none()
+    {
+        return Err(std::io::Error::other("missing producer origin"));
+    }
+    let private =
+        env.sender_override_set || action.is_some() || env.expect.iter().any(Option::is_some);
+    let detached = matches!(
+        action,
+        Some(autoreseat::ATTEMPT_ACTION | reseat::request::ATTEMPT_ACTION)
+    );
+    let producer = private
+        .then(|| store::binding::producer(dir, stamp))
+        .transpose()?;
+    // The trigger and brief retry also own independent state changes.
+    let route = !detached && action != Some(brief_retry::RETRY_ACTION);
+    Ok((producer, route.then(|| store::binding::command(dir))))
+}
+
 /// `send`: the sender is the observed viewer, unless the environment names a
 /// sender override, which skips the refusing viewer gate and takes the actual
 /// calling pane instead.
@@ -6296,8 +6337,16 @@ fn run_send(
     if let Ok(parsed) = send::parse(tail)
         && send::is_report(&parsed)
     {
+        let _scope = store::binding::begin(dir);
         return run_report(dir, &parsed, &env, out, err);
     }
+    let Ok((_producer, _scope)) = send_origin(dir, &env, send_origin_member().as_deref()) else {
+        writeln!(
+            err,
+            "ae: send refused because the producer session could not be proved, so nothing was typed"
+        )?;
+        return Ok(state::EXIT_FAILED);
+    };
     let own_session = own_session(dir);
     let viewer = if env.sender_override.is_some() {
         if let Some(code) = refuse_seat_override("send", tail, err)? {
@@ -6844,10 +6893,22 @@ pub fn run_with(
             with_state_root(err, |root, err| rename::run(root, tail, out, err))?
         }
         cli::Request::AutoReseat { tail } => with_state_root(err, |root, err| {
-            autoreseat::leg::run(root, tail, time::Timestamp::now(), err)
+            autoreseat::leg::run(
+                root,
+                tail,
+                time::Timestamp::now(),
+                send_origin_member().as_deref(),
+                err,
+            )
         })?,
         cli::Request::SelfReseat { tail } => with_state_root(err, |root, err| {
-            reseat::request::run_leg(root, tail, time::Timestamp::now(), err)
+            reseat::request::run_leg(
+                root,
+                tail,
+                time::Timestamp::now(),
+                send_origin_member().as_deref(),
+                err,
+            )
         })?,
         cli::Request::AutoEffort { tail } => {
             with_state_root(err, |root, err| effort::leg::run(root, tail, err))?

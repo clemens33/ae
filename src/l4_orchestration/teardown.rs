@@ -512,7 +512,12 @@ fn commit_teardown(
         return Ok(EXIT_FAILED);
     }
     // COMMIT: the atomic rename clears the canonical name.
-    if let Err(why) = fs::rename(dir, &tombstone) {
+    let publication = (resource == "session")
+        .then(|| crate::store::binding::exclude(dir))
+        .transpose()?;
+    let renamed = fs::rename(dir, &tombstone);
+    drop(publication);
+    if let Err(why) = renamed {
         writeln!(
             err,
             "teardown: could not remove the {resource} '{}' (rename: {why}) — nothing was deleted.",

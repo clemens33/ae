@@ -1398,6 +1398,8 @@ fn rename_tmux(server: &ServerId, session_id: &str, old: &str, new: &str) -> Res
 
 /// 2. The state directory, when there is one.
 fn move_state_dir(old_dir: &Path, new_dir: &Path, old: &str, new: &str) -> Result<(), Refusal> {
+    let _publication = crate::store::binding::movement(old_dir, new_dir)
+        .map_err(|why| Refusal(why.to_string()))?;
     if crate::lifecycle::dir_exists(old_dir) && std::fs::rename(old_dir, new_dir).is_err() {
         return Err(Refusal(format!(
             "Error: the tmux session was renamed to '{new}' but its state directory could not be moved ({}). Retry 'ae rename {old} {new}' after fixing it.",
@@ -2743,6 +2745,8 @@ fn do_state_move(root: &Path, intent: &Intent) -> Result<(), String> {
             ));
         }
     }
+    let publication =
+        crate::store::binding::movement(&old_dir, &new_dir).map_err(|why| why.to_string())?;
     std::fs::rename(&old_dir, &new_dir).map_err(|why| {
         format!(
             "could not move the state directory '{}' to '{}' ({why})",
@@ -2750,6 +2754,7 @@ fn do_state_move(root: &Path, intent: &Intent) -> Result<(), String> {
             new_dir.display()
         )
     })?;
+    drop(publication);
     if state_moved(root, intent) {
         Ok(())
     } else {

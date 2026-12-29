@@ -937,6 +937,9 @@ pub fn resolve_on(
             // whether that address can take a turn.
             let server = pane_server(dir);
             let observed = transport::observe_viewer(&server, &pane).unwrap_or_default();
+            if let Some(session) = observed.session.as_deref() {
+                pin_participant(dir, session, own_session);
+            }
             let agent = match (observed.agent, observed.session) {
                 (Some(agent), Some(session)) if session != own_session => {
                     format!("@{session}:{agent}")
@@ -1735,6 +1738,26 @@ pub(crate) fn caller_across_cut<T>(dir: &Path, cut: impl FnOnce() -> T) -> (T, C
     across_cut_with(|| observe_caller(dir), cut)
 }
 
+/// Observe a named participant before consulting any routing data there.
+pub(crate) fn pin_participant(dir: &Path, session: &str, own: &str) {
+    if let Ok(path) = participant_dir(dir, session) {
+        if session == own {
+            store::binding::include_local(dir, &path);
+        } else {
+            store::binding::include(&path);
+        }
+    }
+}
+
+/// A named lookup already addresses a directory before the roster read.
+/// A raw pane names its participant only as the resolution returns.
+pub(crate) fn pin_route(dir: &Path, caller: &str, own: &str, target: &str) {
+    pin_participant(dir, caller, own);
+    if let Ok(Lookup::Named { session, .. }) = lookup(target, own) {
+        pin_participant(dir, &session, own);
+    }
+}
+
 /// Meta directory for an admitted target session.
 fn target_meta_dir(dir: &Path, resolved_session: &str, own_session: &str) -> PathBuf {
     if resolved_session.is_empty() || resolved_session == own_session {
@@ -2339,6 +2362,20 @@ impl<'a> AddressGuard<'a> {
         self.check_at(Stage::BeforeInput, err)
     }
 
+    pub(crate) fn check_origin(&self, stage: Stage, err: &mut impl Write) -> io::Result<bool> {
+        if let Err(why) = store::binding::check() {
+            if !self.aborted.replace(true) {
+                writeln!(
+                    err,
+                    "ae: delivery stopped because {why}, so {}",
+                    stage.clause()
+                )?;
+            }
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     /// Whether a submit read empty after Enter stands. A queued ask's seat is
     /// re-proven first, since a replacement seat shows an empty box of its own;
     /// any other guard's submit stands as read.
@@ -2372,7 +2409,7 @@ impl<'a> AddressGuard<'a> {
             {
                 let exact = self.exact.map(|exact| exact(self.server, &self.target));
                 let Some(Err(why)) = exact else {
-                    return Ok(true);
+                    return self.check_origin(stage, err);
                 };
                 let why = Refusal::Seat(format!("{who} could not be proven: {why}"));
                 Refusal::Expected(Box::new(why))
@@ -3319,10 +3356,13 @@ fn refuse_missing_sender(
     if !is_external(target)
         && let Ok((resolved, server)) = resolve_on(target, own_session, dir)
         && !resolved.session.is_empty()
-        && let Err(why @ Refusal::Role(_)) =
-            admit_agent_address(dir, &server, &resolved, AddressMode::Initiate)
     {
-        return refuse_address(dir, why, err);
+        pin_participant(dir, &resolved.session, own_session);
+        if let Err(why @ Refusal::Role(_)) =
+            admit_agent_address(dir, &server, &resolved, AddressMode::Initiate)
+        {
+            return refuse_address(dir, why, err);
+        }
     }
     writeln!(
         err,
@@ -3358,6 +3398,7 @@ fn admitted_route(
         }
     };
     let caller_session = sender_session(sender, own_session);
+    pin_participant(dir, &resolved.session, own_session);
     if refuse_cross_session(
         dir,
         kind.action(),
@@ -3371,6 +3412,14 @@ fn admitted_route(
         now,
         err,
     )? {
+        return Ok(Err(EXIT_FAILED));
+    }
+    if let Err(why) = store::binding::check() {
+        writeln!(
+            err,
+            "ae: {} refused because {why}, so nothing was typed",
+            kind.action()
+        )?;
         return Ok(Err(EXIT_FAILED));
     }
     if let Some(seat) = seat {
@@ -3432,6 +3481,7 @@ fn record_external_opening(
 ) -> io::Result<u8> {
     let action = kind.action();
     let caller_session = sender_session(sender, own_session);
+    pin_route(dir, caller_session, own_session, &parsed.target);
     let caller_id = routing_id(dir, &sender.slot, caller_session, own_session);
     let caller_dir = target_meta_dir(dir, caller_session, own_session);
     let actor_launch = launch_id_at(&caller_dir, &sender.slot, &caller_id);
@@ -4553,6 +4603,7 @@ fn run_pinned(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
+    let _scope = store::binding::begin(dir);
     let queued = queued.map(|bound| Pinned {
         bound,
         attended,
@@ -4573,6 +4624,7 @@ fn run_pinned(
         return Ok(returned_before(extra.before, &early, code));
     }
     let Some(sender) = sender else {
+        pin_route(dir, "", own_session, &parsed.target);
         refuse_missing_sender(dir, own_session, action, &parsed.target, &mut early)?;
         return Ok(returned_before(extra.before, &early, EXIT_FAILED));
     };
@@ -4591,6 +4643,7 @@ fn run_pinned(
         return opened(out, &req_id, code);
     }
     let caller_session = sender_session(sender, own_session);
+    pin_route(dir, caller_session, own_session, &parsed.target);
     let caller_id = routing_id(dir, &sender.slot, caller_session, own_session);
     let caller_dir = target_meta_dir(dir, caller_session, own_session);
     let mut actor_launch = launch_id_at(&caller_dir, &sender.slot, &caller_id);

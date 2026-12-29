@@ -2055,6 +2055,7 @@ pub(crate) fn run(
     root: &Path,
     tail: &[String],
     now: Timestamp,
+    stamp: Option<&std::ffi::OsStr>,
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let roots = crate::inventory::Roots::under(root);
@@ -2065,6 +2066,9 @@ pub(crate) fn run(
             return Ok(EXIT_USAGE);
         }
     };
+    // This verb also runs directly on an already-open attempt. A present
+    // producer member, including an empty one, always requires validation.
+    let _producer = crate::store::binding::auto_leg(&argv.dir, stamp)?;
     let key = argv.key.to_string();
     let dir = argv.dir.as_path();
     // THE SEAT'S LOCK, without waiting and before anything is read: the leg is
@@ -3324,6 +3328,8 @@ fn send_row(
     };
     let mut env = notice_env(summary).to_vec();
     env.extend(members);
+    let stamp = crate::store::binding::outgoing();
+    env.push((crate::store::binding::MEMBER, stamp.as_str()));
     crate::transport::deliver(&argv.dir.join("send"), agent, text, false, &env).code
 }
 
@@ -3402,20 +3408,20 @@ fn tell_ending(
 
 /// Journal the attempt, release the seat's lock `held`, THEN start the leg:
 /// the leg acts only under an attempt it can read, and takes that lock itself
-/// without waiting. A leg that could not start closes the attempt at once,
+/// without waiting. A failed spawn closes the attempt at once,
 /// under the lock taken again, while the journal still shows it open.
 #[allow(
     clippy::too_many_arguments,
     reason = "the handoff's facts, each read once by the trigger"
 )]
-fn commit(
+fn commit<R: Into<Option<bool>>>(
     argv: &Argv,
     agent: &str,
     (from, to): (&str, &str),
     (note, cause): (&str, &str),
     now: Timestamp,
     held: std::fs::File,
-    spawn: impl FnOnce() -> bool,
+    spawn: impl FnOnce() -> R,
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let key = argv.key.to_string();
@@ -3428,7 +3434,16 @@ fn commit(
         &format!("from {from} to {to}{note}"),
     );
     drop(held);
-    if spawn() {
+    // None means there is no longer an address for local cleanup. Leave
+    // this attempt to the sweep instead of taking a successor's seat lock.
+    let Some(started) = spawn().into() else {
+        writeln!(
+            err,
+            "ae: auto reseat stopped before spawn because the producer session could not be proved"
+        )?;
+        return Ok(EXIT_FAILED);
+    };
+    if started {
         return Ok(0);
     }
     let lock = super::lock_path(&argv.dir, &argv.slot);
@@ -3798,8 +3813,17 @@ pub(crate) fn trigger(
             // same slot grammar) and a refused spawn are one failure: the
             // attempt is journaled, then closed `failed`, and the verb exits 1.
             let spawn = || {
-                exe.zip(leg)
-                    .is_some_and(|(exe, leg)| crate::transport::spawn_detached(&exe, &leg))
+                let (stamp, directory) = crate::store::binding::forward_auto(dir)?;
+                Some(exe.zip(leg).is_some_and(|(exe, leg)| {
+                    crate::transport::spawn_detached(
+                        &exe,
+                        &crate::transport::ReseatLeg {
+                            argv: &leg,
+                            stamp: &stamp,
+                            directory: directory.as_ref(),
+                        },
+                    )
+                }))
             };
             commit(
                 &argv(key),

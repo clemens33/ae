@@ -2060,6 +2060,7 @@ fn place_claim(claim: &Path, dir: &Path) -> Result<(), Stopped> {
     crate::store::open(claim)
         .stamp_launch_attempt(crate::time::Timestamp::now().epoch())
         .map_err(Stopped::Unstamped)?;
+    let _publication = crate::store::binding::exclude(dir).map_err(Stopped::Unplaced)?;
     if node_exists(dir) {
         return Err(Stopped::Unplaced(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -3526,7 +3527,9 @@ fn rollback_dir(shape: &Session, dir: &Path, err: &mut impl Write) -> io::Result
         )?;
         return Ok(());
     }
+    let publication = crate::store::binding::exclude(dir)?;
     let _ = std::fs::remove_dir_all(dir);
+    drop(publication);
     writeln!(
         err,
         "ae: session state removed — this launch created it; nothing left to reattach to."

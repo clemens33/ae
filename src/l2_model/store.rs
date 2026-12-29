@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+pub(crate) mod binding;
 pub(crate) mod private;
 
 /// The event container's file name, kept across every flip.
@@ -814,6 +815,7 @@ pub struct SessionStore {
 /// The event container's lock, held by one owner until dropped
 /// ([`SessionStore::hold_events`]).
 pub struct EventsHold {
+    _publication: Option<File>,
     _held: File,
     path: PathBuf,
 }
@@ -1872,11 +1874,12 @@ impl SessionStore {
 
     /// A cross-session writer already holding its own ledger can opt out of waiting.
     pub(crate) fn hold_events_for(&self, wait: Duration) -> Result<EventsHold, Error> {
-        let path = self.events_path();
-        let lock_path = lock_path(&path);
-        let held = lock(&lock_path, wait)
-            .map_err(|why| Error::Lock(lock_path.display().to_string(), why))?;
-        Ok(EventsHold { _held: held, path })
+        let (held, publication, path) = binding::journal(&self.events_path(), wait)?;
+        Ok(EventsHold {
+            _publication: publication,
+            _held: held,
+            path,
+        })
     }
 
     /// [`Self::append_event_decided`] without the schema stamp: a persisted
@@ -1897,10 +1900,7 @@ impl SessionStore {
         decide: impl FnOnce(SourceRead) -> Result<String, R>,
         stamp: bool,
     ) -> Result<Result<(), R>, Error> {
-        let path = self.events_path();
-        let lock_path = lock_path(&path);
-        let _held = lock(&lock_path, LOCK_WAIT)
-            .map_err(|why| Error::Lock(lock_path.display().to_string(), why))?;
+        let (_held, _publication, path) = binding::journal(&self.events_path(), LOCK_WAIT)?;
         match decide(read_source(&path)) {
             Ok(line) => {
                 let bytes = if stamp {
@@ -2476,9 +2476,8 @@ fn stamp_point(record: &str) -> Option<(usize, bool)> {
 /// methods above; the explicit retention replacement is the only other
 /// producer-owned mutation.
 fn append_locked(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    let lock_path = lock_path(path);
-    let _held = lock(&lock_path, LOCK_WAIT)
-        .map_err(|why| Error::Lock(lock_path.display().to_string(), why))?;
+    let (_held, _publication, concrete) = binding::journal(path, LOCK_WAIT)?;
+    let path = concrete.as_path();
     let result = append(path, bytes).map_err(|why| Error::Append(path.display().to_string(), why));
     #[cfg(test)]
     if let Some(observer) = APPEND_OBSERVER.with(std::cell::RefCell::take) {

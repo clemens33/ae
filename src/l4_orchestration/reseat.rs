@@ -2737,6 +2737,14 @@ pub(crate) fn run_as_orchestrator(
         )?;
         return Ok(EXIT_USAGE);
     }
+    let dir = crate::lifecycle::sessions_dir(root).join(&parsed.session);
+    let Ok(_producer) = crate::store::binding::producer(&dir, None) else {
+        writeln!(
+            err,
+            "ae: reseat refused because the original session could not be proved"
+        )?;
+        return Ok(EXIT_FAILED);
+    };
     recorded_profile(root, &mut parsed);
     if parsed.stop != StopPolicy::Proven {
         writeln!(
@@ -2768,9 +2776,6 @@ pub(crate) fn run_as_orchestrator(
             err,
         )? {
             Ended::Moved { .. } => {
-                let dir = crate::inventory::Roots::under(root)
-                    .sessions()
-                    .join(&parsed.session);
                 let text = format!(
                     "ae/orchestrator reseated {} of {} to {owner_to} at its proven vendor limit; \
                      the session journal holds the reseat record.",
@@ -2880,7 +2885,10 @@ fn tell_lead_pair(dir: &Path, session: &str, agent: &str, text: &str) {
         let Ok(members) = tracked::expected_members(&at, tracked::launch_row(&bytes, &at)) else {
             continue;
         };
-        let _ = transport::deliver(&dir.join("send"), &recipient, text, false, &members);
+        let stamp = crate::store::binding::outgoing();
+        let mut env = members.to_vec();
+        env.push((crate::store::binding::MEMBER, stamp.as_str()));
+        let _ = transport::deliver(&dir.join("send"), &recipient, text, false, &env);
     }
 }
 

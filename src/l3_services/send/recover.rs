@@ -153,6 +153,18 @@ fn spend(
         .unwrap_or(Err(Unspent::Journal("could not be written")))
 }
 
+fn admission(dir: &Path, err: &mut impl Write) -> io::Result<Option<store::binding::Scope>> {
+    let scope = store::binding::begin(dir);
+    if !store::binding::received() || !store::binding::matches_origin(dir) {
+        writeln!(
+            err,
+            "ae: {AUTO_RESEAT_RECOVER_ACTION} refused because the producer session changed before recovery"
+        )?;
+        return Ok(None);
+    }
+    Ok(Some(scope))
+}
+
 /// The leg. Exit 0 only once the continuation is journaled as delivered; a
 /// [`RECOVERY_HELD_MARKER`] line asks for another cycle, and any other end
 /// leaves the composer to the human.
@@ -174,6 +186,9 @@ pub(super) fn run(
             err,
             "ae: {AUTO_RESEAT_RECOVER_ACTION} refused — no continuation named"
         )?;
+        return Ok(EXIT_FAILED);
+    };
+    let Some(_scope) = admission(dir, err)? else {
         return Ok(EXIT_FAILED);
     };
     let (resolved, server) = match tracked::resolve_on(target, own_session, dir) {
@@ -227,6 +242,9 @@ pub(super) fn run(
     let event = row(now, (target, launch), spent, &body_file);
     let mut unspent = None;
     let record = || {
+        if !store::binding::matches_origin(dir) {
+            return Err(Recovery::Lost);
+        }
         spend(dir, &event, (target, launch, summary), &name).map_err(|why| match why {
             Unspent::Moved => Recovery::Lost,
             Unspent::Journal(why) => {
@@ -244,6 +262,38 @@ pub(super) fn run(
         record,
         err,
     )?;
+    finish(
+        dir,
+        &row(
+            now,
+            (target, launch),
+            (AUTO_RESEAT_NOTICE_ACTION, summary),
+            &body_file,
+        ),
+        recovered,
+        unspent,
+        out,
+        err,
+    )
+}
+
+fn finish(
+    dir: &Path,
+    landed: &EventFields<'_>,
+    recovered: Recovery,
+    unspent: Option<&str>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    let target = landed.target;
+    if matches!(recovered, Recovery::Held | Recovery::Lost) && !store::binding::matches_origin(dir)
+    {
+        writeln!(
+            err,
+            "ae: {AUTO_RESEAT_RECOVER_ACTION} stopped because the original session could not be proved, so no Enter was sent"
+        )?;
+        return Ok(EXIT_FAILED);
+    }
     let submitted = match recovered {
         Recovery::Held => {
             if let Some(why) = unspent {
@@ -261,9 +311,7 @@ pub(super) fn run(
         }
         Recovery::Lost | Recovery::Pressed(SubmitState::StillStaged) => return Ok(EXIT_FAILED),
     };
-    let landed = (AUTO_RESEAT_NOTICE_ACTION, summary);
-    let event = row(now, (target, launch), landed, &body_file);
-    record_landed(dir, &event, submitted, err)
+    record_landed(dir, landed, submitted, err)
 }
 
 /// The row of a submitted continuation, and the leg's exit.

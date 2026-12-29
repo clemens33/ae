@@ -1281,6 +1281,8 @@ impl Cycle<'_> {
         vars.extend(reference.map(|value| ("_AE_EVENT_REF", value)));
         vars.extend(overview.map(|key| ("_AE_EVENT_OVERVIEW", key)));
         vars.extend(extra.iter().copied());
+        let stamp = crate::store::binding::outgoing();
+        vars.push((crate::store::binding::MEMBER, stamp.as_str()));
         if let Some(slot) = seat {
             match tracked::expected_members(slot, self.launch_row(slot)) {
                 Ok(members) => vars.extend(members),

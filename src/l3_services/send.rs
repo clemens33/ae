@@ -447,6 +447,7 @@ pub(crate) fn run_with_seat(
     if private && env.action.as_deref() == Some(crate::autoreseat::ATTEMPT_ACTION) {
         return crate::autoreseat::leg::trigger(dir, &parsed.target, own_session, now, err);
     }
+    let _scope = store::binding::begin(dir);
     // The continuation recovery: the action selects it, and it re-derives the
     // obligation, the body and the composer's proof.
     if private && env.action.as_deref() == Some(crate::watchdog::AUTO_RESEAT_RECOVER_ACTION) {
@@ -470,6 +471,7 @@ pub(crate) fn run_with_seat(
     } else {
         caller_session
     };
+    tracked::pin_route(dir, caller_session, own_session, &parsed.target);
     let mut event = EventFields {
         ts: now,
         actor: &actor,
@@ -514,6 +516,7 @@ pub(crate) fn run_with_seat(
             return Ok(EXIT_FAILED);
         }
     };
+    tracked::pin_participant(dir, &resolved.session, own_session);
     if tracked::refuse_cross_session(
         dir,
         ACTION,
@@ -527,6 +530,13 @@ pub(crate) fn run_with_seat(
         now,
         err,
     )? {
+        return Ok(EXIT_FAILED);
+    }
+    if let Err(why) = store::binding::check() {
+        writeln!(
+            err,
+            "ae: {action} refused because {why}, so nothing was typed"
+        )?;
         return Ok(EXIT_FAILED);
     }
     let mut seat = seat;
@@ -707,6 +717,7 @@ pub fn report(
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let target = tracked::ORCHESTRATOR_DISPLAY;
+    let _scope = store::binding::begin(dir);
     let id = tracked::request_id(tracked::REPORT_PREFIX, now, entropy);
     let body_file = match deliver::store_body(dir, &id, ACTION, message) {
         Ok(path) => path.to_string_lossy().into_owned(),

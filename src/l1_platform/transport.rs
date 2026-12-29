@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use crate::inventory::{DiscoveredSession, Discovery, QueryFailed, ServerId};
 use crate::meta::Selector;
+use crate::session_launch::capture::CaptureArgv;
 use crate::tmux;
 
 /// The program ae runs to talk to a tmux server.
@@ -356,6 +357,8 @@ fn command_for<A: AsRef<std::ffi::OsStr>>(
         command.arg("-u");
     }
     command.args(args);
+    // Only an explicit producer can pass a session witness to its child.
+    command.env_remove(ORIGIN_MEMBER);
     command.envs(envs.iter().copied());
     // `AE_VERSION` is the TARGET PIN of `ae upgrade` and nothing else's input.
     command.env_remove("AE_VERSION");
@@ -391,6 +394,16 @@ const fn note_child_spawned(_: Option<u32>) {}
 #[cfg(not(test))]
 const fn note_child_reaped(_: u32, _: std::process::ExitStatus) {}
 
+fn detached_stdin(streams: Streams<'_>) -> std::io::Result<Option<std::process::Stdio>> {
+    use std::process::Stdio;
+
+    match streams {
+        Streams::Detached | Streams::DetachedIn(_) => Ok(Some(Stdio::null())),
+        Streams::DetachedOrigin(directory) => Ok(Some(Stdio::from(directory.try_clone()?))),
+        _ => Ok(None),
+    }
+}
+
 /// Run `program` with `args`; report whether it succeeded, and what it printed.
 fn spawn<A: AsRef<std::ffi::OsStr>>(
     program: &str,
@@ -404,12 +417,12 @@ fn spawn<A: AsRef<std::ffi::OsStr>>(
     if matches!(streams, Streams::InheritStderr) {
         command.stderr(std::process::Stdio::inherit());
     }
-    if matches!(streams, Streams::Detached | Streams::DetachedIn(_)) {
+    if let Some(input) = detached_stdin(streams).ok()? {
         if let Streams::DetachedIn(dir) = streams {
             command.current_dir(dir);
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
         }
-        command.stdin(std::process::Stdio::null());
+        command.stdin(input);
         command.stdout(std::process::Stdio::null());
         command.stderr(std::process::Stdio::null());
         let mut child = command.spawn().ok()?;
@@ -836,6 +849,8 @@ enum Streams<'a> {
     TerminalReason { file: &'a std::fs::File, cap: u64 },
     /// Started and NOT waited for.
     Detached,
+    /// The private automatic move receives its trigger's open directory.
+    DetachedOrigin(&'a std::fs::File),
     /// [`Streams::Detached`], started in this directory and in a process group
     /// of its own, so a signal to ae's terminal never reaches it.
     DetachedIn(&'a Path),
@@ -3599,17 +3614,55 @@ pub(crate) fn run_background(
     )
 }
 
-/// The DETACHED leg of the one process door — the ONLY way product code starts
-/// a child it does not wait for.
+pub(crate) const ORIGIN_MEMBER: &str = "_AE_EXPECT_ORIGIN";
+
+/// Both forms require an argv minted by the same closed set of constructors.
+pub(crate) struct ReseatLeg<'a> {
+    pub argv: &'a CaptureArgv,
+    pub stamp: &'a str,
+    pub directory: Option<&'a std::fs::File>,
+}
+
+pub(crate) trait DetachedLeg {
+    fn argv(&self) -> &CaptureArgv;
+    fn origin(&self) -> Option<&ReseatLeg<'_>>;
+}
+
+impl DetachedLeg for CaptureArgv {
+    fn argv(&self) -> &CaptureArgv {
+        self
+    }
+
+    fn origin(&self) -> Option<&ReseatLeg<'_>> {
+        None
+    }
+}
+
+impl DetachedLeg for ReseatLeg<'_> {
+    fn argv(&self) -> &CaptureArgv {
+        self.argv
+    }
+
+    fn origin(&self) -> Option<&ReseatLeg<'_>> {
+        Some(self)
+    }
+}
+
+/// The DETACHED leg of the one process door.
 #[must_use]
-pub(crate) fn spawn_detached(
-    program: &std::path::Path,
-    argv: &crate::session_launch::capture::CaptureArgv,
-) -> bool {
+pub(crate) fn spawn_detached(program: &Path, leg: &impl DetachedLeg) -> bool {
     let Some(program) = program.to_str() else {
         return false;
     };
-    spawn(program, argv.as_args(), &[], Streams::Detached, None).is_some()
+    let args = leg.argv().as_args();
+    let Some(origin) = leg.origin() else {
+        return spawn(program, args, &[], Streams::Detached, None).is_some();
+    };
+    let env = [(ORIGIN_MEMBER, origin.stamp)];
+    let streams = origin
+        .directory
+        .map_or(Streams::Detached, Streams::DetachedOrigin);
+    spawn(program, args, &env, streams, None).is_some()
 }
 
 // Insert before the tests module in src/l1_platform/transport.rs. Acceptance support only.
