@@ -279,14 +279,12 @@ pub fn reconstruct(model: InputModel, capture: &str, intended: &str) -> Option<S
     // so composer_row's line index addresses the same row here. A `\n` inside a
     // CSI or after a bare ESC would desync the two; tmux `-e` emits SGR only.
     let row = rows.get(row_index)?;
-    let at = row.find(&head)?;
-    let prefix = &row[..at];
-    let orn_at = prefix.find(ornament)?;
+    let orn_at = row.find(ornament)?;
     // NOT redundant: composer_row judged blankness on PARSED segments, which
-    // drop OSC and non-CSI escapes, while this prefix comes from `strip_csi`,
+    // drop OSC and non-CSI escapes, while this row comes from `strip_csi`,
     // which keeps an OSC payload as text. A tmux `-e` capture emits SGR only,
     // so the two views agree there; this check keeps any divergence a refusal.
-    if !super::region::is_blank(&prefix[..orn_at]) {
+    if !super::region::is_blank(&row[..orn_at]) {
         return None;
     }
     let line = &row[orn_at + ornament.len()..];
@@ -294,6 +292,11 @@ pub fn reconstruct(model: InputModel, capture: &str, intended: &str) -> Option<S
         .strip_prefix(' ')
         .or_else(|| line.strip_prefix('\u{a0}'))
         .unwrap_or(line);
+    // A long request id can wrap the head itself. Require a real start
+    // on the prompt row. The full proof compares every byte after rejoining.
+    if line.is_empty() || !intended.starts_with(line) {
+        return None;
+    }
     let mut candidate = line.to_owned();
     for rest in &rows[row_index + 1..] {
         let rest = rest.trim_end_matches(' ');
