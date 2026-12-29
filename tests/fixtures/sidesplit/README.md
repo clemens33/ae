@@ -30,7 +30,7 @@ focus.
 | `search-own` | the history search (`⌃r`) of the main thread holds the payload |
 | `rich-main`, `rich-own-emoji`, `rich-own-emoji-sent` | emoji and a table in both conversations: empty box, payload `emoji` in it, after the Enter |
 | `own-flags-sent`, `own-hindi`, `own-hindi-sent` | the payloads `flags` and `hindi`, one after the other. The terminal draws their letters in fewer cells than a count of the characters says |
-| `warn-main`, `warn-main-draft` | as `main` and `main-draft`, and Codex shows a warning. Its cell stands at the right end of the row that names the side chat |
+| `warn-main`, `warn-main-draft` | as `main` and `main-draft`, and Codex shows a warning. Its cell stands at the right end of the row that names the side chat, and at 72 columns one blank is left between them |
 | `quote-clear`, `quote-own`, `quote-sent` | no side chat. The payload `quote.txt` quotes the tab bar of one: the box before the paste, with it, and after the Enter |
 | `focus` | the side chat has the focus, and both boxes are empty |
 | `focus-draft`, `focus-main-draft` | the same with words of a person in the side box, and in the main box |

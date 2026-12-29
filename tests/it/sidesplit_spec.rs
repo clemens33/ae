@@ -18,8 +18,8 @@
 //! and `reseat/shellmark_spec.rs` that a restart does not end an open side chat.
 //!
 //! RED on `05f459ae9`: `an_empty_*`, `a_turn_*`, `rows_*`, `a_draft_*`, `words_*`, `a_quoted_*`,
-//! `letters_*` and `the_pointer_*`. The others are GREEN there. They hold the change back from reading
-//! too much, and from taking the words of a pane without a side chat for one.
+//! `a_table_*`, `letters_*` and `the_pointer_*`. The others are GREEN there. They hold the change back
+//! from reading too much, and from taking the words of a pane without a side chat for one.
 
 use ae::deliver::notice;
 use ae::deliver::region::{self, Occupancy};
@@ -174,6 +174,19 @@ fn beside(frame: &str, first: usize, words: &[&str]) -> String {
         *row = format!("{main}│\u{1b}[0m{words}");
     }
     rows.join("\n")
+}
+
+/// `frame` with `words` on every row of the side chat over its first prompt.
+pub(crate) fn filled(frame: &str, words: &str) -> String {
+    let plain = printed(frame);
+    let prompt = plain.lines().skip(2).position(|row| {
+        row.rsplit_once('│')
+            .is_some_and(|(_, side)| side.starts_with('›'))
+    });
+    let Some(prompt) = prompt else {
+        panic!("SETUP: a prompt of the side chat: {frame}");
+    };
+    beside(frame, 1, &vec![words; prompt + 1])
 }
 
 /// The row of `frame` that holds its prompt, and those of the two rules around the box.
@@ -444,6 +457,23 @@ fn a_quoted_tab_bar_hides_no_main_box_beside_a_side_chat() {
             let capture = format!("{quote}\n{plain}");
             let read = classify(&capture, ToolKind::Codex);
             assert_eq!(read, state, "{name}: above, {capture}");
+        }
+    }
+}
+
+/// A table or a directory tree of the side chat has bars of its own. They stand close behind the divider,
+/// beside bullets, brackets and emoji of the main thread.
+#[test]
+fn a_table_in_the_side_chat_hides_no_main_box() {
+    for words in ["  │ a │ b │", "  │   ├── src"] {
+        for ((name, frame), state) in [
+            (MAIN, HarnessState::Idle),
+            (frame!("own-sent", "100"), HarnessState::Idle),
+            (frame!("own-sent", "200"), HarnessState::Idle),
+            (frame!("rich-main", "100"), HarnessState::Idle),
+            (frame!("main-busy", "120"), HarnessState::Busy),
+        ] {
+            reads_empty(name, &filled(frame, words), state);
         }
     }
 }

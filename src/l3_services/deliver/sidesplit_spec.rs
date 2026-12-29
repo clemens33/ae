@@ -136,6 +136,8 @@ fn a_warning_beside_the_footer_hides_no_open_side_chat() {
     for frame in [
         screen!("main", "80"),
         screen!("main", "200"),
+        // Only one blank is left between the name and the warning.
+        screen!("warn-main", "72"),
         screen!("warn-main", "80"),
         screen!("warn-main", "100"),
         screen!("warn-main", "120"),

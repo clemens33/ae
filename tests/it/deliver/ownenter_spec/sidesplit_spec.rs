@@ -13,6 +13,8 @@
 //! landed in it. GREEN there, as guards: `lands_at_80_columns`, the two `..._gets_no_paste` tests and
 //! `a_message_that_quotes_*`.
 
+use crate::sidesplit_spec::filled;
+
 use super::{
     DEFER, Scene, UNCONFIRMED, every_shape_lands, lands, reached, seat, send, stops, through,
     told_sent,
@@ -66,6 +68,25 @@ const QUOTE: Scene = Scene {
 #[test]
 fn a_message_that_quotes_the_tab_bar_lands_in_a_pane_without_a_side_chat() {
     lands(&QUOTE);
+}
+
+/// The side chat shows a table or a directory tree. Its bars stand close behind the divider, also beside
+/// the line that ae writes above a message.
+#[test]
+fn a_table_in_the_side_chat_holds_no_message_back() {
+    for (name, words) in [
+        ("side-table-100", "  │ a │ b │"),
+        ("side-tree-100", "  │   ├── src"),
+    ] {
+        let drawn = |screen: &str| -> &'static str { filled(screen, words).leak() };
+        lands(&Scene {
+            name,
+            clear: drawn(PLAIN.clear),
+            pasted: drawn(PLAIN.pasted),
+            after: drawn(PLAIN.after),
+            ..PLAIN
+        });
+    }
 }
 
 /// The letters of Hindi fill fewer cells than a count of their characters says, also beside the divider.
