@@ -1163,14 +1163,29 @@ mod quota {
     /// RED on the base: the next watchdog asks for the checkpoint again, but it has forgotten the
     /// advisory.
     ///
-    /// Kills: a debt that only the memory of one watchdog holds, and a message that each watchdog
-    /// sends again.
+    /// Before each new watchdog the client reads the window once more, and its reset has moved by a
+    /// second. Codex does that. It is still the same window.
+    ///
+    /// RED on `a17e708f0`: the second watchdog takes it for a new window. The journal gets a second
+    /// refusal of the request, the advisory is forgotten, and the third watchdog asks for the
+    /// checkpoint again.
+    ///
+    /// Kills: a debt that only the memory of one watchdog holds, a message that each watchdog sends
+    /// again, and a debt that depends on the second in which a window resets.
     #[test]
     fn a_new_watchdog_keeps_both_debts_and_pays_them_once() {
-        let (world, watch) = runs_low_behind_a_draft("owed-quota-again", LEAD);
+        let reset = now() + 7_200;
+        let (world, watch) = runs_low_until("owed-quota-again", LEAD, reset);
         watch.stop();
-        for channel in ["owed-quota-again-b", "owed-quota-again-c"] {
+        let refused = world.rows("delivery-abandoned");
+        for (channel, used, age, moved) in [
+            ("owed-quota-again-b", 86, 180, 1),
+            ("owed-quota-again-c", 87, 100, 0),
+        ] {
+            world.reads(used, now() - age, reset + moved);
             let mut watch = Watch::start(&world, channel);
+            let (rows, journal) = (world.rows("delivery-abandoned"), world.journal());
+            assert_eq!(rows, refused, "no second refusal: {journal}");
             world.clears(LEAD);
             watch.cycles(4);
             for about in [ASK, ADVICE] {

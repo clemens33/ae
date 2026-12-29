@@ -2002,6 +2002,62 @@ fn a_recovered_first_sight_asks_only_the_seats_with_no_receipt_in_the_journal() 
         pass(&mut QuotaCarry::default(), &window, &stale),
         ["lead", "colead"]
     );
+    // A vendor moves the reset of one window by some seconds. Up to a minute
+    // away the receipt answers for this window, as in a running daemon.
+    for (moved, is_new) in [(-60, false), (60, false), (61, true)] {
+        let other = ask_receipt(&asked.key, Some(13_600 + moved), &asked.recipient);
+        let journal = [other.as_deref().expect("a receipt")];
+        let seats = pass(&mut QuotaCarry::default(), &window, &journal);
+        let lead = seats.iter().any(|seat| seat == "lead");
+        assert_eq!(lead, is_new, "{moved}: {seats:?}");
+    }
+}
+
+#[test]
+fn a_new_watchdog_knows_what_is_owed_although_the_reset_moved() {
+    // The advisory goes to a seat without a conversation and the request to
+    // one with it, so both forms of a reference are compared here.
+    let roster = [codex_seat("main", "lead", "/tmp/cx")];
+    let candidates = quota_ask_candidates(&roster, &live_panes(&roster));
+    let recipients = [quota_recipient("main", "lead")];
+    let meta = Path::new("/m");
+    let reading = |used: &str, at: i64, reset: i64| {
+        let mut seen = codex_scope(&roster[0], used, at);
+        seen.groups[0].rows[0].resets_at = Some(reset);
+        seen
+    };
+    let references = |reset: i64| {
+        let mut carry = QuotaCarry::default();
+        for seen in [reading("70", 9_900, reset), reading("85", 9_901, reset)] {
+            let _ = carry.reconcile_with_candidates(&seen, &recipients, &candidates, meta);
+        }
+        [carry.pending[0].receipt(), carry.asks[0].receipt()]
+    };
+    let row = |action: &str, reference: &str| {
+        parsed(&journal_line(
+            "watchdog", action, "lead", reference, "quota",
+        ))
+    };
+    let owed = |rows: &[Event], reset: i64| {
+        let mut next = QuotaCarry::default();
+        let seen = reading("86", 9_902, reset);
+        next.restore_owed(&seen, &recipients, &candidates, rows);
+        [next.pending.len(), next.asks.len()]
+    };
+
+    let refused = |reference: String| row(crate::tracked::ABANDONED_ACTION, &reference);
+    let mut rows = Vec::from(references(13_600).map(refused));
+    for (moved, count) in [(-60, 1), (0, 1), (60, 1), (61, 0)] {
+        assert_eq!(owed(&rows, 13_600 + moved), [count; 2], "{moved}");
+    }
+    // Both landed later, under another second of the same reset. The older
+    // refusal does not bring them back.
+    let [advice, ask] = references(13_601);
+    rows.push(row(crate::quota::action::ADVISORY, &advice));
+    rows.push(row(crate::quota::action::CHECKPOINT, &ask));
+    for moved in [0, 1] {
+        assert_eq!(owed(&rows, 13_600 + moved), [0; 2], "{moved}: both landed");
+    }
 }
 
 #[test]
