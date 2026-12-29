@@ -278,6 +278,23 @@ fn without_steer(text: &str, slot: &str) -> String {
     })
 }
 
+/// Only a missing launch row proves a legacy seat. A damaged or repeated
+/// claim cannot identify the launch, even if both snapshots carry it.
+pub(crate) fn seat_move_launch<'a>(
+    bytes: &'a [u8],
+    slot: &str,
+) -> Result<Option<&'a str>, &'static str> {
+    let key = format!("{LAUNCH_ID_PREFIX}{slot}");
+    if !raw_lines(bytes).any(|line| raw_key(line) == key.as_bytes()) {
+        return Ok(None);
+    }
+    sole_claim(bytes, &key)
+        .and_then(|value| std::str::from_utf8(value).ok())
+        .filter(|value| is_observed_row_value(value))
+        .map(Some)
+        .ok_or("damaged or duplicate launch row")
+}
+
 /// Publish [`reseated`] as ONE guarded replacement: the seat must still be the
 /// one the caller proved, or nothing is written.
 ///
@@ -297,7 +314,10 @@ pub(crate) fn publish_seat_move(
     agent: &str,
     move_to: &SeatMove<'_>,
 ) -> Result<(), RewriteError> {
-    publish_seat_move_from(dir, slot, agent, move_to, false, false)
+    let bytes = read_bytes(dir).map_err(RewriteError::NotWritten)?;
+    let proven = seat_move_launch(&bytes, slot)
+        .map_err(|why| RewriteError::NotWritten(io::Error::other(why)))?;
+    publish_seat_move_from(dir, slot, agent, proven, move_to, false, false)
 }
 
 /// [`publish_seat_move`] for a move whose origin is `requested`
@@ -307,6 +327,7 @@ pub(crate) fn publish_seat_move_from(
     dir: &Path,
     slot: &str,
     agent: &str,
+    proven: Option<&str>,
     move_to: &SeatMove<'_>,
     requested: bool,
     no_slim: bool,
@@ -314,6 +335,11 @@ pub(crate) fn publish_seat_move_from(
     rewrite_journaled(
         dir,
         |current| {
+            // A retire and spawn can reuse both the slot and the name while
+            // the caller holds the lifecycle lock. Check under the meta lock.
+            if seat_move_launch(current.as_bytes(), slot).ok()? != proven {
+                return None;
+            }
             let next = seat_move_from(current, slot, agent, move_to, requested)?;
             Some(if no_slim {
                 rewritten(&next, &format!("slim.{slot}"), None)

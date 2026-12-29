@@ -3301,9 +3301,11 @@ fn move_seat(
     // from it, and the audit line reads the conversation the predecessor holds,
     // which is the copy the running tool went on in, if it did.
     choice::settle(ask, &seat, err)?;
-    let locked = crate::meta::read_bytes(&seat.dir).unwrap_or_default();
-    check_source(ask, &seat, &locked, err)?;
-    let prepared = prepare(ask, &seat, &locked, err)?;
+    let snapshot = crate::meta::read_bytes(&seat.dir);
+    // Keep this proof across the stop and copy. A later read can already
+    // name a successor with the same agent name on the same slot.
+    let (locked, proven) = check_source(ask, &seat, snapshot.as_deref(), err)?;
+    let prepared = prepare(ask, &seat, locked, err)?;
     let mut at = Record {
         caller: &seat.caller,
         now: ask.now,
@@ -3316,7 +3318,7 @@ fn move_seat(
         // audit line.
         carry: Carried::No,
         from_store: crate::seat_relaunch::recorded_store(&crate::lifecycle::meta_value(
-            &locked,
+            locked,
             &format!("config_home.{}", seat.target.slot),
         ))
         .to_owned(),
@@ -3340,15 +3342,15 @@ fn move_seat(
             hook()
                 && (!stage_at_stop
                     || staged.is_some_and(|successor| {
-                        stage_guard(&seat, &locked, (&prepared.prior, successor), &mut staging)
+                        stage_guard(&seat, locked, (&prepared.prior, successor), &mut staging)
                             .is_ok()
                     }))
         };
-        stop_and_prove_dead(ask, &seat, &locked, &at, &mut last_word, err)
+        stop_and_prove_dead(ask, &seat, locked, &at, &mut last_word, err)
     };
     err.write_all(&staging)?;
     let (before, broke) = stopped?;
-    let (work_dir, travel) = before.travel(&seat, &locked, &prepared, broke, out, err)?;
+    let (work_dir, travel) = before.travel(&seat, locked, &prepared, broke, out, err)?;
     at.carry = travel.carried.clone();
     let seed = build_seed(ask, &seat, &travel, broke, err)?;
     clear_launch_files(&seat, &travel, broke, err)?;
@@ -3356,7 +3358,7 @@ fn move_seat(
         ask,
         &seat,
         &travel,
-        (&prepared.prior, staged, prepared.guard.is_some()),
+        (&prepared, staged, proven),
         work_dir,
         broke,
         err,
@@ -3447,16 +3449,28 @@ fn move_identity(bytes: &[u8], slot: &str) -> Vec<Option<Vec<u8>>> {
     .into()
 }
 
-fn check_source(
+fn check_source<'a>(
     ask: &Ask<'_>,
     seat: &Admitted<'_>,
-    locked: &[u8],
+    snapshot: Result<&'a [u8], &io::Error>,
     err: &mut impl Write,
-) -> Result<(), Halt> {
+) -> Result<(&'a [u8], Option<&'a str>), Halt> {
     let slot = &seat.target.slot;
-    let refuse = |why: &str, err: &mut dyn Write| -> Result<(), Halt> {
+    let refuse = |why: &str, err: &mut dyn Write| {
         writeln!(err, "Error: {why}. Nothing was stopped or reseated.")?;
         Err(Halt::End(Ended::Refused(CauseClass::Other)))
+    };
+    let Ok(locked) = snapshot else {
+        return refuse("cannot read the seat record", err);
+    };
+    if crate::meta::sole_value(locked, &format!("seat.{slot}"))
+        != Some(seat.target.agent.as_bytes())
+    {
+        return refuse("source changed", err);
+    }
+    let proven = match crate::meta::seat_move_launch(locked, slot) {
+        Ok(launch) => launch,
+        Err(why) => return refuse(why, err),
     };
     let direct = match crate::meta::raw_composed_seat(locked, slot) {
         Ok(word) => word,
@@ -3508,7 +3522,7 @@ fn check_source(
             return refuse("destination changed", err);
         }
     }
-    Ok(())
+    Ok((locked, proven))
 }
 
 fn direct_source(
@@ -5052,12 +5066,13 @@ fn publish_move(
     ask: &Ask<'_>,
     seat: &Admitted<'_>,
     travel: &Travel,
-    (prior, staged, guarded): (&str, Option<&str>, bool),
+    (prepared, staged, proven): (&Prepared, Option<&str>, Option<&str>),
     work_dir: String,
     broke: Ended,
     err: &mut impl Write,
 ) -> Result<Proven, Halt> {
     let (target, moving, carried) = (&seat.target, &seat.moving, &travel.carried);
+    let prior = prepared.prior.as_str();
     // ONE account feeds both the pair's identity and a carried conversation's
     // rows ([`seat_conversation`]): `moving.account`, which `resolve_pair`
     // required, so the client and the store it names cannot disagree.
@@ -5080,7 +5095,7 @@ fn publish_move(
     // The watchdog owns the continuation of an orchestrator's own guarded move
     // only; a strict move of another session's seat stages a successor too.
     let orchestrator_continuation =
-        guarded && staged.is_some() && target.slot == crate::watchdog::MAIN_SLOT;
+        prepared.guard.is_some() && staged.is_some() && target.slot == crate::watchdog::MAIN_SLOT;
     // A strict move's successor launch was minted and guarded before the stop
     // ([`stage_guard`]), so the row that names it is never exposed without its
     // strict resume record.
@@ -5091,6 +5106,7 @@ fn publish_move(
         &seat.dir,
         &target.slot,
         &target.agent,
+        proven,
         &crate::meta::SeatMove {
             profile: &ask.parsed.profile,
             binary: &moving.binary,
