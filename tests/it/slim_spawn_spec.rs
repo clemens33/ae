@@ -381,6 +381,128 @@ fn a_new_worktree_waits_for_a_sound_core_text() {
     assert!(beside.join(WORKER).join("a.txt").is_file(), "its own tree");
 }
 
+/// A Codex server that is on and has no transport. A slim start refuses the layer that names it.
+const NO_TRANSPORT: &str = "[mcp_servers.docs]\nenabled = true\n";
+
+const TREE: [&str; 8] = [
+    WORKER,
+    "--using",
+    "solwork",
+    "--worktree",
+    "topic",
+    "--slim",
+    "--",
+    BRIEF,
+];
+
+/// A slim bench whose project is a repository with one commit, and worktrees are on.
+fn repository(session: &'static str) -> Bench {
+    let bench = thin(session);
+    bench.edit_config("slim = on\n", "slim = on\nworktree = on\n");
+    let repo = &bench.rig.project;
+    git_in(repo, &["init", "-q", "-b", "main"]);
+    git_in(repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    bench
+}
+
+/// Write `text` as the Codex layer of `dir`.
+#[track_caller]
+fn layer(dir: &Path, text: &str) {
+    let folder = dir.join(".codex");
+    let written =
+        fs::create_dir_all(&folder).and_then(|()| fs::write(folder.join("config.toml"), text));
+    assert!(written.is_ok(), "SETUP: a layer: {written:?}");
+}
+
+#[track_caller]
+fn unlayer(dir: &Path) {
+    let gone = fs::remove_file(dir.join(".codex/config.toml"));
+    assert!(gone.is_ok(), "SETUP: no layer: {gone:?}");
+}
+
+/// A refusal that also leaves Git alone: the same branches and no folder for the worker.
+#[track_caller]
+fn no_tree(bench: &Bench, words: &[&str], what: &str) {
+    let repo = &bench.rig.project;
+    let branches = || git_in(repo, &["branch", "--format=%(refname:short)"]);
+    let before = branches();
+    refused(bench, words, what);
+    assert_eq!(branches(), before, "no branch: {words:?}, {what}");
+    let folder = repo.with_file_name("project-wt").join(WORKER);
+    assert!(!folder.exists(), "no folder: {words:?}, {what}");
+}
+
+/// The new checkout does not have the untracked files of the session directory.
+#[test]
+fn a_slim_codex_worktree_ignores_an_untracked_layer_of_the_session_directory() {
+    if skip() {
+        return;
+    }
+    let bench = repository("thinsource");
+    layer(&bench.rig.project, NO_TRANSPORT);
+    spawn(&bench, &TREE).accepted("a worker whose tree has no such layer");
+    let start = bench.start("codex", "b", 1);
+    assert_eq!(
+        start.settings("mcp_servers"),
+        [r#"{"codex_tui"={url="http://127.0.0.1",enabled=false}}"#],
+        "{start:?}"
+    );
+}
+
+/// Every layer that the worker would read is judged before Git makes anything.
+#[test]
+fn a_slim_codex_worktree_with_a_bad_layer_of_its_own_creates_nothing() {
+    if skip() {
+        return;
+    }
+    let bench = repository("thinowntree");
+    let (repo, scratch) = (&bench.rig.project, &bench.rig.scratch);
+    layer(scratch, NO_TRANSPORT);
+    no_tree(&bench, &TREE, "mcp_servers");
+    unlayer(scratch);
+    let account = scratch.join(".codex-work/config.toml");
+    fs::write(&account, NO_TRANSPORT).expect("SETUP: a bad account layer");
+    no_tree(&bench, &TREE, ".codex-work/config.toml");
+    fs::remove_file(&account).expect("SETUP: a sound account");
+
+    let other = scratch.join("other");
+    layer(&other, NO_TRANSPORT);
+    let there = other.to_string_lossy();
+    let words = [
+        WORKER, "--using", "solwork", "--dir", &there, "--slim", "--", BRIEF,
+    ];
+    no_tree(&bench, &words, "other/.codex/config.toml");
+
+    // Committed and checked out: the session directory and the new tree both have it.
+    layer(repo, NO_TRANSPORT);
+    git_in(repo, &["add", "-f", ".codex/config.toml"]);
+    git_in(repo, &["commit", "-q", "-m", "layer"]);
+    no_tree(&bench, &TREE, "mcp_servers");
+    git_in(repo, &["rm", "-q", ".codex/config.toml"]);
+    git_in(repo, &["commit", "-q", "-m", "no layer"]);
+
+    // Above the new tree only: the session directory never reads this one.
+    layer(&repo.with_file_name("project-wt"), NO_TRANSPORT);
+    no_tree(&bench, &TREE, "project-wt/.codex/config.toml");
+}
+
+/// The base commit brings its layer into the new tree, although the session directory has none.
+#[test]
+fn a_slim_codex_worktree_reads_the_layer_of_its_base_commit() {
+    if skip() {
+        return;
+    }
+    let bench = repository("thinbase");
+    let repo = &bench.rig.project;
+    git_in(repo, &["checkout", "-q", "-b", "side"]);
+    layer(repo, NO_TRANSPORT);
+    git_in(repo, &["add", "-f", ".codex/config.toml"]);
+    git_in(repo, &["commit", "-q", "-m", "layer"]);
+    git_in(repo, &["checkout", "-q", "main"]);
+    let words = [&TREE[..6], &["--base", "side"], &TREE[6..]].concat();
+    no_tree(&bench, &words, "mcp_servers");
+}
+
 /// S1, S3, S10: a stop and a resume rebuild the whole record. The row comes through as it stands,
 /// also with the switch off. A row or a core text that is not sound never makes a normal worker.
 #[test]
