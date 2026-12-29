@@ -139,12 +139,18 @@ impl<'a> Draft<'a> {
 
     /// After the redraw deadline a client can still show its idle box.
     /// This permits the first Enter only. A retry needs the paste itself.
-    pub(super) fn permits(&self, frame: Option<&str>, stage: super::Stage) -> bool {
+    pub(super) fn permits(&mut self, frame: Option<&str>, stage: super::Stage) -> bool {
         let Some(frame) = frame else {
             return false;
         };
         match &self.shown {
             Some(shown) => self.read(frame).as_ref() == Some(shown),
+            None if stage == super::Stage::Entered => {
+                // A slow redraw can first show our paste after a swallowed
+                // Enter. Bind subsequent retries to the same text or chip.
+                self.shown = self.read(frame);
+                self.shown.is_some()
+            }
             None => {
                 stage == super::Stage::Pasted
                     && !super::history_search(frame, self.model)
@@ -174,13 +180,12 @@ impl<'a> Draft<'a> {
             if gate.enter_hold(Some(&frame)).is_some() {
                 return Some(frame);
             }
-            if let Some(shown) = self.read(&frame) {
-                self.shown = Some(shown);
-                self.turns = self.echoes(&frame);
-                return Some(frame);
-            }
+            self.shown = self.read(&frame);
             let left = super::NOTICE_FLOOR.saturating_sub(start.elapsed());
-            if left.is_zero() {
+            if self.shown.is_some() || left.is_zero() {
+                // Even when the box is still empty, an older equal turn
+                // above it cannot prove that the next Enter landed.
+                self.turns = self.echoes(&frame);
                 return Some(frame);
             }
             std::thread::sleep(super::NOTICE_POLL.min(left));
@@ -439,13 +444,16 @@ mod tests {
         let idle = include_str!("../../../tests/fixtures/own-enter/claude-clear.esc");
         let question = include_str!("../../../tests/fixtures/own-enter/claude-question.esc");
         let search = include_str!("../../../tests/fixtures/own-enter/codex-search.esc");
-        let codex = Draft::new(CODEX.model, CODEX.chip, "the notice");
+        let mut codex = Draft::new(CODEX.model, CODEX.chip, "the notice");
         assert!(!codex.permits(Some(search), Stage::Pasted));
-        let (_, other, _) = recorded!("claude-lead");
-        let draft = Draft::new(CLAUDE.model, CLAUDE.chip, "the notice");
+        let (_, own, text) = recorded!("claude-lead");
+        let mut draft = Draft::new(CLAUDE.model, CLAUDE.chip, "the notice");
         assert!(draft.permits(Some(idle), Stage::Pasted));
         assert!(!draft.permits(Some(idle), Stage::Entered));
-        for frame in [None, Some(""), Some(other), Some(question)] {
+        let mut late = Draft::new(CLAUDE.model, CLAUDE.chip, text);
+        assert!(late.permits(Some(own), Stage::Entered));
+        assert!(!draft.permits(Some(own), Stage::Entered));
+        for frame in [None, Some(""), Some(own), Some(question)] {
             assert!(!draft.permits(frame, Stage::Pasted));
         }
     }
@@ -453,7 +461,7 @@ mod tests {
     #[test]
     fn a_live_prompt_with_only_a_closing_rule_needs_the_entire_text() {
         let draft = Draft::new(CLAUDE.model, CLAUDE.chip, "the notice\nsecond row");
-        let pane = "\x1b[1m❯\x1b[0m the notice\n  second row\n────────────────\n  model";
+        let pane = "\x1b[1m❯\x1b[0m the notice\n  second row\n────────────────────────────────────────\n  model";
         assert_eq!(draft.read(pane), Some(Shown::Text));
         for other in [
             pane.replace("second row", "second"),
