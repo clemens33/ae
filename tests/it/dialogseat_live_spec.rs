@@ -699,6 +699,48 @@ fn prompt224_the_watchdog_tells_each_question_once_in_its_second_look() {
     }
 }
 
+/// A person answers the permission and the tool asks its next question before the watchdog looks
+/// again. One look at it can be a redraw. The second look tells it, no later one does, and the
+/// overview says at every look that a person is asked.
+fn nextask_told_in_the_second_look(tool: &str, tag: &str, permission: &str, question: &str) {
+    let mut seat = Seat::on(tool, tag, (39, 23), permission);
+    seat.watchdog();
+    seat.looks(2);
+    assert_eq!(seat.said("human-prompt").len(), 1, "the permission");
+    seat.redraw(question);
+    for told in [1, 2, 2, 2, 2] {
+        seat.looks(1);
+        let named = seat.said("human-prompt");
+        assert_eq!(named.len(), told, "{named:?}");
+        assert!(seat.needs_you(), "a person is still asked");
+    }
+    let last = seat.said("human-prompt").pop().unwrap_or_default();
+    assert!(last.contains("question"), "what is asked: {last}");
+    seat.stop_watchdog();
+    assert!(wire(&seat.root).is_empty(), "no byte");
+    no_auto_answer(&seat.events());
+}
+
+#[test]
+fn nextask_an_opencode_question_after_a_permission_is_told() {
+    nextask_told_in_the_second_look(
+        "opencode",
+        "next-oc",
+        prompt224!("opencode-2.6.7-permission-39x23"),
+        prompt224!("opencode-2.6.7-question-39x23"),
+    );
+}
+
+#[test]
+fn nextask_a_grok_question_after_a_permission_is_told() {
+    nextask_told_in_the_second_look(
+        "grok",
+        "next-gk",
+        prompt224!("grok-1.0.122-permission-39x23"),
+        prompt224!("grok-1.0.122-question-39x23"),
+    );
+}
+
 /// One `ae --local lw --no-attach` against the fake seat: a fresh launch the
 /// first time, a resume after its session is killed.
 fn launch(root: &Path, home: &Path, sock: &Path, round: &str) -> String {

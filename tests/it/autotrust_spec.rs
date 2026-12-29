@@ -1008,6 +1008,82 @@ fn compactask_the_question_after_an_answered_trust_is_named_and_trust_stays_answ
     assert_eq!(rig.wire(), keys, "no key for the Autocompact question");
 }
 
+/// Another sender holds the pane until the watchdog has named the trust question, so ae answers it
+/// late. The question that takes its place is a new one and is named too.
+#[test]
+fn nextask_the_question_after_a_late_trust_answer_is_named_too() {
+    let mut rig = Rig::new("next-late", "claude", "normal");
+    write(
+        rig.root.join("idle"),
+        include_str!(
+            "../fixtures/claude-autocompact-question/claude-autocompact-2.1.358-80col.txt"
+        ),
+    );
+    let locks = rig.root.join("sessions/.locks");
+    fs::create_dir_all(&locks).expect("locks");
+    let lock = locks.join(format!("send-lock-{}", rig.pane.replace('%', "_")));
+    let held = ae::store::lock(&lock, Duration::ZERO).expect("another sender holds the pane");
+    rig.start_stepped();
+    rig.named();
+    assert_eq!(rig.count("auto-trust-reserved"), 0, "named first");
+    drop(held);
+    rig.until("the late answer", || rig.count("auto-trust") > 0);
+    rig.trusted(b"\x1b[B\r");
+    let named = nextask_five_looks(&rig);
+    assert_eq!(named.len(), 2, "each question once: {named:?}");
+    assert!(named[0].contains("Quick safety check"), "{named:?}");
+    assert!(named[1].contains("Autocompact"), "{named:?}");
+    assert_eq!(rig.wire(), b"\x1b[B\r", "no key for the next question");
+}
+
+/// Five more looks at a question. The overview says at each one that a person is asked. Returns
+/// every naming so far.
+fn nextask_five_looks(rig: &Rig) -> Vec<String> {
+    for look in 1..=5 {
+        let before = heldprompt_published(rig);
+        rig.until("one more look", || heldprompt_published(rig) > before);
+        let agents = rig.tmux(&["show-options", "-qv", "-t", "s", ae::theme::AGENTS_OPTION]);
+        assert!(agents.contains(":prompt:"), "look {look}: {agents}");
+    }
+    let rows = rig.events().into_iter();
+    rows.filter(|event| event.action == "human-prompt")
+        .filter_map(|event| event.summary)
+        .collect()
+}
+
+/// Control: a person attaches at another width and goes back. The tool wraps its question anew,
+/// and it stays one question.
+#[test]
+fn nextask_one_question_at_another_width_is_named_once() {
+    let mut rig = heldprompt_rig("next-width");
+    rig.repaint(CLAUDE);
+    rig.start_stepped();
+    rig.named();
+    let narrow = include_str!("../fixtures/claude-trust/claude-trust-modal-39x23.txt");
+    for frame in [narrow, CLAUDE] {
+        rig.repaint(frame);
+        let named = nextask_five_looks(&rig);
+        assert_eq!(named.len(), 1, "{named:?}");
+    }
+    assert!(rig.wire().is_empty(), "no key");
+}
+
+/// The answer to the account question can lead to a second question of the same kind.
+#[test]
+fn nextask_a_second_question_of_the_same_kind_is_named_too() {
+    let mut rig = Rig::new("next-kind", "claude", "normal");
+    rig.repaint(CONSENT_TEAM);
+    rig.start_stepped();
+    rig.named();
+    rig.repaint(include_str!(
+        "../fixtures/claude-copy-session/claude-2.1.358-80col-back.txt"
+    ));
+    let named = nextask_five_looks(&rig);
+    assert_eq!(named.len(), 2, "{named:?}");
+    assert!(named[1].contains("Copy this session to"), "{named:?}");
+    assert!(rig.wire().is_empty(), "no key");
+}
+
 /// codex's measured folder-trust block, with the hint of 0.167.0 and with that
 /// of 0.180.0, under the same rules: its own
 /// canonical folder only, trust-yes preselected so ONE Enter is the whole
