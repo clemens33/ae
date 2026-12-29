@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.142] - 2026-12-29
+Release proof: hp whole receipt of 90f80b756a968adb1c142ad420034e7be50054c9
+- Test that a worker reopens in its own folder
+- Resume relaunched and reseated workers in their recorded directory
+- Read the whole launch from the fake tool receipt
+- Add the acceptance tests for a fleet stop that changes while it asks
+- Pin that a fleet worker takes the whole payload or stops nothing
+- Answer the client question while its command still waits
+- Pin that a refused fleet member is journaled only after consent
+- Write an unrelated file while the fleet stop question is open
+- Bind fleet stop consent to the original sessions and record refusals
+- Pin literal chat paste after a lone Escape
+- Keep bracketed pastes literal after Esc in owner chat
+- Pin that a stopped session name is never read as an id prefix
+- Require exact session names for stored selections and quoted replies
+- Pin that a stopped local session refuses a managed mode flag
+- Pin that a managed mode flag keeps the colead of a stopped local pair
+- Refuse managed resumes of local sessions before dropping the colead
+- Freeze acceptance for a blocked declaration left on a reused seat
+- Freeze acceptance for a same-named seat respawned in another slot
+- End watchdog declaration history at retirement of a seat name or slot
+- Add the acceptance tests for composed redraws, Codex prefixes and foreign words under the own first line
+- Pin that a scrolled box without the end of the paste gets no Enter
+- Require the visible paste before Enter and on retry
+- Use the directory predicate directly for fleet refusal checks
+- Place the dim arrow of a recorded Codex frame by its column in the test stand-in
+
 ## [v2026.12.141] - 2026-12-29
 Release proof: hp whole receipt of 2f64ae7f8ecfd992ca69ff3b48c9b2405dab8963
 - Add the acceptance tests for eight small fixes
