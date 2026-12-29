@@ -502,9 +502,17 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
     }
     effort_cell(agent.effort.as_ref(), out);
     tier_cell(agent.tier, out);
-    match agent.slim {
-        Some(Ok(crate::meta::Slim::On)) => out.push_str(" · slim"),
-        Some(Ok(crate::meta::Slim::Bare)) => out.push_str(" · slim bare"),
+    match &agent.slim {
+        Some(Ok(seat)) => {
+            out.push_str(" · slim");
+            if seat.form == crate::meta::Slim::Bare {
+                out.push_str(" bare");
+            }
+            for name in seat.mcp.iter().chain(&seat.skill) {
+                out.push_str(" +");
+                out.push_str(name);
+            }
+        }
         Some(Err(())) => out.push_str(" · slim:damaged"),
         None => {}
     }

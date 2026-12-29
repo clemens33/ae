@@ -1050,6 +1050,18 @@ fn start_probe(
     Ok((probe, taken))
 }
 
+/// Keep the launch words and worker instructions on one account snapshot.
+fn start_texts(
+    dir: &Path,
+    slot: &str,
+    seat: &Seat,
+    identity: &ConfigHomeIdentity,
+) -> Result<(crate::render::SeatTexts, Option<String>), String> {
+    let selection = slim::start(seat, identity)?;
+    let texts = seat_texts(dir, slot, seat, &selection.text)?;
+    Ok((texts, selection.command))
+}
+
 fn build_with_snapshot(
     dir: &Path,
     slot: &str,
@@ -1068,13 +1080,13 @@ fn build_with_snapshot(
     } else {
         (None, None)
     };
-    let texts = seat_texts(dir, slot, &seat)?;
+    let (current, identity) = launch_store(slot, &seat)?;
+    let (texts, selected_command) = start_texts(dir, slot, &seat, &identity)?;
     let spend = texts.spend_digest();
     let charter = seat_charter(dir, slot, texts.instructions.as_deref());
     let ctx = texts.context;
     let rendered = instructions_fingerprint(&ctx);
     let reference = spawn_reference(dir, slot, &seat);
-    let (current, identity) = launch_store(slot, &seat)?;
     // ONE probe: the compose, the effort decision and the journaled choice
     // must agree on whether the recorded conversation is the one this launch keeps.
     let (probe, taken) = start_probe(dir, slot, &seat, mode, &identity.effective, claim)?;
@@ -1094,7 +1106,9 @@ fn build_with_snapshot(
     let ctx = told_context(dir, slot, &seat, probe, taken.as_deref(), ctx);
     // What this start hands the seat, read from the very text that goes out.
     let chat_style = handed.is_some() && ctx.contains(crate::tracked::CHAT_REPLY_STYLE);
-    slim::apply(&mut seat, &identity.effective, &current.base)?;
+    if let Some(command) = selected_command {
+        seat.command = seat.command.with_text(command);
+    }
     apply_tier(&mut seat);
     let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
     let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
@@ -1320,6 +1334,30 @@ pub(crate) fn current_context(dir: &Path, slot: &str) -> Result<(String, Option<
     current_texts(dir, slot).map(|texts| (texts.context, texts.instructions))
 }
 
+/// Exercise the Claude account projection without any filesystem access.
+#[doc(hidden)]
+pub fn fuzz_slim_record(bytes: &[u8]) {
+    slim::exercise_record(bytes);
+}
+
+/// The owner's notice for an automatic move reports only unavailable names.
+pub(crate) fn missing_slim_tools(dir: &Path, slot: &str) -> Vec<String> {
+    let Ok(seat) = read_seat(dir, slot, None) else {
+        return Vec::new();
+    };
+    if seat
+        .slim
+        .as_ref()
+        .is_none_or(|claim| claim.mcp.is_empty() && claim.skill.is_empty())
+    {
+        return Vec::new();
+    }
+    launch_store(slot, &seat)
+        .and_then(|(_, identity)| slim::start(&seat, &identity))
+        .map(|selection| selection.missing)
+        .unwrap_or_default()
+}
+
 /// Every text a start of `slot` would hand its seat now, from one reading of
 /// the config.
 ///
@@ -1327,10 +1365,22 @@ pub(crate) fn current_context(dir: &Path, slot: &str) -> Result<(String, Option<
 ///
 /// As [`current_context`].
 pub(crate) fn current_texts(dir: &Path, slot: &str) -> Result<crate::render::SeatTexts, String> {
-    seat_texts(dir, slot, &read_seat(dir, slot, None)?)
+    let seat = read_seat(dir, slot, None)?;
+    let extra = if seat.slim.is_some() {
+        let (_, identity) = launch_store(slot, &seat)?;
+        slim::start(&seat, &identity)?.text
+    } else {
+        String::new()
+    };
+    seat_texts(dir, slot, &seat, &extra)
 }
 
-fn seat_texts(dir: &Path, slot: &str, seat: &Seat) -> Result<crate::render::SeatTexts, String> {
+fn seat_texts(
+    dir: &Path,
+    slot: &str,
+    seat: &Seat,
+    extra: &str,
+) -> Result<crate::render::SeatTexts, String> {
     if seat.slim.is_some() {
         return Ok(crate::render::slim_texts(
             dir,
@@ -1338,7 +1388,7 @@ fn seat_texts(dir: &Path, slot: &str, seat: &Seat) -> Result<crate::render::Seat
             slot,
             &seat.agent,
             seat.tool.adapter().launch.slim,
-            &slim::rules()?,
+            &(slim::rules()? + extra),
         ));
     }
     Ok(crate::render::seat_texts(
@@ -3326,7 +3376,7 @@ pub(crate) struct Seat {
     /// the seat; a damaged row refused the read.
     pub(crate) tier: Option<crate::meta::Tier>,
     /// A reduced context travels with this seat through every start.
-    slim: Option<crate::meta::Slim>,
+    slim: Option<crate::meta::SlimSeat>,
 }
 
 /// Read the seat `slot` names, refusing anything that is not launchable.
@@ -3423,7 +3473,7 @@ pub(crate) fn read_seat(
     command_snapshot: Option<&str>,
 ) -> Result<Seat, String> {
     let (seat, _) = authorized_seat(dir, slot, command_snapshot)?;
-    if let Some(form) = seat.slim {
+    if let Some(form) = &seat.slim {
         if seat.tool.adapter().launch.slim == crate::tool::SlimSpec::Codex {
             let (_, identity) = launch_store(slot, &seat)?;
             let command = crate::launch_cmd::lex_simple_command(seat.command.as_str())

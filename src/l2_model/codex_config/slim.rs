@@ -91,15 +91,12 @@ pub(crate) enum Transport {
 pub(crate) struct Layer {
     pub(crate) servers: BTreeMap<String, Option<Transport>>,
     pub(crate) profile: Option<String>,
+    pub(crate) enforced: BTreeMap<String, bool>,
 }
 
 fn managed_conflict(path: &[String], value: &Value, bare: bool) -> Option<&'static str> {
     match path {
         [key] if key == "developer_instructions" => return Some("developer_instructions"),
-        [key, _, field] if key == "mcp_servers" && field == "enabled" => {
-            return (!matches!(value, Value::Bare(v) if v == "false"))
-                .then_some("mcp_servers.enabled");
-        }
         _ => {}
     }
     // A feature table may set enabled explicitly. Its header alone
@@ -143,6 +140,12 @@ pub(crate) fn read(bytes: &[u8], managed: bool, bare: bool) -> Result<Layer, &'s
                         match fields {
                             [field] if field == "command" => *kind = Some(Transport::Command),
                             [field] if field == "url" => *kind = Some(Transport::Url),
+                            [field] if managed && field == "enabled" => match value {
+                                Value::Bare(v) if matches!(v.as_str(), "true" | "false") => {
+                                    layer.enforced.insert(id.clone(), v == "true");
+                                }
+                                _ => conflict = Some("mcp_servers.enabled"),
+                            },
                             _ => {}
                         }
                     }

@@ -8,6 +8,15 @@ use libfuzzer_sys::fuzz_target;
 // hand edit plants it): the same target drives its typed validator, so the
 // transaction's recovery carrier has parser coverage before cutover.
 fuzz_target!(|data: &[u8]| {
+    let mut claim = b"slim.spawned.1=on+".to_vec();
+    claim.extend_from_slice(data);
+    if let Ok(Some(seat)) = ae::meta::raw_seat_slim(&claim, "spawned.1") {
+        let row = format!("slim.spawned.1={}", seat.word());
+        assert_eq!(
+            ae::meta::raw_seat_slim(row.as_bytes(), "spawned.1"),
+            Ok(Some(seat))
+        );
+    }
     let text = String::from_utf8_lossy(data);
     let _ = std::hint::black_box(ae::meta::Meta::parse(&text));
     let _ = std::hint::black_box(ae::meta::meta_agent_role(data));

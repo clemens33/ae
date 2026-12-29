@@ -922,7 +922,7 @@ impl Meta {
     /// # Errors
     ///
     /// Names a damaged or duplicate row.
-    pub fn slim(&self, slot: &str) -> Result<Option<super::Slim>, String> {
+    pub fn slim(&self, slot: &str) -> Result<Option<super::SlimSeat>, String> {
         raw_seat_slim(self.slim_raw.as_bytes(), slot)
     }
 
@@ -1314,16 +1314,18 @@ pub fn tier_claims<'a>(bytes: &'a [u8], slot: &str) -> Vec<&'a [u8]> {
 /// # Errors
 ///
 /// A damaged claim must never silently become an ordinary start.
-pub fn raw_seat_slim(bytes: &[u8], slot: &str) -> Result<Option<super::Slim>, String> {
+pub fn raw_seat_slim(bytes: &[u8], slot: &str) -> Result<Option<super::SlimSeat>, String> {
     let key = format!("slim.{slot}");
     match slim_claims(bytes, slot).as_slice() {
-        [] => Ok(None),
-        [line] if *line == format!("{key}=on").as_bytes() => Ok(Some(super::Slim::On)),
-        [line] if *line == format!("{key}=bare").as_bytes() => Ok(Some(super::Slim::Bare)),
-        _ => Err(format!(
-            "{key} is damaged: expected one row {key}=on or {key}=bare. Fix or remove it in the session meta"
-        )),
-    }
+        [] => Some(None),
+        [line] => line.strip_prefix(format!("{key}=").as_bytes())
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(super::SlimSeat::parse_row)
+            .map(Some),
+        _ => None,
+    }.ok_or_else(|| format!(
+        "{key} is damaged: expected one row {key}=on or {key}=bare with optional +mcp=ID and +skill=ID. Fix or remove it in the session meta"
+    ))
 }
 
 /// Keep every claim on a resume, even duplicates and bare keys.

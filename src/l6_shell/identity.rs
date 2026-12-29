@@ -673,7 +673,7 @@ pub(crate) struct NewSeat<'a> {
     /// (`tier.<slot>`); `None` writes no row.
     pub(crate) tier: Option<crate::meta::Tier>,
     /// The launch form, published with the seat.
-    pub(crate) slim: Option<crate::meta::Slim>,
+    pub(crate) slim: Option<&'a crate::meta::SlimSeat>,
 }
 
 /// Take the lowest free `spawned.<n>` for `name` and publish the seat, under
@@ -901,7 +901,7 @@ fn append_seat(
         next.push_str(&["launch_id.", slot, "=", id, "\n"].concat());
     }
     if let Some(form) = slim {
-        next.push_str(&["slim.", slot, "=", form.word(), "\n"].concat());
+        next.push_str(&["slim.", slot, "=", &form.word(), "\n"].concat());
     }
     if let Some(tier) = tier {
         next.push_str(&[crate::meta::TIER_PREFIX, slot, "=", tier.word(), "\n"].concat());

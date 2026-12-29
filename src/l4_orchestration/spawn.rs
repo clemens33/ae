@@ -46,7 +46,7 @@ pub(crate) mod colead_drop;
 mod worktree;
 
 /// The usage line.
-pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--slim|--slim=bare] [--] [prompt]";
+pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--slim|--slim=bare [--mcp NAME]... [--skill NAME]...] [--] [prompt]";
 
 /// The `retire` usage.
 pub const RETIRE_USAGE: &str =
@@ -106,7 +106,7 @@ pub struct Parsed {
     /// typed for the refusal; `None` when neither was given.
     pub tier: Option<(crate::meta::Tier, &'static str)>,
     /// The Claude launch form selected for this worker.
-    pub slim: Option<meta::Slim>,
+    pub slim: Option<meta::SlimSeat>,
     /// The task, as typed.
     pub prompt: String,
 }
@@ -181,6 +181,17 @@ fn spawn_profile(
     Ok((profile, client))
 }
 
+fn slim_form(slim: Option<meta::Slim>, flag: &str) -> Result<meta::Slim, String> {
+    if slim.is_some() {
+        return Err("Error: choose only one of --slim and --slim=bare.".to_owned());
+    }
+    match flag {
+        "--slim" => Ok(meta::Slim::On),
+        "--slim=bare" => Ok(meta::Slim::Bare),
+        _ => Err("Error: use --slim or --slim=bare.".to_owned()),
+    }
+}
+
 /// Parse `<name> --using <profile[@client]> [--] [prompt…]`.
 ///
 /// # Errors
@@ -202,6 +213,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     let mut size = Size::Unclassified;
     let mut tier = None;
     let mut slim = None;
+    let mut names = Vec::new();
     let mut rest = rest;
     loop {
         if let Some((value, tail)) = class_flag(rest, "--role") {
@@ -233,6 +245,14 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
             rest = tail;
             continue;
         }
+        if let Some((kind, (value, tail))) = ["mcp", "skill"]
+            .into_iter()
+            .find_map(|kind| class_flag(rest, &format!("--{kind}")).map(|pair| (kind, pair)))
+        {
+            names.push((kind, value.unwrap_or_default()));
+            rest = tail;
+            continue;
+        }
         match rest {
             [flag, value, tail @ ..] if flag == "--using" => {
                 profile.clone_from(value);
@@ -246,14 +266,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
                 rest = tail;
             }
             [flag, tail @ ..] if flag == "--slim" || flag.starts_with("--slim=") => {
-                if slim.is_some() {
-                    return Err("Error: choose only one of --slim and --slim=bare.".to_owned());
-                }
-                slim = Some(match flag.as_str() {
-                    "--slim" => meta::Slim::On,
-                    "--slim=bare" => meta::Slim::Bare,
-                    _ => return Err("Error: use --slim or --slim=bare.".to_owned()),
-                });
+                slim = Some(slim_form(slim, flag)?);
                 rest = tail;
             }
             [flag, tail @ ..] if flag == TIER_FAST || flag == TIER_STANDARD => {
@@ -269,6 +282,11 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     }
     worktree::check(dir.as_deref(), worktree.as_deref(), base.as_deref())?;
     let (profile, client) = spawn_profile(&profile, dir.as_deref(), slim, rest)?;
+    let slim = match slim {
+        Some(form) => Some(meta::SlimSeat::new(form, &names)?),
+        None if names.is_empty() => None,
+        None => return Err("Error: --mcp and --skill require --slim or --slim=bare.".into()),
+    };
     Ok(Parsed {
         name: name.clone(),
         profile,
@@ -1341,16 +1359,20 @@ fn record_spawned_seat_opening(
     {
         return Err(why);
     }
-    if let Some(form) = parsed.slim {
+    if let Some(form) = &parsed.slim {
         let global = facts.global.as_deref().unwrap_or_else(|| Path::new(""));
         crate::features::require(global, crate::features::Feature::Slim)?;
         let store = crate::run::composed::account(&command, tool, &crate::run::env_lookup);
         let cwd = target.unwrap_or_else(|| Path::new(&facts.work_dir));
-        crate::run::slim::check_destination(
+        let resolution =
+            crate::launch_cmd::config_home_resolution(&command, tool, &crate::run::env_lookup);
+        crate::run::slim::admit(
             &lexed,
             form,
-            store.as_ref().map(|a| a.path.as_path()),
+            store.as_ref(),
             cwd,
+            crate::run::slim::account_path(&resolution.base),
+            "",
         )?;
         crate::run::slim::rules()?;
     }
@@ -1390,7 +1412,7 @@ fn record_spawned_seat_opening(
         sid,
         launch_id: Some(&launch_id),
         tier: parsed.tier.map(|(tier, _)| tier),
-        slim: parsed.slim,
+        slim: parsed.slim.as_ref(),
     };
     // The assignment's opening is journaled inside the seat write, before the
     // roster row is published: nothing that reads the roster can see this seat

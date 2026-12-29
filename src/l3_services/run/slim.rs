@@ -3,11 +3,15 @@
 
 use crate::json::Value;
 use crate::launch_cmd::{Resolved, SimpleCommand};
-use crate::meta::Slim;
+use crate::meta::{Slim, SlimSeat};
 use crate::store::SourceRead;
 use crate::tool::SlimSpec;
+use std::path::Path;
+use tools::Tools;
+pub(super) use tools::exercise_record;
 
 mod codex;
+mod tools;
 
 pub(crate) fn rules() -> Result<String, String> {
     let root = crate::doors::state_root(crate::shape::current())
@@ -65,22 +69,63 @@ fn check_claude(command: &SimpleCommand) -> Result<(), String> {
     Ok(())
 }
 
-/// Only what varies by destination. Automatic selection skips incompatible
-/// profiles but leaves errors in the owner's shared rules to admission.
+/// For automatic selection only the profile and incompatible layers count.
 pub(crate) fn check_destination(
     command: &SimpleCommand,
-    form: Slim,
-    home: Option<&std::path::Path>,
-    cwd: &std::path::Path,
+    seat: &SlimSeat,
+    home: Option<&Path>,
+    cwd: &Path,
 ) -> Result<(), String> {
     check(command)?;
     if command.tool().adapter().launch.slim == SlimSpec::Codex {
-        codex::overrides(command.operands(), home, cwd, form)?;
+        codex::overrides(command.operands(), home, cwd, seat, &mut Tools::default())?;
     }
     Ok(())
 }
 
-pub(super) fn account_path(account: &Resolved) -> Option<&std::path::Path> {
+pub(crate) fn admit(
+    command: &SimpleCommand,
+    seat: &SlimSeat,
+    store: Option<&super::composed::Account>,
+    cwd: &Path,
+    base: Option<&Path>,
+    remedy: &str,
+) -> Result<(), String> {
+    check(command)?;
+    let account = store.ok_or("--slim needs an absolute account path")?;
+    let explicit = account.base.is_none().then_some(account.path.as_path());
+    let home = account.base.as_deref().map(Path::new).or(base);
+    let known = resolve(command, seat, &account.path, home, explicit, cwd)?;
+    known.require(seat, explicit).map_err(|why| why + remedy)
+}
+
+fn resolve(
+    command: &SimpleCommand,
+    seat: &SlimSeat,
+    account: &Path,
+    base: Option<&Path>,
+    explicit: Option<&Path>,
+    cwd: &Path,
+) -> Result<Tools, String> {
+    let mut known = Tools::default();
+    match command.tool().adapter().launch.slim {
+        SlimSpec::Claude => {
+            let home = base.ok_or("--slim needs an absolute HOME for Claude")?;
+            known.claude(seat, account, explicit, home);
+        }
+        SlimSpec::Codex => {
+            let words = codex::overrides(command.operands(), Some(account), cwd, seat, &mut known)?;
+            known.words = words;
+            if !seat.skill.is_empty() {
+                known.codex_skills(account, base);
+            }
+        }
+        SlimSpec::None => return Err("--slim needs Claude or Codex".into()),
+    }
+    Ok(known)
+}
+
+pub(crate) fn account_path(account: &Resolved) -> Option<&std::path::Path> {
     match account {
         Resolved::Path(home) => Some(home),
         _ => None,
@@ -93,47 +138,75 @@ fn check_profile(command: &str) -> Result<(), String> {
     check(&parsed)
 }
 
-pub(super) fn apply(
-    seat: &mut super::Seat,
-    account: &Resolved,
-    base: &Resolved,
-) -> Result<(), String> {
-    let Some(form) = seat.slim else { return Ok(()) };
-    let command = match seat.tool.adapter().launch.slim {
-        SlimSpec::Claude => claude(seat.command.as_str(), form, account, base)?,
-        SlimSpec::Codex => {
-            let parsed = crate::launch_cmd::lex_simple_command(seat.command.as_str())
-                .map_err(|why| why.to_string())?;
-            let words = codex::overrides(
-                parsed.operands(),
-                account_path(account),
-                std::path::Path::new(&seat.work_dir),
-                form,
-            )?;
-            format!("{}{words}", seat.command.as_str())
-        }
+/// Launch flags and instruction lines must use the same read of the account.
+#[derive(Default)]
+pub(super) struct Start {
+    pub(super) command: Option<String>,
+    pub(super) text: String,
+    pub(super) missing: Vec<String>,
+}
+
+pub(super) fn start(
+    seat: &super::Seat,
+    identity: &super::ConfigHomeIdentity,
+) -> Result<Start, String> {
+    let Some(claim) = &seat.slim else {
+        return Ok(Start::default());
+    };
+    let account =
+        account_path(&identity.effective).ok_or("--slim needs an absolute account path")?;
+    let base = match &identity.recorded_base {
+        crate::meta::RecordedConfigHomeBase::Path(home) => Some(home.as_path()),
+        _ => account_path(&identity.current_base),
+    };
+    let explicit =
+        matches!(identity.recorded, crate::meta::RecordedConfigHome::Path(_)).then_some(account);
+    let profile = seat.command.as_str();
+    let command = crate::launch_cmd::lex_simple_command(profile).map_err(|why| why.to_string())?;
+    let known = resolve(
+        &command,
+        claim,
+        account,
+        base,
+        explicit,
+        Path::new(&seat.work_dir),
+    )?;
+    let (text, missing) = known.describe(claim);
+    let words = match seat.tool.adapter().launch.slim {
+        SlimSpec::Claude => claude(profile, claim, &identity.effective, base, &known)?,
+        SlimSpec::Codex => format!("{profile}{}", known.words),
         SlimSpec::None => return Err("--slim needs Claude or Codex".into()),
     };
-    seat.command = seat.command.with_text(command);
-    Ok(())
+    Ok(Start {
+        command: Some(words),
+        text,
+        missing,
+    })
 }
 
 fn claude(
     profile: &str,
-    form: Slim,
+    seat: &SlimSeat,
     account: &Resolved,
-    base: &Resolved,
+    base: Option<&Path>,
+    known: &Tools,
 ) -> Result<String, String> {
-    let quoted = crate::words::shell_quote(&settings(form, account, base)?);
+    let mut fields = settings(seat.form, account, base)?;
+    let config = known.mcp_config(seat, &mut fields)?;
+    let quoted = crate::words::shell_quote(&Value::Obj(fields).render());
     Ok(format!(
-        "{profile} --no-chrome --strict-mcp-config --mcp-config '{{\"mcpServers\":{{}}}}' \
+        "{profile} --no-chrome --strict-mcp-config --mcp-config {config} \
          --tools Bash,Read,Edit,Write,Monitor,TaskStop,WebSearch,WebFetch,ToolSearch \
          --settings {quoted} --system-prompt-snapshot off"
     ))
 }
 
-fn settings(form: Slim, account: &Resolved, base: &Resolved) -> Result<String, String> {
-    let (Resolved::Path(account), Resolved::Path(home)) = (account, base) else {
+fn settings(
+    form: Slim,
+    account: &Resolved,
+    base: Option<&Path>,
+) -> Result<Vec<(String, Value)>, String> {
+    let (Resolved::Path(account), Some(home)) = (account, base) else {
         return Err("--slim needs absolute paths for HOME and the Claude account".into());
     };
     let mut files = Vec::new();
@@ -162,12 +235,11 @@ fn settings(form: Slim, account: &Resolved, base: &Resolved) -> Result<String, S
             .map(Value::str),
         );
     }
-    Ok(Value::Obj(vec![
+    Ok(vec![
         ("autoMemoryEnabled".to_owned(), Value::Bool(false)),
         ("enableArtifact".to_owned(), Value::Bool(false)),
         ("claudeMdExcludes".to_owned(), Value::Arr(files)),
     ])
-    .render())
 }
 
 #[cfg(test)]
@@ -187,8 +259,8 @@ mod tests {
     fn both_known_roots_are_needed_to_exclude_global_rules() {
         let home = Resolved::Path("/home/test".into());
         for missing in [Resolved::Absent, Resolved::Unknown("relative".into())] {
-            assert!(settings(Slim::On, &missing, &home).is_err());
-            assert!(settings(Slim::On, &home, &missing).is_err());
+            assert!(settings(Slim::On, &missing, super::account_path(&home)).is_err());
+            assert!(settings(Slim::On, &home, super::account_path(&missing)).is_err());
         }
     }
 }

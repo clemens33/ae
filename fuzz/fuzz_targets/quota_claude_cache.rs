@@ -9,6 +9,7 @@ use libfuzzer_sys::fuzz_target;
 const NOW: i64 = 1_788_858_600;
 
 fuzz_target!(|data: &[u8]| {
+    ae::run::fuzz_slim_record(data);
     // The same file also reports the account's plan; its label is drawn from
     // whatever survived the token gate.
     let parsed = ae::quota::claude::parse(data, NOW);

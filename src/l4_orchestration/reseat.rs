@@ -863,6 +863,12 @@ fn resolve_profile(dir: &Path, bytes: &[u8], profile: &str, agent: &str) -> Resu
         account: account_of(&command, parsed.tool(), home.as_deref()),
         tool: parsed.tool(),
         pin: crate::launch_cmd::model_flag_value(command.as_str(), parsed.tool()),
+        base: crate::launch_cmd::config_home_resolution(
+            &command,
+            parsed.tool(),
+            &crate::run::env_lookup,
+        )
+        .base,
         binary: parsed.binary,
         command: command.as_str().to_owned(),
         pair: None,
@@ -903,6 +909,12 @@ fn resolve_pair(bytes: &[u8], profile: &str, label: &str, agent: &str) -> Result
         account: Some(account),
         tool: parsed.tool(),
         pin: crate::launch_cmd::model_flag_value(command.as_str(), parsed.tool()),
+        base: crate::launch_cmd::config_home_resolution(
+            &command,
+            parsed.tool(),
+            &crate::run::env_lookup,
+        )
+        .base,
         binary: parsed.binary,
         command: command.as_str().to_owned(),
         pair: Some(label.to_owned()),
@@ -931,6 +943,12 @@ fn direct_move(bytes: &[u8], parsed: &Parsed) -> Result<Moving, String> {
         pin: request.model().map(str::to_owned),
         binary: simple.binary,
         command: command.as_str().to_owned(),
+        base: crate::launch_cmd::config_home_resolution(
+            command,
+            request.tool(),
+            &crate::run::env_lookup,
+        )
+        .base,
         account: Some(proof.store),
         pair: request.client().map(str::to_owned),
         configured: crate::birth::configured(command, request.tool(), request.word()),
@@ -948,6 +966,8 @@ struct Moving {
     binary: String,
     /// The command it resolves to.
     command: String,
+    /// The command’s HOME also selects shared skills for explicit accounts.
+    base: crate::launch_cmd::Resolved,
     /// Where this profile's conversations live, when ae can say.
     account: Option<Account>,
     /// The approved `[clients]` label of a `profile@client` move, whose
@@ -2988,8 +3008,9 @@ pub(crate) fn lacks_slim(dir: &Path, bytes: &[u8], name: &str, agent: &str, slot
     let Ok(Some(form)) = crate::meta::raw_seat_slim(bytes, slot) else {
         return false;
     };
-    moving_named(dir, bytes, name, agent)
-        .is_ok_and(|moving| slim_destination(bytes, slot, form, &moving).is_err())
+    moving_named(dir, bytes, name, agent).is_ok_and(|moving| {
+        slim_destination(bytes, slot, &form, &moving, Route::Automatic).is_err()
+    })
 }
 
 /// `name` resolved for the seat `agent`: a bare profile, or a `profile@client`
@@ -3994,14 +4015,25 @@ fn locked_source(locked: &[u8], slot: &str) -> String {
 fn slim_destination(
     bytes: &[u8],
     slot: &str,
-    form: crate::meta::Slim,
+    form: &crate::meta::SlimSeat,
     moving: &Moving,
+    route: Route,
 ) -> Result<(), String> {
     let command =
         crate::launch_cmd::lex_simple_command(&moving.command).map_err(|why| why.to_string())?;
     let home = moving.account.as_ref().map(|a| a.path.as_path());
     let (cwd, _) = crate::meta::effective_seat_dir(bytes, slot)?;
-    crate::run::slim::check_destination(&command, form, home, Path::new(&cwd))
+    if route.automatic_policy() || (form.mcp.is_empty() && form.skill.is_empty()) {
+        return crate::run::slim::check_destination(&command, form, home, Path::new(&cwd));
+    }
+    crate::run::slim::admit(
+        &command,
+        form,
+        moving.account.as_ref(),
+        Path::new(&cwd),
+        crate::run::slim::account_path(&moving.base),
+        " Or use --no-slim. The worker then starts in its normal form.",
+    )
 }
 
 fn slim_guard(bytes: &[u8], slot: &str, parsed: &Parsed, moving: &Moving) -> Result<(), String> {
@@ -4013,7 +4045,7 @@ fn slim_guard(bytes: &[u8], slot: &str, parsed: &Parsed, moving: &Moving) -> Res
         if parsed.profile.contains(':') {
             return Err("A composed profile needs --no-slim.".to_owned());
         }
-        slim_destination(bytes, slot, form, moving)?;
+        slim_destination(bytes, slot, &form, moving, parsed.route)?;
         crate::run::slim::rules()?;
     }
     Ok(())

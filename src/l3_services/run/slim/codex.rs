@@ -4,19 +4,25 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::codex_config::slim::{self, Transport};
-use crate::meta::Slim;
+use crate::meta::{Slim, SlimSeat};
 use crate::run::steer;
 
 #[derive(Default)]
-struct Servers(BTreeMap<String, (Option<Transport>, PathBuf)>);
+struct Servers {
+    layers: BTreeMap<String, (Option<Transport>, PathBuf)>,
+    account: std::collections::BTreeSet<String>,
+}
 
 impl Servers {
     /// A project may be untrusted. Its transport can only fill a gap in
     /// what the layers loaded even in an untrusted folder tell us.
-    fn include(&mut self, path: &Path, layer: slim::Layer, project: bool) {
+    fn include(&mut self, path: &Path, layer: slim::Layer, project: bool, selectable: bool) {
         for (name, kind) in layer.servers {
+            if selectable && kind.is_some() && super::tools::selectable(&name) {
+                self.account.insert(name.clone());
+            }
             let entry = self
-                .0
+                .layers
                 .entry(name)
                 .or_insert_with(|| (None, path.to_owned()));
             if kind.is_some() && (!project || entry.0.is_none()) {
@@ -25,12 +31,19 @@ impl Servers {
         }
     }
 
-    fn setting(self) -> Result<Option<String>, String> {
-        if self.0.is_empty() {
-            return Ok(None);
-        }
+    fn setting(mut self, chosen: &[String], known: &mut super::Tools) -> Result<String, String> {
+        // The TUI supplies a delegation server even with an empty account.
+        self.layers
+            .entry("codex_tui".into())
+            .or_insert_with(|| (Some(Transport::Url), PathBuf::new()));
+        known.servers = self.account;
         let mut rows = Vec::new();
-        for (name, (kind, path)) in self.0 {
+        for (name, (kind, path)) in self.layers {
+            let id = crate::launch::toml_basic_string(&name);
+            if known.servers.contains(&name) && chosen.contains(&name) {
+                rows.push(format!("{id}={{enabled=true}}"));
+                continue;
+            }
             let placeholder = match kind {
                 Some(Transport::Command) => r#"command="false""#,
                 Some(Transport::Url) => r#"url="http://127.0.0.1""#,
@@ -41,10 +54,9 @@ impl Servers {
                     ));
                 }
             };
-            let id = crate::launch::toml_basic_string(&name);
             rows.push(format!("{id}={{{placeholder},enabled=false}}"));
         }
-        Ok(Some(format!("mcp_servers={{{}}}", rows.join(","))))
+        Ok(format!("mcp_servers={{{}}}", rows.join(",")))
     }
 }
 
@@ -61,8 +73,10 @@ fn servers(
     home: &Path,
     cwd: &Path,
     operands: &[String],
-    form: Slim,
-) -> Result<Option<String>, String> {
+    seat: &SlimSeat,
+    known: &mut super::Tools,
+) -> Result<String, String> {
+    let form = seat.form;
     let mut profiles = crate::codex_config::profiles(operands)
         .map_err(|_| "--slim cannot resolve the Codex profile")?;
     let mut found = Servers::default();
@@ -70,16 +84,25 @@ fn servers(
     for file in [base, &home.join("config.toml")] {
         let mut layer = read(file, false, form)?;
         profiles.extend(layer.profile.take());
-        found.include(file, layer, false);
+        found.include(file, layer, false, file != base);
     }
     for name in profiles {
         if !steer::plain_name(&name) {
             return Err("--slim needs a plain Codex profile name".into());
         }
         let path = home.join(format!("{name}.config.toml"));
-        found.include(&path, read(&path, false, form)?, false);
+        found.include(&path, read(&path, false, form)?, false, true);
     }
-    found.include(managed, read(managed, true, form)?, false);
+    let policy = read(managed, true, form)?;
+    for (name, &enabled) in &policy.enforced {
+        if enabled != (found.account.contains(name) && seat.mcp.contains(name)) {
+            return Err(format!(
+                "--slim cannot use mcp_servers.enabled in {}",
+                managed.display()
+            ));
+        }
+    }
+    found.include(managed, policy, false, false);
     // The session may retain a symlink spelling. Codex loads the ancestors
     // of the physical directory, including the repository above the link target.
     let physical = crate::doors::canonical_strict_dir(cwd).map_err(|_| {
@@ -90,24 +113,27 @@ fn servers(
     })?;
     for dir in steer::project_dirs(&physical) {
         let path = dir.join(".codex/config.toml");
-        found.include(&path, read(&path, false, form)?, true);
+        found.include(&path, read(&path, false, form)?, true, false);
     }
-    found.setting()
+    found.setting(&seat.mcp, known)
 }
 
 pub(super) fn overrides(
     operands: &[String],
     home: Option<&Path>,
     cwd: &Path,
-    form: Slim,
+    seat: &SlimSeat,
+    known: &mut super::Tools,
 ) -> Result<String, String> {
+    let form = seat.form;
     let home = home.ok_or("--slim needs an absolute Codex account path")?;
     let table = servers(
         steer::SYSTEM_LAYERS.map(Path::new),
         home,
         cwd,
         operands,
-        form,
+        seat,
+        known,
     )?;
     let mut words = String::new();
     for (key, value) in slim::COMMON
@@ -120,16 +146,15 @@ pub(super) fn overrides(
         words.push('=');
         words.push_str(value);
     }
-    if let Some(setting) = table {
-        words.push_str(" -c ");
-        words.push_str(&crate::words::shell_quote(&setting));
-    }
+    words.push_str(" -c ");
+    words.push_str(&crate::words::shell_quote(&table));
     Ok(words)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Slim, servers};
+    use crate::meta::SlimSeat;
 
     #[test]
     fn managed_overrides_must_agree_and_system_transport_beats_project() {
@@ -148,7 +173,15 @@ mod tests {
         .expect("project config");
         let judge = |text: &str, form| {
             std::fs::write(&managed, text).expect("managed");
-            servers([&system, &managed], &account, &project, &[], form)
+            let seat = SlimSeat::new(form, &[]).expect("plain");
+            servers(
+                [&system, &managed],
+                &account,
+                &project,
+                &[],
+                &seat,
+                &mut super::super::Tools::default(),
+            )
         };
         for (text, key) in [
             ("features.apps=true", "features.apps"),
@@ -183,10 +216,33 @@ mod tests {
                 .contains("project_doc_max_bytes")
         );
         let compatible = "features.apps=false\nproject_doc_max_bytes=0\nmcp_servers.same.args=[]";
-        let table = judge(compatible, Slim::Bare)
-            .expect("compatible")
-            .expect("servers");
+        let table = judge(compatible, Slim::Bare).expect("compatible");
         assert!(table.contains(r#""same"={url="http://127.0.0.1",enabled=false}"#));
+        std::fs::create_dir_all(&account).expect("account");
+        std::fs::write(
+            account.join("config.toml"),
+            "[mcp_servers.chosen]\ncommand='true'",
+        )
+        .expect("account config");
+        let seat = SlimSeat::new(Slim::On, &[("mcp", "chosen")]).expect("selection");
+        let selected = |policy: &str| {
+            std::fs::write(&managed, policy).expect("policy");
+            servers(
+                [&system, &managed],
+                &account,
+                &project,
+                &[],
+                &seat,
+                &mut super::super::Tools::default(),
+            )
+        };
+        assert!(selected("mcp_servers.chosen.enabled=false").is_err());
+        let pinned =
+            selected("mcp_servers.chosen.enabled=true\n[mcp_servers.codex_tui]\ncommand='private'")
+                .expect("compatible selection");
+        assert!(pinned.contains(r#""chosen"={enabled=true}"#));
+        assert_eq!(pinned.matches("codex_tui").count(), 1);
+        assert!(pinned.contains(r#""codex_tui"={command="false",enabled=false}"#));
         std::fs::remove_dir_all(root).expect("remove fixture");
     }
 }

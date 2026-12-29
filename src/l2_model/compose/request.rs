@@ -49,6 +49,10 @@ pub(super) fn model_token(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
+pub(crate) fn distinct_name(id: &str, used: &[&str]) -> bool {
+    config::is_agent_name(id) && !used.contains(&id)
+}
+
 pub(super) fn read(word: &str) -> Result<Selection<'_>, String> {
     if word.len() > 256 || !word.is_ascii() {
         return Err("a seat needs at most 256 ASCII bytes".into());
@@ -86,10 +90,7 @@ pub(super) fn read(word: &str) -> Result<Selection<'_>, String> {
             Some(("skill", id)) => (&mut choice.skill, id),
             _ => return Err("use +mcp=ID or +skill=ID".into()),
         };
-        if !config::is_agent_name(id)
-            || set.contains(&id)
-            || (!set.is_empty() && (id == "none" || set.contains(&"none")))
-        {
+        if !distinct_name(id, set) || (!set.is_empty() && (id == "none" || set.contains(&"none"))) {
             return Err("each category takes distinct labels or none alone".into());
         }
         set.push(id);

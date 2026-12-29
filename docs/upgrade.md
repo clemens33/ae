@@ -6,7 +6,10 @@ not only a binary swap, and the reasoning behind that is here rather than in
 
 ## Downgrading sessions with slim workers
 
-An older ae ignores `slim.<slot>` and starts that worker with its ordinary instructions and tools.
+Versions .137 through .139 refuse a `slim.<slot>` row with `+mcp=NAME` or `+skill=NAME` as damaged.
+Before you downgrade, retire these workers or use `ae reseat SESSION NAME --no-slim` to give them their normal form.
+
+Versions before .137 ignore `slim.<slot>` and start that worker with its ordinary instructions and tools.
 Before a downgrade, retire workers whose brief depends on the slim form.
 
 ## Automatic orchestrator recovery

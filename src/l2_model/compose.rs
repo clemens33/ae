@@ -14,6 +14,7 @@ use crate::{catalog, launch_cmd, pairs, profile, words};
 
 pub use headless::{HeadlessPlan, Output};
 pub use request::SeatRequest;
+pub(crate) use request::distinct_name;
 use request::{Composition, Selection};
 
 const EFFORT_ENV: &str = "CLAUDE_CODE_EFFORT_LEVEL";

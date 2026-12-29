@@ -265,6 +265,80 @@ impl Slim {
     }
 }
 
+/// A complete slim claim. Only identifiers travel with a worker, never tool definitions.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SlimSeat {
+    /// Instruction policy.
+    pub form: Slim,
+    /// Servers in request order.
+    pub mcp: Vec<String>,
+    /// Skills in request order.
+    pub skill: Vec<String>,
+}
+
+impl SlimSeat {
+    /// Check spawn options and stored names against one grammar.
+    pub(crate) fn new(form: Slim, names: &[(&str, &str)]) -> Result<Self, String> {
+        let mut mcp = Vec::new();
+        let mut skill = Vec::new();
+        let mut bytes = form.word().len();
+        for &(kind, name) in names {
+            let set = match kind {
+                "mcp" => &mut mcp,
+                "skill" => &mut skill,
+                _ => return Err("unknown slim option".into()),
+            };
+            bytes += kind.len() + name.len() + 2;
+            if bytes > 256 {
+                return Err(
+                    "Error: --mcp and --skill must fit in a 256-byte slim row value.".into(),
+                );
+            }
+            if name == "none" || !crate::compose::distinct_name(name, set) {
+                return Err(format!(
+                    "Error: --{kind} requires distinct names of 1–64 letters, digits, _ or -, starting with a letter or digit. The name none is reserved."
+                ));
+            }
+            set.push(name);
+        }
+        Ok(Self {
+            form,
+            mcp: mcp.into_iter().map(str::to_owned).collect(),
+            skill: skill.into_iter().map(str::to_owned).collect(),
+        })
+    }
+
+    pub(super) fn parse_row(word: &str) -> Option<Self> {
+        if word.len() > 256 {
+            return None;
+        }
+        let mut fields = word.split('+');
+        let form = match fields.next()? {
+            "on" => Slim::On,
+            "bare" => Slim::Bare,
+            _ => return None,
+        };
+        let names = fields
+            .map(|part| part.split_once('='))
+            .collect::<Option<Vec<_>>>()?;
+        let seat = Self::new(form, &names).ok()?;
+        (seat.word() == word).then_some(seat)
+    }
+
+    /// The canonical spelling keeps the order within each category.
+    #[must_use]
+    pub fn word(&self) -> String {
+        use std::fmt::Write as _;
+        let mut word = self.form.word().to_owned();
+        for (kind, names) in [("mcp", &self.mcp), ("skill", &self.skill)] {
+            for name in names {
+                let _ = write!(word, "+{kind}={name}");
+            }
+        }
+        word
+    }
+}
+
 /// The two values a `tier.<slot>` row may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {

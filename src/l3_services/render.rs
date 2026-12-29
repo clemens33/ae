@@ -435,11 +435,11 @@ fn leadership_rules(switches: &features::Switches) -> String {
     };
     let advice = worktree_advice(switches);
     let slim = if switches.value(Feature::Slim).0 {
-        "\nFor a scoped Claude or Codex task, use spawn NAME --using PROFILE --slim (or --slim=bare to omit project rules). \
+        "\nFor a scoped Claude or Codex task, use spawn NAME --using PROFILE --slim (or --slim=bare to omit project rules). Add --mcp NAME and --skill NAME for the servers and skills you need. Repeat either option for more names. \
         Give a brief with Goal (result and acceptance), Scope (directory, base, allowed files and commits), \
         Knowledge (needed facts, preferences and absolute paths, or none), Verify (commands and pass conditions), \
         Return (format, size, deadline and contact). Codex still reads global account instructions. The worker gets short ae rules, owner limits, \
-        project instructions unless bare, and your brief. Use a normal worker for connectors, browsers, skills, \
+        project instructions unless bare, and your brief. Use a normal worker for connectors, browsers, \
         subagents, owner prose or knowledge you cannot name."
     } else {
         ""

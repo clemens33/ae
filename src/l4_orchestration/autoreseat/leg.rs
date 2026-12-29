@@ -673,7 +673,7 @@ pub(crate) fn listed_with_holds(
     });
     // Keep incompatible entries visible so the usual episode notice explains
     // an exhausted list. Forecast and execution both use this list.
-    if matches!(crate::meta::raw_seat_slim(bytes, &seat.slot), Ok(Some(_))) {
+    if crate::meta::raw_seat_slim(bytes, &seat.slot) != Ok(None) {
         for (name, provenance) in &mut list {
             if crate::reseat::lacks_slim(dir, bytes, name, &seat.name, &seat.slot) {
                 *provenance = Provenance::NoSlim;
@@ -1607,7 +1607,7 @@ pub(crate) fn home(
     let flapped =
         super::returns_since(events, session, &row.slot, &row.name, since) >= super::MAX_RETURNS;
     let incompatible = crate::meta::read_bytes(dir).ok().is_some_and(|bytes| {
-        matches!(crate::meta::raw_seat_slim(&bytes, &row.slot), Ok(Some(_)))
+        crate::meta::raw_seat_slim(&bytes, &row.slot) != Ok(None)
             && crate::reseat::lacks_slim(dir, &bytes, &chain.origin, &row.name, &row.slot)
     });
     let target = if incompatible {
@@ -2348,7 +2348,7 @@ pub(crate) fn run(
             class,
             &key,
             &why,
-            matches!(crate::meta::raw_seat_slim(&bytes, &argv.slot), Ok(Some(_))),
+            crate::meta::raw_seat_slim(&bytes, &argv.slot) != Ok(None),
         );
         let code = close(&argv, &agent, now, (REFUSED_ACTION, &why), err)?;
         if retell {
@@ -2490,11 +2490,18 @@ pub(crate) fn run(
                 dirty,
                 cause: &cause,
             };
-            notice(match stays {
+            let mut line = notice(match stays {
                 Some(provider) => super::Ending::PairStays(provider, moved, &report.tasks),
                 None if report.tasks.is_empty() => super::Ending::Moved(moved),
                 None => super::Ending::MovedEndingTasks(moved, &report.tasks),
-            })
+            });
+            let missing = crate::run::missing_slim_tools(dir, &argv.slot);
+            if !missing.is_empty() {
+                line.push_str(" Not available in the new account: ");
+                line.push_str(&missing.join(", "));
+                line.push('.');
+            }
+            line
         }
         // A held move was reported where the human reads it; the held seat
         // gets no notice to type into its dialog.
@@ -3785,7 +3792,7 @@ pub(crate) fn trigger(
                 class,
                 &key.to_string(),
                 &why,
-                matches!(crate::meta::raw_seat_slim(&bytes, slot), Ok(Some(_))),
+                crate::meta::raw_seat_slim(&bytes, slot) != Ok(None),
             );
             let code = close(&argv, &row.name, now, (REFUSED_ACTION, &why), err)?;
             if retell {

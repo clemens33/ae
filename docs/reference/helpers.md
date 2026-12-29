@@ -307,7 +307,7 @@ The board is one replaced record per orchestrator session ([Orchestrator board](
 |---|---|
 | `focus <agent>` | Switch tmux focus to another pane. |
 | `interrupt <agent> [message]` | Cancel current generation, optionally send a replacement instruction. |
-| `spawn <name> --using <word> [--dir <absolute path> or --worktree <branch> [--base <ref>]] [--role <role>] [--size <size>] [--slim or --slim=bare] [prompt]` | Add a new agent to the workspace, in its own tmux window named after its role. `--dir` starts it in that existing directory, such as its own git worktree, instead of the session's. `--role` (`build`, `review`, `navigate`, `chore`, `research` or `judge`) and `--size` (`S`, `M` or `L`), in either spelling before `--`, class the task on its `assign` record for [`ae stats tasks`](commands.md#ae-stats-tasks); another value refuses before any effect, without a flag the task is `unclassified`, and a spawn that opens no assignment records neither and says so on stderr. Always pass a descriptive role name. New seats (spawn or initial launch) cannot be named `ae`, `human` or `watchdog`: ae owns these journal actors. Matching is exact and case-sensitive; existing seats remain usable. With `auto_reseat` on, a profile with no auto-reseat exit off its own account earns one stderr warning line; the spawn goes on. `--using profile@client` runs the profile on another account of the same harness: see [Spawn on another account](#spawn-on-another-account). With a task, the brief ends with the exact `reply --as "<name>" "<id>" "<your reply>"` command of the spawn's tracked assignment (`assign`): the worker answers its brief with that command, not with `send`; until it does, the spawner's `requests` lists the assignment and `retire` refuses without `--drop-owed`. A caller from another session or without a routing slot still gets the plain `send` line. For a shell outside ae, the `unverified` brief identifies the task as an assignment within the worker's permissions and gives no proof of human approval. |
+| `spawn <name> --using <word> [--dir <absolute path> or --worktree <branch> [--base <ref>]] [--role <role>] [--size <size>] [--slim or --slim=bare] [--mcp NAME]... [--skill NAME]... [prompt]` | Add a new agent to the workspace, in its own tmux window named after its role. `--dir` starts it in that existing directory, such as its own git worktree, instead of the session's. `--role` (`build`, `review`, `navigate`, `chore`, `research` or `judge`) and `--size` (`S`, `M` or `L`), in either spelling before `--`, class the task on its `assign` record for [`ae stats tasks`](commands.md#ae-stats-tasks); another value refuses before any effect, without a flag the task is `unclassified`, and a spawn that opens no assignment records neither and says so on stderr. Always pass a descriptive role name. New seats (spawn or initial launch) cannot be named `ae`, `human` or `watchdog`: ae owns these journal actors. Matching is exact and case-sensitive; existing seats remain usable. With `auto_reseat` on, a profile with no auto-reseat exit off its own account earns one stderr warning line; the spawn goes on. `--using profile@client` runs the profile on another account of the same harness: see [Spawn on another account](#spawn-on-another-account). With a task, the brief ends with the exact `reply --as "<name>" "<id>" "<your reply>"` command of the spawn's tracked assignment (`assign`): the worker answers its brief with that command, not with `send`; until it does, the spawner's `requests` lists the assignment and `retire` refuses without `--drop-owed`. A caller from another session or without a routing slot still gets the plain `send` line. For a shell outside ae, the `unverified` brief identifies the task as an assignment within the worker's permissions and gives no proof of human approval. |
 | `retire <agent> [--keep-worktree] [--drop-owed] [reason]` | Remove a spawned agent — kills its pane (and window), cleans meta incl. launch bookkeeping, updates `workspace.md`. The optional reason words are journaled on the retire record as its `retire_reason` member. Before anything is touched it checks the git worktrees the seat owns (its recorded `--dir`, or a branch or path leaf equal to its name; never the session's own work dir): retirement stops for dirty or unmerged work, a lock, an invalid path or an active git operation. Finish or abort an operation in progress. Otherwise merge or clean the tree. The guard accepts ancestry or a branch with a complete patch match under the [worktree gc rules](commands.md#ae-worktree-gc). Once git counts extra commits, a failed `git cherry` blocks retirement. Other unknown git facts produce a `note:`. A clean, integrated tree gets a `note:` pointing to `ae worktree gc`. `--keep-worktree`, only as the first word after the target, retires anyway: you take over the cleanup of the worktrees that refused it, and the record carries their paths as its `kept_worktree` member (an audit note; a clean, integrated tree without a git operation is not listed, and with nothing refused the member is absent). An open ask or review owed by the seat blocks retirement even after `accept`. Use `--drop-owed` with a nonblank reason, after `--keep-worktree` if present, to retire and record the reason for each dropped request. Refuses and keeps the seat when the pane cannot be proven its own or gone; a session whose panes cannot be enumerated refuses the same way — resume it, then retire. |
 
 With `ae features compose on` in the global config, a worker can request
@@ -330,17 +330,44 @@ Choose a named Claude or Codex profile, optionally with an approved account.
 The worker gets short ae instructions, the owner's limits and your brief.
 `--slim` keeps project instructions. `--slim=bare` skips them.
 
+You can select servers and skills by their account names. Repeat either option to select several.
+
+```
+spawn scout --using myprofile --slim --mcp github --skill pdf -- Check the PDF links in the open issues.
+```
+
+Use one name per option. Use 1 to 64 ASCII letters, digits, underscores or hyphens.
+Start with a letter or digit. ae reserves `none`. Use a name once per category.
+The form and all selections must fit in 256 bytes, for example `on+mcp=github+skill=pdf`.
+If ae cannot find a name, it lists the available names before it creates a seat.
+
+The worker gets a line with each server name and one with the absolute path of each selected `SKILL.md`.
+The worker reads the file on demand. Check that the profile permits the required tools without a dialog.
+A policy, a missing login or a project setting can still prevent a tool from appearing.
+ae passes server names and file paths. The client reads the server definitions itself.
+
 **Claude.** Use a profile that leaves settings, tools, MCP, browser and system prompt options to ae.
-ae disables Chrome, configured MCP servers, auto memory and artifacts for this process.
+ae disables Chrome, unselected MCP servers, auto memory and artifacts for this process.
 `--slim=bare` excludes the project's
 `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/rules/**`.
 
+ae selects Claude servers only from the user account. To configure one yourself, use
+`claude mcp add --scope user github …`. For a separate account, prefix the command with
+`CLAUDE_CONFIG_DIR=/absolute/path`. ae reads that directory's `.claude.json` or the default
+`$HOME/.claude.json`. It checks account skills first, then the signed-in account's synced skills.
+
 **Codex.** Both forms still read global account instructions from `AGENTS.override.md` or `AGENTS.md`.
 Check that file for extra context. ae keeps the same account home and uses launch options
-to disable skill instructions, apps, plugins, subagents and MCP servers.
+to disable skill instructions, apps, plugins, subagents and unselected MCP servers.
 The bare form sets `project_doc_max_bytes=0`. Use a profile that leaves those settings
 and the developer instructions to ae. A remote target or a change of folder in the profile
 prevents ae from checking the files. Use `spawn --dir` for a different folder.
+
+ae can enable a server from the account or the selected profile, even one the account disables.
+A project alone cannot supply a selected server. ae checks skills in `$CODEX_HOME/skills`,
+`$HOME/.agents/skills` and `$CODEX_HOME/skills/.system` in order. ae disables the built-in
+`codex_tui` server to keep the worker from creating another task. Codex still exposes tools
+that can rename or archive tasks in the account.
 
 ae reads the system, account and selected profile files and each ancestor's `.codex/config.toml`
 at each start. If ae cannot read a layer, determine a server transport or honor a managed setting,
@@ -352,13 +379,17 @@ ae cannot inspect these sources. The startup size check below is the only way ae
 
 Supply the goal and acceptance criteria, directory, base, allowed edits and commit policy.
 Include essential facts and absolute paths, verification commands, expected results and reply instructions.
-Choose a normal worker for tasks that need connectors, a browser, skills or subagents.
+Choose a normal worker for tasks that need connectors, a browser or subagents.
 
 `ae list` shows the form. A restart or a move to another Claude or Codex profile keeps it,
 even after `ae features slim off`. To restore the ordinary prompt, run
 `ae reseat SESSION NAME --no-slim`. Include `--using PROFILE` to change clients.
 Run the command directly. A queued reseat refuses this flag.
 If the resumed seat shows older instructions after `--no-slim`, use `ae refresh`.
+A manual reseat checks all names before the stop. Use an account with those tools or add `--no-slim`.
+Automatic reseat keeps the profile order and names missing tools in the move notice.
+Each start checks the names again. The worker hears which tools are missing and continues
+with the available tools. The next start restores any names that have returned.
 Automatic reseat skips incompatible profiles and reports once when it exhausts the list.
 A slim Claude worker uses `--system-prompt-snapshot off` to receive updated limits.
 Each Claude resume costs one extra cache write. A Codex resume retains the original instructions.

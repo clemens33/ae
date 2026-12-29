@@ -631,7 +631,7 @@ A seat that records a service tier adds ` · fast` or ` · standard` after its e
 start refuses. JSON adds `"tier"` (`fast`, `standard` or `damaged`) as the last member of that
 agent, and only when the row exists. The `ae app` sidebar adds the same word after a seat's effort:
 `fast`, `standard`, `fast inactive` or `tier:damaged`.
-A slim seat adds ` · slim` or ` · slim bare`. A damaged row shows ` · slim:damaged`.
+A slim seat adds ` · slim` or ` · slim bare`. Each selected server and skill adds ` +NAME`, servers first. A damaged row shows ` · slim:damaged`.
 Each session's indented detail line ends with three lifecycle ages:
 `created` is the first launch, `started` is the latest launch or resume, and
 `active` is the newest ae event. Legacy sessions derive creation from the
@@ -877,6 +877,7 @@ If the counter disappears or the roster lacks room, both renderings omit it.
 ae never estimates the counter from a custom status line or acts on the reading.
 
 After `background_task`, a seat with a slim row adds `"slim"` (`on`, `bare` or `damaged`).
+The optional `mcp` and `skill` arrays list the requested names in order. ae omits empty arrays.
 A recorded `tier` follows these members.
 It is `true` only when a fresh `@ae_agents` v3 or v4 roster
 fact, under the same match rules as `client` below, says the watchdog proved a live job of
