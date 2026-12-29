@@ -5251,10 +5251,10 @@ fn run_goal(
 
 // These are the service parsers' word-only usage decisions. Leave
 // identity, private actions and dispatch to the admitted route.
-fn usage_refusal(verb: &str, usage: &str, tail: &[String]) -> Option<String> {
+fn usage_refusal(verb: &str, tail: &[String]) -> Option<String> {
     let (_, words) = tracked::split_cross_session_flag(tail);
     let [target, _, ..] = words else {
-        return Some(usage.to_owned());
+        return None;
     };
     tracked::console_target_refusal(verb, target)
         .or_else(|| tracked::orchestrator_target_refusal(verb, target))
@@ -5269,7 +5269,7 @@ fn run_tracked(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
-    if let Some(reason) = usage_refusal(kind.action(), kind.usage(), tail) {
+    if let Some(reason) = usage_refusal(kind.action(), tail) {
         write!(err, "{reason}")?;
         return Ok(entry::EXIT_USAGE);
     }
@@ -6358,7 +6358,7 @@ fn run_send(
     {
         return run_report(dir, report, &env, out, err);
     }
-    if let Some(reason) = usage_refusal(send::ACTION, send::USAGE, tail) {
+    if let Some(reason) = usage_refusal(send::ACTION, tail) {
         write!(err, "{reason}")?;
         return Ok(entry::EXIT_USAGE);
     }
