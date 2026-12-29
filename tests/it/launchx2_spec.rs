@@ -368,5 +368,78 @@ fn launchx2_orchestrator_notes_each_ignored_identity_section_independently() {
     }
 }
 
+#[test]
+fn launchx2_stopped_local_session_refuses_a_managed_mode_flag() {
+    require_tmux();
+    let rig = Rig::idle("lx2-mode");
+    // The `copy` alias asks for a worktree: the recorded mode must still win.
+    std::fs::write(
+        &rig.config,
+        format!("{IDLE_CONFIG}chat = off\ncopy = worktree\n"),
+    )
+    .expect("alias config");
+    let user_files = ["kept", "loose"].map(|file| rig.project.join(file));
+    git_in(&rig.project, &["init", "-q"]);
+    std::fs::write(&user_files[0], "committed").expect("tracked user file");
+    git_in(&rig.project, &["add", "kept"]);
+    git_in(&rig.project, &["commit", "-qm", "base"]);
+    std::fs::write(&user_files[0], "pending edit").expect("uncommitted user edit");
+    std::fs::write(&user_files[1], "untracked").expect("untracked user file");
+    let launch = |tail: &[&str]| {
+        ae().env("HOME", &rig.scratch)
+            .env("AE_HOME", &rig.home)
+            .env("CONFIG_FILE", &rig.config)
+            .env("AE_NO_AUTOSTART", "1")
+            .env("AE_TMUX_SERVER", &rig.sock)
+            .current_dir(&rig.project)
+            .args(tail)
+            .arg("--no-attach")
+            .output()
+            .expect("public launch")
+    };
+    let session = "lx2Mode";
+    let created = launch(&["--local", session]);
+    assert!(created.status.success(), "{created:?}");
+    rig.wait_for_pane_command(session, "main", "sleep");
+    let _keeper = bare_session(&rig, &rig.sock, "keeper");
+    stop(&rig, session);
+    let place = || {
+        let meta = rig.meta(session);
+        let rows = meta.lines();
+        rows.filter(|row| row.starts_with("mode=") || row.starts_with("work_dir="))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let recorded = place();
+    assert!(recorded.starts_with("mode=local\n"), "{recorded}");
+    let snapshot = || {
+        let record = ["meta", "events.jsonl"]
+            .map(|file| std::fs::read(rig.dir(session).join(file)).expect("session record"));
+        let files = user_files
+            .each_ref()
+            .map(|path| std::fs::read(path).expect("user file"));
+        let trees = git_in(&rig.project, &["worktree", "list", "--porcelain"]);
+        (record, files, trees)
+    };
+    let before = snapshot();
+    for flag in ["--worktree", "--copy"] {
+        let denied = launch(&[flag, session]);
+        assert_eq!(denied.status.code(), Some(1), "{flag}: {denied:?}");
+        let why = String::from_utf8_lossy(&denied.stderr);
+        assert!(why.contains(session) && why.contains("local"), "{why}");
+        assert_eq!(snapshot(), before, "{flag}: record or checkout changed");
+        assert!(!rig.sessions().contains(&session.to_owned()), "{flag}");
+        assert!(!rig.home.join("worktrees").join(session).exists());
+    }
+    // Controls: the local flag and no flag both resume in place.
+    for tail in [&["--local", session][..], &[session]] {
+        let resumed = launch(tail);
+        assert!(resumed.status.success(), "{tail:?}: {resumed:?}");
+        assert_eq!(place(), recorded, "{tail:?}");
+        rig.wait_for_pane_command(session, "main", "sleep");
+        stop(&rig, session);
+    }
+}
+
 #[path = "launchbase_spec.rs"]
 mod launchbase_spec;
