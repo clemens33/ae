@@ -30,6 +30,12 @@ const UNANSWERED: i64 = 30 * 60;
 const MAX_WAIT: i64 = 180 * 60;
 const UNKNOWN_RESET: i64 = 5 * 3600;
 
+// This exact summary is a journal key, even without a delivery result.
+// Keep V1 in the reader when adding new wording to the writer.
+const WORK_NOTICE_V1: &str = "The orchestrator has shown running work for 3 hours without an entry of its own. \
+    Look at its window. If it makes no progress, run \
+    ae orchestrator --restart --reason '<why>' --interrupt";
+
 /// Who writes the rows of this module. Their text names the watching session.
 pub const ACTOR: &str = "watchdog";
 
@@ -131,17 +137,44 @@ impl Facts<'_> {
         };
         let sent = &self.rows[at];
         let later = &self.rows[at + 1..];
-        // Once a watcher reserves the alert for this held question, time
-        // alone cannot reopen it. Journal order breaks same-second ties.
-        let renew = held.is_none_or(|result| later.contains(result));
-        (renew && sent.ts.seconds_until(self.now) >= MAX_WAIT)
-            || later.iter().any(|row| {
-                row.action == ALERT_RESULT_ACTION
-                    && row.actor == ACTOR
-                    && row.reference.is_some()
-                    && row.reference == sent.reference
-                    && row.outcome.as_deref() == Some(REFUSED)
-            })
+        let free = sent.ts.seconds_until(self.now) >= MAX_WAIT
+            || later
+                .iter()
+                .filter_map(Self::refusal_of)
+                .any(|id| sent.reference.as_deref() == Some(id));
+        free && held.is_none_or(|result| !self.draft_reserved(result))
+    }
+
+    fn refusal_of(row: &Event) -> Option<&str> {
+        let id = row.reference.as_deref()?;
+        (row.actor == ACTOR
+            && row.action == ALERT_RESULT_ACTION
+            && row.outcome.as_deref() == Some(REFUSED))
+        .then_some(id)
+    }
+
+    // Work can renew after a draft reminder. Check every reservation back
+    // to the matched paste, even in the same second. Unknown words count.
+    fn draft_reserved(&self, result: &Event) -> bool {
+        let mut refused = std::collections::HashSet::new();
+        for row in self.rows.iter().rev() {
+            if std::ptr::eq(row, result) {
+                break;
+            }
+            if let Some(id) = Self::refusal_of(row) {
+                refused.insert(id);
+            } else if row.actor == ACTOR
+                && row.action == ALERT_ACTION
+                && row.summary.as_deref() != Some(WORK_NOTICE_V1)
+                && row
+                    .reference
+                    .as_deref()
+                    .is_none_or(|id| !refused.contains(id))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     fn asked_at_limit(&self) -> bool {
@@ -570,10 +603,25 @@ impl<'a> History<'a> {
         })
     }
 
-    fn held_question(&self) -> Option<&'a Event> {
-        self.delivery.filter(|row| {
-            self.question.is_some() && row.outcome.as_deref() == Some(tracked::PASTE_HELD)
-        })
+    fn question_for(&self, start: &str) -> Option<&'a Event> {
+        self.question
+            .filter(|row| row.reason.as_deref().is_none_or(|id| id == start))
+    }
+
+    // A held paste explains an idle box. Running work has its own clock
+    // and advice even if the same question is still in the journal.
+    fn held_question(&self, session: &Session) -> Option<&'a Event> {
+        let Session::Live {
+            start,
+            pane: Pane::Idle | Pane::Draft,
+            ..
+        } = session
+        else {
+            return None;
+        };
+        self.question_for(start)?;
+        self.delivery
+            .filter(|row| row.outcome.as_deref() == Some(tracked::PASTE_HELD))
     }
 
     fn due(&self, facts: &Facts<'_>, step: Step, cause: Cause) -> Due {
@@ -794,9 +842,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
     let silent = history.since(facts).seconds_until(facts.now);
     let boundary = history.boundary.unwrap_or(*created);
     let no_turn = !history.spoke;
-    let question = history
-        .question
-        .filter(|row| row.reason.as_deref().is_none_or(|id| id == start));
+    let question = history.question_for(start);
     let delivery = history.delivery.and_then(|row| row.outcome.as_deref());
     let delivered = question.filter(|_| delivery == Some(DELIVERED));
     let unanswered = Watch::timed(&mut watch.question, delivered, awake);
@@ -819,10 +865,8 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
     let after = history
         .last_attempt
         .map(|at| at.max(boundary).seconds_until(facts.now));
-    let held = history.held_question().filter(|_| question.is_some());
-    if (held.is_some() && matches!(pane, Pane::Idle | Pane::Draft))
-        || working.is_some_and(|duration| duration >= PROTECT)
-    {
+    let held = history.held_question(&facts.session);
+    if held.is_some() || working.is_some_and(|duration| duration >= PROTECT) {
         return facts
             .alert_due(held)
             .then(|| history.due(facts, Step::Alert, Cause::Silent));
@@ -1552,13 +1596,11 @@ impl Leg<'_> {
         Ok(seat)
     }
 
-    fn ask(&self, seat: &Seat, err: &mut impl Write) -> Result<(), String> {
-        let reference = crate::launch::generate_uuid();
-        let target = &seat.target;
+    fn notice(&self, seat: &Seat) -> (&'static str, &'static str, String) {
         let alert = self.due.step == Step::Alert;
-        let (action, result, body) = if alert
+        if alert
             && History::read(&seat.facts(self.elapsed))
-                .held_question()
+                .held_question(&seat.session)
                 .is_some()
         {
             (
@@ -1568,14 +1610,7 @@ impl Leg<'_> {
                  Check the orchestrator pane and its draft. ae will not repeat the question automatically.".to_owned(),
             )
         } else if alert {
-            (
-                ALERT_ACTION,
-                ALERT_RESULT_ACTION,
-                "The orchestrator has shown running work for 3 hours without an entry of its own. \
-                 Look at its window. If it makes no progress, run \
-                 ae orchestrator --restart --reason '<why>' --interrupt"
-                    .to_owned(),
-            )
+            (ALERT_ACTION, ALERT_RESULT_ACTION, WORK_NOTICE_V1.to_owned())
         } else {
             (
                 QUESTION_ACTION,
@@ -1585,15 +1620,24 @@ impl Leg<'_> {
                     self.watcher
                 ),
             )
-        };
+        }
+    }
+
+    fn ask(&self, seat: &Seat, err: &mut impl Write) -> Result<(), String> {
+        let reference = crate::launch::generate_uuid();
+        let target = &seat.target;
+        let alert = self.due.step == Step::Alert;
         let lead = alert
             .then(|| Recipient::lead(self.root, self.watcher))
             .transpose()?;
-        let (recipient, state, send) = {
+        let (recipient, state, send, action, result, body) = {
             let _guard = lifecycle::lock(self.root, &target.name).map_err(|why| why.to_string())?;
             let store = store::open(&target.dir);
             let held = store.hold_events().map_err(|why| why.to_string())?;
             let seat = self.verify(target, &held.read(), None)?;
+            // An alert can survive a change from running work to a draft.
+            // Reserve and deliver the advice for the last verified pane.
+            let (action, result, body) = self.notice(&seat);
             let state = seat.session.state();
             let send = alert
                 || matches!(
@@ -1623,7 +1667,7 @@ impl Leg<'_> {
             }
             let line = recipient.row(self.watcher, action, &reference, &body, &extra);
             held.append_event(&line).map_err(|why| why.to_string())?;
-            (recipient, state, send)
+            (recipient, state, send, action, result, body)
         };
         // Neither lock may be held during delivery.
         let outcome = if send {
