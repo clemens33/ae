@@ -431,3 +431,51 @@ fn switch_a_login_keeps_its_reading_and_an_answer_counts_beside_the_old_cache() 
     rig.feed(None, &by("a", 200, &payload("23", "23")));
     assert_eq!(marks(&under(&rig, NEXT, now)), [0, 2, 2], "an answer");
 }
+
+/// ae refuses a linked, a too large and a malformed login file, so it knows no
+/// login. The feed still counts beside the error, and no later login takes it.
+#[test]
+fn switch_a_refused_login_file_keeps_the_feed_and_gives_it_to_no_login() {
+    use std::os::unix::fs::symlink;
+    let seen = ["linked", "large", "broken"].map(|kind| {
+        let rig = Rig::new(kind);
+        let file = rig.0.join("home/.claude.json");
+        let target = rig.0.join("home/.claude-work/.claude.json"); // the file of `workp`
+        under(&rig, OLD, CACHED);
+        rig.feed(None, &by("a", 100, &payload("84", "84")));
+        let now = received(&rig.record(None));
+        let text = std::fs::read_to_string(&file).expect("login file");
+        match kind {
+            "linked" => std::fs::rename(&file, &target).and_then(|()| symlink(&target, &file)),
+            "large" => std::fs::write(&file, text + &" ".repeat(4 << 20)),
+            _ => std::fs::write(&file, text.trim_end_matches('}')),
+        }
+        .expect("refused login file");
+        rig.feed(None, &by("a", 200, &payload("23", "23")));
+        let table = rig.at(now);
+        assert!(table.contains("read-error"), "{kind}: {table}");
+        std::fs::remove_file(&file).expect("a removed file");
+        let known = [OLD, NEXT].map(|login| {
+            under(&rig, login, now);
+            rig.feed(None, &by("b", 0, &payload("23", "23")));
+            marks(&rig.at(now))[1]
+        });
+        (marks(&table), known)
+    });
+    assert_eq!(seen.map(|(all, _)| all), [[0, 2, 2]; 3], "feed counts");
+    assert_eq!(seen.map(|(_, known)| known), [[0; 2]; 3], "no transfer");
+}
+
+/// An answer of the next login that states one window drops the other window of
+/// the old login.
+#[test]
+fn switch_a_partial_answer_drops_the_other_window_of_the_old_login() {
+    let rig = Rig::new("half");
+    under(&rig, OLD, CACHED);
+    rig.feed(None, &by("a", 100, &payload("84", "84")));
+    let now = received(&rig.record(None));
+    under(&rig, NEXT, now);
+    rig.feed(None, &by("a", 200, &payload("23", "null")));
+    let table = under(&rig, NEXT, now);
+    assert_eq!(marks(&table), [0, 1, 1], "{table}");
+}

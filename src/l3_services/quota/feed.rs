@@ -1082,4 +1082,21 @@ mod tests {
         login.redraw(NOW, &[&by("a", 100), &limits(None, Some((81, WEEK)))]);
         assert_eq!(login.record(), good);
     }
+
+    /// One digest line names the login of a record. Another length or alphabet,
+    /// a second line and a line in a version 1 record are refused.
+    #[test]
+    fn feedhold_a_damaged_login_line_is_refused() {
+        let line = format!("login {}\n", "0a".repeat(32));
+        let marked = |text: &str| text.replacen("window", &format!("{line}window"), 1);
+        let one = "ae-quota-feed 1\nscope /h\nreceived 9\nwindow session 1 9\n";
+        assert!(parse(one.as_bytes()).is_ok(), "setup: version 1");
+        let good = marked(&header_two("/h"));
+        let damaged = ["a", "00a", "0A", "0g"].map(|id| good.replacen("0a", id, 1));
+        for text in damaged.into_iter().chain([marked(&good), marked(one)]) {
+            assert!(parse(text.as_bytes()).is_err(), "{text}");
+        }
+        let record = parse(good.as_bytes()).expect("a record with a login");
+        assert_eq!(render(&record), Some(good));
+    }
 }
