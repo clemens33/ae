@@ -1657,6 +1657,9 @@ mod slim {
     const NOTICE: &str = "Slim worker kid";
     const GIVEN_UP: &str = "slim-notice-missed";
 
+    /// Whether ae can address the lead.
+    type Switch = fn(&World, bool);
+
     impl World {
         /// The worker runs slim, and its first request had 30,503 tokens. ae owes nobody instructions.
         fn started_too_big(&self) {
@@ -1713,7 +1716,7 @@ mod slim {
     /// and a second notice after the first one landed.
     #[test]
     fn a_lead_that_ae_cannot_address_for_a_while_is_told_later() {
-        let ways: [(&str, fn(&World, bool)); 2] = [
+        let ways: [(&str, Switch); 2] = [
             ("slim-no-name", World::names_the_lead),
             ("slim-no-launch", World::proves_the_lead),
         ];
