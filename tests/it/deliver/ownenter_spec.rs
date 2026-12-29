@@ -1397,3 +1397,240 @@ fn a_plain_send_costs_at_most_one_screen_read_more() {
         assert!(reads <= READS + 1, "{tag}: {reads} reads: {trace:?}");
     }
 }
+
+// ---- the same words in another spelling, and nothing else -----------------------------------------
+
+/// Claude composes the accents of this payload, so its box never fits the text exactly.
+const ACCENTS: Scene = scene!("claude", "accents", WIDE, "accents", "clear", "clear");
+/// Codex leaves dim letters of its placeholder, each in its own column, beside the signs of Hindi.
+const HINDI: Scene = scene!("codex", "hindi", WIDE, "hindi", "clear", "clear");
+
+/// A pane of 17 rows, where both clients scroll a tall box.
+const SHORT: [&str; 2] = ["120", "17"];
+/// One pane of a lead pair in an 80x24 window.
+const PHONE: [&str; 2] = ["39", "23"];
+
+macro_rules! frame_143 {
+    ($($part:literal),+) => {
+        include_str!(concat!("../../fixtures/own-enter/143/", $($part),+, ".esc"))
+    };
+}
+
+/// A recording of 29 December 2026: the same clients, with the pane size in the clear frame.
+macro_rules! recorded {
+    ($tool:literal, $name:literal, $size:expr, $payload:literal, $clear:literal) => {
+        Scene {
+            name: concat!($tool, "-", $name),
+            tool: $tool,
+            size: $size,
+            payload: include_str!(concat!("../../fixtures/own-enter/143/", $payload, ".txt")),
+            clear: frame_143!($tool, "-clear-", $clear),
+            pasted: frame_143!($tool, "-", $name),
+            after: frame_143!($tool, "-clear-", $clear),
+        }
+    };
+}
+
+/// A scrolled box of a decomposed text, which Claude paints composed.
+const TALL_NFD: Scene = recorded!("claude", "tall-nfd", SHORT, "tall-nfd", "120x17");
+const TALL_NFD_39: Scene = recorded!("claude", "tall-nfd-39", PHONE, "tall-nfd", "39x23");
+
+/// `frame` with its first `from` turned into `to`.
+fn edited(frame: &str, from: &str, to: &str) -> String {
+    let drawn = frame.replacen(from, to, 1);
+    assert_ne!(drawn, frame, "setup: {from:?} stands in the frame");
+    drawn
+}
+
+/// An open end: `keys` reached the client, the step `when` was drawn, and ae said once that it
+/// could not confirm.
+fn told_open(rig: &Rig, (code, stdout, stderr): &Said, keys: &str, when: &str) {
+    assert_eq!(reached(rig), keys, "{stderr}");
+    let trace = trace(rig);
+    let drawn = format!("drawn {when}");
+    assert!(trace.contains(&drawn), "setup: {drawn}: {trace:?}");
+    assert_eq!(*code, Some(0), "{stderr}");
+    assert_eq!(
+        *stdout,
+        format!("send to tui (pane {}): outcome: uncertain\n", rig.pane),
+        "{stderr}"
+    );
+    assert_eq!(stderr.matches(UNCONFIRMED).count(), 1, "{stderr}");
+}
+
+/// The recorded redraw of [`ACCENTS`] with `words` in place of its body; ae's first line stays.
+fn under_own_line(words: &str) -> String {
+    assert!(ACCENTS.body().contains('\u{308}'), "setup: decomposed");
+    edited(
+        ACCENTS.pasted,
+        "Pr\u{fc}fung der \u{dc}bergabe, bitte \u{e4}ndern",
+        words,
+    )
+}
+
+#[test]
+fn another_word_under_the_own_first_line_gets_no_enter_for_a_text_with_accents() {
+    let draft = under_own_line("Pr\u{fc}fung der \u{dc}bergabe, bitte l\u{f6}schen");
+    let _ = stops("oe-143-word", &ACCENTS, &draft);
+}
+
+/// The client swallows an Enter and gets the next one for its redraw of the paste. A person's
+/// text of another shape under the same first line gets none.
+#[test]
+fn a_retry_takes_the_redrawn_paste_and_never_a_draft_under_the_own_first_line() {
+    // One blank row less above the box, so the taller box moves nothing else.
+    let draft = under_own_line("my own unfinished words\n  and a second row");
+    let draft = draft.replacen("\n\n", "\n", 1);
+    let rig = seat("oe-143-retry", &ACCENTS);
+    let steps = [("paste", ACCENTS.pasted), ("enter-2", draft.as_str())];
+    let said = send(&rig, &ACCENTS, &steps);
+    told_open(&rig, &said, "PEE", "enter-2");
+}
+
+/// A mark is a part of a letter. A box without it holds another word, in both clients.
+#[test]
+fn a_person_who_drops_the_marks_gets_no_enter() {
+    let plain = under_own_line("Prufung der Ubergabe, bitte andern");
+    let _ = stops("oe-143-plain", &ACCENTS, &plain);
+    let codex = scene!("codex", "accents", WIDE, "accents", "clear", "clear");
+    let one = edited(codex.pasted, "a\u{308}ndern", "andern");
+    let _ = stops("oe-143-cxplain", &codex, &one);
+}
+
+/// Only the placeholder's own letter, dim and in its own column, is Codex's leftover. The same
+/// letter in the style of typed text is a person's, and so is a dim letter of another column.
+#[test]
+fn a_letter_that_is_not_the_placeholder_in_its_place_gets_no_enter() {
+    let dim = "\u{1b}[2ms\u{1b}[0m";
+    for (tag, letter) in [("oe-143-typed", "s"), ("oe-143-dim", "\u{1b}[2mC\u{1b}[0m")] {
+        let _ = stops(tag, &HINDI, &edited(HINDI.pasted, dim, letter));
+    }
+}
+
+#[test]
+fn another_hindi_word_under_the_own_first_line_gets_no_enter() {
+    let draft = edited(HINDI.pasted, "\u{917}\u{90f}", "\u{925}\u{947}");
+    let _ = stops("oe-143-hindi", &HINDI, &draft);
+}
+
+// ---- a part of the paste from its start is not the paste ------------------------------------------
+
+/// The complete box of Codex without the last word of the message.
+fn prefix() -> String {
+    edited(CODEX.pasted, "own paste canary", "own paste")
+}
+
+#[test]
+fn a_codex_box_that_never_shows_the_last_word_gets_no_enter() {
+    let _ = stops("oe-143-prefix", &CODEX, &prefix());
+}
+
+#[test]
+fn a_codex_box_that_shows_the_last_word_late_is_waited_for() {
+    let short = prefix();
+    let rig = seat("oe-143-rest", &CODEX);
+    let steps = [
+        ("paste", short.as_str()),
+        ("late-1600", CODEX.pasted),
+        ("enter-1", CODEX.after),
+    ];
+    waits_for(&rig, &CODEX, "late-1600", &steps);
+}
+
+#[test]
+fn a_codex_box_that_lost_the_last_word_after_the_enter_gets_no_second_one() {
+    let short = prefix();
+    let rig = seat("oe-143-left", &CODEX);
+    let steps = [("paste", CODEX.pasted), ("enter-1", short.as_str())];
+    let said = send(&rig, &CODEX, &steps);
+    told_open(&rig, &said, "PE", "enter-1");
+}
+
+// ---- a scrolled box that Claude painted composed --------------------------------------------------
+
+lands! {
+    lands_claude_scrolled_composed: TALL_NFD;
+    lands_claude_scrolled_composed_at_39_columns: TALL_NFD_39;
+}
+
+#[test]
+fn a_swallowed_enter_is_pressed_again_on_a_scrolled_composed_paste() {
+    for (tag, scene) in [("oe-143-again", TALL_NFD), ("oe-143-again39", TALL_NFD_39)] {
+        let rig = seat(tag, &scene);
+        let steps = [("paste", scene.pasted), ("enter-2", scene.after)];
+        let said = send(&rig, &scene, &steps);
+        assert_eq!(reached(&rig), "PEE", "{}", said.2);
+        looked_before_each_enter(&rig, 2);
+        told_sent(&rig, &said);
+    }
+}
+
+/// Guard: a person's word, or one letter without its mark, in the rows that a scrolled box shows.
+#[test]
+fn a_scrolled_composed_box_with_a_personal_edit_gets_no_enter() {
+    for (tag, from, to) in [
+        ("oe-143-tallword", "bitte", "danke"),
+        ("oe-143-tallmark", "\u{e4}ndern", "andern"),
+    ] {
+        let _ = stops(tag, &TALL_NFD, &edited(TALL_NFD.pasted, from, to));
+    }
+}
+
+#[test]
+fn a_scrolled_composed_paste_that_a_person_edited_after_the_enter_gets_no_second_one() {
+    let draft = edited(TALL_NFD.pasted, "bitte", "danke");
+    let rig = seat("oe-143-edited", &TALL_NFD);
+    let steps = [("paste", TALL_NFD.pasted), ("enter-1", draft.as_str())];
+    let said = send(&rig, &TALL_NFD, &steps);
+    told_open(&rig, &said, "PE", "enter-1");
+}
+
+// ---- guards: the other recordings of that day still land ------------------------------------------
+
+#[test]
+fn lands_the_recorded_claude_pastes() {
+    every_shape_lands(
+        "oe-143-cl",
+        &[recorded!("claude", "ordinary", WIDE, "ordinary", "120x40")],
+    );
+    every_shape_lands(
+        "oe-143-clshort",
+        &[recorded!("claude", "tall-mix", SHORT, "tall-mix", "120x17")],
+    );
+    every_shape_lands(
+        "oe-143-cl39",
+        &[
+            recorded!("claude", "ordinary-39", PHONE, "ordinary", "39x23"),
+            recorded!("claude", "faces-39", PHONE, "faces", "39x23"),
+            recorded!("claude", "accents-39", PHONE, "accents", "39x23"),
+            recorded!("claude", "hindi-39", PHONE, "hindi", "39x23"),
+            recorded!("claude", "tall-mix-39", PHONE, "tall-mix", "39x23"),
+        ],
+    );
+}
+
+#[test]
+fn lands_the_recorded_codex_pastes() {
+    every_shape_lands(
+        "oe-143-cx",
+        &[recorded!("codex", "ordinary", WIDE, "ordinary", "120x40")],
+    );
+    every_shape_lands(
+        "oe-143-cxshort",
+        &[
+            recorded!("codex", "rows-mix", SHORT, "rows-mix", "120x17"),
+            recorded!("codex", "rows-nfd", SHORT, "rows-nfd", "120x17"),
+        ],
+    );
+    every_shape_lands(
+        "oe-143-cx39",
+        &[
+            recorded!("codex", "ordinary-39", PHONE, "ordinary", "39x23"),
+            recorded!("codex", "faces-39", PHONE, "faces", "39x23"),
+            recorded!("codex", "accents-39", PHONE, "accents", "39x23"),
+            recorded!("codex", "hindi-39", PHONE, "hindi", "39x23"),
+            recorded!("codex", "rows-mix-39", PHONE, "rows-mix", "39x23"),
+            recorded!("codex", "rows-nfd-39", PHONE, "rows-nfd", "39x23"),
+        ],
+    );
+}

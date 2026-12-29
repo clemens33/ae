@@ -1,0 +1,2 @@
+⟦ae:msg from tui⟧
+Prüfung: Öl, Straße, Äpfel. Box ┌─┐ │ok│ └─┘ 請檢查輸入框。そして確認。 مرحبا بالعالم ⟦ae:brief from probe⟧
