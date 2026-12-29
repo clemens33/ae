@@ -180,6 +180,14 @@ mod desklive_nudge {
         }
 
         fn start_with_env(&self, channel: &str, env: &[(&str, &str)]) -> (OwnedChild, Stepper) {
+            let watchdog = self.spawn_watcher(channel, env);
+            let mut stepper = Stepper::new(&self.rig.socket, channel);
+            stepper.ready();
+            (watchdog, stepper)
+        }
+
+        /// The real watchdog, without waiting for its first cycle.
+        fn spawn_watcher(&self, channel: &str, env: &[(&str, &str)]) -> OwnedChild {
             let rig = &self.rig;
             let mut runner = ae();
             runner
@@ -208,17 +216,14 @@ mod desklive_nudge {
             for &(name, value) in env {
                 runner.env(name, value);
             }
-            let watchdog = runner
+            runner
                 .stdout(Stdio::null())
                 .stderr(
                     fs::File::create(rig.root.join(format!("{channel}.err")))
                         .expect("watchdog diagnostics"),
                 )
                 .spawn()
-                .expect("start the real watchdog");
-            let mut stepper = Stepper::new(&rig.socket, channel);
-            stepper.ready();
-            (watchdog, stepper)
+                .expect("start the real watchdog")
         }
 
         fn receipt(&self) -> String {
@@ -3985,6 +3990,315 @@ die "run the real send helper: $!";
             "the composer still holds the exact continuation",
             |screen| screen.contains(&rendered),
         );
+    }
+
+    // ── #358 G1/G4: the session departs and another takes its name ──────────
+    //
+    // A stands at the name when the watchdog starts. B is a copy made at the
+    // cut: same meta, launch, session id, owed row, journal and state, so
+    // every compare-and-swap in B would succeed. Only the directory differs.
+    // The cut runs at the real `send` helper, or between two stepped cycles.
+
+    /// The directory time B's directories carry from the cut on.
+    const CUT_STAMP: u64 = 1_000_000_000;
+
+    /// What the daemon's stderr may say of a changed destination or an
+    /// unbooked effect.
+    const SURFACED: [&str; 8] = [
+        "original session",
+        "session changed",
+        "no longer",
+        "replaced",
+        "not recorded",
+        "could not record",
+        "not booked",
+        "not persist",
+    ];
+
+    const CUT_SHIM: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+use File::Find;
+my ($ae, $arm) = ('__AE__', '__ARM__');
+my ($dir) = $0 =~ m{\A(.*)/send\z} or die "helper path: $0";
+my ($root) = $arm =~ m{\A(.*)/[^/]*\z} or die "arm path: $arm";
+my $cut = '';
+if (open my $in, '<', $arm) {
+    $cut = <$in> // '';
+    close $in;
+    unlink $arm or die "disarm: $!";
+}
+sub replace {
+    if ($cut eq 'remint') {
+        open my $in, '<', "$dir/meta" or die "meta: $!";
+        my @rows = <$in>;
+        close $in;
+        s/^session_id=.*/session_id=33333333-3333-4333-8333-333333333333/ for @rows;
+        open my $out, '>', "$dir/meta" or die "meta: $!";
+        print $out @rows;
+        close $out or die "meta: $!";
+    } else {
+        rename $dir, "$root/displaced" or die "displace: $!";
+        system('cp', '-pR', "$root/displaced", $dir) == 0 or die "replacement";
+    }
+    # A daemon that stops removes its own pidfile; that is no write of A.
+    unlink "$dir/.watchdog.pid";
+    system('cp', '-pR', $dir, "$root/cut") == 0 or die "cut";
+    find({ no_chdir => 1, wanted => sub { utime __STAMP__, __STAMP__, $_ if -d $_ } }, $dir);
+}
+if ($cut eq 'between' || $cut eq 'remint') { replace(); exit 0 }
+replace() if $cut eq 'before';
+if ($cut eq 'after' || $cut eq 'alias') {
+    system { $ae } $0, @ARGV;
+    my $status = $? >> 8;
+    if ($cut eq 'after') { replace() }
+    else {
+        rename $dir, "$dir-moved" or die "move: $!";
+        symlink "$dir-moved", $dir or die "alias: $!";
+    }
+    exit $status;
+}
+exec { $ae } $0, @ARGV;
+die "run the real send helper: $!";
+"#;
+
+    /// A fixture whose helper can cut the session away. `joined` owes a reseat
+    /// continuation that carries the overview and a desk line.
+    fn replaceable(tag: &str, joined: bool) -> Fixture {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let fixture = Fixture::new(tag);
+        let rig = &fixture.rig;
+        if joined {
+            owe_reseat_continuation(&fixture);
+            fixture.board(-700);
+            fixture.owner_ask(-90, REF);
+            fixture.event(
+                -30,
+                "state",
+                r#","ref":"blocked","summary":"blocked after the board update""#,
+            );
+        }
+        let meta = rig.tool.dir.join("meta");
+        let rows = fs::read_to_string(&meta).expect("fixture meta");
+        if !rows.lines().any(|row| row.starts_with("session_id=")) {
+            let id = "22222222-2222-4222-8222-222222222222";
+            fs::write(&meta, format!("{rows}session_id={id}\n")).expect("a recorded id");
+        }
+        let helper = rig.tool.dir.join("send");
+        fs::remove_file(&helper).expect("unlink the helper symlink first");
+        let arm = rig.root.join("arm");
+        let script = CUT_SHIM
+            .replace("__AE__", env!("CARGO_BIN_EXE_ae"))
+            .replace("__ARM__", arm.to_str().expect("private path"))
+            .replace("__STAMP__", &CUT_STAMP.to_string());
+        fs::write(&helper, script).expect("the cut at the helper boundary");
+        fs::set_permissions(helper, fs::Permissions::from_mode(0o755)).expect("executable shim");
+        fixture
+    }
+
+    fn arm_cut(fixture: &Fixture, cut: &str) {
+        fs::write(fixture.rig.root.join("arm"), cut).expect("arm one cut");
+    }
+
+    /// Return when the cycle on `channel` says done, or the watchdog has exited:
+    /// a daemon that stops on a replaced session is as good as one that stays.
+    /// `step` asks for one more cycle first. `true` while the daemon lives.
+    fn cycle_ends(rig: &Rig, watchdog: &mut OwnedChild, channel: &str, step: bool) -> bool {
+        let done = format!("{channel}-done");
+        let mut waiter =
+            super::super::cli::tmux_waiter(&rig.socket, &done).expect("a done wait client");
+        if step {
+            rig.tmux(&["wait-for", "-S", channel]);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
+        loop {
+            if waiter.try_wait().expect("the wait client").is_some() {
+                return true;
+            }
+            if watchdog.try_wait().expect("the watchdog").is_some() {
+                rig.tmux(&["wait-for", "-S", &done]);
+                while waiter.try_wait().expect("the released client").is_none()
+                    && std::time::Instant::now() < deadline
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                return false;
+            }
+            assert!(std::time::Instant::now() < deadline, "no done and no exit");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    /// Every entry under `root`, with its bytes or its link target.
+    fn tree(root: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut found = std::collections::BTreeMap::new();
+        let mut open = vec![root.to_path_buf()];
+        while let Some(dir) = open.pop() {
+            for entry in fs::read_dir(&dir).expect("a session directory") {
+                let path = entry.expect("a directory entry").path();
+                let node = fs::symlink_metadata(&path).expect("an entry's type");
+                let bytes = if node.is_dir() {
+                    open.push(path.clone());
+                    Vec::new()
+                } else if node.is_symlink() {
+                    let link = fs::read_link(&path).expect("a link");
+                    link.into_os_string().into_encoded_bytes()
+                } else {
+                    fs::read(&path).expect("a session file")
+                };
+                let name = path.strip_prefix(root).expect("under the root");
+                found.insert(name.to_path_buf(), bytes);
+            }
+        }
+        found
+    }
+
+    /// B holds the bytes of the cut, and nothing was created, renamed or
+    /// removed in its directories since, so no temp or lock file either.
+    fn assert_untouched(fixture: &Fixture, when: &str) {
+        let replacement = &fixture.rig.tool.dir;
+        let now = tree(replacement);
+        let cut = tree(&fixture.rig.root.join("cut"));
+        let mut changed: std::collections::BTreeSet<String> = now
+            .keys()
+            .chain(cut.keys())
+            .filter(|name| now.get(*name) != cut.get(*name))
+            .map(|name| name.display().to_string())
+            .collect();
+        let stamped = std::time::UNIX_EPOCH + std::time::Duration::from_secs(CUT_STAMP);
+        let top = std::path::PathBuf::new();
+        for name in std::iter::once(&top).chain(now.keys()) {
+            let node = fs::symlink_metadata(replacement.join(name)).expect("an entry");
+            if node.is_dir() && node.modified().expect("a directory time") != stamped {
+                changed.insert(format!("{}/ (written in)", name.display()));
+            }
+        }
+        assert!(
+            changed.is_empty(),
+            "{when}: A reached the replacement: {changed:?}"
+        );
+    }
+
+    fn diagnostics(rig: &Rig, channel: &str) -> String {
+        fs::read_to_string(rig.root.join(format!("{channel}.err"))).expect("daemon diagnostics")
+    }
+
+    /// The child delivers in A; A is replaced before the daemon books anything.
+    fn replaced_after_delivery(tag: &str, joined: bool, action: &str) {
+        let fixture = replaceable(tag, joined);
+        let rig = &fixture.rig;
+        arm_cut(&fixture, "after");
+        let channel = format!("{tag}-w");
+        let mut watchdog = fixture.spawn_watcher(&channel, &[]);
+        let alive = cycle_ends(rig, &mut watchdog, &channel, false);
+        let shown = fixture.receipt();
+        let trailer = "overview; declare done.";
+        assert_eq!(shown.matches(trailer).count(), 1, "one turn: {shown:?}");
+        let landed = fs::read_to_string(rig.root.join("displaced/events.jsonl"))
+            .expect("A was displaced after its delivery");
+        let expected = format!("\"action\":\"{action}\"");
+        assert!(landed.contains(&expected), "the row landed in A: {landed}");
+        assert_untouched(&fixture, "the interrupted cycle");
+        let said = diagnostics(rig, &channel).to_lowercase();
+        assert!(
+            SURFACED.iter().any(|evidence| said.contains(evidence)),
+            "the unbooked delivery is not surfaced: {said:?}"
+        );
+        if alive {
+            cycle_ends(rig, &mut watchdog, &channel, true);
+        }
+        assert_untouched(&fixture, "the next cycle");
+        assert_eq!(fixture.receipt(), shown, "no second turn");
+    }
+
+    #[test]
+    fn bindwatch_a_solo_overview_books_nothing_in_a_replacement() {
+        replaced_after_delivery("bw-solo", false, "sweep-nudge");
+    }
+
+    #[test]
+    fn bindwatch_a_joined_continuation_confirms_nothing_in_a_replacement() {
+        replaced_after_delivery("bw-join", true, "auto-reseat-notice");
+    }
+
+    #[test]
+    fn bindwatch_a_refused_child_leaves_no_notice_in_a_replacement() {
+        let fixture = replaceable("bw-refused", true);
+        let rig = &fixture.rig;
+        arm_cut(&fixture, "before");
+        let channel = "bwr-w";
+        let mut watchdog = fixture.spawn_watcher(channel, &[]);
+        let alive = cycle_ends(rig, &mut watchdog, channel, false);
+        assert!(rig.root.join("cut").is_dir(), "A was replaced in the child");
+        let said = diagnostics(rig, channel);
+        assert!(said.contains("nothing was typed"), "{said:?}");
+        let shown = fixture.receipt();
+        assert!(!shown.contains("Restore your state first"), "{shown:?}");
+        assert_untouched(&fixture, "the refused cycle");
+        if alive {
+            cycle_ends(rig, &mut watchdog, channel, true);
+        }
+        assert_untouched(&fixture, "the next cycle");
+        assert_eq!(fixture.receipt(), shown, "no later turn");
+    }
+
+    #[test]
+    fn bindwatch_a_later_cycle_writes_nothing_in_a_replacement() {
+        for (tag, cut) in [("bw-moved", "between"), ("bw-reminted", "remint")] {
+            let fixture = replaceable(tag, false);
+            let rig = &fixture.rig;
+            let channel = format!("{tag}-w");
+            let (mut watchdog, _steps) = fixture.start(&channel);
+            let before = fixture.receipt();
+            // Owed between two cycles: the next one claims it before any child.
+            owe_reseat_continuation(&fixture);
+            arm_cut(&fixture, cut);
+            let helper = rig.tool.dir.join("send");
+            rig.tmux(&["run-shell", &format!("'{}'", helper.display())]);
+            assert!(rig.root.join("cut").is_dir(), "{cut}: the cut happened");
+            cycle_ends(rig, &mut watchdog, &channel, true);
+            assert_untouched(&fixture, cut);
+            assert_eq!(fixture.receipt(), before, "{cut}: no turn");
+        }
+    }
+
+    /// A live move that leaves the old name pointing at the same directory is
+    /// no replacement, and a lifecycle holder is no reason to drop a booking.
+    #[test]
+    fn bindwatch_a_live_alias_still_books_in_the_moved_session() {
+        let fixture = replaceable("bw-alias", true);
+        let rig = &fixture.rig;
+        let sessions = rig.tool.dir.parent().expect("the sessions root");
+        let lifecycle = fs::File::options()
+            .append(true)
+            .create(true)
+            .open(sessions.join(format!(".lifecycle.{}.lock", rig.home)))
+            .expect("the lifecycle lock file");
+        lifecycle.lock().expect("hold the lifecycle lock");
+        arm_cut(&fixture, "alias");
+        let (_watchdog, mut steps) = fixture.start("bwa-w");
+        let shown = fixture.receipt();
+        assert_eq!(
+            shown.matches("Restore your state first").count(),
+            1,
+            "{shown:?}"
+        );
+        assert!(
+            fs::symlink_metadata(&rig.tool.dir).is_ok_and(|node| node.file_type().is_symlink()),
+            "the old name is an alias"
+        );
+        let meta = fs::read_to_string(rig.tool.dir.join("meta")).expect("the moved meta");
+        assert!(!meta.contains("reseat_continuation.main="), "{meta}");
+        assert!(
+            fixture
+                .checkpoint()
+                .get("overview_last_delivered_at")
+                .is_some(),
+            "the overview is booked in the moved session"
+        );
+        steps.step();
+        assert_eq!(fixture.receipt(), shown, "no second turn");
     }
 
     include!("ownerreach_words.rs");
