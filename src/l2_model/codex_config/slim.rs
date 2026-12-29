@@ -136,7 +136,7 @@ pub(crate) fn read(bytes: &[u8], managed: bool, bare: bool) -> Result<Layer, &'s
                 }
                 match (path, value) {
                     ([key], Value::Str(name)) if key == "profile" => {
-                        layer.profile = Some(name.clone())
+                        layer.profile = Some(name.clone());
                     }
                     ([key, id, fields @ ..], _) if key == "mcp_servers" => {
                         let kind = layer.servers.entry(id.clone()).or_default();

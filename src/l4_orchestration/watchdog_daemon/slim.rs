@@ -280,6 +280,7 @@ fn only_a_row_about_this_notice_reserves_the_conversation() {
             name: "scout".into(),
             id: "c1".into(),
             path: std::path::PathBuf::new(),
+            strategy: SlimSpec::Claude,
             attempts: 0,
         };
         let mut sent = 0;
