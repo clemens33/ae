@@ -1,6 +1,9 @@
 //! #225 acceptance, authored from the brief and issue before implementation.
 //! The lead ruled an eight-cadence cap, nine-cadence ceiling, and three-cadence
-//! motion bound. Expected values below are requirements, not product outputs.
+//! motion bound. A later ruling: the question that follows a target hold is read
+//! on the nine-cadence ceiling until it lapses or its delivery fails, so a wait
+//! reads `blocked` only when its question got no answer.
+//! Expected values below are requirements, not product outputs.
 //! Pure production seams exercise journal provenance, direct target lookup,
 //! accounting, and durable witnesses. Daemon observation/writer wiring needs
 //! an independent read or live private daemon verification in addition.
@@ -142,6 +145,7 @@ fn activity(motion: Option<TargetMotion>, held: Option<HoldWitness>) -> Activity
             proof: Some(at(PROOF)),
             unchanged: true,
             settle: Some(at(PROOF)),
+            ..ProofQuiet::default()
         }),
         wait_target: motion.map(target),
         wait_witness: held,
@@ -731,7 +735,7 @@ fn an_unchanged_hold_can_upgrade_once_to_target_and_never_records_a_downgrade() 
 }
 
 #[test]
-fn a_challenge_state_retire_or_cap_closes_the_open_hold_episode() {
+fn a_challenge_state_or_retire_closes_the_open_hold_episode() {
     for ending in [
         declaration(
             PROOF + 901,
@@ -754,9 +758,12 @@ fn a_challenge_state_retire_or_cap_closes_the_open_hold_episode() {
         events.push(ending);
         assert_eq!(reading(&events).held, None, "ending {:?}", events.last());
     }
-    for summary in [
-        "waiting-agent confirmation 1/2",
-        "[unconfirmed] waiting-agent confirmation 1/2; refused pre-paste: dead pane",
+    for (summary, reason) in [
+        ("waiting-agent confirmation 1/2", None),
+        (
+            "[unconfirmed] waiting-agent confirmation 1/2; refused pre-paste: dead pane",
+            Some(Reason::Blocked),
+        ),
     ] {
         let mut events = journal(Some("worker"), "working");
         events.push(working_superseded());
@@ -771,28 +778,113 @@ fn a_challenge_state_retire_or_cap_closes_the_open_hold_episode() {
         );
         assert_eq!(
             list_reason(&events, 1_200),
+            reason,
+            "only a delivered question has its period to be answered: {summary}"
+        );
+        assert_eq!(
+            list_reason(&events, 1_201),
             Some(Reason::Blocked),
-            "challenge closes promotion: {summary}"
+            "one period after the question: {summary}"
         );
     }
+}
+
+#[test]
+fn a_question_after_a_target_hold_has_one_period_before_the_list_reads_blocked() {
     let mut events = journal(Some("worker"), "working");
+    events.push(working_superseded());
     events.push(held_event(PROOF + 900, "L1"));
-    let expired = watchdog::wait_reading(
-        &events,
-        SESSION,
-        "main",
-        "waiter",
-        Some("L1"),
-        at(PROOF + 2_400),
-        CADENCE,
-        2,
-        WaitState::WaitingAgent,
-    );
+    // The worker ends its work, so the hold ends: the question is due, and
+    // the watchdog's next cycle sends it.
+    events.push(declaration(
+        PROOF + 1_230,
+        "worker",
+        "spawned.1",
+        "done",
+        None,
+    ));
+    assert_eq!(list_reason(&events, 1_259), None, "not asked yet");
+    events.push(event(
+        PROOF + 1_260,
+        "watchdog",
+        "monitor",
+        "wait-challenge",
+        r#", "target":"waiter","target_slot":"main","target_session":"holdspec","ref":"L1","summary":"waiting-agent confirmation 1/2""#,
+    ));
+    assert_eq!(list_reason(&events, 1_260), None, "just asked");
+    assert_eq!(list_reason(&events, 1_559), None, "the period still runs");
     assert_eq!(
-        watchdog::promoted_rung(expired.progress, expired.rung, expired.held, true, CADENCE),
-        expired.rung,
-        "the cap expires promotion even without a closing challenge"
+        list_reason(&events, 1_560),
+        Some(Reason::Blocked),
+        "no answer after one period"
     );
+    events.push(declaration(
+        PROOF + 1_570,
+        "waiter",
+        "main",
+        "waiting-agent",
+        Some("worker"),
+    ));
+    assert_eq!(
+        list_reason(&events, 1_571),
+        None,
+        "the answer begins a new wait"
+    );
+}
+
+#[test]
+fn the_top_step_covers_a_target_hold_and_its_first_question_only() {
+    let asked = WaitProgress::Challenged {
+        confirmations: 0,
+        required: 2,
+    };
+    let unanswered = WaitProgress::Lapsed {
+        confirmations: 0,
+        required: 2,
+    };
+    let failed = |age| WaitProgress::ChallengeDue {
+        confirmations: 0,
+        required: 2,
+        wait_age_secs: age,
+        attempts: 1,
+    };
+    let open = witness(HoldReason::Target);
+    let closed = |reason| {
+        Some(HoldWitness {
+            reason,
+            open: false,
+        })
+    };
+    let target = closed(HoldReason::Target);
+    for rung in 0..=3 {
+        let read = |progress, witness, standing| {
+            watchdog::promoted_rung(progress, rung, witness, standing, CADENCE)
+        };
+        for standing in [false, true] {
+            // Held, or released with a question that waits for its first
+            // delivery, the cap's release included.
+            for age in [1_200, 2_400] {
+                assert_eq!(read(due(age), open, standing), 3, "{standing}, {age}");
+            }
+            assert_eq!(read(asked, target, standing), 3, "waits for its answer");
+            assert_eq!(read(unanswered, target, standing), rung, "no answer");
+            assert_eq!(read(failed(1_200), target, standing), rung, "not delivered");
+            for other in [
+                None,
+                witness(HoldReason::Unchanged),
+                closed(HoldReason::Unchanged),
+            ] {
+                for progress in [due(1_200), due(2_400), asked, unanswered] {
+                    assert_eq!(read(progress, other, standing), rung, "{other:?}");
+                }
+            }
+        }
+        // A new hold that stands after an earlier question failed keeps the
+        // top step until its cap; its release has no first delivery left.
+        assert_eq!(read(failed(1_200), open, true), 3);
+        assert_eq!(read(failed(1_200), open, false), rung);
+        assert_eq!(read(failed(2_400), open, true), rung);
+    }
 }
 
 #[test]
@@ -906,11 +998,12 @@ fn list_requires_the_daemon_witness_and_agrees_with_account_on_a_fresh_target_ho
         ae::watchdog_daemon::Verdict::Quiet(QuietKind::WaitingAgent)
     );
     assert!(!challenged(&result.effects));
-    assert_eq!(list_reason(&events, 2_399), None);
+    // The hold ends at its cap, and its question has one period to be answered.
+    assert_eq!(list_reason(&events, 2_699), None);
     assert_eq!(
-        list_reason(&events, 2_400),
+        list_reason(&events, 2_700),
         Some(Reason::Blocked),
-        "an expired witness cannot extend list suppression"
+        "the top step's ceiling stays the outer limit"
     );
     for state in ["done", "blocked", "waiting-agent", "waiting-user"] {
         let mut changed = events.clone();
@@ -921,45 +1014,13 @@ fn list_requires_the_daemon_witness_and_agrees_with_account_on_a_fresh_target_ho
             state,
             Some("waiter"),
         ));
-        assert_eq!(
-            list_reason(&changed, 1_200),
-            Some(Reason::Blocked),
-            "target {state} drops promotion"
-        );
-    }
-    for rung in 0..=3 {
-        assert_eq!(
-            watchdog::promoted_rung(due(1_200), rung, None, true, CADENCE),
-            rung
-        );
-        assert_eq!(
-            watchdog::promoted_rung(
-                due(1_200),
-                rung,
-                witness(HoldReason::Unchanged),
-                true,
-                CADENCE
-            ),
-            rung
-        );
-        assert_eq!(
-            watchdog::promoted_rung(due(1_200), rung, witness(HoldReason::Target), true, CADENCE),
-            3
-        );
-        assert_eq!(
-            watchdog::promoted_rung(
-                due(1_200),
-                rung,
-                witness(HoldReason::Target),
-                false,
-                CADENCE
-            ),
-            rung
-        );
-        assert_eq!(
-            watchdog::promoted_rung(due(2_400), rung, witness(HoldReason::Target), true, CADENCE),
-            rung
-        );
+        for (age, reason) in [(2_699, None), (2_700, Some(Reason::Blocked))] {
+            assert_eq!(
+                list_reason(&changed, age),
+                reason,
+                "target {state} ends the hold, its question waits at {age}"
+            );
+        }
     }
 }
 

@@ -62,6 +62,7 @@ fn proof(at: i64) -> ProofQuiet {
         proof: Some(Timestamp::from_epoch(at)),
         unchanged: true,
         settle: Some(Timestamp::from_epoch(at)),
+        ..ProofQuiet::default()
     }
 }
 

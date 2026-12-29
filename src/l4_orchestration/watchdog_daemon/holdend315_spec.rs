@@ -1,16 +1,28 @@
-//! Independent acceptance for #315: information preserves an established proof hold.
+//! Independent acceptance for #315: information preserves an established proof
+//! hold. And for the answered request as the proof of a `done`: a seat that
+//! answered every request it got, on a pane that has not moved since, confirms
+//! without a question.
 
 use super::{
-    Accounting, Activity, Effect, HarnessObservation, Knobs, Observation, PaneState, ProofFrame,
-    account_with_activity,
+    Accounting, Activity, Effect, FrameVerdict, HarnessObservation, Knobs, Observation, PaneState,
+    ProofFrame, account_with_activity, done_held_due,
 };
 use crate::events::Event;
 use crate::harness_state::HarnessState;
 use crate::procs::Descendancy;
 use crate::time::Timestamp;
 use crate::watchdog::{
-    DoneProgress, QuietKind, WaitProgress, WaitState, done_progress_proof, wait_progress_proof,
+    DoneProgress, QuietKind, WaitProgress, WaitState, done_progress, done_progress_proof,
+    wait_progress_proof,
 };
+
+/// A seat's name and slot in session `demo`.
+type Named = (&'static str, &'static str);
+
+/// The seat under test: a worker. The #315 rows name no slot at all.
+const SEAT: Named = ("seat", "spawned.3");
+const LEAD: Named = ("lead", "main");
+const OTHER: Named = ("other", "spawned.4");
 
 #[derive(Clone, Copy, Debug)]
 enum State {
@@ -150,8 +162,8 @@ fn cycle(
             let (progress, proof) = done_progress_proof(
                 events,
                 "demo",
-                "main",
-                "seat",
+                SEAT.1,
+                SEAT.0,
                 Some("launch-315"),
                 now,
                 300,
@@ -164,8 +176,8 @@ fn cycle(
             let (progress, proof) = wait_progress_proof(
                 events,
                 "demo",
-                "main",
-                "seat",
+                SEAT.1,
+                SEAT.0,
                 Some("launch-315"),
                 now,
                 300,
@@ -472,4 +484,410 @@ fn actionable_news_during_resettling_still_ends_the_blocked_hold() {
         );
         assert_challenge(&due, state, true);
     }
+}
+
+/// One journal row with exactly the members its product writer gives it.
+fn wire(at: i64, members: &str) -> Event {
+    Event::parse_line(&format!(
+        r#"{{"ts":"{}",{members}}}"#,
+        Timestamp::from_epoch(at)
+    ))
+    .expect("a journal row in the product's shape")
+}
+
+/// A tracked record: a request, its reply, its withdrawal or its acceptance.
+fn tracked(at: i64, action: &str, id: &str, from: Named, to: Named) -> Event {
+    wire(
+        at,
+        &format!(
+            r#""actor":"{}","action":"{action}","target":"{}","ref":"{id}","actor_slot":"{}","actor_session":"demo","target_slot":"{}","target_session":"demo","summary":"words""#,
+            from.0, to.0, from.1, to.1
+        ),
+    )
+}
+
+fn request(at: i64, action: &str, id: &str) -> Event {
+    tracked(at, action, id, LEAD, SEAT)
+}
+
+fn reply(at: i64, id: &str) -> Event {
+    tracked(at, "reply", id, SEAT, LEAD)
+}
+
+/// The watchdog's own row for a done confirmation it did not ask for.
+fn held(at: i64, launch: &str, confirmation: u8) -> Event {
+    wire(
+        at,
+        &format!(
+            r#""actor":"watchdog","action":"done-held","target":"seat","ref":"{launch}","actor_session":"demo","summary":"confirmation {confirmation}/2""#
+        ),
+    )
+}
+
+/// The human's console asks and the seat replies. The console is an asker
+/// without a slot, so neither row routes back to a seat.
+fn console_ask() -> Vec<Event> {
+    let console = crate::tracked::CONSOLE_SINK;
+    vec![
+        wire(
+            100,
+            &format!(
+                r#""actor":"{console}","action":"ask","target":"seat","ref":"a","actor_session":"demo","target_slot":"spawned.3","target_session":"demo","summary":"words""#
+            ),
+        ),
+        wire(
+            900,
+            &format!(
+                r#""actor":"seat","action":"reply","target":"{console}","ref":"a","actor_slot":"spawned.3","actor_session":"demo","target_session":"demo","summary":"words""#
+            ),
+        ),
+    ]
+}
+
+/// The common worker: one assignment, its report, then `done`.
+fn answered() -> Vec<Event> {
+    vec![
+        request(100, "assign", "a"),
+        reply(900, "a"),
+        declaration(1000, State::Done),
+    ]
+}
+
+/// Whether the FIRST done question, due at 2800, is held on an unmoved pane.
+fn first_question_held(events: &[Event], required: u8) -> bool {
+    let (progress, proof) = done_progress_proof(
+        events,
+        "demo",
+        SEAT.1,
+        SEAT.0,
+        Some("launch-315"),
+        Timestamp::from_epoch(2800),
+        300,
+        required,
+    );
+    assert!(
+        matches!(
+            progress,
+            DoneProgress::ChallengeDue {
+                confirmations: 0,
+                ..
+            }
+        ),
+        "the first question is due: {progress:?}"
+    );
+    done_held_due(progress, proof, FrameVerdict::Unmoved)
+}
+
+#[test]
+fn an_answered_request_holds_the_first_done_question() {
+    let done = declaration(1000, State::Done);
+    let journals = [
+        (
+            "an assignment",
+            vec![request(100, "assign", "a"), reply(900, "a"), done.clone()],
+        ),
+        (
+            "an ask",
+            vec![request(100, "ask", "a"), reply(900, "a"), done.clone()],
+        ),
+        (
+            "a review",
+            vec![request(100, "review", "a"), reply(900, "a"), done.clone()],
+        ),
+        (
+            "the reply follows the done",
+            vec![request(100, "assign", "a"), done.clone(), reply(1010, "a")],
+        ),
+        (
+            "one replied, one withdrawn by its asker",
+            vec![
+                request(100, "assign", "a"),
+                request(200, "ask", "b"),
+                tracked(300, "cancel", "b", LEAD, SEAT),
+                reply(900, "a"),
+                done.clone(),
+            ],
+        ),
+        ("an ask from the human's console", {
+            let mut events = console_ask();
+            events.push(done.clone());
+            events
+        }),
+        (
+            "a later done without a new request",
+            vec![
+                request(100, "assign", "a"),
+                reply(200, "a"),
+                declaration(210, State::Done),
+                row(300, "seat", "state", Some("working"), None),
+                done.clone(),
+            ],
+        ),
+        (
+            "a request after an earlier done, answered too",
+            vec![
+                request(100, "assign", "a"),
+                reply(200, "a"),
+                declaration(210, State::Done),
+                request(300, "ask", "b"),
+                reply(900, "b"),
+                done,
+            ],
+        ),
+    ];
+    for (case, events) in journals {
+        for required in [1, 2] {
+            assert!(
+                first_question_held(&events, required),
+                "{case}, {required} required"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_missing_open_or_unreadable_request_still_asks_the_done_question() {
+    let done = declaration(1000, State::Done);
+    let journals = [
+        ("no request", vec![done.clone()]),
+        (
+            "only information",
+            vec![information(800, 0), information(900, 3), done.clone()],
+        ),
+        (
+            "one of two is open",
+            vec![
+                request(100, "assign", "a"),
+                request(200, "ask", "b"),
+                reply(900, "a"),
+                done.clone(),
+            ],
+        ),
+        (
+            "the request after an earlier done is open",
+            vec![
+                request(100, "assign", "a"),
+                reply(200, "a"),
+                declaration(210, State::Done),
+                request(300, "ask", "b"),
+                done.clone(),
+            ],
+        ),
+        (
+            "another seat's reply",
+            vec![
+                request(100, "ask", "a"),
+                tracked(900, "reply", "a", OTHER, LEAD),
+                done.clone(),
+            ],
+        ),
+        (
+            "a reply to another request",
+            vec![request(100, "ask", "a"), reply(900, "b"), done.clone()],
+        ),
+        (
+            "an acceptance still owes the reply",
+            vec![
+                request(100, "ask", "a"),
+                tracked(900, "accept", "a", SEAT, LEAD),
+                done.clone(),
+            ],
+        ),
+        (
+            "another seat's answered request",
+            vec![
+                tracked(100, "ask", "a", LEAD, OTHER),
+                tracked(900, "reply", "a", OTHER, LEAD),
+                done.clone(),
+            ],
+        ),
+        (
+            "the seat's own answered question",
+            vec![
+                tracked(100, "ask", "a", SEAT, LEAD),
+                tracked(900, "reply", "a", LEAD, SEAT),
+                done.clone(),
+            ],
+        ),
+        (
+            "a request without an id, which no reply can answer",
+            vec![
+                request(100, "assign", "a"),
+                reply(200, "a"),
+                wire(
+                    300,
+                    r#""actor":"lead","action":"ask","target":"seat","actor_slot":"main","actor_session":"demo","target_slot":"spawned.3","target_session":"demo","summary":"words""#,
+                ),
+                done,
+            ],
+        ),
+    ];
+    for (case, events) in journals {
+        assert!(!first_question_held(&events, 2), "{case}");
+    }
+}
+
+#[test]
+fn a_reused_worker_slot_counts_only_the_requests_of_its_present_seat() {
+    let older: Named = ("older", SEAT.1);
+    // The product's retire row names the slot it freed and no session.
+    let retired = wire(
+        300,
+        r#""actor":"lead","action":"retire","target":"older","ref":"6f0d3a52-9a53-4c53-8d0f-2f4f3f0f7c11","target_slot":"spawned.3","summary":"words""#,
+    );
+    let never_replied = [
+        tracked(100, "assign", "old", LEAD, older),
+        retired.clone(),
+        request(400, "assign", "new"),
+        reply(900, "new"),
+        declaration(1000, State::Done),
+    ];
+    assert!(
+        first_question_held(&never_replied, 2),
+        "the open assignment of a retired seat is not this seat's"
+    );
+    let replied = [
+        tracked(100, "assign", "old", LEAD, older),
+        tracked(200, "reply", "old", older, LEAD),
+        retired,
+        request(400, "assign", "new"),
+        declaration(1000, State::Done),
+    ];
+    assert!(
+        !first_question_held(&replied, 2),
+        "the reply of a retired seat does not answer for this seat"
+    );
+}
+
+#[test]
+fn both_confirmations_of_an_answered_done_are_held_at_their_time() {
+    let state = State::Done;
+    let mut events = answered();
+    let mut prior = established(&events, state, 1000);
+    let hold = |confirmations| {
+        vec![Effect::DoneHeld {
+            confirmations,
+            required: 2,
+        }]
+    };
+    for (now, owed) in [
+        (2799, vec![]),
+        (2800, hold(0)),
+        (3100, hold(1)),
+        (3400, vec![]),
+    ] {
+        let booked = cycle(&prior, &events, state, observation(now, state), None);
+        let about_done: Vec<Effect> = booked
+            .effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::DoneChallenge { .. } | Effect::DoneHeld { .. }
+                )
+            })
+            .cloned()
+            .collect();
+        assert_eq!(about_done, owed, "at {now}");
+        // The writer's half: a held confirmation becomes its journal row.
+        for effect in owed {
+            if let Effect::DoneHeld { confirmations, .. } = effect {
+                events.push(held(now, "launch-315", confirmations + 1));
+            }
+        }
+        prior = booked.next;
+    }
+}
+
+#[test]
+fn an_answered_request_never_replaces_the_look_at_the_pane() {
+    let state = State::Done;
+    let events = answered();
+    let prior = established(&events, state, 1000);
+    let mut changed = observation(1120, state);
+    changed.hash = 8;
+    let mut busy = observation(1120, state);
+    busy.harness.frame = HarnessState::Busy;
+    for (case, seen) in [("changed", changed), ("busy", busy)] {
+        let moved = cycle(&prior, &events, state, seen, None);
+        let due = cycle(&moved.next, &events, state, observation(2800, state), None);
+        assert_challenge(&due, state, true);
+        assert!(
+            due.next.proof_frame.is_some_and(|frame| frame.moved),
+            "{case}"
+        );
+    }
+    let mut unread = observation(2800, state);
+    unread.capture_ok = false;
+    assert_challenge(&cycle(&prior, &events, state, unread, None), state, true);
+    // A restarted watchdog does not know what the pane did since the done.
+    let restarted = PaneState {
+        identity: Some(1),
+        ..PaneState::default()
+    };
+    let due = cycle(&restarted, &events, state, observation(2800, state), None);
+    assert_challenge(&due, state, true);
+}
+
+/// The done confirmations the journal alone proves at 3100, of two.
+fn credited(mut events: Vec<Event>, more: Vec<Event>) -> u8 {
+    events.extend(more);
+    let progress = done_progress(
+        &events,
+        "demo",
+        SEAT.1,
+        SEAT.0,
+        Some("launch-315"),
+        Timestamp::from_epoch(3100),
+        300,
+        2,
+    );
+    match progress {
+        DoneProgress::None => 0,
+        DoneProgress::Confirmed => 2,
+        DoneProgress::Provisional { confirmations, .. }
+        | DoneProgress::ChallengeDue { confirmations, .. }
+        | DoneProgress::Challenged { confirmations, .. }
+        | DoneProgress::Lapsed { confirmations, .. } => confirmations,
+    }
+}
+
+#[test]
+fn held_rows_confirm_a_done_from_zero_only_for_an_answered_seat() {
+    let both = |launch: &str| vec![held(2800, launch, 1), held(3100, launch, 2)];
+    let ours = "launch-315";
+    assert_eq!(credited(answered(), both(ours)), 2);
+    assert_eq!(credited(answered(), vec![held(2800, ours, 1)]), 1);
+    assert_eq!(
+        credited(answered(), both("launch-other")),
+        0,
+        "the rows of another incarnation"
+    );
+    let done = || declaration(1000, State::Done);
+    assert_eq!(credited(vec![done()], both(ours)), 0, "no request");
+    assert_eq!(
+        credited(vec![request(100, "assign", "a"), done()], both(ours)),
+        0,
+        "an open request"
+    );
+    let mut question = row(2800, "watchdog", "done-challenge", Some(ours), Some(SEAT.0));
+    question.summary = Some("confirmation 1/2".to_owned());
+    assert_eq!(
+        credited(answered(), vec![question, held(2860, ours, 1)]),
+        0,
+        "only the seat answers a question it was asked"
+    );
+    assert_eq!(
+        credited(
+            answered(),
+            vec![
+                held(2800, ours, 1),
+                request(2900, "ask", "b"),
+                reply(2950, "b"),
+                declaration(2960, State::Done),
+            ],
+        ),
+        0,
+        "a new request ends the older done and its confirmations"
+    );
 }

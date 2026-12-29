@@ -132,7 +132,8 @@ fn informative_paint_moves_settle_but_not_the_proof_anchor() {
         ProofQuiet {
             proof: Some(Timestamp::from_epoch(1000)),
             unchanged: true,
-            settle: Some(Timestamp::from_epoch(1300))
+            settle: Some(Timestamp::from_epoch(1300)),
+            ..ProofQuiet::default()
         }
     );
 }

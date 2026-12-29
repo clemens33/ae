@@ -398,6 +398,7 @@ fn target_activity(moved: i64, witness: Option<crate::watchdog::HoldWitness>) ->
             proof: Some(Timestamp::from_epoch(PROOF)),
             unchanged: true,
             settle: Some(Timestamp::from_epoch(PROOF)),
+            ..crate::watchdog::ProofQuiet::default()
         }),
         wait_target: Some(super::WaitTarget {
             agent: "worker".to_owned(),
@@ -445,12 +446,12 @@ fn the_cycle_that_owes_the_target_record_already_reads_the_top_rung() {
 }
 
 #[test]
-fn a_released_hold_past_the_own_ceiling_reads_blocked_with_an_escalated_challenge() {
+fn a_released_hold_past_the_own_ceiling_asks_before_it_reads_blocked() {
     use crate::watchdog::{HoldReason, HoldWitness, QuietKind, WaitState};
     // The target went quiet (its newest motion is older than three
-    // cadences): the open hold ends, the own rung is back, and the wait is
-    // past its ceiling, so the challenge is escalated and the seat reads
-    // `blocked` in the same cycle.
+    // cadences): the open hold ends and the wait is past its own ceiling.
+    // This challenge is the first the seat hears of it, so the wait does not
+    // read `blocked` before the seat had its period to answer.
     let seen = due_wait(1_200);
     let witness = Some(HoldWitness {
         reason: HoldReason::Target,
@@ -469,9 +470,100 @@ fn a_released_hold_past_the_own_ceiling_reads_blocked_with_an_escalated_challeng
         required: 2,
         wait_age_secs: 1_200,
         state: WaitState::WaitingAgent,
-        escalated: true,
+        escalated: false,
     }));
-    assert_eq!(result.verdict, super::Verdict::Quiet(QuietKind::Blocked));
+    assert_eq!(
+        result.verdict,
+        super::Verdict::Quiet(QuietKind::WaitingAgent)
+    );
+}
+
+#[test]
+fn after_a_target_hold_only_a_missing_answer_or_a_failed_delivery_reads_blocked() {
+    use crate::watchdog::{HoldReason, HoldWitness, QuietKind, WaitProgress};
+    let closed = |reason| {
+        Some(HoldWitness {
+            reason,
+            open: false,
+        })
+    };
+    let asked = WaitProgress::Challenged {
+        confirmations: 0,
+        required: 2,
+    };
+    let unanswered = WaitProgress::Lapsed {
+        confirmations: 0,
+        required: 2,
+    };
+    let failed = WaitProgress::ChallengeDue {
+        confirmations: 0,
+        required: 2,
+        wait_age_secs: 1_260,
+        attempts: 1,
+    };
+    let (target, unchanged) = (closed(HoldReason::Target), closed(HoldReason::Unchanged));
+    for (case, age, progress, witness, reads) in [
+        (
+            "the question waits for its answer",
+            1_260,
+            asked,
+            target,
+            QuietKind::WaitingAgent,
+        ),
+        (
+            "one second before the top step's ceiling",
+            2_699,
+            asked,
+            target,
+            QuietKind::WaitingAgent,
+        ),
+        (
+            "the top step's ceiling",
+            2_700,
+            asked,
+            target,
+            QuietKind::Blocked,
+        ),
+        (
+            "no answer after one period",
+            1_560,
+            unanswered,
+            target,
+            QuietKind::Blocked,
+        ),
+        (
+            "a failed delivery",
+            1_260,
+            failed,
+            target,
+            QuietKind::Blocked,
+        ),
+        (
+            "a question after an ordinary hold",
+            1_260,
+            asked,
+            unchanged,
+            QuietKind::Blocked,
+        ),
+        (
+            "a question without a hold",
+            1_260,
+            asked,
+            None,
+            QuietKind::Blocked,
+        ),
+    ] {
+        let mut seen = due_wait(age);
+        seen.wait_progress = progress;
+        let result = super::account_with_activity(
+            &super::PaneState::default(),
+            &seen,
+            &cadence_knobs(),
+            None,
+            &target_activity(PROOF, witness),
+        );
+        assert_eq!(result.verdict, super::Verdict::Quiet(reads), "{case}");
+    }
 }
 
 #[test]
@@ -587,8 +679,15 @@ fn a_real_cycle_journals_a_blocked_unchanged_hold_under_its_own_state() {
         "main",
         r#""action":"state","ref":"blocked","summary":"needs a ruling""#,
     );
-    // The lead pane was already observed without a proof, so this proof's
-    // frame starts unmoved and its first settled capture is its baseline.
+    let mut carry = watched_before(&seats);
+    let err = seats.cycle(&mut carry);
+    assert_eq!(seats.held(), ["lead blocked held: unchanged"], "{err}");
+    assert_eq!(seats.challenged(), 0, "{err}");
+}
+
+/// A daemon that already observed the lead pane without a proof, so the next
+/// proof's frame starts unmoved and its first settled capture is its baseline.
+fn watched_before(seats: &Seats) -> Carry {
     let mut carry = Carry::new();
     carry.panes.push((
         seats.rig.pane.clone(),
@@ -598,9 +697,7 @@ fn a_real_cycle_journals_a_blocked_unchanged_hold_under_its_own_state() {
             ..super::PaneState::default()
         },
     ));
-    let err = seats.cycle(&mut carry);
-    assert_eq!(seats.held(), ["lead blocked held: unchanged"], "{err}");
-    assert_eq!(seats.challenged(), 0, "{err}");
+    carry
 }
 
 /// Capture the delivery boundary in the private fixture. The daemon still
@@ -660,7 +757,12 @@ fn ceiling_cycle(
             r#""action":"memo","ref":"progress","summary":"newer than the declaration""#,
         );
     }
+    let (state, err) = ceiling_read(&seats, cadence);
+    (seats, state, err)
+}
 
+/// One real cycle: the state it paints on the lead's pane, and its notes.
+fn ceiling_read(seats: &Seats, cadence: u64) -> (String, String) {
     let mut carry = Carry::new();
     carry.pending = super::PendingCycle::new(crate::transport::observe_session_identity(
         &seats.rig.server,
@@ -679,7 +781,7 @@ fn ceiling_cycle(
     let state = seats
         .rig
         .option("-p", &seats.rig.pane, crate::theme::PANE_STATE_OPTION);
-    (seats, state, err)
+    (state, err)
 }
 
 #[test]
@@ -735,4 +837,109 @@ fn a_real_cycle_at_zero_cadence_extends_attention_with_delivery_off() {
             "{tag}: zero cadence must disable both the challenge and the nudge"
         );
     }
+}
+
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reads only the receipt from this test's private send helper"
+)]
+fn a_real_cycle_asks_after_a_target_hold_and_does_not_read_blocked() {
+    let seats = Seats::new("ceiling-released");
+    capture_challenge(&seats);
+    let now = Timestamp::now().epoch();
+    seats.waiting(now);
+    // Newer than the worker's own declaration, so the ceiling is the own
+    // rung's twenty minutes, and too old to hold the wait any longer.
+    seats.record(
+        now - 1_190,
+        "worker",
+        "spawned.1",
+        r#""action":"memo","ref":"progress","summary":"newer than the declaration""#,
+    );
+    let hold = crate::watchdog::wait_held_summary(
+        crate::watchdog::WaitState::WaitingAgent,
+        crate::watchdog::HoldReason::Target,
+        Some("worker"),
+    );
+    seats.append(&format!(
+        r#"{{"ts":"{}","actor":"watchdog","action":"wait-held","target":"lead","ref":"L1","actor_session":"current","summary":"{hold}"}}"#,
+        Timestamp::from_epoch(now - 900)
+    ));
+    let (state, err) = ceiling_read(&seats, 300);
+    let challenge = std::fs::read_to_string(seats.meta.join("challenge"))
+        .expect("the due challenge reached the fixture helper");
+    assert!(
+        challenge.contains("waiting-agent on worker"),
+        "{challenge}, {err}"
+    );
+    assert!(!challenge.contains("Reads blocked"), "{challenge}");
+    assert!(state.ends_with("waiting on an agent"), "{state:?}, {err}");
+}
+
+/// One real cycle over a lead that answered its only ask and declared `done`
+/// six periods ago: its `done-held` rows, the turns sent to its pane, and the
+/// daemon's notes. `torn` ends the journal with a row nobody can read.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reads only the receipt from this test's private send helper"
+)]
+fn answered_done_cycle(tag: &str, torn: bool) -> (Vec<String>, String, String) {
+    let seats = Seats::new(tag);
+    capture_challenge(&seats);
+    let now = Timestamp::now().epoch();
+    seats.record(
+        now - 2_000,
+        "worker",
+        "spawned.1",
+        r#""action":"ask","target":"lead","ref":"ae-1","target_slot":"main","target_session":"current","summary":"status?""#,
+    );
+    seats.record(
+        now - 1_900,
+        "lead",
+        "main",
+        r#""action":"reply","target":"worker","ref":"ae-1","target_slot":"spawned.1","target_session":"current","summary":"all green""#,
+    );
+    seats.record(
+        now - 1_800,
+        "lead",
+        "main",
+        r#""action":"state","ref":"done","summary":"reported""#,
+    );
+    if torn {
+        crate::store::open(&seats.meta)
+            .append_event("{\"ts\":\"torn\n")
+            .expect("owned journal append");
+    }
+    let mut carry = watched_before(&seats);
+    let err = seats.cycle_for(&mut carry, SeatLaunch::from("L1"), Knobs::default());
+    let held = read_events(&seats.meta)
+        .into_iter()
+        .filter(|event| event.action == crate::watchdog::DONE_HELD_ACTION)
+        .map(|event| {
+            format!(
+                "{} {} {}",
+                event.target.unwrap_or_default(),
+                event.reference.unwrap_or_default(),
+                event.summary.unwrap_or_default()
+            )
+        })
+        .collect();
+    let sent = std::fs::read_to_string(seats.meta.join("delivery")).unwrap_or_default();
+    (held, sent, err)
+}
+
+#[test]
+fn a_real_cycle_holds_the_done_of_an_answered_seat_and_sends_nothing() {
+    let (held, sent, err) = answered_done_cycle("done-answered", false);
+    assert_eq!(held, ["lead L1 confirmation 1/2"], "{sent}, {err}");
+    assert_eq!(sent, "", "{err}");
+}
+
+#[test]
+fn a_real_cycle_asks_an_answered_done_when_a_journal_row_is_unreadable() {
+    // The row nobody can read may be a request.
+    let (held, sent, err) = answered_done_cycle("done-torn", true);
+    assert_eq!(held, Vec::<String>::new(), "{err}");
+    assert!(sent.contains("done-challenge"), "{sent:?}, {err}");
 }
