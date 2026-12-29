@@ -1237,7 +1237,15 @@ pub(crate) fn trigger(
     }
     drop(lifecycle);
     drop(seat_held);
-    start_leg(dir, seat, (&request.id, &bytes), now, err)
+    let Some(stamp) = crate::store::binding::forward(dir) else {
+        // Leave the original claim for its sweep. Even the seat lock below
+        // could now belong to a different session.
+        return decline(
+            err,
+            "the move stopped before spawn because the producer session could not be proved",
+        );
+    };
+    start_leg(dir, seat, (&request.id, &bytes), now, &stamp, err)
 }
 
 /// The same holds the trigger and the expiry sweep ask under both locks.
@@ -1290,24 +1298,17 @@ fn start_leg(
     seat: (&str, &str),
     (id, bytes): (&str, &[u8]),
     now: Timestamp,
+    stamp: &str,
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let exe = crate::shape::resolved_exe();
     let leg = crate::session_launch::capture::self_reseat_argv(dir, id);
-    let Some(stamp) = crate::store::binding::forward(dir) else {
-        // Leave the original claim for its sweep. Even the seat lock below
-        // could now belong to a different session.
-        return decline(
-            err,
-            "the move stopped before spawn because the producer session could not be proved",
-        );
-    };
     let started = exe.zip(leg).is_some_and(|(exe, leg)| {
         crate::transport::spawn_detached(
             &exe,
             &crate::transport::ReseatLeg {
                 argv: &leg,
-                stamp: &stamp,
+                stamp,
                 directory: None,
             },
         )
