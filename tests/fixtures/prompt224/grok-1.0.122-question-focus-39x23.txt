@@ -1,0 +1,22 @@
+
+  main /p/t/… 13 / 200k │ [Dashboard]
+ ┌                                   ┐
+ │                                   │
+ │   ❯ CASE-ask|            3:22 PM  │
+ │                                   │
+ └                                   ┘
+    ◆ Waiting for …   0.1s ⇣13 [stop]
+
+  ┃
+  ┃  Which colour should the probe…
+  ┃
+  ┃
+  ┃  1 (○) Red (Recommended)  Use
+  ┃                           red
+  ┃  2 (○) Blue               Use…
+  ┃  z (○) Type your answer here
+  ┃
+  ┃  ↑/↓ navigate    Enter:submit
+  ┃
+
+  Tab:question

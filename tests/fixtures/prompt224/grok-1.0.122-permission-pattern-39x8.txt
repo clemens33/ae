@@ -1,0 +1,8 @@
+  aiCASE-shell:python3 -c    3:22 PM
+    "print(1)"|
+
+    ◆ Running write one marker file
+
+
+   ◆ Write one ma…   11s ⇣13 [↓][stop]
+ Enter:save  │  Esc:cancel

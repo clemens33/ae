@@ -1,0 +1,22 @@
+
+  main /p/… 1.3k / 200k │ [Dashboard]
+
+
+     ❯ CASE-wait:34|        3:22 PM
+
+
+     Working.               3:22 PM
+
+
+
+
+
+    #1 a queued message       editing
+
+    ⠋ Responding…   13s ⇣1.34k [stop]
+
+  ╭─────────────────────────────────╮
+  │ ❯ a queued message              │
+  ╰───────────── editing queued #1 ─╯
+
+  Enter:save  │  Esc:cancel

@@ -1,0 +1,22 @@
+
+  main /p/t/… 13 / 200k │ [Dashboard]
+
+
+     ❯ CASE-shell:python3   3:11 PM
+       -c "print(1)"|
+
+
+
+    ◆ Write one…   4.3s ⇣13 [↓][stop]
+
+  ┃  ›  Write one marker file
+  ┃  │ python3 -c "print(1)"
+  ┃  1 (○) Always allow: python3 …
+  ┃  3 (●) Yes, proceed
+  ┃  4 (○) No, reject (type to add
+  ┃  5 (○) Never allow: python3 -c
+  ┃    (○) Yes, and don't ask
+  ┃        again for anything
+  ┃        (always-approve mode)
+
+  1/5:select  │  Tab:next option

@@ -55,11 +55,14 @@ const GK_QUOTE: Frame = frame!("grok-1.0.122-quoted-question-100x30");
 const GK_PERMISSION: Frame = frame!("grok-1.0.122-permission-39x23");
 const GK_PERMISSION_FOCUS: Frame = frame!("grok-1.0.122-permission-focus-39x23");
 const GK_PERMISSION_FEEDBACK: Frame = frame!("grok-1.0.122-permission-feedback-39x23");
+const GK_PERMISSION_ALWAYS: Frame = frame!("grok-1.0.122-permission-always-39x23");
+const GK_PERMISSION_PATTERN: Frame = frame!("grok-1.0.122-permission-pattern-39x23");
 const GK_QUESTION: Frame = frame!("grok-1.0.122-question-39x23");
 const GK_QUESTION_TEXT: Frame = frame!("grok-1.0.122-question-text-39x23");
+const GK_QUESTION_FOCUS: Frame = frame!("grok-1.0.122-question-focus-39x23");
 
 /// The tool asks for the permission of a command or a file change.
-const PERMISSIONS: [Frame; 10] = [
+const PERMISSIONS: [Frame; 13] = [
     OC_PERMISSION,
     OC_PERMISSION_FULL,
     frame!("opencode-2.6.7-permission-reject-39x23"),
@@ -67,13 +70,16 @@ const PERMISSIONS: [Frame; 10] = [
     GK_PERMISSION,
     GK_PERMISSION_FOCUS,
     GK_PERMISSION_FEEDBACK,
+    GK_PERMISSION_ALWAYS,
+    GK_PERMISSION_PATTERN,
+    frame!("grok-1.0.122-permission-pattern-39x8"),
     frame!("grok-1.0.122-permission-focus-39x8"),
     frame!("grok-1.0.122-permission-edit-80x11"),
     frame!("grok-1.0.122-permission-box-above-100x30"),
 ];
 
 /// The model asks a question with choices.
-const QUESTIONS: [Frame; 7] = [
+const QUESTIONS: [Frame; 8] = [
     OC_QUESTION,
     OC_QUESTION_TEXT,
     frame!("opencode-2.6.7-question-long-39x23"),
@@ -81,11 +87,13 @@ const QUESTIONS: [Frame; 7] = [
     frame!("opencode-2.6.7-question-sidebar-205x28"),
     GK_QUESTION,
     GK_QUESTION_TEXT,
+    GK_QUESTION_FOCUS,
 ];
 
 /// Nothing is asked: a free box, a running turn, and the words of a question in an answer, in a
-/// message of the user or in a draft.
-const NOTHING_ASKED: [Frame; 12] = [
+/// message of the user or in a draft. A person who edits a message in the queue of Grok gets the
+/// last row of [`GK_PERMISSION_PATTERN`], below an input box.
+const NOTHING_ASKED: [Frame; 13] = [
     frame!("opencode-2.6.7-start-39x23"),
     OC_IDLE,
     frame!("opencode-2.6.7-busy-100x30"),
@@ -98,6 +106,7 @@ const NOTHING_ASKED: [Frame; 12] = [
     GK_QUOTE,
     frame!("grok-1.0.122-message-permission-100x30"),
     GK_DRAFT,
+    frame!("grok-1.0.122-queued-edit-39x23"),
 ];
 
 /// The word that the name of a question must hold.
@@ -164,18 +173,22 @@ fn prompt224_every_measured_question_is_named_for_a_person() {
     }
 }
 
-/// A person opens the whole view, moves the focus or types a text. It stays one question, so a hold
-/// that was reported once is not reported again.
+/// A person opens the whole view, moves the focus, types a text or changes the pattern of an
+/// "Always allow". It stays one question, so a hold that was reported once is not reported again.
 #[test]
 fn prompt224_one_question_keeps_one_name_while_a_person_works_on_it() {
-    let cases: [(&str, &[Frame]); 4] = [
+    let cases: [(&str, &[Frame]); 5] = [
         (PERMISSION, &[OC_PERMISSION, OC_PERMISSION_FULL]),
         (QUESTION, &[OC_QUESTION, OC_QUESTION_TEXT]),
         (
             PERMISSION,
             &[GK_PERMISSION, GK_PERMISSION_FOCUS, GK_PERMISSION_FEEDBACK],
         ),
-        (QUESTION, &[GK_QUESTION, GK_QUESTION_TEXT]),
+        (PERMISSION, &[GK_PERMISSION_ALWAYS, GK_PERMISSION_PATTERN]),
+        (
+            QUESTION,
+            &[GK_QUESTION, GK_QUESTION_TEXT, GK_QUESTION_FOCUS],
+        ),
     ];
     for (word, states) in cases {
         let names: Vec<_> = states
