@@ -2,6 +2,58 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.141] - 2026-12-29
+Release proof: hp whole receipt of 2f64ae7f8ecfd992ca69ff3b48c9b2405dab8963
+- Add the acceptance tests for eight small fixes
+- Test the reason of a repeated launch and the border of a seat with a job
+- Report launch failures, expose seat details and clarify recovery and cleanup
+- Select the worktree error eagerly from the two captured diagnostics
+- Test that ae list names the context use of a Codex seat
+- Show Codex context use from the current main footer in ae list
+- Keep a composer screen for comparison only after its last row is drawn
+- Pin that a seat blocked by a context turn of ae is freed once
+- Pin that each pointer to a long text stands whole in a narrow Claude pane
+- Pin that no other context turn of ae leaves a paste receipt
+- Pin that a freed seat gets the next rule and newer instructions
+- Keep update and long message pointers visible on narrow seats
+- Pin that a seat is freed when an upgrade came while the text stood in its box
+- Resubmit a verified watchdog update once when the seat is idle
+- Add the acceptance tests for retiring the store switch
+- Retire the store switch and warn once for legacy global settings
+- Rename a parameter of a freebox test helper that read like its result
+- Pin that a live rename refused by a busy sessions parent moves nothing
+- Add the acceptance tests for a scrolled draft after an Enter
+- Add the acceptance test for a quota ask refused again after a delivery
+- Add the acceptance tests for a held paste that comes again
+- Add the acceptance tests for slim admission of a new worktree
+- Hold the sessions parent across live tmux rename and state move
+- Require visible paste evidence before pressing Enter on a clipped draft
+- Report held pastes again when Telegram replays an update
+- Select two Mac tests that drive the newly shared rig helpers
+- Leave slot and pane out of the comparison of two Codex seats
+- Add the acceptance test for a quota ask refused again after an uncertain drop
+- Record a fresh refusal after a quota notice settles
+- Pin filtered and linked layers of a new slim worktree
+- Check slim Codex layers against the planned worktree before creation
+- Repair the store retirement tests for the project config warning and the lean text
+- Tell a turn of the mate from a notice by the words of the turn
+- Pin that ae proves every pointer in the box of a lead pair
+- Prove the full pointer after rejoining a wrapped request heading
+- Freeze the tests that no message of ae answers a question of OpenCode or Grok
+- Freeze four more screens of a question that Grok still asks, and one that asks nothing
+- Hold delivery at OpenCode and Grok questions and name the saved message
+- Pin that a held question neither delays nor rewords the alert about running work
+- Pin that a running-work alert leaves the held draft reminder owed once
+- Keep the held draft reminder due after an alert about running work
+- Restart every voice scenario whose hold lapsed on a missed bound
+- Pin that a refusal before the paste does not keep an unreachable alert open
+- Pin the main box beside a side table and a row of Hindi, and refuse two dividers in a draft
+- Keep scanning for uncertain pastes after a watchdog refusal before input
+- Pin that two dividers in a draft are refused when another row proves the side chat
+- Read the main Codex box beside an ambiguous indented transcript row
+- Pin the look before each Enter, the expiry count, the account skill and the pasted escape bytes
+- Expect the new end of the brief pointer where a stop or rename lets it be sent
+
 ## [v2026.12.140] - 2026-12-29
 Release proof: hp whole receipt of c6f4e947db9925980915a1788957f528d5438f83; repeated 3 times after one failure: macOS ae::it deliver::d54_voice::quitting_during_transcribing_reaps_the_client_and_releases_the_lock, ae::it deliver::d54_voice::the_bound_hold_mic_leaves_the_unsent_transcript_in_claude, ae::it deliver::d54_voice::the_panel_starts_one_child_and_reaps_it_after_read_only_settle
 - Add the acceptance tests for a session that departs during a send
