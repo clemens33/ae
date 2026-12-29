@@ -594,6 +594,78 @@ fn a_cleared_human_prompt_retracts_the_mark_once() {
     assert!(actions(&still_gone.effects).is_empty(), "retracted once");
 }
 
+const NEXTASK_WIDE: &str =
+    include_str!("../../../tests/fixtures/claude-trust/claude-trust-modal-2.1.354-120x40.txt");
+
+/// The numbers of the looks, from 1, that tell a question. Every look after the first must say that
+/// a person is asked. The answer owed to frame `owed` lands at the bound and resets the count.
+fn nextask_told(looks: &[&str], owed: Option<&str>) -> Vec<usize> {
+    let (mut state, mut told) = (PaneState::default(), Vec::new());
+    for (at, frame) in (1..).zip(looks) {
+        let mut drawn = seen();
+        drawn.human_prompt = crate::watchdog::human_prompt_class(frame, "claude");
+        drawn.prompt_named = !told.is_empty();
+        let due = (owed == Some(*frame)).then_some(&crate::autotrust::Due::Yes);
+        let cycle = super::account_with_trust(&state, &drawn, &Knobs::default(), due);
+        assert_eq!(cycle.verdict == Verdict::HumanPrompt, at > 1, "look {at}");
+        let named = actions(&cycle.effects).contains(&"human-prompt");
+        told.extend(named.then_some(at));
+        state = cycle.next;
+        if cycle.effects.contains(&Effect::AnswerTrust { name: true }) {
+            state.human_prompt_streak = 0;
+        }
+    }
+    told
+}
+
+/// Claude breaks a folder at a blank when a person attaches at another width, and the detector
+/// proves no such folder. It stays one question, whichever width came first.
+#[test]
+fn nextask_a_trust_question_is_told_once_while_its_folder_breaks_anew() {
+    use crate::watchdog::human_prompt_class;
+    let once = |w: &str, s: &str| {
+        let trust = |frame| human_prompt_class(frame, "claude").and_then(|it| it.trust);
+        assert!(trust(w).is_some_and(|it| it.wrapped.is_none()), "{w}");
+        assert!(trust(s).is_none_or(|it| it.wrapped.is_some()), "{s}");
+        for looks in [[w, w, w, s, s, s, w, w, w], [s, s, s, w, w, w, s, s, s]] {
+            assert_eq!(nextask_told(&looks, None), [2], "{s}");
+        }
+    };
+    let folder = "claude-trust-probe/n/A tailabcdefghijklmnopqrstuvwxyz0123456789";
+    let whole = NEXTASK_WIDE.replace("scratch-dialog-0000/work", folder);
+    let split = include_str!(
+        "../../../tests/fixtures/claude-trust/claude-trust-wordbreak-2.1.358-40x30.txt"
+    );
+    once(&whole, split);
+    let old = include_str!("../../../tests/fixtures/claude-trust/claude-trust-modal-80x24.txt");
+    let phone = include_str!("../../../tests/fixtures/claude-trust/claude-trust-modal-39x23.txt");
+    for (head, tail) in [("work", "tree-number-2"), ("abcdefghijklm", "tail")] {
+        once(
+            &old.replace("-probe", &format!("-probe/{head} {tail}")),
+            &phone.replace("-probe", &format!("-probe/{head}\n {tail}")),
+        );
+    }
+}
+
+/// A trust answer that lands at the second look leaves the mark up for the next question.
+#[test]
+fn nextask_a_late_trust_answer_keeps_the_mark_until_the_next_question_is_told() {
+    let first = include_str!(
+        "../../../tests/fixtures/claude-autocompact-question/claude-autocompact-2.1.358-80col.txt"
+    );
+    let next = include_str!("../../../tests/fixtures/dialoganswer-false-stuck/account-max.txt");
+    let looks = [first, first, NEXTASK_WIDE, NEXTASK_WIDE, next, next, next];
+    assert_eq!(nextask_told(&looks, Some(NEXTASK_WIDE)), [2, 6]);
+}
+
+/// Another whole folder is another question. A single look at it tells nothing twice.
+#[test]
+fn nextask_another_whole_folder_is_told_and_a_single_look_at_it_is_not() {
+    let [a, b] = ["0000", "0001"].map(|to| NEXTASK_WIDE.replace("0000", to));
+    assert_eq!(nextask_told(&[&a, &a, &b, &b, &b], None), [2, 4]);
+    assert_eq!(nextask_told(&[&a, &a, &b, &a, &a, &a], None), [2]);
+}
+
 /// A FAILED capture is an absence of evidence, not evidence of absence —
 /// branch 5b's rule. Clearing on it would flap the latch against a live
 /// modal nobody has touched.
