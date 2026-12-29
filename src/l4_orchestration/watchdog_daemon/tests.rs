@@ -666,6 +666,20 @@ fn nextask_another_whole_folder_is_told_and_a_single_look_at_it_is_not() {
     assert_eq!(nextask_told(&[&a, &a, &b, &a, &a, &a], None), [2]);
 }
 
+/// Two questions can share their kind and their keys. Then only the text tells them apart.
+#[test]
+fn nextask_a_question_that_differs_in_its_text_alone_is_told() {
+    let first = include_str!("../../../tests/fixtures/dialoganswer-false-stuck/account-max.txt");
+    let next =
+        include_str!("../../../tests/fixtures/claude-copy-session/copytitle-org-138-first.txt");
+    let [a, b] = [first, next]
+        .map(|frame| crate::watchdog::human_prompt_class(frame, "claude").expect("a question"));
+    assert_eq!((a.kind, &a.keys, &a.trust), (b.kind, &b.keys, &b.trust));
+    assert_ne!(a.question, b.question);
+    let looks = [first, first, next, next, next];
+    assert_eq!(nextask_told(&looks, None), [2, 4]);
+}
+
 /// A FAILED capture is an absence of evidence, not evidence of absence —
 /// branch 5b's rule. Clearing on it would flap the latch against a live
 /// modal nobody has touched.
