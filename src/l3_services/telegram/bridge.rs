@@ -209,7 +209,9 @@ impl SharedChat {
             Err(why) => return (Submitted::No(Refusal::Transient, one_line(&why)), None),
         };
         let (id, seat) = (carried.id, carried.seat);
-        if carried.replayed {
+        // A recorded hold means ae pasted but pressed no Enter.
+        // Repeat the recovery advice on replay.
+        if carried.replayed && !matches!(carried.outcome, Outcome::Held(_)) {
             return (Submitted::Replayed { id, seat }, None);
         }
         let result = match carried.outcome {
