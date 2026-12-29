@@ -1066,6 +1066,15 @@ that draw after the launch's eight samples. A delivery to a seat at trust or log
 at its guarded pane check before typing. Claude's warning summaries carry the vendor
 warning text and permission count. Grok's browser code stays in its pane.
 
+By default, ae names a question on an ordinary seat at its second successful read, also when it replaces another
+without a clear read; an unread capture keeps the count. A naming is a `human-prompt` record with its `Notify`
+line. `auto_trust` may answer a trust question at first read; it is named only if no answer lands. A question seen
+by only one successful read is not named. Until a successful clear read, in the same watchdog run and tool start,
+a named question that returns directly after that one is not named again, and after a naming a later question gets
+the prompt verdict on each successful read. Dead, unreachable, quiet, limit and throttle rank above that verdict;
+when not quiet, limit and throttle also pause the count. An ordinary seat's Claude trust question redrawn at
+another width keeps its naming while ae matches the measured question and keys and proves no other folder.
+
 A named prompt that still stands 300 s after its naming uses the owner route above for one target-less `chat`
 line `<agent> is waiting for you: <the naming's summary>` (`watchdog_daemon/heldprompt.rs`). The fold
 reads the journal in append order: the age and the words come from the OLDEST naming since the newest
@@ -1073,12 +1082,16 @@ boundary, so a daemon restart repeats nothing and moves no age. A boundary is a 
 a completed trust answer or panel dismissal, or a `spawn`, `reseat` or `ae _run` start record
 (`conversation-*`) addressed to the seat, by the session id where the record carries one, so a live
 rename loses none. A naming with another question or other keys opens its own
-episode, and the prompt drawn now must be the one the naming is about. A sweep seat's line at its naming
+episode, and the prompt drawn now must be the one the naming is about. The line is not the
+naming: its 300 s run from the naming record in the journal, and its age follows the recorded
+question and keys. A question named again after other words or keys has a new age and can get another line, while
+two proven folders can name it twice with one age. A sweep seat's line at its naming
 (`human-prompt:<slot>:…:<dialog>`) counts, whichever launch and start its `ref` names. Two limits: a tool start
 without a record for the seat (a harness started by hand) is no boundary, also when a previous daemon
 saw it, so the same prompt drawn again
-without a clear read keeps the first age and its one line; and on an ordinary seat a prompt that changes
-and returns on one start without a clear read keeps its first age, and the prompt between is not told. A dead
+without a clear read keeps the first age and its one line; and between two boundaries, namings that
+write the same question and keys, with no naming of another question or other keys between them, are
+one episode with the first age and its one line. A dead
 seat, an unreadable capture and a prompt that is gone write nothing, and the line sends no key and no
 Notify.
 
