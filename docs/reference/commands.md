@@ -870,20 +870,26 @@ session's count of asks/reviews unanswered and unaccepted past 1800 seconds; it 
 when the journal could not be read whole. Richer per-agent timing fields are a planned
 addition.
 
-In a running session, `ae list` shows Claude Code's native counter after
-`observed` only for a seat with `alive: true`. Seats marked `stale`, `unreachable`
-or `starting` omit the counter. The latest watchdog capture must prove it in a
-single composer slot. The optional JSON member
-`auto_compact` uses the same words, for example `8% until auto-compact` or
-`auto-compact next`. The match below must hold on a fresh v4 roster.
-Each cycle replaces or clears the counter, even while the watchdog retains the model.
-If the counter disappears or the roster lacks room, both renderings omit it.
-ae never estimates the counter from a custom status line or acts on the reading.
+In a running session, `ae list` shows the latest counter for a live seat
+(`alive: true`) after `observed`. The match below must hold on a fresh roster.
+
+- Claude Code draws its counter at the composer. The optional JSON member
+  `auto_compact` uses the same words, for example `8% until auto-compact` or
+  `auto-compact next`.
+- Codex 0.180.0 omits context use by default. In `tui.status_line`, put
+  `context-used` or `context-remaining` after `model-with-reasoning`.
+  The optional JSON number `context_used_percent` runs from 0 to 100. For example,
+  `Context 13% left` gives 87. The table shows `Context N% used` from 80% onwards.
+
+Each watchdog cycle replaces or clears the counter, even while the model stays in memory.
+Both renderings omit the reading when the item disappears or the roster lacks room.
+Seats marked `stale`, `unreachable` or `starting` also omit it.
+ae never estimates context use or acts on the reading.
 
 After `background_task`, a seat with a slim row adds `"slim"` (`on`, `bare` or `damaged`).
 The optional `mcp` and `skill` arrays list the requested names in order. ae omits empty arrays.
 A recorded `tier` follows these members.
-It is `true` only when a fresh `@ae_agents` v3 or v4 roster
+It is `true` only when a fresh `@ae_agents` `v3` through `v5` roster
 fact, under the same match rules as `client` below, says the watchdog proved a live job of
 the seat's tool (a command its harness runs, for example a background tool call; Claude Code's
 own file watcher is none); it is
@@ -891,7 +897,7 @@ own file watcher is none); it is
 carry it too. The table appends ` +task` after the verdict cell when it is `true`.
 
 `client` and `runtime.model`/`runtime.effort` come only from a fresh watchdog
-`@ae_agents` v2, v3 or v4 roster fact, matched by agent name, recorded profile and a unique
+`@ae_agents` `v2` through `v5` roster fact, matched by agent name, recorded profile and a unique
 slot pane. Fresh means at most two watchdog intervals old or one interval ahead
 of `generated_at`. Missing, stale, failed or mismatched observations read `"unknown"`;
 a degraded fact can retain its client or model while effort stays unknown.

@@ -168,6 +168,8 @@ pub struct AgentEntry {
     pub runtime: crate::harness_state::HarnessIdentity,
     /// The live seat's native counter in the current roster, in the tool's words.
     pub auto_compact: Option<String>,
+    /// The live Codex seat's percentage of context in use, including zero.
+    pub context_used_percent: Option<u8>,
     /// The fresh roster fact proved a live job of the seat's tool — the RAW
     /// fact, whatever mark the seat draws. `false` without that proof.
     /// Populated by [`crate::session::enrich_list_json`]; both `ae list` modes.
@@ -383,6 +385,18 @@ impl AgentEntry {
         self.to_json_with_event_knowledge(true, false)
     }
 
+    fn push_counter(&self, fields: &mut Vec<(String, Value)>) {
+        if let Some(counter) = &self.auto_compact {
+            fields.push(("auto_compact".to_owned(), Value::str(counter)));
+        }
+        if let Some(used) = self.context_used_percent {
+            fields.push((
+                "context_used_percent".to_owned(),
+                Value::Num(i64::from(used)),
+            ));
+        }
+    }
+
     /// This agent as object when the event source may be incomplete.
     fn to_json_with_event_knowledge(
         &self,
@@ -466,9 +480,7 @@ impl AgentEntry {
         {
             push_str_or_null(&mut fields, "task", declaration.task().as_deref());
         }
-        if let Some(counter) = &self.auto_compact {
-            fields.push(("auto_compact".to_owned(), Value::str(counter)));
-        }
+        self.push_counter(&mut fields);
         // Last except for an explicit tier: `task` above keeps the declared words.
         fields.push((
             "background_task".to_owned(),

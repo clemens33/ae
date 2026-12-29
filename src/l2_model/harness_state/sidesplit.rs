@@ -40,7 +40,7 @@ fn divider(row: &str, width: usize) -> Option<usize> {
     found
 }
 
-fn tabs(row: &str) -> bool {
+pub(super) fn tabs(row: &str) -> bool {
     row.contains('×') && row.trim_end().ends_with("+  ›")
 }
 

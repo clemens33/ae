@@ -266,7 +266,7 @@ struct AgentObservation {
 #[derive(Default)]
 struct CycleRoster {
     observations: Vec<AgentObservation>,
-    counters: Vec<(String, crate::harness_state::AutoCompact)>,
+    counters: Vec<(String, crate::harness_state::ContextCounter)>,
 }
 
 /// One pane's inputs to [`Cycle::resolve_identity`], gathered so the call
@@ -3892,7 +3892,7 @@ impl Cycle<'_> {
             if capture_ok
                 && capture_strict
                 && !matches!(shown.mark(), Mark::Dead | Mark::Stale)
-                && let Some(counter) = crate::harness_state::auto_compact(&capture, tool)
+                && let Some(counter) = crate::harness_state::context_counter(&capture, tool)
             {
                 by_agent.counters.push((pane.pane_id.clone(), counter));
             }

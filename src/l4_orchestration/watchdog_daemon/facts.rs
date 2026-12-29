@@ -1,6 +1,6 @@
 //! The fact helpers: what one window entry draws, the observed-cell rungs and the small readers the cycle shares.
 
-use crate::harness_state::AutoCompact;
+use crate::harness_state::ContextCounter;
 
 use super::{
     AgentObservation, CycleRoster, Descendancy, Event, Look, Mark, MissingState, Path, Published,
@@ -69,7 +69,7 @@ pub(super) fn slot_mark(
 }
 
 impl CycleRoster {
-    /// Spend only spare bytes on counters. If v4 would displace any v3
+    /// Spend only spare bytes on counters. If v4 or v5 would displace any v3
     /// observation, start the original ladder at its first rung.
     pub(super) fn fact(
         &self,
@@ -109,7 +109,7 @@ impl CycleRoster {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum FactRung<'a> {
     /// Full plus this cycle's native counters keyed by pane.
-    Counters(&'a [(String, AutoCompact)]),
+    Counters(&'a [(String, ContextCounter)]),
     /// Everything v3 can spell.
     Full,
     /// Models and clients, without the effort or the drift mark.
@@ -132,8 +132,15 @@ impl FactRung<'_> {
     const LADDER: [Self; 4] = [Self::Full, Self::NoEffort, Self::ClientOnly, Self::Legacy];
 
     /// The version word this rung announces.
-    const fn version(self) -> &'static str {
+    fn version(self) -> &'static str {
         match self {
+            Self::Counters(counters)
+                if counters
+                    .iter()
+                    .any(|(_, value)| matches!(value, ContextCounter::Used(_))) =>
+            {
+                "v5"
+            }
             Self::Counters(_) => "v4",
             Self::Full | Self::NoEffort | Self::ClientOnly => "v3",
             Self::Legacy => "v1",

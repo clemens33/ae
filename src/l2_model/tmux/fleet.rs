@@ -6,7 +6,7 @@ use super::{
     FIELD_SEPARATOR, LOOK_FORMAT, LookOptions, Mark, SESSION_NAME_FORMAT, ServerId,
     interpret_display_value, interpret_look, interpret_sessions, is_view_session, server_args,
 };
-use crate::harness_state::AutoCompact;
+use crate::harness_state::ContextCounter;
 
 /// The format the fleet picker asks for: which session a pane belongs to, its
 /// id, and the agent stamped on it.
@@ -516,7 +516,7 @@ pub struct PickerAgent {
     pub effort: String,
     /// Whether the observed model differs from the profile's own pin.
     pub drift: bool,
-    /// Whether the watchdog proved a live job of the seat's tool: only a v3 or v4
+    /// Whether the watchdog proved a live job of the seat's tool: only a `v3` or newer
     /// fact can say so, and only as the RAW fact — the mark decides whether it
     /// shows ([`Mark::with_task`]).
     pub task: bool,
@@ -536,7 +536,7 @@ impl PickerAgent {
     pub(crate) fn parse_for_list(
         raw: &str,
         now_epoch: i64,
-    ) -> Option<Vec<(Self, Option<AutoCompact>)>> {
+    ) -> Option<Vec<(Self, Option<ContextCounter>)>> {
         parse_roster(raw, now_epoch)
     }
 }
@@ -552,9 +552,19 @@ enum AgentsGrammar {
     V3,
     /// v3 plus the native counter, independent of the model cells.
     V4,
+    /// `v4` with tagged Codex percentages in the same cell.
+    V5,
 }
 
 impl AgentsGrammar {
+    fn counter(self, cell: &str) -> Option<ContextCounter> {
+        let reading = ContextCounter::from_cell(cell)?;
+        if matches!(reading, ContextCounter::Used(_)) && self != Self::V5 {
+            return None;
+        }
+        Some(reading)
+    }
+
     /// How many colon-separated fields one entry must have. EXACTLY: a v1
     /// entry with a fifth field is damage, not a forward-compatible row.
     const fn entry_fields(self) -> usize {
@@ -562,7 +572,7 @@ impl AgentsGrammar {
             Self::V1 => 4,
             Self::V2 => 8,
             Self::V3 => 9,
-            Self::V4 => 10,
+            Self::V4 | Self::V5 => 10,
         }
     }
 }
@@ -586,7 +596,7 @@ pub fn parse_picker_agents(raw: &str, now_epoch: i64) -> Option<Vec<PickerAgent>
     Some(rows.into_iter().map(|(agent, _)| agent).collect())
 }
 
-fn parse_roster(raw: &str, now_epoch: i64) -> Option<Vec<(PickerAgent, Option<AutoCompact>)>> {
+fn parse_roster(raw: &str, now_epoch: i64) -> Option<Vec<(PickerAgent, Option<ContextCounter>)>> {
     if raw.is_empty()
         || raw.len() > PICKER_AGENTS_MAX_BYTES
         || !raw.bytes().all(|byte| (b' '..=b'~').contains(&byte))
@@ -600,6 +610,7 @@ fn parse_roster(raw: &str, now_epoch: i64) -> Option<Vec<(PickerAgent, Option<Au
         Some("v2") => AgentsGrammar::V2,
         Some("v3") => AgentsGrammar::V3,
         Some("v4") => AgentsGrammar::V4,
+        Some("v5") => AgentsGrammar::V5,
         _ => return None,
     };
     let epoch = parts
@@ -617,7 +628,7 @@ fn parse_roster(raw: &str, now_epoch: i64) -> Option<Vec<(PickerAgent, Option<Au
     if now_epoch.saturating_sub(epoch) > max_age || epoch.saturating_sub(now_epoch) > interval {
         return None;
     }
-    let mut agents: Vec<(PickerAgent, Option<AutoCompact>)> = Vec::new();
+    let mut agents: Vec<(PickerAgent, Option<ContextCounter>)> = Vec::new();
     for entry in parts {
         if entry.is_empty() || agents.len() == PICKER_AGENTS_MAX_COUNT {
             return None;
@@ -631,13 +642,13 @@ fn parse_roster(raw: &str, now_epoch: i64) -> Option<Vec<(PickerAgent, Option<Au
         let [name, profile, state, pane] = [fields[0], fields[1], fields[2], fields[3]];
         let [client, model, effort, drift] = match grammar {
             AgentsGrammar::V1 => ["", "", "", ""],
-            AgentsGrammar::V2 | AgentsGrammar::V3 | AgentsGrammar::V4 => {
+            AgentsGrammar::V2 | AgentsGrammar::V3 | AgentsGrammar::V4 | AgentsGrammar::V5 => {
                 [fields[4], fields[5], fields[6], fields[7]]
             }
         };
         let task = match grammar {
             AgentsGrammar::V1 | AgentsGrammar::V2 => "",
-            AgentsGrammar::V3 | AgentsGrammar::V4 => fields[8],
+            AgentsGrammar::V3 | AgentsGrammar::V4 | AgentsGrammar::V5 => fields[8],
         };
         let mark = picker_agent_mark(state)?;
         let counter = match fields.get(9).copied() {
@@ -646,7 +657,7 @@ fn parse_roster(raw: &str, now_epoch: i64) -> Option<Vec<(PickerAgent, Option<Au
                 if pane.is_empty() || matches!(mark, Mark::Dead | Mark::Stale) {
                     return None;
                 }
-                Some(AutoCompact::from_cell(cell)?)
+                Some(grammar.counter(cell)?)
             }
         };
         let profile = if let Some(tagged) = profile.strip_prefix('@') {

@@ -1397,6 +1397,7 @@ fn agent_entries(
                 conversation: None,
                 background_task: false,
                 auto_compact: None,
+                context_used_percent: None,
                 harness_clash: None,
                 version: None,
                 successor: None,
@@ -1669,6 +1670,7 @@ pub fn enrich_list_json(
         agent.runtime = crate::harness_state::HarnessIdentity::default();
         agent.background_task = false;
         agent.auto_compact = None;
+        agent.context_used_percent = None;
         let seat = roster.iter().find(|seat| seat.name == agent.name);
         agent.account = seat
             .and_then(crate::quota::recorded_identity)
@@ -1706,11 +1708,18 @@ pub fn enrich_list_json(
             if agent.alive == Some(true)
                 && let Some(counter) = counter
                 && let Some(binary) = seat.and_then(|seat| seat.binary.as_deref())
-                && crate::harness_state::AutoCompact::supported(
-                    crate::tool::ToolKind::from_binary_name(binary),
-                )
+                && counter.supports(crate::tool::ToolKind::from_binary_name(binary))
             {
-                agent.auto_compact = Some(counter.words());
+                use crate::harness_state::ContextCounter;
+                match counter {
+                    ContextCounter::Used(used) => agent.context_used_percent = Some(*used),
+                    ContextCounter::Next => {
+                        agent.auto_compact = Some("auto-compact next".to_owned());
+                    }
+                    ContextCounter::Until(left) => {
+                        agent.auto_compact = Some(format!("{left}% until auto-compact"));
+                    }
+                }
             }
         }
     }

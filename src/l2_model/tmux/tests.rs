@@ -2204,6 +2204,21 @@ fn every_daemon_verdict_word_has_a_picker_mark() {
 }
 
 #[test]
+fn only_v5_accepts_a_tagged_context_percentage_in_range() {
+    use super::parse_picker_agents;
+
+    let valid = include_str!("../../../fuzz/seeds/picker_agents/v5-counters");
+    let invalid = include_str!("../../../fuzz/seeds/picker_agents/v5-invalid-counter");
+    let now = 2_000_000_000;
+    assert!(parse_picker_agents(valid, now).is_some());
+    assert_eq!(parse_picker_agents(invalid, now), None);
+    assert_eq!(
+        parse_picker_agents(&valid.replacen("v5;", "v4;", 1), now),
+        None
+    );
+}
+
+#[test]
 fn picker_agents_fuzz_seeds_reach_their_named_parser_paths() {
     let valid = include_str!("../../../fuzz/seeds/picker_agents/valid");
     let empty_pane = include_str!("../../../fuzz/seeds/picker_agents/empty-pane");

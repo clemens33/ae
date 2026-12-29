@@ -431,8 +431,9 @@ Entries follow recorded roster order, include missing seats as `dead` with an
 empty pane, and exclude monitor panes. The v2 cells carry the full `[clients]`
 label, model, effort and drift. In v3, `task` is `1` for a proven live job
 of the seat's tool and empty otherwise. When a
-native counter is present and the full roster fits, v4 adds `:<auto_compact>`
-to every entry. The picker validates the cell. Only `ae list` displays it.
+native counter is present and the full roster fits, `v4` adds `:<counter>`
+to every entry. With Codex context use, `v5` tags that reading with `u` in the same cell.
+The picker validates the cell. Only `ae list` displays it.
 The watchdog drops that column first if space runs short, then
 follows the [roster fallback rules](watchdog.md) down to v1.
 The writer and hostile-state parser cap it at

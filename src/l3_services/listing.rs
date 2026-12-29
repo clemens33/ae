@@ -481,6 +481,9 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
         out.push_str(" · ");
         out.push_str(counter);
     }
+    if let Some(used @ 80..) = agent.context_used_percent {
+        let _ = write!(out, " · Context {used}% used");
+    }
     // The account-consent latch is named, never only counted: the human must
     // know the committed move waits on them in the pane.
     if agent

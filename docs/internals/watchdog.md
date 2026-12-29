@@ -62,16 +62,20 @@ in daemon memory for at most 30 cycles, cleared by a dead verdict, a new
 `launch_id` or a restart; without that hold the model cell would flap to the
 declared profile and back every time a seat got busy.
 
-When at least one seat shows Claude Code's native auto-compact counter and the
-full roster fits, the watchdog writes `v4`. Each v3 row gains one final
-`:<auto_compact>` cell. It holds `next`, a decimal from `0` through `100` without
-leading zeros, or nothing. The watchdog reads the same capture that supplied
-the verdict. Only one measured slot at the current composer can prove the
-counter, directly above the upper rule or last below the mode row. A draft can
-leave that slot visible. Each cycle clears an absent or ambiguous reading
-even while the model stays in memory. Only `ae list` displays the counter.
+With a native counter and enough room, each `v3` row gains a final counter cell.
+The watchdog writes `v4` for Claude Code alone. A Claude cell holds `next` or
+the percentage until compaction. With any Codex reading it writes `v5`.
+In the same cell, `u` followed by a percentage means context used by Codex.
+Both percentages use decimal integers from `0` to `100` without leading zeros.
+A seat without a reading has an empty cell.
 
-If v4 exceeds 4096 bytes, the watchdog drops the entire counter column first.
+The watchdog uses the same capture that supplied the verdict. Claude Code draws
+its counter directly above the upper rule or last below the mode row. Codex
+draws `Context N% used` or `Context N% left` under the main composer.
+Each cycle clears a missing or ambiguous reading even while the model stays
+in memory. Only `ae list` displays the reading after it checks the recorded tool.
+
+If `v4` or `v5` exceeds 4096 bytes, the watchdog drops the entire counter column first.
 A roster that will not fit the 4 KiB bound degrades in fleet-wide RUNGS, because
 the model cell is a column and one dropped for some rows and not others cannot
 be read down: `v3` full, `v3` with the effort and drift mark emptied, `v3` with
@@ -82,7 +86,7 @@ more separators per entry: without it a roster that fits today could vanish
 BECAUSE model cells were added, and a fact ae cannot publish is a roster the
 picker reports as unavailable.
 
-The parser accepts v1 through v4. A core that predates the published version
+The parser accepts `v1` through `v5`. A core that predates the published version
 rejects the whole snapshot and shows `agents: unavailable` in the picker.
 
 A stop retracts everything only a live daemon could vouch for — that roster, the

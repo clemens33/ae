@@ -1986,6 +1986,7 @@ pub(crate) fn codex_staged(capture: &str, rule: PersistentFooter) -> Option<Stag
         over,
         footer,
         width,
+        ..
     } = codex_ruled(capture)?;
     let cell = codex_draws_cell(&footer, rule);
     if codex_completion(over.first()?) {
@@ -2013,6 +2014,7 @@ pub(crate) fn codex_running_empty(capture: &str, rule: PersistentFooter) -> bool
         over,
         footer,
         width,
+        ..
     }) = codex_ruled(capture)
     else {
         return false;
@@ -2050,6 +2052,8 @@ struct CodexRuled {
     over: Vec<String>,
     /// The non-blank footer rows under its lower rule, never none.
     footer: Vec<String>,
+    /// Ink after a gap can belong to a dialog below an older composer.
+    contiguous: bool,
     /// The cells of its rules, which span the pane.
     width: usize,
 }
@@ -2081,6 +2085,10 @@ fn codex_ruled(capture: &str) -> Option<CodexRuled> {
     let mut over = kept(&rows[..prompt.checked_sub(1)?]);
     over.reverse();
     Some(CodexRuled {
+        contiguous: rows[lower + 1..]
+            .iter()
+            .take(footer.len())
+            .all(|row| !row.is_empty()),
         over,
         footer,
         width,
@@ -2306,45 +2314,46 @@ fn claude_slot_text<'a>(row: &'a str, lower: &str) -> Option<&'a str> {
         .then_some(text)
 }
 
-/// The two readings Claude Code draws in the counter slot.
+/// A native reading. Claude counts down to compaction, Codex counts context used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AutoCompact {
+pub(crate) enum ContextCounter {
     Next,
-    Percent(u8),
+    Until(u8),
+    Used(u8),
 }
 
-impl AutoCompact {
-    /// Only Claude's composer grammar proves this native counter.
-    pub(crate) fn supported(tool: ToolKind) -> bool {
-        tool.adapter().identity == IdentitySpec::BorderComposer
+impl ContextCounter {
+    /// A change of tool between capture and listing invalidates the reading.
+    pub(crate) fn supports(self, tool: ToolKind) -> bool {
+        let expected = match self {
+            Self::Next | Self::Until(_) => IdentitySpec::BorderComposer,
+            Self::Used(_) => IdentitySpec::StyleFooter,
+        };
+        tool.adapter().identity == expected
     }
 
-    /// The roster cell and the number on screen share one bounded spelling.
     pub(crate) fn from_cell(cell: &str) -> Option<Self> {
-        match cell {
-            "next" => Some(Self::Next),
-            _ => Self::percent(cell),
+        if cell == "next" {
+            Some(Self::Next)
+        } else if let Some(text) = cell.strip_prefix('u') {
+            percentage(text).map(Self::Used)
+        } else {
+            percentage(cell).map(Self::Until)
         }
-    }
-
-    fn percent(text: &str) -> Option<Self> {
-        let left = canonical_decimal(text).filter(|left| *left <= 100)?;
-        Some(Self::Percent(u8::try_from(left).ok()?))
     }
 
     pub(crate) fn cell(self) -> String {
         match self {
             Self::Next => "next".to_owned(),
-            Self::Percent(left) => left.to_string(),
+            Self::Until(left) => left.to_string(),
+            Self::Used(used) => format!("u{used}"),
         }
     }
+}
 
-    pub(crate) fn words(self) -> String {
-        match self {
-            Self::Next => "auto-compact next".to_owned(),
-            Self::Percent(left) => format!("{left}% until auto-compact"),
-        }
-    }
+fn percentage(text: &str) -> Option<u8> {
+    let value = canonical_decimal(text).filter(|value| *value <= 100)?;
+    u8::try_from(value).ok()
 }
 
 /// Whether the physical row `row` is Claude's auto-compact counter at the box
@@ -2353,10 +2362,10 @@ fn claude_counter(row: &str, lower: &str) -> bool {
     counter_in_slot(row, lower).is_some()
 }
 
-fn counter_in_slot(row: &str, lower: &str) -> Option<AutoCompact> {
+fn counter_in_slot(row: &str, lower: &str) -> Option<ContextCounter> {
     match claude_slot_text(row, lower)? {
-        "auto-compact next" => Some(AutoCompact::Next),
-        text => AutoCompact::percent(text.strip_suffix("% until auto-compact")?),
+        "auto-compact next" => Some(ContextCounter::Next),
+        text => percentage(text.strip_suffix("% until auto-compact")?).map(ContextCounter::Until),
     }
 }
 
@@ -2403,15 +2412,93 @@ pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
 
 /// Display only, including a busy box or a draft. The seat's tool selects
 /// the grammar, so a quoted Claude box in another tool cannot supply a value.
-pub(crate) fn auto_compact(capture: &str, tool: ToolKind) -> Option<AutoCompact> {
-    if !AutoCompact::supported(tool) || !capture.contains("auto-compact") {
+pub(crate) fn context_counter(capture: &str, tool: ToolKind) -> Option<ContextCounter> {
+    match tool.adapter().identity {
+        IdentitySpec::BorderComposer if capture.contains("auto-compact") => {
+            claude_furniture(&mut capture.lines().collect::<Vec<_>>())
+        }
+        IdentitySpec::StyleFooter if capture.contains("Context") => {
+            codex_usage(capture).map(ContextCounter::Used)
+        }
+        _ => None,
+    }
+}
+
+/// Read only the main composer's status line. The narrow side chat can
+/// lose even its final `Agent` label to clipping, but keeps its tab bar.
+/// The split view projects the main column before we look for the box.
+fn codex_usage(capture: &str) -> Option<u8> {
+    let main = main_thread(capture);
+    if main.lines().any(sidesplit::tabs) {
         return None;
     }
-    claude_furniture(&mut capture.lines().collect::<Vec<_>>())
+    if let Some(frame) = codex_ruled(&main) {
+        if !frame.contiguous {
+            return None;
+        }
+        // A draft can leave four status rows before the hint.
+        let mut rows = frame.footer.iter().take(4);
+        let mut previous = rows.next()?.as_str();
+        let mut status = previous.to_owned();
+        for row in rows {
+            if codex_labelled(row)
+                || row.trim_start().starts_with("? / ")
+                || !codex_wraps(previous, row, frame.width)
+            {
+                break;
+            }
+            status.push(' ');
+            status.push_str(row.trim_start());
+            previous = row;
+        }
+        return codex_usage_items(&status);
+    }
+    // With no rules, only the placeholder and the measured bottom geometry
+    // prove the footer. Early releases drew a single row without a hint.
+    if let Some((footer, _)) = codex_hinted_rows(&main) {
+        let status = footer
+            .iter()
+            .map(|row| row.trim_start())
+            .collect::<Vec<_>>()
+            .join(" ");
+        return codex_usage_items(&status);
+    }
+    let frame = codex_frame(&main)?;
+    if !codex_placeholder(&frame.prompt)
+        || frame.above.as_deref().is_some_and(codex_modal)
+        || !codex_footer(&frame.footer)
+    {
+        return None;
+    }
+    codex_usage_items(&frame.footer)
+}
+
+/// Only whole cells count. A title can quote an item, so all readings
+/// have to agree. A cut after a separator leaves the preceding item whole.
+fn codex_usage_items(status: &str) -> Option<u8> {
+    let (_, _, items) = codex_footer_parts(status)?;
+    let mut reading = None;
+    for cell in items.strip_suffix(" ·…").unwrap_or(items).split(" · ") {
+        if let Some(text) = cell.strip_prefix("Context ")
+            && text.contains(['%', '…'])
+        {
+            let (number, unit) = text.split_once("% ")?;
+            let value = percentage(number)?;
+            let used = match unit {
+                "used" => value,
+                "left" => 100 - value,
+                _ => return None,
+            };
+            if reading.replace(used).is_some_and(|prior| prior != used) {
+                return None;
+            }
+        }
+    }
+    reading
 }
 
 /// Normalize the box and return the counter before its row becomes a blank.
-fn claude_furniture(rows: &mut [&str]) -> Option<AutoCompact> {
+fn claude_furniture(rows: &mut [&str]) -> Option<ContextCounter> {
     let prompt = claude_prompt(rows)?;
     let lower = rows[prompt + 1..]
         .iter()
@@ -2985,6 +3072,12 @@ const CODEX_FOOTER_ROWS: usize = 3;
 /// the nearest ink above it, one to three footer rows under a blank row, a
 /// measured hint as the last ink, and no second row that reads as a footer.
 fn codex_hinted_cut(capture: &str) -> Option<(String, String)> {
+    let (footer, hint) = codex_hinted_rows(capture)?;
+    Some((footer.into_iter().next()?, hint))
+}
+
+/// Keep the whole proven status line for cells beyond the model and effort.
+fn codex_hinted_rows(capture: &str) -> Option<(Vec<String>, String)> {
     let placeholder = |row: &str| codex_placeholder(&normalized_row(row));
     let mut prompts = capture
         .lines()
@@ -3023,7 +3116,7 @@ fn codex_hinted_cut(capture: &str) -> Option<(String, String)> {
     {
         return None;
     }
-    Some((head.clone(), hint.clone()))
+    Some((footer.to_vec(), hint.clone()))
 }
 
 /// The identity on the frame [`codex_hinted_cut`] cuts, a model and an effort
@@ -3387,6 +3480,14 @@ mod tests {
         ToolKind::OpenCode,
         ToolKind::Unknown,
     ];
+
+    #[test]
+    fn warnings_below_an_old_box_hide_its_context_use() {
+        let old = include_str!("../../tests/fixtures/codexcontext/codex-idle-0.180.0-80x23.txt");
+        let dialog = include_str!("../../tests/fixtures/codex-warning/startup-80.txt");
+        assert_eq!(super::codex_usage(old), Some(87));
+        assert_eq!(super::codex_usage(&format!("{old}\n{dialog}")), None);
+    }
 
     /// A tool without a composer grammar names no empty row.
     #[test]
