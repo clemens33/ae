@@ -783,9 +783,8 @@ pub fn wait_held(
         && frame_unchanged(frame)
 }
 
-/// Whether the due done challenge is the LAST confirmation of an unchanged
-/// proof after a real answered one, so `done-held` is journaled instead
-/// (#225, D2/P3). The first challenge is always asked.
+/// An unchanged seat with all requests answered can hold every due
+/// confirmation. Otherwise only the last one after a real answer can be held.
 #[must_use]
 pub fn done_held_due(
     progress: DoneProgress,
@@ -795,7 +794,7 @@ pub fn done_held_due(
     matches!(
         progress,
         DoneProgress::ChallengeDue { confirmations, required, .. }
-            if confirmations >= 1 && confirmations.saturating_add(1) == required
+            if proof.answered || (confirmations >= 1 && confirmations.saturating_add(1) == required)
     ) && proof.unchanged
         && frame_unchanged(frame)
 }
@@ -1115,8 +1114,7 @@ pub enum Effect {
         required: u8,
         done_age_secs: u64,
     },
-    /// Journal `done-held` instead of the LAST done challenge (#225): an
-    /// unchanged proof fills it. Paints nothing.
+    /// Credit an unchanged proof with one `done-held` row. Paints nothing.
     DoneHeld { confirmations: u8, required: u8 },
     /// Journal `wait-held` (#225): the due wait challenge is held for
     /// `reason`, a stronger reason than the episode's witness; `on` names
@@ -3198,7 +3196,7 @@ impl Cycle<'_> {
             let carried = entry_mut(&mut carry.panes, &pane.pane_id);
             restore_idle(carried, &pane.observed, identity);
             let launch = launch_id_for(&self.launch_ids, &slot);
-            let (done_progress, done_proof) = crate::watchdog::done_progress_proof(
+            let (done_progress, mut done_proof) = crate::watchdog::done_progress_proof(
                 &events,
                 self.session,
                 &slot,
@@ -3208,6 +3206,8 @@ impl Cycle<'_> {
                 self.knobs.idle_nudge_secs,
                 self.knobs.done_confirmations,
             );
+            // A skipped row could be new work, even between two held credits.
+            done_proof.unchanged &= complete;
             carried.client_activity = remember_input(
                 carried.client_activity,
                 identity,

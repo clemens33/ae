@@ -1301,11 +1301,9 @@ fn agent_entries(
                     state,
                 ))
             });
-            // The ceiling's rung: the daemon's open, fresh target hold
-            // promotes it while the direct target still works; nothing here
-            // judges motion, so without that record it is the seat's own
-            // rung, and this surface may show blocked earlier, never later
-            // (#225).
+            // The daemon records target holds. The top rung covers the
+            // hold and its first question until delivery fails or the answer
+            // lapses. The list needs the record because it sees no motion.
             let wait_rung = wait_reading.map_or(0, |reading| {
                 crate::watchdog::promoted_rung(
                     reading.progress,

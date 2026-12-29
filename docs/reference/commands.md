@@ -3300,10 +3300,19 @@ independent `[workspace] idle_nudge_secs` clock (default 300 seconds; `0`
 disables). Pane redraws do not reset this clock. The reminder uses the existing
 session `send` path and orders the seat to continue assigned work, then declare state.
 A `done` declaration gets verified proof challenges until `[workspace] done_confirmations`
-later declarations confirm it (default 2, range 0–9; 0 disables). The first challenge comes after
-six `idle_nudge_secs` periods: 30 minutes at the default 300, one hour at 600. Every later step
-keeps one period. Before the first challenge, `ae list` shows
+confirmations accrue (default 2, range 0–9; 0 disables). The first challenge comes after
+six `idle_nudge_secs` periods: 30 minutes at the default 300, one hour at 600. An answer starts a
+new period. After a failed delivery the question is due again in the next cycle.
+A held credit keeps the original clock, so the next credit can come in the next cycle.
+Before the first challenge, `ae list` shows
 `finished (unconfirmed 0/2)` at the default settings; the second number is `done_confirmations`.
+
+If you received at least one ask, review or assignment and all such requests have closed,
+the watchdog can confirm each step without waking you. It must see a complete journal,
+no new work and an unchanged pane. Otherwise it asks the first question as usual.
+After a hold for a working target ends, a `waiting-agent` seat keeps the top rung while
+its first question awaits delivery or an answer. A failed delivery or one period without
+an answer restores its own rung. The top rung's ceiling still applies.
 
 A seat waiting on its own running job declares `state working --until <duration> '<reason>'`
 (at most 4h; `90m`, `1h30m`, no seconds). The reason names your own job and its log or exit

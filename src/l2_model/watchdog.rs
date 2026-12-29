@@ -3061,10 +3061,8 @@ pub const LIMIT_PROBE_TEXT: &str = "ae checked this seat. An old usage limit lin
 /// challenges by action, and sharing one would let a wait challenge arm a done
 /// confirmation. Both wait states share it, so the summary names the state.
 pub(crate) const WAIT_CHALLENGE_ACTION: &str = "wait-challenge";
-/// The watchdog's journal-only record that an unchanged `done` proof filled
-/// its LAST confirmation instead of a pasted challenge (#225). It paints no
-/// pane: the ref is the launch witness, the summary the existing
-/// `confirmation n/m` grammar, which no fold parses for it.
+/// One unchanged `done` confirmation without a paste. The launch witness
+/// and the exact `confirmation n/m` summary identify its episode and slot.
 pub const DONE_HELD_ACTION: &str = "done-held";
 /// The watchdog's journal-only record that a due wait challenge is held
 /// (#225): one per hold reason and proof episode, never per cycle. It paints
@@ -3531,7 +3529,7 @@ enum Step {
     /// ([`is_informational`]): it moves the settle point, never the proof.
     Info,
     /// The watchdog's `done-held` record: an observed unchanged proof that may
-    /// fill the LAST confirmation (#225, admission in [`done_progress_proof`]).
+    /// credit one confirmation (admission in [`done_progress_proof`]).
     Held,
 }
 
@@ -3641,7 +3639,7 @@ fn wait_step(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Episode {
     /// Proofs credited by answering a delivered challenge — and, for `done`,
-    /// at most the LAST one admitted from a `done-held` record (#225).
+    /// the unchanged proofs admitted from a `done-held` record (#225).
     confirmations: u8,
     /// The declaration the challenge cadence runs from.
     anchor: crate::time::Timestamp,
@@ -3692,6 +3690,18 @@ impl Episode {
         self.confirmations = self.confirmations.saturating_add(1);
         self.anchor = at;
         self.outstanding = None;
+    }
+
+    /// A duplicate or out-of-order journal row cannot earn another slot.
+    fn credit_held(&mut self, event: &Event, required: u8, answered: bool) {
+        let next = self.confirmations.saturating_add(1);
+        if self.outstanding.is_none()
+            && (answered || (self.confirmations > 0 && next == required))
+            && event.summary.as_deref()
+                == Some(challenge_summary(Challenge::Done, next, required).as_str())
+        {
+            self.confirmations = next;
+        }
     }
 
     /// A `done` declaration at `at`: credited only when it answers a
@@ -3831,6 +3841,8 @@ pub struct ProofQuiet {
     pub unchanged: bool,
     /// Newest of `proof` and every informational relevant record after it.
     pub settle: Option<crate::time::Timestamp>,
+    /// This seat received work and its request ledger is clear (done only).
+    pub answered: bool,
 }
 
 impl ProofQuiet {
@@ -3840,6 +3852,7 @@ impl ProofQuiet {
             proof: Some(at),
             unchanged: true,
             settle: Some(at),
+            answered: false,
         }
     }
 
@@ -3875,15 +3888,30 @@ pub fn done_progress(
     done_progress_proof(events, session, slot, agent, launch, now, cadence, required).0
 }
 
+/// Require positive evidence of work for this seat. A request without an
+/// id is invisible to the ledger and therefore cannot prove completion.
+fn answered_requests(events: &[Event], session: &str, slot: &str, agent: &str) -> bool {
+    let ours = |event: &Event| event_is_addressed_to(event, session, slot, agent);
+    let mut received = false;
+    for event in events {
+        if crate::events::opens_request(&event.action) && ours(event) {
+            if event.reference.as_deref().is_none_or(str::is_empty) {
+                return false;
+            }
+            received = true;
+        }
+    }
+    received
+        && !crate::requests::ledger::open_requests(events, SessionKey::named(session))
+            .into_iter()
+            .any(ours)
+}
+
 /// [`done_progress`] and its [`ProofQuiet`] — the SAME fold, one owner.
 ///
-/// A `done-held` record ([`DONE_HELD_ACTION`]) of this launch is credited
-/// only when it can be nothing but the LAST confirmation of a live episode
-/// whose earlier one was a real answered challenge: an episode exists, no
-/// challenge is outstanding, at least one confirmation is credited and exactly
-/// one remains. Anything else is ignored — it never opens an episode, never
-/// confirms from zero and never fills more than that one slot. An actionable
-/// record in between has already reset the episode.
+/// A matching `done-held` credits one due slot in a live episode without an
+/// outstanding question. Closed requests permit credit from zero. Otherwise
+/// only the last slot after a real answer qualifies (#225).
 #[must_use]
 #[allow(
     clippy::too_many_arguments,
@@ -3899,10 +3927,16 @@ pub fn done_progress_proof(
     cadence: u64,
     required: u8,
 ) -> (DoneProgress, ProofQuiet) {
+    // A replacement may reuse both the name and the slot.
+    let events = events
+        .rsplit(|event| event.action == "retire" && event.target_slot.value() == Some(slot))
+        .next()
+        .unwrap_or_default();
     let mut episode: Option<Episode> = None;
     let mut quiet = ProofQuiet::default();
     let mut last_done: Option<(crate::time::Timestamp, Option<&str>)> = None;
-    for event in events {
+    let mut answered = None;
+    for (at, event) in events.iter().enumerate() {
         let own = event_is_actor(event, session, slot, agent);
         let addressed = event_is_addressed_to(event, session, slot, agent);
         if !own && !addressed {
@@ -3910,17 +3944,24 @@ pub fn done_progress_proof(
         }
         match done_step(event, own, launch) {
             Step::Skip | Step::News => {}
-            Step::Info => quiet.inform(event.ts),
-            Step::Held => {
-                if let Some(current) = episode.as_mut().filter(|current| {
-                    current.outstanding.is_none()
-                        && current.confirmations >= 1
-                        && current.confirmations.saturating_add(1) == required
-                }) {
-                    current.confirmations = current.confirmations.saturating_add(1);
+            Step::Info => {
+                if event.action == "reply" {
+                    answered = None;
                 }
+                quiet.inform(event.ts);
+            }
+            Step::Held => {
+                let Some(current) = episode.as_mut() else {
+                    continue;
+                };
+                // Judge the evidence as it stood BEFORE the held row. A
+                // later reply cannot retroactively earn an earlier credit.
+                let settled = *answered
+                    .get_or_insert_with(|| answered_requests(&events[..at], session, slot, agent));
+                current.credit_held(event, required, settled);
             }
             Step::Reset => {
+                answered = None;
                 episode = None;
                 quiet = ProofQuiet::default();
                 last_done = None;
@@ -3949,6 +3990,7 @@ pub fn done_progress_proof(
     let Some(episode) = episode else {
         return (DoneProgress::None, ProofQuiet::default());
     };
+    quiet.answered = answered.unwrap_or_else(|| answered_requests(events, session, slot, agent));
     let Episode {
         confirmations,
         attempts,
@@ -4277,11 +4319,8 @@ pub fn wait_hold_cap(cadence: u64) -> u64 {
     wait_rung_spacing(cadence, WAIT_RUNG_CAP)
 }
 
-/// The rung a `waiting-agent` ceiling is read on (#225): [`WAIT_RUNG_CAP`]
-/// while the daemon's journaled target hold is open (`witness`), the seat's
-/// direct target still works (`on_working`) and the due episode is younger
-/// than [`wait_hold_cap`]; the seat's own `rung` otherwise. The ONE rule
-/// the daemon and `ae list` both read.
+/// Read a target hold and its first question on the top rung. A failed
+/// attempt buys no grace on release. The daemon and `ae list` share this rule.
 #[must_use]
 pub fn promoted_rung(
     progress: WaitProgress,
@@ -4290,20 +4329,23 @@ pub fn promoted_rung(
     on_working: bool,
     cadence: u64,
 ) -> u8 {
-    let open_target = witness
-        == Some(HoldWitness {
-            reason: HoldReason::Target,
-            open: true,
-        });
-    let fresh = matches!(
-        progress,
-        WaitProgress::ChallengeDue { wait_age_secs, .. }
-            if wait_age_secs < wait_hold_cap(cadence)
-    );
-    if open_target && on_working && fresh {
-        WAIT_RUNG_CAP
-    } else {
-        rung
+    let Some(HoldWitness {
+        reason: HoldReason::Target,
+        open,
+    }) = witness
+    else {
+        return rung;
+    };
+    match progress {
+        WaitProgress::ChallengeDue {
+            attempts,
+            wait_age_secs,
+            ..
+        } if open && (attempts == 0 || (on_working && wait_age_secs < wait_hold_cap(cadence))) => {
+            WAIT_RUNG_CAP
+        }
+        WaitProgress::Challenged { .. } if !open => WAIT_RUNG_CAP,
+        _ => rung,
     }
 }
 
