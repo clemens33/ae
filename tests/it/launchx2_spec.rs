@@ -441,5 +441,40 @@ fn launchx2_stopped_local_session_refuses_a_managed_mode_flag() {
     }
 }
 
+#[test]
+fn launchx2_solo_with_a_managed_flag_keeps_the_colead() {
+    require_tmux();
+    let rig = Rig::idle("lx2-solo");
+    let pair = lead_config("lead-pair", &["colead"]);
+    std::fs::write(&rig.config, pair).expect("pair config");
+    let session = "lx2Solo";
+    let created = rig.launch(&["--local", session]);
+    assert_eq!(created.0, Some(0), "{created:?}");
+    rig.wait_for_pane_command(session, "worker.0", "sleep");
+    let _keeper = bare_session(&rig, &rig.sock, "keeper");
+    stop(&rig, session);
+    let solo = |flags: &[&str]| {
+        ae().env("AE_HOME", &rig.home)
+            .env("AE_NO_AUTOSTART", "1")
+            .env("AE_TMUX_SERVER", &rig.sock)
+            .env_remove("AE_SESSION")
+            .current_dir(&rig.project)
+            .args([session, "--solo", "--no-attach"])
+            .args(flags)
+            .output()
+            .expect("public solo launch")
+    };
+    let record = || ["meta", "events.jsonl"].map(|file| std::fs::read(rig.dir(session).join(file)));
+    let before = record().map(Result::ok);
+    for flag in ["--worktree", "--copy"] {
+        assert_eq!(solo(&[flag]).status.code(), Some(1), "{flag}");
+        assert_eq!(record().map(Result::ok), before, "{flag}: record changed");
+    }
+    assert!(rig.meta(session).contains("seat.worker.0=colead"));
+    let dropped = solo(&["--local"]);
+    assert!(dropped.status.success(), "control: {dropped:?}");
+    assert!(!rig.meta(session).contains("seat.worker.0="));
+}
+
 #[path = "launchbase_spec.rs"]
 mod launchbase_spec;
