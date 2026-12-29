@@ -1077,7 +1077,7 @@ that draw after the launch's eight samples. A delivery to a seat at trust or log
 at its guarded pane check before typing. Claude's warning summaries carry the vendor
 warning text and permission count. Grok's browser code stays in its pane.
 
-By default, ae names a question on an ordinary seat at its second successful read, also when it replaces another
+By default, on an ordinary seat ae names the same question at its second consecutive successful read, also when it replaces another
 without a clear read; an unread capture keeps the count. A naming is a `human-prompt` record with its `Notify`
 line. `auto_trust` may answer a trust question at first read; it is named only if no answer lands. A question seen
 by only one successful read is not named. Until a successful clear read, in the same watchdog run and tool start,
