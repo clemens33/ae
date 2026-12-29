@@ -1,13 +1,15 @@
-//! The slim case of the live smoke, `just harness-smoke slim`: what the REAL `claude` sends for a
-//! slim seat.
+//! The slim cases of the live smoke: what the REAL client sends for a slim seat, `claude` with
+//! `just harness-smoke slim` and `codex` with `just harness-smoke slim-codex`.
 //!
-//! `slim_run_spec.rs` pins the words that a slim start hands the client. This case asks whether the
+//! `slim_run_spec.rs` pins the words that a slim start hands the client. A case asks whether the
 //! client obeys them. The answer stands in the first request of a seat, so no model is needed: every
 //! seat talks to a stand-in of the API on this machine, with an invented login and in an invented
-//! home. The case spends nothing and leaves no conversation in a real account.
+//! home. A case spends nothing and leaves no conversation in a real account.
 //!
-//! One scratch session has four seats in two accounts. The two normal seats are the control: a mark
-//! that a normal seat does not show proves nothing when a slim seat lacks it.
+//! One scratch session has normal and slim seats. The normal seats are the control: a mark that a
+//! normal seat does not show proves nothing when a slim seat lacks it. This file has the steps,
+//! which are the same for both clients, and the parts of Claude. `slim_codex_smoke_spec.rs` has
+//! those of Codex. The Claude case has four seats in two accounts:
 //!
 //! | Seat | Form | Account |
 //! |---|---|---|
@@ -37,6 +39,9 @@ use ae::json::{Value, parse};
 
 use super::{GATE, POLL, TOOLS, code_word, env_secs, gated, on_path, require_lane, tidy_version};
 use crate::cli::{self, OwnedScratch, Runner};
+
+#[path = "slim_codex_smoke_spec.rs"]
+mod codex;
 
 const SESSION: &str = "hs-slim";
 
@@ -75,6 +80,17 @@ enum Form {
     Bare,
 }
 
+impl Form {
+    /// The option of `spawn`. A normal seat has none, because the launch opens it.
+    fn option(self) -> Option<&'static str> {
+        match self {
+            Self::Normal => None,
+            Self::Slim => Some("--slim"),
+            Self::Bare => Some("--slim=bare"),
+        }
+    }
+}
+
 /// A seat, which has a profile of the same name.
 struct Seat {
     name: &'static str,
@@ -103,6 +119,44 @@ const BARE: Seat = Seat {
     account: "home",
 };
 
+/// What a client has of its own in the steps of [`drive`].
+struct Case {
+    /// The name of its binary.
+    client: &'static str,
+    /// The command of every profile.
+    command: &'static str,
+    /// The instruction file of a project.
+    file: &'static str,
+    /// The slim seats first. The first of them is asked again after the resume.
+    seats: &'static [Seat],
+    /// The seats that the launch opens, as the config names them.
+    desk: &'static str,
+    /// Write the accounts.
+    accounts: fn(&World),
+    /// The environment that the profile of a seat sets.
+    setting: fn(&World, &Seat) -> String,
+    /// Every way a body is not a request of a seat while the core text has a word.
+    faults: fn(&Seat, &Value, &str) -> Vec<String>,
+    /// What follows the name of a seat in the address of each of its MCP servers.
+    servers: &'static [&'static str],
+    /// The word that a resumed conversation has after the edit of the core text.
+    resumed: &'static str,
+}
+
+const CLAUDE: Case = Case {
+    client: "claude",
+    command: TOOLS[0].cmd,
+    file: "CLAUDE.md",
+    seats: &[THIN, BARE, LEAD, COLEAD],
+    desk: "[roster]\nlead = lead\ncolead = colead\n\n\
+           [workspace]\nmain = lead\nworkers = colead\nlayout = lead-pair\n",
+    accounts: World::claude_accounts,
+    setting: World::claude_setting,
+    faults: faults_of,
+    servers: &[""],
+    resumed: CORE[1],
+};
+
 /// What the global file, the rule and the memory of `account` say.
 fn marks(account: &str) -> [String; 3] {
     ["file", "rule", "memory"].map(|kind| format!("{account}-{kind}-mark"))
@@ -119,6 +173,19 @@ fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         Some(Value::Arr(items)) => items,
         _ => &[],
     }
+}
+
+/// Whether `body` comes from a conversation that has `question`. Each client also sends requests
+/// aside: those of Claude offer no tools, and those of Codex want an answer in a JSON schema.
+fn asks(body: &Value, question: &str) -> bool {
+    let (messages, aside) = if let Some(input) = body.get("input") {
+        let format = body.get("text").and_then(|text| text.get("format"));
+        let kind = format.and_then(|format| format.get_str("type"));
+        (Some(input), kind == Some("json_schema"))
+    } else {
+        (body.get("messages"), items(body, "tools").is_empty())
+    };
+    !aside && messages.is_some_and(|messages| messages.render().contains(question))
 }
 
 /// The texts of a `system` or `content` member: the API takes one string or a list of blocks.
@@ -205,6 +272,7 @@ fn faults_of(seat: &Seat, body: &Value, core: &str) -> Vec<String> {
 
 const OK: &str = "200 OK";
 const JSON: &str = "application/json";
+const STREAM: &str = "text/event-stream";
 
 /// The tool of the planted MCP server.
 const TOOL: &str =
@@ -240,18 +308,20 @@ impl Shared {
         let path = request.path.trim_start_matches('/');
         let (seat, place) = path.split_once('/').unwrap_or_default();
         match (request.method.as_str(), place) {
-            ("POST", "v1/messages") => (OK, "text/event-stream", self.answer(seat, request)),
+            ("POST", "v1/messages") => (OK, STREAM, self.answer(seat, request, events)),
+            ("POST", "v1/responses") => (OK, STREAM, self.answer(seat, request, codex::events)),
             ("POST", "v1/messages/count_tokens") => {
                 (OK, JSON, r#"{"input_tokens":100}"#.to_owned())
             }
             ("POST", "mcp") => self.serve_tool(seat, &request.body),
-            ("GET", "mcp") => ("405 Method Not Allowed", JSON, String::new()),
+            // A client that takes the stand-in for its proxy gets no way out.
+            ("GET", "mcp") | ("CONNECT", _) => ("405 Method Not Allowed", JSON, String::new()),
             _ => (OK, JSON, String::new()),
         }
     }
 
-    /// Keep a request to the API and answer it with one short text.
-    fn answer(&self, seat: &str, request: &Request) -> String {
+    /// Keep a request to the API and answer it with the `events` of one short text.
+    fn answer(&self, seat: &str, request: &Request, events: fn(usize, &Value) -> String) -> String {
         let bearer = format!("Bearer {LOGIN}");
         let known = request.header("authorization") == Some(bearer.as_str())
             && request.header("x-api-key").is_none();
@@ -289,6 +359,18 @@ impl Shared {
     }
 }
 
+/// Name the events and join them. `rest` is what the data have beside their type.
+fn stream(events: &[(&str, &str)]) -> String {
+    let mut stream = String::new();
+    for (name, rest) in events {
+        let _ = write!(
+            stream,
+            "event: {name}\ndata: {{\"type\":\"{name}\"{rest}}}\n\n"
+        );
+    }
+    stream
+}
+
 /// The events of an answer, in the order of the API. The client tells answers apart by their id.
 fn events(number: usize, model: &Value) -> String {
     let usage = r#""usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}"#;
@@ -296,8 +378,7 @@ fn events(number: usize, model: &Value) -> String {
         r#","message":{{"id":"msg_{number}","type":"message","role":"assistant","model":{model},"content":[],"stop_reason":null,"stop_sequence":null,{usage}}}"#
     );
     let end = format!(r#","delta":{{"stop_reason":"end_turn","stop_sequence":null}},{usage}"#);
-    let mut stream = String::new();
-    for (name, rest) in [
+    stream(&[
         ("message_start", start.as_str()),
         (
             "content_block_start",
@@ -310,13 +391,7 @@ fn events(number: usize, model: &Value) -> String {
         ("content_block_stop", r#","index":0"#),
         ("message_delta", end.as_str()),
         ("message_stop", ""),
-    ] {
-        let _ = write!(
-            stream,
-            "event: {name}\ndata: {{\"type\":\"{name}\"{rest}}}\n\n"
-        );
-    }
-    stream
+    ])
 }
 
 /// One HTTP request, as far as the stand-in reads it.
@@ -432,17 +507,12 @@ impl StandIn {
         }
     }
 
-    /// The first request of `seat` that offers tools and has `question` in its messages. The client
-    /// sends side requests of its own, and they offer none.
+    /// The first request of `seat` that [`asks`] `question`.
     fn request(&self, seat: &str, question: &str) -> Option<Value> {
         let kept = self.shared.kept();
         kept.bodies
             .iter()
-            .filter(|(from, body)| from == seat && !items(body, "tools").is_empty())
-            .find(|(_, body)| {
-                body.get("messages")
-                    .is_some_and(|messages| messages.render().contains(question))
-            })
+            .find(|(from, body)| from == seat && asks(body, question))
             .map(|(_, body)| body.clone())
     }
 
@@ -485,8 +555,11 @@ fn saying(word: &str) -> String {
 }
 
 struct World {
+    case: &'static Case,
     root: PathBuf,
     project: PathBuf,
+    /// The project without links, as the clients write it.
+    real: PathBuf,
     /// The `PATH` on which the real client stands.
     path: String,
     /// The bound of each step.
@@ -498,20 +571,37 @@ struct World {
 }
 
 impl World {
-    fn new(path: String) -> Self {
+    fn new(case: &'static Case, path: String) -> Self {
         // The family name is the one that the recipe cleans up after a killed run.
         let scratch = OwnedScratch::root("hs", "slim");
         let root = scratch.path().to_owned();
         // Below the home, as most projects are: an older client then reads `$HOME/.claude` also as
         // a folder above the project.
         let project = root.join("home/project");
-        put(&project.join("CLAUDE.md"), &saying(PROJECT));
+        put(&project.join(case.file), &saying(PROJECT));
         cli::keep_pane_path(&root.join("home"));
         let real =
             fs::canonicalize(&project).unwrap_or_else(|why| panic!("SETUP: the project: {why}"));
+        let world = Self {
+            case,
+            root,
+            project,
+            real,
+            path,
+            limit: Duration::from_secs(env_secs("AE_HARNESS_SMOKE_STEP_SECS", 60)),
+            _scratch: scratch,
+            stand_in: StandIn::start(),
+        };
+        (case.accounts)(&world);
+        world.write_config();
+        world
+    }
+
+    fn claude_accounts(&self) {
+        let root = &self.root;
         let memory = format!(
             "projects/{}/memory/MEMORY.md",
-            ae::carry::project_key(&real)
+            ae::carry::project_key(&self.real)
         );
         // Trusted, so no dialog stands in the way. The URL makes each seat call its own server.
         let trusted = Value::obj([("hasTrustDialogAccepted", Value::Bool(true))]);
@@ -524,7 +614,7 @@ impl World {
             ("theme", Value::str("dark")),
             (
                 "projects",
-                Value::obj([(real.display().to_string(), trusted)]),
+                Value::obj([(self.real.display().to_string(), trusted)]),
             ),
             ("mcpServers", Value::obj([("smoke", server)])),
         ])
@@ -539,40 +629,34 @@ impl World {
                 put(&root.join(folder).join(file), &saying(&mark));
             }
         }
-        let world = Self {
-            root,
-            project,
-            path,
-            limit: Duration::from_secs(env_secs("AE_HARNESS_SMOKE_STEP_SECS", 60)),
-            _scratch: scratch,
-            stand_in: StandIn::start(),
+    }
+
+    fn claude_setting(&self, seat: &Seat) -> String {
+        let account = if seat.account == "own" {
+            format!("CLAUDE_CONFIG_DIR={} ", self.root.join("account").display())
+        } else {
+            String::new()
         };
-        world.write_config();
-        world
+        format!("{account}ANTHROPIC_BASE_URL={}", self.address(seat))
+    }
+
+    /// Where `seat` finds the stand-in. The address ends in its name.
+    fn address(&self, seat: &Seat) -> String {
+        format!("http://127.0.0.1:{}/{}", self.stand_in.port, seat.name)
     }
 
     fn write_config(&self) {
-        let port = self.stand_in.port;
-        let command = TOOLS[0].cmd;
+        let Case { command, desk, .. } = self.case;
         let mut rows = String::new();
-        for seat in [&LEAD, &COLEAD, &THIN, &BARE] {
-            let account = if seat.account == "own" {
-                format!("CLAUDE_CONFIG_DIR={} ", self.root.join("account").display())
-            } else {
-                String::new()
-            };
-            let name = seat.name;
-            let _ = writeln!(
-                rows,
-                "{name} = {account}ANTHROPIC_BASE_URL=http://127.0.0.1:{port}/{name} {command}"
-            );
+        for seat in self.case.seats {
+            let setting = (self.case.setting)(self, seat);
+            let _ = writeln!(rows, "{} = {setting} {command}", seat.name);
         }
         put(
             &self.root.join("config"),
             &format!(
-                "[features]\nslim = on\n\n[profiles]\n{rows}\n[roster]\nlead = lead\n\
-                 colead = colead\n\n[workspace]\nmain = lead\nworkers = colead\n\
-                 layout = lead-pair\nchat = off\nquota = off\nidle_nudge_secs = 0\n"
+                "[features]\nslim = on\n\n[profiles]\n{rows}\n{desk}\
+                 chat = off\nquota = off\nidle_nudge_secs = 0\n"
             ),
         );
     }
@@ -611,7 +695,7 @@ impl World {
 
     /// The version that the real client reports.
     fn version(&self) -> String {
-        self.output(cli::helper_by_name("claude").arg("--version"))
+        self.output(cli::helper_by_name(self.case.client).arg("--version"))
             .map_or_else(
                 || "-".to_owned(),
                 |output| tidy_version(&String::from_utf8_lossy(&output.stdout)),
@@ -658,13 +742,38 @@ impl World {
         }
     }
 
+    /// Wait until ae knows the conversation of the first worker. A process of its own looks for that
+    /// of a Codex seat. After a stop before that, the next start opens a new conversation.
+    fn wait_for_conversation(&self) -> Result<(), String> {
+        let meta = self.root.join("state/sessions").join(SESSION).join("meta");
+        let until = Instant::now() + self.limit;
+        loop {
+            let rows = fs::read(&meta).unwrap_or_default();
+            let known = String::from_utf8_lossy(&rows)
+                .lines()
+                .any(|row| row.starts_with("harness_session.spawned.0="));
+            if known {
+                return Ok(());
+            }
+            if Instant::now() >= until {
+                return Err("ae does not know the conversation of its first worker".to_owned());
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
     /// Wait for the request of `seat` that has `question`, print its verdict and give its faults.
     fn judge(&self, seat: &Seat, question: &str, core: &str) -> Vec<String> {
         let name = seat.name;
         let until = Instant::now() + self.limit;
         let found = loop {
             if let Some(body) = self.stand_in.request(name, question) {
-                break faults_of(seat, &body, core);
+                let mut found = (self.case.faults)(seat, &body, core);
+                // The second question belongs to the conversation that has the first one.
+                if !asks(&body, QUESTION[0]) {
+                    found.push(format!("a new conversation, without {}", QUESTION[0]));
+                }
+                break found;
             }
             if Instant::now() >= until {
                 break vec!["no request: the client may stand at a dialog".to_owned()];
@@ -687,52 +796,53 @@ impl World {
 /// The case, step by step. The faults of the requests are collected and the case goes on. A step
 /// that fails ends it.
 fn drive(world: &World, faults: &mut Vec<String>) -> Result<(), String> {
+    let case = world.case;
     let project = world.project.display().to_string();
     let [first, second] = QUESTION;
     let text = task(first);
     world.write_core(CORE[0]);
     world.ae("launch", &[SESSION, "--dir", &project, "--no-attach"])?;
-    for (seat, option) in [(&THIN, "--slim"), (&BARE, "--slim=bare")] {
+    for seat in case.seats {
         let name = seat.name;
-        world.helper("spawn", &[name, "--using", name, option, "--", &text])?;
-        faults.extend(world.judge(seat, first, CORE[0]));
-    }
-    for seat in [&LEAD, &COLEAD] {
-        world.ask(seat, first)?;
+        if let Some(option) = seat.form.option() {
+            world.helper("spawn", &[name, "--using", name, option, "--", &text])?;
+        } else {
+            world.ask(seat, first)?;
+        }
         faults.extend(world.judge(seat, first, CORE[0]));
     }
 
+    world.wait_for_conversation()?;
     world.ae("stop", &["stop", SESSION])?;
     world.write_core(CORE[1]);
     world.ae("resume", &[SESSION, "--no-attach"])?;
-    world.ask(&THIN, second)?;
-    faults.extend(world.judge(&THIN, second, CORE[1]));
+    let thin = &case.seats[0];
+    world.ask(thin, second)?;
+    faults.extend(world.judge(thin, second, case.resumed));
 
-    for seat in [&LEAD, &COLEAD, &THIN, &BARE] {
-        let calls = world.stand_in.calls(seat.name);
-        if (calls > 0) != (seat.form == Form::Normal) {
-            faults.push(format!("{}: {calls} calls of its MCP server", seat.name));
+    for seat in case.seats {
+        for server in case.servers {
+            let from = format!("{}{server}", seat.name);
+            let calls = world.stand_in.calls(&from);
+            if (calls > 0) != (seat.form == Form::Normal) {
+                faults.push(format!("{from}: {calls} calls of its MCP server"));
+            }
         }
     }
     Ok(())
 }
 
-/// The slim case against the real client; see the module docs.
-#[test]
-#[ignore = "live: starts the real claude against a stand-in of the API on this machine, no login and no spend; needs AE_HARNESS_SMOKE=1 (just harness-smoke slim)"]
-fn live_slim_smoke() {
-    if !gated() {
-        eprintln!("harness smoke: {GATE}=1 is not set — nothing attempted");
-        return;
-    }
+/// Run `case` against the real client and fail with everything that it found.
+fn conclude(case: &'static Case) {
     require_lane();
+    let client = case.client;
     let path = std::env::var("PATH").unwrap_or_default();
     assert!(
-        on_path(&path, "claude"),
-        "slim smoke: claude is not on PATH"
+        on_path(&path, client),
+        "slim smoke: {client} is not on PATH"
     );
-    let world = World::new(path);
-    println!("\nslim smoke: claude {}", world.version());
+    let world = World::new(case, path);
+    println!("\nslim smoke: {client} {}", world.version());
     let mut faults = Vec::new();
     if let Err(why) = drive(&world, &mut faults) {
         faults.push(why);
@@ -746,6 +856,28 @@ fn live_slim_smoke() {
     }
     drop(world);
     assert!(faults.is_empty(), "slim smoke FAIL:\n{}", faults.join("\n"));
+}
+
+/// The slim case against the real client; see the module docs.
+#[test]
+#[ignore = "live: starts the real claude against a stand-in of the API on this machine, no login and no spend; needs AE_HARNESS_SMOKE=1 (just harness-smoke slim)"]
+fn live_slim_smoke() {
+    if !gated() {
+        eprintln!("harness smoke: {GATE}=1 is not set — nothing attempted");
+        return;
+    }
+    conclude(&CLAUDE);
+}
+
+/// The slim case against the real client; see `slim_codex_smoke_spec.rs`.
+#[test]
+#[ignore = "live: starts the real codex against a stand-in of the API on this machine, no login and no spend; needs AE_HARNESS_SMOKE=1 (just harness-smoke slim-codex)"]
+fn live_slim_codex_smoke() {
+    if !gated() {
+        eprintln!("harness smoke: {GATE}=1 is not set — nothing attempted");
+        return;
+    }
+    conclude(&codex::CASE);
 }
 
 // ─── in the gate: the stand-in and the judge, without the client ──────────
@@ -770,6 +902,24 @@ fn post(stand_in: &StandIn, path: &str, login: &str, body: &str) -> (String, Str
         panic!("a head and a body: {whole}");
     };
     (head.to_owned(), body.to_owned())
+}
+
+/// The names of the events in `stream`. The data of each repeat its name.
+#[track_caller]
+fn names_of(stream: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    for event in stream.split_terminator("\n\n") {
+        let parts = event
+            .strip_prefix("event: ")
+            .and_then(|rest| rest.split_once("\ndata: "));
+        let Some((name, data)) = parts else {
+            panic!("a name and its data: {event}");
+        };
+        let data = parse(data).unwrap_or(Value::Null);
+        assert_eq!(data.get_str("type"), Some(name), "{event}");
+        names.push(name);
+    }
+    names
 }
 
 /// A request in the shape that client 2.1.358 gives it. `listed` holds the names that it loads on
@@ -823,17 +973,8 @@ fn the_stand_in_keeps_a_request_and_answers_it_as_the_api_does() {
 
     assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
     assert!(head.contains("content-type: text/event-stream"), "{head}");
-    let mut names = Vec::new();
-    for event in stream.split_terminator("\n\n") {
-        let (name, data) = event.split_once('\n').expect("a name and its data");
-        let name = name.strip_prefix("event: ").expect("the name of an event");
-        let data = data.strip_prefix("data: ").expect("the data of an event");
-        let data = parse(data).expect("data in JSON");
-        assert_eq!(data.get_str("type"), Some(name), "{event}");
-        names.push(name);
-    }
     assert_eq!(
-        names,
+        names_of(&stream),
         [
             "message_start",
             "content_block_start",
@@ -897,13 +1038,16 @@ fn the_planted_server_offers_one_tool_and_knows_which_seat_called() {
 
 /// One fault, named by `word`.
 #[track_caller]
-fn assert_fault(seat: &Seat, body: &Value, word: &str) {
-    let found = faults_of(seat, body, CORE[0]);
+fn assert_one(found: &[String], word: &str) {
     assert!(
         found.len() == 1 && found[0].contains(word),
-        "{}: one fault about {word}: {found:?}",
-        seat.name
+        "one fault about {word}: {found:?}"
     );
+}
+
+#[track_caller]
+fn assert_fault(seat: &Seat, body: &Value, word: &str) {
+    assert_one(&faults_of(seat, body, CORE[0]), word);
 }
 
 #[test]

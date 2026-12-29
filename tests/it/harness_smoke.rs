@@ -7,7 +7,7 @@
 //! real login, on demand: `just harness-smoke`. It is NEVER in `just test`,
 //! `just pre`, `rust-check`, mutants or CI: its live tests are `#[ignore]`d AND
 //! gated on `AE_HARNESS_SMOKE=1`, the precedent `telegram.rs`'s live test set.
-//! Its slim case, `slim_smoke_spec.rs`, needs no login and spends nothing.
+//! Its slim cases, `slim_smoke_spec.rs`, need no login and spend nothing.
 //!
 //! One tool, one scratch world, one session, driven through the PUBLIC verbs a
 //! human types, each step with a deadline and no retry:
@@ -75,7 +75,7 @@ use ae::tool::ToolKind;
 
 use super::cli::{self, OwnedChild, OwnedScratch, Runner};
 
-/// The slim case: a stand-in of the API instead of a login.
+/// The slim cases: a stand-in of the API instead of a login.
 #[path = "slim_smoke_spec.rs"]
 mod slim;
 

@@ -216,7 +216,7 @@ Every `just` recipe of the Rust lanes and what it is. AGENTS.md carries the shor
 | `just release-verify bundles=<absolute dir>` | checks two prebuilt bundles as data against the release commit HEAD and writes their `SHA256SUMS`. It runs, pushes and publishes nothing. [A release from a directory](#a-release-from-a-directory) |
 | `just release` | the whole release, locally: check, `release-proof`, rust-deny and an identity recheck before the bump. Pre-flight refuses before any state is written, a missing hp destination included |
 | `just rust-linux` / `rust-linux-26` / `rust-linux-smoke` | ON DEMAND, never reached by `just test`, `just pre` or `just release`: the gate on real Linux, native arm64, in a local container (read-only checkout, `ae-linux-arm64-*` cache volumes, non-root, the mounted source checked against the host's HEAD, tree and dirty count) / the same on Ubuntu 26.04, own `ae-linux26-arm64-*` volumes; `rust-linux-26` (bus `stall`, the default since that arm went green, #267) adds a stalling session bus proved before the build, `rust-linux-26 off` is the validated-host arm / the x86_64 musl release bundle from `./dist` executed in an amd64 container. arm64 only: the x86_64 proof of Ubuntu 26.04 is a human run on x86_64 hardware |
-| `just harness-smoke [control\|slim]` | ON-DEMAND live smoke of the adapter rows against the REAL harness binaries and logins (a few short turns per tool); never in the gate, CI or mutants; control = hang shim, no spend; slim = the real claude against a stand-in of the API, no login and no spend |
+| `just harness-smoke [control\|slim\|slim-codex]` | ON-DEMAND live smoke of the adapter rows against the REAL harness binaries and logins (a few short turns per tool); never in the gate, CI or mutants; control = hang shim, no spend; slim = the real claude, slim-codex = the real codex, each against a stand-in of the API, no login and no spend |
 | `just web-smoke [plant\|plant-walk\|plant-pick\|plant-tab]` | ON-DEMAND browser smoke of `ae web`: headless Chrome (the absolute path in `AE_WEB_SMOKE_CHROME`, else the stock install path) against a real loopback listener over a scratch state root, four cells (1440x900 and 360x740, light and dark); the real sends are in the 1440x900 dark cell (the Send click and the walk's verdicts and edge cases) and in the S3a compose cell (`s3a-*`: a decision answer and a new topic, each sent by one press, a board that changes while an answer is on its way, a lost receipt and Check again, on a second scratch listener); never in the gate, the Mac subset, CI or mutants; each plant passes only when its served-faulty `app.mjs` fails at one named check: `plant` (no focus guard) at `focus-kept`, `plant-walk` (Keep sends the Ask line) at `walk-keep`, `plant-pick` (the recommended option sends nothing) at `t1-pick-recommended` and `plant-tab` (no tab focus guard) at `tab-focus-kept`, both in the topic tab cases (`t1-*`, `tab-focus-kept`). [Browser smoke](web.md#browser-smoke) |
 
 ## Tests
@@ -1285,6 +1285,13 @@ global file, the rule, the memory and the MCP tool of their account. A `--slim` 
 none of these, exactly nine tools, and the text of `slim-rules.md` once. Only the `--slim=bare` seat also lacks the
 project file. Then the session stops, the core text changes, and the resumed `--slim` seat must show the new text. The case
 prints one line for each judged request, never a request. `AE_HARNESS_SMOKE_STEP_SECS` bounds each step.
+
+`just harness-smoke slim-codex` asks the real `codex` in the same steps, with one normal seat as the control. A slim Codex
+seat works in its normal account, so every seat must show the global file. The control must show its skill and the tool
+for subagents, and it must call the MCP server of its account and that of its plugin. A slim seat must do none of this.
+The resumed `--slim` seat must keep the old core text, because Codex keeps what a conversation began with. The stand-in is
+also the proxy of the client and refuses every address outside. Connected apps need a real login, so the case says
+nothing about them.
 
 Bounds. Each step has a deadline (`ready` gets three minutes while the watchdog runs: a tool that
 opens on a folder-trust block, claude, is answered by the watchdog's 60 s cycle); each tool has a hard outer bound (its driver runs on its own

@@ -11119,6 +11119,7 @@ fn harness_smoke_leaks(justfile: &str, others: &[(&str, &str)]) -> Vec<String> {
         "test(=harness_smoke::live_harness_smoke)",
         "test(=harness_smoke::live_harness_smoke_hang_control)",
         "test(=harness_smoke::slim::live_slim_smoke)",
+        "test(=harness_smoke::slim::live_slim_codex_smoke)",
     ] {
         if !body.is_empty() && !body.contains(needed) {
             leaks.push(format!("the recipe lost `{needed}`"));
@@ -11235,7 +11236,10 @@ fn the_live_harness_smoke_is_reachable_only_by_typing_its_recipe() {
     let leaks = harness_smoke_source_leaks(&source);
     assert!(leaks.is_empty(), "{leaks:#?}");
     let slim = read(&root().join("tests/it/slim_smoke_spec.rs"));
-    let leaks = live_smoke_source_leaks(&slim, &["live_slim_smoke"]);
+    let leaks = live_smoke_source_leaks(&slim, &["live_slim_smoke", "live_slim_codex_smoke"]);
+    assert!(leaks.is_empty(), "{leaks:#?}");
+    let codex = read(&root().join("tests/it/slim_codex_smoke_spec.rs"));
+    let leaks = live_smoke_source_leaks(&codex, &[]);
     assert!(leaks.is_empty(), "{leaks:#?}");
 }
 
@@ -11246,7 +11250,7 @@ fn the_live_harness_smoke_guards_catch_every_way_of_reaching_it() {
                 export TMUX_TMPDIR=lane\n    command -v jobs-budget\n    export NEXTEST_TEST_THREADS=1\n    \
                 AE_HARNESS_SMOKE=1 nice -n 10 cargo nextest run --locked --run-ignored only --no-capture \
                 -E \"binary(it) & test(=harness_smoke::live_harness_smoke) test(=harness_smoke::live_harness_smoke_hang_control) \
-                test(=harness_smoke::slim::live_slim_smoke)\"\n\
+                test(=harness_smoke::slim::live_slim_smoke) test(=harness_smoke::slim::live_slim_codex_smoke)\"\n\
                 rust-test:\n    just _tmux-isolated test\n";
     assert!(
         harness_smoke_leaks(good, &[]).is_empty(),

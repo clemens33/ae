@@ -7370,6 +7370,7 @@ rust-test:
 # `just harness-smoke control` runs the hanging-shim control, which spends nothing;
 # `just harness-smoke slim` asks the real claude what a slim seat sends, against a
 # stand-in of the API on this machine: no login, no model and no spend.
+# `just harness-smoke slim-codex` asks the real codex the same.
 harness-smoke mode="": _build-host
     #!/usr/bin/env bash
     set -euo pipefail
@@ -7377,7 +7378,8 @@ harness-smoke mode="": _build-host
         "") filter='test(=harness_smoke::live_harness_smoke)' ;;
         control) filter='test(=harness_smoke::live_harness_smoke_hang_control)' ;;
         slim) filter='test(=harness_smoke::slim::live_slim_smoke)' ;;
-        *) echo "usage: just harness-smoke [control|slim]" >&2; exit 2 ;;
+        slim-codex) filter='test(=harness_smoke::slim::live_slim_codex_smoke)' ;;
+        *) echo "usage: just harness-smoke [control|slim|slim-codex]" >&2; exit 2 ;;
     esac
     # The suite's runners register their scratch under TMUX_TMPDIR, so a run needs one. It is
     # this run's own; a run killed before its Drop leaves registered roots, and this trap kills
