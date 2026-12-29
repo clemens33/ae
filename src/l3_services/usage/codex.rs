@@ -165,6 +165,24 @@ fn parse_tail(bytes: &[u8], starts_at_boundary: bool) -> Parsed {
     parsed
 }
 
+/// The first completed request includes cached tokens in its input count.
+pub(crate) fn first_input(prefix: &[u8]) -> Option<u64> {
+    prefix
+        .split_inclusive(|byte| *byte == b'\n')
+        .find_map(|line| {
+            let row = json::parse(std::str::from_utf8(line.strip_suffix(b"\n")?).ok()?).ok()?;
+            if row.get_str("type") != Some("event_msg") {
+                return None;
+            }
+            let payload = row.get("payload")?;
+            if payload.get_str("type") != Some("token_count") {
+                return None;
+            }
+            let usage = payload.get("info")?.get("last_token_usage")?;
+            valid_count(usage.get("input_tokens"))
+        })
+}
+
 fn valid_count(value: Option<&json::Value>) -> Option<u64> {
     match value? {
         json::Value::Num(number) => u64::try_from(*number).ok(),

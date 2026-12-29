@@ -694,7 +694,7 @@ file `policy.<slot>`: the SHA-256 of the context it handed a fresh conversation,
 session, the seat, the tool and its store, the launch, the process and the conversation. The
 hashed render holds no core version, no version directory and no clock. A fresh conversation proves its instructions.
 A normal resume carries the original proof because the tool keeps the instructions it read.
-A slim Claude resume replaces the prompt and records the new proof. The check compares the proof with the render the
+A slim Codex resume keeps the original proof. A slim Claude resume replaces the prompt and records the new proof. The check compares the proof with the render the
 running core would hand the seat now. One atom of the form
 ` · instructions <state> · <age> · recover: <way>` goes to the agent line:
 
@@ -1903,7 +1903,7 @@ All switches default to `off`. Each command reads the global config again.
   spawn workers when to use the pool.
 - `store` gives seats a command for [shared session notes](delegation.md#shared-session-notes)
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean)
-- `slim` admits [slim Claude workers](helpers.md#start-a-slim-claude-worker) with `spawn --slim` or `--slim=bare`.
+- `slim` admits [slim Claude or Codex workers](helpers.md#start-a-slim-worker) with `spawn --slim` or `--slim=bare`.
 - `worktree` enables [spawn --worktree](helpers.md#start-a-worker-in-a-new-worktree) in local sessions.
   Run `ae features worktree on` to enable it. Git creates the checkout after spawn validates the profile and client.
   With the switch on, the session manual and the lead instructions recommend a worktree for workers who edit files.
@@ -3978,7 +3978,7 @@ back to the profile's own account; with no client recorded it is still "already 
 Automatic reseats always choose bare profiles and clear the client.
 
 **Slim workers.** Use `ae reseat SESSION NAME --no-slim` to restore the normal launch.
-Add `--using PROFILE` when you move to another client. See [slim workers](helpers.md#start-a-slim-claude-worker).
+Add `--using PROFILE` when you move to another client. See [slim workers](helpers.md#start-a-slim-worker).
 
 **Fast mode.** `--fast` runs the seat at its client's Fast mode from its next start on, and
 `--no-fast` at the explicit standard tier. Today only codex has a switch: ae appends

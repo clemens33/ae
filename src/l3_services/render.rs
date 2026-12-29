@@ -435,10 +435,10 @@ fn leadership_rules(switches: &features::Switches) -> String {
     };
     let advice = worktree_advice(switches);
     let slim = if switches.value(Feature::Slim).0 {
-        "\nFor a scoped Claude task, use spawn NAME --using PROFILE --slim (or --slim=bare to omit project rules). \
+        "\nFor a scoped Claude or Codex task, use spawn NAME --using PROFILE --slim (or --slim=bare to omit project rules). \
         Give a brief with Goal (result and acceptance), Scope (directory, base, allowed files and commits), \
         Knowledge (needed facts, preferences and absolute paths, or none), Verify (commands and pass conditions), \
-        Return (format, size, deadline and contact). The worker gets only short ae rules, owner limits, \
+        Return (format, size, deadline and contact). Codex still reads global account instructions. The worker gets short ae rules, owner limits, \
         project instructions unless bare, and your brief. Use a normal worker for connectors, browsers, skills, \
         subagents, owner prose or knowledge you cannot name."
     } else {
@@ -1173,8 +1173,13 @@ pub(crate) fn slim_texts(
     session: &str,
     slot: &str,
     agent: &str,
+    strategy: crate::tool::SlimSpec,
     rules: &str,
 ) -> SeatTexts {
+    let global = match strategy {
+        crate::tool::SlimSpec::Codex => "Codex still reads global account instructions.\n",
+        crate::tool::SlimSpec::Claude | crate::tool::SlimSpec::None => "",
+    };
     // The third paragraph of the shared prompt defines every turn marker.
     let markers = CORE.split("\n\n").nth(2).unwrap_or_default();
     let [ask, state, reply] = ["ask", "state", "reply"]
@@ -1184,7 +1189,7 @@ pub(crate) fn slim_texts(
          Ask your assignment owner via {ask} NAME 'question'. \
          Declare {state} working when you start. After asking, declare \
          {state} waiting-agent --on NAME 'reason of 80–600 characters' if blocked. Reply with {reply} ID 'result', \
-         then declare {state} done.\n\nOwner limits take precedence over the brief.\n{rules}"
+         then declare {state} done.\n\n{global}Owner limits take precedence over the brief.\n{rules}"
     );
     SeatTexts {
         context,

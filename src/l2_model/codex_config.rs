@@ -7,6 +7,20 @@
 //! subset and fails closed. Anything it cannot read whole is
 //! [`Conflict::Config`], never "no conflict".
 
+pub(crate) mod slim;
+
+/// Exercise both slim layer policies and the profile reader from the
+/// existing hostile-input target without exporting any server data.
+#[doc(hidden)]
+#[must_use]
+pub fn slim_readable(bytes: &[u8], operands: &[String]) -> bool {
+    let _ = slim::check(operands);
+    let managed = slim::read(bytes, true, true);
+    let ordinary = slim::read(bytes, false, false);
+    debug_assert!(managed.is_err() || ordinary.is_ok());
+    ordinary.is_ok()
+}
+
 /// Why ae leaves both launch pins out, in the order a launch names the first
 /// that holds: a later variant outranks an earlier one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,8 +126,12 @@ pub fn argv(argv: &[String]) -> Option<Conflict> {
 /// spelling, and `--worktree`: codex reads its project layers from that
 /// directory or from the new managed worktree, which ae does not resolve.
 pub fn argv_profiles(argv: &[String]) -> Result<Vec<String>, Conflict> {
+    profiles(argv.get(1..).unwrap_or_default())
+}
+
+pub(crate) fn profiles(operands: &[String]) -> Result<Vec<String>, Conflict> {
     let mut names = Vec::new();
-    let mut words = argv.iter().skip(1);
+    let mut words = operands.iter();
     while let Some(word) = words.next() {
         let word = word.as_str();
         if word == "--" {
@@ -362,6 +380,14 @@ impl<'a> Scan<'a> {
 
     /// The whole document, each leaf to `each` with its full path.
     fn document(&mut self, each: &mut dyn FnMut(&[String], &Value)) -> Result<(), Unread> {
+        self.walk(each, false)
+    }
+
+    fn walk(
+        &mut self,
+        each: &mut dyn FnMut(&[String], &Value),
+        tables: bool,
+    ) -> Result<(), Unread> {
         let mut table: Vec<String> = Vec::new();
         loop {
             self.gaps()?;
@@ -372,6 +398,9 @@ impl<'a> Scan<'a> {
                 let array = self.eat("[");
                 self.blank();
                 table = self.key()?;
+                if tables {
+                    each(&table, &Value::Other);
+                }
                 self.blank();
                 if !self.eat("]") || (array && !self.eat("]")) {
                     return Err(Unread);

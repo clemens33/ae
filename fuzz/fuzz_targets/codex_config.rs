@@ -27,4 +27,8 @@ fuzz_target!(|data: &[u8]| {
         .collect();
     let _ = std::hint::black_box(argv(&words));
     let _ = std::hint::black_box(argv_profiles(&words));
+    let readable = ae::codex_config::slim_readable(data, &words[1..]);
+    if std::str::from_utf8(data).is_err() {
+        assert!(!readable);
+    }
 });

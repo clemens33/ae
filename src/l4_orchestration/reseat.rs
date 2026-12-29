@@ -2976,9 +2976,12 @@ pub(crate) fn resolution(dir: &Path, name: &str, agent: &str) -> Result<Resolved
 
 /// Only a resolved command can lack a slim form. Leave an unresolved
 /// destination to the usual checks so a return keeps the pair gate's reason.
-pub(crate) fn lacks_slim(dir: &Path, bytes: &[u8], name: &str, agent: &str) -> bool {
+pub(crate) fn lacks_slim(dir: &Path, bytes: &[u8], name: &str, agent: &str, slot: &str) -> bool {
+    let Ok(Some(form)) = crate::meta::raw_seat_slim(bytes, slot) else {
+        return false;
+    };
     moving_named(dir, bytes, name, agent)
-        .is_ok_and(|moving| crate::run::slim::check_profile(&moving.command).is_err())
+        .is_ok_and(|moving| slim_destination(bytes, slot, form, &moving).is_err())
 }
 
 /// `name` resolved for the seat `agent`: a bare profile, or a `profile@client`
@@ -3745,7 +3748,7 @@ fn destination(
         Some(moving) => moving,
         None => resolve()?,
     };
-    slim_guard(bytes, &seated.slot, parsed, &moving.command).map_err(|why| {
+    slim_guard(bytes, &seated.slot, parsed, &moving).map_err(|why| {
         format!(
             "Error: {}. Nothing was reseated.",
             why.trim_end_matches('.')
@@ -3980,16 +3983,30 @@ fn locked_source(locked: &[u8], slot: &str) -> String {
         .unwrap_or_default()
 }
 
-fn slim_guard(bytes: &[u8], slot: &str, parsed: &Parsed, command: &str) -> Result<(), String> {
-    let slim = crate::meta::raw_seat_slim(bytes, slot)?.is_some();
-    if !slim && parsed.no_slim && parsed.implicit && parsed.tier.is_none() {
+fn slim_destination(
+    bytes: &[u8],
+    slot: &str,
+    form: crate::meta::Slim,
+    moving: &Moving,
+) -> Result<(), String> {
+    let command =
+        crate::launch_cmd::lex_simple_command(&moving.command).map_err(|why| why.to_string())?;
+    let home = moving.account.as_ref().map(|a| a.path.as_path());
+    let (cwd, _) = crate::meta::effective_seat_dir(bytes, slot)?;
+    crate::run::slim::check_destination(&command, form, home, Path::new(&cwd))
+}
+
+fn slim_guard(bytes: &[u8], slot: &str, parsed: &Parsed, moving: &Moving) -> Result<(), String> {
+    let slim = crate::meta::raw_seat_slim(bytes, slot)?;
+    if slim.is_none() && parsed.no_slim && parsed.implicit && parsed.tier.is_none() {
         return Err(format!("{} already runs without --slim", parsed.agent));
     }
-    if slim && !parsed.no_slim {
+    if let Some(form) = slim.filter(|_| !parsed.no_slim) {
         if parsed.profile.contains(':') {
             return Err("A composed profile needs --no-slim.".to_owned());
         }
-        crate::run::slim::validate(command)?;
+        slim_destination(bytes, slot, form, moving)?;
+        crate::run::slim::rules()?;
     }
     Ok(())
 }
@@ -4017,7 +4034,7 @@ fn requested_guard(
         )?;
         return Err(Halt::End(Ended::Refused(CauseClass::Other)));
     }
-    if let Err(why) = slim_guard(locked, &seat.target.slot, ask.parsed, &seat.moving.command) {
+    if let Err(why) = slim_guard(locked, &seat.target.slot, ask.parsed, &seat.moving) {
         writeln!(
             err,
             "Error: {}. Nothing was stopped or reseated.",

@@ -158,7 +158,7 @@ fn spawn_profile(
     // profile from its client, so every later row carries the bare profile.
     if slim.is_some() {
         if profile.contains(':') {
-            return Err("Error: --slim requires a named Claude profile.".to_owned());
+            return Err("Error: --slim requires a named Claude or Codex profile.".to_owned());
         }
         if rest.iter().all(|word| word.trim().is_empty()) {
             return Err("Error: --slim requires a task after the options.".to_owned());
@@ -1341,10 +1341,17 @@ fn record_spawned_seat_opening(
     {
         return Err(why);
     }
-    if parsed.slim.is_some() {
+    if let Some(form) = parsed.slim {
         let global = facts.global.as_deref().unwrap_or_else(|| Path::new(""));
         crate::features::require(global, crate::features::Feature::Slim)?;
-        crate::run::slim::check(&lexed)?;
+        let store = crate::run::composed::account(&command, tool, &crate::run::env_lookup);
+        let cwd = target.unwrap_or_else(|| Path::new(&facts.work_dir));
+        crate::run::slim::check_destination(
+            &lexed,
+            form,
+            store.as_ref().map(|a| a.path.as_path()),
+            cwd,
+        )?;
         crate::run::slim::rules()?;
     }
     // Git runs after admission and outside the seat lock.

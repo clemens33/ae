@@ -18,7 +18,8 @@ const TITLE_PIN: &str = r#"tui.terminal_title=["session-id"]"#;
 /// The largest config layer ae reads; a larger one is no layer ae can judge.
 const LAYER_CAP: u64 = 1 << 20;
 /// Codex's system layers on Unix: the system config and the legacy managed one.
-const SYSTEM_LAYERS: [&str; 2] = ["/etc/codex/config.toml", "/etc/codex/managed_config.toml"];
+pub(super) const SYSTEM_LAYERS: [&str; 2] =
+    ["/etc/codex/config.toml", "/etc/codex/managed_config.toml"];
 
 /// What a steer launch records about its pins.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,12 +341,12 @@ impl Layers<'_> {
 /// from any layer or `-c`); that root is always one of these directories, so
 /// reading them all never misses a layer codex reads, at the price of holding
 /// for one above the root that codex skips.
-fn project_dirs(cwd: &Path) -> impl Iterator<Item = &Path> {
+pub(super) fn project_dirs(cwd: &Path) -> impl Iterator<Item = &Path> {
     cwd.ancestors()
 }
 
 /// One file name, as codex joins a profile name to its home.
-fn plain_name(name: &str) -> bool {
+pub(super) fn plain_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\0'])
 }
 
@@ -356,17 +357,24 @@ fn read_layer(path: &Path) -> codex_config::Layer {
         conflict: Some(Conflict::Config),
         profiles: Vec::new(),
     };
+    match layer_bytes(path) {
+        Ok(Some(bytes)) => codex_config::layer(&bytes),
+        Ok(None) => codex_config::Layer::default(),
+        Err(()) => unread,
+    }
+}
+
+/// Both steer and slim follow links and require a complete, bounded regular file.
+pub(super) fn layer_bytes(path: &Path) -> Result<Option<Vec<u8>>, ()> {
     let canonical = match std::fs::canonicalize(path) {
         Ok(canonical) => canonical,
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
-            return codex_config::Layer::default();
-        }
-        Err(_) => return unread,
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
     };
     match crate::store::read_capped(&canonical, LAYER_CAP) {
-        Ok(crate::store::SourceRead::Ready(bytes)) => codex_config::layer(&bytes),
-        Ok(crate::store::SourceRead::Absent) => codex_config::Layer::default(),
-        _ => unread,
+        Ok(crate::store::SourceRead::Ready(bytes)) => Ok(Some(bytes)),
+        Ok(crate::store::SourceRead::Absent) => Ok(None),
+        _ => Err(()),
     }
 }
 

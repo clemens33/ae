@@ -1189,7 +1189,12 @@ fn instructions_start(
         store: crate::policy::files::store_of(store),
         id: id.to_owned(),
         conversation: match probe {
-            Some(Probe::Found) if seat.slim.is_some() => proof::Conversation::Replaced,
+            Some(Probe::Found)
+                if seat.slim.is_some()
+                    && seat.tool.adapter().launch.slim == crate::tool::SlimSpec::Claude =>
+            {
+                proof::Conversation::Replaced
+            }
             Some(Probe::Found) => proof::Conversation::Found,
             Some(Probe::Unprobed) => proof::Conversation::Unnamed,
             _ => proof::Conversation::Fresh,
@@ -1332,6 +1337,7 @@ fn seat_texts(dir: &Path, slot: &str, seat: &Seat) -> Result<crate::render::Seat
             &seat.session,
             slot,
             &seat.agent,
+            seat.tool.adapter().launch.slim,
             &slim::rules()?,
         ));
     }
@@ -3417,7 +3423,18 @@ pub(crate) fn read_seat(
     command_snapshot: Option<&str>,
 ) -> Result<Seat, String> {
     let (seat, _) = authorized_seat(dir, slot, command_snapshot)?;
-    if seat.slim.is_some() {
+    if let Some(form) = seat.slim {
+        if seat.tool.adapter().launch.slim == crate::tool::SlimSpec::Codex {
+            let (_, identity) = launch_store(slot, &seat)?;
+            let command = crate::launch_cmd::lex_simple_command(seat.command.as_str())
+                .map_err(|why| why.to_string())?;
+            slim::check_destination(
+                &command,
+                form,
+                slim::account_path(&identity.effective),
+                Path::new(&seat.work_dir),
+            )?;
+        }
         slim::rules()?;
     }
     Ok(seat)

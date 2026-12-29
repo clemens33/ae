@@ -9,8 +9,10 @@ supervision.
 ## Slim worker startup
 
 With a complete journal, the watchdog reads up to the first MiB of each slim
-conversation until it finds the first real assistant request. It counts input,
-cache creation and cache reads once. Above 30,000 tokens it sends the lead a
+conversation. For Claude it counts input, cache creation and cache reads on
+the first real assistant request. For Codex it takes the first valid
+`last_token_usage.input_tokens` in the rollout. This count includes cached input.
+Above 30,000 tokens for Claude or 20,000 for Codex it sends the lead a
 `slim-notice`. The conversation id in the journal suppresses a second notice.
 Each watchdog tries at most three times per conversation and sets the send
 defer budget to zero. Only a proven refusal before submission permits a retry.

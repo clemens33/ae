@@ -28,7 +28,7 @@ fn single_quote_escape(text: &str) -> String {
 /// quoted word) and its outer quotes are TRIMMED by the fallback. Spelling the
 /// value as a TOML basic string takes the parse branch and yields the exact
 /// text, newlines and quotes included.
-fn toml_basic_string(text: &str) -> String {
+pub(crate) fn toml_basic_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
     for ch in text.chars() {

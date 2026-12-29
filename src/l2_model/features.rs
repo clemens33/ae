@@ -68,7 +68,7 @@ impl Feature {
             Self::Compose => {
                 "Choose a client, model, effort, MCP servers and skills for ae fleet run --using, spawn or manual reseat"
             }
-            Self::Slim => "Start a Claude worker with spawn --slim or --slim=bare",
+            Self::Slim => "Start a Claude or Codex worker with spawn --slim or --slim=bare",
             Self::Fleet => "Run headless workers for a list of work items",
             Self::Store => "Share a SQLite file for work claims, notes and results in each session",
             Self::Worktree => "Create a branch and linked git worktree with spawn --worktree",

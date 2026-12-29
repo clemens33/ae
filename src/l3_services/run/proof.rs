@@ -15,7 +15,7 @@ pub(super) enum Conversation {
     Fresh,
     /// The recorded one, which the probe found.
     Found,
-    /// A slim resume replaces the prompt because the snapshot is off.
+    /// A slim Claude resume replaces the prompt because the snapshot is off.
     Replaced,
     /// One this start cannot name: the probe could not look, or the fresh id
     /// was not recorded.

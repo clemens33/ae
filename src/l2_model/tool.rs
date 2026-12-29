@@ -92,6 +92,8 @@ pub(crate) enum InitialTurn {
 pub(crate) enum SlimSpec {
     /// Exclude instruction files and restrict tools through Claude settings and flags.
     Claude,
+    /// Keep the account home and restrict instructions and tools with launch overrides.
+    Codex,
     /// This harness has no slim form.
     None,
 }
@@ -1545,7 +1547,7 @@ const CODEX: ToolAdapter = ToolAdapter {
         context: ContextChannel::DeveloperInstructions,
         command: CommandForm::InlinePrompt,
         initial_turn: InitialTurn::RegisterSessionId,
-        slim: SlimSpec::None,
+        slim: SlimSpec::Codex,
     },
     resume: ResumeSpec {
         form: ResumeForm::Subcommand {
@@ -3397,7 +3399,7 @@ mod tests {
                         context: ContextChannel::DeveloperInstructions,
                         command: CommandForm::InlinePrompt,
                         initial_turn: InitialTurn::RegisterSessionId,
-                        slim: SlimSpec::None,
+                        slim: SlimSpec::Codex,
                     },
                     resume: ResumeSpec {
                         form: ResumeForm::Subcommand {

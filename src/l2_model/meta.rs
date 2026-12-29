@@ -245,10 +245,10 @@ pub struct RosterEntry {
 /// adds no tier word and codex keeps its own configured tier.
 pub const TIER_PREFIX: &str = "tier.";
 
-/// Launch form of a spawned Claude seat.
+/// Launch form of a spawned Claude or Codex seat.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Slim {
-    /// Exclude the account instructions.
+    /// Keep project instructions. Codex also keeps global account instructions.
     On,
     /// Also exclude project instructions.
     Bare,

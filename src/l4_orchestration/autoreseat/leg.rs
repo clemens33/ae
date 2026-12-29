@@ -675,7 +675,7 @@ pub(crate) fn listed_with_holds(
     // an exhausted list. Forecast and execution both use this list.
     if matches!(crate::meta::raw_seat_slim(bytes, &seat.slot), Ok(Some(_))) {
         for (name, provenance) in &mut list {
-            if crate::reseat::lacks_slim(dir, bytes, name, &seat.name) {
+            if crate::reseat::lacks_slim(dir, bytes, name, &seat.name, &seat.slot) {
                 *provenance = Provenance::NoSlim;
             }
         }
@@ -1608,7 +1608,7 @@ pub(crate) fn home(
         super::returns_since(events, session, &row.slot, &row.name, since) >= super::MAX_RETURNS;
     let incompatible = crate::meta::read_bytes(dir).ok().is_some_and(|bytes| {
         matches!(crate::meta::raw_seat_slim(&bytes, &row.slot), Ok(Some(_)))
-            && crate::reseat::lacks_slim(dir, &bytes, &chain.origin, &row.name)
+            && crate::reseat::lacks_slim(dir, &bytes, &chain.origin, &row.name, &row.slot)
     });
     let target = if incompatible {
         Err(skip_word(Skip::NoSlim).into_owned())

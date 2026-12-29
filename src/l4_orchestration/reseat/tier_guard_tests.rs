@@ -36,7 +36,7 @@ fn root() -> (Root, PathBuf) {
     let root = owned.0.canonicalize().expect("a canonical private root");
     std::fs::write(
         root.join("config"),
-        "[profiles]\ncodex-a = \"codex --model gpt-a\"\ncodex-b = \"codex --model gpt-b\"\n",
+        "[profiles]\ncodex-a = \"codex --model gpt-a\"\ncodex-b = \"codex --model gpt-b\"\nother = \"opencode\"\n",
     )
     .expect("a private global config");
     (owned, root)
@@ -163,9 +163,15 @@ fn the_slim_filter_preserves_the_reason_for_an_unapproved_return() {
         panic!("unapproved pair")
     };
     assert!(why.contains("approved"), "{why}");
-    assert!(!lacks_slim(&dir, bytes.as_bytes(), name, "lead"));
-    assert!(!lacks_slim(&dir, bytes.as_bytes(), "missing", "lead"));
-    assert!(lacks_slim(&dir, bytes.as_bytes(), "codex-a", "lead"));
+    assert!(!lacks_slim(&dir, bytes.as_bytes(), name, "lead", "main"));
+    assert!(!lacks_slim(
+        &dir,
+        bytes.as_bytes(),
+        "missing",
+        "lead",
+        "main"
+    ));
+    assert!(lacks_slim(&dir, bytes.as_bytes(), "other", "lead", "main"));
 }
 
 #[test]

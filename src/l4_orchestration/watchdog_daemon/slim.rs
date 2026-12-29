@@ -4,6 +4,7 @@
 
 use super::{Cycle, Event, QuotaDelivery};
 use crate::meta::{Meta, RecordedConfigHome};
+use crate::tool::{SlimSpec, ToolKind};
 use std::io::Read;
 use std::path::Path;
 
@@ -13,6 +14,7 @@ pub(super) struct Start {
     name: String,
     id: String,
     path: std::path::PathBuf,
+    strategy: SlimSpec,
     attempts: u8,
 }
 
@@ -39,23 +41,54 @@ pub(super) fn prepare(meta: &Meta, starts: &mut Vec<Start>) {
         else {
             continue;
         };
-        let Ok(dir) = crate::meta::resolve_seat_dir(meta, &row.slot) else {
+        let Some(binary) = row.binary.as_deref() else {
             continue;
+        };
+        let strategy = ToolKind::from_binary_name(binary).adapter().launch.slim;
+        let path = match strategy {
+            SlimSpec::Claude => {
+                let Ok(dir) = crate::meta::resolve_seat_dir(meta, &row.slot) else {
+                    continue;
+                };
+                crate::run::claude_transcript(home, Path::new(&dir), &id)
+            }
+            SlimSpec::Codex => home.join("sessions"),
+            SlimSpec::None => continue,
         };
         starts.push(Start {
             name: row.name.clone(),
-            path: crate::run::claude_transcript(home, Path::new(&dir), &id),
+            path,
+            strategy,
             id,
             attempts: 0,
         });
     }
 }
 
-fn first_input(path: &Path) -> Option<u64> {
+fn prefix(path: &Path) -> Option<Vec<u8>> {
     let file = crate::store::open_regular(path).ok()?;
-    let mut prefix = Vec::new();
-    file.take(1 << 20).read_to_end(&mut prefix).ok()?;
-    crate::usage::claude::first_input(&prefix)
+    let mut bytes = Vec::new();
+    file.take(1 << 20).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+fn first_input(start: &Start) -> Option<u64> {
+    match start.strategy {
+        SlimSpec::Claude => crate::usage::claude::first_input(&prefix(&start.path)?),
+        SlimSpec::Codex => {
+            let crate::quota::Bounded::Ready(Some(file)) = crate::quota::find_codex_rollout(
+                &start.path,
+                &start.id,
+                &mut crate::quota::Budget::new(),
+            )
+            .ok()?
+            else {
+                return None;
+            };
+            crate::usage::codex::first_input(&prefix(file.path())?)
+        }
+        SlimSpec::None => None,
+    }
 }
 
 impl Start {
@@ -63,7 +96,7 @@ impl Start {
     fn cycle(
         &mut self,
         events: &[Event],
-        read: impl FnOnce(&Path) -> Option<u64>,
+        read: impl FnOnce(&Self) -> Option<u64>,
         send: impl FnOnce(&str, &str) -> QuotaDelivery,
     ) -> Option<String> {
         if self.attempts >= ATTEMPTS {
@@ -81,8 +114,13 @@ impl Start {
             self.attempts = ATTEMPTS;
             return None;
         }
-        let size = read(&self.path)?;
-        if size > 30_000 {
+        let size = read(self)?;
+        let limit = match self.strategy {
+            SlimSpec::Claude => 30_000,
+            SlimSpec::Codex => 20_000,
+            SlimSpec::None => return None,
+        };
+        if size > limit {
             self.attempts += 1;
             let text = format!(
                 "Slim worker {} started with {size} input tokens. Check its global instructions and tools.",
@@ -147,6 +185,7 @@ fn a_held_slim_notice_prevents_a_second_send_after_restart() {
         name: "scout".into(),
         id: "c1".into(),
         path: std::path::PathBuf::new(),
+        strategy: SlimSpec::Claude,
         attempts: 0,
     };
     let missed = start.cycle(
@@ -163,6 +202,7 @@ fn a_draft_on_the_lead_stops_after_three_proven_refusals() {
         name: "scout".into(),
         id: "c1".into(),
         path: std::path::PathBuf::new(),
+        strategy: SlimSpec::Claude,
         attempts: 0,
     };
     let mut sends = 0;

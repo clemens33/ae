@@ -315,7 +315,7 @@ With `ae features compose on` in the global config, a worker can request
 harness and account. See [Seat composition](commands.md#seat-composition)
 for account approvals, limits and recovery.
 
-### Start a slim Claude worker
+### Start a slim worker
 
 Run `ae features slim on` once. The owner supplies `~/.ae/slim-rules.md` in the ae state directory.
 Use a regular UTF-8 file of 1–4096 bytes with some nonblank text and no NUL bytes.
@@ -326,29 +326,46 @@ Give the worker the complete task after the options.
 spawn scout --using myprofile --slim -- Read src/main.rs and list its entry points.
 ```
 
-Choose a named Claude profile, optionally with an approved account.
-Use a profile that leaves settings, tools, MCP, browser and system prompt options to ae.
-ae disables Chrome, configured MCP servers, auto memory and artifacts for this process.
+Choose a named Claude or Codex profile, optionally with an approved account.
 The worker gets short ae instructions, the owner's limits and your brief.
-`--slim` keeps project instructions. `--slim=bare` also excludes the project's
+`--slim` keeps project instructions. `--slim=bare` skips them.
+
+**Claude.** Use a profile that leaves settings, tools, MCP, browser and system prompt options to ae.
+ae disables Chrome, configured MCP servers, auto memory and artifacts for this process.
+`--slim=bare` excludes the project's
 `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude/rules/**`.
-ae leaves the client files alone.
+
+**Codex.** Both forms still read global account instructions from `AGENTS.override.md` or `AGENTS.md`.
+Check that file for extra context. ae keeps the same account home and uses launch options
+to disable skill instructions, apps, plugins, subagents and MCP servers.
+The bare form sets `project_doc_max_bytes=0`. Use a profile that leaves those settings
+and the developer instructions to ae. A remote target or a change of folder in the profile
+prevents ae from checking the files. Use `spawn --dir` for a different folder.
+
+ae reads the system, account and selected profile files and each ancestor's `.codex/config.toml`
+at each start. If ae cannot read a layer, determine a server transport or honor a managed setting,
+ae refuses the start and names the file. ae also checks `/etc/codex/managed_config.toml`
+because its settings take precedence over launch options. ae leaves the client files alone.
+
+Device management, cloud and enterprise policies and package defaults can still affect the client.
+ae cannot inspect these sources. The startup size check below is the only way ae can flag their cost.
 
 Supply the goal and acceptance criteria, directory, base, allowed edits and commit policy.
 Include essential facts and absolute paths, verification commands, expected results and reply instructions.
 Choose a normal worker for tasks that need connectors, a browser, skills or subagents.
 
-`ae list` shows the form. A restart or a move to another Claude profile keeps it,
+`ae list` shows the form. A restart or a move to another Claude or Codex profile keeps it,
 even after `ae features slim off`. To restore the ordinary prompt, run
 `ae reseat SESSION NAME --no-slim`. Include `--using PROFILE` to change clients.
 Run the command directly. A queued reseat refuses this flag.
 If the resumed seat shows older instructions after `--no-slim`, use `ae refresh`.
 Automatic reseat skips incompatible profiles and reports once when it exhausts the list.
-A slim worker uses `--system-prompt-snapshot off` to receive updated limits.
-Each resume costs one extra cache write.
+A slim Claude worker uses `--system-prompt-snapshot off` to receive updated limits.
+Each Claude resume costs one extra cache write. A Codex resume retains the original instructions.
+After a change to the limits, use `ae refresh` for a fresh conversation.
 
 The watchdog tells the lead once per conversation if the first request exceeds
-30,000 input tokens, including cache writes and reads. A small global file can
+30,000 input tokens for Claude or 20,000 for Codex. Both counts include cached input. A small global file can
 escape detection below that threshold. A client waiting at a dialog sends no
 first request to measure. A linked working directory or a project key longer than
 200 characters can put the transcript outside the expected path. A damaged journal

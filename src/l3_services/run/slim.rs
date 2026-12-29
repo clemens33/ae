@@ -1,4 +1,4 @@
-//! The launch contract for a slim Claude worker. Only spawn checks the
+//! The launch contract for a slim worker. Only spawn checks the
 //! feature switch. Every subsequent start trusts the row and rechecks its inputs.
 
 use crate::json::Value;
@@ -6,6 +6,8 @@ use crate::launch_cmd::{Resolved, SimpleCommand};
 use crate::meta::Slim;
 use crate::store::SourceRead;
 use crate::tool::SlimSpec;
+
+mod codex;
 
 pub(crate) fn rules() -> Result<String, String> {
     let root = crate::doors::state_root(crate::shape::current())
@@ -30,8 +32,9 @@ pub(crate) fn rules() -> Result<String, String> {
 pub(crate) fn check(command: &SimpleCommand) -> Result<(), String> {
     match command.tool().adapter().launch.slim {
         SlimSpec::Claude => check_claude(command),
+        SlimSpec::Codex => crate::codex_config::slim::check(command.operands()),
         SlimSpec::None => {
-            Err("--slim needs Claude. Use reseat with --no-slim to change clients.".into())
+            Err("--slim needs Claude or Codex. Use reseat with --no-slim to change clients.".into())
         }
     }
 }
@@ -62,12 +65,30 @@ fn check_claude(command: &SimpleCommand) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn validate(command: &str) -> Result<(), String> {
-    check_profile(command)?;
-    rules().map(|_| ())
+/// Only what varies by destination. Automatic selection skips incompatible
+/// profiles but leaves errors in the owner's shared rules to admission.
+pub(crate) fn check_destination(
+    command: &SimpleCommand,
+    form: Slim,
+    home: Option<&std::path::Path>,
+    cwd: &std::path::Path,
+) -> Result<(), String> {
+    check(command)?;
+    if command.tool().adapter().launch.slim == SlimSpec::Codex {
+        codex::overrides(command.operands(), home, cwd, form)?;
+    }
+    Ok(())
 }
 
-pub(crate) fn check_profile(command: &str) -> Result<(), String> {
+pub(super) fn account_path(account: &Resolved) -> Option<&std::path::Path> {
+    match account {
+        Resolved::Path(home) => Some(home),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+fn check_profile(command: &str) -> Result<(), String> {
     let parsed = crate::launch_cmd::lex_simple_command(command).map_err(|why| why.to_string())?;
     check(&parsed)
 }
@@ -78,15 +99,37 @@ pub(super) fn apply(
     base: &Resolved,
 ) -> Result<(), String> {
     let Some(form) = seat.slim else { return Ok(()) };
-    let quoted = crate::words::shell_quote(&settings(form, account, base)?);
-    let command = format!(
-        "{} --no-chrome --strict-mcp-config --mcp-config '{{\"mcpServers\":{{}}}}' \
-         --tools Bash,Read,Edit,Write,Monitor,TaskStop,WebSearch,WebFetch,ToolSearch \
-         --settings {quoted} --system-prompt-snapshot off",
-        seat.command.as_str()
-    );
+    let command = match seat.tool.adapter().launch.slim {
+        SlimSpec::Claude => claude(seat.command.as_str(), form, account, base)?,
+        SlimSpec::Codex => {
+            let parsed = crate::launch_cmd::lex_simple_command(seat.command.as_str())
+                .map_err(|why| why.to_string())?;
+            let words = codex::overrides(
+                parsed.operands(),
+                account_path(account),
+                std::path::Path::new(&seat.work_dir),
+                form,
+            )?;
+            format!("{}{words}", seat.command.as_str())
+        }
+        SlimSpec::None => return Err("--slim needs Claude or Codex".into()),
+    };
     seat.command = seat.command.with_text(command);
     Ok(())
+}
+
+fn claude(
+    profile: &str,
+    form: Slim,
+    account: &Resolved,
+    base: &Resolved,
+) -> Result<String, String> {
+    let quoted = crate::words::shell_quote(&settings(form, account, base)?);
+    Ok(format!(
+        "{profile} --no-chrome --strict-mcp-config --mcp-config '{{\"mcpServers\":{{}}}}' \
+         --tools Bash,Read,Edit,Write,Monitor,TaskStop,WebSearch,WebFetch,ToolSearch \
+         --settings {quoted} --system-prompt-snapshot off"
+    ))
 }
 
 fn settings(form: Slim, account: &Resolved, base: &Resolved) -> Result<String, String> {
