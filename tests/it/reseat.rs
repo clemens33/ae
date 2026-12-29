@@ -2556,6 +2556,10 @@ fn raced_reseat(tag: &str, race: &str) -> (Rig, String, (Option<i32>, String, St
     let rig = Rig::new(tag);
     let pane = rig.seat("spawned.0", "w1", "grok");
     rig.kill_tools(&pane);
+    raced_reseat_of(rig, race)
+}
+
+fn raced_reseat_of(rig: Rig, race: &str) -> (Rig, String, (Option<i32>, String, String)) {
     let (bin, witness) = (rig.scratch.join("race-bin"), rig.scratch.join("raced"));
     std::fs::create_dir(&bin).unwrap_or_else(|why| panic!("git shim directory: {why}"));
     let shim = bin.join("git");
@@ -2595,6 +2599,10 @@ fn a_taken_slot_is_refused(tag: &str, tool: &str) {
     );
     let (rig, heir, (code, out, err)) = raced_reseat(tag, &race);
     assert!(heir.contains("seat.spawned.0=heir\n"), "{heir}");
+    refuses_truthfully(&rig, &heir, (code, out, err));
+}
+
+fn refuses_truthfully(rig: &Rig, heir: &str, (code, out, err): (Option<i32>, String, String)) {
     let said = format!("out={out} err={err}");
     let never = |claim: &str| assert!(!said.contains(claim), "{claim}: {said}");
     never("records profile 'fake-opencode'");
@@ -2618,6 +2626,22 @@ fn a_move_whose_slot_another_seat_took_on_the_same_tool_claims_and_starts_nothin
 #[test]
 fn a_move_whose_slot_another_seat_took_on_another_tool_claims_and_starts_nothing() {
     a_taken_slot_is_refused("takenother", "codex");
+}
+
+#[test]
+fn a_move_whose_slot_a_same_named_seat_took_claims_and_starts_nothing() {
+    let rig = Rig::new("takenname");
+    rig.kill_tools(&rig.seat("spawned.0", "w1", "grok"));
+    let proven = format!("{}launch_id.spawned.0={FROZEN_RESEAT_LAUNCH}\n", rig.meta());
+    assert!(std::fs::write(rig.dir.join("meta"), &proven).is_ok());
+    let race = r#""$ae" "$at" retire w1 && "$ae" _roster "$dir" add-seat w1 --binary opencode \
+        --using fake-opencode-b && echo launch_id.spawned.0=next-launch >>"$dir/meta""#;
+    let (rig, heir, result) = raced_reseat_of(rig, race);
+    assert!(heir.contains("seat.spawned.0=w1\n"), "{heir}");
+    let claims = [&proven, &heir].map(|text| text.matches("launch_id.spawned.0=").count());
+    assert_eq!(claims, [1, 1], "{proven}{heir}");
+    assert!(!heir.contains(FROZEN_RESEAT_LAUNCH), "{heir}");
+    refuses_truthfully(&rig, &heir, result);
 }
 
 #[test]
