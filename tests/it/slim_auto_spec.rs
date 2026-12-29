@@ -154,3 +154,28 @@ fn a_limited_slim_worker_passes_over_a_codex_profile_beside_a_layer_that_refuses
     std::fs::write(layers.join("config.toml"), text).expect("SETUP: the layer");
     assert_goes_to_claude(&rig);
 }
+
+/// S9, S17: the core text is the same for every profile, so a broken one says nothing about any of
+/// them. The owner has to hear which file needs a repair. Kills: a notice that gives a profile the
+/// fault and hides the file, a move without the core text, and a stop.
+#[test]
+fn a_limited_slim_worker_with_a_broken_core_text_stays_and_the_owner_hears_the_file() {
+    let (rig, pane) = limited_worker("hrthincore", "fake-claude-a");
+    let core = rig.scratch.join("slim-rules.md");
+    std::fs::write(core, "").expect("SETUP: an empty core text");
+    let pid = rig.tool_pid(&pane, "claude");
+    let mut daemon = watch_stepped(&rig);
+    let over = [DONE_ACTION, REFUSED_ACTION, FAILED_ACTION, HELD_ACTION];
+    until_stepped(&rig, &mut daemon, || has(&rig, &over));
+    let journal = rig.events();
+    let refused = booked(&rig, REFUSED_ACTION);
+    let why = refused.first().and_then(|event| event.summary.as_deref());
+    let names_the_file = |text: &str| text.contains("slim-rules.md");
+    assert!(why.is_some_and(names_the_file), "{why:?}: {journal}");
+    until(&rig, || {
+        chat_lines(&rig).iter().any(|line| names_the_file(line))
+    });
+    let profile = rig.meta_row("profile.spawned.0");
+    assert_eq!(profile, "fake-claude-b", "{journal}");
+    assert_eq!(rig.tool_pid(&pane, "claude"), pid, "it still runs");
+}
