@@ -13,10 +13,9 @@
 //! the one the naming is about.
 //!
 //! Limits. A tool start that writes no record to the seat (a harness started by
-//! hand) is no boundary, also when a previous daemon saw it: the same prompt drawn again without a clear read keeps
-//! the first age and its one line. On one start, an ordinary seat's prompt that
-//! changes and returns without a clear read keeps its first age, and the prompt
-//! between is not told.
+//! hand) is no boundary. On one ordinary start, a one-look detour before the
+//! next naming keeps the first age and its one line. A new naming with a
+//! different question or keys starts a fresh age, including on a return.
 
 use std::io::Write;
 

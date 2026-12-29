@@ -536,6 +536,33 @@ pub struct HumanPrompt {
 }
 
 impl HumanPrompt {
+    /// A wrap can cost the folder proof even when the question still matches
+    /// the measured wording and hint. This comparison never authorizes input.
+    pub(crate) fn episode_question(&self) -> &str {
+        use crate::tool::Question;
+
+        let row = self.question.as_str();
+        if self.kind != DialogKind::FolderTrust {
+            return row;
+        }
+        for (question, block) in crate::tool::trust_questions() {
+            if block.hints.contains(&self.keys.as_str())
+                && let Some(line) = block.paragraphs.first()
+                && let Some(full) = line.split_inclusive('?').next()
+                && full.ends_with('?')
+            {
+                let drawn = match question {
+                    Question::StartsWith(head) => row.starts_with(head) && full.starts_with(row),
+                    Question::EndsWith(end) => row.ends_with(end) && full.ends_with(row),
+                };
+                if drawn {
+                    return full;
+                }
+            }
+        }
+        row
+    }
+
     /// The common operator detail for a startup dialog. Existing
     /// information panels keep their own question-and-keys copy.
     pub(crate) fn startup_notice(&self) -> Option<String> {

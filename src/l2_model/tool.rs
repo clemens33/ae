@@ -2200,6 +2200,14 @@ pub(crate) fn panels() -> impl Iterator<Item = PanelSpec> {
     KNOWN.iter().filter_map(|adapter| adapter.panel)
 }
 
+/// Measured folder questions and their whole blocks, including alternate layouts.
+pub(crate) fn trust_questions() -> impl Iterator<Item = (Question, TrustSpec)> {
+    KNOWN
+        .iter()
+        .flat_map(|adapter| std::iter::successors(adapter.prompt.as_ref(), |spec| spec.also))
+        .filter_map(|spec| Some((spec.question, spec.trust?)))
+}
+
 /// Whether `token` is a client token some adapter row declares.
 ///
 /// The picker's roster fact lives in a tmux option anyone with the server can

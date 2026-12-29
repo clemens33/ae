@@ -378,17 +378,18 @@ pub struct PaneState {
     /// fires. Only a footer read gone BEFORE the reset — the human cancelled —
     /// hands it back.
     pub limit_armed: Option<i64>,
-    /// Consecutive cycles showing a human-only prompt. It lives HERE, in the
-    /// carry, so a dead seat's reset clears it for free and a restart begins
-    /// again — exactly like the two latches above it. There is NO separate
-    /// latch flag: the streak IS the latch, reaching the bound exactly once,
-    /// which is how `throttle_streak` already names a persistent throttle.
+    /// Observations of the current question since its last change or clear.
     pub human_prompt_streak: u32,
     /// The tool start the prompt was last seen on: a different proven start
     /// is a new episode, named again.
     pub prompt_start: Option<String>,
-    /// The visible dialog held by the orchestrator's sweep, independent of redraws.
+    /// The current decision, using the owner notice's exact key on a sweep.
     pub sweep_prompt: Option<u64>,
+    /// Last single-row folder proven for this decision, across uncertain wraps.
+    pub prompt_folder: Option<u64>,
+    /// The ordinary seat keeps its mark while a replacement settles. A single
+    /// intervening redraw must not cause another naming of the same decision.
+    pub named_prompt: Option<(u64, Option<u64>)>,
     /// The launch whose continuation the helper last proved refused before paste.
     pub continuation_refused: Option<String>,
     /// The carried launch whose last watchdog look failed to prove the copy.

@@ -398,16 +398,47 @@ fn book_human_prompt(
     let prompt = seen.human_prompt.as_ref()?;
     let restarted =
         prior.prompt_start.is_some() && seen.start.is_some() && prior.prompt_start != seen.start;
-    let dialog = seen.sweep.as_ref().map(|_| prompt_identity(prompt));
-    let changed = dialog.is_some() && prior.sweep_prompt != dialog;
-    let streak = if restarted || changed {
+    let ordinary = seen.sweep.is_none();
+    let dialog = if ordinary {
+        decision_key(prompt)
+    } else {
+        prompt_identity(prompt)
+    };
+    // Promote only after apply: a landed answer at the bound zeroes the
+    // streak. A previous journal naming can still stand behind that answer.
+    if restarted || (prior.human_prompt_streak == 0 && !seen.prompt_named) {
+        next.named_prompt = None;
+    } else if ordinary && prior.human_prompt_streak >= knobs.human_prompt_cycles {
+        next.named_prompt = prior.sweep_prompt.map(|key| (key, prior.prompt_folder));
+    }
+    // A wrap may drop a space or the whole folder proof.
+    let folder = prompt
+        .trust
+        .as_ref()
+        .filter(|it| ordinary && !it.folderless() && it.wrapped.is_none())
+        .map(|it| crate::watchdog::capture_digest(&it.folder));
+    let differs = |old: Option<u64>| old.zip(folder).is_some_and(|(a, b)| a != b);
+    let changed = prior.sweep_prompt != Some(dialog) && (!ordinary || prior.sweep_prompt.is_some())
+        || differs(prior.prompt_folder);
+    let back = next
+        .named_prompt
+        .filter(|(key, path)| *key == dialog && !differs(*path));
+    next.prompt_folder = if changed || restarted {
+        folder.or_else(|| back.and_then(|(_, path)| path))
+    } else {
+        folder.or(prior.prompt_folder)
+    };
+    let streak = if changed && back.is_some() {
+        // The last named question returned before its replacement held.
+        knobs.human_prompt_cycles
+    } else if restarted || changed {
         0
     } else {
         prior.human_prompt_streak
     };
     next.human_prompt_streak = streak.saturating_add(1);
     next.prompt_start.clone_from(&seen.start);
-    next.sweep_prompt = dialog;
+    next.sweep_prompt = Some(dialog);
     if next.human_prompt_streak < knobs.human_prompt_cycles {
         // A trust block proven this seat's is answered from its FIRST sight:
         // the answerer proves the frame steady itself (two equal reads), so
@@ -415,10 +446,9 @@ fn book_human_prompt(
         if !prompt.dismiss && trust == Some(&crate::autotrust::Due::Yes) {
             effects.push(Effect::AnswerTrust { name: false });
         }
-        return None;
+        return next.named_prompt.map(|_| Verdict::HumanPrompt);
     }
-    // EXACTLY at the bound, so the episode is named once however long it
-    // lasts — `book_throttle`'s rule, and the reason no latch flag is needed.
+    // Exactly at the bound, once per stable decision.
     let name = next.human_prompt_streak == knobs.human_prompt_cycles;
     match trust {
         // A panel is named first: its naming is the first sight its quiet
@@ -495,6 +525,16 @@ pub(super) fn prompt_identity(prompt: &crate::watchdog::HumanPrompt) -> u64 {
     )))
 }
 
+/// Only the decision, never the moving selection or the surrounding pane.
+fn decision_key(prompt: &crate::watchdog::HumanPrompt) -> u64 {
+    crate::watchdog::capture_digest(&format!(
+        "{:?}:{:?}:{:?}",
+        prompt.kind,
+        prompt.episode_question(),
+        prompt.keys
+    ))
+}
+
 /// A read of the clear pane retracts the naming, including one from a previous daemon.
 fn clear_prompt(
     prior: &PaneState,
@@ -504,7 +544,10 @@ fn clear_prompt(
     knobs: &Knobs,
 ) {
     if seen.capture_ok && seen.human_prompt.is_none() {
-        if prior.human_prompt_streak >= knobs.human_prompt_cycles || seen.prompt_named {
+        if prior.human_prompt_streak >= knobs.human_prompt_cycles
+            || (prior.human_prompt_streak > 0 && prior.named_prompt.is_some())
+            || seen.prompt_named
+        {
             effects.push(Effect::Emit {
                 action: "human-prompt-cleared",
                 summary: "the human-only prompt is gone from the pane".to_owned(),
@@ -513,6 +556,8 @@ fn clear_prompt(
         next.human_prompt_streak = 0;
         next.prompt_start = None;
         next.sweep_prompt = None;
+        next.prompt_folder = None;
+        next.named_prompt = None;
     }
 }
 
@@ -995,6 +1040,10 @@ fn clear_death_latch(
         undelivered_streak: 0,
         throttle_streak: 0,
         human_prompt_streak: 0,
+        named_prompt: None,
+        sweep_prompt: None,
+        prompt_folder: None,
+        prompt_start: None,
         proof_frame: None,
         task_since: None,
         ..next.clone()
