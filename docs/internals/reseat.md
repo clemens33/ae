@@ -335,9 +335,13 @@ A skipped publication ends the reseat. It writes no meta row and no effort endin
 the start step, so there is no `.launch-attempt` stamp, no `capture_floor` write and no paste. The
 reseat exits 1 and says that it could not verify the move. A failed write also ends the reseat before
 the start. Its message says that the move was not written, or was written but may not survive a crash.
-Each of these messages names the seat and its slot and asks for a check of the seat and profile now
-recorded. It allows `relaunch` only when the intended launch still owns the slot and its pane is at a
-shell. A `--conversation` move then prints no command to run again.
+Each of these messages names the seat, its slot and the session. When ae reports a write failure, the
+message asks you to confirm that the original seat still owns the slot and that its pane is at a shell.
+The name alone does not prove that. Only then repeat the intended reseat with the same destination, and
+with the same conversation for a `--conversation` move. When ae skipped the write or is not sure of it,
+the message asks you to check the seat and profile now recorded. It allows `relaunch` only when the
+intended seat owns the slot and its pane is at a shell. A `--conversation` move prints no command to
+run again.
 
 Earlier effects stay. The reseat can already have stopped the tool, carried the conversation, cleared
 the slot's launch files and published the seed file. The checks protect none of these. The two journal

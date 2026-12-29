@@ -4244,7 +4244,9 @@ had already happened or not. After the meta is written the pane sits at its shel
 is exactly what `relaunch` finishes — the refusal says so by name. Both remedies assume that
 the slot still holds this seat. If another seat takes it before the meta is written, also
 under the same name, ae writes no move and starts nothing: check the current seat first. After
-a write that fails, or may not survive a crash, ae also starts nothing and says the same.
+a write that fails, ae also starts nothing: repeat the same reseat only when the original seat still
+owns the slot and its pane is at a shell. If the write may not survive a crash, check the seat and
+profile now recorded.
 
 **A profile with no way off its account** gets ONE stderr line before the move starts, naming
 the profile and, where ae can name one, the `[auto_reseat]` line that would give it one: a usage limit on that account
