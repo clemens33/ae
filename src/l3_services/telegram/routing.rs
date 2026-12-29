@@ -79,6 +79,14 @@ pub enum Resolved<T> {
     Ambiguous,
 }
 
+/// A selection and a forwarded header carry the session name the bridge wrote.
+fn resolve_name<'a>(sessions: &'a [RunningSession], name: &str) -> Resolved<&'a RunningSession> {
+    match sessions.iter().find(|session| session.name == name) {
+        Some(session) => Resolved::One(session),
+        None => Resolved::Missing,
+    }
+}
+
 /// Resolve a chat-supplied session reference against the running sessions.
 #[must_use]
 pub fn resolve_session<'a>(
@@ -88,7 +96,7 @@ pub fn resolve_session<'a>(
     if reference.is_empty() {
         return Resolved::Missing;
     }
-    if let Some(exact) = sessions.iter().find(|session| session.name == reference) {
+    if let Resolved::One(exact) = resolve_name(sessions, reference) {
         return Resolved::One(exact);
     }
     let mut prefixed = sessions.iter().filter(|session| {
@@ -336,7 +344,7 @@ fn reply_route(quoted: &str, text: &str, sessions: &[RunningSession]) -> Route {
             "Couldn't tell which session that was a reply to — use @session <msg>".to_owned(),
         );
     };
-    let seat = match resolve_session(sessions, &session) {
+    let seat = match resolve_name(sessions, &session) {
         Resolved::One(found) => seat_named(found, &actor).ok().flatten(),
         _ => None,
     };
@@ -386,7 +394,7 @@ fn use_route(args: &str, sessions: &[RunningSession], sticky: &Sticky) -> Route 
     }
     let (seat, _) = split_word(rest);
     let seat = Some(seat).filter(|seat| !seat.is_empty());
-    match revalidate(reference, seat, sessions) {
+    match revalidate(reference, seat, sessions, Chosen::Explicit) {
         Ok(target) => Route::Use {
             session: target.session,
             agent: target.seat.unwrap_or_else(|| ANY_SEAT.to_owned()),
@@ -482,7 +490,7 @@ fn chat_route(
     sessions: &[RunningSession],
     chosen: Chosen,
 ) -> Route {
-    match revalidate(reference, seat, sessions) {
+    match revalidate(reference, seat, sessions, chosen) {
         Ok(target) => Route::Chat {
             target,
             text: text.to_owned(),
@@ -498,8 +506,13 @@ fn revalidate(
     reference: &str,
     seat: Option<&str>,
     sessions: &[RunningSession],
+    chosen: Chosen,
 ) -> Result<Target, String> {
-    let session = match resolve_session(sessions, reference) {
+    let resolved = match chosen {
+        Chosen::Explicit => resolve_session(sessions, reference),
+        Chosen::Sticky | Chosen::Reply | Chosen::Default => resolve_name(sessions, reference),
+    };
+    let session = match resolved {
         Resolved::One(session) => session,
         Resolved::Ambiguous => {
             return Err(format!(
