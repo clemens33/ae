@@ -764,3 +764,65 @@ fn a_cross_session_accept_for_a_live_asker_ignores_its_reseat_and_retired_namesa
     let (code, accepted, err) = accept(&rig, &target, &id);
     assert_eq!((code, accepted), (Some(0), [1, 1]), "live namesake: {err}");
 }
+
+/// The accept records of `id` in the ledgers of `req` and `resp`.
+fn accepts(rig: &Rig, id: &str) -> [usize; 2] {
+    let accepted = |line: &&str| line.contains(r#""action":"accept""#) && line.contains(id);
+    ["req", "resp"].map(|session| {
+        let log = fs::read_to_string(rig.dir(session).join("events.jsonl")).expect("ledger");
+        log.lines().filter(accepted).count()
+    })
+}
+
+#[test]
+fn a_cross_session_accept_through_the_askers_helper_follows_the_same_lifetime() {
+    let rig = Rig::new("rdacceptside");
+    let [lead, ..] = rig.create("req", A);
+    let [target, ..] = rig.create("resp", B);
+    let old = seat(&rig, "req", "worker", "tok-old");
+    let [kept, open] = [&old, &old].map(|pane| ask(&rig, "req", pane, "@resp:lead"));
+    // The reply footer names the asker's session, so a target can accept by its helper too.
+    let by_asker = |id: &str| rig.helper("req", "accept", &[id, "on it"], Some(&target));
+    let out = by_asker(&kept);
+    assert_eq!((out.0, accepts(&rig, &kept)), (Some(0), [1, 1]), "{out:?}");
+    retire(&rig, "req", &lead, "worker");
+    let out = by_asker(&open);
+    assert_eq!((out.0, accepts(&rig, &open)), (Some(1), [0, 0]), "{out:?}");
+    // An acceptance older than the retirement stays a fact, and its repeat writes nothing.
+    let out = by_asker(&kept);
+    assert_eq!((out.0, accepts(&rig, &kept)), (Some(0), [1, 1]), "{out:?}");
+    let (code, accepted, err) = accept(&rig, &target, &kept);
+    assert_eq!((code, accepted), (Some(0), [1, 1]), "own helper: {err}");
+}
+
+#[test]
+fn a_cross_session_accept_without_a_readable_asker_ledger_leaves_nothing_to_repair() {
+    let rig = Rig::new("rdacceptblind");
+    let [lead, ..] = rig.create("req", A);
+    let [target, ..] = rig.create("resp", B);
+    let old = seat(&rig, "req", "worker", "tok-old");
+    let [gone, lost, live] = [&old, &old, &lead].map(|pane| ask(&rig, "req", pane, "@resp:lead"));
+    retire(&rig, "req", &lead, "worker");
+    let by_target = |id: &str| rig.helper("resp", "accept", &[id, "on it"], Some(&target));
+    // First a directory in its place, which no user can read, root included. Then nothing at all.
+    let (ledger, aside) = (rig.dir("req").join("events.jsonl"), rig.scratch.join("log"));
+    let bytes = fs::read(&ledger).expect("asker ledger");
+    fs::rename(&ledger, &aside).expect("ledger moved aside");
+    fs::create_dir(&ledger).expect("stand-in directory");
+    let unread = by_target(&gone);
+    fs::remove_dir(&ledger).expect("stand-in removed");
+    let absent = by_target(&lost);
+    fs::rename(&aside, &ledger).expect("ledger restored");
+    assert_eq!(fs::read(&ledger).expect("asker ledger"), bytes);
+    let (code, accepted, err) = accept(&rig, &target, &live);
+    assert_eq!((code, accepted), (Some(0), [1, 1]), "live, restored: {err}");
+    // Separate requests in one assertion, so neither failure hides the other. The last field:
+    // a refusal without proof of the retirement may not claim one.
+    let got = [(&unread, &gone), (&absent, &lost)]
+        .map(|(out, id)| (out.0, accepts(&rig, id), out.2.contains("retired")));
+    assert_eq!(got, [(Some(1), [0, 0], false); 2], "{unread:?} {absent:?}");
+    for id in [&gone, &lost] {
+        let (code, accepted, err) = accept(&rig, &target, id);
+        assert_eq!((code, accepted), (Some(1), [0, 0]), "retired asker: {err}");
+    }
+}
