@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.139] - 2026-12-29
+Release proof: hp whole receipt of 8e92cecf6c23ad10513ec606826911cf778efb31
+- Pin the paste chip of a message with one line break
+- Recognize Claude’s singular paste marker while requiring the exact break count
+
 ## [v2026.12.138] - 2026-12-29
 Release proof: hp whole receipt of 1dc7956bd48029f2407b5f39c8a8d80876f0393c
 - Pin the main box of Codex beside an open side chat
