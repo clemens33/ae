@@ -1777,7 +1777,7 @@ fn stop_running_tool(
     // first write. The working copy first, because it is a DURABLE fact the
     // records already carry and the shell is respawned into it: refusing on it
     // after the kill would be the worst order this verb could take.
-    let work_dir = match crate::seat_relaunch::usable_work_dir(bytes) {
+    let work_dir = match crate::seat_relaunch::seat_work_dir(bytes, &target.slot) {
         Ok(work_dir) => work_dir,
         Err(line) => {
             writeln!(err, "{line}")?;
@@ -3096,7 +3096,7 @@ pub(crate) fn travels(dir: &Path, bytes: &[u8], slot: &str, name: &str) -> Resul
     if let Some(who) = crate::conversation::holder(dir, slot, &prior) {
         return Err(format!("{who} records {prior}"));
     }
-    let work_dir = crate::seat_relaunch::usable_work_dir(bytes)?;
+    let work_dir = crate::seat_relaunch::seat_work_dir(bytes, slot)?;
     let found = |home: &Path| {
         crate::run::probe_in(
             moving.tool,
@@ -4374,7 +4374,7 @@ fn carry_check(
     prior: &str,
     err: &mut impl Write,
 ) -> Result<Option<crate::carry::Crossing>, Halt> {
-    if let Ok(work_dir) = crate::seat_relaunch::usable_work_dir(locked)
+    if let Ok(work_dir) = crate::seat_relaunch::seat_work_dir(locked, &target.slot)
         && let Some(plan) = carry_plan(locked, &target.slot, moving, prior, &work_dir)
     {
         match crate::carry::run(&plan, crate::carry::Mode::Check) {

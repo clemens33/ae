@@ -8,7 +8,7 @@ use super::{
 use crate::autoreseat::CauseClass;
 use crate::carry::{Crossing, Kind, Mode, Stamp};
 use crate::forkid::Parent;
-use crate::seat_relaunch::{canonical, global_clients, recorded_store, usable_work_dir};
+use crate::seat_relaunch::{canonical, global_clients, recorded_store, seat_work_dir};
 use crate::tool::ToolKind;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -222,7 +222,7 @@ fn choose(
     let claim = crate::conversation::claim(&seat.dir)
         .map_err(|why| (CauseClass::Lock, format!("conversation claim lock: {why}")))?;
     let work_dir =
-        usable_work_dir(locked).map_err(|line| other(line.replacen("Error: ", "", 1)))?;
+        seat_work_dir(locked, slot).map_err(|line| other(line.replacen("Error: ", "", 1)))?;
     let home = found(seat, Path::new(&work_dir), ask.parsed, word).map_err(other)?;
     let replaced = row("harness_session");
     let recorded = canonical(Path::new(recorded_store(&row("config_home"))));
@@ -303,6 +303,12 @@ pub(super) fn settle(ask: &Ask<'_>, seat: &Admitted<'_>, err: &mut impl Write) -
         let why = "records no conversation of Claude, so --conversation cannot name one for it";
         format!("'{}' {why}", at.agent)
     } else {
+        // Settlement can publish a fork. Refuse an unusable seat directory
+        // before even this first change, also on an ordinary move.
+        if let Err(line) = seat_work_dir(&before, &at.slot) {
+            writeln!(err, "{line}")?;
+            return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+        }
         crate::forkid::settle_pane(dir, &at.server, &at.pane, &at.slot);
         let now = recorded(&bytes());
         if !chosen || now == recorded(&before) {

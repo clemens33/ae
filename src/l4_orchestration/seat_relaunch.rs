@@ -406,7 +406,7 @@ pub(crate) fn prove_idle(
         return Ok(None);
     }
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
-    let work_dir = match usable_work_dir(&bytes) {
+    let work_dir = match seat_work_dir(&bytes, &target.slot) {
         Ok(work_dir) => work_dir,
         Err(line) => {
             writeln!(err, "{line}")?;
@@ -461,6 +461,19 @@ pub(crate) fn prove_idle(
     let id_before =
         crate::lifecycle::meta_value(&bytes, &format!("harness_session.{}", target.slot));
     Ok(Some((agent_bin, work_dir, id_before)))
+}
+
+/// Use the same directory proof as _run, before a stop or a project lookup.
+/// Check the raw row first: a duplicate or invalid UTF-8 must never turn into
+/// an absent row and send the tool to the session's project.
+pub(crate) fn seat_work_dir(bytes: &[u8], slot: &str) -> Result<String, String> {
+    let error = |why: String| format!("Error: {why}");
+    crate::meta::raw_seat_work_dir(bytes, slot).map_err(error)?;
+    let session = usable_work_dir(bytes)?;
+    let canonical = crate::doors::canonical_strict_dir(Path::new(&session))
+        .map_err(|why| error(crate::meta::inherited_dir_refusal(&session, &why)))?;
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(bytes));
+    crate::meta::checked_pane_start_dir(&meta, slot, &session, canonical).map_err(error)
 }
 
 /// The session's recorded working copy, or the ONE refusal that names it gone.
