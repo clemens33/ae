@@ -3318,7 +3318,7 @@ impl Cycle<'_> {
             let carried = entry_mut(&mut carry.panes, &pane.pane_id);
             restore_idle(carried, &pane.observed, identity);
             let launch = launch_id_for(&self.launch_ids, &slot);
-            let (done_progress, mut done_proof) = crate::watchdog::done_progress_proof(
+            let (done_progress, mut done_proof) = crate::watchdog::done_progress_since(
                 &events,
                 self.session,
                 &slot,
@@ -3327,6 +3327,7 @@ impl Cycle<'_> {
                 Timestamp::from_epoch(now),
                 self.knobs.idle_nudge_secs,
                 self.knobs.done_confirmations,
+                self.started,
             );
             // A skipped row could be new work, even between two held credits.
             done_proof.unchanged &= complete;
@@ -3362,7 +3363,7 @@ impl Cycle<'_> {
                     held: None,
                 },
                 |state| {
-                    crate::watchdog::wait_reading(
+                    crate::watchdog::wait_reading_since(
                         &events,
                         self.session,
                         &slot,
@@ -3372,6 +3373,7 @@ impl Cycle<'_> {
                         self.knobs.idle_nudge_secs,
                         self.knobs.done_confirmations,
                         state,
+                        self.started,
                     )
                 },
             );
@@ -3432,11 +3434,11 @@ impl Cycle<'_> {
             let told = &mut carried.other_conversation;
             self.follow_copy(told, start.as_deref(), &slot, &pane.pane_id);
             // A failure keyed to a start, read against the one proven now.
-            let failed_elsewhere = alerts.unreachable()
-                && alerts
-                    .failure
-                    .and_then(|at| events[at].reference.as_deref())
-                    .is_some_and(|booked| !booked.is_empty() && start.as_deref() != Some(booked))
+            // A dead verdict hides the failure until this very recovery cycle.
+            let failed_elsewhere = alerts
+                .failure
+                .and_then(|at| events[at].reference.as_deref())
+                .is_some_and(|booked| !booked.is_empty() && start.as_deref() != Some(booked))
                 && start.is_some();
             let limit_reset = reads_reset(throttle, carried.limit_since.is_some())
                 .then(|| self.own_reset(&carry.quota, &slot, pin.as_deref(), now))
@@ -3505,7 +3507,14 @@ impl Cycle<'_> {
                 wait_ends_elsewhere: crate::wait_on::ends_elsewhere(&wait_links, agent),
                 target_moved: wait_target.and_then(|target| {
                     let waiter = (slot.as_str(), agent, agent);
-                    crate::wait_on::moved(&events, self.session, waiter, target, &held)
+                    crate::wait_on::moved_since(
+                        &events,
+                        self.session,
+                        waiter,
+                        target,
+                        &held,
+                        self.started,
+                    )
                 }),
                 descendancy,
                 launch_attempt: attempt,

@@ -447,6 +447,7 @@ pub struct Moved {
 /// The running count of one wait.
 #[derive(Default)]
 struct Run {
+    alert: crate::watchdog::DeliveryAlert,
     ordinal: u32,
     booked: u32,
     attempts: u32,
@@ -478,7 +479,7 @@ impl Run {
             crate::tracked::ABANDONED_ACTION => fixed.is_some(),
             _ => false,
         };
-        if refused && number == self.ordinal {
+        if refused && number == self.ordinal && self.alert.counts(event) {
             self.attempts = self.attempts.saturating_add(1);
         }
     }
@@ -539,6 +540,19 @@ pub fn moved(
     target: &Target,
     seats: &[(&str, &str, &str)],
 ) -> Option<Moved> {
+    moved_since(events, session, waiter, target, seats, None)
+}
+
+/// Like [`moved`], preserving the move and its delivery across session starts.
+#[must_use]
+pub(crate) fn moved_since(
+    events: &[Event],
+    session: &str,
+    waiter: (&str, &str, &str),
+    target: &Target,
+    seats: &[(&str, &str, &str)],
+    started: Option<i64>,
+) -> Option<Moved> {
     let Kind::Seat(name) = target.kind() else {
         return None;
     };
@@ -559,19 +573,21 @@ pub fn moved(
     );
     let mut state: Option<Class> = None;
     let mut run = Run::default();
-    let mut alert = crate::watchdog::DeliveryAlert::default();
     for (index, event) in events.iter().enumerate() {
         // The target can speak or receive a message here too. Only the waiter's
         // recovery reopens the budget for the news, with its ordinal intact.
         let addressed = index > start && event_is_addressed_to(event, session, waiter.0, waiter.1);
         if index > start {
             let own = event_is_actor(event, session, waiter.0, waiter.1);
-            if alert.recovered(event, own, addressed) {
+            if run.alert.recovered(event, own, addressed) {
                 run.attempts = 0;
             }
         }
         if index == start {
-            run = Run::default();
+            run = Run {
+                alert: crate::watchdog::DeliveryAlert::since(started),
+                ..Run::default()
+            };
         } else if event.actor == WATCHDOG_ACTOR {
             if addressed {
                 run.book(event);

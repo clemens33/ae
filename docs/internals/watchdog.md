@@ -582,22 +582,29 @@ After the per-pane pass:
    An unconfirmed paste still needs proof of a later delivery.
 
    When an unreachable alert ends, the watchdog resets the failed delivery counts for
-   that seat's done and wait challenges and notices about its wait target. A confirmed
-   delivery to the seat or a new tool start also ends the alert. So does the seat's own
-   journal record, such as a declaration, memo or message. A record about the target
-   alone keeps the waiter's counts. Without a standing alert, a memo or repeated
-   declaration keeps the count too. At the default bound three new
-   refusals raise another alert.
+   that seat's ordinary nudges, done and wait challenges and notices about its wait
+   target. A confirmed delivery to the seat or a new tool start ends the alert. So does
+   the seat's own journal record, such as a declaration, memo or message. A record
+   about the target alone keeps the waiter's counts. Without a standing alert, a memo
+   preserves all counts. A repeated declaration resets the ordinary nudge count
+   and preserves the counts for challenges and notices. At the default bound three
+   new refusals raise another alert.
+
+   A watchdog restart preserves a partial count of refused ordinary nudges. If the
+   count reached the limit and the alert has ended, the next cycle resets the count.
+   The watchdog can try again on the following cycle.
 
 10. **Recover pending session ids** — retry codex/gemini/opencode post-launch session capture for slots still marked `pending`.
 
-The list/brief attention reader treats the session's latest successful launch as
-a recovery boundary: a durable watchdog alert older than `started=` no longer
-contributes `attn:dead`, `attn:stale`, `attn:limit`, or `attn:throttled`. An alert at or
-after that boundary still contributes normally, so a seat that dies after
-relaunch is visible. Legacy metadata uses the newest `launch_time.main` or
-`launch_time.worker.*` as the boundary; only sessions lacking both clock forms
-keep the prior behavior.
+The watchdog, `ae list` and `ae brief` use the latest successful session launch
+as the recovery boundary. Durable watchdog alerts older than `started=` no
+longer contribute `attn:dead`, `attn:stale`, `attn:limit` or `attn:throttled`.
+The watchdog ignores earlier delivery failures. It keeps declarations,
+confirmations and delivered questions. Alerts and failures in
+the same second as the launch count toward the new session. If `started=` is
+missing, the newest `launch_time.main` or `launch_time.worker.*` sets the boundary.
+Without either clock, the readers use the full journal. The dead latch ignores
+this boundary (branch 1).
 
 ### When every lead is dead
 

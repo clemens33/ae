@@ -1291,7 +1291,7 @@ fn agent_entries(
                     Some("blocked") => Some(crate::watchdog::WaitState::Blocked),
                     _ => None,
                 }?;
-                Some(crate::watchdog::wait_reading(
+                Some(crate::watchdog::wait_reading_since(
                     &read.events,
                     session,
                     &slot.slot,
@@ -1301,6 +1301,7 @@ fn agent_entries(
                     idle_nudge_secs.unwrap_or(0),
                     done_confirmations,
                     state,
+                    started_epoch,
                 ))
             });
             // The daemon records target holds. The top rung covers the
@@ -1373,7 +1374,14 @@ fn agent_entries(
                     let fact = wait_facts.iter().find(|fact| fact.name() == slot.name);
                     let seat = (slot.slot.as_str(), reference.as_str(), slot.name.as_str());
                     let on = fact.and_then(crate::wait_on::Facts::on)?;
-                    crate::wait_on::moved(&read.events, session, seat, on, &live)
+                    crate::wait_on::moved_since(
+                        &read.events,
+                        session,
+                        seat,
+                        on,
+                        &live,
+                        started_epoch,
+                    )
                 })
                 .filter(|found| found.current)
                 .map(|found| found.class);
@@ -1420,7 +1428,7 @@ fn agent_entries(
                 // (and in `brief`'s needs), never by rewriting the value.
                 state: declared_state.map(ToOwned::to_owned),
                 done_progress: read.and_then(|read| {
-                    let progress = crate::watchdog::done_progress(
+                    let (progress, _) = crate::watchdog::done_progress_since(
                         &read.events,
                         session,
                         &slot.slot,
@@ -1429,6 +1437,7 @@ fn agent_entries(
                         now,
                         idle_nudge_secs.unwrap_or(0),
                         done_confirmations,
+                        started_epoch,
                     );
                     (!matches!(
                         progress,

@@ -3693,13 +3693,29 @@ fn launch_matches(event: &Event, launch: Option<&str>) -> bool {
 /// A newer prompt or its retraction leaves that failure standing.
 #[derive(Default)]
 pub(crate) struct DeliveryAlert {
+    started: Option<i64>,
     standing: bool,
 }
 
 impl DeliveryAlert {
+    pub(crate) fn since(started: Option<i64>) -> Self {
+        Self {
+            started,
+            standing: false,
+        }
+    }
+
+    /// The session start bounds failures, never declarations or landed questions.
+    pub(crate) fn counts(&self, event: &Event) -> bool {
+        self.started.is_none_or(|start| event.ts.epoch() >= start)
+    }
+
     /// Read one row with the routing verdicts for the seat that owes the proof.
     /// A landed challenge must still be read as a challenge by the caller.
     pub(crate) fn recovered(&mut self, event: &Event, own: bool, addressed: bool) -> bool {
+        if !self.counts(event) {
+            return false;
+        }
         // The free box can also clear a seat alert raised by peer refusals alone.
         if addressed && crate::events::box_recovered(event) {
             self.standing = false;
@@ -4141,8 +4157,30 @@ pub fn done_progress_proof(
     cadence: u64,
     required: u8,
 ) -> (DoneProgress, ProofQuiet) {
+    done_progress_since(
+        events, session, slot, agent, launch, now, cadence, required, None,
+    )
+}
+
+/// Like [`done_progress_proof`], counting failures only since the session started.
+#[must_use]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the journal fold also needs the session boundary for refusals"
+)]
+pub(crate) fn done_progress_since(
+    events: &[Event],
+    session: &str,
+    slot: &str,
+    agent: &str,
+    launch: Option<&str>,
+    now: crate::time::Timestamp,
+    cadence: u64,
+    required: u8,
+    started: Option<i64>,
+) -> (DoneProgress, ProofQuiet) {
     let events = since_retirement(events, slot, agent);
-    let mut alert = DeliveryAlert::default();
+    let mut alert = DeliveryAlert::since(started);
     let mut episode: Option<Episode> = None;
     let mut quiet = ProofQuiet::default();
     let mut last_done: Option<(crate::time::Timestamp, Option<&str>)> = None;
@@ -4183,7 +4221,9 @@ pub fn done_progress_proof(
                 last_done = None;
             }
             Step::Attempt => {
-                if let Some(episode) = episode.as_mut() {
+                if alert.counts(event)
+                    && let Some(episode) = episode.as_mut()
+                {
                     episode.attempt();
                 }
             }
@@ -4428,6 +4468,29 @@ pub fn wait_reading(
     required: u8,
     state: WaitState,
 ) -> WaitReading {
+    wait_reading_since(
+        events, session, slot, agent, launch, now, cadence, required, state, None,
+    )
+}
+
+/// Like [`wait_reading`], counting failures only since the session started.
+#[must_use]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the journal fold also needs the session boundary for refusals"
+)]
+pub(crate) fn wait_reading_since(
+    events: &[Event],
+    session: &str,
+    slot: &str,
+    agent: &str,
+    launch: Option<&str>,
+    now: crate::time::Timestamp,
+    cadence: u64,
+    required: u8,
+    state: WaitState,
+    started: Option<i64>,
+) -> WaitReading {
     let none = WaitReading {
         progress: WaitProgress::None,
         quiet: ProofQuiet::default(),
@@ -4437,7 +4500,7 @@ pub fn wait_reading(
     if required == 0 || cadence == 0 {
         return none;
     }
-    let mut alert = DeliveryAlert::default();
+    let mut alert = DeliveryAlert::since(started);
     let mut episode: Option<WaitEpisode<'_>> = None;
     let mut quiet = ProofQuiet::default();
     let mut own_requests: Vec<&str> = Vec::new();
@@ -4468,7 +4531,9 @@ pub fn wait_reading(
                 quiet = ProofQuiet::default();
             }
             Step::Attempt => {
-                if let Some(current) = episode.as_mut() {
+                if alert.counts(event)
+                    && let Some(current) = episode.as_mut()
+                {
                     current.episode.attempt();
                 }
             }

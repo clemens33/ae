@@ -558,8 +558,14 @@ impl Cycle<'_> {
         HarnessObservation {
             frame: crate::harness_state::classify_seat(capture, tool, release),
             human_draft: crate::harness_state::has_human_draft(capture, tool),
-            durable_stale: crate::session::alert_reason_in(events, self.session, slot, agent)
-                == Some(crate::attention::Reason::Stale),
+            durable_stale: crate::session::alert_record_since_in(
+                events,
+                self.session,
+                slot,
+                agent,
+                self.started,
+            )
+            .is_some_and(|(_, reason)| reason == crate::attention::Reason::Stale),
             declaration,
         }
     }

@@ -1135,6 +1135,11 @@ fn book_pane(
         prior
     };
     let mut next = prior.clone();
+    // A full streak ends with the failure, even if a new watchdog restored it.
+    // Keep partial streaks and judge this cycle against the original carry.
+    if !seen.unreachable && next.undelivered_streak >= knobs.undelivered_max {
+        next.undelivered_streak = 0;
+    }
     next.identity = Some(seen.identity);
     next.task_since = task_lease(prior.task_since, activity.task_running, seen.now_epoch);
     let mut effects = Vec::new();
