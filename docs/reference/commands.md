@@ -585,6 +585,19 @@ and keeps the session for retry. Restore the folder at its recorded path or rest
 record from backup, then retry. To continue elsewhere, archive the session with `ae end <name> --keep-history`,
 then run [`ae <new-name> --from <archive-uuid>`](#ae-new-name---from-archive-uuid) in the new folder.
 
+When a stopped session resumes, a spawned agent with its own folder (`spawn --dir` or
+`--worktree`) starts in that folder. If ae cannot accept the folder, for example because it is gone, is a
+file or now leads elsewhere, ae warns once on stderr with the agent, cause and path. That pane
+stays at a shell in the session's folder, no tool starts there and the other agents resume. Restore
+the folder, then run `ae @<session> relaunch <agent>`, or retire the agent. The agent keeps its
+conversation id and recorded profile, even if a successor is configured. To continue that
+conversation, the tool must still have its transcript.
+
+A folder can pass that check and `cd` can still fail later, for example without search permission.
+The shell's error then shows in the agent's pane, ae gives no folder warning and no tool starts.
+Fix the folder, then run the same `relaunch` command. A composed worker that ae holds for
+authority is a different case and gets no pane.
+
 Attaching follows the servers, not just the session name. Outside tmux, ae attaches on the recorded
 destination. From a client on that same proven server it switches clients. From another tmux server
 it prints the exact `tmux … attach -t "=name"` command and exits successfully without nesting or
@@ -4859,7 +4872,9 @@ belongs. Managed-mode continuity is tracked separately.
    recorded config, not from what the source happens to be running), and what does not
    survive: panes, spawned agents, provider conversations, launch scratch.
 4. **Asks the main agent for a handover** and waits for *two* facts: a reply to the request
-   **and** a new `handover` memo written after the request went out. A reply alone is an
+   **and** a new `handover` memo written after the request went out. The memo must be recorded
+   under the main agent's name. Another agent's memo does not count.
+   A reply alone is an
    agent saying "done" with nothing written down; a memo alone is something written with
    nobody claiming the work stopped. `--digest-only` skips this step explicitly — the
    digest is then the whole handover.
@@ -4887,8 +4902,9 @@ belongs. Managed-mode continuity is tracked separately.
   roster refusal, while the session is still whole: nothing is stopped or archived for a child
   that could never start. Whether `[roster]` binds each name to a profile is the launch's to
   judge, not the freeze's.
-- A **timed-out handover**. Nothing is stopped and nothing is archived; the request stays
-  open, so re-running keeps waiting on the same one rather than sending a second.
+- A **timed-out handover**. Nothing is stopped and nothing is archived. With no reply the
+  request stays open, and a re-run waits on the same one. A reply without the memo closes the
+  request. A re-run then sends a fresh request, which needs a memo written after it.
 
 ### Its output is a contract
 

@@ -245,7 +245,9 @@ never *stopped*. A mismatch names the field that moved rather than saying no.
 **The handover needs two facts.** reboot asks the main agent for a handover and waits for
 a reply to that request **and** a new `handover`-topic memo written after the request went
 out (`_compact_wait_handover` polls the event log and `memo.tsv`, never pane output —
-pane text has repeatedly proved unable to answer "did it land"). A reply alone is an agent
+pane text has repeatedly proved unable to answer "did it land"). The reply is matched on the
+`main` slot. The memo's author must be the name that the request addressed, so another agent's
+memo does not count. A reply alone is an agent
 saying "done" with nothing written down; a memo alone is something written with nobody
 claiming the work stopped. The memo baseline travels in the request's own stored body
 (`AE-COMPACT-MEMO-BASELINE=<offset>`) rather than in a new event field, so a re-run reuses
