@@ -19,6 +19,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::inventory::ServerId;
+use crate::lifecycle::aliases;
 use crate::meta::Selector;
 use crate::session_tmux::{Op, argv};
 use crate::state::{EXIT_FAILED, EXIT_USAGE};
@@ -1238,12 +1239,8 @@ fn refuse(err: &mut impl Write, refusal: &Refusal) -> crate::error::Result<u8> {
 fn recheck_symlinks(sessions: &Path, old: &str, new: &str) -> Result<(), Refusal> {
     for name in [old, new] {
         let dir = sessions.join(name);
-        if name == new && name != old {
-            crate::lifecycle::aliases::reclaim(&dir).map_err(|why| {
-                Refusal(format!(
-                    "Error: could not reclaim the alias '{name}' ({why}). Nothing was renamed."
-                ))
-            })?;
+        if name == new && name != old && aliases::target(&dir).is_some() {
+            continue;
         }
         if is_symlink(&dir) {
             return Err(Refusal(format!(
@@ -1292,7 +1289,17 @@ fn live(
         })
         .and_then(|watchdog| {
             let publication = hold_movement(&old_dir, &new_dir)?;
+            let (claim, _owner) = hold_alias(root, old, &new_dir).map_err(refused)?;
             rename_tmux(server, session_id, old, new)?;
+            if claim {
+                aliases::reclaim(&new_dir).map_err(|why| {
+                    Refusal(format!(
+                        "Error: tmux now names the session '{new}', but the helper alias '{}' remains ({why}). State is still at '{}'. Restore the tmux name {old:?} on the same server and fix the alias error before retrying.",
+                        new_dir.display(),
+                        old_dir.display()
+                    ))
+                })?;
+            }
             move_state_dir(&old_dir, &new_dir, old, new, publication)?;
             Ok(watchdog)
         });
@@ -1369,7 +1376,7 @@ fn refuse_destination(
             "Error: session '{new}' already exists. Nothing was renamed."
         )));
     }
-    if crate::lifecycle::path_exists(new_dir) {
+    if aliases::target(new_dir).is_none() && crate::lifecycle::path_exists(new_dir) {
         return Err(Refusal(format!(
             "Error: session directory '{}' already exists. Nothing was renamed.",
             new_dir.display()
@@ -1411,13 +1418,14 @@ fn move_state_dir(
     new: &str,
     publication: std::fs::File,
 ) -> Result<(), Refusal> {
-    let failed =
-        crate::lifecycle::dir_exists(old_dir) && std::fs::rename(old_dir, new_dir).is_err();
+    let failed = is_symlink(new_dir)
+        || (crate::lifecycle::dir_exists(old_dir) && std::fs::rename(old_dir, new_dir).is_err());
     drop(publication);
     if failed {
         return Err(Refusal(format!(
-            "Error: the tmux session was renamed to '{new}' but its state directory could not be moved ({}). Retry 'ae rename {old} {new}' after fixing it.",
-            old_dir.display()
+            "Error: tmux now names the session '{new}', but state could not move from '{}'. If the move removed a helper alias at '{}', its callers have lost that address. Restore the tmux name {old:?} on the same server and fix the state path before retrying.",
+            old_dir.display(),
+            new_dir.display()
         )));
     }
     Ok(())
@@ -2097,10 +2105,11 @@ fn preflight(
     if crate::transport::session_exists(server, new) {
         return Err(format!("session '{new}' already exists"));
     }
-    // Destinations classify without following links: a dangling symlink is
-    // an occupant entry, not an absence, and `rename(2)` would overwrite it.
+    // Reserve the name only. The helper stays with its owner through the work move.
+    let plain_alias = absence == Absence::BootProof && hold_alias(root, old, &new_dir)?.0;
     match classify_node(&new_dir) {
         NodeKind::Absent => {}
+        NodeKind::Symlink if plain_alias => {}
         NodeKind::Symlink => {
             return Err(format!(
                 "session path '{}' is a symlink — refusing to rename through it",
@@ -2721,17 +2730,58 @@ fn do_work_move(root: &Path, intent: &Intent) -> Result<(), String> {
     }
 }
 
+/// An alias can lead back to the source itself. Only a real directory holds identity.
+fn holds_uuid(dir: &Path, intent: &Intent) -> bool {
+    crate::store::node_meta(dir).is_ok_and(|node| node.is_dir())
+        && crate::meta::session_id_in(dir) == intent.uuid
+}
+
 /// Whether the state directory already lives at its new address with the
 /// intent's UUID. The old address must be entirely gone (lstat: a planted
 /// link is an occupant, not absence).
 fn state_moved(root: &Path, intent: &Intent) -> bool {
     let sessions = crate::lifecycle::sessions_dir(root);
     matches!(classify_node(&sessions.join(&intent.old)), NodeKind::Absent)
-        && crate::meta::session_id_in(&sessions.join(&intent.new)) == intent.uuid
+        && holds_uuid(&sessions.join(&intent.new), intent)
 }
 
-/// Move the state directory, then verify it.
+type AliasHold = (bool, Option<std::fs::File>);
+
+/// A retargeter holds its own session lock, not the alias lock. Never wait
+/// for a third lifecycle lock. Rename-back already holds the owner's lock.
+fn hold_alias(root: &Path, old: &str, dir: &Path) -> Result<AliasHold, String> {
+    let Some(target) = aliases::target(dir) else {
+        return Ok((false, None));
+    };
+    let name = target
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or("invalid alias name")?;
+    let sessions = crate::lifecycle::sessions_dir(root);
+    // A missing owner may be between its move and retarget, so lock even a stale alias.
+    let usable = crate::lifecycle::name_is_usable(root, name);
+    if !usable && !matches!(classify_node(&target), NodeKind::Absent) {
+        return Err("invalid helper alias owner".to_owned());
+    }
+    let held = (name != old)
+        .then(|| crate::lifecycle::lock_in(&sessions, name, std::time::Duration::ZERO))
+        .transpose()
+        .map_err(|why| match why.kind() {
+            std::io::ErrorKind::WouldBlock => format!("alias owner {name:?} is busy"),
+            kind => format!("could not lock alias owner {name:?} ({kind})"),
+        })?;
+    if aliases::target(dir).as_ref() != Some(&target) {
+        return Err("helper alias changed while locking its owner".to_owned());
+    }
+    Ok((true, held))
+}
+
+/// Move the state directory without claiming any link, then verify it.
 fn do_state_move(root: &Path, intent: &Intent) -> Result<(), String> {
+    publish_state(root, intent, false)
+}
+
+fn publish_state(root: &Path, intent: &Intent, plain: bool) -> Result<(), String> {
     let sessions = crate::lifecycle::sessions_dir(root);
     let old_dir = sessions.join(&intent.old);
     let new_dir = sessions.join(&intent.new);
@@ -2741,11 +2791,21 @@ fn do_state_move(root: &Path, intent: &Intent) -> Result<(), String> {
             intent.old
         ));
     }
-    // The destination must be entirely absent (lstat, never followed): the
-    // fresh preflight proves this once, but a retry converges without it, and
-    // `rename(2)` onto a planted link would overwrite an unowned entry.
+    // A directory cannot replace a symlink. Hold publication and the owner
+    // across the two syscalls, after every work and movement check.
+    let publication =
+        crate::store::binding::movement(&old_dir, &new_dir).map_err(|why| why.to_string())?;
+    let (claim, _owner) = if plain {
+        hold_alias(root, &intent.old, &new_dir)?
+    } else {
+        (false, None)
+    };
     match classify_node(&new_dir) {
         NodeKind::Absent => {}
+        NodeKind::Symlink if claim => {
+            aliases::reclaim(&new_dir)
+                .map_err(|why| format!("cannot reclaim alias '{}' ({why})", new_dir.display()))?;
+        }
         NodeKind::Symlink => {
             return Err(format!(
                 "the session path for '{}' became a symlink mid-transaction — refusing",
@@ -2759,11 +2819,10 @@ fn do_state_move(root: &Path, intent: &Intent) -> Result<(), String> {
             ));
         }
     }
-    let publication =
-        crate::store::binding::movement(&old_dir, &new_dir).map_err(|why| why.to_string())?;
     std::fs::rename(&old_dir, &new_dir).map_err(|why| {
+        let context = if claim { "helper alias removed; " } else { "" };
         format!(
-            "could not move the state directory '{}' to '{}' ({why})",
+            "{context}could not move the state directory '{}' to '{}' ({why})",
             old_dir.display(),
             new_dir.display()
         )
@@ -3419,7 +3478,7 @@ fn converge_completed(
 ) -> crate::error::Result<u8> {
     let sessions = crate::lifecycle::sessions_dir(root);
     if !crate::lifecycle::path_exists(&sessions.join(old))
-        && crate::meta::session_id_in(&sessions.join(new)) == intent.uuid
+        && holds_uuid(&sessions.join(new), intent)
     {
         if let Err(why) = verify_completion(root, intent) {
             writeln!(
@@ -3662,7 +3721,13 @@ fn complete_transaction_until_held(
     }
     if intent.phase == PHASE_PREPARED || intent.phase == PHASE_WORK_MOVED {
         if !state_moved(root, intent) {
-            do_state_move(root, intent).map_err(|why| {
+            // Only the bound route carries its event hold through the move.
+            let result = if events.is_some() {
+                do_state_move(root, intent)
+            } else {
+                publish_state(root, intent, true)
+            };
+            result.map_err(|why| {
                 format!(
                     "{why}. Committed: {}. Remaining: state-dir move, meta, assets, result. Retry '{}' to converge forward.",
                     committed_through(intent),
@@ -3996,7 +4061,19 @@ fn reprove(
     correlate(intent, old, new)?;
     let sessions = crate::lifecycle::sessions_dir(root);
     refuse_live_pair(&sessions, intent)?;
-    let (located, current_dir) = locate_uuid(&sessions, intent)?;
+    // Until the state move, the alias serves its owner, never the retry's UUID.
+    let reclaim_alias = absence == Absence::BootProof
+        && matches!(intent.phase.as_str(), PHASE_PREPARED | PHASE_WORK_MOVED)
+        && hold_alias(root, old, &sessions.join(new))
+            .map_err(|why| {
+                Refusal(format!(
+                    "Error: {why}. Intent recorded at phase '{}'. Retry '{}' to converge forward.",
+                    intent.phase,
+                    retry_command(intent)
+                ))
+            })?
+            .0;
+    let (located, current_dir) = locate_uuid(&sessions, intent, reclaim_alias)?;
     let server = reprove_server(&current_dir, intent)?;
     reprove_stopped(&current_dir, &server, intent, absence)?;
     if intent.mode != WorkMode::Local {
@@ -4034,6 +4111,9 @@ fn refused(mut why: String) -> Refusal {
 fn refuse_live_pair(sessions: &Path, intent: &Intent) -> Result<(), Refusal> {
     for name in [&intent.old, &intent.new] {
         let dir = sessions.join(name);
+        if is_symlink(&dir) {
+            continue;
+        }
         if let Some(server) = crate::session_launch::recorded_server_resolved(&dir)
             && crate::lifecycle::live_id(&server, name).is_some()
         {
@@ -4052,15 +4132,18 @@ fn refuse_live_pair(sessions: &Path, intent: &Intent) -> Result<(), Refusal> {
 /// Locate the UUID: exactly one side may hold it. A replacement occupant
 /// (different UUID) is never overwritten; a missing both is manual repair.
 /// Returns the side and its state directory.
-fn locate_uuid(sessions: &Path, intent: &Intent) -> Result<(Located, PathBuf), Refusal> {
+fn locate_uuid(
+    sessions: &Path,
+    intent: &Intent,
+    reclaim_alias: bool,
+) -> Result<(Located, PathBuf), Refusal> {
     let old_dir = sessions.join(&intent.old);
     let new_dir = sessions.join(&intent.new);
-    let old_holds = crate::lifecycle::dir_exists(&old_dir)
-        && crate::meta::session_id_in(&old_dir) == intent.uuid;
-    let new_holds = crate::lifecycle::dir_exists(&new_dir)
-        && crate::meta::session_id_in(&new_dir) == intent.uuid;
+    let old_holds = holds_uuid(&old_dir, intent);
+    let new_holds = holds_uuid(&new_dir, intent);
     let old_occupied = crate::lifecycle::path_exists(&old_dir) && !old_holds;
-    let new_occupied = crate::lifecycle::path_exists(&new_dir) && !new_holds;
+    let new_occupied =
+        !reclaim_alias && !new_holds && !matches!(classify_node(&new_dir), NodeKind::Absent);
     match locate(
         Occupancy::of(old_holds, old_occupied),
         Occupancy::of(new_holds, new_occupied),
@@ -4075,10 +4158,7 @@ fn locate_uuid(sessions: &Path, intent: &Intent) -> Result<(Located, PathBuf), R
         // Read only on this arm: a remnant directory on either side names
         // replaced identity rather than a vanished one.
         Err(Unlocated::Lost) => Err(Refusal(
-            if old_occupied
-                || crate::lifecycle::dir_exists(&old_dir)
-                || crate::lifecycle::dir_exists(&new_dir)
-            {
+            if old_occupied || crate::lifecycle::dir_exists(&old_dir) || reclaim_alias {
                 format!(
                     "Error: neither '{}' nor '{}' holds UUID '{}' anymore — refusing over replaced identity (manual repair only). Nothing was renamed.",
                     intent.old, intent.new, intent.uuid
