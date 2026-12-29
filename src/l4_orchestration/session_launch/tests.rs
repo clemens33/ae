@@ -917,6 +917,17 @@ fn picker_resume_racing_the_lock(
     tag: &str,
     change: impl FnOnce(&std::path::Path, &std::path::Path) -> std::io::Result<()> + Send + 'static,
 ) -> LaunchRun {
+    launch_racing_the_lock(tag, None, change)
+}
+
+/// [`picker_resume_racing_the_lock`], or with `typed` the ordinary launch `ae s`
+/// and those words: typed at the entry, it carries no expectation.
+#[cfg(debug_assertions)]
+fn launch_racing_the_lock(
+    tag: &str,
+    typed: Option<&[&str]>,
+    change: impl FnOnce(&std::path::Path, &std::path::Path) -> std::io::Result<()> + Send + 'static,
+) -> LaunchRun {
     let fixture = Fixture::new(tag);
     let root = fixture.root.clone();
     let home = root.join("home");
@@ -961,18 +972,23 @@ fn picker_resume_racing_the_lock(
         })
     };
 
-    let words = launch_words("s", &home, &root, &config, &socket);
-    let expected = ExpectedLaunch::unattended(
+    let mut words = launch_words("s", &home, &root, &config, &socket);
+    words.extend(typed.into_iter().flatten().map(|word| (*word).to_owned()));
+    let picked = ExpectedLaunch::unattended(
         ExpectedState::StoppedSession,
         crate::time::Timestamp::now().epoch() + 60,
     );
+    let (expected, route) = match typed {
+        Some(_) => (None, super::LaunchRoute::Entry),
+        None => (Some(&picked), super::LaunchRoute::Picker),
+    };
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let code = super::run_with_expected(
         &words,
-        Some(&expected),
+        expected,
         None,
         None,
-        (&super::LaunchCaller::Outside, super::LaunchRoute::Picker),
+        (&super::LaunchCaller::Outside, route),
         &mut out,
         &mut err,
     )
@@ -1115,6 +1131,50 @@ fn a_picker_resume_whose_name_became_a_rename_alias_under_the_lock_refuses_and_k
         std::fs::read_to_string(sessions.join("t").join("meta")).ok(),
         Some(RENAMED_RECORD.to_owned()),
         "the refusal changed the renamed session's record"
+    );
+}
+
+/// A live rename of `s` to `t` between the preflight and the lock of the typed
+/// launch `ae s`, with and without `--resume`. The preflight saw a record, so
+/// the launch is a resume. Under the lock its name holds none: it refuses, and
+/// builds nothing. A helper address lives until its name is reused (contract.md,
+/// Session helpers), so the refusal leaves the alias, and the record it names,
+/// as the rename left them.
+///
+/// DEFEATING MUTATION: reclaim the alias for a launch whose preflight saw the
+/// record and this test goes RED. A launch that means a new session still does,
+/// see `an_expected_start_still_reclaims_a_rename_alias_before_its_proof` and
+/// `launch_reclaims_a_recognized_alias_and_refuses_an_external_link`.
+#[cfg(debug_assertions)]
+#[test]
+fn a_typed_launch_refused_after_a_live_rename_took_its_name_keeps_the_helper_alias() {
+    let forms: [&[&str]; 2] = [&[], &["--resume"]];
+    let aliases = forms.map(|words| {
+        let run = launch_racing_the_lock("typed-aliased", Some(words), |sessions, root| {
+            let (old, new) = (sessions.join("s"), sessions.join("t"));
+            std::fs::rename(&old, &new)?;
+            crate::meta::rewrite(&new, "session", Some("t"))
+                .map_err(|why| std::io::Error::other(why.cause().to_string()))?;
+            crate::lifecycle::aliases::keep_live(&root.join("home"), "s", "t", &mut Vec::new())?;
+            // Read through the alias: it stands before the launch goes on.
+            std::fs::copy(old.join("meta"), root.join("renamed")).map(|_| ())
+        });
+        assert_eq!(run.code, super::EXIT_FAILED, "{}{}", run.out, run.err);
+        assert_nothing_was_created(&run);
+        let sessions = run.home().join("sessions");
+        assert_eq!(
+            std::fs::read_to_string(sessions.join("t").join("meta")).ok(),
+            std::fs::read_to_string(run.root().join("renamed")).ok(),
+            "the refusal changed the renamed session's record"
+        );
+        let alias = std::fs::read_link(sessions.join("s")).ok();
+        alias.map(|target| target == sessions.join("t"))
+    });
+    // Judged once both ran: no alias is `None`, one that names another is false.
+    assert_eq!(
+        aliases,
+        [Some(true); 2],
+        "the refusal of `ae s` or `ae s --resume` reclaimed the rename's alias"
     );
 }
 
