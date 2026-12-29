@@ -226,6 +226,22 @@ show('enter-' . ($enters + 1)) if $event eq 'enter';
 exit 0;
 "#;
 
+/// `frame` as the stand-in draws it. Codex puts its dim arrow in the last column, under the end of
+/// the rule above. A tmux that counts a joined emoji wider would push counted blanks past that
+/// column, so the arrow gets the column by address. Claude's arrow, on a rule row, has one blank.
+fn placed(frame: &str) -> String {
+    let Some((before, after)) = frame.split_once("  \u{1b}[2m\u{2191}") else {
+        return frame.to_owned();
+    };
+    let mut above = before
+        .lines()
+        .rev()
+        .map(|row| row.matches('\u{2500}').count());
+    let column = above.find(|rule| *rule > 0).expect("setup: a rule");
+    let row = before.trim_end_matches(' ');
+    format!("{row}\u{1b}[{column}G\u{1b}[2m\u{2191}{after}")
+}
+
 /// The environment that puts the shim before tmux, armed with `steps`.
 fn shim(rig: &Rig, steps: &[Step<'_>]) -> Vec<(String, String)> {
     let inherited = std::env::var_os("PATH").expect("setup: PATH");
@@ -243,7 +259,7 @@ fn shim(rig: &Rig, steps: &[Step<'_>]) -> Vec<(String, String)> {
     let _ = fs::remove_dir_all(&armed);
     fs::create_dir_all(&armed).expect("setup: steps");
     for (when, frame) in steps {
-        fs::write(armed.join(when), frame).expect("setup: step");
+        fs::write(armed.join(when), placed(frame)).expect("setup: step");
     }
     let trace = rig.scratch.join("oe.trace");
     fs::write(&trace, "").expect("setup: trace");
@@ -268,7 +284,7 @@ fn shim(rig: &Rig, steps: &[Step<'_>]) -> Vec<(String, String)> {
 /// A seat of `scene`'s client in a pane of the recorded size, on its clear frame. It shows the
 /// recorded frames alone, so nothing but a step draws the paste.
 fn seat(tag: &str, scene: &Scene) -> Rig {
-    let rig = Rig::with_frame(tag, scene.tool, scene.clear);
+    let rig = Rig::with_frame(tag, scene.tool, &placed(scene.clear));
     fs::write(rig.scratch.join("control.frames-only"), "").expect("setup: the recorded frames");
     let [columns, rows] = scene.size;
     let resize = [
@@ -359,7 +375,7 @@ fn looked_before_each_enter(rig: &Rig, enters: usize) {
 
 /// Draw `frame` now, as a person at the pane would make the client do.
 fn redraw(rig: &Rig, frame: &str) {
-    fs::write(rig.scratch.join("control"), frame).expect("setup: the next frame");
+    fs::write(rig.scratch.join("control"), placed(frame)).expect("setup: the next frame");
     rig.frame_barrier();
 }
 
