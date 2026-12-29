@@ -2490,18 +2490,18 @@ pub(crate) fn run(
                 dirty,
                 cause: &cause,
             };
-            let mut line = notice(match stays {
+            let mut move_message = notice(match stays {
                 Some(provider) => super::Ending::PairStays(provider, moved, &report.tasks),
                 None if report.tasks.is_empty() => super::Ending::Moved(moved),
                 None => super::Ending::MovedEndingTasks(moved, &report.tasks),
             });
             let missing = crate::run::missing_slim_tools(dir, &argv.slot);
             if !missing.is_empty() {
-                line.push_str(" Not available in the new account: ");
-                line.push_str(&missing.join(", "));
-                line.push('.');
+                move_message.push_str(" Not available in the new account: ");
+                move_message.push_str(&missing.join(", "));
+                move_message.push('.');
             }
-            line
+            move_message
         }
         // A held move was reported where the human reads it; the held seat
         // gets no notice to type into its dialog.
