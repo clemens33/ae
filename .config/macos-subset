@@ -62,6 +62,9 @@ module watchdog_step_spec  # TmuxClient
 
 test orchexec_charter_spec::desklive_nudge::spawnwin_recovery_withholds_enter_if_the_pane_dies_after_the_final_capture
 test deliver::web_send_spec::busy_send_spec::codex_admit_spec::the_measured_0178_persistent_footer_keeps_the_draft_and_sends_one_enter
+# Each of these two drives every shared helper of its rig, so the rig needs no pin.
+test liveseats_spec::autocompact_list_spec::autocompact_a_roster_without_a_counter_keeps_its_exact_bytes
+test freebox_spec::resubmit_accepts_a_rules_turn_that_another_release_pasted
 
 # Mac-only regressions, kept as modules and as tests.
 history autotrust_spec # 330
