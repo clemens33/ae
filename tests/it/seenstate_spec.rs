@@ -477,6 +477,7 @@ fn a_reused_name_and_slot_inherits_no_blocked_declaration() {
     let pre = row(1_000, "retire", "older", "spawned.0");
     let kept = row(800, "relaunch", "older", "spawned.0");
     let other = row(800, "retire", "other", "spawned.1");
+    let moved = row(800, "retire", "older", "spawned.1");
     let anew = says(400, "older", "blocked", "new");
     let asks = says(900, "lead", "waiting-user", "new");
     let held = Some((QuietKind::Blocked, "blocked", Reason::Blocked));
@@ -484,6 +485,7 @@ fn a_reused_name_and_slot_inherits_no_blocked_declaration() {
     let roster = [("main", "lead"), ("spawned.0", "older")];
     let cases = [
         ("replaced", vec![&pre, &old, &gone, &born], None, None),
+        ("moved slot", vec![&old, &moved, &born], None, None),
         ("relaunched", vec![&same, &kept], held, Some(900)),
         ("pre-launch", vec![&old], held, Some(900)),
         ("other gone", vec![&old, &other], held, Some(900)),
