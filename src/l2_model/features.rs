@@ -13,8 +13,6 @@ pub enum Feature {
     Slim,
     /// Run a pool of workers.
     Fleet,
-    /// Advertise a session's shared `SQLite` file.
-    Store,
     /// Let seats choose how to divide the work.
     Lean,
     /// Create a branch and linked worktree at spawn.
@@ -23,10 +21,9 @@ pub enum Feature {
 
 impl Feature {
     /// Display order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::Compose,
         Self::Fleet,
-        Self::Store,
         Self::Lean,
         Self::Worktree,
         Self::Slim,
@@ -39,7 +36,6 @@ impl Feature {
             Self::Compose => "compose",
             Self::Slim => "slim",
             Self::Fleet => "fleet",
-            Self::Store => "store",
             Self::Lean => "lean",
             Self::Worktree => "worktree",
         }
@@ -55,7 +51,7 @@ impl Feature {
     #[must_use]
     pub const fn since(self) -> &'static str {
         match self {
-            Self::Compose | Self::Fleet | Self::Store | Self::Lean => "2026.12.123",
+            Self::Compose | Self::Fleet | Self::Lean => "2026.12.123",
             Self::Worktree => "2026.12.131",
             Self::Slim => "2026.12.137",
         }
@@ -70,7 +66,6 @@ impl Feature {
             }
             Self::Slim => "Start a Claude or Codex worker with spawn --slim or --slim=bare",
             Self::Fleet => "Run headless workers for a list of work items",
-            Self::Store => "Share a SQLite file for work claims, notes and results in each session",
             Self::Worktree => "Create a branch and linked git worktree with spawn --worktree",
             Self::Lean => "Let seats choose when to delegate and when to work alone",
         }
@@ -144,7 +139,11 @@ fn scan(path: &Path, text: &str) -> Result<Switches, String> {
         }
     }
     for (key, (value, _)) in &switches.rows {
-        if find(key).is_none() {
+        if key == "store" {
+            switches
+                .warnings
+                .push("[features] store is retired".to_owned());
+        } else if find(key).is_none() {
             switches
                 .warnings
                 .push(format!("unknown [features] key {key:?}"));

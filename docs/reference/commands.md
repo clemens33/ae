@@ -1850,7 +1850,7 @@ than the core probing `bash --version` itself, which would report whatever is fi
 wrapper re-exec'd itself under a modern bash on macOS's 3.2. That wrapper is gone as of
 Z3; what now supplies `--bash-major` to a directly-run `ae-core` is being reworked with it.
 
-With `store` on, a `store` row warns if `sqlite3` is missing from `PATH`.
+`ae doctor` warns once if the global `[features]` section still contains the retired `store` key.
 
 These read-only warnings never fail the command. A
 `quota-feed` row appears per Claude quota scope — the same scopes `ae quota` lists — whose
@@ -1920,7 +1920,6 @@ All switches default to `off`. Each command reads the global config again.
 - `compose` lets `ae fleet run --using` accept a composed seat.
 - `fleet` enables `ae fleet run` and `ae fleet status`. It tells seats that can
   spawn workers when to use the pool.
-- `store` gives seats a command for [shared session notes](delegation.md#shared-session-notes)
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean)
 - `slim` admits [slim Claude or Codex workers](helpers.md#start-a-slim-worker) with `spawn --slim` or `--slim=bare`.
 - `worktree` enables [spawn --worktree](helpers.md#start-a-worker-in-a-new-worktree) in local sessions.
@@ -1934,8 +1933,10 @@ It uses the settings menu's atomic replacement and preserves the file mode. A sw
 creates no backup. If the file changed during the edit, retry the command. If the global
 config is missing, run `ae init` first.
 
-`ae doctor` and `ae features` report unknown names and invalid values. A project
-`.ae/config` cannot switch a feature. `ae doctor` identifies such an override.
+`ae doctor` and `ae features` report unknown names and invalid values.
+If the global config contains the [retired `store` key](delegation.md#shared-session-notes),
+each command warns once, regardless of the value. Both commands report that ae
+ignores a project `[features]` section.
 
 ## Seat composition
 
