@@ -1225,31 +1225,26 @@ fn launch(
             return Ok(EXIT_FAILED);
         }
     }
-    // A resume never reclaims a recognized rename alias: one a live rename left
-    // since the preflight is a record gone from this name, and the refusal
-    // below keeps it in place. Every other link meets the reclaim's refusal.
-    let resume_alias = expected_resume && crate::lifecycle::aliases::target(&dir).is_some();
+    // Start, audit and autostart decide under the lock and may reuse a name.
+    // A typed launch or restore that saw a record already chose resume. Like
+    // the picker, it must leave a late rename alias for the old helpers.
+    let preflight_resume = preflight_meta_present
+        && expected_launch.is_none()
+        && audit.is_none()
+        && env.starter != Starter::Autostart;
+    let resume_alias =
+        (expected_resume || preflight_resume) && crate::lifecycle::aliases::target(&dir).is_some();
     if lifecycle.is_some() && !resume_alias {
         step!(reclaim_launch_alias(&dir, err));
     }
-    // An expected or audited launch decides by what the lock holds, as its
-    // proof or its audit request did.
+    // The alias holds no record of its own. Never probe its target, even
+    // for the restore guard: a missing record makes the restore skip.
     let meta_present =
         if expected_launch.is_some() || audit.is_some() || env.starter == Starter::Autostart {
-            node_exists(&dir.join(crate::store::META))
+            !resume_alias && node_exists(&dir.join(crate::store::META))
         } else {
-            preflight_meta_present
+            !resume_alias && preflight_meta_present
         };
-    // A resume promises an existing session: a record this lock does not hold
-    // refuses before any server, worktree or record is made, where a start or
-    // an unexpected launch would create one.
-    if expected_resume && (resume_alias || !meta_present) {
-        writeln!(
-            err,
-            "Error: session '{session}' disappeared while Resume waited for its lifecycle lock. Nothing was resumed."
-        )?;
-        return Ok(EXIT_FAILED);
-    }
     if let Some(attempt) = restore
         && let Some(why) = restore_skip(lifecycle.is_some(), meta_present, || {
             attempt.guard.refuse(&dir)
@@ -1257,6 +1252,13 @@ fn launch(
     {
         attempt.skip(why);
         return Ok(0);
+    }
+    if resume_alias || (expected_resume && !meta_present) {
+        writeln!(
+            err,
+            "Error: session '{session}' disappeared while Resume waited for its lifecycle lock. Nothing was resumed."
+        )?;
+        return Ok(EXIT_FAILED);
     }
 
     if let Some(expected) = expected_launch {
