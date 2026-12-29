@@ -313,4 +313,60 @@ mod tests {
         // Without a pulse the bare fleet hash is not that paste.
         assert!(plain.left_form(&events, None).is_none());
     }
+
+    /// An older overview, a paste joined in `old`, its one Enter and its receipt
+    /// in `folder`, then the turn of the next launch.
+    fn recovery(folder: &str) -> Vec<Event> {
+        let leg = |at: i64, action: &str, launch: &str, place: &str, said: &str| {
+            let body = format!("/{place}/messages/{launch}.auto-reseat-notice.0a1b2c.txt");
+            let seat = format!(r#","target":"orchestrator","ref":"{launch}","body_file":"{body}""#);
+            row(at, action, &format!(r#"{seat},"summary":"{said}""#))
+        };
+        let joined = format!(r#"[unconfirmed] moved","overview":"{HASH}:ov-1"#);
+        vec![
+            paste(5, "sweep-nudge", "changed", "ov-0"),
+            leg(10, "auto-reseat-notice", "l-1", "old", &joined),
+            leg(12, "auto-reseat-recover", "l-1", folder, "one Enter"),
+            leg(12, "auto-reseat-notice", "l-1", folder, "moved"),
+            leg(20, "auto-reseat-notice", "l-2", folder, "moved"),
+        ]
+    }
+
+    #[test]
+    fn joinproof_the_receipt_of_a_recovered_paste_proves_its_overview() {
+        assert_eq!(booked(HASH, 11).verified(&recovery("old")), Some(11));
+    }
+
+    #[test]
+    fn joinproof_a_session_renamed_before_the_recovery_keeps_that_proof() {
+        assert_eq!(booked(HASH, 11).verified(&recovery("new")), Some(11));
+    }
+
+    #[test]
+    fn joinproof_a_recovery_with_one_wrong_link_proves_nothing() {
+        type Edit = fn(&mut Vec<Event>);
+        let wrong: [(&str, Edit); 12] = [
+            ("no spend", |r| drop(r.remove(2))),
+            ("no receipt", |r| drop(r.remove(3))),
+            ("wrong order", |r| r.swap(2, 3)),
+            ("two receipts", |r| r.insert(4, r[3].clone())),
+            ("two turns", |r| r[4].reference = Some("l-1".to_owned())),
+            ("unverifiable", |r| r[3].unverifiable = Some("x".to_owned())),
+            ("another text", |r| r[3].summary = Some("stayed".to_owned())),
+            ("another actor", |r| "human".clone_into(&mut r[3].actor)),
+            ("another seat", |r| r[3].target = Some("lead".to_owned())),
+            ("other launch", |r| r[3].reference = r[4].reference.take()),
+            ("another body", |r| r[3].body_file = r[4].body_file.take()),
+            ("unconfirmed", |r| {
+                r[3].summary = Some("[unconfirmed] moved".to_owned());
+            }),
+        ];
+        for (why, edit) in wrong {
+            let mut rows = recovery("old");
+            edit(&mut rows);
+            assert_eq!(booked(HASH, 11).verified(&rows), None, "{why}");
+        }
+        let rows = recovery("old");
+        assert_eq!(booked(HASH, 13).verified(&rows), None, "a newer booking");
+    }
 }
