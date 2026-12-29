@@ -376,7 +376,11 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   An open side chat also blocks a restart, even behind the main thread.
 - **Ordinary sends wait for an empty composer under the seat lock.** An existing chip blocks even a resend.
   On Claude, Codex and Muse, ae checks the visible draft before the first Enter and every retry.
-  The visible rows must form one contiguous part of the paste, in order, or show its lone counted chip.
+  A full box must match the entire paste or show its lone counted chip. A prefix alone blocks Enter.
+  When Claude hides only earlier rows, the visible text must match the end of the paste.
+  Other scrolled boxes require one contiguous part of the paste. An edit at a hidden edge can still pass.
+  ae ignores spacing and some format characters. It keeps combining marks and accepts only measured redraws.
+  If ae cannot verify a visible draft, it withholds Enter.
   For ordinary sends, ae reads a wrap in a Claude or Codex chip as one space. An extra blank row blocks Enter.
   Muse accepts a character count for ordinary delivery. A retry requires the same drawing type and identical chip text.
   Clipping hides part of a long draft. A replacement with identical visible cells or chip count can pass.

@@ -43,10 +43,9 @@ impl<'a> Draft<'a> {
             return None;
         }
         let (rows, extent) = region::visible_rows(frame, self.model)?;
-        let clipped = extent == region::Extent::Clipped;
         // Claude and Codex wrap a chip at its spaces. Restore one per
-        // boundary, also for the foreign prefix below. A blank row must
-        // survive the join: a person may have added a line break.
+        // boundary. A blank row must survive the join because a person
+        // may have added a line break.
         let joined = rows.join(" ");
         let single = rows.len() == 1;
         let token = if single { joined.trim() } else { &joined };
@@ -58,40 +57,25 @@ impl<'a> Draft<'a> {
         if (single || extent == region::Extent::Full) && chip.stands_for(token, self.payload) {
             return Some(Shown::Chip(token.to_owned()));
         }
-        let text = drawn(self.payload);
-        let visible = drawn(&joined);
+        let visible = draft_text(&joined);
         if visible.is_empty() {
             return None;
         }
-        let fits = if clipped {
-            text.contains(&visible)
-        } else if self.model == InputModel::StyleDelimited {
-            // Codex can show only the head during the first redraw.
-            text.starts_with(&visible)
-        } else {
-            text == visible
+        let fits = |text: &str| match extent {
+            region::Extent::Suffix => text.ends_with(&visible),
+            region::Extent::Clipped => text.contains(&visible),
+            region::Extent::Full | region::Extent::LowerRuleOnly => text == visible,
         };
-        if fits {
+        // A complete Codex box showing only the head can still be
+        // redrawing. Leave it to wait() and require a fresh proof on retry.
+        if fits(&draft_text(self.payload)) {
             return Some(Shown::Text);
         }
         if extent == region::Extent::LowerRuleOnly {
             return None;
         }
-        // Only a lone chip with the measured count can represent a paste.
-        // A message may itself quote the chip syntax.
-        if ["[Pasted text #", "[Pasted Content "]
-            .iter()
-            .any(|&prefix| !self.payload.contains(prefix) && joined.contains(prefix))
-        {
-            return None;
-        }
-        // A panel can echo the paste beside a numbered choice. The
-        // first line of an unscrolled message still has to lead.
-        let head = self.payload.lines().next().unwrap_or_default();
-        if !clipped && !head.chars().any(reshaped) && !visible.starts_with(&drawn(head)) {
-            return None;
-        }
-        (!clipped && self.payload.chars().any(reshaped)).then_some(Shown::Text)
+        let rendered = rendered_paste(self.payload, self.chip == PasteChip::Breaks);
+        fits(&rendered).then_some(Shown::Text)
     }
 
     /// Count only complete echoes led by a turn ornament above the live box.
@@ -195,37 +179,84 @@ impl<'a> Draft<'a> {
     }
 }
 
-/// The cells a paste can prove. Tabs, indents, wraps and invisible format
-/// characters differ between the clients and can disappear on a retry.
+/// Ignore spacing and format controls that disappear across wraps. Keep
+/// combining marks, including the zero-cell ones. A mark can change a word.
+fn draft_text(text: &str) -> String {
+    text.chars().filter(|&ch| ink(ch)).collect()
+}
+
+fn ink(ch: char) -> bool {
+    !ch.is_whitespace()
+        && !matches!(
+            ch,
+            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{e0000}'..='\u{e007f}'
+        )
+}
+
+// Transcript echoes are a separate measurement after Enter.
 fn drawn(text: &str) -> String {
     text.chars()
-        .filter(|&ch| {
-            !ch.is_whitespace()
-                && !matches!(
-                    ch,
-                    '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-                        | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
-                        | '\u{fff9}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}' | '\u{e0000}'..='\u{e007f}'
-                )
-                && terminal_cell_width(ch) != 0
-        })
+        .filter(|&ch| ink(ch) && terminal_cell_width(ch) != 0)
         .collect()
 }
 
-/// Characters a client redraws. Claude composes a text to NFC (accents, kana,
-/// jamo, Arabic hamza, the ohm sign, compatibility ideographs). Codex leaves
-/// letters of its placeholder beside the signs of joined scripts. tmux prints
-/// a control character as two cells.
-fn reshaped(ch: char) -> bool {
-    matches!(ch,
-        '\u{300}'..='\u{36f}' | '\u{374}' | '\u{37e}' | '\u{387}' | '\u{653}'..='\u{655}'
-        | '\u{900}'..='\u{dff}' | '\u{f00}'..='\u{109f}' | '\u{1100}'..='\u{11ff}'
-        | '\u{1780}'..='\u{17ff}' | '\u{1a20}'..='\u{1cff}' | '\u{1dc0}'..='\u{1dff}'
-        | '\u{1f00}'..='\u{1fff}' | '\u{2126}' | '\u{212a}' | '\u{212b}' | '\u{2329}' | '\u{232a}'
-        | '\u{3099}' | '\u{309a}' | '\u{a880}'..='\u{aaff}' | '\u{abc0}'..='\u{abff}'
-        | '\u{f900}'..='\u{faff}' | '\u{fb1d}'..='\u{fb4e}' | '\u{fe20}'..='\u{fe2f}'
-        | '\u{11000}'..='\u{11fff}' | '\u{2f800}'..='\u{2fa1f}')
-        || (ch.is_control() && !matches!(ch, '\t' | '\n' | '\r'))
+/// Only the directional compositions measured in Claude's composer.
+/// Match adjacent scalars BEFORE removing spaces. Never fold the capture
+/// or allow a partial match inside a composed letter at a scroll boundary.
+fn rendered_paste(mut text: &str, compose: bool) -> String {
+    let mut result = String::with_capacity(text.len());
+    while let Some(ch) = text.chars().next() {
+        if compose && let Some((source, painted)) = composition(text) {
+            result.push(painted);
+            text = &text[source.len()..];
+        } else {
+            // Both recorded clients print ESC in a log as ^[.
+            if ch == '\x1b' {
+                result.push_str("^[");
+            } else if ink(ch) {
+                result.push(ch);
+            }
+            text = &text[ch.len_utf8()..];
+        }
+    }
+    result
+}
+
+fn composition(text: &str) -> Option<(&'static str, char)> {
+    const PAIRS: &[(&str, char)] = &[
+        ("u\u{308}", 'ü'),
+        ("U\u{308}", 'Ü'),
+        ("a\u{308}", 'ä'),
+        ("e\u{301}", 'é'),
+        ("\u{1f71}", 'ά'),
+        ("\u{1f79}", 'ό'),
+        ("\u{2126}", 'Ω'),
+        ("\u{fa19}", '神'),
+        ("\u{fa1b}", '福'),
+        ("ا\u{654}", 'أ'),
+        ("ا\u{655}", 'إ'),
+        ("ا\u{653}", 'آ'),
+        ("و\u{654}", 'ؤ'),
+        ("ي\u{654}", 'ئ'),
+        ("カ\u{3099}", 'ガ'),
+        ("ト\u{3099}", 'ド'),
+        ("ハ\u{3099}", 'バ'),
+        ("フ\u{309a}", 'プ'),
+        ("た\u{3099}", 'だ'),
+        ("\u{1112}\u{1161}\u{11ab}", '한'),
+        ("\u{1100}\u{116e}\u{11a8}", '국'),
+        ("\u{110b}\u{1165}", '어'),
+        ("\u{1111}\u{1161}", '파'),
+        ("\u{110b}\u{1175}\u{11af}", '일'),
+        ("\u{110b}\u{1175}", '이'),
+        ("\u{1105}\u{1173}\u{11b7}", '름'),
+    ];
+    PAIRS
+        .iter()
+        .copied()
+        .find(|&(source, _)| text.starts_with(source))
 }
 
 /// What a capture proved the composer shows.

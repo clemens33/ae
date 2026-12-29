@@ -231,11 +231,16 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
    For an ordinary send to Claude, Codex or Muse, ae must see an empty box before the paste.
    If the box stays empty, ae waits up to two seconds for the client to draw the paste.
    If ae still sees an empty box at the deadline, it can press Enter once.
-   For a visible draft, each Enter requires a contiguous part of that paste or a single chip with its count.
-   ae ignores blanks, line breaks and invisible characters. A replacement with identical visible text can pass this check.
-   Some clients redraw combining marks, joined scripts, decomposed kana or Korean letters and control characters.
-   They can also change the Unicode spelling of a character, for example the ohm sign (Ω) to Greek omega (Ω).
-   If a paste contains these characters and the text comparison fails, ae can press Enter without verifying the text.
+   For a visible draft, each Enter requires a match for the entire paste or its single chip with the correct count.
+   If Codex draws only a prefix, ae waits for the rest until the same deadline. A prefix alone then blocks Enter.
+   If Claude hides rows only above the box, the visible text must match the end of the paste.
+   For other scroll indicators, the visible text must occur in one piece within the paste.
+   ae cannot check hidden rows. A deletion at a scrolled edge can leave a shorter matching part and pass.
+   ae ignores blanks, line breaks and some invisible format characters. Combining marks count.
+   ae recognizes only recorded redraws, such as Claude drawing ü for u with a diaeresis and tmux printing ESC as `^[`.
+   Other Unicode compositions can block Enter even when the words look right.
+   Codex can leave dim letters of its hint beside joined scripts. ae checks their style, position and spelling.
+   A replacement with the same drawing can pass. A redraw that ae cannot match blocks Enter.
    When only the lower border is visible, ae requires a bold prompt at the left edge and a match for the entire paste.
    The prompt, voice and readability checks still apply. A paste chip must still stand alone and match its count.
    Interrupts, launches and tools with no composer model keep their existing checks.

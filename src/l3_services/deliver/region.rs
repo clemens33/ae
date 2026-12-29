@@ -708,10 +708,83 @@ pub(super) fn box_rows(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Extent {
     Full,
+    /// Claude shows the end of the draft. Only earlier rows are hidden.
+    Suffix,
     Clipped,
     /// The upper rule is missing. Require the complete paste verbatim
     /// apart from blanks and invisible cells.
     LowerRuleOnly,
+}
+
+/// In the measured Codex redraw a spacing or combining sign takes no
+/// extra tmux column. Count it for placement ONLY. The sign itself must
+/// still be in the paste, even inside a dim run (notably Burmese).
+fn joined_sign(ch: char) -> bool {
+    matches!(ch,
+        '\u{93e}'..='\u{940}' | '\u{942}' | '\u{94d}'
+        | '\u{982}' | '\u{9bc}' | '\u{9be}' | '\u{9bf}' | '\u{9c7}' | '\u{9cd}'
+        | '\u{a3c}' | '\u{a3e}'..='\u{a40}' | '\u{a70}' | '\u{a71}'
+        | '\u{a82}' | '\u{abe}' | '\u{ac0}' | '\u{ac1}' | '\u{ac7}' | '\u{acb}' | '\u{acd}'
+        | '\u{bbe}' | '\u{bbf}' | '\u{bc6}' | '\u{bca}' | '\u{bcd}'
+        | '\u{c02}' | '\u{c3e}' | '\u{c3f}' | '\u{c41}' | '\u{c46}' | '\u{c4b}' | '\u{c4d}'
+        | '\u{cbe}' | '\u{cbf}' | '\u{cc1}' | '\u{cc6}' | '\u{ccd}'
+        | '\u{d02}' | '\u{d3e}' | '\u{d3f}' | '\u{d4d}'
+        | '\u{d82}' | '\u{dca}' | '\u{dcf}' | '\u{dd2}' | '\u{dd9}'
+        | '\u{f72}' | '\u{f7f}' | '\u{102c}' | '\u{102f}' | '\u{1031}' | '\u{1032}'
+        | '\u{1038}' | '\u{103a}'..='\u{103c}' | '\u{103e}'
+        | '\u{17b6}' | '\u{17c2}' | '\u{17d2}' | '\u{a9b4}' | '\u{a9ba}')
+}
+
+/// Read the first body row from the same projected segments as the box.
+/// Codex can leave part of its hint behind joined glyphs. One mark can
+/// expose at most one cell. Advance even for a leftover, including spaces.
+/// Once the column is uncertain keep everything from there on.
+fn codex_body(segments: &[Segment], line: usize) -> String {
+    const HINT: &[u8] = b"  Ask Codex to do anything";
+    let mut row = String::new();
+    let mut column = 0;
+    let mut spare = 0usize;
+    let mut beside = false;
+    for run in segments.iter().filter(|run| run.line == line) {
+        for ch in run.text.chars() {
+            if (3..HINT.len()).contains(&column) && joined_sign(ch) && !row.ends_with(' ') {
+                spare = spare.saturating_add(1);
+                beside = true;
+            } else if let Some(&hint) = HINT.get(column) {
+                if run.dim
+                    && !run.bold
+                    && !run.inverse
+                    && run.fg.is_none()
+                    && beside
+                    && spare > 0
+                    && ch == char::from(hint)
+                {
+                    spare -= 1;
+                    column += 1;
+                    continue;
+                }
+                beside = false;
+                // Only count single cells of the measured scripts and
+                // the pane's padding. No estimate for emoji or wide text.
+                if ch == ' ' || (column >= 2 && script_base(ch)) {
+                    column += 1;
+                } else {
+                    column = HINT.len();
+                }
+            }
+            row.push(ch);
+        }
+    }
+    row
+}
+
+fn script_base(ch: char) -> bool {
+    matches!(ch,
+        '\u{915}'..='\u{939}' | '\u{995}'..='\u{9b9}' | '\u{a06}' | '\u{a15}'..='\u{a39}'
+        | '\u{a95}'..='\u{ab9}' | '\u{b95}'..='\u{bb9}' | '\u{c15}'..='\u{c39}'
+        | '\u{c95}'..='\u{cb9}' | '\u{d15}'..='\u{d3a}' | '\u{d7a}'..='\u{d7f}'
+        | '\u{d9a}'..='\u{dc6}' | '\u{f00}' | '\u{f0b}' | '\u{f40}'..='\u{f6c}'
+        | '\u{1000}'..='\u{1021}' | '\u{1780}'..='\u{17a2}' | '\u{a984}'..='\u{a9b2}')
 }
 
 /// The visible draft and what bounds it. A clipped Claude
@@ -759,7 +832,11 @@ pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String
     let mut rows = Vec::new();
     let mut clipped = found.clipped;
     for at in start..found.end {
-        let mut row = row_text(&segments, at);
+        let mut row = if model == InputModel::StyleDelimited && at == start + 1 {
+            codex_body(&segments, at)
+        } else {
+            row_text(&segments, at)
+        };
         // Codex marks the top of a scrolled box with a dim arrow
         // in its own run. An arrow in the text is part of the paste.
         if at == start
@@ -783,7 +860,9 @@ pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String
         };
         rows.push(text.trim_end_matches(' ').to_owned());
     }
-    let extent = if clipped {
+    let extent = if first.is_some() && !scroll_row(&segments, found.end, '↓') {
+        Extent::Suffix
+    } else if clipped {
         Extent::Clipped
     } else if lower_only {
         Extent::LowerRuleOnly
