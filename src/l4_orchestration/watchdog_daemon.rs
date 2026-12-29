@@ -3689,6 +3689,7 @@ impl Cycle<'_> {
                 release: &release,
                 held: dialogwatch::held_unknown(self_hold, seen.harness.human_draft),
             };
+            // A frozen busy frame decays to Unknown even while a turn is running.
             if complete && !settling && !decayed {
                 let proof = (&prior_free[..], &mut carry.free_boxes);
                 if self.check_free(&dialog_sight, launch, seen.is_dead, proof, err)? {

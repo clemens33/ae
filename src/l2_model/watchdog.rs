@@ -3699,6 +3699,8 @@ enum Step {
     Reset,
     /// A failed delivery of the fold's own challenge.
     Attempt,
+    /// The box is free again. Reopen the delivery budget without crediting a proof.
+    Free,
     /// The fold's own challenge reached the pane.
     Delivered,
     /// The seat's own declaration of the tracked state.
@@ -3743,6 +3745,8 @@ fn done_step(event: &Event, own: bool, launch: Option<&str>) -> Step {
         } else {
             Step::Skip
         }
+    } else if crate::events::box_recovered(event) {
+        Step::Free
     } else if watchdog && event.action == NUDGE_ACTION {
         Step::Skip
     } else if watchdog && event.action == DONE_HELD_ACTION {
@@ -3790,6 +3794,8 @@ fn wait_step(
         } else {
             Step::Skip
         }
+    } else if crate::events::box_recovered(event) {
+        Step::Free
     } else if watchdog && event.action == NUDGE_ACTION {
         Step::Skip
     } else if watchdog && event.action == WAIT_HELD_ACTION {
@@ -4142,6 +4148,11 @@ pub fn done_progress_proof(
                 quiet = ProofQuiet::default();
                 last_done = None;
             }
+            Step::Free => {
+                if let Some(current) = episode.as_mut() {
+                    current.attempts = 0;
+                }
+            }
             Step::Attempt => {
                 if let Some(episode) = episode.as_mut() {
                     episode.attempt();
@@ -4365,7 +4376,7 @@ fn witness_step(
         }),
         Step::Reset | Step::Proof => None,
         Step::News if !own && event.action == "retire" => None,
-        Step::Skip | Step::Info | Step::News => held,
+        Step::Skip | Step::Info | Step::News | Step::Free => held,
     }
 }
 
@@ -4424,6 +4435,11 @@ pub fn wait_reading(
             Step::Attempt => {
                 if let Some(current) = episode.as_mut() {
                     current.episode.attempt();
+                }
+            }
+            Step::Free => {
+                if let Some(current) = episode.as_mut() {
+                    current.episode.attempts = 0;
                 }
             }
             Step::Delivered => {

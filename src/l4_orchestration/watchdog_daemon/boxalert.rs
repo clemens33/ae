@@ -253,7 +253,6 @@ impl Cycle<'_> {
         // still prove the box is empty, but a running turn vetoes that proof.
         if (!reference.is_empty() && start != reference)
             || sight.frame.is_busy()
-            || sight.held
             || last_attempt(events, sight, at) != Attempt::Refused
             || self.box_occupancy(sight, dead).0 != Occupancy::Idle
         {

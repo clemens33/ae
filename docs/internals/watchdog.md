@@ -573,8 +573,9 @@ After the per-pane pass:
    Two consecutive readings of the same tool start must show an empty box and no
    dialog or running turn. The delivery check can prove the box empty even before
    the first turn, when the frame still reads `Unknown`. The watchdog then records
-   “the box is free again” and resets the failed nudge count. The next ordinary
-   nudge can run. Three more refusals at the default bound raise a new alert.
+   “the box is free again” and resets the failed delivery counts for nudges, proof
+   challenges and news about a wait target. Three new refusals at the default bound
+   raise a new alert.
    An unconfirmed paste still needs proof of a later delivery.
 
 10. **Recover pending session ids** — retry codex/gemini/opencode post-launch session capture for slots still marked `pending`.

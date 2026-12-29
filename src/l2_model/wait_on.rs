@@ -463,6 +463,11 @@ impl Run {
     /// Book one watchdog record addressed to the waiter: a delivery books its
     /// ordinal, a refused or abandoned one counts an attempt of it.
     fn book(&mut self, event: &Event) {
+        // A free box permits a retry of the same move, with its ordinal intact.
+        if crate::events::box_recovered(event) {
+            self.attempts = 0;
+            return;
+        }
         let Ok(number) = event.reference.as_deref().unwrap_or_default().parse() else {
             return;
         };
