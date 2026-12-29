@@ -416,6 +416,21 @@ impl RefreshRig {
         status
     }
 
+    /// The way back that `ae brief` and `ae list` show for the seat, in the same words.
+    fn way_back(&self) -> String {
+        let [brief, list] = [self.status(), self.success(&["list"])].map(|view| {
+            let ways: Vec<&str> = view
+                .lines()
+                .filter_map(|line| line.split_once(" · recover: "))
+                .map(|(_, way)| way)
+                .collect();
+            assert_eq!(ways.len(), 1, "one seat owes: {view}");
+            ways[0].to_owned()
+        });
+        assert_eq!(brief, list, "both views say the same");
+        brief
+    }
+
     fn stale(&self) {
         fs::write(&self.config, read(&self.config).replace(A, C))
             .expect("change current launch instructions");
@@ -647,6 +662,135 @@ fn refresh_missing_conversation_pending_or_start_marker_refuses_before_stopping(
         "pending",
     );
     fixture.refuse(None, &[], "no-conversation");
+}
+
+/// The seat owes its instructions, and `ae refresh` refuses it for a reason that stands in the records of
+/// ae. Each reason comes alone. The refresh is named before the first one and after the last one.
+///
+/// RED on `0806fd8d1`: every line names `ae refresh`, which ae then refuses.
+///
+/// Kills: a command in the advice that ae does not accept, a relaunch that a strict record or a directory
+/// of its own forbids, a promise to keep a conversation that a restart loses, and a refresh that is never
+/// named again.
+#[test]
+fn the_advice_names_a_refresh_only_where_ae_accepts_it() {
+    let fixture = RefreshRig::new("rfadvice", "claude", "main");
+    fixture.stale();
+    let (dir, session) = (&fixture.rig.dir, &fixture.rig.session);
+    let refresh = format!("ae refresh {session} lead");
+    assert_eq!(fixture.way_back(), refresh, "control: nothing is missing");
+    let mut seen = Vec::new();
+    let mut refused = |category: &'static str| {
+        fixture.refuse(None, &[], category);
+        seen.push((category, fixture.way_back()));
+    };
+
+    let away = fixture.transcript.with_extension("away");
+    fs::rename(&fixture.transcript, &away).expect("no saved conversation");
+    refused("store");
+    // ae holds this seat to its conversation, so a relaunch refuses a fresh one.
+    let strict = ae::run::must_resume_marker(dir, "main");
+    fs::write(&strict, format!("{CONVERSATION} {LAUNCH}\n")).expect("a strict record");
+    refused("store");
+    fs::remove_file(&strict).expect("no strict record");
+    fs::rename(&away, &fixture.transcript).expect("the conversation is back");
+
+    let marker = ae::run::started_marker(dir, "main");
+    let saved = fs::read(&marker).expect("real start marker");
+    fs::remove_file(&marker).expect("no start marker");
+    refused("start-marker");
+    fs::write(&marker, saved).expect("restore start marker");
+
+    // The seat works where it did, and the session has another directory now.
+    let meta = dir.join("meta");
+    let facts = read(&meta);
+    let work = fixture.rig.meta_row("work_dir");
+    let other = fixture.rig.scratch.join("other");
+    fs::create_dir(&other).expect("another directory");
+    let other = fs::canonicalize(other).expect("another directory");
+    set_row(&meta, "work_dir", &other.display().to_string());
+    set_row(&meta, "work_dir.main", &work);
+    refused("work-dir");
+    fs::write(&meta, &facts).expect("the directory of the session");
+
+    // A seat of an older ae has no proof. ae never learned its conversation, or not where that is kept.
+    let proof = dir.join("policy.main");
+    let held = fs::read(&proof).expect("the proof of this start");
+    fs::remove_file(&proof).expect("no proof");
+    set_row(&meta, "harness_session.main", "pending");
+    refused("no-conversation");
+    fs::write(&meta, &facts).expect("the recorded conversation");
+    ae::meta::rewrite(dir, "config_home.main", None).expect("no recorded store");
+    refused("store");
+    fs::write(&meta, &facts).expect("the recorded store");
+    fs::write(&proof, held).expect("the proof");
+    assert_eq!(fixture.way_back(), refresh, "control: all is back");
+
+    let fresh = |why: &str| format!("a fresh conversation; ae cannot resume this one ({why})");
+    let wanted = [
+        (
+            "store",
+            format!(
+                "no saved conversation to keep; end the tool in its pane, then ae @{session} relaunch lead (starts a fresh one)"
+            ),
+        ),
+        ("store", fresh("no file holds it")),
+        ("start-marker", fresh("its start marker is gone")),
+        ("work-dir", fresh("it works in a directory of its own")),
+        ("no-conversation", fresh("ae has not recorded its id")),
+        (
+            "store",
+            format!(
+                "a fresh conversation; or ae stop {session}; ae {session} --resume, then /compact (ae cannot confirm it)"
+            ),
+        ),
+    ];
+    assert_eq!(
+        seen, wanted,
+        "refused, and the way back that both views show"
+    );
+}
+
+/// The seat never had a turn, so no file holds its conversation. A person does what the line says.
+///
+/// RED on `0806fd8d1`: the line names `ae refresh`, and that changes nothing.
+///
+/// Kills: advice that ae refuses, and advice after which the seat still owes its instructions.
+#[test]
+fn the_advice_for_a_seat_without_a_saved_conversation_ends_its_debt() {
+    let fixture = RefreshRig::new("rfnoturn", "claude", "main");
+    fixture.stale();
+    fs::remove_file(&fixture.transcript).expect("no saved conversation");
+    let way = fixture.way_back();
+    let command = way
+        .split_once("end the tool in its pane, then ae ")
+        .and_then(|(_, rest)| rest.split_once(" ("))
+        .map(|(command, _)| command.split(' ').collect::<Vec<_>>())
+        .unwrap_or_else(|| panic!("a command that ae accepts here: {way}"));
+    // The tool ends, and the pane is at its shell again.
+    let respawn = ["respawn-pane", "-k", "-t", &fixture.pane];
+    assert!(fixture.rig.tmux(&respawn).0, "the tool ends");
+    assert!(
+        fixture.rig.wait_until(&fixture.pane, super::is_shell),
+        "the pane is at its shell"
+    );
+    fixture.success(&command);
+    let pid = await_fact(
+        "the tool runs again and wrote what it was started with",
+        || {
+            let started = |pid: &u32| fixture.rig.scratch.join(format!("argv.{pid}")).is_file();
+            fixture
+                .rig
+                .tool_pid(&fixture.pane, "claude")
+                .filter(started)
+        },
+    );
+    assert_ne!(pid, fixture.initial_pid, "a new start");
+    assert!(
+        fixture.argv(pid).contains(C),
+        "with the instructions of now"
+    );
+    assert_current(&fixture);
 }
 
 /// A restart would yield the conversation that another seat records, so a refresh

@@ -710,6 +710,8 @@ fn publish_exposes_stale_instructions_for_each_running_seat() {
     let fixture = InstructionsFixture::new(&r, &u);
     let before_panes = fixture.panes();
     fixture.assert_clear();
+    // Each seat had a turn, so its conversation is in its store.
+    let transcripts = fixture.transcripts();
     fixture.assert_spend_baseline();
     let installed_before = fs::read_link(u.link()).expect("previous command link");
     let _ = published(&u, "2026.10.59");
@@ -728,7 +730,6 @@ fn publish_exposes_stale_instructions_for_each_running_seat() {
     // A real exact resume must find existing transcripts. The old origin can
     // remain current when the render and the conversation are unchanged.
     let old_ids = conversation_ids(&fixture.dir);
-    let transcripts = fixture.transcripts();
     fixture.restart(BEFORE);
     assert_eq!(
         conversation_ids(&fixture.dir),
@@ -781,16 +782,21 @@ fn publish_exposes_stale_instructions_for_each_running_seat() {
     // A legacy seat keeps its old bookkeeping row, but has no proof.
     assert!(read(&fixture.dir.join("meta")).contains("instructions.worker.1="));
     fs::remove_file(fixture.dir.join("policy.worker.1")).expect("simulate a previous version");
+    let transcripts = fixture.transcripts();
     fixture.assert_facts(STALE, &[]);
     fixture.assert_facts(UNPROVED, &["worker"]);
 
     // No transcript exists for the preceding fallback. A second fallback
     // starts from a configuration without a spend key.
+    for path in transcripts {
+        fs::remove_file(path).expect("force a second fallback");
+    }
     let no_spend = changed.replace("spawn_instructions = \"Worker budget A.\"\n", "");
     fixture.configure(&no_spend);
     fixture.restart(AFTER);
     fixture.assert_clear();
     fixture.configure(&changed);
+    let _ = fixture.transcripts();
     fixture.assert_facts(STALE, &SEATS);
     fixture.configure(&no_spend);
     fixture.assert_clear();

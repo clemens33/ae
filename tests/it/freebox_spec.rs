@@ -361,10 +361,37 @@ impl Boxed {
             .to_owned()
     }
 
+    /// What `ae list` says of this seat when ae can resume its conversation. The
+    /// records of the watchdog stay as they are.
+    fn listed_with_a_conversation(&self) -> String {
+        let dir = &self.rig.tool.dir;
+        let meta = dir.join("meta");
+        let bare = read(&meta);
+        let slot = if self.agent == "lead" {
+            "main"
+        } else {
+            "worker.0"
+        };
+        let work = self.rig.root.canonicalize().expect("SETUP: its directory");
+        let id = "22222222-3333-4444-8555-666666666666";
+        let store = work.join("projects").join(ae::carry::project_key(&work));
+        fs::create_dir_all(&store).expect("SETUP: its store");
+        fs::write(store.join(format!("{id}.jsonl")), "{}\n").expect("SETUP: its conversation");
+        fs::write(ae::run::started_marker(dir, slot), "").expect("SETUP: its start marker");
+        let place = work.display().to_string();
+        for (key, value) in [("config_home", place.as_str()), ("harness_session", id)] {
+            ae::meta::rewrite(dir, &format!("{key}.{slot}"), Some(value))
+                .expect("SETUP: a row of its conversation");
+        }
+        let line = self.listed();
+        fs::write(&meta, bare).expect("SETUP: the records as they were");
+        line
+    }
+
     /// The way out that works: a refresh refuses while the box holds text, so a
     /// person clears the input box first.
     fn assert_way_out(&self) {
-        let line = self.listed();
+        let line = self.listed_with_a_conversation();
         let refresh = format!("ae refresh {} {}", self.rig.home, self.agent);
         let (first, _) = line
             .split_once(&refresh)

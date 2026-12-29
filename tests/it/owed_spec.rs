@@ -32,6 +32,10 @@
 //! when the last failed attempt was an unconfirmed paste. S3: a notice about a slim start stays owed for
 //! three tries when ae does not find the lead. A refused notice is never the cause of an alert.
 //!
+//! The slice recoverhint widens D6. A seat that had no turn since its start counts too: no turn runs
+//! there, and its empty box takes a message. The end of the alert also ends the count of failed tries, so
+//! the next reminder is sent.
+//!
 //! RED and GREEN are read from the code of `eaa9d01a2` and were not run, because the brief allows no
 //! build. GREEN there, as guards on the change, are the tests whose doc comment starts with "Guard".
 //! All others are RED, and each says why.
@@ -73,6 +77,9 @@ const SEATS: [(&str, &str, &str); 3] = [
 
 /// What a person left in a box.
 const DRAFT: &str = "quokka half a thought";
+/// A question in the place of a box. Its arrow is no prompt.
+const QUESTION: &str =
+    "Experimental setup\n\nEnable experimental tool sandboxing?\n\n❯ Yes\n  No\n";
 /// The task of the worker, and the file that keeps it when ae cannot hand it over.
 const ORDER: &str = "count the crates in the harbour";
 const KEPT: &str = "undelivered.kid.txt";
@@ -103,7 +110,8 @@ const POLL: Duration = Duration::from_millis(25);
 
 /// A fake Claude Code with an idle frame. It logs each paste to `.pastes` when the paste ends, and each
 /// submitted text to its receipt. While `.swallow` stands it ignores Enter. While `.screen` stands it
-/// shows that text in the place of its box. `Ctrl-U` empties the box, `Ctrl-L` draws it again.
+/// shows that text in the place of its box. While `.fresh` stands it had no turn yet and shows that text
+/// above its box. The first submitted text ends that. `Ctrl-U` empties the box, `Ctrl-L` draws it again.
 const AGENT: &str = r#"#!/usr/bin/perl
 use strict; use warnings; use FindBin;
 my $out = (@ARGV && $ARGV[0] =~ m{^/}) ? $ARGV[0] : "$FindBin::Bin/spawned";
@@ -121,7 +129,9 @@ sub draw {
         local $/; my $text = <$other>; $text =~ s/\r?\n/\r\n/g; print $text; return;
     }
     my $text = $buf; $text =~ s/[\r\n]/ /g;
-    print "✻ Crunched for 1s · done 4:01 PM\r\n$border\r\n\e[1m❯\e[0m $text\r\n$border\r\n🧠 fake-model xhigh ~/x\r\n⏵⏵ bypass permissions on\r\n";
+    my $above = "✻ Crunched for 1s · done 4:01 PM";
+    if (open(my $start, '<:raw', "$out.fresh")) { local $/; $above = <$start>; $above =~ s/\r?\n/\r\n/g; }
+    print "$above\r\n$border\r\n\e[1m❯\e[0m $text\r\n$border\r\n🧠 fake-model xhigh ~/x\r\n⏵⏵ bypass permissions on\r\n";
 }
 draw();
 while (sysread(STDIN, my $ch, 1)) {
@@ -134,7 +144,7 @@ while (sysread(STDIN, my $ch, 1)) {
     if ($ch eq "\r" || $ch eq "\n") {
         chop($buf);
         next if -e "$out.swallow";
-        keeps($out, $buf); $buf = ''; draw(); next;
+        keeps($out, $buf); unlink("$out.fresh"); $buf = ''; draw(); next;
     }
     # Half an escape sequence must not reach the frame.
     draw() unless $buf =~ /\e(?:\[|\[2|\[20|\[200)?\z/;
@@ -485,6 +495,11 @@ impl Watch {
 
     /// The same without a look at the instructions.
     fn begin(world: &World, channel: &str) -> Self {
+        Self::paced(world, channel, "999999")
+    }
+
+    /// The same, and a seat whose screen shows no idle box gets a reminder after `quiet` seconds.
+    fn paced(world: &World, channel: &str, quiet: &str) -> Self {
         let log = |name: &str| {
             fs::OpenOptions::new()
                 .create(true)
@@ -499,7 +514,7 @@ impl Watch {
             .arg(ae::cli::WATCHDOG_RUN)
             .arg(&dir)
             .args(["--interval", "1", "--step-channel", channel])
-            .args(["--stale-secs", "999999", "--idle-nudge-secs", "0"])
+            .args(["--stale-secs", quiet, "--idle-nudge-secs", "0"])
             .args(["--tg-supervise-secs", "0"])
             .env("AE_SEND_DEFER_SEC", "1")
             .env_remove("AE_SENDER_OVERRIDE")
@@ -956,10 +971,8 @@ mod brief {
     #[test]
     fn the_event_that_spawn_promises_comes_and_the_spawner_hears_of_it() {
         let world = World::new("owed-spawn");
-        let question =
-            "Experimental setup\n\nEnable experimental tool sandboxing?\n\n❯ Yes\n  No\n";
         let screen = world.rig.scratch.join("spawned.screen");
-        fs::write(screen, question).expect("SETUP: a question on the screen");
+        fs::write(screen, QUESTION).expect("SETUP: a question on the screen");
         let words = ["fresh", "--using", "fake", "--", ORDER];
         let lead = Some(world.lead.as_str());
         let (code, _, said) = world.rig.helper(SESSION, "spawn", &words, lead);
@@ -1421,6 +1434,11 @@ mod unreachable {
     const UNREADABLE: &str = "target stayed busy (composer unreadable)";
     /// What a nudge says that was pasted and that nobody saw submitted.
     const UNCONFIRMED: &str = "[unconfirmed] idle 10m";
+    /// What the watchdog says to a seat that does nothing.
+    const REMINDER: &str = "Continue working";
+    /// The measured screen of a Claude Code that had no turn since its start.
+    const STARTED: &str =
+        include_str!("../fixtures/harness-state/claude-voice-startup-effort-2.1.332-120x40.txt");
 
     /// A row at `at` in the journal: `actor` did `action` to `seat`. Without a `reference` it has no
     /// `ref`.
@@ -1514,6 +1532,37 @@ mod unreachable {
             rows.any(|row| row.split_whitespace().next() == Some(seat))
         }
 
+        /// The client of `seat` had no turn since its start, so ae reads no state from its screen.
+        fn had_no_turn(&self, seat: &str) {
+            let above = STARTED.lines().take_while(|row| !row.starts_with('─'));
+            let above: Vec<&str> = above.filter(|row| !row.trim().is_empty()).collect();
+            self.shows(seat, "fresh", &above.join("\n"), "Claude Code v");
+            let read = classify(&self.screen(self.pane(seat)), ToolKind::Claude);
+            assert_eq!(read, HarnessState::Unknown, "SETUP: no turn yet");
+        }
+
+        /// The client of `seat` draws again with `text` in its file `kind`. Then its screen holds `sign`.
+        fn shows(&self, seat: &str, kind: &str, text: &str, sign: &str) {
+            let file = self.rig.receipt(A, seat).with_extension(kind);
+            fs::write(file, text).expect("SETUP: what the client shows");
+            self.draws(seat, sign);
+        }
+
+        /// The box of `seat` is on its screen again, as it was.
+        fn shows_its_box(&self, seat: &str) {
+            let file = self.rig.receipt(A, seat).with_extension("screen");
+            fs::remove_file(file).expect("SETUP: the box is there again");
+            self.draws(seat, "fake-model");
+        }
+
+        fn draws(&self, seat: &str, sign: &str) {
+            let pane = self.pane(seat);
+            self.rig.tmux(&["send-keys", "-t", pane, "C-l"]);
+            self.until("SETUP: the client draws again", || {
+                self.screen(pane).contains(sign)
+            });
+        }
+
         /// The rows of the watchdog that end the alert of `seat` because its box is free.
         fn freed(&self, seat: &str) -> Vec<String> {
             self.events()
@@ -1561,6 +1610,85 @@ mod unreachable {
         for seat in [LEAD, COLEAD, KID] {
             world.got(seat, "", 0);
         }
+    }
+
+    /// Another program hides both boxes, so three reminders of the watchdog fail and it books both alerts
+    /// itself. The lead had a turn before that, and the colead had none since its start. Then both boxes
+    /// are on the screen again, and they are empty.
+    ///
+    /// RED on `0806fd8d1`, twice. The alert of the colead never ends, because it asks for an idle screen and
+    /// a screen before the first turn has no state. The alert of the lead ends, but the count of failed
+    /// tries stays at three, so no reminder follows.
+    ///
+    /// Kills: a seat that nobody reaches for days while its box is empty, and an alert that ends without
+    /// one more try.
+    #[test]
+    fn a_box_that_is_free_again_gets_a_new_reminder_also_before_the_first_turn() {
+        const HIDDEN: &str = "fake output\nstill working\n";
+        let world = World::new("free-remind");
+        world.records("idle_nudge_secs", "1");
+        world.holds_instructions();
+        world.had_no_turn(COLEAD);
+        let pair = [LEAD, COLEAD];
+        for seat in pair {
+            world.shows(seat, "screen", HIDDEN, "still working");
+        }
+        let mut watch = Watch::paced(&world, "free-remind", "0");
+        let alerts = || world.rows("3 undelivered attempts");
+        for _ in 0..8 {
+            if alerts() < pair.len() {
+                watch.cycles(1);
+            }
+        }
+        assert_eq!(alerts(), pair.len(), "SETUP: {}", world.journal());
+        for seat in pair {
+            world.got(seat, "", 0);
+            assert!(world.needs_the_owner(seat), "SETUP: {seat} is unreachable");
+            world.shows_its_box(seat);
+        }
+        let reached = || {
+            pair.map(|seat| {
+                let reminded = !world.pasted(seat, REMINDER).is_empty();
+                (seat, world.freed(seat).len(), reminded)
+            })
+        };
+        let wanted: [(&str, usize, bool); 2] = pair.map(|seat| (seat, 1, true));
+        for _ in 0..12 {
+            if reached() != wanted {
+                watch.cycles(1);
+                std::thread::sleep(POLL * 8);
+            }
+        }
+        assert_eq!(reached(), wanted, "{}", world.journal());
+    }
+
+    /// The colead had no turn since its start. First a draft of a person stands in its box, and then a
+    /// question stands in the place of the box.
+    ///
+    /// Guard. The base ends no alert of a seat without a turn.
+    ///
+    /// Kills: a screen without a state that counts as a free box.
+    #[test]
+    fn a_box_before_the_first_turn_that_takes_no_message_ends_no_alert() {
+        let world = World::new("free-start");
+        let refused = format!("refused: {OCCUPIED}; idle 10m");
+        world.is_unreachable_since_a_day(COLEAD, "delivery-abandoned", &refused);
+        world.had_no_turn(COLEAD);
+        world.types(COLEAD);
+        let mut watch = Watch::start(&world, "free-start");
+        let mut stays = |blocked: &str| {
+            watch.cycles(3);
+            let freed = world.freed(COLEAD);
+            assert!(freed.is_empty(), "{blocked}: {freed:?}");
+            assert!(
+                world.needs_the_owner(COLEAD),
+                "{blocked}: {}",
+                world.brief()
+            );
+        };
+        stays("a draft");
+        world.shows(COLEAD, "screen", QUESTION, "sandboxing");
+        stays("a question");
     }
 
     /// The box is free in every other cycle only.

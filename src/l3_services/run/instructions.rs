@@ -434,6 +434,30 @@ fn command_word(name: Name<'_>) -> Option<String> {
     (name.grammar && !name.routed && word != "all").then(|| word.to_owned())
 }
 
+/// The seat in `slot` of the session at `dir` has the conversation `id`, and ae can resume it: its rows in
+/// the meta, its start marker and its file.
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::expect_used,
+    reason = "the fixture builds a private session directory"
+)]
+pub(crate) fn converses(dir: &Path, slot: &str, id: &str) {
+    let home = std::fs::canonicalize(dir).expect("a session directory");
+    let place = home.display().to_string();
+    for (key, value) in [
+        ("work_dir".to_owned(), place.as_str()),
+        (format!("config_home.{slot}"), place.as_str()),
+        (format!("harness_session.{slot}"), id),
+    ] {
+        crate::meta::rewrite(dir, &key, Some(value)).expect("a row of the meta");
+    }
+    super::publish_marker(&super::started_marker(dir, slot)).expect("a start marker");
+    let kept = super::claude_transcript(&home, &home, id);
+    std::fs::create_dir_all(kept.parent().expect("a store")).expect("a store");
+    std::fs::write(kept, "{}\n").expect("a saved conversation");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -493,10 +517,28 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the case owns a private session directory"
+    )]
     fn a_measured_seat_that_ae_can_name_gets_the_refresh() {
-        let dir = Path::new("/nonexistent/ae-instructions/sess");
-        let meta = b"mode=git\nseat.main=lead\nagent_bin.main=claude\nseat.worker.0=peer\nagent_bin.worker.0=codex\nseat.worker.1=g\nagent_bin.worker.1=gemini\nseat.worker.2=-x\nagent_bin.worker.2=claude\n";
-        let back = |slot: &str, word: Name<'_>, class| owed_way_back(dir, meta, slot, word, class);
+        let local = Local::new("named", "");
+        let dir = local.dir();
+        let seats = "mode=git\nseat.main=lead\nagent_bin.main=claude\nseat.worker.0=peer\nagent_bin.worker.0=codex\nseat.worker.1=g\nagent_bin.worker.1=gemini\nseat.worker.2=-x\nagent_bin.worker.2=claude\n";
+        std::fs::write(dir.join("meta"), seats).expect("meta");
+        for (at, slot) in ["main", "worker.0", "worker.1", "worker.2"]
+            .iter()
+            .enumerate()
+        {
+            converses(
+                &dir,
+                slot,
+                &format!("11111111-1111-4111-8111-11111111111{at}"),
+            );
+        }
+        let meta = std::fs::read(dir.join("meta")).expect("meta");
+        let back =
+            |slot: &str, word: Name<'_>, class| owed_way_back(&dir, &meta, slot, word, class);
         for class in [Class::Unproved, Class::Stale] {
             assert_eq!(
                 back("main", name("my-app"), class).as_deref(),

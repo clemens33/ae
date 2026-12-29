@@ -1740,6 +1740,7 @@ mod tests {
             });
         }
         std::fs::write(dir.join("meta"), meta).expect("a meta");
+        crate::run::instructions::converses(&dir, "main", "22222222-3333-4444-8555-666666666666");
         // `ae refresh` takes a stale seat of either session, and no unknown one.
         for (session, class, way) in [
             ("work", Class::Stale, "ae refresh work lead"),
