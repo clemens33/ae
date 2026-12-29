@@ -17,7 +17,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(15);
-const FRAME: Duration = Duration::from_secs(3);
+/// For a repaint while the loader is parked. The held gate proves that no
+/// answer caused it, so no test judges this time.
+const FRAME: Duration = crate::support::WITNESS_WAIT;
 const HOME_UUID: &str = "0199c0de-cccc-4890-abcd-ef0123456789";
 /// Longer than the few seconds a refused paste is named for.
 const HINT_OVER: Duration = Duration::from_secs(6);

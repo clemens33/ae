@@ -17,7 +17,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(15);
-const FRAME: Duration = Duration::from_secs(3);
+/// For a repaint while a read is held. The held gate proves that no answer
+/// caused it, so no test judges this time.
+const FRAME: Duration = crate::support::WITNESS_WAIT;
 const QUIT: Duration = Duration::from_secs(1);
 const REFRESH_SLACK: Duration = Duration::from_secs(8);
 const HOME_UUID: &str = "0199c0de-cccc-4890-abcd-ef0123456789";
@@ -547,6 +549,7 @@ fn cold_loading_and_late_answers_never_show_another_sessions_lane() {
         "newer cold selection paints while older read is held",
         |screen| header_is(screen, "sn-cold2") && screen.contains("loading"),
     );
+    assert!(first.path.exists(), "the older read was still held");
     drop(first);
     rig.held(
         &second,
