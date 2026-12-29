@@ -21,7 +21,7 @@ use super::{
     CHAT, Fake, Inbox, Knobs, NOW, Origin, Phone, Reply, RunningSession, SharedChat, Submit,
     Submitted, Target, Value, load_offset, policy, temp,
 };
-use crate::deliver::{DeferHeld, Failure};
+use crate::deliver::{DeferHeld, Delivered, DeliveryVerification, Failure};
 use crate::tracked::{self, IdentityTriple, Resolved};
 use std::path::PathBuf;
 
@@ -330,4 +330,96 @@ fn the_phone_names_a_paste_held_before_enter_and_advances() {
         5,
         "a held paste must never be attempted again"
     );
+}
+
+impl World {
+    /// Update 5 reaches a bridge that just started, and a delivery that runs ends as `ends`. What
+    /// the phone hears, and the body that was pasted, if a delivery ran.
+    fn carries(&self, ends: Result<Delivered, Failure>) -> (Vec<String>, Option<String>) {
+        tracked::clear_test_hooks();
+        let seen = IdentityTriple {
+            server: "/tmp/ae".to_owned(),
+            pane: "%9".to_owned(),
+            session_uuid: UUID.to_owned(),
+        };
+        tracked::queue_observe(Ok(seen.clone()));
+        tracked::queue_observe(Ok(seen));
+        tracked::fixture_address("main", SEAT);
+        let resolved = Resolved {
+            pane: "%9".to_owned(),
+            agent: SEAT.to_owned(),
+            slot: "main".to_owned(),
+            session: SESSION.to_owned(),
+        };
+        tracked::set_test_resolve(resolved, crate::inventory::ServerId::Ambient);
+        tracked::set_test_delivery(ends);
+        let phone = Phone::default();
+        let cycle = self.poll(&mut self.inbox(20), &phone, (5, NOW), &self.submit);
+        let pasted = tracked::take_test_body();
+        tracked::clear_test_hooks();
+        assert_eq!((cycle.routed, self.offset()), (1, 5), "{cycle:?}");
+        (heard(&phone), pasted)
+    }
+
+    /// Update 5 is carried once and the delivery ends as `first`. The bridge stops before it saves
+    /// the offset, so the update comes again. The answer to that second arrival.
+    fn comes_again(&self, first: Result<Delivered, Failure>) -> String {
+        let (_, pasted) = self.carries(first);
+        assert!(pasted.is_some(), "SETUP: the first arrival pastes");
+        let journal = self.journal();
+        std::fs::remove_file(self.state.join(OFFSET_FILE)).unwrap();
+        // A delivery that ran now would succeed, so a second carry cannot pass unseen.
+        let (said, pasted) = self.carries(Ok(delivered()));
+        assert_eq!(pasted, None, "no second paste and no Enter");
+        assert_eq!(
+            self.journal(),
+            journal,
+            "no new send action, and the old row stays"
+        );
+        assert_eq!(said.len(), 1, "{said:?}");
+        let id = Origin {
+            update_id: 5,
+            date: NOW,
+            from_id: "42".to_owned(),
+        }
+        .request_id();
+        assert!(
+            said[0].contains(&id) && names_the_seat(&said[0]),
+            "{said:?}"
+        );
+        said[0].clone()
+    }
+
+    fn journal(&self) -> String {
+        std::fs::read_to_string(self.sessions[0].dir.join("events.jsonl")).unwrap()
+    }
+}
+
+fn delivered() -> Delivered {
+    Delivered {
+        body_file: "sent-body".to_owned(),
+        framed: WORDS.to_owned(),
+        verification: DeliveryVerification::Verified,
+    }
+}
+
+/// Kills: a replay that calls a paste without an Enter an ask that the seat already has.
+#[test]
+fn a_held_paste_that_comes_again_is_still_reported_held() {
+    let world = World::new("held-comes-again");
+    let said = world.comes_again(Err(Failure::Held {
+        body_file: "recovery-body".to_owned(),
+    }));
+    assert!(world.journal().contains("paste-held"), "SETUP: a held row");
+    assert!(said.contains(crate::deliver::HELD_PASTE), "{said}");
+    assert!(!said.contains("already asked"), "{said}");
+}
+
+/// Kills: a replay that reports every recorded ask as held.
+#[test]
+fn a_submitted_ask_that_comes_again_is_acknowledged_as_asked() {
+    let world = World::new("sent-comes-again");
+    let said = world.comes_again(Ok(delivered()));
+    assert!(said.contains("already asked"), "{said}");
+    assert!(!said.contains(crate::deliver::HELD_PASTE), "{said}");
 }
