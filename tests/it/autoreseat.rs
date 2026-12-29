@@ -3126,6 +3126,7 @@ mod orchreseat_spec;
 #[path = "autoreseat/quarantine2_spec.rs"]
 mod quarantine2_spec;
 
+#[cfg(test)]
 #[path = "autoreseat/linkhome_spec.rs"]
 mod linkhome_spec;
 
