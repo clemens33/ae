@@ -57,6 +57,8 @@ pub(super) struct QuotaRecipient {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingAdvisory {
     key: QuotaKey,
+    /// The journal's reset can differ from the latest reading after a restart.
+    booked_reset: i64,
     pub(super) observed_at: i64,
     pub(super) level: QuotaLevel,
     pub(super) recipient: QuotaRecipient,
@@ -70,6 +72,8 @@ pub(super) struct PendingAdvisory {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingAsk {
     pub(super) key: QuotaKey,
+    /// Keep the original refusal's reference on every retry.
+    booked_reset: i64,
     /// The stamp of the HELD observation the level was decided from.
     pub(super) observed_at: i64,
     pub(super) recipient: QuotaRecipient,
@@ -388,30 +392,55 @@ fn window_receipt(key: &QuotaKey, resets: [u8; 8], conversation: &str) -> String
     format!("quota-ask-{hash:016x}")
 }
 
-fn receipt(key: &QuotaKey, advisory: &crate::quota::Advisory, to: &QuotaRecipient) -> String {
-    ask_receipt(key, advisory.resets_at(), to).unwrap_or_else(|| {
-        window_receipt(
-            key,
-            advisory.resets_at().unwrap_or_default().to_le_bytes(),
-            &to.slot,
-        )
-    })
+fn receipt(key: &QuotaKey, reset: i64, to: &QuotaRecipient) -> String {
+    ask_receipt(key, Some(reset), to)
+        .unwrap_or_else(|| window_receipt(key, reset.to_le_bytes(), &to.slot))
+}
+
+fn advice_receipt(key: &QuotaKey, reset: i64, to: &QuotaRecipient, level: QuotaLevel) -> String {
+    format!("advice-{level:?}-{}", receipt(key, reset, to))
 }
 
 impl PendingAdvisory {
     pub(super) fn receipt(&self) -> String {
-        format!(
-            "advice-{:?}-{}",
-            self.level,
-            receipt(&self.key, &self.advisory, &self.recipient)
-        )
+        advice_receipt(&self.key, self.booked_reset, &self.recipient, self.level)
     }
 }
 
 impl PendingAsk {
     pub(super) fn receipt(&self) -> String {
-        receipt(&self.key, &self.advisory, &self.recipient)
+        receipt(&self.key, self.booked_reset, &self.recipient)
     }
+}
+
+/// Vendors correct the reset by a few seconds. Keep the exact journal format
+/// and allow for corrections only when comparing windows.
+const RESET_TOLERANCE_SECS: i64 = 60;
+
+fn nearby_resets(reset: i64) -> std::ops::RangeInclusive<i64> {
+    reset.saturating_sub(RESET_TOLERANCE_SECS)..=reset.saturating_add(RESET_TOLERANCE_SECS)
+}
+
+/// Read newest first across all matching references. A later delivery under
+/// another second closes an earlier refusal. Retry under the original second
+/// so the sender still recognises its own refusal.
+fn refused_reset(
+    rows: &[Event],
+    agent: &str,
+    reset: i64,
+    issue: impl Fn(i64) -> String,
+) -> Option<i64> {
+    let references: std::collections::BTreeMap<_, _> =
+        nearby_resets(reset).map(|at| (issue(at), at)).collect();
+    for row in rows.iter().rev() {
+        if row.actor != ACTOR || row.target.as_deref() != Some(agent) {
+            continue;
+        }
+        if let Some(at) = row.reference.as_deref().and_then(|key| references.get(key)) {
+            return (row.action == crate::tracked::ABANDONED_ACTION).then_some(*at);
+        }
+    }
+    None
 }
 
 /// Every checkpoint-ask receipt the journal holds: the `ref` of a
@@ -565,46 +594,49 @@ impl QuotaCarry {
         candidates: &[QuotaAskCandidate],
         rows: &[Event],
     ) {
-        if self.last_observation.is_some() {
+        if self.last_observation.is_some()
+            || !rows
+                .iter()
+                .any(|row| row.actor == ACTOR && row.action == crate::tracked::ABANDONED_ACTION)
+        {
             return;
         }
-        let refused = |key: &str, agent: &str| {
-            rows.iter()
-                .rev()
-                .find(|row| {
-                    row.actor == ACTOR
-                        && row.reference.as_deref() == Some(key)
-                        && row.target.as_deref() == Some(agent)
-                })
-                .is_some_and(|row| row.action == crate::tracked::ABANDONED_ACTION)
-        };
         for sample in windows(observation, observation.now, true) {
             let held = crate::quota::Classified::first(sample.reading.clone());
+            let Some(reset) = held.resets_at() else {
+                continue;
+            };
             let advisory = observation.transition(sample.group, &held);
             for recipient in recipients {
-                let pending = PendingAdvisory {
+                let Some(booked_reset) = refused_reset(rows, &recipient.agent, reset, |at| {
+                    advice_receipt(&sample.key, at, recipient, held.level())
+                }) else {
+                    continue;
+                };
+                self.pending.push(PendingAdvisory {
                     key: sample.key.clone(),
+                    booked_reset,
                     observed_at: held.observed_at(),
                     level: held.level(),
                     recipient: recipient.clone(),
                     advisory: advisory.clone(),
-                };
-                if refused(&pending.receipt(), &recipient.agent) {
-                    self.pending.push(pending);
-                }
+                });
             }
             for candidate in candidates {
-                let ask = PendingAsk {
-                    key: sample.key.clone(),
-                    observed_at: held.observed_at(),
-                    recipient: candidate.recipient.clone(),
-                    advisory: advisory.clone(),
+                let recipient = &candidate.recipient;
+                let Some(booked_reset) = refused_reset(rows, &recipient.agent, reset, |at| {
+                    receipt(&sample.key, at, recipient)
+                }) else {
+                    continue;
                 };
-                if refused(&ask.receipt(), &ask.recipient.agent) {
-                    self.settled
-                        .push((sample.key.clone(), ask.recipient.clone()));
-                    self.asks.push(ask);
-                }
+                self.settled.push((sample.key.clone(), recipient.clone()));
+                self.asks.push(PendingAsk {
+                    key: sample.key.clone(),
+                    booked_reset,
+                    observed_at: held.observed_at(),
+                    recipient: recipient.clone(),
+                    advisory: advisory.clone(),
+                });
             }
         }
     }
@@ -745,6 +777,9 @@ impl QuotaCarry {
             else {
                 continue;
             };
+            let Some(booked_reset) = held.resets_at() else {
+                continue;
+            };
             let key = &sample.key;
             let unasked: Vec<&QuotaAskCandidate> = candidates
                 .iter()
@@ -766,6 +801,7 @@ impl QuotaCarry {
                     .retain(|ask| !(ask.key == *key && ask.recipient == candidate.recipient));
                 self.asks.push(PendingAsk {
                     key: key.clone(),
+                    booked_reset,
                     observed_at: held.observed_at(),
                     recipient: candidate.recipient.clone(),
                     advisory: observation
@@ -827,11 +863,21 @@ impl QuotaCarry {
         candidates: &[QuotaAskCandidate],
         receipts: &[&str],
     ) {
-        for candidate in candidates.iter().filter(|candidate| {
-            receipts.contains(&receipt(key, advisory, &candidate.recipient).as_str())
-        }) {
-            self.settled
-                .push((key.clone(), candidate.recipient.clone()));
+        let Some(reset) = advisory.resets_at() else {
+            return;
+        };
+        if receipts.is_empty() {
+            return;
+        }
+        let delivered: std::collections::BTreeSet<_> = receipts.iter().copied().collect();
+        for candidate in candidates {
+            let seat = (key.clone(), candidate.recipient.clone());
+            if !self.settled.contains(&seat)
+                && nearby_resets(reset)
+                    .any(|at| delivered.contains(receipt(key, at, &candidate.recipient).as_str()))
+            {
+                self.settled.push(seat);
+            }
         }
     }
 
@@ -878,20 +924,16 @@ impl QuotaCarry {
         now: i64,
         actions: &mut Vec<QuotaAction>,
     ) {
-        let replaced = |advisory: &crate::quota::Advisory| {
-            advisory
-                .resets_at()
-                .is_some_and(|booked| reset.saturating_sub(booked) > 60)
-        };
+        let replaced = |booked| reset.saturating_sub(booked) > RESET_TOLERANCE_SECS;
         self.cancel_where(
-            |pending| pending.key == *key && replaced(&pending.advisory),
+            |pending| pending.key == *key && replaced(pending.booked_reset),
             "quota window reset",
             meta_dir,
             now,
             actions,
         );
         self.cancel_asks_where(
-            |ask| ask.key == *key && replaced(&ask.advisory),
+            |ask| ask.key == *key && replaced(ask.booked_reset),
             "quota window reset",
             meta_dir,
             now,
@@ -1018,9 +1060,13 @@ impl QuotaCarry {
             if entered_low(Some(before), after) {
                 self.settled.retain(|(key, _)| *key != sample.key);
             }
+            let Some(booked_reset) = held.resets_at() else {
+                continue;
+            };
             for recipient in recipients {
                 self.pending.push(PendingAdvisory {
                     key: sample.key.clone(),
+                    booked_reset,
                     observed_at: held.observed_at(),
                     level: after,
                     recipient: recipient.clone(),

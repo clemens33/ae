@@ -273,8 +273,9 @@ canonical source, rollout, bucket, qualifier, and window,
 then advises only the session's main and optional colead on threshold transitions. After a proven
 refusal the watchdog tries again each cycle while the recipient and window still
 qualify. A quota send never waits for a busy box. The first refusal records
-the debt across restarts. If a later
-attempt first sees an occupied composer, it records that evidence once so the
+the debt across restarts. After a restart the watchdog treats reset times up to 60 seconds
+apart as the same window and retries a refused notice under its original reference.
+If a later attempt first sees an occupied composer, it records that evidence once so the
 owner can hear about the blocked box. An old reading
 keeps it alive. Silence, reset, a changed recipient or a newer transition cancels
 the old advisory. An unconfirmed or held paste ends automatic attempts because
