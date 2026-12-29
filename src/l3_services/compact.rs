@@ -2013,6 +2013,54 @@ mod tests {
         }
     }
 
+    /// What the wait answers for a complete handover whose ask was recorded at `place`: `actor` is
+    /// the session that asked, `pin` and `slot` the asked seat, `own` the id that `sess` has now.
+    /// The name `former` is taken again, and the text there marks a longer memo.
+    fn judged(place: &str, [actor, pin, own, slot]: [&str; 4]) -> io::Result<String> {
+        let s = Scratch::new("retry-identity");
+        let (dir, was) = (s.0.join("sess"), place.trim_start_matches("alias/"));
+        let file = format!("messages/{REF}.ask.0a1b2c.txt");
+        for (name, size) in [("sess", 0), ("former", 99)] {
+            std::fs::create_dir_all(s.0.join(name).join("messages"))?;
+            let text = format!("AE-COMPACT-MEMO-BASELINE={size}\n");
+            std::fs::write(s.0.join(name).join(&file), text)?;
+        }
+        std::os::unix::fs::symlink(&s.0, s.0.join("alias"))?;
+        let ask = format!(
+            "{{\"ts\":\"2026-08-29T00:00:00Z\",\"actor\":\"ae:reboot:{actor}\",\"action\":\"ask\",\"target\":\"cl:main\",\"ref\":\"{REF}\",\"actor_session\":\"{was}\",\"target_slot\":\"{slot}\",\"target_session\":\"{was}\",\"target_session_id\":\"{pin}\",\"target_launch_id\":\"tok-old\",\"body_file\":\"{}/{place}/{file}\"}}\n",
+            s.0.display()
+        );
+        store::open(&dir).append_event(&ask.replace(",\"target_session_id\":\"\"", ""))?;
+        store::open(&dir).append_event(&format!(
+            "{{\"ts\":\"2026-08-29T00:01:00Z\",\"actor\":\"cl:main\",\"action\":\"reply\",\"target\":\"ae:reboot:{actor}\",\"ref\":\"{REF}\",\"actor_slot\":\"main\",\"actor_session\":\"sess\",\"actor_session_id\":\"{UUID}\"}}\n"
+        ))?;
+        store::open(&dir).append_memo(b"2026-08-29T00:01:00Z\tcl:main\thandover\tnext\n")?;
+        std::fs::write(dir.join("meta"), format!("session_id={own}\n"))?;
+        let mut said = Vec::new();
+        let code = wait_step(&dir, REF, 0, &mut said)?;
+        Ok(format!("{code} {}", String::from_utf8_lossy(&said)))
+    }
+
+    /// The wait takes any ref, so the row it finds must prove that the ask is this session's own.
+    #[test]
+    fn a_reboot_retry_takes_only_an_ask_that_names_this_session() {
+        const OTHER: &str = "22222222-2222-2222-2222-222222222222";
+        let (done, refused) = ("0 reboot: handover complete", "1 reboot: cannot establish");
+        let moved = "alias/former";
+        let said = [
+            ("own ask", moved, [UUID, UUID, UUID, "main"], done),
+            ("foreign pin", moved, [UUID, OTHER, UUID, "main"], refused),
+            ("no pin", moved, [UUID, "", UUID, "main"], refused),
+            ("no own id", moved, [UUID, UUID, "", "main"], refused),
+            ("foreign asker", moved, [OTHER, UUID, UUID, "main"], refused),
+            ("to worker", moved, [UUID, UUID, UUID, "worker.0"], refused),
+            ("in place", "sess", [OTHER, UUID, UUID, "main"], refused),
+        ]
+        .map(|(case, place, ids, want)| (case, want, judged(place, ids).expect("setup")));
+        let right = |(_, want, text): &(&str, &str, String)| text.starts_with(*want);
+        assert!(said.iter().all(right), "{said:#?}");
+    }
+
     // ---- cancel_step (--digest-only withdrawal), pinned in the request VIEW ----
 
     #[test]
