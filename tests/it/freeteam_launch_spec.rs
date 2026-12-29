@@ -44,7 +44,11 @@ fn freeteam_a_real_launch_with_an_old_store_row_names_no_store() {
     }
     let words = told.split_whitespace().collect::<Vec<_>>().join(" ");
     let words = words.to_lowercase();
-    for said in ["row wakes nobody", "one strong agent", "which item you own"] {
+    for said in [
+        "any seat may send to and ask any other seat",
+        "one strong agent",
+        "which item you own",
+    ] {
         assert!(words.contains(said), "{said:?} is not on the argv: {told}");
     }
     for forced in ["a lead must never write product code", "if you start, stop"] {

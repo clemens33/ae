@@ -627,8 +627,10 @@ fn an_old_store_row_is_one_retirement_line_in_the_list_and_in_doctor() {
 #[test]
 fn only_the_global_store_row_is_retired_and_the_other_warnings_stay() {
     let rig = Switches::new("layers", None);
-    let (exit, before) = rig.doctor(LAUNCHABLE);
     let local = rig.scratch.join("work/.ae/config");
+    // A project config is a `local-config` warning by itself, so the control already holds one.
+    std::fs::write(&local, "# no switches\n").expect("a project config");
+    let (exit, before) = rig.doctor(LAUNCHABLE);
     std::fs::write(&local, "[features]\nstore = on\n").expect("a project config");
 
     let (same, warned) = rig.doctor(LAUNCHABLE);
