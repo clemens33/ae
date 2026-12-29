@@ -2173,6 +2173,75 @@ fn a_refusal_after_a_delivery_is_owed_again_across_a_restart() {
 }
 
 #[test]
+fn a_refusal_after_an_uncertain_drop_is_owed_again_across_a_restart() {
+    // A retry that ends without a word about the paste is dropped and never repeated by itself.
+    // The band's next entry books the same reference, and its refusal is owed like the first.
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = Scratch::new("quota-owed-dropped");
+    let helper = owing_helper(&scratch.0);
+    let send = scratch.0.join(super::HELPER_NAME);
+    std::fs::rename(&send, scratch.0.join("owing")).expect("the refusing helper");
+    let script = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\n[ -f \"$d/unsure\" ] && exit 3\nexec \"$d/owing\" \"$@\"\n";
+    std::fs::write(&send, script).expect("the helper with a silent end");
+    std::fs::set_permissions(&send, std::fs::Permissions::from_mode(0o755)).expect("exec");
+    let server = ServerId::Ambient;
+    let cycle = identity_cycle(&scratch, &helper, &server, "L1");
+    let roster = [claude_seat("main", "lead", CONVERSATION_A)];
+    let candidates = candidates_running(&roster, &[None]);
+    let (busy, unsure) = (scratch.0.join("busy"), scratch.0.join("unsure"));
+    let rows = || {
+        let journal = read_events(&scratch.0);
+        [
+            crate::tracked::ABANDONED_ACTION,
+            crate::quota::action::CHECKPOINT_DROPPED,
+            crate::quota::action::CHECKPOINT,
+        ]
+        .map(|action| journal.iter().filter(|row| row.action == action).count())
+    };
+    let pass = |carry: &mut QuotaCarry, declared: Option<u8>| {
+        let window = fable_window(&roster[0], "85", 9_900, declared);
+        let journal = read_events(&scratch.0);
+        let receipts = delivered_receipts(&journal);
+        carry.tried.clear();
+        carry.restore_owed(&window, &[], &candidates, &journal);
+        let actions = carry.reconcile_pass(&window, &[], &candidates, &receipts, &scratch.0);
+        let asks = checkpoint_asks(&actions);
+        let tried: Vec<String> = asks.iter().map(|ask| ask.receipt()).collect();
+        cycle
+            .apply_quota_actions(carry, actions, 10_000, &mut Vec::new())
+            .expect("applied");
+        tried
+    };
+    let mut carry = QuotaCarry::default();
+    std::fs::write(&busy, "").expect("a busy box");
+    let first = pass(&mut carry, None);
+    assert_eq!(first.len(), 1, "SETUP: first sight inside the band asks");
+    std::fs::write(&unsure, "").expect("a silent end");
+    assert_eq!(pass(&mut carry, None), first, "SETUP: the retry");
+    assert_eq!(rows(), [1, 1, 0], "SETUP: refused, then dropped");
+    let journal = read_events(&scratch.0);
+    let last = journal
+        .last()
+        .map(|row| (row.target.as_deref(), row.reference.as_deref()));
+    let routed = (Some("lead"), first.first().map(String::as_str));
+    assert_eq!(last, Some(routed), "SETUP: the routed drop");
+    std::fs::remove_file(&unsure).expect("a clear end again");
+    std::fs::remove_file(&busy).expect("a free box");
+    assert!(pass(&mut carry, None).is_empty(), "no repeat by itself");
+    assert!(pass(&mut QuotaCarry::default(), None).is_empty());
+    assert!(pass(&mut carry, Some(1)).is_empty(), "SETUP: declared");
+    std::fs::write(&busy, "").expect("a busy box again");
+    assert_eq!(pass(&mut carry, None), first, "SETUP: one reference");
+    assert_eq!(rows(), [2, 1, 0], "the new refusal is recorded");
+    let mut restarted = QuotaCarry::default();
+    assert_eq!(pass(&mut restarted, None), first, "the new ask survives");
+    std::fs::remove_file(&busy).expect("a free box");
+    assert_eq!(pass(&mut restarted, None), first);
+    assert!(pass(&mut restarted, None).is_empty(), "it lands once");
+    assert_eq!(rows(), [2, 1, 1]);
+}
+
+#[test]
 // D8, D10, D9. A proven refusal retains the booking.
 fn a_seat_that_left_is_asked_on_return_and_a_still_owed_ask_outlives_the_reading() {
     let roster = [
