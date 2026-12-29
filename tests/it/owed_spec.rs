@@ -13,8 +13,9 @@
 //!   not wait for a free box, because the watchdog is one thread and other seats need it.
 //! * D3. A brief that ae gave up is told to its spawner once, and the notice is retried until it lands.
 //!   An append to the journal that failed is made up for. The event that `spawn` promises comes.
-//! * D4. The notice about a dead worker follows the same rule. An uncertain try is not repeated, and
-//!   `ae brief` calls it uncertain. A try that found no pane is a refusal and not uncertain.
+//! * D4. The notice about a dead worker follows the same rule. Only its first try waits for a free box.
+//!   An uncertain try is not repeated, and `ae brief` calls it uncertain. A try that found no pane is a
+//!   refusal and not uncertain.
 //! * D5. `ae rename` restarts a chat or app window only when its composer is empty. Else the window runs
 //!   on, and the rename says which window still shows the old name and how it is refreshed. The window
 //!   finds the session by its id, so the owner can still send the line.
@@ -713,6 +714,33 @@ mod dead {
         world.got(LEAD, DEAD, 1);
     }
 
+    /// The first try may wait for a free box, and a stop that cuts it says so (`upgcut_spec`). Each later
+    /// one would cost the other seats that time again, so none of them waits, also after a restart.
+    ///
+    /// RED on `c48790083`: no try waits.
+    ///
+    /// Kills: a repeated try that waits, and a watchdog that forgets the refusal of the one before it.
+    #[test]
+    fn only_the_first_try_waits_for_a_free_box() {
+        const NOTICE: &str = "dead-notice";
+        let world = World::new("owed-dead-waits");
+        world.was_spawned_by(LEAD, now() - 600);
+        world.scripts_send(&[NOTICE], REFUSES);
+        let mut watch = Watch::start(&world, "owed-dead-waits-a");
+        world.rig.tmux(&["kill-pane", "-t", &world.kid]);
+        watch.cycles(4);
+        watch.stop();
+        let first = world.waits(NOTICE).len();
+        let mut watch = Watch::start(&world, "owed-dead-waits-b");
+        watch.cycles(3);
+        let (waits, journal) = (world.waits(NOTICE), world.journal());
+        let both = first > 1 && waits.len() > first;
+        assert!(both, "SETUP: tries of both: {waits:?}\n{journal}");
+        assert_ne!(waits[0], "0", "the first one waits: {waits:?}");
+        let is_zero = |wait: &String| wait == "0";
+        assert!(waits[1..].iter().all(is_zero), "no other one: {waits:?}");
+    }
+
     /// The pane of the spawner carries no name for some cycles, so ae finds nobody to tell. Nothing was
     /// pasted, and ae knows it.
     ///
@@ -975,7 +1003,7 @@ mod quota {
 
         /// From now on `send` is a script. It writes each call down, and while the file `busy` stands
         /// it answers a call with one of the `actions` for the lead with `answer`.
-        fn scripts_send(&self, actions: &[&str], answer: &str) {
+        pub(super) fn scripts_send(&self, actions: &[&str], answer: &str) {
             let dir = self.rig.dir(SESSION);
             let send = dir.join("send");
             // A write would follow the link into the shared core.
@@ -1004,7 +1032,7 @@ mod quota {
         }
 
         /// How many seconds each try to send `action` to the lead could wait for a free box.
-        fn waits(&self, action: &str) -> Vec<String> {
+        pub(super) fn waits(&self, action: &str) -> Vec<String> {
             let waits = fs::read_to_string(self.rig.dir(SESSION).join("waits")).unwrap_or_default();
             let call = format!("{action} {LEAD} ");
             waits
