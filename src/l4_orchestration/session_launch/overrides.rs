@@ -1342,11 +1342,11 @@ fn seat_override_snapshot(
     }))
 }
 
-/// The refusal a resume owes for a restored profile that no longer resolves,
+/// The refusal a resume owes for a roster conflict or unresolved profile,
 /// decided READ-ONLY, before the migration chain writes the meta: the same
 /// [`restore_saved_roster`] the launch runs, over a scratch copy of the seats
-/// `cfg` plans. It reads only the `seat.<slot>` and `profile.<slot>` rows,
-/// which the chain never moves. A config whose roster is not launchable is
+/// `cfg` plans. It checks all saved names, restored profiles and the recorded
+/// facts behind successor moves. A config whose roster is not launchable is
 /// refused here with the launch's own text, since that refusal would otherwise
 /// come after the write.
 fn restored_profiles_refusal(
@@ -1391,6 +1391,40 @@ fn reprofile_seat(seat: &mut Seat, replacement: &ResolvedSeatOverride) {
     rebind_command(seat, &replacement.command, &replacement.parsed);
 }
 
+fn restore_seat_names(session: &str, recorded: &Meta, seats: &mut [Seat]) -> Result<(), String> {
+    if let Some(anomaly) = recorded
+        .anomalies()
+        .iter()
+        .find(|item| roster::roster_doubting(item))
+    {
+        return Err(format!(
+            "Error: session '{session}' has doubtful roster metadata ({anomaly}); run 'ae doctor' before resuming."
+        ));
+    }
+    let mut names: std::collections::BTreeSet<_> = recorded
+        .roster()
+        .iter()
+        .map(|entry| entry.name.as_str())
+        .collect();
+    for seat in seats {
+        if let Some(entry) = recorded
+            .roster()
+            .iter()
+            .find(|entry| entry.slot == seat.slot)
+        {
+            seat.name.clone_from(&entry.name);
+        } else if !names.insert(seat.name.as_str()) {
+            return Err(format!(
+                "Error: session '{session}' cannot resume: agent '{}' already has a recorded seat. \
+                 List the recorded standing workers first in their original order, then append \
+                 only names unused across the entire recorded roster.",
+                seat.name
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A RESUME RESTORES THE ROSTER IT SAVED: each seat's recorded name and profile
 /// replace what the current config binds, and the seat's command-derived facts
 /// (command, spans, binary, tool) are re-resolved from that RESTORED profile —
@@ -1407,8 +1441,8 @@ fn reprofile_seat(seat: &mut Seat, replacement: &ResolvedSeatOverride) {
 ///
 /// # Errors
 ///
-/// The refusal line for a restored profile that no longer resolves, or for a
-/// stale successor move, before any write.
+/// The refusal line for an unreadable or doubtful record, a name collision,
+/// an unresolved profile or a stale successor move, before any write.
 pub(super) fn restore_saved_roster(
     dir: &Path,
     session: &str,
@@ -1417,26 +1451,17 @@ pub(super) fn restore_saved_roster(
     overrides: &[ResolvedSeatOverride],
     seats: &mut [Seat],
 ) -> Result<(), String> {
-    let locked = overrides
-        .iter()
-        .any(|replacement| replacement.decided_on.is_some())
-        .then(|| meta::read_bytes(dir).ok())
-        .flatten();
+    let bytes = meta::read_bytes(dir)
+        .map_err(|why| format!("Error: session '{session}': cannot read meta ({why})"))?;
+    let recorded = Meta::parse(&String::from_utf8_lossy(&bytes));
+    restore_seat_names(session, &recorded, seats)?;
     for seat in seats {
-        if let Some(saved) =
-            meta_value(dir, &format!("seat.{}", seat.slot)).filter(|v| !v.is_empty())
-        {
-            seat.name = saved;
-        }
-        let saved = meta_value(dir, &format!("profile.{}", seat.slot)).filter(|v| !v.is_empty());
+        let saved = crate::lifecycle::meta_value(&bytes, &format!("profile.{}", seat.slot));
         let replacement = overrides
             .iter()
             .find(|replacement| replacement.agent == seat.name);
         if let Some(decided) = replacement.and_then(|moved| moved.decided_on.as_deref())
-            && (decided.entry.slot != seat.slot
-                || !locked
-                    .as_deref()
-                    .is_some_and(|bytes| decided.holds_in(bytes)))
+            && (decided.entry.slot != seat.slot || !decided.holds_in(&bytes))
         {
             return Err(format!(
                 "Error: session '{session}' seat '{}' ({}) changed its recorded seat while this \
@@ -1444,9 +1469,9 @@ pub(super) fn restore_saved_roster(
                 seat.name, seat.slot
             ));
         }
-        let Some(saved) = saved else {
+        if saved.is_empty() {
             continue;
-        };
+        }
         if saved != seat.profile && replacement.is_none() {
             let refuse = |cause: String| {
                 format!(
@@ -1465,7 +1490,7 @@ pub(super) fn restore_saved_roster(
                 .map_err(|why| refuse(format!("it is not one simple command — it has {why}")))?;
             rebind_command(seat, &command, &parsed);
         }
-        saved.clone_into(&mut seat.profile);
+        seat.profile = saved;
     }
     Ok(())
 }
