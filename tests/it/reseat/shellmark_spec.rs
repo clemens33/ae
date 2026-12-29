@@ -125,38 +125,32 @@ fn shellmark_codex_running_terminal_refuses_until_it_ends() {
 
 // ---- slice sidesplit: an open side chat of Codex
 
-/// A person has a side chat open beside the main thread, and a stop would end it. The main box is
-/// empty and no turn runs, so the seat takes messages. That is no leave to end it. Once the side chat
-/// is closed, the same move goes.
-#[test]
-fn sidesplit_an_open_side_chat_keeps_its_seat_until_it_is_closed() {
-    let rig = Rig::new("sidekeep");
-    for (name, screen) in [
-        (
-            "running",
-            include_str!("../../fixtures/sidesplit/codex-side-draft-0.180.0-100x30.esc"),
-        ),
-        (
-            "ended",
-            include_str!("../../fixtures/sidesplit/codex-alone-0.180.0-100x30.esc"),
-        ),
-    ] {
+/// The footer of the main thread while a side chat is open, at every width.
+const SIDE_CHAT: &str = "⌃/ for side";
+
+/// A person has a side chat open, and a stop would end it. The main box is empty and no turn runs, so
+/// the seat takes messages. That is no leave to end it. Once the side chat is closed, the same move
+/// goes, also when the transcript quotes the footer.
+fn side_chat_keeps_its_seat(columns: &str, open: &str, closed: &str) {
+    let rig = Rig::new(&format!("sidekeep{columns}"));
+    let quote = format!("the footer said {SIDE_CHAT}");
+    let closed = closed.replacen("\n\n", &format!("\n  {quote}\n"), 1);
+    for (name, screen) in [("running", open), ("ended", closed.as_str())] {
         fs::write(rig.scratch.join(name), screen).expect("a recorded screen");
     }
     fs::write(
         rig.scratch.join("codex.pl"),
         REPLAY
             .replace("__ROOT__", &rig.scratch.display().to_string())
-            .replace("__MARKER__", "a side thought"),
+            .replace("__MARKER__", SIDE_CHAT),
     )
     .expect("vendor frame replay");
     rig.seat_rows("spawned.0", "scout", "codex", "codex");
     let pane = rig.new_pane("spawned.0", "scout");
-    let size = ["resize-window", "-t", &pane, "-x", "100", "-y", "30"];
+    let size = ["resize-window", "-t", &pane, "-x", columns, "-y", "30"];
     assert!(rig.tmux(&size).0);
     rig.start(&pane, "spawned.0", "codex");
     let pid = rig.tool_pid(&pane, "codex").expect("running predecessor");
-    assert!(rig.capture(&pane).contains("a side thought"));
 
     let reseat = || {
         rig.run_top(
@@ -173,16 +167,35 @@ fn sidesplit_an_open_side_chat_keeps_its_seat_until_it_is_closed() {
     let receipt = rig.scratch.join(format!("drawn.{pid}"));
     let deadline = Instant::now() + Duration::from_secs(30);
     while fs::read_to_string(&receipt).unwrap_or_default() != "ended"
-        || rig.capture(&pane).contains("a side thought")
+        || !rig.capture(&pane).contains(&quote)
     {
         assert!(Instant::now() < deadline, "ended frame never drawn");
         std::thread::sleep(Duration::from_millis(50));
     }
-    // Codex draws in the alternate screen, so no row of the split stays above it.
+    // Codex draws in the alternate screen, so no row of the older frame stays above it.
     assert!(rig.tmux(&["clear-history", "-t", &pane]).0);
     let (code, out, err) = reseat();
     assert_eq!(code, Some(0), "out={out} err={err}");
     assert_eq!(rig.meta_row("profile.spawned.0"), "fake-opencode");
+}
+
+#[test]
+fn sidesplit_an_open_side_chat_keeps_its_seat_until_it_is_closed() {
+    side_chat_keeps_its_seat(
+        "100",
+        include_str!("../../fixtures/sidesplit/codex-side-draft-0.180.0-100x30.esc"),
+        include_str!("../../fixtures/sidesplit/codex-alone-0.180.0-100x30.esc"),
+    );
+}
+
+/// Below 100 columns the side chat stands behind the main thread, and only the footer names it.
+#[test]
+fn sidesplit_a_side_chat_behind_the_main_thread_keeps_its_seat_too() {
+    side_chat_keeps_its_seat(
+        "80",
+        include_str!("../../fixtures/sidesplit/codex-main-0.180.0-80x30.esc"),
+        include_str!("../../fixtures/codex-composer/codex-background-ended-0.180.0-80x30.esc"),
+    );
 }
 
 // ---- slice reviewsmall, C6: the background refusal gives back the whole move
