@@ -127,6 +127,13 @@ pub(crate) fn source_goal(root: &Path, aid: &str) -> Option<String> {
     (!goal.trim().is_empty()).then_some(goal)
 }
 
+/// The parent's final commit, safe to show and to pass to git after preflight.
+pub(crate) fn final_commit(root: &Path, aid: &str) -> Option<String> {
+    let bytes = read_file(&root.join(aid).join(super::store::META)).ok()?;
+    let tip = meta_get(&bytes, "git_final_commit");
+    crate::git::is_hex40(&tip).then_some(tip)
+}
+
 /// The name of the session archive `aid` was made from, empty when it records none or its
 /// meta cannot be read. Call it after [`run`], like [`source_goal`].
 pub(crate) fn source_session(root: &Path, aid: &str) -> String {

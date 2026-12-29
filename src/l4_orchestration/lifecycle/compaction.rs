@@ -36,7 +36,7 @@ use super::{kill_verified, live_id, lock, name_is_usable, server_of, sessions_di
 
 /// The usage line.
 const USAGE: &str =
-    "Usage: _compact [-f] [--keep-history] [--digest-only] <session-name> [--exec-plan <path>]";
+    "Usage: ae reboot [-f] [--keep-history] [--digest-only] <session-name> [--exec-plan <path>]";
 
 /// The default handover budget, in seconds.
 const DEFAULT_HANDOVER_SECS: u64 = 300;
@@ -499,13 +499,13 @@ fn boundary(
         server_kind: &child_server.0,
         server_value: &child_server.1,
     };
-    // A child that will not start is NOT a failed reboot: the archive is
-    // published and proven, and the recovery command above is the route back.
+    // The archive is proven even if the fresh session fails to start.
     let mut sink = Vec::new();
-    if !matches!(
+    let started = matches!(
         crate::session_launch::relaunch(&child, &mut sink, err),
         Ok(0)
-    ) {
+    );
+    if !started {
         writeln!(
             err,
             "ae: the fresh session did not start. The archive is intact — start it by hand:"
@@ -513,7 +513,7 @@ fn boundary(
         writeln!(err, "      {recovery}")?;
     }
     err.write_all(&sink)?;
-    Ok(0)
+    Ok(if started { 0 } else { EXIT_FAILED })
 }
 
 /// The tmux server a session's meta records, as the launch entry's two flags

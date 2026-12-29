@@ -1762,7 +1762,9 @@ fn build(
     // beside its publication, and a later rollback keeps both.
     journal_successors(&dir, &launching, caller, err);
     if let Some(proof) = parent {
-        announce_inherited_goal(&dir, &env.home.join("archive"), &proof.id, &shape.name, err);
+        let archives = env.home.join("archive");
+        record::warn_missing_commit(&dir, shape, &archives, &proof.id, err);
+        announce_inherited_goal(&dir, &archives, &proof.id, &shape.name, err);
     }
     if let Err(line) = write_assets(at, env, shape, &main_pane, &starts) {
         return rollback_launch(shape, &dir, &server, &line, err);

@@ -1319,8 +1319,16 @@ fn create_working_copy(
     match mode {
         Mode::Git => {
             writeln!(out, "Creating git worktree...")?;
-            if !crate::git::worktree_add_detached(path_bytes(cwd), path_bytes(work_root)) {
-                let _ = std::fs::remove_dir_all(work_root);
+            if let Err(why) =
+                crate::git::worktree_add_detached(path_bytes(cwd), path_bytes(work_root))
+            {
+                // A failed checkout hook may also have registered this path.
+                if std::fs::remove_dir_all(work_root).is_ok() {
+                    crate::git::worktree_prune(path_bytes(cwd));
+                }
+                if !why.is_empty() {
+                    writeln!(err, "{why}")?;
+                }
                 writeln!(
                     err,
                     "Error: could not create a git worktree at {}",

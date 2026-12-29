@@ -505,6 +505,28 @@ pub fn publish_meta_and_seed_uuid(
     Ok(seed_session_uuid(server, expected_identity, &uuid))
 }
 
+/// A managed child gets the project's HEAD, which may lack the parent's work.
+pub(super) fn warn_missing_commit(
+    dir: &Path,
+    shape: &Session,
+    archive_root: &Path,
+    archive_id: &str,
+    err: &mut impl std::io::Write,
+) {
+    if shape.mode != Mode::Local
+        && let Some(base) = meta_value(dir, "git_base_commit")
+        && crate::git::is_hex40(&base)
+        && let Some(tip) = crate::archive::from::final_commit(archive_root, archive_id)
+        && tip != base
+        && !crate::git::is_ancestor(path_bytes(&shape.work_dir), &tip, &base)
+    {
+        let _ = writeln!(
+            err,
+            "Warning: this session starts at HEAD {base}. Git could not confirm that it contains the archived final commit {tip}."
+        );
+    }
+}
+
 /// Say that the child `child` took its goal from archive `archive_id`, when it did and the
 /// archive was made from a session of another name. A child under the same name is the same
 /// session carried on (a reboot's child), and its goal is not news. Best effort: the session

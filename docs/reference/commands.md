@@ -68,7 +68,7 @@ ae usage [name…] [--hourly] [--json]
 ae board [session…] [--since <ts>] [--json] [--follow] [--lines <n>] [--assistant]
                        The filtered cross-fleet record: genuine human turns from
                        every seat's harness transcript (Claude Code, Codex, Grok,
-                       Muse and Antigravity)
+                       Muse, Antigravity and OpenCode)
                        --assistant adds the model's replies (text only; off by default)
                        --follow keeps printing new rows and coverage changes every 5 s
                        --lines clips each text body to its first <n> lines, with a
@@ -624,8 +624,9 @@ A seat whose last start measured its harness (`[workspace] version_probe = on`) 
 the release `<bin> --version` printed at that start beside the newest release the captured fixtures
 prove for that tool, or `(measured: none)` where there is none. A start that could not measure says
 why instead, `version:codex-work unknown (unclassified) (measured: none)`. No row, no cell; `ae doctor`
-repeats it as a `seat-version` row and names a damaged row under `seat-records`. Table only, and
-diagnosis only: no release is judged old or new.
+warns in the `seat-version` row when a harness is newer than the measured release.
+It compares the numeric parts from left to right, treats missing parts as zero and ignores
+suffixes. The warning leaves the exit code unchanged. A damaged row appears under `seat-records`.
 A seat that records a service tier adds ` · fast` or ` · standard` after its effort, ` · fast
 (inactive: <tool>)` when its client has no tier switch, and ` · tier:damaged` for a row its next
 start refuses. JSON adds `"tier"` (`fast`, `standard` or `damaged`) as the last member of that
@@ -827,7 +828,7 @@ script or agent; no `jq` is required to produce it. The filters
       "needs_attention": true, "attention": "blocked", "attention_rank": 3,
       "agents": [
         {"ref": "claude:lead", "alias": "claude", "name": "lead",
-         "session_id": "e795c9e9", "alive": true, "observed": "idle", "state": "blocked",
+         "slot": "main", "pane": "%3", "session_id": "e795c9e9", "alive": true, "observed": "idle", "state": "blocked",
          "reason": "blocked", "client": "unknown", "account": null,
          "runtime": {"model": "unknown", "effort": "unknown"},
          "conversation": null, "task": "waiting on the design call",
@@ -838,6 +839,9 @@ script or agent; no `jq` is required to produce it. The filters
   ]
 }
 ```
+
+Each agent has a `slot` from the roster and a `pane` with its tmux pane ID.
+If ae cannot identify a unique pane for that slot, `pane` is `null`.
 
 `uuid` is the session's own identity: the one canonical `session_id` in its meta,
 lower-case, on every row, running or stopped. It is the string `unknown` when the meta is
@@ -3142,7 +3146,7 @@ The retire helper uses the same classifier for one seat: see `retire` under
 Shows the filtered cross-fleet record: genuine human turns from every seat's
 harness transcript, oldest first, with ae plumbing excluded. With no names it
 reads every running session; named sessions are read as given, stopped or
-running. The board reads Claude Code, Codex, Grok, Muse and Antigravity
+running. The board reads Claude Code, Codex, Grok, Muse, Antigravity and OpenCode
 transcripts; every other seat renders
 an explicit `coverage incomplete: <session:seat> — <reason>` row naming its
 phase, never a silent subset.
@@ -4758,6 +4762,10 @@ is derived from the archive root and the id, so moving `AE_HOME` cannot rot it. 
 parent archive is deleted later, a resume warns and continues: the lineage fact is still
 true, and `workspace.md` says the digest is no longer available.
 
+For a `--worktree` or `--copy` child, ae warns if Git cannot confirm that the new
+`HEAD` contains the archive's recorded final commit. The warning names both commits
+and the child still starts.
+
 A child that starts `--from` an archive also takes the archive's `source_goal` as its own
 `goal=`, so the goal survives the continuation. A goal the child already holds wins, and an
 archive with no goal seeds none. Under the archive's own name (the reboot child) the child takes
@@ -4893,16 +4901,12 @@ The relaunch announcement is progress, and goes to stderr with everything else.
 Everything else goes to stderr: the frozen facts, the confirmation and its question,
 end's own progress, the handover chatter, `Aborted.`, the relaunch announcement — and a
 second copy of the `Recovery:` line, so that a broken or closed stdout cannot destroy the
-only route back. Anything printed after the contract belongs to the fresh session: reboot
-`exec`s into the launch, so from there on you are reading the child.
+only route back. The same process starts the fresh session without attaching to it.
+If the fresh session does not start, `ae reboot` exits 1 and prints the recovery command again.
+The four lines on stdout still describe the completed archive.
 
 Piping reboot is supported, including to a consumer that exits early. A reporting failure
 never suppresses the relaunch.
-
-Because of that `exec`, reboot's exit status is the launch's: in a terminal it attaches
-you to the new session and exits when you detach. With no terminal to attach to, the
-launch reports failure the same way a plain `ae <name>` does — the archive and the fresh
-session are already there, and the `Recovery:` line names how to reach it.
 
 `ae reboot` distinguishes **declining** from **not being asked**. A typed `n` is an
 answer: it prints `Aborted.` and exits 0. End-of-input is not an answer — with no stdin
@@ -4911,11 +4915,9 @@ exits **non-zero**, because stdout is empty in both cases and the exit status is
 caller's only way to tell "the operator said no" from "the question never reached anyone".
 Pass `-f` if you mean to proceed without being asked.
 
-The **Recovery** line is printed *before* the relaunch is invoked, not from a failure
-handler. Past that line the archive is published and the source session is gone, and the
-process may `exec` into the launch and never return: a recovery command emitted from an
-error path is one that does not exist at the moment it is needed. If the relaunch fails,
-the line is already on your screen.
+ae prints the **Recovery** line before it starts the fresh session. At that point the
+archive exists and the source session is gone. You can use the command even if the
+process stops during the relaunch.
 
 `ae reboot` never deletes an archive. Not the one it just published, not an older one —
 its cleanup is live session state only.

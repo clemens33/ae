@@ -269,19 +269,11 @@ one, shifting every field after it. Both frame with `\x1f`, and both are the cor
 **Its stdout is a contract**: `Archived`, `Archive:`, `Digest:`, `Recovery:` — four lines,
 that order, nothing else, and *empty* unless the boundary was crossed. It promises exactly
 what is true at that instant — the archive exists and the printed recovery command will
-work — and deliberately not that the child started, because the relaunch can still refuse.
-The boundary report also ignores `SIGPIPE` while it writes and restores it before the
-`exec`: a consumer that exits before reading would otherwise kill the process between the
-archive and the launch, leaving a session archived, deleted and never replaced with the
-recovery line lost down the same closed pipe — and an ignored disposition left set would
-be inherited by every child session. End's own progress, reboot's frozen facts, the confirmation body, the question
-and `Aborted.` all go to stderr, so a caller can pipe reboot and parse it, and a
-non-empty stdout means the session really was archived and replaced. The confirmation read
-treats EOF as **no** — a bare `read` returns 1 at end-of-input and `set -e` would kill the
-command between the question and any word about what happened. The `Recovery:` line
-is printed *before* the relaunch, because past it the archive is published, the source is
-gone, and the process may `exec` into the launch and never return — a recovery command
-emitted from a failure handler is one that does not exist when it is needed.
+work. The same process starts the fresh session without attaching a terminal.
+If the launch fails, `ae reboot` exits with status 1. The archive and the four lines remain valid.
+The boundary report ignores broken pipe errors so a closed stdout cannot stop the relaunch.
+Progress, confirmation, the recovery command and launch errors go to stderr.
+A caller can pipe stdout and check the exit code to learn whether the relaunch succeeded.
 
 **The lifecycle lock is released before the relaunch.** The fresh session has the same
 name and takes the same lock; holding it across both would deadlock ae against itself. The

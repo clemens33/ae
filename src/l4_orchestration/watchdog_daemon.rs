@@ -3441,6 +3441,10 @@ impl Cycle<'_> {
                 frozen.as_ref().filter(|_| decayed),
                 capture_at,
             );
+            let wait_target = wait_facts
+                .iter()
+                .find(|fact| fact.name() == agent)
+                .and_then(crate::wait_on::Facts::on);
             let mut seen = Observation {
                 now_epoch: now,
                 hash,
@@ -3464,14 +3468,10 @@ impl Cycle<'_> {
                 wait_progress,
                 wait_rung,
                 wait_ends_elsewhere: crate::wait_on::ends_elsewhere(&wait_links, agent),
-                target_moved: wait_facts
-                    .iter()
-                    .find(|fact| fact.name() == agent)
-                    .and_then(crate::wait_on::Facts::on)
-                    .and_then(|target| {
-                        let waiter = (slot.as_str(), agent, agent);
-                        crate::wait_on::moved(&events, self.session, waiter, target, &held)
-                    }),
+                target_moved: wait_target.and_then(|target| {
+                    let waiter = (slot.as_str(), agent, agent);
+                    crate::wait_on::moved(&events, self.session, waiter, target, &held)
+                }),
                 descendancy,
                 launch_attempt: attempt,
                 outstanding_alert: alerts.winner().map(|(_, reason)| reason),
@@ -3936,6 +3936,7 @@ impl Cycle<'_> {
             by_pane.push(PaneMark {
                 pane: pane.pane_id.clone(),
                 verdict: shown,
+                wait_words: wait_target.map(|target| target.words(false, None)),
                 observed: observed_option(seen.harness.frame, carried),
             });
             if let Some(witness) = witness {

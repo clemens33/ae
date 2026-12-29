@@ -99,6 +99,10 @@ pub struct AgentEntry {
     pub alias: String,
     /// The display name.
     pub name: String,
+    /// The recorded roster slot.
+    pub slot: Option<String>,
+    /// The unique pane observed for the slot in this snapshot.
+    pub pane: Option<String>,
     /// The captured tool session id, where one exists.
     pub session_id: Option<String>,
     /// Whether the agent's pane is alive, three-valued.
@@ -390,6 +394,8 @@ impl AgentEntry {
             ("alias".to_owned(), Value::str(&self.alias)),
             ("name".to_owned(), Value::str(&self.name)),
         ];
+        push_str_or_null(&mut fields, "slot", self.slot.as_deref());
+        push_str_or_null(&mut fields, "pane", self.pane.as_deref());
         // Unconditional: an `AgentEntry` exists only because the roster was READ
         // (membership is roster-defined), so the
         // question "was this member readable" is answered yes by the entry's

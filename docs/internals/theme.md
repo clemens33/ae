@@ -136,7 +136,7 @@ different characters.
 | needs-you | `⚠` | `!` | waiting-user, blocked, limit, throttled — a session reads it when ANY seat does, whatever another seat's severity |
 | working | `●` | `*` | active within the watchdog's liveness window |
 | background | `◉` | `&` | quiet (waiting-agent, done or idle) while a job of the seat's own tool still runs; static, never pulsed |
-| waiting-agent | `◔` | `~` | waiting on ANOTHER agent — quiet, no human needed; escalates to needs-you past its ceiling |
+| waiting-agent | `◔` | `~` | waiting on another agent. The border names the declared target when available. The seat stays quiet and escalates to needs-you past its ceiling |
 | done | `✓` | `+` | declared complete or paused |
 | stale / unknown | `◌` | `?` | silent past the window, or a fact ae could not establish |
 | idle | `·` | `-` | no agent, or no verdict yet |

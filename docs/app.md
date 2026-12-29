@@ -106,10 +106,10 @@ recorded config first.
   under each seat carries its newest declaration's own reason and the age of the
   declaration (`colimafix result · 12m`); `no reason given` when it left none,
   `reason unavailable` when the journal could not be read, never a reason ae
-  made up. The tmux picker and the pane border draw the same state words (up
-  to 26 cells: `needs you (waiting on you)`; `waiting on an agent` is 19 and
-  `no current status` 17, so in the 44-cell sidebar they leave less room and a
-  label moves to its second row sooner) but no reason or age. A seat with the
+  made up. The tmux picker and pane border omit the reason and age. The picker
+  says `waiting on an agent`. The border names the target when the seat declared
+  one. In the 44-cell sidebar a long state such as `needs you (waiting on you)`
+  can move the label to its second row. A seat with the
   background mark adds ` · background job` to its state on the same row.
   As room shrinks, that suffix becomes ` · job` and then only the state and
   mark remain. A seat's label takes one row

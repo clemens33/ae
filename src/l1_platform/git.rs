@@ -500,12 +500,12 @@ fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
         args,
         feed,
         envs,
-        report_failure: matches!(query, Query::AddBranch(..)),
+        report_failure: matches!(query, Query::AddBranch(..) | Query::WorktreeAdd { .. }),
     }
 }
 
 /// A commit is a value only as exactly 40 lowercase-hex.
-fn is_hex40(s: &str) -> bool {
+pub(crate) fn is_hex40(s: &str) -> bool {
     s.len() == 40
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -1488,14 +1488,21 @@ pub(crate) fn worktree_prune(origin: &[u8]) {
 
 /// `git -C <origin> worktree add --detach <worktree> HEAD` — the `--worktree`
 /// launch's working copy.
-pub(crate) fn worktree_add_detached(origin: &[u8], worktree: &[u8]) -> bool {
+pub(crate) fn worktree_add_detached(origin: &[u8], worktree: &[u8]) -> Result<(), String> {
     let origin = OsStr::from_bytes(origin);
     let worktree = OsStr::from_bytes(worktree);
-    if crate::transport::run_git(&argv(origin, &Query::WorktreeAdd { worktree })).0 {
-        return true;
+    let add = argv(origin, &Query::WorktreeAdd { worktree });
+    let (created, reason) = crate::transport::run_git(&add);
+    if created {
+        return Ok(());
     }
+    // A failed checkout hook can leave the directory behind. In that case
+    // the retry reports only that it exists and loses the hook's explanation.
     let _ = crate::transport::run_git(&argv(origin, &Query::WorktreePrune));
-    crate::transport::run_git(&argv(origin, &Query::WorktreeAdd { worktree })).0
+    let (retried, fallback) = crate::transport::run_git(&add);
+    retried
+        .then_some(())
+        .ok_or_else(|| if reason.is_empty() { fallback } else { reason })
 }
 
 #[cfg(test)]

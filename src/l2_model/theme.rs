@@ -1229,9 +1229,9 @@ pub fn pane_active_border_style(palette: &Palette) -> String {
 /// The GLYPH is passed rather than derived: the verdict cycle publishes a
 /// static mark and the attached ticker publishes a working frame.
 ///
-/// Nothing here is escaped, and nothing may need to be: this is an option
-/// VALUE, which tmux interpolates literally, and `reason` is one of a closed
-/// set of words this crate wrote, drawn through [`seat_word`].
+/// tmux interpolates this option value literally. The words come from [`seat_word`]
+/// or include a wait target that [`crate::wait_on::Target::parse`] has checked.
+/// The target grammar excludes tmux style and format characters.
 #[must_use]
 pub fn pane_state(palette: &Palette, mark: Mark, glyph: &str, reason: &str) -> String {
     pane_state_coloured(palette.accent(mark), glyph, reason)

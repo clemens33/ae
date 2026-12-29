@@ -91,7 +91,7 @@ ae writes through a single `flock`-serialized writer per session, with each reco
 
 - The events file may not exist until the first write into a freshly created session. Tailing it should tolerate `ENOENT` and pick up when it appears.
 - If the bridge persists offsets to avoid replay on restart, key them by `(session_id, inode)`. The path can change (rename, transfer); the inode changes if the session is recreated.
-- ae does not rotate `events.jsonl`. The file grows for the lifetime of the session. Bridges should not load it whole; tail or back-scan only.
+- A resume can replace `events.jsonl` with a shorter file and a new inode. Reopen the path and reset the offset when the inode changes.
 - A session directory can disappear (`ae end` / `ae rm`) or be renamed (`ae rename`). Treat the session as the durable identity (`session_id`), not the path.
 
 For schema and per-action semantics, see [events.md](events.md). The actions a bridge typically cares about as of the Stage 0 substrate are `send`, `ask`, `review`, `reply`, `done`, `alert`, `nudge`, `chat`, and possibly `memo`. `chat` is a first-class bridge action: an agent's free-text reply to the human (via the `say` helper), carrying its text in `summary`. Internal actions like `focus`, `spawn`, `retire`, `recover`, `throttled` are usually noise for a chat surface.
@@ -110,7 +110,7 @@ The session UUID is generated at first session creation, preserved on resume, pr
 
 **Allowed:**
 
-- `events.jsonl` is append-only. Past lines never change.
+- ae appends events between resumes. A resume can trim older entries.
 - One line per event. No multi-line records.
 - ISO-8601 UTC timestamps, second precision.
 - `actor` and `target` are strings. They use `:` as a separator but bridges should treat them as opaque except when matching the external-actor prefix allow-list.
@@ -118,7 +118,7 @@ The session UUID is generated at first session creation, preserved on resume, pr
 
 **Not allowed:**
 
-- Assuming the file size stays bounded. Long sessions grow without rotation. Bridges should not load the whole file into memory; tail or back-scan.
+- Assuming the file size stays bounded. The journal can grow between resumes. Bridges should not load the whole file into memory; tail or back-scan.
 - Assuming the human-readable session name is stable. Use `session_id`.
 - Assuming `actor` always matches a tmux pane. External actors won't.
 - Writing to `events.jsonl` directly. Always go through `send` / `ask` / `review` / `reply` / `memo` — the schema is enforced by the core's single emit path, not by file convention.

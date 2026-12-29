@@ -14,6 +14,8 @@ pub(super) struct PaneMark {
     pub(super) pane: String,
     /// What the accounting made of it, with the seat tool's job beside it.
     pub(super) verdict: SeatVerdict,
+    /// The current typed wait, validated by the same reader as the list.
+    pub(super) wait_words: Option<String>,
     /// The watchdog-owned public observation, including restart carry.
     pub(super) observed: String,
 }

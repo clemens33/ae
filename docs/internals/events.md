@@ -467,4 +467,4 @@ An external consumer reads two things and writes nothing: a **snapshot** for whe
 
 ## Disk footprint
 
-`events.jsonl` is append-only with no rotation. Long-running sessions accumulate megabytes. Not catastrophic — the file is read backward with `tac` and matches stop early — but worth knowing for multi-day overnight setups.
+On resume, ae keeps the newest 1000 lines of `events.jsonl` plus the records listed under [What a resume trim keeps open](#what-a-resume-trim-keeps-open). Between resumes the file can grow by several megabytes.

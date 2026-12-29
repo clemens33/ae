@@ -207,6 +207,7 @@ mod bgmark_acceptance {
             ] {
                 let composed = seat(verdict, reading == Some(true));
                 let pane = PaneMark {
+                    wait_words: None,
                     pane: "%3".to_owned(),
                     verdict: composed,
                     observed: String::new(),
@@ -249,6 +250,7 @@ mod bgmark_acceptance {
     #[test]
     fn bgmark_session_and_slot_rollups_compose_and_attention_still_wins() {
         let pane = |task| PaneMark {
+            wait_words: None,
             pane: "%3".to_owned(),
             verdict: seat(Verdict::Quiet(QuietKind::WaitingAgent), task),
             observed: String::new(),
@@ -307,6 +309,7 @@ mod bgmark_acceptance {
         let task = crate::procs::task_running(table.as_deref(), 90, "claude") == Some(true);
         assert!(task);
         let pane = PaneMark {
+            wait_words: None,
             pane: rig.pane.clone(),
             verdict: seat(Verdict::Quiet(QuietKind::WaitingAgent), task),
             observed: String::new(),

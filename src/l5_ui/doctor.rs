@@ -199,8 +199,8 @@ pub struct SeatFacts {
     /// The reading — `Unknown` when the pane could not be found or read.
     pub observed: crate::procs::Observed,
     /// What the seat's last tool start measured of its harness
-    /// ([`crate::session::version_cell_of`]); `None` when it recorded none.
-    pub version: Option<String>,
+    /// and whether it exceeds the measured release.
+    pub version: Option<(String, bool)>,
 }
 
 /// One `[profiles]` entry, as the report needs it.
@@ -455,16 +455,18 @@ fn seat_identity_rows(seats: &[SeatFacts], out: &mut Report) {
 /// start measured it, beside the release the frozen fixtures prove for that
 /// tool (`claude 2.1.330 (measured 2.1.330)`). A seat with no recorded
 /// measurement has no row: ae never asked (`[workspace] version_probe` is off
-/// by default), and silence is not a reading. DIAGNOSIS ONLY: no release is
-/// ever judged too old or too new.
+/// by default), and silence is not a reading. A newer release may change the screen.
 fn seat_version_rows(seats: &[SeatFacts], out: &mut Report) {
     for seat in seats {
-        if let Some(cell) = &seat.version {
-            out.push(
-                Level::Ok,
-                "seat-version",
-                &format!("{}:{} {cell}", seat.session, seat.agent),
-            );
+        if let Some((cell, newer)) = &seat.version {
+            let mut detail = format!("{}:{} {cell}", seat.session, seat.agent);
+            let level = if *newer {
+                detail.push_str(" — newer than the measured release; ae may misread its screen");
+                Level::Warn
+            } else {
+                Level::Ok
+            };
+            out.push(level, "seat-version", &detail);
         }
     }
 }
@@ -1273,7 +1275,11 @@ fn seat_facts(root: &Path, sessions: &[SessionFacts]) -> Vec<SeatFacts> {
                 binary: row.binary.clone().unwrap_or_default(),
                 profile: row.profile.clone().unwrap_or_default(),
                 observed,
-                version: crate::session::version_cell_of(&parsed, &row.slot, row.binary.as_deref()),
+                version: crate::session::version_reading_of(
+                    &parsed,
+                    &row.slot,
+                    row.binary.as_deref(),
+                ),
             });
         }
     }
@@ -2212,7 +2218,7 @@ mod tests {
             binary: "claude".to_owned(),
             profile: "p".to_owned(),
             observed: crate::procs::Observed::Unknown,
-            version: version.map(ToOwned::to_owned),
+            version: version.map(|cell| (cell.to_owned(), false)),
         };
         let mut out = Report::default();
         seat_version_rows(&[], &mut out);

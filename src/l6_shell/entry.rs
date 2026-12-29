@@ -178,7 +178,7 @@ Usage:
   ae board [session…] [--since <ts>] [--json] [--follow] [--lines <n>] [--assistant]
                          The filtered cross-fleet record: genuine human turns from
                          every seat's harness transcript (Claude Code, Codex, Grok,
-                         Muse and Antigravity)
+                         Muse, Antigravity and OpenCode)
                          --assistant adds the model's replies (text only; off by default)
                          --follow keeps printing new rows and coverage changes every
                          5 s until interrupted (the selection is fixed at start)

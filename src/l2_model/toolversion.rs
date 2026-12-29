@@ -93,6 +93,16 @@ impl Seen {
         }
     }
 
+    /// Only a newer numeric core can outrun the measured screen fixtures.
+    /// Missing trailing parts count as zero. Neither suffix orders equal cores.
+    #[must_use]
+    pub fn newer_than_measured(&self, tool: ToolKind) -> bool {
+        let (Self::Release(actual), Some(measured)) = (self, tool.measured_version()) else {
+            return false;
+        };
+        release_parts(actual) > release_parts(measured)
+    }
+
     /// The one reader of a row's value; `None` for anything [`Seen::row`]
     /// would not have written.
     #[must_use]
@@ -105,6 +115,16 @@ impl Seen {
         }
         is_release(value).then(|| Self::Release(value.to_owned()))
     }
+}
+
+// A validated release has at most four parts, each with at most nine digits.
+fn release_parts(word: &str) -> [u32; 4] {
+    let mut parts = [0; 4];
+    let core = word.split(['-', '+']).next().unwrap_or_default();
+    for (field, part) in parts.iter_mut().zip(core.split('.')) {
+        *field = part.parse().unwrap_or_default();
+    }
+    parts
 }
 
 /// Whether `word` is a release: a core of two to four dot-separated parts of

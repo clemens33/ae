@@ -1404,6 +1404,8 @@ fn agent_entries(
                 // Schema 2 keeps publishing `alias`; for a v2 row that is the profile.
                 alias: slot.profile.clone().unwrap_or_default(),
                 name: slot.name.clone(),
+                slot: Some(slot.slot.clone()),
+                pane: runtime_agent.and_then(|agent| agent.pane_id.clone()),
                 session_id: slot.harness_session.clone(),
                 alive: agent_liveness(runtime, runtime_agent),
                 observed: runtime_agent
@@ -1625,6 +1627,15 @@ pub fn version_cell_of(
     slot: &str,
     binary: Option<&str>,
 ) -> Option<String> {
+    version_reading_of(meta, slot, binary).map(|(cell, _)| cell)
+}
+
+/// The display cell and whether its numeric release exceeds the measured one.
+pub(crate) fn version_reading_of(
+    meta: &crate::meta::Meta,
+    slot: &str,
+    binary: Option<&str>,
+) -> Option<(String, bool)> {
     let crate::meta::Rows::Valid(seen) = meta.tool_version(slot) else {
         return None;
     };
@@ -1635,7 +1646,10 @@ pub fn version_cell_of(
         .map(|ch| if ch.is_control() { '\u{FFFD}' } else { ch })
         .collect();
     let tool = crate::tool::ToolKind::from_binary_name(binary);
-    Some(crate::toolversion::cell(&label, tool, &seen))
+    Some((
+        crate::toolversion::cell(&label, tool, &seen),
+        seen.newer_than_measured(tool),
+    ))
 }
 
 /// Enrich `ae list` (both modes) without changing activity or durable reads.

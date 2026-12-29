@@ -10907,6 +10907,7 @@ fn a_slot_with_no_pane_is_neutral_on_its_first_absent_cycle_and_dead_on_its_seco
 #[test]
 fn the_session_mark_is_the_rollup_of_its_panes() {
     let pane = |pane: &str, verdict: Verdict| PaneMark {
+        wait_words: None,
         pane: pane.to_owned(),
         verdict: verdict.into(),
         observed: "unknown".to_owned(),
@@ -10962,6 +10963,7 @@ fn the_session_mark_is_the_rollup_of_its_panes() {
 #[test]
 fn the_session_mark_takes_the_most_actionable_seat_in_either_order() {
     let pane = |pane: &str, verdict: Verdict| PaneMark {
+        wait_words: None,
         pane: pane.to_owned(),
         verdict: verdict.into(),
         observed: "unknown".to_owned(),
@@ -13005,6 +13007,7 @@ fn vendorwait_the_pane_border_keeps_the_reason_and_the_roster_keeps_working() {
         task: false,
     };
     let pane = PaneMark {
+        wait_words: None,
         pane: "%1".to_owned(),
         verdict,
         observed: observed_option(seen.harness.frame, &booked.next),

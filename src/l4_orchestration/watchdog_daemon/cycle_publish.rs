@@ -386,12 +386,11 @@ impl Cycle<'_> {
             return Vec::new();
         };
         let mark = entry.verdict.mark();
-        let state = theme::pane_state(
-            &look.palette,
-            mark,
-            mark.glyph(look.icons),
-            entry.verdict.reason(),
-        );
+        let reason = match (entry.verdict.verdict, &entry.wait_words) {
+            (super::Verdict::Quiet(super::QuietKind::WaitingAgent), Some(words)) => words.as_str(),
+            _ => entry.verdict.reason(),
+        };
+        let state = theme::pane_state(&look.palette, mark, mark.glyph(look.icons), reason);
         // The ACCENT alone, for the active border: a style option is
         // format-expanded, so the border colour follows the pane it belongs to
         // without a style written per pane.
