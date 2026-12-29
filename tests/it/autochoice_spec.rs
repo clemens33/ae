@@ -133,6 +133,7 @@ fn watched_trigger(rig: &Rig) -> std::path::PathBuf {
         "#!/usr/bin/perl\n\
          my $by = `ps -ww -o args= -p @{{[getppid]}}` =~ / _auto-reseat / ? 'leg' : 'other';\n\
          open(my $log, '>>', '{}') or die; print {{$log}} (-d STDIN ? 'dir' : 'ok'), \" $by\\n\";\n\
+         exit 0 if @ARGV && $ARGV[0] eq '--ae-stdin-probe';\n\
          exec {{'{}'}} 'tmux', @ARGV; die 'tmux exec';\n",
         log.display(),
         real.display()
@@ -143,6 +144,15 @@ fn watched_trigger(rig: &Rig) -> std::path::PathBuf {
     let mode = std::fs::Permissions::from_mode(0o700);
     std::fs::set_permissions(&wrapper, mode).expect("executable");
     crate::warm::script(&wrapper);
+    let probe = super::cli::helper(&wrapper)
+        .arg("--ae-stdin-probe")
+        .stdin(std::fs::File::open(&seam).expect("open directory"))
+        .output()
+        .expect("positive control");
+    code(&probe, 0);
+    let seen = std::fs::read_to_string(&log).expect("control record");
+    assert_eq!(seen, "dir other\n", "the detector must see a directory");
+    std::fs::remove_file(&log).expect("keep the control record apart");
     let path = format!("{}:{path}", seam.display());
     trigger_on(rig, core(rig).env("PATH", path));
     log
