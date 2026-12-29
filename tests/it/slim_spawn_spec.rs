@@ -503,6 +503,71 @@ fn a_slim_codex_worktree_reads_the_layer_of_its_base_commit() {
     no_tree(&bench, &words, "mcp_servers");
 }
 
+/// A layer that a slim start accepts, with one server to turn off.
+const SOUND: &str = "[mcp_servers.plain]\ncommand = \"true\"\n";
+
+/// A checkout filter can write other bytes than the commit holds. ae refuses such a layer and does
+/// not run the driver to find out.
+#[test]
+fn a_slim_codex_worktree_refuses_a_filtered_layer_without_running_the_driver() {
+    if skip() {
+        return;
+    }
+    let bench = repository("thinsmudge");
+    let (repo, marker) = (&bench.rig.project, bench.rig.scratch.join("smudged"));
+    layer(repo, SOUND);
+    let attributes = repo.join(".gitattributes");
+    fs::write(attributes, ".codex/config.toml filter=mark\n").expect("SETUP: a filter");
+    git_in(repo, &["add", "-f", ".codex/config.toml", ".gitattributes"]);
+    git_in(repo, &["commit", "-q", "-m", "filtered"]);
+    let driver = format!("tee '{}'", marker.display());
+    git_in(repo, &["config", "filter.mark.smudge", &driver]);
+    no_tree(&bench, &TREE, ".codex/config.toml");
+    assert!(!marker.exists(), "the driver ran");
+
+    // The same layer without the filter starts, also beside a name that is not UTF-8. APFS takes
+    // no such name: there the sibling holds the character that stands for a bad byte.
+    git_in(repo, &["rm", "-q", ".gitattributes"]);
+    let latin = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"caf\xe9");
+    if fs::write(repo.join(latin), "x").is_err() {
+        fs::write(repo.join("caf\u{fffd}"), "x").expect("SETUP: a sibling");
+    }
+    git_in(repo, &["add", "--", "caf*"]);
+    git_in(repo, &["commit", "-q", "-m", "unfiltered"]);
+    spawn(&bench, &TREE).accepted("a sound layer beside that name");
+    let start = bench.start("codex", "b", 1);
+    assert_eq!(
+        start.settings("mcp_servers"),
+        [concat!(
+            r#"{"codex_tui"={url="http://127.0.0.1",enabled=false},"#,
+            r#""plain"={command="false",enabled=false}}"#
+        )],
+        "{start:?}"
+    );
+}
+
+/// The blob of a link holds the name of its target, not the layer that Codex reads through it.
+/// This target has a name that also reads as TOML.
+#[test]
+fn a_slim_codex_worktree_refuses_a_linked_layer_of_its_base_commit() {
+    if skip() {
+        return;
+    }
+    let bench = repository("thinlink");
+    let repo = &bench.rig.project;
+    git_in(repo, &["checkout", "-q", "-b", "side"]);
+    let folder = repo.join(".codex");
+    let linked = fs::create_dir(&folder)
+        .and_then(|()| fs::write(folder.join("a=1"), NO_TRANSPORT))
+        .and_then(|()| std::os::unix::fs::symlink("a=1", folder.join("config.toml")));
+    assert!(linked.is_ok(), "SETUP: a linked layer: {linked:?}");
+    git_in(repo, &["add", "-f", ".codex"]);
+    git_in(repo, &["commit", "-q", "-m", "link"]);
+    git_in(repo, &["checkout", "-q", "main"]);
+    let words = [&TREE[..6], &["--base", "side"], &TREE[6..]].concat();
+    no_tree(&bench, &words, ".codex/config.toml");
+}
+
 /// S1, S3, S10: a stop and a resume rebuild the whole record. The row comes through as it stands,
 /// also with the switch off. A row or a core text that is not sound never makes a normal worker.
 #[test]
