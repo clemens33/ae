@@ -1634,3 +1634,58 @@ fn lands_the_recorded_codex_pastes() {
         ],
     );
 }
+
+// ---- a box that lost the end of the paste, with only the rows above it scrolled off ----------------
+
+/// `frame` with the last `word` in it turned into `with`. The scroll row and the rules stay.
+fn cut_end(frame: &str, word: &str, with: &str) -> String {
+    let (head, tail) = frame.rsplit_once(word).expect("setup: the last word");
+    format!("{head}{with}{tail}")
+}
+
+#[test]
+fn a_scrolled_box_without_its_last_word_gets_no_enter() {
+    let plain = scene!("claude", "tall", SMALL, "tall", "tall-clear", "tall-after");
+    for (tag, scene, word) in [
+        ("oe-143-end", TALL_NFD, "caf\u{e9}."),
+        ("oe-143-endplain", plain, "numbers"),
+    ] {
+        let _ = stops(tag, &scene, &cut_end(scene.pasted, word, ""));
+    }
+}
+
+#[test]
+fn a_scrolled_paste_cut_at_its_end_after_the_enter_gets_no_second_one() {
+    let draft = cut_end(TALL_NFD.pasted, "caf\u{e9}.", "caf");
+    let rig = seat("oe-143-endlate", &TALL_NFD);
+    let steps = [("paste", TALL_NFD.pasted), ("enter-1", draft.as_str())];
+    let said = send(&rig, &TALL_NFD, &steps);
+    told_open(&rig, &said, "PE", "enter-1");
+}
+
+/// Guard: blanks and two empty lines end the text, so two empty rows end the box. Built from the
+/// recorded tall box.
+#[test]
+fn a_scrolled_paste_that_ends_in_blanks_and_empty_lines_lands() {
+    let tall = scene!("claude", "tall", SMALL, "tall", "tall-clear", "tall-after");
+    let cursor = "\u{1b}[7m \u{1b}[0m";
+    let mut rows: Vec<&str> = tall.pasted.split('\n').collect();
+    let top = rows.iter().position(|row| row.contains('\u{2191}'));
+    let top = top.expect("setup: the scroll row") + 1;
+    rows.drain(top..top + 2);
+    let end = rows.iter().position(|row| row.contains(cursor));
+    let end = end.expect("setup: the cursor");
+    let (last, empty) = (rows[end].replace(cursor, ""), format!("  {cursor}"));
+    rows[end] = &last;
+    rows.insert(end + 1, "  ");
+    rows.insert(end + 2, &empty);
+    let drawn = rows.join("\n");
+    let rig = seat("oe-143-blank", &tall);
+    let steps = [("paste", drawn.as_str()), ("enter-1", tall.after)];
+    let body = format!("{}  \n\n", tall.body());
+    let said = through(&rig, (ae::cli::SEND, &["tui", &body]), &steps, &[]);
+    let wire = String::from_utf8_lossy(&rig.wire()).into_owned();
+    assert!(wire.contains("numbers  \r\r\u{1b}[201~"), "setup: {wire:?}");
+    assert_eq!(reached(&rig), "PE", "{}", said.2);
+    told_sent(&rig, &said);
+}
