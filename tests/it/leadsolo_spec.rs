@@ -6,6 +6,7 @@
     reason = "acceptance fixtures own private configs, tools, scratch state and tmux servers"
 )]
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -27,7 +28,7 @@ use super::cli::{OwnedScratch, ae};
 use super::deliver::wait_fake_drawn;
 use super::phase2::{run_tmux, tmux_present};
 use super::relay_chat_spec::Rig as RelayRig;
-use super::support::PANE_WAIT;
+use super::support::{PANE_WAIT, observe};
 
 const RULE_11_PIN: &str = r"(11) Cross-provider review: when doctrine requires a second read of a gated diff or a significant plan, research, design or debugging decision, the reviewer must use a different model provider from the producer. Verdicts need no review. Fixes go to the same reviewer. Reviewers never edit the subject. A BLOCKER names the input or state, wrong result and command or test that would fail. Without all three, mark the finding unproven. It cannot block alone. Class by served model, not harness: Anthropic = claude*; OpenAI = codex*; xAI = grok*; Google = agy. Other or mutable profiles, esp. opencode, must name the active upstream provider/model. Same-provider reviews add depth but cannot gate, nor can /ultrareview or same-model security skills. Rank by provider, fit, then cost. xAI counts when quota allows and should periodically break the Anthropic/OpenAI dyad. Peers gate only across providers, whoever spawned whom. Log provider/profile in verdicts, e.g. gate: <provider>/<profile> PASS. If none qualify, report it. The gate stays open and nothing may be committed unless the human explicitly invokes the existing no-review fallback.";
 
@@ -1045,6 +1046,88 @@ fn recorded_solo_resume_refuses_colead_without_mutation() {
     assert!(err.contains("recorded solo"), "{err}");
     assert_eq!(rig.meta("solosess"), before);
     assert!(rig.panes("solosess").is_empty());
+}
+
+/// Record `saved` workers and the `spawned` rows, stop, plan `edited` workers instead and resume.
+/// No name may take two seats: the raw rows decide, because the parser drops a doubled name. The
+/// resume brings back every recorded seat, with a pane for each row, or it refuses with the record
+/// unchanged and no session. Answers what a refusal said.
+fn edited_resume([tag, layout, saved, spawned, edited]: [&str; 5]) -> Option<String> {
+    let rig = SessRig::new(tag);
+    let launch = |workers: &str| {
+        let text = format!(
+            "[profiles]\nidle = \"sleep 600\"\n\
+             [roster]\nlead = idle\ncolead = idle\nscout = idle\naide = idle\n\
+             [workspace]\nmain = lead\nworkers = {workers}\nlayout = {layout}\n\
+             watchdog = false\nchat = off\n"
+        );
+        std::fs::write(&rig.config, text).expect("roster config");
+        rig.run(&["--local", "edited", "--no-attach"])
+    };
+    let list = |format| rig.tmux(&["list-panes", "-s", "-t", "=edited", "-F", format]);
+    let seats = |text: &str| {
+        let seat = |line: &&str| line.starts_with("seat.") && !line.starts_with("seat.=");
+        let mut rows: Vec<_> = text.lines().filter(seat).map(str::to_owned).collect();
+        rows.sort();
+        rows
+    };
+    let (code, out, err) = launch(saved);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    // A seat that runs its tool has written its last row.
+    let tools = "#{?@ae_slot,#{pane_current_command},sleep}";
+    let settled = |out: &str| out.lines().all(|tool| tool == "sleep");
+    observe(|_| list(tools), &[], Instant::now() + PANE_WAIT, settled);
+    assert!(rig.tmux(&["kill-session", "-t", "=edited"]).0);
+    let before = rig.meta("edited") + spawned;
+    let recorded = seats(&before);
+    assert_eq!(Meta::parse(&before).roster().len(), recorded.len());
+    std::fs::write(rig.dir("edited").join("meta"), &before).expect("stopped record");
+
+    let (code, _, err) = launch(edited);
+    let after = rig.meta("edited");
+    let rows = seats(&after);
+    let names: BTreeSet<_> = rows.iter().map(|row| row.split('=').next_back()).collect();
+    assert_eq!(names.len(), rows.len(), "{code:?} {rows:?}\n{err}");
+    if code == Some(0) {
+        assert!(recorded.iter().all(|row| rows.contains(row)), "{rows:?}");
+        assert_eq!(seats(&list("seat.#{@ae_slot}=#{@ae_agent}").1), rows);
+        return None;
+    }
+    assert!(matches!(code, Some(1 | 2)), "{code:?}: {err}");
+    assert_eq!(after, before, "{err}");
+    assert!(!rig.tmux(&["has-session", "-t", "=edited"]).0, "{err}");
+    Some(err)
+}
+
+#[test]
+fn a_worker_planned_before_a_recorded_colead_never_doubles_the_colead() {
+    if let Some(why) = edited_resume(["front", "lead-pair", "colead", "", "aide, colead"]) {
+        assert!(why.contains("colead"), "{why}");
+    }
+}
+
+#[test]
+fn a_worker_planned_before_two_recorded_workers_never_doubles_the_last() {
+    let cell = ["two", "vertical", "colead, aide", "", "scout, colead, aide"];
+    if let Some(why) = edited_resume(cell) {
+        assert!(why.contains("aide"), "{why}");
+    }
+}
+
+#[test]
+fn a_recorded_spawned_worker_planned_as_a_standing_one_never_has_two_seats() {
+    let spawned = "seat.spawned.0=scout\nprofile.spawned.0=idle\nagent_bin.spawned.0=sleep\n\
+                   harness_session.spawned.0=pending\n";
+    if let Some(why) = edited_resume(["again", "vertical", "colead", spawned, "colead, scout"]) {
+        assert!(why.contains("scout"), "{why}");
+    }
+}
+
+#[test]
+fn a_reordered_or_distinct_worker_list_resumes_the_recorded_seats() {
+    let swap = edited_resume(["swap", "vertical", "colead, scout", "", "scout, colead"]);
+    let grow = edited_resume(["grow", "lead-pair", "colead", "", "colead, aide"]);
+    assert_eq!((swap, grow), (None, None));
 }
 
 #[test]
