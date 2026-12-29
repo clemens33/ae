@@ -1834,6 +1834,8 @@ fn bounded(
     challenge: Effect,
     age_secs: u64,
 ) -> Vec<Effect> {
+    // The journal snapshot predates the clear this cycle writes for a new tool start.
+    let attempts = if seen.failed_elsewhere { 0 } else { attempts };
     let idle = seen.harness.frame == HarnessState::Idle && !seen.harness.human_draft;
     if attempts < knobs.undelivered_max || (seen.unreachable && idle) {
         vec![challenge]

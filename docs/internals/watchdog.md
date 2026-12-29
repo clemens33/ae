@@ -573,10 +573,16 @@ After the per-pane pass:
    Two consecutive readings of the same tool start must show an empty box and no
    dialog or running turn. The delivery check can prove the box empty even before
    the first turn, when the frame still reads `Unknown`. The watchdog then records
-   “the box is free again” and resets the failed delivery counts for nudges, proof
-   challenges and news about a wait target. Three new refusals at the default bound
-   raise a new alert.
+   “the box is free again” and resets the failed nudge count.
    An unconfirmed paste still needs proof of a later delivery.
+
+   When an unreachable alert ends, the watchdog resets the failed delivery counts for
+   that seat's done and wait challenges and notices about its wait target. A confirmed
+   delivery to the seat or a new tool start also ends the alert. So does the seat's own
+   journal record, such as a declaration, memo or message. A record about the target
+   alone keeps the waiter's counts. Without a standing alert, a memo or repeated
+   declaration keeps the count too. At the default bound three new
+   refusals raise another alert.
 
 10. **Recover pending session ids** — retry codex/gemini/opencode post-launch session capture for slots still marked `pending`.
 

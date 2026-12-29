@@ -434,7 +434,7 @@ pub struct Moved {
     pub ordinal: u32,
     /// The newest ordinal a `target-moved` record of the waiter books.
     pub booked: u32,
-    /// Refused deliveries of this ordinal.
+    /// Refused deliveries of this ordinal since the last recovery of the waiter.
     pub attempts: u32,
     /// The target still stands in `class`.
     pub current: bool,
@@ -463,11 +463,6 @@ impl Run {
     /// Book one watchdog record addressed to the waiter: a delivery books its
     /// ordinal, a refused or abandoned one counts an attempt of it.
     fn book(&mut self, event: &Event) {
-        // A free box permits a retry of the same move, with its ordinal intact.
-        if crate::events::box_recovered(event) {
-            self.attempts = 0;
-            return;
-        }
         let Ok(number) = event.reference.as_deref().unwrap_or_default().parse() else {
             return;
         };
@@ -533,7 +528,8 @@ fn epoch_start(
 /// ends that quiet makes it active again, its own outbound records never do.
 /// A move INTO a terminal state from another is a transition; a retire is one
 /// only from active. The counts start over at the waiter's first declaration
-/// of this continuous wait, so a proof re-declaration keeps an owed move. The
+/// of this continuous wait, so a proof re-declaration keeps an owed move.
+/// When the waiter's unreachable alert ends, only the refusal count starts over. The
 /// target's slot comes from `seats`, else from the newest `retire` naming it.
 #[must_use]
 pub fn moved(
@@ -563,11 +559,21 @@ pub fn moved(
     );
     let mut state: Option<Class> = None;
     let mut run = Run::default();
+    let mut alert = crate::watchdog::DeliveryAlert::default();
     for (index, event) in events.iter().enumerate() {
+        // The target can speak or receive a message here too. Only the waiter's
+        // recovery reopens the budget for the news, with its ordinal intact.
+        let addressed = index > start && event_is_addressed_to(event, session, waiter.0, waiter.1);
+        if index > start {
+            let own = event_is_actor(event, session, waiter.0, waiter.1);
+            if alert.recovered(event, own, addressed) {
+                run.attempts = 0;
+            }
+        }
         if index == start {
             run = Run::default();
         } else if event.actor == WATCHDOG_ACTOR {
-            if index > start && event_is_addressed_to(event, session, waiter.0, waiter.1) {
+            if addressed {
                 run.book(event);
             }
         } else if event_is_actor(event, session, key, reference) {

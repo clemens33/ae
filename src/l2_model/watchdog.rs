@@ -8,7 +8,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::events::{Event, Identity, SessionKey};
+use crate::events::{AlertMeaning, Event, Identity, SessionKey};
 use crate::procs::Descendancy;
 
 #[cfg(test)]
@@ -3689,6 +3689,40 @@ fn launch_matches(event: &Event, launch: Option<&str>) -> bool {
     })
 }
 
+/// Follow the same unreachable failure as `session::alerts_since_in` for one seat.
+/// A newer prompt or its retraction leaves that failure standing.
+#[derive(Default)]
+pub(crate) struct DeliveryAlert {
+    standing: bool,
+}
+
+impl DeliveryAlert {
+    /// Read one row with the routing verdicts for the seat that owes the proof.
+    /// A landed challenge must still be read as a challenge by the caller.
+    pub(crate) fn recovered(&mut self, event: &Event, own: bool, addressed: bool) -> bool {
+        // The free box can also clear a seat alert raised by peer refusals alone.
+        if addressed && crate::events::box_recovered(event) {
+            self.standing = false;
+            return true;
+        }
+        if addressed && event.action == "alert" && crate::events::unreachable_word(event) {
+            self.standing = true;
+            return false;
+        }
+        if !self.standing {
+            return false;
+        }
+        let recovered =
+            addressed && (crate::events::landed(event) || crate::events::unreachable_word(event));
+        let active = own && !matches!(event.alert_meaning(), AlertMeaning::Raised(_));
+        if recovered || active {
+            self.standing = false;
+            return true;
+        }
+        false
+    }
+}
+
 /// What one relevant record does to a progress episode, as one fold judges
 /// it: the first row of that fold's table the record matches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3699,8 +3733,6 @@ enum Step {
     Reset,
     /// A failed delivery of the fold's own challenge.
     Attempt,
-    /// The box is free again. Reopen the delivery budget without crediting a proof.
-    Free,
     /// The fold's own challenge reached the pane.
     Delivered,
     /// The seat's own declaration of the tracked state.
@@ -3745,8 +3777,6 @@ fn done_step(event: &Event, own: bool, launch: Option<&str>) -> Step {
         } else {
             Step::Skip
         }
-    } else if crate::events::box_recovered(event) {
-        Step::Free
     } else if watchdog && event.action == NUDGE_ACTION {
         Step::Skip
     } else if watchdog && event.action == DONE_HELD_ACTION {
@@ -3794,8 +3824,6 @@ fn wait_step(
         } else {
             Step::Skip
         }
-    } else if crate::events::box_recovered(event) {
-        Step::Free
     } else if watchdog && event.action == NUDGE_ACTION {
         Step::Skip
     } else if watchdog && event.action == WAIT_HELD_ACTION {
@@ -4114,6 +4142,7 @@ pub fn done_progress_proof(
     required: u8,
 ) -> (DoneProgress, ProofQuiet) {
     let events = since_retirement(events, slot, agent);
+    let mut alert = DeliveryAlert::default();
     let mut episode: Option<Episode> = None;
     let mut quiet = ProofQuiet::default();
     let mut last_done: Option<(crate::time::Timestamp, Option<&str>)> = None;
@@ -4123,6 +4152,11 @@ pub fn done_progress_proof(
         let addressed = event_is_addressed_to(event, session, slot, agent);
         if !own && !addressed {
             continue;
+        }
+        if alert.recovered(event, own, addressed)
+            && let Some(current) = episode.as_mut()
+        {
+            current.attempts = 0;
         }
         match done_step(event, own, launch) {
             Step::Skip | Step::News => {}
@@ -4147,11 +4181,6 @@ pub fn done_progress_proof(
                 episode = None;
                 quiet = ProofQuiet::default();
                 last_done = None;
-            }
-            Step::Free => {
-                if let Some(current) = episode.as_mut() {
-                    current.attempts = 0;
-                }
             }
             Step::Attempt => {
                 if let Some(episode) = episode.as_mut() {
@@ -4376,7 +4405,7 @@ fn witness_step(
         }),
         Step::Reset | Step::Proof => None,
         Step::News if !own && event.action == "retire" => None,
-        Step::Skip | Step::Info | Step::News | Step::Free => held,
+        Step::Skip | Step::Info | Step::News => held,
     }
 }
 
@@ -4408,6 +4437,7 @@ pub fn wait_reading(
     if required == 0 || cadence == 0 {
         return none;
     }
+    let mut alert = DeliveryAlert::default();
     let mut episode: Option<WaitEpisode<'_>> = None;
     let mut quiet = ProofQuiet::default();
     let mut own_requests: Vec<&str> = Vec::new();
@@ -4417,6 +4447,11 @@ pub fn wait_reading(
         let addressed = event_is_addressed_to(event, session, slot, agent);
         if !own && !addressed {
             continue;
+        }
+        if alert.recovered(event, own, addressed)
+            && let Some(current) = episode.as_mut()
+        {
+            current.episode.attempts = 0;
         }
         if is_own_request(event, own)
             && let Some(id) = event.reference.as_deref()
@@ -4435,11 +4470,6 @@ pub fn wait_reading(
             Step::Attempt => {
                 if let Some(current) = episode.as_mut() {
                     current.episode.attempt();
-                }
-            }
-            Step::Free => {
-                if let Some(current) = episode.as_mut() {
-                    current.episode.attempts = 0;
                 }
             }
             Step::Delivered => {
