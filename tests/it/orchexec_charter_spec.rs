@@ -3673,6 +3673,98 @@ die "forward real tmux: $!";
         assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
     }
 
+    /// Only a row's `ts` and the checkpoint's `_at` members move: quotes in other text are escaped.
+    fn joinproof_age(fixture: &Fixture, secs: i64) -> std::io::Result<()> {
+        let row = |at: i64| format!(r#"{{"ts":"{}""#, Timestamp::from_epoch(at));
+        let booking = |at: i64| format!(r#"_at":{at}"#);
+        for name in ["events.jsonl", ae::monitor::STATE_NAME] {
+            let path = fixture.rig.tool.dir.join(name);
+            let before = fs::read_to_string(&path)?;
+            let mut text = before.clone();
+            for at in fixture.now - secs..=Timestamp::now().epoch() {
+                text = text.replace(&row(at), &row(at - secs));
+                text = text.replace(&booking(at), &booking(at - secs));
+            }
+            assert_ne!(text, before, "SETUP: {name} did not move");
+            fs::write(path, text)?;
+        }
+        Ok(())
+    }
+
+    /// A joined overview loses its first Enter. The recovery's Enter, a second
+    /// later, `lands` or not. Then the seat waits for the owner past the window.
+    fn joinproof(tag: &str, lands: bool) -> std::io::Result<()> {
+        let fixture = Fixture::new(tag);
+        let rig = &fixture.rig;
+        let swallow = rig.root.join("control.drop-submit");
+        chatlag_sweep(&fixture, Some(300));
+        owe_reseat_continuation(&fixture);
+        chatlag_recovery_terminal(rig, "codex");
+        fs::write(&swallow, [])?;
+        let (watchdog, mut steps) = fixture.start_with_env(tag, CHATLAG_FAST_SEND);
+        let paste = chatlag_reported_attempt(rig, CHATLAG_CONTINUATION);
+        let key = paste.overview.unwrap_or_default();
+        let summary = paste.summary.unwrap_or_default();
+        let body = fs::read_to_string(paste.body_file.unwrap_or_default())?;
+        let staged = summary.starts_with("[unconfirmed]") && !summary.contains("[unproved]");
+        let joined = body.contains("WORKING\n  desk-peer") && body.contains(OVERVIEW_TRAILER);
+        assert!(staged && joined, "SETUP: {summary} {body}");
+        let epoch = |name: &str| match fixture.checkpoint().get(name) {
+            Some(Value::Num(at)) => *at,
+            _ => 0,
+        };
+        let verdict = || {
+            let booked = fixture.checkpoint().get_str("overview_hash") == key.split(':').next();
+            let proved = epoch("overview_turn_seen_at") > epoch("overview_last_delivered_at");
+            let alerts = rig.tool.events().matches("not acknowledging").count();
+            (booked, proved, alerts)
+        };
+        assert_eq!(verdict(), (true, false, 0), "SETUP: booked, not proved");
+        joinproof_age(&fixture, 1)?;
+        let last = epoch("overview_last_delivered_at");
+        if lands {
+            fs::remove_file(&swallow)?;
+        }
+        steps.step();
+        let spent = chatlag_reported_attempt(rig, "auto-reseat-recover");
+        assert!(spent.ts.epoch() > last, "SETUP: a later recovery");
+        let turn = if lands { body.as_str() } else { "" };
+        assert_eq!(fixture.receipt(), turn, "SETUP: the recovery's own Enter");
+        chatlag_clear_box(rig);
+        let wait = ["waiting-user", &"owner decision ".repeat(8)];
+        let said = rig.tool.run(ae::cli::STATE, &wait, &[]);
+        assert_eq!(said.0, Some(0), "SETUP: {said:?}");
+        drop((watchdog, steps));
+        joinproof_age(&fixture, 700)?;
+        let (_watchdog, mut steps) = fixture.start_with_env("joinproof-late", CHATLAG_FAST_SEND);
+        assert_eq!(chatlag_continuation_pastes(rig), "paste\n");
+        let expected = (true, lands, usize::from(!lands));
+        assert_eq!(verdict(), expected, "only a landed overview is proved");
+        if !lands {
+            let meta = rig.tool.dir.join("meta");
+            let next = fs::read_to_string(&meta)?.replace("-1111-", "-2222-");
+            fs::write(meta, next.replace("=claimed:", "=owed:"))?;
+            fs::remove_file(&swallow)?;
+            steps.steps(2);
+            let other = chatlag_reported_attempt(rig, CHATLAG_CONTINUATION);
+            let plain = (other.overview, other.unverifiable) == (None, None);
+            let line = other.summary.unwrap_or_default();
+            assert!(plain && !line.starts_with('['), "SETUP: {line}");
+            assert_eq!(verdict(), expected, "another launch's turn proves nothing");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn joinproof_a_recovered_overview_is_proved_by_a_later_idle_frame() {
+        joinproof("joinproof-lands", true).expect("SETUP: the private fixture files");
+    }
+
+    #[test]
+    fn joinproof_neither_a_lost_enter_nor_another_turn_proves_it() {
+        joinproof("joinproof-lost", false).expect("SETUP: the private fixture files");
+    }
+
     const CHATLAG_CHIP_ARRIVES: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
