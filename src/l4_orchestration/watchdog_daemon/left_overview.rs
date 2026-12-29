@@ -3,7 +3,7 @@
 
 use super::{ACTOR, Acting, Cycle, Event, Journal, OverviewReading, Timestamp, tracked};
 use crate::events::overview_hash;
-use crate::watchdog::{AUTO_RESEAT_NOTICE_ACTION, SWEEP_NUDGE_ACTION};
+use crate::watchdog::{AUTO_RESEAT_NOTICE_ACTION, AUTO_RESEAT_RECOVER_ACTION, SWEEP_NUDGE_ACTION};
 use std::cmp::Ordering;
 use std::io::Write;
 
@@ -21,17 +21,82 @@ impl OverviewReading {
     pub(super) fn verified(&self, events: &[Event]) -> Option<i64> {
         let last = self.checkpoint.last_delivered_at?;
         let routes = [SWEEP_NUDGE_ACTION, AUTO_RESEAT_NOTICE_ACTION];
-        let row = events.iter().rev().find(|row| {
+        let at = events.iter().rposition(|row| {
             row.actor == ACTOR && (row.action == SWEEP_NUDGE_ACTION || row.overview.is_some())
         })?;
+        let row = &events[at];
         (routes.contains(&row.action.as_str())
             && row.ts.epoch() <= last
             && overview_hash(row_key(row)?)? == self.checkpoint.hash.as_deref()?
             && row.unverifiable.is_none()
             && row.summary.is_some()
-            && unconfirmed(row).is_none())
+            && (unconfirmed(row).is_none()
+                || recovered(&events[..at], row, &events[at + 1..], last)))
         .then_some(last)
     }
+}
+
+/// Recovery reopens this name under the current session after a live rename.
+fn body_name(row: &Event) -> Option<&std::ffi::OsStr> {
+    std::path::Path::new(row.body_file.as_deref()?).file_name()
+}
+
+/// Recovery submits the original paste without booking again. Its two rows
+/// name the same stored body, published once per paste. Only the original
+/// carries the overview occurrence. Never search behind a newer overview.
+fn recovered(before: &[Event], paste: &Event, after: &[Event], last: i64) -> bool {
+    let Some(name) = body_name(paste) else {
+        return false;
+    };
+    if paste.action != AUTO_RESEAT_NOTICE_ACTION
+        || paste.target.is_none()
+        || paste.reference.is_none()
+        || before
+            .iter()
+            .any(|row| row.overview == paste.overview || body_name(row) == Some(name))
+    {
+        return false;
+    }
+    // A competing notice of this launch breaks the chain even if its body
+    // differs. A different launch cannot use this paste's body as evidence.
+    let mut rows = after.iter().filter(|row| {
+        row.overview == paste.overview
+            || body_name(row) == Some(name)
+            || (row.actor == ACTOR
+                && row.target == paste.target
+                && row.reference == paste.reference
+                && matches!(
+                    row.action.as_str(),
+                    AUTO_RESEAT_RECOVER_ACTION | AUTO_RESEAT_NOTICE_ACTION
+                ))
+    });
+    let (Some(spent), Some(landed), None) = (rows.next(), rows.next(), rows.next()) else {
+        return false;
+    };
+    let Some(summary) = landed.summary.as_deref() else {
+        return false;
+    };
+    let matches_paste = |row: &Event| {
+        row.actor == ACTOR
+            && row.target == paste.target
+            && row.reference == paste.reference
+            && body_name(row) == Some(name)
+            && row.overview.is_none()
+            && row.unverifiable.is_none()
+    };
+    matches_paste(spent)
+        && matches_paste(landed)
+        && spent.action == AUTO_RESEAT_RECOVER_ACTION
+        && landed.action == AUTO_RESEAT_NOTICE_ACTION
+        && spent.ts.epoch() >= last
+        && spent.ts == landed.ts
+        && !summary.starts_with(tracked::UNPROVED_SUMMARY_PREFIX)
+        && !tracked::summary_is_unconfirmed(Some(summary))
+        && paste
+            .summary
+            .as_deref()
+            .and_then(|text| text.strip_prefix(tracked::UNCONFIRMED_SUMMARY_PREFIX))
+            == Some(summary)
 }
 
 const NOTE_PREFIX: &str = "overview-unconfirmed:";
