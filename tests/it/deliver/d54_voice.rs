@@ -177,12 +177,16 @@ fn until_screen(rig: &Rig, pane: &str, why: &str, test: impl Fn(&str) -> bool) -
 /// The hold circuit keeps a recording only while each read, Space and
 /// acknowledgement meets a bound of 60 to 200 ms (`src/l3_services/dictate.rs`).
 /// A loaded host can miss one: the circuit then ends for good, drops its
-/// client at once and says one of these.
+/// client at once and says one of these. A start that found no idle composer
+/// missed no bound: `did not start; no key was sent` is a refusal, not a lapse.
 const LAPSED: [&str; 3] = [
-    "refused: dictation did not start",
+    "refused: dictation did not start; check the orchestrator input",
     "refused: dictation read the orchestrator too slowly",
     "ae could not verify the result",
 ];
+
+/// The app's line once the settle after a hold reads Claude's own label.
+const SETTLING: &str = "dictation: transcribing";
 
 /// How many times a scenario runs in all when its hold lapses.
 const HOLD_TRIES: usize = 3;
@@ -203,9 +207,43 @@ fn panel_text(screen: &str) -> String {
         .to_lowercase()
 }
 
+/// The lapse the app reports. Only a hold that ended in order gets as far as
+/// [`SETTLING`]: after it, the same line is a failure of the settle.
 fn hold_lapsed(screen: &str) -> Option<&'static str> {
     let panel = panel_text(screen);
+    if panel.contains(SETTLING) {
+        return None;
+    }
     LAPSED.into_iter().find(|line| panel.contains(line))
+}
+
+/// The lapse the app reported with `line`, once this attempt kept what the app
+/// promises for it, so that a restart hides no key and no leak: the pane got
+/// only Spaces, none at all after a slow first read, and the client and the
+/// send lock are gone.
+fn lapse(rig: &Rig, line: &'static str) -> Lapsed {
+    let wire = rig.wire();
+    let clean = wire.iter().all(|key| *key == b' ') && (line != LAPSED[1] || wire.is_empty());
+    assert!(clean, "{line}, yet the pane received {wire:?}");
+    let ended = await_evidence(PANE_WAIT, || {
+        (dictation_children(rig).is_empty() && lock_is_free(&rig.send_lock_path())).then_some(())
+    });
+    assert!(
+        ended.is_some(),
+        "{line}, yet the client or the send lock stays"
+    );
+    Lapsed(line)
+}
+
+#[test]
+fn only_a_missed_bound_before_the_settle_is_a_lapse() {
+    const UNPROVED: &str = "ae could not verify the result; check the orchestrator input";
+    const NOT_IDLE: &str = "refused: dictation did not start; no key was sent";
+    let lapsed =
+        |first: &str, last: &str| hold_lapsed(&format!("header\nmain │ {first}\nmain │ {last}\n"));
+    assert_eq!(lapsed("dictation: stopping", UNPROVED), Some(LAPSED[2]));
+    assert_eq!(lapsed(SETTLING, UNPROVED), None, "the settle failed");
+    assert_eq!(lapsed("", NOT_IDLE), None, "no idle composer was read");
 }
 
 /// Run `scenario` on a fresh rig until its hold stays up as far as the
@@ -229,7 +267,9 @@ fn on_a_live_hold<T>(tag: &str, scenario: impl Fn(&str) -> Result<T, Lapsed>) ->
     }
 }
 
-/// [`until_screen`] on `watch`, ended early by a lapsed hold on the app's `pane`.
+/// [`until_screen`] on `watch`, ended early by a lapse on the app's `pane`. The
+/// app is read after the witness: the pane's frame and the panel's `rec` and
+/// recording line all outlive the hold, so none of them alone proves a live one.
 fn until_held(
     rig: &Rig,
     pane: &str,
@@ -239,12 +279,53 @@ fn until_held(
 ) -> Result<String, Lapsed> {
     await_evidence(PANE_WAIT, || {
         let screen = pane_frame(rig, watch);
-        if test(&screen) {
-            return Some(Ok(screen));
+        let seen = test(&screen);
+        if let Some(line) = hold_lapsed(&pane_frame(rig, pane)) {
+            return Some(Err(lapse(rig, line)));
         }
-        hold_lapsed(&pane_frame(rig, pane)).map(|line| Err(Lapsed(line)))
+        seen.then_some(Ok(screen))
     })
     .unwrap_or_else(|| panic!("{why}:\n{}", pane_frame(rig, watch)))
+}
+
+/// [`voice_report`] up to [`SETTLING`], ended early by a lapse. A hold can lapse
+/// while the app takes the stop, and the app then says so after
+/// `dictation: stopping`. Every report after [`SETTLING`] stays strict.
+fn held_report(
+    rig: &Rig,
+    pane: &str,
+    before: &str,
+    why: &str,
+    message: &str,
+) -> Result<String, Lapsed> {
+    let before = panel_text(before);
+    until_held(rig, pane, pane, why, |screen| {
+        !before.contains(message) && panel_text(screen).contains(message)
+    })
+}
+
+/// `why` does not hold. A lapse lets go of the client and the send lock first,
+/// and the app says so a moment later: the lapse it reports, or the failure
+/// when it reports none.
+fn reported_lapse(rig: &Rig, pane: &str, why: &str) -> Lapsed {
+    let line = await_evidence(PANE_WAIT, || hold_lapsed(&pane_frame(rig, pane)));
+    let line = line.unwrap_or_else(|| {
+        panic!(
+            "{why}, and the app reports no lapse:\n{}",
+            pane_frame(rig, pane)
+        )
+    });
+    lapse(rig, line)
+}
+
+/// The panel reads the pane when it opens and then every five seconds, and
+/// only such a read draws `rec`. A hold started right after one must meet every
+/// bound until the next, 61 Spaces as measured. Started a second before it, the
+/// hold needs 15, and `rec` comes at the same moment. No evidence hangs on this
+/// pause: a start that misses the read only holds longer.
+fn before_the_next_read(opened: std::time::Instant) {
+    let near = opened + std::time::Duration::from_secs(4);
+    std::thread::sleep(near.saturating_duration_since(std::time::Instant::now()));
 }
 
 fn app(rig: &Rig, home: &str) -> String {
@@ -435,7 +516,7 @@ fn hold_spaces(rig: &Rig, pane: &str, min: usize) -> Result<(), Lapsed> {
         if voice_wire(rig).len() >= min {
             return Some(Ok(()));
         }
-        hold_lapsed(&pane_frame(rig, pane)).map(|line| Err(Lapsed(line)))
+        hold_lapsed(&pane_frame(rig, pane)).map(|line| Err(lapse(rig, line)))
     });
     let reached = reached.unwrap_or_else(|| {
         panic!(
@@ -450,15 +531,6 @@ fn hold_spaces(rig: &Rig, pane: &str, min: usize) -> Result<(), Lapsed> {
     reached
 }
 
-fn wait_for_voice_spaces(rig: &Rig, pane: &str, min: usize) {
-    assert!(
-        hold_spaces(rig, pane, min).is_ok(),
-        "the hold lapsed before {min} Spaces, wire {:?}:\n{}",
-        voice_wire(rig),
-        pane_frame(rig, pane)
-    );
-}
-
 fn voice_report(rig: &Rig, pane: &str, before: &str, why: &str, message: &str) -> String {
     let before = panel_text(before);
     until_screen(rig, pane, why, |screen| {
@@ -466,10 +538,36 @@ fn voice_report(rig: &Rig, pane: &str, before: &str, why: &str, message: &str) -
     })
 }
 
+/// The panel's `rec` on a hold that sent one more Space after the measured
+/// interim frame.
+fn recording_past_the_interim(rig: &Rig, pane: &str) -> Result<String, Lapsed> {
+    hold_spaces(rig, pane, 6)?;
+    until_held(
+        rig,
+        pane,
+        &rig.pane,
+        "the measured interim waveform is drawn",
+        |s| s.contains("Term.▅"),
+    )?;
+    let after_interim = voice_wire(rig).len();
+    hold_spaces(rig, pane, after_interim + 1)?;
+    until_held(
+        rig,
+        pane,
+        pane,
+        "the measured hold appears as recording",
+        |s| status(s, "recording"),
+    )
+}
+
 #[test]
 fn the_bound_hold_mic_leaves_the_unsent_transcript_in_claude() {
+    on_a_live_hold("voice-hold-start", unsent_transcript_after_a_stop);
+}
+
+fn unsent_transcript_after_a_stop(tag: &str) -> Result<(), Lapsed> {
     let idle = composer_cursor(IDLE, 3);
-    let rig = orchestrator("voice-hold-start", "claude", &idle);
+    let rig = orchestrator(tag, "claude", &idle);
     record_hold_launch(&rig);
     let project = rig.scratch.join(".claude");
     fs::create_dir(&project).expect("private project settings");
@@ -481,50 +579,41 @@ fn the_bound_hold_mic_leaves_the_unsent_transcript_in_claude() {
     let sibling = active_sibling(&rig);
     let api = rig_world(&rig).session("api", "tui", "");
     let pane = app(&rig, "api");
+    let opened = std::time::Instant::now();
     checked(&rig, &["send-keys", "-t", &pane, "Enter"]);
     until_screen(&rig, &pane, "the owner is editing the panel draft", |s| {
         s.contains("Enter sends")
     });
     input(&rig, &pane, PRIOR_DRAFT);
+    before_the_next_read(opened);
     let shown = until_screen(&rig, &pane, "the idle control is visible", |s| {
         status(s, "unknown") && s.contains(PRIOR_DRAFT)
     });
     arm_voice_start(&rig, HOLD);
     rig.arm_frame("onrepeat", INTERIM);
     press_mic(&rig, &pane, &shown);
-    wait_for_voice_spaces(&rig, &pane, 6);
-    until_screen(
-        &rig,
-        &rig.pane,
-        "the measured interim waveform is drawn",
-        |s| s.contains("Term.▅"),
-    );
-    let after_interim = voice_wire(&rig).len();
-    wait_for_voice_spaces(&rig, &pane, after_interim + 1);
-    let recording = until_screen(&rig, &pane, "the measured hold appears as recording", |s| {
-        status(s, "recording")
-    });
+    let recording = recording_past_the_interim(&rig, &pane)?;
     press_mic(&rig, &pane, &recording);
-    let stopped = voice_report(
+    let stopped = held_report(
         &rig,
         &pane,
         &recording,
         "stop releases the hold while the frame still shows Holding",
         "dictation: stopping",
-    );
+    )?;
     let at_stop = rig.wire();
     assert!(at_stop.len() >= 6 && at_stop.iter().all(|key| *key == b' '));
 
     // Keep the frame positive through stop, then reproduce the two observed
     // post-release states. A stale visible waveform must not re-arm the hold.
     redraw_voice_frame(&rig, TRANSCRIBING);
-    let processing = voice_report(
+    let processing = held_report(
         &rig,
         &pane,
         &stopped,
         "the controller reads Transcribing before the insert",
-        "dictation: transcribing",
-    );
+        SETTLING,
+    )?;
     assert!(!processing.contains(UNSENT_NOTICE));
     let cells = ratatui_core::text::Span::raw(WORDS).width();
     redraw_voice_frame(&rig, &composer_cursor(&with_draft(WORDS), cells + 3));
@@ -567,6 +656,7 @@ fn the_bound_hold_mic_leaves_the_unsent_transcript_in_claude() {
     assert!(history.contains("onhold\n"), "{history}");
     untouched(&rig, &sibling);
     untouched(&rig, &api);
+    Ok(())
 }
 
 #[test]
@@ -658,8 +748,12 @@ fn mic_refuses_an_unrecognized_pane_state_with_a_clear_voice_footer() {
 
 #[test]
 fn no_warmup_leaves_the_two_probe_spaces_untouched() {
+    on_a_live_hold("voice-no-warmup", probe_without_a_warmup);
+}
+
+fn probe_without_a_warmup(tag: &str) -> Result<(), Lapsed> {
     let idle = composer_cursor(IDLE, 3);
-    let rig = orchestrator("voice-no-warmup", "claude", &idle);
+    let rig = orchestrator(tag, "claude", &idle);
     record_hold_launch(&rig);
     let api = rig_world(&rig).session("api", "tui", "");
     let pane = app(&rig, "api");
@@ -671,13 +765,13 @@ fn no_warmup_leaves_the_two_probe_spaces_untouched() {
     // not authorize a destructive key in the notice-only controller.
     rig.arm_frame("onwarm", &composer_cursor(&with_draft("  "), 5));
     press_mic(&rig, &pane, &shown);
-    voice_report(
+    held_report(
         &rig,
         &pane,
         &shown,
         "start reports no warmup",
         "claude showed no hold warmup; two spaces may stay in the orchestrator input",
-    );
+    )?;
     assert!(rig.transitions().contains("onwarm\n"));
     assert_eq!(rig.wire(), b"  ", "only the probe Spaces");
     assert!(
@@ -685,12 +779,38 @@ fn no_warmup_leaves_the_two_probe_spaces_untouched() {
         "nothing reaches Claude as a turn"
     );
     untouched(&rig, &api);
+    Ok(())
+}
+
+/// The refusal of a start whose two probe Spaces both went out. A start that
+/// missed a bound before the second one probed nothing: the app names the slow
+/// read, or one Space is all the pane received.
+fn refused_after_the_probe(rig: &Rig, pane: &str, before: &str, why: &str) -> Result<(), Lapsed> {
+    let [refused, slow, _] = LAPSED;
+    assert_eq!(hold_lapsed(before), None);
+    let screen = until_screen(rig, pane, why, |screen| {
+        let panel = panel_text(screen);
+        panel.contains(refused) || panel.contains(slow)
+    });
+    if panel_text(&screen).contains(slow) {
+        return Err(lapse(rig, slow));
+    }
+    let wire = rig.wire();
+    if wire == b" " {
+        return Err(lapse(rig, refused));
+    }
+    assert_eq!(wire, b"  ", "only the two probe Spaces reached the pane");
+    Ok(())
 }
 
 #[test]
 fn a_changed_composer_during_the_probe_receives_no_cleanup_or_more_space() {
+    on_a_live_hold("voice-probe-edit", probe_beside_a_foreign_draft);
+}
+
+fn probe_beside_a_foreign_draft(tag: &str) -> Result<(), Lapsed> {
     let idle = composer_cursor(IDLE, 3);
-    let rig = orchestrator("voice-probe-edit", "claude", &idle);
+    let rig = orchestrator(tag, "claude", &idle);
     record_hold_launch(&rig);
     let api = rig_world(&rig).session("api", "tui", "");
     let pane = app(&rig, "api");
@@ -703,22 +823,20 @@ fn a_changed_composer_during_the_probe_receives_no_cleanup_or_more_space() {
         &composer_cursor(&with_draft(foreign), foreign.len() + 3),
     );
     press_mic(&rig, &pane, &shown);
-    voice_report(
-        &rig,
-        &pane,
-        &shown,
-        "start reports the changed composer",
-        "refused: dictation did not start",
-    );
-    assert_eq!(rig.wire(), b"  ", "only two Spaces reached the pane");
+    refused_after_the_probe(&rig, &pane, &shown, "start reports the changed composer")?;
     assert!(pane_frame(&rig, &rig.pane).contains(foreign));
     untouched(&rig, &api);
+    Ok(())
 }
 
 #[test]
 fn a_probe_with_no_cursor_advance_never_clears_an_apparently_empty_box() {
+    on_a_live_hold("voice-probe-swallowed", probe_without_a_cursor_advance);
+}
+
+fn probe_without_a_cursor_advance(tag: &str) -> Result<(), Lapsed> {
     let idle = composer_cursor(IDLE, 3);
-    let rig = orchestrator("voice-probe-swallowed", "claude", &idle);
+    let rig = orchestrator(tag, "claude", &idle);
     record_hold_launch(&rig);
     let api = rig_world(&rig).session("api", "tui", "");
     let pane = app(&rig, "api");
@@ -727,15 +845,9 @@ fn a_probe_with_no_cursor_advance_never_clears_an_apparently_empty_box() {
     });
     rig.arm_frame("onwarm", &idle);
     press_mic(&rig, &pane, &shown);
-    voice_report(
-        &rig,
-        &pane,
-        &shown,
-        "start reports an unproved probe",
-        "refused: dictation did not start",
-    );
-    assert_eq!(rig.wire(), b"  ", "no proof of new Spaces at the cursor");
+    refused_after_the_probe(&rig, &pane, &shown, "start reports an unproved probe")?;
     untouched(&rig, &api);
+    Ok(())
 }
 
 #[test]
@@ -771,17 +883,14 @@ fn wrapped_insert_after_a_lapsed_hold(tag: &str) -> Result<(), Lapsed> {
         "label-only frame after a repeat",
         |s| s.contains("listening…") && !s.contains('▁'),
     )?;
-    if let Some(line) = hold_lapsed(&pane_frame(&rig, &pane)) {
-        return Err(Lapsed(line));
-    }
     redraw_voice_frame(&rig, TRANSCRIBING);
-    let processing = voice_report(
+    let processing = held_report(
         &rig,
         &pane,
         &shown,
         "the controller sees the actual Transcribing label before the insert",
-        "dictation: transcribing",
-    );
+        SETTLING,
+    )?;
     assert!(!processing.contains(UNSENT_NOTICE));
     // This row is short of the border, yet the next word does not fit.
     // Display rows cannot distinguish a dropped separator from a newline.
@@ -817,7 +926,7 @@ fn wrapped_insert_after_a_lapsed_hold(tag: &str) -> Result<(), Lapsed> {
 /// ended the hold before the click could stop it. The frame keeps showing
 /// the hold either way, so only the app's own lines tell the two apart.
 fn stop_on_the_holding_frame(rig: &Rig, pane: &str) -> Result<String, Lapsed> {
-    const STOPPING: &str = "dictation: stopping";
+    before_the_next_read(std::time::Instant::now());
     let idle = until_screen(rig, pane, "the proved idle mic is visible", |screen| {
         status(screen, "unknown")
     });
@@ -827,25 +936,14 @@ fn stop_on_the_holding_frame(rig: &Rig, pane: &str) -> Result<String, Lapsed> {
     let recording = until_held(rig, pane, pane, "the mic shows the live hold", |screen| {
         status(screen, "recording")
     })?;
-    if let Some(line) = hold_lapsed(&recording) {
-        return Err(Lapsed(line));
-    }
     press_mic(rig, pane, &recording);
-    let before = panel_text(&recording);
-    await_evidence(PANE_WAIT, || {
-        let screen = pane_frame(rig, pane);
-        let panel = panel_text(&screen);
-        if !before.contains(STOPPING) && panel.contains(STOPPING) {
-            return Some(Ok(screen));
-        }
-        hold_lapsed(&screen).map(|line| Err(Lapsed(line)))
-    })
-    .unwrap_or_else(|| {
-        panic!(
-            "the second click acknowledges stop while the frame still shows Holding:\n{}",
-            pane_frame(rig, pane)
-        )
-    })
+    held_report(
+        rig,
+        pane,
+        &recording,
+        "the second click acknowledges stop while the frame still shows Holding",
+        "dictation: stopping",
+    )
 }
 
 fn assert_no_unsent_claim(screen: &str) {
@@ -870,13 +968,13 @@ fn empty_result_after_a_stop(tag: &str) -> Result<(), Lapsed> {
     let stopped = stop_on_the_holding_frame(&rig, &pane)?;
     let wire = rig.wire();
     redraw_voice_frame(&rig, TRANSCRIBING);
-    let processing = voice_report(
+    let processing = held_report(
         &rig,
         &pane,
         &stopped,
         "the controller observes Transcribing before the empty result",
-        "dictation: transcribing",
-    );
+        SETTLING,
+    )?;
     redraw_voice_frame(&rig, &idle);
     let result = voice_report(
         &rig,
@@ -909,6 +1007,9 @@ fn foreign_draft_after_a_stop(tag: &str) -> Result<(), Lapsed> {
     let pane = app(&rig, "api");
     let stopped = stop_on_the_holding_frame(&rig, &pane)?;
     let wire = rig.wire();
+    // A lapse says the line this test expects of the settle: the settle must
+    // still run on its client when the foreign draft appears.
+    owned_child(&rig, &pane, "the stopped hold settles on its client")?;
     redraw_voice_frame(&rig, &with_draft(FOREIGN));
     let result = voice_report(
         &rig,
@@ -1024,6 +1125,10 @@ die "forward tmux: $!";
 }
 
 fn assert_managed_policy_refusal(tag: &str, node: ManagedNode) {
+    on_a_live_hold(tag, |run| managed_policy_refusal(run, node));
+}
+
+fn managed_policy_refusal(tag: &str, node: ManagedNode) -> Result<(), Lapsed> {
     const NOTICE: &str = "managed claude settings present; ae cannot prove the dictation stays unsent; no key was sent";
 
     let rig = orchestrator(tag, "claude", &composer_cursor(IDLE, 3));
@@ -1071,9 +1176,17 @@ fn assert_managed_policy_refusal(tag: &str, node: ManagedNode) {
     let before = checked(&rig, &attachment);
     arm_voice_start(&rig, HOLD);
     press_mic(&rig, &pane, &shown);
-    let outcome = until_screen(&rig, &pane, "the click reaches a policy decision", |s| {
-        s.to_lowercase().contains("managed claude settings present") || !voice_wire(&rig).is_empty()
-    });
+    let outcome = until_held(
+        &rig,
+        &pane,
+        &pane,
+        "the click reaches a policy decision",
+        |s| {
+            s.to_lowercase().contains("managed claude settings present")
+                || !voice_wire(&rig).is_empty()
+        },
+    )
+    .inspect_err(|_| assert!(rig.wire().is_empty(), "a lapsed attempt sent a key"))?;
     if matches!(node, ManagedNode::OnAttach) {
         assert!(
             root.join("managed-settings.json").is_file(),
@@ -1107,6 +1220,7 @@ fn assert_managed_policy_refusal(tag: &str, node: ManagedNode) {
         "no input was submitted"
     );
     untouched(&rig, &api);
+    Ok(())
 }
 
 #[test]
@@ -1397,11 +1511,22 @@ fn dictation_children(rig: &Rig) -> Vec<u32> {
     .collect()
 }
 
-fn start_owned_dictation(rig: &Rig) -> (String, String, u32) {
+/// The dictation's one control client, or the lapse that took it.
+fn owned_child(rig: &Rig, pane: &str, why: &str) -> Result<u32, Lapsed> {
+    let pids = dictation_children(rig);
+    if pids.is_empty() {
+        return Err(reported_lapse(rig, pane, why));
+    }
+    assert_eq!(pids.len(), 1, "{why}: {pids:?}");
+    Ok(pids[0])
+}
+
+fn start_owned_dictation(rig: &Rig) -> Result<(String, String, u32), Lapsed> {
     const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
     record_hold_launch(rig);
     let _api = rig_world(rig).session("api", "tui", "");
     let pane = app(rig, "api");
+    before_the_next_read(std::time::Instant::now());
     let idle = until_screen(
         rig,
         &pane,
@@ -1426,26 +1551,32 @@ fn start_owned_dictation(rig: &Rig) -> (String, String, u32) {
         ]
         .into_iter()
         .any(|message| screen.contains(message));
-        (refused || (holding(&screen) && voice_wire(rig).len() >= 6)).then_some(screen)
+        if refused {
+            return Some(Ok(screen));
+        }
+        // A lapse leaves both witnesses of `holding` on the screen.
+        if let Some(line) = hold_lapsed(&screen) {
+            return Some(Err(lapse(rig, line)));
+        }
+        (holding(&screen) && voice_wire(rig).len() >= 6).then_some(Ok(screen))
     })
     .unwrap_or_else(|| {
         panic!(
             "the mic must reach a startup outcome within ten seconds:\n{}",
             pane_frame(rig, &pane)
         )
-    });
+    })?;
     assert!(
         holding(&recording),
         "the unchanged panel and pane must keep the recording live:\n{recording}"
     );
-    let pids = dictation_children(rig);
-    assert_eq!(pids.len(), 1, "one owned child while holding: {pids:?}");
+    let pid = owned_child(rig, &pane, "one owned child while holding")?;
     let wire = rig.wire();
     assert!(
         wire.len() >= 6 && wire.iter().all(|byte| *byte == b' '),
         "the live hold receives only Spaces, including a repeat: {wire:?}"
     );
-    (pane, recording, pids[0])
+    Ok((pane, recording, pid))
 }
 
 #[test]
@@ -1501,14 +1632,18 @@ fn assert_mic_lock_refusal(rig: &Rig, wrong_reason: impl Fn(&str) -> bool) {
 
 #[test]
 fn the_panel_starts_one_child_and_reaps_it_after_read_only_settle() {
+    on_a_live_hold("sidecar-panel-stop", one_child_from_start_to_settle);
+}
+
+fn one_child_from_start_to_settle(tag: &str) -> Result<(), Lapsed> {
     const DELIVERY: &str = "A competing send must not touch the dictation.";
-    let rig = orchestrator("sidecar-panel-stop", "claude", &composer_cursor(IDLE, 3));
-    let (pane, recording, pid) = start_owned_dictation(&rig);
+    let rig = orchestrator(tag, "claude", &composer_cursor(IDLE, 3));
+    let (pane, recording, pid) = start_owned_dictation(&rig)?;
     let lock = rig.send_lock_path();
-    assert!(
-        !lock_is_free(&lock),
-        "the active worker owns the existing delivery lock"
-    );
+    if lock_is_free(&lock) {
+        let why = "the active worker owns the existing delivery lock";
+        return Err(reported_lapse(&rig, &pane, why));
+    }
     let mut delivery = super::ae()
         .env("AE_HOME", &rig.scratch)
         .env("TMUX", format!("{},0,0", rig.sock.display()))
@@ -1537,22 +1672,22 @@ fn the_panel_starts_one_child_and_reaps_it_after_read_only_settle() {
     }
     assert!(rig.wire().iter().all(|key| *key == b' '));
     press_mic(&rig, &pane, &recording);
-    let stopped = voice_report(
+    let stopped = held_report(
         &rig,
         &pane,
         &recording,
         "stop acknowledges the write fence",
         "dictation: stopping",
-    );
+    )?;
     let wire = rig.wire();
     redraw_voice_frame(&rig, TRANSCRIBING);
-    let processing = voice_report(
+    let processing = held_report(
         &rig,
         &pane,
         &stopped,
         "the worker enters read-only settle",
-        "dictation: transcribing",
-    );
+        SETTLING,
+    )?;
     assert_eq!(
         dictation_children(&rig),
         [pid],
@@ -1591,12 +1726,17 @@ fn the_panel_starts_one_child_and_reaps_it_after_read_only_settle() {
     );
     assert_eq!(rig.wire(), wire, "the read-only settle sent no key");
     assert!(rig.submitted().is_empty());
+    Ok(())
 }
 
 #[test]
 fn normal_app_exit_during_hold_removes_the_owned_client() {
-    let rig = orchestrator("sidecar-panel-quit", "claude", &composer_cursor(IDLE, 3));
-    let (pane, _, _) = start_owned_dictation(&rig);
+    on_a_live_hold("sidecar-panel-quit", app_exit_during_a_hold);
+}
+
+fn app_exit_during_a_hold(tag: &str) -> Result<(), Lapsed> {
+    let rig = orchestrator(tag, "claude", &composer_cursor(IDLE, 3));
+    let (pane, _, _) = start_owned_dictation(&rig)?;
     input(&rig, &pane, "O");
     input(&rig, &pane, "qq");
     assert!(
@@ -1609,35 +1749,36 @@ fn normal_app_exit_during_hold_removes_the_owned_client() {
     );
     assert!(rig.wire().iter().all(|key| *key == b' '));
     assert!(rig.submitted().is_empty());
+    Ok(())
 }
 
 #[test]
 fn quitting_during_transcribing_reaps_the_client_and_releases_the_lock() {
+    on_a_live_hold("sidecar-quit-settle", app_exit_during_the_settle);
+}
+
+fn app_exit_during_the_settle(tag: &str) -> Result<(), Lapsed> {
     // The settle deadline is 15 seconds. Quitting must interrupt it.
     const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
-    let rig = orchestrator(
-        "sidecar-panel-quit-settle",
-        "claude",
-        &composer_cursor(IDLE, 3),
-    );
-    let (pane, recording, pid) = start_owned_dictation(&rig);
+    let rig = orchestrator(tag, "claude", &composer_cursor(IDLE, 3));
+    let (pane, recording, pid) = start_owned_dictation(&rig)?;
     press_mic(&rig, &pane, &recording);
-    let stopped = voice_report(
+    let stopped = held_report(
         &rig,
         &pane,
         &recording,
         "stop acknowledges the write fence",
         "dictation: stopping",
-    );
+    )?;
     let wire = rig.wire();
     redraw_voice_frame(&rig, TRANSCRIBING);
-    voice_report(
+    held_report(
         &rig,
         &pane,
         &stopped,
         "the worker enters read-only settle",
-        "dictation: transcribing",
-    );
+        SETTLING,
+    )?;
     let lock = rig.send_lock_path();
     assert_eq!(dictation_children(&rig), [pid]);
     assert!(!lock_is_free(&lock), "settle still owns the delivery lock");
@@ -1654,4 +1795,5 @@ fn quitting_during_transcribing_reaps_the_client_and_releases_the_lock() {
     );
     assert_eq!(rig.wire(), wire, "settling and quitting send no keys");
     assert!(rig.submitted().is_empty());
+    Ok(())
 }
