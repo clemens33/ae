@@ -1,6 +1,6 @@
-//! Bound the startup probe to the first MiB. Keep a result only for the
-//! current conversation of each slim seat. The send helper journals a
-//! successful delivery with the conversation id, also across daemon restarts.
+//! Bound the startup probe to the first MiB. A delivered or held notice
+//! or a record of three refusals reserves the current conversation id
+//! across watchdog restarts. A refusal alone leaves the next try open.
 
 use super::{Cycle, Event, QuotaDelivery};
 use crate::meta::{Meta, RecordedConfigHome};

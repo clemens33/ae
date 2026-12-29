@@ -55,7 +55,7 @@ use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::store;
 use crate::time::Timestamp;
 use crate::tracked::{self, EventFields};
-use crate::watchdog::owed_action;
+use crate::watchdog::{owed_action, retryable_target};
 
 /// The usage text.
 pub const USAGE: &str = "Usage: send [--cross-session] <agent-name|pane-id|@session:agent> <message>\n  Examples: send claude:lead \"hello\"\n           send --cross-session @my-feature:claude:lead \"hello\"\n";
@@ -508,7 +508,7 @@ pub(crate) fn run_with_seat(
             writeln!(err, "{}", why.message())?;
             if action == ACTION {
                 writeln!(err, "{}", tracked::NOT_PASTED)?;
-            } else if owed_action(&action) {
+            } else if retryable_target(&action) {
                 writeln!(out, "{RETRYABLE_MARKER}")?;
             }
             return Ok(EXIT_FAILED);
@@ -755,14 +755,10 @@ pub(crate) fn retryable(action: &str, failure: &deliver::Failure) -> bool {
     {
         return false;
     }
-    (owed_action(action)
+    (retryable_target(action)
         || matches!(
             action,
-            "slim-notice"
-                | AUTO_RESEAT_NOTICE_ACTION
-                | API_RETRY_ACTION
-                | SWEEP_NUDGE_ACTION
-                | DESK_TICK_ACTION
+            AUTO_RESEAT_NOTICE_ACTION | API_RETRY_ACTION | SWEEP_NUDGE_ACTION | DESK_TICK_ACTION
         ))
         && (matches!(failure, deliver::Failure::Abandoned { .. })
             || pre_paste_reason(failure).is_some())

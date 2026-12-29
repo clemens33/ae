@@ -295,6 +295,9 @@ fn main_seat(name: &str, slot: &RoutingMember, id: &RoutingMember, facts: &Facts
 }
 
 fn incoming(row: &Event, facts: &Facts<'_>) -> bool {
+    if watchdog::refused_notice(row) {
+        return false;
+    }
     matches!(
         row.action.as_str(),
         "owner-input"

@@ -674,6 +674,10 @@ The watchdog sends one notice to the live orchestrator's chat when it can verify
 Otherwise, the notice appears in the source session's chat. An earlier notice about the
 same unsent text covers a later delivery failure. Check the pane and send or clear the text.
 
+If the last message reached the pane and ae could not confirm
+submission, the owner gets one notice even when the box is empty.
+Check the pane before you send the message again.
+
 Request debt is NOT a reason at all: an
 `ask`/`review` its target has neither answered nor [`accept`ed](helpers.md) within the fixed
 1800 seconds (30 minutes) is counted as `unanswered:<n>` after the `attn:` token, never marks
@@ -1351,6 +1355,7 @@ the value. A watchdog started with `AE_NO_AUTOSTART=1` skips the check.
 Any event the main seat writes, including a memo or state, proves life.
 After 165 silent minutes ae asks for a one-line answer with the
 `state` helper. Unanswered work brings that question after 30 minutes.
+A watchdog notice that the pane refused does not count as unanswered work.
 The journal records the question and its delivery result separately.
 Each watchdog waits 15 awake minutes from when it first sees proof of
 delivery. If ae cannot confirm delivery, it retries. If delivery keeps

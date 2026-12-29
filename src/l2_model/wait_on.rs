@@ -419,7 +419,7 @@ impl Class {
     }
 
     /// The class a fixed [`Self::summary`] names.
-    fn of_summary(clause: &str) -> Option<Self> {
+    pub(crate) fn of_summary(clause: &str) -> Option<Self> {
         [Self::Done, Self::Blocked, Self::Retired]
             .into_iter()
             .find(|class| clause.strip_prefix("target ") == Some(class.word()))

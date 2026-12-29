@@ -146,38 +146,66 @@ fn draft_coverage(
 
 pub(super) type Free = (String, usize, Timestamp);
 
-/// Inspect the attempts behind the failure, never an alert's label alone.
-/// A paste without a receipt still needs a real landing.
-fn refused(rows: &[Event], sight: &Sight<'_>, at: usize) -> bool {
+#[derive(PartialEq, Eq)]
+enum Attempt {
+    Refused,
+    Unconfirmed,
+    Unknown,
+}
+
+/// A watchdog challenge refused before paste can carry the unconfirmed
+/// prefix too. A peer can quote that marker in the body of a real paste.
+fn turn(row: &Event) -> Attempt {
+    let summary = row.summary.as_deref();
+    if row.actor == ACTOR
+        && summary.is_some_and(|text| text.contains(crate::watchdog::PRE_PASTE_MARKER))
+    {
+        Attempt::Refused
+    } else if tracked::summary_is_unconfirmed(summary) {
+        Attempt::Unconfirmed
+    } else {
+        Attempt::Unknown
+    }
+}
+
+/// Only a proven refusal lets a free box end the alert. A later paste
+/// without a receipt still needs a real landing, even after the booking.
+fn last_attempt(rows: &[Event], sight: &Sight<'_>, at: usize) -> Attempt {
     let own = |row: &&Event| event_is_addressed_to_in(row, sight.key, sight.slot, sight.agent);
-    for row in rows[at + 1..].iter().filter(own) {
-        if row.action == tracked::HELD_ACTION
-            || row.unverifiable.is_some()
-            || tracked::summary_is_unconfirmed(row.summary.as_deref())
-        {
-            return false;
+    for row in rows[at + 1..].iter().rev().filter(own) {
+        if row.action == tracked::HELD_ACTION {
+            return Attempt::Unknown;
+        }
+        if crate::events::pasted_turn(row) && turn(row) == Attempt::Unconfirmed {
+            return Attempt::Unconfirmed;
+        }
+        if row.unverifiable.is_some() || tracked::summary_is_unconfirmed(row.summary.as_deref()) {
+            return Attempt::Unknown;
         }
     }
     for row in rows[..at].iter().rev().filter(own) {
+        if crate::watchdog::refused_notice(row) {
+            continue;
+        }
         if row.action == tracked::ABANDONED_ACTION {
-            return row.unverifiable.is_none()
+            if row.unverifiable.is_none()
                 && row.summary.as_deref().is_some_and(|summary| {
                     summary.starts_with("refused: target stayed busy (")
                         && !tracked::summary_is_unconfirmed(Some(summary))
-                });
+                })
+            {
+                return Attempt::Refused;
+            }
+            return Attempt::Unknown;
         }
         if row.action == tracked::HELD_ACTION {
-            return false;
+            return Attempt::Unknown;
         }
-        if crate::events::pasted_turn(row) || crate::watchdog::reach_landing(row) {
-            return row.actor == ACTOR
-                && row
-                    .summary
-                    .as_deref()
-                    .is_some_and(|text| text.contains(crate::watchdog::PRE_PASTE_MARKER));
+        if crate::events::pasted_turn(row) || reach_landing(row) {
+            return turn(row);
         }
     }
-    false
+    Attempt::Unknown
 }
 
 impl Cycle<'_> {
@@ -208,7 +236,7 @@ impl Cycle<'_> {
         if (!reference.is_empty() && sight.start.is_some_and(|start| start != reference))
             || sight.frame != crate::harness_state::HarnessState::Idle
             || sight.held
-            || !refused(events, sight, at)
+            || last_attempt(events, sight, at) != Attempt::Refused
             || self.box_occupancy(sight, dead).0 != Occupancy::Idle
         {
             return Ok(());
@@ -255,7 +283,13 @@ impl Cycle<'_> {
         }
         let since = alert.ts;
         let (session, agent) = (self.session, sight.agent);
-        if let Some(result) = draft_coverage(
+        let mut cause = cause;
+        if draft == Occupancy::Idle {
+            if last_attempt(events, sight, at) != Attempt::Unconfirmed {
+                return Ok(false);
+            }
+            cause = "ae could not confirm submission. Check the pane before sending again.";
+        } else if let Some(result) = draft_coverage(
             events,
             at,
             (sight.key, sight.slot, agent),

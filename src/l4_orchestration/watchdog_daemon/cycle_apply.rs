@@ -1285,9 +1285,9 @@ impl Cycle<'_> {
             match tracked::expected_members(slot, self.launch_row(slot)) {
                 Ok(members) => vars.extend(members),
                 Err(why) => {
-                    if crate::watchdog::owed_action(action) {
-                        // This cycle has no launch proof. The owed caller
-                        // records the first refusal under its own reference.
+                    if crate::watchdog::retryable_target(action) {
+                        // No launch proof, so the helper never ran.
+                        // The caller owns the retry budget and its final row.
                         return transport::Delivery {
                             code: Some(1),
                             stdout: format!("{}\n", crate::send::RETRYABLE_MARKER),

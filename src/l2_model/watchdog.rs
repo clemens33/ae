@@ -362,6 +362,30 @@ pub(crate) fn owed_action(action: &str) -> bool {
     owed_notice(action) || matches!(action, "quota-advisory" | "quota-checkpoint")
 }
 
+/// A slim notice has a three-attempt budget. Like the owed actions it
+/// can spend another attempt when the helper could not address the seat.
+pub(crate) fn retryable_target(action: &str) -> bool {
+    owed_action(action) || action == "slim-notice"
+}
+
+/// A refusal loses the action but keeps a notice's reference. An idle
+/// nudge has no reference. Challenges, target changes and wake turns
+/// carry one too, but the final clause still identifies those turns.
+pub(crate) fn refused_notice(row: &Event) -> bool {
+    if row.action != crate::tracked::ABANDONED_ACTION
+        || row.actor != WATCHDOG_ACTOR
+        || row.reference.as_deref().is_none_or(str::is_empty)
+    {
+        return false;
+    }
+    let summary = row.summary.as_deref().unwrap_or_default();
+    let clause = summary.rsplit("; ").next().unwrap_or_default();
+    challenge_named(summary).is_none()
+        && crate::wait_on::Class::of_summary(clause).is_none()
+        && !clause.ends_with(" continuation turn")
+        && !clause.ends_with(" wake turn")
+}
+
 /// The first refusal survives a daemon restart. If a viewer held the first
 /// attempt, one new observation may still prove the composer occupied.
 pub(crate) fn refusal_recorded(

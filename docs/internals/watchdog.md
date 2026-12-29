@@ -14,7 +14,9 @@ cache creation and cache reads once. Above 30,000 tokens it sends the lead a
 `slim-notice`. The conversation id in the journal suppresses a second notice.
 Each watchdog tries at most three times per conversation and sets the send
 defer budget to zero. Only a proven refusal before submission permits a retry.
+A missing lead pane or incomplete launch record costs one attempt.
 After three such refusals, `slim-notice-missed` records the count and ends retries.
+A held paste reserves the conversation across a watchdog restart.
 
 ## Lifecycle
 
@@ -976,9 +978,12 @@ Teams can omit the seat from a refusal, so its message can lack the input box he
 
 An unreachable lead, colead or orchestrator gets one owner notice even when the
 alert predates this watchdog. The notice names the seat, alert time and visible
-cause. It includes no draft. The notice waits while a person types in the box
-or the box is empty. While the same text blocks the seat, a receipted
-box notice covers the failure. An unreadable pane can signal a different cause.
+cause. It includes no draft. The notice waits while a person types in the box.
+With an empty box, the owner hears only about a message whose submission ae
+could not confirm. A refused watchdog notice does not count. The previous
+attempt decides.
+While the same text blocks the seat, a receipted box notice covers the failure.
+An unreadable pane can signal a different cause.
 An empty box or landed delivery lets a new draft earn its own notice. A local
 chat from an older release outside the proven route cannot settle this debt.
 A worker's seat alert still asks you in the brief and overview because no peer
