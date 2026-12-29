@@ -239,4 +239,22 @@ fn an_unconfirmed_charter_turn_does_not_withhold_a_later_owner_rule() {
     assert_update(&rig, &before, &rules, edited);
     holds(&mut stepper, "one turn for one edit, no charter replay");
     assert_eq!(claim(), uncertain, "the charter turn stays uncertain");
+
+    // A damaged record sends nothing. The restored row alone lets the same edit through.
+    let meta = rig.tool.dir.join("meta");
+    let valid = uncertain.expect("SETUP: the open claim");
+    let damaged = format!("{valid},x");
+    let swap = |from: &str, to: &str| {
+        let record = fs::read_to_string(&meta).expect("the seat record");
+        fs::write(&meta, record.replace(from, to)).expect("SETUP: the record");
+        assert_eq!(claim().as_deref(), Some(to), "SETUP: the claim row");
+    };
+    let second = "Fixture owner rule written beside a damaged claim.";
+    fs::write(&rules, second).expect("the owner edits the rules again");
+    swap(&valid, &damaged);
+    holds(&mut stepper, "a damaged claim admits no turn");
+    swap(&damaged, &valid);
+    let before = receipt(&rig);
+    stepper.step();
+    assert_update(&rig, &before, &rules, second);
 }
