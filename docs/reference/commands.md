@@ -3922,8 +3922,10 @@ the work move, the state-directory move, the coherent meta, the checked assets, 
 durable result. An interrupted rename reports the committed facts and the proved retry —
 re-run the same `ae rename <old> <new>` to converge forward; `doctor` reports a pending
 transaction with the same retry. The rename refuses before any write when the source is
-unknown, the destination is occupied, the work identity is unprovable, a request is
-pending, or an explicit config home would lose exact resume at the new path. An occupied
+unknown, the destination is occupied, the work identity is unprovable, a pending request would
+be stranded, or an explicit config home would lose exact resume at the new path. A sender or
+target with no valid session id strands it: either one in this session's journal, but in
+another session's journal only one in this session. External ones never do. An occupied
 destination, whether a live session or a state directory of the new name, refuses with
 `Nothing was renamed.` like the others. A
 managed rename writes a hidden `.ae-rename-witness` file into the working copy
