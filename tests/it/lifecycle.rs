@@ -3270,24 +3270,31 @@ fn fleet_changed_while_asked(tag: &str, ask: FleetAsk, identified: bool) {
     let swapped = fleet_member(&rig, "bswap", confirmed);
     fleet_member(&rig, "kleg", None);
     let (keys, question) = if ask == FleetAsk::Client {
-        let (controller, _) = rig.attach_client();
-        let (code, out, err) = rig.run_inside(&["_stop", "all", "--pane", &rig.pane]);
-        assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
-        (controller, "the session you are in. (y/n)")
+        (rig.attach_client().0, "the session you are in. (y/n)")
     } else {
         (fleet_asking_pane(&rig, ask), "[y/N]")
     };
-    rig.shown(&keys, question);
+    // The command of the client route returns only once its question is answered.
+    let newcomer = std::thread::scope(|scope| {
+        let waiting = (ask == FleetAsk::Client)
+            .then(|| scope.spawn(|| rig.run_inside(&["_stop", "all", "--pane", &rig.pane])));
+        rig.shown(&keys, question);
 
-    assert!(rig.tmux(&["kill-session", "-t", "=bswap"]).0);
-    assert!(std::fs::remove_dir_all(&swapped).is_ok(), "bswap is ended");
-    fleet_member(&rig, "bswap", identified.then_some(REPLACEMENT_UUID));
-    let newcomer = fleet_member(&rig, "aanew", None);
-    let mut answer = vec!["send-keys", "-t", &keys, "y"];
-    if ask != FleetAsk::Client {
-        answer.push("Enter");
-    }
-    assert!(rig.tmux(&answer).0, "the question is answered");
+        assert!(rig.tmux(&["kill-session", "-t", "=bswap"]).0);
+        assert!(std::fs::remove_dir_all(&swapped).is_ok(), "bswap is ended");
+        fleet_member(&rig, "bswap", identified.then_some(REPLACEMENT_UUID));
+        let newcomer = fleet_member(&rig, "aanew", None);
+        let mut answer = vec!["send-keys", "-t", &keys, "y"];
+        if ask != FleetAsk::Client {
+            answer.push("Enter");
+        }
+        assert!(rig.tmux(&answer).0, "the question is answered");
+        if let Some(waiting) = waiting {
+            let done = waiting.join();
+            assert!(matches!(done, Ok((Some(0), ..))), "the client: {done:?}");
+        }
+        newcomer
+    });
 
     let screen = (ask == FleetAsk::Outside).then(|| rig.shown(&keys, ":END"));
     rig.journal_with("stop-result");
