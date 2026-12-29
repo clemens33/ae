@@ -1012,6 +1012,10 @@ fn lands_every_shape_in_claude() {
         "keycap" "keycap",
         "kana" "kana",
         "hangul" "hangul",
+        "ohm" "ohm",
+        "arabic" "arabic",
+        "polytonic" "polytonic",
+        "compat" "compat",
     );
     every_shape_lands("oe-shapes", &shapes);
 }
@@ -1054,6 +1058,8 @@ fn lands_every_shape_in_codex() {
         "sinhala" "sinhala",
         "burmese" "burmese",
         "khmer" "khmer",
+        "tibetan" "tibetan",
+        "javanese" "javanese",
     );
     every_shape_lands("oe-cxshapes", &shapes);
 }

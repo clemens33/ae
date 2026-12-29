@@ -228,7 +228,8 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
    For an ordinary send to Claude, Codex or Muse, ae must see an empty box before the paste.
    Before each Enter, the visible rows must match a contiguous part of that paste or a single chip with its count.
    ae ignores blanks, line breaks and invisible characters. A replacement with identical visible text can pass this check.
-   Some clients redraw combining marks, Indic and Southeast Asian text, decomposed kana or Korean letters and control characters.
+   Some clients redraw combining marks, joined scripts, decomposed kana or Korean letters and control characters.
+   They can also change the Unicode spelling of a character, for example the ohm sign (Ω) to Greek omega (Ω).
    If a paste contains these characters and the text comparison fails, ae can press Enter without verifying the text.
    The prompt, voice and readability checks still apply. A paste chip must still stand alone and match its count.
    Interrupts, launches and tools with no composer model keep their existing checks.

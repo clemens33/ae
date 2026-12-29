@@ -30,6 +30,8 @@ Panes are 120x40. The `tall` and `-small` frames are 80x24. Blank rows at the en
 | `keycap.txt` | two rows that begin with the emoji of a digit. Both clients draw it as pasted |
 | `kana.txt`, `hangul.txt` | Japanese and Korean spelled with combining parts, as macOS spells file names. Claude draws the composed letters |
 | `bengali.txt`, `tamil.txt`, `telugu.txt`, `gujarati.txt`, `kannada.txt`, `malayalam.txt`, `punjabi.txt`, `sinhala.txt`, `burmese.txt`, `khmer.txt` | scripts whose signs join. Codex leaves letters of its placeholder between them |
+| `ohm.txt`, `arabic.txt`, `polytonic.txt`, `compat.txt` | characters that Unicode spells in a second way: the ohm sign, Arabic as macOS spells file names, Greek with an acute, two old forms of kanji. Claude draws the usual spelling |
+| `tibetan.txt`, `javanese.txt` | two more scripts whose signs join, for Codex |
 | `ansi.txt` | a log line with a colour code. tmux 3.8 draws the escape character as `^[` |
 | `code.txt` | a question with a code span and a bold word |
 

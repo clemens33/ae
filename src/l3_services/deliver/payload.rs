@@ -72,10 +72,12 @@ impl<'a> Draft<'a> {
             return Some(Shown::Text);
         }
         // Only a lone chip with the measured count can represent a paste.
-        // A chip mixed with another draft never gets the shaping exception.
-        if rows
+        // A message may itself quote the chip syntax.
+        if ["[Pasted text #", "[Pasted Content "]
             .iter()
-            .any(|row| row.contains("[Pasted text #") || row.contains("[Pasted Content "))
+            .any(|&prefix| {
+                !self.payload.contains(prefix) && rows.iter().any(|row| row.contains(prefix))
+            })
         {
             return None;
         }
@@ -182,13 +184,19 @@ fn drawn(text: &str) -> String {
         .collect()
 }
 
-/// The clients can compose accents and jamo, reshape Indic and Southeast
-/// Asian clusters, or show control characters as two printable cells.
+/// Characters a client redraws. Claude composes a text to NFC (accents, kana,
+/// jamo, Arabic hamza, the ohm sign, compatibility ideographs). Codex leaves
+/// letters of its placeholder beside the signs of joined scripts. tmux prints
+/// a control character as two cells.
 fn reshaped(ch: char) -> bool {
     matches!(ch,
-        '\u{300}'..='\u{36f}' | '\u{900}'..='\u{dff}' | '\u{1000}'..='\u{109f}'
-        | '\u{1100}'..='\u{11ff}' | '\u{1780}'..='\u{17ff}' | '\u{1ab0}'..='\u{1aff}'
-        | '\u{1dc0}'..='\u{1dff}' | '\u{3099}' | '\u{309a}' | '\u{fe20}'..='\u{fe2f}')
+        '\u{300}'..='\u{36f}' | '\u{374}' | '\u{37e}' | '\u{387}' | '\u{653}'..='\u{655}'
+        | '\u{900}'..='\u{dff}' | '\u{f00}'..='\u{109f}' | '\u{1100}'..='\u{11ff}'
+        | '\u{1780}'..='\u{17ff}' | '\u{1a20}'..='\u{1cff}' | '\u{1dc0}'..='\u{1dff}'
+        | '\u{1f00}'..='\u{1fff}' | '\u{2126}' | '\u{212a}' | '\u{212b}' | '\u{2329}' | '\u{232a}'
+        | '\u{3099}' | '\u{309a}' | '\u{a880}'..='\u{aaff}' | '\u{abc0}'..='\u{abff}'
+        | '\u{f900}'..='\u{faff}' | '\u{fb1d}'..='\u{fb4e}' | '\u{fe20}'..='\u{fe2f}'
+        | '\u{11000}'..='\u{11fff}' | '\u{2f800}'..='\u{2fa1f}')
         || (ch.is_control() && !matches!(ch, '\t' | '\n' | '\r'))
 }
 
@@ -524,6 +532,17 @@ mod tests {
                 };
                 assert_eq!(shown(frame, strict, payload), None);
             }
+        }
+    }
+
+    #[test]
+    fn a_client_can_compose_a_symbol_in_text_that_quotes_a_chip() {
+        let (_, frame, pasted) = recorded!("claude-lead");
+        for text in ["10 k\u{2126}", "quote [Pasted text #1] 10 k\u{2126}"] {
+            let payload = pasted.replace("indented row", text);
+            let visible = frame.replace("indented row", &text.replace('\u{2126}', "\u{3a9}"));
+            let draft = Draft::new(CLAUDE.model, CLAUDE.chip, &payload);
+            assert_eq!(draft.read(&visible), Some(Shown::Text));
         }
     }
 

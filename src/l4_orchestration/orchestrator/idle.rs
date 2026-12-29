@@ -817,7 +817,7 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
         .last_attempt
         .map(|at| at.max(boundary).seconds_until(facts.now));
     let held = history.held_question().filter(|_| question.is_some());
-    if (held.is_some() && matches!(pane, Pane::Idle))
+    if (held.is_some() && matches!(pane, Pane::Idle | Pane::Draft))
         || working.is_some_and(|duration| duration >= PROTECT)
     {
         return facts
@@ -1859,12 +1859,12 @@ fn a_held_idle_question_alerts_the_lead_once_after_three_hours() {
             r#"{{"ts":"{at}","actor":"watchdog","action":"{action}","target_session_id":"{uuid}","ref":"q1"{extra}}}"#
         )).expect("a journal row")
     };
-    let mut rows = vec![
+    let rows = [
         row("session-start", ""),
         row(QUESTION_ACTION, r#","reason":"start""#),
         row(QUESTION_RESULT_ACTION, r#","outcome":"paste-held""#),
     ];
-    let step = |rows: &[Event], age| {
+    let step = |rows: &[Event], age, pane| {
         let facts = Facts {
             rows,
             uuid,
@@ -1874,13 +1874,16 @@ fn a_held_idle_question_alerts_the_lead_once_after_three_hours() {
             session: Session::Live {
                 created: at,
                 start: "start".to_owned(),
-                pane: Pane::Idle,
+                pane,
             },
         };
         decide(&facts, &mut Watch::default()).map(|due| due.step)
     };
-    assert_eq!(step(&rows, MAX_WAIT - 1), None);
-    assert_eq!(step(&rows, MAX_WAIT), Some(Step::Alert));
-    rows.push(row(ALERT_ACTION, ""));
-    assert_eq!(step(&rows, 24 * 3600), None);
+    for pane in [Pane::Idle, Pane::Draft] {
+        assert_eq!(step(&rows, MAX_WAIT - 1, pane.clone()), None);
+        assert_eq!(step(&rows, MAX_WAIT, pane.clone()), Some(Step::Alert));
+        let mut alerted = rows.to_vec();
+        alerted.push(row(ALERT_ACTION, ""));
+        assert_eq!(step(&alerted, 24 * 3600, pane), None);
+    }
 }
