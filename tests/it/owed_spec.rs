@@ -34,7 +34,8 @@
 //!
 //! The slice recoverhint widens D6. A seat that had no turn since its start counts too: no turn runs
 //! there, and its empty box takes a message. The end of the alert also ends the count of failed tries, so
-//! the next reminder is sent.
+//! the next reminder is sent. That holds for each count: of the reminders, of the questions to a seat
+//! that waits or is done, and of the news about the target of a wait.
 //!
 //! RED and GREEN are read from the code of `eaa9d01a2` and were not run, because the brief allows no
 //! build. GREEN there, as guards on the change, are the tests whose doc comment starts with "Guard".
@@ -1476,14 +1477,34 @@ mod unreachable {
             (action, about, said): (&str, &str, &str),
             notices: &[(&str, &str)],
         ) {
-            let (day, (slot, launch)) = (now() - 86_400, place(seat));
-            let ts = Timestamp::from_epoch(day);
+            self.declared(seat, "working", "");
+            self.failed_three_times(seat, (action, about, said), notices);
+        }
+
+        /// `seat` declared `state` a day ago. A wait can name the seat `on` that it waits for.
+        fn declared(&self, seat: &str, state: &str, on: &str) {
+            let (ts, (slot, _)) = (Timestamp::from_epoch(now() - 86_400), place(seat));
+            let on = if on.is_empty() {
+                String::new()
+            } else {
+                format!(r#","wait_on":"{on}""#)
+            };
             self.rig.append(
                 SESSION,
                 &format!(
-                    r#"{{"ts":"{ts}","actor":"{seat}","actor_slot":"{slot}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"state","ref":"working","summary":"the next part of the plan"}}"#
+                    r#"{{"ts":"{ts}","actor":"{seat}","actor_slot":"{slot}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"state","ref":"{state}","summary":"the next part of the plan"{on}}}"#
                 ),
             );
+        }
+
+        /// The three failed messages, the `notices` and the alert of [`World::is_unreachable_behind`].
+        fn failed_three_times(
+            &self,
+            seat: &str,
+            (action, about, said): (&str, &str, &str),
+            notices: &[(&str, &str)],
+        ) {
+            let (day, (_, launch)) = (now() - 86_400, place(seat));
             for try_ in 1..=3 {
                 let at = day + 3_600 + try_ * 60;
                 let failed = row(at, "watchdog", action, seat, about, said);
@@ -1660,6 +1681,91 @@ mod unreachable {
             }
         }
         assert_eq!(reached(), wanted, "{}", world.journal());
+    }
+
+    /// Each seat said yesterday what it does: the lead waits, the worker waits for the colead, and the
+    /// colead is done. A draft then refused each message of ae about that three times, and ae booked the
+    /// three alerts. No seat had a turn since its start. All boxes are empty now.
+    ///
+    /// RED on `0806fd8d1`: no such alert ends. RED on `013cb181e` too: each alert ends, but the next cycle
+    /// reads the old refusals and books the alert again without a try, and so on.
+    ///
+    /// Kills: an end of the alert that leaves one of the three counts in the journal at its bound. They
+    /// count the refused questions to a seat that waits, those to a seat that is done, and the refused
+    /// news that the target of a wait moved.
+    #[test]
+    fn a_box_that_is_free_again_gets_each_refused_question_once_more() {
+        const WAITS: &str = "waiting-agent confirmation 1/2";
+        let world = World::new("free-asked");
+        world.records("idle_nudge_secs", "300");
+        world.declared(LEAD, "waiting-agent", "");
+        world.declared(KID, "waiting-agent", COLEAD);
+        world.declared(COLEAD, "done", "");
+        // ae owes the worker both: the news about the colead, and the question about its wait.
+        let question = [(place(KID).1, WAITS); 3];
+        for (seat, about, words, others) in [
+            (LEAD, place(LEAD).1, WAITS, &question[..0]),
+            (COLEAD, place(COLEAD).1, "confirmation 1/2", &question[..0]),
+            (KID, "1", "target done", &question[..]),
+        ] {
+            let said = format!("refused: {OCCUPIED}; {words}");
+            world.failed_three_times(seat, ("delivery-abandoned", about, said.as_str()), others);
+            world.had_no_turn(seat);
+        }
+        let alerts = || world.rows("3 undelivered attempts");
+        assert_eq!(alerts(), 3, "SETUP: {}", world.journal());
+        let owed = [
+            (LEAD, "Wait check"),
+            (COLEAD, "Done was declared"),
+            (KID, "colead declared done"),
+            (KID, "Wait check"),
+        ];
+        let reached = || {
+            owed.map(|(seat, words)| {
+                let is_told = !world.pasted(seat, words).is_empty();
+                (seat, words, world.freed(seat).len(), is_told)
+            })
+        };
+        let wanted: [(&str, &str, usize, bool); 4] =
+            owed.map(|(seat, words)| (seat, words, 1, true));
+        let mut watch = Watch::start(&world, "free-asked");
+        for _ in 0..12 {
+            if reached() != wanted {
+                watch.cycles(1);
+                std::thread::sleep(POLL * 8);
+            }
+        }
+        assert_eq!(reached(), wanted, "{}", world.journal());
+        watch.cycles(4);
+        assert_eq!(alerts(), 3, "no new refusal: {}", world.journal());
+    }
+
+    /// A turn of the colead runs, and the box under it is empty. Then the turn ends.
+    ///
+    /// Guard. The base ends an alert only on an idle screen.
+    ///
+    /// Kills: an empty box that ends an alert while a turn runs.
+    #[test]
+    fn an_empty_box_under_a_running_turn_ends_no_alert() {
+        let world = World::new("free-busy");
+        let refused = format!("refused: {OCCUPIED}; idle 10m");
+        world.is_unreachable_since_a_day(COLEAD, "delivery-abandoned", &refused);
+        let turn = "✳ Thinking… (3s · esc to interrupt)";
+        world.client_shows(COLEAD, "fresh", turn, "Thinking");
+        let read = classify(&world.screen(&world.colead), ToolKind::Claude);
+        assert_eq!(read, HarnessState::Busy, "SETUP: a turn runs");
+        let mut watch = Watch::start(&world, "free-busy");
+        watch.cycles(4);
+        let freed = world.freed(COLEAD);
+        assert!(freed.is_empty(), "a turn runs: {freed:?}");
+        assert!(world.needs_the_owner(COLEAD), "{}", world.brief());
+
+        let running = world.rig.receipt(A, COLEAD).with_extension("fresh");
+        fs::remove_file(running).expect("SETUP: the turn ended");
+        world.draws(COLEAD, "Crunched");
+        watch.cycles(3);
+        let freed = world.freed(COLEAD);
+        assert_eq!(freed.len(), 1, "control: {freed:?}\n{}", world.journal());
     }
 
     /// The colead had no turn since its start. First a draft of a person stands in its box, and then a
