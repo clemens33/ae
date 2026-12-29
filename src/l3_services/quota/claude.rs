@@ -180,9 +180,20 @@ enum Field {
 /// Returns [`ParseError`] for invalid UTF-8, malformed JSON, or an incompatible
 /// `cachedUsageUtilization` container.
 pub fn parse(bytes: &[u8], now: i64) -> Result<Parsed, ParseError> {
+    from_settings(&settings(bytes)?, now)
+}
+
+pub(super) fn settings(bytes: &[u8]) -> Result<Value, ParseError> {
     let text = std::str::from_utf8(bytes).map_err(|_| ParseError::Utf8)?;
-    let root = json::parse(text).map_err(|_| ParseError::Json)?;
-    let plan = plan_of(&root);
+    json::parse(text).map_err(|_| ParseError::Json)
+}
+
+pub(super) fn login(root: &Value) -> Option<&str> {
+    root.get("oauthAccount")?.get_str("accountUuid")
+}
+
+pub(super) fn from_settings(root: &Value, now: i64) -> Result<Parsed, ParseError> {
+    let plan = plan_of(root);
     let Some(cache) = root.get("cachedUsageUtilization") else {
         return Ok(Parsed {
             snapshot: None,
@@ -195,11 +206,7 @@ pub fn parse(bytes: &[u8], now: i64) -> Result<Parsed, ParseError> {
 
     let observed_at = epoch(cache.get("fetchedAtMs")).map(|millis| millis.div_euclid(1_000));
     let account_switched = matches!(
-        (
-            root.get("oauthAccount")
-                .and_then(|account| account.get_str("accountUuid")),
-            cache.get_str("accountUuid"),
-        ),
+        (login(root), cache.get_str("accountUuid")),
         (Some(current), Some(cached)) if current != cached
     );
     let utilization = cache.get("utilization").unwrap_or(cache);

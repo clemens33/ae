@@ -75,6 +75,8 @@ pub struct Record {
     pub scope: PathBuf,
     /// The held windows, in record order, at least one.
     pub windows: Vec<Window>,
+    /// Scope-bound comparison digest, absent for anonymous and older records.
+    pub(super) login: Option<String>,
     sessions: Vec<Session>,
 }
 
@@ -172,12 +174,14 @@ pub fn file_name(scope: &std::path::Path) -> String {
 pub(super) fn update(
     scope: PathBuf,
     held: Option<&Record>,
-    payload: Payload,
+    mut payload: Payload,
     now: i64,
+    login: impl FnOnce() -> Option<String>,
 ) -> Option<Record> {
     let held = held.filter(|record| record.scope == scope);
     let mut next = held.cloned().unwrap_or(Record {
         scope,
+        login: None,
         windows: Vec::new(),
         sessions: Vec::new(),
     });
@@ -209,7 +213,16 @@ pub(super) fn update(
     next.windows.retain(|window| {
         window.resets_at > now && window.received_at.saturating_sub(now) < super::FUTURE_SKEW_SECS
     });
-    for window in payload.windows.into_iter().filter(|w| w.resets_at > now) {
+    payload.windows.retain(|w| w.resets_at > now);
+    if !payload.windows.is_empty() {
+        let current = login();
+        if next.login != current && started.is_none() && !next.windows.is_empty() {
+            return (held != Some(&next)).then_some(next); // Remember only the cold clock.
+        }
+        next.windows.retain(|_| next.login == current);
+        next.login = current;
+    }
+    for window in payload.windows {
         let Some(old) = next
             .windows
             .iter_mut()
@@ -236,6 +249,9 @@ pub(super) fn update(
 #[must_use]
 pub fn render(record: &Record) -> Option<String> {
     let mut text = format!("{HEADER}\nscope {}\n", record.scope.to_str()?);
+    if let Some(login) = &record.login {
+        writeln!(text, "login {login}").ok()?;
+    }
     for window in &record.windows {
         let (bucket, used) = (window.bucket, &window.used_percent);
         let (resets, received) = (window.resets_at, window.received_at);
@@ -284,6 +300,13 @@ pub fn parse(bytes: &[u8]) -> Result<Record, ParseError> {
     } else {
         None
     };
+    let login = lines.peek().and_then(|line| line.strip_prefix("login "));
+    if let Some(id) = login {
+        if legacy || id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            return Err(ParseError::Shape);
+        }
+        lines.next();
+    }
     let mut windows: Vec<Window> = Vec::new();
     while let Some(line) = lines.next_if(|line| line.starts_with("window ")) {
         let after = windows.last().map_or(0, |held| held.window_minutes);
@@ -305,6 +328,7 @@ pub fn parse(bytes: &[u8]) -> Result<Record, ParseError> {
     }
     Ok(Record {
         scope: PathBuf::from(scope),
+        login: login.map(str::to_owned),
         windows,
         sessions,
     })
@@ -644,6 +668,7 @@ mod tests {
             read_feed(
                 Some(&self.root.join("sessions")),
                 Some(&self.scope()),
+                None,
                 now,
                 &mut Budget::new(),
             )

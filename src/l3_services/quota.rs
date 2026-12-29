@@ -4544,8 +4544,8 @@ fn claude_source(
     })
 }
 
-/// The Claude scope a statusline feed runs under — the same key a configured
-/// scope of that config home carries — or `None` when the caller's
+/// The settings path under the canonical home. Resolve its final component
+/// only for the record key, never for the login read. Return `None` when
 /// `CLAUDE_CONFIG_DIR` is set but empty or relative, which names no home ae
 /// could join.
 fn claude_feed_scope(config_dir: Option<&std::ffi::OsStr>, home: Option<&Path>) -> Option<PathBuf> {
@@ -4563,7 +4563,7 @@ fn claude_feed_scope(config_dir: Option<&std::ffi::OsStr>, home: Option<&Path>) 
             claude_source(false, None, &Resolved::Path(base))
         }
     };
-    canonical_source(source.ok()??).ok()
+    source.ok()?
 }
 
 /// `ae _quota-feed` past its drain and its gate: record what `payload` states
@@ -4580,7 +4580,10 @@ pub(crate) fn publish_feed(
     let Some(payload) = feed::decode(payload, now) else {
         return;
     };
-    let Some(scope) = claude_feed_scope(config_dir, home) else {
+    let Some(path) = claude_feed_scope(config_dir, home) else {
+        return;
+    };
+    let Ok(scope) = canonical_source(path.clone()) else {
         return;
     };
     let dir = root.join(feed::DIR);
@@ -4596,7 +4599,12 @@ pub(crate) fn publish_feed(
         // A rename replaces a link at the record path without following it.
         _ => None,
     };
-    let Some(record) = feed::update(scope, held.as_ref(), payload, now) else {
+    let login = || {
+        claude_settings(&path, &mut Budget::new())
+            .ok()
+            .and_then(|(_, mark)| mark)
+    };
+    let Some(record) = feed::update(scope, held.as_ref(), payload, now, login) else {
         return;
     };
     let Some(text) = feed::render(&record) else {
@@ -4614,10 +4622,11 @@ fn claude_observed(
     inputs: &Inputs<'_>,
     budget: &mut Budget,
 ) -> (Observed, Option<claude::Plan>) {
-    let (read, plan) = read_claude(scope, inputs.now, budget);
+    let (read, plan, login) = read_claude(scope, inputs.now, budget);
     let fed = read_feed(
         inputs.sessions,
         scope.source_key.as_deref(),
+        login.as_deref(),
         inputs.now,
         budget,
     );
@@ -4644,6 +4653,7 @@ fn claude_observed(
 fn read_feed(
     sessions: Option<&Path>,
     key: Option<&Path>,
+    login: Option<&str>,
     now: i64,
     budget: &mut Budget,
 ) -> Result<Vec<Row>, Status> {
@@ -4680,7 +4690,7 @@ fn read_feed(
     Ok(record
         .windows
         .into_iter()
-        .filter(|window| window.resets_at > now)
+        .filter(|window| window.resets_at > now && record.login.as_deref() == login)
         .map(|window| Row {
             bucket: window.bucket.to_owned(),
             qualifier: None,
@@ -4798,17 +4808,35 @@ fn merge_declaration(scope: &mut Scope, next: ManualResets) {
     }
 }
 
-fn read_claude(scope: &Scope, now: i64, budget: &mut Budget) -> (ReadRows, Option<claude::Plan>) {
-    let Some(path) = scope.source.as_deref() else {
-        return (ReadRows::Missing, None);
-    };
+/// Bind the private feed to one settings snapshot. The payload cannot identify
+/// simultaneous logins or a switch during publication.
+fn claude_settings(path: &Path, budget: &mut Budget) -> Result<(Value, Option<String>), Status> {
     let bytes = match bounded_whole_file(path, CLAUDE_MAX_BYTES, budget) {
         Ok(Bounded::Ready(Some(bytes))) => bytes,
-        Ok(Bounded::Ready(None)) => return (ReadRows::Missing, None),
-        Ok(Bounded::Truncated) => return (ReadRows::Truncated, None),
-        Err(_) => return (ReadRows::Failed, None),
+        Ok(Bounded::Ready(None)) => return Ok((Value::Null, None)),
+        Ok(Bounded::Truncated) => return Err(Status::Truncated),
+        Err(_) => return Err(Status::ReadError),
     };
-    match claude::parse(&bytes, now) {
+    let root = claude::settings(&bytes).map_err(|_| Status::ReadError)?;
+    let login = claude::login(&root).filter(|id| !id.is_empty()).map(|id| {
+        let scope = path.as_os_str().as_encoded_bytes();
+        crate::install::sha256_hex(&[scope, b"\0", id.as_bytes()].concat())
+    });
+    Ok((root, login))
+}
+
+type ClaudeRead = (ReadRows, Option<claude::Plan>, Option<String>);
+
+fn read_claude(scope: &Scope, now: i64, budget: &mut Budget) -> ClaudeRead {
+    let Some(path) = scope.source.as_deref() else {
+        return (ReadRows::Missing, None, None);
+    };
+    let (root, login) = match claude_settings(path, budget) {
+        Ok(pair) => pair,
+        Err(Status::Truncated) => return (ReadRows::Truncated, None, None),
+        Err(_) => return (ReadRows::Failed, None, None),
+    };
+    let (read, plan) = match claude::from_settings(&root, now) {
         Ok(parsed) => match parsed.snapshot {
             Some(snapshot) if !snapshot.rows.is_empty() => (
                 ReadRows::Rows(Observed {
@@ -4820,7 +4848,8 @@ fn read_claude(scope: &Scope, now: i64, budget: &mut Budget) -> (ReadRows, Optio
             _ => (ReadRows::Missing, parsed.plan),
         },
         Err(_) => (ReadRows::Failed, None),
-    }
+    };
+    (read, plan, login)
 }
 
 /// The newest billing record in the Grok debug log, as one window.
@@ -7578,7 +7607,7 @@ mod tests {
                 leg: false,
                 go: false,
             };
-            let (read, plan) = read_claude(&scope, 1_001, &mut Budget::new());
+            let (read, plan, _) = read_claude(&scope, 1_001, &mut Budget::new());
             assert!(plan.is_none(), "this cache reports no plan");
             match read {
                 ReadRows::Rows(observed) => observed
@@ -8158,7 +8187,7 @@ mod tests {
                 std::fs::write(&path, bytes).expect("record");
             }
             let before = budget.bytes_left;
-            let rows = super::read_feed(Some(&sessions), Some(key), 1_000, budget);
+            let rows = super::read_feed(Some(&sessions), Some(key), None, 1_000, budget);
             (rows.map(|rows| rows.len()), before - budget.bytes_left)
         };
         let good =
