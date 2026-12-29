@@ -162,6 +162,8 @@ struct Case {
     chosen: &'static str,
     /// The word that a resumed conversation has after the edit of the core text.
     resumed: &'static str,
+    /// The folder of the account of the seat with [`Form::Kit`].
+    kit_folder: &'static str,
 }
 
 /// What follows the name of a seat in the address of its second MCP server.
@@ -181,6 +183,7 @@ const CLAUDE: Case = Case {
     servers: &["", OTHER],
     chosen: "",
     resumed: CORE[1],
+    kit_folder: "account",
 };
 
 /// What the global file, the rule, the memory and the skill of `account` say.
@@ -591,6 +594,7 @@ fn verdict(
     seat: &Seat,
     question: &str,
     core: &str,
+    skill: &str,
 ) -> Option<Vec<String>> {
     let bodies = stand_in.requests(case, seat.name, question);
     if bodies.is_empty() {
@@ -599,6 +603,10 @@ fn verdict(
     let mut found: Vec<String> = Vec::new();
     for body in &bodies {
         let mut faults = (case.faults)(seat, body, core);
+        // The count of the suffix takes the skill of any account. The whole path takes only one.
+        if seat.form == Form::Kit && !body.render().contains(skill) {
+            faults.push(format!("the skill of its account is not named: {skill}"));
+        }
         // The second question belongs to the conversation that has the first one.
         if !asks(body, QUESTION[0]) {
             faults.push(format!("a new conversation, without {}", QUESTION[0]));
@@ -844,12 +852,20 @@ impl World {
         }
     }
 
+    /// The one path of the skill that the seat with [`Form::Kit`] may name, without links.
+    fn kit_skill(&self) -> String {
+        let account = self.root.join(self.case.kit_folder);
+        let real = fs::canonicalize(&account).unwrap_or_else(|why| panic!("SETUP: {why}"));
+        real.join(SKILL).display().to_string()
+    }
+
     /// Wait for the requests of `seat` that have `question`, print the verdict and give the faults.
     fn judge(&self, seat: &Seat, question: &str, core: &str) -> Vec<String> {
         let name = seat.name;
         let until = Instant::now() + self.limit;
+        let skill = self.kit_skill();
         let found = loop {
-            if let Some(found) = verdict(self.case, &self.stand_in, seat, question, core) {
+            if let Some(found) = verdict(self.case, &self.stand_in, seat, question, core, &skill) {
                 break found;
             }
             if Instant::now() >= until {
@@ -1197,6 +1213,43 @@ fn the_judge_names_the_fault_of_a_slim_request_with_a_server_and_a_skill() {
         (request_of(&told, &DIRECT, &named, &whole), skill.as_str()),
     ] {
         assert_fault(&KIT, &body, word);
+    }
+}
+
+/// The judge of a live run takes the skill of the seat's own account only. Each world is the one of
+/// a live run, and no client starts.
+#[test]
+fn the_judge_of_a_world_refuses_the_skill_of_another_account() {
+    let named = format!("{LISTED}\n{}", PLANTED[0]);
+    for (case, path, other) in [
+        (&CLAUDE, "/kit/v1/messages?beta=true", "home/.claude"),
+        (&codex::CASE, "/kit/v1/responses", "home/.codex"),
+    ] {
+        let kit = &case.seats[2];
+        for foreign in [false, true] {
+            let world = World::new(case, String::new());
+            let mut skill = world.kit_skill();
+            if foreign {
+                let own = format!("/{}/{SKILL}", case.kit_folder);
+                let elsewhere = skill.replace(&own, &format!("/{other}/{SKILL}"));
+                assert_ne!(elsewhere, skill, "setup: another account");
+                skill = elsewhere;
+            }
+            let told = format!("{} {skill}", CORE[0]);
+            let body = if case.client == "codex" {
+                codex::kit_request(kit, &told)
+            } else {
+                request_of(&told, &DIRECT, &named, PROJECT)
+            };
+            let login = format!("Bearer {LOGIN}");
+            post(&world.stand_in, path, &login, &body.render());
+            let found = world.judge(kit, QUESTION[0], CORE[0]);
+            let wrong = found
+                .iter()
+                .filter(|fault| fault.contains("skill of its account"));
+            assert_eq!(found.len(), usize::from(foreign), "{found:?}");
+            assert_eq!(wrong.count(), usize::from(foreign), "{found:?}");
+        }
     }
 }
 

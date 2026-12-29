@@ -184,6 +184,19 @@ sub show {
     die "setup: the client never drew $when" if $?;
     note("drawn $when");
 }
+# The bytes ae hands tmux for a paste: kept, then passed on.
+if ($cmd eq 'load-buffer') {
+    binmode STDIN;
+    my $bytes = do { local $/; <STDIN> };
+    open my $keep, '>:raw', "$ENV{OE_TRACE}.loaded" or die "setup: loaded: $!";
+    print $keep $bytes or die "setup: loaded write: $!";
+    close $keep or die "setup: loaded close: $!";
+    open my $into, '|-', $ENV{OE_TMUX}, @ARGV or die "setup: load: $!";
+    binmode $into;
+    print $into $bytes or die "setup: load write: $!";
+    close $into;
+    exit($? ? 1 : 0);
+}
 open my $trace, '<', $ENV{OE_TRACE} or die "setup: trace read: $!";
 chomp(my @said = <$trace>);
 close $trace;
@@ -326,6 +339,22 @@ fn trace(rig: &Rig) -> Vec<String> {
         .lines()
         .map(str::to_owned)
         .collect()
+}
+
+/// `enters` Enters went out, and the pane was read between each two of them. A read says that ae
+/// looked, never that the look decided: the foreign frames prove that.
+fn looked_before_each_enter(rig: &Rig, enters: usize) {
+    let mut calls = trace(rig);
+    calls.retain(|row| row == "enter" || row == "read");
+    let sent = calls.iter().filter(|row| *row == "enter").count();
+    assert_eq!(
+        sent, enters,
+        "setup: every Enter is in the trace: {calls:?}"
+    );
+    assert!(
+        !calls.windows(2).any(|pair| pair == ["enter", "enter"]),
+        "an Enter follows an Enter without a look: {calls:?}"
+    );
 }
 
 /// Draw `frame` now, as a person at the pane would make the client do.
@@ -856,6 +885,7 @@ fn other_words_after_an_enter_get_no_enter_and_leave_the_send_unconfirmed() {
         let other = typed(scene.clear, words);
         let (code, stdout, stderr) = send(&rig, scene, &[("paste", pasted), (enter, &other)]);
         assert_eq!(reached(&rig), keys, "{tag}: {stderr}");
+        looked_before_each_enter(&rig, keys.matches('E').count());
         assert_eq!(code, Some(0), "{tag}: {stderr}");
         assert_eq!(
             stdout,
@@ -890,6 +920,7 @@ fn a_swallowed_enter_is_pressed_again_while_the_own_paste_stands() {
             &[("paste", scene.pasted), ("enter-2", scene.after)],
         );
         assert_eq!(reached(&rig), "PEE", "{tag}: {}", said.2);
+        looked_before_each_enter(&rig, 2);
         told_sent(&rig, &said);
     }
 }
@@ -922,6 +953,7 @@ fn a_paste_drawn_after_the_first_enter_is_pressed_again() {
         let steps = [("enter-1", filled), ("enter-2", scene.after)];
         let said = send(&rig, &scene, &steps);
         assert_eq!(reached(&rig), "PEE", "{tag}: {}", said.2);
+        looked_before_each_enter(&rig, 2);
         told_sent(&rig, &said);
     }
 }
@@ -1002,6 +1034,7 @@ fn a_swallowed_enter_is_pressed_again_on_a_scrolled_paste_of_a_text_with_accents
     let wire = String::from_utf8_lossy(&rig.wire()).into_owned();
     assert!(wire.contains("re\u{301}view"), "setup: the mark was pasted");
     assert_eq!(reached(&rig), "PEE", "{}", said.2);
+    looked_before_each_enter(&rig, 2);
     told_sent(&rig, &said);
 }
 
@@ -1209,8 +1242,9 @@ fn lands_every_shape_in_a_small_codex() {
     every_shape_lands("oe-cxsmall", &shapes);
 }
 
-/// The lines of a log hold control characters. tmux 3.8 turns them into printed ones on the way to the
-/// client and older ones do not, so here the frame counts and not the bytes that arrived.
+/// The lines of a log hold control characters. A newer tmux prints them in another form on the way to
+/// the client, so the exact bytes are read where ae hands them to tmux. The line of ae and the words
+/// around those characters reach the client as they are.
 #[test]
 fn lands_control_characters() {
     for scene in [
@@ -1222,6 +1256,21 @@ fn lands_control_characters() {
         let said = through(&rig, (ae::cli::SEND, &["tui", scene.body()]), &steps, &[]);
         assert_eq!(reached(&rig), "PE", "{}: {}", scene.name, said.2);
         told_sent(&rig, &said);
+        let handed =
+            fs::read(rig.scratch.join("oe.trace.loaded")).expect("setup: the loaded bytes");
+        assert_eq!(
+            String::from_utf8(handed).as_deref(),
+            Ok(scene.payload),
+            "{}",
+            scene.name
+        );
+        let wire = String::from_utf8_lossy(&rig.wire()).into_owned();
+        for framed in [
+            "\u{1b}[200~⟦ae:msg from tui⟧\rthe log says ",
+            "and then stops\u{1b}[201~",
+        ] {
+            assert!(wire.contains(framed), "{}: {wire:?}", scene.name);
+        }
     }
 }
 

@@ -87,6 +87,7 @@ pub(super) const CASE: Case = Case {
     servers: &["", NAMED, PLUGIN],
     chosen: NAMED,
     resumed: CORE[0],
+    kit_folder: "kit",
 };
 
 /// What follows the name of a seat in the address of the MCP server that its plugin brings.
@@ -390,6 +391,13 @@ fn plain_of(told: &str, files: &str) -> Value {
     listing_of(&request_of(&["exec"], told, files), &PLAIN)
 }
 
+/// The last request of a seat that got the server it names, with `told` by ae.
+pub(super) fn kit_request(seat: &Seat, told: &str) -> Value {
+    let files = format!("{} {PROJECT}", mark(seat, "file"));
+    let asked = request_of(&["exec"], told, &files);
+    listing_of(&asked, &[&PLAIN[..], &[SERVED]].concat())
+}
+
 /// The request for a title of the same conversation.
 #[track_caller]
 fn title_of(body: &Value) -> Value {
@@ -456,7 +464,7 @@ fn a_fault_of_the_first_codex_request_counts_beside_a_clean_list() {
         (&skilled, &skilled, Some(skill.as_str())),
     ] {
         let stand_in = StandIn::start();
-        let judged = || verdict(&CASE, &stand_in, thin, QUESTION[0], core);
+        let judged = || verdict(&CASE, &stand_in, thin, QUESTION[0], core, "");
         for body in [&title_of(&subagents), first, &listing_of(next, &PLAIN)] {
             assert_eq!(judged(), None, "{word:?}: a request is still to come");
             post(&stand_in, "/thin/v1/responses", &login, &body.render());

@@ -1320,8 +1320,13 @@ mod quota {
     #[test]
     fn both_end_with_one_row_when_the_time_of_the_reset_is_over() {
         let (world, mut watch) = owes_both_for_a_while("owed-over", 60, WAIT);
-        watch.cycles(2);
+        // The time is over and no cycle has run since, so these counts hold only earlier tries.
+        for action in BOTH {
+            let ends = world.ends(action);
+            assert_eq!(ends, 0, "SETUP: {action} is open: {}", world.journal());
+        }
         let before = BOTH.map(|action| world.tries(action));
+        watch.cycles(2);
         world.frees_the_script();
         watch.cycles(4);
         for (action, tries) in BOTH.into_iter().zip(before) {
