@@ -3414,6 +3414,8 @@ fn stop_all_journals_a_refused_member_only_after_consent() {
             let waiting = (ask == FleetAsk::Client)
                 .then(|| scope.spawn(|| rig.run_inside(&["_stop", "all", "--pane", &rig.pane])));
             rig.shown(&keys, question);
+            assert!(std::fs::write(refused.join("unrelated"), "").is_ok());
+            assert_eq!(journaled(), "", "no row while the question is open");
             let mut reply = vec!["send-keys", "-t", &keys, answer];
             if ask != FleetAsk::Client {
                 reply.push("Enter");
