@@ -19,7 +19,7 @@ fn witness(dir: &Path) -> Option<String> {
     use crate::store::{Identity, node_meta, open};
     use std::os::unix::fs::MetadataExt as _;
     // Creating a sibling during the question changes the directory ctime.
-    let node = node_meta(dir).ok().filter(|n| n.is_dir())?;
+    let node = node_meta(dir).ok().filter(std::fs::Metadata::is_dir)?;
     let identity = (node.dev(), node.ino());
     let file = node_meta(&open(dir).meta_path()).ok()?;
     let record = Identity::from_meta(&file)?;
