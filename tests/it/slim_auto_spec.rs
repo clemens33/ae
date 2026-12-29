@@ -107,3 +107,31 @@ fn a_limited_slim_worker_passes_over_a_profile_without_a_slim_form_and_says_once
         cool_down(&rig);
     }
 }
+
+/// S17, X11: Codex has a slim form, so the worker can go there. Kills: a profile that ae passes
+/// over, a move that loses the form, and words of the old client.
+#[test]
+fn a_limited_slim_worker_takes_a_codex_profile_in_its_form() {
+    let (rig, _pane) = limited_worker("hrthincx", "fake-opencode, fake-codex");
+    // The other accounts of the same client would take it without a row.
+    for twin in ["fake-claude", "fake-claude-a"] {
+        phase1_remove_unused_profile(&rig, twin);
+    }
+    let before = rig.launched().len();
+    let mut daemon = watch_stepped(&rig);
+    until_stepped(&rig, &mut daemon, || {
+        has(&rig, &[ATTEMPT_ACTION, REFUSED_ACTION]) || !chat_lines(&rig).is_empty()
+    });
+    let tried = booked(&rig, ATTEMPT_ACTION).len();
+    assert_eq!(tried, 1, "ae finds a profile: {}", rig.events());
+    // This Codex draws no box, so ae cannot prove the first turn. The start itself is enough here.
+    let log = || rig.launched().split_off(before);
+    let over = [REFUSED_ACTION, FAILED_ACTION, HELD_ACTION];
+    until(&rig, || log().contains("\ncwd=") || has(&rig, &over));
+    let (start, journal) = (log(), rig.events());
+    assert_eq!(rig.meta_row("profile.spawned.0"), "fake-codex", "{journal}");
+    assert_eq!(rig.meta_row("slim.spawned.0"), "on", "{journal}");
+    let words = "skills.include_instructions=false";
+    assert_eq!(start.matches(words).count(), 1, "{start} {journal}");
+    assert!(!start.contains("--no-chrome"), "{start}");
+}

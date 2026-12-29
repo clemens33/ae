@@ -312,15 +312,29 @@ fn a_slim_request_that_cannot_be_kept_creates_nothing_and_says_why() {
     assert_slim(&bench, &start, ".claude-work", "on", CORE);
 }
 
-/// S15: a test of its own, because the next slice gives Codex a slim form.
+/// A bench with the profile `grokx`, whose client has no slim form. Nothing here ever starts it.
+fn with_grok(session: &'static str) -> Bench {
+    let bench = thin(session);
+    let client = bench.rig.bin.join("a/grok");
+    let copied = fs::copy(bench.rig.bin.join("a/claude"), &client);
+    assert!(copied.is_ok(), "SETUP: a client: {copied:?}");
+    let profiles = "otherx = \"claude --model other\"\n";
+    let own = format!("{profiles}grokx = \"{}\"\n", client.display());
+    bench.edit_config(profiles, &own);
+    bench
+}
+
+/// S15, X11.
 #[test]
-fn a_slim_request_for_a_codex_profile_creates_nothing() {
+fn a_slim_request_for_a_client_without_a_slim_form_creates_nothing() {
     if skip() {
         return;
     }
-    let bench = thin("thincodex");
-    let words = [WORKER, "--using", "solx", "--slim", "--", BRIEF];
-    refused(&bench, &words, "slim");
+    let bench = with_grok("thingrok");
+    let words = [WORKER, "--using", "grokx", "--slim", "--", BRIEF];
+    for what in ["slim", "Claude", "Codex"] {
+        refused(&bench, &words, what);
+    }
 }
 
 /// S9: ae reads the core text before it makes a branch and a folder. With a sound text the same
@@ -503,17 +517,19 @@ fn no_slim_starts_the_seat_in_its_normal_form() {
     }
 }
 
-/// S12, S15: a test of its own, because the next slice gives Codex a slim form.
+/// S12, S15, X11.
 #[test]
-fn a_move_to_codex_refuses_before_the_stop_and_names_the_way_out() {
+fn a_move_to_a_client_without_a_slim_form_refuses_before_the_stop_and_names_the_way_out() {
     if skip() {
         return;
     }
-    let bench = thin("thinaway");
+    let bench = with_grok("thinaway");
     slim(&bench, WORKER, PAIR, "--slim").accepted("a slim worker");
     let first = bench.start("claude", "b", 1);
     assert_slim(&bench, &first, ".claude-work", "on", CORE);
-    keeps_running(&bench, "solx", "--no-slim");
+    for what in ["--no-slim", "Claude", "Codex"] {
+        keeps_running(&bench, "grokx", what);
+    }
 }
 
 /// S13, and S2 for the words behind two dashes: they stay part of the task.
@@ -572,3 +588,6 @@ fn a_renamed_session_keeps_its_slim_worker() {
         "the helpers of the new session: {told}"
     );
 }
+
+#[path = "slim_codex_spawn_spec.rs"]
+mod slim_codex_spawn_spec;

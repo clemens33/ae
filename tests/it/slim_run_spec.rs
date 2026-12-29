@@ -68,6 +68,8 @@ struct Started {
     argv: Vec<String>,
     /// The client's `CLAUDE_CONFIG_DIR`.
     account: String,
+    /// The client's `CODEX_HOME`.
+    codex_home: String,
 }
 
 impl Started {
@@ -143,6 +145,11 @@ fn ran_before(rig: &Rig) {
 
 /// Start the worker the way its pane does.
 fn start(rig: &Rig) -> Started {
+    start_seat(rig, SEAT)
+}
+
+/// Start the seat on `slot` the way its pane does.
+fn start_seat(rig: &Rig, slot: &str) -> Started {
     let _ = fs::remove_file(&rig.out);
     let mut command = ae();
     command
@@ -156,14 +163,15 @@ fn start(rig: &Rig) -> Started {
         .current_dir(&rig.project)
         .arg(ae::cli::RUN)
         .arg(&rig.dir)
-        .arg(SEAT);
+        .arg(slot);
     let out = command.output().expect("the ae binary runs");
     let dumped = fs::read_to_string(&rig.out).unwrap_or_default();
     let words: Vec<String> = dumped.split(RS).map(ToOwned::to_owned).collect();
     let end = words.iter().position(|word| word == "ENV");
-    let account = words
-        .iter()
-        .find_map(|word| word.strip_prefix("CLAUDE_CONFIG_DIR="));
+    let variable = |name: &str| {
+        let value = words.iter().find_map(|word| word.strip_prefix(name));
+        value.unwrap_or_default().to_owned()
+    };
     Started {
         code: out.status.code(),
         said: format!(
@@ -173,7 +181,8 @@ fn start(rig: &Rig) -> Started {
         ),
         ran: end.is_some(),
         argv: words[..end.unwrap_or_default()].to_vec(),
-        account: account.unwrap_or_default().to_owned(),
+        account: variable("CLAUDE_CONFIG_DIR="),
+        codex_home: variable("CODEX_HOME="),
     }
 }
 
@@ -583,25 +592,19 @@ fn a_profile_that_sets_one_of_the_slim_words_itself_refuses() {
     }
 }
 
-/// S15: a test of its own, because the next slice gives Codex a slim form.
-#[test]
-fn a_codex_seat_with_the_row_refuses_to_start() {
-    refuses_for("codex");
-}
-
-/// S15: a client without a slim form never starts as a normal seat behind a slim row.
+/// S15, X11: a client without a slim form never starts as a normal seat behind a slim row. ae names
+/// the clients that have one.
 #[test]
 fn a_client_without_a_slim_form_refuses_to_start() {
     for tool in ["gemini", "grok", "opencode", "agy", "muse"] {
-        refuses_for(tool);
+        let rig = worker(&format!("thin-{tool}"));
+        configure(&rig, &format!("{} --flag", rig.tool(tool)), "");
+        seat(&rig, tool, &row("on"));
+        let started = start(&rig);
+        for what in ["slim", "Claude", "Codex"] {
+            started.assert_refused(what, tool);
+        }
     }
-}
-
-fn refuses_for(tool: &str) {
-    let rig = worker(&format!("thin-{tool}"));
-    configure(&rig, &format!("{} --flag", rig.tool(tool)), "");
-    seat(&rig, tool, &row("on"));
-    start(&rig).assert_refused("slim", tool);
 }
 
 /// GUARD, S10: a seat of an older ae has no row. Neither the switch nor the file nor a flag of its
@@ -631,3 +634,6 @@ fn a_seat_without_the_row_starts_word_for_word_as_before() {
         }
     }
 }
+
+#[path = "slim_codex_run_spec.rs"]
+mod slim_codex_run_spec;

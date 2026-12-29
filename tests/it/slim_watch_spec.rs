@@ -23,6 +23,7 @@ use ae::harness_state::{HarnessState, classify};
 use ae::tool::ToolKind;
 
 use super::cli::OwnedChild;
+use super::codexfake::{self, AT_80, Plan};
 use super::renametell_routing_spec::{A, CEILING, Rig};
 use super::support::edit_once;
 use super::watchdog_step::Stepper;
@@ -78,6 +79,7 @@ fn talk(requests: &[Size]) -> String {
 /// A worker of the session.
 struct Worker {
     name: &'static str,
+    client: &'static str,
     /// The value of its slim row.
     form: Option<&'static str>,
     /// Its transcript, if the client wrote one.
@@ -85,18 +87,27 @@ struct Worker {
 }
 
 const fn worker(name: &'static str, form: Option<&'static str>, talk: Option<String>) -> Worker {
-    Worker { name, form, talk }
+    Worker {
+        name,
+        client: "claude",
+        form,
+        talk,
+    }
 }
 
-/// Conversation `number` of the worker on slot `spawned.<at>`.
-fn conversation(at: usize, number: usize) -> String {
-    format!("0199c0de-7777-4890-abcd-0000000000{number}{at}")
+/// Conversation `number` of the worker on slot `spawned.<at>`. An id of Codex holds the time when
+/// the conversation began, here in the evening of 7 October 2025.
+fn conversation(client: &str, at: usize, number: usize) -> String {
+    let version = if client == "codex" { 7 } else { 4 };
+    format!("0199c0de-7777-{version}890-abcd-0000000000{number}{at}")
 }
 
 struct World {
     rig: Rig,
-    /// Where the client keeps the transcripts of this work folder.
+    /// Where Claude keeps the transcripts of this work folder.
     store: PathBuf,
+    /// Where Codex keeps the rollouts of the day of [`conversation`].
+    day: PathBuf,
 }
 
 impl World {
@@ -113,18 +124,26 @@ impl World {
         let account = here.join("account");
         let key = ae::carry::project_key(&here);
         let store = account.join("projects").join(key);
-        fs::create_dir_all(&store).expect("SETUP: the account");
+        let day = account.join("sessions/2025/10/07");
+        for folder in [&store, &day] {
+            fs::create_dir_all(folder).expect("SETUP: the account");
+        }
         fs::write(rig.root.join("slim-rules.md"), "Hard limits.\n").expect("SETUP: the core text");
-        let world = Self { rig, store };
+        let config = fs::read_to_string(&rig.config).expect("SETUP: the config");
+        let both = edit_once(&config, "fake = claude\n", "fake = claude\nsol = codex\n");
+        fs::write(&rig.config, both).expect("SETUP: a profile for each client");
+        let world = Self { rig, store, day };
 
         let mut rows = format!("work_dir={}\n", here.display());
         for (at, worker) in workers.iter().enumerate() {
-            let (name, id) = (worker.name, conversation(at, 0));
-            let pane = world.pane(at, name);
+            let (name, client) = (worker.name, worker.client);
+            let profile = if client == "codex" { "sol" } else { "fake" };
+            let id = conversation(client, at, 0);
+            let pane = world.pane(at, worker);
             writeln!(
                 rows,
-                "seat.spawned.{at}={name}\nprofile.spawned.{at}=fake\n\
-                 agent_bin.spawned.{at}=claude\nharness_session.spawned.{at}={id}\n\
+                "seat.spawned.{at}={name}\nprofile.spawned.{at}={profile}\n\
+                 agent_bin.spawned.{at}={client}\nharness_session.spawned.{at}={id}\n\
                  launch_id.spawned.{at}=tok-{name}\nconfig_home.spawned.{at}={}\n\
                  pane.spawned.{at}={pane}",
                 account.display()
@@ -134,7 +153,7 @@ impl World {
                 writeln!(rows, "slim.spawned.{at}={form}").expect("SETUP: the slim row");
             }
             if let Some(talk) = &worker.talk {
-                world.writes(&id, talk);
+                world.writes(client, &id, talk);
             }
         }
         let meta = world.meta();
@@ -148,11 +167,31 @@ impl World {
         world
     }
 
+    /// Install the suite's Codex for the worker `name`. Each one has a folder of its own, because it
+    /// writes its state there.
+    fn codex(&self, name: &str) -> PathBuf {
+        let folder = self.rig.scratch.join(format!("codex-{name}"));
+        fs::create_dir(&folder).expect("SETUP: a folder for one Codex");
+        let plan = Plan {
+            frames: AT_80,
+            starting: Duration::ZERO,
+            ..Plan::KNOWN
+        };
+        codexfake::install(&folder.join("codex"), &folder, plan);
+        folder
+    }
+
     /// The pane of the worker on slot `spawned.<at>`, in a window of its own.
-    fn pane(&self, at: usize, name: &str) -> String {
-        let agent = self.rig.scratch.join("claude");
-        let receipt = self.rig.receipt(A, name);
-        let run = format!("exec perl {} {}", agent.display(), receipt.display());
+    fn pane(&self, at: usize, worker: &Worker) -> String {
+        let name = worker.name;
+        let codex = (worker.client == "codex").then(|| self.codex(name));
+        let run = if let Some(folder) = &codex {
+            format!("exec perl {}", folder.join("codex").display())
+        } else {
+            let agent = self.rig.scratch.join("claude");
+            let receipt = self.rig.receipt(A, name);
+            format!("exec perl {} {}", agent.display(), receipt.display())
+        };
         let made = ["new-window", "-d", "-t", SESSION, "-n", name, "-P"];
         let made = [&made[..], &["-F", "#{pane_id}", &run]].concat();
         let pane = self.rig.tmux(&made).trim().to_owned();
@@ -160,6 +199,12 @@ impl World {
         for (option, value) in [("@ae_slot", slot.as_str()), ("@ae_agent", name)] {
             let words = ["set-option", "-p", "-t", &pane, option, value];
             self.rig.tmux(&words);
+        }
+        if let Some(folder) = codex {
+            let state = folder.join("codex.state");
+            self.until("SETUP: an idle Codex", || {
+                fs::read_to_string(&state).is_ok_and(|state| state == "ready")
+            });
         }
         pane
     }
@@ -173,8 +218,14 @@ impl World {
     }
 
     /// The client writes the transcript of conversation `id`.
-    fn writes(&self, id: &str, talk: &str) {
-        fs::write(self.store.join(format!("{id}.jsonl")), talk).expect("SETUP: a transcript");
+    fn writes(&self, client: &str, id: &str, talk: &str) {
+        let file = if client == "codex" {
+            self.day
+                .join(format!("rollout-2025-10-07T22-50-29-{id}.jsonl"))
+        } else {
+            self.store.join(format!("{id}.jsonl"))
+        };
+        fs::write(file, talk).expect("SETUP: a transcript");
     }
 
     #[track_caller]
@@ -300,8 +351,8 @@ fn a_slim_start_above_30000_tokens_is_told_to_the_lead_once() {
     drop(watch);
 
     // The same seat opens another conversation, which is too big as well.
-    let [old, new] = [0, 1].map(|number| conversation(0, number));
-    world.writes(&new, &talk(&[BIGGER]));
+    let [old, new] = [0, 1].map(|number| conversation("claude", 0, number));
+    world.writes("claude", &new, &talk(&[BIGGER]));
     let row = |id: &str| format!("harness_session.spawned.0={id}\n");
     world.write_meta(&edit_once(&world.meta(), &row(&old), &row(&new)));
     let mut watch = world.watchdog("thin-size-c");
@@ -310,3 +361,6 @@ fn a_slim_start_above_30000_tokens_is_told_to_the_lead_once() {
     watch.stepper.steps(3);
     assert_all(&[BIG, BIGGER]);
 }
+
+#[path = "slim_codex_watch_spec.rs"]
+mod slim_codex_watch_spec;
