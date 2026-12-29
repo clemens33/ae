@@ -3276,11 +3276,12 @@ The watchdog also observes the same local quota caches as `ae quota` on its pers
 `[workspace] quota_every_secs` cadence — unless the session is quota-unaware
 (`[workspace] quota = off`, pinned at launch), in which case it books no quota
 advisory and renders no quota throttle line. It sends state changes only to its
-own leadership seats,
-retries a refused paste once on the next quota sweep, and records cancelled retries as
-`quota-advisory-dropped`. Entering `low` or worse also sends every seat on that client scope one
-advisory `quota-checkpoint` ask — no request, no reply expected — whose cancelled retries are
-recorded as `quota-checkpoint-dropped`. A window scoped to one model family asks only seats not proven
+own leadership seats. Entering `low` or worse also sends every seat on that client scope one
+advisory `quota-checkpoint` ask that needs no reply. After a refusal the watchdog tries each
+pending notice at most once per cycle until it lands, its seat leaves or its window ends.
+A reset more than 60 seconds later than the one in the notice starts a new window.
+The watchdog records dropped notices as `quota-advisory-dropped` or `quota-checkpoint-dropped`.
+A window scoped to one model family asks only seats not proven
 to run another; an ask withdrawn because its seat switched family is recorded, addressed to
 nobody, as `quota-checkpoint-cancelled`. A throttle event includes the worst current quota row only when the last
 scheduled observation exactly matches that seat's recorded client source and, for Codex, rollout.

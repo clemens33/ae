@@ -868,6 +868,37 @@ impl QuotaCarry {
         );
     }
 
+    /// Compare each booking with the held reset. Small clock corrections can
+    /// accumulate, so comparing only consecutive observations misses a refill.
+    fn cancel_previous_window(
+        &mut self,
+        key: &QuotaKey,
+        reset: i64,
+        meta_dir: &Path,
+        now: i64,
+        actions: &mut Vec<QuotaAction>,
+    ) {
+        let replaced = |advisory: &crate::quota::Advisory| {
+            advisory
+                .resets_at()
+                .is_some_and(|booked| reset.saturating_sub(booked) > 60)
+        };
+        self.cancel_where(
+            |pending| pending.key == *key && replaced(&pending.advisory),
+            "quota window reset",
+            meta_dir,
+            now,
+            actions,
+        );
+        self.cancel_asks_where(
+            |ask| ask.key == *key && replaced(&ask.advisory),
+            "quota window reset",
+            meta_dir,
+            now,
+            actions,
+        );
+    }
+
     /// One quota pass. `receipts` are the journal's [`delivered_receipts`],
     /// consulted ONLY at a window's first sight inside the band.
     ///
@@ -947,6 +978,15 @@ impl QuotaCarry {
                 continue;
             }
             let after = self.tracked[index].classified.level();
+            if let Some(reset) = self.tracked[index].classified.resets_at() {
+                self.cancel_previous_window(
+                    &sample.key,
+                    reset,
+                    meta_dir,
+                    observation.now,
+                    &mut actions,
+                );
+            }
             if before == after {
                 continue;
             }

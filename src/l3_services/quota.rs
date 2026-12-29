@@ -802,6 +802,11 @@ impl Classified {
     pub(crate) const fn observed_at(&self) -> i64 {
         self.reading.observed_at()
     }
+
+    /// The reset reported by the observation behind the level.
+    pub(crate) const fn resets_at(&self) -> Option<i64> {
+        self.reading.row.resets_at
+    }
 }
 
 /// Parsing failed before a trustworthy snapshot could be produced.
@@ -1367,9 +1372,8 @@ pub(crate) mod action {
     pub(crate) const ADVISORY_DROPPED: &str = "quota-advisory-dropped";
     /// A checkpoint ask delivery. Its `ref` is the ask's receipt.
     pub(crate) const CHECKPOINT: &str = "quota-checkpoint";
-    /// A booked checkpoint ask given up before it was delivered: its delivery
-    /// failed twice or was uncertain, or it was cancelled because its seat
-    /// left, its facts aged out or its window went silent.
+    /// The watchdog dropped a checkpoint ask because delivery was uncertain,
+    /// its seat left or its window expired, reset or went silent.
     pub(crate) const CHECKPOINT_DROPPED: &str = "quota-checkpoint-dropped";
     /// A booked checkpoint ask withdrawn because its seat now runs another
     /// model family. Written with NO target, so no fold reads it as news to

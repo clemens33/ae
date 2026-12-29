@@ -286,9 +286,14 @@ scope ENTERS `low` or worse — including the first sight of a scope a starting 
 there — every roster seat on that scope is asked once to write a durable checkpoint, because a seat
 whose subscription runs dry can no longer be asked anything. It is advisory: it opens no request,
 wants no reply and changes no state, and it rides the same guarded delivery, the same watchdog
-marker and the same retry rule as the advisory, under the action `quota-checkpoint`. Moving
-around inside the band asks nothing further; only a band that clears and is entered again asks
-again, and `classify`'s own hysteresis decides "cleared".
+marker and the same retry rule as the advisory, under the action `quota-checkpoint`. Within one
+window, moving around inside the band asks nothing further. A band that clears and is entered
+again asks again, and `classify`'s own hysteresis decides "cleared".
+
+The watchdog drops either pending notice when the window expires or when the accepted reading
+moves its reset more than 60 seconds past the reset in that notice. If the new window is already
+low, the watchdog replaces the pending checkpoint ask with one for the new window in the same pass.
+It sends a new advisory only if the level changes.
 
 Both notices name the window's reset, counted at delivery, and beside it the same scope's weekly
 reading when the daemon holds one: `resets in 25m; weekly 32%`. A short window near its refill thus
