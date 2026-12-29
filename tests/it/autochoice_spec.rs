@@ -106,13 +106,46 @@ fn code(out: &std::process::Output, expected: i32) {
 }
 
 fn trigger(rig: &Rig) {
-    let out = core(rig)
+    trigger_on(rig, &mut core(rig));
+}
+
+fn trigger_on(rig: &Rig, runner: &mut super::cli::Runner) {
+    let out = runner
         .args([&format!("@{}", rig.session), "send", "scout", "auto reseat"])
         .env("AE_SENDER_OVERRIDE", "watchdog")
         .env("_AE_EVENT_ACTION", ATTEMPT_ACTION)
         .output()
         .expect("real automatic trigger");
     code(&out, 0);
+}
+
+/// Trigger with a logging `tmux` on `PATH`: is stdin a directory, did the leg call.
+fn watched_trigger(rig: &Rig) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+    let seam = rig.scratch.join("stdin-seam");
+    let log = rig.scratch.join("stdin.log");
+    let path = super::cli::shadowed_path();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("tmux"))
+        .find(|file| file.is_file())
+        .expect("real tmux");
+    let body = format!(
+        "#!/usr/bin/perl\n\
+         my $by = `ps -ww -o args= -p @{{[getppid]}}` =~ / _auto-reseat / ? 'leg' : 'other';\n\
+         open(my $log, '>>', '{}') or die; print {{$log}} (-d STDIN ? 'dir' : 'ok'), \" $by\\n\";\n\
+         exec {{'{}'}} 'tmux', @ARGV; die 'tmux exec';\n",
+        log.display(),
+        real.display()
+    );
+    let wrapper = seam.join("tmux");
+    std::fs::create_dir_all(&seam).expect("seam");
+    std::fs::write(&wrapper, body).expect("wrapper");
+    let mode = std::fs::Permissions::from_mode(0o700);
+    std::fs::set_permissions(&wrapper, mode).expect("executable");
+    crate::warm::script(&wrapper);
+    let path = format!("{}:{path}", seam.display());
+    trigger_on(rig, core(rig).env("PATH", path));
+    log
 }
 
 fn leg(rig: &Rig, key: Timestamp) {
@@ -291,8 +324,11 @@ fn no_observation_and_stale_observation_keep_existing_automatic_move() {
             observation(&rig, "Sonnet 5.5", false);
             row(&rig, "observed_model_pin.spawned.0", "haiku");
         }
-        trigger(&rig);
+        let log = watched_trigger(&rig);
         until(&rig, || !booked(&rig, DONE_ACTION).is_empty());
+        let seen = std::fs::read_to_string(log).expect("watched tmux calls");
+        assert!(seen.contains(" leg\n"), "no tmux child of the leg: {seen}");
+        assert!(!seen.contains("dir "), "a directory as stdin: {seen}");
         assert_eq!(rig.meta_row("profile.spawned.0"), "fake-target");
         assert_eq!(rig.meta_row("harness_session.spawned.0"), ID);
         assert!(rig.tool_pid(&pane, "claude").is_some());
