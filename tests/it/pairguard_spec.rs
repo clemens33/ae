@@ -703,12 +703,22 @@ fn unpaired_refusal_retains_exact_base_journal_and_notice_bytes() {
     );
     // Base-captured wire bytes: normalize only nondeterministic time and session
     // identity. Keep field order, schema, routing, punctuation and notice bytes.
+    // The chat row names the ending that it tells, so that the owner hears of it
+    // once: seat and episode stay literal, only its time and text hash vary.
     let mut wire = String::new();
     for line in rig.events().lines() {
         let event = Event::parse_line(line).expect("base journal event");
         if event.action == REFUSED_ACTION || event.action == "chat" {
+            let mut line = line.replace(&format!("\"ts\":\"{}\"", event.ts), "\"ts\":\"$TIME\"");
+            let about = event.reference.as_deref().unwrap_or_default();
+            if let Some((_, end)) = about.split_once(&format!(":{key}:")) {
+                let (time, hash) = end.rsplit_once(':').expect("a time and a hash");
+                assert!(Timestamp::parse(time).is_some(), "the time: {line}");
+                let is_number = hash.bytes().all(|byte| byte.is_ascii_digit());
+                assert!(is_number && !hash.is_empty(), "the hash: {line}");
+                line = line.replace(end, "$TIME:$HASH");
+            }
             let line = line
-                .replace(&format!("\"ts\":\"{}\"", event.ts), "\"ts\":\"$TIME\"")
                 .replace(&key.to_string(), "$KEY")
                 .replace(&rig.session, "$SESSION");
             writeln!(wire, "{line}").expect("string");
