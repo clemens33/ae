@@ -25,6 +25,8 @@ use std::fs;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
+mod pointer;
+
 /// A launch id as real launches record it: it gives a turn's file name its real length.
 const LAUNCH: &str = "0199c0de-bbbb-4890-abcd-ef0123456789";
 /// The two panes of a lead pair in a window of 80 by 24 that nobody looks at.
@@ -209,10 +211,12 @@ impl Boxed {
     /// Put `text` into the box, as if somebody had edited what stood there. It
     /// shows `mark`, which the box did not show before.
     fn redraw(&self, text: &str, mark: &str) {
-        let next = self.file("control.next");
+        let [next, replace] = ["control.next", "control.replace"].map(|name| self.file(name));
         fs::write(&next, text).expect("SETUP: the edited text");
-        fs::rename(next, self.file("control.replace")).expect("SETUP: publish the text whole");
-        self.drawn("the edited text", |screen| screen.contains(mark));
+        fs::rename(next, &replace).expect("SETUP: publish the text whole");
+        self.drawn("the edited text", |screen| {
+            !replace.exists() && screen.contains(mark)
+        });
     }
 
     fn rows(&self, action: &str) -> Vec<Value> {
@@ -338,9 +342,9 @@ fn attempted(turn: Turn, tag: &str, columns: usize, lost: bool) -> Attempt {
 
 /// A recorded box: columns, height and hidden rows, the pasted text, and the rows
 /// as they stand in the box.
-pub(super) type Shot = ([usize; 3], String, Vec<String>);
+type Shot = ([usize; 3], String, Vec<String>);
 
-pub(super) fn recorded() -> Vec<Shot> {
+fn recorded() -> Vec<Shot> {
     let mut shots: Vec<Shot> = Vec::new();
     for line in include_str!("../fixtures/freebox/claude-2.1.358-boxes.txt").lines() {
         if let Some(head) = line.strip_prefix("@ ") {

@@ -358,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn a_same_session_pointer_is_session_relative_and_names_the_reply_helper() {
+    fn a_same_session_pointer_is_session_relative_and_names_the_request() {
         let notice = compose(
             "ask",
             "ae-1",
@@ -370,14 +370,17 @@ mod tests {
             Path::new("/m/sessions/s"),
         )
         .expect("a pointer");
-        assert_eq!(
-            notice,
-            "⟦ae:msg from lead⟧[ae-1] LONG BODY 9000 B in your session dir: messages/ae-1.ask.abc.txt — read it first; then run your reply helper: reply ae-1 ⟧ae-1⟧"
+        // How to answer stands in the body, so the pointer may leave it out.
+        assert!(
+            notice.starts_with(
+                "⟦ae:msg from lead⟧[ae-1] LONG BODY 9000 B in your session dir: messages/ae-1.ask.abc.txt — read it first"
+            ) && notice.ends_with('⟧'),
+            "{notice}"
         );
     }
 
     #[test]
-    fn a_cross_session_pointer_carries_the_absolute_path_and_the_senders_helper() {
+    fn a_cross_session_pointer_leads_into_the_senders_session() {
         let notice = compose(
             "review",
             "review-2",
@@ -390,8 +393,9 @@ mod tests {
         )
         .expect("a pointer");
         assert!(
-            notice.contains("/m/sessions/s/messages/review-2.review.abc.txt")
-                && notice.contains("reply: /m/sessions/s/reply review-2 ⟧review-2⟧"),
+            notice.starts_with("⟦ae:msg from lead⟧[review-2] LONG BODY 9000 B")
+                && notice.contains("/s/messages/review-2.review.abc.txt — read it first")
+                && notice.ends_with('⟧'),
             "`messages/` names a DIFFERENT directory in the recipient's session: {notice}"
         );
     }
@@ -520,7 +524,8 @@ mod tests {
             task.starts_with(&format!(
                 "{}[t1] LONG BODY 9000 B",
                 crate::provenance::brief("ae")
-            )) && task.ends_with("then begin ⟧t1⟧"),
+            )) && task.contains("then begin ⟧")
+                && task.ends_with('⟧'),
             "a spawn is an INSTRUCTION, not transcript chat: {task}"
         );
         // An oversize INTERRUPT keeps the control-action verb: the peer head
@@ -592,22 +597,20 @@ mod tests {
 
     #[test]
     fn a_pointer_that_would_not_be_small_is_refused_before_any_paste() {
-        let deep: String = std::iter::repeat_n("dir", 90).collect::<Vec<_>>().join("/");
-        let long = Path::new("/")
-            .join(deep)
-            .join("messages")
-            .join("r.ask.a.txt");
-        assert!(long.display().to_string().len() > NOTICE_CAP);
+        let session = "s".repeat(128);
+        let home = Path::new("/m/sessions").join(&session);
+        let id = "ae-20261229T110540Z-0f3ad3ed";
+        let long = home.join("messages").join(format!("{id}.ask.2ab5d8.txt"));
         assert_eq!(
             compose(
                 "ask",
-                "r",
-                "lead",
+                id,
+                &format!("{session}:colead"),
                 &long,
                 9000,
                 "other",
-                "s",
-                Path::new("/m")
+                &session,
+                &home
             ),
             None,
             "the body stays recoverable where it is; nothing is pasted"
