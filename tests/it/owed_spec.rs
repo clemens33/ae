@@ -37,6 +37,10 @@
 //! the next reminder is sent. That holds for each count: of the reminders, of the questions to a seat
 //! that waits or is done, and of the news about the target of a wait.
 //!
+//! Both looks at a free box must see the same start of the tool. ae knows a start when `ps` names the tool.
+//! Two unknown starts are the same, so an unknown start alone keeps no alert standing, as in v2026.12.142.
+//! Two different known starts are not the same, and neither are a known and an unknown one, in either order.
+//!
 //! The slice alertreset gives the last three counts that rule for each end of the alert: a message that
 //! lands, a record of the seat itself and a new start of its tool end them too. An end counts for its own
 //! seat alone. Without a standing alert no such row changes a count.
@@ -116,7 +120,8 @@ const POLL: Duration = Duration::from_millis(25);
 /// A fake Claude Code with an idle frame. It logs each paste to `.pastes` when the paste ends, and each
 /// submitted text to its receipt. While `.swallow` stands it ignores Enter. While `.screen` stands it
 /// shows that text in the place of its box. While `.fresh` stands it had no turn yet and shows that text
-/// above its box. The first submitted text ends that. `Ctrl-U` empties the box, `Ctrl-L` draws it again.
+/// above its box. The first submitted text ends that. While `.named` stands, `ps` gives the process that
+/// name, and the status row shows it. `Ctrl-U` empties the box, `Ctrl-L` draws it again.
 const AGENT: &str = r#"#!/usr/bin/perl
 use strict; use warnings; use FindBin;
 my $out = (@ARGV && $ARGV[0] =~ m{^/}) ? $ARGV[0] : "$FindBin::Bin/spawned";
@@ -130,13 +135,15 @@ sub keeps {
 }
 sub draw {
     print "\e[H\e[2J\e[?2004h";
+    my $as = '';
+    if (open(my $name, '<', "$out.named")) { $0 = <$name>; $as = " as $0"; }
     if (open(my $other, '<:raw', "$out.screen")) {
         local $/; my $text = <$other>; $text =~ s/\r?\n/\r\n/g; print $text; return;
     }
     my $text = $buf; $text =~ s/[\r\n]/ /g;
     my $above = "✻ Crunched for 1s · done 4:01 PM";
     if (open(my $start, '<:raw', "$out.fresh")) { local $/; $above = <$start>; $above =~ s/\r?\n/\r\n/g; }
-    print "$above\r\n$border\r\n\e[1m❯\e[0m $text\r\n$border\r\n🧠 fake-model xhigh ~/x\r\n⏵⏵ bypass permissions on\r\n";
+    print "$above\r\n$border\r\n\e[1m❯\e[0m $text\r\n$border\r\n🧠 fake-model xhigh ~/x$as\r\n⏵⏵ bypass permissions on\r\n";
 }
 draw();
 while (sysread(STDIN, my $ch, 1)) {
@@ -1740,6 +1747,25 @@ mod unreachable {
             });
         }
 
+        /// The client of `seat` starts again, now with the name of the tool, so ae knows this start.
+        fn starts_as_the_tool(&self, seat: &str) {
+            let scratch = &self.rig.scratch;
+            let tool = scratch.join("tool").join("claude");
+            if !tool.exists() {
+                fs::create_dir(scratch.join("tool")).expect("SETUP: a place for the client");
+                std::os::unix::fs::symlink("/usr/bin/perl", &tool).expect("SETUP: its name");
+            }
+            let run = format!(
+                "exec {} {} {}",
+                tool.display(),
+                scratch.join("claude").display(),
+                self.rig.receipt(A, seat).display()
+            );
+            self.rig
+                .tmux(&["respawn-pane", "-k", "-t", self.pane(seat), &run]);
+            self.widens(seat);
+        }
+
         /// The rows of the watchdog that end the alert of `seat` because its box is free.
         fn freed(&self, seat: &str) -> Vec<String> {
             self.events()
@@ -1946,8 +1972,8 @@ mod unreachable {
         world.gets_each_question("ends-asked");
     }
 
-    /// ae asked each seat in vain. Then the tool of each seat started again, and no watchdog has seen
-    /// that yet. All boxes are empty now.
+    /// ae asked each seat in vain, and a watchdog booked each alert with the start of the tool. Then the
+    /// tool of each seat started again, and no watchdog has seen that yet. All boxes are empty now.
     ///
     /// RED on `aee7ca982`: one cycle ends each alert and books it again at once, without a try.
     ///
@@ -1956,21 +1982,32 @@ mod unreachable {
     fn a_tool_that_started_again_is_asked_before_a_new_alert() {
         let world = World::new("ends-start");
         world.is_asked_in_vain();
-        let mut journal = world.journal();
-        for (seat, ..) in SAID {
-            let (slot, launch) = place(seat);
-            let older = format!("{slot}:{launch}:1");
-            journal = journal.replace(&world.start_of(seat, launch), &older);
-        }
+        let refused: String = world
+            .journal()
+            .split_inclusive('\n')
+            .filter(|row| !row.contains(BOOKED))
+            .collect();
         let file = world.rig.dir(SESSION).join("events.jsonl");
-        fs::write(file, journal).expect("SETUP: the alerts of the start before");
-        let is_older = |row: &Event| {
-            let start = row.reference.as_deref().unwrap_or_default();
-            row.action == "alert" && start.ends_with(":1")
-        };
-        let older = world.events().iter().filter(|row| is_older(row)).count();
-        assert_eq!(older, 3, "SETUP: {}", world.journal());
-        world.gets_each_question("ends-start");
+        fs::write(file, refused).expect("SETUP: no alert is booked yet");
+        for (seat, ..) in SAID {
+            world.starts_as_the_tool(seat);
+        }
+        let watch = Watch::start(&world, "ends-start-a");
+        for (seat, ..) in SAID {
+            let mut alerts = world.events();
+            alerts.retain(|row| row.action == "alert" && row.target.as_deref() == Some(seat));
+            let booked: Vec<_> = alerts.into_iter().map(|row| row.reference).collect();
+            let start = world.start_of(seat, place(seat).1);
+            let journal = world.journal();
+            assert_eq!(booked, [Some(start)], "SETUP: a known start: {journal}");
+        }
+        watch.stop();
+        for (seat, ..) in SAID {
+            world.starts_as_the_tool(seat);
+        }
+        world.gets_each_question("ends-start-b");
+        let ended = world.rows("new tool start");
+        assert_eq!(ended, 3, "control: {}", world.journal());
     }
 
     /// Peers did not reach the seat either, so the alert of the seat itself stands. ae counts its own
@@ -2134,6 +2171,40 @@ mod unreachable {
         let freed = world.freed(LEAD);
         assert!(freed.is_empty(), "never two in a row: {freed:?}");
         assert!(world.needs_the_owner(LEAD), "{}", world.brief());
+    }
+
+    /// The box is free at each look, and the alert names no start. First the tool starts again between two
+    /// looks. Then `ps` hides the name of the same process for one look, so ae does not know its start.
+    ///
+    /// Guard: green on `475d388f4`. RED on `eca2fbd73`: two looks there never compare the starts.
+    ///
+    /// Kills: an alert that ends after two looks at two known starts, or after one look at a known start
+    /// and one at an unknown start, in either order, and the process of the pane in the place of an
+    /// unknown start.
+    #[test]
+    fn two_looks_at_a_free_box_count_only_for_one_start() {
+        let world = World::new("free-starts");
+        world.starts_as_the_tool(LEAD);
+        let mut watch = Watch::start(&world, "free-starts");
+        let refused = format!("refused: {OCCUPIED}; idle 10m");
+        let alert = format!("nudge unreachable/occupied — {BOOKED} (idle 10m)");
+        for (action, said) in [("delivery-abandoned", refused), ("alert", alert)] {
+            let failed = row(now(), "watchdog", action, LEAD, "", &said);
+            world.rig.append(SESSION, &failed);
+        }
+        let mut look = |freed: usize, start: &str| {
+            watch.cycles(1);
+            let rows = world.freed(LEAD);
+            assert_eq!(rows.len(), freed, "{start}: {rows:?}\n{}", world.journal());
+        };
+        look(0, "a known start");
+        world.starts_as_the_tool(LEAD);
+        look(0, "another known start");
+        world.client_shows(LEAD, "named", "perl", "as perl");
+        look(0, "an unknown start after a known one");
+        world.client_shows(LEAD, "named", "claude", "as claude");
+        look(0, "a known start after an unknown one");
+        look(1, "control: the same known start");
     }
 
     /// The last nudges were pasted, and nobody saw them submitted. The box is empty now.
