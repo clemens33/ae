@@ -38,6 +38,9 @@ const WIDE: usize = 120;
 /// The last row that the fake Claude draws: a frame that shows it is whole.
 const FOOTER: &str = "bypass permissions on";
 
+/// A line that only the changed instructions of a seat carry.
+const NEWER: &str = "The second configuration of the fixture.";
+
 /// A context turn: its action in the journal and the first words of its text.
 type Turn = (&'static str, &'static str);
 const INSTRUCTIONS: Turn = ("instructions-update", "INSTRUCTIONS UPDATE (ae ");
@@ -200,6 +203,34 @@ impl Boxed {
         self.rig.screen(&self.pane)
     }
 
+    /// The instructions of the seat change: they carry `NEWER` now.
+    fn instructions_change(&self) {
+        let config = read(&self.overlay);
+        if let Some((prompt, end)) = config.rsplit_once("\n\"\"\"") {
+            fs::write(&self.overlay, format!("{prompt}\n{NEWER}\n\"\"\"{end}"))
+                .expect("SETUP: a newer charter");
+        } else {
+            write_prompt(&self.overlay, NEWER);
+        }
+    }
+
+    /// The saved texts that the pointers in the submitted turns name, in order.
+    fn handed(&self) -> Vec<String> {
+        let messages = self.rig.tool.dir.join("messages");
+        self.received()
+            .split(" B in your session dir: messages/")
+            .skip(1)
+            .filter_map(|tail| tail.split_once(" — "))
+            .map(|(name, _)| read(&messages.join(name)))
+            .collect()
+    }
+
+    /// The owner publishes a standing rule for the orchestrator.
+    fn owner_writes_a_rule(&self) {
+        let file = self.rig.root.join("orchestrator-rules.md");
+        fs::write(file, "One short rule of the owner.\n").expect("SETUP: the owner's rule");
+    }
+
     /// Wait for a whole frame that `met` accepts.
     fn drawn(&self, why: &str, met: impl Fn(&str) -> bool) {
         self.rig
@@ -325,11 +356,7 @@ fn attempted(turn: Turn, tag: &str, columns: usize, lost: bool) -> Attempt {
         if lost {
             seat.lose_enters();
         }
-        fs::write(
-            seat.rig.root.join("orchestrator-rules.md"),
-            "One short rule of the owner.\n",
-        )
-        .expect("the owner publishes a rule");
+        seat.owner_writes_a_rule();
     }
     let tried = stepper.step_until(|| !seat.rows(turn.0).is_empty());
     assert!(tried.is_some(), "SETUP: the watchdog tries {}", turn.0);
@@ -468,6 +495,16 @@ fn the_watchdog_frees_the_seat_of_a_charter_turn() {
 }
 
 #[test]
+fn a_freed_charter_turn_lets_the_next_rule_of_the_owner_through() {
+    // No rule goes to a seat whose charter ae takes for an older one.
+    let mut tried = freed(CHARTER, "fbwo");
+    let enters = tried.seat.enters();
+    tried.seat.owner_writes_a_rule();
+    tried.stepper.steps(3);
+    tried.seat.assert_landed(RULES, enters);
+}
+
+#[test]
 fn the_watchdog_frees_the_seat_of_a_rules_turn() {
     freed(RULES, "fbwr");
 }
@@ -478,7 +515,7 @@ fn the_watchdog_frees_the_seat_of_an_instructions_turn_once_per_block() {
     let seat = &tried.seat;
     assert!(seat.notices() <= 1, "at most one notice for one block");
     // New instructions are a new paste, and its block gets an Enter of its own.
-    write_prompt(&seat.overlay, "The second configuration of the fixture.");
+    seat.instructions_change();
     seat.lose_enters();
     let second = || {
         let own = |row: &&Value| member(row, "target") == seat.agent;
@@ -496,6 +533,39 @@ fn the_watchdog_frees_the_seat_of_an_instructions_turn_once_per_block() {
     );
     assert_eq!(seat.received().matches(INSTRUCTIONS.1).count(), 2);
     assert_eq!(seat.attempts(), 2, "one attempt per block");
+}
+
+/// The instructions change while the lost text still stands in the box. The old
+/// text gets its one Enter, and nobody takes it for the new instructions.
+fn newest_arrives(turn: Turn, tag: &str) {
+    let mut tried = attempted(turn, tag, WIDE, true);
+    let seat = &tried.seat;
+    let lost = seat.enters();
+    seat.instructions_change();
+    seat.take_enters();
+    tried.stepper.steps(5);
+    let newer: Vec<bool> = seat
+        .handed()
+        .iter()
+        .map(|text| text.contains(NEWER))
+        .collect();
+    assert_eq!(
+        newer,
+        [false, true],
+        "the old text, then the new one:\n{}",
+        seat.screen()
+    );
+    assert_eq!(seat.enters(), lost + 2, "one Enter for each");
+}
+
+#[test]
+fn instructions_that_changed_while_the_box_was_blocked_arrive() {
+    newest_arrives(INSTRUCTIONS, "fbni");
+}
+
+#[test]
+fn a_charter_that_changed_while_the_box_was_blocked_arrives() {
+    newest_arrives(CHARTER, "fbnc");
 }
 
 #[test]
