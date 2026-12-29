@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use super::Destination;
 use crate::codex_config::slim::{self, Transport};
 use crate::meta::{Slim, SlimSeat};
 use crate::run::steer;
@@ -68,10 +69,10 @@ fn read(path: &Path, managed: bool, form: Slim) -> Result<slim::Layer, String> {
     slim::read(&bytes, managed, form == Slim::Bare).map_err(refusal)
 }
 
-fn servers(
+fn servers<'a>(
     system: [&Path; 2],
     home: &Path,
-    cwd: &Path,
+    cwd: impl Into<Destination<'a>>,
     operands: &[String],
     seat: &SlimSeat,
     known: &mut super::Tools,
@@ -103,6 +104,30 @@ fn servers(
         }
     }
     found.include(managed, policy, false, false);
+    let cwd = match cwd.into() {
+        Destination::Existing(path) => path,
+        Destination::Checkout { path, main, commit } => {
+            let config = path.join(".codex/config.toml");
+            let refusal = || {
+                format!(
+                    "--slim cannot verify {}. A tracked layer needs Git check-attr --source and a regular file without checkout filters. Use --dir with an existing checkout.",
+                    config.display()
+                )
+            };
+            let parent = path.parent().ok_or_else(refusal)?;
+            let ancestor = match crate::store::classify_directory(parent) {
+                Ok(()) => parent,
+                Err(crate::store::SourceRead::Absent) => parent.parent().ok_or_else(refusal)?,
+                Err(_) => return Err(refusal()),
+            };
+            if let Some(bytes) = crate::git::codex_layer(main, commit).map_err(|()| refusal())? {
+                let layer = slim::read(bytes.as_bytes(), false, form == Slim::Bare)
+                    .map_err(|key| format!("--slim cannot use {key} in {}", config.display()))?;
+                found.include(&config, layer, true, false);
+            }
+            ancestor
+        }
+    };
     // The session may retain a symlink spelling. Codex loads the ancestors
     // of the physical directory, including the repository above the link target.
     let physical = crate::doors::canonical_strict_dir(cwd).map_err(|_| {
@@ -121,7 +146,7 @@ fn servers(
 pub(super) fn overrides(
     operands: &[String],
     home: Option<&Path>,
-    cwd: &Path,
+    cwd: Destination<'_>,
     seat: &SlimSeat,
     known: &mut super::Tools,
 ) -> Result<String, String> {

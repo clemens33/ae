@@ -75,6 +75,14 @@ enum Query<'a> {
     CheckBranch(&'a str),
     /// Resolve a revision with option processing stopped.
     Peel(&'a str),
+    /// One level of tree entries, NUL-delimited.
+    TreeNames(&'a str),
+    /// Uncompressed size before a bounded read.
+    FileSize(&'a str),
+    /// Raw regular file contents without conversion.
+    FileBytes(&'a str),
+    /// Attributes at the pinned revision, without executing any driver.
+    CheckoutAttributes(&'a str),
     /// One checkout of a new branch at a pinned commit.
     AddBranch(&'a str, &'a str, &'a str),
     /// `rev-parse --absolute-git-dir` — the worktree's OWN git dir, which the
@@ -286,6 +294,22 @@ fn argv(wdir: &OsStr, query: &Query) -> GitArgv {
             args.extend(
                 ["rev-parse", "--verify", "--end-of-options", revision].map(OsString::from),
             );
+        }
+        Query::TreeNames(tree) => {
+            args.extend(["ls-tree", "-z", "--full-tree", tree].map(OsString::from));
+        }
+        Query::FileSize(id) | Query::FileBytes(id) => {
+            let mode = if matches!(query, Query::FileSize(_)) {
+                "-s"
+            } else {
+                "blob"
+            };
+            args.extend(["cat-file", mode, id].map(OsString::from));
+        }
+        Query::CheckoutAttributes(commit) => {
+            args.extend(["check-attr", "-z"].map(OsString::from));
+            args.push(format!("--source={commit}").into());
+            args.extend(["--all", "--", ".codex/config.toml"].map(OsString::from));
         }
         Query::AddBranch(branch, path, commit) => {
             args.extend(["worktree", "add", "-b", branch, path, commit].map(OsString::from));
@@ -566,8 +590,23 @@ pub(crate) fn worktree_remove(origin: &[u8], worktree: &[u8]) -> bool {
 /// stopped rename proves worktree ownership and destination absence against,
 /// or `None` when git itself fails there.
 pub(crate) fn worktree_list(origin: &[u8]) -> Option<String> {
-    let origin = OsStr::from_bytes(origin);
-    let (succeeded, listed) = crate::transport::run_git(&argv(origin, &Query::WorktreeList));
+    checkout_list(origin, false)
+}
+
+// Older Git ignores the lazy-fetch switch. An empty protocol allowlist
+// also prevents it from retrieving a missing object during admission.
+const LOCAL_READ: &[(&str, &str)] = &[("GIT_NO_LAZY_FETCH", "1"), ("GIT_ALLOW_PROTOCOL", "")];
+
+fn inspect(path: &OsStr, query: &Query<'_>, local_only: bool) -> (bool, String) {
+    let mut command = argv(path, query);
+    if local_only {
+        command.envs = LOCAL_READ;
+    }
+    crate::transport::run_git(&command)
+}
+
+pub(crate) fn checkout_list(origin: &[u8], local_only: bool) -> Option<String> {
+    let (succeeded, listed) = inspect(OsStr::from_bytes(origin), &Query::WorktreeList, local_only);
     succeeded.then_some(listed)
 }
 
@@ -576,27 +615,116 @@ pub(crate) fn new_branch_base(
     origin: &str,
     branch: &str,
     base: Option<&str>,
+    local_only: bool,
 ) -> Result<String, String> {
     let path = OsStr::new(origin);
-    let reference = format!("refs/heads/{branch}");
+    let full = format!("refs/heads/{branch}");
+    let read = |query: &Query| inspect(path, query, local_only);
     if branch == "HEAD"
         || branch.starts_with('-')
-        || !ask(path, &Query::CheckBranch(&reference)).0
-        || branch_exists(origin, &reference)
+        || !read(&Query::CheckBranch(&full)).0
+        || read(&Query::Resolve { reference: &full }).0
     {
         return Err(format!("Invalid or existing branch '{}'", inert(branch)));
     }
     let revision = base.unwrap_or("HEAD");
-    let (ok, answer) = ask(path, &Query::Peel(&format!("{revision}^{{commit}}")));
+    let (ok, answer) = read(&Query::Peel(&format!("{revision}^{{commit}}")));
     let sha = answer.strip_suffix('\n').unwrap_or_default();
     if !ok || !is_hex40(sha) {
         let label = base.map_or_else(
             || "Session HEAD".into(),
             |name| format!("--base '{}'", inert(name)),
         );
-        return Err(format!("{label} must resolve to one commit."));
+        let scope = if local_only { " available locally" } else { "" };
+        return Err(format!("{label} must resolve to one commit{scope}."));
     }
     Ok(sha.to_owned())
+}
+
+// Inspect each component separately. A literal path lookup alone can miss
+// a symlink ancestor or a case alias that would be read on another volume.
+fn tree_child(root: &OsStr, tree: &str, name: &str, modes: &[&str]) -> Result<Option<String>, ()> {
+    let (ok, rows) = inspect(root, &Query::TreeNames(tree), true);
+    // Lossy conversion cannot manufacture either ASCII component or a
+    // NUL delimiter. Unrelated names can contain arbitrary non-UTF-8 bytes.
+    if !ok || (!rows.is_empty() && !rows.ends_with('\0')) {
+        return Err(());
+    }
+    let mut child = None;
+    let mut attributes = None;
+    for row in rows.split_terminator('\0') {
+        let (header, entry) = row.split_once('\t').ok_or(())?;
+        let (mode, id) = header.rsplit_once(' ').ok_or(())?;
+        if !is_hex40(id) || entry.is_empty() {
+            return Err(());
+        }
+        if entry.eq_ignore_ascii_case(".gitattributes") {
+            attributes = Some((entry, mode, id));
+        }
+        if entry.eq_ignore_ascii_case(name) {
+            if entry != name || child.is_some() || !modes.contains(&mode) {
+                return Err(());
+            }
+            child = Some(id.to_owned());
+        }
+    }
+    // check-attr can report no attributes when its source is unreadable.
+    // Require local regular attribute blobs on the way to a present layer.
+    if child.is_some()
+        && let Some((entry, mode, id)) = attributes
+        && (entry != ".gitattributes"
+            || !matches!(mode, "100644 blob" | "100755 blob")
+            || file_size(root, id).is_err())
+    {
+        return Err(());
+    }
+    Ok(child)
+}
+
+fn file_size(root: &OsStr, id: &str) -> Result<usize, ()> {
+    let (ok, size) = inspect(root, &Query::FileSize(id), true);
+    if !ok {
+        return Err(());
+    }
+    size.strip_suffix('\n').ok_or(())?.parse().map_err(|_| ())
+}
+
+/// Read a pinned regular layer without asking Git to check it out. Keep the
+/// same 1 MiB bound as steer. The process door decodes lossily, so a replacement
+/// character cannot prove intact UTF-8. Never invoke a checkout filter here.
+pub(crate) fn codex_layer(main: &std::path::Path, commit: &str) -> Result<Option<String>, ()> {
+    let root = main.as_os_str();
+    let Some(dir) = tree_child(root, commit, ".codex", &["040000 tree"])? else {
+        return Ok(None);
+    };
+    let Some(blob) = tree_child(root, &dir, "config.toml", &["100644 blob", "100755 blob"])? else {
+        return Ok(None);
+    };
+    let (ok, attrs) = inspect(root, &Query::CheckoutAttributes(commit), true);
+    if !ok || attrs.contains('\u{fffd}') || (!attrs.is_empty() && !attrs.ends_with('\0')) {
+        return Err(());
+    }
+    let mut fields = attrs.split_terminator('\0');
+    while let Some(file) = fields.next() {
+        let key = fields.next().ok_or(())?;
+        // A driver literally named "unset" and a negated attribute print
+        // the same value. Neither proves an ordinary tracked layer.
+        fields.next().ok_or(())?;
+        if file != ".codex/config.toml"
+            || matches!(key, "filter" | "working-tree-encoding" | "ident")
+        {
+            return Err(());
+        }
+    }
+    let len = file_size(root, &blob)?;
+    if len > 1 << 20 {
+        return Err(());
+    }
+    let (ok, text) = inspect(root, &Query::FileBytes(&blob), true);
+    if !ok || text.len() != len || text.contains('\u{fffd}') {
+        return Err(());
+    }
+    Ok(Some(text))
 }
 
 pub(crate) fn branch_exists(origin: &str, reference: &str) -> bool {
@@ -806,10 +934,14 @@ fn tracking_default(
     (ok && is_hex40(sha)).then(|| ((*reference).to_owned(), sha.to_owned()))
 }
 
-pub(crate) fn stale_base(origin: &str, base: &str) -> Option<String> {
+pub(crate) fn stale_base(origin: &str, base: &str, local_only: bool) -> Option<String> {
     let local_read = |query: &Query| {
         let mut command = argv(OsStr::new(origin), query);
-        command.envs = &[("GIT_NO_LAZY_FETCH", "1")];
+        command.envs = if local_only {
+            LOCAL_READ
+        } else {
+            &[("GIT_NO_LAZY_FETCH", "1")]
+        };
         crate::transport::run_git(&command)
     };
     let (ok, head) = local_read(&Query::HeadRef);
@@ -1743,7 +1875,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_patch_probe_disables_lazy_fetch() {
+    fn the_patch_probe_disables_lazy_fetch_while_count_and_fetch_keep_their_environment() {
         let w = OsString::from("/origin");
         let base = "base";
         let tip = "tip";

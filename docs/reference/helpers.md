@@ -410,6 +410,11 @@ Git creates a new branch at the session's HEAD or the specified commit.
 If the main checkout is `/code/project`, scout starts in `/code/project-wt/scout`.
 The brief names the path, branch and commit. The assignment keeps the original task.
 
+For Codex with `--slim`, ae checks the new path’s ancestors and the base commit’s
+`.codex/config.toml` before creation. A tracked layer requires `git check-attr --source`.
+ae refuses layers with checkout filters, encoding conversions, links or uncertain reads.
+Use `--dir` with an existing checkout instead. At start, ae checks the files on disk again.
+
 When `spawn --worktree` succeeds, the caller sees two lines on stdout.
 
 ```text

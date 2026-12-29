@@ -78,16 +78,37 @@ pub(crate) fn check_destination(
 ) -> Result<(), String> {
     check(command)?;
     if command.tool().adapter().launch.slim == SlimSpec::Codex {
-        codex::overrides(command.operands(), home, cwd, seat, &mut Tools::default())?;
+        codex::overrides(
+            command.operands(),
+            home,
+            cwd.into(),
+            seat,
+            &mut Tools::default(),
+        )?;
     }
     Ok(())
 }
 
-pub(crate) fn admit(
+pub(crate) enum Destination<'a> {
+    Existing(&'a Path),
+    Checkout {
+        path: &'a Path,
+        main: &'a Path,
+        commit: &'a str,
+    },
+}
+
+impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for Destination<'a> {
+    fn from(path: &'a P) -> Self {
+        Self::Existing(path.as_ref())
+    }
+}
+
+pub(crate) fn admit<'a>(
     command: &SimpleCommand,
     seat: &SlimSeat,
     store: Option<&super::composed::Account>,
-    cwd: &Path,
+    cwd: impl Into<Destination<'a>>,
     base: Option<&Path>,
     remedy: &str,
 ) -> Result<(), String> {
@@ -95,7 +116,7 @@ pub(crate) fn admit(
     let account = store.ok_or("--slim needs an absolute account path")?;
     let explicit = account.base.is_none().then_some(account.path.as_path());
     let home = account.base.as_deref().map(Path::new).or(base);
-    let known = resolve(command, seat, &account.path, home, explicit, cwd)?;
+    let known = resolve(command, seat, &account.path, home, explicit, cwd.into())?;
     known.require(seat, explicit).map_err(|why| why + remedy)
 }
 
@@ -105,7 +126,7 @@ fn resolve(
     account: &Path,
     base: Option<&Path>,
     explicit: Option<&Path>,
-    cwd: &Path,
+    cwd: Destination<'_>,
 ) -> Result<Tools, String> {
     let mut known = Tools::default();
     match command.tool().adapter().launch.slim {
@@ -169,7 +190,7 @@ pub(super) fn start(
         account,
         base,
         explicit,
-        Path::new(&seat.work_dir),
+        Destination::Existing(Path::new(&seat.work_dir)),
     )?;
     let (text, missing) = known.describe(claim);
     let words = match seat.tool.adapter().launch.slim {

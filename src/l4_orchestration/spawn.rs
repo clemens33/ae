@@ -1359,25 +1359,41 @@ fn record_spawned_seat_opening(
     {
         return Err(why);
     }
+    let mut planned = None;
     if let Some(form) = &parsed.slim {
         let global = facts.global.as_deref().unwrap_or_else(|| Path::new(""));
         crate::features::require(global, crate::features::Feature::Slim)?;
         let store = crate::run::composed::account(&command, tool, &crate::run::env_lookup);
-        let cwd = target.unwrap_or_else(|| Path::new(&facts.work_dir));
+        if tool.adapter().launch.slim == crate::tool::SlimSpec::Codex {
+            planned = worktree::plan(snapshot.as_ref(), &parsed, state_root, true)?;
+        }
+        let destination = match &planned {
+            Some(plan) => crate::run::slim::Destination::Checkout {
+                path: Path::new(&plan.path),
+                main: Path::new(&plan.main),
+                commit: &plan.commit,
+            },
+            None => target.unwrap_or_else(|| Path::new(&facts.work_dir)).into(),
+        };
         let resolution =
             crate::launch_cmd::config_home_resolution(&command, tool, &crate::run::env_lookup);
         crate::run::slim::admit(
             &lexed,
             form,
             store.as_ref(),
-            cwd,
+            destination,
             crate::run::slim::account_path(&resolution.base),
             "",
         )?;
         crate::run::slim::rules()?;
     }
-    // Git runs after admission and outside the seat lock.
-    *tree = worktree::prepare(snapshot.as_ref(), &parsed, state_root, err)?;
+    // Only read-only planning may precede admission. Add the exact commit we judged.
+    if planned.is_none() {
+        planned = worktree::plan(snapshot.as_ref(), &parsed, state_root, false)?;
+    }
+    *tree = planned
+        .map(|plan| worktree::create(plan, err))
+        .transpose()?;
     let target = tree.as_ref().map(|tree| Path::new(&tree.path)).or(target);
     let binary = lexed.binary.clone();
     let session_id = if launch::takes_launch_session_id(tool) {

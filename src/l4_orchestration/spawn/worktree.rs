@@ -32,18 +32,26 @@ pub(super) struct Tree {
     pub line: String,
 }
 
-fn list(origin: &str) -> Result<Vec<WorktreeEntry>, String> {
-    git::worktree_list(origin.as_bytes())
+fn list(origin: &str, local_only: bool) -> Result<Vec<WorktreeEntry>, String> {
+    git::checkout_list(origin.as_bytes(), local_only)
         .map(|text| git::parse_worktree_porcelain(&text))
         .ok_or_else(|| "Cannot list the repository's worktrees.".to_owned())
 }
 
-pub(super) fn prepare(
-    snapshot: Option<&Meta>,
-    parsed: &Parsed,
+pub(super) struct Plan<'a> {
+    origin: &'a str,
+    branch: &'a str,
+    pub main: String,
+    pub path: String,
+    pub commit: String,
+}
+
+pub(super) fn plan<'a>(
+    snapshot: Option<&'a Meta>,
+    parsed: &'a Parsed,
     root: Option<&Path>,
-    err: &mut impl Write,
-) -> Result<Option<Tree>, String> {
+    local_only: bool,
+) -> Result<Option<Plan<'a>>, String> {
     let (Some(meta), Some(branch)) = (snapshot, &parsed.worktree) else {
         return Ok(None);
     };
@@ -61,12 +69,12 @@ pub(super) fn prepare(
         .work_dir()
         .filter(|s| Path::new(s).is_absolute())
         .ok_or("Missing session directory")?;
-    let trees = list(origin)?;
+    let trees = list(origin, local_only)?;
     let main = trees.first().ok_or("Missing main worktree")?;
     if main.bare || main.unknown || main.prunable {
         return Err("Git reports no usable main worktree.".into());
     }
-    let commit = git::new_branch_base(origin, branch, parsed.base.as_deref())?;
+    let commit = git::new_branch_base(origin, branch, parsed.base.as_deref(), local_only)?;
     let parent = format!("{}-wt", main.path);
     let path = format!("{parent}/{name}");
     if inert(&path) != path || inert(branch) != *branch {
@@ -76,12 +84,29 @@ pub(super) fn prepare(
         return Err(format!("Git already lists {path}."));
     }
     if parsed.base.is_none()
-        && let Some(message) = git::stale_base(origin, &commit)
+        && let Some(message) = git::stale_base(origin, &commit, local_only)
     {
         return Err(message);
     }
-    let parent = Path::new(&parent);
+    Ok(Some(Plan {
+        origin,
+        branch,
+        main: main.path.clone(),
+        path,
+        commit,
+    }))
+}
+
+pub(super) fn create(plan: Plan<'_>, err: &mut impl Write) -> Result<Tree, String> {
+    let Plan {
+        origin,
+        branch,
+        path,
+        commit,
+        ..
+    } = plan;
     let target = Path::new(&path);
+    let parent = target.parent().ok_or("Missing worktree parent")?;
     if fs::create_dir(parent).is_err() && store::prove_real_directory(parent).is_err() {
         return Err(format!("Cannot use worktree parent {}", parent.display()));
     }
@@ -93,7 +118,7 @@ pub(super) fn prepare(
     }
     let (ok, diagnostic) = git::add_branch(origin, branch, &path, &commit);
     let line = format!("Worktree {path} on branch {branch} at {commit}");
-    let listing = list(origin).unwrap_or_default();
+    let listing = list(origin, false).unwrap_or_default();
     let entry = listing.iter().find(|tree| tree.path == path);
     let reference = format!("refs/heads/{branch}");
     if ok
@@ -107,7 +132,7 @@ pub(super) fn prepare(
         && store::prove_real_directory(parent).is_ok()
         && store::prove_real_directory(target).is_ok()
     {
-        return Ok(Some(Tree { path, line }));
+        return Ok(Tree { path, line });
     }
     let known = !listing.is_empty() && listing.iter().all(|row| !row.unknown);
     if known && entry.is_none() && store::node_id(target) == Some(reserved) {
