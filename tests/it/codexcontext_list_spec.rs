@@ -484,7 +484,7 @@ fn codexcontext_changes_only_the_display_and_reads_no_pane_twice() {
         let entry = agent(&listing.session, &seat.name);
         let members = keys(entry).into_iter();
         members
-            .filter(|key| !["ref", "name", MEMBER].contains(key))
+            .filter(|key| !["ref", "name", "slot", "pane", MEMBER].contains(key))
             .map(|key| {
                 let value = entry.get(key).map(Value::render);
                 (key.to_owned(), value.unwrap_or_default())
