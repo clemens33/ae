@@ -118,7 +118,10 @@ pub struct Facts<'a> {
 impl Facts<'_> {
     /// A reservation is shared by all watchers. A leg that died after
     /// Enter may already have reached the lead, so only a refusal releases it.
-    fn alert_due(&self) -> bool {
+    fn alert_due(&self, held: Option<&Event>) -> bool {
+        if held.is_some_and(|result| result.ts.seconds_until(self.now) < MAX_WAIT) {
+            return false;
+        }
         let Some(at) = self
             .rows
             .iter()
@@ -127,8 +130,12 @@ impl Facts<'_> {
             return true;
         };
         let sent = &self.rows[at];
-        sent.ts.seconds_until(self.now) >= MAX_WAIT
-            || self.rows[at + 1..].iter().any(|row| {
+        let later = &self.rows[at + 1..];
+        // Once a watcher reserves the alert for this held question, time
+        // alone cannot reopen it. Journal order breaks same-second ties.
+        let renew = held.is_none_or(|result| later.contains(result));
+        (renew && sent.ts.seconds_until(self.now) >= MAX_WAIT)
+            || later.iter().any(|row| {
                 row.action == ALERT_RESULT_ACTION
                     && row.actor == ACTOR
                     && row.reference.is_some()
@@ -560,6 +567,12 @@ impl<'a> History<'a> {
         })
     }
 
+    fn held_question(&self) -> Option<&'a Event> {
+        self.delivery.filter(|row| {
+            self.question.is_some() && row.outcome.as_deref() == Some(tracked::PASTE_HELD)
+        })
+    }
+
     fn due(&self, facts: &Facts<'_>, step: Step, cause: Cause) -> Due {
         Due {
             step,
@@ -803,9 +816,12 @@ pub fn decide(facts: &Facts<'_>, watch: &mut Watch) -> Option<Due> {
     let after = history
         .last_attempt
         .map(|at| at.max(boundary).seconds_until(facts.now));
-    if working.is_some_and(|duration| duration >= PROTECT) {
+    let held = history.held_question().filter(|_| question.is_some());
+    if (held.is_some() && matches!(pane, Pane::Idle))
+        || working.is_some_and(|duration| duration >= PROTECT)
+    {
         return facts
-            .alert_due()
+            .alert_due(held)
             .then(|| history.due(facts, Step::Alert, Cause::Silent));
     }
     if (history.attempts >= 2 && protected) || (refusal.is_some() && !waited) {
@@ -1533,10 +1549,22 @@ impl Leg<'_> {
         Ok(seat)
     }
 
-    fn ask(&self, target: &Target, err: &mut impl Write) -> Result<(), String> {
+    fn ask(&self, seat: &Seat, err: &mut impl Write) -> Result<(), String> {
         let reference = crate::launch::generate_uuid();
+        let target = &seat.target;
         let alert = self.due.step == Step::Alert;
-        let (action, result, body) = if alert {
+        let (action, result, body) = if alert
+            && History::read(&seat.facts(self.elapsed))
+                .held_question()
+                .is_some()
+        {
+            (
+                ALERT_ACTION,
+                ALERT_RESULT_ACTION,
+                "ae pasted the orchestrator health check 3 hours ago and pressed no Enter. \
+                 Check the orchestrator pane and its draft. ae will not repeat the question automatically.".to_owned(),
+            )
+        } else if alert {
             (
                 ALERT_ACTION,
                 ALERT_RESULT_ACTION,
@@ -1753,7 +1781,7 @@ fn carry_out<L: restart::Launcher>(
         reason,
     };
     let outcome = if step.message() {
-        leg.ask(&seat.target, err)
+        leg.ask(&seat, err)
     } else {
         leg.restart(&resume(watcher, leg.fresh()))
     };
@@ -1820,4 +1848,39 @@ fn a_held_alert_or_question_keeps_its_booking_without_starting_grace() {
             Some(REFUSED)
         );
     }
+}
+
+#[test]
+fn a_held_idle_question_alerts_the_lead_once_after_three_hours() {
+    let uuid = "d04bc042-f51e-4fea-a814-b8bcac07557e";
+    let at = Timestamp::from_epoch(1_800_000_000);
+    let row = |action: &str, extra: &str| {
+        Event::parse_line(&format!(
+            r#"{{"ts":"{at}","actor":"watchdog","action":"{action}","target_session_id":"{uuid}","ref":"q1"{extra}}}"#
+        )).expect("a journal row")
+    };
+    let mut rows = vec![
+        row("session-start", ""),
+        row(QUESTION_ACTION, r#","reason":"start""#),
+        row(QUESTION_RESULT_ACTION, r#","outcome":"paste-held""#),
+    ];
+    let step = |rows: &[Event], age| {
+        let facts = Facts {
+            rows,
+            uuid,
+            main: "orchestrator",
+            now: Timestamp::from_epoch(at.epoch() + age),
+            awake: Duration::ZERO,
+            session: Session::Live {
+                created: at,
+                start: "start".to_owned(),
+                pane: Pane::Idle,
+            },
+        };
+        decide(&facts, &mut Watch::default()).map(|due| due.step)
+    };
+    assert_eq!(step(&rows, MAX_WAIT - 1), None);
+    assert_eq!(step(&rows, MAX_WAIT), Some(Step::Alert));
+    rows.push(row(ALERT_ACTION, ""));
+    assert_eq!(step(&rows, 24 * 3600), None);
 }

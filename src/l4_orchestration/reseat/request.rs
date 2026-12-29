@@ -1575,7 +1575,8 @@ pub(crate) fn owed_notice(events: &[Event], seat: (&str, &str)) -> Option<Event>
     })?;
     let reference = ending.reference.as_deref().filter(|id| !id.is_empty())?;
     let told = events.iter().any(|event| {
-        event.action == NOTICE_ACTION && event.reference.as_deref() == Some(reference)
+        crate::tracked::reserved_action(event).0 == NOTICE_ACTION
+            && event.reference.as_deref() == Some(reference)
     });
     (!told).then(|| ending.clone())
 }
@@ -2104,6 +2105,18 @@ mod tests {
             r#"{{"ts":"2027-01-15T08:00:00Z","actor":"watchdog","action":"{action}","target":"orchestrator","target_slot":"main","target_session":"s","ref":"{reference}","summary":"why"}}"#
         );
         Event::parse_line(&line).expect("a fixture event")
+    }
+
+    #[test]
+    fn a_held_reseat_notice_spends_only_its_own_reference() {
+        let seat = ("s", "orchestrator");
+        let refused = event(REFUSED_ACTION, ID);
+        let mut held = event(crate::tracked::HELD_ACTION, ID);
+        held.summary = Some(format!("[paste-held] {NOTICE_ACTION} refused"));
+        let mut rows = vec![refused, held];
+        assert_eq!(owed_notice(&rows, seat), None);
+        rows.push(event(FAILED_ACTION, LAUNCH));
+        assert_eq!(owed_notice(&rows, seat), Some(event(FAILED_ACTION, LAUNCH)));
     }
 
     #[test]

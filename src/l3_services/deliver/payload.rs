@@ -54,10 +54,6 @@ impl<'a> Draft<'a> {
             if chip.stands_for(token, self.payload) {
                 return Some(Shown::Chip(token.to_owned()));
             }
-            // A foreign count cannot use the combining-mark exception.
-            if token.starts_with("[Pasted ") && token.ends_with(']') {
-                return None;
-            }
         }
         let text = drawn(self.payload);
         let visible = drawn(&rows.concat());
@@ -72,7 +68,18 @@ impl<'a> Draft<'a> {
         } else {
             text == visible
         };
-        (fits || self.payload.chars().any(reshaped)).then_some(Shown::Text)
+        if fits {
+            return Some(Shown::Text);
+        }
+        // Only a lone chip with the measured count can represent a paste.
+        // A chip mixed with another draft never gets the shaping exception.
+        if rows
+            .iter()
+            .any(|row| row.contains("[Pasted text #") || row.contains("[Pasted Content "))
+        {
+            return None;
+        }
+        self.payload.chars().any(reshaped).then_some(Shown::Text)
     }
 
     /// Count only complete echoes led by a turn ornament above the live box.
@@ -83,7 +90,17 @@ impl<'a> Draft<'a> {
         };
         let rows = super::printed_rows(frame);
         let lines: Vec<_> = rows.lines().take(end).collect();
-        let wanted = drawn(self.payload);
+        // The transcript renders Markdown. Compare the words after Enter
+        // only, and keep a literal comparison for symbol-only turns.
+        let markdown = self.payload.chars().any(char::is_alphanumeric);
+        let key = |text: &str| {
+            if markdown {
+                drawn(text).replace(['`', '*', '_', '#', '•', '-', '+', '>', '|', '~'], "")
+            } else {
+                drawn(text)
+            }
+        };
+        let wanted = key(self.payload);
         let mut count = 0;
         for (index, line) in lines.iter().enumerate() {
             let Some(head) = line.trim_start().strip_prefix(['❯', '›']) else {
@@ -91,20 +108,7 @@ impl<'a> Draft<'a> {
             };
             let mut turn = String::new();
             for row in std::iter::once(head).chain(lines[index + 1..].iter().copied()) {
-                // Both clients wrap the echo, leave blank lines empty and
-                // indent continuation rows. Codex draws a list dash as •.
-                let text = row.trim();
-                if self.model == InputModel::StyleDelimited
-                    && let Some(item) = text.strip_prefix("• ")
-                    && wanted
-                        .strip_prefix(&turn)
-                        .is_some_and(|tail| tail.starts_with('-'))
-                {
-                    turn.push('-');
-                    turn.push_str(&drawn(item));
-                } else {
-                    turn.push_str(&drawn(text));
-                }
+                turn.push_str(&key(row));
                 if turn == wanted {
                     count += 1;
                     break;
@@ -178,13 +182,14 @@ fn drawn(text: &str) -> String {
         .collect()
 }
 
-/// A client may compose an accent or shape a Devanagari cluster differently.
-/// For these payloads the usual prompt and dictation checks still apply.
+/// The clients can compose accents and jamo, reshape Indic and Southeast
+/// Asian clusters, or show control characters as two printable cells.
 fn reshaped(ch: char) -> bool {
-    matches!(ch, '\u{900}'..='\u{903}' | '\u{93a}'..='\u{94f}' | '\u{951}'..='\u{957}' | '\u{962}'..='\u{963}')
-        || (terminal_cell_width(ch) == 0
-            && !ch.is_control()
-            && !matches!(ch, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'))
+    matches!(ch,
+        '\u{300}'..='\u{36f}' | '\u{900}'..='\u{dff}' | '\u{1000}'..='\u{109f}'
+        | '\u{1100}'..='\u{11ff}' | '\u{1780}'..='\u{17ff}' | '\u{1ab0}'..='\u{1aff}'
+        | '\u{1dc0}'..='\u{1dff}' | '\u{3099}' | '\u{309a}' | '\u{fe20}'..='\u{fe2f}')
+        || (ch.is_control() && !matches!(ch, '\t' | '\n' | '\r'))
 }
 
 /// What a capture proved the composer shows.
@@ -519,6 +524,24 @@ mod tests {
                 };
                 assert_eq!(shown(frame, strict, payload), None);
             }
+        }
+    }
+
+    #[test]
+    fn composing_an_accent_cannot_excuse_words_beside_a_chip() {
+        let (_, frame, pasted) = recorded!("codex-limit");
+        let text = format!("{pasted}\u{301}");
+        let draft = Draft::new(CODEX.model, CODEX.chip, &text);
+        let token = format!("[Pasted Content {} chars]", text.chars().count());
+        let old = format!("[Pasted Content {} chars]", pasted.chars().count());
+        let own = frame.replace(&old, &token);
+        assert!(matches!(draft.read(&own), Some(Shown::Chip(_))));
+        for foreign in [
+            format!("{token} later"),
+            format!("{token}\n  later"),
+            format!("earlier {token}"),
+        ] {
+            assert_eq!(draft.read(&own.replace(&token, &foreign)), None);
         }
     }
 

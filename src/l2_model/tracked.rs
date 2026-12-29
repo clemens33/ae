@@ -3752,6 +3752,11 @@ pub(crate) trait FailedFault {
         None
     }
 
+    /// The recovery file of a draft stopped before its first Enter.
+    fn held_body(&self) -> Option<&str> {
+        None
+    }
+
     /// How far a delivery refused by an address re-proof got; `None`, the
     /// default, is no such refusal.
     fn refused_at(&self) -> Option<Stage> {
@@ -4896,13 +4901,6 @@ fn record_tracked_delivery_with_launches(
             crate::deliver::DeliveryVerification::Verified,
             true,
         ),
-        Err(crate::deliver::Failure::Held { body_file }) => {
-            let named = EventFields {
-                body_file: &body_file,
-                ..*fields
-            };
-            return record_held(dir, &named, cross_session, launches, extra, err);
-        }
         Err(crate::deliver::Failure::Abandoned { held }) => {
             // The one pre-paste refusal with a deferral behind it: it records
             // the diagnostic, naming which half held.
@@ -4921,10 +4919,16 @@ fn record_tracked_delivery_with_launches(
             };
             return record_refusal(dir, &named, NOTICE_UNPROVEN, (launches, extra), err);
         }
-        Err(_) => {
-            // Every other refused delivery has already said what happened and
-            // where the body is; nothing is recorded for one.
-            return Ok(EXIT_FAILED);
+        Err(failure) => {
+            let Some(body_file) = failure.held_body() else {
+                // Other refusals already reported the recovery path.
+                return Ok(EXIT_FAILED);
+            };
+            let named = EventFields {
+                body_file,
+                ..*fields
+            };
+            return record_held(dir, &named, cross_session, launches, extra, err);
         }
     };
     let fields = EventFields {

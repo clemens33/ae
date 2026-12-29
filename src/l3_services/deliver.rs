@@ -516,6 +516,13 @@ impl Failure {
 }
 
 impl crate::tracked::FailedFault for Failure {
+    fn held_body(&self) -> Option<&str> {
+        match self {
+            Self::Held { body_file } => Some(body_file),
+            _ => None,
+        }
+    }
+
     /// The relay reason this variant names: a variant whose text may have
     /// reached the input names none, so its outcome is never a refusal.
     fn fault(&self) -> crate::tracked::Fault {
