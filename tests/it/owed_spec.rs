@@ -578,10 +578,10 @@ mod instructions {
         }
 
         /// The notices to `mate` about the instructions of the other lead. A turn of its own is none:
-        /// that one speaks of `your session instructions`.
+        /// that one names itself with the words of [`TURN`].
         fn hears(&self, mate: &str) -> Vec<String> {
             let mut texts = self.pasted(mate, ABOUT);
-            texts.retain(|text| !text.contains("your session instructions"));
+            texts.retain(|text| !text.contains(TURN));
             texts
         }
     }
