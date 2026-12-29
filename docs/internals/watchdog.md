@@ -1036,7 +1036,13 @@ adapter supplies the dialog evidence. Unknown binary names have no measured sign
 | Codex | Folder trust, login method chooser and Warnings panel |
 | Agy | Folder trust and login method chooser |
 | Muse | Workspace trust |
-| Grok | Browser approval for login and folder trust |
+| Grok | Browser approval for login, folder trust, permission requests and questions from the model |
+| OpenCode | Permission requests and questions from the model |
+
+During a turn, OpenCode 2.6.7 draws a heading on a rail below any quoted input box.
+Grok Build 1.0.122 draws the key hints on its last non-blank row.
+The watchdog names each question once, even when a person moves the focus or types an answer.
+Only a person may answer these questions or close them.
 
 Grok centres its folder question in the pane and cuts the question at the right edge.
 The watchdog reads the whole screen for the question followed by both choice rows.

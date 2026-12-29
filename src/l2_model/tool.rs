@@ -122,6 +122,30 @@ impl LaunchSpec {
     }
 }
 
+/// A permission or model question during a turn. Only a person may answer.
+/// See `tests/fixtures/prompt224/` for the live dialogs and quoted screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TurnDialog {
+    /// A heading on one or more rails, above no live input box.
+    Heading {
+        rail: char,
+        box_end: &'static str,
+        permission: [&'static str; 2],
+        question: &'static str,
+    },
+    /// A key hint on the last non-blank row. The options can be off screen.
+    Footer {
+        select: &'static str,
+        permission: &'static str,
+        question: [&'static str; 2],
+        save: [&'static str; 2],
+        input_edges: [char; 2],
+        feedback: &'static str,
+        answer: &'static str,
+        back: &'static str,
+    },
+}
+
 /// A trust question clipped at the pane edge, with the key on each choice row.
 pub(crate) struct ClippedTrust {
     pub(crate) question: &'static str,
@@ -1837,7 +1861,7 @@ const GROK: ToolAdapter = ToolAdapter {
     kind: ToolKind::Grok,
     name: "grok",
     process_family_prefix: None,
-    measured_version: Some("1.0.116"),
+    measured_version: Some("1.0.122"),
     label: Some("grok build"),
     client: "grok",
     launch_marker: None,
@@ -2001,7 +2025,7 @@ const OPENCODE: ToolAdapter = ToolAdapter {
     kind: ToolKind::OpenCode,
     name: "opencode",
     process_family_prefix: None,
-    measured_version: Some("2.3.2"),
+    measured_version: Some("2.6.7"),
     label: Some("opencode"),
     client: "oc",
     launch_marker: None,
@@ -2469,6 +2493,29 @@ pub(crate) fn steered_release(release: &str) -> Option<&'static SteeredRelease> 
 }
 
 impl ToolKind {
+    /// Measured on `OpenCode` 2.6.7 and Grok Build 1.0.122.
+    pub(crate) const fn turn_dialog(self) -> Option<TurnDialog> {
+        match self {
+            Self::OpenCode => Some(TurnDialog::Heading {
+                rail: '┃',
+                box_end: "╹▀",
+                permission: ["△ Permission required", "△ Reject permission"],
+                question: "Questions",
+            }),
+            Self::Grok => Some(TurnDialog::Footer {
+                select: ":select",
+                permission: "Tab:permission",
+                question: ["Tab:next answer", "Tab:question"],
+                save: ["Enter:save", "Esc:cancel"],
+                input_edges: ['╰', '│'],
+                feedback: "Enter:send",
+                answer: "Enter:submit",
+                back: "Esc:back",
+            }),
+            _ => None,
+        }
+    }
+
     /// Grok Build 1.0.116, 26 to 200 columns. Only a person may answer.
     pub(crate) const fn clipped_trust(self) -> Option<ClippedTrust> {
         match self {
@@ -3680,7 +3727,7 @@ mod tests {
                     kind: ToolKind::Grok,
                     name: "grok",
                     process_family_prefix: None,
-                    measured_version: Some("1.0.116"),
+                    measured_version: Some("1.0.122"),
                     label: Some("grok build"),
                     client: "grok",
                     launch_marker: None,
@@ -3816,7 +3863,7 @@ mod tests {
                     kind: ToolKind::OpenCode,
                     name: "opencode",
                     process_family_prefix: None,
-                    measured_version: Some("2.3.2"),
+                    measured_version: Some("2.6.7"),
                     label: Some("opencode"),
                     client: "oc",
                     launch_marker: None,

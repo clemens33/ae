@@ -830,7 +830,7 @@ fn deliver_with(
     // Every other shape reads for a human-only prompt BEFORE its first key.
     if matches!(request.shape, Shape::Interrupt | Shape::Launch) {
         let (_, read) = prompt_hold(request.server, request.pane, InputModel::Unmodelled, tool);
-        if let Some(held) = prompt_refusal(request, false, &read, err)? {
+        if let Some(held) = prompt_refusal(request, false, &read, &body_file, err)? {
             return Ok(Err(Failure::Abandoned { held }));
         }
     }
@@ -1162,10 +1162,10 @@ fn escape_then_reread(
     std::thread::sleep(INTERRUPT_SETTLE);
     // Read AGAIN: the Escape may have uncovered one. Nothing is pasted then.
     let (_, read) = prompt_hold(request.server, request.pane, InputModel::Unmodelled, tool);
-    if let Some(held) = prompt_refusal(request, true, &read, err)? {
+    if let Some(held) = prompt_refusal(request, true, &read, body_file, err)? {
         return Ok(Err(Failure::Abandoned { held }));
     }
-    chip_gate(request, (model, tool), err)
+    chip_gate(request, (model, tool), body_file, err)
 }
 
 /// What an unbindable caller's envelope says.
@@ -2110,7 +2110,10 @@ pub(crate) fn box_occupancy(frame: &str, kind: ToolKind) -> Occupancy {
 pub(crate) fn prompt_row(tool: Option<ToolKind>) -> bool {
     tool.is_some_and(|kind| {
         let adapter = kind.adapter();
-        adapter.prompt.is_some() || adapter.panel.is_some() || adapter.startup.is_some()
+        adapter.prompt.is_some()
+            || adapter.panel.is_some()
+            || adapter.startup.is_some()
+            || kind.turn_dialog().is_some()
     })
 }
 
@@ -2213,8 +2216,15 @@ pub(crate) fn prompt_refusal(
     request: &Request<'_>,
     escaped: bool,
     read: &PromptRead,
+    body_file: &str,
     err: &mut impl Write,
 ) -> io::Result<Option<DeferHeld>> {
+    // A bare interrupt and a notice held before composition have no body.
+    let saved = if matches!(read, PromptRead::Drawn(_)) && !body_file.is_empty() {
+        format!(" Body preserved at {body_file}.")
+    } else {
+        String::new()
+    };
     if let PromptRead::Drawn(prompt) = read
         && let Some(notice) = prompt.startup_notice()
     {
@@ -2230,9 +2240,10 @@ pub(crate) fn prompt_refusal(
         };
         let clause = prompt_clause(prompt);
         let notice = crate::board::terminal_text(&notice);
+        let stop = if saved.is_empty() { "" } else { "." };
         writeln!(
             err,
-            "ae: {} to {} REFUSED — {status} ({clause}) — {notice}",
+            "ae: {} to {} REFUSED — {status} ({clause}) — {notice}{stop}{saved}",
             request.action, request.logged_target
         )?;
         return Ok(Some(held));
@@ -2263,7 +2274,7 @@ pub(crate) fn prompt_refusal(
     };
     writeln!(
         err,
-        "ae: {} to {} ABANDONED — {} ({clause}); {next}, then re-send.",
+        "ae: {} to {} ABANDONED — {} ({clause}); {next}, then re-send.{saved}",
         request.action,
         request.logged_target,
         held.head()
@@ -2342,6 +2353,7 @@ fn chip_start(request: &Request<'_>) -> Option<String> {
 fn chip_gate(
     request: &Request<'_>,
     (model, tool): (InputModel, Option<ToolKind>),
+    body_file: &str,
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
     let (server, pane) = (request.server, request.pane);
@@ -2351,7 +2363,13 @@ fn chip_gate(
     }
     let capture = transport::capture_screen(server, pane, Styling::Escapes);
     let read = single_frame_prompt(tool, capture.as_deref());
-    if let Some(held) = prompt_refusal(request, request.shape == Shape::Interrupt, &read, err)? {
+    if let Some(held) = prompt_refusal(
+        request,
+        request.shape == Shape::Interrupt,
+        &read,
+        body_file,
+        err,
+    )? {
         return Ok(Err(Failure::Abandoned { held }));
     }
     let screen = capture.unwrap_or_default();
@@ -2736,7 +2754,7 @@ fn quiet_or_abandoned(
     err: &mut impl Write,
 ) -> io::Result<Result<(), Failure>> {
     if request.shape != Shape::Interrupt
-        && let Err(failure) = chip_gate(request, (model, tool), err)?
+        && let Err(failure) = chip_gate(request, (model, tool), body_file, err)?
     {
         return Ok(Err(failure));
     }
@@ -2750,7 +2768,7 @@ fn quiet_or_abandoned(
         }
         if let Some(prompt) = snapshot.prompt.clone() {
             let read = PromptRead::Drawn(prompt);
-            if let Some(held) = prompt_refusal(request, false, &read, err)? {
+            if let Some(held) = prompt_refusal(request, false, &read, body_file, err)? {
                 return Ok(Err(Failure::Abandoned { held }));
             }
         }
@@ -3815,7 +3833,7 @@ pub fn deliver_guarded(
         return Ok(Outcome::Skipped(Leg::TargetLocked));
     };
     if let Err(Failure::Abandoned { held }) =
-        chip_gate(&view, (request.model, tool), &mut io::sink()).map_err(|_| EnterFailed)?
+        chip_gate(&view, (request.model, tool), "", &mut io::sink()).map_err(|_| EnterFailed)?
     {
         return Ok(Outcome::Skipped(Leg::Busy { held }));
     }

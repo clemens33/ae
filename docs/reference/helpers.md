@@ -222,7 +222,10 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
 3. **Submit verification.** After pasting, `send` checks that the text left the input box. It can retry Enter twice.
    Before each Enter, including a retry, ae checks the current screen for questions only a person can answer.
    For tools with known questions, ae withholds Enter if it recognizes one or cannot read the screen.
-   Tools without measured questions, such as OpenCode, skip this check.
+   OpenCode 2.6.7 and Grok Build 1.0.122 show permission requests and questions from the model.
+   If a measured question is already visible, ae refuses before typing and names the question and the saved message file.
+   If the question appears after the paste, ae withholds Enter. Check the draft before sending again.
+   Tools without measured questions, such as the legacy Gemini CLI, skip this check.
    ae also checks before each compact submission, spawn brief retry, pasted first turn and continuation recovery.
    If a question hides a continuation before ae records the attempt, the watchdog checks again on a later cycle.
    For an ordinary send to Claude, Codex or Muse, ae must see an empty box before the paste.

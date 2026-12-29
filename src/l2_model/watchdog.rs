@@ -470,6 +470,10 @@ pub enum DialogKind {
     ResumeQuestion,
     /// The harness offers a new default compaction threshold.
     Autocompact,
+    /// A tool action needs the person's permission.
+    Permission,
+    /// The model asks the person to choose or type an answer.
+    ModelQuestion,
 }
 
 impl DialogKind {
@@ -482,6 +486,8 @@ impl DialogKind {
             Self::InformationPanel => "information panel",
             Self::AccountSession => "account session",
             Self::ResumeQuestion => "waits at the resume question of Claude Code",
+            Self::Permission => "permission request",
+            Self::ModelQuestion => "model question",
             Self::Autocompact => "Claude Code's Autocompact question",
         }
     }
@@ -491,7 +497,9 @@ impl DialogKind {
     #[must_use]
     pub const fn action(self) -> &'static str {
         match self {
-            Self::FolderTrust => "attach to review and answer",
+            Self::FolderTrust | Self::Permission | Self::ModelQuestion => {
+                "attach to review and answer"
+            }
             Self::Login => "attach to complete sign-in",
             Self::InformationPanel => "attach to review the panel",
             Self::ResumeQuestion => "Esc keeps the full conversation",
@@ -614,6 +622,10 @@ impl TrustSighting {
 /// its two choices can sit anywhere on the screen. A drawn input row marks
 /// a quote, even with a draft. Only a person can answer, even with `auto_trust` on.
 ///
+/// During a turn, a heading on a rail counts only below the last input box.
+/// A key hint that owns the last row counts there alone. Both tools draw
+/// these questions in place of the box and can clip the options entirely.
+///
 /// For option menus the window is a fixed count of ROWS up from the last non-blank
 /// row, not a trailing run of non-blank rows: a modal carries blank rows between
 /// its parts, and agy's ends on a status line, so a run degenerates to that one
@@ -630,7 +642,8 @@ pub fn human_prompt_class(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
     let main = (adapter.input.model == crate::tool::InputModel::StyleDelimited)
         .then(|| crate::harness_state::main_thread(buf));
     let buf = main.as_deref().unwrap_or(buf);
-    startup::read(buf, adapter)
+    turn_prompt(buf, adapter)
+        .or_else(|| startup::read(buf, adapter))
         .or_else(|| resume_prompt(buf, adapter))
         .or_else(|| legacy_prompt(buf, adapter))
         .or_else(|| account_prompt(buf, agent_bin))
@@ -643,6 +656,96 @@ pub fn human_prompt_class(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
 /// block that is still up never reads as clear.
 pub(crate) fn answer_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
     human_prompt_class(buf, agent_bin)
+}
+
+/// Read from the bottom so that a quote above a live question cannot hide
+/// it, and a quote above the composer cannot hold delivery. Focus, feedback
+/// and selection changes keep the same name for the watchdog episode.
+fn turn_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanPrompt> {
+    use crate::tool::TurnDialog;
+    use DialogKind::{ModelQuestion, Permission};
+
+    let mut rows = buf.trim_end().lines().rev().map(str::trim);
+    let kind = match adapter.kind.turn_dialog()? {
+        TurnDialog::Heading {
+            rail,
+            box_end,
+            permission,
+            question,
+        } => loop {
+            let row = rows.next()?;
+            if row.starts_with(box_end) {
+                return None;
+            }
+            if !row.starts_with(rail) {
+                continue;
+            }
+            let heading = row.trim_start_matches(rail).trim_start();
+            if permission.iter().any(|title| heading.starts_with(title)) {
+                break Permission;
+            }
+            // A wide pane can draw the sidebar on the same row.
+            if heading == question
+                || heading
+                    .strip_prefix(question)
+                    .is_some_and(|tail| tail.starts_with("    "))
+            {
+                break ModelQuestion;
+            }
+        },
+        TurnDialog::Footer {
+            select,
+            permission,
+            question,
+            save,
+            input_edges,
+            feedback,
+            answer,
+            back,
+        } => {
+            let mut hints = rows.next()?.split('│').map(str::trim);
+            let first = hints.next()?;
+            let digits =
+                |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+            let numbered = first
+                .strip_suffix(select)
+                .and_then(|count| count.split_once('/'))
+                .is_some_and(|(at, total)| digits(at) && digits(total));
+            let second = hints.next();
+            // Editing a queued message has the same save hint as editing a
+            // permission pattern. Only the queued message has an input box.
+            let pattern = first == save[0]
+                && second == Some(save[1])
+                && !rows
+                    .find(|row| !row.is_empty())
+                    .is_some_and(|row| row.starts_with(input_edges));
+            if numbered
+                || first == permission
+                || pattern
+                || (first == feedback && second == Some(back))
+            {
+                Permission
+            } else if question.contains(&first) || (first == answer && second == Some(back)) {
+                ModelQuestion
+            } else {
+                return None;
+            }
+        }
+    };
+    Some(HumanPrompt {
+        kind,
+        warnings: Vec::new(),
+        question: if kind == Permission {
+            "Allow this action?"
+        } else {
+            "Which answer should the model use?"
+        }
+        .to_owned(),
+        keys: "Enter only after checking the selected option or text".to_owned(),
+        trust: None,
+        dismiss: false,
+        differs: None,
+    })
 }
 
 fn legacy_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanPrompt> {

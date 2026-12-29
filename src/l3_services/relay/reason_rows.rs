@@ -1113,7 +1113,7 @@ fn v06_not_composed_is_delivery_with_or_without_a_blocker() {
 fn refused_by(read: &PromptRead, escaped: bool, held: DeferHeld) -> Wrote {
     let refused = wrote(|err| {
         with_request(Shape::Send, |request| {
-            let refused = prompt_refusal(request, escaped, read, err)?;
+            let refused = prompt_refusal(request, escaped, read, "", err)?;
             Ok(Failure::Abandoned {
                 held: refused.expect("the read refuses"),
             })

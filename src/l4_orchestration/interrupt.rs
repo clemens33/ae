@@ -248,7 +248,7 @@ fn bare_cancel(
     let (dir, server, pane, actor) = (request.dir, request.server, request.pane, request.actor);
     let tool = deliver::prompt_tool(request);
     let (_, read) = deliver::prompt_hold(server, pane, InputModel::Unmodelled, tool);
-    if let Some(held) = deliver::prompt_refusal(request, false, &read, err)? {
+    if let Some(held) = deliver::prompt_refusal(request, false, &read, "", err)? {
         return record(dir, target, Some(held), now, actor, cross, err);
     }
     if !guard.check(err)? {
