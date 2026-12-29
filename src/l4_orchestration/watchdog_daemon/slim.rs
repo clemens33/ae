@@ -179,3 +179,79 @@ fn a_draft_on_the_lead_stops_after_three_proven_refusals() {
     }
     assert_eq!(sends, 3);
 }
+
+/// S7. The journal of a session holds rows of every kind, and only a row of the watchdog about this very
+/// notice may end it.
+#[test]
+fn only_a_row_about_this_notice_reserves_the_conversation() {
+    let row = |actor: &str, action: &str, id: &str, summary: &str, more: &str| {
+        Event::parse_line(&format!(
+            r#"{{"ts":"2026-12-28T22:00:00Z","actor":"{actor}","action":"{action}","target":"lead","ref":"{id}","summary":"{summary}"{more}}}"#
+        ))
+        .expect("a journal row")
+    };
+    let said = "Slim worker scout started with 30503 input tokens.";
+    let (held, other) = (
+        format!("[paste-held] slim-notice {said}"),
+        "[paste-held] brief-notice worker scout",
+    );
+    let mark = r#","unverifiable":"paste-held""#;
+    let busy = format!("refused: target stayed busy (composer occupied); {said}");
+    let refused = r#","outcome":"refused""#;
+    for (case, event, sends) in [
+        ("landed", row("watchdog", "slim-notice", "c1", said, ""), 0),
+        (
+            "held",
+            row("watchdog", "delivery-held", "c1", &held, mark),
+            0,
+        ),
+        (
+            "missed",
+            row("watchdog", "slim-notice-missed", "c1", said, ""),
+            0,
+        ),
+        (
+            "another actor",
+            row("lead", "delivery-held", "c1", &held, mark),
+            1,
+        ),
+        (
+            "another action",
+            row("watchdog", "delivery-held", "c1", other, mark),
+            1,
+        ),
+        (
+            "another conversation",
+            row("watchdog", "delivery-held", "c2", &held, mark),
+            1,
+        ),
+        (
+            "a refused try",
+            row("watchdog", "delivery-abandoned", "c1", &busy, ""),
+            1,
+        ),
+        (
+            "a refused outcome",
+            row("watchdog", "slim-notice", "c1", said, refused),
+            1,
+        ),
+    ] {
+        let mut start = Start {
+            name: "scout".into(),
+            id: "c1".into(),
+            path: std::path::PathBuf::new(),
+            attempts: 0,
+        };
+        let mut sent = 0;
+        let missed = start.cycle(
+            &[event],
+            |_| Some(30_503),
+            |_, _| {
+                sent += 1;
+                QuotaDelivery::Delivered
+            },
+        );
+        assert!(missed.is_none(), "{case}");
+        assert_eq!(sent, sends, "{case}");
+    }
+}

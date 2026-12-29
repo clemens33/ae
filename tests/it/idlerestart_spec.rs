@@ -1303,6 +1303,42 @@ fn work_that_waits_for_thirty_minutes_brings_the_question_early() {
     }
 }
 
+/// The box of the orchestrator refused a notice of the watchdog. It names its own matter in `ref`: the
+/// conversation of a slim worker, a dead worker or a window of a quota. Nobody waits for an answer to
+/// it. The refused message of a lead is work that waits.
+///
+/// RED on `05f459ae9`: the question comes 30 minutes after the refusal.
+///
+/// Kills: a notice that counts as work, and a refused message of an agent that counts no longer.
+#[test]
+fn a_refused_notice_of_the_watchdog_is_no_work_that_waits() {
+    for (actor, reference, words, minute) in [
+        (
+            ACTOR,
+            OTHER,
+            "Slim worker scout started with 30503 input tokens.",
+            204,
+        ),
+        (ACTOR, "scout", "worker scout is DEAD", 204),
+        (ACTOR, "advice-Low-window", "quota: 5h window at 81%", 204),
+        ("lead", "send-1", "send: please answer", 70),
+    ] {
+        let more = format!(
+            r#","target":"orchestrator","ref":"{reference}","target_slot":"main","target_session":"orchestrator","target_session_id":"{UUID}","summary":"refused: target stayed busy (composer occupied); {words}""#
+        );
+        let mut world = World::new();
+        world.quiet(39);
+        world.life();
+        world.quiet(1);
+        world.add(actor, "delivery-abandoned", &more);
+        assert_eq!(
+            world.next(200),
+            Some((minute, Step::Question, Cause::Silent)),
+            "{words} of {actor}"
+        );
+    }
+}
+
 #[test]
 fn work_for_another_seat_brings_no_early_question() {
     let helper = format!(
@@ -3487,6 +3523,63 @@ fn has_the_draft(rig: &Rig) {
         let drawn = screen(rig);
         drawn.contains("a synthetic draft") && drawn.contains("(shift+tab to cycle)")
     });
+}
+
+/// Three hours ago ae pasted the question and pressed no Enter, so its text still stands in the box. The
+/// lead of the watching session hears of that once.
+///
+/// Guard: green on `05f459ae9`. No older test takes this alert to the lead.
+///
+/// Kills: the words of the other alert, which speak of running work and name a command that ends a turn,
+/// a second alert hours later, a second question and a restart.
+#[test]
+fn a_question_that_stays_in_the_box_is_told_to_the_lead_once() {
+    let (rig, _) = stands_with_a_draft("idle-alert-held", DRAFT, HOURS);
+    has_a_lead(&rig);
+    let start = start_of(&rig);
+    for (action, more) in [
+        (QUESTION_ACTION, format!(r#""reason":"{start}""#)),
+        (
+            QUESTION_RESULT_ACTION,
+            r#""outcome":"paste-held""#.to_owned(),
+        ),
+    ] {
+        let more = format!(r#","target":"{ROLE}","ref":"held-1",{more}"#);
+        adds(&rig, HOURS, ACTOR, action, &more);
+    }
+    let out = ends(alerts(&rig));
+    let results = rows(&rig, ALERT_RESULT_ACTION);
+    assert_eq!(
+        rows(&rig, ALERT_ACTION).len(),
+        1,
+        "one alert: {}",
+        words(&out)
+    );
+    assert_eq!(results.len(), 1, "with one result: {results:?}");
+    assert_eq!(
+        results[0].outcome.as_deref(),
+        Some(DELIVERED),
+        "{results:?}"
+    );
+    let text = rig.tool.submitted();
+    let said = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let said = said.to_lowercase();
+    for part in ["orchestrator", "health check", "no enter", "draft"] {
+        assert!(said.contains(part), "{part}: {text}");
+    }
+    assert!(!said.contains("running work"), "nothing runs: {text}");
+    assert_eq!(typed_to_the_lead(&rig), 0, "no turn to end: {text}");
+
+    // Only the alert gets older. The question is still one of this start.
+    age_files(&rig, HOURS);
+    let asked = rows(&rig, QUESTION_ACTION);
+    assert_eq!(asked.len(), 1, "asked once: {asked:?}");
+    assert_eq!(start_of(&rig), start, "SETUP: the same start");
+    assert_eq!(asked[0].reason.as_deref(), Some(start.as_str()), "SETUP");
+    ends(alerts(&rig));
+    assert_eq!(rows(&rig, ALERT_ACTION).len(), 1, "told once");
+    assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "asked once");
+    assert_eq!(own_orders(&rig), 0, "nothing was stopped");
 }
 
 /// [`DRAFT`] with a second row, on a seat without a status line of its own.

@@ -27,6 +27,10 @@
 //! are data: the age of a brief, of a reading or of an alert stands in the file that ae reads. A fake
 //! client logs every paste when it ends, before any Enter, so that log proves how often a text came.
 //!
+//! The slice small138 adds to these rulings. A9: the owner hears of an unreachable lead with an empty box
+//! when the last failed attempt was an unconfirmed paste. S3: a notice about a slim start stays owed for
+//! three tries when ae does not find the lead. A refused notice is never the cause of an alert.
+//!
 //! RED and GREEN are read from the code of `eaa9d01a2` and were not run, because the brief allows no
 //! build. GREEN there, as guards on the change, are the tests whose doc comment starts with "Guard".
 //! All others are RED, and each says why.
@@ -85,6 +89,9 @@ const ADVICE_ACTION: &str = "quota-advisory";
 const REFUSES: &str = "echo 'ae-send: retryable-before-submit'; exit 1";
 /// `send` ended without any word about the paste.
 const UNSURE: &str = "exit 3";
+
+/// The conversation of a slim worker.
+const TALK: &str = "0199c0de-7777-4890-abcd-000000000001";
 
 /// The words that end an unreachable alert without a delivery.
 const FREE_AGAIN: &str = "the box is free again";
@@ -1281,6 +1288,8 @@ mod unreachable {
     const OCCUPIED: &str = "target stayed busy (composer occupied)";
     const PROMPT: &str = "target stayed busy (human-only prompt on the pane)";
     const UNREADABLE: &str = "target stayed busy (composer unreadable)";
+    /// What a nudge says that was pasted and that nobody saw submitted.
+    const UNCONFIRMED: &str = "[unconfirmed] idle 10m";
 
     /// A row at `at` in the journal: `actor` did `action` to `seat`.
     fn row(at: i64, actor: &str, action: &str, seat: &str, reference: &str, said: &str) -> String {
@@ -1308,6 +1317,17 @@ mod unreachable {
         /// a row of `action` that says `said`, and the watchdog booked the alert. Since then nobody
         /// has written to the seat.
         fn is_unreachable_since_a_day(&self, seat: &str, action: &str, said: &str) {
+            self.is_unreachable_behind(seat, (action, said), &[]);
+        }
+
+        /// The same, but between the last nudge and the alert a draft refused `notices` of ae. Each is
+        /// its reference and its words.
+        fn is_unreachable_behind(
+            &self,
+            seat: &str,
+            (action, said): (&str, &str),
+            notices: &[(&str, &str)],
+        ) {
             let (day, (slot, launch)) = (now() - 86_400, place(seat));
             let ts = Timestamp::from_epoch(day);
             self.rig.append(
@@ -1320,6 +1340,12 @@ mod unreachable {
                 let at = day + 3_600 + try_ * 60;
                 let failed = row(at, "watchdog", action, seat, launch, said);
                 self.rig.append(SESSION, &failed);
+            }
+            for (reference, words) in notices {
+                let said = format!("refused: {OCCUPIED}; {words}");
+                let at = day + 3_790;
+                let refused = row(at, "watchdog", "delivery-abandoned", seat, reference, &said);
+                self.rig.append(SESSION, &refused);
             }
             let alert = "nudge unreachable/occupied — 3 undelivered attempts (idle 10m)";
             let start = self.start_of(seat, launch);
@@ -1439,7 +1465,7 @@ mod unreachable {
     #[test]
     fn an_alert_after_an_unconfirmed_paste_ends_only_with_a_delivery() {
         let world = World::new("free-unsure");
-        world.is_unreachable_since_a_day(LEAD, "nudge", "[unconfirmed] idle 10m");
+        world.is_unreachable_since_a_day(LEAD, "nudge", UNCONFIRMED);
         let mut watch = Watch::start(&world, "free-unsure");
         watch.cycles(4);
         let freed = world.freed(LEAD);
@@ -1452,6 +1478,201 @@ mod unreachable {
         assert_eq!(sent.0, Some(0), "SETUP: a message lands: {sent:?}");
         watch.cycles(2);
         assert!(!world.needs_the_owner(LEAD), "{}", world.brief());
+    }
+
+    /// The box refused two notices of ae after the last nudge: about a slim start and about a dead worker.
+    /// The nudges of the lead were pasted, and nobody saw them submitted. Those of the colead were
+    /// refused. Both boxes are empty now.
+    ///
+    /// RED on `05f459ae9`: the newest refusal decides, so the free box ends the alert of the lead.
+    ///
+    /// Kills: a notice that counts as the cause of an alert, and an alert after refused nudges that a
+    /// free box ends no longer because a notice was refused too.
+    #[test]
+    fn a_refused_notice_does_not_hide_an_unconfirmed_nudge() {
+        let world = World::new("free-notice");
+        let slim = "Slim worker scout started with 30503 input tokens.";
+        let notices = [(TALK, slim), ("scout", "worker scout is DEAD")];
+        let refused = format!("refused: {OCCUPIED}; idle 10m");
+        for (seat, nudge) in [
+            (LEAD, ("nudge", UNCONFIRMED)),
+            (COLEAD, ("delivery-abandoned", refused.as_str())),
+        ] {
+            world.is_unreachable_behind(seat, nudge, &notices);
+            assert!(world.needs_the_owner(seat), "SETUP: {seat} is unreachable");
+        }
+        let mut watch = Watch::start(&world, "free-notice");
+        watch.cycles(4);
+        let freed = world.freed(LEAD);
+        assert!(freed.is_empty(), "the box proves nothing: {freed:?}");
+        assert!(world.needs_the_owner(LEAD), "{}", world.brief());
+        let freed = world.freed(COLEAD);
+        assert_eq!(freed.len(), 1, "control: {freed:?}\n{}", world.journal());
+        assert!(!world.needs_the_owner(COLEAD), "{}", world.brief());
+    }
+
+    /// A9: the last nudges of the lead and of the worker were pasted, and nobody saw them submitted. The
+    /// box of each is empty, so no draft explains it. The nudges of the colead were refused before
+    /// the paste, and its box is free again. The proven orchestrator runs beside the session.
+    ///
+    /// RED on `05f459ae9`: an empty box keeps each alert off the phone.
+    ///
+    /// Kills: silence about a lead that swallows each paste, one more message for each cycle or each
+    /// watchdog, one without the seat, the session, the time or a word on what to do, one that blames a
+    /// draft, and one about a seat that takes messages again or about a worker.
+    #[test]
+    fn the_owner_hears_once_of_a_lead_that_swallows_each_paste() {
+        let world = World::new("free-told");
+        let role = world.with_a_role();
+        let since = now() - 86_400 + 3_800;
+        for seat in [LEAD, KID] {
+            world.is_unreachable_since_a_day(seat, "nudge", UNCONFIRMED);
+        }
+        let refused = format!("refused: {OCCUPIED}; idle 10m");
+        world.is_unreachable_since_a_day(COLEAD, "delivery-abandoned", &refused);
+        for run in ["free-told-a", "free-told-b"] {
+            let mut watch = Watch::start(&world, run);
+            watch.cycles(3);
+            watch.stop();
+        }
+        let freed = world.freed(COLEAD);
+        assert_eq!(freed.len(), 1, "control: {freed:?}\n{}", world.journal());
+
+        let told = phone_gets(&role, "");
+        assert_eq!(told.len(), 1, "one message: {told:?}\n{}", world.journal());
+        let said = &told[0];
+        let names = |name: &str| {
+            let mut words = said.split(|at: char| !at.is_alphanumeric());
+            words.any(|word| word == name)
+        };
+        assert!(names(LEAD) && names(SESSION), "who it is: {said}");
+        let clock = |at: i64| Timestamp::from_epoch(at).to_string()[11..16].to_owned();
+        let is_dated = [since, since + 60]
+            .map(clock)
+            .iter()
+            .any(|at| said.contains(at));
+        assert!(is_dated, "since the alert at {}: {said}", clock(since));
+        let lower = said.to_lowercase();
+        assert!(lower.contains("unreachable"), "what is wrong: {said}");
+        let helps = ["check", "look", "restart", "relaunch", "attach"];
+        let is_help = helps.iter().any(|word| lower.contains(word));
+        assert!(is_help, "what helps: {said}");
+        assert!(!lower.contains("unsent text"), "its box is empty: {said}");
+        let twice = phone_gets(&world.rig.dir(SESSION), "");
+        assert!(twice.is_empty(), "twice with `also`: {twice:?}");
+        assert!(world.needs_the_owner(LEAD), "{}", world.brief());
+    }
+}
+
+/// S3: the notice to the lead about a slim worker that started too big.
+mod slim {
+    use super::*;
+
+    const NOTICE: &str = "Slim worker kid";
+    const GIVEN_UP: &str = "slim-notice-missed";
+
+    impl World {
+        /// The worker runs slim, and its first request had 30,503 tokens. ae owes nobody instructions.
+        fn started_too_big(&self) {
+            let account = self.rig.scratch.join("account");
+            let store = account
+                .join("projects")
+                .join(ae::carry::project_key(&self.rig.scratch));
+            fs::create_dir_all(&store).expect("SETUP: the account");
+            fs::write(self.rig.root.join("slim-rules.md"), "Hard limits.\n")
+                .expect("SETUP: the core text");
+            let talk = concat!(
+                r#"{"type":"user","isSidechain":false,"timestamp":"2026-12-01T08:00:00.000Z","message":{"role":"user","content":"Read the brief."}}"#,
+                "\n",
+                r#"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-01T08:00:01.000Z","requestId":"req-1","message":{"id":"msg-1","type":"message","role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":3,"cache_creation_input_tokens":18000,"cache_read_input_tokens":12500,"output_tokens":7}}}"#,
+                "\n",
+            );
+            fs::write(store.join(format!("{TALK}.jsonl")), talk).expect("SETUP: its transcript");
+            let (slot, _) = place(KID);
+            let account = account.display().to_string();
+            for (key, value) in [
+                ("slim", "on"),
+                ("harness_session", TALK),
+                ("config_home", account.as_str()),
+            ] {
+                self.records(&format!("{key}.{slot}"), value);
+            }
+            self.holds_instructions();
+        }
+
+        /// The pane of the lead carries its name, or none, and then ae does not find the lead.
+        fn names_the_lead(&self, is_named: bool) {
+            let mut stamp = vec!["set-option", "-p", "-t", &self.lead];
+            stamp.extend(if is_named {
+                ["@ae_agent", LEAD]
+            } else {
+                ["-u", "@ae_agent"]
+            });
+            self.rig.tmux(&stamp);
+        }
+
+        /// The launch row of the lead is whole, or it is empty and proves no launch.
+        fn proves_the_lead(&self, is_whole: bool) {
+            let (slot, launch) = place(LEAD);
+            let value = if is_whole { launch } else { "" };
+            self.records(&format!("launch_id.{slot}"), value);
+        }
+    }
+
+    /// ae cannot address the lead in the first two cycles. Nothing was pasted, and ae knows it.
+    ///
+    /// RED on `05f459ae9`: it takes the first try for an uncertain one, and the lead never hears of it.
+    ///
+    /// Kills: a notice that ends with a try which reached no pane, a rule for one of the two causes only,
+    /// and a second notice after the first one landed.
+    #[test]
+    fn a_lead_that_ae_cannot_address_for_a_while_is_told_later() {
+        let ways: [(&str, fn(&World, bool)); 2] = [
+            ("slim-no-name", World::names_the_lead),
+            ("slim-no-launch", World::proves_the_lead),
+        ];
+        for (tag, is_addressable) in ways {
+            let world = World::new(tag);
+            world.started_too_big();
+            is_addressable(&world, false);
+            let mut watch = Watch::begin(&world, tag);
+            watch.cycles(1);
+            world.got(LEAD, NOTICE, 0);
+            is_addressable(&world, true);
+            for cycles in [2, 3] {
+                watch.cycles(cycles);
+                world.got(LEAD, NOTICE, 1);
+            }
+        }
+    }
+
+    /// The pane of the lead carries no name for five cycles. The documents promise three tries and then a
+    /// row.
+    ///
+    /// RED on `05f459ae9`: the notice ends after one try, and no row says so.
+    ///
+    /// Kills: tries without an end, an end without a word, and one more row for each cycle.
+    #[test]
+    fn a_notice_that_never_finds_the_lead_ends_with_one_row() {
+        let world = World::new("slim-missed");
+        world.started_too_big();
+        world.names_the_lead(false);
+        let mut watch = Watch::begin(&world, "slim-missed");
+        watch.cycles(5);
+        let ends = world
+            .events()
+            .into_iter()
+            .filter(|row| row.action == GIVEN_UP);
+        let ends: Vec<Event> = ends.collect();
+        let [end] = ends.as_slice() else {
+            panic!("one row: {ends:?}\n{}", world.journal());
+        };
+        assert_eq!(end.reference.as_deref(), Some(TALK), "{end:?}");
+        let said = end.summary.as_deref().unwrap_or_default();
+        assert!(said.contains(KID) && said.contains("30503"), "{end:?}");
+        world.names_the_lead(true);
+        watch.cycles(2);
+        world.got(LEAD, NOTICE, 0);
     }
 }
 
