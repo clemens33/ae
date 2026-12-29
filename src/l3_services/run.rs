@@ -2470,8 +2470,14 @@ fn launch_store(
         canonical_current,
         canonical_base,
     )?;
-    prove_implicit_store(slot, seat.tool, &identity)?;
+    prove_implicit_store(slot, seat.tool, &identity.recorded, &identity.recorded_base)?;
     Ok((current, identity))
+}
+
+/// Before refresh stops the tool, check the store the restart will select
+/// from the retained rows, even if the profile now names another home.
+pub(crate) fn prove_retained_store(slot: &str, seat: &Seat) -> Result<(), String> {
+    prove_implicit_store(slot, seat.tool, &seat.config_home, &seat.config_home_base)
 }
 
 /// What a resume says when the config home the profile now names is not the
@@ -2605,12 +2611,13 @@ fn current_notice(
 fn prove_implicit_store(
     slot: &str,
     tool: ToolKind,
-    identity: &ConfigHomeIdentity,
+    home: &crate::meta::RecordedConfigHome,
+    home_base: &crate::meta::RecordedConfigHomeBase,
 ) -> Result<(), String> {
     let (
         crate::meta::RecordedConfigHome::Implicit(recorded),
         crate::meta::RecordedConfigHomeBase::Path(base),
-    ) = (&identity.recorded, &identity.recorded_base)
+    ) = (home, home_base)
     else {
         return Ok(());
     };

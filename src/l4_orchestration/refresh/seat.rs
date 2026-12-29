@@ -259,8 +259,8 @@ impl Seat {
             .or_else(|why| refused(Refusal::Tool, format!("its meta cannot be read: {why}")))?;
         let slot = self.target.slot.as_str();
         let dir = self.work_dir(&bytes);
-        match crate::run::read_seat(&self.dir, slot, None) {
-            Ok(seat) if seat.tool == seat.recorded_tool && seat.tool == self.tool => {}
+        let seat = match crate::run::read_seat(&self.dir, slot, None) {
+            Ok(seat) if seat.tool == seat.recorded_tool && seat.tool == self.tool => seat,
             Ok(seat) => {
                 return refused(
                     Refusal::Tool,
@@ -273,7 +273,7 @@ impl Seat {
             }
             // A directory that is gone fails this read too.
             Err(why) => return dir.and_then(|_| refused(Refusal::Tool, why)),
-        }
+        };
         let project = dir?;
         let path = refresh::records(
             &self.dir,
@@ -284,6 +284,8 @@ impl Seat {
             &project,
         )
         .map_err(refresh::Gap::refusal)?;
+        crate::run::prove_retained_store(slot, &seat)
+            .map_err(|why| Refused::new(Refusal::Store, why))?;
         path.map_or_else(|| self.store_file(), Ok)
             .and_then(|path| Baseline::read(self.tool, &self.conversation, &path))
             .or_else(|why| refused(Refusal::Store, why))
