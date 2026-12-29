@@ -2,6 +2,45 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.144] - 2026-12-29
+Release proof: hp whole receipt of d6b96527cb97f996a9077b8838288fd7296ba8ad; repeated 3 times after one failure: macOS ae::it autotrust_spec::v14_repeated_declines_name_once_without_keys_or_reservation, ae::it watchdog_step_spec::a_step_inside_a_held_move_retries_and_only_the_original_session_resumes
+- Add the acceptance tests for recovery advice that ae accepts and for a free box before the first turn
+- Give the screen helper of the free box tests a name of its own
+- Read the command of the advice with map_or_else
+- Add the tests that a free box ends each count of refused questions and that a running turn ends no alert
+- Match refresh advice to the resume records and retry after the input box clears
+- Reset failed challenges and wait notices when the input box is free again
+- Add the tests that each end of an alert ends the counts of its seat and that an orchestrator has a free box too
+- Add the tests that a new tool start and a free box under the alert of the seat end the counts too
+- Restart failed delivery counts when the seat becomes reachable
+- Pin that a question is told when only its text differs from the one before
+- Say that a held question is named after two reads in a row
+- Pin that a launch refused after a live rename keeps the old helper path
+- Keep live rename aliases when a launch loses its session before locking
+- Pin that a role question follows its renamed recipient, never a replacement
+- Follow the pinned recipient of a role request across session renames
+- Pin that a resume trim never delivers a claimed wake slot again
+- Pin that a resume trim holds claimed and skipped wake slots for 54 hours
+- Keep spent scheduled wake slots for 54 hours across resume trims
+- Say that a resume trim keeps wake claims for 54 hours
+- Allow two free box readings when the tool start is unknown
+- Pin that a skipped crash restore keeps the alias of a live rename
+- Preserve rename aliases that crash restore finds at preflight
+- Test a new tool start with a client that ps names
+- Pin that a reseat claims and starts nothing once its slot is retaken
+- Pin that a reseat claims and starts nothing for a same-named successor
+- Pin that a reseat links no successor and offers no retry on a retaken slot
+- Require a published seat move before starting the new profile
+- Say that a reseat stops when it cannot publish the move
+- Describe the reseat refusal before start and the attempted launch record
+- Say how to repeat a reseat that could not write its move
+- Pin that an accept never takes on a request whose asker retired
+- Pin that an accept never relies on an asker ledger it cannot read
+- Refuse a fresh acceptance when the asker has retired or its ledger is unavailable
+- Describe when accept refuses a retired or unreadable asker
+- Say that accept judges only complete journal lines
+- Replace expect in the restore race helper, which clippy refuses
+
 ## [v2026.12.143] - 2026-12-29
 Release proof: hp whole receipt of 1c09fe472df033eca841add4975e70092a13340a
 - Pin that a resumed worker returns to its own folder
