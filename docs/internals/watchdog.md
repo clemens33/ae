@@ -413,7 +413,11 @@ keeps unchanged text quiet. The main seat acknowledges the batch
 with a `state done` event at or after the latest delivery or an idle frame in a
 later cycle. The latter requires a verified watchdog overview row in
 `events.jsonl` for that delivery and a readable idle frame without a final
-error row. The watchdog saves the observation second as `overview_turn_seen_at`
+error row. An overview joined to a reseat continuation keeps an unconfirmed row
+when only the recovery Enter lands it. That row counts when only the recovery spend
+and then its verified receipt follow for its seat, launch and body file name, also
+after a rename. Both carry the same second, at or after the booking. The booking
+stays. The watchdog saves the observation second as `overview_turn_seen_at`
 in schema 1. It must exceed the latest delivery second and be at most the
 cycle time. A new delivery resets the proof. The oldest outstanding delivery
 owns the deadline. After `sweep * 2 + 60` seconds without either sign the
