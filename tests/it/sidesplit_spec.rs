@@ -490,6 +490,88 @@ fn letters_of_another_width_hide_no_main_box_beside_a_side_chat() {
     }
 }
 
+/// Hindi counts more cells than the terminal draws. On such a row a bar of the side chat is as good a
+/// divider as the real one. The rows of the box still show which cells are its own.
+const TABLES: [&str; 2] = ["  │ a │ b │", "  │   ├── src"];
+
+/// `frame` with the main half of its row `at` taken from the recorded turn in Hindi.
+fn with_hindi(frame: &str, at: usize) -> String {
+    let (_, turn) = frame!("own-hindi-sent", "100");
+    let row = turn.split('\n').find(|row| row.contains('ह'));
+    let Some((main, _)) = row.and_then(|row| row.rsplit_once('│')) else {
+        panic!("SETUP: a row of Hindi beside the divider: {turn}");
+    };
+    with_row(frame, at, |row| {
+        let side = row.rsplit_once('│').map_or("", |(_, side)| side);
+        format!("{main}│{side}")
+    })
+}
+
+#[test]
+fn a_table_beside_a_wide_count_in_the_transcript_hides_no_main_box() {
+    for words in TABLES {
+        for (name, frame) in [
+            frame!("own-hindi-sent", "100"),
+            frame!("own-flags-sent", "100"),
+        ] {
+            reads_empty(name, &filled(frame, words), HarnessState::Idle);
+        }
+    }
+}
+
+#[test]
+fn a_turn_beside_hindi_and_a_table_is_still_read() {
+    let (name, frame) = frame!("main-busy", "100");
+    let turn = with_hindi(frame, 17);
+    reads_empty(name, &turn, HarnessState::Busy);
+    for words in TABLES {
+        reads_empty(name, &beside(&turn, 17, &[words]), HarnessState::Busy);
+    }
+}
+
+#[test]
+fn hindi_and_a_table_free_no_box_while_the_side_chat_has_the_focus() {
+    let (name, frame) = FOCUS;
+    for words in TABLES {
+        refused(name, &beside(&with_hindi(frame, 17), 17, &[words]));
+    }
+}
+
+/// Here both bars stand in a row of the box, and the row alone cannot say which of them is the divider.
+/// To take the first is to lose the end of the draft, and to press Enter on more than was pasted.
+#[test]
+fn a_hindi_draft_with_two_possible_dividers_is_refused() {
+    let (name, frame) = frame!("own-hindi", "100");
+    let payload = include_str!("../fixtures/own-enter/hindi.txt");
+    assert!(
+        region::holds_pasted(frame, CODEX, payload),
+        "{name}: {frame}"
+    );
+    let at = frame.split('\n').position(|row| row.contains('ह'));
+    let Some(at) = at else {
+        panic!("SETUP: a row of Hindi in the box: {frame}");
+    };
+    // Four blank cells at the end of the draft become text that looks like the side prompt.
+    let longer = with_row(frame, at, |row| {
+        row.replacen("    \u{1b}[2m│", "│› x\u{1b}[2m│", 1)
+    });
+    assert!(
+        printed(&longer).contains("│› x│›"),
+        "SETUP: the text ends the draft at the divider: {longer}"
+    );
+    // To pick either bar reads an occupied box, so only this verdict says that none was picked.
+    assert_eq!(
+        gate(&longer),
+        (Occupancy::Unreadable, 0, 0),
+        "{name}: {longer}"
+    );
+    refused(name, &longer);
+    assert!(
+        !region::holds_pasted(&longer, CODEX, payload),
+        "{name}: {longer}"
+    );
+}
+
 #[test]
 fn the_pointer_to_a_long_message_is_proven_beside_a_side_chat() {
     for (name, frame) in [
