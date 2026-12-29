@@ -417,7 +417,7 @@ fn locked_live_journal_failure_still_publishes_and_reports_seats_not_told() {
                 rig.name
             ),
             format!(
-                "Warning: the rename record was not journaled (could not lock {} within 5s: {}: the lock path is a directory — refused before any open).\n",
+                "Warning: the rename record was not journaled (could not lock {}: {}: the lock path is a directory — refused before any open).\n",
                 lock.display(),
                 lock.display()
             )

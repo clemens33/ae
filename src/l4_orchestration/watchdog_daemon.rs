@@ -1853,11 +1853,13 @@ fn watch(
     let global_config = crate::global_config_of(meta_dir);
     let mut beat_failed = false;
     loop {
-        // A missing proof is an observation failure. Only an actual
-        // missing meta under proof is the state-side stop verdict.
-        let read = crate::store::binding::local(meta_dir)
-            .map_err(io::Error::other)
-            .and_then(|(real, _publication)| crate::meta::read_bytes(&real));
+        use crate::store::binding::WatchRecord;
+        let read = match crate::store::binding::watch_record(meta_dir) {
+            Ok(WatchRecord::Departed) => return Ok(0),
+            Ok(WatchRecord::Missing) => Err(io::ErrorKind::NotFound),
+            Ok(WatchRecord::Ready(bytes)) => Ok(bytes),
+            Err(_) => Err(io::ErrorKind::Other),
+        };
         // ONE parse per cycle, and it happens BEFORE the probe because the
         // probe has to be aimed at the server this cycle's record names.
         let parsed = read
@@ -1898,10 +1900,13 @@ fn watch(
             }
         }
         let probe = transport::verify_session_absent(&server, session);
-        let ran_cycle = match continuation(read.as_ref().err().map(io::Error::kind), &probe) {
+        let ran_cycle = match continuation(read.as_ref().err().copied(), &probe) {
             Continuation::Stop => {
-                // PROVEN gone.
-                let _ = clear_published(&server, session);
+                // A server-side stop with an unreadable record gives us
+                // no authority to target a session by its reusable name.
+                if matches!(read, Ok(_) | Err(io::ErrorKind::NotFound)) {
+                    let _ = clear_published(&server, session);
+                }
                 return Ok(0);
             }
             Continuation::Retry => {

@@ -7923,8 +7923,8 @@ mod tests {
         };
         let unrecorded = |to: &str, dir: &std::path::Path| {
             format!(
-                "ae: ask ae-20260827T071112Z-00000001 was delivered to {to} but its event was not emitted: could not append to {}: the original session is no longer provable. No answer can be matched. Do not ask again.\n",
-                dir.join("events.jsonl").display()
+                "ae: ask ae-20260827T071112Z-00000001 was delivered to {to} but its event was not emitted: could not lock {}: the original session is no longer provable. No answer can be matched. Do not ask again.\n",
+                dir.join("events.jsonl.lock").display()
             )
         };
         let dir = meta_dir("askrun/s", &body);

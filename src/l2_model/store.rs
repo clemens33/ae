@@ -181,8 +181,7 @@ pub fn lock_path(path: &Path) -> PathBuf {
 /// Why a locked append did not happen: which step, on which path.
 #[derive(Debug)]
 pub enum Error {
-    /// The lock file could not be opened or the lock was not acquired within
-    /// [`LOCK_WAIT`].
+    /// The lock could not be proved, opened or acquired.
     Lock(String, io::Error),
     /// The append itself failed (and was rolled back where it could be).
     Append(String, io::Error),
@@ -191,11 +190,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Lock(path, cause) => write!(
-                out,
-                "could not lock {path} within {}s: {cause}",
-                LOCK_WAIT.as_secs()
-            ),
+            Self::Lock(path, cause) => write!(out, "could not lock {path}: {cause}"),
             Self::Append(path, cause) => write!(out, "could not append to {path}: {cause}"),
         }
     }

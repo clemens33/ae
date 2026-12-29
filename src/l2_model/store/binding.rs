@@ -72,13 +72,20 @@ fn concrete(dir: &Path) -> io::Result<PathBuf> {
 }
 
 pub(crate) fn settled(dir: &Path) -> io::Result<(PathBuf, File)> {
+    let (path, held) = published_path(dir)?;
+    if !super::node_meta(&path)?.is_dir() {
+        return Err(changed());
+    }
+    Ok((path, held))
+}
+
+fn published_path(dir: &Path) -> io::Result<(PathBuf, File)> {
     let path = concrete(dir)?;
     let held = exclude(&path)?;
     if path
         .file_name()
         .is_none_or(|name| name.as_encoded_bytes().starts_with(b".ending."))
         || concrete(dir)? != path
-        || !super::node_meta(&path)?.is_dir()
     {
         return Err(changed());
     }
@@ -86,8 +93,12 @@ pub(crate) fn settled(dir: &Path) -> io::Result<(PathBuf, File)> {
 }
 
 fn recorded(path: &Path) -> io::Result<String> {
+    Ok(read_record(path)?.map_or_else(String::new, |(id, _)| id))
+}
+
+fn read_record(path: &Path) -> io::Result<Option<(String, Vec<u8>)>> {
     match super::read_source(&path.join(super::META)) {
-        super::SourceRead::Absent => Ok(String::new()),
+        super::SourceRead::Absent => Ok(None),
         super::SourceRead::Ready(bytes) => {
             let id = crate::meta::session_id_of(&bytes);
             if id.is_empty()
@@ -97,7 +108,7 @@ fn recorded(path: &Path) -> io::Result<String> {
             {
                 return Err(changed());
             }
-            Ok(id)
+            Ok(Some((id, bytes)))
         }
         super::SourceRead::Invalid(why) | super::SourceRead::Unreadable(why) => {
             Err(io::Error::other(why))
@@ -130,14 +141,14 @@ impl Origin {
         Ok(origin)
     }
 
-    fn prove(&self, path: &Path) -> io::Result<()> {
+    fn owns_directory(&self, path: &Path) -> io::Result<bool> {
         let saved = self.directory.metadata()?;
         let now = super::node_meta(path)?;
-        if now.is_dir()
-            && now.dev() == saved.dev()
-            && now.ino() == saved.ino()
-            && self.id == recorded(path)?
-        {
+        Ok(now.is_dir() && now.dev() == saved.dev() && now.ino() == saved.ino())
+    }
+
+    fn prove(&self, path: &Path) -> io::Result<()> {
+        if self.owns_directory(path)? && self.id == recorded(path)? {
             Ok(())
         } else {
             Err(changed())
@@ -422,6 +433,46 @@ pub(crate) fn watching() -> bool {
 // An unsuccessful admission is itself a remembered observation.
 fn watched(dir: &Path) -> Option<Participant> {
     WATCH.with_borrow(|slot| slot.as_ref().filter(|(home, _)| home == dir).cloned())
+}
+
+/// A successor cannot authorize cleanup by the old session name.
+pub(crate) enum WatchRecord {
+    Departed,
+    Missing,
+    Ready(Vec<u8>),
+}
+
+/// Use one settled observation for both identity and the cycle input.
+/// Only an absent meta in the original legacy directory permits the
+/// ordinary stop cleanup. Uncertain reads retain the same admission.
+pub(crate) fn watch_record(dir: &Path) -> io::Result<WatchRecord> {
+    let (_, Some(pin)) = watched(dir).ok_or_else(changed)? else {
+        return Err(changed());
+    };
+    let (path, _held) = match published_path(dir) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => {
+            // Recheck the original spelling under its own exclusion.
+            // If an alias has appeared, resolve it afresh next cycle.
+            let _guard = super::lock(&key(dir)?, Duration::ZERO)?;
+            if super::node_meta(dir).is_err_and(|cause| cause.kind() == io::ErrorKind::NotFound) {
+                return Ok(WatchRecord::Departed);
+            }
+            return Err(why);
+        }
+        result => result?,
+    };
+    match pin.owns_directory(&path) {
+        Ok(false) => return Ok(WatchRecord::Departed),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(WatchRecord::Departed),
+        Err(why) => return Err(why),
+        Ok(true) => {}
+    }
+    match read_record(&path)? {
+        None if pin.id.is_empty() => Ok(WatchRecord::Missing),
+        Some((id, bytes)) if id == pin.id => Ok(WatchRecord::Ready(bytes)),
+        Some((id, _)) if id.is_empty() => Err(changed()),
+        _ => Ok(WatchRecord::Departed),
+    }
 }
 
 pub(crate) fn local(dir: &Path) -> io::Result<(PathBuf, Option<File>)> {
