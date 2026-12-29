@@ -386,6 +386,20 @@ pub(crate) fn refused_notice(row: &Event) -> bool {
         && !clause.ends_with(" wake turn")
 }
 
+/// A held paste or an uncertain result ends the booking just like a delivery.
+/// A later entry into the band can reuse the receipt and owe a fresh refusal.
+fn quota_settled(row: &Event, action: &str) -> bool {
+    if !QUOTA_DELIVERY_ACTIONS.contains(&action) {
+        return false;
+    }
+    crate::tracked::reserved_action(row).0 == action
+        || row.action.strip_suffix("-dropped") == Some(action)
+            && row
+                .summary
+                .as_deref()
+                .is_some_and(|text| text.starts_with("delivery result uncertain"))
+}
+
 /// The first refusal survives a daemon restart. If a viewer held the first
 /// attempt, one new observation may still prove the composer occupied.
 pub(crate) fn refusal_recorded(
@@ -412,10 +426,13 @@ pub(crate) fn refusal_recorded(
         if row.actor == WATCHDOG_ACTOR
             && row.reference.as_deref() == Some(reference)
             && row.target.as_deref() == Some(target)
-            && row.action == crate::tracked::ABANDONED_ACTION
-            && qualifies(row)
         {
-            return true;
+            if quota_settled(row, action) {
+                break;
+            }
+            if row.action == crate::tracked::ABANDONED_ACTION && qualifies(row) {
+                return true;
+            }
         }
     }
     false
