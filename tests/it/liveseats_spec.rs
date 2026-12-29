@@ -32,10 +32,12 @@ mod autocompact_list_spec;
 const NOW: i64 = 2_000_000;
 
 /// The existing agent keys, in their published order (docs/reference/commands.md).
-const EXISTING_AGENT_KEYS: [&str; 8] = [
+const EXISTING_AGENT_KEYS: [&str; 10] = [
     "ref",
     "alias",
     "name",
+    "slot",
+    "pane",
     "session_id",
     "alive",
     "observed",
@@ -946,6 +948,47 @@ fn ae_list_json_reports_a_live_seat_from_its_fresh_fact_and_recorded_home() {
     // The human table is not where these facts go.
     let human = list(&server, &root, false);
     assert!(!human.contains("Spec Model 9"), "{human}");
+}
+
+/// #12: a script that must reach a seat reads its slot and its pane here, and needs no second look
+/// through tmux. The slot is the record's. The pane is the one live pane of that slot, and `null`
+/// when no pane or more than one carries the slot, never a guess.
+#[test]
+fn ae_list_json_names_the_slot_and_the_one_pane_of_a_seat() {
+    let (server, root, _, pane) = live_session("where");
+    let place = || {
+        let stdout = list(&server, &root, true);
+        let session = listed_session(&stdout);
+        let lead = agent(&session, "lead");
+        let member = |key: &str| {
+            lead.get(key)
+                .cloned()
+                .unwrap_or_else(|| panic!("no {key}: {stdout}"))
+        };
+        (member("slot"), member("pane"))
+    };
+    let run = |args: &[&str]| tmux(&server.socket, &server.scratch, args);
+    assert_eq!(place(), (Value::str("main"), Value::str(&pane)));
+
+    let (split, other) = run(&[
+        "split-window",
+        "-d",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-t",
+        &pane,
+        "exec sleep 300",
+    ]);
+    assert!(split, "a second pane");
+    assert!(
+        run(&["set-option", "-p", "-t", other.trim(), "@ae_slot", "main"]).0,
+        "the same slot on it"
+    );
+    assert_eq!(place(), (Value::str("main"), Value::Null), "two panes");
+
+    assert!(run(&["kill-server"]).0, "the server stops");
+    assert_eq!(place(), (Value::str("main"), Value::Null), "no server");
 }
 
 #[test]

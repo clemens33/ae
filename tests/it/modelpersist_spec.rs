@@ -937,6 +937,8 @@ fn a10_list_shows_manual_effort_and_keeps_the_json_key_contract() {
             "ref",
             "alias",
             "name",
+            "slot",
+            "pane",
             "session_id",
             "alive",
             "observed",

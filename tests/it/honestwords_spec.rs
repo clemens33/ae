@@ -340,6 +340,8 @@ fn honestwords_list_labels_declarations_and_observation_independently() {
                 "ref",
                 "alias",
                 "name",
+                "slot",
+                "pane",
                 "session_id",
                 "alive",
                 "observed",

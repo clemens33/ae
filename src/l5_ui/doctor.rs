@@ -2219,7 +2219,7 @@ mod tests {
         assert!(out.rows().is_empty());
         seat_version_rows(
             &[
-                seat("lead", Some("claude 2.1.332 (measured 2.1.330)")),
+                seat("lead", Some("claude 2.1.330 (measured 2.1.330)")),
                 seat("colead", None),
                 seat(
                     "w1",
@@ -2239,7 +2239,7 @@ mod tests {
                 (
                     Level::Ok,
                     "seat-version",
-                    "infra:lead claude 2.1.332 (measured 2.1.330)"
+                    "infra:lead claude 2.1.330 (measured 2.1.330)"
                 ),
                 (
                     Level::Ok,

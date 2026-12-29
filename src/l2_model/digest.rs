@@ -1485,7 +1485,7 @@ mod tests {
             r#""goal":"ship the login flow","goal_set_epoch":1779990000,"#,
             r#""branch":"feature/login","last_active_epoch":1780000000,"#,
             r#""needs_attention":true,"attention":"blocked","attention_rank":3,"#,
-            r#""agents":[{"ref":"claude:lead","alias":"claude","name":"lead","#,
+            r#""agents":[{"ref":"claude:lead","alias":"claude","name":"lead","slot":null,"pane":null,"#,
             r#""session_id":"e795c9e9","alive":true,"observed":"idle","state":"blocked","reason":"blocked","#,
             r#""client":"unknown","account":null,"runtime":{"model":"unknown","effort":"unknown"},"conversation":null,"background_task":false}],"#,
             r#""coverage":{"joined_live_seats":0,"live_seats":1,"unknown_seats":0}"#,
@@ -1812,7 +1812,7 @@ mod tests {
     #[test]
     fn sc_509_an_agent_entry_renders_every_documented_member() {
         // An AgentEntry exists only because the roster was READ, so there is no
-        // unreadable case here and no conditional: all eight members, always.
+        // unreadable case here and no conditional: these members, always.
         let value = AgentEntry {
             reference: "claude:lead".to_owned(),
             alias: "claude".to_owned(),
@@ -1846,6 +1846,8 @@ mod tests {
                 "ref",
                 "alias",
                 "name",
+                "slot",
+                "pane",
                 "session_id",
                 "alive",
                 "observed",
@@ -1865,7 +1867,8 @@ mod tests {
             Some(&json::Value::Str(ABSENT_SESSION_ID.to_owned())),
             "an absent session id is frozen's dash, never null: {value}"
         );
-        for key in ["alive", "state", "reason"] {
+        // A seat whose slot or pane nobody proved says so: `null`, never a guess.
+        for key in ["slot", "pane", "alive", "state", "reason"] {
             assert_eq!(value.get(key), Some(&json::Value::Null), "{key} is null");
         }
     }

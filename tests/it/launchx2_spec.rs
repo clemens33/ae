@@ -367,3 +367,6 @@ fn launchx2_orchestrator_notes_each_ignored_identity_section_independently() {
         );
     }
 }
+
+#[path = "launchbase_spec.rs"]
+mod launchbase_spec;

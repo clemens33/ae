@@ -1625,7 +1625,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_failed_branch_checkout_returns_bounded_inert_diagnostics() {
+    fn only_a_failed_checkout_returns_bounded_inert_diagnostics() {
         let w = OsString::from("/origin");
         let add = argv(&w, &Query::AddBranch("topic", "/tree", "id"));
         let diagnostic = format!("first\n{}\x1b[31mreason\n", "hook\n".repeat(11));
@@ -1642,6 +1642,10 @@ mod tests {
         assert_eq!(answer(&add, true), "stdout");
         let (base, tip, branch) = ("main", "HEAD", "topic");
         let worktree = w.as_os_str();
+        // A launch that gets no worktree shows the reason of git, as a branch checkout does.
+        let detached = argv(&w, &Query::WorktreeAdd { worktree });
+        assert_eq!(answer(&detached, false), shown);
+        assert_eq!(answer(&detached, true), "stdout");
         for query in [
             Query::IsWorkTree,
             Query::Head,
@@ -1671,7 +1675,6 @@ mod tests {
             Query::ReflogNewest,
             Query::IgnoredOthers,
             Query::WorktreePrune,
-            Query::WorktreeAdd { worktree },
             Query::AddAll,
             Query::Commit {
                 subject: "subject",

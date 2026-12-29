@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 
 const USAGE: &str =
-    "Usage: _compact [-f] [--keep-history] [--digest-only] <session-name> [--exec-plan <path>]";
+    "Usage: ae reboot [-f] [--keep-history] [--digest-only] <session-name> [--exec-plan <path>]";
 const REFERENCE: &str = "ae-20260829T000000Z-abcd1234";
 
 /// Three independent bits: force, keep history, digest only.
@@ -734,6 +734,31 @@ fn compactrun_plan_failure_keeps_durable_recovery_after_removing_source() {
     assert!(!plan.exists());
     assert!(!err.contains("Starting fresh session"));
     crossed(&rig);
+}
+
+/// The archive stands and the old session is gone, but no new session runs (#71). A script reads
+/// only the exit code, so 0 told it that the reboot was done. The four lines stay as they are,
+/// because each of them is true, and the text on stderr still names the way back.
+#[test]
+fn compactrun_a_fresh_session_that_does_not_start_is_a_failed_reboot() {
+    let rig = Rig::new("crnochild");
+    // The roster names a profile that the config does not define, so the launch refuses it.
+    std::fs::write(
+        rig.home.join("config"),
+        "[profiles]\nfake = \"sh\"\n\n[roster]\nfake = missing\n\n[workspace]\nmain = fake\nlayout = vertical\n",
+    )
+    .expect("a config whose main seat cannot start");
+    let (code, out, err) = rig.run(&argv(&rig, 5));
+    assert_eq!(out, contract(&rig), "{err}");
+    assert!(
+        err.contains(&format!(
+            "ae: the fresh session did not start. The archive is intact — start it by hand:\n      {}\n",
+            recovery(&rig)
+        )),
+        "{err}"
+    );
+    crossed(&rig);
+    assert_eq!(code, Some(1), "no new session runs: {err}");
 }
 
 #[test]

@@ -241,6 +241,8 @@ Conventions:
   reviewed). THE LOOP CLOSES ONLY AT RETIRE, and the spawner owns it: retire
   promptly after review, never park a finished worker "just in case", and
   never declare yourself done while an agent you spawned still runs.
+  After a slice lands, the lead runs `ae worktree gc`, removes what it says
+  can go, and reports what stays with path, reason and owner.
   Use `memo` only for durable findings that outlive the pane.
 - One writer per file: in local mode the leads assign scope; for parallel
   write-heavy work use separate worktrees or sessions.

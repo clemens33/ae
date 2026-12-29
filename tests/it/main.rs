@@ -119,6 +119,7 @@ mod deskbl_route_spec;
 mod deskbl_spec;
 mod dialogseat_live_spec;
 mod dialogseat_spec;
+mod docclaims_spec;
 mod doctor;
 mod doctor_feeds_spec;
 mod doors;

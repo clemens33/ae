@@ -921,6 +921,8 @@ fn list_json_shape_and_reason_domain_remain_frozen() {
             "ref",
             "alias",
             "name",
+            "slot",
+            "pane",
             "session_id",
             "alive",
             "observed",

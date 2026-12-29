@@ -628,3 +628,136 @@ fn doctor_names_each_refused_orchestrator_wake_row_once() {
         );
     }
 }
+
+/// The words of a seat that runs a release newer than the measured one.
+const NEWER: &str = "newer than the measured release; ae may misread its screen";
+
+/// What doctor says of a live seat that runs `binary` in `release`: the exit code, the level of
+/// its version row and the text behind the seat's name.
+fn version_row(rig: &Rig, binary: &str, release: &str) -> (Option<i32>, String, String) {
+    rig.session(
+        "drift",
+        &format!(
+            "seat.main=lead\nprofile.main=sh\nagent_bin.main={binary}\nversion.main={release}\n"
+        ),
+    );
+    let (code, stdout, stderr) = rig.run(&[
+        ae::cli::DOCTOR,
+        "--global",
+        &rig.config.display().to_string(),
+    ]);
+    let row = stdout.lines().find_map(|line| {
+        let (level, rest) = line.split_once(' ')?;
+        let rest = rest.trim_start().strip_prefix("seat-version")?;
+        let told = rest.trim_start().strip_prefix("drift:lead ")?;
+        Some((level.to_owned(), told.to_owned()))
+    });
+    let (level, told) =
+        row.unwrap_or_else(|| panic!("no version row of {binary} {release}: {stdout}{stderr}"));
+    (code, level, told)
+}
+
+/// The measured release of a tool with its last number moved by `step`.
+fn beside(measured: &str, step: i64) -> String {
+    let (head, last) = measured
+        .rsplit_once('.')
+        .unwrap_or_else(|| panic!("a dotted release: {measured}"));
+    let last: i64 = last
+        .parse()
+        .unwrap_or_else(|why| panic!("the last number of {measured}: {why}"));
+    format!("{head}.{}", last + step)
+}
+
+/// A newer client may draw another screen than the one that ae's captures prove, so ae can misread
+/// a seat and nobody learns why (#22). doctor says so in the row of that seat. This ends the rule
+/// that doctor judges no release. A warning never changes the exit code.
+#[test]
+fn doctor_warns_of_a_seat_that_runs_a_newer_release_than_the_measured_one() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::new("newer");
+    assert!(
+        rig.tmux(&["new-session", "-d", "-s", "drift", "-n", "lead"])
+            .0,
+        "a live session"
+    );
+    for (binary, tool) in [
+        ("claude", ae::tool::ToolKind::Claude),
+        ("codex", ae::tool::ToolKind::Codex),
+    ] {
+        let measured = tool
+            .measured_version()
+            .unwrap_or_else(|| panic!("a measured release of {binary}"));
+        let (control, level, told) = version_row(&rig, binary, measured);
+        assert_eq!(
+            (control, level.as_str()),
+            (Some(0), "OK"),
+            "the control: {told}"
+        );
+        let major = measured.split('.').next().unwrap_or_default();
+        let major: u32 = major
+            .parse()
+            .unwrap_or_else(|why| panic!("the first number of {measured}: {why}"));
+        for release in [
+            beside(measured, 1),
+            // As a text, 2.1.1358 would stand before 2.1.358.
+            beside(measured, 1000),
+            format!("{}.0.0", major + 1),
+            format!("{major}.999"),
+            format!("{measured}.1"),
+            format!("{}-beta.1", beside(measured, 1)),
+        ] {
+            let (code, level, told) = version_row(&rig, binary, &release);
+            assert_eq!(level, "WARN", "{binary} {release}: {told}");
+            let cell = format!("{binary} {release} (measured {measured})");
+            assert!(
+                told.contains(&cell) && told.contains(NEWER),
+                "{binary} {release}: {told}"
+            );
+            assert_eq!(code, control, "{binary} {release} fails no doctor");
+        }
+    }
+}
+
+/// The other half of the ruling: an older release, the measured one, a start that measured nothing
+/// and a tool without a measured release stay OK.
+#[test]
+fn doctor_warns_of_no_seat_that_runs_no_newer_release() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::new("nonewer");
+    assert!(
+        rig.tmux(&["new-session", "-d", "-s", "drift", "-n", "lead"])
+            .0,
+        "a live session"
+    );
+    let claude = ae::tool::ToolKind::Claude
+        .measured_version()
+        .unwrap_or_else(|| panic!("a measured release of claude"));
+    // The measured release only grows, so a literal of today stays an older one.
+    for (binary, release) in [
+        ("claude", claude.to_owned()),
+        ("claude", format!("{claude}+build.7")),
+        ("claude", format!("{claude}.0")),
+        ("claude", format!("{claude}-beta.1")),
+        ("claude", "2.1.357".to_owned()),
+        // As a text, 2.1.9 would stand behind 2.1.358.
+        ("claude", "2.1.9".to_owned()),
+        ("claude", "1.99.999".to_owned()),
+        ("codex", "0.179.9".to_owned()),
+        ("codex", "0.99.0".to_owned()),
+        ("claude", "unknown timeout".to_owned()),
+        // A program that ae cannot classify has no measured release.
+        ("codex-work", "999.0.0".to_owned()),
+    ] {
+        let (code, level, told) = version_row(&rig, binary, &release);
+        assert_eq!(
+            (code, level.as_str()),
+            (Some(0), "OK"),
+            "{binary} {release}: {told}"
+        );
+        assert!(!told.contains("newer"), "{binary} {release}: {told}");
+    }
+}

@@ -804,11 +804,11 @@ fn a_real_cycle_extends_only_a_wait_with_a_current_local_working_target() {
             "{tag}: {challenge}"
         );
         let expected = if escalated {
-            "needs you (blocked)"
+            "needs you (blocked)".to_owned()
         } else {
-            "waiting on an agent"
+            format!("waiting on {target}")
         };
-        assert!(state.ends_with(expected), "{tag}: {state:?}, {err}");
+        assert_eq!(border_words(&state), expected, "{tag}: {err}");
         assert_eq!(
             challenge.contains("Reads blocked: past the ceiling."),
             escalated,
@@ -827,11 +827,11 @@ fn a_real_cycle_at_zero_cadence_extends_attention_with_delivery_off() {
     // Leave the first live-clock sample margin for scheduling. The list
     // fixture pins the exact 3599/3600 boundary with a controlled timestamp.
     for (tag, age, expected) in [
-        ("ceiling-zero-before", 3_500, "waiting on an agent"),
+        ("ceiling-zero-before", 3_500, "waiting on worker"),
         ("ceiling-zero-at", 3_600, "needs you (blocked)"),
     ] {
         let (seats, state, err) = ceiling_cycle(tag, "worker", age, false, 0);
-        assert!(state.ends_with(expected), "{tag}: {state:?}, {err}");
+        assert_eq!(border_words(&state), expected, "{tag}: {err}");
         assert!(
             !seats.meta.join("delivery").exists(),
             "{tag}: zero cadence must disable both the challenge and the nudge"
@@ -874,7 +874,70 @@ fn a_real_cycle_asks_after_a_target_hold_and_does_not_read_blocked() {
         "{challenge}, {err}"
     );
     assert!(!challenge.contains("Reads blocked"), "{challenge}");
-    assert!(state.ends_with("waiting on an agent"), "{state:?}, {err}");
+    assert_eq!(border_words(&state), "waiting on worker", "{err}");
+}
+
+/// What the pane border says behind the glyph.
+fn border_words(state: &str) -> &str {
+    state
+        .split_once("#[default] ")
+        .map_or(state, |(_, words)| words)
+}
+
+/// One real cycle over a lead that declared `waiting-agent` a minute ago, with `rest` as the
+/// tail of that record: the words of its pane border, and the notes of the cycle.
+fn border_of_a_wait(tag: &str, rest: &str) -> (String, String) {
+    let seats = Seats::new(tag);
+    capture_challenge(&seats);
+    let now = Timestamp::now().epoch();
+    seats.record(
+        now - 61,
+        "worker",
+        "spawned.1",
+        r#""action":"state","ref":"working","summary":"building""#,
+    );
+    seats.record(
+        now - 60,
+        "lead",
+        "main",
+        &format!(r#""action":"state","ref":"waiting-agent","summary":"needs a result"{rest}"#),
+    );
+    let (state, err) = ceiling_read(&seats, 300);
+    (border_words(&state).to_owned(), err)
+}
+
+/// The border names the target that the seat declared, in the spelling of the declaration, as
+/// `ae list` does (#237). A target that is not there may carry the mark of `ae list` too.
+#[test]
+fn a_real_cycle_names_the_declared_target_on_the_border() {
+    for (tag, target) in [
+        ("border-seat", "worker"),
+        ("border-own", "current:worker"),
+        ("border-other", "elsewhere:helper"),
+        ("border-session", "@elsewhere"),
+        ("border-role", "@orchestrator"),
+    ] {
+        let (words, err) = border_of_a_wait(tag, &format!(r#","wait_on":"{target}""#));
+        let named = format!("waiting on {target}");
+        assert!(
+            words == named || words == format!("{named} (not found)"),
+            "{tag}: {words:?}, {err}"
+        );
+    }
+}
+
+/// A wait that names nobody keeps the words of today. So does a name that the grammar refuses:
+/// a border is a tmux format, and the journal is a file that anybody can edit.
+#[test]
+fn a_real_cycle_draws_a_wait_without_a_usable_name_as_before() {
+    for (tag, rest) in [
+        ("border-untyped", ""),
+        ("border-hostile", r##","wait_on":"#[bg=red]worker""##),
+        ("border-command", r#","wait_on":"worker#(id)""#),
+    ] {
+        let (words, err) = border_of_a_wait(tag, rest);
+        assert_eq!(words, "waiting on an agent", "{tag}: {err}");
+    }
 }
 
 /// One real cycle over a lead that answered its only ask and declared `done`

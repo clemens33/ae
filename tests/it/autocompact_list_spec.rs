@@ -789,7 +789,7 @@ fn autocompact_changes_only_the_display_and_reads_no_pane_twice() {
         let Value::Obj(members) = agent(&listing.session, &seat.name) else {
             panic!("an agent object: {}", listing.session.render());
         };
-        let own = ["ref", "name", "auto_compact"];
+        let own = ["ref", "name", "slot", "pane", "auto_compact"];
         members
             .iter()
             .filter(|(key, _)| !own.contains(&key.as_str()))

@@ -1025,3 +1025,45 @@ fn the_fleet_page_names_four_clients_their_settings_and_an_example_for_three_pro
     });
     assert!(example, "no example with --each and three seats: {page}");
 }
+
+/// Work that has landed leaves its worktree behind (#236). The Lifecycle rule therefore says once,
+/// in one sentence, what the lead does after a slice lands. ae writes `workspace.md` again at each
+/// spawn and retire, so no running seat needs a turn for it and no launch text names it.
+#[test]
+fn the_lifecycle_rule_tells_the_lead_once_to_clean_up_after_a_slice_lands() {
+    const COMMAND: &str = "ae worktree gc";
+    let wanted: [&[&str]; 1] = [&[
+        "after a slice lands",
+        "the lead",
+        "removes",
+        "reports what stays",
+        "path",
+        "reason",
+        "owner",
+    ]];
+    for (tag, tail) in [("trees", ""), ("trees-lean", LEAN_ON)] {
+        let rig = Rig::new(tag, tail, "");
+        for (session, _) in RECORDS {
+            let page = rig.workspace_page(session);
+            let rule = page
+                .split_once("\n- Lifecycle:")
+                .map_or("", |(_, rest)| rest.split("\n- ").next().unwrap_or(rest));
+            let mut said = sentences(rule);
+            said.retain(|sentence| sentence.contains(COMMAND));
+            assert_eq!(said.len(), 1, "{tag} {session}, one sentence: {rule}");
+            assert_eq!(unsaid(&said, &wanted), NOTHING, "{tag} {session}: {said:?}");
+            assert_eq!(
+                page.matches(COMMAND).count(),
+                1,
+                "{tag} {session}: the page says it once"
+            );
+        }
+        for launch in EVERY_SEAT {
+            assert!(
+                !rig.launch_text(launch).contains(COMMAND),
+                "{tag}: the launch text of the {} names no cleanup",
+                launch.0
+            );
+        }
+    }
+}

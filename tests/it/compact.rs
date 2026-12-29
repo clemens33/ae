@@ -581,7 +581,7 @@ fn reboot_accepts_every_tripwire_flag_past_its_parser() {
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         if accepted {
             assert!(
-                stderr(&out).starts_with("Usage: _compact "),
+                stderr(&out).starts_with("Usage: ae reboot "),
                 "{args:?}: {}",
                 stderr(&out)
             );

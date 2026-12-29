@@ -323,14 +323,22 @@ fn list_agent<'a>(session: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("agent {name} missing from session json"))
 }
 
-fn assert_daemon_and_list(world: &World, pane: &str, label: &str, escalated: bool) {
+fn assert_daemon_and_list(world: &World, pane: &str, label: &str, target: &str, escalated: bool) {
     let pane_state = pane_opt(world, pane, PANE_STATE_OPTION);
-    let expected_word = if escalated {
-        "needs you (blocked)"
+    let words = pane_state
+        .split_once("#[default] ")
+        .map_or(pane_state.as_str(), |(_, words)| words);
+    if escalated {
+        assert_eq!(words, "needs you (blocked)", "{label}");
     } else {
-        "waiting on an agent"
-    };
-    assert!(pane_state.ends_with(expected_word), "{label}: {pane_state}");
+        // The border names the declared target, in words that `ae list` shows too.
+        let (code, table, err) = run_cli(world, &["list"]);
+        assert_eq!(code, Some(0), "ae list: {err}");
+        assert!(
+            words.starts_with(&format!("waiting on {target}")) && table.contains(words),
+            "{label}: the border says {words:?}, ae list says: {table}"
+        );
+    }
     let expected_rank = if escalated {
         Mark::NeedsYou.rank()
     } else {
@@ -857,7 +865,7 @@ fn t07_ceiling_1199_vs_1200_daemon_list_agreement_and_exemptions() {
         );
         write_journal(&app.dir, &[row]);
         stepper.step();
-        assert_daemon_and_list(&world, &app.pane, label, escalated);
+        assert_daemon_and_list(&world, &app.pane, label, target, escalated);
     }
 }
 
@@ -918,7 +926,7 @@ fn t08_worker_waiting_on_lead_waiting_on_orchestrator_does_not_escalate() {
         "daemon lead: {lead_state}"
     );
     assert!(
-        worker_state.ends_with("waiting on an agent"),
+        worker_state.ends_with("waiting on lead"),
         "daemon worker: {worker_state}"
     );
 
