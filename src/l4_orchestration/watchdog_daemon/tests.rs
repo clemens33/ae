@@ -2769,6 +2769,12 @@ fn an_older_raw_sample_is_refused_even_when_the_policy_changes_with_it() {
     assert!(!text.contains("effective 10%"), "{text}");
 }
 
+fn quota_samples(
+    observation: &crate::quota::Observation,
+) -> Vec<super::quota_carry::QuotaSample<'_>> {
+    super::quota_samples_at(observation, observation.now)
+}
+
 #[test]
 fn the_threshold_reads_the_same_derivation_the_table_renders() {
     let source = Path::new("/tmp/cx/sessions");
@@ -2789,7 +2795,7 @@ fn the_threshold_reads_the_same_derivation_the_table_renders() {
         )],
         10_000,
     );
-    let sample = &super::quota_samples(&observation)[0];
+    let sample = &quota_samples(&observation)[0];
     let derivation =
         crate::quota::derived(&sample.group.policy, &sample.group.rows[0]).expect("derivable");
     assert_eq!(
@@ -2903,7 +2909,7 @@ fn a_spend_capped_scope_is_critical_and_says_which_constraint_binds() {
         )],
         10_000,
     );
-    let sample = &super::quota_samples(&observation)[0];
+    let sample = &quota_samples(&observation)[0];
     assert_eq!(
         crate::quota::Classified::first(sample.reading.clone()).level(),
         QuotaLevel::Critical,
@@ -3216,7 +3222,7 @@ fn quota_samples_borrow_their_group_instead_of_cloning_its_rows() {
         )],
         10_000,
     );
-    let samples = super::quota_samples(&observation);
+    let samples = quota_samples(&observation);
     assert_eq!(samples.len(), 64);
     let original = &raw const observation.groups[0];
     assert!(
@@ -3605,7 +3611,7 @@ fn advisory_text_is_exact_and_hostile_vendor_fields_are_bounded() {
         )],
         10_000,
     );
-    let sample = &super::quota_samples(&observation)[0];
+    let sample = &quota_samples(&observation)[0];
     assert_eq!(
         observation.state_line(
             sample.group,
@@ -3636,7 +3642,7 @@ fn advisory_text_is_exact_and_hostile_vendor_fields_are_bounded() {
     let mut hostile = observation.clone();
     hostile.groups[0].rows[0].bucket = format!("bad\u{1b}[2J\r\n{}", "x".repeat(300));
     hostile.groups[0].rows[0].qualifier = Some("q\u{7f}\n".repeat(100));
-    let sample = &super::quota_samples(&hostile)[0];
+    let sample = &quota_samples(&hostile)[0];
     let line = hostile.state_line(
         sample.group,
         &crate::quota::Classified::first(sample.reading.clone()),

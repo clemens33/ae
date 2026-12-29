@@ -270,7 +270,8 @@ when the session is quota-aware — performs one bounded `ae quota` observation,
 canonical source, rollout, bucket, qualifier, and window,
 then advises only the session's main and optional colead on threshold transitions. After a proven
 refusal the watchdog tries again each cycle while the recipient and window still
-qualify. The first refusal records the debt across restarts. If a later
+qualify. A quota send never waits for a busy box. The first refusal records
+the debt across restarts. If a later
 attempt first sees an occupied composer, it records that evidence once so the
 owner can hear about the blocked box. An old reading
 keeps it alive. Silence, reset, a changed recipient or a newer transition cancels
@@ -547,7 +548,10 @@ After the per-pane pass:
    record. Its spawner gets the worker and the preserved path. If an instructions turn is
    unconfirmed, the other lead gets one notice to inspect the pane. Without a mate the
    spawner receives it, then the owner if there is no spawner. These notices stay owed
-   after a refusal. A held paste stops automatic attempts.
+   after a refusal. The first dead notice waits up to `AE_SEND_DEFER_SEC`
+   (30 seconds by default) for a free box. Its retries, even after a restart,
+   and all brief and instructions notices refuse a busy box immediately.
+   A held paste stops automatic attempts.
 
    A refusal before a paste can leave a seat unreachable. Two consecutive idle readings
    with an empty composer clear that alert with “the box is free again”. An unconfirmed

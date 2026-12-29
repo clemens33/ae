@@ -4069,7 +4069,6 @@ use accounting::{deferred, holds_seat};
 #[cfg(test)]
 use quota_carry::{
     PendingAdvisory, PendingAsk, QuotaAskCandidate, QuotaKey, QuotaRecipient, ask_receipt,
-    quota_samples,
 };
 
 #[cfg(test)]

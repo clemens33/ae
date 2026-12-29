@@ -226,11 +226,6 @@ fn windows(
     samples
 }
 
-#[cfg(test)]
-pub(super) fn quota_samples(observation: &crate::quota::Observation) -> Vec<QuotaSample<'_>> {
-    quota_samples_at(observation, observation.now)
-}
-
 pub(super) fn history_clock(at: Option<i64>, now: i64) -> Option<i64> {
     at.filter(|at| {
         *at > 0 && *at < now && now.saturating_sub(*at) <= crate::quota::history::ALIGN_SECS

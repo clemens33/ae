@@ -39,23 +39,38 @@ impl Cycle<'_> {
         err: &mut impl Write,
     ) -> crate::error::Result<QuotaDelivery> {
         let (agent, slot) = recipient;
-        // The worker name can occur in several death episodes. Only a
+        let refused = |rows: &[Event]| {
+            crate::watchdog::refusal_recorded(rows, action, agent, reference, |_| true)
+        };
+        // A worker name can occur in several death episodes. Only a
         // receipt issued by this helper can explain an ambiguous result.
-        let prior = (action == "dead-notice").then(|| super::read_events(self.meta_dir).len());
+        let (prior, first_dead) = if action == deadnotice::ACTION {
+            let rows = super::read_events(self.meta_dir);
+            (rows.len(), !refused(&rows))
+        } else {
+            (0, false)
+        };
+        // Only the first dead notice waits for a draft to clear. The
+        // refusal survives a restart, so a retry never pays that wait again.
+        let extra: &[(&str, &str)] = if first_dead {
+            &[]
+        } else {
+            &[("AE_SEND_DEFER_SEC", "0")]
+        };
         let delivery = self.deliver_with(
             agent,
             line,
             (action, line),
             (Some(reference), None),
             Some(slot),
-            &[("AE_SEND_DEFER_SEC", "0")],
+            extra,
         );
         let result = super::quota_delivery(&delivery);
         if result == QuotaDelivery::Retryable {
             // A missing pane, lock or identity can refuse before the sender
             // creates a delivery row. Keep that proof for restart too.
             let rows = super::read_events(self.meta_dir);
-            if !crate::watchdog::refusal_recorded(&rows, action, agent, reference, |_| true) {
+            if !refused(&rows) {
                 self.journal().record_routed(
                     crate::tracked::ABANDONED_ACTION,
                     recipient,
@@ -71,7 +86,7 @@ impl Cycle<'_> {
             )
         {
             let rows = super::read_events(self.meta_dir);
-            let current = rows.get(prior.unwrap_or_default()..).unwrap_or_default();
+            let current = rows.get(prior..).unwrap_or_default();
             if !told(current, action, reference) {
                 self.journal().record_routed(
                     UNCERTAIN,
