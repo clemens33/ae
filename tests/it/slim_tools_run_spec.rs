@@ -166,6 +166,35 @@ fn a_claude_start_gets_its_named_servers_and_no_other() {
     }
 }
 
+/// T3: the record can be a link, for a user who keeps it elsewhere. The client reads it like a file
+/// and leaves the link in its place. Kills: a reader that takes a link for no record. The worker
+/// would lose its server, and the owner would hear that the account has none.
+#[test]
+fn a_linked_record_is_the_record_of_its_account() {
+    let rig = worker("thin-tllink");
+    let record = rig.home.join(".claude.json");
+    let elsewhere = rig.scratch.join("elsewhere/record.json");
+    plant(&elsewhere, RECORD.as_bytes());
+    std::os::unix::fs::symlink(&elsewhere, &record).expect("a link to the record");
+    let opened = |form: &str| {
+        seat(&rig, "claude", &row(form));
+        start(&rig)
+    };
+    let plain = opened("on");
+    let started = opened("on+mcp=house");
+    // The client reads the same file through either path.
+    let file = value(&started.argv, "--mcp-config").unwrap_or_default();
+    let used = if names(&rig, file, &elsewhere) {
+        &elsewhere
+    } else {
+        &record
+    };
+    let named = (&["house"][..], &["garden", "with blank", "with.dot"][..]);
+    assert_servers(&rig, (&started, &plain), used, named, "a link");
+    let text = started.seat_text();
+    assert!(!is_missed(text, "house"), "{text}");
+}
+
 /// T4, T9, T16: also a server that the account keeps off, and one of the profile's own file.
 #[test]
 fn a_codex_start_gets_its_named_servers_and_no_other() {
