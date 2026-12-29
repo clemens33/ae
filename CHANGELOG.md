@@ -2,6 +2,50 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.137] - 2026-12-29
+Release proof: hp whole receipt of 9bbb1252db771fd2c849a8edc6bcec17bd25fb4f
+- Test that ae presses Enter only while the box shows its own paste
+- Nest the two allowed read counts in one pattern
+- Check the current paste before every Enter and record a hold before the first key
+- Freeze the shapes of a paste that a client draws in its own way
+- Recognize rendered drafts and submitted turns and spend held paste reservations once
+- Remove the unused address guard accessor after retiring the paste chip drain
+- Freeze joined scripts, keycaps, control characters and Markdown turns
+- Recognize reshaped drafts and alert once when a health check stays held
+- Recognize client redraws and alert the lead when a held question remains in the pane
+- Open the history search after the look at the box and keep the older turn in every frame
+- Keep Enter out of selection panels and allow one Enter when the box stays empty
+- Freeze the Enter on a box that stays empty and the paste that comes into view after it
+- Adapt two older setups to the look before the Enter
+- Retry a swallowed Enter when the client first draws the paste after the deadline
+- Pin the count of older turns for a box that stays empty until the wait is over
+- Add the acceptance tests for the slim form of a spawned worker
+- Add the acceptance test for the automatic reseat of a slim worker
+- Drop four pins that the macOS subset guard does not count
+- Support opt-in slim Claude workers across launches and reseats
+- Record missed slim notices through the watchdog journal and disambiguate the refusal test
+- Ask the real client what a slim seat sends
+- Document the local slim harness smoke and its controls
+- Distinguish the slim smoke server thread from its shared state
+- Count a held slim notice once across watchdog restarts
+- Freeze that a message ae owes stays owed until it landed
+- Freeze that an old reading ends no owed message and a reset does
+- Copy the pane of the fake worker into its field
+- Freeze that a kept window sends its line and a retry holds up nobody
+- Keep watchdog notices owed on proven refusals and preserve drafts across rename
+- Pin that a refused slim notice carries the retry marker
+- Restore the expired advisory text used by the dropped summary assertion
+- Select the slim launch strategy in each tool adapter row
+- Keep pane idle stamps and refusal checks within the existing layer contracts
+- Pin the rules for refused notices, a slim notice without a lead pane and an unreachable lead with an empty box
+- Pin refused turns as waiting work and a later unconfirmed message as a reason to tell the owner
+- Retry slim notices and distinguish refused notices from unconfirmed work
+- Restore the first dead notice wait and keep the quota test helper out of production scans
+- Pin that only the first notice about a dead worker waits for a free box
+- Name the function type of the slim notice test
+- Repair the fixtures behind the hp reds of .137 and pin that a new window ends each owed quota message
+- End pending quota notices when a new window resets later than the booked one
+
 ## [v2026.12.136] - 2026-12-29
 Release proof: hp whole receipt of 449f19dae79402ac828d9694061a6162f3cbc45c
 - Add the acceptance tests for the commands on the /board page
