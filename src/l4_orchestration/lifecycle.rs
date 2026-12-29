@@ -23,6 +23,7 @@ pub(crate) mod bound;
 pub(crate) mod claims;
 pub(crate) mod compaction;
 pub(crate) mod end;
+mod fleet;
 
 use std::fs;
 use std::io::{self, Write};
@@ -434,6 +435,22 @@ pub(crate) fn run_stop(
             return Ok(EXIT_USAGE);
         }
     };
+    // Only a client handoff can carry refused names, validated before any event.
+    if let [mode, all, payload, extra @ ..] = words.as_slice()
+        && all == "all"
+        && matches!(mode.as_str(), "--handoff" | "--supervise")
+        && expect.is_none()
+    {
+        let Some(fleet) = fleet::Frozen::parse(payload, extra, mode == "--handoff") else {
+            writeln!(err, "Error: invalid frozen fleet. Nothing was stopped.")?;
+            return Ok(EXIT_USAGE);
+        };
+        if mode == "--handoff" {
+            fleet.record(root, &who, err);
+            return start_stop_supervisor(root, all, &who, Some(payload), err);
+        }
+        return fleet.supervise(root, &who, out, err);
+    }
     let args = match stop_words(&words) {
         Ok(args) => args,
         Err(line) => {
@@ -458,8 +475,13 @@ pub(crate) fn run_stop(
             )?;
             return Ok(EXIT_USAGE);
         }
+        Early::Supervise | Early::Handoff if aim.target == "all" && expect.is_none() => {
+            writeln!(err, "Error: missing frozen fleet. Nothing was stopped.")?;
+            return Ok(EXIT_USAGE);
+        }
         Early::Supervise => {
-            return run_supervisor(root, &aim.target, expect.as_ref(), &who, out, err);
+            let proof = Proof::Single(expect.as_ref());
+            return supervise_one(root, &aim.target, proof, &who, out, err);
         }
         Early::ExpectPublic => {
             writeln!(
@@ -468,18 +490,20 @@ pub(crate) fn run_stop(
             )?;
             return Ok(EXIT_USAGE);
         }
-        Early::Handoff => return start_stop_supervisor(root, &aim.target, &who, out, err),
+        Early::Handoff => return start_stop_supervisor(root, &aim.target, &who, None, err),
         Early::Public => {}
     }
     let own = caller_session.as_deref();
-    // The census is taken here only for `all` from inside a session.
-    let own_in_census = own.is_some_and(|own| {
-        aim.target == "all" && all_sessions(root).iter().any(|name| name == own)
-    });
+    let names = if aim.target == "all" {
+        all_sessions(root)
+    } else {
+        Vec::new()
+    };
+    let own_in_census = own.is_some_and(|own| names.iter().any(|name| name == own));
     match late_route(&aim, own, own_in_census) {
-        Late::Fleet(own) => fleet_supervised(root, own, args.yes, &who, out, err),
+        Late::Fleet(own) => fleet_supervised((root, names), own, args.yes, &who, out, err),
         Late::SelfStop => self_supervised(root, &aim.target, args.yes, &who, out, err),
-        Late::All => stop_public_all(root, args.yes, &who, out, err),
+        Late::All => stop_public_all(root, names, args.yes, &who, out, err),
         Late::One => stop_public_one(root, &aim.target, &who, out, err),
     }
 }
@@ -517,27 +541,33 @@ fn no_aim(
 /// session in census order and count every failure.
 fn stop_public_all(
     root: &Path,
+    names: Vec<String>,
     yes: bool,
     who: &Stopper,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    let names = all_sessions(root);
     if names.is_empty() {
         writeln!(out, "No running ae sessions.")?;
         return Ok(0);
     }
-    // THE FLEET FORM CONFIRMS FROM EVERY CALLER.
-    if !yes && !confirm_fleet_stop(names.len(), out, err)? {
+    if !yes && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        confirm_fleet_stop(names.len(), out, err)?;
         return Ok(EXIT_FAILED);
     }
-    let mut failures = 0_u32;
-    for (index, name) in names.iter().enumerate() {
-        let carry = u8::from(failures > 0 || index + 1 < names.len());
+    let count = names.len();
+    let fleet = fleet::Frozen::capture(root, names, err)?;
+    if !yes && !confirm_fleet_stop(count, out, err)? {
+        return Ok(EXIT_FAILED);
+    }
+    fleet.record(root, who, err);
+    let mut failures = fleet.skipped;
+    for (index, (name, id)) in fleet.members.iter().enumerate() {
+        let carry = u8::from(failures > 0 || index + 1 < fleet.members.len());
         // A stopped session in the roster is not a failure of `stop all`:
         // the fleet form's job is that nothing is left running, and one
         // already down satisfies it.
-        match stop_recorded(root, name, None, carry, who, out, err)? {
+        match stop_recorded(root, name, Proof::Fleet(id), carry, who, out, err)? {
             StopOutcome::Stopped => {}
             // Down, but a pane view of it may still run its agents.
             StopOutcome::AlreadyStopped => {
@@ -572,7 +602,7 @@ fn stop_public_one(
         writeln!(err, "ae: '{target}' is not a usable session name.")?;
         return Ok(EXIT_FAILED);
     }
-    match stop_recorded(root, target, None, 0, who, out, err)? {
+    match stop_recorded(root, target, Proof::Single(None), 0, who, out, err)? {
         StopOutcome::Stopped => Ok(0),
         StopOutcome::AlreadyStopped | StopOutcome::Failed | StopOutcome::Refused(_) => {
             Ok(EXIT_FAILED)
@@ -1076,17 +1106,33 @@ fn confirm_fleet_stop(
     Ok(true)
 }
 
+#[derive(Clone, Copy)]
+enum Proof<'a> {
+    Single(Option<&'a StopExpectation>),
+    Fleet(&'a str),
+}
+
+impl<'a> Proof<'a> {
+    fn menu(self) -> Option<&'a StopExpectation> {
+        match self {
+            Self::Single(expect) => expect,
+            Self::Fleet(_) => None,
+        }
+    }
+}
+
 /// One target's stop, RECORDED in that target's own events log whatever the
 /// caller's streams were: the request before, the outcome after.
 fn stop_recorded(
     root: &Path,
     name: &str,
-    expect: Option<&StopExpectation>,
+    proof: Proof<'_>,
     carry: u8,
     who: &Stopper,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<StopOutcome> {
+    let expect = proof.menu();
     let dir = sessions_dir(root).join(name);
     // An ORDINARY stop owns its target by construction, so it brackets the
     // operation from out here. A CONFIRMED one does not own anything yet:
@@ -1094,7 +1140,7 @@ fn stop_recorded(
     // the identity under, so no window exists in which this process has
     // written to a directory it never proved was the confirmed one.
     if expect.is_some() {
-        return stop_one(root, name, expect, who, out, err);
+        return stop_one(root, name, proof, who, out, err);
     }
     emit_stop_event(
         who,
@@ -1105,14 +1151,7 @@ fn stop_recorded(
     );
     let mut captured_out = Vec::new();
     let mut captured_err = Vec::new();
-    let outcome = stop_one(
-        root,
-        name,
-        expect,
-        who,
-        &mut captured_out,
-        &mut captured_err,
-    )?;
+    let outcome = stop_one(root, name, proof, who, &mut captured_out, &mut captured_err)?;
     emit_stop_event(
         who,
         &dir,
@@ -2158,50 +2197,25 @@ pub(crate) fn is_bound_stop(tail: &[String]) -> bool {
     matches!(split_expectation(&words), Ok((Expectation::Bound(..), _)))
 }
 
-/// `_stop --supervise all`: the whole fleet, one session at a time, from a
-/// process no target pane owns.
-fn run_supervisor(
-    root: &Path,
-    name: &str,
-    expect: Option<&StopExpectation>,
-    who: &Stopper,
-    out: &mut impl Write,
-    err: &mut impl Write,
-) -> io::Result<u8> {
-    // `all` IS a legal session name, and a menu can capture a session called
-    // that. An expectation names ONE captured session, so it never widens into
-    // the fleet form, whatever that session happens to be called. The public
-    // fleet syntax below is untouched.
-    if name != "all" || expect.is_some() {
-        return supervise_one(root, name, expect, who, out, err);
-    }
-    // A fleet stop may move a client to the next session that this same sweep
-    // will end; once no session remains, tmux detaches it as usual.
-    let mut failures = 0_u32;
-    for session in all_sessions(root) {
-        if supervise_one(root, &session, None, who, out, err)? != 0 {
-            failures += 1;
-        }
-    }
-    Ok(u8::from(failures != 0))
-}
-
 /// `_stop --handoff`: detach the real supervisor, then let the tmux
 /// `run-shell` job end while the target still exists.
 fn start_stop_supervisor(
     root: &Path,
     name: &str,
     who: &Stopper,
-    _out: &mut impl Write,
+    payload: Option<&str>,
     err: &mut impl Write,
 ) -> io::Result<u8> {
-    let Some(argv) = supervisor_argv(name, who) else {
+    let Some(mut argv) = supervisor_argv(name, who) else {
         writeln!(
             err,
             "Error: ae cannot name its own executable, so it cannot hand '{name}' to a supervisor — nothing was stopped."
         )?;
         return Ok(EXIT_FAILED);
     };
+    if let Some(word) = payload {
+        argv.0.push(word.to_owned());
+    }
     // The handoff is run by tmux for an owner's prompt: when it reads no seat
     // at its entry, its supervisor reads as the owner too (the argv is minted
     // with that origin). A seat it does read (a caller who typed the internal
@@ -2235,25 +2249,49 @@ fn start_stop_supervisor(
 /// `own`, one of the targets; print the same two lines the single self-stop
 /// prints and return.
 fn fleet_supervised(
-    root: &Path,
+    census: (&Path, Vec<String>),
     own: &str,
     yes: bool,
     who: &Stopper,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
+    let (root, names) = census;
+    let count = names.len();
+    let mut fleet = fleet::Frozen::capture(root, names, err)?;
+    let caller = fleet.members.iter().position(|(name, _)| name == own);
+    if let Some(index) = caller {
+        fleet.members[index..].rotate_left(1);
+    }
+    let Some(payload) = fleet.payload() else {
+        writeln!(err, "Error: fleet too large to detach. No stops.")?;
+        return Ok(EXIT_FAILED);
+    };
     if !yes {
-        // THE SUPERVISOR CANNOT PROMPT; THIS PROCESS STILL CAN.
         if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-            let Some(argv) = handoff_argv("all", who) else {
-                writeln!(
-                    err,
-                    "Error: could not locate this binary to detach the fleet stop."
-                )?;
+            if caller.is_none() {
+                writeln!(err, "Error: cannot prove caller '{own}'.")?;
+                return Ok(EXIT_FAILED);
+            }
+            let Some(mut argv) = handoff_argv("all", who) else {
+                writeln!(err, "Error: cannot find the fleet handoff binary.")?;
                 return Ok(EXIT_FAILED);
             };
+            argv.0.push(payload);
+            if fleet.skipped > 0 {
+                let Some(rows) = fleet.refusals() else {
+                    writeln!(err, "Error: refusal list too large to detach.")?;
+                    return Ok(EXIT_FAILED);
+                };
+                argv.0.push(rows);
+            }
             let prompt =
-                format!("Stop all ae sessions? Kills '{own}', the session you are in. (y/n)");
+                format!("Stop all {count} sessions? Kills '{own}', the session you are in. (y/n)");
+            let command = crate::tmux::run_shell_background_command(argv.as_args());
+            if command.len() + prompt.len() >= 12 * 1024 {
+                writeln!(err, "Error: fleet too large for a tmux question. Pass -y.")?;
+                return Ok(EXIT_FAILED);
+            }
             let Some(caller_server) = crate::doors::caller_server() else {
                 writeln!(err, "Error: the calling tmux server is unknown; pass -y.")?;
                 return Ok(EXIT_FAILED);
@@ -2270,17 +2308,23 @@ fn fleet_supervised(
                 }
             };
         }
-        if !confirm_fleet_stop(all_sessions(root).len(), out, err)? {
+        if !confirm_fleet_stop(count, out, err)? {
             return Ok(EXIT_FAILED);
         }
     }
-    let Some(argv) = supervisor_argv("all", who) else {
+    fleet.record(root, who, err);
+    if caller.is_none() {
+        writeln!(err, "Error: cannot prove caller '{own}'.")?;
+        return Ok(EXIT_FAILED);
+    }
+    let Some(mut argv) = supervisor_argv("all", who) else {
         writeln!(
             err,
             "Error: could not locate this binary to detach the fleet stop."
         )?;
         return Ok(EXIT_FAILED);
     };
+    argv.0.push(payload);
     let dir = sessions_dir(root).join(own);
     emit_stop_event(
         who,
@@ -2316,11 +2360,12 @@ fn fleet_supervised(
 fn supervise_one(
     root: &Path,
     name: &str,
-    expect: Option<&StopExpectation>,
+    proof: Proof<'_>,
     who: &Stopper,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
+    let expect = proof.menu();
     // A CONFIRMED stop has its own route home: the server the click happened
     // on, carried with it. Every early refusal below reaches the human that
     // way, including the ones where the target's own directory is gone and
@@ -2345,7 +2390,7 @@ fn supervise_one(
     // stop itself is the durable outcome. A menu-origin stop answers the ONE
     // client that asked for it; only an ordinary supervisor announces to every
     // client, because only it has no particular human to answer.
-    match stop_recorded(root, name, expect, 0, who, out, err)? {
+    match stop_recorded(root, name, proof, 0, who, out, err)? {
         StopOutcome::Stopped => {
             let line = format!("Stopped {name}");
             match expect {
@@ -2562,11 +2607,12 @@ fn warn_uncovered_models(
 fn stop_one(
     root: &Path,
     name: &str,
-    expect: Option<&StopExpectation>,
+    proof: Proof<'_>,
     who: &Stopper,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<StopOutcome> {
+    let expect = proof.menu();
     let busy =
         format!("another lifecycle operation (start/resume/end) is in progress for '{name}'");
     let Ok(_guard) = lock(root, name) else {
@@ -2580,6 +2626,19 @@ fn stop_one(
         return Ok(StopOutcome::Failed);
     };
     let dir = sessions_dir(root).join(name);
+    if let Proof::Fleet(frozen) = proof {
+        let current = one_live_id(&dir);
+        if current.as_deref() != Ok(frozen) || !crate::archive::is_canonical_uuid(frozen) {
+            let detail = match current {
+                Ok(found) => format!("changed hands: expected {frozen}, found {found}"),
+                Err(()) => {
+                    format!("lost its identity proof: expected {frozen}, found no reliable id")
+                }
+            };
+            writeln!(err, "Session '{name}' {detail}. Nothing was stopped.")?;
+            return Ok(StopOutcome::Failed);
+        }
+    }
     // THE AUTHORITATIVE POINT, and it comes FIRST. A confirmed stop proves the
     // target is the one the human was shown before this operation reads a
     // migrated meta, rewrites a legacy one or appends a single line to the
