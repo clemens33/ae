@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use ae::json::Value;
 
 use super::super::{
-    ADDED, CORE, KEY, NO_SERVERS, Rig, Started, assert_added as assert_plain, claude, configure,
-    excluded, names, ran_before, resolved, rest, row, seat, start, value, worker,
+    ADDED, CONVERSATION, CORE, KEY, NO_SERVERS, Rig, Started, assert_added as assert_plain, claude,
+    configure, excluded, names, ran_before, resolved, rest, row, seat, start, value, worker,
 };
 use super::{assert_added, assert_no_secret, begin, codex, layer, plant, told};
 
@@ -59,6 +59,15 @@ fn servers(names: &[&str]) -> Vec<String> {
     names.iter().map(entry).collect()
 }
 
+/// The words of `rest`, but not the id of a new conversation, because each start draws another one.
+/// The recorded id stays in, so a start that loses its conversation shows.
+fn steady(argv: &[String]) -> Vec<&str> {
+    let drawn = value(argv, "--session-id").filter(|id| *id != CONVERSATION);
+    let mut words = rest(argv);
+    words.retain(|word| Some(*word) != drawn);
+    words
+}
+
 /// The client reads the servers in `record`. Its settings let `chosen` through and keep `others`
 /// out, but for the empty name: with that one in a list the client waits at a dialog. Everything
 /// else is `plain`, the slim start of the same seat without a name.
@@ -72,7 +81,7 @@ fn assert_servers(
 ) {
     assert!(started.ran, "{case}: {}", started.said);
     let argv = &started.argv;
-    assert_eq!(rest(argv), rest(&plain.argv), "{case}");
+    assert_eq!(steady(argv), steady(&plain.argv), "{case}");
     for flag in ADDED {
         let count = argv.iter().filter(|word| *word == flag).count();
         assert_eq!(count, 1, "{case}: one {flag}: {argv:?}");
@@ -146,6 +155,7 @@ fn a_claude_start_gets_its_named_servers_and_no_other() {
             ),
         ] {
             let case = format!("{kind}, {form}");
+            // Only the default account has the conversation. The other two start a new one.
             let opened = |form: &str| {
                 seat(&rig, "claude", &row(form));
                 if again {
