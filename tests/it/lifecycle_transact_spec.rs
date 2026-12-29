@@ -187,6 +187,25 @@ fn transact_neither_a_held_view_nor_an_idle_draft_lifetime_blocks_end() {
     );
 }
 
+/// Wait for what a running End must bring about: an End that is over never
+/// will.
+#[track_caller]
+fn while_ending<T>(
+    ending: &std::thread::ScopedJoinHandle<'_, T>,
+    what: &str,
+    met: impl Fn() -> bool,
+) {
+    evidence(what, || {
+        // Asked first, so that what End did last still counts.
+        let over = ending.is_finished();
+        if met() {
+            return Ok(());
+        }
+        assert!(!over, "End was over without {what}");
+        Err("End runs".to_owned())
+    });
+}
+
 /// Run a retry End while the fixture, as an outer journal appender, holds
 /// `events.jsonl.lock`. Proven phase: End created `.console-writer.lock` (its
 /// first hold) and then holds `memo.tsv.lock` (taken just before the journal);
@@ -211,24 +230,10 @@ fn paused_at_the_journal(
             let ended = end(rig);
             (ended, std::time::Instant::now())
         });
-        let mut entered = false;
-        for _ in 0..1200 {
-            if exists(&writer) {
-                entered = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(entered, "End entered its holds while the journal was held");
-        let mut holds_memo = false;
-        for _ in 0..1000 {
-            if ae::store::lock(&memo, Duration::ZERO).is_err() {
-                holds_memo = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        assert!(holds_memo, "End holds the memo, waiting on the journal");
+        while_ending(&ending, "its writer lease", || exists(&writer));
+        while_ending(&ending, "its hold of the memo", || {
+            ae::store::lock(&memo, Duration::ZERO).is_err()
+        });
         during();
         std::thread::sleep(held);
         let released = std::time::Instant::now();
@@ -430,23 +435,12 @@ fn transact_a_retry_whose_sources_change_after_its_early_check_refuses() {
     let held = ae::store::lock(&rig.dir.join("memo.tsv.lock"), Duration::ZERO).expect("held");
     let (code, out, err) = std::thread::scope(|scope| {
         let ending = scope.spawn(|| end(&rig));
-        let mut entered = false;
-        for _ in 0..1200 {
-            if exists(&writer) {
-                // The queued memo writer lands its row, then lets go.
-                put(&rig.dir, "memo.tsv", b"x\tremember\ny\tqueued\n");
-                entered = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        // The early inspection never waits on a queued source lock.
+        while_ending(&ending, "its writer lease", || exists(&writer));
+        // The queued memo writer lands its row, then lets go.
+        put(&rig.dir, "memo.tsv", b"x\tremember\ny\tqueued\n");
         drop(held);
-        let ended = ending.join().expect("the End");
-        assert!(
-            entered,
-            "the early inspection never waits on a queued source lock: {ended:?}"
-        );
-        ended
+        ending.join().expect("the End")
     });
     assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
     both_paths(&rig, &err, "the held re-decision saw the drift");
@@ -494,9 +488,9 @@ fn watcher(rig: &Rig) -> String {
         attach.as_str(),
     ];
     assert!(rig.tmux(&start).0, "the watching client starts");
-    // One 5 s budget for both reads. The client is the witness: the watch
+    // One budget for both reads. The client is the witness: the watch
     // pane exists from `new-session`, and existing is not attached.
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + WITNESS_WAIT;
     try_observe(
         |args| rig.tmux(args),
         &["list-clients", "-F", "#{session_name}"],
@@ -526,6 +520,57 @@ fn handoff(rig: &Rig) {
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
 }
 
+/// Whether the supervisor of `rig`'s End runs. Its plan names the archive,
+/// which no other rig has.
+fn supervised(rig: &Rig) -> bool {
+    let plan = format!(
+        "_end --supervise {} .*{}",
+        rig.name,
+        rig.archive().display()
+    );
+    let (out, err) = (rig.home.join("pgrep.out"), rig.home.join("pgrep.err"));
+    let search = Invocation::new("pgrep").arg("-f").arg(plan);
+    let status = raw::run(&search, &rig.home, &out, &err).expect("pgrep runs");
+    match status.outcome() {
+        ExitOutcome::Code(0) => true,
+        ExitOutcome::Code(1) => false,
+        _ => panic!(
+            "pgrep: {}",
+            std::fs::read_to_string(&err).unwrap_or_default()
+        ),
+    }
+}
+
+/// [`handoff`] to a supervisor that is seen: it waits for the lifecycle lock
+/// until the fixture lets go. [`supervisor_over`] can then see it end.
+fn handoff_seen(rig: &Rig) {
+    let lock = rig
+        .home
+        .join("sessions")
+        .join(format!(".lifecycle.{}.lock", rig.name));
+    let held = ae::store::lock(&lock, Duration::ZERO).expect("the fixture holds the lock");
+    handoff(rig);
+    evidence("the waiting supervisor", || {
+        if supervised(rig) {
+            Ok(())
+        } else {
+            Err(rig.journal())
+        }
+    });
+    drop(held);
+}
+
+/// Wait until the supervisor is over: nothing it writes is still to come.
+fn supervisor_over(rig: &Rig) {
+    evidence("the end of the supervisor", || {
+        if supervised(rig) {
+            Err("it runs".to_owned())
+        } else {
+            Ok(())
+        }
+    });
+}
+
 #[test]
 fn transact_a_supervised_end_whose_teardown_fails_after_publishing_appends_nothing() {
     let rig = Rig::new("ts1");
@@ -533,14 +578,14 @@ fn transact_a_supervised_end_whose_teardown_fails_after_publishing_appends_nothi
     let pane = watcher(&rig);
     put(&rig.dir, "notes/a.txt", b"retained once");
     let tomb = obstruct_teardown(&rig);
-    handoff(&rig);
+    handoff_seen(&rig);
     let (archive, dir) = (rig.archive(), rig.dir.display().to_string());
     let shown = archive.display().to_string();
     assert!(
         noticed(&rig, &pane, &[&rig.name, &shown, &dir]),
         "the attached human is told the session, archive and live dir"
     );
-    std::thread::sleep(Duration::from_secs(2));
+    supervisor_over(&rig);
     let events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
     assert!(!events.contains("\"action\":\"end-result\""), "{events}");
     assert!(exists(&rig.dir.join("meta")), "still registered");
@@ -579,7 +624,7 @@ fn transact_a_drifted_supervised_retry_appends_and_deletes_nothing_and_says_so()
     let pane = watcher(&rig);
     put(&rig.dir, "memo.tsv", b"x\tremember\ny\tlater\n");
     let live = tree(&rig.dir);
-    handoff(&rig);
+    handoff_seen(&rig);
     let (archive, dir) = (
         rig.archive().display().to_string(),
         rig.dir.display().to_string(),
@@ -588,7 +633,7 @@ fn transact_a_drifted_supervised_retry_appends_and_deletes_nothing_and_says_so()
         noticed(&rig, &pane, &[&archive, &dir]),
         "the attached human is told both paths"
     );
-    std::thread::sleep(Duration::from_secs(2));
+    supervisor_over(&rig);
     kept_all(&live, &rig.dir, "supervised drift");
     assert_eq!(tree(&rig.archive()), first, "the archive is exact");
     let config = rig.home.join("config");

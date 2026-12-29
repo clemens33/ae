@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use super::cli::{OwnedScratch, ae, bounded};
 use super::parity::{Invocation, capture::ExitOutcome, capture::raw};
 use super::phase2::run_tmux;
-use super::support::{SETUP_WAIT, first_pane};
+use super::support::{SETUP_WAIT, WITNESS_WAIT, evidence, first_pane, observe};
 #[path = "lifecycle_compactrun_fresh_spec.rs"]
 mod compactrun_fresh_spec;
 #[path = "lifecycle_compactrun_spec.rs"]
@@ -259,22 +259,86 @@ impl Rig {
             &["-t", &format!("={controller}")],
             Instant::now() + SETUP_WAIT,
         );
-        let mut client = String::new();
-        for _ in 0..100 {
-            let (_, clients) =
-                self.tmux(&["list-clients", "-F", "#{client_name} | #{session_name}"]);
-            if let Some(name) = clients.lines().find_map(|line| {
-                line.split_once(" | ")
-                    .filter(|(_, session)| *session == self.name)
-                    .map(|(name, _)| name.to_owned())
-            }) {
-                client = name;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        assert!(!client.is_empty(), "a client attaches to {}", self.name);
+        let (client, _) = self.client_on(&self.name);
         (controller_pane, client)
+    }
+
+    /// The name and the process of a client on `session`, once there is one.
+    #[track_caller]
+    fn client_on(&self, session: &str) -> (String, String) {
+        evidence(&format!("a client on {session}"), || {
+            let (_, clients) = self.tmux(&[
+                "list-clients",
+                "-F",
+                "#{client_name}|#{client_pid}|#{client_session}",
+            ]);
+            let found = clients.lines().find_map(|line| {
+                let mut fields = line.split('|');
+                let (name, pid, on) = (fields.next()?, fields.next()?, fields.next()?);
+                (on == session && !name.is_empty() && !pid.is_empty())
+                    .then(|| (name.to_owned(), pid.to_owned()))
+            });
+            found.ok_or(clients)
+        })
+    }
+
+    /// The screen of `pane`, once it shows `text`.
+    #[track_caller]
+    fn shown(&self, pane: &str, text: &str) -> String {
+        observe(
+            |args| self.tmux(args),
+            &["capture-pane", "-p", "-t", pane],
+            Instant::now() + WITNESS_WAIT,
+            |screen| screen.contains(text),
+        )
+    }
+
+    fn journal(&self) -> String {
+        std::fs::read_to_string(self.dir.join("events.jsonl")).unwrap_or_default()
+    }
+
+    /// The journal, once it holds a row of `action`.
+    #[track_caller]
+    fn journal_with(&self, action: &str) -> String {
+        evidence(&format!("a {action} row"), || {
+            let events = self.journal();
+            if events.contains(&format!("\"action\":\"{action}\"")) {
+                Ok(events)
+            } else {
+                Err(events)
+            }
+        })
+    }
+
+    /// The journal, once the end is over: it failed and recorded that, or it
+    /// removed the session's state and the journal with it.
+    #[track_caller]
+    fn end_outcome(&self) -> String {
+        evidence("the outcome of the end", || {
+            let events = self.journal();
+            if !exists(&self.dir) || events.contains("\"action\":\"end-result\"") {
+                Ok(events)
+            } else {
+                Err(events)
+            }
+        })
+    }
+
+    /// Wait until an end has published the archive and removed the live state
+    /// and the tmux session.
+    #[track_caller]
+    fn ended(&self) {
+        evidence("the completed end", || {
+            let (archive, state) = (exists(&self.archive()), exists(&self.dir));
+            let live = self.session_is_live();
+            if archive && !state && !live {
+                Ok(())
+            } else {
+                Err(format!(
+                    "archive {archive}, live state {state}, tmux session {live}"
+                ))
+            }
+        });
     }
 
     fn session_is_live(&self) -> bool {
@@ -1273,14 +1337,8 @@ fn model_rig(tag: &str, launch_id: Option<&str>) -> Rig {
         .0,
         "the pane draws the frame"
     );
-    for _ in 0..100 {
-        let (_, seen) = rig.tmux(&["capture-pane", "-p", "-t", &rig.pane]);
-        if seen.contains("🧠 Opus 5") {
-            return rig;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    panic!("the claude frame never appeared on the pane");
+    rig.shown(&rig.pane, "🧠 Opus 5");
+    rig
 }
 
 /// B1, THE DURABLE CUT: a manual model change is recorded at stop, while the
@@ -1505,16 +1563,7 @@ fn a_no_tty_stop_inside_prompts_the_attached_client_then_runs_the_continuation()
 
     let (code, out, err) = std::thread::scope(|scope| {
         let waiting = scope.spawn(|| rig.run_inside(&["stop"]));
-        let mut prompt = String::new();
-        for _ in 0..200 {
-            let (_, screen) = rig.tmux(&["capture-pane", "-p", "-t", &controller_pane]);
-            if screen.contains("Kills the session you are in. (y/n)") {
-                prompt = screen;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        assert!(!prompt.is_empty(), "the client displays the prompt");
+        rig.shown(&controller_pane, "Kills the session you are in. (y/n)");
         assert!(rig.session_is_live(), "nothing happens before confirmation");
         assert!(
             rig.tmux(&["send-keys", "-t", &controller_pane, "y"]).0,
@@ -1525,31 +1574,15 @@ fn a_no_tty_stop_inside_prompts_the_attached_client_then_runs_the_continuation()
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
     assert!(out.is_empty(), "the prompt is on the tmux client: {out}");
     assert!(err.is_empty(), "{err}");
-    let mut events = String::new();
-    let mut screen = String::new();
-    for _ in 0..200 {
-        events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
-        let (_, current) = rig.tmux(&["capture-pane", "-p", "-t", &controller_pane]);
-        screen = current;
-        if events.contains("\"action\":\"stop-result\"")
-            && !rig.session_is_live()
-            && screen.contains(&format!("Stopped {}", rig.name))
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    // The supervisor tells the client last, and a message leaves the screen.
+    let screen = rig.shown(&controller_pane, &format!("Stopped {}", rig.name));
+    let events = rig.journal_with("stop-result");
     assert!(
         !rig.session_is_live(),
         "the confirmed continuation stopped it; screen: {screen:?}; events: {events}"
     );
     assert!(events.contains("\"action\":\"stop-request\""), "{events}");
-    assert!(events.contains("\"action\":\"stop-result\""), "{events}");
     assert!(!events.contains("\"action\":\"chat\""), "{events}");
-    assert!(
-        screen.contains(&format!("Stopped {}", rig.name)),
-        "{screen}"
-    );
 }
 
 #[test]
@@ -1569,15 +1602,7 @@ fn an_end_handoff_returns_then_its_supervisor_archives_and_removes() {
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
     assert!(out.is_empty(), "the handoff is silent: {out}");
     assert!(err.is_empty(), "{err}");
-    for _ in 0..200 {
-        if exists(&rig.archive()) && !exists(&rig.dir) && !rig.session_is_live() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    assert!(exists(&rig.archive()), "the archive is published");
-    assert!(!exists(&rig.dir), "the live state is gone");
-    assert!(!rig.session_is_live(), "the tmux session is gone");
+    rig.ended();
     let events = std::fs::read_to_string(rig.archive().join("events.jsonl"))
         .expect("the archived request event");
     assert!(events.contains("\"action\":\"end-request\""), "{events}");
@@ -1595,17 +1620,9 @@ fn a_stop_handoff_is_silent_then_its_supervisor_records_the_result() {
     assert!(out.is_empty(), "the hidden handoff is silent: {out}");
     assert!(err.is_empty(), "{err}");
 
-    let mut events = String::new();
-    for _ in 0..200 {
-        events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
-        if events.contains("\"action\":\"stop-result\"") && !rig.session_is_live() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let events = rig.journal_with("stop-result");
     assert!(!rig.session_is_live(), "the tmux session is gone");
     assert!(events.contains("\"action\":\"stop-request\""), "{events}");
-    assert!(events.contains("\"action\":\"stop-result\""), "{events}");
 }
 
 #[test]
@@ -1615,15 +1632,7 @@ fn a_bare_forced_end_inside_targets_the_caller_and_finishes_out_of_pane() {
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
     assert!(out.contains("out of pane"), "{out}");
 
-    for _ in 0..200 {
-        if exists(&rig.archive()) && !exists(&rig.dir) && !rig.session_is_live() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    assert!(exists(&rig.archive()), "the archive is published");
-    assert!(!exists(&rig.dir), "the live state is gone");
-    assert!(!rig.session_is_live(), "the tmux session is gone");
+    rig.ended();
     let events = std::fs::read_to_string(rig.archive().join("events.jsonl"))
         .expect("the archived request event");
     assert!(events.contains("\"action\":\"end-request\""), "{events}");
@@ -1637,17 +1646,9 @@ fn a_failed_end_supervisor_records_its_result_in_the_preserved_session() {
 
     let (code, out, err) = rig.run(&["_end", "--handoff", &rig.name]);
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
-    let mut events = String::new();
-    for _ in 0..200 {
-        events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
-        if events.contains("\"action\":\"end-result\"") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let events = rig.journal_with("end-result");
     assert!(exists(&rig.dir), "failed end preserves live state");
     assert!(events.contains("\"action\":\"end-request\""), "{events}");
-    assert!(events.contains("\"action\":\"end-result\""), "{events}");
     assert!(events.contains("FAILED:"), "{events}");
 }
 
@@ -1658,16 +1659,7 @@ fn a_no_tty_end_inside_prompts_the_attached_client_then_archives() {
 
     let (code, out, err) = std::thread::scope(|scope| {
         let waiting = scope.spawn(|| rig.run_inside(&["end"]));
-        let mut prompt = String::new();
-        for _ in 0..200 {
-            let (_, screen) = rig.tmux(&["capture-pane", "-p", "-t", &controller_pane]);
-            if screen.contains("Archives, then deletes its state. (y/n)") {
-                prompt = screen;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        assert!(!prompt.is_empty(), "the client displays the prompt");
+        rig.shown(&controller_pane, "Archives, then deletes its state. (y/n)");
         assert!(rig.session_is_live(), "nothing happens before confirmation");
         assert!(
             rig.tmux(&["send-keys", "-t", &controller_pane, "y"]).0,
@@ -1679,22 +1671,12 @@ fn a_no_tty_end_inside_prompts_the_attached_client_then_archives() {
     assert!(out.is_empty(), "the prompt is on the tmux client: {out}");
     assert!(err.is_empty(), "{err}");
 
-    let mut screen = String::new();
-    for _ in 0..200 {
-        let (_, current) = rig.tmux(&["capture-pane", "-p", "-t", &controller_pane]);
-        screen = current;
-        if exists(&rig.archive())
-            && !exists(&rig.dir)
-            && !rig.session_is_live()
-            && screen.contains(&format!("Ended {} — archived {UUID}", rig.name))
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    assert!(exists(&rig.archive()), "the archive is published");
-    assert!(!exists(&rig.dir), "the live state is gone");
-    assert!(!rig.session_is_live(), "the tmux session is gone");
+    // The supervisor tells the client last, and a message leaves the screen.
+    rig.shown(
+        &controller_pane,
+        &format!("Ended {} — archived {UUID}", rig.name),
+    );
+    rig.ended();
     let events = std::fs::read_to_string(rig.archive().join("events.jsonl"))
         .expect("the archived request event");
     assert!(events.contains("\"action\":\"end-request\""), "{events}");
@@ -1703,10 +1685,6 @@ fn a_no_tty_end_inside_prompts_the_attached_client_then_archives() {
         "{events}"
     );
     assert!(!events.contains("\"action\":\"end-result\""), "{events}");
-    assert!(
-        screen.contains(&format!("Ended {} — archived {UUID}", rig.name)),
-        "{screen}"
-    );
 }
 
 #[test]
@@ -1715,16 +1693,8 @@ fn review_end_confirmation_must_not_silently_change_keep_to_purge() {
     let (controller_pane, _client) = rig.attach_client();
     let (code, out, err) = std::thread::scope(|scope| {
         let waiting = scope.spawn(|| rig.run_inside(&["end"]));
-        let mut shown = false;
-        for _ in 0..200 {
-            let (_, screen) = rig.tmux(&["capture-pane", "-p", "-t", &controller_pane]);
-            if screen.contains("Archives, then deletes its state. (y/n)") {
-                shown = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        assert!(shown, "the human was offered KEEP, not PURGE");
+        // The human is offered KEEP, not PURGE.
+        rig.shown(&controller_pane, "Archives, then deletes its state. (y/n)");
         let config = rig.home.join("config");
         let before = std::fs::read_to_string(&config).expect("fixture config");
         std::fs::write(&config, format!("{before}purge_agent_history = on\n"))
@@ -1733,14 +1703,7 @@ fn review_end_confirmation_must_not_silently_change_keep_to_purge() {
         waiting.join().expect("caller")
     });
     assert_eq!(code, Some(0), "{out} {err}");
-    let mut events = String::new();
-    for _ in 0..200 {
-        events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
-        if !exists(&rig.dir) || events.contains("\"action\":\"end-result\"") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let events = rig.end_outcome();
     assert!(
         exists(&rig.dir) && rig.session_is_live(),
         "confirmed KEEP was discarded: session_dir_exists={}, archive_exists={}, live={}",
@@ -1764,16 +1727,7 @@ fn an_end_refuses_a_target_renamed_while_its_confirmation_was_open() {
     let moved = format!("{}moved", rig.name);
     let (code, out, err) = std::thread::scope(|scope| {
         let waiting = scope.spawn(|| rig.run_inside(&["end"]));
-        let mut shown = false;
-        for _ in 0..200 {
-            let (_, screen) = rig.tmux(&["capture-pane", "-p", "-t", &controller_pane]);
-            if screen.contains("Archives, then deletes its state. (y/n)") {
-                shown = true;
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        assert!(shown, "the client displays the prompt");
+        rig.shown(&controller_pane, "Archives, then deletes its state. (y/n)");
         assert!(
             rig.tmux(&["rename-session", "-t", &format!("={}", rig.name), &moved])
                 .0,
@@ -1783,14 +1737,7 @@ fn an_end_refuses_a_target_renamed_while_its_confirmation_was_open() {
         waiting.join().expect("caller")
     });
     assert_eq!(code, Some(0), "{out} {err}");
-    let mut events = String::new();
-    for _ in 0..400 {
-        events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
-        if !exists(&rig.dir) || events.contains("\"action\":\"end-result\"") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let events = rig.end_outcome();
     let (_, names) = rig.tmux(&["list-sessions", "-F", "#{session_name}"]);
     assert!(
         names.lines().any(|name| name == moved),
@@ -1903,14 +1850,7 @@ fn an_end_refuses_when_the_prompt_could_not_see_tmux_and_the_name_is_absent() {
         "a new server answers at the same socket path"
     );
     drop(held);
-    let mut events = String::new();
-    for _ in 0..400 {
-        events = std::fs::read_to_string(rig.dir.join("events.jsonl")).unwrap_or_default();
-        if !exists(&rig.dir) || events.contains("\"action\":\"end-result\"") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    let events = rig.end_outcome();
     assert!(exists(&rig.dir), "a refused end preserves live state");
     assert!(!exists(&rig.archive()), "no archive for a refused end");
     assert!(events.contains("\"action\":\"end-result\""), "{events}");
@@ -1964,14 +1904,7 @@ fn an_end_of_a_stopped_session_keeps_the_confirmed_absence() {
 
     let (code, out, err) = rig.run(&["_end", "--handoff", &rig.name]);
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
-    for _ in 0..200 {
-        if exists(&rig.archive()) && !exists(&rig.dir) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    assert!(exists(&rig.archive()), "the archive is published");
-    assert!(!exists(&rig.dir), "the live state is gone");
+    rig.ended();
 }
 
 #[test]
@@ -3283,10 +3216,14 @@ fn a_held_lifecycle_lock_refuses_the_end_and_preserves_the_whole_session() {
 /// it refuses when that attachment is gone. Every positive control therefore
 /// needs one.
 fn attach_client(rig: &Rig, viewer: &str) -> (String, String) {
+    attach_client_to(rig, &rig.name, viewer)
+}
+
+/// [`attach_client`] for a `session` that no longer has the rig's name.
+fn attach_client_to(rig: &Rig, session: &str, viewer: &str) -> (String, String) {
     let attach = format!(
-        "env -u TMUX tmux -S {} attach -t {}",
-        rig.sock.display(),
-        rig.name
+        "env -u TMUX tmux -S {} attach -t {session}",
+        rig.sock.display()
     );
     assert!(
         rig.tmux(&[
@@ -3305,26 +3242,7 @@ fn attach_client(rig: &Rig, viewer: &str) -> (String, String) {
         .0,
         "the nested client starts"
     );
-    for _ in 0..100 {
-        let (_, listed) = rig.tmux(&[
-            "list-clients",
-            "-F",
-            "#{client_name}|#{client_pid}|#{client_session}",
-        ]);
-        if let Some(row) = listed
-            .lines()
-            .find(|line| line.ends_with(&format!("|{}", rig.name)))
-        {
-            let mut fields = row.split('|');
-            let name = fields.next().unwrap_or_default().to_owned();
-            let pid = fields.next().unwrap_or_default().to_owned();
-            if !name.is_empty() && !pid.is_empty() {
-                return (name, pid);
-            }
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    panic!("no client attached to {}", rig.name);
+    rig.client_on(session)
 }
 
 /// The `--expect-*` identity a menu confirmation proved, as the supervisor
@@ -3718,18 +3636,8 @@ fn an_expired_menu_answer_is_refused_visibly_and_before_any_effect() {
         before_events,
         "an expired answer writes nothing to the target"
     );
-    let mut seen = String::new();
-    for _ in 0..60 {
-        seen = rig.tmux(&["capture-pane", "-p", "-t", "vexpired"]).1;
-        if seen.contains("expired") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(
-        seen.contains("expired"),
-        "the human who answered must SEE that their answer was too late: {seen}"
-    );
+    // The human who answered must SEE that their answer was too late.
+    rig.shown("vexpired", "expired");
 }
 
 /// Every field of the chain is an allowlist, and a refused field never becomes
@@ -3809,41 +3717,7 @@ fn a_confirmed_stop_of_a_session_named_all_never_becomes_a_fleet_stop() {
     )
     .expect("the renamed meta");
 
-    let attach = format!("env -u TMUX tmux -S {} attach -t all", rig.sock.display());
-    assert!(
-        rig.tmux(&[
-            "-f",
-            "/dev/null",
-            "new-session",
-            "-d",
-            "-s",
-            "vall",
-            "-x",
-            "200",
-            "-y",
-            "50",
-            &attach,
-        ])
-        .0
-    );
-    let mut client = (String::new(), String::new());
-    for _ in 0..100 {
-        let (_, listed) = rig.tmux(&[
-            "list-clients",
-            "-F",
-            "#{client_name}|#{client_pid}|#{client_session}",
-        ]);
-        if let Some(row) = listed.lines().find(|line| line.ends_with("|all")) {
-            let mut fields = row.split('|');
-            client.0 = fields.next().unwrap_or_default().to_owned();
-            client.1 = fields.next().unwrap_or_default().to_owned();
-            if !client.1.is_empty() {
-                break;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!client.1.is_empty(), "a client on 'all'");
+    let client = attach_client_to(&rig, "all", "vall");
 
     let (_, id) = rig.tmux(&["display-message", "-p", "-t", "all", "#{session_id}"]);
     let (_, identity) = rig.tmux(&["display-message", "-p", "#{pid} | #{start_time}"]);
@@ -4118,7 +3992,13 @@ fn a_confirmed_refusal_reaches_the_clicker_without_the_targets_metadata() {
             ])
             .0
         );
-        std::thread::sleep(Duration::from_millis(400));
+        // Only an attached bystander can be told.
+        observe(
+            |args| rig.tmux(args),
+            &["list-clients", "-F", "#{client_session}"],
+            Instant::now() + WITNESS_WAIT,
+            |clients| clients.lines().filter(|on| *on == rig.name).count() == 2,
+        );
         let mut argv = vec![
             "_stop".to_owned(),
             "--supervise".to_owned(),
@@ -4146,25 +4026,21 @@ fn a_confirmed_refusal_reaches_the_clicker_without_the_targets_metadata() {
         assert_ne!(code, Some(0), "{tag}: {err}");
         assert!(rig.session_is_live(), "{tag}: nothing was stopped");
 
-        let mut seen = String::new();
-        for _ in 0..80 {
-            seen = rig
-                .tmux(&["capture-pane", "-p", "-t", &format!("v{tag}")])
-                .1;
-            if seen.contains("Not stopped") {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        // The refusal reaches the human who asked, and no other client: the
+        // server's log names the client of every message.
+        rig.shown(&format!("v{tag}"), "Not stopped");
+        let log = rig.tmux(&["show-messages"]).1;
+        let clicker = format!(" {} message: ", client.0);
+        let told: Vec<&str> = log
+            .lines()
+            .filter(|line| line.contains(" message: Not stopped"))
+            .collect();
         assert!(
-            seen.contains("Not stopped"),
-            "{tag}: the refusal never reached the human who asked: {seen}"
+            !told.is_empty() && told.iter().all(|line| line.contains(&clicker)),
+            "{tag}: another client was told about someone else's answer: {told:?}"
         );
         let other = rig.tmux(&["capture-pane", "-p", "-t", &bystander]).1;
-        assert!(
-            !other.contains("Not stopped"),
-            "{tag}: another client was told about someone else's answer: {other}"
-        );
+        assert!(!other.contains("Not stopped"), "{tag}: {other}");
         if !damage {
             assert!(
                 !std::fs::read_to_string(rig.dir.join("events.jsonl"))
