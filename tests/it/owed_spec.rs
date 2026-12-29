@@ -1628,6 +1628,23 @@ mod unreachable {
             assert_eq!(self.rows(BOOKED), 3, "SETUP: {}", self.journal());
         }
 
+        /// The watchdog `name` brings each message of [`OWED`] to its seat, and it books no new alert.
+        #[track_caller]
+        fn gets_each_question(&self, name: &str) {
+            let reached = || OWED.map(|(seat, words)| !self.pasted(seat, words).is_empty());
+            let mut watch = Watch::start(self, name);
+            for _ in 0..12 {
+                if reached() != [true; 4] {
+                    watch.cycles(1);
+                    std::thread::sleep(POLL * 8);
+                }
+            }
+            assert_eq!(reached(), [true; 4], "{}", self.journal());
+            watch.cycles(2);
+            let alerts = self.rows(BOOKED);
+            assert_eq!(alerts, 3, "no try was refused: {}", self.journal());
+        }
+
         /// How often the watchdog failed to reach `seat`, called for the owner or took that back.
         fn failures(&self, seat: &str) -> usize {
             let rows = self.events().into_iter();
@@ -1926,18 +1943,61 @@ mod unreachable {
         ] {
             world.rig.append(SESSION, &end);
         }
-        let reached = || OWED.map(|(seat, words)| !world.pasted(seat, words).is_empty());
-        let mut watch = Watch::start(&world, "ends-asked");
-        for _ in 0..12 {
-            if reached() != [true; 4] {
-                watch.cycles(1);
-                std::thread::sleep(POLL * 8);
-            }
+        world.gets_each_question("ends-asked");
+    }
+
+    /// ae asked each seat in vain. Then the tool of each seat started again, and no watchdog has seen
+    /// that yet. All boxes are empty now.
+    ///
+    /// RED on `aee7ca982`: one cycle ends each alert and books it again at once, without a try.
+    ///
+    /// Kills: that call for the owner after the one end of an alert that the watchdog itself finds.
+    #[test]
+    fn a_tool_that_started_again_is_asked_before_a_new_alert() {
+        let world = World::new("ends-start");
+        world.is_asked_in_vain();
+        let mut journal = world.journal();
+        for (seat, ..) in SAID {
+            let (slot, launch) = place(seat);
+            let older = format!("{slot}:{launch}:1");
+            journal = journal.replace(&world.start_of(seat, launch), &older);
         }
-        assert_eq!(reached(), [true; 4], "{}", world.journal());
-        watch.cycles(2);
-        let alerts = world.rows(BOOKED);
-        assert_eq!(alerts, 3, "no try was refused: {}", world.journal());
+        let file = world.rig.dir(SESSION).join("events.jsonl");
+        fs::write(file, journal).expect("SETUP: the alerts of the start before");
+        let is_older = |row: &Event| {
+            let start = row.reference.as_deref().unwrap_or_default();
+            row.action == "alert" && start.ends_with(":1")
+        };
+        let older = world.events().iter().filter(|row| is_older(row)).count();
+        assert_eq!(older, 3, "SETUP: {}", world.journal());
+        world.gets_each_question("ends-start");
+    }
+
+    /// Peers did not reach the seat either, so the alert of the seat itself stands. ae counts its own
+    /// refused tries, but it has not booked an alert about them. Then the box is free.
+    ///
+    /// Guard: green on `aee7ca982`.
+    ///
+    /// Kills: a free box that ends that alert but leaves the counts of ae. The next refusal then calls
+    /// for the owner, and not the third one.
+    #[test]
+    fn a_free_box_ends_the_counts_under_the_alert_of_the_seat_too() {
+        let world = World::new("ends-seat");
+        world.is_asked_in_vain();
+        let mut journal = world.events();
+        journal.retain(|row| row.action != "alert");
+        let said = format!(
+            "seat unreachable — 3 refused deliveries within 10m, 3 since the last delivery that \
+             landed; newest: {PROMPT}"
+        );
+        for (seat, ..) in SAID {
+            let start = world.start_of(seat, place(seat).1);
+            let alert = row(now() - 82_500, "watchdog", "alert", seat, &start, &said);
+            let [.., (_, free)] = ends_of(seat);
+            let rows = [vec![alert], free].concat();
+            let wanted: [u32; 4] = OWED.map(|(owner, _)| if owner == seat { 0 } else { 3 });
+            assert_eq!(refusals_after(&journal, &rows), wanted, "{seat}");
+        }
     }
 
     /// ae asked each seat in vain. Then a peer reached the lead, whose box is empty now. The drafts of the
