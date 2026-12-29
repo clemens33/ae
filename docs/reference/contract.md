@@ -376,6 +376,7 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
 - **Ordinary sends wait for an empty composer under the seat lock.** An existing chip blocks even a resend.
   On Claude, Codex and Muse, ae checks the visible draft before the first Enter and every retry.
   The visible rows must form one contiguous part of the paste, in order, or show its lone counted chip.
+  For ordinary sends, ae reads a wrap in a Claude or Codex chip as one space. An extra blank row blocks Enter.
   Muse accepts a character count for ordinary delivery. A retry requires the same drawing type and identical chip text.
   Clipping hides part of a long draft. A replacement with identical visible cells or chip count can pass.
   The read and the key are separate operations. Interrupts, launches and unmodelled tools retain their own paths.

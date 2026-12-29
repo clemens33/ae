@@ -44,20 +44,22 @@ impl<'a> Draft<'a> {
         }
         let (rows, extent) = region::visible_rows(frame, self.model)?;
         let clipped = extent == region::Extent::Clipped;
-        if let [row] = rows.as_slice() {
-            // Muse draws the same scalar count as Codex. The stricter
-            // watchdog proof still requires the adapter's measured form.
-            let chip = match self.chip {
-                PasteChip::None => PasteChip::Scalars,
-                chip => chip,
-            };
-            let token = row.trim();
-            if chip.stands_for(token, self.payload) {
-                return Some(Shown::Chip(token.to_owned()));
-            }
+        // Claude and Codex wrap a chip at its spaces. Restore one per
+        // boundary, also for the foreign prefix below. A blank row must
+        // survive the join: a person may have added a line break.
+        let joined = rows.join(" ");
+        let single = rows.len() == 1;
+        let token = if single { joined.trim() } else { &joined };
+        let chip = match self.chip {
+            // Muse draws the same scalar count as Codex on one row.
+            PasteChip::None if single => PasteChip::Scalars,
+            chip => chip,
+        };
+        if (single || extent == region::Extent::Full) && chip.stands_for(token, self.payload) {
+            return Some(Shown::Chip(token.to_owned()));
         }
         let text = drawn(self.payload);
-        let visible = drawn(&rows.concat());
+        let visible = drawn(&joined);
         if visible.is_empty() {
             return None;
         }
@@ -79,9 +81,7 @@ impl<'a> Draft<'a> {
         // A message may itself quote the chip syntax.
         if ["[Pasted text #", "[Pasted Content "]
             .iter()
-            .any(|&prefix| {
-                !self.payload.contains(prefix) && rows.iter().any(|row| row.contains(prefix))
-            })
+            .any(|&prefix| !self.payload.contains(prefix) && joined.contains(prefix))
         {
             return None;
         }
@@ -233,7 +233,7 @@ fn reshaped(ch: char) -> bool {
 pub(super) enum Shown {
     /// The payload itself.
     Text,
-    /// Nothing but the harness's own chip for it, exactly as drawn.
+    /// The harness's lone chip, with one space restored at each row break.
     Chip(String),
 }
 
