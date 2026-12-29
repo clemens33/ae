@@ -125,15 +125,9 @@ const APPROVAL: Scene = scene!(
     "approval-clear",
     "approval-closed"
 );
-/// The history search of Codex holds the paste in its own field, below a box that stays empty.
-const SEARCH: Scene = scene!(
-    "codex",
-    "search",
-    WIDE,
-    "plain",
-    "search-clear",
-    "search-closed"
-);
+/// The history search of Codex opened between the look at the empty box and the paste. It holds the
+/// paste in its own field, below a box that stays empty.
+const SEARCH: Scene = scene!("codex", "search", WIDE, "plain", "clear", "search-closed");
 /// A person stashed a draft in Claude, which puts it back once a message is submitted.
 const STASH: Scene = scene!(
     "claude",
@@ -448,11 +442,13 @@ fn a_paste_that_went_into_the_history_search_gets_no_enter() {
 /// a box that shows it, never for a panel that stands in its place.
 #[test]
 fn a_question_gets_no_enter_for_a_text_with_combining_marks_either() {
-    let marks = Scene {
-        payload: include_str!("../../fixtures/own-enter/accents.txt"),
-        ..QUESTION
-    };
-    let _ = stops("oe-marks", &marks, QUESTION.pasted);
+    for (tag, panel) in [("oe-marks", QUESTION), ("oe-cxmarks", APPROVAL)] {
+        let marks = Scene {
+            payload: include_str!("../../fixtures/own-enter/accents.txt"),
+            ..panel
+        };
+        let _ = stops(tag, &marks, panel.pasted);
+    }
 }
 
 #[test]
@@ -829,14 +825,16 @@ fn a_visible_turn_without_its_markdown_marks_counts_as_sent() {
 #[test]
 fn other_words_after_an_enter_get_no_enter_and_leave_the_send_unconfirmed() {
     let words = "my own unfinished words";
-    for (tag, scene, enter, keys) in [
-        ("oe-other", &STASH, "enter-1", "PE"),
-        ("oe-older", &CLAUDE, "enter-1", "PE"),
-        ("oe-third", &STASH, "enter-2", "PEE"),
+    // The older message stands above the box in every frame, also while the paste is in it.
+    let older = typed(CLAUDE.clear, "⟦ae:msg from tui⟧\n  own paste canary");
+    for (tag, scene, pasted, enter, keys) in [
+        ("oe-other", &STASH, STASH.pasted, "enter-1", "PE"),
+        ("oe-older", &CLAUDE, older.as_str(), "enter-1", "PE"),
+        ("oe-third", &STASH, STASH.pasted, "enter-2", "PEE"),
     ] {
         let rig = seat(tag, scene);
         let other = typed(scene.clear, words);
-        let (code, stdout, stderr) = send(&rig, scene, &[("paste", scene.pasted), (enter, &other)]);
+        let (code, stdout, stderr) = send(&rig, scene, &[("paste", pasted), (enter, &other)]);
         assert_eq!(reached(&rig), keys, "{tag}: {stderr}");
         assert_eq!(code, Some(0), "{tag}: {stderr}");
         assert_eq!(
