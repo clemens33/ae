@@ -417,6 +417,9 @@ pub fn reap_legacy(
             // pre-rename daemon IS the process in that pane, so the ownership-checked
             // `kill-pane` takes it with the pane, and a bare kill of a recorded
             // pid is the stranger-kill this module exists to refuse.
+            if crate::store::binding::watching() {
+                crate::store::binding::check()?;
+            }
             let outcome = kill_owned_pane(server, &pane, session, Some(&stamp), err)?;
             gone = matches!(outcome, KillOutcome::Killed | KillOutcome::Nothing);
             found.push(LegacyReap {
@@ -426,7 +429,8 @@ pub fn reap_legacy(
             });
         }
         if gone {
-            for artifact in legacy_artifacts(meta_dir, name) {
+            let (real, _publication) = crate::store::binding::local(meta_dir)?;
+            for artifact in legacy_artifacts(&real, name) {
                 let _ = std::fs::remove_file(artifact);
             }
         }
@@ -511,7 +515,8 @@ pub fn legacy_reap_note(session: &str, scan: &LegacyScan) -> Option<String> {
 pub(crate) fn stamp_turn_locks(meta_dir: &Path) -> std::io::Result<()> {
     let own = process_of(std::process::id())
         .ok_or_else(|| std::io::Error::other("ps could not name this process"))?;
-    crate::policy::files::stamp_turn_locks(meta_dir, &own)
+    let (real, _publication) = crate::store::binding::local(meta_dir)?;
+    crate::policy::files::stamp_turn_locks(&real, &own)
 }
 
 /// `pid` with its start identity, `None` when `ps` shows no such process.
@@ -541,9 +546,10 @@ impl PidFile {
     pub fn publish(meta_dir: &Path) -> std::io::Result<Self> {
         let pid = std::process::id();
         let path = meta_dir.join(PIDFILE_NAME);
-        let staged = meta_dir.join(format!("{PIDFILE_NAME}.tmp.{pid}"));
+        let (real, _publication) = crate::store::binding::local(meta_dir)?;
+        let staged = real.join(format!("{PIDFILE_NAME}.tmp.{pid}"));
         std::fs::write(&staged, format!("{pid}\n"))?;
-        std::fs::rename(&staged, &path)?;
+        std::fs::rename(&staged, real.join(PIDFILE_NAME))?;
         Ok(Self { path, pid })
     }
 
@@ -561,11 +567,18 @@ impl PidFile {
                   registration — see clippy.toml"
     )]
     pub fn release(&self) -> bool {
-        let owner = std::fs::read_to_string(&self.path).unwrap_or_default();
+        let Some(dir) = self.path.parent() else {
+            return false;
+        };
+        let Ok((real, _publication)) = crate::store::binding::local(dir) else {
+            return false;
+        };
+        let path = real.join(PIDFILE_NAME);
+        let owner = std::fs::read_to_string(&path).unwrap_or_default();
         if owner.trim() != self.pid.to_string() {
             return false;
         }
-        std::fs::remove_file(&self.path).is_ok()
+        std::fs::remove_file(path).is_ok()
     }
 }
 
@@ -770,6 +783,8 @@ pub fn beat_path(meta_dir: &Path) -> PathBuf {
 /// The temp name taken, or the create or the rename failing.
 pub fn touch_beat(meta_dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt as _;
+    let (real, _publication) = crate::store::binding::local(meta_dir)?;
+    let meta_dir = real.as_path();
     let staged = meta_dir.join(format!("{BEAT_NAME}.tmp.{}", std::process::id()));
     std::fs::OpenOptions::new()
         .write(true)

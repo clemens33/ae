@@ -87,7 +87,7 @@ impl Cycle<'_> {
         reference: &str,
     ) {
         let lock = crate::store::lock_path(&self.meta_dir.join(NOTICE_ACTION));
-        let Ok(_held) = crate::store::lock(&lock, crate::store::LOCK_WAIT) else {
+        let Ok(_held) = crate::store::binding::watch_lock(&lock, crate::store::LOCK_WAIT) else {
             return;
         };
         let Some(events) = self.notice_events() else {

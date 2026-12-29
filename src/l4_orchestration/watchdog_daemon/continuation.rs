@@ -206,10 +206,12 @@ impl Cycle<'_> {
             (Some(&claimed.launch), key.as_deref()),
             Some(on.slot),
         );
+        let Some(events) = self.delivery_events() else {
+            return Ok(());
+        };
         if let Some((previous, claim, _)) = &desk {
             self.settle_desk(previous, claim, &delivery, err)?;
         }
-        let events = super::read_events(self.meta_dir);
         let new_events = events.get(on.events.len()..).unwrap_or_default();
         let delivered =
             delivery.code == Some(0) && confirmed(new_events, on.agent, &claimed.launch, &summary);
@@ -374,7 +376,7 @@ impl Cycle<'_> {
             return Ok(());
         };
         let lock = lock_path(self.meta_dir, MAIN_SLOT);
-        let Ok(_held) = crate::store::lock(&lock, Duration::ZERO) else {
+        let Ok(_held) = crate::store::binding::watch_lock(&lock, Duration::ZERO) else {
             return Ok(());
         };
         let Some(_send) = crate::deliver::lock_target(self.meta_dir, &pane.pane_id, Duration::ZERO)
@@ -420,6 +422,13 @@ impl Cycle<'_> {
         Ok(())
     }
 
+    // A copied claim and even a copied delivery row are no evidence
+    // about this child. Never recover, reopen or confirm from them.
+    pub(super) fn delivery_events(&self) -> Option<Vec<Event>> {
+        let (real, _publication) = crate::store::binding::local(self.meta_dir).ok()?;
+        Some(super::read_events(&real))
+    }
+
     /// A claimed continuation no row confirms: submit the exact text it left
     /// in the composer, once, or tell the human once.
     fn settle_claimed(
@@ -444,7 +453,9 @@ impl Cycle<'_> {
                 Some(&owed.launch),
                 Some(on.slot),
             );
-            let events = super::read_events(self.meta_dir);
+            let Some(events) = self.delivery_events() else {
+                return Ok(());
+            };
             if confirmed(&events, on.agent, &owed.launch, summary) {
                 self.advance_continuation(owed, ContinuationStep::Confirm, err)?;
                 return Ok(());

@@ -205,12 +205,21 @@ pub(crate) fn include_local(dir: &Path, named: &Path) {
 fn remember(dir: &Path) {
     ROUTE.with_borrow_mut(|route| {
         if !route.iter().any(|(path, _)| path == dir) {
-            route.push((dir.to_owned(), Origin::capture(dir).ok().map(Rc::new)));
+            route.push((
+                dir.to_owned(),
+                watched(dir).map_or_else(|| Origin::capture(dir).ok().map(Rc::new), |(_, pin)| pin),
+            ));
         }
     });
 }
 
 pub(crate) fn check() -> io::Result<()> {
+    WATCH.with_borrow(|slot| {
+        if let Some((dir, pin)) = slot {
+            drop(pin.as_ref().ok_or_else(changed)?.current(dir)?);
+        }
+        Ok::<_, io::Error>(())
+    })?;
     ROUTE.with_borrow(|route| {
         for (dir, witness) in route {
             drop(witness.as_ref().ok_or_else(changed)?.current(dir)?);
@@ -308,12 +317,16 @@ pub(crate) fn auto_leg(dir: &Path, inherited: Option<&std::ffi::OsStr>) -> io::R
 
 /// Always override inherited state. An empty value is a positive refusal.
 pub(crate) fn outgoing() -> String {
-    PRODUCER.with_borrow(|slot| {
-        let pid = std::process::id();
-        slot.as_ref()
-            .and_then(|(pin, _)| Some(format!("{pid}/{}/{}", start(pid)?, pin.stamp().ok()?)))
-            .unwrap_or_default()
-    })
+    let pid = std::process::id();
+    let stamp = |pin: &Rc<Origin>| Some(format!("{pid}/{}/{}", start(pid)?, pin.stamp().ok()?));
+    WATCH
+        .with_borrow(|slot| match slot {
+            Some((_, pin)) => pin.as_ref().and_then(stamp),
+            None => {
+                PRODUCER.with_borrow(|producer| producer.as_ref().and_then(|(pin, _)| stamp(pin)))
+            }
+        })
+        .unwrap_or_default()
 }
 
 /// The trigger can exit before its detached leg starts. Keep the
@@ -359,9 +372,72 @@ pub(crate) fn command(dir: &Path) -> Scope {
     })
 }
 
+// Keep the daemon admission outside the send route. A peer can leave
+// that route without releasing or replacing the daemon's first observation.
+thread_local! {
+    static WATCH: RefCell<Option<Participant>> = const { RefCell::new(None) };
+}
+
+#[must_use]
+pub(crate) struct Watch(Option<Participant>);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        WATCH.with_borrow_mut(|slot| *slot = self.0.take());
+    }
+}
+
+pub(crate) fn watch(dir: &Path) -> Watch {
+    let pin = WATCH.with_borrow(|slot| match slot {
+        Some((home, original)) if home == dir => original.clone(),
+        Some(_) => None,
+        None => PRODUCER.with_borrow(|producer| match producer {
+            Some((origin, _)) => Some(origin.clone()),
+            None => Origin::capture(dir).ok().map(Rc::new),
+        }),
+    });
+    Watch(WATCH.with_borrow_mut(|slot| slot.replace((dir.to_owned(), pin))))
+}
+
+/// Only the watchdog adds this leg. Detached completion notices retain
+/// their independent route and their original wait budget.
+pub(crate) fn peer(dir: &Path) -> Option<Scope> {
+    watching().then(|| begin(dir))
+}
+
+/// An owner that is now the same directory through a live alias
+/// cannot be a second journal under the first one.
+pub(crate) fn same_watch_origin(dir: &Path) -> bool {
+    WATCH.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|(_, pin)| pin.as_ref())
+            .is_some_and(|origin| origin.current(dir).is_ok())
+    })
+}
+
+pub(crate) fn watching() -> bool {
+    WATCH.with_borrow(Option::is_some)
+}
+
+// An unsuccessful admission is itself a remembered observation.
+fn watched(dir: &Path) -> Option<Participant> {
+    WATCH.with_borrow(|slot| slot.as_ref().filter(|(home, _)| home == dir).cloned())
+}
+
+pub(crate) fn local(dir: &Path) -> io::Result<(PathBuf, Option<File>)> {
+    if !watching() {
+        return Ok((dir.to_owned(), None));
+    }
+    let (real, held) = bound(dir)?.ok_or_else(changed)?.current(dir)?;
+    Ok((real, Some(held)))
+}
+
 fn bound(dir: &Path) -> io::Result<Option<Rc<Origin>>> {
+    if let Some((_, pin)) = watched(dir) {
+        return pin.map(Some).ok_or_else(changed);
+    }
     ROUTE.with_borrow(|route| {
-        if route.is_empty() {
+        if route.is_empty() && !watching() {
             return Ok(None);
         }
         route
@@ -404,33 +480,72 @@ pub(super) fn journal(
             .map(|file| (file, None, path.to_owned()))
             .map_err(|why| super::Error::Lock(super::lock_path(path).display().to_string(), why));
     };
+    if watching() && watched(dir).is_none() {
+        check().map_err(error)?;
+    }
+    acquire(&origin, &super::lock_path(path), wait)
+        .map(|(lock, fence, real)| (lock, Some(fence), super::open(&real).events_path()))
+        .map_err(|why| super::Error::Lock(super::lock_path(path).display().to_string(), why))
+}
+
+/// Exclude movement for the complete state transaction. Resource locks
+/// precede publication, so a publisher never queues behind a resource.
+pub(crate) struct LocalLock {
+    pub(crate) dir: PathBuf,
+    held: File,
+    _publication: Option<File>,
+}
+
+pub(crate) fn locked(path: &Path, wait: Duration) -> io::Result<LocalLock> {
+    let dir = path.parent().ok_or_else(changed)?;
+    if !watching() {
+        return Ok(LocalLock {
+            dir: dir.to_owned(),
+            held: super::lock(path, wait)?,
+            _publication: None,
+        });
+    }
+    let pin = bound(dir)?.ok_or_else(changed)?;
+    let (held, publication, dir) = acquire(&pin, path, wait)?;
+    Ok(LocalLock {
+        dir,
+        held,
+        _publication: Some(publication),
+    })
+}
+
+/// Keep only the resource lock across a decision, wait or input. Each
+/// actual publication must prove the session again under its own fence.
+pub(crate) fn watch_lock(path: &Path, wait: Duration) -> io::Result<File> {
+    Ok(locked(path, wait)?.held)
+}
+
+fn acquire(origin: &Origin, path: &Path, wait: Duration) -> io::Result<(File, File, PathBuf)> {
+    let dir = path.parent().ok_or_else(changed)?;
+    let name = path.file_name().ok_or_else(changed)?;
+    let forward = watching() && watched(dir).is_none();
     let start = Instant::now();
     loop {
         let file = {
-            let (real, _fence) = origin.current(dir).map_err(error)?;
-            let lock = super::lock_path(&super::open(&real).events_path());
-            super::lock_file(&lock)
-                .map_err(|why| super::Error::Lock(lock.display().to_string(), why))?
+            let (real, _fence) = origin.current(dir)?;
+            super::lock_file(&real.join(name))?
         };
         match file.try_lock() {
             Ok(()) => {
-                let (real, fence) = origin.current(dir).map_err(error)?;
-                let dest = super::open(&real).events_path();
-                if !super::names_file(&super::lock_path(&dest), &file).map_err(error)? {
-                    return Err(error(changed()));
+                if forward {
+                    check()?;
                 }
-                return Ok((file, Some(fence), dest));
+                let (real, fence) = origin.current(dir)?;
+                if !super::names_file(&real.join(name), &file)? {
+                    return Err(changed());
+                }
+                return Ok((file, fence, real));
             }
             Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < wait => {
                 drop(file);
                 std::thread::sleep(super::LOCK_POLL);
             }
-            Err(why) => {
-                return Err(super::Error::Lock(
-                    super::lock_path(path).display().to_string(),
-                    why.into(),
-                ));
-            }
+            Err(why) => return Err(why.into()),
         }
     }
 }

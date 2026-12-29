@@ -1235,7 +1235,10 @@ fn edit_held(
     (slot, launch_id): (&str, &str),
     edit: impl FnOnce(&str) -> String,
 ) -> Result<(), RewriteError> {
-    let bytes = read_bytes(dir).map_err(RewriteError::NotWritten)?;
+    let (real, publication) =
+        crate::store::binding::local(dir).map_err(RewriteError::NotWritten)?;
+    let bytes = read_bytes(&real).map_err(RewriteError::NotWritten)?;
+    drop(publication);
     let current = std::str::from_utf8(&bytes)
         .map_err(|why| RewriteError::NotWritten(io::Error::other(why)))?;
     if !names_launch(&bytes, slot, launch_id) {
@@ -1765,17 +1768,17 @@ fn rewrite_held(
     journal: impl FnOnce(&str) -> io::Result<()>,
     after: impl FnOnce(),
 ) -> Result<(), RewriteError> {
-    let path = crate::store::open(dir).meta_path();
-    let _held = crate::store::lock(
-        &crate::store::open(dir).meta_lock(),
-        crate::store::LOCK_WAIT,
-    )
-    .map_err(RewriteError::NotWritten)?;
+    let _held = lock(dir).map_err(RewriteError::NotWritten)?;
+    let (real, publication) =
+        crate::store::binding::local(dir).map_err(RewriteError::NotWritten)?;
+    let source = crate::store::open(&real).meta_path();
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: the meta read, for its locked rewrite — see clippy.toml"
     )]
-    let read = fs::read_to_string(&path);
+    let read = fs::read_to_string(&source);
+    drop(publication);
+    let path = crate::store::open(dir).meta_path();
     let (current, absent) = match read {
         Ok(text) => (text, None),
         Err(why) if why.kind() == io::ErrorKind::NotFound => (String::new(), Some(why)),
@@ -1901,17 +1904,16 @@ pub(crate) fn rewrite_observed(
     if launch_id.is_empty() {
         return Err(refused("the seat records no launch id to guard the write"));
     }
-    let path = crate::store::open(dir).meta_path();
-    let _held = crate::store::lock(
-        &crate::store::open(dir).meta_lock(),
-        crate::store::LOCK_WAIT,
-    )
-    .map_err(RewriteError::NotWritten)?;
+    let _held = lock(dir).map_err(RewriteError::NotWritten)?;
+    let (real, publication) =
+        crate::store::binding::local(dir).map_err(RewriteError::NotWritten)?;
+    let path = crate::store::open(&real).meta_path();
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: the meta read, for its guarded rewrite — see clippy.toml"
     )]
     let current = fs::read_to_string(&path).map_err(RewriteError::NotWritten)?;
+    drop(publication);
     let parsed = Meta::parse(&current);
     let Some(entry) = parsed.roster().iter().find(|entry| entry.slot == slot) else {
         return Err(refused("the slot is no longer seated"));
@@ -2064,7 +2066,7 @@ pub fn replace(dir: &Path, content: &str) -> Result<(), RewriteError> {
 /// The underlying [`io::Error`] — the lock not acquired within
 /// [`crate::store::LOCK_WAIT`], or the lock file not openable.
 pub fn lock(dir: &Path) -> io::Result<fs::File> {
-    crate::store::lock(
+    crate::store::binding::watch_lock(
         &crate::store::open(dir).meta_lock(),
         crate::store::LOCK_WAIT,
     )
@@ -2090,16 +2092,23 @@ pub fn publish_locked(dir: &Path, content: &str) -> Result<(), RewriteError> {
 /// `path`, then fsync the directory so the entry is durable.
 fn publish_bytes(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), RewriteError> {
     static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    // Only the session record can mint an identity. Beside-writers can
-    // already be inside another publication and must never re-enter it.
-    let publication = (path == dir.join(FILE))
-        .then(|| crate::store::binding::settled(dir))
-        .transpose()
-        .map_err(RewriteError::NotWritten)?;
-    let dir = publication.as_ref().map_or(dir, |(real, _)| real.as_path());
-    let concrete = dir.join(FILE);
+    // A watch pins both the session record and its neighbours. Other
+    // beside-writers may already own publication and must never re-enter it.
+    let (real, publication) = if crate::store::binding::watching() {
+        crate::store::binding::local(dir).map_err(RewriteError::NotWritten)?
+    } else if path == dir.join(FILE) {
+        let (real, held) = crate::store::binding::settled(dir).map_err(RewriteError::NotWritten)?;
+        (real, Some(held))
+    } else {
+        (dir.to_owned(), None)
+    };
+    let dir = real.as_path();
+    let destination;
     let path = if publication.is_some() {
-        concrete.as_path()
+        destination = dir.join(path.file_name().ok_or_else(|| {
+            RewriteError::NotWritten(io::Error::other("missing publication name"))
+        })?);
+        destination.as_path()
     } else {
         path
     };

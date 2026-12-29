@@ -305,7 +305,9 @@ impl Cycle<'_> {
                 unscoped,
             }));
         }
-        match history::append(self.meta_dir, &rows, now) {
+        match crate::store::binding::local(self.meta_dir)
+            .and_then(|(real, _publication)| history::append(&real, &rows, now))
+        {
             Ok(()) => {
                 current.truncate(256);
                 carry.history_seen = current;

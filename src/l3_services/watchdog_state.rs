@@ -65,6 +65,7 @@ pub(crate) fn record_scan(dir: &Path, uuid: &str, launch: &str, at: i64) -> std:
         since: at,
         ..Episode::default()
     };
+    let (dir, _publication) = crate::store::binding::local(dir)?;
     telegram::durable_write(&dir.join(SCAN), &telegram::render_blocked(&[stamp]))
 }
 
@@ -392,9 +393,12 @@ pub(crate) fn record_overview_delivery(
     .map(|_| ())
 }
 
-fn locked_state(dir: &Path) -> std::io::Result<(std::fs::File, PathBuf, State)> {
-    let path = dir.join(STATE_NAME);
-    let lock = crate::store::lock(&crate::store::lock_path(&path), crate::store::LOCK_WAIT)?;
+fn locked_state(dir: &Path) -> std::io::Result<(crate::store::binding::LocalLock, PathBuf, State)> {
+    let lock = crate::store::binding::locked(
+        &crate::store::lock_path(&dir.join(STATE_NAME)),
+        crate::store::LOCK_WAIT,
+    )?;
+    let path = lock.dir.join(STATE_NAME);
     let state = read(&path).unwrap_or_default();
     Ok((lock, path, state))
 }

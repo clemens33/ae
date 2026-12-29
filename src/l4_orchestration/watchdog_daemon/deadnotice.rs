@@ -387,9 +387,16 @@ impl Cycle<'_> {
             return;
         };
         let s = self.session;
+        let owner = crate::inventory::Roots::under(home)
+            .sessions()
+            .join(crate::orchestrator::ORCHESTRATOR_SESSION);
+        let owner_pin = crate::store::binding::peer(&owner);
         let Some(target) = crate::restore::notice_target(home, std::iter::once(s)) else {
             return;
         };
+        if target == s {
+            drop(owner_pin);
+        }
         let names: Vec<_> = leads.iter().map(|r| r.name.as_str()).collect();
         let repair = if missing(main) {
             format!("pane missing. Run ae stop {s} then ae {s}")
@@ -403,10 +410,14 @@ impl Cycle<'_> {
         };
         let names = names.join(", ");
         let row = format!("{s} has had no working lead for 15 minutes. {names}: {repair}{offer}");
-        let dir = crate::inventory::Roots::under(home).sessions().join(target);
+        let dir = if target == s {
+            self.meta_dir
+        } else {
+            owner.as_path()
+        };
         let ts = crate::time::Timestamp::now();
         let record = crate::tracked::chat_line_for(ts, "ae:dead-lead", "", "", &row);
-        if crate::store::open(&dir).append_event(&record).is_ok() && receipt(&row).is_err() {
+        if crate::store::open(dir).append_event(&record).is_ok() && receipt(&row).is_err() {
             carry.lead_receipt = Some((start, row));
         }
     }

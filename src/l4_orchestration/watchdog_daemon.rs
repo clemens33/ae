@@ -1574,6 +1574,23 @@ fn registered(
     Ok(pidfile)
 }
 
+// The producer holds the directory for descendants. The watch borrows
+// the same origin for local publications through pidfile retirement.
+fn admit_watch(
+    dir: &Path,
+) -> io::Result<(
+    crate::store::binding::Producer,
+    crate::store::binding::Watch,
+    Vec<u8>,
+)> {
+    let producer = crate::store::binding::producer(dir, None)?;
+    let scope = crate::store::binding::watch(dir);
+    let (real, publication) = crate::store::binding::local(dir)?;
+    let bytes = crate::meta::read_bytes(&real)?;
+    drop(publication);
+    Ok((producer, scope, bytes))
+}
+
 /// The body of [`run_wired`] and [`run_stepped`].
 fn run_paced(
     meta_dir: &Path,
@@ -1586,8 +1603,7 @@ fn run_paced(
     if step.is_none() {
         knobs.awake_step_secs = 0;
     }
-    let admission = crate::store::binding::producer(meta_dir, None);
-    let (Ok(_producer), Ok(bytes)) = (admission, crate::meta::read_bytes(meta_dir)) else {
+    let Ok((_producer, _admission, bytes)) = admit_watch(meta_dir) else {
         writeln!(
             err,
             "ae: watchdog: no session state at {}",
@@ -1656,6 +1672,7 @@ fn run_paced(
     // The pre-rename reap, which was `_watchdog_start`'s first act. A launch
     // or a resume has no caller to refuse to, so the journal names what it
     // found or could not list.
+    crate::store::binding::check()?;
     let scan = crate::watchdog_glue::reap_legacy(&server, &session, meta_dir, err)?;
     if let Some(note) = crate::watchdog_glue::legacy_reap_note(&session, &scan) {
         journal.record("legacy-reap", "", &note, err)?;
@@ -1709,7 +1726,7 @@ fn run_cycle(
     deferred: &mut crate::watchdog_glue::Deferred,
     journal: &Journal<'_>,
     err: &mut impl Write,
-) -> crate::error::Result<()> {
+) -> crate::error::Result<bool> {
     // ONE identity read per cycle, handed to every writer.
     carry.pending = PendingCycle::new(transport::observe_session_identity(
         cycle.server,
@@ -1717,6 +1734,11 @@ fn run_cycle(
     ));
     slim::prepare(meta, &mut carry.slim);
     let ran = cycle.run(carry, err);
+    // A turn may have outlived this session. Its pending display and
+    // deferred duties belong to that same observation.
+    if !carry.pending.reprove(err)? {
+        return Ok(false);
+    }
     // The pane's own per-cycle duties, in order: the branch pair, which is a
     // git read no cycle owns, then the recovery and the revive.
     let duties = if ran.is_ok() {
@@ -1735,9 +1757,13 @@ fn run_cycle(
     };
     // What the cycle decided goes out even when a later step failed: each
     // write used to land the moment it was made.
+    if !carry.pending.reprove(err)? {
+        return Ok(false);
+    }
     flush_cycle(cycle.server, carry);
     ran?;
-    duties
+    duties?;
+    Ok(true)
 }
 
 /// Send the cycle's ONE publication batch, then commit what it proved: the
@@ -1827,7 +1853,11 @@ fn watch(
     let global_config = crate::global_config_of(meta_dir);
     let mut beat_failed = false;
     loop {
-        let read = crate::meta::read_bytes(meta_dir);
+        // A missing proof is an observation failure. Only an actual
+        // missing meta under proof is the state-side stop verdict.
+        let read = crate::store::binding::local(meta_dir)
+            .map_err(io::Error::other)
+            .and_then(|(real, _publication)| crate::meta::read_bytes(&real));
         // ONE parse per cycle, and it happens BEFORE the probe because the
         // probe has to be aimed at the server this cycle's record names.
         let parsed = read
@@ -1925,9 +1955,10 @@ fn watch(
                     };
                     // The scheduled wake turns read the same global config file.
                     carry.sched.config.clone_from(&global_config);
-                    run_cycle(&cycle, &mut carry, meta, deferred, journal, err)?;
+                    run_cycle(&cycle, &mut carry, meta, deferred, journal, err)?
+                } else {
+                    false
                 }
-                true
             }
         };
         rest(&server, session, &mut carry, knobs, ran_cycle, step);
@@ -2292,6 +2323,9 @@ struct Carry {
 /// tmux invocation once both are done ([`flush_cycle`]).
 #[derive(Default)]
 struct PendingCycle {
+    /// Suppress the whole batch even if a failed observation would
+    /// already pass again by the time the caller gets control back.
+    discarded: bool,
     /// This session's immutable identity, read once at the cycle's start and
     /// handed to every writer; `None` when it did not answer, which publishes
     /// nothing this cycle.
@@ -2307,9 +2341,26 @@ impl PendingCycle {
     fn new(identity: Option<tmux::SessionIdentity>) -> Self {
         Self {
             identity,
-            ops: Vec::new(),
-            fleet: None,
+            ..Self::default()
         }
+    }
+
+    fn reprove(&mut self, err: &mut impl Write) -> io::Result<bool> {
+        if self.discarded {
+            return Ok(false);
+        }
+        if let Err(why) = crate::store::binding::check() {
+            *self = Self {
+                discarded: true,
+                ..Self::default()
+            };
+            writeln!(
+                err,
+                "ae: watchdog: cycle discarded because {why}, retrying with the original session"
+            )?;
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     /// This session's `$<n>` id, when the cycle's identity read answered.
@@ -2927,6 +2978,13 @@ impl Cycle<'_> {
         wake: &schedwake::Inputs<'_>,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
+        // Legacy one-cycle entry points have no daemon producer. Pin before
+        // even the suspended row, and inherit any existing admission verbatim.
+        let _admission = crate::store::binding::watch(self.meta_dir);
+        carry.pending.discarded = false;
+        if !carry.pending.reprove(err)? {
+            return Ok(());
+        }
         // FIRST, so this cycle's journal read already folds the record (I15).
         let prior_free = std::mem::take(&mut carry.free_boxes);
         let found = carry.clock.replace(clock).and_then(|prev| {
@@ -2969,6 +3027,9 @@ impl Cycle<'_> {
         self.finish_copy(&observed, err)?;
         let (events, complete) = facts::event_snapshot(self.meta_dir);
         after_snapshot();
+        if !carry.pending.reprove(err)? {
+            return Ok(());
+        }
         let suspended = crate::watchdog::Suspensions::read(&events);
         let now = wall();
         let step = self.knobs.awake_step_secs;

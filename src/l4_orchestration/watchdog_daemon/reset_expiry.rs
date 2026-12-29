@@ -17,7 +17,7 @@ impl Cycle<'_> {
             return;
         }
         let lock = store::lock_path(&self.meta_dir.join(RESET_EXPIRY));
-        let Ok(_held) = store::lock(&lock, store::LOCK_WAIT) else {
+        let Ok(_held) = store::binding::watch_lock(&lock, store::LOCK_WAIT) else {
             return;
         };
         let Some(events) = self.notice_events() else {

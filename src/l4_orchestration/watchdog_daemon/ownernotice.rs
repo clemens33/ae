@@ -46,17 +46,23 @@ pub(super) fn owner_seat(bytes: &[u8], home: &Path) -> bool {
     })
 }
 
+type Destination = (PathBuf, Option<store::binding::Scope>);
+
 impl Journal<'_> {
-    pub(super) fn owner_target(&self) -> Option<PathBuf> {
+    pub(super) fn owner_target(&self) -> Option<Destination> {
         let name = crate::orchestrator::ORCHESTRATOR_SESSION;
         if self.session == name {
             return None;
         }
         let home = Roots::home_of(self.meta_dir)?;
         let dir = Roots::under(home).sessions().join(name);
+        let pin = store::binding::peer(&dir);
+        if store::binding::same_watch_origin(&dir) {
+            return None;
+        }
         let bytes = crate::meta::read_bytes(&dir).ok()?;
         (owner_seat(&bytes, home) && crate::restore::notice_session_running(&dir, name))
-            .then_some(dir)
+            .then_some((dir, pin))
     }
 
     /// Keep the original reference in the source fold. Distinguish the same
@@ -69,7 +75,11 @@ impl Journal<'_> {
         prior: usize,
         terminal: bool,
     ) -> Result<(), String> {
-        let id = crate::meta::session_id_in(self.meta_dir);
+        let id = {
+            let (real, _publication) =
+                store::binding::local(self.meta_dir).map_err(|why| why.to_string())?;
+            crate::meta::session_id_in(&real)
+        };
         let source = if id.is_empty() { self.session } else { &id };
         let key = format!("owner:{source}:{prior}:{reference}");
         let text = if message.starts_with(&format!("@{}:", self.session)) {
@@ -90,7 +100,7 @@ impl Journal<'_> {
         // A cycle can retry without waiting. A leg gets the journal's
         // existing append budget on its only chance to reach the owner.
         let journal = store::open(target);
-        let held = if terminal {
+        let held = if terminal && !store::binding::watching() {
             journal.hold_events()
         } else {
             journal.hold_events_for(std::time::Duration::ZERO)
@@ -129,7 +139,7 @@ impl Journal<'_> {
             if !owed(&events) {
                 return Err(None);
             }
-            if let Some(dir) = target {
+            if let Some((dir, _pin)) = target {
                 let prior = events
                     .iter()
                     .filter(|row| told_of(row) == Some(reference))

@@ -147,10 +147,13 @@ fn apply(dir: &Path, slot: &str, step: &Step) -> std::io::Result<()> {
     let path = files::due_path(dir, slot);
     match step {
         Step::Write(due) => crate::meta::publish_beside(dir, &path, due.render().as_bytes()),
-        Step::Remove => match std::fs::remove_file(path) {
-            Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
-            _ => Ok(()),
-        },
+        Step::Remove => {
+            let (real, _publication) = crate::store::binding::local(dir)?;
+            match std::fs::remove_file(files::due_path(&real, slot)) {
+                Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
+                _ => Ok(()),
+            }
+        }
     }
 }
 

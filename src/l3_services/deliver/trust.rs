@@ -150,6 +150,11 @@ fn press(
     if let Some(why) = viewer(seat) {
         return Err(fail(seat, proof, (step, &why), err));
     }
+    if crate::store::binding::watching()
+        && let Err(why) = crate::store::binding::check()
+    {
+        return Err(fail(seat, proof, (step, &why.to_string()), err));
+    }
     let pressed = crate::transport::send_key(seat.server, seat.pane, key);
     let word = if pressed { "sent" } else { "refused" };
     if let Err(why) = autotrust::record_key(seat, proof, &format!("{name} {word}")) {

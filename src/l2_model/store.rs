@@ -1901,9 +1901,34 @@ impl SessionStore {
         decide: impl FnOnce(SourceRead) -> Result<String, R>,
         stamp: bool,
     ) -> Result<Result<(), R>, Error> {
-        let (_held, _publication, path) = binding::journal(&self.events_path(), LOCK_WAIT)?;
-        match decide(read_source(&path)) {
+        let (held, publication, path) = binding::journal(&self.events_path(), LOCK_WAIT)?;
+        let read = read_source(&path);
+        // A watchdog decision can forward to a different ledger. Retain the
+        // source journal, never its publication, while making that decision.
+        let split = binding::watching();
+        if split {
+            drop(publication);
+        }
+        match decide(read) {
             Ok(line) => {
+                let resumed;
+                let path = if split {
+                    resumed = binding::local(&self.dir)
+                        .map_err(|why| Error::Append(path.display().to_string(), why))?;
+                    let dest = open(&resumed.0).events_path();
+                    let lock = lock_path(&dest);
+                    if !names_file(&lock, &held)
+                        .map_err(|why| Error::Lock(lock.display().to_string(), why))?
+                    {
+                        return Err(Error::Lock(
+                            lock.display().to_string(),
+                            io::Error::other("journal lock changed"),
+                        ));
+                    }
+                    dest
+                } else {
+                    path
+                };
                 let bytes = if stamp {
                     stamp_event_records(&line)
                 } else {
@@ -2609,6 +2634,10 @@ pub(crate) fn drain_watchdog(dir: &Path, wait: Duration) -> io::Result<(File, Op
 /// The daemon holds the returned lock across the synchronous helper or
 /// in-process submit. Admission is nonblocking and ends before either runs.
 pub(crate) fn watchdog_delivery(dir: &Path, seat: &str) -> io::Result<File> {
+    // A failed proof is a refused admission, never an unprotected send.
+    let (real, _publication) =
+        binding::local(dir).map_err(|why| io::Error::new(io::ErrorKind::NotFound, why))?;
+    let dir = real.as_path();
     let _admitted = lock(&dir.join(WATCHDOG_ADMISSION), Duration::ZERO)?;
     let delivery = lock(&dir.join(WATCHDOG_DELIVERY), Duration::ZERO)?;
     // The target is diagnostic only. Discard a stale hint on write failure.

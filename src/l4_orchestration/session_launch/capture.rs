@@ -609,11 +609,21 @@ fn still_looks(dir: &Path, slot: &str, meta: &[u8], captured: &Captured) -> bool
     if crate::policy::Channel::of(captured.tool) != crate::policy::Channel::Measured {
         return true;
     }
-    let start = crate::policy::files::proved_start(dir, slot);
+    let Ok((real, _publication)) = crate::store::binding::local(dir) else {
+        return false;
+    };
+    let start = crate::policy::files::proved_start(&real, slot);
     match &captured.look {
         Some(look) => facts_from(meta, slot).is_some_and(|now| Look::new(start, &now) == *look),
         None => start.is_none(),
     }
+}
+
+// The caller holds meta. Release publication before the conversation
+// inventory and renew it separately for every subsequent mutation.
+fn capture_snapshot(dir: &Path) -> Option<Vec<u8>> {
+    let (real, _publication) = crate::store::binding::local(dir).ok()?;
+    crate::meta::read_bytes(&real).ok()
 }
 
 /// The launch-bound compare and write shared by ordinary and authoritative
@@ -628,7 +638,7 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
     let Ok(held) = crate::meta::lock(dir) else {
         return false;
     };
-    let Ok(bytes) = crate::meta::read_bytes(dir) else {
+    let Some(bytes) = capture_snapshot(dir) else {
         return false;
     };
     if crate::meta::composed_held(&bytes, slot) {
@@ -712,8 +722,11 @@ fn commit_inner(dir: &Path, slot: &str, captured: &Captured, may_replace: bool) 
         Ok(()) | Err(crate::meta::RewriteError::Unknown(_)) => true,
         Err(crate::meta::RewriteError::NotWritten(_)) => false,
     };
-    if published && captured.tool.adapter().launch.initial_turn == InitialTurn::RegisterSessionId {
-        let _ = std::fs::remove_file(sid_file(dir, slot));
+    if published
+        && captured.tool.adapter().launch.initial_turn == InitialTurn::RegisterSessionId
+        && let Ok((real, _publication)) = crate::store::binding::local(dir)
+    {
+        let _ = std::fs::remove_file(sid_file(&real, slot));
     }
     // After the meta, in the same hold: a crash or a failed write between the
     // two leaves a proof of another conversation, which reads as unknown.

@@ -826,7 +826,17 @@ pub(crate) fn hold_delivery(
     use std::io::ErrorKind::{NotFound, WouldBlock};
 
     let target = format!("{session}:{agent}");
-    match crate::store::watchdog_delivery(dir, &target) {
+    let admission = crate::store::watchdog_delivery(dir, &target);
+    if crate::store::binding::watching()
+        && let Err(why) = crate::store::binding::check()
+    {
+        let _ = writeln!(
+            std::io::stderr(),
+            "ae: watchdog: delivery to {target} refused before input because {why}, so the watchdog typed nothing"
+        );
+        return Err(());
+    }
+    match admission {
         Ok(held) => Ok(Some(held)),
         Err(why) if matches!(why.kind(), WouldBlock | NotFound) => Err(()),
         Err(why) => {

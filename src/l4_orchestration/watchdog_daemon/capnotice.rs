@@ -26,7 +26,7 @@ impl Cycle<'_> {
                 continue;
             }
             let lock = store::lock_path(&meta_dir.join(TOLD));
-            let Ok(_held) = store::lock(&lock, std::time::Duration::ZERO) else {
+            let Ok(_held) = store::binding::watch_lock(&lock, std::time::Duration::ZERO) else {
                 return;
             };
             // Judged again under the lock, right before the paste.

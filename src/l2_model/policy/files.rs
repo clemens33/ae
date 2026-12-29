@@ -51,7 +51,7 @@ pub(crate) fn due_path(dir: &Path, slot: &str) -> PathBuf {
 ///
 /// Another holder, or a lock file that cannot be used.
 pub(crate) fn turn_lock(dir: &Path, slot: &str) -> io::Result<std::fs::File> {
-    crate::store::lock(
+    crate::store::binding::watch_lock(
         &dir.join(format!("{TURN_LOCK_PREFIX}{slot}{TURN_LOCK_SUFFIX}")),
         std::time::Duration::ZERO,
     )
@@ -228,11 +228,13 @@ pub(crate) fn write_proof(dir: &Path, slot: &str, proof: &Proof) -> io::Result<(
 ///
 /// A file that cannot be read as a file, or a failed write.
 fn change(dir: &Path, slot: &str, edit: impl FnOnce(&mut Proof)) -> io::Result<()> {
-    let before = match read_proof(dir, slot) {
+    let (real, publication) = crate::store::binding::local(dir)?;
+    let before = match read_proof(&real, slot) {
         OnDisk::Absent | OnDisk::Damaged => return Ok(()),
         OnDisk::Blocked(why) => return Err(io::Error::other(why)),
         OnDisk::Proof(proof) => proof,
     };
+    drop(publication);
     let mut after = before.clone();
     edit(&mut after);
     if after == before {
@@ -306,7 +308,8 @@ fn kept_or_gone(dir: &Path, slot: &str, render: &str, kept: io::Result<()>) -> i
 ///
 /// The failed removal of a file that is there.
 pub(crate) fn remove_proof(dir: &Path, slot: &str) -> io::Result<()> {
-    match std::fs::remove_file(proof_path(dir, slot)) {
+    let (real, _publication) = crate::store::binding::local(dir)?;
+    match std::fs::remove_file(proof_path(&real, slot)) {
         Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
         _ => Ok(()),
     }

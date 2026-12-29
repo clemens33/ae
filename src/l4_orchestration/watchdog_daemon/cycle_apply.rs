@@ -17,6 +17,25 @@ fn paste_spent(sent: &transport::Delivery) -> bool {
     sent.code == Some(0) || sent.stdout.trim() == crate::send::PASTE_HELD_MARKER
 }
 
+// These are the child's existing proofs. An arbitrary nonzero exit
+// or a signal after Enter proves no particular input boundary.
+fn delivery_evidence(sent: &transport::Delivery) -> &'static str {
+    let says = |marker: &str| sent.stdout.lines().any(|line| line == marker);
+    if says(crate::send::STAGED_MARKER) {
+        "the helper could not confirm submission and text may remain in the composer"
+    } else if says(crate::send::PASTE_HELD_MARKER) {
+        "the helper pasted text and stopped before Enter"
+    } else if sent.code == Some(0) {
+        "the helper reported success"
+    } else if says(crate::send::RECOVERY_HELD_MARKER) {
+        "recovery pressed nothing"
+    } else if says(crate::send::RETRYABLE_MARKER) {
+        "the helper refused before input"
+    } else {
+        "delivery is unconfirmed"
+    }
+}
+
 /// A wrapped cell can include hints, a prompt or the rule above the dialog.
 /// The display projection turns that rule into a row of question marks.
 fn limit_quote(summary: &str) -> &str {
@@ -576,7 +595,7 @@ impl Cycle<'_> {
             Effect::LimitProbe => {
                 let action = crate::watchdog::LIMIT_PROBE_ACTION;
                 let start = on.seen.start.as_deref();
-                let sent = self.deliver_with(
+                let (sent, proof_lost) = self.deliver_observed(
                     agent,
                     crate::watchdog::LIMIT_PROBE_TEXT,
                     (action, "check the overview under a usage limit"),
@@ -584,15 +603,21 @@ impl Cycle<'_> {
                     Some(on.slot),
                     &[("AE_SEND_DEFER_SEC", "0")],
                 );
-                // The helper records every paste, including a held one. Only a
-                // refusal needs a row here so a restart keeps the retry cap.
+                // Spend the turn in carry before any fallible publication.
+                // Even a failed child can have left the text in the composer.
+                let staged = sent
+                    .stdout
+                    .lines()
+                    .any(|line| line == crate::send::STAGED_MARKER);
                 let now = on.seen.now_epoch;
                 let start = start.unwrap_or_default();
                 let journal = Journal {
                     meta_dir: self.meta_dir,
                     session: self.session,
                 };
-                if paste_spent(&sent) {
+                // Missing status can mean a signal after Enter. If we also lost
+                // the proof, suppress another paste even if the name recovers.
+                if paste_spent(&sent) || staged || (proof_lost && sent.code.is_none()) {
                     state.probe_sent = Some(now);
                 } else {
                     state.probe_refusals.push(now);
@@ -611,8 +636,7 @@ impl Cycle<'_> {
                         )?;
                     }
                 }
-                let staged = |line: &str| line == crate::send::STAGED_MARKER;
-                if sent.stdout.lines().any(staged) {
+                if staged {
                     let reference = format!("{action}-unconfirmed:{start}:{now}");
                     let message = format!(
                         "The limit probe for {agent} is unconfirmed. Pane {} may still hold its text, alone or with other text. Check the box. Edit the text and press Enter to send it, or clear it with Ctrl-U.",
@@ -842,7 +866,9 @@ impl Cycle<'_> {
         if !on.seen.unreachable || code != Some(0) {
             return Ok(());
         }
-        let events = read_events(self.meta_dir);
+        let Some(events) = self.delivery_events() else {
+            return Ok(());
+        };
         let landed = events.iter().rev().find(|event| {
             event.action == action
                 && crate::watchdog::event_is_addressed_to(event, self.session, on.slot, on.agent)
@@ -1268,11 +1294,26 @@ impl Cycle<'_> {
         &self,
         agent: &str,
         text: &str,
+        action_summary: (&str, &str),
+        keys: (Option<&str>, Option<&str>),
+        seat: Option<&str>,
+        extra: &[(&'static str, &str)],
+    ) -> transport::Delivery {
+        self.deliver_observed(agent, text, action_summary, keys, seat, extra)
+            .0
+    }
+
+    // Only the probe needs the immediate loss of proof alongside the
+    // raw child status. A refusal before spawn is always safe to retry.
+    fn deliver_observed(
+        &self,
+        agent: &str,
+        text: &str,
         (action, summary): (&str, &str),
         (reference, overview): (Option<&str>, Option<&str>),
         seat: Option<&str>,
         extra: &[(&'static str, &str)],
-    ) -> transport::Delivery {
+    ) -> (transport::Delivery, bool) {
         let mut vars = vec![
             ("AE_SENDER_OVERRIDE", ACTOR),
             ("_AE_EVENT_ACTION", action),
@@ -1290,31 +1331,62 @@ impl Cycle<'_> {
                     if crate::watchdog::retryable_target(action) {
                         // No launch proof, so the helper never ran.
                         // The caller owns the retry budget and its final row.
-                        return transport::Delivery {
-                            code: Some(1),
-                            stdout: format!("{}\n", crate::send::RETRYABLE_MARKER),
-                        };
+                        return (
+                            transport::Delivery {
+                                code: Some(1),
+                                stdout: format!("{}\n", crate::send::RETRYABLE_MARKER),
+                            },
+                            false,
+                        );
                     }
                     let seat = (agent, slot);
                     let mut err = std::io::stderr();
                     let _ =
                         tracked::refuse_unproven_seat(self.meta_dir, ACTOR, seat, why, &mut err);
-                    return transport::Delivery {
-                        code: Some(1),
-                        stdout: String::new(),
-                    };
+                    return (
+                        transport::Delivery {
+                            code: Some(1),
+                            stdout: String::new(),
+                        },
+                        false,
+                    );
                 }
             }
         }
         // The helper is a child in this pane. The daemon owns the lock
         // until the child returns, even if the helper predates the lock.
         let Ok(_delivery) = self.hold_delivery(agent) else {
-            return transport::Delivery {
-                code: Some(1),
-                stdout: format!("{}\n", crate::send::RETRYABLE_MARKER),
-            };
+            return (
+                transport::Delivery {
+                    code: Some(1),
+                    stdout: format!("{}\n", crate::send::RETRYABLE_MARKER),
+                },
+                false,
+            );
         };
-        transport::deliver(self.helper.path(), agent, text, false, &vars)
+        if let Err(why) = crate::store::binding::check() {
+            let _ = writeln!(
+                std::io::stderr(),
+                "ae: watchdog: {action} for {agent} refused before input because {why}, so nothing was typed"
+            );
+            return (
+                transport::Delivery {
+                    code: Some(1),
+                    stdout: format!("{}\n", crate::send::RETRYABLE_MARKER),
+                },
+                false,
+            );
+        }
+        let sent = transport::deliver(self.helper.path(), agent, text, false, &vars);
+        let proof = crate::store::binding::check();
+        if let Err(why) = &proof {
+            let outcome = delivery_evidence(&sent);
+            let _ = writeln!(
+                std::io::stderr(),
+                "ae: watchdog: {action} for {agent}: {outcome}, but the watchdog could not verify the original session immediately afterward ({why})"
+            );
+        }
+        (sent, proof.is_err())
     }
 
     /// Also used by the notices and updates that type in the daemon itself.
@@ -1385,7 +1457,7 @@ impl Cycle<'_> {
             AutoAct::Trigger { .. } => return Ok(()),
         };
         let lock = crate::autoreseat::lock_path(self.meta_dir, slot);
-        let Ok(_held) = store::lock(&lock, std::time::Duration::ZERO) else {
+        let Ok(_held) = store::binding::watch_lock(&lock, std::time::Duration::ZERO) else {
             return Ok(());
         };
         let events = read_events(self.meta_dir);
@@ -1959,7 +2031,13 @@ impl Cycle<'_> {
                 return Ok(());
             }
         }
-        if let Err(why) = crate::brief_retry::move_aside(self.meta_dir, slot, &destination) {
+        if let Err(why) = crate::store::binding::local(self.meta_dir)
+            .map_err(|why| why.to_string())
+            .and_then(|(real, _publication)| {
+                let name = destination.file_name().ok_or("missing brief destination")?;
+                crate::brief_retry::move_aside(&real, slot, &real.join(name))
+            })
+        {
             writeln!(err, "ae: watchdog: {why}")?;
         }
         Ok(())
@@ -2064,7 +2142,9 @@ impl Cycle<'_> {
             return;
         };
         let message = tmux::format_literal(&format!("[ae watchdog] {agent} {text}"));
-        let _ = transport::display_message(self.server, &session_id, &message);
+        if crate::store::binding::check().is_ok() {
+            let _ = transport::display_message(self.server, &session_id, &message);
+        }
     }
 }
 

@@ -216,7 +216,9 @@ pub(crate) fn expire_latched(
         return Ok(());
     }
     // Never queue behind a flight or judge a successor by its predecessor's age.
-    let Ok(_held) = crate::store::lock(&path(dir, &seen.slot), std::time::Duration::ZERO) else {
+    let Ok(_held) =
+        crate::store::binding::watch_lock(&path(dir, &seen.slot), std::time::Duration::ZERO)
+    else {
         return Ok(());
     };
     let Some(Ok(record)) = read(dir, &seen.slot) else {
@@ -564,7 +566,10 @@ fn give_up(
         Ok(line)
     });
     if matches!(saved, Ok(Ok(()) | Err(true))) {
-        let _ = swap_if_unchanged(dir, &record.slot, witness, None);
+        // The row stands even if the session moved away. A copied witness
+        // in a successor cannot authorize the subsequent comparison or unlink.
+        let (real, _publication) = crate::store::binding::local(dir)?;
+        let _ = swap_if_unchanged(&real, &record.slot, witness, None);
         return Ok(());
     }
     writeln!(

@@ -422,7 +422,7 @@ impl Cycle<'_> {
             return Ok(());
         };
         let lock = crate::store::lock_path(&self.meta_dir.join(dialog::NOTICE_ACTION));
-        let Ok(_held) = crate::store::lock(&lock, crate::store::LOCK_WAIT) else {
+        let Ok(_held) = crate::store::binding::watch_lock(&lock, crate::store::LOCK_WAIT) else {
             return Ok(());
         };
         let Some(events) = journal(self.meta_dir) else {
@@ -495,7 +495,7 @@ impl Cycle<'_> {
         census: Census,
     ) {
         let lock = crate::store::lock_path(&self.meta_dir.join(dialog::NOTICE_ACTION));
-        let Ok(_held) = crate::store::lock(&lock, crate::store::LOCK_WAIT) else {
+        let Ok(_held) = crate::store::binding::watch_lock(&lock, crate::store::LOCK_WAIT) else {
             return;
         };
         let Some(events) = journal(self.meta_dir) else {

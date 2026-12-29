@@ -178,9 +178,9 @@ impl Cycle<'_> {
             }
         }
         if !worker {
-            for (dir, session, agent) in self.other_sessions(!orchestrator) {
-                self.tell_main(&dir, &session, &agent, action, text, err);
-            }
+            self.for_other_sessions(!orchestrator, |dir, session, agent| {
+                self.tell_main(dir, session, agent, action, text, err);
+            });
         }
     }
 
@@ -191,7 +191,7 @@ impl Cycle<'_> {
         // Only a positively proven tool start opens an episode.
         let start = on.seen.start.as_deref().filter(|start| !start.is_empty())?;
         let lock = crate::store::lock_path(&self.meta_dir.join(NOTICE_ACTION));
-        let _held = crate::store::lock(&lock, crate::store::LOCK_WAIT).ok()?;
+        let _held = crate::store::binding::watch_lock(&lock, crate::store::LOCK_WAIT).ok()?;
         let events = ledger(self.meta_dir)?;
         let reference = episode(&events, (self.session, on.slot, on.agent), start);
         if told(&events, &reference) > 0 {
@@ -251,24 +251,32 @@ impl Cycle<'_> {
     /// Every other live session under this state root on this server: its
     /// meta directory, its name and the agent of its main seat; orchestrator
     /// sessions when `orchestrators`, every other session otherwise.
-    fn other_sessions(&self, orchestrators: bool) -> Vec<(std::path::PathBuf, String, String)> {
+    fn for_other_sessions(
+        &self,
+        orchestrators: bool,
+        mut tell: impl FnMut(&std::path::Path, &str, &str),
+    ) {
         let Some(root) = self.meta_dir.parent().and_then(std::path::Path::parent) else {
-            return Vec::new();
+            return;
         };
-        crate::inventory::durable_meta_records(&crate::inventory::Roots::under(root))
+        for record in crate::inventory::durable_meta_records(&crate::inventory::Roots::under(root))
             .records
             .into_iter()
             .filter(|record| record.name != self.session)
-            .filter_map(|record| {
-                let bytes = crate::meta::read_bytes(&record.path).ok()?;
-                let orchestrator = crate::lifecycle::meta_value(&bytes, "meta_agent") == "true";
-                let agent = crate::lifecycle::meta_value(&bytes, "seat.main");
-                (orchestrator == orchestrators
-                    && !agent.is_empty()
-                    && crate::transport::observe_session_id(self.server, &record.name).is_some())
-                .then_some((record.path, record.name, agent))
-            })
-            .collect()
+        {
+            let _peer = crate::store::binding::peer(&record.path);
+            let Ok(bytes) = crate::meta::read_bytes(&record.path) else {
+                continue;
+            };
+            let orchestrator = crate::lifecycle::meta_value(&bytes, "meta_agent") == "true";
+            let agent = crate::lifecycle::meta_value(&bytes, "seat.main");
+            if orchestrator == orchestrators
+                && !agent.is_empty()
+                && crate::transport::observe_session_id(self.server, &record.name).is_some()
+            {
+                tell(&record.path, &record.name, &agent);
+            }
+        }
     }
 
     /// The notice to the main seat of another session, as ae's own leg: the
