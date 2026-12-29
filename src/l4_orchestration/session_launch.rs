@@ -1226,14 +1226,14 @@ fn launch(
         }
     }
     // Start, audit and autostart decide under the lock and may reuse a name.
-    // A typed launch or restore that saw a record already chose resume. Like
-    // the picker, it must leave a late rename alias for the old helpers.
+    // A typed launch that saw a record already chose resume. A restore chose
+    // it at the fleet scan, so even an alias present at preflight must stay.
     let preflight_resume = preflight_meta_present
         && expected_launch.is_none()
         && audit.is_none()
         && env.starter != Starter::Autostart;
-    let resume_alias =
-        (expected_resume || preflight_resume) && crate::lifecycle::aliases::target(&dir).is_some();
+    let resume_alias = (expected_resume || restore.is_some() || preflight_resume)
+        && crate::lifecycle::aliases::target(&dir).is_some();
     if lifecycle.is_some() && !resume_alias {
         step!(reclaim_launch_alias(&dir, err));
     }
