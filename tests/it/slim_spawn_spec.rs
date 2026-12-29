@@ -148,9 +148,9 @@ fn listed(bench: &Bench, name: &str) -> String {
         .to_owned()
 }
 
-/// The member `slim` of `name` in the list as JSON.
+/// The entry of `name` in the list as JSON.
 #[track_caller]
-fn member(bench: &Bench, name: &str) -> Option<Value> {
+fn entry(bench: &Bench, name: &str) -> Value {
     let said = bench.human(&["list", "--json"]);
     said.accepted("the list as JSON");
     let listing = parse(&said.out).unwrap_or_else(|why| panic!("list JSON: {why:?}"));
@@ -160,8 +160,13 @@ fn member(bench: &Bench, name: &str) -> Option<Value> {
         .flat_map(|entry| rows(entry, "agents"))
         .find(|seat| seat.get_str("name") == Some(name))
         .unwrap_or_else(|| panic!("{name} is on the list: {said:?}"))
-        .get("slim")
-        .cloned()
+        .clone()
+}
+
+/// The member `slim` of `name` in the list as JSON.
+#[track_caller]
+fn member(bench: &Bench, name: &str) -> Option<Value> {
+    entry(bench, name).get("slim").cloned()
 }
 
 /// The worker had a turn, so its Claude left a transcript in the account of `store`. ae looks for

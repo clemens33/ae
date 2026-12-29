@@ -1280,15 +1280,21 @@ niced, sized by `jobs-budget`.
 
 `just harness-smoke slim` asks what the real `claude` sends for a slim seat. It needs no login and spends nothing. A
 stand-in of the API on a loopback port answers each request with one word, and the seats have an invented login in an
-invented home. One session has four seats in two accounts. The two normal seats are the control: they must show the
-global file, the rule, the memory and the MCP tool of their account. A `--slim` seat and a `--slim=bare` seat must show
-none of these, exactly nine tools, and the text of `slim-rules.md` once. Only the `--slim=bare` seat also lacks the
-project file. Then the session stops, the core text changes, and the resumed `--slim` seat must show the new text. The case
-prints one line for each judged request, never a request. `AE_HARNESS_SMOKE_STEP_SECS` bounds each step.
+invented home. One session has five seats in two accounts. The two normal seats are the control: they must show the
+global file, the rule, the memory, the skill and both MCP tools of their account. A `--slim` seat and a `--slim=bare`
+seat must show none of these, exactly nine tools, and the text of `slim-rules.md` once. Only the `--slim=bare` seat also
+lacks the project file. The fifth seat names one of the two MCP servers with `--mcp` and the skill with `--skill`. It
+must show the tool of that server and the path of the skill once, and nothing else of its account. Then the session
+stops, the core text changes, and the resumed `--slim` seat must show the new text. The case prints one line for each
+judged request, never a request. `AE_HARNESS_SMOKE_STEP_SECS` bounds each step.
 
 `just harness-smoke slim-codex` asks the real `codex` in the same steps, with one normal seat as the control. A slim Codex
 seat works in its normal account, so every seat must show the global file. The control must show its skill and the tool
-for subagents, and it must call the MCP server of its account and that of its plugin. A slim seat must do none of this.
+for subagents, and it must call both MCP servers of its account and that of its plugin. A slim seat must do none of this.
+Only the seat with `--mcp` and `--skill` calls the server that it names, and only its text has the path of the skill.
+The screen of Codex brings an MCP server of its own, `codex_tui`, whose tools start other tasks and talk to them. So the
+stand-in first lets each seat list all its tools. The control must have `create_thread`, `fork_thread` and
+`send_message_to_thread`, and a slim seat must lack them, whatever name the client puts before them.
 The resumed `--slim` seat must keep the old core text, because Codex keeps what a conversation began with. The stand-in is
 also the proxy of the client and refuses every address outside. Connected apps need a real login, so the case says
 nothing about them.

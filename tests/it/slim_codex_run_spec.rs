@@ -105,9 +105,9 @@ fn is_touched(key: &str) -> bool {
 }
 
 /// The settings of the slim form stand behind the one of the profile, each once and with its exact
-/// value. `servers` is the table of the switched off servers.
+/// value. `servers` is the table of its servers.
 #[track_caller]
-fn assert_added(started: &Started, form: &str, servers: Option<&str>, case: &str) {
+fn assert_added(started: &Started, form: &str, servers: &str, case: &str) {
     assert!(started.ran, "{case}: {}", started.said);
     // Codex takes a setting of a resumed conversation only behind `resume <id>`.
     let resume = started.argv.iter().position(|word| word == "resume");
@@ -123,7 +123,7 @@ fn assert_added(started: &Started, form: &str, servers: Option<&str>, case: &str
     if form == "bare" {
         expected.push(BARE);
     }
-    expected.extend(servers.map(|table| (SERVERS, table)));
+    expected.push((SERVERS, servers));
     expected.sort_unstable();
     let mut seen: Vec<_> = all.into_iter().filter(|(key, _)| is_touched(key)).collect();
     seen.sort_unstable();
@@ -179,7 +179,7 @@ fn a_slim_codex_start_adds_its_words_once_and_leaves_the_rest_alone() {
         let before = account(&rig);
 
         let slim = begin(&rig, &row(form), again);
-        assert_added(&slim, form, None, &case);
+        assert_added(&slim, form, &table(&[]), &case);
         assert_eq!(rest(&slim.argv), rest(&normal.argv), "{case}");
         assert_eq!(slim.codex_home, normal.codex_home, "{case}: the account");
         assert_eq!(account(&rig), before, "{case}: the account folder");
@@ -206,10 +206,20 @@ fn plant(path: &Path, bytes: &[u8]) {
     fs::write(path, bytes).expect("a layer");
 }
 
-/// The table that switches `servers` off. Each has its name as TOML writes it and its kind. Codex
-/// refuses a server without a transport, so each entry has a harmless one of the right kind.
+/// The server that the screen of the client brings to every seat, as TOML writes its name. Its tools
+/// start other tasks and talk to them. No layer defines it, and an entry with its name keeps it out.
+const SCREEN: &str = r#""codex_tui""#;
+
+/// T16: the table that switches `servers` and [`SCREEN`] off. Each has its name as TOML writes it
+/// and its kind. Codex refuses a server without a transport, so each entry has a harmless one of
+/// the right kind.
 fn table(servers: &[(&str, &str)]) -> String {
-    let entries: Vec<String> = servers
+    let mut all = servers.to_vec();
+    if !all.iter().any(|(name, _)| *name == SCREEN) {
+        all.push((SCREEN, "url"));
+    }
+    all.sort_unstable();
+    let entries: Vec<String> = all
         .iter()
         .map(|(name, kind)| {
             let transport = match *kind {
@@ -268,6 +278,9 @@ command = "SECRET-MARK-8"
 [mcp_servers.both]
 url = "https://secret.invalid/SECRET-MARK-9"
 
+[mcp_servers.codex_tui]
+command = "SECRET-MARK-20"
+
 [mcp_servers.split]
 command = "SECRET-MARK-10"
 
@@ -304,8 +317,8 @@ command = "SECRET-MARK-19"
 command = "SECRET-MARK-14"
 "#;
 
-/// X3, X4, X5: ae names the servers of every layer once, in one word and in a fixed order. It takes
-/// the name and the kind out of a layer and nothing else.
+/// X3, X4, X5, T16: ae names the servers of every layer once, in one word and in a fixed order. It
+/// takes the name and the kind out of a layer and nothing else.
 #[test]
 fn every_server_of_every_layer_is_switched_off_by_its_name() {
     let rig = codex_worker("thin-cxservers", "-p deep");
@@ -323,6 +336,8 @@ fn every_server_of_every_layer_is_switched_off_by_its_name() {
         (r#""above""#, "url"),
         (r#""at@a/b:c""#, "command"),
         (r#""both""#, "url"),
+        // Two entries with one name would end the client.
+        (SCREEN, "command"),
         (r#""deep""#, "command"),
         (r#""here""#, "command"),
         (r#""inline""#, "command"),
@@ -336,7 +351,7 @@ fn every_server_of_every_layer_is_switched_off_by_its_name() {
     for (form, again) in [("on", false), ("bare", true)] {
         let case = format!("{form}, again {again}");
         let started = begin(&rig, &row(form), again);
-        assert_added(&started, form, Some(&servers), &case);
+        assert_added(&started, form, &servers, &case);
         assert_no_secret(&rig, &started, &case);
     }
 }
@@ -356,7 +371,7 @@ fn a_start_through_a_link_finds_the_layers_above_the_real_folder() {
     std::os::unix::fs::symlink(&folder, &rig.project).expect("a link in its place");
     let servers = table(&[(r#""here""#, "command")]);
     let started = begin(&rig, &row("on"), false);
-    assert_added(&started, "on", Some(&servers), "through a link");
+    assert_added(&started, "on", &servers, "through a link");
 }
 
 /// X3, X4, X5: ae starts nothing when it cannot say which servers a layer has and of which kind. It
@@ -555,7 +570,7 @@ fn the_next_codex_start_reads_the_layers_and_the_core_text_again() {
     plant(&path, b"[mcp_servers.old]\ncommand = \"one\"\n");
     let first = begin(&rig, &row("on"), false);
     let old = table(&[(r#""old""#, "command")]);
-    assert_added(&first, "on", Some(&old), "the first start");
+    assert_added(&first, "on", &old, "the first start");
     assert_eq!(told(&first).matches(CORE).count(), 1);
 
     plant(&path, b"[mcp_servers.new]\nurl = \"https://two.invalid\"\n");
@@ -563,13 +578,14 @@ fn the_next_codex_start_reads_the_layers_and_the_core_text_again() {
     let second = begin(&rig, &row("on"), true);
     assert!(resumes(&second), "{:?}", second.argv);
     let new = table(&[(r#""new""#, "url")]);
-    assert_added(&second, "on", Some(&new), "the next start");
+    assert_added(&second, "on", &new, "the next start");
     let text = told(&second);
     assert_eq!(text.matches(EDITED).count(), 1, "{text}");
     assert!(!text.contains("Hard limits of this fixture."), "{text}");
 }
 
-/// X13: the lead hears that both clients have the form, and what a slim Codex worker still reads.
+/// X13, T15: the lead hears that both clients have the form, what a slim Codex worker still reads,
+/// and the two options that give a worker its tools.
 #[test]
 fn the_lead_hears_what_a_slim_codex_worker_still_reads() {
     let rig = worker("thin-cxlead");
@@ -582,7 +598,7 @@ fn the_lead_hears_what_a_slim_codex_worker_still_reads() {
         start_seat(&rig, "main").seat_text().to_owned()
     };
     let before = lead("");
-    for word in ["--slim", GLOBAL] {
+    for word in ["--slim", "--mcp", "--skill", GLOBAL] {
         assert!(!before.contains(word), "control, {word}: {before}");
     }
     let text = lead("[features]\nslim = on\n");
@@ -590,7 +606,7 @@ fn the_lead_hears_what_a_slim_codex_worker_still_reads() {
         .lines()
         .find(|line| line.contains("--slim=bare"))
         .unwrap_or_else(|| panic!("the lead hears of --slim: {text}"));
-    for word in ["Claude", "Codex", GLOBAL] {
+    for word in ["Claude", "Codex", GLOBAL, "--mcp", "--skill"] {
         assert!(offer.contains(word), "no {word:?}: {offer}");
     }
 }
@@ -623,3 +639,6 @@ fn a_codex_seat_without_the_row_starts_word_for_word_as_before() {
         }
     }
 }
+
+#[path = "slim_tools_run_spec.rs"]
+mod slim_tools_run_spec;

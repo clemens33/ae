@@ -9,7 +9,7 @@
 //! One scratch session has normal and slim seats. The normal seats are the control: a mark that a
 //! normal seat does not show proves nothing when a slim seat lacks it. This file has the steps,
 //! which are the same for both clients, and the parts of Claude. `slim_codex_smoke_spec.rs` has
-//! those of Codex. The Claude case has four seats in two accounts:
+//! those of Codex. The Claude case has five seats in two accounts:
 //!
 //! | Seat | Form | Account |
 //! |---|---|---|
@@ -17,9 +17,12 @@
 //! | `colead` | normal | `$HOME/.claude` |
 //! | `thin` | `--slim` | that of `lead` |
 //! | `bare` | `--slim=bare` | that of `colead` |
+//! | `kit` | `--slim --mcp smoke --skill house` | that of `lead` |
 //!
-//! Each account has a global file, a rule, a memory and one MCP server, each with a mark. After the
-//! first requests the session stops, the core text changes, and `thin` is asked once more.
+//! Each account has a global file, a rule, a memory, the skill `house` and two MCP servers, each
+//! with a mark. The seat `kit` has to get the server and the path of the skill that it names, and
+//! nothing else of its account. After the first requests the session stops, the core text changes,
+//! and `thin` is asked once more.
 //!
 //! Only names, marks, exit codes and the words of ae are printed, never a request.
 
@@ -57,8 +60,12 @@ const QUESTION: [&str; 2] = ["question-one", "question-two"];
 /// What the file of the project says.
 const PROJECT: &str = "project-mark";
 
-/// The one tool of the planted MCP server, as the client names it.
-const PLANTED: &str = "mcp__smoke__mark";
+/// The one tool of each planted MCP server, as the client names it. A seat with [`Form::Kit`] gets
+/// the first one.
+const PLANTED: [&str; 2] = ["mcp__smoke__mark", "mcp__other__mark"];
+
+/// The file of the one skill below each account.
+const SKILL: &str = "skills/house/SKILL.md";
 
 /// Every tool of a slim seat.
 const NINE: [&str; 9] = [
@@ -78,15 +85,18 @@ enum Form {
     Normal,
     Slim,
     Bare,
+    /// Slim, with one server and one skill of its account.
+    Kit,
 }
 
 impl Form {
-    /// The option of `spawn`. A normal seat has none, because the launch opens it.
-    fn option(self) -> Option<&'static str> {
+    /// The options of `spawn`. A normal seat has none, because the launch opens it.
+    fn options(self) -> &'static [&'static str] {
         match self {
-            Self::Normal => None,
-            Self::Slim => Some("--slim"),
-            Self::Bare => Some("--slim=bare"),
+            Self::Normal => &[],
+            Self::Slim => &["--slim"],
+            Self::Bare => &["--slim=bare"],
+            Self::Kit => &["--slim", "--mcp", "smoke", "--skill", "house"],
         }
     }
 }
@@ -119,6 +129,12 @@ const BARE: Seat = Seat {
     account: "home",
 };
 
+const KIT: Seat = Seat {
+    name: "kit",
+    form: Form::Kit,
+    account: "own",
+};
+
 /// What a client has of its own in the steps of [`drive`].
 struct Case {
     /// The name of its binary.
@@ -139,27 +155,33 @@ struct Case {
     faults: fn(&Seat, &Value, &str) -> Vec<String>,
     /// What follows the name of a seat in the address of each of its MCP servers.
     servers: &'static [&'static str],
+    /// The one of `servers` that a seat with [`Form::Kit`] names.
+    chosen: &'static str,
     /// The word that a resumed conversation has after the edit of the core text.
     resumed: &'static str,
 }
+
+/// What follows the name of a seat in the address of its second MCP server.
+const OTHER: &str = "-other";
 
 const CLAUDE: Case = Case {
     client: "claude",
     command: TOOLS[0].cmd,
     file: "CLAUDE.md",
-    seats: &[THIN, BARE, LEAD, COLEAD],
+    seats: &[THIN, BARE, KIT, LEAD, COLEAD],
     desk: "[roster]\nlead = lead\ncolead = colead\n\n\
            [workspace]\nmain = lead\nworkers = colead\nlayout = lead-pair\n",
     accounts: World::claude_accounts,
     setting: World::claude_setting,
     faults: faults_of,
-    servers: &[""],
+    servers: &["", OTHER],
+    chosen: "",
     resumed: CORE[1],
 };
 
-/// What the global file, the rule and the memory of `account` say.
-fn marks(account: &str) -> [String; 3] {
-    ["file", "rule", "memory"].map(|kind| format!("{account}-{kind}-mark"))
+/// What the global file, the rule, the memory and the skill of `account` say.
+fn marks(account: &str) -> [String; 4] {
+    ["file", "rule", "memory", "skill"].map(|kind| format!("{account}-{kind}-mark"))
 }
 
 fn task(question: &str) -> String {
@@ -175,13 +197,12 @@ fn items<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     }
 }
 
-/// Whether `body` comes from a conversation that has `question`. Each client also sends requests
-/// aside: those of Claude offer no tools, and those of Codex want an answer in a JSON schema.
+/// Whether `body` is a request to judge, from a conversation that has `question`. Each client also
+/// sends requests aside: those of Claude offer no tools. Of Codex only a request that brings the
+/// list of its tools counts.
 fn asks(body: &Value, question: &str) -> bool {
     let (messages, aside) = if let Some(input) = body.get("input") {
-        let format = body.get("text").and_then(|text| text.get("format"));
-        let kind = format.and_then(|format| format.get_str("type"));
-        (Some(input), kind == Some("json_schema"))
+        (Some(input), codex::listing(body).is_none())
     } else {
         (body.get("messages"), items(body, "tools").is_empty())
     };
@@ -224,39 +245,53 @@ fn offered(body: &Value) -> BTreeSet<&str> {
     names
 }
 
+/// A fault for each word that `text` does not have as often as it should: a slim seat has the word
+/// `core` once, and the path of the skill only when it names the skill.
+fn miscounts(seat: &Seat, text: &str, core: &str) -> Vec<String> {
+    let slim = seat.form != Form::Normal;
+    let mut words = CORE.map(|word| (word, slim && word == core)).to_vec();
+    if slim {
+        words.push((SKILL, seat.form == Form::Kit));
+    }
+    let mut found = Vec::new();
+    for (word, wanted) in words {
+        let told = text.matches(word).count();
+        if told != usize::from(wanted) {
+            found.push(format!("{word} stands {told} times in its text"));
+        }
+    }
+    found
+}
+
 /// Every way `body` is not a request of `seat` while the core text says `core`.
 fn faults_of(seat: &Seat, body: &Value, core: &str) -> Vec<String> {
     let all = body.render();
     let system = texts(body.get("system")).concat();
     let tools = offered(body);
-    let slim = seat.form != Form::Normal;
-    let mut found = Vec::new();
+    let mut found = miscounts(seat, &system, core);
 
-    for word in CORE {
-        let told = system.matches(word).count();
-        if told != usize::from(slim && word == core) {
-            found.push(format!("{word} stands {told} times in the system text"));
+    if seat.form == Form::Normal {
+        for tool in PLANTED {
+            if !tools.contains(tool) {
+                found.push(format!("the control lacks the tool {tool}"));
+            }
         }
-    }
-    if slim {
-        let nine = BTreeSet::from(NINE);
-        let extra: Vec<&str> = tools.difference(&nine).copied().collect();
-        let missing: Vec<&str> = nine.difference(&tools).copied().collect();
+        for mark in marks(seat.account) {
+            if !all.contains(&mark) {
+                found.push(format!("the control lacks {mark}"));
+            }
+        }
+    } else {
+        let mut due = BTreeSet::from(NINE);
+        due.extend((seat.form == Form::Kit).then_some(PLANTED[0]));
+        let extra: Vec<&str> = tools.difference(&due).copied().collect();
+        let missing: Vec<&str> = due.difference(&tools).copied().collect();
         if !(extra.is_empty() && missing.is_empty()) {
             found.push(format!("tools {extra:?} too many, {missing:?} missing"));
         }
         for mark in ["own", "home"].into_iter().flat_map(marks) {
             if all.contains(&mark) {
                 found.push(format!("global text {mark}"));
-            }
-        }
-    } else {
-        if !tools.contains(PLANTED) {
-            found.push(format!("the control lacks the tool {PLANTED}"));
-        }
-        for mark in marks(seat.account) {
-            if !all.contains(&mark) {
-                found.push(format!("the control lacks {mark}"));
             }
         }
     }
@@ -320,17 +355,17 @@ impl Shared {
         }
     }
 
-    /// Keep a request to the API and answer it with the `events` of one short text.
+    /// Keep a request to the API and answer it with the `events` for its body.
     fn answer(&self, seat: &str, request: &Request, events: fn(usize, &Value) -> String) -> String {
         let bearer = format!("Bearer {LOGIN}");
         let known = request.header("authorization") == Some(bearer.as_str())
             && request.header("x-api-key").is_none();
         let body = parse(&request.body).unwrap_or(Value::Null);
-        let model = body.get("model").cloned().unwrap_or(Value::Null);
         let mut kept = self.kept();
         kept.strangers += usize::from(!known);
+        let said = events(kept.bodies.len(), &body);
         kept.bodies.push((seat.to_owned(), body));
-        events(kept.bodies.len(), &model)
+        said
     }
 
     /// Answer a call of the planted MCP server. It has one tool, which nobody calls.
@@ -371,8 +406,10 @@ fn stream(events: &[(&str, &str)]) -> String {
     stream
 }
 
-/// The events of an answer, in the order of the API. The client tells answers apart by their id.
-fn events(number: usize, model: &Value) -> String {
+/// The events of one short text as the answer to `body`, in the order of the API. The client tells
+/// answers apart by their id.
+fn events(number: usize, body: &Value) -> String {
+    let model = body.get("model").unwrap_or(&Value::Null);
     let usage = r#""usage":{"input_tokens":10,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}"#;
     let start = format!(
         r#","message":{{"id":"msg_{number}","type":"message","role":"assistant","model":{model},"content":[],"stop_reason":null,"stop_sequence":null,{usage}}}"#
@@ -603,12 +640,12 @@ impl World {
             "projects/{}/memory/MEMORY.md",
             ae::carry::project_key(&self.real)
         );
-        // Trusted, so no dialog stands in the way. The URL makes each seat call its own server.
+        // Trusted, so no dialog stands in the way. The URL makes each seat call its own servers.
         let trusted = Value::obj([("hasTrustDialogAccepted", Value::Bool(true))]);
-        let server = Value::obj([
-            ("type", Value::str("http")),
-            ("url", Value::str("${ANTHROPIC_BASE_URL}/mcp")),
-        ]);
+        let server = |place: &str| {
+            let url = format!("${{ANTHROPIC_BASE_URL}}{place}/mcp");
+            Value::obj([("type", Value::str("http")), ("url", Value::str(url))])
+        };
         let record = Value::obj([
             ("hasCompletedOnboarding", Value::Bool(true)),
             ("theme", Value::str("dark")),
@@ -616,7 +653,10 @@ impl World {
                 "projects",
                 Value::obj([(self.real.display().to_string(), trusted)]),
             ),
-            ("mcpServers", Value::obj([("smoke", server)])),
+            (
+                "mcpServers",
+                Value::obj([("smoke", server("")), ("other", server(OTHER))]),
+            ),
         ])
         .render();
         for (account, folder, record_file) in [
@@ -624,9 +664,15 @@ impl World {
             ("home", "home/.claude", "home/.claude.json"),
         ] {
             put(&root.join(record_file), &record);
-            let files = ["CLAUDE.md", "rules/house.md", memory.as_str()];
-            for (file, mark) in files.into_iter().zip(marks(account)) {
-                put(&root.join(folder).join(file), &saying(&mark));
+            let [file, rule, note, skill] = marks(account);
+            let skill = format!("---\nname: house\ndescription: {skill}\n---\nNothing.\n");
+            for (path, text) in [
+                ("CLAUDE.md", saying(&file)),
+                ("rules/house.md", saying(&rule)),
+                (memory.as_str(), saying(&note)),
+                (SKILL, skill),
+            ] {
+                put(&root.join(folder).join(path), &text);
             }
         }
     }
@@ -804,10 +850,16 @@ fn drive(world: &World, faults: &mut Vec<String>) -> Result<(), String> {
     world.ae("launch", &[SESSION, "--dir", &project, "--no-attach"])?;
     for seat in case.seats {
         let name = seat.name;
-        if let Some(option) = seat.form.option() {
-            world.helper("spawn", &[name, "--using", name, option, "--", &text])?;
-        } else {
+        let options = seat.form.options();
+        if options.is_empty() {
             world.ask(seat, first)?;
+        } else {
+            let words = [
+                &[name, "--using", name][..],
+                options,
+                &["--", text.as_str()],
+            ];
+            world.helper("spawn", &words.concat())?;
         }
         faults.extend(world.judge(seat, first, CORE[0]));
     }
@@ -824,7 +876,12 @@ fn drive(world: &World, faults: &mut Vec<String>) -> Result<(), String> {
         for server in case.servers {
             let from = format!("{}{server}", seat.name);
             let calls = world.stand_in.calls(&from);
-            if (calls > 0) != (seat.form == Form::Normal) {
+            let wanted = match seat.form {
+                Form::Normal => true,
+                Form::Kit => *server == case.chosen,
+                Form::Slim | Form::Bare => false,
+            };
+            if (calls > 0) != wanted {
                 faults.push(format!("{from}: {calls} calls of its MCP server"));
             }
         }
@@ -1062,13 +1119,15 @@ fn the_judge_names_the_fault_of_a_slim_request() {
         none
     );
 
-    let extra = format!("{LISTED}\n{PLANTED}");
+    let extra = format!("{LISTED}\n{}", PLANTED[0]);
     let global = format!("{PROJECT} {}", own[2]);
+    let skilled = format!("{core} /own/{SKILL}");
     let twice = format!("{core} {core}");
     for (body, word) in [
         (request_of("", &DIRECT, LISTED, PROJECT), core),
         (request_of(&twice, &DIRECT, LISTED, PROJECT), core),
-        (request_of(core, &DIRECT, &extra, PROJECT), PLANTED),
+        (request_of(&skilled, &DIRECT, LISTED, PROJECT), SKILL),
+        (request_of(core, &DIRECT, &extra, PROJECT), PLANTED[0]),
         (request_of(core, &DIRECT[1..], LISTED, PROJECT), "Bash"),
         (request_of(core, &DIRECT, "Monitor", PROJECT), "TaskStop"),
         (request_of(core, &DIRECT, LISTED, &global), own[2].as_str()),
@@ -1086,9 +1145,33 @@ fn the_judge_names_the_fault_of_a_slim_request() {
 }
 
 #[test]
+fn the_judge_names_the_fault_of_a_slim_request_with_a_server_and_a_skill() {
+    let none: [String; 0] = [];
+    let core = CORE[0];
+    let skill = &marks("own")[3];
+    let told = format!("{core} /own/{SKILL}");
+    let named = format!("{LISTED}\n{}", PLANTED[0]);
+    let good = request_of(&told, &DIRECT, &named, PROJECT);
+    assert_eq!(faults_of(&KIT, &good, core), none);
+
+    let twice = format!("{told} /home/{SKILL}");
+    let both = format!("{named}\n{}", PLANTED[1]);
+    let whole = format!("{PROJECT} {skill}");
+    for (body, word) in [
+        (request_of(core, &DIRECT, &named, PROJECT), SKILL),
+        (request_of(&twice, &DIRECT, &named, PROJECT), SKILL),
+        (request_of(&told, &DIRECT, LISTED, PROJECT), PLANTED[0]),
+        (request_of(&told, &DIRECT, &both, PROJECT), PLANTED[1]),
+        (request_of(&told, &DIRECT, &named, &whole), skill.as_str()),
+    ] {
+        assert_fault(&KIT, &body, word);
+    }
+}
+
+#[test]
 fn the_judge_names_what_a_control_lacks() {
     let none: [String; 0] = [];
-    let listed = format!("{LISTED}\n{PLANTED}");
+    let listed = format!("{LISTED}\n{}", PLANTED.join("\n"));
     let files = format!("{PROJECT} {}", marks("own").join(" "));
     let good = request_of("", &DIRECT, &listed, &files);
     assert_eq!(faults_of(&LEAD, &good, CORE[0]), none);
@@ -1097,12 +1180,15 @@ fn the_judge_names_what_a_control_lacks() {
         let body = request_of("", &DIRECT, &listed, &files.replace(&mark, ""));
         assert_fault(&LEAD, &body, &mark);
     }
-    assert_fault(&LEAD, &request_of("", &DIRECT, LISTED, &files), PLANTED);
+    for (there, lacks) in [(PLANTED[0], PLANTED[1]), (PLANTED[1], PLANTED[0])] {
+        let one = format!("{LISTED}\n{there}");
+        assert_fault(&LEAD, &request_of("", &DIRECT, &one, &files), lacks);
+    }
     assert_fault(
         &LEAD,
         &request_of(CORE[0], &DIRECT, &listed, &files),
         CORE[0],
     );
     let found = faults_of(&COLEAD, &good, CORE[0]);
-    assert_eq!(found.len(), 3, "the marks of its own account: {found:?}");
+    assert_eq!(found.len(), 4, "the marks of its own account: {found:?}");
 }

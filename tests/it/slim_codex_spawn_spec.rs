@@ -153,7 +153,10 @@ fn a_slim_codex_request_that_cannot_be_kept_creates_nothing_and_says_why() {
     assert_thin(&start, "on", CORE);
     assert_eq!(
         start.settings("mcp_servers"),
-        [r#"{"plain"={command="false",enabled=false}}"#],
+        [concat!(
+            r#"{"codex_tui"={url="http://127.0.0.1",enabled=false},"#,
+            r#""plain"={command="false",enabled=false}}"#
+        )],
         "{start:?}"
     );
     let facts = bench.facts();
@@ -279,3 +282,6 @@ fn a_slim_codex_worker_moves_to_claude_in_its_form() {
     assert!(!start.has("-c"), "no word of Codex: {start:?}");
     assert_eq!(slim_rows(&bench), ["slim.spawned.0=on"]);
 }
+
+#[path = "slim_tools_spawn_spec.rs"]
+mod slim_tools_spawn_spec;

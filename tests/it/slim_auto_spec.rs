@@ -8,7 +8,7 @@ use ae::autoreseat::{FAILED_ACTION, RETRY_COOLDOWN_SECS};
 
 use super::{
     ATTEMPT_ACTION, DONE_ACTION, HELD_ACTION, REFUSED_ACTION, Rig, Timestamp, booked, configure,
-    isolate, phase1_remove_unused_profile, records, until, until_stepped, watch_stepped,
+    isolate, phase1_remove_unused_profile, rebind, records, until, until_stepped, watch_stepped,
 };
 
 /// A slim worker at its limit, and its pane. `targets` is the row of its profile in
@@ -57,9 +57,10 @@ fn cool_down(rig: &Rig) {
     std::fs::write(rig.dir.join("events.jsonl"), text).expect("SETUP: the older journal");
 }
 
-/// ae moves the worker to `fake-claude-a` at the first try, and it stays slim.
+/// ae moves the worker to `fake-claude-a` at the first try, and its slim row stays `row`. Gives the
+/// words of the start there.
 #[track_caller]
-fn assert_goes_to_claude(rig: &Rig) {
+fn assert_goes_to_claude(rig: &Rig, row: &str) -> String {
     let before = rig.launched().len();
     let mut daemon = watch_stepped(rig);
     until_stepped(rig, &mut daemon, || {
@@ -77,9 +78,10 @@ fn assert_goes_to_claude(rig: &Rig) {
     assert_eq!(profile, "fake-claude-a", "{journal}");
     assert_eq!(booked(rig, ATTEMPT_ACTION).len(), 1, "{journal}");
     assert_eq!(booked(rig, DONE_ACTION).len(), 1, "{journal}");
-    assert_eq!(rig.meta_row("slim.spawned.0"), "on", "{journal}");
+    assert_eq!(rig.meta_row("slim.spawned.0"), row, "{journal}");
     let start = rig.launched().split_off(before);
     assert_eq!(start.matches("--no-chrome").count(), 1, "{start}");
+    start
 }
 
 /// S17. Kills: a move to the first profile, an attempt that fails there, a move that loses the
@@ -88,7 +90,7 @@ fn assert_goes_to_claude(rig: &Rig) {
 fn a_limited_slim_worker_passes_over_a_profile_without_a_slim_form_and_says_once_if_none_is_left() {
     {
         let (rig, _pane) = limited_worker("hrthin", "fake-opencode, fake-claude-a");
-        assert_goes_to_claude(&rig);
+        assert_goes_to_claude(&rig, "on");
     }
 
     let (rig, pane) = limited_worker("hrthinnone", "fake-opencode, fake-grok");
@@ -152,7 +154,7 @@ fn a_limited_slim_worker_passes_over_a_codex_profile_beside_a_layer_that_refuses
     std::fs::create_dir_all(&layers).expect("SETUP: the folder of the layer");
     let text = "[mcp_servers.lone]\nenabled = true\n";
     std::fs::write(layers.join("config.toml"), text).expect("SETUP: the layer");
-    assert_goes_to_claude(&rig);
+    assert_goes_to_claude(&rig, "on");
 }
 
 /// S9, S17: the core text is the same for every profile, so a broken one says nothing about any of
@@ -178,4 +180,52 @@ fn a_limited_slim_worker_with_a_broken_core_text_stays_and_the_owner_hears_the_f
     let profile = rig.meta_row("profile.spawned.0");
     assert_eq!(profile, "fake-claude-b", "{journal}");
     assert_eq!(rig.tool_pid(&pane, "claude"), pid, "it still runs");
+}
+
+/// Give the account in `home` one server and the skill `pdf`.
+fn furnish(rig: &Rig, home: &str, server: &str) {
+    let home = rig.scratch.join(home);
+    let skill = home.join("skills/pdf");
+    std::fs::create_dir_all(&skill).expect("SETUP: the folder of a skill");
+    std::fs::write(skill.join("SKILL.md"), "Read me.\n").expect("SETUP: a skill");
+    let record = format!(r#"{{"mcpServers":{{"{server}":{{"command":"true"}}}}}}"#);
+    std::fs::write(home.join(".claude.json"), record).expect("SETUP: the record of an account");
+}
+
+/// T13: the next account has the skill of the worker and not its server. The worker still goes there,
+/// although the account after that one has both. The owner hears what is missing, and the row keeps
+/// it for a later account. Kills: a worker that stays at its limit, another order of the accounts,
+/// silence, and a row that forgets the server.
+#[test]
+fn a_limited_slim_worker_moves_without_the_server_that_the_next_account_lacks() {
+    let (rig, _pane) = limited_worker("hrthintool", "fake-claude-a, fake-claude-c");
+    let config = rig.scratch.join("config");
+    let text = std::fs::read_to_string(&config).expect("SETUP: the config");
+    let second = text.lines().find(|row| row.starts_with("fake-claude-a ="));
+    let second = second.expect("SETUP: the row of the second account");
+    let third = second
+        .replace("fake-claude-a", "fake-claude-c")
+        .replace("home-a", "home-c");
+    let text = text.replacen(second, &format!("{second}\n{third}"), 1);
+    std::fs::write(&config, text).expect("SETUP: a third account");
+    for (home, server) in [
+        ("home-b", "house"),
+        ("home-a", "garden"),
+        ("home-c", "house"),
+    ] {
+        furnish(&rig, home, server);
+    }
+    let row = "on+mcp=house+skill=pdf";
+    rebind(&rig, "slim.spawned.0", row);
+
+    let start = assert_goes_to_claude(&rig, row);
+    let missed =
+        |line: &str| line.to_lowercase().contains("not available") && line.contains("house");
+    assert!(start.lines().any(missed), "the worker hears it: {start}");
+    assert!(start.contains("home-a/skills/pdf/SKILL.md"), "{start}");
+    let moved = |line: &String| line.contains(" moved ");
+    until(&rig, || chat_lines(&rig).iter().any(moved));
+    let lines = chat_lines(&rig);
+    let told = lines.iter().find(|line| moved(line)).expect("the notice");
+    assert!(told.contains("house") && !told.contains("pdf"), "{told}");
 }
