@@ -176,8 +176,20 @@ fn last_attempt(rows: &[Event], sight: &Sight<'_>, at: usize) -> Attempt {
         if row.action == tracked::HELD_ACTION {
             return Attempt::Unknown;
         }
-        if crate::events::pasted_turn(row) && turn(row) == Attempt::Unconfirmed {
-            return Attempt::Unconfirmed;
+        if crate::events::pasted_turn(row) {
+            match turn(row) {
+                // A refusal paints nothing and cannot settle an earlier paste.
+                // A quiet wake can quote the marker and is outside pasted_turn.
+                Attempt::Refused
+                    if crate::watchdog::reach::PRE_PASTE_ACTIONS.contains(&row.action.as_str())
+                        && row.body_file.as_deref().is_none_or(str::is_empty)
+                        && row.unverifiable.is_none() =>
+                {
+                    continue;
+                }
+                Attempt::Unconfirmed => return Attempt::Unconfirmed,
+                _ => {}
+            }
         }
         if row.unverifiable.is_some() || tracked::summary_is_unconfirmed(row.summary.as_deref()) {
             return Attempt::Unknown;
