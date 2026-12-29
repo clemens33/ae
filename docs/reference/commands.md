@@ -3925,7 +3925,12 @@ renames retarget prior aliases directly. A stopped rename retargets prior aliase
 creates no fresh alias. Aliases never appear in session listings. A launch or rename
 can reuse an alias name after checking the link without following it, except that the
 orchestrator seat's create refuses a name that is a rename alias, under that name's lifecycle lock
-and before it records the dispatch. Removing the target
+and before it records the dispatch. A rename that reuses one removes the link only to move the state
+directory, so an earlier stop keeps the old helper path. If another lifecycle operation holds the link's
+session at the first check, the rename records no intent and moves no work copy or tmux name. One that
+takes it only later can leave a stopped rename pending. A move that fails after the removal can leave
+neither link nor directory there; the same command finishes a stopped rename. A live rename that fails
+between the tmux rename and the state move needs its old tmux name back before a retry. Removing the target
 session removes its aliases; doctor and teardown prune dangling aliases. If the old
 name cannot become an alias, rename still succeeds and warns that the old helper path
 was not kept. The short form `ae @<old>` remains refused.
