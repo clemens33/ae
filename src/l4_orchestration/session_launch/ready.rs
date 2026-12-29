@@ -45,6 +45,11 @@ pub(super) fn start_agent(
         .as_ref()
         .map(config::ResolvedCommand::as_str);
     let command = crate::run::pane_line(&head, dir, &agent.slot, snapshot);
+    // tmux can open the pane in the home directory when chdir fails.
+    let command = match &agent.resume_folder {
+        Some(folder) => format!("cd {} && {command}", launch::shell_quote(folder)),
+        None => command,
+    };
     let _ = deliver::submit_shell_text(server, &agent.pane, &command);
     let launched = head
         .file_name()

@@ -11,6 +11,7 @@ fn renewed(shape: &Session, seat: &Launching) -> bool {
     shape.resuming
         && seat.profile.contains(':')
         && !seat.pane.is_empty()
+        && !seat.folder_held
         && seat.session_id == launch::PENDING
         && seat.tool.adapter().capture.is_needed()
 }
@@ -277,7 +278,9 @@ pub(super) fn meta_document(
             );
         }
         let key = format!("capture_floor.{}", agent.slot);
-        if shape.resuming && agent.profile.contains(':') && agent.pane.is_empty() {
+        if shape.resuming
+            && (agent.folder_held || (agent.profile.contains(':') && agent.pane.is_empty()))
+        {
             // An older writer may have dropped the floor along with the witness.
             if let Some(value) =
                 meta::sole_value(&prior_meta, &key).and_then(|v| std::str::from_utf8(v).ok())

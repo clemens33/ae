@@ -1603,6 +1603,10 @@ struct Launching {
     config_home_base: Option<String>,
     launch_id: String,
     pane: String,
+    /// Authorized shell retained for relaunch because its recorded folder was unusable.
+    folder_held: bool,
+    /// Checked explicit worker folder to enter again if tmux fell back.
+    resume_folder: Option<String>,
     command_snapshot: Option<config::ResolvedCommand>,
     /// The recorded profile this seat leaves for its `[profile_successors]`
     /// successor on this resume, `None` when its profile is kept or chosen.
@@ -1767,6 +1771,9 @@ fn build(
     // durable rewrite whatever the launch does next, so it is journaled here,
     // beside its publication, and a later rollback keeps both.
     journal_successors(&dir, &launching, caller, err);
+    // Publish the shell in the roster, then exclude it for the whole startup,
+    // even if its folder returns before the first command is sent.
+    launching.retain(|seat| !seat.folder_held);
     if let Some(proof) = parent {
         let archives = env.home.join("archive");
         record::warn_missing_commit(&dir, shape, &archives, &proof.id, err);
@@ -2196,6 +2203,8 @@ fn seat_roster(
                 .filter(|value| !value.is_empty()),
             launch_id,
             pane: panes[index].clone(),
+            folder_held: false,
+            resume_folder: None,
             command_snapshot: seat_overrides.map(|_| seat.command.clone()),
             successor_of: seat_overrides.and_then(|snapshot| {
                 snapshot
@@ -2210,6 +2219,65 @@ fn seat_roster(
     Ok(launching)
 }
 
+/// An unusable worker folder leaves a stamped shell for relaunch. Only an
+/// authorized seat gets here. A composed authority hold has no pane.
+fn restored_window(
+    at: Building<'_>,
+    session: &str,
+    entry: &mut Spawned,
+    bytes: &[u8],
+    parsed: &Meta,
+    err: &mut impl Write,
+) -> Result<(String, bool, Option<String>), String> {
+    // A broken row refuses the rebuild. Only a valid row can hold one seat.
+    let recorded = meta::raw_seat_work_dir(bytes, &entry.slot)?;
+    let required = recorded.is_some() || entry.profile.contains(':');
+    let mut held = None;
+    let mut resume_folder = None;
+    if let Some(path) = recorded {
+        match meta::checked_explicit_pane_start_dir(parsed, &entry.slot) {
+            Ok(folder) => resume_folder = Some(folder),
+            Err(why) => {
+                held = Some((path, why));
+                if let Some(original) = entry.successor_of.take() {
+                    entry.profile = original;
+                }
+            }
+        }
+    }
+    let target = format!("{}:", tmux::session_target(session));
+    let start = resume_folder.as_deref().unwrap_or(at.work_dir);
+    let Some(pane) = new_window(at.server, &target, &entry.name, start) else {
+        if required {
+            return Err(format!(
+                "Error: could not create the window for {} ({}). Retry resume.",
+                entry.name, entry.profile
+            ));
+        }
+        return Ok((String::new(), false, None));
+    };
+    stamp_pane(at.server, &pane, &entry.name, &entry.slot, &entry.profile);
+    if required {
+        let fact = |key| transport::observe_pane_option(at.server, &pane, key);
+        if fact("@ae_agent").as_deref() != Some(entry.name.as_str())
+            || fact("@ae_slot").as_deref() != Some(entry.slot.as_str())
+        {
+            return Err(format!(
+                "Error: could not identify the pane for {}.",
+                entry.name
+            ));
+        }
+    }
+    if let Some((path, why)) = &held {
+        let _ = writeln!(
+            err,
+            "ae: {} is down. {why} After you restore {path}, run ae @{session} relaunch {}.",
+            entry.name, entry.name
+        );
+    }
+    Ok((pane, held.is_some(), resume_folder))
+}
+
 /// A resume's spawned agents, restored in slot order after the seats, each in
 /// a window of its own; the split layouts are then rebalanced. Answers the
 /// line the first refusal prints.
@@ -2222,8 +2290,12 @@ fn restore_spawned(
     launching: &mut Vec<Launching>,
     err: &mut impl Write,
 ) -> Result<(), String> {
-    let spawned = spawned_entries(at.dir, &shape.name, Some(cfg), judged)?;
-    for entry in spawned {
+    let SpawnedSnapshot {
+        entries,
+        bytes,
+        parsed,
+    } = spawned_snapshot(at.dir, &shape.name, Some(cfg), judged)?;
+    for mut entry in entries {
         // A profile that is not configured on THIS machine keeps its seat
         // VERBATIM at its original index — a later resume with the profile
         // configured restores the worker, and preserving the index keeps
@@ -2236,35 +2308,19 @@ fn restore_spawned(
             result => result?,
         }
         .unwrap_or_else(|| IdentityConfig::resolved_snapshot(""));
-        let pane = if command.as_str().is_empty() {
-            String::new()
+        let (pane, folder_held, resume_folder) = if command.as_str().is_empty() {
+            (String::new(), false, None)
         } else {
-            match new_window(
-                at.server,
-                &format!("{}:", tmux::session_target(&shape.name)),
-                &entry.name,
-                at.work_dir,
-            ) {
-                Some(pane) => {
-                    stamp_pane(at.server, &pane, &entry.name, &entry.slot, &entry.profile);
-                    pane
-                }
-                None if entry.profile.contains(':') => {
-                    return Err(format!(
-                        "Error: could not create the window for {} ({}). Retry resume.",
-                        entry.name, entry.profile
-                    ));
-                }
-                None => String::new(),
-            }
+            restored_window(at, &shape.name, &mut entry, &bytes, &parsed, err)?
         };
         let tool = if entry.profile.contains(':') {
             ToolKind::from_binary_name(entry.binary.rsplit('/').next().unwrap_or_default())
         } else {
             ToolKind::from_cmd(command.as_str())
         };
-        let prior = meta_value(at.dir, &format!("launch_id.{}", entry.slot));
-        let launch_id = if entry.profile.contains(':') {
+        let prior = meta::first_value(&bytes, &format!("launch_id.{}", entry.slot))
+            .map(|value| String::from_utf8_lossy(value).into_owned());
+        let launch_id = if folder_held || entry.profile.contains(':') {
             prior.unwrap_or_default()
         } else {
             launch_token(tool, prior)
@@ -2288,6 +2344,8 @@ fn restore_spawned(
             config_home_base: entry.config_home_base,
             launch_id,
             pane,
+            folder_held,
+            resume_folder,
             command_snapshot: command_snapshot.then_some(command),
             successor_of: entry.successor_of,
             tier: None,
@@ -3906,6 +3964,22 @@ fn spawned_entries(
     launch: Option<&IdentityConfig>,
     judged: &[JudgedSpawned],
 ) -> Result<Vec<Spawned>, String> {
+    spawned_snapshot(dir, session, launch, judged).map(|snapshot| snapshot.entries)
+}
+
+/// Roster, raw folder rows and launch identities from one locked resume read.
+struct SpawnedSnapshot {
+    entries: Vec<Spawned>,
+    bytes: Vec<u8>,
+    parsed: Meta,
+}
+
+fn spawned_snapshot(
+    dir: &Path,
+    session: &str,
+    launch: Option<&IdentityConfig>,
+    judged: &[JudgedSpawned],
+) -> Result<SpawnedSnapshot, String> {
     let bytes = meta::read_bytes(dir)
         .map_err(|why| format!("cannot read the meta to restore spawned seats: {why}"))?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -3973,7 +4047,11 @@ fn spawned_entries(
             .and_then(|(_, index)| index.parse::<u32>().ok())
             .unwrap_or(u32::MAX)
     });
-    Ok(out)
+    Ok(SpawnedSnapshot {
+        entries: out,
+        bytes,
+        parsed,
+    })
 }
 
 /// The `spawned.<n>` seats of the stopped session at `dir` (meta `bytes`) that
