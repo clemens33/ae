@@ -81,6 +81,12 @@ The seat can answer questions about the quote. To give an order, write a separat
 ae treats a forward as your words only when Telegram identifies your account as the original author and the sender details agree.
 Older journal records lack this distinction.
 
+**Send a new message to correct a question.** The bridge never acts on an edit.
+If an admitted edit includes text or a caption, the bridge asks you to send a new message.
+This applies even if the original predates startup. A metadata change can trigger the reminder even when the words stay the same.
+The bridge silently ignores edits without text or a caption.
+The same confirmation and retry rules apply as for an addressed refusal. A replay can repeat this reminder.
+
 **Send text.** For example, if you send a photo, the bridge replies `Your message (photo) was not passed on. Please send it as text.`
 The bridge mentions the caption if any item has one. Each album gets one reply per poll.
 The same rule covers voice, audio, video, video notes, documents, stickers, locations, contacts, polls, animations, dice, stories, checklists, rich messages, paid media, games and invoices.

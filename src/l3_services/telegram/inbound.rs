@@ -148,7 +148,7 @@ pub fn store_offset(path: &Path, update_id: i64) -> Result<(), OffsetError> {
 pub struct Update {
     /// Its `update_id`.
     pub id: i64,
-    /// Its `message`, when it carries one this bridge can read.
+    /// An unambiguous original. Edits can never carry an action.
     pub message: Option<Message>,
 }
 
@@ -189,16 +189,24 @@ impl Update {
     /// Read one element of `getUpdates`' `result` array.
     #[must_use]
     pub fn parse(value: &Value) -> Option<Self> {
-        let id = match value.get("update_id")? {
+        let id = match member(value, "update_id")? {
             Value::Num(id) => *id,
             // EVERYTHING ELSE IS A REFUSAL, including [`Value::Raw`].
             _ => return None,
         };
         Some(Self {
             id,
-            message: member(value, "message").and_then(Message::parse),
+            message: envelope(value).and_then(|(original, _)| Message::parse(original)),
         })
     }
+}
+
+// A collision authorizes neither path. Only the first slot ever becomes
+// Update.message, including in the restart scan and the album pass.
+fn envelope(value: &Value) -> Option<(&Value, &Value)> {
+    let original = member(value, "message")?;
+    let edit = member(value, "edited_message")?;
+    (original == &Value::Null || edit == &Value::Null).then_some((original, edit))
 }
 
 // Missing or null means absent. A repeated key proves neither absence nor a value.
@@ -235,16 +243,17 @@ impl Message {
         let relayed = RELAY_MARKS
             .iter()
             .any(|key| member(value, key) != Some(&Value::Null));
-        let chat = value.get("chat");
+        let chat = member(value, "chat");
         Some(Self {
             foreign: relayed && own_forward(value, &from_id) != Some(true),
             from_id,
             chat_id: chat
-                .and_then(|chat| chat.get("id"))
+                .and_then(|chat| member(chat, "id"))
                 .and_then(number_text)
                 .unwrap_or_default(),
             chat_type: chat
-                .and_then(|chat| chat.get_str("type"))
+                .and_then(|chat| member(chat, "type"))
+                .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_owned(),
             text: value.get_str("text").unwrap_or_default().to_owned(),
@@ -770,6 +779,15 @@ impl Inbox {
             let handled = if self.ahead.remove(&update.id) {
                 // Answered while an earlier update was still owed.
                 Handled::Routed
+            } else if let Some((_, edit)) = envelope(value)
+                && ["text", "caption"]
+                    .iter()
+                    .any(|key| member(edit, key).and_then(Value::as_str).is_some())
+                && let Some(message) = Message::parse(edit)
+                && policy.admits(&message)
+            {
+                // Bypass the old-message archive, including for edits of old originals.
+                confirm_refusal(chat, EDIT_NOTICE, String::new())
             } else if let Some(&(kind, caption)) = notices.get(&index) {
                 confirm_notice(chat, &media_line(kind, caption), String::new())
             } else {
@@ -1259,7 +1277,7 @@ fn media_notices(updates: &[Value], policy: &Policy) -> BTreeMap<usize, (&'stati
     let mut albums = BTreeMap::new();
     let mut notices = BTreeMap::new();
     for (index, value) in updates.iter().enumerate() {
-        let Some(raw) = member(value, "message").filter(|v| v.get("text").is_none()) else {
+        let Some((raw, _)) = envelope(value).filter(|(v, _)| v.get("text").is_none()) else {
             continue;
         };
         if !Message::parse(raw).is_some_and(|message| policy.admits(&message)) {
@@ -1290,6 +1308,9 @@ fn media_line(kind: &str, caption: bool) -> String {
     let name = kind.replace('_', " ");
     format!("Your message ({name}) {what} not passed on. Please send it as text.")
 }
+
+const EDIT_NOTICE: &str =
+    "An edit never reaches a session or runs a command. Please send a new message.";
 
 fn confirm_refusal(chat: &dyn Chat, notice: &str, text: String) -> Handled {
     // Only the default and decision paths return the original message.

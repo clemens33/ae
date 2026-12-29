@@ -956,8 +956,11 @@ impl Api {
                 "timeout",
                 Value::Num(i64::try_from(seconds).unwrap_or(i64::MAX)),
             ),
-            // ONLY `message`.
-            ("allowed_updates", Value::Arr(vec![Value::str("message")])),
+            // Edits receive a notice only. Only an original can route.
+            (
+                "allowed_updates",
+                Value::Arr(vec![Value::str("message"), Value::str("edited_message")]),
+            ),
         ])
         .render();
 
