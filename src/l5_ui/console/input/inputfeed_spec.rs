@@ -240,6 +240,56 @@ fn chat_double_esc_drops_and_types_on() {
 }
 
 #[test]
+fn chat_paste_after_a_lone_esc_stays_one_literal_draft() {
+    // Oracle: `Keys` docs and docs/chat.md — inside a bracketed paste every
+    // byte stays literal, an Enter too, whatever Esc was pressed before it.
+    const PASTE: &[u8] = b"\x1b[200~first\r!marker\r\x1b[201~";
+    let doubled = [b"\x1b".as_slice(), PASTE].concat();
+    // (row, terminal reads, an idle 100 ms after the first one)
+    let rows: [(&str, &[&[u8]], bool); 4] = [
+        ("idle", &[b"\x1b", PASTE], true),
+        ("two reads", &[b"\x1b", PASTE], false),
+        ("one read", &[&doubled], false),
+        ("cut opener", &[&doubled[..5], &doubled[5..]], false),
+    ];
+    for (row, reads, waits) in rows {
+        let base = Instant::now();
+        let mut input = Input::new(vec!["lead".to_owned()]);
+        let _ = input.tick(Reading::Owner, base);
+        assert!(input.chunk(b"keep ", at(base, 1)).is_empty(), "{row}");
+        let mut effects = Vec::new();
+        for (step, bytes) in (0..).zip(reads) {
+            effects.extend(input.chunk(bytes, at(base, 10 + 110 * step)));
+            if waits && step == 0 {
+                effects.extend(input.idle(at(base, 110)));
+            }
+        }
+        assert!(effects.is_empty(), "{row}: {effects:?}");
+        assert_eq!(
+            input.chunk(b"\x1by", at(base, 900)),
+            [Effect::Copy("keep first\n!marker\n".to_owned())],
+            "{row}: the whole draft"
+        );
+    }
+}
+
+#[test]
+fn chat_enter_after_a_doubled_esc_still_sends() {
+    // Oracle: behaviour pin — two Escs are no key, the Enter behind them is
+    // plain.
+    let base = Instant::now();
+    let mut input = Input::new(vec!["lead".to_owned()]);
+    let _ = input.tick(Reading::Owner, base);
+    assert!(input.chunk(b"keep", at(base, 1)).is_empty());
+    assert!(input.chunk(b"\x1b\x1b", at(base, 2)).is_empty());
+    let sent = input.chunk(b"\r", at(base, 3));
+    assert!(
+        matches!(&sent[..], [Effect::Ask { raw, .. }] if raw == b"keep"),
+        "{sent:?}"
+    );
+}
+
+#[test]
 fn app_double_esc_emits_escape_and_reholds() {
     // Oracle: behaviour pin — nothing continues an escape with a second one,
     // so the first was a lone Esc and the second opens a new sequence.
