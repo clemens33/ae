@@ -3393,6 +3393,59 @@ fn a_fleet_worker_stops_nothing_unless_it_takes_the_whole_payload() {
     assert_eq!((code, live()), (Some(0), [false, false]), "{err}");
 }
 
+/// A refused member's journal records it, and only after consent. The `-` id is
+/// the one thing wrong with `bref`, and `kleg` shows whether the sweep ran.
+#[test]
+fn stop_all_journals_a_refused_member_only_after_consent() {
+    for (index, answer) in ["n", "y", "n", "y"].into_iter().enumerate() {
+        let ask = [FleetAsk::Outside, FleetAsk::Client][index / 2];
+        let rig = Rig::new(&format!("fleetrow{index}"));
+        let refused = fleet_member(&rig, "bref", Some("-"));
+        fleet_member(&rig, "kleg", None);
+        let journaled =
+            || std::fs::read_to_string(refused.join("events.jsonl")).unwrap_or_default();
+        let (keys, question) = if ask == FleetAsk::Client {
+            (rig.attach_client().0, "the session you are in. (y/n)")
+        } else {
+            (fleet_asking_pane(&rig, ask), "[y/N]")
+        };
+        assert_eq!(journaled(), "", "no row precedes the action");
+        std::thread::scope(|scope| {
+            let waiting = (ask == FleetAsk::Client)
+                .then(|| scope.spawn(|| rig.run_inside(&["_stop", "all", "--pane", &rig.pane])));
+            rig.shown(&keys, question);
+            let mut reply = vec!["send-keys", "-t", &keys, answer];
+            if ask != FleetAsk::Client {
+                reply.push("Enter");
+            }
+            assert!(rig.tmux(&reply).0, "the question is answered");
+            assert!(waiting.is_none_or(|run| run.join().is_ok()));
+        });
+        if ask == FleetAsk::Outside {
+            rig.shown(&keys, ":END");
+        }
+        let consented = answer == "y";
+        if consented {
+            rig.journal_with("stop-result");
+        }
+        let live = ["bref", "kleg", &rig.name]
+            .map(|name| rig.tmux(&["has-session", "-t", &format!("={name}")]).0);
+        let journal = journaled();
+        assert_eq!(live, [true, !consented, !consented], "{index}: {journal}");
+        let written = journal.lines().count();
+        assert_eq!(written, 2 * usize::from(consented), "{index}: {journal}");
+        let named = journal.lines().any(|row| {
+            row.contains("\"stop-result\"") && row.contains("FAILED") && row.contains("session id")
+        });
+        let requested = journal.contains("\"stop-request\"");
+        assert_eq!(
+            (requested, named),
+            (consented, consented),
+            "{index}: {journal}"
+        );
+    }
+}
+
 /// The lifecycle lock EXCLUDES an end from a concurrent start or resume.
 #[test]
 fn a_held_lifecycle_lock_refuses_the_end_and_preserves_the_whole_session() {
