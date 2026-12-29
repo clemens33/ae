@@ -3069,6 +3069,7 @@ fn expired_quota_pending_drops_old_booking_while_fresh_same_level_advances_state
     let _ = carry.reconcile(&quota_for("79", 9_900), &recipients, Path::new("/m"));
     let first = carry.reconcile(&quota_for("80", 9_901), &recipients, Path::new("/m"));
     let pending = transition_deliveries(&first)[0].clone();
+    let old_text = pending.advisory.render(Path::new("/m"), 10_000);
     assert!(
         carry
             .record_delivery(&pending, QuotaDelivery::Retryable, Path::new("/m"), 10_000)
