@@ -598,6 +598,10 @@ The shell's error then shows in the agent's pane, ae gives no folder warning and
 Fix the folder, then run the same `relaunch` command. A composed worker that ae holds for
 authority is a different case and gets no pane.
 
+If a resume refuses with `cannot resume: agent '<name>' already has a recorded seat`, edit
+`[workspace] workers`: list every recorded standing worker first in the original order, then append
+only `[roster]` names that no recorded seat holds.
+
 Attaching follows the servers, not just the session name. Outside tmux, ae attaches on the recorded
 destination. From a client on that same proven server it switches clients. From another tmux server
 it prints the exact `tmux … attach -t "=name"` command and exits successfully without nesting or

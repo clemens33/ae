@@ -314,11 +314,28 @@ to 45 s and no session may be held out of its own lifecycle for that. Past it:
 
 ## The meta move
 
-`meta::reseated` is pure; `meta::seat_move_for` is the guard; only
-`publish_seat_move` touches a file. The guard compares `seat.<slot>` to the
-agent the caller proved: a reseat holds the lifecycle lock so no second reseat
-interleaves, but a `retire` plus a re-`spawn` can land a DIFFERENT seat on the
-slot, and that successor must not inherit the move.
+`meta::reseated` is pure. Production writes through
+`meta::publish_seat_move_from`. A reseat holds the lifecycle lock so no second
+reseat interleaves, but a `retire` plus a re-`spawn` can land a DIFFERENT seat on
+the slot, under the same name too, and that successor must not inherit the move.
+
+One guarded replacement makes two checks under the meta lock:
+
+- **Launch proof.** `publish_seat_move_from` calls `meta::seat_move_launch`.
+  `launch_id.<slot>` must equal what the reseat read under the lifecycle lock,
+  before the stop. An absent row is a proof too: a seat older than launch ids has
+  none, and the row must still be absent.
+- **Name guard.** `seat_move_from` requires `seat.<slot>` to name the proven agent.
+
+A bare, empty or repeated `launch_id.<slot>` row is damaged and proves nothing.
+The reseat refuses it before the stop, and the publication writes nothing if it
+finds one.
+
+Later effects are separate. These checks do not protect the slot's launch files,
+the seed file or the journal, which the reseat writes before the publication, or a
+later `capture_floor` write by slot. A start attempt can follow a skipped
+publication. It targets the pane that the reseat admitted, so an attempt is not a
+delivery to the replacement.
 
 `meta::Conversation` says what becomes of the conversation, as ONE value: the
 arms differ in three rows at once, and a caller able to spell half of each
