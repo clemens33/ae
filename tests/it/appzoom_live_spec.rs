@@ -14,7 +14,8 @@ const IDLE: &str = "@ae_chat_idle";
 /// word of the app.
 fn options(rig: &Rig, pane: &str) -> [String; 5] {
     let own = rig.tmux(&["show-options", "-p", "-t", pane]);
-    let own: Vec<&str> = own.lines().filter(|row| !row.starts_with(IDLE)).collect();
+    let is_told = |row: &&str| row.split_whitespace().next() != Some(IDLE);
+    let own: Vec<&str> = own.lines().filter(is_told).collect();
     [
         rig.tmux(&["show-options", "-s"]),
         rig.tmux(&["show-options", "-g"]),
