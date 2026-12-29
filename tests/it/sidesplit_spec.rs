@@ -543,33 +543,38 @@ fn hindi_and_a_table_free_no_box_while_the_side_chat_has_the_focus() {
 fn a_hindi_draft_with_two_possible_dividers_is_refused() {
     let (name, frame) = frame!("own-hindi", "100");
     let payload = include_str!("../fixtures/own-enter/hindi.txt");
-    assert!(
-        region::holds_pasted(frame, CODEX, payload),
-        "{name}: {frame}"
-    );
     let at = frame.split('\n').position(|row| row.contains('ह'));
     let Some(at) = at else {
         panic!("SETUP: a row of Hindi in the box: {frame}");
     };
-    // Four blank cells at the end of the draft become text that looks like the side prompt.
-    let longer = with_row(frame, at, |row| {
-        row.replacen("    \u{1b}[2m│", "│› x\u{1b}[2m│", 1)
-    });
-    assert!(
-        printed(&longer).contains("│› x│›"),
-        "SETUP: the text ends the draft at the divider: {longer}"
-    );
-    // To pick either bar reads an occupied box, so only this verdict says that none was picked.
-    assert_eq!(
-        gate(&longer),
-        (Occupancy::Unreadable, 0, 0),
-        "{name}: {longer}"
-    );
-    refused(name, &longer);
-    assert!(
-        !region::holds_pasted(&longer, CODEX, payload),
-        "{name}: {longer}"
-    );
+    // A side draft of two rows puts its prompt one row higher, beside a row with one bar. That row
+    // proves the side chat, so only the two bars under it can refuse the box.
+    let higher = beside(frame, at - 1, &["› a draft of", "  two rows"]);
+    for (name, frame) in [(name, frame), ("a side draft of two rows", &higher)] {
+        assert!(
+            region::holds_pasted(frame, CODEX, payload),
+            "{name}: {frame}"
+        );
+        // Four blank cells at the end of the draft become text that looks like the side prompt.
+        let longer = with_row(frame, at, |row| {
+            row.replacen("    \u{1b}[2m│", "│› x\u{1b}[2m│", 1)
+        });
+        assert!(
+            printed(&longer).contains("│› x│"),
+            "SETUP: the text ends the draft at the divider: {longer}"
+        );
+        // To pick either bar reads an occupied box, so only this verdict says that none was picked.
+        assert_eq!(
+            gate(&longer),
+            (Occupancy::Unreadable, 0, 0),
+            "{name}: {longer}"
+        );
+        refused(name, &longer);
+        assert!(
+            !region::holds_pasted(&longer, CODEX, payload),
+            "{name}: {longer}"
+        );
+    }
 }
 
 #[test]
