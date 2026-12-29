@@ -1005,6 +1005,7 @@ fn unified_diff(old_path: &Path, new_path: &Path, old: &str, new: &str) -> Strin
 fn publish(
     path: &Path,
     proposal: &str,
+    starts: &str,
     force: bool,
     now: crate::time::Timestamp,
     out: &mut impl Write,
@@ -1031,6 +1032,7 @@ fn publish(
         (None, _) => match create_exclusive(path, proposal.as_bytes(), 0o600) {
             Ok(()) => {
                 writeln!(out, "Wrote config to {}", path.display())?;
+                write!(out, "{starts}")?;
                 Ok(0)
             }
             Err(why) => {
@@ -1103,6 +1105,7 @@ fn publish(
             }
             writeln!(out, "Backed up config to {}", backup.display())?;
             writeln!(out, "Replaced config at {}", path.display())?;
+            write!(out, "{starts}")?;
             Ok(0)
         }
     }
@@ -1209,7 +1212,8 @@ fn run_with(
         )?;
         return Ok(EXIT_FAILED);
     }
-    publish(path, &proposal, args.force, now, out, err)
+    let starts = homes::starts(&added, &choices.lead);
+    publish(path, &proposal, &starts, args.force, now, out, err)
 }
 
 #[cfg(test)]
@@ -1992,7 +1996,7 @@ mod tests {
         let mut out = Vec::new();
         let mut err = Vec::new();
         assert_eq!(
-            publish(&config, "replacement\n", true, now, &mut out, &mut err)
+            publish(&config, "replacement\n", "", true, now, &mut out, &mut err)
                 .expect("stream writes"),
             EXIT_FAILED
         );

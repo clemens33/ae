@@ -111,13 +111,44 @@ pub(super) fn confirm(
             home.dir
         )?;
         out.flush()?;
-        match super::read_answer(input)?.as_deref() {
-            Some("y") => confirmed.push(home.clone()),
-            Some("" | "n") => {}
+        let Some(mut answer) = super::read_answer(input)? else {
+            return Ok(None);
+        };
+        answer.make_ascii_lowercase();
+        match answer.as_str() {
+            "y" | "yes" => confirmed.push(home.clone()),
+            "" | "n" | "no" => {}
             _ => return Ok(None),
         }
     }
     Ok(Some(confirmed))
+}
+
+/// Keep the chosen lead on its own tool. For the other tool, use a
+/// seeded high-effort profile (suffix `h`) even if it has no roster seat.
+pub(super) fn starts(homes: &[Home], lead: &super::Seat) -> String {
+    use std::fmt::Write as _;
+
+    let mut lines = String::new();
+    let chosen = lead.name();
+    for home in homes {
+        let profile = if lead.harness() == home.tool && !chosen.ends_with("orch") {
+            chosen.as_str()
+        } else if let Some(seed) = super::PROFILE_CATALOG
+            .iter()
+            .find(|seed| seed.harness == home.tool && seed.name.ends_with('h'))
+        {
+            seed.name
+        } else {
+            continue;
+        };
+        let client = home.client();
+        let _ = writeln!(
+            lines,
+            "Start a lead on {client}: ae {client} --lead {profile}@{client}"
+        );
+    }
+    lines
 }
 
 /// `text` with one client row per home, closing its `[clients]` section.

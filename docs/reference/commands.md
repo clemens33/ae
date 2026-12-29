@@ -353,9 +353,16 @@ label (the directory name without the dot) has at most 64 bytes. The entry is a 
 directory (not a link), the tool is installed and the directory holds non-credential state
 (a regular file `history.jsonl` or a real directory `projects/` for Claude or `sessions/` for Codex).
 A home with no such marker can be added by hand using the
-[second-account recipe](../getting-started/config.md#multiple-identities-of-one-cli). A `y` adds the
-client `claude-<s> = claude config_home=$HOME/.claude-<s>` (or the codex form); Enter or `n`
-skips it. The default homes `~/.claude` and `~/.codex` are never offered, and `--yes` or a
+[second-account recipe](../getting-started/config.md#multiple-identities-of-one-cli). Answer `y` or `yes` to add
+the client `claude-<s> = claude config_home=$HOME/.claude-<s>` (or the Codex form).
+Press Enter or answer `n` or `no` to skip it. The answers ignore letter case.
+After init writes the active config, it shows how to start a lead on each added account.
+It keeps your lead profile when it uses the same tool. Otherwise it suggests a high-effort
+lead profile for that tool. For example, with the default Claude lead you see
+`Start a lead on claude-p: ae claude-p --lead opus56-high@claude-p`.
+You can change the session name.
+
+The default homes `~/.claude` and `~/.codex` are never offered, and `--yes` or a
 non-terminal run adds none. Init reads names and file types only, never a file's content.
 
 The fallback order is `grok47h`, `gemini4neonh`, `opencode`, `gemini`, `emberx`. Known xAI + Google choices satisfy
