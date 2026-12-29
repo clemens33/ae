@@ -113,6 +113,80 @@ fn locked_live_crash_table_refuses_all_six_stopped_cuts_before_any_mutation() {
     }
 }
 
+/// Another publisher holds the sessions parent: the live rename that `route`
+/// selects refuses and changes nothing, and succeeds once the hold is gone.
+fn busy_parent_refuses_then_renames(rig: &Rig, route: &[&str]) {
+    // A rename takes these before it moves anything. With them present the
+    // state tree is the same wherever the product takes the sessions parent.
+    for lock in [
+        ".watchdog.start.lock",
+        ".watchdog.admission.lock",
+        ".watchdog.delivery.lock",
+        "events.jsonl.lock",
+    ] {
+        std::fs::write(rig.dir.join(lock), b"").expect("resource lock");
+    }
+    let sessions = rig.home.join("sessions");
+    let new_dir = sessions.join("fresh");
+    let tmux_rows = || {
+        rig.tmux(&["list-sessions", "-F", "#{session_id} #{session_name}"])
+            .1
+    };
+    let rows_at_start = tmux_rows();
+    let original = id(rig, &rig.name);
+    let tree_at_start = super::guard_spec::tree(&rig.dir);
+    // Another publisher's shared hold, on its own open file description.
+    let publisher = std::fs::File::open(&sessions).expect("sessions parent");
+    publisher.lock_shared().expect("shared publication hold");
+
+    let mut args = vec!["rename", rig.name.as_str(), "fresh"];
+    args.extend_from_slice(route);
+    let (code, out, err) = rig.run(&args);
+    assert_eq!((code, out.as_str()), (Some(1), ""), "busy refusal: {err}");
+    assert!(err.contains("session publication is busy"), "cause: {err}");
+    assert_eq!(
+        tmux_rows(),
+        rows_at_start,
+        "tmux keeps the old name and id only"
+    );
+    assert!(
+        std::fs::symlink_metadata(&rig.dir)
+            .expect("old entry")
+            .is_dir(),
+        "the old directory stays a real directory"
+    );
+    assert!(
+        std::fs::symlink_metadata(&new_dir).is_err(),
+        "no new directory entry"
+    );
+    assert_eq!(super::guard_spec::tree(&rig.dir), tree_at_start);
+    no_intent(rig, "fresh");
+
+    publisher.unlock().expect("release the publication hold");
+    let (code, out, err) = rig.run(&args);
+    assert_eq!(code, Some(0), "after release: {out}{err}");
+    assert!(!rig.session_is_live(), "the old tmux name is gone");
+    assert_eq!(id(rig, "fresh"), original);
+    let meta = std::fs::read_to_string(new_dir.join("meta")).expect("new meta");
+    assert!(meta.lines().any(|line| line == "session=fresh"), "{meta}");
+    assert_eq!(std::fs::read_link(&rig.dir).expect("old alias"), new_dir);
+}
+
+#[test]
+fn locked_live_busy_sessions_parent_refuses_before_tmux_moves() {
+    busy_parent_refuses_then_renames(&live("rlbusy"), &[]);
+}
+
+#[test]
+fn locked_bound_live_busy_sessions_parent_refuses_before_tmux_moves() {
+    let rig = live("rlboundbusy");
+    // The bound form proves the live session by this stamp.
+    let target = format!("={}:", rig.name);
+    let stamp = ae::theme::SESSION_ID_OPTION;
+    assert!(rig.tmux(&["set-option", "-t", &target, stamp, UUID]).0);
+    busy_parent_refuses_then_renames(&rig, &["--expect-uuid", UUID]);
+}
+
 #[test]
 fn locked_live_destination_precedence_is_tmux_then_path_then_pending_requests() {
     let rig = live("rlprecedence");
