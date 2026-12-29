@@ -1401,4 +1401,62 @@ mod tests {
             }
         }
     }
+
+    // H11a frozen acceptance (Anthropic). The id of `api` starts with `fe`. A stored or quoted
+    // name is a session name, never an id prefix.
+    fn h11a_route(text: &str, reply_to: Option<&str>, sticky: &str, live: &[&str]) -> Route {
+        let pair = ["claude:lead", "codex:colead"];
+        let mut world: Vec<_> = live.iter().map(|name| session(name, &pair)).collect();
+        world[0].session_id = "fe3c0000-0000-4000-8000-000000000000".to_owned();
+        let sticky = match sticky {
+            "" => Sticky::Unset,
+            row => parse_sticky(row),
+        };
+        let message = Inbound { text, reply_to };
+        decide(message, &world, &sticky, &Seat::Vacant, NOW)
+    }
+
+    #[test]
+    fn a_stopped_name_in_a_selection_or_a_reply_is_refused_not_matched_to_an_id() {
+        let rows = [
+            (None, "fe\t*\n"),
+            (None, "fe\tcodex:colead\n"),
+            (Some("[fe] lead\nready?"), ""),
+            (Some("[fe] human:chat\nready?"), ""),
+        ];
+        let leaked: Vec<_> = rows
+            .into_iter()
+            .map(|(quoted, sticky)| h11a_route("merge it", quoted, sticky, &["api"]))
+            .filter(|route| {
+                !matches!(route, Route::Refused { notice, text } if text.is_empty()
+                    && notice.contains("'fe'") && notice.contains("nothing was sent"))
+            })
+            .collect();
+        assert!(leaked.is_empty(), "{leaked:#?}");
+    }
+
+    #[test]
+    fn a_typed_prefix_still_selects_and_a_live_name_still_routes() {
+        let chosen = Route::Use {
+            session: "api".to_owned(),
+            agent: ANY_SEAT.to_owned(),
+        };
+        assert_eq!(h11a_route("/use fe", None, "", &["api"]), chosen);
+        let stored = render_sticky("api", "codex:colead");
+        for (text, quoted, sticky, name, seat) in [
+            ("@fe go", None, "", "api", None),
+            ("go", None, stored.as_str(), "api", Some("colead")),
+            ("go", Some("[api] claude:lead\nhi"), "", "api", Some("lead")),
+            ("go", None, "fe\t*\n", "fe", None),
+            ("go", Some("[fe] human:chat\nhi"), "", "fe", None),
+        ] {
+            let live = &["api", "fe"][..if name == "fe" { 2 } else { 1 }];
+            let route = h11a_route(text, quoted, sticky, live);
+            assert!(
+                matches!(&route, Route::Chat { target, .. }
+                    if target.session == name && target.seat.as_deref() == seat),
+                "{text:?} {quoted:?} {sticky:?}: {route:?}"
+            );
+        }
+    }
 }
