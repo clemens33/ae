@@ -71,9 +71,12 @@ impl Start {
         }
         if events.iter().any(|event| {
             event.actor == super::ACTOR
-                && matches!(event.action.as_str(), "slim-notice" | "slim-notice-missed")
-                && event.outcome.as_deref() != Some("refused")
                 && event.reference.as_deref() == Some(self.id.as_str())
+                && event.outcome.as_deref() != Some("refused")
+                && matches!(
+                    crate::tracked::reserved_action(event).0,
+                    "slim-notice" | "slim-notice-missed"
+                )
         }) {
             self.attempts = ATTEMPTS;
             return None;
@@ -132,6 +135,26 @@ impl Cycle<'_> {
         }
         Ok(())
     }
+}
+
+#[test]
+fn a_held_slim_notice_prevents_a_second_send_after_restart() {
+    let held = Event::parse_line(
+        r#"{"ts":"2026-12-28T22:00:00Z","actor":"watchdog","action":"delivery-held","target":"lead","ref":"c1","summary":"[paste-held] slim-notice Slim worker scout started with 30503 input tokens.","unverifiable":"paste-held"}"#,
+    )
+    .expect("held slim notice");
+    let mut start = Start {
+        name: "scout".into(),
+        id: "c1".into(),
+        path: std::path::PathBuf::new(),
+        attempts: 0,
+    };
+    let missed = start.cycle(
+        &[held],
+        |_| Some(30_503),
+        |_, _| panic!("the held notice already reserves this conversation"),
+    );
+    assert!(missed.is_none());
 }
 
 #[test]
