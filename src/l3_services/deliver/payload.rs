@@ -699,6 +699,19 @@ mod tests {
         }
     }
 
+    /// Nobody has measured how Muse breaks its chip. It counts on one row only.
+    #[test]
+    fn a_muse_chip_on_several_rows_proves_nothing() {
+        let muse = Draft::new(CLAUDE.model, PasteChip::None, LONG);
+        let wrapped = own_enter!("claude-long-narrow")
+            .replace("text #1 +30", "Content 2207")
+            .replace("lines]", "chars]");
+        let row = wrapped.replace("2207\n  chars]", "2207 chars]");
+        assert_ne!(row, wrapped, "setup: the chip stands on two rows");
+        assert!(matches!(muse.read(&row), Some(Shown::Chip(_))), "{row}");
+        assert_eq!(muse.read(&wrapped), None, "{wrapped}");
+    }
+
     /// codex-cli 0.174.0 between its two rules: one typed line codex wrapped at
     /// two widths, and one paste it drew as a chip. Provenance:
     /// tests/fixtures/codex-composer/README.md.
