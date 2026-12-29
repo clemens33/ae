@@ -1,0 +1,22 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› CASE-U94128 start the work
+
+
+• done.
+› /model         GPT-6.2 Sol · choose model and reasoning effort
+  /fast          2x speed, increased usage
+  /presets       run or save reusable prompts and slash commands
+  /ide           include current selection, open files, and other context from
+                 your IDE
+  /permissions   choose what Codex is allowed to do
+  /keymap        remap TUI shortcuts
+  /vim           toggle Vim mode for the composer
+  /experimental  toggle experimental features
+────────────────────────────────────────────────────────────────────────────────
+› /
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.2 Sol high · ~/work · main · Context 87% used · weekly 86% left

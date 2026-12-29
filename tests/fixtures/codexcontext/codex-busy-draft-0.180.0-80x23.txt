@@ -1,0 +1,23 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› CASE-U94128 start the work
+
+
+• done.
+
+  Worked for <1s • 12:15
+
+
+› CASE-H40-95072 hold it
+
+
+• Working (6s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────────────
+› half a thought
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.2 Sol high · ~/work · main · Context 87% used · weekly 86% left
+  tab to queue message

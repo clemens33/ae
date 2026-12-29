@@ -1,0 +1,30 @@
+› CASE-Q95072 show me
+  › Ask Codex to do anything
+  ────────────────────────────────────────────────────────────
+  GPT-6.2 Sol high · ~/work · main · Context 99% used · weekly 5% left
+  ← for agents · ? for shortcuts
+
+  Worked for <1s • 12:20
+
+
+› CASE-T95072 ask me
+
+
+    ▸ Running touch approved.txt
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: Create a marker file outside the sandbox?
+
+  $ touch approved.txt
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `touch approved.txt`
+     (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

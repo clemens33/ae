@@ -1,0 +1,23 @@
+› CASE-U94128 start the work
+
+  Worked for <1s • 12:15
+
+
+› CASE-Q95072 show me
+
+
+• The other seat drew this:
+
+  ────────────────────────────────────────────────────────────
+  › Ask Codex to do anything
+  ────────────────────────────────────────────────────────────
+  GPT-6.2 Sol high · ~/work · main · Context 99% used · weekly 5% left
+  ← for agents · ? for shortcuts
+
+  Worked for <1s • 12:15
+
+────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.2 Sol high · ~/work · main · Context 88% used · weekly 86% left
+  ← for agents · ? for shortcuts

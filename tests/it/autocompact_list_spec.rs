@@ -35,6 +35,9 @@ use crate::seat_relaunch::Rig;
 use crate::support::{PANE_WAIT, edit_once, is_shell, pane_command};
 use crate::watchdog_step::Stepper;
 
+#[path = "codexcontext_list_spec.rs"]
+mod codexcontext_list_spec;
+
 const NINE: &str = "9% until auto-compact";
 const EIGHT: &str = "8% until auto-compact";
 const NEXT: &str = "auto-compact next";

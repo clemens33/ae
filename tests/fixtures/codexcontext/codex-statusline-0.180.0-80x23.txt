@@ -1,0 +1,23 @@
+
+
+• done.
+
+  Worked for <1s • 12:15
+
+
+  Configure Status Line
+  Select which items to display in the status line.
+
+  Type to search
+
+› Choose a status line provider
+  Create a custom status line
+  ───────────────────────
+  [x] Use theme colors           Apply colors from the active /theme
+  ───────────────────────
+  [x] model-with-reasoning       Current model name with reasoning level
+  [x] current-dir                Current working directory
+  [x] git-branch                 Current Git branch (omitted when unavailable)
+↓
+  GPT-6.2 Sol high · ~/work · main · Context 87% used · ~$1.82 · weekly 86% l…
+  enter select · esc back

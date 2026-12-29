@@ -1,0 +1,30 @@
+
+› CASE-U60000 go
+
+
+• done.
+
+  Worked for <1s • 12:09
+
+
+› CASE-U99000 go
+
+
+• done.
+
+  Worked for <1s • 12:09
+
+
+› CASE-U94128 go
+
+
+• done.
+
+  Worked for <1s • 12:09
+
+───────────────────────────────────
+› Ask Codex to do anything
+───────────────────────────────────
+  GPT-6.2 Sol high · ~/work · main
+  · Context 87% used
+  ← for agents · ? for shortcuts

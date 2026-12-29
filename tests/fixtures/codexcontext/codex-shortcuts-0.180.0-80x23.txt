@@ -1,0 +1,23 @@
+
+› CASE-U94128 start the work
+
+
+• done.
+
+  Worked for <1s • 12:20
+
+  Keyboard shortcuts  ·  Tab: Keyboard
+
+  Compose                       Session
+  /        Commands             tab      Send message
+  @        Mention files        ⇧tab     Change mode
+  !        Shell command        ⌥,       Less reasoning
+  ⌃j       New line             ⌥.       More reasoning
+  ⌃v       Paste image          f8       Voice
+  … resize to see all
+  /keymap customize
+────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.2 Sol high · ~/work · main · Context 87% used · weekly 86% left
+  ? / esc close

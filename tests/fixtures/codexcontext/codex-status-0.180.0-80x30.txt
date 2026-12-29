@@ -1,0 +1,29 @@
+
+  >_ OpenAI Codex (v0.180.0)
+     ~/work
+
+
+› CASE-U94128 start the work
+
+
+• done.
+
+  Worked for <1s • 12:15
+
+
+
+
+
+
+
+  >_ Session status                                                   v0.180.0
+
+   Overview   Configuration   Session
+
+  Model:               GPT-6.2 Sol (reasoning high, summaries auto)
+  Token usage:         94.1K total  (94.1K input + 3 output)
+  Context window:      [███░░░░░░░░░░░░░░░░░] 13% left (94.1K used / 106K)
+  Weekly limit:        [█████████████████░░░] 86% left (resets 03:21 on 3 Jan)
+
+
+  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close

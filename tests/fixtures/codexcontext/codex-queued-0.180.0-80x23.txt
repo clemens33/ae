@@ -1,0 +1,23 @@
+     ~/work
+
+
+› CASE-U94128 start the work
+
+
+• done.
+
+  Worked for <1s • 12:15
+
+
+› CASE-H40-95072 hold it
+
+› half a thought
+
+
+• Working (7s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────
+  GPT-6.2 Sol high · ~/work · main · Context 87% used · weekly 86% left
+  ← for agents · ? for shortcuts
