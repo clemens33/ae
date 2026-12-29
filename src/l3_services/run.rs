@@ -1056,10 +1056,10 @@ fn start_texts(
     slot: &str,
     seat: &Seat,
     identity: &ConfigHomeIdentity,
-) -> Result<(crate::render::SeatTexts, Option<String>), String> {
+) -> Result<(crate::render::SeatTexts, String), String> {
     let selection = slim::start(seat, identity)?;
     let texts = seat_texts(dir, slot, seat, &selection.text)?;
-    Ok((texts, selection.command))
+    Ok((texts, selection.words))
 }
 
 fn build_with_snapshot(
@@ -1081,7 +1081,7 @@ fn build_with_snapshot(
         (None, None)
     };
     let (current, identity) = launch_store(slot, &seat)?;
-    let (texts, selected_command) = start_texts(dir, slot, &seat, &identity)?;
+    let (texts, slim_words) = start_texts(dir, slot, &seat, &identity)?;
     let spend = texts.spend_digest();
     let charter = seat_charter(dir, slot, texts.instructions.as_deref());
     let ctx = texts.context;
@@ -1106,9 +1106,7 @@ fn build_with_snapshot(
     let ctx = told_context(dir, slot, &seat, probe, taken.as_deref(), ctx);
     // What this start hands the seat, read from the very text that goes out.
     let chat_style = handed.is_some() && ctx.contains(crate::tracked::CHAT_REPLY_STYLE);
-    if let Some(command) = selected_command {
-        seat.command = seat.command.with_text(command);
-    }
+    slim::apply(&mut seat, &slim_words);
     apply_tier(&mut seat);
     let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
     let choice = choice(&seat, slot, probe, composed.fresh.as_ref());

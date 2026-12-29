@@ -141,7 +141,7 @@ fn check_profile(command: &str) -> Result<(), String> {
 /// Launch flags and instruction lines must use the same read of the account.
 #[derive(Default)]
 pub(super) struct Start {
-    pub(super) command: Option<String>,
+    pub(super) words: String,
     pub(super) text: String,
     pub(super) missing: Vec<String>,
 }
@@ -161,8 +161,8 @@ pub(super) fn start(
     };
     let explicit =
         matches!(identity.recorded, crate::meta::RecordedConfigHome::Path(_)).then_some(account);
-    let profile = seat.command.as_str();
-    let command = crate::launch_cmd::lex_simple_command(profile).map_err(|why| why.to_string())?;
+    let command = crate::launch_cmd::lex_simple_command(seat.command.as_str())
+        .map_err(|why| why.to_string())?;
     let known = resolve(
         &command,
         claim,
@@ -173,19 +173,26 @@ pub(super) fn start(
     )?;
     let (text, missing) = known.describe(claim);
     let words = match seat.tool.adapter().launch.slim {
-        SlimSpec::Claude => claude(profile, claim, &identity.effective, base, &known)?,
-        SlimSpec::Codex => format!("{profile}{}", known.words),
+        SlimSpec::Claude => claude(claim, &identity.effective, base, &known)?,
+        SlimSpec::Codex => known.words,
         SlimSpec::None => return Err("--slim needs Claude or Codex".into()),
     };
     Ok(Start {
-        command: Some(words),
+        words,
         text,
         missing,
     })
 }
 
+/// Append to the current command so an effort replay since account selection survives.
+pub(super) fn apply(seat: &mut super::Seat, words: &str) {
+    if !words.is_empty() {
+        let command = format!("{}{words}", seat.command.as_str());
+        seat.command = seat.command.with_text(command);
+    }
+}
+
 fn claude(
-    profile: &str,
     seat: &SlimSeat,
     account: &Resolved,
     base: Option<&Path>,
@@ -195,7 +202,7 @@ fn claude(
     let config = known.mcp_config(seat, &mut fields)?;
     let quoted = crate::words::shell_quote(&Value::Obj(fields).render());
     Ok(format!(
-        "{profile} --no-chrome --strict-mcp-config --mcp-config {config} \
+        " --no-chrome --strict-mcp-config --mcp-config {config} \
          --tools Bash,Read,Edit,Write,Monitor,TaskStop,WebSearch,WebFetch,ToolSearch \
          --settings {quoted} --system-prompt-snapshot off"
     ))
