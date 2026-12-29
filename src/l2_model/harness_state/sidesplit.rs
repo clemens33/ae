@@ -18,18 +18,27 @@ fn fixed_cells(ch: char) -> bool {
         | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}')
 }
 
-/// A table in either thread can contain literal bars. Require exactly one
-/// possible divider at the measured rule width, even where tmux joins
-/// emoji or widens a glyph with a presentation selector.
-fn divider(row: &str, width: usize) -> Option<usize> {
+enum Divider {
+    Unique(usize),
+    Prefix(usize),
+}
+
+/// A table in either thread can contain literal bars. Where shaping leaves
+/// several possible cuts, only the text before all of them is certainly
+/// on the left. Keep that prefix only for indented transcript detail.
+fn divider(row: &str, width: usize) -> Option<Divider> {
     let (mut least, mut most) = (0, 0);
     let mut found = None;
     for (at, ch) in row.char_indices() {
         if least > width {
             break;
         }
-        if ch == '│' && most >= width && found.replace(at).is_some() {
-            return None;
+        if ch == '│' && most >= width {
+            if let Some(first) = found {
+                return (row.starts_with("  ") && row.find('│') == Some(first))
+                    .then_some(Divider::Prefix(first));
+            }
+            found = Some(at);
         }
         let cells = terminal_cell_width(ch);
         most += cells + usize::from(ch == '\u{fe0f}');
@@ -37,7 +46,7 @@ fn divider(row: &str, width: usize) -> Option<usize> {
             least += cells;
         }
     }
-    found
+    found.map(Divider::Unique)
 }
 
 pub(super) fn tabs(row: &str) -> bool {
@@ -85,21 +94,36 @@ fn cut(plain: &str, segments: &mut Vec<Segment>, styled: bool) -> Option<usize> 
         .iter()
         .enumerate()
         .rev()
-        .map_while(|(line, row)| Some((line, &row[divider(row, width)?..])))
-        .filter_map(|(line, right)| tabs(right).then_some(line))
+        .map_while(|(line, row)| Some((line, divider(row, width)?)))
+        .filter_map(|(line, split)| match split {
+            Divider::Unique(at) if tabs(&rows[line][at..]) => Some(line),
+            _ => None,
+        })
         .last()?;
     let screen = &rows[top..];
     let mut left = Vec::new();
     let mut side = false;
-    for row in screen {
-        let at = divider(row, width)?;
-        side |= row[at..].starts_with("│›");
+    let mut last_prefix = None;
+    for (line, row) in screen.iter().enumerate() {
+        let at = match divider(row, width)? {
+            Divider::Unique(at) => {
+                side |= row[at..].starts_with("│›");
+                at
+            }
+            Divider::Prefix(at) => {
+                last_prefix = Some(line);
+                at
+            }
+        };
         left.push(&row[..at]);
     }
     let prompt = left.iter().rposition(|row| row.starts_with('›'))?;
-    let upper = left.get(prompt.checked_sub(1)?)?;
+    // Even an indented continuation can hold a draft. From the upper
+    // rule through the footer every single cut must be unique.
+    let upper = prompt.checked_sub(1)?;
     if !side
-        || rule_cells(upper) != Some(width)
+        || last_prefix.is_some_and(|line| line >= upper)
+        || rule_cells(left[upper]) != Some(width)
         || !left[prompt + 1..]
             .iter()
             .any(|row| rule_cells(row) == Some(width))
