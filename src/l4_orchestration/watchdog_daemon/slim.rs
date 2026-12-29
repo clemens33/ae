@@ -121,7 +121,7 @@ impl Cycle<'_> {
                 super::quota_delivery(&result)
             });
             if let Some(text) = missed {
-                self.record_referring(
+                self.journal().record_referring(
                     "slim-notice-missed",
                     &lead.name,
                     &start.id,

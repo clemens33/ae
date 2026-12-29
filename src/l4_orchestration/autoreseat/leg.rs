@@ -6400,7 +6400,7 @@ mod tests {
         let seat = ("aedev", "spawned.1", "scout");
         let why = "no usable candidate: x (no slim form)";
         let events = [refused_as_journaled(seat.1, seat.2, why)];
-        let sent = |at| {
+        let already_told = |at| {
             refusal_told(
                 &events,
                 seat,
@@ -6410,8 +6410,8 @@ mod tests {
                 true,
             )
         };
-        assert!(sent(TOLD_AT));
-        assert!(!sent(TOLD_AT + 1));
+        assert!(already_told(TOLD_AT));
+        assert!(!already_told(TOLD_AT + 1));
     }
 
     /// Only the watchdog's own refusal counts as told (#305).
