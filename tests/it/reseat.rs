@@ -2645,6 +2645,27 @@ fn a_move_whose_slot_a_same_named_seat_took_claims_and_starts_nothing() {
 }
 
 #[test]
+fn a_move_whose_slot_a_same_named_seat_took_links_no_launch_to_that_seat() {
+    let rig = Rig::new("takenlink");
+    rig.kill_tools(&rig.seat("spawned.0", "w1", "grok"));
+    let proven = format!("{}launch_id.spawned.0={FROZEN_RESEAT_LAUNCH}\n", rig.meta());
+    assert!(std::fs::write(rig.dir.join("meta"), proven).is_ok());
+    let next = "launch_id.spawned.0=44444444-4444-4444-8444-444444444444";
+    let race = format!(
+        r#""$ae" "$at" retire w1 && "$ae" _roster "$dir" add-seat w1 --binary opencode \
+        --using fake-opencode-b && echo {next} >>"$dir/meta""#
+    );
+    let (rig, heir, result) = raced_reseat_of(rig, &race);
+    assert!(heir.contains("seat.spawned.0=w1\n"), "{heir}");
+    assert!(heir.contains(next), "{heir}");
+    let journal = rig.events();
+    assert!(journal.contains(r#""action":"retire""#), "{journal}");
+    // The task view follows this link, so it names the launch the move proved, or none.
+    let bad = |row: &str| row.contains("seat_prior_launch") && !row.contains(FROZEN_RESEAT_LAUNCH);
+    assert!(!journal.lines().any(bad), "{result:?}\n{journal}");
+}
+
+#[test]
 fn a_move_still_lands_when_another_seat_joins_in_the_same_window() {
     let race = r#""$ae" _roster "$dir" add-seat helper --using fake-grok --binary grok"#;
     let (rig, joined, (code, out, err)) = raced_reseat("joined", race);

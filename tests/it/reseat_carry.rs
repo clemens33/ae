@@ -4979,6 +4979,33 @@ fn a_link_to_the_very_same_project_after_the_stop_invalidates_the_choice() {
 }
 
 #[test]
+fn a_choice_whose_slot_a_same_named_seat_took_is_not_offered_again() {
+    let rig = Rig::new("choicetaken");
+    replacing_on_exit(&rig);
+    siblings(&rig);
+    // The tool leaves the record of a same-named seat with another launch when it stops.
+    let row = |launch: &str| format!("\nlaunch_id.spawned.0={launch}\n");
+    let proven = rig.meta();
+    let heir = proven.replace(&row(&rig.meta_row("launch_id.spawned.0")), &row(STRANGER));
+    assert_ne!(heir, proven);
+    let (swap, meta) = (rig.scratch.join("swap-in"), rig.dir.join("meta"));
+    write(&swap, heir.as_bytes());
+    let target = meta.as_os_str().as_encoded_bytes();
+    write(&rig.scratch.join("swap-path"), target);
+    // The move before this one stamped its start, so a new stamp is a start for that seat.
+    let stamp = rig.dir.join(ae::store::LAUNCH_ATTEMPT);
+    assert!(std::fs::remove_file(&stamp).is_ok());
+    let result = local_pick(&rig, &format!("{WANTED}@{COPY_SOURCE}"));
+    assert!(!swap.exists(), "the tool must swap on exit: {result:?}");
+    assert!(!stamp.exists(), "a start for another seat: {result:?}");
+    assert_eq!(result.0, Some(1), "{result:?}");
+    assert_eq!(rig.meta(), heir, "{result:?}");
+    // The flag is the command itself, whatever words stand around it.
+    let said = result.1 + &result.2;
+    assert!(!said.contains("--conversation"), "{said}");
+}
+
+#[test]
 fn no_spelling_of_the_second_choice_can_replace_the_first() {
     let rig = Rig::new("twopicks");
     let (pane, receipt) = at_question(&rig);
