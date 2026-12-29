@@ -323,45 +323,50 @@ fn lifetime(dir: &Path) -> PathBuf {
     ae::store::lock_path(&dir.join(format!("console.draft.{INSTANCE}")))
 }
 
-/// PINS (ruling: `open` waits up to 1 s for its own lifetime lock): an app that
-/// closes its record and opens it again can meet its own lock, because a child
-/// it is just starting holds the descriptor between fork and exec. A second
-/// descriptor stands for that child here and lets go a fifth of a second after
-/// the call. A refusal before the second is over is the defect. One after it
-/// means that this machine let go too late, so that round is made again.
+/// The most that `open` waits for its own lifetime lock. It waits under the
+/// guard that every other writer needs, so it must not wait long. The longest
+/// hold measured for a child was 0.67 ms.
+const LIFETIME_WAIT: Duration = Duration::from_millis(250);
+
+/// PINS (ruling: `open` waits at most 250 ms for its own lifetime lock): an app
+/// that closes its record and opens it again can meet its own lock, because a
+/// child it is just starting holds the descriptor between fork and exec. A
+/// second descriptor stands for that child here and lets go a tenth of a second
+/// after the call. A refusal before the wait is over is the defect. A round in
+/// which this machine called or let go too late proves nothing and is made again.
 #[test]
 fn guard_an_instance_open_waits_for_a_lifetime_lock_that_comes_free() {
     let scratch = OwnedScratch::root("lcg", "a8");
     let dir = scratch.path();
     drop(ae::store::DraftRecord::open(dir, INSTANCE).expect("the first record"));
     let path = lifetime(dir);
+    let hold = Duration::from_millis(100);
     for _ in 0..20 {
-        let held = ae::store::lock(&path, Duration::ZERO).expect("the child's descriptor");
-        let child = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(200));
-            drop(held);
-        });
+        let child = hold_for(&path, hold);
         let (opened, took) = timed(|| ae::store::DraftRecord::open(dir, INSTANCE));
         child.join().expect("the child lets go");
-        let Err(why) = opened else { return };
-        assert!(
-            took >= Duration::from_secs(1),
-            "refused after {took:?}, before its second was over: {why}"
-        );
+        match opened {
+            Ok(_) if took >= hold / 2 => return,
+            Ok(_) => {}
+            Err(why) => assert!(
+                took >= LIFETIME_WAIT,
+                "refused after {took:?}, before its wait was over: {why}"
+            ),
+        }
     }
-    panic!("no open took the lock that came free");
+    panic!("no open waited for the lock that came free");
 }
 
 /// PINS (the same ruling): a lifetime lock that stays held refuses with the
-/// words it always had, after a second and not after a writer's five. One round
-/// below four is the proof for the latter, so a slow machine alone never fails.
+/// words it always had, after 250 ms and not after twice that. One round below
+/// is the proof for the latter, so a slow machine alone never fails.
 #[test]
-fn guard_an_instance_open_refuses_a_held_lifetime_lock_after_a_second() {
+fn guard_an_instance_open_refuses_a_held_lifetime_lock_after_its_wait() {
     let scratch = OwnedScratch::root("lcg", "a9");
     let dir = scratch.path();
     let path = lifetime(dir);
     let held = ae::store::lock(&path, Duration::ZERO).expect("another process's hold");
-    let brief = (0..5).any(|_| {
+    let brief = (0..20).any(|_| {
         let (refused, took) = timed(|| ae::store::DraftRecord::open(dir, INSTANCE));
         let why = refused.expect_err("a held lifetime lock refuses");
         assert_eq!(
@@ -371,19 +376,19 @@ fn guard_an_instance_open_refuses_a_held_lifetime_lock_after_a_second() {
                 path.display()
             )
         );
-        assert!(took >= Duration::from_secs(1), "it waited: {took:?}");
-        took < Duration::from_secs(4)
+        assert!(took >= LIFETIME_WAIT, "it waited: {took:?}");
+        took < 2 * LIFETIME_WAIT
     });
-    assert!(brief, "the wait is a second, never a writer's five");
+    assert!(brief, "each open took twice its wait or longer");
     drop(held);
     ae::store::DraftRecord::open(dir, INSTANCE).expect("a free lifetime lock opens");
 }
 
 /// PINS (the same ruling, "only that call"): the walk over the orphans passes a
-/// live record at once, as it always did. Four live records would hold a
-/// waiting walk for four seconds, under the guard that every writer needs. One
-/// round below that is the proof, so a slow machine alone never fails. The walk
-/// did look: it claims the one record that nobody holds any more.
+/// live record at once, as it always did. A walk that waits for even one of the
+/// four needs 250 ms in every round, under the guard that every writer needs.
+/// One round below that is the proof, so a slow machine alone never fails. The
+/// walk did look: it claims the one record that nobody holds any more.
 #[test]
 fn guard_the_orphan_walk_passes_live_records_without_a_wait() {
     let scratch = OwnedScratch::root("lcg", "a10");
@@ -397,12 +402,12 @@ fn guard_the_orphan_walk_passes_live_records_without_a_wait() {
         })
         .collect();
     let mine = ae::store::DraftRecord::open(dir, INSTANCE).expect("my instance");
-    let brief = (0..5).any(|_| {
+    let brief = (0..20).any(|_| {
         let (claimed, took) = timed(|| mine.claim_next().expect("the walk"));
         assert!(claimed.is_none(), "a live record is never claimed");
-        took < Duration::from_secs(4)
+        took < LIFETIME_WAIT
     });
-    assert!(brief, "the walk waited for live records");
+    assert!(brief, "the walk waited for a live record");
     drop(live.pop());
     let claimed = mine.claim_next().expect("the walk");
     assert!(claimed.is_some(), "a record nobody holds is an orphan");

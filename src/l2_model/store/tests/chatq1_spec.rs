@@ -150,10 +150,13 @@ fn repeated_verified_send_and_discard_leave_no_per_item_lock_files() {
         let id = format!("00000000-0064-7000-8000-{number:012x}");
         let item = DraftRecord::open(&dir, &id).unwrap();
         item.publish(b"@lead a saved line").unwrap();
-        assert!(
-            DraftRecord::open(&dir, &id).is_err(),
-            "one holder owns the live lock"
-        );
+        // Once, not in each cycle: an open waits for a held lock before it refuses.
+        if number == 0 {
+            assert!(
+                DraftRecord::open(&dir, &id).is_err(),
+                "one holder owns the live lock"
+            );
+        }
         if number % 2 == 0 {
             item.retire().unwrap();
         } else {
