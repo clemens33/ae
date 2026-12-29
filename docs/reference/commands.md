@@ -2790,8 +2790,9 @@ The feed has these limits.
   answer of the old account can count for the new one.
 - A record with a live window and another mark, as after the upgrade or a change of account, stays
   hidden until an answer takes it over. That answer needs a session ae already holds and a clock
-  above the value held for it, so a clock that went backwards must first pass it. A first answer,
-  or one without an ID or a clock, cannot. After every held window resets, an answer starts afresh.
+  above the value held for it, so a clock that went backwards must first pass it. The first payload
+  of a session whose ID ae does not currently hold, or one without an ID or a clock, cannot. After
+  every held window resets, an answer starts afresh.
 - A `.claude.json` that links to the file of another home shares its record, but its answers carry
   no mark. A reader that names the account hides them, and an unmarked answer that takes the record
   over drops the marked windows.
