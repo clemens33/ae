@@ -367,8 +367,23 @@ if ($owned && (grep { $_ eq 'display-message' } @ARGV) && $ARGV[-1] eq '#{pane_c
     if ($mode eq 'cwd-unknown') { print "\n"; exit 0; }
     if ($mode eq 'cwd-moves' && get("$root/actions") =~ /Down/) { print "$root/other\n"; exit 0; }
 }
-if ($owned && $mode eq 'count-captures' && grep { $_ eq 'capture-pane' } @ARGV) {
+if ($owned && ($mode eq 'count-captures' || $mode eq 'stall') && grep { $_ eq 'capture-pane' } @ARGV) {
     open(my $log, '>>', "$root/captures") or die; print $log "capture\n"; close $log;
+}
+# A machine that stands still: the launch's first read of the pane alone takes
+# longer than the 15 s it once watched for. The question is drawn just before
+# the seventh read, handed to the fake whole, by a rename.
+if ($owned && $mode eq 'stall' && grep { $_ eq 'capture-pane' } @ARGV) {
+    my $count = () = get("$root/captures") =~ /^capture$/mg;
+    my $wait = sub { for (1..600) { last if -e $_[0]; select undef,undef,undef,0.1; } };
+    if ($count == 1) {
+        select undef,undef,undef,0.1 for 1..160;
+        $wait->("$root/question");
+    }
+    if ($count == 7) {
+        rename "$root/question", "$root/repaint" or die 'question fixture';
+        $wait->("$root/repainted");
+    }
 }
 if ($owned && (grep { $_ eq 'display-message' } @ARGV) && $ARGV[-1] =~ /^\[ae watchdog\] /) {
     open(my $log, '>>', "$root/notifications") or die; print $log "$ARGV[-1]\n"; close $log;
@@ -1080,14 +1095,30 @@ fn codex_folder_trust_is_one_enter_for_its_own_folder_once_per_start() {
 /// journaled before `ae` returns. The fake draws nothing until the test paints
 /// the modal at the pane's real width, so the watch sees a blank pane first.
 #[test]
+fn a_fresh_launch_answers_its_turnless_claude_seat_with_no_watchdog() {
+    launch_answers_its_turnless_seat("launch-watch", false);
+}
+
+/// PINS (#346, "a fixed number of screen reads per launch"): the same launch on
+/// a machine that stands still for longer than the 15 s it once watched for.
+/// The lag is the wrapper's: the first read of the pane takes 16 s, and the
+/// question is drawn two whole reads later. The launch still answers it, and
+/// because it reads on past 15 s it says so, once, with the seat it waits for.
+#[test]
+fn a_launch_on_a_machine_that_stands_still_says_it_reads_on_and_answers() {
+    launch_answers_its_turnless_seat("launch-stall", true);
+}
+
+/// A fresh launch of one turnless claude seat that draws the folder question
+/// while the launch watches it, on a machine that is `stalled` or not.
 #[allow(
     clippy::too_many_lines,
     reason = "one launch fixture keeps its private server, native fake and journal proof together"
 )]
-fn a_fresh_launch_answers_its_turnless_claude_seat_with_no_watchdog() {
+fn launch_answers_its_turnless_seat(tag: &str, stalled: bool) {
     const MODAL: &str =
         include_str!("../fixtures/claude-trust/claude-trust-modal-2.1.322-80x24.txt");
-    let mut scratch = super::cli::OwnedScratch::root("at", "launch-watch");
+    let mut scratch = super::cli::OwnedScratch::root("at", tag);
     let root = fs::canonicalize(scratch.path()).unwrap_or_else(|why| panic!("scratch: {why}"));
     let sock = root.join("sock");
     scratch.add_tmux_server(sock.clone());
@@ -1136,7 +1167,8 @@ fn a_fresh_launch_answers_its_turnless_claude_seat_with_no_watchdog() {
     let real_tmux = text(&which).trim().to_owned();
     assert!(Path::new(&real_tmux).is_absolute(), "setup: real tmux path");
     install_tmux_wrapper(&root, &home.join("sessions/lw"), &real_tmux);
-    write(root.join("wrapper"), "count-captures");
+    let mode = if stalled { "stall" } else { "count-captures" };
+    write(root.join("wrapper"), mode);
     let launch = Invocation::new(env!("CARGO_BIN_EXE_ae"))
         .env_cleared()
         .env(
@@ -1208,9 +1240,16 @@ fn a_fresh_launch_answers_its_turnless_claude_seat_with_no_watchdog() {
     let modal = MODAL
         .replace("/tmp/claude-trust-probe", &project.display().to_string())
         .replacen(&"─".repeat(80), &"─".repeat(width), 1);
-    let _ = fs::remove_file(root.join("repainted"));
-    write(root.join("repaint"), &modal);
-    wait_for("modal painted", || root.join("repainted").is_file());
+    if stalled {
+        // The wrapper draws it, at its read. A rename hands it over whole.
+        write(root.join("question.new"), &modal);
+        let handed = fs::rename(root.join("question.new"), root.join("question"));
+        assert!(handed.is_ok(), "setup: the question");
+    } else {
+        let _ = fs::remove_file(root.join("repainted"));
+        write(root.join("repaint"), &modal);
+        wait_for("modal painted", || root.join("repainted").is_file());
+    }
     // The requirement: the watch ends at the answered modal, not at its
     // budget. The product spends that budget in reads of the pane, so the
     // evidence is the count the wrapper saw, which a slower host does not
@@ -1254,6 +1293,14 @@ fn a_fresh_launch_answers_its_turnless_claude_seat_with_no_watchdog() {
         "Down\nEnter\n",
         "only Down then Enter"
     );
+    if stalled {
+        let said = text(root.join("launch.err"));
+        let waits: Vec<&str> = (said.lines())
+            .filter(|line| line.contains("still reading"))
+            .collect();
+        assert_eq!(waits.len(), 1, "one line for the whole launch: {said}");
+        assert!(waits[0].contains("lead"), "it names the seat: {said}");
+    }
 }
 
 #[test]

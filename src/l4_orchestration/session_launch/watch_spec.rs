@@ -1,4 +1,4 @@
-use super::{WatchRead, Watched, before, classify, trust_deadline, watched, watches};
+use super::{TrustBudget, WatchRead, Watched, classify, watched, watches};
 use crate::autotrust::InWait;
 use crate::tool::ToolKind;
 use std::time::{Duration, Instant};
@@ -62,20 +62,89 @@ fn a_launch_watches_only_fresh_turnless_trust_capable_seats_with_auto_trust_on()
     }
 }
 
-/// PINS (contract.md:337, "ONE launch-wide 15 s deadline that starts no
-/// read past it"): the deadline 15 s ends the watch. Fixed instants, no
-/// sleep: a read starts only strictly before the deadline.
+/// The reads in vain one launch grants all its seats together. At normal speed
+/// a read waits one second, so this is the 15 s that a launch watched before.
+const READS: usize = 15;
+
+/// PINS (#346, the patience of a launch is a number of reads): a slow machine
+/// makes each read longer and takes none of them away. At six seconds a read
+/// the old 15 s were gone after the third.
 #[test]
-fn the_watch_deadline_is_the_budget_after_its_start_and_ends_reads_at_it() {
-    let now = Instant::now();
-    let deadline = trust_deadline(now);
-    assert_eq!(deadline.duration_since(now), Duration::from_secs(15));
-    assert!(before(now, deadline));
-    assert!(
-        !before(deadline, deadline),
-        "AT the deadline no read starts"
+fn a_launch_spends_reads_in_vain_and_not_the_seconds_they_took() {
+    let mut now = Instant::now();
+    let budget = TrustBudget::start(now);
+    for spent in 0..READS {
+        assert!(budget.open(now), "after {spent} reads in vain one is left");
+        budget.waited();
+        now += Duration::from_secs(6);
+    }
+    assert!(!budget.open(now), "the last read in vain was the 15th");
+}
+
+/// PINS (#346, the wall clock is only a guard against a hang): it ends a watch
+/// 120 s after the launch began it, also with reads left, and not earlier.
+/// Fixed instants, no sleep.
+#[test]
+fn the_wall_clock_ends_a_launchs_watch_only_at_the_hang_guard() {
+    let start = Instant::now();
+    let budget = TrustBudget::start(start);
+    for passed in [
+        Duration::ZERO,
+        Duration::from_secs(15),
+        Duration::from_mins(1),
+        Duration::from_millis(119_999),
+    ] {
+        assert!(budget.open(start + passed), "{passed:?} in");
+    }
+    let guard = Duration::from_mins(2);
+    assert!(!budget.open(start + guard), "AT the guard no read starts");
+    assert!(!budget.open(start + guard + Duration::from_secs(1)));
+}
+
+/// One seat's watch under the launch's `budget`, charged as the launch charges
+/// it: only a read that waited for a composer in vain. How the watch ended and
+/// how many reads it started.
+fn seat(budget: &TrustBudget, now: Instant, reads: &[WatchRead]) -> (Watched, usize) {
+    let mut queue = reads.iter().cloned();
+    let started = std::cell::Cell::new(0);
+    let end = watched(
+        || {
+            started.set(started.get() + 1);
+            let read = queue.next().unwrap_or(WatchRead::Nothing);
+            if read != WatchRead::Ready {
+                budget.waited();
+            }
+            read
+        },
+        || budget.open(now),
     );
-    assert!(!before(deadline + Duration::from_millis(1), deadline));
+    (end, started.get())
+}
+
+/// PINS (#346, ONE budget for the whole launch): the seats share it, in turn. A
+/// seat whose composer already stands and the mere question take nothing from
+/// the slow seat behind them, which gets what the seats before it left.
+#[test]
+fn the_seats_of_a_launch_share_one_budget_and_a_drawn_composer_costs_nothing() {
+    use WatchRead::{Nothing, Ready};
+    let now = Instant::now();
+    let budget = TrustBudget::start(now);
+    for _ in 0..READS + 5 {
+        assert!(budget.open(now), "asking costs nothing");
+        assert_eq!(
+            seat(&budget, now, &[Ready]),
+            (Watched::Ready, 1),
+            "a drawn composer costs nothing"
+        );
+    }
+    let slow = [Nothing, Nothing, Nothing, Nothing, Ready];
+    assert_eq!(seat(&budget, now, &slow), (Watched::Ready, 5));
+    assert_eq!(
+        seat(&budget, now, &[]),
+        (Watched::Deadline, READS - 4),
+        "four reads are spent, the next seat gets the others"
+    );
+    assert_eq!(seat(&budget, now, &[]), (Watched::Deadline, 0));
 }
 
 /// PINS (contract.md:337, "a MEASURED folder-trust block ... matched whole"
