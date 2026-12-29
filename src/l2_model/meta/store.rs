@@ -2094,11 +2094,12 @@ fn publish_bytes(dir: &Path, path: &Path, bytes: &[u8]) -> Result<(), RewriteErr
     static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     // A watch pins both the session record and its neighbours. Other
     // beside-writers may already own publication and must never re-enter it.
-    let (real, publication) = if crate::store::binding::watching() {
-        crate::store::binding::local(dir).map_err(RewriteError::NotWritten)?
-    } else if path == dir.join(FILE) {
-        let (real, held) = crate::store::binding::settled(dir).map_err(RewriteError::NotWritten)?;
+    let (real, publication) = if path == dir.join(FILE) {
+        let (real, held) =
+            crate::store::binding::replacement(dir, bytes).map_err(RewriteError::NotWritten)?;
         (real, Some(held))
+    } else if crate::store::binding::watching() {
+        crate::store::binding::local(dir).map_err(RewriteError::NotWritten)?
     } else {
         (dir.to_owned(), None)
     };

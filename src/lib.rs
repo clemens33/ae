@@ -5249,6 +5249,17 @@ fn run_goal(
     }
 }
 
+// These are the service parsers' word-only usage decisions. Leave
+// identity, private actions and dispatch to the admitted route.
+fn usage_refusal(verb: &str, usage: &str, tail: &[String]) -> Option<String> {
+    let (_, words) = tracked::split_cross_session_flag(tail);
+    let [target, _, ..] = words else {
+        return Some(usage.to_owned());
+    };
+    tracked::console_target_refusal(verb, target)
+        .or_else(|| tracked::orchestrator_target_refusal(verb, target))
+}
+
 /// The `_ask`/`_review` arm, with the paste
 /// delegated to the session's own `send` helper — see [`tracked`].
 fn run_tracked(
@@ -5258,6 +5269,10 @@ fn run_tracked(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
+    if let Some(reason) = usage_refusal(kind.action(), kind.usage(), tail) {
+        write!(err, "{reason}")?;
+        return Ok(entry::EXIT_USAGE);
+    }
     let _scope = store::binding::begin(dir);
     let sender = if let Some(display) = sender_override() {
         if let Some(code) = refuse_seat_override(kind.action(), tail, err)? {
@@ -6318,7 +6333,10 @@ fn send_origin(
         .transpose()?;
     // The trigger and brief retry also own independent state changes.
     let route = !detached && action != Some(brief_retry::RETRY_ACTION);
-    Ok((producer, route.then(|| store::binding::command(dir))))
+    Ok((
+        producer,
+        route.then(|| store::binding::command(dir)).transpose()?,
+    ))
 }
 
 /// `send`: the sender is the observed viewer, unless the environment names a
@@ -6334,18 +6352,27 @@ fn run_send(
     // A report is answered first, before the override, the seat and the
     // private legs: it ignores every `_AE_EVENT_*` member the environment
     // names and admits only the lead pair of the session this helper serves.
-    if let Ok(parsed) = send::parse(tail)
-        && send::is_report(&parsed)
+    let parsed = send::parse(tail);
+    if let Ok(report) = &parsed
+        && send::is_report(report)
     {
-        let _scope = store::binding::begin(dir);
-        return run_report(dir, &parsed, &env, out, err);
+        return run_report(dir, report, &env, out, err);
     }
-    let Ok((_producer, _scope)) = send_origin(dir, &env, send_origin_member().as_deref()) else {
-        writeln!(
-            err,
-            "ae: send refused because the producer session could not be proved, so nothing was typed"
-        )?;
-        return Ok(state::EXIT_FAILED);
+    if let Some(reason) = usage_refusal(send::ACTION, send::USAGE, tail) {
+        write!(err, "{reason}")?;
+        return Ok(entry::EXIT_USAGE);
+    }
+    let (_producer, _scope) = match send_origin(dir, &env, send_origin_member().as_deref()) {
+        Ok(entry) => entry,
+        Err(why) => {
+            let refusal = if why.kind() == std::io::ErrorKind::WouldBlock {
+                "ae: send refused because session publication is busy, so nothing was typed"
+            } else {
+                "ae: send refused because the producer session could not be proved, so nothing was typed"
+            };
+            writeln!(err, "{refusal}")?;
+            return Ok(state::EXIT_FAILED);
+        }
     };
     let own_session = own_session(dir);
     let viewer = if env.sender_override.is_some() {
@@ -6394,7 +6421,7 @@ fn run_send(
     // boundary, so the services layer names no orchestration module. The
     // action selects the trigger, which re-derives every fact it acts on.
     if env.action.as_deref() == Some(reseat::request::ATTEMPT_ACTION)
-        && let Ok(parsed) = send::parse(tail)
+        && let Ok(parsed) = parsed
     {
         let now = time::Timestamp::now();
         return Ok(reseat::request::trigger(
@@ -6434,6 +6461,7 @@ fn run_report(
         write!(err, "{said}")?;
         return Ok(code);
     }
+    let _scope = store::binding::begin(dir);
     let (said, code) = match admit_role_caller(dir) {
         RoleAdmission::Admitted { viewer, unproven } => {
             let code = send::report(

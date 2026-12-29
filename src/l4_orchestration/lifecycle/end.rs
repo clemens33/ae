@@ -3059,19 +3059,12 @@ fn cleanup(
     }
     // A grammar-invalid name: removed here, so it is never made un-endable.
     // The end is reported only when the state is gone, or positively absent.
-    let publication = crate::store::binding::exclude(&dir)?;
-    let removed = std::fs::remove_dir_all(&dir);
-    drop(publication);
-    match removed {
-        Ok(()) => {}
-        Err(why) if why.kind() == io::ErrorKind::NotFound => {}
-        Err(why) => {
-            writeln!(
-                err,
-                "Error: the session state for '{name}' was not removed ({why}); the session is NOT ended."
-            )?;
-            return Ok(false);
-        }
+    if let Err(why) = crate::teardown::detach_session(&dir) {
+        writeln!(
+            err,
+            "Error: the session state for '{name}' was not removed ({why}); the session is NOT ended."
+        )?;
+        return Ok(false);
     }
     if preserve {
         writeln!(

@@ -3554,9 +3554,13 @@ fn rollback_dir(shape: &Session, dir: &Path, err: &mut impl Write) -> io::Result
         )?;
         return Ok(());
     }
-    let publication = crate::store::binding::exclude(dir)?;
-    let _ = std::fs::remove_dir_all(dir);
-    drop(publication);
+    if let Err(why) = crate::teardown::detach_session(dir) {
+        return writeln!(
+            err,
+            "ae: session state cleanup failed for '{}' ({why}).",
+            dir.display()
+        );
+    }
     writeln!(
         err,
         "ae: session state removed — this launch created it; nothing left to reattach to."

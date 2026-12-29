@@ -810,7 +810,7 @@ pub struct SessionStore {
 /// The event container's lock, held by one owner until dropped
 /// ([`SessionStore::hold_events`]).
 pub struct EventsHold {
-    _publication: Option<File>,
+    _publication: Option<binding::Publication>,
     _held: File,
     path: PathBuf,
 }
@@ -4222,6 +4222,99 @@ mod tests {
         live.publish(b"typed").unwrap();
         assert_eq!(store.draft_copies().unwrap(), [b"typed".to_vec()]);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two sessions `one` and `two` below one private parent directory.
+    fn sibling_sessions(tag: &str) -> (PathBuf, [PathBuf; 2]) {
+        let root = scratch(tag);
+        let dirs = ["one", "two"].map(|name| {
+            let dir = root.join(name);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join(META), format!("session={name}\n")).unwrap();
+            dir
+        });
+        (root, dirs)
+    }
+
+    /// The exclusive hold of an independent mover on the sessions directory.
+    fn mover_enters(parent: &Path) -> std::fs::File {
+        let mover = std::fs::File::options().read(true).open(parent).unwrap();
+        let since = std::time::Instant::now();
+        while mover.try_lock().is_err() {
+            assert!(since.elapsed() < 2 * LOCK_WAIT, "the mover never enters");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        mover
+    }
+
+    #[test]
+    fn writers_of_two_sessions_hold_their_proofs_together_and_keep_a_mover_out() {
+        use std::sync::mpsc::channel;
+        let (root, [one, two]) = sibling_sessions("writers-together");
+        let _scope = super::binding::begin(&one);
+        let first = open(&one).hold_events().unwrap();
+        let (tell, proved) = channel();
+        let (release, released) = channel::<()>();
+        let peer = std::thread::spawn(move || {
+            let _scope = super::binding::begin(&two);
+            let second = open(&two).hold_events();
+            tell.send(second.is_ok()).unwrap();
+            let _ = released.recv_timeout(4 * LOCK_WAIT);
+            second.is_ok_and(|held| held.append_event("{}\n").is_ok())
+        });
+        assert_eq!(proved.recv_timeout(3 * LOCK_WAIT), Ok(true));
+        let mover = std::fs::File::options().read(true).open(&root).unwrap();
+        let kept_out = || matches!(mover.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+        assert!(kept_out(), "both writers hold their proof");
+        drop(first);
+        assert!(kept_out(), "the second writer still holds its proof");
+        release.send(()).unwrap();
+        assert!(peer.join().unwrap(), "the second writer finishes");
+        drop(mover_enters(&root));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The wait for the mover is the publication's own: a caller that will not
+    /// wait for the journal still waits here.
+    #[test]
+    fn a_pinned_writer_waits_out_a_held_name_movement_and_then_succeeds() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        type Effect = fn(&Path) -> bool;
+        let effects: [Effect; 3] = [
+            |dir| open(dir).append_event("{}\n").is_ok(),
+            |dir| {
+                (open(dir).hold_events_for(Duration::ZERO))
+                    .is_ok_and(|held| held.append_event("{}\n").is_ok())
+            },
+            |dir| crate::meta::rewrite(dir, "goal", Some("kept")).is_ok(),
+        ];
+        let written = |dir: &Path| [META, EVENTS].map(|name| std::fs::read(dir.join(name)).ok());
+        for (case, effect) in effects.into_iter().enumerate() {
+            let (root, [dir, _]) = sibling_sessions("writer-waits");
+            let before = written(&dir);
+            let (tell, progress) = channel();
+            let (go, begun) = channel::<()>();
+            let session = dir.clone();
+            let writer = std::thread::spawn(move || {
+                let _scope = super::binding::begin(&session);
+                tell.send(true).unwrap();
+                begun.recv().unwrap();
+                tell.send(true).unwrap();
+                tell.send(effect(&session)).unwrap();
+            });
+            assert_eq!(progress.recv_timeout(2 * LOCK_WAIT), Ok(true), "pinned");
+            let mover = mover_enters(&root);
+            go.send(()).unwrap();
+            assert_eq!(progress.recv_timeout(2 * LOCK_WAIT), Ok(true), "begun");
+            let early = progress.recv_timeout(Duration::from_millis(300));
+            assert_eq!(early, Err(RecvTimeoutError::Timeout), "{case} waits");
+            assert_eq!(written(&dir), before, "{case} wrote nothing yet");
+            drop(mover);
+            assert_eq!(progress.recv_timeout(2 * LOCK_WAIT), Ok(true), "{case}");
+            assert_ne!(written(&dir), before, "{case} landed");
+            writer.join().unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 
     /// `claim_next`'s custody: what an own record, an orphan and the legacy

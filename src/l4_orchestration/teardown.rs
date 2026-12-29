@@ -489,6 +489,60 @@ const RECOVER_MANUAL: &str = "Inspect and remove it by hand to recover; the name
 /// retried — its repo precondition fails with the workdir gone.
 const RECOVER_ARCHIVE: &str = "The workdir is already gone, so ae end cannot be retried; inspect the durable archive, then remove the tombstone by hand.";
 
+// These two callers have already proved a direct child under lifecycle.
+// Delete outside publication. Restore a failed cleanup only to a vacant
+// spelling and only while the detached node is still the one we moved.
+pub(crate) fn detach_session(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let root = dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let source = root.join(dir.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+    let (tombstone, original) = {
+        let _publication = crate::store::binding::exclude(&source)?;
+        let node = match symlink_meta(&source) {
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(()),
+            result => result?,
+        };
+        if !node.is_dir() && !node.is_symlink() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        let name = source.file_name().and_then(|part| part.to_str());
+        let target = match name.filter(|name| is_valid_session_name(name)) {
+            Some(name) => root.join(format!(".ending.{name}")),
+            None => root.join(format!(".ending.{}.{}", node.dev(), node.ino())),
+        };
+        match symlink_meta(&target) {
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+            Err(why) => return Err(why),
+        }
+        fs::rename(&source, &target)?;
+        (target, (node.dev(), node.ino()))
+    };
+    fs::remove_dir_all(&tombstone).map_err(|why| {
+        let restore = || -> io::Result<()> {
+            let _publication = crate::store::binding::exclude(&source)?;
+            let held = symlink_meta(&tombstone)?;
+            if (held.dev(), held.ino()) != original {
+                return Err(io::Error::other("the tombstone changed"));
+            }
+            match symlink_meta(&source) {
+                Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+                Err(gap) if gap.kind() == io::ErrorKind::NotFound => {
+                    fs::rename(&tombstone, &source)
+                }
+                Err(gap) => Err(gap),
+            }
+        };
+        let Err(cause) = restore() else { return why };
+        let path = tombstone.display();
+        io::Error::new(
+            why.kind(),
+            format!("{why}; restore failed ({cause}); inspect {path}"),
+        )
+    })
+}
+
 /// Rename a resource dir into its sibling tombstone (the commit boundary), then
 /// durably remove it.
 fn commit_teardown(
@@ -502,7 +556,11 @@ fn commit_teardown(
     let tombstone = root.join(format!(".ending.{name}"));
     // A standing tombstone is a previous teardown that did not complete:
     // refuse, never overwrite it.
-    if symlink_meta(&tombstone).is_ok() {
+    let publication = (resource == "session")
+        .then(|| crate::store::binding::exclude(dir))
+        .transpose()?;
+    if !matches!(symlink_meta(&tombstone), Err(why) if why.kind() == io::ErrorKind::NotFound) {
+        drop(publication);
         writeln!(
             err,
             "teardown: {} is standing — a previous teardown of the {resource} of '{name}' did not complete.",
@@ -512,9 +570,6 @@ fn commit_teardown(
         return Ok(EXIT_FAILED);
     }
     // COMMIT: the atomic rename clears the canonical name.
-    let publication = (resource == "session")
-        .then(|| crate::store::binding::exclude(dir))
-        .transpose()?;
     let renamed = fs::rename(dir, &tombstone);
     drop(publication);
     if let Err(why) = renamed {

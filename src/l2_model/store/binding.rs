@@ -12,42 +12,65 @@ fn changed() -> io::Error {
     io::Error::other("the original session is no longer provable")
 }
 
-// A sibling survives removal. Never unlink it: even a waiter has to rendezvous
-// with the next holder on the very same file.
-fn key(dir: &Path) -> io::Result<PathBuf> {
-    let mut name = std::ffi::OsString::from(".publish.");
-    name.push(dir.file_name().ok_or_else(changed)?);
-    Ok(super::lock_path(&dir.with_file_name(name)))
+fn busy() -> io::Error {
+    io::Error::new(io::ErrorKind::WouldBlock, "session publication is busy")
+}
+
+fn retry<T>(wait: Duration, mut attempt: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let start = Instant::now();
+    loop {
+        match attempt() {
+            Err(why) if why.kind() == io::ErrorKind::WouldBlock => {
+                let left = wait.saturating_sub(start.elapsed());
+                if left.is_zero() {
+                    return Err(busy());
+                }
+                std::thread::sleep(left.min(super::LOCK_POLL));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn directory(path: &Path, file: File, exclusive: bool) -> io::Result<File> {
+    if exclusive {
+        file.try_lock()?;
+    } else {
+        file.try_lock_shared()?;
+    }
+    let held = file.metadata()?;
+    let named = super::node_meta(path)?;
+    if !named.is_dir() || (held.dev(), held.ino()) != (named.dev(), named.ino()) {
+        return Err(changed());
+    }
+    Ok(file)
+}
+
+// A bare name gives "." and /tmp/name gives /tmp/., so a linked parent
+// stays intermediate even with no-follow. Never create a key for a gap.
+fn parent(dir: &Path, exclusive: bool) -> io::Result<File> {
+    dir.file_name().ok_or_else(changed)?;
+    let path = dir.parent().ok_or_else(changed)?.join(".");
+    let file = super::open_held(&path, super::HOLD_FLAGS.unwrap_or_default())?;
+    directory(&path, file, exclusive)
 }
 
 pub(crate) fn exclude(dir: &Path) -> io::Result<File> {
-    super::lock(&key(dir)?, super::LOCK_WAIT)
+    retry(super::LOCK_WAIT, || parent(dir, true))
 }
 
-pub(crate) fn movement(from: &Path, to: &Path) -> io::Result<(File, File)> {
-    let [mut left, mut right] = [key(from)?, key(to)?];
-    if left > right {
-        std::mem::swap(&mut left, &mut right);
+pub(crate) fn movement(from: &Path, to: &Path) -> io::Result<File> {
+    if from.parent() != to.parent() || to.file_name().is_none() || from == to {
+        return Err(changed());
     }
-    let started = Instant::now();
-    loop {
-        let first = super::lock(&left, super::LOCK_WAIT.saturating_sub(started.elapsed()))?;
-        // Case-folding filesystems can give both spellings the same key.
-        if super::names_file(&right, &first).unwrap_or(false) {
-            return Err(changed());
-        }
-        match super::lock(&right, Duration::ZERO) {
-            Ok(second) => return Ok((first, second)),
-            Err(why)
-                if why.kind() == io::ErrorKind::WouldBlock
-                    && started.elapsed() < super::LOCK_WAIT =>
-            {
-                drop(first);
-                std::thread::sleep(super::LOCK_POLL);
-            }
-            Err(why) => return Err(why),
-        }
+    let held = exclude(from)?;
+    // A case-folded destination can already name the source.
+    if let (Ok(left), Ok(right)) = (super::node_meta(from), super::node_meta(to))
+        && (left.dev(), left.ino()) == (right.dev(), right.ino())
+    {
+        return Err(changed());
     }
+    Ok(held)
 }
 
 // A live helper alias names exactly one sibling. The whole target must be
@@ -71,25 +94,83 @@ fn concrete(dir: &Path) -> io::Result<PathBuf> {
     Ok(root.join(path.file_name().ok_or_else(changed)?))
 }
 
-pub(crate) fn settled(dir: &Path) -> io::Result<(PathBuf, File)> {
-    let (path, held) = published_path(dir)?;
-    if !super::node_meta(&path)?.is_dir() {
-        return Err(changed());
+// Each attempt opens independent descriptions, never the long-lived
+// witness. A busy child releases the shared parent before any retry.
+pub(crate) struct Publication {
+    _child: Option<File>,
+    _parent: File,
+}
+
+fn reserved(path: &Path, prefix: &[u8]) -> bool {
+    path.file_name().is_none_or(|name| {
+        let bytes = name.as_encoded_bytes();
+        bytes
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
+}
+
+fn settled(dir: &Path, replacement: Option<&[u8]>) -> io::Result<(PathBuf, Publication)> {
+    retry(super::LOCK_WAIT, || {
+        let root = parent(dir, false)?;
+        let path = concrete(dir)?;
+        if reserved(&path, b".ending.") || !super::node_meta(&path)?.is_dir() {
+            return Err(changed());
+        }
+        let child = match super::open_held(&path, super::HOLD_FLAGS.unwrap_or_default()) {
+            Ok(file) => Some(directory(&path, file, replacement.is_some())?),
+            Err(why) if why.raw_os_error() == Some(13) => {
+                preserve_identity(&path, replacement.ok_or(why)?)?;
+                None
+            }
+            Err(why) => return Err(why),
+        };
+        if concrete(dir)? != path {
+            return Err(changed());
+        }
+        let held = Publication {
+            _child: child,
+            _parent: root,
+        };
+        Ok((path, held))
+    })
+}
+
+// A record swap can change the ID without moving the directory. A watch
+// must prove its admission under an exclusive child from the outset.
+pub(crate) fn replacement(dir: &Path, bytes: &[u8]) -> io::Result<(PathBuf, Publication)> {
+    let (path, held) = settled(dir, Some(bytes))?;
+    if watching() {
+        bound(dir)?.ok_or_else(changed)?.prove(&path)?;
     }
     Ok((path, held))
 }
 
-fn published_path(dir: &Path) -> io::Result<(PathBuf, File)> {
-    let path = concrete(dir)?;
-    let held = exclude(&path)?;
-    if path
-        .file_name()
-        .is_none_or(|name| name.as_encoded_bytes().starts_with(b".ending."))
-        || concrete(dir)? != path
+// A write/search-only directory denies the child open (EACCES on both
+// hosts). Only an unbound meta writer holding meta.lock can proceed.
+// The shared parent fixes the directory and meta.lock serializes the two
+// records. Both must prove the same UUID or both prove legacy absence.
+fn preserve_identity(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if watching()
+        || ROUTE.with_borrow(|route| !route.is_empty())
+        || PRODUCER.with_borrow(Option::is_some)
     {
         return Err(changed());
     }
-    Ok((path, held))
+    let (id, _) = read_record(path)?.ok_or_else(changed)?;
+    (id == record_id(bytes)?).then_some(()).ok_or_else(changed)
+}
+
+fn record_id(bytes: &[u8]) -> io::Result<String> {
+    let id = crate::meta::session_id_of(bytes);
+    if id.is_empty()
+        && bytes
+            .split(|byte| *byte == b'\n')
+            .any(|line| line.starts_with(b"session_id="))
+    {
+        return Err(changed());
+    }
+    Ok(id)
 }
 
 fn recorded(path: &Path) -> io::Result<String> {
@@ -99,17 +180,7 @@ fn recorded(path: &Path) -> io::Result<String> {
 fn read_record(path: &Path) -> io::Result<Option<(String, Vec<u8>)>> {
     match super::read_source(&path.join(super::META)) {
         super::SourceRead::Absent => Ok(None),
-        super::SourceRead::Ready(bytes) => {
-            let id = crate::meta::session_id_of(&bytes);
-            if id.is_empty()
-                && bytes
-                    .split(|byte| *byte == b'\n')
-                    .any(|line| line.starts_with(b"session_id="))
-            {
-                return Err(changed());
-            }
-            Ok(Some((id, bytes)))
-        }
+        super::SourceRead::Ready(bytes) => Ok(Some((record_id(&bytes)?, bytes))),
         super::SourceRead::Invalid(why) | super::SourceRead::Unreadable(why) => {
             Err(io::Error::other(why))
         }
@@ -124,11 +195,8 @@ struct Origin {
 
 impl Origin {
     fn capture(dir: &Path) -> io::Result<Self> {
-        let (path, _held) = settled(dir)?;
-        if path
-            .file_name()
-            .is_none_or(|name| name.as_encoded_bytes().starts_with(b".claim."))
-        {
+        let (path, _held) = settled(dir, None)?;
+        if reserved(&path, b".claim.") {
             return Err(changed());
         }
         let directory =
@@ -160,8 +228,8 @@ impl Origin {
         Ok(format!("1:{}:{}:{}", node.dev(), node.ino(), self.id))
     }
 
-    fn current(&self, dir: &Path) -> io::Result<(PathBuf, File)> {
-        let (path, held) = settled(dir)?;
+    fn current(&self, dir: &Path) -> io::Result<(PathBuf, Publication)> {
+        let (path, held) = settled(dir, None)?;
         self.prove(&path)?;
         Ok((path, held))
     }
@@ -171,7 +239,20 @@ impl Origin {
 // layers (shell, seat audit, service, delivery callbacks). Keep the first
 // observation of each participant, including a failure, until the outer
 // command returns. No lock is kept by this scope.
-type Participant = (PathBuf, Option<Rc<Origin>>);
+type Pin = Result<Rc<Origin>, io::ErrorKind>;
+type Participant = (PathBuf, Pin);
+
+fn capture_pin(dir: &Path) -> Pin {
+    Origin::capture(dir).map(Rc::new).map_err(|why| why.kind())
+}
+
+fn admitted(pin: &Pin) -> io::Result<Rc<Origin>> {
+    pin.clone().map_err(|kind| match kind {
+        io::ErrorKind::WouldBlock => busy(),
+        _ => changed(),
+    })
+}
+
 thread_local! {
     static ROUTE: RefCell<Vec<Participant>> = const { RefCell::new(Vec::new()) };
 }
@@ -218,7 +299,7 @@ fn remember(dir: &Path) {
         if !route.iter().any(|(path, _)| path == dir) {
             route.push((
                 dir.to_owned(),
-                watched(dir).map_or_else(|| Origin::capture(dir).ok().map(Rc::new), |(_, pin)| pin),
+                watched(dir).map_or_else(|| capture_pin(dir), |(_, pin)| pin),
             ));
         }
     });
@@ -227,13 +308,13 @@ fn remember(dir: &Path) {
 pub(crate) fn check() -> io::Result<()> {
     WATCH.with_borrow(|slot| {
         if let Some((dir, pin)) = slot {
-            drop(pin.as_ref().ok_or_else(changed)?.current(dir)?);
+            drop(admitted(pin)?.current(dir)?);
         }
         Ok::<_, io::Error>(())
     })?;
     ROUTE.with_borrow(|route| {
         for (dir, witness) in route {
-            drop(witness.as_ref().ok_or_else(changed)?.current(dir)?);
+            drop(admitted(witness)?.current(dir)?);
         }
         Ok(())
     })
@@ -332,7 +413,7 @@ pub(crate) fn outgoing() -> String {
     let stamp = |pin: &Rc<Origin>| Some(format!("{pid}/{}/{}", start(pid)?, pin.stamp().ok()?));
     WATCH
         .with_borrow(|slot| match slot {
-            Some((_, pin)) => pin.as_ref().and_then(stamp),
+            Some((_, pin)) => pin.as_ref().ok().and_then(stamp),
             None => {
                 PRODUCER.with_borrow(|producer| producer.as_ref().and_then(|(pin, _)| stamp(pin)))
             }
@@ -371,16 +452,22 @@ pub(crate) fn received() -> bool {
     PRODUCER.with_borrow(|slot| slot.as_ref().is_some_and(|(_, stamp)| stamp.is_some()))
 }
 
-pub(crate) fn command(dir: &Path) -> Scope {
+pub(crate) fn command(dir: &Path) -> io::Result<Scope> {
     let Some(origin) = PRODUCER.with_borrow(|slot| slot.as_ref().map(|(pin, _)| Rc::clone(pin)))
     else {
-        return begin(dir);
+        let scope = begin(dir);
+        if let Err(why) = bound(dir)
+            && why.kind() == io::ErrorKind::WouldBlock
+        {
+            return Err(why);
+        }
+        return Ok(scope);
     };
-    ROUTE.with_borrow_mut(|route| {
+    Ok(ROUTE.with_borrow_mut(|route| {
         let mark = route.len();
-        route.push((dir.to_owned(), Some(origin)));
+        route.push((dir.to_owned(), Ok(origin)));
         Scope(mark, std::marker::PhantomData)
-    })
+    }))
 }
 
 // Keep the daemon admission outside the send route. A peer can leave
@@ -401,10 +488,10 @@ impl Drop for Watch {
 pub(crate) fn watch(dir: &Path) -> Watch {
     let pin = WATCH.with_borrow(|slot| match slot {
         Some((home, original)) if home == dir => original.clone(),
-        Some(_) => None,
+        Some(_) => Err(io::ErrorKind::Other),
         None => PRODUCER.with_borrow(|producer| match producer {
-            Some((origin, _)) => Some(origin.clone()),
-            None => Origin::capture(dir).ok().map(Rc::new),
+            Some((origin, _)) => Ok(origin.clone()),
+            None => capture_pin(dir),
         }),
     });
     Watch(WATCH.with_borrow_mut(|slot| slot.replace((dir.to_owned(), pin))))
@@ -421,7 +508,7 @@ pub(crate) fn peer(dir: &Path) -> Option<Scope> {
 pub(crate) fn same_watch_origin(dir: &Path) -> bool {
     WATCH.with_borrow(|slot| {
         slot.as_ref()
-            .and_then(|(_, pin)| pin.as_ref())
+            .and_then(|(_, pin)| pin.as_ref().ok())
             .is_some_and(|origin| origin.current(dir).is_ok())
     })
 }
@@ -446,14 +533,13 @@ pub(crate) enum WatchRecord {
 /// Only an absent meta in the original legacy directory permits the
 /// ordinary stop cleanup. Uncertain reads retain the same admission.
 pub(crate) fn watch_record(dir: &Path) -> io::Result<WatchRecord> {
-    let (_, Some(pin)) = watched(dir).ok_or_else(changed)? else {
-        return Err(changed());
-    };
-    let (path, _held) = match published_path(dir) {
+    let (_, witness) = watched(dir).ok_or_else(changed)?;
+    let pin = admitted(&witness)?;
+    let (path, _held) = match settled(dir, None) {
         Err(why) if why.kind() == io::ErrorKind::NotFound => {
             // Recheck the original spelling under its own exclusion.
             // If an alias has appeared, resolve it afresh next cycle.
-            let _guard = super::lock(&key(dir)?, Duration::ZERO)?;
+            let _guard = retry(Duration::ZERO, || parent(dir, false))?;
             if super::node_meta(dir).is_err_and(|cause| cause.kind() == io::ErrorKind::NotFound) {
                 return Ok(WatchRecord::Departed);
             }
@@ -475,7 +561,7 @@ pub(crate) fn watch_record(dir: &Path) -> io::Result<WatchRecord> {
     }
 }
 
-pub(crate) fn local(dir: &Path) -> io::Result<(PathBuf, Option<File>)> {
+pub(crate) fn local(dir: &Path) -> io::Result<(PathBuf, Option<Publication>)> {
     if !watching() {
         return Ok((dir.to_owned(), None));
     }
@@ -485,7 +571,7 @@ pub(crate) fn local(dir: &Path) -> io::Result<(PathBuf, Option<File>)> {
 
 fn bound(dir: &Path) -> io::Result<Option<Rc<Origin>>> {
     if let Some((_, pin)) = watched(dir) {
-        return pin.map(Some).ok_or_else(changed);
+        return admitted(&pin).map(Some);
     }
     ROUTE.with_borrow(|route| {
         if route.is_empty() && !watching() {
@@ -494,9 +580,8 @@ fn bound(dir: &Path) -> io::Result<Option<Rc<Origin>>> {
         route
             .iter()
             .find(|(path, _)| path == dir)
-            .and_then(|(_, origin)| origin.clone())
-            .map(Some)
             .ok_or_else(changed)
+            .and_then(|(_, origin)| admitted(origin).map(Some))
     })
 }
 
@@ -518,7 +603,7 @@ pub(crate) fn publish<T>(
 pub(super) fn journal(
     path: &Path,
     wait: Duration,
-) -> Result<(File, Option<File>, PathBuf), super::Error> {
+) -> Result<(File, Option<Publication>, PathBuf), super::Error> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let error = |why| super::Error::Append(path.display().to_string(), why);
     let Some(origin) = (path.file_name().is_some_and(|name| name == super::EVENTS))
@@ -544,7 +629,7 @@ pub(super) fn journal(
 pub(crate) struct LocalLock {
     pub(crate) dir: PathBuf,
     held: File,
-    _publication: Option<File>,
+    _publication: Option<Publication>,
 }
 
 pub(crate) fn locked(path: &Path, wait: Duration) -> io::Result<LocalLock> {
@@ -571,7 +656,11 @@ pub(crate) fn watch_lock(path: &Path, wait: Duration) -> io::Result<File> {
     Ok(locked(path, wait)?.held)
 }
 
-fn acquire(origin: &Origin, path: &Path, wait: Duration) -> io::Result<(File, File, PathBuf)> {
+fn acquire(
+    origin: &Origin,
+    path: &Path,
+    wait: Duration,
+) -> io::Result<(File, Publication, PathBuf)> {
     let dir = path.parent().ok_or_else(changed)?;
     let name = path.file_name().ok_or_else(changed)?;
     let forward = watching() && watched(dir).is_none();

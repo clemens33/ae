@@ -1591,6 +1591,14 @@ fn admit_watch(
     Ok((producer, scope, bytes))
 }
 
+fn admission_reason(kind: io::ErrorKind) -> &'static str {
+    if kind == io::ErrorKind::WouldBlock {
+        "session publication is busy"
+    } else {
+        "no session state"
+    }
+}
+
 /// The body of [`run_wired`] and [`run_stepped`].
 fn run_paced(
     meta_dir: &Path,
@@ -1603,13 +1611,13 @@ fn run_paced(
     if step.is_none() {
         knobs.awake_step_secs = 0;
     }
-    let Ok((_producer, _admission, bytes)) = admit_watch(meta_dir) else {
-        writeln!(
-            err,
-            "ae: watchdog: no session state at {}",
-            meta_dir.display()
-        )?;
-        return Ok(1);
+    let (_producer, _admission, bytes) = match admit_watch(meta_dir) {
+        Ok(admission) => admission,
+        Err(why) => {
+            let reason = admission_reason(why.kind());
+            writeln!(err, "ae: watchdog: {reason} at {}", meta_dir.display())?;
+            return Ok(1);
+        }
     };
     knobs.sweep.sweep_secs = sweep_seconds(&bytes, sweep_env().as_deref(), knobs.sweep.sweep_secs);
     knobs.quota_every_secs = match quota_seconds(&bytes, knobs.quota_every_secs) {
@@ -1827,6 +1835,17 @@ fn announce_start(server: &crate::inventory::ServerId, session: &str, work_dir: 
     );
 }
 
+fn cycle_input(dir: &Path) -> Option<Result<Vec<u8>, io::ErrorKind>> {
+    use crate::store::binding::WatchRecord;
+    match crate::store::binding::watch_record(dir) {
+        Ok(WatchRecord::Departed) => None,
+        Ok(WatchRecord::Missing) => Some(Err(io::ErrorKind::NotFound)),
+        Ok(WatchRecord::Ready(bytes)) => Some(Ok(bytes)),
+        Err(why) if why.kind() == io::ErrorKind::WouldBlock => Some(Err(io::ErrorKind::WouldBlock)),
+        Err(_) => Some(Err(io::ErrorKind::Other)),
+    }
+}
+
 /// The loop itself, split from [`run`] so the pidfile it publishes is released
 /// on EVERY return rather than on the ones someone remembered.
 #[allow(
@@ -1853,13 +1872,15 @@ fn watch(
     let global_config = crate::global_config_of(meta_dir);
     let mut beat_failed = false;
     loop {
-        use crate::store::binding::WatchRecord;
-        let read = match crate::store::binding::watch_record(meta_dir) {
-            Ok(WatchRecord::Departed) => return Ok(0),
-            Ok(WatchRecord::Missing) => Err(io::ErrorKind::NotFound),
-            Ok(WatchRecord::Ready(bytes)) => Ok(bytes),
-            Err(_) => Err(io::ErrorKind::Other),
+        let Some(read) = cycle_input(meta_dir) else {
+            return Ok(0);
         };
+        if matches!(read, Err(io::ErrorKind::WouldBlock)) {
+            writeln!(
+                err,
+                "ae: watchdog: session publication is busy, retaining admission"
+            )?;
+        }
         // ONE parse per cycle, and it happens BEFORE the probe because the
         // probe has to be aimed at the server this cycle's record names.
         let parsed = read

@@ -500,6 +500,19 @@ fn helper_run(
     )
 }
 
+/// The answer of `call` while a mover holds the sessions directory. A call that
+/// waits for the hold needs the whole budget every time, a busy host does not.
+fn unwaited<T>(call: impl Fn() -> T) -> T {
+    for _ in 0..3 {
+        let since = std::time::Instant::now();
+        let answer = call();
+        if since.elapsed() < ae::store::LOCK_WAIT {
+            return answer;
+        }
+    }
+    panic!("the call waited for the held sessions directory each time");
+}
+
 /// The console sink takes replies only, and no helper may speak AS the
 /// console: both are refused as usage, before a pane, a server or the
 /// journal is touched.
@@ -507,9 +520,11 @@ fn helper_run(
 fn nothing_speaks_as_the_console_and_only_a_reply_is_sent_to_it() {
     let (root, dir) = lead_pair_rig("console-sink");
     let before = super::cli::byte_tree(&root);
+    let mover = std::fs::File::open(root.join("sessions")).expect("the sessions directory");
+    mover.try_lock().expect("a mover holds it");
     for target in ["console:local", "console:x", "console:"] {
         for entry in [ae::cli::SEND, ae::cli::ASK, ae::cli::REVIEW] {
-            let (code, err) = helper_run(&root, &dir, entry, &[target, "hello"], None);
+            let (code, err) = unwaited(|| helper_run(&root, &dir, entry, &[target, "hello"], None));
             assert_eq!(code, Some(2), "{entry} {target}: {err}");
             assert!(
                 err.contains("reply <id>") && err.contains("say") && err.contains("waiting-user"),
@@ -529,7 +544,7 @@ fn nothing_speaks_as_the_console_and_only_a_reply_is_sent_to_it() {
     ];
     for value in ["console:local", "console:x", "human:chat", "human:other"] {
         for (entry, tail) in calls {
-            let (code, err) = helper_run(&root, &dir, entry, tail, Some(value));
+            let (code, err) = unwaited(|| helper_run(&root, &dir, entry, tail, Some(value)));
             assert_eq!(code, Some(2), "{entry} as {value}: {err}");
             assert!(err.contains("AE_SENDER_OVERRIDE"), "{entry}: {err}");
         }
@@ -551,8 +566,9 @@ fn nothing_speaks_as_the_console_and_only_a_reply_is_sent_to_it() {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("AE_SENDER_OVERRIDE"), "short form: {err}");
-    let (_, err) = helper_run(&root, &dir, "_console", &[], Some("console:local"));
+    let (_, err) = unwaited(|| helper_run(&root, &dir, "_console", &[], Some("console:local")));
     assert!(err.starts_with("usage: ae _console"), "{err}");
     assert_eq!(super::cli::byte_tree(&root), before, "nothing was written");
+    drop(mover);
     let _ = std::fs::remove_dir_all(&root);
 }

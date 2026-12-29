@@ -367,6 +367,53 @@ fn meta_delete_stops_without_a_false_cycle_done_acknowledgement() {
     assert!(!rig.dir.join(".watchdog.pid").exists());
 }
 
+/// One requested iteration of a daemon that must outlive it.
+fn acknowledged(daemon: &mut Daemon<'_>, context: &str) {
+    let mut done = DoneWait::new(daemon.rig, &format!("{}-done", daemon.channel));
+    signal(daemon.rig, &daemon.channel);
+    let deadline = Instant::now() + 6 * BOUND;
+    while !done.signalled(Duration::from_millis(50)) {
+        let ended = daemon.child.try_wait().expect("read the daemon");
+        assert_eq!(ended, None, "{context}: the daemon ended");
+        assert!(Instant::now() < deadline, "{context}: no acknowledgement");
+    }
+}
+
+/// Inside a move the name is absent while the mover still holds the sessions
+/// directory. That is no departure: the same daemon retries, and only the
+/// directory it first pinned gets another cycle.
+#[test]
+fn a_step_inside_a_held_move_retries_and_only_the_original_session_resumes() {
+    let rig = fixture("stepmove");
+    let mut daemon = Daemon::start(&rig, "p3b-move-1");
+    Stepper::new(&rig.sock, "p3b-move-1").ready();
+    let sessions = rig.dir.parent().expect("the sessions directory");
+    let parked = sessions.join("parked");
+    for (original, cycles) in [(true, 1), (false, 2)] {
+        let mover = fs::File::open(sessions).expect("the sessions directory");
+        let deadline = Instant::now() + BOUND;
+        while mover.try_lock().is_err() {
+            assert!(Instant::now() < deadline, "the mover never enters");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        fs::rename(&rig.dir, &parked).expect("the move leaves the name empty");
+        acknowledged(&mut daemon, "inside the move");
+        assert_eq!(receipts(&rig), cycles, "a retry only");
+        if original {
+            fs::rename(&parked, &rig.dir).expect("the original returns");
+            drop(mover);
+            acknowledged(&mut daemon, "after the move");
+            assert_eq!(receipts(&rig), 2, "the same daemon resumes");
+        }
+    }
+    fs::create_dir(&rig.dir).expect("a replacement directory");
+    fs::copy(parked.join("meta"), rig.dir.join("meta")).expect("the same record");
+    signal(&rig, "p3b-move-1");
+    assert!(exited(&mut daemon.child, "a replacement").success());
+    daemon.stopped = true;
+    assert_eq!(receipts(&rig), 2, "a replacement gets no cycle");
+}
+
 fn server_fds(rig: &Rig) -> usize {
     let (ok, pid) = rig.tmux(&["display-message", "-p", "#{pid}"]);
     assert!(ok);
