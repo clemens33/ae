@@ -216,16 +216,21 @@ pub enum Route {
     Board { backlog: bool },
     /// Answer the chat and change nothing else.
     Answer(String),
-    /// Refuse a plain message the default cannot take. The notice is sent
-    /// CONFIRMED and the update stays owed until the platform accepts it;
-    /// nothing reaches any session. `text` is the message, handed back if the
-    /// notice itself cannot land.
+    /// Confirm the notice before advancing. Only the default and decision
+    /// paths supply text to hand back if the notice cannot land.
     Refused {
         /// What the operator is told.
         notice: String,
-        /// The message that went nowhere.
+        /// Empty for an addressed refusal: never echo the request on give-up.
         text: String,
     },
+}
+
+fn refuse(notice: String) -> Route {
+    Route::Refused {
+        notice,
+        text: String::new(),
+    }
 }
 
 /// The stored seat of a `/use` that named none: the chat's own router picks.
@@ -273,10 +278,8 @@ pub fn decide(
         "/use" => use_route(rest, sessions, sticky),
         "/session" => session_route(rest, sessions),
         RESTART_COMMAND if is_restart(text) => Route::Restart,
-        RESTART_COMMAND => Route::Answer(RESTART_USAGE.to_owned()),
-        other if other.starts_with('/') => {
-            Route::Answer(format!("Unknown command: {other} — try /help"))
-        }
+        RESTART_COMMAND => refuse(RESTART_USAGE.to_owned()),
+        other if other.starts_with('/') => refuse(format!("Unknown command: {other} — try /help")),
         // Plain text: the selected session, else the orchestrator seat.
         _ => sticky_route(text, sessions, sticky, seat),
     }
@@ -329,7 +332,7 @@ const INSTEAD: &str =
 /// came from, and the seat that spoke it when it is a lead-pair seat.
 fn reply_route(quoted: &str, text: &str, sessions: &[RunningSession]) -> Route {
     let Some((session, actor)) = parse_reply_target(quoted) else {
-        return Route::Answer(
+        return refuse(
             "Couldn't tell which session that was a reply to — use @session <msg>".to_owned(),
         );
     };
@@ -348,10 +351,10 @@ fn at_route(rest: &str, sessions: &[RunningSession]) -> Route {
         None => (token, None),
     };
     if session.is_empty() {
-        return Route::Answer("Usage: @session <msg>  (or @session:seat <msg>)".to_owned());
+        return refuse("Usage: @session <msg>  (or @session:seat <msg>)".to_owned());
     }
     if message.is_empty() {
-        return Route::Answer("Nothing to send — @session <msg>".to_owned());
+        return refuse("Nothing to send — @session <msg>".to_owned());
     }
     chat_route(session, seat, message, sessions, Chosen::Explicit)
 }
@@ -364,10 +367,10 @@ fn session_route(args: &str, sessions: &[RunningSession]) -> Route {
     // THE MESSAGE IS THE ONLY PART THAT CAN DECIDE, and testing the other three
     // would be testing nothing.
     if message.is_empty() {
-        return Route::Answer("Usage: /session <name|id-prefix> ask <seat> <msg>".to_owned());
+        return refuse("Usage: /session <name|id-prefix> ask <seat> <msg>".to_owned());
     }
     if !matches!(verb, "send" | "ask") {
-        return Route::Answer(format!("Unknown verb '{verb}' (use ask)"));
+        return refuse(format!("Unknown verb '{verb}' (use ask)"));
     }
     chat_route(reference, Some(seat), message, sessions, Chosen::Explicit)
 }
@@ -388,7 +391,7 @@ fn use_route(args: &str, sessions: &[RunningSession], sticky: &Sticky) -> Route 
             session: target.session,
             agent: target.seat.unwrap_or_else(|| ANY_SEAT.to_owned()),
         },
-        Err(refusal) => Route::Answer(refusal),
+        Err(refusal) => refuse(refusal),
     }
 }
 
@@ -423,7 +426,7 @@ pub(super) fn sticky_route(
             let seat = Some(agent.as_str()).filter(|agent| *agent != ANY_SEAT);
             chat_route(session, seat, text, sessions, Chosen::Sticky)
         }
-        Sticky::Corrupt => Route::Answer(
+        Sticky::Corrupt => refuse(
             "The selection is unreadable — nothing was sent. /use <session> selects one, /use clear \
              returns to the orchestrator."
                 .to_owned(),
@@ -485,7 +488,7 @@ fn chat_route(
             text: text.to_owned(),
             chosen,
         },
-        Err(refusal) => Route::Answer(refusal),
+        Err(refusal) => refuse(refusal),
     }
 }
 

@@ -441,6 +441,9 @@ pub enum Refusal {
 
 /// Say something back to the operator's chat.
 pub trait Chat {
+    /// Record one checkpoint in the bridge pane, independently of phone delivery.
+    fn checkpoint(&self, _id: i64, _class: &'static str) {}
+
     /// Queue one message.
     fn say(&self, text: &str);
 
@@ -504,6 +507,8 @@ impl fmt::Display for CycleFailure {
 
 /// What one update's handling produced.
 enum Handled {
+    /// The platform accepted a routing refusal.
+    Refused,
     /// The update produced its effect: delivered, or answered.
     Routed,
     /// Dropped by policy, or carrying nothing to route.
@@ -516,6 +521,32 @@ enum Handled {
     Unbooked,
     /// The update is still owed.
     Owed(Owing),
+}
+
+impl Handled {
+    /// Count a durable advance and name its result without exposing its contents.
+    fn record(&self, cycle: &mut Cycle, gave_up: bool) -> &'static str {
+        match self {
+            // An order and an unbooked ask have already been resolved here.
+            Self::Routed | Self::Order(_) | Self::Unbooked => {
+                cycle.routed += 1;
+                "routed"
+            }
+            Self::Refused => {
+                cycle.routed += 1;
+                "refused"
+            }
+            Self::Stale | Self::Dropped => {
+                cycle.dropped += 1;
+                "ignored"
+            }
+            Self::Owed(_) => {
+                debug_assert!(gave_up, "an owed update was checkpointed inside its bound");
+                cycle.undelivered += 1;
+                "given-up"
+            }
+        }
+    }
 }
 
 /// Skip the route on the first line but keep a board card's decision title.
@@ -560,7 +591,7 @@ impl Order {
 struct Owing {
     /// What refused delivery, or the notice itself for content without text.
     target: String,
-    /// The text to hand back, empty for an unsupported content notice.
+    /// Empty for a fixed handback, otherwise the message to return.
     text: String,
     /// Which bound applies.
     refusal: Refusal,
@@ -800,18 +831,7 @@ impl Inbox {
                 return self.failed_after(cycle, CycleFailure::Offset(why.to_string()));
             }
             expected = update.id.saturating_add(1);
-            match handled {
-                Handled::Routed => cycle.routed += 1,
-                Handled::Stale | Handled::Dropped => cycle.dropped += 1,
-                // Reachable ONLY past the give-up bound: an owed update inside
-                // its bound returned above with the offset untouched.
-                Handled::Owed(_) => {
-                    debug_assert!(gave_up, "an owed update was checkpointed inside its bound");
-                    cycle.undelivered += 1;
-                }
-                // Carried out above, into `Routed` or `Owed`.
-                Handled::Order(_) | Handled::Unbooked => {}
-            }
+            chat.checkpoint(update.id, handled.record(&mut cycle, gave_up));
         }
         self.failures = 0;
         cycle.retry_after = Duration::ZERO;
@@ -918,19 +938,7 @@ impl Inbox {
             }
             // The operator must be TOLD, and the update stays owed until the platform accepted
             // the notice: a notice that is lost with the offset advanced is a silent drop.
-            Route::Refused { notice, text } => {
-                if chat.say_confirmed(&notice) == Accepted::Yes {
-                    Handled::Routed
-                } else {
-                    Handled::Owed(Owing {
-                        target: "the notice that no orchestrator could take it".to_owned(),
-                        text,
-                        refusal: Refusal::Transient,
-                        why: None,
-                        session_id: String::new(),
-                    })
-                }
-            }
+            Route::Refused { notice, text } => confirm_refusal(chat, &notice, text),
             Route::Use { session, agent } => {
                 if durable_write(
                     &self.sticky_path(),
@@ -1283,12 +1291,32 @@ fn media_line(kind: &str, caption: bool) -> String {
     format!("Your message ({name}) {what} not passed on. Please send it as text.")
 }
 
+fn confirm_refusal(chat: &dyn Chat, notice: &str, text: String) -> Handled {
+    // Only the default and decision paths return the original message.
+    let target = if text.is_empty() {
+        "Please send a new message or use /help."
+    } else {
+        "the notice that no orchestrator could take it"
+    };
+    confirm(chat, notice, target, text, Handled::Refused)
+}
+
 fn confirm_notice(chat: &dyn Chat, notice: &str, text: String) -> Handled {
     let (target, accepted) = if text.is_empty() {
         (notice, Handled::Routed)
     } else {
         ("the notice about old messages", Handled::Stale)
     };
+    confirm(chat, notice, target, text, accepted)
+}
+
+fn confirm(
+    chat: &dyn Chat,
+    notice: &str,
+    target: &str,
+    text: String,
+    accepted: Handled,
+) -> Handled {
     if chat.say_confirmed(notice) == Accepted::Yes {
         return accepted;
     }
@@ -1383,7 +1411,7 @@ fn answer_board(chat: &dyn Chat, blocks: Vec<String>, backlog: bool) -> Handled 
 /// The ONE notice a give-up sends.
 fn give_up_notice(owing: &Owing, attempts: u32) -> String {
     if owing.text.is_empty() {
-        return format!("Giving up after {attempts} attempts. {}", owing.target);
+        return format!("Giving up. {}", owing.target);
     }
     let why = match owing.refusal {
         Refusal::Transient => "it would not accept the message",

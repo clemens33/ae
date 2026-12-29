@@ -136,6 +136,20 @@ The suggestion only changes the reply.
 
 **Replay safety.** The daemon advances its `getUpdates` offset (persisted in `~/.ae/telegram/tg_offset`) only *after* an update is durably handled. Each ask's request id is derived from its Telegram update, so an update replayed after a crash finds its recorded ask and is not asked again. An authorized target that stays undeliverable gets a bounded give-up: after a bounded number of retries the daemon sends the text back to the chat, names the last refusal the delivery gave and [the recovery command](#restarting-the-orchestrator) and, *only once Telegram accepts that notice*, advances — so one dead pane can't stall the queue, and nothing is dropped without a delivered notice. The refusal of an unavailable orchestrator default is held the same way: it is sent confirmed, and the offset advances only once Telegram accepted it. Delivery is at least once, never exactly once; the windows that can repeat one message are listed in [the chat's Telegram section](../chat.md#telegram).
 
+For a bad destination, reply, selection or command, the bridge waits for Telegram to accept the refusal.
+By default, after six failed attempts the bridge also asks you to send a new message or use `/help`.
+It retries both until Telegram accepts one. A blocked update delays later messages. A valid restart order can still run ahead.
+The default seat keeps its original handback. Help, list, selection status and acknowledgments remain best effort.
+If a send response is lost or the bridge stops before saving the offset, the bridge decides again on replay.
+You can see both a refusal and a delivered ask if the session starts between polls.
+
+In the `ae-telegram` pane, look for `update`, the update number and a result after each saved offset.
+The result is `routed` for a handled request, `refused` for a confirmed routing refusal or decision offer,
+`ignored` for a policy drop or old message, or `given-up` for an accepted handback.
+A confirmed media notice gets `routed` and a confirmed edit reminder gets `refused`.
+A crash or a failed pane write after the save can lose the line. The pane keeps no durable history.
+A single pass can end before confirmation, so repeated single passes can stall on the same update.
+
 ## Talking to the orchestrator
 
 The [orchestrator seat](commands.md#ae-orchestrator) is where plain messages go by default: with no `/use` selection, your plain messages are asked in its chat (`objective: …`, `status`, `what next`, … are plain messages). `/use <session>` selects another session, `/use clear` returns to the seat, and `@session <msg>` asks any session once. Its `say` reports reach you as `[orchestrator] …`. When the seat is stopped or cannot be proven, you get the one-line refusal of [rung 4](#inbound-commands-chat--ae), never a redirect.

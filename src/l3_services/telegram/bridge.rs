@@ -116,6 +116,12 @@ enum Word {
 struct Outgoing(Sender<Word>);
 
 impl Chat for Outgoing {
+    fn checkpoint(&self, id: i64, class: &'static str) {
+        let _ = self
+            .0
+            .send(Word::Note(format!("ae: telegram: update {id} {class}")));
+    }
+
     fn say(&self, text: &str) {
         // A closed channel means the pump is gone and this process is on its
         // way out.
@@ -558,9 +564,15 @@ fn serve(
     let listening = poller.is_some().then_some(&inbox_words);
     let outcome = pump(&api, paths, knobs, &relay, listening, &stop, err);
     stop.store(true, Ordering::Relaxed);
-    // THE ORDER IS LOAD-BEARING: this drop must happen BEFORE the join, and
-    // moving it below — or letting it fall to the end of the scope — hangs the
-    // daemon on shutdown.
+    // The sole sender lives in the poller. Spend its join wait draining late
+    // checkpoints, even when the pump stopped after one pass. Never send now:
+    // drop each confirmation sender immediately so its waiter gets No even
+    // if writing a note failed. The receiver still drops before the join.
+    for pending in &inbox_words {
+        if let Word::Note(line) = pending {
+            let _ = writeln!(err, "{line}");
+        }
+    }
     drop(inbox_words);
     if let Some(poller) = poller {
         // A poller that is mid-long-poll takes up to its timeout to notice the
@@ -640,7 +652,15 @@ fn spawn_inbound(
                 crate::time::Timestamp::now().epoch(),
             );
             if let Some(failure) = cycle.failure {
-                let _ = chat.0.send(Word::Note(format!("ae: telegram: {failure}")));
+                let reason = match failure {
+                    inbound::CycleFailure::Undelivered(_) => "delivery pending".to_owned(),
+                    inbound::CycleFailure::Offset(why) if why == super::guard::UNBOOKED => {
+                        "ask not booked".to_owned()
+                    }
+                    inbound::CycleFailure::Offset(_) => "offset failure".to_owned(),
+                    other => other.to_string(),
+                };
+                let _ = chat.0.send(Word::Note(format!("ae: telegram: {reason}")));
             }
             if knobs.once {
                 return;
