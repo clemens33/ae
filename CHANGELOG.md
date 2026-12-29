@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.143] - 2026-12-29
+Release proof: hp whole receipt of 1c09fe472df033eca841add4975e70092a13340a
+- Pin that a resumed worker returns to its own folder
+- Pin that a file at a worker folder stops only that worker
+- Resume spawned workers in their recorded folders and hold those with unusable paths
+- Pin that only the main agent's handover memo completes a reboot handover
+- Require the requested main agent to write the reboot handover memo
+- Pin that a resume over an edited roster never gives one name two seats
+- Refuse duplicate agent names when restoring an edited roster
+- Describe the handover memo author and the held worker on resume
+- Pin that a pending reseat never lands on a same-named successor
+- Pin that a pending reseat never takes a damaged launch row for a legacy seat
+- Guard reseat publication against a same-named successor
+- Describe the launch proof of the seat move and the recorded seat refusal
+- Add the acceptance tests for a question that takes the place of another one
+- Pin one notice for a trust question at every width and the mark after a late answer
+- Name a replacement question after two watchdog observations
+- Describe when a held question is named again and when its line is repeated
+
 ## [v2026.12.142] - 2026-12-29
 Release proof: hp whole receipt of 90f80b756a968adb1c142ad420034e7be50054c9
 - Test that a worker reopens in its own folder
