@@ -11,7 +11,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 pub(crate) use crate::harness_state::is_braille;
-use crate::harness_state::{CLAUDE_HINTS, Hint, ruled_end};
+use crate::harness_state::{CLAUDE_HINTS, Hint, composer_segments, ruled_end};
 use crate::tool::{Composed, ComposerAnchor, DialogFooter, DialogSig, InputModel, NamedDialog};
 
 use crate::sgr::plain_rows;
@@ -333,9 +333,9 @@ impl Gathered {
 
 /// Narrow Codex side chats lose their footer label and clip the hint.
 /// The hint survives a tab rename. The main thread also starts with "› Ask".
-fn codex_side_chat(screen: &str, composer: usize, end: usize) -> bool {
+fn codex_side_chat(screen: &str, composer: usize, end: usize, empty: bool) -> bool {
     let hint = screen.lines().nth(composer).unwrap_or_default();
-    (hint.starts_with("› Ask a ") && "› Ask a follow-up question".starts_with(hint))
+    (empty && hint.starts_with("› Ask a ") && "› Ask a follow-up question".starts_with(hint))
         || screen
             .lines()
             .skip(end)
@@ -395,7 +395,7 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
                 }
                 gathered.push(&seg.text, seg.line);
             }
-            if gathered.rows.is_empty() && codex_side_chat(&screen, composer, end) {
+            if codex_side_chat(&screen, composer, end, gathered.rows.is_empty()) {
                 return None;
             }
             Some(gathered)
@@ -620,7 +620,7 @@ pub fn read(region: &str, model: InputModel) -> Reading {
     let found = if region.is_empty() {
         None
     } else {
-        gather(&parse(region), model)
+        gather(&composer_segments(region, model).0, model)
     };
     match found {
         Some(found) => {
@@ -652,7 +652,7 @@ pub fn content(region: &str, model: InputModel) -> Option<String> {
     if region.is_empty() {
         return None;
     }
-    gather(&parse(region), model)
+    gather(&composer_segments(region, model).0, model)
         .filter(|found| !found.clipped)
         .map(|found| found.text)
 }
@@ -669,8 +669,11 @@ pub fn occupancy(region: &str, model: InputModel) -> Occupancy {
 /// starts at. `None` when no drawn box can be read, when it holds claude's
 /// queued hint, when it shows only a clipped part of its draft, or when a row
 /// breaks the indent: such a row is no row of one draft.
-pub(super) fn box_rows(region: &str, model: InputModel) -> Option<(usize, Vec<String>)> {
-    let segments = parse(region);
+pub(super) fn box_rows(
+    region: &str,
+    model: InputModel,
+) -> Option<(usize, Vec<String>, Option<usize>)> {
+    let (segments, width) = composer_segments(region, model);
     let found =
         gather(&segments, model).filter(|found| found.boxed && !found.queued && !found.clipped)?;
     let live = match model {
@@ -699,7 +702,7 @@ pub(super) fn box_rows(region: &str, model: InputModel) -> Option<(usize, Vec<St
             None => return None,
         });
     }
-    Some((column, rows))
+    Some((column, rows, width))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -715,7 +718,7 @@ pub(super) enum Extent {
 /// box can witness part of a turn during this paste only. It cannot support
 /// the whole-box proof used by recovery.
 pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String>, Extent)> {
-    let segments = parse(frame);
+    let (segments, _) = composer_segments(frame, model);
     let found = gather(&segments, model)?;
     if found.queued
         || found.rows.is_empty()
@@ -793,7 +796,7 @@ pub(super) fn visible_rows(frame: &str, model: InputModel) -> Option<(Vec<String
 /// The row, counting from 0, of the LIVE prompt [`box_rows`] reads: for a
 /// style-delimited box the bottom-most `›` drawn bold and not dim.
 pub(super) fn live_prompt_line(region: &str, model: InputModel) -> Option<usize> {
-    let segments = parse(region);
+    let (segments, _) = composer_segments(region, model);
     let live = match model {
         InputModel::StyleDelimited => prompt(&segments, true, &["›"]),
         InputModel::BorderDelimited => prompt(&segments, false, &["❯", ">", "▌"]),
@@ -808,7 +811,7 @@ pub(super) fn live_prompt_line(region: &str, model: InputModel) -> Option<usize>
 /// placeholder, so a box that [`occupancy`] reads idle need not be empty
 /// (measured: `Ask Codex to do anything`, `codex-working-0.177.4-80x30`).
 pub(super) fn placeholder_only(region: &str, placeholder: &str) -> bool {
-    let segments = parse(region);
+    let (segments, _) = composer_segments(region, InputModel::StyleDelimited);
     let Some(found) = gather(&segments, InputModel::StyleDelimited) else {
         return false;
     };
@@ -844,7 +847,7 @@ const CLAUDE_DRAFT_HINT: &str = "ctrl+g to edit in ";
 /// rest of the screen says is unchanged. `None` where [`box_rows`] reads none.
 pub(super) fn emptied(region: &str, model: InputModel, rest: &str) -> Option<String> {
     box_rows(region, model)?;
-    let segments = parse(region);
+    let (segments, _) = composer_segments(region, model);
     let end = gather(&segments, model)?.end;
     let live = match model {
         InputModel::StyleDelimited => prompt(&segments, true, &["›"]),
@@ -887,7 +890,7 @@ pub(super) fn emptied(region: &str, model: InputModel, rest: &str) -> Option<Str
 /// lone staged chip standing in for it.
 #[must_use]
 pub fn holds_pasted(region: &str, model: InputModel, pasted: &str) -> bool {
-    gather(&parse(region), model).is_some_and(|found| {
+    gather(&composer_segments(region, model).0, model).is_some_and(|found| {
         found.boxed
             && !found.clipped
             && (chip_count(&found.text).is_some() || squeezed(&found.text) == squeezed(pasted))
@@ -933,7 +936,7 @@ fn chip_count(text: &str) -> Option<String> {
 #[must_use]
 pub(crate) fn composer_drawn(capture: &str, model: InputModel, composed: Composed) -> bool {
     if model.is_modelled() {
-        gather(&parse(capture), model).is_some_and(|found| found.fenced)
+        gather(&composer_segments(capture, model).0, model).is_some_and(|found| found.fenced)
     } else {
         composed_ui(capture, composed)
     }
@@ -1580,7 +1583,7 @@ fn is_empty_prompt_row(row: &str) -> bool {
 /// reports it occupied.
 #[must_use]
 pub fn queued_submission(region: &str, model: InputModel) -> bool {
-    let segments = parse(region);
+    let (segments, _) = composer_segments(region, model);
     match model {
         InputModel::BorderDelimited => gather(&segments, model).is_some_and(|found| found.queued),
         InputModel::StyleDelimited => {

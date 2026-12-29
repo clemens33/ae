@@ -572,9 +572,13 @@ fn box_fit(
     if !harness_state::codex_running_empty(capture, footer) {
         return Err("no running turn with a measured footer is drawn".to_owned());
     }
-    let (column, _) =
+    let (column, _, width) =
         region::box_rows(capture, InputModel::StyleDelimited).ok_or("the box cannot be read")?;
-    Ok(fit(framed, size, column))
+    let composer = PaneSize {
+        width: width.unwrap_or(size.width),
+        ..*size
+    };
+    Ok(fit(framed, &composer, column))
 }
 
 /// How codex 0.177.4 draws a pasted line in a box `columns` wide.

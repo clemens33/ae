@@ -610,6 +610,9 @@ impl TrustSighting {
 #[must_use]
 pub fn human_prompt_class(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
     let adapter = crate::tool::ToolKind::from_known_binary_name(agent_bin)?.adapter();
+    let main = (adapter.input.model == crate::tool::InputModel::StyleDelimited)
+        .then(|| crate::harness_state::main_thread(buf));
+    let buf = main.as_deref().unwrap_or(buf);
     startup::read(buf, adapter)
         .or_else(|| resume_prompt(buf, adapter))
         .or_else(|| legacy_prompt(buf, adapter))

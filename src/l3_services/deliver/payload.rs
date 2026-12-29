@@ -101,6 +101,7 @@ impl<'a> Draft<'a> {
             return 0;
         };
         let rows = super::printed_rows(frame);
+        let rows = super::composer_text(&rows, self.model);
         let lines: Vec<_> = rows.lines().take(end).collect();
         // The transcript renders Markdown. Compare the words after Enter
         // only, and keep a literal comparison for symbol-only turns.
@@ -247,14 +248,14 @@ pub(super) struct Drawing {
 
 /// What `region`'s live composer proves about `payload`, or `None`.
 pub(super) fn shown(region: &str, drawing: Drawing, payload: &str) -> Option<Shown> {
-    let (column, rows) = region::box_rows(region, drawing.model)?;
+    let (column, rows, width) = region::box_rows(region, drawing.model)?;
     if let [row] = rows.as_slice()
         && drawing.chip.stands_for(row, payload)
     {
         return Some(Shown::Chip(row.clone()));
     }
-    let edge = drawing
-        .columns
+    let edge = width
+        .or(drawing.columns)
         .and_then(|columns| columns.checked_sub(column + spare_columns(drawing.model)));
     spells(&rows, payload, (drawing.model, edge)).then_some(Shown::Text)
 }

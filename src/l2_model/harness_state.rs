@@ -19,6 +19,34 @@ use crate::sgr::{Fg, Segment};
 use crate::tool::{IdentitySpec, InputModel, PersistentFooter, RefreshReads, ToolKind};
 use crate::watchdog;
 
+mod sidesplit;
+
+/// The runs belonging to the live input area, with its own width where
+/// Codex shares a pane. Keep the original style and row numbers: clipping
+/// the raw escape stream would also discard the next row's SGR state.
+pub(crate) fn composer_segments(capture: &str, model: InputModel) -> (Vec<Segment>, Option<usize>) {
+    let mut segments = crate::sgr::parse(capture);
+    let columns = if model == InputModel::StyleDelimited {
+        sidesplit::project(capture, &mut segments)
+    } else {
+        None
+    };
+    (segments, columns)
+}
+
+/// The same area for readers of printed rows, including plain scrollback.
+pub(crate) fn main_thread(capture: &str) -> Cow<'_, str> {
+    if !capture.contains('│') {
+        return Cow::Borrowed(capture);
+    }
+    let (segments, columns) = composer_segments(capture, InputModel::StyleDelimited);
+    if columns.is_some() || segments.is_empty() {
+        Cow::Owned(crate::sgr::plain_rows(&segments))
+    } else {
+        Cow::Borrowed(capture)
+    }
+}
+
 /// What the current, positively recognized harness frame says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HarnessState {
@@ -314,9 +342,11 @@ pub(crate) fn standing_limit(capture: &str, agent_bin: &str) -> bool {
     if tool.refresh_reads() == RefreshReads::StatusLine {
         // The live terminal status sits between the latest turn and the box.
         // Omit just that row when asking which turn is current.
-        let without_status = background_work(capture, tool).and_then(|cell| {
-            let prompt = codex_prompt_line(capture)?;
-            let mut rows: Vec<_> = capture.lines().collect();
+        let main = main_thread(capture);
+        let capture = main.as_ref();
+        let mut rows = codex_rows(capture);
+        let without_status = codex_prompt(&rows).and_then(|prompt| {
+            let cell = codex_terminals(&rows[..prompt])?;
             let at = rows
                 .get(..prompt)?
                 .iter()
@@ -370,6 +400,8 @@ pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
             })
         }
         RefreshReads::StatusLine => {
+            let main = main_thread(capture);
+            let capture = main.as_ref();
             let Some(prompt) = codex_prompt_line(capture) else {
                 return false;
             };
@@ -423,6 +455,8 @@ pub(crate) fn draft_box(plain: &str, tool: ToolKind) -> bool {
             })
         }
         RefreshReads::StatusLine => {
+            let main = main_thread(plain);
+            let plain = main.as_ref();
             let Some(prompt) = codex_prompt_line(plain) else {
                 return false;
             };
@@ -448,14 +482,14 @@ pub(crate) fn draft_box(plain: &str, tool: ToolKind) -> bool {
 /// before a stop asks here. [`classify`] does not: an idle seat with a shell
 /// still takes messages.
 ///
-/// One place per tool decides: Claude's mode row under the box with the agent
-/// block below it, Codex's row directly over the box. The same words anywhere
-/// else are the transcript or a draft.
+/// Claude's mode row sits under the box with the agent block below it.
+/// Codex draws a terminal count above the box and a side chat shortcut
+/// below it. The same words elsewhere can be transcript or draft.
 #[must_use]
 pub(crate) fn background_work(capture: &str, tool: ToolKind) -> Option<String> {
     match tool.refresh_reads() {
         RefreshReads::ModeRow => claude_work(capture),
-        RefreshReads::StatusLine => codex_terminals(capture),
+        RefreshReads::StatusLine => codex_work(capture),
         RefreshReads::None => None,
     }
 }
@@ -544,15 +578,34 @@ fn claude_under<'a>(rows: &[&'a str], prompt: usize) -> Option<Vec<&'a str>> {
     )
 }
 
-/// The count at the head of the row directly over Codex's input box, blank rows
-/// aside, when it counts background terminals. The row's tail is cut on a narrow
-/// pane, so only its head decides.
-fn codex_terminals(capture: &str) -> Option<String> {
-    let prompt = codex_prompt_line(capture)?;
-    let rows: Vec<&str> = capture.lines().take(prompt).map(str::trim).collect();
+/// The shortcut for an open side chat lives below the ruled box.
+/// A warning may share its row, after a run of blanks.
+fn codex_work(capture: &str) -> Option<String> {
+    let main = main_thread(capture);
+    let rows = codex_rows(&main);
+    let prompt = codex_prompt(&rows)?;
+    if let Some(lower) = ruled_end(&rows, prompt)
+        && rows[lower + 1..]
+            .iter()
+            .flat_map(|row| row.split(" · "))
+            .any(|cell| {
+                cell.trim_start()
+                    .strip_prefix("⌃/ for side")
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+            })
+    {
+        return Some("an open side chat".to_owned());
+    }
+    codex_terminals(&rows[..prompt])
+}
+
+/// Codex counts terminals immediately above its input box, blank rows
+/// aside. A narrow pane clips the tail, so only the head decides.
+fn codex_terminals(rows: &[String]) -> Option<String> {
     let row = rows
         .iter()
         .rev()
+        .map(|row| row.trim())
         .find(|row| !row.is_empty() && !claude_border(row))?;
     count_of(row)
         .is_some_and(|rest| rest.starts_with("background terminal"))
@@ -762,6 +815,8 @@ fn codex_blank_at_rest(capture: &str) -> bool {
     if capture.contains(char::REPLACEMENT_CHARACTER) {
         return false;
     }
+    let main = main_thread(capture);
+    let capture = main.as_ref();
     let Some((_, hint)) = codex_hinted_cut(capture) else {
         return false;
     };
@@ -1453,6 +1508,8 @@ fn last_ink(rows: &[Cow<'_, str>]) -> Option<usize> {
 }
 
 fn read_codex(capture: &str) -> Option<FrameReading> {
+    let main = main_thread(capture);
+    let capture = main.as_ref();
     if codex_service_wait(capture) {
         return Some(FrameReading {
             state: HarnessState::CodexServiceWait,
@@ -1603,6 +1660,8 @@ fn codex_ink(row: &str) -> bool {
 /// the row above the composer. A row quoting either anywhere else is transcript
 /// and moves nothing.
 fn codex_frame(capture: &str) -> Option<CodexFrame> {
+    let main = main_thread(capture);
+    let capture = main.as_ref();
     if let Some(ruled) = codex_ruled_frame(capture) {
         return Some(ruled);
     }
@@ -1969,7 +2028,7 @@ pub(crate) fn codex_running_empty(capture: &str, rule: PersistentFooter) -> bool
 /// read codex's box at in `capture`: the last one whose first cell is `›`.
 /// The steer requires it to be the live prompt row the composer read finds.
 pub(crate) fn codex_prompt_line(capture: &str) -> Option<usize> {
-    codex_prompt(&codex_rows(capture))
+    codex_prompt(&codex_rows(&main_thread(capture)))
 }
 
 /// `capture`'s rows as plain text, each as [`codex_drawn`] reads it.
@@ -1999,7 +2058,7 @@ struct CodexRuled {
 /// with codex's `<model> <effort> · …` head and keeps within
 /// [`CODEX_RULED_FOOTER_ROWS`] indented rows.
 fn codex_ruled(capture: &str) -> Option<CodexRuled> {
-    let rows = codex_rows(capture);
+    let rows = codex_rows(&main_thread(capture));
     let prompt = codex_prompt(&rows)?;
     let lower = ruled_end(&rows, prompt)?;
     let width = rule_cells(&rows[lower])?;

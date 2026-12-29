@@ -369,8 +369,10 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
 - **The delivery gate reads the seat's own input box.** Claude Code draws its prompt in the first column.
   An indented `>`, `❯` or `▌` can belong to a draft or the status line.
   Matching rules above and below the box bound its contents even under a wider transcript row.
-  When a Codex side chat has focus, its follow-up hint or footer blocks a paste into the wrong thread.
-  When both threads are visible side by side, ae also refuses the main box until the side chat closes.
+  Codex draws a side chat beside the main thread or, on a narrow pane, in its place.
+  With both visible, ae reads only the main thread when the divider and the rules around its live box agree.
+  A missing boundary, a side chat with focus or a dialog in place of the box blocks delivery.
+  An open side chat also blocks a restart, even behind the main thread.
 - **Ordinary sends wait for an empty composer under the seat lock.** An existing chip blocks even a resend.
   On Claude, Codex and Muse, ae checks the visible draft before the first Enter and every retry.
   The visible rows must form one contiguous part of the paste, in order, or show its lone counted chip.

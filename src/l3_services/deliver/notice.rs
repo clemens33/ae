@@ -173,7 +173,15 @@ pub fn compose(
 /// Rejoin a one-line notice out of a captured input box — `_notice_reconstruct`.
 #[must_use]
 pub fn reconstruct(model: InputModel, capture: &str, intended: &str) -> Option<String> {
-    let rows: Vec<String> = capture.lines().map(strip_csi).collect();
+    let (segments, width) = crate::harness_state::composer_segments(capture, model);
+    let rows: Vec<String> = if width.is_some() {
+        crate::sgr::plain_rows(&segments)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    } else {
+        capture.lines().map(strip_csi).collect()
+    };
     // The head does NOT identify the live composer: the send arm's reference is
     // empty (`[-]`), so every historical send echo from the same actor repeats
     // the same head, and an ask/review echo can repeat its id too. What
@@ -189,21 +197,21 @@ pub fn reconstruct(model: InputModel, capture: &str, intended: &str) -> Option<S
         InputModel::StyleDelimited => &["›"],
         InputModel::Unmodelled => return None,
     };
-    let segments = super::region::parse(capture);
     // A box scrolled past its first or last row hides rows the pointer
     // cannot vouch for, however exactly the visible rows match it.
     if model == InputModel::BorderDelimited && super::region::clipped(&segments) {
         return None;
     }
     // Direction is the disambiguator here, so this anchor asks for NO styling
-    // filter. The filter can only ever REMOVE candidates: an echo lies above
+    // filter on a single composer. Beside a side chat the proven ruled
+    // prompt must also be live. The filter can only ever REMOVE candidates: an echo lies above
     // the box, so bottom-most already defeats it, while a live composer that
     // failed the one (synthetic, unmeasured) styling model would be skipped in
     // favour of a styled echo ABOVE it — a mis-anchor. Asking for `false` is
     // also the FAITHFUL PORT of this function before the anchor change: the old
     // scan ran over CSI-stripped rows and never filtered on styling at all. The
     // occupancy read keeps its stricter filter from the same shared rule.
-    let (row_index, ornament) = super::region::composer_row(&segments, false, ornaments)?;
+    let (row_index, ornament) = super::region::composer_row(&segments, width.is_some(), ornaments)?;
     // `rows` (`capture.lines()`) and `segments` (`parse`) count each `\n` once,
     // so composer_row's line index addresses the same row here. A `\n` inside a
     // CSI or after a bare ESC would desync the two; tmux `-e` emits SGR only.

@@ -2008,10 +2008,19 @@ fn wait_for_quiet_paced(
     }
 }
 
+/// Printed rows of the focused thread, the same area the composer reads.
+fn composer_text(screen: &str, model: InputModel) -> std::borrow::Cow<'_, str> {
+    if model == InputModel::StyleDelimited {
+        crate::harness_state::main_thread(screen)
+    } else {
+        std::borrow::Cow::Borrowed(screen)
+    }
+}
+
 // Codex keeps the empty prompt above its active search field.
 fn history_search(frame: &str, model: InputModel) -> bool {
     model == InputModel::StyleDelimited
-        && printed_rows(frame)
+        && composer_text(&printed_rows(frame), model)
             .lines()
             .rev()
             .find(|line| !line.trim().is_empty())
@@ -2174,6 +2183,7 @@ fn read_prompt(
         PromptRead::Unmodelled
     } else if let (Some(kind), Some(screen)) = (tool, capture) {
         let plain = region::plain_text(screen);
+        let plain = composer_text(&plain, kind.input_model());
         if kind.input_model() == InputModel::StyleDelimited && codex_service_wait(&plain) {
             PromptRead::CodexServiceWait
         } else {
@@ -2691,6 +2701,7 @@ fn blocker_in(capture: &str, kind: ToolKind) -> Option<PaneBlocker> {
         return Some(PaneBlocker::Named(dialog));
     }
     let plain = region::plain_text(capture);
+    let plain = composer_text(&plain, adapter.input.model);
     if let Some(prompt) = crate::watchdog::human_prompt_class(&plain, adapter.name) {
         return match prompt.kind {
             DialogKind::Autocompact => Some(PaneBlocker::Human(prompt.kind.label())),
