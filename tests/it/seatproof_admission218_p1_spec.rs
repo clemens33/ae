@@ -49,7 +49,7 @@ mod admission218_p1 {
 
     fn damaged_after_resolution(tag: &str, mode: &str) {
         let w = World::new(tag);
-        let before = w.screen();
+        let (before, rows) = (w.screen(), w.journal());
         let mut command = expected(&w);
         w.barrier(&mut command);
         w.resume();
@@ -69,14 +69,27 @@ mod admission218_p1 {
         }
         w.release();
         let output = finish(child);
-        let word = if mode == "stamp-incomplete" {
-            "could not be proven"
+        if mode == "session-gone" {
+            // Only the original-session re-proof writes this line: its witness.
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert_eq!(
+                output.stderr,
+                b"ae: send refused because the original session is no longer provable, so nothing was typed\n",
+                "{output:?}"
+            );
+            w.no_body();
+            assert_eq!(w.journal(), rows, "the journal changed");
+            w.untouched(&before);
         } else {
-            "retired"
-        };
-        w.refuse(&output, word);
-        w.untouched(&before);
-        only_unaddressed_refusal(&w);
+            let word = if mode == "stamp-incomplete" {
+                "could not be proven"
+            } else {
+                "retired"
+            };
+            w.refuse(&output, word);
+            w.untouched(&before);
+            only_unaddressed_refusal(&w);
+        }
         assert!(output.stdout.is_empty(), "unexpected stdout: {output:?}");
     }
 

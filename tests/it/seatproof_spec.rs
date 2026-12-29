@@ -295,6 +295,24 @@ impl World {
     fn bodies(&self) -> usize {
         fs::read_dir(self.rig.dir("s").join("messages")).map_or(0, Iterator::count)
     }
+    /// The raw journal: `None` only when the file is absent.
+    fn journal(&self) -> Option<Vec<u8>> {
+        match fs::read(self.dir().join("events.jsonl")) {
+            Ok(bytes) => Some(bytes),
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => None,
+            Err(why) => panic!("journal read: {why}"),
+        }
+    }
+    /// No stored body: an empty or absent directory, and nothing else.
+    fn no_body(&self) {
+        match fs::read_dir(self.dir().join("messages")) {
+            Ok(mut entries) => {
+                let first = entries.next();
+                assert!(first.is_none(), "a body is left over: {first:?}");
+            }
+            Err(why) => assert_eq!(why.kind(), std::io::ErrorKind::NotFound, "{why}"),
+        }
+    }
     fn arm(event: &str, slot: &str, out: &Path) {
         fs::write(out.with_extension("arm"), format!("{event}\n{slot}\n"))
             .expect("causal transition");
@@ -420,12 +438,34 @@ fn duplicated_required_identity_rows_are_unproven_not_retired() {
     for mode in ["duplicate", "duplicate-seat", "duplicate-session"] {
         let w = World::new(&format!("sp-{mode}"));
         w.change(mode, SLOT);
-        let before = w.screen();
+        let (before, rows) = (w.screen(), w.journal());
         let output = w
             .command("send", true, false)
             .output()
             .expect("damaged seat send");
-        w.refuse(&output, "could not be proven");
+        if mode == "duplicate-session" {
+            // No session is proven, so no journal can take the audit: the audit
+            // branch says so itself, then the ordinary refusal line follows.
+            let err = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{err}");
+            let (failed, refusal) = err.split_once('\n').expect("two lines");
+            assert!(
+                failed.starts_with("ae: refusal audit failed: could not append to ")
+                    && failed.ends_with(
+                        "sessions/s/events.jsonl: the original session is no longer provable"
+                    ),
+                "{err}"
+            );
+            assert_eq!(
+                refusal,
+                "ae: delivery REFUSED — seat kid (spawned.0) could not be proven: duplicate session_id rows; NOTHING further was typed.\n"
+            );
+            assert!(output.stdout.is_empty(), "{output:?}");
+            w.no_body();
+            assert_eq!(w.journal(), rows, "the journal changed");
+        } else {
+            w.refuse(&output, "could not be proven");
+        }
         w.untouched(&before);
         assert!(
             !String::from_utf8_lossy(&output.stderr).contains("retired"),
