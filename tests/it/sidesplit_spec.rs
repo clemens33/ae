@@ -17,8 +17,9 @@
 //! `src/l3_services/deliver/sidesplit_spec.rs` pins the strict proof of the watchdog's own notices,
 //! and `reseat/shellmark_spec.rs` that a restart does not end an open side chat.
 //!
-//! RED on `05f459ae9`: `an_empty_*`, `a_turn_*`, `rows_*`, `a_draft_*`, `words_*` and `the_pointer_*`.
-//! The others are GREEN there. They hold the change back from reading too much.
+//! RED on `05f459ae9`: `an_empty_*`, `a_turn_*`, `rows_*`, `a_draft_*`, `words_*`, `a_quoted_*`,
+//! `letters_*` and `the_pointer_*`. The others are GREEN there. They hold the change back from reading
+//! too much, and from taking the words of a pane without a side chat for one.
 
 use ae::deliver::notice;
 use ae::deliver::region::{self, Occupancy};
@@ -374,6 +375,89 @@ fn a_pane_without_a_side_chat_keeps_every_cell_of_a_draft_that_quotes_one() {
         format!("{before}›\u{1b}[0m {}", quote.replace('\n', "\n  "))
     });
     reads("a quoted split", &frame, quote, 4);
+}
+
+/// Rows that a person or an agent can write, and that look like the tab bar over a side chat or like a
+/// rule beside its divider.
+const LIKE_A_SPLIT: [&str; 4] = [
+    "  │ Side chat  ×                 +  ›",
+    "  a │ b × c +  ›",
+    "────────│────────",
+    "────────────────│───────────  +  ›",
+];
+
+#[test]
+fn a_transcript_that_quotes_a_split_opens_no_side_chat() {
+    let (name, frame) = frame!("quote-clear", "100");
+    let (upper, _, _) = fence(frame);
+    for quote in LIKE_A_SPLIT {
+        // As the last row of an answer, and far above the box.
+        for at in [upper - 1, upper - 3, 12] {
+            let frame = with_row(frame, at, |_| format!("\u{1b}[0m{quote}"));
+            reads_empty(&format!("{name}: {quote}"), &frame, HarnessState::Idle);
+        }
+    }
+    // A message of ae with such rows, in the box and then as a turn.
+    let quote = include_str!("../fixtures/sidesplit/quote.txt");
+    let (name, frame) = frame!("quote-own", "100");
+    reads(name, frame, quote, 5);
+    let (name, frame) = frame!("quote-sent", "100");
+    reads_empty(name, frame, HarnessState::Idle);
+}
+
+/// The scrollback that the watchdog captures can hold such rows too, and an older screen of Codex.
+#[test]
+fn a_scrollback_that_quotes_a_split_opens_no_side_chat() {
+    let older = printed(MAIN.1);
+    for above in LIKE_A_SPLIT.into_iter().chain([older.as_str()]) {
+        for (name, frame) in [ALONE, frame!("quote-sent", "100"), frame!("main", "80")] {
+            let capture = format!("{above}\n{}", printed(frame));
+            let read = classify(&capture, ToolKind::Codex);
+            assert_eq!(read, HarnessState::Idle, "{name}: {capture}");
+        }
+    }
+}
+
+#[test]
+fn a_quoted_tab_bar_hides_no_main_box_beside_a_side_chat() {
+    for ((name, frame), state) in [
+        (MAIN, HarnessState::Idle),
+        (frame!("side-busy", "120"), HarnessState::Idle),
+        (frame!("main-busy", "200"), HarnessState::Busy),
+    ] {
+        let (upper, _, _) = fence(frame);
+        let plain = printed(frame);
+        // The first blank row of the main thread under its first turn.
+        let blank = plain.lines().enumerate().skip(upper / 2).find(|(_, row)| {
+            row.split_once('│')
+                .is_some_and(|(main, _)| main.trim().is_empty())
+        });
+        let Some((at, _)) = blank else {
+            panic!("SETUP: a blank row of the main thread: {frame}");
+        };
+        for quote in LIKE_A_SPLIT {
+            let cells = " ".repeat(quote.chars().count());
+            let main = with_row(frame, at, |row| row.replacen(&cells, quote, 1));
+            reads_empty(&format!("{name}: main, {quote}"), &main, state);
+            let side = beside(frame, at, &[quote]);
+            reads_empty(&format!("{name}: side, {quote}"), &side, state);
+            let capture = format!("{quote}\n{plain}");
+            let read = classify(&capture, ToolKind::Codex);
+            assert_eq!(read, state, "{name}: above, {capture}");
+        }
+    }
+}
+
+/// A terminal draws a flag and the letters of Hindi in fewer cells than a count of their characters
+/// says. The rows of these messages stand in the transcript of the main thread.
+#[test]
+fn letters_of_another_width_hide_no_main_box_beside_a_side_chat() {
+    for (name, frame) in [
+        frame!("own-flags-sent", "100"),
+        frame!("own-hindi-sent", "100"),
+    ] {
+        reads_empty(name, frame, HarnessState::Idle);
+    }
 }
 
 #[test]

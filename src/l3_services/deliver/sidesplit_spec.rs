@@ -6,12 +6,18 @@
 //! the next word did not fit. Beside a side chat the box ends at the divider. The caller still gives
 //! the columns of the pane.
 //!
-//! `tests/it/sidesplit_spec.rs` pins the other readings of these screens.
+//! A restart ends whatever the client runs beside its turn. So it asks for that first, and an open side
+//! chat counts. The last two tests pin these questions.
 //!
-//! RED on `05f459ae9`: the first and the third test. The second one is a guard.
+//! `tests/it/sidesplit_spec.rs` pins the other readings of these screens, and
+//! `tests/it/reseat/shellmark_spec.rs` the restart itself.
+//!
+//! RED on `05f459ae9`: `a_payload_*`, `the_watchdog_*` and `a_warning_*`. The other two are guards.
 
 use super::payload::{Drawing, Shown, shown};
 use super::region::Occupancy;
+use crate::harness_state::{background_work, standing_limit};
+use crate::sgr::plain_text;
 use crate::tool::ToolKind;
 
 macro_rules! screen {
@@ -117,5 +123,80 @@ fn the_watchdog_tells_a_free_main_box_from_unsent_text() {
         screen!("side-dialog", "100"),
     ] {
         assert_ne!(look(frame), Occupancy::Idle, "{frame}");
+    }
+}
+
+// ---- what a restart asks ---------------------------------------------------------------------------
+
+/// Codex draws its warning cell at the right end of the row that names the side chat, and a narrow half
+/// keeps fewer hints before the name.
+#[test]
+fn a_warning_beside_the_footer_hides_no_open_side_chat() {
+    let work = |frame: &str| background_work(&plain_text(frame), ToolKind::Codex);
+    for frame in [
+        screen!("main", "80"),
+        screen!("main", "200"),
+        screen!("warn-main", "80"),
+        screen!("warn-main", "100"),
+        screen!("warn-main", "120"),
+        screen!("warn-main", "200"),
+        // With words in the box only the name of the side chat is left of the warning.
+        screen!("warn-main-draft", "80"),
+        screen!("warn-main-draft", "100"),
+    ] {
+        assert!(work(frame).is_some(), "{frame}");
+    }
+    // Here no side chat is open: a warning alone, and the same words in the transcript and in the box.
+    let warned =
+        include_str!("../../../tests/fixtures/codex-composer/codex-idle-wrapped-0.180.0-80x23.esc");
+    assert_eq!(work(warned), None, "{warned}");
+    let alone = plain_text(screen!("alone", "100"));
+    for (row, words) in [
+        ("• done.", "• The footer said ⌃/ for side"),
+        ("› Ask Codex to do anything", "› what is ⌃/ for side"),
+    ] {
+        assert!(alone.contains(row), "SETUP: {row:?} in {alone}");
+        let quoted = alone.replacen(row, words, 1);
+        assert_eq!(work(&quoted), None, "{quoted}");
+    }
+}
+
+/// A seat at its limit cannot answer, whatever else its frame shows. Codex draws the count of its
+/// background terminals over the box and names the side chat under it.
+#[test]
+fn a_limit_stands_beside_a_background_terminal_and_a_side_chat() {
+    const TERMINAL: &str = include_str!(
+        "../../../tests/fixtures/codex-composer/codex-background-terminal-0.180.0-80x30.esc"
+    );
+    let limit = [
+        "■ You’ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to",
+        "purchase more credits or try again at Sep 26th, 2026 10:11 AM.",
+    ];
+    // The person asked again once the limit was over, and Codex answered.
+    let later = [limit[0], limit[1], "", "› go on", "", "• done."];
+    let screen = |cells: &[&str], terminal: bool, side: bool| {
+        let plain = plain_text(TERMINAL);
+        let mut rows: Vec<String> = plain.lines().map(str::to_owned).collect();
+        let find = |words: &str| rows.iter().position(|row| row.contains(words));
+        let count = find("1 background terminal running").expect("SETUP: the terminal row");
+        let hints = find("? for shortcuts").expect("SETUP: the row of the hints");
+        let first = count - 1 - cells.len();
+        for (row, cell) in rows[first..].iter_mut().zip(cells) {
+            assert_eq!(row.trim(), "", "SETUP: a blank row: {plain}");
+            *row = (*cell).to_owned();
+        }
+        if !terminal {
+            rows[count].clear();
+        }
+        if side {
+            rows[hints] = format!("{} · ⌃/ for side", rows[hints].trim_end());
+        }
+        rows.join("\n")
+    };
+    for (terminal, side) in [(true, false), (false, true), (true, true)] {
+        let frame = screen(&limit, terminal, side);
+        assert!(standing_limit(&frame, "codex"), "{frame}");
+        let frame = screen(&later, terminal, side);
+        assert!(!standing_limit(&frame, "codex"), "{frame}");
     }
 }

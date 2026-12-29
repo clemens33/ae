@@ -10,7 +10,8 @@
 //!
 //! RED on `05f459ae9`, which pastes nothing beside a side chat: every test but the guards. In a pane
 //! of 80 columns the side chat stands alone, and there that commit presses Enter on a paste that
-//! landed in it. GREEN there, as guards: `lands_at_80_columns` and the two `..._gets_no_paste` tests.
+//! landed in it. GREEN there, as guards: `lands_at_80_columns`, the two `..._gets_no_paste` tests and
+//! `a_message_that_quotes_*`.
 
 use super::{
     DEFER, Scene, UNCONFIRMED, every_shape_lands, lands, reached, seat, send, stops, through,
@@ -49,7 +50,29 @@ const PLAIN: Scene = beside!("100", "plain": "main", "own-plain", "own-sent");
 /// Below 100 columns Codex shows one conversation at a time.
 const NARROW: Scene = beside!("80", "plain": "main", "own-plain", "own-sent");
 
+/// No side chat is open, and the message quotes the tab bar of one.
+const QUOTE: Scene = Scene {
+    name: "side-quote-100",
+    tool: "codex",
+    size: ["100", "30"],
+    payload: include_str!("../../../fixtures/sidesplit/quote.txt"),
+    clear: screen!("quote-clear", "100"),
+    pasted: screen!("quote-own", "100"),
+    after: screen!("quote-sent", "100"),
+};
+
 // ---- the main box takes messages again ------------------------------------------------------------
+
+#[test]
+fn a_message_that_quotes_the_tab_bar_lands_in_a_pane_without_a_side_chat() {
+    lands(&QUOTE);
+}
+
+/// The letters of Hindi fill fewer cells than a count of their characters says, also beside the divider.
+#[test]
+fn a_message_in_hindi_lands_beside_a_side_chat() {
+    lands(&beside!("100", "hindi": "own-flags-sent", "own-hindi", "own-hindi-sent"));
+}
 
 #[test]
 fn a_message_lands_beside_a_side_chat_at_every_width() {

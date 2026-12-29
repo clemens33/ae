@@ -10,8 +10,9 @@ account was involved.
 thread, behind a divider `│`, and the main thread keeps 63 cells of 100, 79 of 120 and 133 of
 200. Below 100 columns Codex shows one conversation at a time. `⌃/` moves the focus.
 
-The names are `codex-<scene>-0.180.0-<columns>x30.esc`. Every frame has all 30 rows. In a scene
-without `focus` the main thread has the focus.
+The names are `codex-<scene>-0.180.0-<columns>x30.esc`. Every frame has all 30 rows,
+only the blank last one of `quote-own` is cut. In a scene without `focus` the main thread has the
+focus.
 
 | Scene | What it shows |
 |---|---|
@@ -28,6 +29,9 @@ without `focus` the main thread has the focus.
 | `side-own` | the payload landed in the side box, and the focus is back in the main box |
 | `search-own` | the history search (`⌃r`) of the main thread holds the payload |
 | `rich-main`, `rich-own-emoji`, `rich-own-emoji-sent` | emoji and a table in both conversations: empty box, payload `emoji` in it, after the Enter |
+| `own-flags-sent`, `own-hindi`, `own-hindi-sent` | the payloads `flags` and `hindi`, one after the other. The terminal draws their letters in fewer cells than a count of the characters says |
+| `warn-main`, `warn-main-draft` | as `main` and `main-draft`, and Codex shows a warning. Its cell stands at the right end of the row that names the side chat |
+| `quote-clear`, `quote-own`, `quote-sent` | no side chat. The payload `quote.txt` quotes the tab bar of one: the box before the paste, with it, and after the Enter |
 | `focus` | the side chat has the focus, and both boxes are empty |
 | `focus-draft`, `focus-main-draft` | the same with words of a person in the side box, and in the main box |
 | `focus-own-plain`, `focus-own-note` | a payload in the main box, and the person went on to the side chat |
@@ -42,4 +46,5 @@ The footer of the side chat wraps, so its box can stand on another row than the 
 
 The frames of one width and one scene family are one session in time order, so
 `side-draft`, `side-draft-own` and `main-draft` show an exchange and what the person typed after
-it. No user name, host, account or home path appears. The ids of the agents are random.
+it. The warning in `warn-main` is about the name of the model, which is made up. No user name,
+host, account or home path appears. The ids of the agents are random.
