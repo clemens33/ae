@@ -1502,7 +1502,7 @@ pub(crate) fn worktree_add_detached(origin: &[u8], worktree: &[u8]) -> Result<()
     let (retried, fallback) = crate::transport::run_git(&add);
     retried
         .then_some(())
-        .ok_or_else(|| if reason.is_empty() { fallback } else { reason })
+        .ok_or(if reason.is_empty() { fallback } else { reason })
 }
 
 #[cfg(test)]
