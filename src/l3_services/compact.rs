@@ -1788,6 +1788,61 @@ mod tests {
         );
     }
 
+    /// What the wait answers once main `lead`, asked by that name, has replied beside the
+    /// configured worker `colead`: `old` and `new` author the handover memos before and
+    /// after the request.
+    fn waited(tag: &str, old: &[&str], new: &[&str]) -> (u8, String) {
+        let s = Scratch::new(tag);
+        let dir = handover_dir(&s);
+        let meta = format!(
+            "session_id={UUID}\nmode=local\nschema=2\nseat.main=lead\nprofile.main=cl\nseat.worker.0=colead\nprofile.worker.0=cl\n"
+        );
+        let parsed = meta::Meta::parse(&meta);
+        assert_eq!(parsed.roster()[1].slot, "worker.0", "colead is configured");
+        std::fs::write(dir.join("meta"), meta).unwrap();
+        let rows = |ts: &str, authors: &[&str]| {
+            let row = |author: &&str| format!("{ts}\t{author}\thandover\tresume here\n");
+            authors.iter().map(row).collect::<Vec<_>>().concat()
+        };
+        let before = rows("2026-08-28T23:00:00Z", old);
+        let after = rows("2026-08-29T00:00:30Z", new);
+        std::fs::write(dir.join("memo.tsv"), format!("{before}{after}")).unwrap();
+        seed_handover(&dir, before.len());
+        let ask = String::from_utf8(store::open(&dir).container()).unwrap();
+        std::fs::write(dir.join("events.jsonl"), ask.replace("cl:main", "lead")).unwrap();
+        // Main's slot replies under another `--as` name, which is display only.
+        append_reply(&dir);
+        let mut err = Vec::new();
+        let code = wait_step(&dir, REF, 0, &mut err).unwrap();
+        (code, String::from_utf8_lossy(&err).into_owned())
+    }
+
+    /// The prompt promises that MAIN writes the handover. Its reply beside another agent's
+    /// memo ends the wait as a reply without a memo does, so nothing is stopped.
+    #[test]
+    fn another_agents_handover_memo_does_not_complete_the_main_reply() {
+        let answers = [
+            waited("wait-worker", &[], &["colead"]),
+            // Main wrote before the request, only the worker wrote since.
+            waited("wait-stale", &["lead"], &["colead"]),
+            // A spawned helper that main retired: no seat names it any more.
+            waited("wait-retired", &[], &["helper"]),
+        ];
+        let open = |(code, said): &(u8, String)| {
+            *code == EXIT_FAILED && said.contains("answered and closed")
+        };
+        assert!(answers.iter().all(open), "wrong author: {answers:#?}");
+    }
+
+    #[test]
+    fn the_requested_mains_handover_memo_completes_its_reply() {
+        for new in [&["lead"][..], &["colead", "lead", "colead"]] {
+            let (code, said) = waited("wait-main", &[], new);
+            assert_eq!(code, 0, "{new:?}: {said}");
+            assert!(said.contains("handover complete"), "{new:?}: {said}");
+        }
+    }
+
     #[test]
     fn wait_refuses_an_unknown_ref() {
         let s = Scratch::new("wait-unknown");
