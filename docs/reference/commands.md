@@ -4000,7 +4000,7 @@ tool provably works in.
 | `compact-lock`, `turn-lock` | another refresh or `ae compact` runs; the watchdog hands the seat an update |
 | `watchdog` | the running watchdog does not take the turn lock (restart it), the session's helpers belong to another ae (run `ae upgrade`), ae cannot prove which process it is, or one starts right now |
 | `no-conversation`, `overflow`, `proof`, `current` | no conversation to resume; too many texts reached it, so it needs a fresh conversation; the proof is damaged or of another start; nothing to do |
-| `tool`, `work-dir`, `start-marker`, `store` | an exact resume is not certain: another tool, a directory of its own, no start marker, not exactly one conversation file |
+| `tool`, `work-dir`, `start-marker`, `store` | an exact resume is not certain: another tool, a directory of its own, no start marker, not exactly one conversation file, a default store that no longer leads to the recorded one |
 | `working` | the seat declared `working --until` a later time |
 | `prompt`, `limit`, `draft`, `busy`, `background`, `footer`, `unknown-frame` | the frame does not prove an idle seat |
 | `client-activity` | a client that views the pane typed after the command began |
