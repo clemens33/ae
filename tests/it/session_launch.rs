@@ -1915,6 +1915,45 @@ fn a_resume_with_a_vanished_worker_folder_leaves_only_that_worker_down() {
     assert_eq!(listed_alive(&rig, "owngone", "scout"), Some(true));
 }
 
+#[test]
+fn a_resume_with_a_file_at_the_worker_folder_leaves_only_that_worker_down() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::new("ownblk", &["claude"], None);
+    let (_root, folder) = stopped_with_own_worker(&rig, "ownblk");
+    assert!(std::fs::remove_dir_all(&folder).is_ok());
+    assert!(std::fs::write(&folder, "").is_ok());
+
+    let (code, out, err) = rig.launch(&["--local", "ownblk"]);
+
+    assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
+    let gone = folder.display().to_string();
+    assert!(err.contains(&gone), "{out}{err}");
+    let why = ["directory", "a file", "not a folder"];
+    assert!(why.iter().any(|why| err.contains(why)), "{err}");
+    assert_eq!(err.matches("relaunch scout").count(), 1, "{out}{err}");
+    let log = log_after(&rig, 2);
+    assert_eq!(log.matches("CLAUDE_CONFIG_DIR=").count(), 2, "{log}");
+    let meta = rig.meta("ownblk");
+    let folder_row = format!("work_dir.spawned.0={gone}\n");
+    assert!(meta.contains(&folder_row), "{meta}");
+    let id_row = format!("harness_session.spawned.0={OWN_WORKER_ID}\n");
+    assert!(meta.contains(&id_row), "{meta}");
+    assert_eq!(listed_alive(&rig, "ownblk", "scout"), Some(false));
+    assert_eq!(listed_alive(&rig, "ownblk", "lead"), Some(true));
+    // The started seat shows the line that ran it; the down one never got one.
+    let panes = rig.panes("ownblk");
+    let [lead, scout] = ["lead", "scout"].map(|name| {
+        let found = panes.iter().find(|pane| pane.2 == name);
+        let pane = found.unwrap_or_else(|| panic!("no pane {name}"));
+        let ask = ["capture-pane", "-p", "-S", "-", "-t", &pane.0];
+        rig.tmux(&ask).1.replace('\n', "")
+    });
+    assert!(lead.contains(ae::cli::RUN), "{lead}");
+    assert!(!scout.contains(ae::cli::RUN), "{scout}");
+}
+
 /// The words of a DETACHED resume (`<name> --no-attach --resume`, what a restart
 /// without a terminal runs) hand the client in its own pane the value that keeps
 /// Claude Code's resume question away; the first start hands it nothing.
