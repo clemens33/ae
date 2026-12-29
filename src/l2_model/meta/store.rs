@@ -1776,10 +1776,10 @@ fn rewrite_held(
         clippy::disallowed_methods,
         reason = "a door: the meta read, for its locked rewrite — see clippy.toml"
     )]
-    let read = fs::read_to_string(&source);
+    let contents = fs::read_to_string(&source);
     drop(publication);
     let path = crate::store::open(dir).meta_path();
-    let (current, absent) = match read {
+    let (current, absent) = match contents {
         Ok(text) => (text, None),
         Err(why) if why.kind() == io::ErrorKind::NotFound => (String::new(), Some(why)),
         Err(why) => return Err(RewriteError::NotWritten(why)),

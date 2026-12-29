@@ -1377,16 +1377,16 @@ impl Cycle<'_> {
                 false,
             );
         }
-        let sent = transport::deliver(self.helper.path(), agent, text, false, &vars);
+        let result = transport::deliver(self.helper.path(), agent, text, false, &vars);
         let proof = crate::store::binding::check();
         if let Err(why) = &proof {
-            let outcome = delivery_evidence(&sent);
+            let outcome = delivery_evidence(&result);
             let _ = writeln!(
                 std::io::stderr(),
                 "ae: watchdog: {action} for {agent}: {outcome}, but the watchdog could not verify the original session immediately afterward ({why})"
             );
         }
-        (sent, proof.is_err())
+        (result, proof.is_err())
     }
 
     /// Also used by the notices and updates that type in the daemon itself.
