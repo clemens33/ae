@@ -130,6 +130,12 @@ fn wait(what: &str, until: impl Fn() -> bool) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+/// [`wait`] for `what` while `child` lives: a child that left ends the wait.
+fn wait_live(child: &mut OwnedChild, what: &str, until: impl Fn() -> bool) {
+    let child = std::cell::RefCell::new(child);
+    let left = || child.borrow_mut().try_wait().expect("status").is_some();
+    wait(what, || until() || left());
+}
 fn executable(path: &Path, text: &str) {
     fs::write(path, text).expect("fixture executable");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("executable mode");
@@ -217,7 +223,7 @@ impl World {
             "duplicate" => text + &format!("{key}=tok-kid\n"),
             "duplicate-seat" => text + &format!("seat.{slot}=kid\n"),
             "duplicate-session" => text + &format!("session_id={A}\n"),
-            "session-garble" => text.replace("session_id=garbled-a", "session_id=garbled-b"),
+            "session-case" => text.replace(A, &A.to_ascii_uppercase()),
             _ => panic!("unknown fixture change"),
         };
         fs::write(self.meta(), next).expect("scratch mutation");
@@ -429,19 +435,23 @@ fn duplicated_required_identity_rows_are_unproven_not_retired() {
 }
 #[test]
 fn a_send_reproves_removed_and_replaced_seats_after_its_lock_wait() {
-    for mode in ["session-garble", "remove", "replace", "restamp"] {
+    for mode in ["session-case", "remove", "replace", "restamp"] {
         let w = World::new(&format!("sp-lock-{mode}"));
-        if mode == "session-garble" {
-            ae::meta::rewrite(&w.dir(), "session_id", Some("garbled-a")).expect("seed bad id");
-        }
         let held = w.lock();
         let before = w.screen();
-        let child = w
+        let mut child = w
             .command("send", true, false)
             .spawn()
             .expect("blocked send");
-        wait("admitted body", || w.bodies() > 0);
+        wait_live(&mut child, "admitted body", || w.bodies() > 0);
+        assert!(w.bodies() > 0, "the send left before its body: {mode}");
         w.change(mode, SLOT);
+        if mode == "session-case" {
+            let rows = read(w.meta());
+            let upper = format!("\nsession_id={}\n", A.to_ascii_uppercase());
+            let one = rows.matches("session_id=").count() == 1 && rows.contains(&upper);
+            assert!(one, "readback under the lock: {rows}");
+        }
         if mode == "restamp" {
             w.rig
                 .tmux(&["set-option", "-p", "-t", &w.pane, "@ae_agent", "successor"]);
@@ -450,12 +460,15 @@ fn a_send_reproves_removed_and_replaced_seats_after_its_lock_wait() {
         let output = finish(child);
         let word = if mode == "remove" {
             "retired"
-        } else if mode == "session-garble" {
+        } else if mode == "session-case" {
             "could not be proven"
         } else {
             "replaced"
         };
         w.refuse(&output, word);
+        let guard = "seat kid (spawned.0, launch tok-kid) could not be proven: its physical session or session id changed; NOTHING further was typed.";
+        let err = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(err.contains(guard), mode == "session-case", "{err}");
         assert!(
             w.events().contains("tok-kid"),
             "original launch missing: {}",
@@ -463,6 +476,25 @@ fn a_send_reproves_removed_and_replaced_seats_after_its_lock_wait() {
         );
         w.untouched(&before);
     }
+}
+#[test]
+fn a_send_from_an_initially_malformed_session_id_fails_promptly_and_types_nothing() {
+    let w = World::new("sp-garbled-a");
+    ae::meta::rewrite(&w.dir(), "session_id", Some("garbled-a")).expect("seed bad id");
+    let (held, before, rows) = (w.lock(), w.screen(), w.events());
+    let mut child = w.command("send", true, false).spawn().expect("send");
+    wait_live(&mut child, "an exit under the held lock", || false);
+    drop(held);
+    let output = finish(child);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "ae: send refused because the original session is no longer provable, so nothing was typed\n"
+    );
+    assert!(output.stdout.is_empty(), "a delivery was claimed");
+    assert_eq!(w.bodies(), 0, "a body was admitted");
+    assert_eq!(w.events(), rows, "the journal changed");
+    w.untouched(&before);
 }
 #[test]
 fn a_real_retire_during_the_quiet_gate_gives_an_ordinary_audited_refusal() {

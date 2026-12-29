@@ -7858,31 +7858,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "the test reads back the event ledger the production run wrote"
-    )]
-    fn ask_run_stamps_target_on_the_production_writer() {
+    /// One `ask` of `lead` in `s`; `during` runs as its injected paste returns.
+    fn ask_once(
+        dir: &std::path::Path,
+        tail: &[&str],
+        (session, agent, uuid): (&str, &str, &str),
+        during: impl FnOnce() + 'static,
+    ) -> (u8, Vec<u8>, String) {
         super::clear_test_hooks();
-        let dir = meta_dir("askrun/s", &format!("session_id={UUID}\nseat.worker.0=w\n"));
-        // The name the target was resolved by is another session's by the
-        // time the paste returns: the pin is the one admitted before it.
-        let renamed = dir.join("meta");
-        super::set_during_delivery(move || {
-            std::fs::write(renamed, format!("session_id={UUID_B}\n")).unwrap();
-        });
+        super::set_during_delivery(during);
         let ts = Timestamp::parse("2026-08-27T07:11:12Z").expect("ts");
-        let held = triple("/tmp/ae", "%9", UUID);
+        let held = triple("/tmp/ae", "%9", uuid);
         super::queue_observe(Ok(held.clone()));
         super::queue_observe(Ok(held.clone()));
         super::fixture_address("worker.0", "w");
         super::set_test_resolve(
             Resolved {
                 pane: "%9".to_owned(),
-                agent: "w".to_owned(),
+                agent: agent.to_owned(),
                 slot: "worker.0".to_owned(),
-                session: "s".to_owned(),
+                session: session.to_owned(),
             },
             ServerId::Ambient,
         );
@@ -7900,8 +7895,8 @@ mod tests {
         let mut err = Vec::new();
         let code = run(
             Kind::Ask,
-            &dir,
-            &["w".to_owned(), "q".to_owned()],
+            dir,
+            &words(tail),
             Some(&sender),
             "s",
             ts,
@@ -7911,8 +7906,31 @@ mod tests {
             &mut err,
         )
         .expect("ask run");
-        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
-        let events = std::fs::read_to_string(dir.join("events.jsonl")).expect("events");
+        super::clear_test_hooks();
+        (code, out, String::from_utf8_lossy(&err).into_owned())
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test reads back the event ledger the production run wrote"
+    )]
+    fn ask_run_stamps_target_on_the_production_writer() {
+        const UUID_C: &str = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
+        let body = format!("session_id={UUID}\nseat.worker.0=w\n");
+        let journal = |dir: &std::path::Path| {
+            std::fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default()
+        };
+        let unrecorded = |to: &str, dir: &std::path::Path| {
+            format!(
+                "ae: ask ae-20260827T071112Z-00000001 was delivered to {to} but its event was not emitted: could not append to {}: the original session is no longer provable. No answer can be matched. Do not ask again.\n",
+                dir.join("events.jsonl").display()
+            )
+        };
+        let dir = meta_dir("askrun/s", &body);
+        let (code, _, err) = ask_once(&dir, &["w", "q"], ("s", "w", UUID), || {});
+        let events = journal(&dir);
+        assert_eq!(code, 0, "{err}");
         assert!(events.contains(r#""action":"ask""#), "{events}");
         assert!(
             events.contains(r#""target_server":"/tmp/ae""#),
@@ -7927,8 +7945,57 @@ mod tests {
             !events.contains("identity_gap"),
             "a correlated opening must not name a gap: {events}"
         );
-        super::clear_test_hooks();
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = meta_dir("askrun/s", &body);
+        let hook = dir.join("meta");
+        let (code, out, err) = ask_once(&dir, &["w", "q"], ("s", "w", UUID), move || {
+            std::fs::write(hook, format!("session_id={UUID_B}\n")).unwrap();
+        });
+        let failed = (super::EXIT_FAILED, 0, unrecorded("w", &dir));
+        assert_eq!((code, out.len(), err), failed);
+        assert_eq!(journal(&dir), "", "the reissued session got a row");
+        let _ = dir.parent().map(std::fs::remove_dir_all);
+        // Surviving source, reissued receiver: its pin was read before the paste.
+        for changed in [false, true] {
+            let dir = meta_dir("askcross/s", &body);
+            let theirs = format!("session_id={UUID_B}\nseat.worker.0=w\n");
+            let receiver = meta_dir("askcross/t", &theirs);
+            let hook = receiver.join("meta");
+            let next = format!("session_id={UUID_C}\nseat.worker.0=w\n");
+            let appends = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let notes = appends.clone();
+            let (code, out, err) = crate::store::observe_appends(
+                move |path, landed| notes.borrow_mut().push((path.to_path_buf(), landed)),
+                || {
+                    let tail = ["--cross-session", "@t:w", "q"];
+                    ask_once(&dir, &tail, ("t", "@t:w", UUID_B), move || {
+                        if changed {
+                            std::fs::write(hook, next).unwrap();
+                        }
+                    })
+                },
+            );
+            let row = journal(&dir);
+            for pin in [
+                r#""action":"ask","target":"@t:w""#,
+                &format!(
+                    r#""target_session":"t","actor_session_id":"{UUID}","target_session_id":"{UUID_B}","target_server":"/tmp/ae","target_pane":"%9""#
+                ),
+                r#""cross_session":true"#,
+            ] {
+                assert!(row.contains(pin), "{pin}: {row}");
+            }
+            let mut landed = vec![(dir.join("events.jsonl"), true)];
+            if changed {
+                let failed = (super::EXIT_FAILED, 0, unrecorded("@t:w", &receiver));
+                assert_eq!((code, out.len(), err), failed);
+                assert_eq!(journal(&receiver), "", "the reissued receiver got a row");
+            } else {
+                assert_eq!((code, err.as_str(), journal(&receiver)), (0, "", row));
+                landed.push((receiver.join("events.jsonl"), true));
+            }
+            assert_eq!(appends.take(), landed, "source first, then the receiver");
+            let _ = dir.parent().map(std::fs::remove_dir_all);
+        }
     }
 
     #[test]
