@@ -910,16 +910,13 @@ fn refusal_recorded(dir: &Path, event: &EventFields<'_>, held: deliver::DeferHel
     let Ok(rows) = crate::watchdog::login::ledger(store::open(dir).events_source()) else {
         return false;
     };
-    crate::watchdog::refusal_recorded(
-        &rows,
-        event.action,
-        event.target,
-        event.reference,
-        matches!(
-            held,
-            deliver::DeferHeld::ComposerOccupied | deliver::DeferHeld::OccupiedAndViewed
-        ),
-    )
+    let draft = matches!(
+        held,
+        deliver::DeferHeld::ComposerOccupied | deliver::DeferHeld::OccupiedAndViewed
+    );
+    crate::watchdog::refusal_recorded(&rows, event.action, event.target, event.reference, |row| {
+        !draft || deliver::draft_refusal(row)
+    })
 }
 
 /// Record a send after its body was delivered or its submit was left

@@ -369,7 +369,7 @@ pub(crate) fn refusal_recorded(
     action: &str,
     target: &str,
     reference: &str,
-    draft: bool,
+    qualifies: impl Fn(&Event) -> bool,
 ) -> bool {
     for row in rows.iter().rev() {
         // A dead notice reuses the worker's name. Its own next journal
@@ -389,7 +389,7 @@ pub(crate) fn refusal_recorded(
             && row.reference.as_deref() == Some(reference)
             && row.target.as_deref() == Some(target)
             && row.action == crate::tracked::ABANDONED_ACTION
-            && (!draft || crate::tracked::draft_refusal(row))
+            && qualifies(row)
         {
             return true;
         }
@@ -5515,7 +5515,7 @@ mod tests {
             first.target = Some("parent".to_owned());
             let mut rows = vec![first];
             rows.extend(next);
-            super::refusal_recorded(&rows, "dead-notice", "parent", name, false)
+            super::refusal_recorded(&rows, "dead-notice", "parent", name, |_| true)
         };
         assert!(recorded("watchdog", None));
         assert!(recorded("child", None));

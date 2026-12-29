@@ -1592,15 +1592,6 @@ impl RolePin<'_> {
     }
 }
 
-/// The watchdog journals a routed delivery-abandoned row for a proven
-/// pre-input refusal. Keep its diagnostics on stderr without also appending
-/// a generic refusal on every retry. A later stage always gets its audit.
-fn owed(request: &crate::deliver::Request<'_>) -> bool {
-    request.actor == crate::watchdog::WATCHDOG_ACTOR
-        && !request.reference.is_empty()
-        && crate::watchdog::owed_notice(request.action)
-}
-
 /// One guarded delivery to `target`, narrowed by a `send` helper's expected
 /// seat or a console redirect's proved role. The flag says the expected seat
 /// itself refused (malformed, or its comparison failed at admission or
@@ -1624,13 +1615,19 @@ pub(crate) fn deliver_expected(
     bool,
 )> {
     let mode = address_mode(request.actor);
+    // The watchdog journals a routed delivery-abandoned row for a proven
+    // pre-input refusal. Keep its diagnostics on stderr without also appending
+    // a generic refusal on every retry. A later stage always gets its audit.
+    let owed = request.actor == crate::watchdog::WATCHDOG_ACTOR
+        && !request.reference.is_empty()
+        && crate::watchdog::owed_notice(request.action);
     let mut refuse = |reason: &Refusal| {
         report_refusal(
             request.dir,
             request.actor,
             reason,
             Stage::BeforeInput,
-            owed(request),
+            owed,
             err,
         )
     };
@@ -1677,7 +1674,7 @@ pub(crate) fn deliver_expected(
                 .exactly(exact)
                 .steered(steering)
                 .fenced(fence);
-            guard.owed = owed(request);
+            guard.owed = owed;
             if let Some(seat) = seat
                 && let Err(why) = seat.request_admitted(&guard)
             {
@@ -5427,18 +5424,16 @@ pub(crate) fn submitted_notice_line(
     Some(line)
 }
 
-/// Only the delivery clause is evidence. The sender's words after it
-/// can name any refusal, including one for a different seat.
-pub(crate) fn draft_refusal(row: &crate::events::Event) -> bool {
-    use crate::deliver::DeferHeld;
+/// Match only the delivery clause. The sender's words after it can name
+/// any refusal, including one for a different seat.
+pub(crate) fn refused_for(row: &crate::events::Event, clause: &str) -> bool {
     row.action == ABANDONED_ACTION
         && row.actor != CONSOLE_SINK
         && row.unverifiable.is_none()
-        && row.summary.as_deref().is_some_and(|summary| {
-            [DeferHeld::ComposerOccupied, DeferHeld::OccupiedAndViewed]
-                .iter()
-                .any(|held| summary.starts_with(&refusal_prefix(&held.describe())))
-        })
+        && row
+            .summary
+            .as_deref()
+            .is_some_and(|summary| summary.starts_with(&refusal_prefix(clause)))
 }
 
 /// What a refused delivery's row opens its summary with.

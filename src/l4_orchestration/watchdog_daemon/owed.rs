@@ -55,7 +55,7 @@ impl Cycle<'_> {
             // A missing pane, lock or identity can refuse before the sender
             // creates a delivery row. Keep that proof for restart too.
             let rows = super::read_events(self.meta_dir);
-            if !crate::watchdog::refusal_recorded(&rows, action, agent, reference, false) {
+            if !crate::watchdog::refusal_recorded(&rows, action, agent, reference, |_| true) {
                 self.journal().record_routed(
                     crate::tracked::ABANDONED_ACTION,
                     recipient,

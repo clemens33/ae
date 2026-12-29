@@ -1815,6 +1815,9 @@ pub fn pane_tty_args(server: &ServerId, pane: &str) -> Vec<String> {
     args
 }
 
+/// The pane option a chat or app sets to `yes` when rename may restart it.
+pub(crate) const CHAT_IDLE_OPTION: &str = "@ae_chat_idle";
+
 /// `display-message -p -t <pane> '#{@ae_console}'`: the chat-window stamp of
 /// one pane.
 #[must_use]

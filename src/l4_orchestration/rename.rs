@@ -1680,7 +1680,7 @@ fn restart_chats(
                 .filter(|pane| {
                     let id = &pane.pane_id;
                     let idle =
-                        transport::observe_pane_option(server, id, crate::console::toggle::IDLE);
+                        transport::observe_pane_option(server, id, crate::tmux::CHAT_IDLE_OPTION);
                     if pane.dead || idle.as_deref() == Some("yes") {
                         return true;
                     }

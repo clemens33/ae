@@ -14,7 +14,7 @@ use super::submit::first_console;
 use crate::inventory::ServerId;
 use crate::reader::{session_of, source_pane};
 use crate::session_tmux::{Op, argv, interpret_pane_id, picker_launcher};
-use crate::tmux::{OptionScope, WindowPane, session_target};
+use crate::tmux::{CHAT_IDLE_OPTION, OptionScope, WindowPane, session_target};
 use crate::{theme, transport};
 
 /// What the toggle does, decided from one pane listing.
@@ -215,8 +215,6 @@ fn move_chat_first(
 
 /// Only the live composer knows about hidden drafts. Publish transitions
 /// before drawing the corresponding frame, once per change.
-pub(crate) const IDLE: &str = "@ae_chat_idle";
-
 #[derive(Default)]
 pub(crate) struct IdleStamp(Option<bool>);
 
@@ -228,7 +226,7 @@ impl IdleStamp {
                 server,
                 OptionScope::Pane,
                 pane,
-                IDLE,
+                CHAT_IDLE_OPTION,
                 if free { "yes" } else { "no" },
             )
         {

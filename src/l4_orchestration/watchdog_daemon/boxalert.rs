@@ -62,8 +62,8 @@ fn blockage<'a>(
             }
             (ACTOR, HELD, Some(active)) => active.visible = true,
             (ACTOR, GAP, Some(active)) => active.visible = false,
-            (_, _, Some(active)) if tracked::draft_refusal(row) => active.refused = true,
-            (_, _, None) if tracked::draft_refusal(row) => prior = Some(row.ts.epoch()),
+            (_, _, Some(active)) if deliver::draft_refusal(row) => active.refused = true,
+            (_, _, None) if deliver::draft_refusal(row) => prior = Some(row.ts.epoch()),
             _ => {}
         }
     }

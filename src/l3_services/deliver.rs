@@ -1850,6 +1850,13 @@ impl DeferHeld {
     }
 }
 
+/// Which recorded holds positively prove a draft in the target composer.
+pub(crate) fn draft_refusal(row: &crate::events::Event) -> bool {
+    [DeferHeld::ComposerOccupied, DeferHeld::OccupiedAndViewed]
+        .iter()
+        .any(|held| crate::tracked::refused_for(row, &held.describe()))
+}
+
 /// One quiet-gate snapshot: what held, plus the evidence the operator's abandon
 /// line names. The journal, the relay audit and the compact word keep
 /// [`DeferHeld`]'s own words; only the stderr line carries the evidence, and
