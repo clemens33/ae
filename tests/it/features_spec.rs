@@ -28,6 +28,9 @@ const LAUNCHABLE: &str = "[profiles]\nidle = \"sleep 600\"\n[roster]\nlead = idl
     [workspace]\nmain = lead\nlayout = vertical\nwatchdog = false\nchat = off\n\
     auto_upgrade = off\n";
 
+/// The names that stay. `store` is retired.
+const KEPT: [&str; 5] = ["compose", "fleet", "lean", "worktree", "slim"];
+
 /// A hand-edited config: a CRLF line, odd blanks, a trailing comment, an unknown name, the same
 /// key in another section and in the text of a prompt, and no newline at the end.
 const EDITED: &str = "# mine\r\n[features]\ncompose=off\n  fleet   =   off   # until the review\n\
@@ -174,6 +177,26 @@ fn naming<'a>((_, stdout, stderr): &'a Answer, what: &str) -> Vec<&'a str> {
         .chain(stderr.lines())
         .filter(|line| line.contains(what))
         .collect()
+}
+
+/// The lines of an answer, on either stream, that say that `store` is retired.
+fn retirements((_, stdout, stderr): &Answer) -> Vec<&str> {
+    stdout
+        .lines()
+        .chain(stderr.lines())
+        .filter(|line| {
+            let lower = line.to_lowercase();
+            let said = words(&lower);
+            said.contains(&"store") && said.contains(&"retired")
+        })
+        .collect()
+}
+
+/// A retirement line is no unknown name and no typo, and it invites nobody back.
+fn plain(line: &str) -> bool {
+    ["unknown", "needs on or off", "features store", "sqlite3"]
+        .iter()
+        .all(|wrong| !line.contains(wrong))
 }
 
 /// The config is read by each command, so a hand edit counts at once, and a listing never writes.
@@ -426,25 +449,31 @@ fn a_project_config_switches_nothing_and_doctor_says_that_it_is_ignored() {
     );
 }
 
-/// CONTROL, green with and without the command: no `[features]` row stops a launch.
+/// CONTROL, green with and without the command: no `[features]` row stops a launch. A start says
+/// nothing of an old `store` row, leaves the config alone and makes no shared file.
 #[test]
 fn a_launch_starts_whatever_the_features_section_holds() {
-    let config = format!("{LAUNCHABLE}[features]\nwarp = on\nfleet = ON\n");
+    let config = format!("{LAUNCHABLE}[features]\nwarp = on\nfleet = ON\nstore = on\n");
     let rig = Switches::new("launch", Some(&config));
     std::fs::write(
         rig.scratch.join("work/.ae/config"),
-        "[features]\nfleet = on\nwarp = 7\n",
+        "[features]\nfleet = on\nwarp = 7\nstore = off\n",
     )
     .expect("a project config");
-    let (code, stdout, stderr) = rig.run_with(
+    let answer = rig.run_with(
         &["plain", "--no-attach"],
         &[
             ("TMUX_TMPDIR", rig.scratch.path().to_owned()),
             ("AE_TMUX_SERVER", rig.scratch.join("tmux.sock")),
         ],
     );
+    assert_eq!(retirements(&answer), Vec::<&str>::new(), "{answer:?}");
+    let (code, stdout, stderr) = answer;
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     assert!(stdout.contains("Session 'plain' started"), "{stdout}");
+    assert_eq!(rig.text(), config, "a start wrote the config");
+    let shared = rig.scratch.join("state/sessions/plain/shared.db");
+    assert!(!shared.exists(), "a start made the shared file");
 }
 
 /// `features` is a command word and so no session name. The names it switches are no commands.
@@ -552,4 +581,121 @@ fn slim_is_listed_as_off_and_switched_like_the_others() {
     assert_eq!(code, Some(0), "{stdout}{stderr}");
     assert_eq!(row(&rig.run(&["features"]), "slim"), "on config");
     assert_eq!(added(before, &rig.text()), Some(vec!["slim = on"]));
+}
+
+/// Whatever the old row holds, the list and the doctor say once that `store` is retired.
+#[test]
+fn an_old_store_row_is_one_retirement_line_in_the_list_and_in_doctor() {
+    for (tag, rows) in [
+        ("old-on", "store = on\n"),
+        ("old-off", "store = off\n"),
+        ("old-upper", "store = ON\n"),
+        ("old-word", "store = maybe\n"),
+        ("old-twice", "store = on\nstore = off\n"),
+    ] {
+        let config = format!("{LAUNCHABLE}[features]\n{rows}");
+        let rig = Switches::new(tag, Some(&config));
+        let answer = rig.run(&["features"]);
+        let listed = answer
+            .1
+            .lines()
+            .filter_map(|line| words(line).first().copied());
+        let listed: Vec<&str> = listed.collect();
+        assert_eq!((answer.0, listed), (Some(0), KEPT.to_vec()), "{answer:?}");
+        let said = retirements(&answer);
+        assert_eq!(said.len(), 1, "{rows:?}: {answer:?}");
+        assert!(plain(said[0]), "{rows:?}: {said:?}");
+        assert_eq!(naming(&answer, "store"), said, "{rows:?}");
+
+        let (exit, before) = rig.doctor(LAUNCHABLE);
+        let (same, warned) = rig.doctor(&config);
+        assert_eq!(
+            (same, warned.len()),
+            (exit, before.len() + 1),
+            "{rows:?}: {warned:?}"
+        );
+        let report = rig.run(&["doctor"]);
+        let said = retirements(&report);
+        assert_eq!(said.len(), 1, "{rows:?}: {report:?}");
+        assert!(said[0].starts_with("WARN") && plain(said[0]), "{said:?}");
+        assert_eq!(rig.text(), config, "{rows:?}: the old row stays");
+    }
+}
+
+/// A project config switches nothing, so its `store` row gets the line of every ignored section
+/// and no retirement. Beside a global `store` row, every other warning stays as it is.
+#[test]
+fn only_the_global_store_row_is_retired_and_the_other_warnings_stay() {
+    let rig = Switches::new("layers", None);
+    let (exit, before) = rig.doctor(LAUNCHABLE);
+    let local = rig.scratch.join("work/.ae/config");
+    std::fs::write(&local, "[features]\nstore = on\n").expect("a project config");
+
+    let (same, warned) = rig.doctor(LAUNCHABLE);
+    assert_eq!((same, warned.len()), (exit, before.len() + 1), "{warned:?}");
+    for answer in [rig.run(&["features"]), rig.run(&["doctor"])] {
+        assert_eq!(naming(&answer, "[features] in ").len(), 1, "{answer:?}");
+        assert_eq!(retirements(&answer), Vec::<&str>::new(), "{answer:?}");
+        assert!(
+            naming(&answer, "unknown [features]").is_empty(),
+            "{answer:?}"
+        );
+    }
+
+    let both = format!("{LAUNCHABLE}[features]\nstore = on\nwarp = on\nfleet = ON\n");
+    let (same, warned) = rig.doctor(&both);
+    assert_eq!((same, warned.len()), (exit, before.len() + 4), "{warned:?}");
+    let list = rig.run(&["features"]);
+    assert_eq!(list.2.lines().count(), 4, "{list:?}");
+    for answer in [list, rig.run(&["doctor"])] {
+        let lines = [
+            retirements(&answer).len(),
+            naming(&answer, "[features] in ").len(),
+            naming(&answer, "warp").len(),
+            naming(&answer, "\"ON\"").len(),
+        ];
+        assert_eq!(lines, [1; 4], "{answer:?}");
+    }
+}
+
+/// `store` is no name any more: neither a switch nor the usage brings it back.
+#[test]
+fn store_is_no_name_of_ae_features_any_more() {
+    let names = format!("Names: {}", KEPT.join(", "));
+    let help = Switches::new("help", None).run(&["features", "--help"]);
+    assert!(
+        help.0 == Some(0) && help.1.lines().any(|line| line == names),
+        "{help:?}"
+    );
+    for (tag, config) in [
+        ("gone-none", "[workspace]\nmain = lead\n"),
+        ("gone-on", "[features]\nstore = on\n"),
+        ("gone-off", "[features]\nstore = off\n"),
+    ] {
+        let rig = Switches::new(tag, Some(config));
+        for args in [&["store", "on"][..], &["store", "off"], &["store"]] {
+            let (code, stdout, stderr) = rig.run(&[&["features"][..], args].concat());
+            assert_eq!(code, Some(2), "{args:?}: {stdout}{stderr}");
+            let listed = stderr.lines().any(|line| line.ends_with(&names));
+            assert!(listed, "{args:?}: {stderr}");
+        }
+        assert_eq!(rig.text(), config, "a refusal wrote");
+        assert_eq!(rig.leftovers(), Vec::<String>::new(), "a refusal wrote");
+    }
+}
+
+/// A switch of another name keeps the old row byte for byte and says once that it is retired.
+#[test]
+fn a_switch_beside_an_old_store_row_keeps_it_and_says_once_that_it_is_retired() {
+    let config = "[features]\nstore = on   # mine\nfleet = off\n";
+    let rig = Switches::new("beside", Some(config));
+    let fleet_on = config.replacen("fleet = off", "fleet = on", 1);
+    for (value, expected) in [("on", fleet_on.as_str()), ("off", config)] {
+        let answer = rig.run(&["features", "fleet", value]);
+        assert_eq!(answer.0, Some(0), "{answer:?}");
+        assert_eq!(rig.text(), expected, "fleet {value}");
+        let said = retirements(&answer);
+        assert_eq!(said.len(), 1, "{answer:?}");
+        assert_eq!(naming(&answer, "store"), said, "{answer:?}");
+    }
 }

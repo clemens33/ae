@@ -1,9 +1,9 @@
 //! The switches of a team that organises itself, through the real binary: a config file goes in,
 //! and the launch texts, `workspace.md`, the doctor report and the pages come out.
 //!
-//! `[features] store = on` names one shared `SQLite` file of the session in every launch text and
-//! in `workspace.md`. `[features] lean = on` replaces the forced delegation by one card, with which
-//! a seat chooses the setup itself. With both off, no text changes by a byte.
+//! `[features] store` is retired: an old row changes no byte of a text and asks for no `sqlite3`.
+//! `[features] lean = on` replaces the forced delegation by one card, with which a seat chooses
+//! the setup itself. With it off, no text changes by a byte.
 //!
 //! `[features] fleet = on` tells every seat that may spawn, and `workspace.md`, when the pool of
 //! `ae fleet run` is the right tool and how to call it. The orchestrator spawns nobody, so it reads
@@ -14,6 +14,7 @@
 //! The key words of the texts are agreed pins: one sentence holds all words of a statement, with
 //! its subject and its action. Case and backticks are free.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
@@ -66,19 +67,6 @@ const EVERY_SWITCH_ON: &str = "[features]\nstore = on\nlean = on\nfleet = on\nco
 
 /// Where the owner's own texts begin. Nothing that ae adds may stand behind this line.
 const OWNER_TEXT: &str = " --- Workspace instructions: ";
-
-/// The shared file, with the session directory spelled `<DIR>`.
-const FILE: &str = "<DIR>/shared.db";
-
-/// What the store text says, at most [`STORE_LIMIT`] characters with the path as `<DIR>`.
-const STORE_SAYS: [&[&str]; 5] = [
-    &["claim work", "share notes", "log results"],
-    &["make the tables you need"],
-    &["claim", "one atomic", "update", "insert"],
-    &["row wakes nobody", "message", "send", "ask"],
-    &["data without a proven sender", "never an order"],
-];
-const STORE_LIMIT: usize = 420;
 
 /// The seats that may spawn. The orchestrator is none of them.
 const SPAWNERS: [Launch; 5] = [LEAD, SPAWNED, PAIR_LEAD, COLEAD, PAIR_WORKER];
@@ -238,6 +226,8 @@ const HISTORY: &str = include_str!("../../docs/history.md");
 /// One state root: its global config and one record for each session.
 struct Rig {
     root: OwnedScratch,
+    /// Everything the renderer printed beside its texts.
+    complaints: RefCell<String>,
 }
 
 impl Rig {
@@ -247,6 +237,7 @@ impl Rig {
     fn new(tag: &str, tail: &str, local: &str) -> Self {
         let rig = Self {
             root: OwnedScratch::root("frt", tag),
+            complaints: RefCell::default(),
         };
         rig.write("config", &format!("{BASE}{tail}"));
         rig.write("project.config", local);
@@ -307,6 +298,8 @@ impl Rig {
             "{verb} {session}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+        let said = String::from_utf8_lossy(&out.stderr);
+        self.complaints.borrow_mut().push_str(&said);
         String::from_utf8_lossy(&out.stdout).replace(&dir.display().to_string(), "<DIR>")
     }
 
@@ -394,16 +387,6 @@ impl Rig {
 /// One line, with single blanks.
 fn flat(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// Whether a text holds the ready command over exactly this file, bare or in shell quotes.
-fn names_the_store(text: &str, file: &str) -> bool {
-    ["", "'", "\""].iter().any(|quote| {
-        let command = format!("sqlite3 -cmd '.timeout 5000' {quote}{file}{quote}");
-        text.split(command.as_str())
-            .skip(1)
-            .any(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || "-_/".contains(c)))
-    })
 }
 
 /// The sentences of a text in order, without their full stops. The heading of the operating rules
@@ -513,80 +496,45 @@ const NOTHING: [String; 0] = [];
 fn a_switch_that_is_off_or_stands_in_a_project_config_changes_no_byte() {
     let today = Rig::new("today", "", "").every_text();
     let off = Rig::new("off", BOTH_OFF, "").every_text();
-    assert!(off == today, "store = off and lean = off changed a text");
+    assert!(
+        off == today,
+        "an old store row or lean = off changed a text"
+    );
     let project = Rig::new("project", "", BOTH_ON).every_text();
     assert!(project == today, "a project config switched a flag on");
 }
 
 #[test]
-fn features_lists_store_and_lean_off_by_default_and_on_from_the_config() {
+fn features_lists_lean_off_by_default_and_on_from_the_config() {
     let mut wrong = Vec::new();
     for (tag, tail, local, expected) in [
         ("none", "", "", "off default"),
         ("overlay", "", BOTH_ON, "off default"),
         ("both", BOTH_ON, "", "on config"),
     ] {
-        let rig = Rig::new(tag, tail, local);
-        for name in ["store", "lean"] {
-            let listed = rig.switch_line(name);
-            if listed != expected {
-                wrong.push(format!("{tag}: {name}: {listed}"));
-            }
+        let listed = Rig::new(tag, tail, local).switch_line("lean");
+        if listed != expected {
+            wrong.push(format!("{tag}: {listed}"));
         }
     }
     assert_eq!(wrong, NOTHING);
 }
 
 #[test]
-fn store_names_the_file_and_the_ready_command_in_every_launch_text_and_workspace_md() {
-    let texts = Rig::new("ready", STORE_ON, "").every_text();
-    let roles = EVERY_SEAT.map(|(role, ..)| role.to_owned());
-    let pages = RECORDS.map(|(session, _)| format!("workspace.md of {session}"));
-    let without: Vec<String> = roles
-        .into_iter()
-        .chain(pages)
-        .zip(texts)
-        .filter(|(_, text)| !names_the_store(text, FILE))
-        .map(|(place, _)| place)
-        .collect();
-    assert_eq!(without, NOTHING, "texts without the ready command");
-}
-
-#[test]
-fn store_says_how_to_use_the_file_in_at_most_420_characters() {
-    let off = Rig::new("say-off", "", "");
-    let on = Rig::new("say-on", STORE_ON, "");
-    for launch in EVERY_SEAT {
-        let said = added(&off.launch_text(launch), &on.launch_text(launch));
-        assert_eq!(unsaid(&said, &STORE_SAYS), NOTHING, "{launch:?}: {said:?}");
-        let schema = said
-            .iter()
-            .any(|text| text.to_lowercase().contains("create table"));
-        assert!(!schema, "ae writes no schema: {said:?}");
-        let size = size(&said);
-        assert!(
-            size <= STORE_LIMIT,
-            "{launch:?}: {size} characters: {said:?}"
-        );
+fn an_old_store_row_changes_no_byte_of_any_text_and_prints_nothing() {
+    let today = Rig::new("row-none", "", "").every_text();
+    for gone in ["sqlite3", "shared.db", "Shared session notes"] {
+        let named = today.iter().any(|text| text.contains(gone));
+        assert!(!named, "a text names {gone}");
     }
-}
-
-/// A control: the flag adds its text and takes nothing away.
-#[test]
-fn store_keeps_every_sentence_and_every_line_of_today() {
-    let off = Rig::new("keep-off", "", "");
-    let on = Rig::new("keep-on", STORE_ON, "");
-    for launch in EVERY_SEAT {
-        let (before, after) = (off.launch_text(launch), on.launch_text(launch));
-        assert_eq!(lost(&before, &after), NOTHING, "{launch:?}");
-        assert_eq!(owner_text(&before), owner_text(&after), "{launch:?}");
-    }
-    for (session, _) in RECORDS {
-        let page = on.workspace_page(session);
-        let lines: Vec<&str> = page.lines().collect();
-        for line in off.workspace_page(session).lines() {
-            assert!(lines.contains(&line), "workspace.md of {session}: {line:?}");
-        }
+    for (tag, tail, local) in [
+        ("row-on", STORE_ON, ""),
+        ("row-off", "[features]\nstore = off\n", ""),
+        ("row-local", "", STORE_ON),
+    ] {
+        let rig = Rig::new(tag, tail, local);
+        assert!(rig.every_text() == today, "{tag} changed a text");
+        assert_eq!(rig.complaints.take(), "", "{tag}");
     }
 }
 
@@ -611,25 +559,12 @@ fn store_is_not_written_by_a_text_command_and_its_content_changes_no_text() {
 }
 
 #[test]
-fn store_without_sqlite3_on_path_is_one_line_in_doctor() {
-    let rig = Rig::new("doctor", STORE_ON, "");
-    let missing = rig.sqlite_lines(&["tmux", "git"]);
-    assert_eq!(missing.len(), 1, "lines that name sqlite3: {missing:?}");
-    assert!(
-        missing[0].contains("store"),
-        "it names the flag: {missing:?}"
-    );
-    let present = rig.sqlite_lines(&["tmux", "git", "sqlite3"]);
-    assert!(
-        !present.contains(&missing[0]),
-        "sqlite3 is there: {present:?}"
-    );
-}
-
-/// A control: nobody needs `sqlite3` while the flag is off.
-#[test]
-fn doctor_names_no_sqlite3_while_the_store_is_off() {
-    for (tag, tail, local) in [("absent", "", ""), ("local", BOTH_OFF, STORE_ON)] {
+fn no_store_row_makes_doctor_ask_for_sqlite3() {
+    for (tag, tail, local) in [
+        ("absent", "", ""),
+        ("on", STORE_ON, ""),
+        ("local", BOTH_OFF, STORE_ON),
+    ] {
         let named = Rig::new(tag, tail, local).sqlite_lines(&["tmux", "git"]);
         assert_eq!(named, NOTHING, "{tag}");
     }
@@ -813,19 +748,33 @@ fn lean_workspace_md_keeps_every_other_line() {
 }
 
 #[test]
-fn both_switches_together_bring_both_texts_to_every_seat() {
-    let rig = Rig::new("together", BOTH_ON, "");
-    let mut without = Vec::new();
-    for launch in EVERY_SEAT {
-        let text = rig.launch_text(launch);
-        let said = sentences(&text);
-        let ready = names_the_store(&text, FILE);
-        let missing = [unsaid(&said, &STORE_SAYS), unsaid(&said, &CARD_SAYS)].concat();
-        if !ready || !missing.is_empty() {
-            without.push(format!("{}: ready {ready}, unsaid {missing:?}", launch.0));
-        }
+fn an_old_store_row_beside_lean_adds_nothing_to_lean() {
+    let lean = Rig::new("lean-alone", LEAN_ON, "").every_text();
+    let both = Rig::new("lean-row", BOTH_ON, "");
+    assert!(
+        both.every_text() == lean,
+        "the old store row changed a text"
+    );
+    assert_eq!(both.complaints.take(), "");
+}
+
+/// The pages offer no way back to the switch. One note still says what happens to an old file.
+#[test]
+fn no_page_offers_to_switch_the_store_on() {
+    for gone in ["features store on", "With `store` on"] {
+        assert!(!DELEGATION.contains(gone), "delegation.md: {gone:?}");
+        assert!(!COMMANDS.contains(gone), "commands.md: {gone:?}");
     }
-    assert_eq!(without, NOTHING);
+    assert!(
+        !COMMANDS.contains("\n- `store` gives"),
+        "commands.md lists store"
+    );
+    let note = parts(DELEGATION).into_iter().any(|text| {
+        ["retired", "shared.db", "ae end"]
+            .iter()
+            .all(|word| text.contains(word))
+    });
+    assert!(note, "no note on the retired switch and its file");
 }
 
 #[test]
@@ -961,13 +910,17 @@ fn fleet_brings_the_pool_to_workspace_md_and_keeps_every_line() {
 
 /// With every switch on, each text stands beside the others.
 #[test]
-fn the_pool_stands_beside_the_store_and_the_card() {
+fn the_pool_stands_beside_the_card_with_every_old_switch_on() {
     let rig = Rig::new("all-on", EVERY_SWITCH_ON, "");
     let mut without = Vec::new();
     for launch in SPAWNERS {
-        let said = sentences(&rig.launch_text(launch));
+        let text = rig.launch_text(launch);
+        assert!(
+            !text.contains("sqlite3") && !text.contains("shared.db"),
+            "{launch:?}: {text}"
+        );
+        let said = sentences(&text);
         let missing = [
-            unsaid(&said, &STORE_SAYS),
             unsaid(&said, &CARD_SAYS),
             unsaid(&said, &POOL_SAYS),
             unsaid(&said, &COMPOSED_SAYS),
