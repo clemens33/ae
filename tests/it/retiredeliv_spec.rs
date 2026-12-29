@@ -701,3 +701,66 @@ fn a_reseated_target_whose_slot_had_an_earlier_retire_still_answers() {
     let reply = rig.helper("s", "reply", &[&id, "answer"], Some(&target));
     delivered(&rig, "s", (A, "lead"), &id, &reply);
 }
+
+/// `accept` of `id` from `resp`'s main `pane`: the exit code, the accept records of `id` in the
+/// ledgers of `req` and `resp`, and stderr.
+fn accept(rig: &Rig, pane: &str, id: &str) -> (Option<i32>, [usize; 2], String) {
+    let (code, _, err) = rig.helper("resp", "accept", &[id, "on it"], Some(pane));
+    let accepted = ["req", "resp"].map(|session| {
+        fs::read_to_string(rig.dir(session).join("events.jsonl"))
+            .expect("session ledger")
+            .lines()
+            .filter(|line| line.contains(r#""action":"accept""#) && line.contains(id))
+            .count()
+    });
+    (code, accepted, err)
+}
+
+#[test]
+fn a_cross_session_accept_after_the_askers_retire_is_recorded_in_neither_ledger() {
+    let rig = Rig::new("rdacceptgone");
+    let [lead, ..] = rig.create("req", A);
+    let [target, ..] = rig.create("resp", B);
+    let old = seat(&rig, "req", "worker", "tok-old");
+    let id = ask(&rig, "req", &old, "@resp:lead");
+    retire(&rig, "req", &lead, "worker");
+    // The same name lives at the same slot again; only the retire record tells the two apart.
+    seat(&rig, "req", "worker", "tok-new");
+    let (code, accepted, err) = accept(&rig, &target, &id);
+    assert_eq!(
+        (code, accepted),
+        (Some(1), [0, 0]),
+        "accept promised a reply that its retired asker can never get: {err}"
+    );
+    assert!(
+        err.lines()
+            .any(|line| line.contains(&id) && line.contains("retired")),
+        "the refusal must name the request and the retirement: {err}"
+    );
+}
+
+#[test]
+fn a_cross_session_accept_for_a_live_asker_ignores_its_reseat_and_retired_namesakes() {
+    let rig = Rig::new("rdacceptlive");
+    let [lead, ..] = rig.create("req", A);
+    let [target, ..] = rig.create("resp", B);
+    let first = seat(&rig, "req", "worker", "tok-first");
+    let id = ask(&rig, "req", &first, "@resp:lead");
+    // A reseat after the ask leaves the same live seat with a new launch token.
+    let meta = rig.dir("req").join("meta");
+    let rows = fs::read_to_string(&meta).expect("session meta");
+    assert!(rows.contains("launch_id.spawned.0=tok-first\n"), "{rows}");
+    fs::write(&meta, rows.replace("=tok-first\n", "=tok-moved\n")).expect("reseated launch row");
+    rig.append("req", r#"{"ts":"2026-10-24T10:01:00Z","actor":"lead","action":"reseat","target":"worker","target_slot":"spawned.0","summary":"fake -> fake-other, kept"}"#);
+    let (code, accepted, err) = accept(&rig, &target, &id);
+    assert_eq!((code, accepted), (Some(0), [1, 1]), "reseated asker: {err}");
+    // Two retired seats share the next asker's name and slot: its predecessor, retired before
+    // the ask, and a seat of the target's session, retired after it.
+    retire(&rig, "req", &lead, "worker");
+    let second = seat(&rig, "req", "worker", "tok-second");
+    seat(&rig, "resp", "worker", "tok-namesake");
+    let id = ask(&rig, "req", &second, "@resp:lead");
+    retire(&rig, "resp", &target, "worker");
+    let (code, accepted, err) = accept(&rig, &target, &id);
+    assert_eq!((code, accepted), (Some(0), [1, 1]), "live namesake: {err}");
+}
