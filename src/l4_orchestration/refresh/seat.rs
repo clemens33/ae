@@ -495,6 +495,7 @@ mod tests {
 
     const ID: &str = "11111111-1111-4111-8111-111111111111";
     const START: &str = "main:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:11:MonDec2210";
+    const IMPLICIT: &str = "implicit:@/a\nconfig_home_base.main=@";
 
     #[test]
     fn a_pane_stamped_for_another_seat_is_not_this_one() {
@@ -828,5 +829,58 @@ mod tests {
         runs("claude");
         rig.0.tool = ToolKind::Codex;
         assert_eq!(why(rig.0.resumable()), Some(Refusal::Tool));
+    }
+
+    /// A seat of `tool` that recorded store `a` and whose default home is a link to `leads`, and
+    /// whether a start accepts that. Store `b` holds the same conversation: only the link differs.
+    fn linked(tag: &str, tool: ToolKind, leads: &str, rows: &str) -> std::io::Result<(bool, Rig)> {
+        let (mut rig, name) = (Rig::new(tag), tool.as_str());
+        (rig.0.dir, rig.0.tool) = (std::fs::canonicalize(&rig.0.dir)?, tool);
+        let home = rig.0.dir.join("home");
+        let row = format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{ID}\"}}}}\n");
+        for path in ["sessions/2026/12/23/rollout-", "projects/-/"] {
+            for store in ["a", "b"] {
+                let file = home.join(format!("{store}/{path}{ID}.jsonl"));
+                std::fs::create_dir_all(file.with_file_name(""))?;
+                std::fs::write(file, &row)?;
+            }
+        }
+        std::os::unix::fs::symlink(home.join(leads), home.join(format!(".{name}")))?;
+        let meta = format!(
+            "session=s\nwork_dir=/\nconfig=@/config\nseat.main=lead\nprofile.main=cx\n\
+             agent_bin.main={name}\nharness_session.main={ID}\nconfig_home.main={rows}\n"
+        )
+        .replace('@', &home.to_string_lossy());
+        std::fs::write(rig.0.dir.join("meta"), meta)?;
+        let config = format!("[clients]\n{name} = {name}\n\n[profiles]\ncx = \"{name}\"\n");
+        std::fs::write(home.join("config"), config)?;
+        std::fs::write(crate::run::started_marker(&rig.0.dir, "main"), "")?;
+        Ok((crate::run::build(&rig.0.dir, "main").is_ok(), rig))
+    }
+
+    #[test]
+    fn a_default_home_that_leads_to_another_store_is_refused_before_the_stop() {
+        let refusals = [ToolKind::Codex, ToolKind::Claude].map(|tool| {
+            let arm = format!("setup {tool:?}: a start refuses a link to store b");
+            let (starts, rig) = linked("relinked", tool, "b", IMPLICIT).expect(&arm);
+            assert!(!starts, "{arm}");
+            why(rig.0.resumable())
+        });
+        assert_eq!(refusals, [Some(Refusal::Store); 2], "Codex and Claude");
+    }
+
+    #[test]
+    fn the_recorded_store_an_explicit_store_and_a_slim_seat_keep_their_answer() {
+        for tool in [ToolKind::Codex, ToolKind::Claude] {
+            for (leads, rows) in [("a", IMPLICIT), ("../home/a", IMPLICIT), ("b", "@/a")] {
+                let arm = format!("setup {tool:?} {leads}: a start accepts store a");
+                let (starts, rig) = linked("samestore", tool, leads, rows).expect(&arm);
+                assert!(starts, "{arm}");
+                assert_eq!(why(rig.0.resumable()), None, "{tool:?} {leads}");
+            }
+        }
+        let slim = format!("{IMPLICIT}\nslim.main=on");
+        let (_, rig) = linked("samestore", ToolKind::Codex, "b", &slim).expect("setup: slim");
+        assert_eq!(why(rig.0.resumable()), Some(Refusal::Tool), "a slim seat");
     }
 }
