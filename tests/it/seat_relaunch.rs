@@ -1264,6 +1264,105 @@ fn a_conversation_that_dies_inside_run_moves_its_floor_forward_and_leaves_the_sl
     );
 }
 
+// ---- a worker that works in its own folder ---------------------------------
+
+/// The one conversation of [`own_folder_seat`].
+pub(crate) const OWN_ID: &str = "22222222-2222-4222-8222-222222222222";
+
+/// A running Claude worker `scout` in its own folder, as `spawn --dir` records
+/// it: beside the rig home and apart from the session's folder.
+pub(crate) struct OwnFolderSeat {
+    pub(crate) pane: String,
+    pub(crate) folder: PathBuf,
+    _root: super::cli::OwnedScratch,
+}
+
+/// The seat starts in `folder` on account `a`, and its conversation lies in
+/// that folder's project only.
+pub(crate) fn own_folder_seat(rig: &Rig, tag: &str) -> OwnFolderSeat {
+    let root = super::cli::OwnedScratch::root("own", tag);
+    assert!(std::fs::create_dir_all(root.path().join("tree")).is_ok());
+    let real = |path: &Path| {
+        std::fs::canonicalize(path).unwrap_or_else(|why| panic!("{}: {why}", path.display()))
+    };
+    let folder = real(&root.path().join("tree"));
+    let account = real(&rig.scratch).join("home-a");
+    let meta = rig.dir.join("meta");
+    rig.seat_rows("spawned.0", "scout", "claude-a", "claude");
+    let rows = format!("{}work_dir.spawned.0={}\n", rig.meta(), folder.display());
+    assert!(std::fs::write(&meta, rows).is_ok(), "the seat's folder");
+    let pane = rig.new_pane("spawned.0", "scout");
+    let enter = format!("cd '{}'", folder.display());
+    assert!(rig.tmux(&["send-keys", "-t", &pane, &enter, "Enter"]).0);
+    rig.start(&pane, "spawned.0", "claude");
+    // Replaced, not appended: a row that appears twice reads as no value.
+    let mut rows = String::new();
+    for line in rig.meta().lines().filter(|line| {
+        !line.starts_with("harness_session.spawned.0=")
+            && !line.starts_with("config_home.spawned.0=")
+    }) {
+        let _ = writeln!(rows, "{line}");
+    }
+    let _ = writeln!(
+        rows,
+        "harness_session.spawned.0={OWN_ID}\nconfig_home.spawned.0={}",
+        account.display()
+    );
+    assert!(std::fs::write(&meta, rows).is_ok(), "the seat's history");
+    let project = account
+        .join("projects")
+        .join(ae::carry::project_key(&folder));
+    assert!(std::fs::create_dir_all(&project).is_ok());
+    let transcript = "{\"type\":\"user\"}\n{\"type\":\"assistant\"}\n";
+    assert!(std::fs::write(project.join(format!("{OWN_ID}.jsonl")), transcript).is_ok());
+    OwnFolderSeat {
+        pane,
+        folder,
+        _root: root,
+    }
+}
+
+/// The argv line and the `cwd=` line of launch `number`, waited for: a tool can
+/// hold its pane before it has written its receipt.
+pub(crate) fn launch_receipt(rig: &Rig, number: usize) -> (String, String) {
+    let deadline = Instant::now() + PANE_WAIT;
+    loop {
+        let logged = whole_lines(rig.launched().into_bytes());
+        let lines: Vec<&str> = logged.lines().collect();
+        let starts = lines.iter().filter(|line| line.starts_with("cwd=")).count();
+        if let [.., argv, cwd] = lines[..]
+            && starts >= number
+        {
+            return (argv.to_owned(), cwd.to_owned());
+        }
+        assert!(
+            Instant::now() < deadline,
+            "launch {number} never logged: {logged}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_worker_with_its_own_folder_relaunches_there_on_the_same_conversation() {
+    let rig = Rig::new("ownre");
+    let seat = own_folder_seat(&rig, "ownre");
+    rig.kill_tools(&seat.pane);
+    assert!(
+        rig.tmux(&["send-keys", "-t", &seat.pane, "cd /", "Enter"])
+            .0
+    );
+
+    let (code, out, err) = rig.run("_relaunch", &["scout"]);
+
+    assert_eq!(code, Some(0), "out={out} err={err}");
+    let (argv, cwd) = launch_receipt(&rig, 2);
+    assert_eq!(cwd, format!("cwd={}", seat.folder.display()), "{argv}");
+    assert!(argv.contains(&format!("--resume {OWN_ID}")), "{argv}");
+    assert!(!argv.contains("--session-id"), "{argv}");
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), OWN_ID);
+}
+
 // ---- what the pane is actually handed -------------------------------------
 
 #[test]

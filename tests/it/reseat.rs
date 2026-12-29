@@ -16,7 +16,7 @@
 
 use std::fmt::Write as _;
 
-use super::seat_relaunch::Rig;
+use super::seat_relaunch::{OWN_ID, Rig, launch_receipt, own_folder_seat};
 
 mod codexhold_spec;
 mod enterrest_spec;
@@ -267,6 +267,71 @@ fn a_running_seat_is_stopped_in_place_and_moved() {
     let events = rig.events();
     assert!(events.contains("stopped claude in place"), "{events}");
     assert!(events.contains("reseated scout"), "{events}");
+}
+
+/// `reseat` of the seat `scout`, typed in the lead's pane.
+fn reseat_scout(rig: &Rig, tail: &[&str]) -> (Option<i32>, String, String) {
+    let mut words = vec!["reseat", rig.session.as_str(), "scout"];
+    words.extend_from_slice(tail);
+    rig.run_top(&rig.main_pane, &words)
+}
+
+#[test]
+fn a_worker_with_its_own_folder_carries_its_conversation_in_that_folder() {
+    let rig = Rig::new("owncarry");
+    let seat = own_folder_seat(&rig, "owncarry");
+
+    let (code, out, err) = reseat_scout(&rig, &["--using", "fake-claude-b"]);
+
+    assert_eq!(code, Some(0), "out={out} err={err}");
+    let (argv, cwd) = launch_receipt(&rig, 2);
+    assert_eq!(cwd, format!("cwd={}", seat.folder.display()), "{argv}");
+    assert!(argv.contains(&format!("--resume {OWN_ID}")), "{argv}");
+    assert!(!argv.contains("--session-id"), "{argv}");
+    let project = ae::carry::project_key(&seat.folder);
+    let carried = rig.scratch.join("home-b/projects").join(project);
+    assert!(carried.join(format!("{OWN_ID}.jsonl")).exists(), "{out}");
+}
+
+#[test]
+fn a_worker_whose_folder_is_gone_is_refused_before_its_tool_is_stopped() {
+    let rig = Rig::new("owngone");
+    let seat = own_folder_seat(&rig, "owngone");
+    let pid = rig.tool_pid(&seat.pane, "claude");
+    assert!(pid.is_some());
+    assert!(std::fs::remove_dir_all(&seat.folder).is_ok());
+
+    // Another tool: no conversation travels, so no carry check refuses first.
+    let (code, out, err) = reseat_scout(&rig, &["--using", "fake-opencode"]);
+
+    assert_ne!(code, Some(0), "out={out} err={err}");
+    let folder = seat.folder.display().to_string();
+    assert!(
+        [folder.as_str(), "scout", "spawned.0"]
+            .iter()
+            .any(|name| err.contains(name)),
+        "the refusal names the folder or the seat: {err}"
+    );
+    assert_eq!(rig.tool_pid(&seat.pane, "claude"), pid, "{err}");
+    assert_eq!(rig.meta_row("profile.spawned.0"), "fake-claude-a");
+    assert_eq!(rig.meta_row("harness_session.spawned.0"), OWN_ID);
+    assert!(!rig.events().contains("stopped claude"), "{err}");
+}
+
+#[test]
+fn a_named_conversation_is_looked_up_in_the_workers_own_folder() {
+    let rig = Rig::new("ownpick");
+    let seat = own_folder_seat(&rig, "ownpick");
+    let pid = rig.tool_pid(&seat.pane, "claude");
+    // No login holds this one, so the refusal names the folder ae looked for.
+    let absent = "33333333-3333-4333-8333-333333333333";
+
+    let tail = ["--conversation", absent, "--using", "fake-claude-b"];
+    let (code, out, err) = reseat_scout(&rig, &tail);
+
+    assert_ne!(code, Some(0), "out={out} err={err}");
+    assert!(err.contains(&seat.folder.display().to_string()), "{err}");
+    assert_eq!(rig.tool_pid(&seat.pane, "claude"), pid, "{err}");
 }
 
 #[test]
