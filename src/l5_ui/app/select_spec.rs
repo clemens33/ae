@@ -447,3 +447,75 @@ fn a_press_read_before_a_frame_of_other_cells_begins_nothing() {
         let _ = drag(&mut app, "omegaQ");
     }
 }
+
+/// The whole panel is the judge, as it is for a drag under way: the rest of
+/// the pressed word counts, and so does a row the drag never touches.
+#[test]
+fn a_press_read_before_its_panel_changed_elsewhere_begins_nothing() {
+    // The chat grows upwards and a viewed seat downwards, so the pressed cells
+    // are the same in each of these newer frames.
+    let newer: [(bool, &[&str]); 4] = [
+        (false, &["alphaQ"]),
+        (false, &["older words", "alphaZ"]),
+        (true, &["alphaQ"]),
+        (true, &["alphaZ", "later words"]),
+    ];
+    for (viewed, words) in newer {
+        let mut app = if viewed { peeking() } else { app() };
+        let start = at(&frame(&mut app), "alphaZ");
+        let made = Instant::now();
+        if viewed {
+            let lines = words.iter().map(|&line| line.to_owned()).collect();
+            app.peek.shown = Some(peek::Body::Lines(lines));
+        } else {
+            app.lane = Rc::new(Lane {
+                items: words.iter().map(|&body| item(body)).collect(),
+                coverage: vec![],
+            });
+        }
+        let newest = frame(&mut app);
+        assert_eq!(at(&newest, "alpha"), start, "control: {viewed}, {words:?}");
+        let end = (start.0 + 2, start.1);
+        read_at(&mut app, MouseKind::Click, start, made);
+        read_at(&mut app, MouseKind::Drag, end, Instant::now());
+        let shown = frame(&mut app);
+        assert!(
+            changed(&newest, &shown, start.1).is_empty(),
+            "R7 the panel changed, so nothing lights: viewed {viewed}, {words:?}"
+        );
+        read_at(&mut app, MouseKind::Release, end, Instant::now());
+        let _ = frame(&mut app);
+        no_ship(&mut app);
+    }
+}
+
+/// And only the panel under the press: a newer frame mostly goes out because
+/// something else on the screen changed, here the hint on the last row.
+#[test]
+fn a_press_read_before_a_change_outside_its_panel_begins_its_drag() {
+    let panels: [(Open, &str); 4] = [
+        (app, "alphaZ"),
+        (seated, "one"),
+        (seated, "BODYSEAT"),
+        (peeking, "alphaZ"),
+    ];
+    for (open, word) in panels {
+        let mut app = open();
+        let start = at(&frame(&mut app), word);
+        let made = Instant::now();
+        app.flash = Some(("a newer hint".to_owned(), Instant::now()));
+        let newest = frame(&mut app);
+        let (_, hinted) = at(&newest, "a newer hint");
+        assert_eq!(hinted, 44, "control, the last row changed: {word}");
+        assert_eq!(at(&newest, word), start, "control, the same cells: {word}");
+        let end = (start.0 + 2, start.1);
+        read_at(&mut app, MouseKind::Click, start, made);
+        read_at(&mut app, MouseKind::Drag, end, Instant::now());
+        let shown = frame(&mut app);
+        assert_eq!(
+            changed(&newest, &shown, start.1),
+            (start.0..=end.0).collect::<Vec<_>>(),
+            "R7 a change elsewhere takes no drag away: {word}"
+        );
+    }
+}

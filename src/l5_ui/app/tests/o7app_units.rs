@@ -1480,6 +1480,49 @@ fn a_panel_press_read_before_a_frame_of_the_same_cells_begins_its_drag() {
     }
 }
 
+/// The panel's own cells judge a press read before a newer frame: a newer read
+/// of the main column beside it takes no drag away, a changed panel does, also
+/// where the pressed word stands as it was.
+#[test]
+fn a_late_panel_press_is_judged_by_the_panels_own_cells() {
+    let orch = crate::orchestrator::ORCHESTRATOR_SESSION;
+    for (name, body, begins) in [
+        ("api", "OTHERWORDS alpha beta", true),
+        (orch, "PANELWORDS alpha zeta", false),
+    ] {
+        let root = Root::new("o7latejudge");
+        let (mut app, _reader) = orchestrated(&root, false);
+        app.answer(view(orch, ID, 100, "PANELWORDS alpha beta"));
+        app.answer(view("api", ID, 100, "MAINWORDS alpha beta"));
+        let seen =
+            |buf: &Buffer| (0..45).find_map(|y| cell_of(buf, "PANELWORDS", y, 0).map(|x| (x, y)));
+        let first = at(160, 45, &mut app);
+        app.frame_shown(Instant::now());
+        let (x, y) = seen(&first).unwrap_or_else(|| panic!("{name}: {}", text(&first)));
+        let older = Instant::now();
+        app.answer(view(name, ID, 101, body));
+        let newest = at(160, 45, &mut app);
+        app.frame_shown(Instant::now());
+        let shown = text(&newest);
+        assert!(shown.contains(body), "control, a newer read: {shown}");
+        assert_eq!(seen(&newest), Some((x, y)), "control, the word: {name}");
+        for (kind, column, read) in [
+            (MouseKind::Click, x, older),
+            (MouseKind::Drag, x + 9, Instant::now()),
+        ] {
+            let mouse = Mouse {
+                kind,
+                column,
+                row: y,
+            };
+            assert!(take_keys(&mut app, vec![(Key::Mouse(mouse), read)]).is_some());
+        }
+        let _ = at(160, 45, &mut app);
+        let dragged = app.select.as_ref().is_some_and(|held| held.sel.moved());
+        assert_eq!(dragged, begins, "{name} was read again: {:?}", app.flash);
+    }
+}
+
 /// The main sidebar cell of `ops` in `app`'s closed frame at 160x45.
 fn ops_cell(app: &mut App) -> Mouse {
     let closed = at(160, 45, app);
