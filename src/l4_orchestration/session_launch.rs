@@ -3746,8 +3746,10 @@ fn trim_journal(dir: &Path) -> Option<String> {
             let mut held = crate::effort::retained(dropped, window, session, &live);
             held.resize(dropped.len(), false);
             for (keep, line) in held.iter_mut().zip(dropped) {
-                *keep =
-                    *keep || standing_notice(root, line, now) || dialog_receipt_stands(root, line);
+                *keep = *keep
+                    || standing_notice(root, line, now)
+                    || dialog_receipt_stands(root, line)
+                    || recent_wake_claim(line, now);
             }
             let steers =
                 crate::session::trimhold::steers(dropped, window, session, copies.as_ref());
@@ -3802,6 +3804,20 @@ fn steered(store: &crate::store::SessionStore) -> bool {
 #[cfg(test)]
 pub(crate) fn trim_notice_probe(dir: &Path) -> Option<String> {
     trim_journal(dir)
+}
+
+/// A row can still select yesterday's slot for up to one local day. The
+/// server's offset can move from +14:59 to -14:59 between booking and restart.
+/// Keep both kinds of spend for that whole span, rounded up to 54 hours.
+/// Keeping just the latest per row would lose a repeated hour at fall-back.
+fn recent_wake_claim(line: &str, now: i64) -> bool {
+    const HORIZON: i64 = 54 * 3_600;
+    crate::events::Event::parse_line(line).is_ok_and(|event| {
+        now.saturating_sub(event.ts.epoch()) <= HORIZON
+            && event.reference.as_deref().is_some_and(|reference| {
+                crate::watchdog::schedwake::spent(std::slice::from_ref(&event), reference)
+            })
+    })
 }
 
 /// Whether `line` is a vendor block notice receipt, or the event that this
