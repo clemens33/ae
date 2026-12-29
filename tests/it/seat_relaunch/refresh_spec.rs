@@ -765,8 +765,10 @@ fn the_advice_for_a_seat_without_a_saved_conversation_ends_its_debt() {
     let command = way
         .split_once("end the tool in its pane, then ae ")
         .and_then(|(_, rest)| rest.split_once(" ("))
-        .map(|(command, _)| command.split(' ').collect::<Vec<_>>())
-        .unwrap_or_else(|| panic!("a command that ae accepts here: {way}"));
+        .map_or_else(
+            || panic!("a command that ae accepts here: {way}"),
+            |(command, _)| command.split(' ').collect::<Vec<_>>(),
+        );
     // The tool ends, and the pane is at its shell again.
     let respawn = ["respawn-pane", "-k", "-t", &fixture.pane];
     assert!(fixture.rig.tmux(&respawn).0, "the tool ends");
