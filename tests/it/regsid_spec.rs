@@ -469,6 +469,54 @@ fn rename_back_reclaims_its_own_alias() {
 }
 
 #[test]
+fn a_refused_rename_to_a_saved_old_name_leaves_its_helpers_and_owner_reachable() {
+    let rig = Rig::new("refused");
+    let panes = rig.create(OLD, ID);
+    assert_eq!(rig.rename(OLD, NEW).0, Some(0), "live rename");
+    let made = || fs::symlink_metadata(rig.dir(OLD)).and_then(|link| link.modified());
+    let saved = made().expect("saved alias");
+    let refused = |from: &str, to: &str| {
+        let said = rig.rename(from, to);
+        assert_eq!(said.0, Some(1), "{from} -> {to}: {said:?}");
+        assert!(said.2.contains("Nothing was renamed"), "{said:?}");
+        let kept = fs::read_link(rig.dir(OLD)).ok();
+        assert_eq!(kept, Some(rig.dir(NEW)), "{from} -> {to}: {said:?}");
+        // Only a hint: a link that is removed and made again can have the same time.
+        assert_eq!(made().ok(), Some(saved), "{from} -> {to}: a new link");
+    };
+    refused("typo", MID); // The control: no session has the legal name `typo`, MID is free.
+    refused("typo", OLD);
+    // A known source refuses later: an `ae refresh` holds its watchdog starts.
+    let lock = rig.dir(NEW).join(".watchdog.start.lock");
+    let held = ae::store::lock(&lock, Duration::ZERO).expect("free watchdog starts");
+    refused(NEW, OLD);
+    drop(held);
+    let asked = rig.run_helper_path(OLD, "ask", &["colead", "still owned"], Some(&panes[0]));
+    assert_eq!(asked.0, Some(0), "old helper path: {asked:?}");
+    let receipt = rig.scratch.join(format!("recv-{ID}-colead"));
+    let read = fs::read_to_string(receipt).unwrap_or_default();
+    assert!(read.contains("still owned"), "{asked:?}: {read}");
+}
+
+#[test]
+fn another_live_or_stopped_session_still_takes_a_saved_old_name() {
+    const OTHER: &str = "0199c0de-2222-4890-abcd-ef0123456789";
+    for (tag, stopped) in [("reuse-live", false), ("reuse-stopped", true)] {
+        let rig = Rig::new(tag);
+        let _ = (rig.create(OLD, ID), rig.create(MID, OTHER));
+        assert_eq!(rig.rename(OLD, NEW).0, Some(0), "live rename");
+        assert_alias_points_at(&rig, OLD, NEW);
+        if stopped {
+            rig.stop_tmux(MID);
+        }
+        let reused = rig.rename(MID, OLD);
+        assert_eq!(reused.0, Some(0), "{tag}: {reused:?}");
+        let owners = [OLD, NEW].map(|name| rig.session_of(name));
+        assert_eq!(owners, [OTHER, ID], "{tag}: each name has its own session");
+    }
+}
+
+#[test]
 fn teardown_of_the_new_session_removes_its_aliases() {
     let rig = Rig::new("teardown");
     let _ = rig.create(OLD, ID);
