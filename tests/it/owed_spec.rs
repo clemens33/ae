@@ -47,9 +47,9 @@
 //!
 //! The slice alertreset2 closes the states in which ae neither tries nor calls for the owner. The count of
 //! refused reminders follows the same rule, also when the alert ends while no watchdog runs. A session
-//! that starts again leaves its alerts and refused tries behind, whether or not ae had booked an alert. A
-//! new watchdog alone is no such start. After such an end or start ae tries first, and three new refusals
-//! make one call.
+//! that starts again leaves its alerts and refused tries behind, whether or not ae had booked an alert. What
+//! a seat declared, was asked and answered stays. A new watchdog alone is no such start. After such an end or
+//! start ae tries first, and three new refusals make one call.
 //!
 //! RED and GREEN are read from the code of `eaa9d01a2` and were not run, because the brief allows no
 //! build. GREEN there, as guards on the change, are the tests whose doc comment starts with "Guard".
@@ -1702,6 +1702,15 @@ mod unreachable {
             })
         }
 
+        /// How many messages of ae to `seat` with the reference `about` were refused.
+        fn refused(&self, seat: &str, about: &str) -> usize {
+            let rows = self.events().into_iter();
+            rows.filter(|row| row.action == "delivery-abandoned")
+                .filter(|row| row.target.as_deref() == Some(seat))
+                .filter(|row| row.reference.as_deref() == Some(about))
+                .count()
+        }
+
         /// The watchdog runs until [`World::in_vain`] says `wanted`.
         #[track_caller]
         fn runs_until(&self, watch: &mut Watch, wanted: [(usize, usize); 3]) {
@@ -2267,6 +2276,73 @@ mod unreachable {
         watch.stop();
         let mut watch = Watch::start(&world, "again-draft-b");
         world.comes_to(&mut watch, bound);
+        // The news names its number, and the question names the launch.
+        let each = ["1", place(KID).1].map(|about| world.refused(KID, about));
+        assert_eq!(each, [6, 6], "three new ones each: {}", world.journal());
+    }
+
+    /// The colead answered the first question about its `done`, and a draft refused the second one three
+    /// times. The lead did not answer its question yet. Then the session starts again, and all boxes are
+    /// empty.
+    ///
+    /// RED on `1ce3ae086`: ae calls for the owner about the colead without a try (`accounting.rs:1842`).
+    ///
+    /// Kills: that call, and a new start that forgets too much. Without its answer the colead gets the first
+    /// question again, and without the question that landed the lead gets it twice.
+    #[test]
+    fn a_session_that_starts_again_keeps_each_question_and_answer() {
+        let world = World::new("again-keeps");
+        world.records("idle_nudge_secs", "300");
+        world.declared(LEAD, "waiting-agent", "");
+        world.declared(COLEAD, "done", "");
+        let (day, (slot, launch)) = (now() - 86_400, place(COLEAD));
+        let words = "confirmation 1/2";
+        for sign in [
+            row(
+                day + 600,
+                "watchdog",
+                "done-challenge",
+                COLEAD,
+                launch,
+                words,
+            ),
+            own(day + 900, COLEAD, "state", "done", ""),
+        ] {
+            world.rig.append(SESSION, &sign);
+        }
+        let said = format!("refused: {OCCUPIED}; confirmation 2/2");
+        world.failed_three_times(COLEAD, ("delivery-abandoned", launch, said.as_str()), &[]);
+        let at = now() - 10;
+        let landed = row(at, "watchdog", "wait-challenge", LEAD, place(LEAD).1, WAITS);
+        world.rig.append(SESSION, &landed);
+        let (events, clock) = (world.events(), Timestamp::now());
+        let owed = done_progress(&events, SESSION, slot, COLEAD, Some(launch), clock, 300, 2);
+        let is_second = matches!(
+            owed,
+            DoneProgress::ChallengeDue {
+                confirmations: 1,
+                attempts: 3,
+                ..
+            }
+        );
+        assert!(is_second, "SETUP: {owed:?}");
+        world.restarts();
+        let told = || {
+            let first = world.pasted(COLEAD, "confirmation 1 of 2").len();
+            let second = world.pasted(COLEAD, "confirmation 2 of 2").len();
+            let twice = world.pasted(LEAD, "Wait check").len();
+            (first, second, twice, world.calls(COLEAD))
+        };
+        let wanted = (0, 1, 0, 1);
+        let mut watch = Watch::start(&world, "again-keeps");
+        for _ in 0..12 {
+            if told() != wanted {
+                watch.cycles(1);
+                std::thread::sleep(POLL * 8);
+            }
+        }
+        watch.cycles(2);
+        assert_eq!(told(), wanted, "{}", world.journal());
     }
 
     /// No reminder reached any seat yesterday, and ae booked the alerts. Then the session starts again, and
