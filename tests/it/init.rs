@@ -9,6 +9,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use super::cli::{OwnedScratch, ae};
+use super::support::evidence;
 
 #[path = "initroles_spec.rs"]
 mod initroles_spec;
@@ -165,36 +166,33 @@ fn an_initialized_config_launches_a_real_session_with_the_selected_profiles() {
     let (code, stdout, stderr) = rig.run_with_server(&["init-rig", "--no-attach"], true);
     assert_eq!(code, Some(0), "{stdout}\n{stderr}");
     assert!(stdout.contains("Session 'init-rig' started"), "{stdout}");
-    let mut launched = String::new();
-    for _ in 0..200 {
-        if let Ok(text) = std::fs::read_to_string(&marker) {
-            launched = text;
-            if launched.contains("claude\n") {
-                break;
-            }
+    // A launch may return before its pane's tool has exec'd.
+    let launched = || std::fs::read_to_string(&marker).unwrap_or_default();
+    evidence("the launched claude", || {
+        let seen = launched();
+        if seen.contains("claude\n") {
+            Ok(())
+        } else {
+            Err(seen)
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    assert!(launched.contains("claude\n"), "{launched}");
+    });
 
     let (code, stdout, stderr) = rig.run_with_server(
         &["init", "--yes", "--force", "--colead-harness", "codex"],
         true,
     );
     assert_eq!(code, Some(0), "{stdout}\n{stderr}");
+    let before = launched().matches("claude\n").count();
     let (code, stdout, stderr) = rig.run_with_server(&["init-rig-pair", "--no-attach"], true);
     assert_eq!(code, Some(0), "{stdout}\n{stderr}");
-    let mut pair_launched = String::new();
-    for _ in 0..200 {
-        if let Ok(text) = std::fs::read_to_string(&marker) {
-            pair_launched = text;
-            if pair_launched.matches("claude\n").count() >= 2 && pair_launched.contains("codex\n") {
-                break;
-            }
+    evidence("the pair's claude and codex", || {
+        let seen = launched();
+        if seen.matches("claude\n").count() > before && seen.contains("codex\n") {
+            Ok(())
+        } else {
+            Err(seen)
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    assert!(pair_launched.contains("codex\n"), "{pair_launched}");
+    });
 }
 
 #[test]

@@ -1287,40 +1287,37 @@ fn runparsed_lifecycle_lock_is_free_while_the_successor_waits_for_its_composer()
     let mut child = command
         .spawn()
         .unwrap_or_else(|why| panic!("reseat child: {why}"));
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while rig.tool_pid(&pane, "codex").is_none() {
+    super::support::evidence("the successor", || {
+        if rig.tool_pid(&pane, "codex").is_some() {
+            return Ok(());
+        }
         assert!(
             child.try_wait().is_ok_and(|status| status.is_none()),
             "reseat ended before successor identity"
         );
-        assert!(
-            std::time::Instant::now() < until,
-            "successor was never seen"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+        Err(rig.capture(&pane))
+    });
     let lock = rig
         .scratch
         .join("sessions")
         .join(format!(".lifecycle.{}.lock", rig.session));
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let held = loop {
+    let held = super::support::evidence("a free lifecycle lock", || {
         if let Ok(held) = ae::store::lock(&lock, std::time::Duration::ZERO) {
-            break held;
+            return Ok(held);
         }
         assert!(
             child.try_wait().is_ok_and(|status| status.is_none()),
             "reseat ended before lock release was observed"
         );
-        assert!(
-            std::time::Instant::now() < until,
-            "lifecycle lock stayed held through readiness wait"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
+        Err("reseat runs and holds it".to_owned())
+    });
+    // The wait records its own end, so without that row it still went on when
+    // the lock came free.
+    let journal = rig.events();
     assert!(
-        child.try_wait().is_ok_and(|status| status.is_none()),
-        "the lock must be free DURING the wait"
+        !journal.contains("launch-delivery-failed")
+            && child.try_wait().is_ok_and(|status| status.is_none()),
+        "the lock must be free DURING the wait: {journal}"
     );
     assert_eq!(rig.meta_row("profile.spawned.0"), "fake-codex");
     assert!(

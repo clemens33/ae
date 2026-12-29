@@ -26,7 +26,6 @@
 )]
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -34,6 +33,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use super::cli::{OwnedScratch, ae, git_in};
 use super::parity::{Invocation, capture::raw};
 use super::phase2::{run_tmux, tmux_present};
+use super::support::evidence;
 
 #[path = "seedsentry_spec.rs"]
 mod seedsentry_spec;
@@ -461,15 +461,16 @@ fn assert_no_tmux_processes(scratch: &Path) {
     let _ = std::fs::remove_dir_all(&probe);
 }
 
-/// Wait briefly for a pane's fake agent to record that `_run` reached it.
+/// Wait for a pane's fake agent to record that `_run` reached it.
+#[track_caller]
 fn assert_agent_launched(marker: &Path, context: &str) {
-    for _ in 0..200 {
+    evidence(context, || {
         if marker.exists() {
-            break;
+            Ok(())
+        } else {
+            Err(format!("nothing at {}", marker.display()))
         }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    assert!(marker.exists(), "{context}");
+    });
 }
 
 fn skip() -> bool {
@@ -2176,18 +2177,7 @@ fn the_first_run_seeds_the_config_only_after_the_dependency_check() {
         assert!(!stdout.contains("Created default config"), "{stdout}");
 
         #[cfg(unix)]
-        {
-            for _ in 0..200 {
-                if marker.exists() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            assert!(
-                marker.exists(),
-                "the seeded profile reached a fake executable"
-            );
-        }
+        assert_agent_launched(&marker, "the seeded profile reached a fake executable");
 
         let written = std::fs::read_to_string(rig.config()).unwrap_or_default();
         assert_eq!(written, ae::entry::DEFAULT_CONFIG);

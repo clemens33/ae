@@ -528,25 +528,24 @@ impl Rig {
             .collect()
     }
 
+    /// Wait until the pane of `slot` runs `command`: a launch may answer before
+    /// the pane's child has exec'd.
+    #[track_caller]
     fn wait_for_pane_command(&self, session: &str, slot: &str, command: &str) {
-        for _ in 0..200 {
-            let (_, listed) = self.tmux(&[
+        let runs = format!("{slot}|{command}");
+        observe(
+            |args| self.tmux(args),
+            &[
                 "list-panes",
                 "-s",
                 "-t",
                 &format!("={session}"),
                 "-F",
                 "#{@ae_slot}|#{pane_current_command}",
-            ]);
-            if listed
-                .lines()
-                .any(|line| line == format!("{slot}|{command}"))
-            {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        panic!("{session} {slot} never ran {command}");
+            ],
+            Instant::now() + WITNESS_WAIT,
+            |listed| listed.lines().any(|line| line == runs),
+        );
     }
 
     fn panes(&self, session: &str) -> Vec<(String, String, String)> {

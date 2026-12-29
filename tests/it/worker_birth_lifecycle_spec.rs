@@ -116,14 +116,14 @@ fn committed(rig: &Rig, name: &str, profile: &str) -> Value {
             })
             .collect::<Vec<_>>()
     };
-    let mut facts = read_facts();
-    for _ in 0..200 {
-        if !facts.is_empty() {
-            break;
+    let facts = crate::support::evidence("a fact of this birth", || {
+        let facts = read_facts();
+        if facts.is_empty() {
+            Err(rig.events())
+        } else {
+            Ok(facts)
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-        facts = read_facts();
-    }
+    });
     assert_eq!(facts, ["start-attempted"]);
     birth
 }

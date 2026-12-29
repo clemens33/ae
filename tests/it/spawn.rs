@@ -26,7 +26,7 @@ use super::parity::Invocation;
 use super::parity::capture::ExitOutcome;
 use super::parity::capture::raw;
 use super::phase2::run_tmux;
-use super::support::{SETUP_WAIT, WITNESS_WAIT, first_pane, observe};
+use super::support::{SETUP_WAIT, WITNESS_WAIT, evidence, first_pane, observe};
 
 /// How long a delivery may take to reach its body store. A slow machine spends
 /// this; a passing run does not.
@@ -496,44 +496,27 @@ impl Rig {
         listed.lines().map(ToOwned::to_owned).collect()
     }
 
-    /// Everything the fake agent has SUBMITTED, waiting briefly for it.
+    /// Everything the fake agent has SUBMITTED, once there is something.
+    #[track_caller]
     fn submitted(&self) -> String {
-        for _ in 0..200 {
-            let seen = std::fs::read_to_string(&self.received).unwrap_or_default();
-            if !seen.is_empty() {
-                return seen;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        std::fs::read_to_string(&self.received).unwrap_or_default()
+        self.submitted_after(0)
     }
 
+    /// The same, once it is longer than `before` bytes.
+    #[track_caller]
     fn submitted_after(&self, before: usize) -> String {
-        for _ in 0..200 {
-            let seen = std::fs::read_to_string(&self.received).unwrap_or_default();
-            if seen.len() > before {
-                return seen;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        std::fs::read_to_string(&self.received).unwrap_or_default()
+        longer_than(&self.received, before, "a submitted turn")
     }
 
     fn launch_argv(&self) -> String {
         std::fs::read_to_string(&self.launched).unwrap_or_default()
     }
 
-    /// The fake's argv report, waiting briefly for the tool to exec. A fold
-    /// spawn returns without any delivery wait, so the exec lands after it.
+    /// The fake's argv report, once the tool has exec'd. A fold spawn returns
+    /// without any delivery wait, so the exec lands after it.
+    #[track_caller]
     fn launch_argv_wait(&self) -> String {
-        for _ in 0..200 {
-            let seen = std::fs::read_to_string(&self.launched).unwrap_or_default();
-            if !seen.is_empty() {
-                return seen;
-            }
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        std::fs::read_to_string(&self.launched).unwrap_or_default()
+        longer_than(&self.launched, 0, "the fake's argv")
     }
 
     fn launch_id(&self, slot: &str) -> String {
@@ -857,52 +840,69 @@ fn tmux_present(scratch: &Path) -> bool {
     super::phase2::tmux_present(scratch)
 }
 
-/// Wait, bounded, for a path a fake agent writes.
-fn wait_for_path(path: &Path, what: &str) {
-    for _ in 0..240 {
-        if path.exists() {
-            return;
+/// What a fake wrote to `path`, once it is longer than `before` bytes.
+#[track_caller]
+fn longer_than(path: &Path, before: usize, what: &str) -> String {
+    evidence(what, || {
+        let seen = std::fs::read_to_string(path).unwrap_or_default();
+        if seen.len() > before {
+            Ok(seen)
+        } else {
+            Err(format!("{}: {seen:?}", path.display()))
         }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    panic!("{what} never appeared at {}", path.display());
+    })
 }
 
-/// Wait, bounded, until the pane holding `slot` no longer has its recorded
+/// Wait for a path a fake agent writes.
+#[track_caller]
+fn wait_for_path(path: &Path, what: &str) {
+    evidence(what, || {
+        if path.exists() {
+            Ok(())
+        } else {
+            Err(format!("nothing at {}", path.display()))
+        }
+    });
+}
+
+/// The pane stamped with `slot`, while there is one.
+fn pane_of(rig: &Rig, slot: &str) -> Result<String, String> {
+    rig.panes()
+        .into_iter()
+        .find(|(_, pane_slot, _)| pane_slot == slot)
+        .map(|(pane, _, _)| pane)
+        .ok_or_else(|| format!("no pane holds {slot}"))
+}
+
+/// Wait until the pane holding `slot` no longer has its recorded
 /// agent in its process tree — the shape the under-lock liveness check reads,
 /// NOT the wrapper shell (tmux reports the command that runs the script, which
 /// stays a shell for the whole life of a shebang agent). Returns the pane id.
+#[track_caller]
 fn wait_for_agent_gone(rig: &Rig, slot: &str, binary: &str) -> String {
-    for _ in 0..240 {
-        let pane = rig
-            .panes()
-            .into_iter()
-            .find(|(_, pane_slot, _)| pane_slot == slot)
-            .map(|(pane, _, _)| pane)
-            .unwrap_or_default();
-        if !pane.is_empty() {
-            let (ok, pid_text) = rig.tmux(&["display-message", "-p", "-t", &pane, "#{pane_pid}"]);
-            let pid = pid_text.trim().parse::<u32>().ok();
-            if ok
-                && let Some(pid) = pid
-                && matches!(
-                    ae::procs::descendancy(ae::procs::snapshot().as_deref(), pid, binary),
-                    ae::procs::Descendancy::Absent
-                )
-            {
-                return pane;
-            }
+    evidence(&format!("the end of the {slot} pane's {binary}"), || {
+        let pane = pane_of(rig, slot)?;
+        let (ok, pid_text) = rig.tmux(&["display-message", "-p", "-t", &pane, "#{pane_pid}"]);
+        let pid = pid_text.trim().parse::<u32>().ok();
+        if ok
+            && let Some(pid) = pid
+            && matches!(
+                ae::procs::descendancy(ae::procs::snapshot().as_deref(), pid, binary),
+                ae::procs::Descendancy::Absent
+            )
+        {
+            return Ok(pane);
         }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    panic!("the {slot} pane's agent never went away");
+        Err(format!("pane {pane}, pid {pid_text:?}, still holds it"))
+    })
 }
 
-/// Wait, bounded, until the opencode fake's OWN process has left the process
+/// Wait until the opencode fake's OWN process has left the process
 /// table: its recorded pid, not its name. The fake is a shebang script, which
 /// `ps` names by its interpreter on macOS (`/usr/bin/perl`), so a walk for
 /// "opencode" finds nothing there and [`wait_for_agent_gone`] would return at
 /// once. Returns the pane id.
+#[track_caller]
 fn wait_for_fake_gone(rig: &Rig, slot: &str, control: &OcControl) -> String {
     let Some(pid) = std::fs::read_to_string(&control.pid)
         .ok()
@@ -910,21 +910,14 @@ fn wait_for_fake_gone(rig: &Rig, slot: &str, control: &OcControl) -> String {
     else {
         panic!("the fake recorded no pid at {}", control.pid.display());
     };
-    for _ in 0..240 {
-        let pane = rig
-            .panes()
-            .into_iter()
-            .find(|(_, pane_slot, _)| pane_slot == slot)
-            .map(|(pane, _, _)| pane)
-            .unwrap_or_default();
-        if !pane.is_empty()
-            && ae::procs::snapshot().is_some_and(|table| table.iter().all(|row| row.pid != pid))
-        {
-            return pane;
+    evidence(&format!("the exit of the {slot} pane's fake"), || {
+        let pane = pane_of(rig, slot)?;
+        if ae::procs::snapshot().is_some_and(|table| table.iter().all(|row| row.pid != pid)) {
+            Ok(pane)
+        } else {
+            Err(format!("pid {pid} in pane {pane} still runs"))
         }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    panic!("the {slot} pane's fake never exited");
+    })
 }
 
 /// The whole operation, end to end: seat, window, stamps, manifest, launch
@@ -2556,15 +2549,7 @@ fn a_reused_codex_slot_never_inherits_the_retired_seats_session_id() {
     // first line authority: the real argv must open it with the brief marker,
     // not with the ctx setup. The argv log lands when the fake agent execs, a
     // beat after the start marker.
-    let mut argv = String::new();
-    for _ in 0..200 {
-        argv = rig.launch_argv();
-        if !argv.is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    assert!(!argv.is_empty(), "the codex fake logged its argv");
+    let argv = rig.launch_argv_wait();
     // @ARGV carries the turn as the last word, the shell's quotes already gone:
     // its FIRST line is the brief marker, and the handshake sentence follows it.
     // (The ctx marker elsewhere in argv is the vocabulary quoted by CORE in
