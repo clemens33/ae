@@ -448,11 +448,15 @@ pub(super) fn notice_target<'a>(
     let name = crate::orchestrator::ORCHESTRATOR_SESSION;
     let dir = roots.sessions().join(name);
     let role = crate::meta::read_bytes(&dir).is_ok_and(|b| crate::meta::is_seat(&b, home));
-    role.then_some(name).into_iter().chain(affected).find(|n| {
-        let dir = roots.sessions().join(n);
-        crate::session_launch::recorded_server_resolved(&dir)
-            .is_some_and(|s| crate::transport::session_exists(&s, n))
-    })
+    role.then_some(name)
+        .into_iter()
+        .chain(affected)
+        .find(|n| notice_session_running(&roots.sessions().join(n), n))
+}
+
+pub(super) fn notice_session_running(dir: &Path, name: &str) -> bool {
+    crate::session_launch::recorded_server_resolved(dir)
+        .is_some_and(|s| crate::transport::session_exists(&s, name))
 }
 
 /// How a proof gap reads in a skip line, at the scan and under the lock alike.

@@ -27,14 +27,36 @@ fn new_chat(events: &[Event], key: &str, text: &str, now: Timestamp) -> Option<S
         .then(|| tracked::chat_line_for(now, ACTOR, "", key, text))
 }
 
+/// A move leg resolves its session directory. The seat can still record
+/// the linked spelling of that home. Compare directories, never overlays:
+/// two different homes can share a config file.
+pub(super) fn owner_seat(bytes: &[u8], home: &Path) -> bool {
+    if crate::meta::is_seat(bytes, home) {
+        return true;
+    }
+    let Some(overlay) = crate::meta::sole_value(bytes, crate::config::LOCAL_CONFIG_KEY)
+        .and_then(|value| std::str::from_utf8(value).ok())
+    else {
+        return false;
+    };
+    Path::new(overlay).parent().is_some_and(|recorded| {
+        recorded.is_absolute()
+            && crate::meta::is_seat(bytes, recorded)
+            && crate::doors::same_path(recorded, home)
+    })
+}
+
 impl Journal<'_> {
     pub(super) fn owner_target(&self) -> Option<PathBuf> {
-        if self.session == crate::orchestrator::ORCHESTRATOR_SESSION {
+        let name = crate::orchestrator::ORCHESTRATOR_SESSION;
+        if self.session == name {
             return None;
         }
         let home = Roots::home_of(self.meta_dir)?;
-        let name = crate::restore::notice_target(home, std::iter::empty())?;
-        Some(Roots::under(home).sessions().join(name))
+        let dir = Roots::under(home).sessions().join(name);
+        let bytes = crate::meta::read_bytes(&dir).ok()?;
+        (owner_seat(&bytes, home) && crate::restore::notice_session_running(&dir, name))
+            .then_some(dir)
     }
 
     /// Keep the original reference in the source fold. Distinguish the same
