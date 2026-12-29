@@ -1322,18 +1322,23 @@ pub(crate) fn own_folder_seat(rig: &Rig, tag: &str) -> OwnFolderSeat {
     }
 }
 
-/// The argv line and the `cwd=` line of launch `number`, waited for: a tool can
-/// hold its pane before it has written its receipt.
+/// The argv and the `cwd=` line of launch `number`, waited for. One launch spans
+/// many lines, as its argv holds the instructions, and ends at its `cwd=` line.
 pub(crate) fn launch_receipt(rig: &Rig, number: usize) -> (String, String) {
     let deadline = Instant::now() + PANE_WAIT;
     loop {
         let logged = whole_lines(rig.launched().into_bytes());
-        let lines: Vec<&str> = logged.lines().collect();
-        let starts = lines.iter().filter(|line| line.starts_with("cwd=")).count();
-        if let [.., argv, cwd] = lines[..]
-            && starts >= number
-        {
-            return (argv.to_owned(), cwd.to_owned());
+        let (mut argv, mut ended) = (String::new(), 0);
+        for line in logged.lines() {
+            if !line.starts_with("cwd=") {
+                let _ = writeln!(argv, "{line}");
+                continue;
+            }
+            ended += 1;
+            if ended == number {
+                return (argv, line.to_owned());
+            }
+            argv.clear();
         }
         assert!(
             Instant::now() < deadline,
