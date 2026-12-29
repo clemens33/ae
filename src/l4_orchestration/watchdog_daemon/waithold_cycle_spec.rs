@@ -36,6 +36,8 @@ struct Seats {
     meta: std::path::PathBuf,
     /// The waited-on seat's pane.
     worker: String,
+    /// What the session records of its seats: nothing, unless a test needs a recorded client.
+    roster: Vec<crate::meta::RosterEntry>,
 }
 
 impl Seats {
@@ -89,7 +91,12 @@ impl Seats {
         }
         let meta = rig.path("meta");
         std::fs::create_dir(&meta).expect("owned journal directory");
-        Self { rig, meta, worker }
+        Self {
+            rig,
+            meta,
+            worker,
+            roster: Vec::new(),
+        }
     }
 
     fn append(&self, line: &str) {
@@ -145,7 +152,7 @@ impl Seats {
             server: &self.rig.server,
             session: "current",
             goal: None,
-            roster: Vec::new(),
+            roster: self.roster.clone(),
             local_config: None,
             lead_pair: false,
             fleet_order: crate::theme::FleetOrder::EMPTY,
@@ -887,8 +894,13 @@ fn border_words(state: &str) -> &str {
 /// One real cycle over a lead that declared `waiting-agent` a minute ago, with `rest` as the
 /// tail of that record: the words of its pane border, and the notes of the cycle.
 fn border_of_a_wait(tag: &str, rest: &str) -> (String, String) {
-    let seats = Seats::new(tag);
-    capture_challenge(&seats);
+    let (state, err) = painted_wait(&Seats::new(tag), rest);
+    (border_words(&state).to_owned(), err)
+}
+
+/// [`border_of_a_wait`] over `seats`: the whole state that the cycle paints, and its notes.
+fn painted_wait(seats: &Seats, rest: &str) -> (String, String) {
+    capture_challenge(seats);
     let now = Timestamp::now().epoch();
     seats.record(
         now - 61,
@@ -902,8 +914,7 @@ fn border_of_a_wait(tag: &str, rest: &str) -> (String, String) {
         "main",
         &format!(r#""action":"state","ref":"waiting-agent","summary":"needs a result"{rest}"#),
     );
-    let (state, err) = ceiling_read(&seats, 300);
-    (border_words(&state).to_owned(), err)
+    ceiling_read(seats, 300)
 }
 
 /// The border names the target that the seat declared, in the spelling of the declaration, as
@@ -938,6 +949,45 @@ fn a_real_cycle_draws_a_wait_without_a_usable_name_as_before() {
         let (words, err) = border_of_a_wait(tag, rest);
         assert_eq!(words, "waiting on an agent", "{tag}: {err}");
     }
+}
+
+/// A job of the seat's own client changes the mark of a quiet seat and never its words
+/// (docs/internals/theme.md). A lead that waits while its job runs therefore names the target too,
+/// as `ae list` does.
+#[test]
+fn a_real_cycle_names_the_declared_target_while_a_job_of_the_seat_runs() {
+    // The job leads its own session, as a background command of a client does. It ends with the
+    // pane of the client, so no run leaves it behind.
+    const CLIENT: &str = r#"exec perl -MPOSIX=setsid -e 'my $job = fork; if (!$job) { setsid; exec "sleep", "120" } $SIG{HUP} = sub { kill "TERM", $job; exit }; sleep 120'"#;
+    let mut seats = Seats::new("border-job");
+    seats.roster = crate::meta::Meta::parse("schema=2\nseat.main=lead\nagent_bin.main=perl\n")
+        .roster()
+        .to_vec();
+    let pane = seats.rig.pane.as_str();
+    seats.rig.must(&["respawn-pane", "-k", "-t", pane, CLIENT]);
+    let client: u32 = seats
+        .rig
+        .must(&["display-message", "-p", "-t", pane, "#{pane_pid}"])
+        .trim()
+        .parse()
+        .expect("the process of the client");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while crate::procs::task_running(crate::procs::stat_snapshot().as_deref(), client, "perl")
+        != Some(true)
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the job of the client never ran"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let (state, err) = painted_wait(&seats, r#","wait_on":"worker""#);
+    let mark = crate::theme::Mark::Background;
+    assert!(
+        state.contains(mark.glyph(true)) || state.contains(mark.glyph(false)),
+        "the premise, the mark of a job: {state}, {err}"
+    );
+    assert_eq!(border_words(&state), "waiting on worker", "{err}");
 }
 
 /// One real cycle over a lead that answered its only ask and declared `done`

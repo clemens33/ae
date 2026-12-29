@@ -166,7 +166,10 @@ fn a_worktree_that_git_refuses_keeps_the_reason_of_git() {
 }
 
 /// ae asks git twice. After a hook that fails, the second answer is only that the directory exists,
-/// so the first reason is the one to keep. Its bytes come from the repository and are shown inert.
+/// so the reason is in the first one. A person repairs something and starts the same name again.
+/// Then the project can still hold the registration of the first launch, and that is no reason
+/// either: the words of the hook are there each time. They come from the repository, so they are
+/// shown inert.
 #[test]
 fn a_checkout_hook_that_fails_is_named_with_its_own_words() {
     if skip() {
@@ -186,22 +189,27 @@ fn a_checkout_hook_that_fails_is_named_with_its_own_words() {
         .expect("an executable hook");
     let session = "lbHook";
     let work = rig.home.join("worktrees").join(session);
-    let (code, stdout, stderr) = rig.launch(&["--worktree", session]);
-    assert_eq!(code, Some(1), "{stdout}{stderr}");
     let last = format!(
         "Error: could not create a git worktree at {}\n",
         work.display()
     );
-    let reason = stderr
-        .strip_suffix(&last)
-        .unwrap_or_else(|| panic!("ae's own line stands last: {stderr:?}"));
-    assert!(
-        reason.contains(HOOK_SAYS),
-        "the words of the hook: {stderr:?}"
-    );
-    assert!(!stderr.contains('\u{1b}'), "a raw escape byte: {stderr:?}");
-    assert!(
-        !work.exists() && !rig.dir(session).exists(),
-        "a failed launch leaves nothing"
-    );
+    for turn in ["first", "second"] {
+        let (code, stdout, stderr) = rig.launch(&["--worktree", session]);
+        assert_eq!(code, Some(1), "{turn}: {stdout}{stderr}");
+        let reason = stderr
+            .strip_suffix(&last)
+            .unwrap_or_else(|| panic!("{turn}, ae's own line stands last: {stderr:?}"));
+        assert!(
+            reason.contains(HOOK_SAYS),
+            "{turn}, the words of the hook: {stderr:?}"
+        );
+        assert!(
+            !stderr.contains('\u{1b}'),
+            "{turn}, a raw escape byte: {stderr:?}"
+        );
+        assert!(
+            !work.exists() && !rig.dir(session).exists(),
+            "{turn}, a failed launch leaves nothing"
+        );
+    }
 }
