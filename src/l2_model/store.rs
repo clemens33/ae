@@ -1027,7 +1027,8 @@ impl DraftIncarnation {
 }
 
 impl DraftRecord {
-    /// Take the short mutation guard, then this instance's zero-wait lifetime hold.
+    /// Under the mutation guard, wait up to 250 ms for this instance's lifetime
+    /// lock. A child can inherit the previous hold briefly between fork and exec.
     ///
     /// # Errors
     ///
@@ -1049,7 +1050,7 @@ impl DraftRecord {
         })?;
         let path = dir.join(name);
         let lifetime_path = lock_path(&path);
-        let lifetime = lock(&lifetime_path, Duration::ZERO).map_err(|why| {
+        let lifetime = lock(&lifetime_path, Duration::from_millis(250)).map_err(|why| {
             let what = if why.kind() == io::ErrorKind::WouldBlock {
                 "the draft lifetime lock is not free"
             } else {
