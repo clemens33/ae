@@ -4,7 +4,7 @@
 
 use super::{
     ACTION, BACK_ACTION, Death, Descendancy, Event, Notice, QuotaDelivery, RosterEntry, Standing,
-    TRIES, after, after_reading, alive, episode, recipient, spent, text,
+    after, after_reading, alive, episode, recipient, text,
 };
 use crate::meta::Meta;
 
@@ -207,40 +207,12 @@ fn only_a_positive_reading_says_the_seat_lives() {
     assert!(!alive(true, "sleep", Descendancy::Present), "latched dead");
 }
 
+// D4, D9. A proven refusal keeps this episode owed until it closes.
 #[test]
-fn one_notice_is_tried_three_times_and_only_a_proven_refusal_is_retried() {
-    assert_eq!(
-        after(QuotaDelivery::Delivered, 1),
-        (Notice::Settled, None),
-        "a delivery ends it"
-    );
-    assert_eq!(
-        after(QuotaDelivery::Retryable, 0),
-        (Notice::Owed { attempts: 1 }, None)
-    );
-    assert_eq!(
-        after(QuotaDelivery::Retryable, 1),
-        (Notice::Owed { attempts: 2 }, None)
-    );
-    let (settled, said) = after(QuotaDelivery::Retryable, 2);
-    assert_eq!(settled, Notice::Settled, "the third refusal is the last");
-    assert!(said.is_some(), "and it is said");
-    for spent in 0..TRIES {
-        let (settled, said) = after(QuotaDelivery::Uncertain, spent);
-        assert_eq!(
-            settled,
-            Notice::Settled,
-            "an uncertain try is never repeated"
-        );
-        assert!(said.is_some());
-    }
-}
-
-#[test]
-fn the_tries_spent_are_what_the_standing_counts() {
-    assert_eq!(spent(Notice::Owed { attempts: 2 }), 2);
-    assert_eq!(spent(Notice::Idle), 0);
-    assert_eq!(spent(Notice::Settled), 0);
+fn only_a_proven_refusal_keeps_the_notice_owed() {
+    assert_eq!(after(QuotaDelivery::Delivered), Notice::Settled);
+    assert_eq!(after(QuotaDelivery::Uncertain), Notice::Settled);
+    assert_eq!(after(QuotaDelivery::Retryable), Notice::Owed);
 }
 
 const IDLE: Standing = Standing {
@@ -252,29 +224,25 @@ const fn standing(notice: Notice, key: usize) -> Standing {
     Standing { notice, key }
 }
 
+// D4, D9. A proven refusal keeps this episode owed until it closes.
 #[test]
 fn a_dead_reading_arms_an_idle_standing_and_keeps_every_other() {
     // Latched dead on a shell leg or a pane-gone leg alike: ONE standing, so a
-    // try the helper could not prove refused is not given a fresh budget.
+    // D4 keeps a notice settled after an uncertain paste.
     let dead = (false, true, false);
-    assert_eq!(
-        after_reading(IDLE, dead, 3),
-        standing(Notice::Owed { attempts: 0 }, 3)
-    );
-    for held in [
-        standing(Notice::Owed { attempts: 2 }, 3),
-        standing(Notice::Settled, 3),
-    ] {
+    assert_eq!(after_reading(IDLE, dead, 3), standing(Notice::Owed, 3));
+    for held in [standing(Notice::Owed, 3), standing(Notice::Settled, 3)] {
         assert_eq!(after_reading(held, dead, 3), held);
         assert_eq!(after_reading(held, (true, true, false), 3), held);
     }
 }
 
+// D4, D9. A proven refusal keeps this episode owed until it closes.
 #[test]
 fn only_the_latch_clearing_or_a_positive_reading_ends_the_standing() {
     for held in [
         IDLE,
-        standing(Notice::Owed { attempts: 1 }, 2),
+        standing(Notice::Owed, 2),
         standing(Notice::Settled, 2),
     ] {
         assert_eq!(
@@ -295,25 +263,23 @@ fn only_the_latch_clearing_or_a_positive_reading_ends_the_standing() {
     }
 }
 
+// D4, D9. A proven refusal keeps this episode owed until it closes.
 #[test]
 fn a_closer_since_the_standing_was_armed_starts_a_new_episode_and_an_old_one_never_does() {
     let dead = (true, true, false);
-    for held in [
-        standing(Notice::Owed { attempts: 2 }, 4),
-        standing(Notice::Settled, 4),
-    ] {
+    for held in [standing(Notice::Owed, 4), standing(Notice::Settled, 4)] {
         assert_eq!(
             after_reading(held, dead, 5),
-            standing(Notice::Owed { attempts: 0 }, 5),
-            "a closer landed: a fresh budget, armed at the new key"
+            standing(Notice::Owed, 5),
+            "a closer landed: D4 arms the new death episode"
         );
         assert_eq!(after_reading(held, dead, 4), held, "no closer since");
     }
     // A closer that landed before the seat died is part of the key the
-    // standing was armed at: the cycles after it keep the budget they spent.
+    // standing was armed at. A refusal keeps this same episode owed (D4).
     let armed = after_reading(IDLE, (false, true, false), 7);
-    let spent_once = armed.then(Notice::Owed { attempts: 1 });
-    assert_eq!(after_reading(spent_once, dead, 7), spent_once);
+    let refused = armed.then(Notice::Owed);
+    assert_eq!(after_reading(refused, dead, 7), refused);
 }
 
 #[test]

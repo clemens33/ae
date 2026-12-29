@@ -944,6 +944,15 @@ pub fn limit_block_kind(event: &Event) -> Option<crate::vendorblock::Kind> {
 pub const UNREACHABLE: &str = "nudge unreachable/occupied";
 /// The summary the `alert-cleared` that ends it opens with.
 pub const REACHABLE_AGAIN: &str = "reachable again";
+/// An idle box settles a refusal without claiming a turn reached it.
+pub(crate) const BOX_FREE_AGAIN: &str = "reachable again — the box is free again";
+
+pub(crate) fn box_recovered(event: &Event) -> bool {
+    event.actor == "watchdog"
+        && event.action == "alert-cleared"
+        && event.summary.as_deref() == Some(BOX_FREE_AGAIN)
+}
+
 /// The summary the seat-level unreachable `alert` opens with (audit F9).
 pub const SEAT_UNREACHABLE: &str = "seat unreachable";
 

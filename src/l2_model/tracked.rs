@@ -1592,6 +1592,15 @@ impl RolePin<'_> {
     }
 }
 
+/// The watchdog journals a routed delivery-abandoned row for a proven
+/// pre-input refusal. Keep its diagnostics on stderr without also appending
+/// a generic refusal on every retry. A later stage always gets its audit.
+fn owed(request: &crate::deliver::Request<'_>) -> bool {
+    request.actor == crate::watchdog::WATCHDOG_ACTOR
+        && !request.reference.is_empty()
+        && crate::watchdog::owed_notice(request.action)
+}
+
 /// One guarded delivery to `target`, narrowed by a `send` helper's expected
 /// seat or a console redirect's proved role. The flag says the expected seat
 /// itself refused (malformed, or its comparison failed at admission or
@@ -1615,6 +1624,16 @@ pub(crate) fn deliver_expected(
     bool,
 )> {
     let mode = address_mode(request.actor);
+    let mut refuse = |reason: &Refusal| {
+        report_refusal(
+            request.dir,
+            request.actor,
+            reason,
+            Stage::BeforeInput,
+            owed(request),
+            err,
+        )
+    };
     // The expectation only narrows admission: it never selects the mode, so Role,
     // cross-session and caller proof are exactly those of the same request without it.
     let want = match expect {
@@ -1631,7 +1650,7 @@ pub(crate) fn deliver_expected(
                 "seat {} ({}) could not be proven: {why}",
                 target.agent, target.slot
             ));
-            refuse_as(request.dir, request.actor, &reason, Stage::BeforeInput, err)?;
+            refuse(&reason)?;
             return Ok((Err(crate::deliver::refused("", Stage::BeforeInput)), true));
         }
     };
@@ -1652,12 +1671,13 @@ pub(crate) fn deliver_expected(
             // A waiting line the queue chose to steer carries its steering;
             // every other delivery is the ordinary one.
             let steering = queued.and_then(|pinned| pinned.steering);
-            let guard = guard
+            let mut guard = guard
                 .acting(request.actor)
                 .attended(attended)
                 .exactly(exact)
                 .steered(steering)
                 .fenced(fence);
+            guard.owed = owed(request);
             if let Some(seat) = seat
                 && let Err(why) = seat.request_admitted(&guard)
             {
@@ -1669,7 +1689,7 @@ pub(crate) fn deliver_expected(
             }
         }
         Err(why) => {
-            refuse_as(request.dir, request.actor, &why, Stage::BeforeInput, err)?;
+            refuse(&why)?;
             matches!(why, Refusal::Expected(_))
         }
     };
@@ -1952,6 +1972,7 @@ pub(crate) struct AddressGuard<'a> {
     target: Resolved,
     mode: AddressMode<'a>,
     actor: &'a str,
+    owed: bool,
     stamp: (
         Option<crate::tmux::SessionIdentity>,
         SessionIdRow,
@@ -2194,6 +2215,7 @@ fn admit_proving<'a>(
         target: target.clone(),
         mode,
         actor: "",
+        owed: false,
         stamp: (physical, sid, seat?, role),
         expected: want.cloned(),
         expected_physical: physical_want.cloned(),
@@ -2362,7 +2384,7 @@ impl<'a> AddressGuard<'a> {
         self.expected_lost
             .set(matches!(reason, Refusal::Expected(_)));
         self.aborted.set(true);
-        refuse_as(self.dir, self.actor, &reason, stage, err)?;
+        report_refusal(self.dir, self.actor, &reason, stage, self.owed, err)?;
         Ok(false)
     }
 }
@@ -2383,14 +2405,28 @@ pub(crate) fn refuse_as(
     stage: Stage,
     err: &mut impl Write,
 ) -> io::Result<()> {
+    report_refusal(dir, actor, why, stage, false, err)
+}
+
+fn report_refusal(
+    dir: &Path,
+    actor: &str,
+    why: &Refusal,
+    stage: Stage,
+    owed: bool,
+    err: &mut impl Write,
+) -> io::Result<()> {
     let reason = match why {
         // The origin is the helper's; the line and audit are the refusal shown.
-        Refusal::Expected(shown) => return refuse_as(dir, actor, shown, stage, err),
+        Refusal::Expected(shown) => return report_refusal(dir, actor, shown, stage, owed, err),
         Refusal::Role(reason) => format!(
             "ae: delivery REFUSED — {reason}; nothing further typed. Report through your own lead; owner routes for an orchestrator role: pane, ae chat, ae app, Telegram."
         ),
         Refusal::Seat(reason) => format!("ae: delivery REFUSED — {reason}; {}.", stage.clause()),
     };
+    if owed && stage == Stage::BeforeInput {
+        return writeln!(err, "{reason}");
+    }
     let helper = matches!(why, Refusal::Seat(_)) && !actor.is_empty();
     let ledger = match proven_caller(dir) {
         Ok((viewer, _, caller_dir, _)) => Some((caller_dir, viewer.agent)),
@@ -5389,6 +5425,20 @@ pub(crate) fn submitted_notice_line(
     let mut line = Value::Obj(members).render();
     line.push('\n');
     Some(line)
+}
+
+/// Only the delivery clause is evidence. The sender's words after it
+/// can name any refusal, including one for a different seat.
+pub(crate) fn draft_refusal(row: &crate::events::Event) -> bool {
+    use crate::deliver::DeferHeld;
+    row.action == ABANDONED_ACTION
+        && row.actor != CONSOLE_SINK
+        && row.unverifiable.is_none()
+        && row.summary.as_deref().is_some_and(|summary| {
+            [DeferHeld::ComposerOccupied, DeferHeld::OccupiedAndViewed]
+                .iter()
+                .any(|held| summary.starts_with(&refusal_prefix(&held.describe())))
+        })
 }
 
 /// What a refused delivery's row opens its summary with.

@@ -55,6 +55,7 @@ use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::store;
 use crate::time::Timestamp;
 use crate::tracked::{self, EventFields};
+use crate::watchdog::owed_action;
 
 /// The usage text.
 pub const USAGE: &str = "Usage: send [--cross-session] <agent-name|pane-id|@session:agent> <message>\n  Examples: send claude:lead \"hello\"\n           send --cross-session @my-feature:claude:lead \"hello\"\n";
@@ -507,6 +508,8 @@ pub(crate) fn run_with_seat(
             writeln!(err, "{}", why.message())?;
             if action == ACTION {
                 writeln!(err, "{}", tracked::NOT_PASTED)?;
+            } else if owed_action(&action) {
+                writeln!(out, "{RETRYABLE_MARKER}")?;
             }
             return Ok(EXIT_FAILED);
         }
@@ -747,16 +750,22 @@ pub(crate) fn retryable(action: &str, failure: &deliver::Failure) -> bool {
     use crate::watchdog::{
         API_RETRY_ACTION, AUTO_RESEAT_NOTICE_ACTION, DESK_TICK_ACTION, SWEEP_NUDGE_ACTION,
     };
-    use deliver::Failure::{Abandoned, DeadPane, Lock, Obscured};
-    match action {
-        "quota-advisory" | "quota-checkpoint" | "dead-notice" | "slim-notice" => {
-            matches!(failure, DeadPane | Obscured | Lock | Abandoned { .. })
-        }
-        AUTO_RESEAT_NOTICE_ACTION | API_RETRY_ACTION | SWEEP_NUDGE_ACTION | DESK_TICK_ACTION => {
-            matches!(failure, Abandoned { .. }) || pre_paste_reason(failure).is_some()
-        }
-        _ => false,
+    if matches!(failure, deliver::Failure::Refused { .. })
+        && matches!(action, "quota-advisory" | "quota-checkpoint")
+    {
+        return false;
     }
+    (owed_action(action)
+        || matches!(
+            action,
+            "slim-notice"
+                | AUTO_RESEAT_NOTICE_ACTION
+                | API_RETRY_ACTION
+                | SWEEP_NUDGE_ACTION
+                | DESK_TICK_ACTION
+        ))
+        && (matches!(failure, deliver::Failure::Abandoned { .. })
+            || pre_paste_reason(failure).is_some())
 }
 
 /// The marker the watchdog's retries key on.
@@ -890,6 +899,29 @@ fn record_refused_challenge(
     Ok(())
 }
 
+/// Keep the first refusal and, when later, the first proof of a draft.
+fn refusal_recorded(dir: &Path, event: &EventFields<'_>, held: deliver::DeferHeld) -> bool {
+    if event.actor != crate::watchdog::WATCHDOG_ACTOR
+        || event.reference.is_empty()
+        || !owed_action(event.action)
+    {
+        return false;
+    }
+    let Ok(rows) = crate::watchdog::login::ledger(store::open(dir).events_source()) else {
+        return false;
+    };
+    crate::watchdog::refusal_recorded(
+        &rows,
+        event.action,
+        event.target,
+        event.reference,
+        matches!(
+            held,
+            deliver::DeferHeld::ComposerOccupied | deliver::DeferHeld::OccupiedAndViewed
+        ),
+    )
+}
+
 /// Record a send after its body was delivered or its submit was left
 /// unconfirmed. A notice proof failure is not an ambiguous submit — nothing
 /// was submitted — so it is a failed delivery with a `delivery-abandoned`
@@ -935,6 +967,9 @@ fn record_send_delivery(
         Err(deliver::Failure::Abandoned { held }) => {
             // The one pre-paste refusal with a deferral behind it: it records
             // the diagnostic, naming which half held.
+            if refusal_recorded(dir, event, held) {
+                return Ok(EXIT_FAILED);
+            }
             return tracked::record_abandoned_delivery(dir, event, held, err);
         }
         Err(deliver::Failure::Unconfirmed {
@@ -1304,7 +1339,7 @@ mod tests {
             "an ambiguous paste is never retried, ask or advisory"
         );
 
-        // The predicate names exactly three actions. A neighbour that merely
+        // The predicate names only exact actions. A neighbour that merely
         // starts the same way is not one of them.
         let refused: Result<crate::deliver::Delivered, crate::deliver::Failure> =
             Err(crate::deliver::Failure::Abandoned {
@@ -1946,6 +1981,58 @@ mod tests {
             "the operator line's clause, verbatim: {journal}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test owns its isolated event ledger"
+    )]
+    fn d7_first_draft_after_a_viewer_records_the_box_once() {
+        let dir = std::env::temp_dir().join(format!("ae-owed-viewer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("isolated ledger");
+        let event = EventFields::new(
+            Timestamp::now(),
+            crate::watchdog::WATCHDOG_ACTOR,
+            "dead-notice",
+            "lead",
+            "child",
+            "",
+            "",
+            "main",
+            "",
+            "worker died",
+            "",
+        );
+        for held in [
+            DeferHeld::Viewed,
+            DeferHeld::Viewed,
+            DeferHeld::OccupiedAndViewed,
+            DeferHeld::ComposerOccupied,
+            DeferHeld::Viewed,
+        ] {
+            let code = record_send_delivery(
+                &dir,
+                &event,
+                Err(crate::deliver::Failure::Abandoned { held }),
+                &Env::default(),
+                None,
+                &mut Vec::new(),
+            )
+            .expect("refusal recorded");
+            assert_eq!(code, crate::state::EXIT_FAILED);
+        }
+        let rows = crate::watchdog::login::ledger(crate::store::open(&dir).events_source())
+            .expect("refusal events");
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows[1]
+                .summary
+                .as_deref()
+                .is_some_and(|s| s.contains("composer occupied"))
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

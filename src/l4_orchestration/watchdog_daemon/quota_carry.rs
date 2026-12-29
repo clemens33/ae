@@ -61,7 +61,6 @@ pub(super) struct PendingAdvisory {
     pub(super) level: QuotaLevel,
     pub(super) recipient: QuotaRecipient,
     pub(super) advisory: crate::quota::Advisory,
-    attempts: u8,
 }
 
 /// One booked CHECKPOINT ASK, waiting for its seat.
@@ -78,7 +77,6 @@ pub(super) struct PendingAsk {
     /// reading that decided the level, so the text cannot quote another
     /// sample's numbers.
     pub(super) advisory: crate::quota::Advisory,
-    attempts: u8,
 }
 
 /// A roster seat PROVEN to sit on one client scope, with a live pane to speak
@@ -127,6 +125,7 @@ pub(super) enum QuotaDelivery {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct QuotaCarry {
     pub(super) sweeps_until_observe: u64,
+    pub(super) tried: Vec<(String, String)>,
     pub(super) tracked: Vec<QuotaTracked>,
     pub(super) pending: Vec<PendingAdvisory>,
     /// Booked checkpoint asks, one per scope key and seat slot. Separate from
@@ -166,6 +165,14 @@ pub(super) fn quota_samples_at(
     observation: &crate::quota::Observation,
     now: i64,
 ) -> Vec<QuotaSample<'_>> {
+    windows(observation, now, false)
+}
+
+fn windows(
+    observation: &crate::quota::Observation,
+    now: i64,
+    include_old: bool,
+) -> Vec<QuotaSample<'_>> {
     let mut samples: Vec<QuotaSample<'_>> = Vec::new();
     for group in &observation.groups {
         let Some(source) = group.source.clone() else {
@@ -187,7 +194,7 @@ pub(super) fn quota_samples_at(
             let Some(reading) = crate::quota::Reading::of(group.policy.clone(), row.clone()) else {
                 continue;
             };
-            if now.saturating_sub(reading.observed_at()) > 60 * 60 {
+            if !include_old && now.saturating_sub(reading.observed_at()) > 60 * 60 {
                 continue;
             }
             let key = QuotaKey {
@@ -219,6 +226,7 @@ pub(super) fn quota_samples_at(
     samples
 }
 
+#[cfg(test)]
 pub(super) fn quota_samples(observation: &crate::quota::Observation) -> Vec<QuotaSample<'_>> {
     quota_samples_at(observation, observation.now)
 }
@@ -354,6 +362,10 @@ pub(super) fn ask_receipt(
 ) -> Option<String> {
     let resets = resets_at?.to_le_bytes();
     let conversation = crate::meta::prior_parts(recipient.harness_session.as_deref()?)?.id;
+    Some(window_receipt(key, resets, conversation))
+}
+
+fn window_receipt(key: &QuotaKey, resets: [u8; 8], conversation: &str) -> String {
     let window = key.window_minutes.map(u32::to_le_bytes);
     let mut bytes = b"ae-quota-ask-v1".to_vec();
     for field in [
@@ -378,7 +390,33 @@ pub(super) fn ask_receipt(
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01b3);
     }
-    Some(format!("quota-ask-{hash:016x}"))
+    format!("quota-ask-{hash:016x}")
+}
+
+fn receipt(key: &QuotaKey, advisory: &crate::quota::Advisory, to: &QuotaRecipient) -> String {
+    ask_receipt(key, advisory.resets_at(), to).unwrap_or_else(|| {
+        window_receipt(
+            key,
+            advisory.resets_at().unwrap_or_default().to_le_bytes(),
+            &to.slot,
+        )
+    })
+}
+
+impl PendingAdvisory {
+    pub(super) fn receipt(&self) -> String {
+        format!(
+            "advice-{:?}-{}",
+            self.level,
+            receipt(&self.key, &self.advisory, &self.recipient)
+        )
+    }
+}
+
+impl PendingAsk {
+    pub(super) fn receipt(&self) -> String {
+        receipt(&self.key, &self.advisory, &self.recipient)
+    }
 }
 
 /// Every checkpoint-ask receipt the journal holds: the `ref` of a
@@ -387,7 +425,15 @@ pub(super) fn ask_receipt(
 pub(super) fn delivered_receipts(events: &[Event]) -> Vec<&str> {
     events
         .iter()
-        .filter(|event| event.action == crate::quota::action::CHECKPOINT && event.actor == ACTOR)
+        .filter(|event| {
+            event.actor == ACTOR
+                && (super::owed::settles(event, crate::quota::action::CHECKPOINT)
+                    || event.action == crate::quota::action::CHECKPOINT_DROPPED
+                        && event
+                            .summary
+                            .as_deref()
+                            .is_some_and(|s| s.starts_with("delivery result uncertain")))
+        })
         .filter_map(|event| event.reference.as_deref())
         .collect()
 }
@@ -515,6 +561,69 @@ pub(super) fn start_pass_due(
 }
 
 impl QuotaCarry {
+    /// Reconstruct first-sight bookings from refusals. A receipt, including
+    /// a reservation, closes the booking before another helper can run.
+    pub(super) fn restore_owed(
+        &mut self,
+        observation: &crate::quota::Observation,
+        recipients: &[QuotaRecipient],
+        candidates: &[QuotaAskCandidate],
+        rows: &[Event],
+    ) {
+        if self.last_observation.is_some() {
+            return;
+        }
+        let refused = |key: &str, agent: &str| {
+            rows.iter()
+                .rev()
+                .find(|row| {
+                    row.actor == ACTOR
+                        && row.reference.as_deref() == Some(key)
+                        && row.target.as_deref() == Some(agent)
+                })
+                .is_some_and(|row| row.action == crate::tracked::ABANDONED_ACTION)
+        };
+        for sample in windows(observation, observation.now, true) {
+            let held = crate::quota::Classified::first(sample.reading.clone());
+            let advisory = observation.transition(sample.group, &held);
+            for recipient in recipients {
+                let pending = PendingAdvisory {
+                    key: sample.key.clone(),
+                    observed_at: held.observed_at(),
+                    level: held.level(),
+                    recipient: recipient.clone(),
+                    advisory: advisory.clone(),
+                };
+                if refused(&pending.receipt(), &recipient.agent) {
+                    self.pending.push(pending);
+                }
+            }
+            for candidate in candidates {
+                let ask = PendingAsk {
+                    key: sample.key.clone(),
+                    observed_at: held.observed_at(),
+                    recipient: candidate.recipient.clone(),
+                    advisory: advisory.clone(),
+                };
+                if refused(&ask.receipt(), &ask.recipient.agent) {
+                    self.settled
+                        .push((sample.key.clone(), ask.recipient.clone()));
+                    self.asks.push(ask);
+                }
+            }
+        }
+    }
+
+    /// A regular pass and a release refresh can share a cycle.
+    pub(super) fn book_try(&mut self, slot: &str, reference: &str) -> bool {
+        let key = (slot.to_owned(), reference.to_owned());
+        if self.tried.contains(&key) {
+            return false;
+        }
+        self.tried.push(key);
+        true
+    }
+
     /// Drop everything a quota observation ever taught: tracked windows,
     /// pending notices and the last observation — but NOT the shared due
     /// counter, which paces the advisory passes. Called every cycle while
@@ -629,6 +738,9 @@ impl QuotaCarry {
         candidates: &[QuotaAskCandidate],
     ) {
         for sample in samples {
+            if observation.now.saturating_sub(sample.reading.observed_at()) > 3600 {
+                continue;
+            }
             let Some(held) = self
                 .tracked
                 .iter()
@@ -664,7 +776,6 @@ impl QuotaCarry {
                     advisory: observation
                         .transition(sample.group, &held)
                         .with_weekly(self.held_weekly(samples, sample, &held)),
-                    attempts: 0,
                 });
                 self.settled
                     .push((key.clone(), candidate.recipient.clone()));
@@ -722,8 +833,7 @@ impl QuotaCarry {
         receipts: &[&str],
     ) {
         for candidate in candidates.iter().filter(|candidate| {
-            ask_receipt(key, advisory.resets_at(), &candidate.recipient)
-                .is_some_and(|receipt| receipts.contains(&receipt.as_str()))
+            receipts.contains(&receipt(key, advisory, &candidate.recipient).as_str())
         }) {
             self.settled
                 .push((key.clone(), candidate.recipient.clone()));
@@ -795,7 +905,14 @@ impl QuotaCarry {
             &mut actions,
         );
 
-        let samples = quota_samples(observation);
+        // Age limits new work. The vendor still names a live window while
+        // its reading is old, so that row keeps any existing booking alive.
+        let mut samples = windows(observation, observation.now, true);
+        samples.retain(|sample| {
+            observation.now.saturating_sub(sample.reading.observed_at()) <= 3600
+                || self.pending.iter().any(|p| p.key == sample.key)
+                || self.asks.iter().any(|p| p.key == sample.key)
+        });
         self.drop_silent_keys(&samples, meta_dir, observation.now, &mut actions);
 
         for sample in &samples {
@@ -873,12 +990,18 @@ impl QuotaCarry {
                     level: after,
                     recipient: recipient.clone(),
                     advisory: advisory.clone(),
-                    attempts: 0,
                 });
             }
         }
         self.withdraw_switched(candidates, meta_dir, observation.now, &mut actions);
         self.book_asks(observation, &samples, candidates);
+        actions.extend(self.due());
+        self.last_observation = Some(observation.clone());
+        actions
+    }
+
+    fn due(&self) -> Vec<QuotaAction> {
+        let mut actions = Vec::new();
 
         actions.extend(
             self.pending
@@ -894,7 +1017,6 @@ impl QuotaCarry {
                 .map(Box::new)
                 .map(QuotaAction::Ask),
         );
-        self.last_observation = Some(observation.clone());
         actions
     }
 
@@ -951,37 +1073,25 @@ impl QuotaCarry {
         match result {
             QuotaDelivery::Delivered => {
                 self.pending.remove(index);
-                return None;
+                None
             }
             QuotaDelivery::Uncertain => {
                 let pending = self.pending.remove(index);
-                return Some(QuotaAction::Dropped {
+                Some(QuotaAction::Dropped {
                     recipient: pending.recipient.agent,
                     summary: format!(
                         "delivery result uncertain; not retrying: {}",
                         pending.advisory.render(meta_dir, now)
                     ),
-                });
+                })
             }
-            QuotaDelivery::Retryable => {}
+            QuotaDelivery::Retryable => None,
         }
-        self.pending[index].attempts = self.pending[index].attempts.saturating_add(1);
-        if self.pending[index].attempts < 2 {
-            return None;
-        }
-        let pending = self.pending.remove(index);
-        Some(QuotaAction::Dropped {
-            recipient: pending.recipient.agent,
-            summary: format!(
-                "delivery failed twice: {}",
-                pending.advisory.render(meta_dir, now)
-            ),
-        })
     }
 
     /// The ask's delivery bookkeeping, mirroring [`Self::record_delivery`]: a
     /// delivered ask is FORGOTTEN, so the deferral that got it through cannot
-    /// be followed by a duplicate; a proven pre-submit refusal is retried once;
+    /// be followed by a duplicate; a proven refusal keeps the booking;
     /// anything ambiguous is dropped rather than risk pasting it twice.
     pub(super) fn record_ask_delivery(
         &mut self,
@@ -998,32 +1108,20 @@ impl QuotaCarry {
         match result {
             QuotaDelivery::Delivered => {
                 self.asks.remove(index);
-                return None;
+                None
             }
             QuotaDelivery::Uncertain => {
                 let ask = self.asks.remove(index);
-                return Some(QuotaAction::Dropped {
+                Some(QuotaAction::Dropped {
                     recipient: ask.recipient.agent,
                     summary: format!(
                         "delivery result uncertain; not retrying: {}",
                         ask.advisory.checkpoint_ask(meta_dir, now)
                     ),
-                });
+                })
             }
-            QuotaDelivery::Retryable => {}
+            QuotaDelivery::Retryable => None,
         }
-        self.asks[index].attempts = self.asks[index].attempts.saturating_add(1);
-        if self.asks[index].attempts < 2 {
-            return None;
-        }
-        let ask = self.asks.remove(index);
-        Some(QuotaAction::Dropped {
-            recipient: ask.recipient.agent,
-            summary: format!(
-                "delivery failed twice: {}",
-                ask.advisory.checkpoint_ask(meta_dir, now)
-            ),
-        })
     }
 }
 

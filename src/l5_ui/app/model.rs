@@ -652,6 +652,11 @@ impl Model {
         }
     }
 
+    /// Keep the writer on its renamed session.
+    pub(super) fn follow_rename(&mut self, new: &str) {
+        self.selected = Some(new.to_owned());
+    }
+
     /// The selected session.
     #[must_use]
     pub fn selected(&self) -> Option<&str> {

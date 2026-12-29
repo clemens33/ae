@@ -69,10 +69,9 @@ use ticker::{
 mod quota_carry;
 pub(crate) use crate::roster::in_lead_pair;
 use quota_carry::{
-    GO_USAGE_FLYING, QuotaAction, QuotaCarry, QuotaDelivery, QuotaInputs, ask_receipt,
-    delivered_receipts, history_clock, history_same, limit_probe_in, limit_wake_in, live_model,
-    quota_ask_candidates, quota_observation_due, quota_recipients, quota_samples_at,
-    start_pass_due, throttle_quota_line,
+    GO_USAGE_FLYING, QuotaAction, QuotaCarry, QuotaDelivery, QuotaInputs, delivered_receipts,
+    history_clock, history_same, limit_probe_in, limit_wake_in, live_model, quota_ask_candidates,
+    quota_observation_due, quota_recipients, quota_samples_at, start_pass_due, throttle_quota_line,
 };
 mod accounting;
 mod apistall;
@@ -92,10 +91,12 @@ use accounting::{
 };
 mod deadnotice;
 mod heldprompt;
+mod owed;
 mod ownernotice;
 mod slim;
 pub(crate) use ownernotice::tell_outcome;
 mod left_overview;
+pub(crate) use deadnotice::uncertain_notice;
 pub use deadnotice::{Death, DeathEpisode};
 use deadnotice::{Reading, Standing};
 mod blocknotice;
@@ -2198,6 +2199,8 @@ struct Carry {
     idle: crate::orchestrator::idle::Monitor,
     /// Per-pane history, keyed by `pane_id`.
     panes: Vec<(String, PaneState)>,
+    /// First idle, empty reading, keyed by seat and alert episode.
+    free_boxes: Vec<boxalert::Free>,
     /// The missing-pane debounce, keyed by roster slot.
     missing: Vec<(String, MissingState)>,
     /// Where each seat's spawner notice stands (#211), keyed by roster slot:
@@ -2333,6 +2336,7 @@ impl Carry {
             slim: Vec::new(),
             api_clock: None,
             panes: Vec::new(),
+            free_boxes: Vec::new(),
             missing: Vec::new(),
             notices: Vec::new(),
             lead_loss: None,
@@ -2925,6 +2929,7 @@ impl Cycle<'_> {
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         // FIRST, so this cycle's journal read already folds the record (I15).
+        let prior_free = std::mem::take(&mut carry.free_boxes);
         let found = carry.clock.replace(clock).and_then(|prev| {
             crate::watchdog::host_suspended(prev, clock, self.knobs.interval_secs)
         });
@@ -2940,6 +2945,7 @@ impl Cycle<'_> {
                 err,
             )?;
         }
+        carry.quota.tried.clear();
         if !self.knobs.quota_aware {
             // Property: while unaware, nothing holds a quota observation. A
             // flip OFF drops whatever the aware phase held, every cycle, so
@@ -2998,8 +3004,16 @@ impl Cycle<'_> {
         };
         // A lead-role seat of any other session gets its changed render as one
         // turn of its own; the orchestrator's charter step above sends its.
-        if !self.meta_agent {
-            self.context_update(&observed, settling, err)?;
+        let updated = !self.meta_agent && self.context_update(&observed, settling, err)?;
+        if complete && !settling {
+            if updated {
+                let (latest, readable) = facts::event_snapshot(self.meta_dir);
+                if readable {
+                    self.owed_notices(&latest, err)?;
+                }
+            } else {
+                self.owed_notices(&events, err)?;
+            }
         }
         self.instructions_debt(&observed, table.as_deref(), now, err)?;
         let (overview, desk) = if self.meta_agent
@@ -3552,6 +3566,10 @@ impl Cycle<'_> {
                 release: &release,
                 held: dialogwatch::held_unknown(self_hold, seen.harness.human_draft),
             };
+            if complete && !settling {
+                let proof = (&prior_free[..], &mut carry.free_boxes);
+                self.check_free(&dialog_sight, launch, seen.is_dead, proof, err)?;
+            }
             if complete && in_lead_pair(&slot, self.lead_pair) {
                 let recent =
                     input.is_some_and(|at| now.saturating_sub(at) < crate::deliver::VIEW_GRACE);
@@ -4050,7 +4068,8 @@ use accounting::{deferred, holds_seat};
 
 #[cfg(test)]
 use quota_carry::{
-    PendingAdvisory, PendingAsk, QuotaAskCandidate, QuotaKey, QuotaRecipient, quota_samples,
+    PendingAdvisory, PendingAsk, QuotaAskCandidate, QuotaKey, QuotaRecipient, ask_receipt,
+    quota_samples,
 };
 
 #[cfg(test)]

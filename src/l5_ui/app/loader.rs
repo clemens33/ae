@@ -398,6 +398,41 @@ pub(super) struct FleetRead {
     pub(super) scanned: bool,
 }
 
+impl FleetRead {
+    /// An incomplete read can lose the old folder before it sees the new one.
+    /// Keep the last proven id of home through that gap.
+    pub(super) fn follow_home(&self, home: &mut Option<String>, proof: &mut Option<String>) {
+        let Some(old) = home.as_deref() else {
+            return;
+        };
+        if let Some(id) = proof.as_deref()
+            && let Some(new) = self.renamed(old, id)
+        {
+            *home = Some(new.to_owned());
+        } else if let Some(id) = self.sole.get(old).filter(|id| !id.is_empty()) {
+            *proof = Some(id.clone());
+        }
+    }
+
+    /// Follow the recorded incarnation only if the previous name no longer
+    /// identifies it and exactly one new session proves this same uuid.
+    pub(super) fn renamed(&self, old: &str, id: &str) -> Option<&str> {
+        if !self.scanned
+            || id.is_empty()
+            || self
+                .ids
+                .get(old)
+                .is_some_and(|now| now.is_empty() || now == id)
+        {
+            return None;
+        }
+        let mut matches = self.ids.iter().filter(|(_, now)| *now == id);
+        let (name, _) = matches.next()?;
+        (matches.next().is_none() && self.sole.get(name).is_some_and(|one| one == id))
+            .then_some(name.as_str())
+    }
+}
+
 /// One stage of a standing console's lane, as every view of a session reads it.
 pub(crate) struct LaneRead {
     /// The lane so far; a needs gap or a failed read is named in its coverage.
@@ -572,6 +607,7 @@ pub(super) struct SettingsPaths {
 pub(super) struct Reader {
     root: PathBuf,
     home: Option<String>,
+    home_id: Option<String>,
     server: Option<ServerId>,
     /// The server and pane this app runs in, from tmux's own markers.
     own: Option<(ServerId, String)>,
@@ -700,6 +736,7 @@ impl Reader {
         Self {
             root,
             home,
+            home_id: None,
             server,
             own: None,
             landed: None,
@@ -1187,7 +1224,6 @@ impl Reader {
         if let Some(name) = self.undressed() {
             answers.push(self.look(&name));
         }
-        answers.extend(self.owned());
         let now = Timestamp::now();
         let journals = &mut self.journals;
         let read = crate::fleet_read::world_read(&self.root, &mut |dir| journals.snapshot(dir));
@@ -1265,6 +1301,8 @@ impl Reader {
         );
         let lost = |source: &FailedSource| !matches!(source, FailedSource::Server(_));
         read.scanned = !snapshot.incomplete.iter().any(lost);
+        self.follow_names(&read);
+        answers.extend(self.owned());
         self.fleet_at = Some(Instant::now());
         self.refresh_caption_looks(&read.ids);
         self.dirs.clone_from(&read.dirs);
@@ -1603,6 +1641,22 @@ impl Reader {
             self.pressure.insert(name.to_owned(), (now, read.clone()));
         }
         read
+    }
+
+    fn follow_names(&mut self, read: &FleetRead) {
+        // The folder may move between the prior proof and the fleet read.
+        // Re-prove the pair at its one new address before reporting a loss.
+        if let Some(binding) = &mut self.writing
+            && let Some(new) = read.renamed(binding.console.name(), binding.console.uuid())
+            && let Some(dir) = read.dirs.get(new)
+        {
+            binding.console = Console::bound(
+                new.to_owned(),
+                dir.clone(),
+                binding.console.uuid().to_owned(),
+            );
+        }
+        read.follow_home(&mut self.home, &mut self.home_id);
     }
 
     /// Whether the writer may still write, read now.

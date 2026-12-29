@@ -241,6 +241,14 @@ fn same_session(event: &Event, session: SessionKey<'_>) -> bool {
     }
 }
 
+/// A refusal run can also end on the box itself, for this exact start.
+fn box_clear(event: &Event, cut: Option<&ReachCut>, launch: Option<&str>) -> bool {
+    crate::events::box_recovered(event)
+        && cut
+            .and_then(|start| start.current(launch))
+            .is_some_and(|id| event.reference.as_deref() == Some(id))
+}
+
 /// The counted clause of a refused delivery, exactly as the table spells it.
 fn counted_clause(event: &Event) -> Option<&'static str> {
     // An unverifiable delivery neither clears nor counts, even on a row that
@@ -276,7 +284,7 @@ pub fn reach_refusals(
         if !bound.after(pos) || !event_is_addressed_to_in(event, session, slot, agent) {
             continue;
         }
-        if bound.lands(event, pos, launch) {
+        if bound.lands(event, pos, launch) || box_clear(event, cut.as_ref(), launch) {
             run.clear();
             continue;
         }
@@ -372,7 +380,7 @@ pub fn reach_stand(
             if event.actor == WATCHDOG_ACTOR && event.reference.as_deref() == Some(start) {
                 stand = Some(pos);
             }
-        } else if bound.lands(event, pos, launch) {
+        } else if bound.lands(event, pos, launch) || box_clear(event, Some(&cut), launch) {
             stand = None;
         }
     }

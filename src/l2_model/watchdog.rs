@@ -349,6 +349,54 @@ pub mod reach;
 pub mod schedwake;
 pub(crate) mod startup;
 
+/// These notices resolve the current recipient anew on each cycle.
+pub(crate) fn owed_notice(action: &str) -> bool {
+    matches!(
+        action,
+        "dead-notice" | "brief-notice" | "instructions-notice"
+    )
+}
+
+/// Quota messages also stay due, but only on the originally booked seat.
+pub(crate) fn owed_action(action: &str) -> bool {
+    owed_notice(action) || matches!(action, "quota-advisory" | "quota-checkpoint")
+}
+
+/// The first refusal survives a daemon restart. If a viewer held the first
+/// attempt, one new observation may still prove the composer occupied.
+pub(crate) fn refusal_recorded(
+    rows: &[Event],
+    action: &str,
+    target: &str,
+    reference: &str,
+    draft: bool,
+) -> bool {
+    for row in rows.iter().rev() {
+        // A dead notice reuses the worker's name. Its own next journal
+        // entry starts a fresh refusal history, as does a new launch.
+        if action == "dead-notice" {
+            let own = row.actor == reference && !crate::config::is_reserved_actor(reference);
+            let restarted = row.target.as_deref() == Some(reference)
+                && (matches!(
+                    row.action.as_str(),
+                    "dead-cleared" | "pane-back" | "spawn" | "reseat"
+                ) || crate::conversation::decode(row).is_some());
+            if own || restarted {
+                break;
+            }
+        }
+        if row.actor == WATCHDOG_ACTOR
+            && row.reference.as_deref() == Some(reference)
+            && row.target.as_deref() == Some(target)
+            && row.action == crate::tracked::ABANDONED_ACTION
+            && (!draft || crate::tracked::draft_refusal(row))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 pub use reach::{
     REACH_COUNTED, REACH_THRESHOLD, REACH_WINDOW_SECS, ReachCut, ReachRefusal, reach_cut,
     reach_due, reach_head, reach_landing, reach_refusals, reach_stand, reach_summary,
@@ -5458,6 +5506,24 @@ mod tests {
         event(&format!(
             r#"{{"ts":"2026-08-29T04:00:00Z","actor":"{actor}","action":"{action}"{reference}{summary}}}"#
         ))
+    }
+
+    #[test]
+    fn d4_refusals_belong_to_one_death_even_for_a_worker_named_watchdog() {
+        let recorded = |name, next: Option<Event>| {
+            let mut first = step_record("watchdog", "delivery-abandoned", name, "refused");
+            first.target = Some("parent".to_owned());
+            let mut rows = vec![first];
+            rows.extend(next);
+            super::refusal_recorded(&rows, "dead-notice", "parent", name, false)
+        };
+        assert!(recorded("watchdog", None));
+        assert!(recorded("child", None));
+        let own = step_record("child", "state", "", "working");
+        assert!(!recorded("child", Some(own)));
+        let mut start = step_record("ae", "conversation-new", "", "");
+        start.target = Some("child".to_owned());
+        assert!(!recorded("child", Some(start)));
     }
 
     #[test]

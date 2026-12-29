@@ -35,6 +35,10 @@ impl App {
         {
             self.held = Some(why);
         }
+        self.publish_writer();
+    }
+
+    pub(super) fn publish_writer(&self) {
         if let Some(ask) = &self.ask {
             let binding = self.writer.as_ref().map(|writer| Binding {
                 entry: writer.entry,

@@ -213,6 +213,30 @@ fn move_chat_first(
     Ok(())
 }
 
+/// Only the live composer knows about hidden drafts. Publish transitions
+/// before drawing the corresponding frame, once per change.
+pub(crate) const IDLE: &str = "@ae_chat_idle";
+
+#[derive(Default)]
+pub(crate) struct IdleStamp(Option<bool>);
+
+impl IdleStamp {
+    pub(crate) fn update(&mut self, at: Option<(&ServerId, &str)>, free: bool) {
+        if self.0 != Some(free)
+            && let Some((server, pane)) = at
+            && transport::publish_option(
+                server,
+                OptionScope::Pane,
+                pane,
+                IDLE,
+                if free { "yes" } else { "no" },
+            )
+        {
+            self.0 = Some(free);
+        }
+    }
+}
+
 /// The ae a chat's launcher runs: its state root and its global config, and
 /// whether the session's `chat = app` puts `ae app` in the window.
 #[derive(Clone, Copy)]

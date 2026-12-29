@@ -1039,6 +1039,12 @@ pub(super) struct Term {
 }
 
 impl Term {
+    pub(super) fn follow_draft(&mut self, old: &std::path::Path, new: &std::path::Path) {
+        if let Some(name) = old.file_name().and_then(|name| name.to_str()) {
+            self.input.follow_draft(name, new);
+        }
+    }
+
     /// Input on this process's terminal for `console`'s lead pair. `Err` is
     /// the line saying why there is none: no usable pair, or no terminal.
     pub(super) fn start(console: &Console, root: PathBuf) -> Result<Self, String> {
@@ -1626,7 +1632,14 @@ impl Term {
         }
     }
 
-    /// Whether this chat waits for its queue, so its input wait stays short.
+    pub(super) fn idle_stamp(&self, stamp: &mut super::toggle::IdleStamp) {
+        stamp.update(
+            self.server.as_ref().zip(self.me.as_deref()),
+            self.input.composer_free() && !self.queue_busy() && self.clipboard.is_none(),
+        );
+    }
+
+    /// Whether the chat polls its queue.
     fn queue_busy(&self) -> bool {
         self.recovery
             .queued()

@@ -412,8 +412,7 @@ fn fly(flight: &Flight<'_>, out: &mut impl Write, err: &mut impl Write) -> std::
                     flight.dir.join(format!("undelivered.{}.txt", flight.name)),
                 );
             }
-            record_event(
-                flight.dir,
+            let line = event_line(
                 DELIVERED_ACTION,
                 flight.record,
                 flight.name,
@@ -424,6 +423,7 @@ fn fly(flight: &Flight<'_>, out: &mut impl Write, err: &mut impl Write) -> std::
                 &delivered.body_file,
                 flight.now,
             );
+            let _ = crate::store::open(flight.dir).append_event(&line);
             writeln!(out, "Delivered the undelivered brief to {}", flight.name)?;
             Ok(0)
         }
@@ -531,56 +531,69 @@ fn give_up(
     now: crate::time::Timestamp,
     err: &mut impl Write,
 ) -> std::io::Result<()> {
-    if swap_if_unchanged(dir, &record.slot, witness, None) != Ok(true) {
-        writeln!(
+    if !matches!(super::slurp(dir, &record.slot), Ok(Some(found)) if found.bytes == witness) {
+        return writeln!(
             err,
             "ae: brief for {name} was replaced before it could be given up — nothing was removed"
-        )?;
-        return Ok(());
+        );
     }
     let age = now.epoch().saturating_sub(record.created);
-    record_event(
-        dir,
-        GAVE_UP_ACTION,
-        record,
-        name,
-        &format!(
-            "{why} (attempts {}, age {age}s); the brief is preserved at undelivered.{name}.txt",
-            record.attempts
-        ),
-        "",
-        now,
+    let summary = format!(
+        "{why} (attempts {}, age {age}s); the brief is preserved at undelivered.{name}.txt",
+        record.attempts
     );
-    Ok(())
+    let line = event_line(GAVE_UP_ACTION, record, name, &summary, "", now);
+    // The record is the retry witness until the journal takes over. A crash
+    // between append and removal must not create another notice.
+    let saved = crate::store::open(dir).append_event_decided(|read| {
+        let rows = crate::watchdog::login::ledger(read).map_err(|_| false)?;
+        if rows
+            .iter()
+            .rev()
+            .take_while(|row| {
+                row.action != "spawn" || row.reference.as_deref() != Some(&record.reference)
+            })
+            .any(|row| {
+                row.action == GAVE_UP_ACTION
+                    && row.reference.as_deref() == Some(&record.reference)
+                    && row.target.as_deref() == Some(name)
+            })
+        {
+            return Err(true);
+        }
+        Ok(line)
+    });
+    if matches!(saved, Ok(Ok(()) | Err(true))) {
+        let _ = swap_if_unchanged(dir, &record.slot, witness, None);
+        return Ok(());
+    }
+    writeln!(
+        err,
+        "ae: brief for {name} retained until {GAVE_UP_ACTION} can be recorded"
+    )
 }
 
-/// Append one brief event, named by the ORIGINAL spawner — never the watchdog
-/// and never ae. The authority this brief carries is the one that spawned the
-/// seat, and the ledger says what the pane's provenance line does.
-fn record_event(
-    dir: &Path,
+fn event_line(
     action: &str,
     record: &Record,
     name: &str,
     summary: &str,
     body_file: &str,
     now: crate::time::Timestamp,
-) {
-    let _ = crate::store::open(dir).append_event(&crate::tracked::event_line(
-        &crate::tracked::EventFields::new(
-            now,
-            &record.actor,
-            action,
-            name,
-            &record.reference,
-            "",
-            "",
-            &record.slot,
-            "",
-            summary,
-            body_file,
-        ),
-    ));
+) -> String {
+    crate::tracked::event_line(&crate::tracked::EventFields::new(
+        now,
+        &record.actor,
+        action,
+        name,
+        &record.reference,
+        "",
+        "",
+        &record.slot,
+        "",
+        summary,
+        body_file,
+    ))
 }
 
 #[cfg(test)]

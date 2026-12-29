@@ -5,11 +5,11 @@ use super::{
     Acting, Cycle, Effect, Event, GO_USAGE_FLYING, HOLD_MAX_CYCLES, HarnessObservation,
     IdentityHold, Ordering, OverviewReading, PaneState, Path, PathBuf, QuotaAction, QuotaCarry,
     QuotaInputs, ResolveIdentity, RosterEntry, SeatIdentity, Status, SweepObservation, UNIX_EPOCH,
-    Verdict, Write, ask_receipt, declaration_key, delivered_receipts, history_clock, history_same,
+    Verdict, Write, declaration_key, delivered_receipts, history_clock, history_same,
     is_sweep_target, last_done_event_at, last_working_declaration_at, latest_relevant_event,
-    launch_id_for, live_model, quiet_hash, quota_ask_candidates, quota_delivery,
-    quota_observation_due, quota_recipients, quota_samples_at, start_pass_due,
-    system_time_from_epoch, throttle_quota_line,
+    launch_id_for, live_model, quiet_hash, quota_ask_candidates, quota_observation_due,
+    quota_recipients, quota_samples_at, start_pass_due, system_time_from_epoch,
+    throttle_quota_line,
 };
 
 impl Cycle<'_> {
@@ -64,7 +64,7 @@ impl Cycle<'_> {
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         if requested && self.knobs.quota_aware {
-            self.refresh_quota(carry, inputs, now, err)?;
+            self.refresh_quota(carry, inputs, now, true, err)?;
         }
         Ok(())
     }
@@ -136,20 +136,24 @@ impl Cycle<'_> {
                 }
                 QuotaAction::Deliver(pending) => {
                     let text = pending.advisory.render(self.meta_dir, now);
-                    let delivery = self.deliver(
-                        &pending.recipient.agent,
+                    let receipt = pending.receipt();
+                    if !carry.book_try(&pending.recipient.slot, &receipt) {
+                        continue;
+                    }
+                    let result = self.pay_notice(
+                        (&pending.recipient.agent, &pending.recipient.slot),
                         &text,
                         crate::quota::action::ADVISORY,
-                        &text,
-                        None,
-                        Some(&pending.recipient.slot),
-                    );
-                    if let Some(QuotaAction::Dropped { recipient, summary }) = carry
-                        .record_delivery(&pending, quota_delivery(&delivery), self.meta_dir, now)
+                        &receipt,
+                        err,
+                    )?;
+                    if let Some(QuotaAction::Dropped { recipient, summary }) =
+                        carry.record_delivery(&pending, result, self.meta_dir, now)
                     {
-                        self.emit(
+                        self.journal().record_routed(
                             crate::quota::action::ADVISORY_DROPPED,
-                            &recipient,
+                            (&recipient, &pending.recipient.slot),
+                            &receipt,
                             &summary,
                             err,
                         )?;
@@ -160,21 +164,24 @@ impl Cycle<'_> {
                     // the seat reads one marker, written by `provenance`. The
                     // receipt rides the event the helper writes on delivery.
                     let text = ask.advisory.checkpoint_ask(self.meta_dir, now);
-                    let receipt = ask_receipt(&ask.key, ask.advisory.resets_at(), &ask.recipient);
-                    let delivery = self.deliver(
-                        &ask.recipient.agent,
+                    let receipt = ask.receipt();
+                    if !carry.book_try(&ask.recipient.slot, &receipt) {
+                        continue;
+                    }
+                    let result = self.pay_notice(
+                        (&ask.recipient.agent, &ask.recipient.slot),
                         &text,
                         crate::quota::action::CHECKPOINT,
-                        &text,
-                        receipt.as_deref(),
-                        Some(&ask.recipient.slot),
-                    );
-                    if let Some(QuotaAction::Dropped { recipient, summary }) = carry
-                        .record_ask_delivery(&ask, quota_delivery(&delivery), self.meta_dir, now)
+                        &receipt,
+                        err,
+                    )?;
+                    if let Some(QuotaAction::Dropped { recipient, summary }) =
+                        carry.record_ask_delivery(&ask, result, self.meta_dir, now)
                     {
-                        self.emit(
+                        self.journal().record_routed(
                             crate::quota::action::CHECKPOINT_DROPPED,
-                            &recipient,
+                            (&recipient, &ask.recipient.slot),
+                            &receipt,
                             &summary,
                             err,
                         )?;
@@ -318,6 +325,7 @@ impl Cycle<'_> {
         carry: &mut QuotaCarry,
         inputs: &QuotaInputs<'_>,
         now: i64,
+        scheduled: bool,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
         match self.quota_observation(now) {
@@ -339,6 +347,7 @@ impl Cycle<'_> {
                         &self.launch_ids,
                     );
                 }
+                carry.restore_owed(&observation, &recipients, &candidates, inputs.events);
                 let actions = carry.reconcile_pass(
                     &observation,
                     &recipients,
@@ -354,7 +363,9 @@ impl Cycle<'_> {
                 // while the receipt was still absent.
                 self.apply_quota_actions(carry, actions, now, err)?;
                 self.tell_reset_expiries(&observation, inputs);
-                self.write_quota_history(carry, &observation, inputs, now, err);
+                if scheduled {
+                    self.write_quota_history(carry, &observation, inputs, now, err);
+                }
                 Self::trace_quota(&summary);
                 Ok(())
             }
@@ -1109,11 +1120,14 @@ impl Cycle<'_> {
         if follow_up {
             carry.start_pass = self.settled;
         }
-        if regular || follow_up {
-            carry.first_pass_at.get_or_insert(now);
-            self.spawn_go_usage(now);
+        let owed = !carry.pending.is_empty() || !carry.asks.is_empty();
+        if regular || follow_up || owed {
+            if regular || follow_up {
+                carry.first_pass_at.get_or_insert(now);
+                self.spawn_go_usage(now);
+            }
             if self.knobs.quota_aware {
-                self.refresh_quota(carry, inputs, now, err)?;
+                self.refresh_quota(carry, inputs, now, regular || follow_up, err)?;
             } else {
                 Self::trace_quota("skipped");
             }

@@ -990,13 +990,13 @@ pub enum Consumed {
 /// Directory identity plus the session UUID, when this is a real session.
 /// UUID-less scratch directories retain only the directory identity proof.
 #[derive(Debug, PartialEq, Eq)]
-struct DraftIncarnation {
+pub(crate) struct DraftIncarnation {
     directory: (u64, u64),
     session_id: Option<String>,
 }
 
 impl DraftIncarnation {
-    fn read(dir: &Path) -> io::Result<Self> {
+    pub(crate) fn read(dir: &Path) -> io::Result<Self> {
         #[allow(
             clippy::disallowed_methods,
             reason = "a door: binds a draft to its real directory without following a replacement link"
@@ -1064,6 +1064,23 @@ impl DraftRecord {
             _lifetime: lifetime,
             claimed: AtomicU64::new(0),
         })
+    }
+
+    /// Keep the lifetime hold and outstanding claim when the session moves.
+    /// Mutation still proves the directory and session under the guard.
+    pub(crate) fn follow(&mut self, dir: &Path) -> bool {
+        if DraftIncarnation::read(dir).as_ref().ok() != Some(&self.incarnation) {
+            return false;
+        }
+        let Some(name) = self.path.file_name() else {
+            return false;
+        };
+        self.path = dir.join(name);
+        true
+    }
+
+    pub(crate) fn incarnation(&self) -> &DraftIncarnation {
+        &self.incarnation
     }
 
     /// Read-only cache proof: an unavailable UUID or directory is unknown.

@@ -1512,9 +1512,7 @@ impl Advisory {
         matches!(
             freshness(self.observed_at, self.resets_at, now),
             Status::Fresh | Status::Stale
-        ) && self
-            .observed_at
-            .is_some_and(|at| now.saturating_sub(at) <= 60 * 60)
+        )
     }
 
     /// These facts plus the scope's account-wide weekly reading, or none.

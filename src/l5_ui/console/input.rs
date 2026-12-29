@@ -1870,6 +1870,20 @@ impl Input {
         vec![Effect::Print(said)]
     }
 
+    /// Keep a recovered line tied to its writer after a proven session rename.
+    pub(crate) fn follow_draft(&mut self, old: &str, new: &std::path::Path) {
+        let offered = self.offer.as_mut().and_then(|offer| offer.claim.as_mut());
+        for claim in offered.into_iter().chain(self.provenance.claim.as_mut()) {
+            if let Some(dir) = claim.record.parent()
+                && dir.parent() == new.parent()
+                && dir.file_name().and_then(|name| name.to_str()) == Some(old)
+                && let Some(file) = claim.record.file_name()
+            {
+                claim.record = new.join(file);
+            }
+        }
+    }
+
     /// An orphan's `claim`, offered: Enter fills the composer with its bytes
     /// and its claim, Esc discards it.
     pub(crate) fn offer_claim(&mut self, claim: crate::store::Claim, how: &str) -> Vec<Effect> {

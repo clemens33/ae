@@ -153,6 +153,7 @@ pub fn run(
     }
     let mut size = tty.size().unwrap_or((80, 24));
     let mut terminal = Terminal::new(backend::Ansi::new(out, size))?;
+    let mut idle = console::toggle::IdleStamp::default();
     let mut app = App::new(home, caller, pane, Some(ask));
     app.root = Some(root);
     app.keep = keep;
@@ -173,6 +174,12 @@ pub fn run(
             size = now;
             terminal.backend_mut().resize(size);
             dirty = true;
+        }
+        if stamp.as_deref().is_some_and(|id| !id.is_empty()) {
+            idle.update(
+                app.server.as_ref().zip(app.pane.as_deref()),
+                app.can_restart(Instant::now()),
+            );
         }
         if dirty || !app.queued.is_empty() {
             draw_frame(&mut terminal, |buf| {

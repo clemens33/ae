@@ -2008,7 +2008,8 @@ fn a_real_entry_asks_again_whatever_the_journal_holds() {
 }
 
 #[test]
-fn a_seat_that_left_is_asked_on_return_and_an_expired_ask_is_never_booked_again() {
+// D8, D10, D9. A proven refusal retains the booking.
+fn a_seat_that_left_is_asked_on_return_and_a_still_owed_ask_outlives_the_reading() {
     let roster = [
         claude_seat("main", "lead", CONVERSATION_A),
         claude_seat("worker.0", "colead", CONVERSATION_B),
@@ -2051,11 +2052,8 @@ fn a_seat_that_left_is_asked_on_return_and_an_expired_ask_is_never_booked_again(
         (vec![], vec!["checkpoint recipient is gone".to_owned()])
     );
     assert_eq!(pass(&window, &here), (vec!["lead".to_owned()], vec![]));
-    // Aged out before its retry: dropped once, and nothing is booked again
-    // from facts that old.
-    let expired = pass(&late, &here);
-    assert_eq!(expired, (vec![], vec!["checkpoint ask expired".to_owned()]));
-    assert_eq!(pass(&late, &here), (vec![], vec![]));
+    // D8, D10. An old reading keeps the debt until this window ends.
+    assert_eq!(pass(&late, &here), (vec!["lead".to_owned()], vec![]));
 }
 
 #[test]
@@ -2983,7 +2981,8 @@ fn quota_keys_separate_scoped_qualifiers_but_never_rollouts_of_one_scope() {
 }
 
 #[test]
-fn pending_advisories_book_per_recipient_retry_once_and_never_resend_success() {
+// D2, D9. A proven refusal retains the booking.
+fn pending_advisories_retry_every_refusal_and_never_resend_success() {
     let recipients = [
         quota_recipient("main", "lead"),
         quota_recipient("worker.0", "colead"),
@@ -3010,16 +3009,13 @@ fn pending_advisories_book_per_recipient_retry_once_and_never_resend_success() {
     let retry = transition_deliveries(&retry);
     assert_eq!(retry.len(), 1);
     assert_eq!(retry[0].recipient.agent, "colead");
-    assert!(matches!(
-        carry.record_delivery(
-            retry[0],
-            QuotaDelivery::Retryable,
-            Path::new("/m"),
-            10_000
-        ),
-        Some(QuotaAction::Dropped { recipient, .. }) if recipient == "colead"
-    ));
-    assert!(carry.pending.is_empty(), "there is no third attempt");
+    assert!(
+        carry
+            .record_delivery(retry[0], QuotaDelivery::Retryable, Path::new("/m"), 10_000)
+            .is_none()
+    );
+    let third = carry.reconcile(&quota_for("81", 9_902), &recipients, Path::new("/m"));
+    assert_eq!(transition_deliveries(&third), retry);
 }
 
 #[test]
@@ -3073,7 +3069,6 @@ fn expired_quota_pending_drops_old_booking_while_fresh_same_level_advances_state
     let _ = carry.reconcile(&quota_for("79", 9_900), &recipients, Path::new("/m"));
     let first = carry.reconcile(&quota_for("80", 9_901), &recipients, Path::new("/m"));
     let pending = transition_deliveries(&first)[0].clone();
-    let old_text = pending.advisory.render(Path::new("/m"), 10_000);
     assert!(
         carry
             .record_delivery(&pending, QuotaDelivery::Retryable, Path::new("/m"), 10_000)
@@ -3231,7 +3226,8 @@ fn quota_samples_borrow_their_group_instead_of_cloning_its_rows() {
 }
 
 #[test]
-fn newer_transition_replaces_retry_and_expiry_cancels_it() {
+// D8, D10, D9. A proven refusal retains the booking.
+fn newer_transition_replaces_retry_and_age_alone_keeps_it() {
     let recipients = [quota_recipient("main", "lead")];
     let mut carry = QuotaCarry::default();
     let _ = carry.reconcile(&quota_for("79", 9_900), &recipients, Path::new("/m"));
@@ -3274,12 +3270,8 @@ fn newer_transition_replaces_retry_and_expiry_cancels_it() {
     );
     let mut expired = quota_for("74", 3_000);
     expired.now = 10_000;
-    let cancelled = carry.reconcile(&expired, &recipients, Path::new("/m"));
-    assert!(matches!(
-        cancelled.as_slice(),
-        [QuotaAction::Dropped { recipient, .. }] if recipient == "lead"
-    ));
-    assert!(carry.pending.is_empty());
+    let older = carry.reconcile(&expired, &recipients, Path::new("/m"));
+    assert_eq!(transition_deliveries(&older), reset_delivery);
 }
 
 #[test]
@@ -12676,52 +12668,25 @@ mod pacewords_spec {
         }
     }
     #[test]
+    // D2, D9. A proven refusal retains the booking.
     fn dropped_checkpoint_summaries_count_down_from_delivery_now() {
-        for uncertain in [true, false] {
-            let (mut carry, _) = entry(true, None);
-            let booked = carry.asks[0].clone();
-            let action = if uncertain {
-                carry.record_ask_delivery(
-                    &booked,
-                    QuotaDelivery::Uncertain,
-                    Path::new("/m"),
-                    10_300,
-                )
-            } else {
-                assert!(
-                    carry
-                        .record_ask_delivery(
-                            &booked,
-                            QuotaDelivery::Retryable,
-                            Path::new("/m"),
-                            10_200
-                        )
-                        .is_none()
-                );
-                carry.record_ask_delivery(
-                    &booked,
-                    QuotaDelivery::Retryable,
-                    Path::new("/m"),
-                    10_300,
-                )
-            };
-            let Some(QuotaAction::Dropped { summary, .. }) = action else {
-                panic!("drop shape unchanged");
-            };
+        let (mut carry, _) = entry(true, None);
+        let booked = carry.asks[0].clone();
+        for _ in 0..3 {
             assert!(
-                summary.starts_with(if uncertain {
-                    "delivery result uncertain; not retrying: "
-                } else {
-                    "delivery failed twice: "
-                }),
-                "{summary}"
+                carry
+                    .record_ask_delivery(&booked, QuotaDelivery::Retryable, Path::new("/m"), 10_200)
+                    .is_none()
             );
-            assert!(
-                summary.contains("resets in 20m"),
-                "uses delivery now, never observed_at: {summary}"
-            );
-            assert!(carry.asks.is_empty());
         }
+        let action =
+            carry.record_ask_delivery(&booked, QuotaDelivery::Uncertain, Path::new("/m"), 10_300);
+        let Some(QuotaAction::Dropped { summary, .. }) = action else {
+            panic!("uncertain ask ends");
+        };
+        assert!(summary.starts_with("delivery result uncertain; not retrying: "));
+        assert!(summary.contains("resets in 20m"), "{summary}");
+        assert!(carry.asks.is_empty());
     }
 }
 include!("../../../tests/unit/unreach_episode.rs");

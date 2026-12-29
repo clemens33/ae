@@ -321,13 +321,16 @@ of this.
 
 `prefix h` opens (or returns from) a `chat` window running
 `ae chat <session> --follow`; `prefix H` jumps to the lead pane. The window
-is stamped `@ae_console` (the session uuid), never `@ae_agent`, so the watchdog
-reads no agent in it. `remain-on-exit` keeps a chat that stopped following
+carries `@ae_console` (the session uuid). Its pane publishes `@ae_chat_idle`
+when the editor is safe to restart. The watchdog sees no agent in this window. `remain-on-exit` keeps a chat that stopped following
 (a replaced session) on screen with its reopen hint; `prefix h` respawns it.
 A launch opens the window itself, at the session's first index. Attaching or
 switching to the session lands on that chat while it is live there, and on
-the lead pane once it has exited or is gone. `ae rename` restarts every chat
-under the new name; one it cannot restart is closed, and the rename exits 1.
+the lead pane once it has exited or is gone. `ae rename` restarts an idle chat or app under the new name.
+If the window holds a draft or cannot prove it is idle, rename keeps it open and
+names the pane. The window follows the session id so you can send your draft.
+Send or clear the draft first. Then close and reopen the window to refresh its title.
+If an idle window cannot restart, ae closes it and rename exits 1.
 A launch whose chat cannot open still starts, says so once and journals
 `chat-window-failed`. Residual: a card can outlive input typed in its pane, because
 only the watchdog daemon ends a wait on pane input.

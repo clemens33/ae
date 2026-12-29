@@ -1,43 +1,8 @@
-//! A dead seat tells its spawner (#211) or its lead partner, and the human is
-//! alerted once per death across daemon restarts.
-//!
-//! This module owns what the spawner is told on top of the human's alert:
-//! whom (the roster member the seat's newest `spawn` record names, never the
-//! seat itself), what (one line naming the seat and the observed state), how
-//! often (three tries, a retry only for a refusal the send helper proves came
-//! before the paste) and how the journal proves it was told once per death
-//! episode, across a daemon restart. It also owns the journal half of the
-//! human's dead latch: [`death_episode`] says whether the human's dead alert
-//! already stands for the seat's current episode, so a restarted daemon never
-//! alerts the same death twice.
-//!
-//! ONE function reads the episode: [`episode`] folds the journal records of the
-//! seat, and the daemon's own records of this cycle, into the episode's key,
-//! whether the spawner was told in it and whether the human was alerted in it.
-//! The key changes exactly at a closer: a record the seat itself wrote (the
-//! routing rule every reader shares, which never reads a record that speaks for
-//! the daemon as a seat's), or a `dead-cleared`, `pane-back`, `spawn`, `reseat`
-//! or `ae _run` start record (`conversation-*`) addressed to it. A
-//! `dead-notice` is told for, and a dead `alert` alerts, the episode it
-//! follows. The durable half (told, alerted) and the in-memory half (the
-//! [`Standing`] below, the pane's `dead_latched`) both come from that fold, so
-//! they cannot disagree.
-//!
-//! A death episode is the seat's whole stretch from its first sign of death to
-//! the next closer, whichever way it dies: dropped to its shell, or its pane
-//! gone, and either leg after the other. ONE [`Standing`] per seat
-//! (`Carry::notices`) covers it, so a try the helper could not prove refused
-//! is never repeated, and the three tries are spent once in all. The standing
-//! remembers the key it was armed at: a closer since then, a positive reading
-//! that the seat lives or the daemon's own clear of the latch starts the seat
-//! over, and a closer that was already there never resets the budget again.
-//!
-//! The send helper books one `dead-notice` record per delivery (`ref` = the
-//! dead seat's name, `target` = the spawner). Memory carries only the standing:
-//! a restarted watchdog re-reads the journal and never repeats a told episode.
-//! A `pane-back` this module writes when a told seat stands live again closes
-//! the episode without retracting the human's pane-missing alert, which a
-//! `dead-cleared` would.
+//! One death episode spans the dead shell and missing pane legs. The
+//! journal remembers whether the spawner was told, including a held or
+//! uncertain paste. A proven refusal leaves the notice owed. A worker
+//! action, return, spawn, reseat or conversation start ends the episode.
+//! Human alerts and spawner notices have independent latches.
 
 use std::io::Write;
 
@@ -50,8 +15,6 @@ use crate::procs::Descendancy;
 pub(super) const ACTION: &str = "dead-notice";
 /// The record of a told seat that stands live again: no alert meaning.
 pub(super) const BACK_ACTION: &str = "pane-back";
-/// Tries one episode's notice gets, the first included.
-const TRIES: u8 = 3;
 
 /// The human's dead alert for a seat that dropped to its shell.
 pub(super) const SHELL_ALERT: &str = "agent process dead — dropped to shell";
@@ -111,8 +74,8 @@ enum Notice {
     /// Nothing booked: no death seen, or the seat lives again.
     #[default]
     Idle,
-    /// Owed to the spawner; `attempts` tries are spent.
-    Owed { attempts: u8 },
+    /// Owed to the spawner after any number of proven refusals.
+    Owed,
     /// Delivered, judged not owed, or given up: nothing more this episode.
     Settled,
 }
@@ -144,7 +107,7 @@ impl Standing {
     const fn armed(self, key: usize) -> Self {
         match self.notice {
             Notice::Idle => Self {
-                notice: Notice::Owed { attempts: 0 },
+                notice: Notice::Owed,
                 key,
             },
             _ => self,
@@ -156,11 +119,11 @@ impl Standing {
         Self { notice, ..self }
     }
 
-    /// A standing owing the notice with `attempts` tries spent, at `key`.
+    /// A standing owing the notice at `key`.
     #[cfg(test)]
-    pub(super) const fn owed(attempts: u8, key: usize) -> Self {
+    pub(super) const fn owed(key: usize) -> Self {
         Self {
-            notice: Notice::Owed { attempts },
+            notice: Notice::Owed,
             key,
         }
     }
@@ -243,7 +206,7 @@ struct Episode {
 fn episode(events: &[Event], session: SessionKey<'_>, (slot, agent): (&str, &str)) -> Episode {
     let mut seen = Episode::default();
     for event in events {
-        if event.action == ACTION {
+        if super::owed::settles(event, ACTION) {
             seen.told |= event.reference.as_deref() == Some(agent);
         } else if closes(event, session, slot, agent) {
             seen = Episode {
@@ -300,9 +263,32 @@ pub(super) fn death_episode(
 /// Whether the journal holds a notice for the seat at all, which is the cheap
 /// question that decides if its episode is worth folding.
 fn notified(events: &[Event], agent: &str) -> bool {
+    events.iter().any(|event| {
+        super::owed::settles(event, ACTION) && event.reference.as_deref() == Some(agent)
+    })
+}
+
+/// The latest notice in the worker's current death episode may have
+/// reached the spawner. Keep that uncertainty visible until the seat lives.
+pub(crate) fn uncertain_notice(
+    events: &[Event],
+    session: SessionKey<'_>,
+    (slot, worker): (&str, &str),
+) -> bool {
     events
         .iter()
-        .any(|event| event.action == ACTION && event.reference.as_deref() == Some(agent))
+        .rev()
+        .take_while(|row| !closes(row, session, slot, worker))
+        .find(|row| {
+            row.actor == super::ACTOR
+                && row.reference.as_deref() == Some(worker)
+                && super::owed::settles(row, ACTION)
+        })
+        .is_some_and(|row| {
+            row.action != ACTION
+                || row.unverifiable.is_some()
+                || crate::tracked::summary_is_unconfirmed(row.summary.as_deref())
+        })
 }
 
 /// A POSITIVE reading that the seat lives: not dead, and either its harness is
@@ -338,32 +324,10 @@ const fn after_reading(
     }
 }
 
-/// What one try leaves: the new standing and, when the notice is lost, why.
-fn after(delivery: QuotaDelivery, spent: u8) -> (Notice, Option<&'static str>) {
+const fn after(delivery: QuotaDelivery) -> Notice {
     match delivery {
-        QuotaDelivery::Delivered => (Notice::Settled, None),
-        QuotaDelivery::Retryable if spent + 1 < TRIES => (
-            Notice::Owed {
-                attempts: spent + 1,
-            },
-            None,
-        ),
-        QuotaDelivery::Retryable => (
-            Notice::Settled,
-            Some("refused before the paste on every try"),
-        ),
-        QuotaDelivery::Uncertain => (
-            Notice::Settled,
-            Some("not proven refused before the paste, so never retried"),
-        ),
-    }
-}
-
-/// The tries the standing has spent.
-const fn spent(notice: Notice) -> u8 {
-    match notice {
-        Notice::Owed { attempts } => attempts,
-        Notice::Idle | Notice::Settled => 0,
+        QuotaDelivery::Retryable => Notice::Owed,
+        QuotaDelivery::Delivered | QuotaDelivery::Uncertain => Notice::Settled,
     }
 }
 
@@ -480,9 +444,8 @@ impl Cycle<'_> {
         let latch = (reading.was_latched, reading.latched, lives);
         *standing = after_reading(*standing, latch, episode.key);
         if reading.latched {
-            if !settling && matches!(standing.notice, Notice::Owed { .. }) {
-                let tried = (Death::Shell, spent(standing.notice));
-                let next = self.tell_spawner(seat, events, episode.told, tried, err)?;
+            if !settling && matches!(standing.notice, Notice::Owed) {
+                let next = self.tell_spawner(seat, events, episode.told, Death::Shell, err)?;
                 *standing = standing.then(next);
             }
             return Ok(());
@@ -517,8 +480,7 @@ impl Cycle<'_> {
         if standing.notice == Notice::Settled {
             return Ok(());
         }
-        let tried = (Death::PaneGone, spent(standing.notice));
-        let next = self.tell_spawner(seat, events, episode.told, tried, err)?;
+        let next = self.tell_spawner(seat, events, episode.told, Death::PaneGone, err)?;
         *standing = standing.then(next);
         Ok(())
     }
@@ -530,7 +492,7 @@ impl Cycle<'_> {
         seat: (&str, &str),
         events: &[Event],
         told: bool,
-        (death, tried): (Death, u8),
+        death: Death,
         err: &mut impl Write,
     ) -> crate::error::Result<Notice> {
         let lead = in_lead_pair(seat.0, self.lead_pair);
@@ -549,17 +511,8 @@ impl Cycle<'_> {
         } else {
             text(seat.1, death)
         };
-        let (to, at) = (to.name.as_str(), to.slot.as_str());
-        let delivery = self.deliver(to, &line, ACTION, &line, Some(seat.1), Some(at));
-        let (next, lost) = after(super::quota_delivery(&delivery), tried);
-        if let Some(why) = lost {
-            writeln!(
-                err,
-                "ae: watchdog: {}: {to} not told the seat is dead: {why}",
-                seat.1
-            )?;
-        }
-        Ok(next)
+        let result = self.pay_notice((&to.name, &to.slot), &line, ACTION, seat.1, err)?;
+        Ok(after(result))
     }
 }
 

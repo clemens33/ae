@@ -1448,7 +1448,7 @@ fn republish(
         crate::session_launch::rebind_monitor_panes(root, server, new, &new_dir, &starts)
             .map(|_| ());
     drop(closed);
-    let chat = restart_chats(root, server, new, &new_dir);
+    let chat = restart_chats(root, server, new, &new_dir, (old, err));
     if let Err(why) = &chat {
         writeln!(
             err,
@@ -1652,11 +1652,17 @@ fn journal_rename(dir: &Path, old: &str, new: &str, err: &mut impl Write) -> std
     }
 }
 
-/// Restarts every chat stamped with the renamed session's uuid under its new
+/// Restarts idle chats stamped with the renamed session's uuid under its new
 /// name, because the chat's argv names the session. When one cannot be
-/// restarted every such chat is closed rather than left running for a name
+/// restarted every eligible chat is closed rather than left running for a name
 /// that is gone; the error and the journal say whether the close held.
-fn restart_chats(root: &Path, server: &ServerId, session: &str, dir: &Path) -> Result<(), String> {
+fn restart_chats(
+    root: &Path,
+    server: &ServerId,
+    session: &str,
+    dir: &Path,
+    (old, err): (&str, &mut impl Write),
+) -> Result<(), String> {
     let uuid = transport::observe_session_option(server, session, crate::theme::SESSION_ID_OPTION)
         .unwrap_or_default();
     if uuid.is_empty() {
@@ -1671,6 +1677,20 @@ fn restart_chats(root: &Path, server: &ServerId, session: &str, dir: &Path) -> R
             let chats: Vec<String> = panes
                 .into_iter()
                 .filter(|pane| pane.console.as_deref() == Some(uuid.as_str()))
+                .filter(|pane| {
+                    let id = &pane.pane_id;
+                    let idle =
+                        transport::observe_pane_option(server, id, crate::console::toggle::IDLE);
+                    if pane.dead || idle.as_deref() == Some("yes") {
+                        return true;
+                    }
+                    let _ = writeln!(
+                        err,
+                        "The chat window {id} still shows '{old}'. Send or clear your draft first. \
+                        Then close and reopen the window to refresh the name."
+                    );
+                    false
+                })
                 .map(|pane| pane.pane_id)
                 .collect();
             let Some(why) = chats.iter().find_map(|pane| {

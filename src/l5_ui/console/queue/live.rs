@@ -516,10 +516,15 @@ impl Io for Live {
 
     fn delete(&self, dest: &Dest, record: &str) -> Result<(), String> {
         let held = locked(&self.records).remove(&(dest.dir.clone(), record.to_owned()));
-        let draft = match held {
+        let mut draft = match held {
             Some(draft) => draft,
             None => DraftRecord::open(&dest.dir, record).map_err(|why| why.to_string())?,
         };
+        // A waiting line still names its original destination. Only retire
+        // through a rename alias if the real sibling proves the same record.
+        if let Some(new) = crate::lifecycle::aliases::resolve(&dest.dir) {
+            draft.follow(&new);
+        }
         draft.retire().map_err(|why| why.to_string())
     }
 

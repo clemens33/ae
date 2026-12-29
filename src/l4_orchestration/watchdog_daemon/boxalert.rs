@@ -4,8 +4,8 @@
 
 use super::dialogwatch::Sight;
 use super::{ACTOR, Cycle, Event, Timestamp, told_of, tracked};
+use crate::deliver;
 use crate::deliver::region::Occupancy;
-use crate::deliver::{self, DeferHeld};
 use crate::events::SessionKey;
 use crate::watchdog::{
     BOX_FREE as FREE, BOX_OCCUPIED as HELD, BOX_UNREADABLE as GAP, event_is_addressed_to_in,
@@ -13,23 +13,6 @@ use crate::watchdog::{
 };
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
-
-/// Only the delivery's own clause counts. The sender's words after it
-/// can name any refusal, including one for a different seat.
-fn draft_refusal(row: &Event) -> bool {
-    if row.action != tracked::ABANDONED_ACTION
-        || row.actor == tracked::CONSOLE_SINK
-        || row.unverifiable.is_some()
-    {
-        return false;
-    }
-    let Some((head, _)) = row.summary.as_deref().and_then(|s| s.split_once("; ")) else {
-        return false;
-    };
-    [DeferHeld::ComposerOccupied, DeferHeld::OccupiedAndViewed]
-        .iter()
-        .any(|held| head == format!("refused: {}", held.describe()))
-}
 
 struct Blockage<'a> {
     first: &'a Event,
@@ -79,8 +62,8 @@ fn blockage<'a>(
             }
             (ACTOR, HELD, Some(active)) => active.visible = true,
             (ACTOR, GAP, Some(active)) => active.visible = false,
-            (_, _, Some(active)) if draft_refusal(row) => active.refused = true,
-            (_, _, None) if draft_refusal(row) => prior = Some(row.ts.epoch()),
+            (_, _, Some(active)) if tracked::draft_refusal(row) => active.refused = true,
+            (_, _, None) if tracked::draft_refusal(row) => prior = Some(row.ts.epoch()),
             _ => {}
         }
     }
@@ -161,7 +144,90 @@ fn draft_coverage(
     None
 }
 
+pub(super) type Free = (String, usize, Timestamp);
+
+/// Inspect the attempts behind the failure, never an alert's label alone.
+/// A paste without a receipt still needs a real landing.
+fn refused(rows: &[Event], sight: &Sight<'_>, at: usize) -> bool {
+    let own = |row: &&Event| event_is_addressed_to_in(row, sight.key, sight.slot, sight.agent);
+    for row in rows[at + 1..].iter().filter(own) {
+        if row.action == tracked::HELD_ACTION
+            || row.unverifiable.is_some()
+            || tracked::summary_is_unconfirmed(row.summary.as_deref())
+        {
+            return false;
+        }
+    }
+    for row in rows[..at].iter().rev().filter(own) {
+        if row.action == tracked::ABANDONED_ACTION {
+            return row.unverifiable.is_none()
+                && row.summary.as_deref().is_some_and(|summary| {
+                    summary.starts_with("refused: target stayed busy (")
+                        && !tracked::summary_is_unconfirmed(Some(summary))
+                });
+        }
+        if row.action == tracked::HELD_ACTION {
+            return false;
+        }
+        if crate::events::pasted_turn(row) || crate::watchdog::reach_landing(row) {
+            return row.actor == ACTOR
+                && row
+                    .summary
+                    .as_deref()
+                    .is_some_and(|text| text.contains(crate::watchdog::PRE_PASTE_MARKER));
+        }
+    }
+    false
+}
+
 impl Cycle<'_> {
+    /// A lead's nudge failure and any seat's peer failure share the proof.
+    pub(super) fn check_free(
+        &self,
+        sight: &Sight<'_>,
+        launch: Option<&str>,
+        dead: bool,
+        (before, now): (&[Free], &mut Vec<Free>),
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        let events = sight.events;
+        let failure = crate::session::alerts_since_in(
+            events,
+            self.session,
+            sight.slot,
+            sight.agent,
+            self.started,
+        )
+        .failure;
+        let peer = crate::watchdog::reach_stand(events, sight.key, sight.slot, sight.agent, launch);
+        let Some(at) = failure.into_iter().chain(peer).max() else {
+            return Ok(());
+        };
+        let alert = &events[at];
+        let reference = alert.reference.as_deref().unwrap_or_default();
+        if (!reference.is_empty() && sight.start.is_some_and(|start| start != reference))
+            || sight.frame != crate::harness_state::HarnessState::Idle
+            || sight.held
+            || !refused(events, sight, at)
+            || self.box_occupancy(sight, dead).0 != Occupancy::Idle
+        {
+            return Ok(());
+        }
+        let proof = (sight.slot.to_owned(), at, alert.ts);
+        if before.contains(&proof) {
+            self.journal().record_routed(
+                "alert-cleared",
+                (sight.agent, sight.slot),
+                reference,
+                crate::events::BOX_FREE_AGAIN,
+                err,
+            )?;
+        } else {
+            now.push(proof);
+        }
+        Ok(())
+    }
+
     /// Reconcile a standing alert, including one the previous installation
     /// booked. An older clear, landing or receipt can settle only its own run.
     fn tell_unreachable(
@@ -413,6 +479,31 @@ mod tests {
         ] {
             assert!(!refused(&[pair[0].clone(), reset, pair[1].clone()], 60));
         }
+    }
+
+    #[test]
+    fn d7_boxalert_names_a_draft_after_a_viewer_once() {
+        let mut events = vec![
+            row(9, ACTOR, tracked::ABANDONED_ACTION, "refused: viewer; ask"),
+            row(10, ACTOR, HELD, "occupied"),
+        ];
+        let owes = |rows: &[Event]| {
+            let active = blockage(rows, SessionKey::named("port"), "main", "lead", 60)
+                .expect("the same box");
+            active.refused && !active.told
+        };
+        assert!(!owes(&events));
+        events.push(row(
+            11,
+            ACTOR,
+            tracked::ABANDONED_ACTION,
+            "refused: target stayed busy (composer occupied); ask",
+        ));
+        assert!(owes(&events));
+        let mut receipt = row(12, ACTOR, "owner-receipt", "owner told");
+        receipt.target = None;
+        events.push(receipt);
+        assert!(!owes(&events));
     }
 
     #[test]

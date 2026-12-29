@@ -344,6 +344,7 @@ struct Keep {
 )]
 struct App {
     home: Option<String>,
+    home_id: Option<String>,
     model: model::Model,
     fleet: fleet::Fleet,
     /// The stopped sessions the closed group holds back from `fleet`, in the
@@ -614,6 +615,7 @@ impl App {
         let orch = Orch::homed(home.as_deref());
         Self {
             home,
+            home_id: None,
             model: model::Model::new(&fleet),
             fleet,
             hidden: Vec::new(),
@@ -824,11 +826,49 @@ impl App {
         }
     }
 
+    /// Drafts can live outside the writer (Esc, HELD, a different
+    /// selection). Move their original seat proof with them. Every submit
+    /// still has to prove that pair, even if it is presently unreadable.
+    fn follow_names(&mut self, read: &loader::FleetRead) {
+        read.follow_home(&mut self.home, &mut self.home_id);
+        let moves: Vec<_> = self
+            .inputs
+            .keys()
+            .filter_map(|(name, id)| {
+                let new = read.renamed(name, id)?;
+                Some(((name.clone(), id.clone()), (new.to_owned(), id.clone())))
+            })
+            .collect();
+        for (old, next) in moves {
+            let Some(dir) = read.dirs.get(&next.0) else {
+                continue;
+            };
+            if self.inputs.contains_key(&next) {
+                continue;
+            }
+            if let Some(mut input) = self.inputs.remove(&old) {
+                input.follow_draft(&old.0, dir);
+                self.inputs.insert(next.clone(), input);
+            }
+            if let Some(bound) = self.bound.remove(&old) {
+                self.bound.insert(next.clone(), bound);
+            }
+            if self.model.selected() == Some(old.0.as_str()) {
+                self.model.follow_rename(&next.0);
+            }
+            if let Some(writer) = self.writer.as_mut().filter(|writer| writer.key() == old) {
+                writer.console = Console::bound(next.0, dir.clone(), next.1);
+                self.publish_writer();
+            }
+        }
+    }
+
     /// Fold one read of the fleet: a session that left it, or whose recorded
     /// identity changed, takes its last lane and look with it, and its input
     /// — once, named — when the read proves it (a changed `session_id`, or a
     /// complete read without it), never on an id it could not read.
     fn absorb(&mut self, read: loader::FleetRead) {
+        self.follow_names(&read);
         let home = self.home.clone();
         let kept = |name: &String, id: &str| {
             home.as_ref() == Some(name) || read.ids.get(name).is_some_and(|now| now == id)

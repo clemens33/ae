@@ -367,12 +367,36 @@ impl Recovery {
         if let Some(record) = self.records.get(dir) {
             return Ok(Arc::clone(record));
         }
-        let record =
-            store::DraftRecord::open(dir, &self.instance).map_err(|why| why.to_string())?;
-        let record = Arc::new(record);
+        let record = match self.moved_record(dir)? {
+            Some(moved) => moved,
+            None => Arc::new(
+                store::DraftRecord::open(dir, &self.instance).map_err(|why| why.to_string())?,
+            ),
+        };
         self.live.adopt(&record);
         self.records.insert(dir.to_owned(), Arc::clone(&record));
         Ok(record)
+    }
+
+    /// A rename moves the lock with the directory. Reopen would contend
+    /// with our own hold. If a delivery still borrows it, retry on next use.
+    fn moved_record(&mut self, dir: &Path) -> Result<Option<Arc<store::DraftRecord>>, String> {
+        let now = store::DraftIncarnation::read(dir).map_err(|why| why.to_string())?;
+        let prior = self
+            .records
+            .iter()
+            .find_map(|(path, record)| (record.incarnation() == &now).then(|| path.clone()));
+        let Some((old, mut record)) = prior.and_then(|path| self.records.remove_entry(&path))
+        else {
+            return Ok(None);
+        };
+        self.live.evict(&record);
+        if Arc::get_mut(&mut record).is_some_and(|held| held.follow(dir)) {
+            return Ok(Some(record));
+        }
+        self.live.adopt(&record);
+        self.records.insert(old, record);
+        Err("the draft is still moving, retry the send".to_owned())
     }
 }
 

@@ -427,6 +427,27 @@ impl Console {
         Ok((kept.map(seat).collect(), priors, meta, orchestrator, bytes))
     }
 
+    /// Follow a live rename only inside the same stamped session window.
+    /// A reused name, an unrelated pane and an ambiguous id prove nothing.
+    fn follow_pane(&mut self, term: &mut term::Term) -> bool {
+        if let Some(server) = self.proof.as_ref()
+            && let Some(pane) = doors::calling_pane_id()
+            && !self.uuid.is_empty()
+            && let Some((name, _)) = transport::observe_pane_place(server, &pane)
+            && name != self.name
+            && transport::observe_pane_console(server, &pane).as_deref() == Some(self.uuid.as_str())
+            && let Some(root) = self.dir.parent().and_then(Path::parent)
+            && let Some(dir) = locate(root, &name)
+            && meta::session_id_in(&dir) == self.uuid
+        {
+            term.follow_draft(&self.dir, &dir);
+            self.dir = dir;
+            self.name = name;
+            return true;
+        }
+        false
+    }
+
     /// One pass: [`Console::read`], then the text this console has not
     /// printed yet.
     fn pass(&mut self) -> Result<String, String> {
@@ -1648,6 +1669,7 @@ fn pump(
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
     let poll = std::time::Duration::from_secs(board::follow::POLL_SECS);
+    let mut idle = toggle::IdleStamp::default();
     let mut next = std::time::Instant::now();
     loop {
         if std::time::Instant::now() >= next {
@@ -1655,7 +1677,20 @@ fn pump(
                 .as_deref()
                 .map(term::Term::waiting_ids)
                 .unwrap_or_default();
-            let text = match console.pass() {
+            if let Some(window) = term.as_deref_mut() {
+                console.follow_pane(window);
+            }
+            let pass = console.pass().or_else(|why| {
+                if term
+                    .as_deref_mut()
+                    .is_some_and(|window| console.follow_pane(window))
+                {
+                    console.pass()
+                } else {
+                    Err(why)
+                }
+            });
+            let text = match pass {
                 Ok(text) => text,
                 Err(why) => {
                     let text = format!(
@@ -1677,6 +1712,7 @@ fn pump(
             match term.as_deref_mut() {
                 Some(term) => {
                     let effects = term.tick(console);
+                    term.idle_stamp(&mut idle);
                     write!(out, "{}", term.paint(&text, &effects))?;
                 }
                 None => write!(out, "{text}")?,
@@ -1690,6 +1726,7 @@ fn pump(
         match term.as_deref_mut() {
             Some(term) => {
                 if let Some(effects) = term.wait(console, next) {
+                    term.idle_stamp(&mut idle);
                     write!(out, "{}", term.paint("", &effects))?;
                     out.flush()?;
                     term.warning_painted();

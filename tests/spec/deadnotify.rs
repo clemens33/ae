@@ -505,7 +505,8 @@ fn deadnotify_real_cycle_settle_holds_missing_notice_too() {
 
 #[test]
 #[allow(clippy::disallowed_methods, reason = "owned external failure oracle")]
-fn deadnotify_real_cycle_retries_only_proven_pre_submit_failures_and_stops_at_three() {
+// D4, D9. Retry only a proven refusal, for as long as it is owed.
+fn deadnotify_real_cycle_retries_only_proven_pre_submit_failures_until_the_notice_lands() {
     for retryable in [false, true] {
         let rig = DnRig::new("parent", true);
         rig.shell();
@@ -522,7 +523,7 @@ fn deadnotify_real_cycle_retries_only_proven_pre_submit_failures_and_stops_at_th
         assert_eq!(
             counts,
             if retryable {
-                vec![1, 1, 1, 0, 0]
+                vec![1, 1, 1, 1, 1]
             } else {
                 vec![1, 0, 0, 0, 0]
             }

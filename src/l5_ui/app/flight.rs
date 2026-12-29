@@ -150,14 +150,17 @@ impl App {
         )
     }
 
+    pub(super) fn can_restart(&self, now: Instant) -> bool {
+        self.blocker(now).is_none() && self.clip.is_none() && !self.holds_lane()
+    }
+
     /// The restart due now: another core is installed, this app may restart
     /// into it, no exec into it has failed, and nothing holds it back.
     pub(super) fn restart_due(&self, now: Instant) -> Option<(String, upgrade::Via)> {
         let upgrade = self.upgrade.as_ref()?;
         let restart = upgrade.restart.as_ref().ok()?;
         let tried = (self.failed.as_ref()).is_some_and(|(version, _)| *version == upgrade.version);
-        (!tried && self.blocker(now).is_none() && self.clip.is_none() && !self.holds_lane())
-            .then(|| (upgrade.version.clone(), restart.clone()))
+        (!tried && self.can_restart(now)).then(|| (upgrade.version.clone(), restart.clone()))
     }
 
     /// End what `now` outlived: whether any line went away.

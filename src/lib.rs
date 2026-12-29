@@ -1618,6 +1618,20 @@ fn pending_briefs(
             pending.push((agent.name.clone(), clause));
         }
     }
+    if let Some(rows) = events {
+        let session = events::SessionKey::new(
+            &entry.name,
+            entry.session_uuid.as_deref().unwrap_or_default(),
+        );
+        for seat in meta.roster() {
+            if watchdog_daemon::uncertain_notice(rows, session, (&seat.slot, &seat.name)) {
+                pending.push((
+                    seat.name.clone(),
+                    "dead notice uncertain — inspect the spawner pane".to_owned(),
+                ));
+            }
+        }
+    }
     pending
 }
 
