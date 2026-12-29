@@ -2763,6 +2763,16 @@ At reset, ae drops that window. It ignores incoming windows that have already ex
 If the system clock is set back, a reading at least five minutes in the future cannot block
 a new one.
 
+A record carries an account mark only when `.claude.json` names an account: a digest of that
+file's path under the resolved home and of the account id. A file that is missing, malformed, too
+large or itself a link names none. A read error still shows beside an unmarked reading. ae shows a
+marked record only while the file names its account, and an unmarked one, as from before the
+upgrade, only while the file names none.
+
+A changed login takes over live windows only with an advanced session clock, so a new session
+there only records its clock. The takeover drops every held window, also one that the answer
+lacks.
+
 For `session` and `weekly_all`, ae uses the newer reading from the feed or the `/usage`
 cache. A tie keeps the cache. For a feed reading, `OBSERVED` shows when ae received that window.
 `EFFECTIVE`, `PACE`, the watchdog advisory and checkpoint ask, the dialog and the app's
@@ -2775,7 +2785,8 @@ The feed has these limits.
 - Writers wait up to 200 ms for the login's lock, then silently drop the payload. If the
   session goes idle, its next redraw can supply that old reading once.
 - If two accounts remain active in one config home after a switch, both can supply readings.
-  The payload names no account.
+  The payload names no account. ae takes the one that `.claude.json` names on receipt, so a late
+  answer of the old account can count for the new one.
 - If an upgrade leaves an older watchdog running, restart it to read the new record format.
 - API-key, Bedrock and Vertex sessions supply no windows. Only `/usage` supplies model-specific
   windows such as `weekly_scoped Fable`.
