@@ -33,6 +33,9 @@ pub(super) enum Charter {
     Idle,
     /// A turn was attempted: the cycle sends the seat no overview beside it.
     Attempted,
+    /// Only this render is held. The charter step may try independent owner
+    /// rules before it returns the unresolved claim to the overview.
+    RenderHeld,
     /// The current launch holds a claim whose turn is unconfirmed: a charter
     /// claim from before render-scoped claims, or a claim of the current
     /// render. The overview carries the owner's remedy.
@@ -152,7 +155,7 @@ impl Cycle<'_> {
         let Some(first) = render_or_note(self.meta_dir, SLOT, &sight, Turn::Charter, err)? else {
             return Ok(Charter::Idle);
         };
-        attempt(
+        let outcome = attempt(
             &journal,
             &orchestrator,
             &sight,
@@ -168,7 +171,17 @@ impl Cycle<'_> {
                 )
             },
             err,
-        )
+        )?;
+        if outcome != Charter::RenderHeld {
+            return Ok(outcome);
+        }
+        // The charter may have started a turn without changing the declaration.
+        // Require a positively idle frame even after done. The rules step still
+        // proves its own seat and checks admission again just before the paste.
+        if admits(&sight, Turn::Charter) && self.rules_update(observed, settling, err)? {
+            return Ok(Charter::Attempted);
+        }
+        Ok(Charter::Unresolved)
     }
 
     /// The seat a charter turn may reach: the pane this cycle observed in the
@@ -335,7 +348,8 @@ fn charter_body(render: &str) -> String {
 /// the current render and the winning prompt it carries, as
 /// [`render_or_note`] read them. The render must not be one this launch
 /// claimed and never settled: that turn may have been pasted, so the step
-/// reports [`Charter::Unresolved`]. The launch is owed the turn when the
+/// reports [`Charter::RenderHeld`] for a valid claim on a current charter
+/// and [`Charter::Unresolved`] otherwise. The launch is owed the turn when the
 /// render is owed ([`crate::meta::instructions_owed`]) or its charter is
 /// [`behind`]. The seat must [`admits`] the turn at this early read, the seat
 /// overlay must teach the current charter, and so must the prompt of `first`,
@@ -384,7 +398,7 @@ fn attempt<W: Write>(
             }
             return Ok(Charter::Idle);
         }
-        return Ok(Charter::Unresolved);
+        return Ok(held_render(&meta, orchestrator));
     }
     let charter_behind = behind(orchestrator.running);
     if !charter_behind && !crate::meta::instructions_owed(&meta, seat.slot, &seat.launch, &wanted) {
@@ -451,6 +465,19 @@ fn attempt<W: Write>(
         err,
     )?;
     Ok(Charter::Attempted)
+}
+
+/// Classify the same snapshot that proved this launch and either an open
+/// claim for the current bytes or a damaged record. No valid fingerprint is
+/// empty, so only damage can also report the empty string as unsettled.
+fn held_render(meta: &[u8], orchestrator: &Orchestrator) -> Charter {
+    let seat = &orchestrator.seat;
+    if behind(orchestrator.running)
+        || crate::meta::instructions_unsettled(meta, seat.slot, &seat.launch, "")
+    {
+        return Charter::Unresolved;
+    }
+    Charter::RenderHeld
 }
 
 /// The late gate of an update turn: `text` when `render` still reads the
