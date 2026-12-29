@@ -37,6 +37,10 @@
 //! the next reminder is sent. That holds for each count: of the reminders, of the questions to a seat
 //! that waits or is done, and of the news about the target of a wait.
 //!
+//! The slice alertreset gives the last three counts that rule for each end of the alert: a message that
+//! lands, a record of the seat itself and a new start of its tool end them too. An end counts for its own
+//! seat alone. Without a standing alert no such row changes a count.
+//!
 //! RED and GREEN are read from the code of `eaa9d01a2` and were not run, because the brief allows no
 //! build. GREEN there, as guards on the change, are the tests whose doc comment starts with "Guard".
 //! All others are RED, and each says why.
@@ -1429,6 +1433,8 @@ mod quota {
 /// D6: an alert that no message reaches the seat.
 mod unreachable {
     use super::*;
+    use ae::wait_on::{Target, moved};
+    use ae::watchdog::{DoneProgress, WaitProgress, WaitState, done_progress, wait_progress};
 
     const OCCUPIED: &str = "target stayed busy (composer occupied)";
     const PROMPT: &str = "target stayed busy (human-only prompt on the pane)";
@@ -1440,6 +1446,23 @@ mod unreachable {
     /// The measured screen of a Claude Code that had no turn since its start.
     const STARTED: &str =
         include_str!("../fixtures/harness-state/claude-voice-startup-effort-2.1.332-120x40.txt");
+    /// What each alert says that three refused messages of the watchdog caused.
+    const BOOKED: &str = "3 undelivered attempts";
+    /// How the journal names the first question to a seat that waits.
+    const WAITS: &str = "waiting-agent confirmation 1/2";
+    /// What each seat of [`World::is_asked_in_vain`] declared, and the seat that its wait names.
+    const SAID: [(&str, &str, &str); 3] = [
+        (LEAD, "waiting-agent", ""),
+        (KID, "waiting-agent", COLEAD),
+        (COLEAD, "done", ""),
+    ];
+    /// The messages that ae owes these seats, each with words of its text.
+    const OWED: [(&str, &str); 4] = [
+        (LEAD, "Wait check"),
+        (COLEAD, "Done was declared"),
+        (KID, "colead declared done"),
+        (KID, "Wait check"),
+    ];
 
     /// A row at `at` in the journal: `actor` did `action` to `seat`. Without a `reference` it has no
     /// `ref`.
@@ -1453,6 +1476,103 @@ mod unreachable {
         format!(
             r#"{{"ts":"{ts}","actor":"{actor}","actor_session":"{SESSION}","action":"{action}","target":"{seat}","target_slot":"{slot}","target_session":"{SESSION}","target_session_id":"{A}",{about}"summary":"{said}"}}"#
         )
+    }
+
+    /// A row at `at` in the journal: `seat` itself did `action`, and `about` is its `ref`. A wait can name
+    /// the seat `on` that it waits for.
+    fn own(at: i64, seat: &str, action: &str, about: &str, on: &str) -> String {
+        let (ts, (slot, _)) = (Timestamp::from_epoch(at), place(seat));
+        let on = if on.is_empty() {
+            String::new()
+        } else {
+            format!(r#","wait_on":"{on}""#)
+        };
+        format!(
+            r#"{{"ts":"{ts}","actor":"{seat}","actor_slot":"{slot}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"{action}","ref":"{about}","summary":"the next part of the plan"{on}}}"#
+        )
+    }
+
+    /// Each way in which the alert of `seat` can end an hour after it was booked, with its rows.
+    fn ends_of(seat: &str) -> [(&'static str, Vec<String>); 7] {
+        let at = now() - 79_200;
+        let (_, state, on) = SAID
+            .into_iter()
+            .find(|(name, ..)| *name == seat)
+            .expect("SETUP: what the seat declared");
+        let again = own(at + 60, seat, "state", state, on);
+        let (asks, words) = if state == "done" {
+            ("done-challenge", "confirmation 1/2")
+        } else {
+            ("wait-challenge", WAITS)
+        };
+        let question = row(at, "watchdog", asks, seat, place(seat).1, words);
+        let landed = |actor, action, said| vec![row(at, actor, action, seat, "", said)];
+        let clears = |why: &str| {
+            let said = format!("reachable again — {why}");
+            vec![row(at, "watchdog", "alert-cleared", seat, "", &said)]
+        };
+        [
+            (
+                "a message of a peer landed",
+                landed("scout", "send", "the build is green"),
+            ),
+            (
+                "a message of ae landed",
+                landed("watchdog", "nudge", "idle 10m"),
+            ),
+            (
+                "it answered a question that landed",
+                vec![question, again.clone()],
+            ),
+            ("it wrote a memo", vec![own(at, seat, "memo", "plan", "")]),
+            ("it declared the same again", vec![again]),
+            ("its tool started again", clears("new tool start")),
+            ("its box was free", clears(FREE_AGAIN)),
+        ]
+    }
+
+    /// How many refused tries the journal still counts for each message of [`OWED`], in that order.
+    fn refusals(events: &[Event]) -> [u32; 4] {
+        let now = Timestamp::now();
+        let asked = |seat: &str| {
+            let (slot, launch) = place(seat);
+            let state = WaitState::WaitingAgent;
+            let progress = wait_progress(
+                events,
+                SESSION,
+                slot,
+                seat,
+                Some(launch),
+                now,
+                300,
+                2,
+                state,
+            );
+            let WaitProgress::ChallengeDue { attempts, .. } = progress else {
+                panic!("SETUP: ae owes {seat} a question: {progress:?}");
+            };
+            attempts
+        };
+        let (slot, launch) = place(COLEAD);
+        let progress = done_progress(events, SESSION, slot, COLEAD, Some(launch), now, 300, 2);
+        let DoneProgress::ChallengeDue { attempts, .. } = progress else {
+            panic!("SETUP: ae owes {COLEAD} a question: {progress:?}");
+        };
+        let seats = SEATS.map(|(name, slot, _)| (slot, name, name));
+        let target = Target::parse(COLEAD, SESSION).expect("SETUP: the target of the worker");
+        let waiter = (place(KID).0, KID, KID);
+        let news =
+            moved(events, SESSION, waiter, &target, &seats).expect("SETUP: the target moved");
+        [asked(LEAD), attempts, news.attempts, asked(KID)]
+    }
+
+    /// The same after `rows` came to the journal.
+    fn refusals_after(journal: &[Event], rows: &[String]) -> [u32; 4] {
+        let added = rows
+            .iter()
+            .map(|row| Event::parse_line(row).expect("SETUP: the row of an end"));
+        let events: Vec<Event> = journal.iter().cloned().chain(added).collect();
+        refusals(&events)
     }
 
     /// Whether `said` holds `name` as a word of its own.
@@ -1483,18 +1603,37 @@ mod unreachable {
 
         /// `seat` declared `state` a day ago. A wait can name the seat `on` that it waits for.
         fn declared(&self, seat: &str, state: &str, on: &str) {
-            let (ts, (slot, _)) = (Timestamp::from_epoch(now() - 86_400), place(seat));
-            let on = if on.is_empty() {
-                String::new()
-            } else {
-                format!(r#","wait_on":"{on}""#)
-            };
-            self.rig.append(
-                SESSION,
-                &format!(
-                    r#"{{"ts":"{ts}","actor":"{seat}","actor_slot":"{slot}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"state","ref":"{state}","summary":"the next part of the plan"{on}}}"#
-                ),
-            );
+            let said = own(now() - 86_400, seat, "state", state, on);
+            self.rig.append(SESSION, &said);
+        }
+
+        /// Each seat said yesterday what it does: the lead waits, the worker waits for the colead, and the
+        /// colead is done. A draft then refused each message of ae about that three times, and ae booked
+        /// the three alerts. ae owes the worker two of them: the news about the colead, and the question
+        /// about its wait.
+        fn is_asked_in_vain(&self) {
+            self.records("idle_nudge_secs", "300");
+            for (seat, state, on) in SAID {
+                self.declared(seat, state, on);
+            }
+            let question = [(place(KID).1, WAITS); 3];
+            for (seat, about, words, others) in [
+                (LEAD, place(LEAD).1, WAITS, &question[..0]),
+                (COLEAD, place(COLEAD).1, "confirmation 1/2", &question[..0]),
+                (KID, "1", "target done", &question[..]),
+            ] {
+                let said = format!("refused: {OCCUPIED}; {words}");
+                self.failed_three_times(seat, ("delivery-abandoned", about, said.as_str()), others);
+            }
+            assert_eq!(self.rows(BOOKED), 3, "SETUP: {}", self.journal());
+        }
+
+        /// How often the watchdog failed to reach `seat`, called for the owner or took that back.
+        fn failures(&self, seat: &str) -> usize {
+            let rows = self.events().into_iter();
+            rows.filter(|row| row.target.as_deref() == Some(seat))
+                .filter(|row| row.action == "delivery-abandoned" || row.action.starts_with("alert"))
+                .count()
         }
 
         /// The three failed messages, the `notices` and the alert of [`World::is_unreachable_behind`].
@@ -1683,9 +1822,7 @@ mod unreachable {
         assert_eq!(reached(), wanted, "{}", world.journal());
     }
 
-    /// Each seat said yesterday what it does: the lead waits, the worker waits for the colead, and the
-    /// colead is done. A draft then refused each message of ae about that three times, and ae booked the
-    /// three alerts. No seat had a turn since its start. All boxes are empty now.
+    /// ae asked each seat in vain, and no seat had a turn since its start. All boxes are empty now.
     ///
     /// RED on `0806fd8d1`: no such alert ends. RED on `013cb181e` too: each alert ends, but the next cycle
     /// reads the old refusals and books the alert again without a try, and so on.
@@ -1695,39 +1832,19 @@ mod unreachable {
     /// news that the target of a wait moved.
     #[test]
     fn a_box_that_is_free_again_gets_each_refused_question_once_more() {
-        const WAITS: &str = "waiting-agent confirmation 1/2";
         let world = World::new("free-asked");
-        world.records("idle_nudge_secs", "300");
-        world.declared(LEAD, "waiting-agent", "");
-        world.declared(KID, "waiting-agent", COLEAD);
-        world.declared(COLEAD, "done", "");
-        // ae owes the worker both: the news about the colead, and the question about its wait.
-        let question = [(place(KID).1, WAITS); 3];
-        for (seat, about, words, others) in [
-            (LEAD, place(LEAD).1, WAITS, &question[..0]),
-            (COLEAD, place(COLEAD).1, "confirmation 1/2", &question[..0]),
-            (KID, "1", "target done", &question[..]),
-        ] {
-            let said = format!("refused: {OCCUPIED}; {words}");
-            world.failed_three_times(seat, ("delivery-abandoned", about, said.as_str()), others);
+        world.is_asked_in_vain();
+        for seat in [LEAD, COLEAD, KID] {
             world.had_no_turn(seat);
         }
-        let alerts = || world.rows("3 undelivered attempts");
-        assert_eq!(alerts(), 3, "SETUP: {}", world.journal());
-        let owed = [
-            (LEAD, "Wait check"),
-            (COLEAD, "Done was declared"),
-            (KID, "colead declared done"),
-            (KID, "Wait check"),
-        ];
         let reached = || {
-            owed.map(|(seat, words)| {
+            OWED.map(|(seat, words)| {
                 let is_told = !world.pasted(seat, words).is_empty();
                 (seat, words, world.freed(seat).len(), is_told)
             })
         };
         let wanted: [(&str, &str, usize, bool); 4] =
-            owed.map(|(seat, words)| (seat, words, 1, true));
+            OWED.map(|(seat, words)| (seat, words, 1, true));
         let mut watch = Watch::start(&world, "free-asked");
         for _ in 0..12 {
             if reached() != wanted {
@@ -1737,7 +1854,146 @@ mod unreachable {
         }
         assert_eq!(reached(), wanted, "{}", world.journal());
         watch.cycles(4);
-        assert_eq!(alerts(), 3, "no new refusal: {}", world.journal());
+        let alerts = world.rows(BOOKED);
+        assert_eq!(alerts, 3, "no new refusal: {}", world.journal());
+    }
+
+    /// ae asked each seat in vain. Then the alert of one seat ended, in each way in which it can end.
+    ///
+    /// RED on `aee7ca982`: only the row about a free box ends a count.
+    ///
+    /// Kills: an end that leaves a count of its seat at the bound, so that the next question starts with
+    /// a call for the owner, and an end that changes a count of another seat. The worker waits for the
+    /// colead, so a row about the colead must not change what the journal counts for the worker.
+    #[test]
+    fn each_end_of_an_alert_ends_the_counts_of_its_seat_alone() {
+        let world = World::new("ends-each");
+        world.is_asked_in_vain();
+        let journal = world.events();
+        assert_eq!(refusals(&journal), [3; 4], "SETUP: {}", world.journal());
+        let mut wrong = Vec::new();
+        for (seat, ..) in SAID {
+            let wanted: [u32; 4] = OWED.map(|(owner, _)| if owner == seat { 0 } else { 3 });
+            for (end, rows) in ends_of(seat) {
+                let left = refusals_after(&journal, &rows);
+                if left != wanted {
+                    wrong.push(format!("{seat}, {end}: {left:?}, not {wanted:?}"));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The same rows, but ae has not booked an alert.
+    ///
+    /// Guard. No alert stands, so nothing ends.
+    ///
+    /// Kills: a seat whose box refuses each question for days, and whom ae never reports because it
+    /// writes a memo between two questions.
+    #[test]
+    fn a_count_without_an_alert_goes_on() {
+        let world = World::new("ends-none");
+        world.is_asked_in_vain();
+        let mut journal = world.events();
+        journal.retain(|row| row.action != "alert");
+        for (seat, ..) in SAID {
+            for (end, rows) in ends_of(seat) {
+                // ae takes back only an alert that it booked.
+                if !rows[0].contains("alert-cleared") {
+                    let left = refusals_after(&journal, &rows);
+                    assert_eq!(left, [3; 4], "{seat}, {end}");
+                }
+            }
+        }
+    }
+
+    /// ae asked each seat in vain, and each alert has ended since then: a peer reached the lead, the
+    /// colead wrote a memo, and the worker declared its wait again. All boxes are empty now.
+    ///
+    /// RED on `aee7ca982`: the first cycle reads the old refusals and books each alert again without a
+    /// try.
+    ///
+    /// Kills: a call for the owner about a seat that ae did not try to reach since the last alert ended.
+    #[test]
+    fn a_seat_whose_alert_ended_is_asked_before_a_new_alert() {
+        let world = World::new("ends-asked");
+        world.is_asked_in_vain();
+        let at = now() - 79_200;
+        for end in [
+            row(at, "scout", "send", LEAD, "", "the build is green"),
+            own(at, COLEAD, "memo", "plan", ""),
+            own(at, KID, "state", "waiting-agent", COLEAD),
+        ] {
+            world.rig.append(SESSION, &end);
+        }
+        let reached = || OWED.map(|(seat, words)| !world.pasted(seat, words).is_empty());
+        let mut watch = Watch::start(&world, "ends-asked");
+        for _ in 0..12 {
+            if reached() != [true; 4] {
+                watch.cycles(1);
+                std::thread::sleep(POLL * 8);
+            }
+        }
+        assert_eq!(reached(), [true; 4], "{}", world.journal());
+        watch.cycles(2);
+        let alerts = world.rows(BOOKED);
+        assert_eq!(alerts, 3, "no try was refused: {}", world.journal());
+    }
+
+    /// ae asked each seat in vain. Then a peer reached the lead, whose box is empty now. The drafts of the
+    /// colead and of the worker still stand, and so do their alerts.
+    ///
+    /// Guard. ae tries no seat whose alert stands while a draft is in its box.
+    ///
+    /// Kills: the end of one alert that also ends the counts of the other seats. ae would then wait for
+    /// each draft three more times and call the owner again.
+    #[test]
+    fn the_end_of_one_alert_starts_no_try_for_another_seat() {
+        let world = World::new("ends-one");
+        world.is_asked_in_vain();
+        let hello = "the build is green";
+        let landed = row(now() - 79_200, "scout", "send", LEAD, "", hello);
+        world.rig.append(SESSION, &landed);
+        let others = [COLEAD, KID];
+        for seat in others {
+            world.types(seat);
+        }
+        let before = others.map(|seat| world.failures(seat));
+        let mut watch = Watch::start(&world, "ends-one");
+        watch.cycles(4);
+        world.got(LEAD, "Wait check", 1);
+        for seat in others {
+            world.got(seat, "", 0);
+        }
+        let after = others.map(|seat| world.failures(seat));
+        assert_eq!(after, before, "{}", world.journal());
+    }
+
+    /// This session has the role of the orchestrator, and its lead had no turn since its start. A draft
+    /// refused three reminders yesterday, and the box is empty now. No overview is due, so nothing but the
+    /// free box can end the alert.
+    ///
+    /// RED on `9a6b0a06c`: a screen without a state holds back the orchestrator's own restart, and that
+    /// hold kept the alert too. Green on `aee7ca982`.
+    ///
+    /// Kills: an orchestrator that nobody reaches for days while its box is empty.
+    #[test]
+    fn the_orchestrator_before_its_first_turn_has_a_free_box_too() {
+        let world = World::new("free-role");
+        world.records("meta_agent", "true");
+        world.records("sweep_sec", "0");
+        let meta = fs::read(world.rig.dir(SESSION).join("meta")).expect("SETUP: the meta");
+        let role = ae::meta::meta_agent_role(&meta);
+        assert_eq!(role, ae::meta::MetaAgentRole::Role, "SETUP: the role");
+        let refused = format!("refused: {OCCUPIED}; idle 10m");
+        world.is_unreachable_since_a_day(LEAD, "delivery-abandoned", &refused);
+        world.had_no_turn(LEAD);
+        let mut watch = Watch::begin(&world, "free-role");
+        let freed = world.freed(LEAD);
+        assert!(freed.is_empty(), "one look is not two: {freed:?}");
+        watch.cycles(3);
+        let freed = world.freed(LEAD);
+        assert_eq!(freed.len(), 1, "{freed:?}\n{}", world.journal());
     }
 
     /// A turn of the colead runs, and the box under it is empty. Then the turn ends.
