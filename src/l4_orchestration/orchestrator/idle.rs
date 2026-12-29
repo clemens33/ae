@@ -1890,3 +1890,66 @@ fn a_held_idle_question_alerts_the_lead_once_after_three_hours() {
         assert_eq!(step(&alerted, 24 * 3600, pane), None);
     }
 }
+
+#[cfg(test)]
+mod running_work {
+    use super::*;
+
+    const ID: &str = "d04bc042-f51e-4fea-a814-b8bcac07557e";
+    const START: i64 = 1_800_000_000;
+
+    fn row(minute: u32, action: &str, extra: &str) -> Event {
+        let ts = Timestamp::from_epoch(START + i64::from(minute) * 60);
+        Event::parse_line(&format!(
+            r#"{{"ts":"{ts}","actor":"watchdog","action":"{action}","target_session_id":"{ID}","ref":"q1"{extra}}}"#
+        ))
+        .expect("a journal row")
+    }
+
+    fn asked(outcome: &str) -> Vec<Event> {
+        let result = format!(r#","outcome":"{outcome}""#);
+        vec![
+            row(0, "session-start", ""),
+            row(165, QUESTION_ACTION, r#","reason":"start""#),
+            row(165, QUESTION_RESULT_ACTION, &result),
+        ]
+    }
+
+    fn look(rows: &[Event], watch: &mut Watch, minute: u32) -> Option<Step> {
+        let facts = Facts {
+            rows,
+            uuid: ID,
+            main: "orchestrator",
+            now: Timestamp::from_epoch(START + i64::from(minute) * 60),
+            awake: Duration::from_secs(u64::from(minute) * 60),
+            session: Session::Live {
+                created: Timestamp::from_epoch(START),
+                start: "start".to_owned(),
+                pane: Pane::Untimed("no-counter".to_owned()),
+            },
+        };
+        decide(&facts, watch).map(|due| due.step)
+    }
+
+    #[test]
+    fn a_question_held_at_165_minutes_does_not_delay_the_word_about_running_work() {
+        for outcome in [DELIVERED, tracked::PASTE_HELD] {
+            let (rows, mut watch) = (asked(outcome), Watch::default());
+            assert_eq!(look(&rows[..1], &mut watch, 0), None);
+            assert_eq!(look(&rows[..1], &mut watch, 165), Some(Step::Question));
+            assert_eq!(look(&rows, &mut watch, 179), None, "{outcome}");
+            assert_eq!(look(&rows, &mut watch, 180), Some(Step::Alert), "{outcome}");
+        }
+    }
+
+    #[test]
+    fn an_alert_about_the_draft_does_not_end_the_word_about_running_work() {
+        let (mut rows, mut watch) = (asked(tracked::PASTE_HELD), Watch::default());
+        rows.push(row(345, ALERT_ACTION, ""));
+        assert_eq!(look(&rows, &mut watch, 346), None);
+        assert_eq!(look(&rows, &mut watch, 525), None, "179");
+        assert_eq!(look(&rows, &mut watch, 526), Some(Step::Alert));
+        rows.push(row(526, ALERT_ACTION, ""));
+        assert_eq!(look(&rows, &mut watch, 705), None, "booked");
+    }
+}

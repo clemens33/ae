@@ -3541,6 +3541,18 @@ fn has_the_draft(rig: &Rig) {
     });
 }
 
+/// ae pasted the question of this start `ago` seconds back and pressed no Enter.
+fn holds_the_question(rig: &Rig, ago: i64) {
+    let reason = format!(r#""reason":"{}""#, start_of(rig));
+    for (action, more) in [
+        (QUESTION_ACTION, reason.as_str()),
+        (QUESTION_RESULT_ACTION, r#""outcome":"paste-held""#),
+    ] {
+        let more = format!(r#","target":"{ROLE}","ref":"held-1",{more}"#);
+        adds(rig, ago, ACTOR, action, &more);
+    }
+}
+
 /// Three hours ago ae pasted the question and pressed no Enter, so its text still stands in the box. The
 /// lead of the watching session hears of that once.
 ///
@@ -3553,16 +3565,7 @@ fn a_question_that_stays_in_the_box_is_told_to_the_lead_once() {
     let (rig, _) = stands_with_a_draft("idle-alert-held", DRAFT, HOURS);
     has_a_lead(&rig);
     let start = start_of(&rig);
-    for (action, more) in [
-        (QUESTION_ACTION, format!(r#""reason":"{start}""#)),
-        (
-            QUESTION_RESULT_ACTION,
-            r#""outcome":"paste-held""#.to_owned(),
-        ),
-    ] {
-        let more = format!(r#","target":"{ROLE}","ref":"held-1",{more}"#);
-        adds(&rig, HOURS, ACTOR, action, &more);
-    }
+    holds_the_question(&rig, HOURS);
     let out = ends(alerts(&rig));
     let results = rows(&rig, ALERT_RESULT_ACTION);
     assert_eq!(
@@ -3748,6 +3751,47 @@ fn a_request_that_waits_at_a_codex_service_wait_restarts_nothing() {
 /// [`UNKNOWN_DIALOG`] with a clock that counts on.
 fn dialog_at(seconds: u32) -> String {
     format!("{UNKNOWN_DIALOG} · waiting {seconds}s")
+}
+
+fn works_over_a_held_question(tag: &str, ago: i64) -> Rig {
+    let (rig, _) = silent(tag);
+    has_a_lead(&rig);
+    draws(&rig, &turn_without_a_counter(), "esc to interrupt");
+    holds_the_question(&rig, ago);
+    rig
+}
+
+fn is_told_of_running_work(tag: &str, ago: i64) {
+    let rig = works_over_a_held_question(tag, ago);
+    let out = ends(alerts(&rig));
+    assert_eq!(rows(&rig, ALERT_ACTION).len(), 1, "{}", words(&out));
+    a_lead_was_told(&rig);
+}
+
+#[test]
+fn running_work_is_told_over_a_question_held_a_quarter_ago() {
+    is_told_of_running_work("idle-alert-new-hold", QUARTER);
+}
+
+#[test]
+fn running_work_over_a_long_held_question_is_told_as_running_work() {
+    is_told_of_running_work("idle-alert-old-hold", HOURS);
+}
+
+/// The turn ends in a draft after the first look of the leg. The long hold is still due.
+#[test]
+fn a_draft_before_dispatch_takes_back_the_word_about_running_work() {
+    let rig = works_over_a_held_question("idle-alert-draft-late", HOURS);
+    let step = (Step::Alert, Cause::Silent);
+    let out = between_the_looks(&rig, step, ["-", "-", "10800"], || {
+        draws(&rig, DRAFT, "a synthetic draft");
+        has_the_draft(&rig);
+    });
+    assert_eq!(rows(&rig, ALERT_ACTION).len(), 1, "{}", words(&out));
+    let said = rig.tool.submitted();
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(said.contains("pressed no Enter"), "{said}");
+    assert_eq!(typed_to_the_lead(&rig), 0, "no turn to end: {said}");
 }
 
 /// `act` runs while the leg of `step` waits for the lock behind which it stops the
