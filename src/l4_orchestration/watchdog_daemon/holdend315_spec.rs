@@ -832,19 +832,24 @@ fn an_answered_request_never_replaces_the_look_at_the_pane() {
 /// The done confirmations the journal alone proves at 3100, of two.
 fn credited(mut events: Vec<Event>, more: Vec<Event>) -> u8 {
     events.extend(more);
+    credited_of(&events, 2)
+}
+
+/// The same of `required` confirmations.
+fn credited_of(events: &[Event], required: u8) -> u8 {
     let progress = done_progress(
-        &events,
+        events,
         "demo",
         SEAT.1,
         SEAT.0,
         Some("launch-315"),
         Timestamp::from_epoch(3100),
         300,
-        2,
+        required,
     );
     match progress {
         DoneProgress::None => 0,
-        DoneProgress::Confirmed => 2,
+        DoneProgress::Confirmed => required,
         DoneProgress::Provisional { confirmations, .. }
         | DoneProgress::ChallengeDue { confirmations, .. }
         | DoneProgress::Challenged { confirmations, .. }
@@ -890,4 +895,40 @@ fn held_rows_confirm_a_done_from_zero_only_for_an_answered_seat() {
         0,
         "a new request ends the older done and its confirmations"
     );
+}
+
+#[test]
+fn without_a_request_a_held_row_is_only_the_last_after_a_real_answer() {
+    let ours = Some("launch-315");
+    let summed = |at, action: &str, summary: String| {
+        let mut event = row(at, "watchdog", action, ours, Some(SEAT.0));
+        event.summary = Some(summary);
+        event
+    };
+    // One required confirmation is the first and the last: nobody answered.
+    let mut events = vec![declaration(1000, State::Done)];
+    assert!(!first_question_held(&events, 1));
+    events.push(summed(2800, "done-held", "confirmation 1/1".to_owned()));
+    assert_eq!(credited_of(&events, 1), 0, "one required");
+    // The row that would follow one real answer, in its exact words.
+    for (required, credit) in [(2, 2), (3, 1)] {
+        let events = [
+            declaration(1000, State::Done),
+            summed(2700, "done-challenge", format!("confirmation 1/{required}")),
+            declaration(2710, State::Done),
+            summed(3010, "done-held", format!("confirmation 2/{required}")),
+        ];
+        assert_eq!(
+            credited_of(&events, required),
+            credit,
+            "{required} required"
+        );
+    }
+}
+
+#[test]
+fn a_reply_after_a_held_row_earns_nothing_for_that_row() {
+    let open = vec![request(100, "assign", "a"), declaration(1000, State::Done)];
+    let later = vec![held(2800, "launch-315", 1), reply(2900, "a")];
+    assert_eq!(credited(open, later), 0);
 }
