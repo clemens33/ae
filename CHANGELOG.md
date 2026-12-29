@@ -2,6 +2,42 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.136] - 2026-12-29
+Release proof: hp whole receipt of 449f19dae79402ac828d9694061a6162f3cbc45c
+- Add the acceptance tests for the commands on the /board page
+- Pin that the /board page has no Explain command
+- Show decision commands and recorded answers on the Telegram /board page
+- Freeze the ownerreach acceptance: a notice for the owner reaches the phone once from every session
+- Change the two old literals that ruling A2 changes
+- Freeze the words for a question of the owner that nobody answered
+- Freeze that an alert which already stands is told to the owner once
+- Pin one message for one blocked box
+- Rename two locals of the stall tests that read like the seat beside them
+- Route owner notices once and surface unreachable leads
+- Test what the delivery gate and the watchdog read around the input box
+- Test the word of a chat line that waits for a dialog or an unknown screen
+- Keep the main box of Codex refused beside a side chat, and test a very narrow side chat
+- Require that the gate keeps reading every dialog as an occupied box
+- Name the missing setup instead of calling expect outside a test
+- Protect multiline drafts and refuse delivery to focused Codex side chats
+- Test that a swipe reply shows the seat the question and adds nothing to the owner's words
+- Give the frame prefix in the swipe test a name of its own
+- Show Telegram swipe context separately from owner words
+- Pass Telegram reply context through the existing console entry point
+- Register the bridge half of ownerreach as a module and pin the shared test helpers
+- Put the owner's open questions below the desk line and expect the receipt of a move
+- Take the words for the owner's questions only from the listed rows
+- Read wrapped input borders and recognize Claude dialogs below older boxes
+- Test that a refusal, an edit and a dead line reach the owner's phone
+- Let the phone refuse an unknown command by name, and never ask it of a session
+- Confirm Telegram routing refusals and report saved updates
+- Remind the sender when a Telegram edit includes text or a caption
+- Reduce oversized Telegram polls and report prolonged read failures
+- Route owner notices through a linked state home
+- Exercise a linked orchestrator home through the auto-reseat leg
+- Compile the linked home fixture only in test builds
+- Pin the reference that a finished seat move gives its chat row
+
 ## [v2026.12.135] - 2026-12-28
 Release proof: hp whole receipt of 48037adccd8258b0542590e1310784c5df07e648; repeated 3 times after one failure: Linux ae::it watchdog_step_spec::server_fd_detector_observes_and_releases_a_real_wait_client
 - Add the acceptance tests for an input box that holds up deliveries
