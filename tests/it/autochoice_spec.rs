@@ -577,3 +577,38 @@ fn daemon_names_the_hold_even_without_a_family_and_never_forecasts_a_forbidden_m
         assert_eq!(rig.meta_row("profile.spawned.0"), "fake-source");
     }
 }
+
+#[test]
+fn a_direct_leg_refuses_a_proof_that_does_not_match_its_stdin_and_session() {
+    use std::os::unix::fs::MetadataExt as _;
+    let (rig, pane, key) = setup("acproof", false, false);
+    observation(&rig, "Sonnet 5.5", false);
+    row(&rig, "session_id", ID);
+    journal(&rig, ATTEMPT_ACTION, key, true);
+    let node = std::fs::metadata(&rig.dir).expect("intended session");
+    let run = |stdin: &std::path::Path, id: &str| {
+        let proof = format!("stdin/1:{}:{}:{id}", node.dev(), node.ino());
+        core(&rig)
+            .arg("_auto-reseat")
+            .arg(&rig.dir)
+            .args([SLOT, &key.to_string()])
+            .env("_AE_EXPECT_ORIGIN", proof)
+            .stdin(std::fs::File::open(stdin).expect("open directory"))
+            .output()
+            .expect("direct leg")
+    };
+    let seat = || (rig.meta(), rig.tool_pid(&pane, "claude"), rig.launched());
+    let before = (rig.events(), seat());
+    let changed = "87654321-4321-4321-4321-cba987654321";
+    for (stdin, id) in [(rig.scratch.join("work"), ID), (rig.dir.clone(), changed)] {
+        let out = run(&stdin, id);
+        code(&out, 1);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            "ae: i/o: the original session is no longer provable\n"
+        );
+        assert_eq!((rig.events(), seat()), before, "no seat work");
+    }
+    code(&run(&rig.dir, ID), 1);
+    assert_eq!(booked(&rig, HELD_ACTION).len(), 1, "{}", rig.events());
+}

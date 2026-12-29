@@ -1203,3 +1203,42 @@ fn a_slot_alone_cannot_cancel_the_queued_request() {
 
 #[path = "slim_queue_spec.rs"]
 mod slim_queue_spec;
+
+#[test]
+fn orchself_requested_move_without_a_producer_witness_is_refused() {
+    let seat = calm_fixture("osproof", true);
+    let rig = &seat.rig;
+    queue(&seat, DESTINATION);
+    let request = fs::read(rig.dir.join(REQUEST)).expect("queued request");
+    let id = ae::reseat::request::parse(&request).expect("request").id;
+    let before = (rig.events(), rig.meta());
+    let trigger = super::super::super::cli::ae()
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env("TMUX_PANE", &rig.main_pane)
+        .env("AE_HOME", &rig.scratch)
+        .env("AE_SENDER_OVERRIDE", "watchdog")
+        .env("_AE_EVENT_ACTION", SELF_ATTEMPT)
+        .arg("_send")
+        .arg(&rig.dir)
+        .args([seat.name, "x"])
+        .output()
+        .expect("unwitnessed trigger");
+    assert_eq!(trigger.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&trigger.stderr),
+        "ae: send refused because the producer session could not be proved, so nothing was typed\n"
+    );
+    let leg = rig.run("_self-reseat", &["main", &id]);
+    assert_eq!(leg.0, Some(1), "{leg:?}");
+    assert_eq!(
+        leg.2,
+        "ae: self reseat refused because the session proof is missing\n"
+    );
+    assert_eq!((rig.events(), rig.meta()), before, "no seat work");
+    assert_eq!(
+        fs::read(rig.dir.join(REQUEST)).expect("still queued"),
+        request
+    );
+    assert!(!rig.dir.join(ae::reseat::request::CLAIMED).is_file());
+    still_source(&seat);
+}
