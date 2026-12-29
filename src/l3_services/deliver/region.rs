@@ -151,18 +151,30 @@ fn cell_starts(row: &str) -> usize {
 
 /// Claude indents continuation rows. A plain rule in column zero matching the
 /// one immediately above the prompt therefore closes the box even if a Hindi
-/// line or a status row elsewhere looks wider. Take the last match so a pasted
-/// rule cannot hide more text. Without a pair, keep the screen-wide veto.
+/// line or a status row elsewhere looks wider. A wrapped border occupies
+/// several adjacent rows in a non-joined capture. Treat the last run as one
+/// border only when its height matches the one above the prompt.
+/// Without a pair, keep the screen-wide veto.
 fn drawn_border(rows: &[String], prompt_line: usize) -> Option<usize> {
     let rule = rows
         .iter()
         .filter(|row| !row.is_empty() && row.chars().all(|ch| ch == '─'))
         .max_by_key(|row| row.len())?;
     if prompt_line > 0 && &rows[prompt_line - 1] == rule {
-        return rows
-            .iter()
-            .rposition(|row| row == rule)
-            .filter(|&line| line > prompt_line);
+        let last = rows.iter().rposition(|row| row == rule)?;
+        let height = |end: usize| {
+            rows[..end]
+                .iter()
+                .rev()
+                .take_while(|row| *row == rule)
+                .count()
+        };
+        let lower = height(last + 1);
+        return (last > prompt_line).then_some(if lower == height(prompt_line) {
+            last + 1 - lower
+        } else {
+            last
+        });
     }
     let width = rule.chars().count();
     let mut overcounted = false;
@@ -330,6 +342,22 @@ fn codex_side_chat(screen: &str, composer: usize, end: usize) -> bool {
             .any(|row| row.contains("Side from main thread"))
 }
 
+/// After a crash a selection panel can replace the bottom rule of an old
+/// empty box. Claude also draws an indented arrow in a custom status line,
+/// above its mode row.
+fn selection_below(segments: &[Segment], end: usize) -> bool {
+    let screen = plain_rows(segments);
+    let footer = screen.trim_end().lines().next_back().unwrap_or_default();
+    let mode = footer.trim_start();
+    if mode.starts_with(['⏵', '⏸']) || mode.starts_with("-- ") {
+        return false;
+    }
+    screen
+        .lines()
+        .skip(end + 1)
+        .any(|row| row.starts_with(' ') && row.trim_start().starts_with('❯'))
+}
+
 /// Gather everything the LIVE composer holds, or `None` when the frame names no
 /// live prompt ae can read. The ONE owner of "what the box contains": occupancy,
 /// the staged-chip question and the pasted-text proof all read it, so a later
@@ -432,7 +460,9 @@ fn gather(segments: &[Segment], model: InputModel) -> Option<Gathered> {
                 gathered.queued = hint.queued;
             }
             // An indented selection can prove text, never an empty box.
-            if gathered.rows.is_empty() && !at_margin(segments, found.index) {
+            if gathered.rows.is_empty()
+                && (!at_margin(segments, found.index) || selection_below(segments, end))
+            {
                 return None;
             }
             Some(gathered)
@@ -2691,6 +2721,19 @@ mod tests {
     /// 80-cell rule, so the width-bound `boxed` reads it as no box.
     const CLAUDE_IDLE_WIDE_STATUS: &str =
         include_str!("../../../tests/fixtures/harness-state/claude-resumed-idle-149x37.txt");
+
+    #[test]
+    fn a_selection_over_the_bottom_of_an_old_box_never_reads_idle() {
+        let rule = "─".repeat(80);
+        // Claude restarted in the same pane. Old status cells spoil the title.
+        let frame = format!(
+            "{rule}\n❯\u{a0} \n{rule}\n Trustuthisofolder?shift+tab to cycle)\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel\n"
+        );
+        assert_ne!(
+            occupancy(&frame, InputModel::BorderDelimited),
+            Occupancy::Idle
+        );
+    }
 
     /// The modal's `❯ No, exit` is the bottom-most ornament row, so the box
     /// reading finds TEXT there — never an idle composer to paste into — and

@@ -67,7 +67,7 @@ pub(super) fn read(buf: &str, adapter: &ToolAdapter) -> Option<HumanPrompt> {
             let body = &above[rule + 1..];
             if body.first()?.trim() != spec.question
                 || !rule_covers(above[rule], &window[rule + 1..], observed_columns)
-                || has_composer(&window, adapter.input)
+                || has_composer(&window[rule..], adapter.input)
             {
                 return None;
             }

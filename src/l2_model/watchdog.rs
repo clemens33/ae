@@ -588,10 +588,9 @@ fn prompt_shown(
         return Vec::new();
     };
     let window = rows.as_slice();
-    // Scoped to the WINDOW, not the buffer: a modal drawn BELOW a composer is
-    // the case this must still catch. The inverse — a draft whose own text is
-    // shaped like a modal, with the fence above the window — is accepted.
-    if has_composer(window, input) {
+    // A Claude modal can sit below an older box still in this window.
+    let composed = has_composer(window, input);
+    if composed && input.model != crate::tool::InputModel::BorderDelimited {
         return Vec::new();
     }
     // EVERY question row is tried, top-down, and every COMPLETE shape is kept.
@@ -607,10 +606,12 @@ fn prompt_shown(
         .enumerate()
         .filter(|(_, row)| asks(spec.question, row))
         .filter_map(|(question, _)| {
-            if spec
-                .title
-                .is_some_and(|title| !titled(window, question, title))
-            {
+            // The question itself heads a layout without a title.
+            let head = match spec.title {
+                Some(title) => title_at(window, question, title)?,
+                None => question,
+            };
+            if composed && !box_above(window, head, input) {
                 return None;
             }
             let after = &window[question + 1..];
@@ -1029,18 +1030,12 @@ fn reported(question: crate::tool::Question, row: &str) -> String {
     }
 }
 
-/// Whether a `title` row sits ABOVE the question at `question`, directly under
+/// The first `title` row ABOVE the question at `question`, directly under
 /// a rule of `─` at least as wide as every row from it to the window's end,
 /// the title row included, so a blank row is never that rule —
 /// the modal's own frame, which a transcript quoting its prose does not draw.
 /// The rows ABOVE the rule do not count: a watchdog capture joins a wrapped
 /// launch line into one row wider than the pane.
-fn titled(window: &[&str], question: usize, title: &str) -> bool {
-    title_at(window, question, title).is_some()
-}
-
-/// The index of the first row [`titled`] accepts as the title, so the rule is
-/// the row above it.
 fn title_at(window: &[&str], question: usize, title: &str) -> Option<usize> {
     (1..question).find(|&at| {
         window[at].trim_start().starts_with(title)
@@ -1055,6 +1050,19 @@ fn rule_covers(rule: &str, body: &[&str], columns: impl Fn(&str) -> usize) -> bo
 
 fn has_composer(rows: &[&str], input: crate::tool::InputSpec) -> bool {
     crate::deliver::region::composer_drawn(&rows.join("\n"), input.model, input.composed)
+}
+
+/// Whether the composer in `window` is an older box above the modal that row
+/// `head` begins. Claude can overwrite the old lower rule on restart. Only
+/// the modal's own rule and the rows it covers can show a live composer.
+fn box_above(window: &[&str], head: usize, input: crate::tool::InputSpec) -> bool {
+    let Some(rule) = head
+        .checked_sub(1)
+        .filter(|&at| rule_covers(window[at], &window[head..], |row| row.chars().count()))
+    else {
+        return false;
+    };
+    !has_composer(&window[rule..], input)
 }
 
 /// The bottom `height` rows of `buf`, ending at its last non-blank row, or
@@ -11189,6 +11197,13 @@ tail line
             .collect::<Vec<_>>()
             .join("\n");
         assert!(claude(&quote).and_then(|prompt| prompt.trust).is_none());
+    }
+
+    #[test]
+    fn trust_after_a_crash_can_replace_the_old_composers_lower_rule() {
+        let rule = "─".repeat(120);
+        let frame = format!("{rule}\n❯ Killed: 9\n\n{}", TRUST2354.trim_start());
+        assert!(claude(&frame).and_then(|prompt| prompt.trust).is_some());
     }
 
     #[test]
