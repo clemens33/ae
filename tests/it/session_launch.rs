@@ -19,6 +19,8 @@ use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use ae::json::Value;
+
 use super::cli::{OwnedChild, OwnedScratch, Runner, ae, git_in, helper, tmux_signalled};
 use super::phase2::run_tmux;
 use super::support::{PANE_WAIT, WITNESS_WAIT, has_execed, observe, pane_command, seat_recorded};
@@ -1768,6 +1770,149 @@ fn a_resume_reruns_with_the_resume_variant() {
         !rig.dir("lnres").join("launch.main.sh").exists(),
         "and no bash was written to decide any of it"
     );
+}
+
+const OWN_WORKER_ID: &str = "22222222-2222-4222-8222-222222222222";
+
+/// A stopped session with a Claude worker `scout`, as `spawn --dir` records it.
+fn stopped_with_own_worker(rig: &Rig, name: &str) -> (OwnedScratch, PathBuf) {
+    let (code, out, err) = rig.launch(&["--local", name]);
+    assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
+    assert!(rig.tmux(&["kill-session", "-t", name]).0, "the kill lands");
+    let root = OwnedScratch::root("own", name);
+    assert!(std::fs::create_dir_all(root.join("tree")).is_ok());
+    let folder = std::fs::canonicalize(root.join("tree"))
+        .unwrap_or_else(|why| panic!("the worker's folder: {why}"));
+    let meta = rig.meta(name);
+    let mut rows = format!(
+        "{meta}seat.spawned.0=scout\nprofile.spawned.0=claude\nagent_bin.spawned.0=claude\n\
+         work_dir.spawned.0={}\nharness_session.spawned.0={OWN_WORKER_ID}\n",
+        folder.display()
+    );
+    for line in meta.lines().filter(|line| line.starts_with("config_home")) {
+        let _ = writeln!(rows, "{}", line.replacen(".main=", ".spawned.0=", 1));
+    }
+    assert!(std::fs::write(rig.dir(name).join("meta"), rows).is_ok());
+    assert!(std::fs::write(rig.dir(name).join("launch.spawned.0.started"), "").is_ok());
+    let key = ae::carry::project_key(&folder);
+    let project = rig.scratch.join(".claude/projects").join(key);
+    assert!(std::fs::create_dir_all(&project).is_ok());
+    let transcript = project.join(format!("{OWN_WORKER_ID}.jsonl"));
+    assert!(std::fs::write(transcript, "{}\n").is_ok());
+    (root, folder)
+}
+
+/// The fake's log, once it holds `starts` starts.
+fn log_after(rig: &Rig, starts: usize) -> String {
+    let mut log = String::new();
+    for _ in 0..800 {
+        log = std::fs::read_to_string(&rig.launched).unwrap_or_default();
+        if log.matches("CLAUDE_CONFIG_DIR=").count() >= starts {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    log
+}
+
+/// Every seat pane as `name|folder`.
+fn agent_folders(rig: &Rig, session: &str) -> String {
+    let format = "#{@ae_agent}|#{pane_current_path}";
+    rig.tmux(&["list-panes", "-s", "-t", session, "-F", format])
+        .1
+}
+
+/// `alive` of the seat `name` in `ae list --json`.
+fn listed_alive(rig: &Rig, session: &str, name: &str) -> Option<bool> {
+    let (_, digest, _) = public(rig, &["list", "--json"]);
+    let document = ae::json::parse(digest.trim_end());
+    let document = document.unwrap_or_else(|why| panic!("{why:?}: {digest}"));
+    let named = |list: Option<&Value>, name: &str| match list {
+        Some(Value::Arr(entries)) => entries
+            .iter()
+            .find(|entry| entry.get_str("name") == Some(name))
+            .cloned(),
+        _ => None,
+    };
+    let own = named(document.get("sessions"), session)?;
+    match named(own.get("agents"), name)?.get("alive") {
+        Some(Value::Bool(alive)) => Some(*alive),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_resumed_worker_with_its_own_folder_returns_to_it_and_its_conversation() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::new("ownres", &["claude"], None);
+    let (_root, folder) = stopped_with_own_worker(&rig, "ownres");
+
+    let (code, out, err) = rig.launch(&["--local", "ownres"]);
+
+    assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
+    // Three starts: the first main, the resumed main and the resumed worker.
+    let log = log_after(&rig, 3);
+    let panes = agent_folders(&rig, "ownres");
+    let home = format!("scout|{}\n", folder.display());
+    assert!(panes.contains(&home), "{home}: {panes}");
+    assert!(log.contains(&format!("--resume {OWN_WORKER_ID}")), "{log}");
+    let kept = format!("harness_session.spawned.0={OWN_WORKER_ID}\n");
+    assert!(rig.meta("ownres").contains(&kept), "{log}");
+}
+
+#[test]
+fn a_resume_with_a_vanished_worker_folder_leaves_only_that_worker_down() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::new("owngone", &["claude"], None);
+    let (_root, folder) = stopped_with_own_worker(&rig, "owngone");
+    assert!(std::fs::remove_dir_all(&folder).is_ok());
+
+    let (code, out, err) = rig.launch(&["--local", "owngone"]);
+
+    assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
+    let gone = folder.display().to_string();
+    let said = format!("{out}{err}");
+    assert!(err.contains(&gone), "{said}");
+    assert!(err.contains("relaunch scout"), "{said}");
+    assert!(err.contains("create") || err.contains("restore"), "{said}");
+    assert_eq!(said.matches("relaunch scout").count(), 1, "{said}");
+    // The main seat started. The worker got no tool and no new conversation.
+    let log = log_after(&rig, 2);
+    assert_eq!(log.matches("CLAUDE_CONFIG_DIR=").count(), 2, "{log}");
+    let meta = rig.meta("owngone");
+    let folder_row = format!("work_dir.spawned.0={gone}\n");
+    let id_row = format!("harness_session.spawned.0={OWN_WORKER_ID}\n");
+    let held = meta.contains(&folder_row) && meta.contains(&id_row);
+    assert!(held, "{meta}");
+    // Down is a stamped pane without a tool, not a pane that is missing.
+    let panes = agent_folders(&rig, "owngone");
+    assert!(panes.lines().any(|p| p.starts_with("scout|")), "{panes}");
+    for _ in 0..200 {
+        if listed_alive(&rig, "owngone", "scout") == Some(false) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(listed_alive(&rig, "owngone", "scout"), Some(false));
+    assert_eq!(listed_alive(&rig, "owngone", "lead"), Some(true));
+    let (_, listed, _) = public(&rig, &["list"]);
+    let down = |row: &&str| row.split_whitespace().any(|word| word == "!");
+    let marked: Vec<&str> = listed.lines().filter(down).collect();
+    let named = marked.first().and_then(|row| row.split_whitespace().next());
+    assert!(marked.len() == 1 && named == Some("scout"), "{listed}");
+    // The folder returns. No exit code check: this fake runs as `perl`.
+    assert!(std::fs::create_dir_all(&folder).is_ok());
+    let (_, out, err) = public(&rig, &["@owngone", "relaunch", "scout"]);
+    let log = log_after(&rig, 3);
+    let resume = format!("--resume {OWN_WORKER_ID}");
+    assert!(log.contains(&resume), "{out}{err}\n{log}");
+    let panes = agent_folders(&rig, "owngone");
+    assert!(panes.contains(&format!("scout|{gone}\n")), "{panes}");
+    assert_eq!(listed_alive(&rig, "owngone", "scout"), Some(true));
 }
 
 /// The words of a DETACHED resume (`<name> --no-attach --resume`, what a restart
