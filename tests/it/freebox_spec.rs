@@ -20,7 +20,9 @@ use super::orchrename_charter_spec::{
 use super::relay_chat_spec::rows;
 use super::support::edit_once;
 use super::watchdog_step::Stepper;
+use ae::install::sha256_hex;
 use ae::json::Value;
+use ae::shape::VERSION;
 use std::fs;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
@@ -46,6 +48,19 @@ type Turn = (&'static str, &'static str);
 const INSTRUCTIONS: Turn = ("instructions-update", "INSTRUCTIONS UPDATE (ae ");
 const CHARTER: Turn = ("charter-update", "CHARTER UPDATE (ae ");
 const RULES: Turn = ("rules-update", "RULES UPDATE (ae ");
+
+/// A release that is not this one. Its number is as long as ours, so the count
+/// of bytes in a pointer stays right.
+fn another_release() -> String {
+    let (front, last) = VERSION.split_at(VERSION.len() - 1);
+    format!("{front}{}", if last == "1" { "2" } else { "1" })
+}
+
+/// `text` of `turn` as another release writes it.
+fn by_another_release(turn: Turn, text: &str) -> String {
+    let named = |release: &str| format!("{}{release})", turn.1);
+    edit_once(text, &named(VERSION), &named(&another_release()))
+}
 
 fn read(path: &Path) -> String {
     fs::read_to_string(path).expect("a record of the private fixture")
@@ -248,6 +263,44 @@ impl Boxed {
         self.drawn("the edited text", |screen| {
             !replace.exists() && screen.contains(mark)
         });
+    }
+
+    /// The one receipt of a lost turn.
+    fn receipt(&self) -> Value {
+        let receipts = self.rows("paste-receipt");
+        assert_eq!(receipts.len(), 1, "one receipt");
+        receipts.into_iter().next().expect("the receipt")
+    }
+
+    /// Write each new text over the old one that the journal holds once.
+    fn journal_reads(&self, changes: &[(&str, &str)]) {
+        let journal = self.rig.tool.dir.join("events.jsonl");
+        let json = |text: &str| Value::str(text).render();
+        let changed = changes.iter().fold(read(&journal), |rows, (old, new)| {
+            edit_once(&rows, &json(old), &json(new))
+        });
+        fs::write(&journal, changed).expect("SETUP: the receipt of another release");
+    }
+
+    /// The pointer names another release, in the box and in the receipt.
+    fn pointer_of_another_release(&self, turn: Turn) {
+        let receipt = self.receipt();
+        let pointer = member(&receipt, "paste_pointer");
+        let changed = by_another_release(turn, pointer);
+        let digests = [pointer, changed.as_str()].map(|text| sha256_hex(text.as_bytes()));
+        self.journal_reads(&[(pointer, &changed), (&digests[0], &digests[1])]);
+        self.redraw(&changed, &another_release());
+    }
+
+    /// The saved text names another release, and the receipt knows its digest.
+    fn body_of_another_release(&self, turn: Turn) {
+        let receipt = self.receipt();
+        let file = Path::new(member(&receipt, "body_file"));
+        let saved = read(file);
+        let changed = by_another_release(turn, &saved);
+        let digests = [&saved, &changed].map(|text| sha256_hex(text.as_bytes()));
+        self.journal_reads(&[(&digests[0], &digests[1])]);
+        fs::write(file, changed).expect("SETUP: the saved text of another release");
     }
 
     fn rows(&self, action: &str) -> Vec<Value> {
@@ -475,6 +528,33 @@ fn resubmit_accepts_a_rules_turn_whose_enter_was_lost() {
     resubmit_takes(RULES, "fbrr");
 }
 
+/// An upgrade came while the lost text stood in the box, so its pointer names
+/// the release that pasted it. The saved text proves that name. A receipt whose
+/// saved text names this release proves nothing.
+fn resubmit_takes_another_release(turn: Turn, tag: &str) {
+    let seat = attempted(turn, tag, WIDE, true).seat;
+    let lost = seat.enters();
+    seat.take_enters();
+    seat.pointer_of_another_release(turn);
+    let (code, said, why) = seat.helper(&["resubmit", seat.agent]);
+    assert_eq!(code, Some(1), "no proof of that name: {said}{why}");
+    assert_eq!(seat.enters(), lost, "no Enter");
+    seat.body_of_another_release(turn);
+    let (code, said, why) = seat.helper(&["resubmit", seat.agent]);
+    assert_eq!(code, Some(0), "{said}{why}");
+    seat.assert_landed(turn, lost);
+}
+
+#[test]
+fn resubmit_accepts_an_instructions_turn_that_another_release_pasted() {
+    resubmit_takes_another_release(INSTRUCTIONS, "fbui");
+}
+
+#[test]
+fn resubmit_accepts_a_rules_turn_that_another_release_pasted() {
+    resubmit_takes_another_release(RULES, "fbur");
+}
+
 /// The first attempt lost its Enter. The watchdog presses it once more, and no
 /// later cycle sends anything again.
 fn freed(turn: Turn, tag: &str) -> Attempt {
@@ -502,6 +582,34 @@ fn a_freed_charter_turn_lets_the_next_rule_of_the_owner_through() {
     tried.seat.owner_writes_a_rule();
     tried.stepper.steps(3);
     tried.seat.assert_landed(RULES, enters);
+}
+
+#[test]
+fn a_charter_turn_that_another_release_pasted_is_freed_and_counts_as_landed() {
+    let Attempt {
+        watchdog,
+        stepper,
+        seat,
+    } = attempted(CHARTER, "fbuc", WIDE, true);
+    // An upgrade starts the watchdog again. The seat runs on, and so does its box.
+    drop(stepper);
+    drop(watchdog);
+    let lost = seat.enters();
+    seat.take_enters();
+    seat.body_of_another_release(CHARTER);
+    seat.pointer_of_another_release(CHARTER);
+    let config = seat.rig.root.join("config");
+    let (_watchdog, mut stepper) =
+        start_watchdog_on_channel(&seat.rig, &config, "freebox-upgraded");
+    stepper.ready();
+    let pressed = stepper.step_until(|| seat.enters() > lost);
+    assert!(pressed.is_some(), "one more Enter:\n{}", seat.screen());
+    seat.assert_landed(CHARTER, lost);
+    // No rule goes to a seat whose charter ae takes for an older one.
+    seat.owner_writes_a_rule();
+    stepper.steps(3);
+    seat.assert_landed(RULES, lost + 1);
+    assert_eq!(seat.attempts(), 1, "one attempt");
 }
 
 #[test]
