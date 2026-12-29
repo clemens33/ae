@@ -285,6 +285,71 @@ fn the_slot_is_journaled_before_send_and_a_restart_does_not_deliver_it_again() {
     assert_eq!(wake.slots(DUE), ["rounds@2026-12-07T08:10"]);
 }
 
+/// The claim is the only record of a spent slot, and a resume cuts the journal
+/// to its newest `EVENTS_KEEP` lines. The contract knows no such limit: "a
+/// restarted watchdog never delivers it twice" (docs/reference/commands.md).
+/// Only a row's newest due slot can fire, so an overtaken claim goes with the
+/// cut, and what a resume holds for the schedule stays bounded.
+#[test]
+fn a_resume_trim_never_delivers_a_claimed_slot_again() {
+    const DAY: i64 = 86_400;
+    const KEEP: usize = crate::store::EVENTS_KEEP;
+    // The trim reads the real clock. One reading places every instant: the slot
+    // is an hour before the trim, and the restart is an hour after it.
+    let now = Timestamp::now().epoch();
+    let due = now - now.rem_euclid(60) - 3_600;
+    let utc = |at: i64| Timestamp::from_epoch(at).to_string();
+    // `ZONE` is 19 800 s east.
+    let slot = |at: i64| format!("morning@{}", &utc(at + 19_800)[..16]);
+    let (old, claimed, next) = (slot(due - 7 * DAY), slot(due), slot(due + DAY));
+    let clock = &claimed[claimed.len() - 5..];
+    let config = format!(
+        "[orchestrator_wake]\nmorning = daily {clock} | Run the morning brief.\n\
+         rounds = daily {clock} | Run the fleet pass.\n"
+    );
+    // The claim is the oldest line of the window, then the first one outside it.
+    for (tag, later) in [("ot-trim-in", KEEP - 1), ("ot-trim-out", KEEP)] {
+        let wake = WakeSeat::new(tag, "claude", IDLE, &config);
+        let lines_after = |claim: &str| {
+            let journal = wake.record(crate::store::EVENTS);
+            let (_, rest) = journal.split_once(claim).expect("one claim line");
+            rest.lines().count() - 1
+        };
+        wake.cycle(&mut Carry::new(), &utc(due - 7 * DAY), ZONE);
+        let mut carry = Carry::new();
+        wake.cycle(&mut carry, &utc(due), ZONE);
+        wake.cycle(&mut carry, &utc(due + 1), ZONE);
+        wake.assert_turns(3);
+        let note = format!(
+            r#"{{"ts":"{}","actor":"human","action":"memo","summary":"note"}}"#,
+            utc(due + 2)
+        );
+        crate::store::open(&wake.seat.dir)
+            .append_event(&format!("{note}\n").repeat(later - lines_after(&claimed)))
+            .expect("real journal append");
+        assert_eq!(lines_after(&claimed), later, "lines after the claim");
+        assert!(lines_after(&old) >= KEEP, "old claim outside the window");
+
+        let _ = crate::session_launch::trim_notice_probe(&wake.seat.dir);
+        assert!(
+            !wake.slots(DUE).contains(&old),
+            "the resume cuts the journal, the overtaken claim included"
+        );
+        let mut resumed = Carry::new();
+        for second in [7_200, 7_201] {
+            wake.cycle(&mut resumed, &utc(due + second), ZONE);
+        }
+        assert_eq!(
+            wake.seat.wake_text().matches("⟦ae:wake morning⟧").count(),
+            2,
+            "{later} lines after the claim: one brief for each claimed slot"
+        );
+        wake.cycle(&mut resumed, &utc(due + DAY), ZONE);
+        wake.assert_turns(4);
+        assert_eq!(wake.slots(DUE).last(), Some(&next), "the new slot fires");
+    }
+}
+
 #[test]
 fn after_downtime_only_each_rows_newest_due_slot_can_fire() {
     let wake = WakeSeat::new("ot-downtime", "claude", IDLE, ROUNDS);

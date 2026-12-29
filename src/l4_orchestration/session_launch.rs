@@ -3800,7 +3800,7 @@ fn steered(store: &crate::store::SessionStore) -> bool {
 
 /// [`trim_events`], answering the notice line instead of writing it.
 #[cfg(test)]
-fn trim_notice_probe(dir: &Path) -> Option<String> {
+pub(crate) fn trim_notice_probe(dir: &Path) -> Option<String> {
     trim_journal(dir)
 }
 
