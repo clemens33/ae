@@ -372,3 +372,62 @@ fn hostile_record_damage_never_becomes_quota_and_does_not_hide_the_cache() {
         good
     );
 }
+
+const OLD: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const NEXT: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const CACHED: i64 = 1_788_858_600; // 2026-09-08, before any feed
+/// The table with `account` signed in. The `/usage` cache stays `OLD`'s.
+fn under(rig: &Rig, account: &str, now: i64) -> String {
+    let written = std::fs::write(rig.0.join("home/.claude.json"), format!(r#"{{"oauthAccount":{{"accountUuid":"{account}"}},"cachedUsageUtilization":{{"accountUuid":"{OLD}","fetchedAtMs":{CACHED}000,"utilization":{{"limits":[{{"kind":"session","percent":12,"resets_at":"2099-01-01T00:00:00Z"}},{{"kind":"weekly_all","percent":18,"resets_at":"2099-01-01T00:00:00Z"}}]}}}}}}"#)).is_ok();
+    assert!(written, "the login file");
+    rig.at(now)
+}
+/// How often a table shows 84 % of `OLD`, 23 % of `NEXT` and a fresh row.
+fn marks(table: &str) -> [usize; 3] {
+    ["84%", "23%", "fresh"].map(|word| table.matches(word).count())
+}
+
+/// The payload names no account, so a reading belongs to the login that was
+/// signed in when ae received it. An idle window of that login stays idle.
+#[test]
+fn switch_a_reading_of_the_old_login_never_counts_for_the_next_one() {
+    let rig = Rig::new("switch");
+    assert_eq!(marks(&under(&rig, NEXT, CACHED)), [0; 3], "setup: switch");
+    assert_eq!(marks(&under(&rig, OLD, CACHED)), [0, 0, 2], "setup: login");
+    rig.feed(None, &by("a", 100, &payload("84", "84")));
+    let path = rig.record(None);
+    let now = received(&path);
+    let record = std::fs::read_to_string(&path).expect("record");
+    assert!(!record.contains(OLD), "a raw account id: {record}");
+    assert_eq!(marks(&under(&rig, OLD, now)), [2, 0, 2], "setup: reading");
+    let next = under(&rig, NEXT, now);
+    assert_eq!(marks(&next), [0; 3], "{next}");
+    let login = next.lines().find(|line| line.contains("basep"));
+    assert!(login.is_some_and(|line| line.contains("unknown")), "{next}");
+    let bare = format!(r#"{{"oauthAccount":{{"accountUuid":"{NEXT}"}}}}"#);
+    std::fs::write(rig.0.join("home/.claude.json"), bare).expect("login file");
+    assert_eq!(marks(&rig.at(now)), [0; 3], "a login without a cache");
+    rig.feed(None, &by("a", 100, &payload("84", "84")));
+    assert_eq!(std::fs::read_to_string(&path).expect("record"), record);
+    assert_eq!(marks(&under(&rig, NEXT, now)), [0; 3], "an idle redraw");
+    rig.feed(None, &by("b", 0, &payload("23", "23")));
+    assert_eq!(marks(&under(&rig, NEXT, now))[0], 0, "a first redraw");
+    rig.feed(None, &by("b", 200, &payload("23", "23")));
+    assert_eq!(marks(&under(&rig, NEXT, now)), [0, 2, 2], "an answer");
+    assert_eq!(marks(&under(&rig, OLD, now))[1], 0, "back on the old login");
+}
+
+/// A login keeps its own reading, and an answer counts beside another login's cache.
+#[test]
+fn switch_a_login_keeps_its_reading_and_an_answer_counts_beside_the_old_cache() {
+    let rig = Rig::new("own");
+    under(&rig, OLD, CACHED);
+    rig.feed(None, &by("a", 100, &payload("84", "84")));
+    let now = received(&rig.record(None));
+    assert_eq!(marks(&under(&rig, OLD, now)), [2, 0, 2], "live");
+    under(&rig, NEXT, now);
+    assert_eq!(marks(&under(&rig, OLD, now)), [2, 0, 2], "away and back");
+    under(&rig, NEXT, now);
+    rig.feed(None, &by("a", 200, &payload("23", "23")));
+    assert_eq!(marks(&under(&rig, NEXT, now)), [0, 2, 2], "an answer");
+}
