@@ -423,8 +423,8 @@ impl StandIn {
         });
         let (listener, port) = bound.unwrap_or_else(|why| panic!("SETUP: a loopback port: {why}"));
         let shared = Arc::new(Shared::default());
-        let served = Arc::clone(&shared);
-        let server = std::thread::spawn(move || serve(&listener, &served));
+        let thread_state = Arc::clone(&shared);
+        let server = std::thread::spawn(move || serve(&listener, &thread_state));
         Self {
             port,
             shared,
