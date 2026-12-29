@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use super::cli::{OwnedScratch, ae, bounded};
 use super::parity::{Invocation, capture::ExitOutcome, capture::raw};
-use super::phase2::run_tmux;
+use super::phase2::{capture_tmux, run_tmux};
 use super::support::{SETUP_WAIT, WITNESS_WAIT, evidence, first_pane, observe};
 #[path = "lifecycle_compactrun_fresh_spec.rs"]
 mod compactrun_fresh_spec;
@@ -324,21 +324,40 @@ impl Rig {
         })
     }
 
-    /// Wait until an end has published the archive and removed the live state
-    /// and the tmux session.
+    /// What a complete end still lacks: the archive published, the live state
+    /// and the tmux session gone.
+    #[track_caller]
+    fn end_gap(&self) -> Option<String> {
+        let (archive, state) = (exists(&self.archive()), exists(&self.dir));
+        let live = self.still_listed();
+        (!archive || state || live)
+            .then(|| format!("archive {archive}, live state {state}, tmux session {live}"))
+    }
+
+    /// Wait until an end is complete.
     #[track_caller]
     fn ended(&self) {
-        evidence("the completed end", || {
-            let (archive, state) = (exists(&self.archive()), exists(&self.dir));
-            let live = self.session_is_live();
-            if archive && !state && !live {
-                Ok(())
+        evidence("the completed end", || self.end_gap().map_or(Ok(()), Err));
+    }
+
+    /// Whether tmux still lists the session, by a read that answered. A failed
+    /// read proves nothing, unless it says that there is no server.
+    #[track_caller]
+    fn still_listed(&self) -> bool {
+        let mut args = ae::tmux::server_args(&ae::inventory::ServerId::Selected(
+            ae::meta::Selector::Socket(self.sock.clone()),
+        ));
+        args.extend(["list-sessions", "-F", "#{session_name}"].map(str::to_owned));
+        evidence("an answer about the tmux sessions", || {
+            let read = capture_tmux(&args, &self.home);
+            if read.succeeded {
+                Ok(read.stdout.lines().any(|line| line == self.name))
+            } else if read.stderr.starts_with("no server running on ") {
+                Ok(false)
             } else {
-                Err(format!(
-                    "archive {archive}, live state {state}, tmux session {live}"
-                ))
+                Err(read.stderr)
             }
-        });
+        })
     }
 
     fn session_is_live(&self) -> bool {
@@ -1574,14 +1593,15 @@ fn a_no_tty_stop_inside_prompts_the_attached_client_then_runs_the_continuation()
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
     assert!(out.is_empty(), "the prompt is on the tmux client: {out}");
     assert!(err.is_empty(), "{err}");
-    // The supervisor tells the client last, and a message leaves the screen.
+    // The client is told last, so by now all of it has to be done: no wait.
     let screen = rig.shown(&controller_pane, &format!("Stopped {}", rig.name));
-    let events = rig.journal_with("stop-result");
+    let events = rig.journal();
     assert!(
-        !rig.session_is_live(),
+        !rig.still_listed(),
         "the confirmed continuation stopped it; screen: {screen:?}; events: {events}"
     );
     assert!(events.contains("\"action\":\"stop-request\""), "{events}");
+    assert!(events.contains("\"action\":\"stop-result\""), "{events}");
     assert!(!events.contains("\"action\":\"chat\""), "{events}");
 }
 
@@ -1621,7 +1641,7 @@ fn a_stop_handoff_is_silent_then_its_supervisor_records_the_result() {
     assert!(err.is_empty(), "{err}");
 
     let events = rig.journal_with("stop-result");
-    assert!(!rig.session_is_live(), "the tmux session is gone");
+    assert!(!rig.still_listed(), "the tmux session is gone");
     assert!(events.contains("\"action\":\"stop-request\""), "{events}");
 }
 
@@ -1671,12 +1691,12 @@ fn a_no_tty_end_inside_prompts_the_attached_client_then_archives() {
     assert!(out.is_empty(), "the prompt is on the tmux client: {out}");
     assert!(err.is_empty(), "{err}");
 
-    // The supervisor tells the client last, and a message leaves the screen.
+    // The client is told last, so by now all of it has to be done: no wait.
     rig.shown(
         &controller_pane,
         &format!("Ended {} — archived {UUID}", rig.name),
     );
-    rig.ended();
+    assert_eq!(rig.end_gap(), None, "the client was told of a complete end");
     let events = std::fs::read_to_string(rig.archive().join("events.jsonl"))
         .expect("the archived request event");
     assert!(events.contains("\"action\":\"end-request\""), "{events}");
@@ -4029,14 +4049,19 @@ fn a_confirmed_refusal_reaches_the_clicker_without_the_targets_metadata() {
         // The refusal reaches the human who asked, and no other client: the
         // server's log names the client of every message.
         rig.shown(&format!("v{tag}"), "Not stopped");
-        let log = rig.tmux(&["show-messages"]).1;
+        let log = observe(
+            |args| rig.tmux(args),
+            &["show-messages"],
+            Instant::now() + WITNESS_WAIT,
+            |log| log.contains(" message: Not stopped"),
+        );
         let clicker = format!(" {} message: ", client.0);
         let told: Vec<&str> = log
             .lines()
             .filter(|line| line.contains(" message: Not stopped"))
             .collect();
         assert!(
-            !told.is_empty() && told.iter().all(|line| line.contains(&clicker)),
+            told.iter().all(|line| line.contains(&clicker)),
             "{tag}: another client was told about someone else's answer: {told:?}"
         );
         let other = rig.tmux(&["capture-pane", "-p", "-t", &bystander]).1;

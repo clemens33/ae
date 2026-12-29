@@ -520,14 +520,23 @@ fn handoff(rig: &Rig) {
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
 }
 
+/// `text` as an extended regular expression that matches only itself.
+fn literal(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if r"\.[()*+?{^$|".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Whether the supervisor of `rig`'s End runs. Its plan names the archive,
 /// which no other rig has.
 fn supervised(rig: &Rig) -> bool {
-    let plan = format!(
-        "_end --supervise {} .*{}",
-        rig.name,
-        rig.archive().display()
-    );
+    let archive = literal(&rig.archive().display().to_string());
+    let plan = format!("_end --supervise {} .*{archive}", rig.name);
     let (out, err) = (rig.home.join("pgrep.out"), rig.home.join("pgrep.err"));
     let search = Invocation::new("pgrep").arg("-f").arg(plan);
     let status = raw::run(&search, &rig.home, &out, &err).expect("pgrep runs");

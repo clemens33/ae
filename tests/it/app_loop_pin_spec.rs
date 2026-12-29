@@ -20,6 +20,9 @@ const WAIT: Duration = Duration::from_secs(15);
 /// For a repaint while the loader is parked. The held gate proves that no
 /// answer caused it, so no test judges this time.
 const FRAME: Duration = crate::support::WITNESS_WAIT;
+/// How long one repaint may take to arrive whole in a capture. An app that goes
+/// on painting never settles, so this time IS judged.
+const SETTLE: Duration = Duration::from_secs(3);
 const HOME_UUID: &str = "0199c0de-cccc-4890-abcd-ef0123456789";
 /// Longer than the few seconds a refused paste is named for.
 const HINT_OVER: Duration = Duration::from_secs(6);
@@ -351,10 +354,18 @@ fn an_idle_app_paints_no_frame_until_something_changes() {
     };
     rig.keys(&pane, ",");
     rig.wait(&pane, FRAME, "the settings overlay paints", settings);
-    // The repaint reached the capture; wait until it has all arrived.
-    let until = Instant::now() + FRAME;
+    // The `cat` behind the capture may start late. From its first bytes on, the
+    // repaint has to arrive whole and no other may follow it.
+    crate::support::evidence("a repaint in the capture", || {
+        if size() == 0 {
+            Err("it is empty".to_owned())
+        } else {
+            Ok(())
+        }
+    });
+    let until = Instant::now() + SETTLE;
     let mut seen = 0;
-    while size() == 0 || size() != seen {
+    while size() != seen {
         seen = size();
         assert!(Instant::now() < until, "the capture never settled");
         std::thread::sleep(Duration::from_millis(300));

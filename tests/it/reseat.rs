@@ -1311,11 +1311,18 @@ fn runparsed_lifecycle_lock_is_free_while_the_successor_waits_for_its_composer()
         );
         Err("reseat runs and holds it".to_owned())
     });
-    // The wait records its own end, so without that row it still went on when
-    // the lock came free.
+    // A wait that ends undelivered keeps the text in a file, then writes a row.
+    // Without both it still went on when the lock came free. The row this move
+    // wrote before its start proves that the journal takes rows and reads.
     let journal = rig.events();
     assert!(
-        !journal.contains("launch-delivery-failed")
+        journal.contains("\"action\":\"seat-launch\""),
+        "the move's own row: {journal:?}"
+    );
+    let kept = rig.dir.join("undelivered.launch-spawned.0.txt");
+    assert!(
+        kept.try_exists().is_ok_and(|there| !there)
+            && !journal.contains("launch-delivery-failed")
             && child.try_wait().is_ok_and(|status| status.is_none()),
         "the lock must be free DURING the wait: {journal}"
     );
