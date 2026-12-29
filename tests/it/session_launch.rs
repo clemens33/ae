@@ -7848,9 +7848,21 @@ fn a_stopped_rename_takes_a_saved_old_name_only_when_it_moves() {
         assert_eq!(rig.dir("svnew").read_link().ok(), Some(rig.dir("svlive")));
     };
     refused("already exists");
+    let busy = |pending: bool, text: &str| {
+        let _held = ae::store::lock(&rig.dir(".lifecycle.svlive.lock"), Duration::ZERO)
+            .expect("the fixture holds the owner");
+        let said = public(&rig, &["rename", "svold", "svnew"]);
+        assert!(said.0 == Some(1) && said.2.contains(text), "{said:?}");
+        assert!(said.2.contains("svlive"), "the busy owner: {said:?}");
+        assert_eq!(rig.dir(".rename.svold.svnew.intent").exists(), pending);
+        assert_eq!(rig.dir("svnew").read_link().ok(), Some(rig.dir("svlive")));
+    };
+    busy(false, "Nothing was renamed.");
     kill_at_boundary(&rig, "svold", "svnew", "after-intent");
     assert_eq!(rig.dir("svnew").read_link().ok(), Some(rig.dir("svlive")));
     refused("appeared mid-transaction");
+    kill_at_boundary(&rig, "svold", "svnew", "after-work-move");
+    busy(true, "ae rename svold svnew");
     retry_rename(&rig, "svold", "svnew");
     assert_eq!(rig.meta("svnew"), source.replace("svold", "svnew"));
     assert_eq!(rig.meta("svlive"), owner, "the owner is untouched");
