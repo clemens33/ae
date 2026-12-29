@@ -1505,10 +1505,15 @@ print "  ⏵⏵ bypass permissions on\r\n";"#,
         "the meta-only id must not enter Claude's context: {argv}"
     );
 
-    // The colon makes `=name` a pane target: tmux finds no pane without it.
+    // The lead's own pane: a session target names the active one, the chat.
+    let lead = rig
+        .panes(session)
+        .into_iter()
+        .find(|(_, slot, _)| slot == "main")
+        .map_or_else(|| panic!("a stamped main pane"), |(pane, _, _)| pane);
     observe(
         |args| rig.tmux(args),
-        &["capture-pane", "-p", "-t", &format!("={session}:")],
+        &["capture-pane", "-p", "-t", &lead],
         Instant::now() + WITNESS_WAIT,
         |frame| frame.contains("🧠 Opus 5 (xhigh)"),
     );
