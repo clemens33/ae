@@ -9,13 +9,15 @@
 //! * D2. A checkpoint request and a quota advisory stay owed while the refusals are retryable, with at
 //!   most one try for each cycle. They end when they land, when the window has reset, or when the seat
 //!   is gone. The journal gets a row for the first refusal and one for the end. The other refusals
-//!   write none (D7). A reading that is only old is no end, whatever its age (D8).
+//!   write none (D7). A reading that is only old is no end, whatever its age (D8). A repeated try does
+//!   not wait for a free box, because the watchdog is one thread and other seats need it.
 //! * D3. A brief that ae gave up is told to its spawner once, and the notice is retried until it lands.
 //!   An append to the journal that failed is made up for. The event that `spawn` promises comes.
 //! * D4. The notice about a dead worker follows the same rule. An uncertain try is not repeated, and
-//!   `ae brief` calls it uncertain.
+//!   `ae brief` calls it uncertain. A try that found no pane is a refusal and not uncertain.
 //! * D5. `ae rename` restarts a chat or app window only when its composer is empty. Else the window runs
-//!   on, and the rename says which window still shows the old name and how it is refreshed.
+//!   on, and the rename says which window still shows the old name and how it is refreshed. The window
+//!   finds the session by its id, so the owner can still send the line.
 //! * D6. An alert "unreachable" that a refusal before the paste caused ends when the seat was idle with
 //!   an empty box for two cycles in a row. After an unconfirmed paste only a delivery that lands ends it.
 //! * The watchdog cycle carries the retries. No notice goes to the phone, except D1 without a mate.
@@ -704,6 +706,36 @@ mod dead {
         world.got(LEAD, DEAD, 1);
     }
 
+    /// The pane of the spawner carries no name for some cycles, so ae finds nobody to tell. Nothing was
+    /// pasted, and ae knows it.
+    ///
+    /// RED on the base: it takes that try for an uncertain one, and the spawner never hears of it.
+    ///
+    /// Kills: a debt that ends with a try that reached no pane, and a journal that grows with each such
+    /// try.
+    #[test]
+    fn a_spawner_that_ae_does_not_find_for_a_while_is_told_later() {
+        let world = World::new("owed-dead-lost");
+        world.was_spawned_by(COLEAD, now() - 600);
+        let mut watch = Watch::start(&world, "owed-dead-lost-a");
+        let spawner = world.pane(COLEAD);
+        let name = ["set-option", "-p", "-u", "-t", spawner, "@ae_agent"];
+        world.rig.tmux(&name);
+        world.rig.tmux(&["kill-pane", "-t", &world.kid]);
+        watch.cycles(2);
+        let before = world.events().len();
+        watch.cycles(4);
+        world.got(COLEAD, DEAD, 0);
+        let (rows, journal) = (world.events().len(), world.journal());
+        assert_eq!(rows, before, "no row for a repeated try: {journal}");
+        let name = ["set-option", "-p", "-t", spawner, "@ae_agent", COLEAD];
+        world.rig.tmux(&name);
+        watch.cycles(3);
+        world.got(COLEAD, DEAD, 1);
+        watch.cycles(3);
+        world.got(COLEAD, DEAD, 1);
+    }
+
     /// Guard. The base starts over when it sees the seat live again.
     ///
     /// Kills: a debt that outlives its reason.
@@ -945,7 +977,9 @@ mod quota {
             let calls = calls.collect::<Vec<_>>().join("|");
             let script = format!(
                 "#!/bin/sh\ndir=\"$(dirname \"$0\")\"\ncall=\"${{_AE_EVENT_ACTION:-none}} $1\"\n\
-                 echo \"$call\" >> \"$dir/tries\"\n[ -f \"$dir/busy\" ] || exit 0\n\
+                 echo \"$call\" >> \"$dir/tries\"\n\
+                 echo \"$call ${{AE_SEND_DEFER_SEC-unset}}\" >> \"$dir/waits\"\n\
+                 [ -f \"$dir/busy\" ] || exit 0\n\
                  case \"$call\" in\n{calls}) {answer} ;;\nesac\n"
             );
             fs::write(&send, script).expect("SETUP: the script");
@@ -960,6 +994,17 @@ mod quota {
             let tries = fs::read_to_string(self.rig.dir(SESSION).join("tries")).unwrap_or_default();
             let call = format!("{action} {LEAD}");
             tries.lines().filter(|row| *row == call).count()
+        }
+
+        /// How many seconds each try to send `action` to the lead could wait for a free box.
+        fn waits(&self, action: &str) -> Vec<String> {
+            let waits = fs::read_to_string(self.rig.dir(SESSION).join("waits")).unwrap_or_default();
+            let call = format!("{action} {LEAD} ");
+            waits
+                .lines()
+                .filter_map(|row| row.strip_prefix(call.as_str()))
+                .map(str::to_owned)
+                .collect()
         }
 
         /// The box of the lead is free, so the script takes each message.
@@ -1076,6 +1121,29 @@ mod quota {
             watch.cycles(4);
             let landed = world.tries(action);
             assert_eq!(landed, tries + 1, "{action}: one try lands, no more");
+        }
+    }
+
+    /// RED on the base: after two refusals there is no try any more, and each try may wait.
+    ///
+    /// Kills: a repeated try that waits for the box. In a real session that is up to 30 seconds for each
+    /// owed message, and no other seat is watched in that time.
+    #[test]
+    fn a_repeated_try_does_not_wait_for_a_free_box() {
+        for action in BOTH {
+            let world = World::new(&format!("waits-{action}"));
+            world.runs_on_an_account(LEAD);
+            world.scripts_send(&[action], REFUSES);
+            let (at, reset) = (now() - 300, now() + 7_200);
+            world.reads(70, at, reset);
+            let mut watch = Watch::start(&world, action);
+            world.reads(85, at + 60, reset);
+            watch.cycles(6);
+            let waits = world.waits(action);
+            let journal = world.journal();
+            assert!(waits.len() > 2, "{action}: {waits:?}\n{journal}");
+            let is_zero = |wait: &String| wait == "0";
+            assert!(waits[1..].iter().all(is_zero), "{action}: {waits:?}");
         }
     }
 
@@ -1392,6 +1460,8 @@ mod rename {
     use super::*;
 
     const RENAMED: &str = "haven";
+    /// The app says why the owner cannot write now.
+    const HELD: &str = "not writing:";
 
     impl World {
         /// The owner opens the window of the session, which `kind` makes a `chat` or an `app`. Returns
@@ -1432,6 +1502,57 @@ mod rename {
         fn process(&self, pane: &str) -> String {
             let ask = ["display-message", "-p", "-t", pane, "#{pane_pid}"];
             self.rig.tmux(&ask).trim().to_owned()
+        }
+
+        /// The owner types `text` into `pane`.
+        fn enters(&self, pane: &str, text: &str) {
+            self.rig.tmux(&["send-keys", "-t", pane, "-l", text]);
+        }
+
+        /// The owner presses `key` in `pane`.
+        fn presses(&self, pane: &str, key: &str) {
+            self.rig.tmux(&["send-keys", "-t", pane, key]);
+        }
+
+        /// `pane` comes to a screen that `met` accepts.
+        #[track_caller]
+        fn shows(&self, pane: &str, what: &str, met: impl Fn(&str) -> bool) {
+            let deadline = Instant::now() + CEILING;
+            loop {
+                let screen = self.screen(pane);
+                if met(&screen) {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "{what}: {screen}");
+                std::thread::sleep(POLL);
+            }
+        }
+
+        /// The owner starts to write in the app. If a read of the app met a rename halfway, it may hold
+        /// the first try, so the owner tries again.
+        #[track_caller]
+        fn writes_in_the_app(&self, pane: &str) {
+            let deadline = Instant::now() + CEILING;
+            loop {
+                self.enters(pane, "i");
+                self.shows(pane, "the app answers", |screen| {
+                    writing(screen) || screen.contains(HELD)
+                });
+                let screen = self.screen(pane);
+                if writing(&screen) {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "the app takes text: {screen}");
+                self.presses(pane, "Escape");
+                self.shows(pane, "the app browses", |screen| !screen.contains(HELD));
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+
+        /// The lead has read a message with `line`.
+        fn is_read(&self, line: &str) -> bool {
+            let read = self.rig.received(A, LEAD);
+            read.iter().any(|text| text.contains(line))
         }
 
         /// `ae rename`. Returns all that it says.
@@ -1489,6 +1610,86 @@ mod rename {
             let is_way = |word: &&str| ways.iter().any(|way| word.starts_with(way));
             assert!(words.iter().any(is_way), "how it is refreshed: {said}");
         }
+    }
+
+    /// The owner has a line in the app that is not sent yet. In the first round the owner has left the
+    /// write mode with Esc, and the app keeps such a line.
+    ///
+    /// RED on the base: it restarts the app, and the line is gone.
+    ///
+    /// Kills: an app that drops the line because the old name is gone, one that shows the line and never
+    /// takes text or an Enter for it again, and a line that comes twice.
+    #[test]
+    fn a_line_in_a_kept_app_is_sent_under_the_new_name() {
+        for browses in [true, false] {
+            let world = World::new(&format!("rename-app-{browses}"));
+            let pane = world.opens_a_window("app");
+            world.writes_in_the_app(&pane);
+            world.enters(&pane, DRAFT);
+            world.shows(&pane, "SETUP: the draft is in the app", |screen| {
+                screen.contains(DRAFT)
+            });
+            if browses {
+                world.presses(&pane, "Escape");
+                world.shows(&pane, "SETUP: the app keeps the draft", |screen| {
+                    screen.contains("Enter writes") && screen.contains(DRAFT)
+                });
+            }
+            let process = world.process(&pane);
+            let said = world.renames();
+            assert_eq!(world.process(&pane), process, "the app runs on: {said}");
+
+            world.shows(&pane, "the app reads the new name", |screen| {
+                screen.contains(RENAMED)
+            });
+            let screen = world.screen(&pane);
+            assert!(screen.contains(DRAFT), "the draft is gone: {screen}");
+            if !writing(&screen) {
+                world.writes_in_the_app(&pane);
+            }
+            let more = " and the rest";
+            world.enters(&pane, more);
+            let whole = format!("{DRAFT}{more}");
+            world.shows(&pane, "the owner goes on with the draft", |screen| {
+                screen.contains(&whole)
+            });
+            world.presses(&pane, "Enter");
+            world.shows(&pane, "the lead reads the line", |_| world.is_read(&whole));
+            world.got(LEAD, DRAFT, 1);
+        }
+    }
+
+    /// The owner has a line in the chat that is not sent yet, and presses Enter after the rename. The chat
+    /// may refuse that until its next pass, and then the line stays in the box.
+    ///
+    /// RED on the base: it restarts the chat, and the line is gone.
+    ///
+    /// Kills: a kept chat that refuses each Enter because it still asks for the old name, or because it
+    /// locks itself out of the folder that moved, and a line that comes twice.
+    #[test]
+    fn a_line_in_a_kept_chat_is_sent_under_the_new_name() {
+        let world = World::new("rename-chat-sends");
+        let pane = world.opens_a_window("chat");
+        world.enters(&pane, DRAFT);
+        let is_in_the_box = |screen: &str| {
+            let last = screen.lines().rfind(|row| !row.trim().is_empty());
+            last.is_some_and(|row| row.contains(DRAFT))
+        };
+        world.shows(&pane, "SETUP: the draft is in the chat", is_in_the_box);
+        let process = world.process(&pane);
+        let said = world.renames();
+        assert_eq!(world.process(&pane), process, "the chat runs on: {said}");
+
+        let deadline = Instant::now() + CEILING;
+        while !world.is_read(DRAFT) {
+            let screen = world.screen(&pane);
+            assert!(Instant::now() < deadline, "the lead reads it: {screen}");
+            if is_in_the_box(&screen) {
+                world.presses(&pane, "Enter");
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        world.got(LEAD, DRAFT, 1);
     }
 
     /// Nobody typed in the window.
