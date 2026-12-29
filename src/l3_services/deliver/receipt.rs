@@ -614,8 +614,15 @@ mod tests {
             assert_eq!(of(turn, "main", "", false), None, "no composer model");
             assert_eq!(of(turn, "", "", true), None, "no seat");
         }
-        for shape in [Shape::Interrupt, Shape::Launch] {
-            assert_eq!(of((shape, "send"), "main", "", true), None, "{shape:?}");
+        // Other turns of ae's own shape are no context turn of the watchdog.
+        for turn in [
+            (Shape::Interrupt, "send"),
+            (Shape::Launch, "send"),
+            (Shape::Context, "send"),
+            (Shape::Context, "session-notice"),
+            (Shape::Context, "effort-notice"),
+        ] {
+            assert_eq!(of(turn, "main", "", true), None, "{turn:?}");
         }
     }
 
