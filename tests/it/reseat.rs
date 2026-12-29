@@ -2548,3 +2548,88 @@ fn a_shell_without_either_stamp_and_a_fully_stamped_caller_can_both_move_a_seat(
         assert!(rig.tool_pid(&pane, "opencode").is_some());
     }
 }
+
+/// Frozen acceptance: `ae reseat` of the dead `w1` (grok) to `fake-opencode`, and `race` runs once
+/// at the first git question of the move's seat pack, before its publication. Returns the meta
+/// right after the race, copied only if no launch attempt was stamped yet, and the move's result.
+fn raced_reseat(tag: &str, race: &str) -> (Rig, String, (Option<i32>, String, String)) {
+    let rig = Rig::new(tag);
+    let pane = rig.seat("spawned.0", "w1", "grok");
+    rig.kill_tools(&pane);
+    let (bin, witness) = (rig.scratch.join("race-bin"), rig.scratch.join("raced"));
+    std::fs::create_dir(&bin).unwrap_or_else(|why| panic!("git shim directory: {why}"));
+    let shim = bin.join("git");
+    let body = format!(
+        r#"#!/bin/sh
+PATH=${{PATH#*:}}
+ae='{}' at='@{}' dir='{}' seen='{}'
+if mkdir "$seen" 2>/dev/null; then
+    {{ {race}; }} >"$seen/log" 2>&1 && [ ! -e "$dir/{}" ] && cp "$dir/meta" "$seen/meta"
+fi
+exec git "$@"
+"#,
+        env!("CARGO_BIN_EXE_ae"),
+        rig.session,
+        rig.dir.display(),
+        witness.display(),
+        ae::store::LAUNCH_ATTEMPT
+    );
+    std::fs::write(&shim, body).unwrap_or_else(|why| panic!("git shim: {why}"));
+    std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .unwrap_or_else(|why| panic!("executable git shim: {why}"));
+    crate::warm::script(&shim);
+    let path = format!("{}:{}", bin.display(), super::cli::shadowed_path());
+    let result = frozen_reseat_with(&rig, path.as_ref(), &["--using", "fake-opencode"]);
+    // Said from the record read under the move's own lock, so the race came after that read.
+    let locked = "note: 'w1' records grok and 'fake-opencode' runs opencode:";
+    assert!(result.2.contains(locked), "{result:?}");
+    let read = |name: &str| std::fs::read_to_string(witness.join(name)).unwrap_or_default();
+    let (after, log) = (read("meta"), read("log"));
+    assert!(!after.is_empty(), "race: {log}: {result:?}");
+    (rig, after, result)
+}
+
+fn a_taken_slot_is_refused(tag: &str, tool: &str) {
+    let race = format!(
+        r#""$ae" "$at" retire w1 && "$ae" _roster "$dir" add-seat heir --using fake-{tool} --binary {tool}"#
+    );
+    let (rig, heir, (code, out, err)) = raced_reseat(tag, &race);
+    assert!(heir.contains("seat.spawned.0=heir\n"), "{heir}");
+    let said = format!("out={out} err={err}");
+    let never = |claim: &str| assert!(!said.contains(claim), "{claim}: {said}");
+    never("records profile 'fake-opencode'");
+    never("still records profile 'fake-grok'");
+    never("relaunch w1");
+    assert_eq!(code, Some(1), "{said}");
+    let told = |line: &str| {
+        line.starts_with("Error: ") && (line.contains("'w1'") || line.contains("spawned.0"))
+    };
+    assert!(err.lines().any(told), "no refusal names it: {said}");
+    assert_eq!(rig.meta(), heir, "the heir's record: {said}");
+    assert!(!rig.dir.join(ae::store::LAUNCH_ATTEMPT).exists(), "{said}");
+    assert_eq!(rig.launched().matches("cwd=").count(), 1, "{said}");
+}
+
+#[test]
+fn a_move_whose_slot_another_seat_took_on_the_same_tool_claims_and_starts_nothing() {
+    a_taken_slot_is_refused("takensame", "opencode");
+}
+
+#[test]
+fn a_move_whose_slot_another_seat_took_on_another_tool_claims_and_starts_nothing() {
+    a_taken_slot_is_refused("takenother", "codex");
+}
+
+#[test]
+fn a_move_still_lands_when_another_seat_joins_in_the_same_window() {
+    let race = r#""$ae" _roster "$dir" add-seat helper --using fake-grok --binary grok"#;
+    let (rig, joined, (code, out, err)) = raced_reseat("joined", race);
+    assert!(joined.contains("seat.spawned.1=helper\n"), "{joined}");
+    assert_eq!(code, Some(0), "out={out} err={err}");
+    assert_eq!(rig.meta_row("seat.spawned.0"), "w1");
+    assert_eq!(rig.meta_row("profile.spawned.0"), "fake-opencode");
+    assert_eq!(rig.meta_row("seat.spawned.1"), "helper");
+    let attempt = rig.dir.join(ae::store::LAUNCH_ATTEMPT);
+    assert!(attempt.exists(), "a landed move stamps its launch");
+    launch_receipt(&rig, 2);
+}
