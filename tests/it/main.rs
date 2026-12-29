@@ -143,6 +143,7 @@ mod fleet_read_spec;
 mod fleet_run_spec;
 mod fleetstore_fifo_spec;
 mod floor;
+mod freebox_spec;
 mod freeteam_spec;
 mod gate;
 mod gateread_spec;

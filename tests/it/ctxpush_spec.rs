@@ -39,7 +39,7 @@ fn read(path: &Path) -> String {
     fs::read_to_string(path).expect("read private fixture evidence")
 }
 
-fn command(rig: &Rig, argv: &[&str]) -> String {
+pub(super) fn command(rig: &Rig, argv: &[&str]) -> String {
     let output = ae()
         .args(argv)
         .env("HOME", &rig.root)
@@ -56,7 +56,7 @@ fn command(rig: &Rig, argv: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("fixture output is UTF-8")
 }
 
-fn render(rig: &Rig, slot: &str, overlay: &Path) -> String {
+pub(super) fn render(rig: &Rig, slot: &str, overlay: &Path) -> String {
     let work_dir = rig.root.canonicalize().expect("fixture work directory");
     command(
         rig,
@@ -74,7 +74,7 @@ fn render(rig: &Rig, slot: &str, overlay: &Path) -> String {
     )
 }
 
-fn write_prompt(overlay: &Path, prompt: &str) {
+pub(super) fn write_prompt(overlay: &Path, prompt: &str) {
     fs::write(overlay, format!("[prompt]\ninstructions = \"{prompt}\"\n"))
         .expect("publish a new private workspace prompt");
 }
@@ -84,7 +84,7 @@ fn recorded(rig: &Rig, slot: &str, launch: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn seed_start(rig: &Rig, slot: &str, launch: &str, document: &str) -> String {
+pub(super) fn seed_start(rig: &Rig, slot: &str, launch: &str, document: &str) -> String {
     let hash = ae::install::sha256_hex(document.as_bytes());
     let meta = rig.tool.dir.join("meta");
     fs::write(
@@ -95,7 +95,7 @@ fn seed_start(rig: &Rig, slot: &str, launch: &str, document: &str) -> String {
     hash
 }
 
-fn lead_config(rig: &Rig) -> PathBuf {
+pub(super) fn lead_config(rig: &Rig) -> PathBuf {
     let global = rig.root.join("config");
     let overlay = rig.root.join("project.config");
     fs::write(

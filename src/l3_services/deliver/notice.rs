@@ -411,12 +411,13 @@ mod tests {
             Path::new("/m/sessions/orchestrator"),
         )
         .expect("a pointer at a real launch id's length");
-        assert_eq!(
-            notice,
-            format!(
-                "⟦ae:msg from watchdog⟧[-] LONG BODY 12000 B in your session dir: messages/{name} — CHARTER UPDATE (ae {}): read it fully; it replaces your instructions ⟧-⟧",
-                crate::shape::VERSION
-            )
+        let words = format!(
+            "⟦ae:msg from watchdog⟧[-] LONG BODY 12000 B in your session dir: messages/{name} — CHARTER UPDATE (ae {}): read it",
+            crate::shape::VERSION
+        );
+        assert!(
+            notice.starts_with(&words) && notice.ends_with("⟧-⟧"),
+            "{notice}"
         );
         assert!(notice.len() <= NOTICE_CAP, "{}", notice.len());
         assert!(head_is_wellformed(&head_of(&notice)), "{notice}");
@@ -463,15 +464,43 @@ mod tests {
             Path::new("/m/sessions/orchestrator"),
         )
         .expect("a pointer at a real launch id's length");
-        assert_eq!(
-            notice,
-            format!(
-                "⟦ae:msg from watchdog⟧[-] LONG BODY 12000 B in your session dir: messages/{name} — RULES UPDATE (ae {}): read it fully; it replaces your OWNER STANDING RULES ⟧-⟧",
-                crate::shape::VERSION
-            )
+        let words = format!(
+            "⟦ae:msg from watchdog⟧[-] LONG BODY 12000 B in your session dir: messages/{name} — RULES UPDATE (ae {}): read it",
+            crate::shape::VERSION
+        );
+        assert!(
+            notice.starts_with(&words) && notice.ends_with("⟧-⟧"),
+            "{notice}"
         );
         assert!(notice.len() <= NOTICE_CAP, "{}", notice.len());
         assert!(head_is_wellformed(&head_of(&notice)), "{notice}");
+    }
+
+    #[test]
+    fn a_context_turn_is_a_pointer_at_every_size_and_a_short_send_is_not() {
+        // A tool folds a text of a few rows into a chip, which `resubmit`
+        // cannot prove. A pointer of one line stands in the box as it is.
+        let mode = |action: &str| {
+            prepare(
+                InputModel::BorderDelimited,
+                action,
+                "",
+                "watchdog",
+                "s",
+                "s",
+                &body("msg-x.update.abc.txt"),
+                400,
+                Path::new("/m/sessions/s"),
+            )
+        };
+        for action in [
+            crate::watchdog::CHARTER_UPDATE_ACTION,
+            crate::watchdog::INSTRUCTIONS_UPDATE_ACTION,
+            crate::watchdog::RULES_UPDATE_ACTION,
+        ] {
+            assert!(matches!(mode(action), Ok(Mode::Notice(_))), "{action}");
+        }
+        assert_eq!(mode("send"), Ok(Mode::Direct));
     }
 
     #[test]

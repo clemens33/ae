@@ -1,0 +1,103 @@
+# The input box of Claude Code 2.1.358 after a paste without Enter, recorded on 29 December 2026.
+# "@ <columns>x<rows> <rows the box hides>", then the pasted text, then the rows as they stand in the box.
+@ 39x23 0
+⟦ae:msg from watchdog⟧[-] LONG BODY 25807 B in your session dir: messages/context-1798475559.instructions-update.2ab5d8.txt — INSTRUCTIONS UPDATE (ae 2026.12.139): read it ⟧-⟧
+| ⟦ae:msg from watchdog⟧[-] LONG BODY
+| 25807 B in your session dir:
+| messages/context-1798475559.instruc
+| tions-update.2ab5d8.txt —
+| INSTRUCTIONS UPDATE (ae
+| 2026.12.139): read it ⟧-⟧
+@ 40x23 0
+⟦ae:msg from watchdog⟧[-] LONG BODY 25807 B in your session dir: messages/context-1798475559.instructions-update.2ab5d8.txt — INSTRUCTIONS UPDATE (ae 2026.12.139): read it ⟧-⟧
+| ⟦ae:msg from watchdog⟧[-] LONG BODY
+| 25807 B in your session dir:
+| messages/context-1798475559.instruct
+| ions-update.2ab5d8.txt —
+| INSTRUCTIONS UPDATE (ae
+| 2026.12.139): read it ⟧-⟧
+@ 39x23 0
+⟦ae:msg from watchdog⟧[-] LONG BODY 49548 B in your session dir: messages/charter-1798436250.charter-update.99f130.txt — CHARTER UPDATE (ae 2026.12.139): read it first ⟧-⟧
+| ⟦ae:msg from watchdog⟧[-] LONG BODY
+| 49548 B in your session dir:
+| messages/charter-1798436250.charter
+| -update.99f130.txt — CHARTER UPDATE
+| (ae 2026.12.139): read it first
+| ⟧-⟧
+@ 40x23 1
+⟦ae:msg from watchdog⟧[-] LONG BODY 25807 B in your session dir: messages/context-1798475559-91b177ee-77fc-4826-b0b8-9881e8ffcca2.instructions-update.2ab5d8.txt — INSTRUCTIONS UPDATE (ae 2026.12.139): read it ⟧-⟧
+| 25807 B in your session dir:
+| messages/context-1798475559-91b177ee
+| -77fc-4826-b0b8-9881e8ffcca2.instruc
+| tions-update.2ab5d8.txt —
+| INSTRUCTIONS UPDATE (ae
+| 2026.12.139): read it ⟧-⟧
+@ 80x23 0
+⟦ae:msg from watchdog⟧[-] LONG BODY 25807 B in your session dir: messages/context-1798475559.instructions-update.2ab5d8.txt — INSTRUCTIONS UPDATE (ae 2026.12.139): read it ⟧-⟧
+| ⟦ae:msg from watchdog⟧[-] LONG BODY 25807 B in your session dir:
+| messages/context-1798475559.instructions-update.2ab5d8.txt — INSTRUCTIONS
+| UPDATE (ae 2026.12.139): read it ⟧-⟧
+@ 44x23 1
+⟦ae:msg from watchdog⟧[-] LONG BODY 49548 B in your session dir: messages/charter-1798436250-91b177ee-77fc-4826-b0b8-9881e8ffcca2.charter-update.99f130.txt — CHARTER UPDATE (ae 2026.12.139): read it fully; it replaces your instructions ⟧-⟧
+| 49548 B in your session dir: messages/ch
+| arter-1798436250-91b177ee-77fc-4826-b0b8
+| -9881e8ffcca2.charter-update.99f130.txt
+| — CHARTER UPDATE (ae 2026.12.139): read
+| it fully; it replaces your instructions
+| ⟧-⟧
+@ 45x23 0
+⟦ae:msg from watchdog⟧[-] LONG BODY 49548 B in your session dir: messages/charter-1798436250-91b177ee-77fc-4826-b0b8-9881e8ffcca2.charter-update.99f130.txt — CHARTER UPDATE (ae 2026.12.139): read it fully; it replaces your instructions ⟧-⟧
+| ⟦ae:msg from watchdog⟧[-] LONG BODY 49548
+| B in your session dir: messages/charter-
+| 1798436250-91b177ee-77fc-4826-b0b8-9881e8
+| ffcca2.charter-update.99f130.txt —
+| CHARTER UPDATE (ae 2026.12.139): read it
+| fully; it replaces your instructions ⟧-⟧
+@ 48x23 1
+⟦ae:msg from watchdog⟧[-] LONG BODY 4074 B in your session dir: messages/rules-1798230820-91b177ee-77fc-4826-b0b8-9881e8ffcca2.rules-update.460ea8.txt — RULES UPDATE (ae 2026.12.139): read it fully; it replaces your OWNER STANDING RULES ⟧-⟧
+| in your session dir:
+| messages/rules-1798230820-91b177ee-77fc-4826
+| -b0b8-9881e8ffcca2.rules-update.460ea8.txt —
+| RULES UPDATE (ae 2026.12.139): read it
+| fully; it replaces your OWNER STANDING RULES
+| ⟧-⟧
+@ 49x23 0
+⟦ae:msg from watchdog⟧[-] LONG BODY 4074 B in your session dir: messages/rules-1798230820-91b177ee-77fc-4826-b0b8-9881e8ffcca2.rules-update.460ea8.txt — RULES UPDATE (ae 2026.12.139): read it fully; it replaces your OWNER STANDING RULES ⟧-⟧
+| ⟦ae:msg from watchdog⟧[-] LONG BODY 4074 B in
+| your session dir:
+| messages/rules-1798230820-91b177ee-77fc-4826-
+| b0b8-9881e8ffcca2.rules-update.460ea8.txt —
+| RULES UPDATE (ae 2026.12.139): read it fully;
+| it replaces your OWNER STANDING RULES ⟧-⟧
+@ 40x27 1
+⟦ae:msg from watchdog⟧[-] LONG BODY 25807 B in your session dir: messages/context-1798475559-91b177ee-77fc-4826-b0b8-9881e8ffcca2.instructions-update.2ab5d8.txt — INSTRUCTIONS UPDATE (ae 2026.12.139): read it fully; it replaces your session instructions ⟧-⟧
+| 25807 B in your session dir:
+| messages/context-1798475559-91b177ee
+| -77fc-4826-b0b8-9881e8ffcca2.instruc
+| tions-update.2ab5d8.txt —
+| INSTRUCTIONS UPDATE (ae
+| 2026.12.139): read it fully; it
+| replaces your session instructions
+| ⟧-⟧
+@ 40x28 0
+⟦ae:msg from watchdog⟧[-] LONG BODY 25807 B in your session dir: messages/context-1798475559-91b177ee-77fc-4826-b0b8-9881e8ffcca2.instructions-update.2ab5d8.txt — INSTRUCTIONS UPDATE (ae 2026.12.139): read it fully; it replaces your session instructions ⟧-⟧
+| ⟦ae:msg from watchdog⟧[-] LONG BODY
+| 25807 B in your session dir:
+| messages/context-1798475559-91b177ee
+| -77fc-4826-b0b8-9881e8ffcca2.instruc
+| tions-update.2ab5d8.txt —
+| INSTRUCTIONS UPDATE (ae
+| 2026.12.139): read it fully; it
+| replaces your session instructions
+| ⟧-⟧
+@ 80x17 1
+⟦ae:msg from watchdog⟧[-] LONG BODY 49548 B in your session dir: messages/charter-1798436250-91b177ee-77fc-4826-b0b8-9881e8ffcca2.charter-update.99f130.txt — CHARTER UPDATE (ae 2026.12.139): read it fully; it replaces your instructions ⟧-⟧
+| messages/charter-1798436250-91b177ee-77fc-4826-b0b8-9881e8ffcca2.charter-upd
+| ate.99f130.txt — CHARTER UPDATE (ae 2026.12.139): read it fully; it replaces
+| your instructions ⟧-⟧
+@ 80x18 0
+⟦ae:msg from watchdog⟧[-] LONG BODY 49548 B in your session dir: messages/charter-1798436250-91b177ee-77fc-4826-b0b8-9881e8ffcca2.charter-update.99f130.txt — CHARTER UPDATE (ae 2026.12.139): read it fully; it replaces your instructions ⟧-⟧
+| ⟦ae:msg from watchdog⟧[-] LONG BODY 49548 B in your session dir:
+| messages/charter-1798436250-91b177ee-77fc-4826-b0b8-9881e8ffcca2.charter-upd
+| ate.99f130.txt — CHARTER UPDATE (ae 2026.12.139): read it fully; it replaces
+| your instructions ⟧-⟧

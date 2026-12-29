@@ -573,13 +573,16 @@ mod tests {
     }
 
     #[test]
-    fn only_a_send_turn_into_a_modelled_seat_may_leave_a_receipt() {
+    fn only_a_send_or_a_context_turn_into_a_modelled_seat_may_leave_a_receipt() {
         use std::path::Path;
         use std::time::Duration;
 
         use crate::deliver::{Composed, Request, Shape};
         let server = crate::inventory::ServerId::Ambient;
-        let of = |shape: Shape, pane_slot: &str, target_session: &str, modelled: bool| {
+        let of = |(shape, action): (Shape, &str),
+                  pane_slot: &str,
+                  target_session: &str,
+                  modelled: bool| {
             let request = Request {
                 dir: Path::new("/s"),
                 server: &server,
@@ -588,7 +591,7 @@ mod tests {
                 target_session,
                 pane_slot,
                 own_session: "own",
-                action: "send",
+                action,
                 reference: "",
                 actor: "lead",
                 body: "words",
@@ -600,16 +603,19 @@ mod tests {
                 .map(|seat| (seat.slot.to_owned(), seat.session.to_owned()))
         };
         let seat = |session: &str| Some(("main".to_owned(), session.to_owned()));
-        assert_eq!(of(Shape::Send, "main", "", true), seat("own"));
-        assert_eq!(of(Shape::Send, "main", "other", true), seat("other"));
-        assert_eq!(
-            of(Shape::Send, "main", "", false),
-            None,
-            "no composer model"
-        );
-        assert_eq!(of(Shape::Send, "", "", true), None, "no seat");
-        for shape in [Shape::Interrupt, Shape::Launch, Shape::Context] {
-            assert_eq!(of(shape, "main", "", true), None, "{shape:?}");
+        for turn in [
+            (Shape::Send, "send"),
+            (Shape::Context, crate::watchdog::CHARTER_UPDATE_ACTION),
+            (Shape::Context, crate::watchdog::INSTRUCTIONS_UPDATE_ACTION),
+            (Shape::Context, crate::watchdog::RULES_UPDATE_ACTION),
+        ] {
+            assert_eq!(of(turn, "main", "", true), seat("own"), "{turn:?}");
+            assert_eq!(of(turn, "main", "other", true), seat("other"), "{turn:?}");
+            assert_eq!(of(turn, "main", "", false), None, "no composer model");
+            assert_eq!(of(turn, "", "", true), None, "no seat");
+        }
+        for shape in [Shape::Interrupt, Shape::Launch] {
+            assert_eq!(of((shape, "send"), "main", "", true), None, "{shape:?}");
         }
     }
 
