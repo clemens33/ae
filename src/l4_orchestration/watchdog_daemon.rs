@@ -3689,9 +3689,11 @@ impl Cycle<'_> {
                 release: &release,
                 held: dialogwatch::held_unknown(self_hold, seen.harness.human_draft),
             };
-            if complete && !settling {
+            if complete && !settling && !decayed {
                 let proof = (&prior_free[..], &mut carry.free_boxes);
-                self.check_free(&dialog_sight, launch, seen.is_dead, proof, err)?;
+                if self.check_free(&dialog_sight, launch, seen.is_dead, proof, err)? {
+                    booked.next.undelivered_streak = 0;
+                }
             }
             if complete && in_lead_pair(&slot, self.lead_pair) {
                 let recent =

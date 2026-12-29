@@ -210,7 +210,13 @@ ae end <name> --keep-history                      # archive the session
   - Login coverage includes the captured Codex and Agy method choosers and Grok's browser approval screen. Claude login past the theme picker and the legacy Gemini CLI adapter (superseded by agy) are unmeasured. A very small pane can also clip the dialog beyond ae's short history read.
   - Codex's Warnings panel keeps its `ABANDONED — … human-only prompt on the pane` diagnostic. If a capture fails, check the pane before re-sending.
 - **`ABANDONED — target stayed busy (codex service wait)`**. Codex closes its service-wait menu when the response is ready. A send waits up to the delivery deadline. An interrupt refuses before sending Escape if the menu is already visible. If the menu appears after a message interrupt sends Escape, ae reports `Escape sent, message withheld (codex service wait)`. Wait for Codex to continue, then re-send.
-- **`ae list` shows `unreachable (no delivery)` and `attn:unreachable`** — the watchdog's done or wait challenges to that seat stopped landing (`undelivered_max` attempts: the pane was occupied, a prompt or panel was drawn, or its input box could not be read). ONE alert stands until the seat records something itself, a delivery to it lands, or its tool restarts; meanwhile ae retries only when the input box is drawn, empty and idle. `peek` the seat, clear what holds its pane, then send it a message.
+- **`ae list` shows `unreachable (no delivery)` and `attn:unreachable`** — the watchdog
+  could not deliver three reminders or challenges at the default limit. Use `peek` to
+  check the pane. Answer a dialog or send or clear a draft. If ae refused before
+  pasting, two consecutive cycles with an empty input box and no dialog or running
+  turn clear the alert and let reminders resume, even before the first turn.
+  If ae pasted text and could not confirm submission, check the text before you send
+  it. A confirmed delivery, a record from the seat or a new tool start ends the alert.
 - **A seat shows `needs you (login expired?)`** — its client drew the measured expired-login row in two consecutive watchdog cycles. Automatic moves of that seat are held. Open its pane, run `/login` there, then send it one message: one finished turn ends the state. A resumed old row can show it once, and one finished turn ends that too.
 - **A seat stopped after a connection error.** The watchdog can try again after two awake minutes. If you receive an API stall notice, check the network, the input box and any outside effects before you continue.
 - **`sweep-nudge to <target> UNPROVED — pane … does not show exactly the pasted text`** (also `limit-probe` and `auto-reseat-notice`). The watchdog could not verify that the input box held only the pasted text. It pressed no further key. A chat row names the pane. Check the box and edit the text before you press Enter to send it, or clear it with Ctrl-U.

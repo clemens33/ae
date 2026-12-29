@@ -737,8 +737,23 @@ sent the current render as a turn, `update sent, not proved adopted` follows: a 
 does not prove that the seat follows it, so the mark stays. `ae brief` also names each current worker that
 was handed only the pointer: `spend policy by pointer, not verified: <agent>`.
 
-`<way>` for a `stale` or `not proved` Claude Code or Codex seat is
-[`ae refresh <session> <agent>`](#ae-refresh-session-agent---expect-uuid-uuid). When ae sees a draft, check it and clear the input box before the refresh.
+`<way>` for a `stale` or `not proved` Claude Code or Codex seat usually names
+[`ae refresh <session> <agent>`](#ae-refresh-session-agent---expect-uuid-uuid).
+If ae sees a draft, check it and clear the input box before the refresh.
+
+Before it recommends a refresh, ae checks the seat's records in this order.
+
+1. If ae lacks a usable conversation id, the seat works in a different directory
+   from the session or the start marker is gone, ae names the reason to start fresh.
+2. If the records lack a config home, ae gives the stop and resume advice below.
+3. If the Claude Code transcript is missing, end the tool in its pane.
+   Run `ae @<session> relaunch <agent>` to start a fresh conversation.
+   If a move requires an exact resume, ae explains why it cannot resume and omits the command.
+
+A failed read leaves the refresh command in view. The command can still refuse, for
+example if it cannot read the store, cannot find the Codex rollout, finds another
+holder of the id, or sees a busy pane or a changed profile.
+
 A successful refresh
 or a fresh conversation removes the mark. The mark also goes when its reason goes: the changed
 text is changed back before the conversation saw another one, or ae refuses the update turn before

@@ -569,9 +569,13 @@ After the per-pane pass:
    and all brief and instructions notices refuse a busy box immediately.
    A held paste stops automatic attempts.
 
-   A refusal before a paste can leave a seat unreachable. Two consecutive idle readings
-   with an empty composer clear that alert with “the box is free again”. An unconfirmed
-   paste still needs proof of a later delivery.
+   After a refusal before a paste, the watchdog checks the input box on each cycle.
+   Two consecutive readings of the same tool start must show an empty box and no
+   dialog or running turn. The delivery check can prove the box empty even before
+   the first turn, when the frame still reads `Unknown`. The watchdog then records
+   “the box is free again” and resets the failed nudge count. The next ordinary
+   nudge can run. Three more refusals at the default bound raise a new alert.
+   An unconfirmed paste still needs proof of a later delivery.
 
 10. **Recover pending session ids** — retry codex/gemini/opencode post-launch session capture for slots still marked `pending`.
 

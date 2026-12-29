@@ -17,7 +17,7 @@
 //! the one its current prompt teaches. No fingerprint for the running launch
 //! proves nothing either way: the seat's instructions are unverified.
 
-use super::ContextRoute;
+use super::{ContextRoute, refresh};
 use crate::digest::StaleInstructions;
 use crate::policy::files::{self, OnDisk};
 use crate::policy::{Age, Channel, Class, Now, Verdict, verdict};
@@ -205,15 +205,43 @@ pub(crate) fn owed_way_back(
 ) -> Option<String> {
     let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
     let channel = Channel::of(tool);
+    let route = || recovery(dir, meta, slot, super::context_route(tool), name);
     if channel == Channel::Measured
         && matches!(class, Class::Unproved | Class::Stale)
         && let Some(command) = refresh_command(dir, meta, slot, name)
     {
-        return Some(command);
+        let id = row(meta, "harness_session", slot).unwrap_or_default();
+        let check = refresh::conversation(id).and_then(|()| {
+            let session = crate::meta::first_value(meta, "work_dir").unwrap_or_default();
+            let work = refresh::work_dir(meta, slot, &String::from_utf8_lossy(session))?;
+            refresh::records(dir, meta, slot, tool, id, &work)
+        });
+        let reason = match check {
+            Err(refresh::Gap::NoId) => "ae has not recorded its id",
+            Err(refresh::Gap::Directory(_)) => "it works in a directory of its own",
+            Err(refresh::Gap::NoMarker) => "its start marker is gone",
+            Err(refresh::Gap::NoHome) => return way_back(class, &channel, route),
+            Err(refresh::Gap::NoFile) => match refresh::strict(dir, meta, slot, id) {
+                Some(true) => "no file holds it",
+                Some(false) => {
+                    let agent = row(meta, "seat", slot)?;
+                    return Some(format!(
+                        "no saved conversation to keep; end the tool in its pane, then \
+                         ae @{} relaunch {agent} (starts a fresh one)",
+                        name.word
+                    ));
+                }
+                None => return Some(command),
+            },
+            Ok(_) | Err(refresh::Gap::Unreadable(_) | refresh::Gap::BadMarker) => {
+                return Some(command);
+            }
+        };
+        return Some(format!(
+            "a fresh conversation; ae cannot resume this one ({reason})"
+        ));
     }
-    way_back(class, &channel, || {
-        recovery(dir, meta, slot, super::context_route(tool), name)
-    })
+    way_back(class, &channel, route)
 }
 
 /// Only a positive sighting calls for clearing a draft. Old boxes

@@ -144,7 +144,7 @@ fn draft_coverage(
     None
 }
 
-pub(super) type Free = (String, usize, Timestamp);
+pub(super) type Free = (String, String, usize, Timestamp);
 
 #[derive(PartialEq, Eq)]
 enum Attempt {
@@ -222,6 +222,7 @@ fn last_attempt(rows: &[Event], sight: &Sight<'_>, at: usize) -> Attempt {
 
 impl Cycle<'_> {
     /// A lead's nudge failure and any seat's peer failure share the proof.
+    /// A clear also releases the failed nudge budget for the next cycle.
     pub(super) fn check_free(
         &self,
         sight: &Sight<'_>,
@@ -229,7 +230,7 @@ impl Cycle<'_> {
         dead: bool,
         (before, now): (&[Free], &mut Vec<Free>),
         err: &mut impl Write,
-    ) -> crate::error::Result<()> {
+    ) -> crate::error::Result<bool> {
         let events = sight.events;
         let failure = crate::session::alerts_since_in(
             events,
@@ -241,19 +242,24 @@ impl Cycle<'_> {
         .failure;
         let peer = crate::watchdog::reach_stand(events, sight.key, sight.slot, sight.agent, launch);
         let Some(at) = failure.into_iter().chain(peer).max() else {
-            return Ok(());
+            return Ok(false);
         };
         let alert = &events[at];
         let reference = alert.reference.as_deref().unwrap_or_default();
-        if (!reference.is_empty() && sight.start.is_some_and(|start| start != reference))
-            || sight.frame != crate::harness_state::HarnessState::Idle
+        let Some(start) = sight.start else {
+            return Ok(false);
+        };
+        // Before the first turn the frame is unknown. The delivery check can
+        // still prove the box is empty, but a running turn vetoes that proof.
+        if (!reference.is_empty() && start != reference)
+            || sight.frame.is_busy()
             || sight.held
             || last_attempt(events, sight, at) != Attempt::Refused
             || self.box_occupancy(sight, dead).0 != Occupancy::Idle
         {
-            return Ok(());
+            return Ok(false);
         }
-        let proof = (sight.slot.to_owned(), at, alert.ts);
+        let proof = (sight.slot.to_owned(), start.to_owned(), at, alert.ts);
         if before.contains(&proof) {
             self.journal().record_routed(
                 "alert-cleared",
@@ -262,10 +268,10 @@ impl Cycle<'_> {
                 crate::events::BOX_FREE_AGAIN,
                 err,
             )?;
-        } else {
-            now.push(proof);
+            return Ok(true);
         }
-        Ok(())
+        now.push(proof);
+        Ok(false)
     }
 
     /// Reconcile a standing alert, including one the previous installation

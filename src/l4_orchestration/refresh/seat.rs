@@ -9,7 +9,7 @@ use crate::procs::{self, Place};
 use crate::refresh_facts::{
     self as facts, Baseline, Failed, Fault, Look, Phase, Refusal, Refused, Run,
 };
-use crate::run::instructions;
+use crate::run::{instructions, refresh};
 use crate::seat_relaunch::Target;
 use crate::time::Timestamp;
 use crate::tool::ToolKind;
@@ -209,12 +209,7 @@ impl Seat {
                 format!("{who} records {}", self.conversation),
             );
         }
-        if !crate::launch::id_probeable(&self.conversation) {
-            return refused(
-                Refusal::NoConversation,
-                "it records no conversation that ae could resume",
-            );
-        }
+        refresh::conversation(&self.conversation).map_err(refresh::Gap::refusal)?;
         let slot = self.target.slot.as_str();
         let held = files::read_proof(&self.dir, slot);
         if matches!(&held, OnDisk::Proof(proof) if proof.overflowed()) {
@@ -279,18 +274,17 @@ impl Seat {
             // A directory that is gone fails this read too.
             Err(why) => return dir.and_then(|_| refused(Refusal::Tool, why)),
         }
-        dir?;
-        let marker = crate::run::started_marker(&self.dir, slot);
-        if !matches!(
-            store::read_nofollow_capped(&marker, MARKER_CAP),
-            Ok(store::SourceRead::Ready(_))
-        ) {
-            return refused(
-                Refusal::StartMarker,
-                "its start marker is gone, so a start would open a fresh conversation",
-            );
-        }
-        self.store_file()
+        let project = dir?;
+        let path = refresh::records(
+            &self.dir,
+            &bytes,
+            slot,
+            self.tool,
+            &self.conversation,
+            &project,
+        )
+        .map_err(refresh::Gap::refusal)?;
+        path.map_or_else(|| self.store_file(), Ok)
             .and_then(|path| Baseline::read(self.tool, &self.conversation, &path))
             .or_else(|why| refused(Refusal::Store, why))
     }
@@ -299,42 +293,13 @@ impl Seat {
     fn work_dir(&self, bytes: &[u8]) -> Admitted<PathBuf> {
         let wrong = |why: String| Refused::new(Refusal::WorkDir, why);
         let session = crate::seat_relaunch::usable_work_dir(bytes).map_err(wrong)?;
-        let canonical = |dir: &str| {
-            crate::doors::canonical_strict_dir(Path::new(dir)).or_else(|_| {
-                refused(
-                    Refusal::WorkDir,
-                    format!("{dir} is not a directory that ae can read"),
-                )
-            })
-        };
-        let session = canonical(&session)?;
-        match meta::raw_seat_work_dir(bytes, &self.target.slot).map_err(wrong)? {
-            Some(own) if canonical(&own)? != session => refused(
-                Refusal::WorkDir,
-                format!(
-                    "it works in {own}, and a restart runs in {}",
-                    session.display()
-                ),
-            ),
-            _ => Ok(session),
-        }
+        refresh::work_dir(bytes, &self.target.slot, &session).map_err(refresh::Gap::refusal)
     }
 
     /// The one file that holds the seat's conversation.
     pub(super) fn store_file(&self) -> Result<PathBuf, String> {
         let bytes = meta::read_bytes(&self.dir).map_err(|why| why.to_string())?;
-        let parsed = meta::Meta::parse(&String::from_utf8_lossy(&bytes));
-        let home = parsed
-            .roster()
-            .iter()
-            .find(|entry| entry.slot == self.target.slot)
-            .and_then(|entry| match &entry.config_home {
-                meta::RecordedConfigHome::Path(home) | meta::RecordedConfigHome::Implicit(home) => {
-                    Some(home.clone())
-                }
-                _ => None,
-            })
-            .ok_or("it records no directory that holds its conversation")?;
+        let home = refresh::home(&bytes, &self.target.slot).map_err(|gap| gap.refusal().detail)?;
         let work_dir = self.work_dir(&bytes).map_err(|refused| refused.detail)?;
         crate::run::conversation_file(self.tool, &self.conversation, &home, &work_dir)
     }
@@ -517,9 +482,6 @@ impl Seat {
             .map_err(|why| why.to_string())
     }
 }
-
-/// More than any start marker holds.
-const MARKER_CAP: u64 = 4096;
 
 #[cfg(test)]
 #[allow(

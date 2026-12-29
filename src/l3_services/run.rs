@@ -17,6 +17,7 @@ pub(crate) mod composed;
 pub(crate) mod instructions;
 pub(crate) mod pair_judge;
 mod proof;
+pub(crate) mod refresh;
 pub(crate) mod slim;
 pub(crate) mod steer;
 
@@ -444,7 +445,7 @@ fn must_resume(
         Err(_) => return Err(unusable(&format!("longer than {MUST_RESUME_CAP} bytes"))),
     };
     let id = seat.harness_session.as_str();
-    if !strict_line(&held, seat) {
+    if !strict_line(&held, id, &seat.launch_id) {
         return Ok(());
     }
     if probe == Some(Probe::Taken)
@@ -470,9 +471,9 @@ fn must_resume(
     })
 }
 
-fn strict_line(held: &[u8], seat: &Seat) -> bool {
-    let line = format!("{} {}", seat.harness_session, seat.launch_id);
-    !seat.harness_session.is_empty()
+fn strict_line(held: &[u8], id: &str, launch: &str) -> bool {
+    let line = format!("{id} {launch}");
+    !id.is_empty()
         && held
             .split(|byte| *byte == b'\n')
             .any(|row| row == line.as_bytes())
@@ -542,7 +543,8 @@ pub(crate) fn prepare_restart(dir: &Path) -> Result<RestartPlan, String> {
             && (mode == Mode::Create
                 || (probe == Some(Probe::Unprobed)
                     && seat.tool.adapter().resume.probe == StoreProbe::RecordedId)),
-        strict: strict_line(&held, &seat).then(|| (seat.harness_session.clone(), seat.launch_id)),
+        strict: strict_line(&held, &seat.harness_session, &seat.launch_id)
+            .then(|| (seat.harness_session.clone(), seat.launch_id)),
         conversation: seat.harness_session,
     })
 }
