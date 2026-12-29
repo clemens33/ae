@@ -133,15 +133,18 @@ pub fn run(
     let key = SessionKey::new(own_session, &own_id);
     let ledger = store::open(dir);
     let found = match verb {
-        Verb::Accept => crate::reply::for_answer(dir, key, &id, word).map(|(request, _)| request),
-        Verb::Withdraw => find(&ledger.complete_records(), key, &id).ok_or_else(|| {
-            format!(
-                "Error: request id '{id}' not found in {}",
-                ledger.events_path().display()
-            )
-        }),
+        Verb::Accept => crate::reply::for_answer(dir, key, &id, word)
+            .map(|(request, bytes)| (request, Some(bytes))),
+        Verb::Withdraw => find(&ledger.complete_records(), key, &id)
+            .map(|request| (request, None))
+            .ok_or_else(|| {
+                format!(
+                    "Error: request id '{id}' not found in {}",
+                    ledger.events_path().display()
+                )
+            }),
     };
-    let request = match found {
+    let (request, snapshot) = match found {
         Ok(request) => request,
         Err(why) => {
             writeln!(err, "{why}")?;
@@ -172,15 +175,21 @@ pub fn run(
     let exempt = verb == Verb::Withdraw
         && request.status == Status::Pending
         && target_unbound(dir, &request);
-    if exempt {
-        if let Err(why) = tracked::asker_binding_holds(dir, &request) {
-            tracked::refuse_address(dir, &why, err)?;
-            return Ok(EXIT_FAILED);
-        }
-    } else if let Err(why) =
+    let binding = if exempt {
+        tracked::asker_binding_holds(dir, &request)
+    } else {
         tracked::check_request_binding(dir, &request, repair_line, verb == Verb::Withdraw)
-    {
+    };
+    if let Err(why) = binding {
         tracked::refuse_address(dir, &why, err)?;
+        return Ok(EXIT_FAILED);
+    }
+    // Repair copies a past promise. Only a fresh acceptance needs a live asker.
+    if let Some(bytes) = snapshot
+        && due(verb, &request)
+        && let Some(why) = accept_refusal(&request, &bytes, key, mirror.as_ref())
+    {
+        writeln!(err, "ae: {word} {id} REFUSED — {why}")?;
         return Ok(EXIT_FAILED);
     }
     match (verb, request.status, &request.accepted) {
@@ -204,6 +213,47 @@ pub fn run(
             )?;
             Ok(EXIT_FAILED)
         }
+    }
+}
+
+/// Check before either append lock. A retirement after this read can still
+/// race the append. A readable peer with a different or missing opening
+/// keeps the existing copy rules. A failed read can hide a retirement.
+fn accept_refusal(
+    request: &Request,
+    bytes: &[u8],
+    key: SessionKey<'_>,
+    mirror: Option<&(String, PathBuf)>,
+) -> Option<String> {
+    use crate::requests::Lifetime;
+
+    let retired = |end: &str| format!("the request's {end} retired");
+    if let Lifetime::Retired(end) = request.lifetime_in(bytes, key) {
+        return Some(retired(end));
+    }
+    // Either participant's helper may run accept. Only a remote asker
+    // needs a second read. Its pinned id survives a session rename.
+    let slot = key_text(&request.from_slot);
+    let holds_asker = |home: SessionKey<'_>| match request.from_session_id.pin() {
+        Pin::Id(want) => home.id == Some(want),
+        Pin::None => request.sent_by(home, &slot),
+        Pin::Unusable => false,
+    };
+    if slot.is_empty() || holds_asker(key) {
+        return None;
+    }
+    let (session, dir) = mirror?;
+    let id = crate::meta::session_id_in(dir);
+    let peer_key = SessionKey::new(session, &id);
+    if !holds_asker(peer_key) {
+        return Some("cannot verify the asker's session".to_owned());
+    }
+    let SourceRead::Ready(peer) = store::open(dir).events_source() else {
+        return Some("cannot verify the asker's lifetime: ledger unavailable".to_owned());
+    };
+    match request.lifetime_in(&peer, peer_key) {
+        Lifetime::Retired(end) => Some(retired(end)),
+        Lifetime::Live | Lifetime::Unproven => None,
     }
 }
 
