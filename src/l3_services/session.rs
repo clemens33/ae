@@ -536,7 +536,8 @@ impl SessionRuntime {
 /// owner for the daemon and every reader, so a rename-back history cannot make
 /// one selection routing-aware and the other display-only.
 ///
-/// The newest declaration made by this agent, independent of later activity.
+/// The newest declaration since the last retirement of this name or slot,
+/// even if later activity ended the quiet state.
 #[must_use]
 pub fn latest_declaration_in<'a>(
     events: &'a [Event],
@@ -544,6 +545,7 @@ pub fn latest_declaration_in<'a>(
     slot: &str,
     reference: &str,
 ) -> Option<&'a Event> {
+    let events = crate::watchdog::since_retirement(events, slot, reference);
     events.iter().rev().find(|event| {
         crate::watchdog::event_is_actor(event, session, slot, reference)
             && event.declared_state().is_some()

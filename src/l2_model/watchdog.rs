@@ -3421,6 +3421,19 @@ fn is_own_request(event: &Event, is_own: bool) -> bool {
             || event.action == crate::tracked::Kind::Review.action())
 }
 
+/// A local retirement ends both routed history by slot and display-only
+/// declarations by name. A launch change alone preserves both histories.
+pub(crate) fn since_retirement<'a>(events: &'a [Event], slot: &str, agent: &str) -> &'a [Event] {
+    events
+        .rsplit(|event| {
+            event.action == "retire"
+                && (event.target_slot.value() == Some(slot)
+                    || (!agent.is_empty() && event.target.as_deref() == Some(agent)))
+        })
+        .next()
+        .unwrap_or_default()
+}
+
 /// The newest event relevant to the seat at `slot`/`agent` in `session`, with
 /// the ownership verdict and whether the walk stepped past any of the
 /// watchdog's own nudges to reach it — the SELECTION half of the quiet
@@ -3443,6 +3456,7 @@ pub fn latest_relevant_event<'a>(
     slot: &str,
     agent: &str,
 ) -> Option<Relevant<'a>> {
+    let events = since_retirement(events, slot, agent);
     let declared = events
         .iter()
         .rev()
@@ -4066,11 +4080,7 @@ pub fn done_progress_proof(
     cadence: u64,
     required: u8,
 ) -> (DoneProgress, ProofQuiet) {
-    // A replacement may reuse both the name and the slot.
-    let events = events
-        .rsplit(|event| event.action == "retire" && event.target_slot.value() == Some(slot))
-        .next()
-        .unwrap_or_default();
+    let events = since_retirement(events, slot, agent);
     let mut episode: Option<Episode> = None;
     let mut quiet = ProofQuiet::default();
     let mut last_done: Option<(crate::time::Timestamp, Option<&str>)> = None;
@@ -4364,7 +4374,7 @@ pub fn wait_reading(
     let mut quiet = ProofQuiet::default();
     let mut own_requests: Vec<&str> = Vec::new();
     let mut held: Option<HoldWitness> = None;
-    for event in events {
+    for event in since_retirement(events, slot, agent) {
         let own = event_is_actor(event, session, slot, agent);
         let addressed = event_is_addressed_to(event, session, slot, agent);
         if !own && !addressed {
