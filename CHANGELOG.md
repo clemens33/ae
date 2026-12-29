@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.138] - 2026-12-29
+Release proof: hp whole receipt of 1dc7956bd48029f2407b5f39c8a8d80876f0393c
+- Pin the main box of Codex beside an open side chat
+- Keep a restart away from a side chat behind the main thread
+- Freeze what may look like a side chat of Codex, and what hides one
+- Freeze a table beside the main box, and the narrowest gap before the warning
+- Read the focused Codex main box beside a side chat
+- Name the functions that find the target of an owner notice
+- Add the acceptance tests for the slim form of a Codex worker
+- Cover the gaps that the review of the slim Codex form found
+- Cover a broken core text at the usage limit
+- Start slim Codex workers with per-launch overrides in their normal account
+- Ask the real Codex what a slim seat sends
+- Judge the subagent tool by the tools that Codex offers
+- Complete the slim notice fixture after the Codex join and terminate the profile assignment
+- Name the failed setup of the Codex registration helper without expect
+- Pin yes and no in any letter case and a working start for an added account home
+- Pin that the start for an added account keeps the chosen lead, also after --force
+- Accept yes and no in any case for account homes and show how to start each added account
+- Exempt exactly one option in the zoom test
+- Pin that a reset which moved by some seconds is the same window for the next watchdog
+- Recover quota refusals and receipts across small reset corrections
+- End test waits on evidence instead of a short clock (#348, #234)
+- Judge dialogs, graces and a taken drag on evidence that can fail
+- Read the lead's own pane in the launch identity test
+- Pin that only the watchdog's own rows end an owed quota message
+
 ## [v2026.12.137] - 2026-12-29
 Release proof: hp whole receipt of 9bbb1252db771fd2c849a8edc6bcec17bd25fb4f
 - Test that ae presses Enter only while the box shows its own paste
