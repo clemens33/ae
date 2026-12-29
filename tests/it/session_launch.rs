@@ -7824,6 +7824,38 @@ fn a_planted_work_destination_refuses_the_retry() {
     );
 }
 
+/// A durable intent only reserves a saved old name. Its owner keeps it until the state moves there.
+#[test]
+fn a_stopped_rename_takes_a_saved_old_name_only_when_it_moves() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::idle("saved-name");
+    rig.without_chat();
+    launch_and_stop(&rig, "--copy", "svold");
+    assert_eq!(rig.launch(&["--local", "svnew"]).0, Some(0));
+    rig.wait_for_pane_command("svnew", "main", "sleep");
+    assert_eq!(public(&rig, &["rename", "svnew", "svlive"]).0, Some(0));
+    let [source, owner] = ["svold", "svlive"].map(|name| rig.meta(name));
+    let refused = |text: &str| {
+        std::fs::create_dir(rig.home.join("worktrees/svnew")).expect("a planted copy");
+        let said = public(&rig, &["rename", "svold", "svnew"]);
+        std::fs::remove_dir(rig.home.join("worktrees/svnew")).expect("the plant is intact");
+        assert!(said.0 == Some(1) && said.2.contains(text), "{said:?}");
+        let sent = helper(&rig.dir("svnew/send")).args(["lead", text]).output();
+        let (_, pane) = rig.tmux(&["capture-pane", "-p", "-t", "=svlive:"]);
+        assert!(pane.contains(text), "{sent:?}\n{pane}");
+        assert_eq!(rig.dir("svnew").read_link().ok(), Some(rig.dir("svlive")));
+    };
+    refused("already exists");
+    kill_at_boundary(&rig, "svold", "svnew", "after-intent");
+    assert_eq!(rig.dir("svnew").read_link().ok(), Some(rig.dir("svlive")));
+    refused("appeared mid-transaction");
+    retry_rename(&rig, "svold", "svnew");
+    assert_eq!(rig.meta("svnew"), source.replace("svold", "svnew"));
+    assert_eq!(rig.meta("svlive"), owner, "the owner is untouched");
+}
+
 /// The codex handshake: the tool writes `codex.<slot>.sid`, and the capture
 /// pass turns it into the roster's `harness_session.main`.
 #[test]
