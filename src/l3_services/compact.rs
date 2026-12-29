@@ -1948,6 +1948,71 @@ mod tests {
         );
     }
 
+    /// The codes of the next run's wait after a stopped rename moved the whole session `former` to
+    /// `sess` under a pending ask: first with a worker's new handover memo alone, then with main's.
+    /// Main has replied, and its old memo is from before the ask. `text` says what became of the
+    /// stored text. `reused` puts another session, whose text of that name marks 0, at `former`.
+    fn retried(text: &str, reused: bool) -> io::Result<([u8; 2], String)> {
+        const OTHER: &str = "22222222-2222-2222-2222-222222222222";
+        let s = Scratch::new(&format!("retry-{text}-{reused}"));
+        let (old, dir) = (s.0.join("former"), s.0.join("sess"));
+        let memo = |day: u8, by: &str| format!("2026-08-{day}T00:01:00Z\t{by}\thandover\tnext\n");
+        let mark = format!("AE-COMPACT-MEMO-BASELINE={}\n", memo(28, "lead").len());
+        let id = if text == "other-ask" { OTHER } else { REF };
+        let body = crate::deliver::store_body(&old, id, "ask", &mark).map_err(io::Error::other)?;
+        store::open(&old).append_event(&format!(
+            "{{\"ts\":\"2026-08-29T00:00:00Z\",\"actor\":\"ae:reboot:{UUID}\",\"action\":\"ask\",\"target\":\"lead\",\"ref\":\"{REF}\",\"actor_session\":\"former\",\"target_slot\":\"main\",\"target_session\":\"former\",\"target_session_id\":\"{UUID}\",\"summary\":\"REBOOT HANDOVER\",\"body_file\":\"{}\"}}\n",
+            body.display()
+        ))?;
+        std::fs::write(old.join("memo.tsv"), memo(28, "lead"))?;
+        std::fs::write(old.join("meta"), format!("session_id={UUID}\n"))?;
+        let up = ["link", "dir-link"].iter().position(|link| *link == text);
+        if let Some(node) = up.and_then(|up| body.ancestors().nth(up)) {
+            std::fs::rename(node, s.0.join("aside"))?;
+            std::os::unix::fs::symlink(s.0.join("aside"), node)?;
+        }
+        std::fs::rename(&old, &dir)?;
+        assert_eq!(outstanding_request(&dir), Ok(Some(REF.into())));
+        if reused {
+            std::fs::create_dir_all(old.join("messages"))?;
+            std::fs::write(old.join("meta"), format!("session_id={OTHER}\n"))?;
+            std::fs::write(&body, "AE-COMPACT-MEMO-BASELINE=0\n")?;
+        }
+        store::open(&dir).append_event(&format!(
+            "{{\"ts\":\"2026-08-29T00:02:00Z\",\"actor\":\"lead\",\"action\":\"reply\",\"target\":\"ae:reboot:{UUID}\",\"ref\":\"{REF}\",\"actor_slot\":\"main\",\"actor_session\":\"sess\",\"actor_session_id\":\"{UUID}\"}}\n"
+        ))?;
+        let mut said = Vec::new();
+        store::open(&dir).append_memo(memo(29, "colead").as_bytes())?;
+        let worker = wait_step(&dir, REF, 0, &mut said)?;
+        store::open(&dir).append_memo(memo(29, "lead").as_bytes())?;
+        let main = wait_step(&dir, REF, 0, &mut said)?;
+        assert_eq!(requests::states(&store::open(&dir).container()).len(), 1);
+        Ok(([worker, main], String::from_utf8_lossy(&said).into_owned()))
+    }
+
+    /// A timeout promises that the next run keeps waiting on the same ask.
+    #[test]
+    fn a_reboot_retry_after_a_stopped_rename_finishes_the_same_ask() {
+        let (codes, said) = retried("moved", false).expect("setup");
+        assert_eq!(codes, [EXIT_FAILED, 0], "{said}");
+    }
+
+    #[test]
+    fn a_reboot_retry_takes_no_proof_from_the_session_that_reused_the_old_name() {
+        for (text, want) in [("moved", [EXIT_FAILED, 0]), ("link", [EXIT_FAILED; 2])] {
+            let (codes, said) = retried(text, true).expect("setup");
+            assert_eq!(codes, want, "{text}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_reboot_retry_refuses_a_linked_text_and_the_text_of_another_ask() {
+        for text in ["link", "dir-link", "other-ask"] {
+            let (codes, said) = retried(text, false).expect("setup");
+            assert_eq!(codes, [EXIT_FAILED; 2], "{text}: {said}");
+        }
+    }
+
     // ---- cancel_step (--digest-only withdrawal), pinned in the request VIEW ----
 
     #[test]
