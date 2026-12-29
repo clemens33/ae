@@ -360,9 +360,9 @@ fn historical_right_press_on_discarded_frame_refuses() {
 fn orchestrator_has_no_sidebar_card_and_row_refusals_never_reach_an_owner() {
     let (root, mut app, reader) = fixture("menu-row-states");
     let name = crate::orchestrator::ORCHESTRATOR_SESSION;
-    session(
+    session_of(
         &root,
-        name,
+        (name, &ID.replace("1234", "bbbb")),
         &format!(
             "meta_agent=true\nlocal_config={}\nmain_pane=%7\n",
             root.0.join("orchestrator.config").display()

@@ -971,10 +971,17 @@ fn open_acts_only_on_the_frame_that_was_drawn() {
 
 /// A second lead-pair session `name` under `root`, as `Root::new` writes `api`.
 pub(in crate::l5_ui::app) fn session(root: &Root, name: &str, meta_tail: &str) -> PathBuf {
+    session_of(root, (name, ID), meta_tail)
+}
+
+/// The same with an `id` of its own, as each real session has one. A test that
+/// drops one of two sessions needs it: when the session that stays has the id
+/// of the dropped one, the app follows a rename.
+fn session_of(root: &Root, (name, id): (&str, &str), meta_tail: &str) -> PathBuf {
     let dir = root.0.join("sessions").join(name);
     std::fs::create_dir_all(&dir).expect("session dir");
     let meta = format!(
-        "schema=2\nsession_id={ID}\nlayout=lead-pair\nseat.main=lead\nseat.worker.0=colead\n{meta_tail}"
+        "schema=2\nsession_id={id}\nlayout=lead-pair\nseat.main=lead\nseat.worker.0=colead\n{meta_tail}"
     );
     std::fs::write(dir.join("meta"), meta).expect("meta");
     dir
@@ -1234,12 +1241,13 @@ fn a_selection_that_is_not_home_is_written_under_its_own_entry() {
 fn a_complete_read_without_the_writing_target_ends_it_held() {
     let root = Root::new("unlisted");
     let (mut app, reader) = housed(&root);
-    session(&root, "web", "");
+    let own = ID.replace("1234", "bbbb");
+    session_of(&root, ("web", &own), "");
     let both = [("api", Status::Running), ("web", Status::Running)];
     refold(&mut app, &reader, &root, &both);
     let _ = app.model.select_name(&app.fleet, "web", 0);
     writing(&mut app);
-    let mut read = read_of(&app, &[("api", ID), ("web", ID)]);
+    let mut read = read_of(&app, &[("api", ID), ("web", &own)]);
     read.fleet.rows.retain(|row| row.name == "api");
     app.answer(Answer::Fleet(read));
     assert_eq!(app.held.as_deref(), Some("web is no longer listed"));

@@ -93,6 +93,8 @@ const UNSURE: &str = "exit 3";
 
 /// The conversation of a slim worker.
 const TALK: &str = "0199c0de-7777-4890-abcd-000000000001";
+/// A launch of the worker in the form that ae gives it.
+const LAUNCH: &str = "0199c0de-7777-4890-abcd-ef0123456789";
 
 /// The words that end an unreachable alert without a delivery.
 const FREE_AGAIN: &str = "the box is free again";
@@ -188,7 +190,7 @@ impl World {
         world
     }
 
-    /// The worker runs in a window of its own. A second call starts it again.
+    /// The worker runs in a window of its own.
     fn opens_the_kid(&mut self) {
         let agent = self.rig.scratch.join("claude");
         let receipt = self.rig.receipt(A, KID);
@@ -203,6 +205,50 @@ impl World {
         }
         self.records(&format!("pane.{slot}"), &self.kid);
         self.widens(KID);
+    }
+
+    /// ae starts the worker again, in a new window and with a new launch. `ae _run` writes a row about
+    /// the conversation of each start, and that row ends the death of the seat. The fake client writes
+    /// none, so this writes it with the words of the product.
+    fn starts_the_kid_again(&mut self) {
+        self.opens_the_kid();
+        let (slot, _) = place(KID);
+        self.records(&format!("launch_id.{slot}"), LAUNCH);
+        let chosen = ae::conversation::Record {
+            start: ae::conversation::Start::New,
+            start_key: self.start_of(KID, LAUNCH),
+            prior: None,
+            id: "pending".into(),
+        };
+        let seat = ae::effort_journal::DiscardSeat {
+            session: SESSION,
+            session_id: A,
+            slot,
+            agent: KID,
+        };
+        let row = ae::effort_journal::line(
+            Timestamp::now(),
+            &seat,
+            ae::conversation::action(chosen.start),
+            &ae::conversation::reference(&chosen),
+            "kid start chose pending",
+        );
+        let read = Event::parse_line(&row).map(|event| ae::conversation::decode(&event));
+        assert_eq!(read, Ok(Some(Ok(chosen))), "SETUP: the row of a start");
+        self.rig.append(SESSION, &row);
+    }
+
+    /// `seat` runs with `launch`. Returns the name of this start, as the journal writes it.
+    fn start_of(&self, seat: &str, launch: &str) -> String {
+        let ask = [
+            "display-message",
+            "-p",
+            "-t",
+            self.pane(seat),
+            "#{pane_pid}",
+        ];
+        let pid = self.rig.tmux(&ask);
+        format!("{}:{launch}:{}", place(seat).0, pid.trim())
     }
 
     /// Each message fits on one row, and the box is empty and idle.
@@ -778,7 +824,7 @@ mod dead {
     fn a_worker_that_lives_again_is_not_told_as_dead() {
         let (mut world, mut watch) = dies_behind_a_draft("owed-dead-back");
         watch.cycles(2);
-        world.opens_the_kid();
+        world.starts_the_kid_again();
         watch.cycles(2);
         world.clears(LEAD);
         watch.cycles(4);
@@ -1071,9 +1117,14 @@ mod quota {
     /// The account of `seat` fell to 15 percent while the box of `seat` holds a draft. The watchdog had
     /// two cycles since then. The window resets in two hours.
     fn runs_low_behind_a_draft(tag: &str, seat: &str) -> (World, Watch) {
+        runs_low_until(tag, seat, now() + 7_200)
+    }
+
+    /// The same for a window that resets at `reset`.
+    fn runs_low_until(tag: &str, seat: &str, reset: i64) -> (World, Watch) {
         let world = World::new(tag);
         world.runs_on_an_account(seat);
-        let (at, reset) = (now() - 300, now() + 7_200);
+        let at = now() - 300;
         world.reads(70, at, reset);
         world.types(seat);
         let mut watch = Watch::start(&world, &format!("{tag}-a"));
@@ -1283,6 +1334,40 @@ mod quota {
         assert_eq!(world.ends(ASK_ACTION), 1, "one end: {}", world.journal());
     }
 
+    /// The new window is low too when the client reads it, so the level does not change. Before that the
+    /// client read the old window once more, and its reset had moved by a second. Codex does that.
+    ///
+    /// RED on `13b0cb1f2`: both messages stay owed, with the numbers of the old window.
+    ///
+    /// Kills: an end that needs a change of the level, an end for a small move of the reset, a request
+    /// with the numbers of a window that is over, and a seat that nobody asks about the new window.
+    #[test]
+    fn a_new_window_that_is_low_too_replaces_the_request() {
+        let reset = now() + 7_200;
+        let (world, mut watch) = runs_low_until("owed-refill", LEAD, reset);
+        let told = |world: &World| {
+            let ends = BOTH.map(|action| world.ends(action));
+            (world.rows("delivery-abandoned"), ends)
+        };
+        let before = told(&world);
+        world.reads(86, now() - 180, reset + 1);
+        watch.cycles(3);
+        let journal = world.journal();
+        assert_eq!(told(&world), before, "the same window: {journal}");
+        world.reads(90, now() - 100, now() + 18_000);
+        watch.cycles(3);
+        for action in BOTH {
+            let (ends, journal) = (world.ends(action), world.journal());
+            assert_eq!(ends, 1, "{action} has one end: {journal}");
+        }
+        world.clears(LEAD);
+        watch.cycles(4);
+        world.got(LEAD, ASK, 1);
+        world.got(LEAD, "85%", 0);
+        let asked = world.pasted(LEAD, ASK);
+        assert!(asked[0].contains("90%"), "the new window: {asked:?}");
+    }
+
     /// The seat retires while its box holds the draft.
     ///
     /// Guard. The base has given the request up by then, with one row.
@@ -1311,8 +1396,6 @@ mod quota {
 mod unreachable {
     use super::*;
 
-    /// The launch of the worker in the form that the seat-level alert needs.
-    const LAUNCH: &str = "0199c0de-7777-4890-abcd-ef0123456789";
     const OCCUPIED: &str = "target stayed busy (composer occupied)";
     const PROMPT: &str = "target stayed busy (human-only prompt on the pane)";
     const UNREADABLE: &str = "target stayed busy (composer unreadable)";
@@ -1340,19 +1423,6 @@ mod unreachable {
     }
 
     impl World {
-        /// `seat` runs with `launch`. Returns the name of this start, as the journal writes it.
-        fn start_of(&self, seat: &str, launch: &str) -> String {
-            let ask = [
-                "display-message",
-                "-p",
-                "-t",
-                self.pane(seat),
-                "#{pane_pid}",
-            ];
-            let pid = self.rig.tmux(&ask);
-            format!("{}:{launch}:{}", place(seat).0, pid.trim())
-        }
-
         /// `seat` said `working` a day ago. An hour later three nudges of the watchdog failed, each with
         /// a row of `action` that says `said`, and the watchdog booked the alert. Since then nobody
         /// has written to the seat.

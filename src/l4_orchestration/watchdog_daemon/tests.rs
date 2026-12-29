@@ -1703,6 +1703,39 @@ fn a_still_deferred_ask_survives_the_band_and_is_replaced_not_doubled() {
 }
 
 #[test]
+fn a_reset_more_than_a_minute_later_is_a_new_window_at_the_same_level() {
+    // A vendor moves the reset of a running window by some seconds, and that
+    // ends nothing. A later reset is a new window: what is owed about the old
+    // one ends with one row each, and the seat is asked with the new numbers.
+    let roster = [codex_seat("main", "lead", "/tmp/cx")];
+    let candidates = quota_ask_candidates(&roster, &live_panes(&roster));
+    let recipients = [quota_recipient("main", "lead")];
+    let meta = Path::new("/m");
+    for (moved, ends, used) in [(-60, 0, "85"), (60, 0, "85"), (61, 1, "90")] {
+        let mut carry = QuotaCarry::default();
+        let mut pass = |used: &str, at: i64, reset: i64| {
+            let mut seen = codex_scope(&roster[0], used, at);
+            seen.groups[0].rows[0].resets_at = Some(reset);
+            carry.reconcile_with_candidates(&seen, &recipients, &candidates, meta)
+        };
+        let _ = pass("70", 9_900, 13_600);
+        let owed = pass("85", 9_901, 13_600);
+        assert_eq!(transition_deliveries(&owed).len(), 1, "an advisory");
+        assert_eq!(checkpoint_asks(&owed).len(), 1, "a request");
+
+        let next = pass("90", 9_902, 13_600 + moved);
+        let told = |done: &&QuotaAction| matches!(done, QuotaAction::Dropped { .. });
+        let asked = |done: &&QuotaAction| matches!(done, QuotaAction::AskDropped { .. });
+        assert_eq!(next.iter().filter(told).count(), ends, "{moved}: {next:?}");
+        assert_eq!(next.iter().filter(asked).count(), ends, "{moved}: {next:?}");
+        let asks = checkpoint_asks(&next);
+        assert_eq!(asks.len(), 1, "{moved}: one request is owed: {asks:?}");
+        let text = asks[0].advisory.checkpoint_ask(meta, 10_000);
+        assert!(text.contains(used), "{moved}: {text}");
+    }
+}
+
+#[test]
 fn the_ask_text_quotes_the_held_reading_and_stays_within_its_bound() {
     let roster = [codex_seat("main", "lead", "/tmp/cx")];
     let panes = live_panes(&roster);
