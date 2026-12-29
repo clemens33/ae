@@ -3,7 +3,8 @@
 //! A home is `$HOME/.claude-<s>` or `$HOME/.codex-<s>`: a real directory holding
 //! non-credential state for an installed tool, with `<s>` safe as a client name.
 //! Default homes and homes holding only credentials are never offered.
-//! Nothing is added without a yes.
+//! Nothing is added without a yes. `y`, `yes`, `n` and `no` count in any letter case.
+//! Each added account comes with a start that works: `ae <name> --lead <profile>@<client>`.
 
 #![allow(
     clippy::expect_used,
@@ -76,6 +77,36 @@ fn screen(rig: &Rig) -> String {
 fn home_rows(text: &str) -> Vec<&str> {
     text.lines()
         .filter(|line| line.contains("config_home=") && !line.starts_with('#'))
+        .collect()
+}
+
+/// All that `ae init` wrote, once it has ended.
+fn ended(rig: &Rig) -> String {
+    let dead = ["display-message", "-p", "-t", "ui:0.0", "#{pane_dead}"];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while tmux(rig, &dead).trim() != "1" {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "init did not end: {}",
+            screen(rig)
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    screen(rig)
+}
+
+/// The profile and the client of each `ae <name> --lead <profile>@<client>` in `seen`.
+fn starts(seen: &str) -> Vec<(String, String)> {
+    let words: Vec<&str> = seen.split_whitespace().collect();
+    words
+        .windows(4)
+        .filter(|four| four[0].ends_with("ae") && four[2] == "--lead")
+        .filter_map(|four| {
+            four[3]
+                .trim_matches(|sign: char| !sign.is_ascii_alphanumeric())
+                .split_once('@')
+        })
+        .map(|(profile, client)| (profile.to_owned(), client.to_owned()))
         .collect()
 }
 
@@ -185,6 +216,82 @@ fn without_a_person_to_ask_no_home_is_added() {
     assert!(!seen.contains("[y/N]"), "{seen}");
     let text = std::fs::read_to_string(&rig.config).expect("published config");
     assert!(home_rows(&text).is_empty(), "{text}");
+}
+
+#[test]
+fn yes_and_no_count_as_letters_or_words_in_any_case() {
+    let rig = Rig::new("homes-words", &["claude", "codex"]);
+    let replies = [
+        ("claude-a", "Y", true),
+        ("claude-b", "N", false),
+        ("claude-c", "yes", true),
+        ("claude-d", "no", false),
+        ("claude-e", "YES", true),
+        ("claude-f", "No", false),
+    ];
+    for (client, _, _) in replies {
+        home_with(&rig, &format!(".{client}"), "history.jsonl");
+    }
+    start_init(&rig, &ROLES_DECIDED);
+    for (client, reply, _) in replies {
+        answer(&rig, client, reply);
+    }
+    wait_prompt(&rig, "Wrote config to");
+
+    let text = std::fs::read_to_string(&rig.config).expect("interactive config");
+    let added: Vec<String> = replies
+        .into_iter()
+        .filter(|(_, _, yes)| *yes)
+        .map(|(client, _, _)| format!("{client} = claude config_home=$HOME/.{client}"))
+        .collect();
+    assert_eq!(home_rows(&text), added, "{text}");
+}
+
+#[test]
+fn each_added_account_comes_with_a_lead_start_that_works() {
+    let rig = Rig::new("homes-start", &["claude", "codex"]);
+    for dir in [".claude-a", ".claude-b", ".codex-work"] {
+        home_with(&rig, dir, "history.jsonl");
+    }
+    // The only Codex profile chosen here is the orchestrator's, which is none for a lead.
+    start_init(
+        &rig,
+        &[
+            "--lead",
+            "opus56x",
+            "--solo",
+            "--orchestrator",
+            "sol62orch",
+            "--palette",
+            "a",
+        ],
+    );
+    for (client, reply) in [("claude-a", "y"), ("claude-b", "n"), ("codex-work", "y")] {
+        answer(&rig, client, reply);
+    }
+
+    let seen = ended(&rig);
+    let offered = starts(&seen);
+    let clients: Vec<&str> = offered.iter().map(|(_, client)| client.as_str()).collect();
+    assert_eq!(clients, ["claude-a", "codex-work"], "{seen}");
+    assert!(seen.rfind("[y/N]") < seen.find("--lead"), "{seen}");
+
+    let text = std::fs::read_to_string(&rig.config).expect("interactive config");
+    let config = ae::config::parse_identity(&text).expect("the written config parses");
+    let home = rig.scratch.join("home");
+    for (profile, client) in &offered {
+        // A launch resolves the pair like this and refuses two different harnesses.
+        let start = config
+            .command_with_client(profile, client, Some(&home))
+            .expect("the written config knows the profile and the client");
+        let account = config.client(client).expect("the added client");
+        assert_eq!(start.original_binary, account.executable, "{profile}");
+        let command = start.command.as_str();
+        let store = home.join(format!(".{client}")).display().to_string();
+        assert!(command.contains(&store), "{command}");
+        // `-a never` marks the seat of an orchestrator.
+        assert!(!command.contains("-a never"), "{command}");
+    }
 }
 
 #[test]
