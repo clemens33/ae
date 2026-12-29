@@ -1536,13 +1536,13 @@ mod unreachable {
         fn had_no_turn(&self, seat: &str) {
             let above = STARTED.lines().take_while(|row| !row.starts_with('─'));
             let above: Vec<&str> = above.filter(|row| !row.trim().is_empty()).collect();
-            self.shows(seat, "fresh", &above.join("\n"), "Claude Code v");
+            self.client_shows(seat, "fresh", &above.join("\n"), "Claude Code v");
             let read = classify(&self.screen(self.pane(seat)), ToolKind::Claude);
             assert_eq!(read, HarnessState::Unknown, "SETUP: no turn yet");
         }
 
         /// The client of `seat` draws again with `text` in its file `kind`. Then its screen holds `sign`.
-        fn shows(&self, seat: &str, kind: &str, text: &str, sign: &str) {
+        fn client_shows(&self, seat: &str, kind: &str, text: &str, sign: &str) {
             let file = self.rig.receipt(A, seat).with_extension(kind);
             fs::write(file, text).expect("SETUP: what the client shows");
             self.draws(seat, sign);
@@ -1631,7 +1631,7 @@ mod unreachable {
         world.had_no_turn(COLEAD);
         let pair = [LEAD, COLEAD];
         for seat in pair {
-            world.shows(seat, "screen", HIDDEN, "still working");
+            world.client_shows(seat, "screen", HIDDEN, "still working");
         }
         let mut watch = Watch::paced(&world, "free-remind", "0");
         let alerts = || world.rows("3 undelivered attempts");
@@ -1687,7 +1687,7 @@ mod unreachable {
             );
         };
         stays("a draft");
-        world.shows(COLEAD, "screen", QUESTION, "sandboxing");
+        world.client_shows(COLEAD, "screen", QUESTION, "sandboxing");
         stays("a question");
     }
 
