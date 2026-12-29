@@ -6,8 +6,9 @@
 //!
 //! The ruling: ae saw the box empty before its paste, and before every Enter the box shows that
 //! paste: the client's own chip of the right kind and count, or text whose visible rows are one
-//! contiguous part of the payload. Anything else gets no key, and ae says so. An old chip is sent by
-//! nobody but the person at the pane. An interrupt and a launch keep their path for now.
+//! contiguous part of the payload. A box that still reads empty when the wait is over holds nothing
+//! foreign and gets its first Enter. Anything else gets no key, and ae says so. An old chip is sent
+//! by nobody but the person at the pane. An interrupt and a launch keep their path for now.
 //!
 //! The frames are recordings of Claude Code 2.1.358 and codex-cli 0.180.0, each with ae's real
 //! payload (`tests/fixtures/own-enter/README.md`). A tmux shim on the sender's `PATH` makes every
@@ -16,7 +17,8 @@
 //!
 //! RED on `59d56f319`, because a key goes out that must not, or goes out too early: every test but
 //! the guards. The guards are GREEN there and hold the change back from doing too much: every
-//! `lands_*` test, the swallowed Enter, the interrupt and the number of screen reads.
+//! `lands_*` test, the swallowed Enter, the box that stays empty or is filled late, the interrupt
+//! and the number of screen reads.
 
 #![allow(
     clippy::disallowed_methods,
@@ -869,6 +871,38 @@ fn a_swallowed_enter_is_pressed_again_while_the_own_paste_stands() {
             scene,
             &[("paste", scene.pasted), ("enter-2", scene.after)],
         );
+        assert_eq!(reached(&rig), "PEE", "{tag}: {}", said.2);
+        told_sent(&rig, &said);
+    }
+}
+
+/// Guard: a client may draw nothing until the wait is over. The box still reads empty, so nothing
+/// foreign is in it, and the Enter goes out.
+#[test]
+fn a_box_that_stays_empty_gets_its_enter_when_the_wait_is_over() {
+    for (tag, scene) in [("oe-empty", &CLAUDE), ("oe-cxempty", &CODEX)] {
+        let rig = seat(tag, scene);
+        let said = send(&rig, scene, &[("enter-1", scene.after)]);
+        assert_eq!(reached(&rig), "PE", "{tag}: {}", said.2);
+        told_sent(&rig, &said);
+    }
+}
+
+/// Guard: the client swallowed that Enter and draws the paste only now. The own paste stands in the
+/// box, so it is pressed again. An older message with the same words does not prove that it went out.
+#[test]
+fn a_paste_drawn_after_the_first_enter_is_pressed_again() {
+    let own = "⟦ae:msg from tui⟧\n  own paste canary";
+    let (older, first) = (typed(CLAUDE.clear, own), typed(STASH.clear, own));
+    for (tag, scene, clear, filled) in [
+        ("oe-dueold", CLAUDE, CLAUDE.clear, older.as_str()),
+        ("oe-duenew", CLAUDE, STASH.clear, first.as_str()),
+        ("oe-cxdue", CODEX, SEARCH.after, CODEX.pasted),
+    ] {
+        let scene = Scene { clear, ..scene };
+        let rig = seat(tag, &scene);
+        let steps = [("enter-1", filled), ("enter-2", scene.after)];
+        let said = send(&rig, &scene, &steps);
         assert_eq!(reached(&rig), "PEE", "{tag}: {}", said.2);
         told_sent(&rig, &said);
     }
