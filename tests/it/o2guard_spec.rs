@@ -594,6 +594,80 @@ fn a_role_opened_ask_takes_one_reply_from_the_incarnation_it_was_sent_to() {
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
 }
 
+// H09a: `ae rename` changes a session's NAME, never its uuid, slot or launch, so a role's open
+// question stays with the same two seats. Land: `answer`, `review` by the old helper path,
+// `accept`, the role's `withdraw`, `reused` (another session took the old name), `both` (the role
+// renamed too). Green before and after: `plain` (an ordinary asker) and the denials `div` (the
+// journals differ), `thief` (the session that took the old name), `replaced` (a new launch). For
+// `accept` the shared rule is the one guard of `div` and `replaced`.
+#[test]
+fn a_role_opened_ask_follows_a_renamed_recipient_but_no_replacement() {
+    let (world, orc, wrk, ord) = fleet("moved");
+    let moved = wrk.dir.with_file_name("moved");
+    let [od, wd, ud, md] = [&orc.dir, &wrk.dir, &ord.dir, &moved].map(|dir| s(dir));
+    let open = |label: &'static str| {
+        let (asker, dir) = if label == "plain" {
+            (&ord, &ud)
+        } else {
+            (&orc, &od)
+        };
+        let verb = if label == "review" { REVIEW } else { ASK };
+        let argv = [verb, dir, XS, "wrk:wkr", &format!("q-{label}")];
+        let out = world.run(Some(&asker.pane), &argv, &[]);
+        assert_eq!(out.0, Some(0), "setup: {label} opens: {}", out.2);
+        (label, out.1.trim().to_owned())
+    };
+    let labels = "plain answer review accept withdraw div thief reused both replaced";
+    let id: std::collections::BTreeMap<_, _> = labels.split(' ').map(open).collect();
+    let rename = |seat: &Seat, old: &str, new: &str| {
+        add_meta(&seat.dir, "watchdog=false\n");
+        let out = world.run(None, &["rename", old, new], &[]);
+        assert_eq!(out.0, Some(0), "setup: {old} is renamed live: {}", out.2);
+        let link = std::fs::read_link(&seat.dir);
+        assert!(link.is_ok(), "setup: {old} stays as a link");
+    };
+    rename(&wrk, "wrk", "moved");
+    let mut wrong = Vec::new();
+    let (from, to) = ("\"q-div\"", "\"q-forged\"");
+    edit(&mut wrong, &[&moved], &id["div"], from, to);
+    let (w, o, t) = (wrk.pane.as_str(), orc.pane.as_str(), ord.pane.as_str());
+    for (label, pane, verb, dir, want) in [
+        ("plain", w, REPLY, &md, "replied"),
+        ("answer", w, REPLY, &md, "replied"),
+        ("review", w, REPLY, &wd, "replied"),
+        ("accept", w, ACCEPT, &md, "accepted"),
+        ("withdraw", o, WITHDRAW, &od, "cancelled"),
+        ("div", w, ACCEPT, &md, "pending"),
+        ("div", w, REPLY, &md, "pending"),
+        ("thief", t, ACCEPT, &md, "pending"),
+        ("thief", t, REPLY, &md, "pending"),
+        ("reused", w, REPLY, &md, "replied"),
+        ("both", w, REPLY, &md, "replied"),
+        ("replaced", w, ACCEPT, &md, "pending"),
+        ("replaced", w, REPLY, &md, "pending"),
+    ] {
+        match (label, verb) {
+            ("thief", ACCEPT) => rename(&ord, "orchestrator", "wrk"),
+            ("both", _) => rename(&orc, "orc", "helm"),
+            ("replaced", ACCEPT) => swap_meta(&moved, "=tok-wrk\n", "=tok-new\n"),
+            _ => {}
+        }
+        let body = format!("r-{label}");
+        let out = world.run(Some(pane), &[verb, dir, &id[label], &body], &[]);
+        let asker = if label == "plain" { &ord } else { &orc };
+        let rows = [&asker.dir, &moved].map(|dir| {
+            let rows = ae::requests::states(ledger(dir).as_bytes());
+            let row = rows.iter().find(|row| row.id == id[label].as_bytes());
+            row.map_or("missing", ae::requests::Request::status_cell)
+        });
+        let landed = (out.0 == Some(0), rows, count(&received(asker), &body));
+        let wanted = (want != "pending", [want; 2], usize::from(want == "replied"));
+        let why = || format!("{label} {verb}: {landed:?} {}", out.2.trim());
+        wrong.extend((landed != wanted).then(why));
+    }
+    assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
+}
+
 // G8/G9 positives (C6, L3, waiver 68ada956): the role's monitor pane for each daemon action
 // (plan r4:43; the live daemon is a named residual), a seat inside the role (ask, review,
 // interrupt), an ordinary session NAMED `orchestrator`, and the owner carry: the real
