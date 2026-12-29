@@ -1867,22 +1867,42 @@ mod unreachable {
             });
         }
 
-        /// The client of `seat` starts again, now with the name of the tool, so ae knows this start.
-        fn starts_as_the_tool(&self, seat: &str) {
+        /// The command of a client of `seat` with the name of the tool, so ae knows the start of it.
+        fn tool_of(&self, seat: &str) -> String {
             let scratch = &self.rig.scratch;
             let tool = scratch.join("tool").join("claude");
             if !tool.exists() {
                 fs::create_dir(scratch.join("tool")).expect("SETUP: a place for the client");
                 std::os::unix::fs::symlink("/usr/bin/perl", &tool).expect("SETUP: its name");
             }
-            let run = format!(
-                "exec {} {} {}",
+            format!(
+                "{} {} {}",
                 tool.display(),
                 scratch.join("claude").display(),
                 self.rig.receipt(A, seat).display()
-            );
+            )
+        }
+
+        /// The client of `seat` starts again, now with the name of the tool, so ae knows this start.
+        fn starts_as_the_tool(&self, seat: &str) {
+            let run = format!("exec {}", self.tool_of(seat));
             self.rig
                 .tmux(&["respawn-pane", "-k", "-t", self.pane(seat), &run]);
+            self.widens(seat);
+        }
+
+        /// The tool of `seat` ended. A shell is left in its pane.
+        fn loses_its_tool(&self, seat: &str) {
+            let shell = ["respawn-pane", "-k", "-t", self.pane(seat), "exec /bin/sh"];
+            self.rig.tmux(&shell);
+        }
+
+        /// A person types the command of the tool into that shell, so the tool runs below the shell. ae ends
+        /// a death only for such a tool. [`World::starts_as_the_tool`] has no shell above its tool.
+        fn starts_in_its_shell(&self, seat: &str) {
+            let run = self.tool_of(seat);
+            self.rig
+                .tmux(&["send-keys", "-t", self.pane(seat), &run, "Enter"]);
             self.widens(seat);
         }
 
@@ -2130,8 +2150,8 @@ mod unreachable {
         assert_eq!(ended, 3, "control: {}", world.journal());
     }
 
-    /// ae asked the worker in vain, and then its tool died. A watchdog booked the death. The tool runs again
-    /// before the next watchdog looks. All boxes are empty.
+    /// ae asked the worker in vain, and then its tool died. A watchdog booked the death. A person starts the
+    /// tool again in its pane before the next watchdog looks. All boxes are empty.
     ///
     /// RED on `1ce3ae086`: in the cycle that finds the tool back, the death still hides the older alert
     /// (`watchdog_daemon.rs:3435`). So ae books that alert again without a try (`accounting.rs:1842`).
@@ -2142,8 +2162,7 @@ mod unreachable {
         const DIED: &str = "agent process dead";
         let world = World::new("ends-dead");
         world.is_asked_in_vain();
-        let shell = ["respawn-pane", "-k", "-t", world.pane(KID), "exec /bin/sh"];
-        world.rig.tmux(&shell);
+        world.loses_its_tool(KID);
         let mut watch = Watch::start(&world, "ends-dead-a");
         for _ in 0..8 {
             if world.rows(DIED) == 0 {
@@ -2153,8 +2172,10 @@ mod unreachable {
         }
         assert_ne!(world.rows(DIED), 0, "SETUP: {}", world.journal());
         watch.stop();
-        world.starts_as_the_tool(KID);
+        world.starts_in_its_shell(KID);
         world.gets_each_question("ends-dead-b");
+        let back = world.rows("agent process back");
+        assert_eq!(back, 1, "control: {}", world.journal());
     }
 
     /// ae cannot remind any seat, so it calls for the owner about each. Then a peer reaches the lead, the
