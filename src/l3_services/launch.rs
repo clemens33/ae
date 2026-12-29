@@ -770,6 +770,50 @@ mod tests {
         );
     }
 
+    /// The words that `_run` execs for `cmd`, joined by `|`, or the lexer's refusal.
+    fn execed(cmd: &str) -> String {
+        let words = crate::words::split(cmd, &|_| Some("/h".to_owned()));
+        words.unwrap_or_else(|why| vec![why]).join("|")
+    }
+
+    /// A quoted value is ONE argument: a flag-shaped word in it is text, not a session option.
+    /// This pins the argv only, not what a tool grants for a shortened rule.
+    #[test]
+    fn a_fresh_start_drops_session_options_and_keeps_every_quoted_value_whole() {
+        let rows = [
+            (
+                "claude --continue --allowedTools 'Bash(git rebase --continue *)' --model m",
+                "claude|--allowedTools|Bash(git rebase --continue *)|--model|m|--session-id|u",
+            ),
+            (
+                "claude --resume old --allowedTools \"Bash(claude --resume old *)\" --model m",
+                "claude|--allowedTools|Bash(claude --resume old *)|--model|m|--session-id|u",
+            ),
+            // The argument of a real option can be quoted too, and it goes whole.
+            ("claude --resume 'a b' -x", "claude|-x|--session-id|u"),
+            ("agy --conversation A -i 'sh -c  x'", "agy|-i|sh -c  x"),
+            (
+                "grok -r old --rules 'never rm -rf a tree' -m x",
+                "grok|--rules|never rm -rf a tree|-m|x|--session-id|u",
+            ),
+        ];
+        for (profile, launched) in rows {
+            let own = format!("|{}|--session-id|u|", execed(profile));
+            let kept = |word: &str| own.contains(&format!("|{word}|"));
+            let valid = crate::launch_cmd::lex_simple_command(profile).is_ok();
+            assert!(valid && launched.split('|').all(kept), "setup: {profile}");
+        }
+        let got = rows.map(|(profile, _)| execed(&inject_session_id(profile, "u")));
+        assert_eq!(got, rows.map(|(_, launched)| launched));
+    }
+
+    #[test]
+    fn a_fresh_start_keeps_a_quoted_prefix_and_its_variable() {
+        let profile = "CLAUDE_CONFIG_DIR=\"$HOME/a b\" claude --continue --model m";
+        let launched = "CLAUDE_CONFIG_DIR=/h/a b|claude|--model|m|--session-id|u";
+        assert_eq!(execed(&inject_session_id(profile, "u")), launched);
+    }
+
     #[test]
     fn each_tool_gets_its_own_context_channel() {
         let dir = scratch("ctx");
