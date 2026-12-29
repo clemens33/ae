@@ -2016,10 +2016,21 @@ mod tests {
     /// What the wait answers for a complete handover whose ask was recorded at `place`: `actor` is
     /// the session that asked, `pin` and `slot` the asked seat, `own` the id that `sess` has now.
     /// The name `former` is taken again, and the text there marks a longer memo.
-    fn judged(place: &str, [actor, pin, own, slot]: [&str; 4]) -> io::Result<String> {
+    /// The `pin` "old" is an ask from before pins and launch tokens, the `own` "gone" a lost meta.
+    fn judged(case: &str, place: &str, [actor, pin, own, slot]: [&str; 4]) -> io::Result<String> {
+        const OTHER: &str = "ae-20260829T000001Z-abcd1234";
         let s = Scratch::new("retry-identity");
         let (dir, was) = (s.0.join("sess"), place.trim_start_matches("alias/"));
-        let file = format!("messages/{REF}.ask.0a1b2c.txt");
+        // The shell writer left a text without `.txt` where its own rename of it failed.
+        let (verb, action, id, tail) = match case {
+            "compact" => ("compact", "ask", REF, "0a1b2c.txt"),
+            "shell text" => ("compact", "ask", REF, "Ab3dEf"),
+            "other shell" => ("compact", "ask", OTHER, "Ab3dEf"),
+            "other text" => ("reboot", "ask", OTHER, "0a1b2c.txt"),
+            "review" => ("reboot", "review", REF, "0a1b2c.txt"),
+            _ => ("reboot", "ask", REF, "0a1b2c.txt"),
+        };
+        let file = format!("messages/{id}.ask.{tail}");
         for (name, size) in [("sess", 0), ("former", 99)] {
             std::fs::create_dir_all(s.0.join(name).join("messages"))?;
             let text = format!("AE-COMPACT-MEMO-BASELINE={size}\n");
@@ -2027,15 +2038,23 @@ mod tests {
         }
         std::os::unix::fs::symlink(&s.0, s.0.join("alias"))?;
         let ask = format!(
-            "{{\"ts\":\"2026-08-29T00:00:00Z\",\"actor\":\"ae:reboot:{actor}\",\"action\":\"ask\",\"target\":\"cl:main\",\"ref\":\"{REF}\",\"actor_session\":\"{was}\",\"target_slot\":\"{slot}\",\"target_session\":\"{was}\",\"target_session_id\":\"{pin}\",\"target_launch_id\":\"tok-old\",\"body_file\":\"{}/{place}/{file}\"}}\n",
+            "{{\"ts\":\"2026-08-29T00:00:00Z\",\"actor\":\"ae:{verb}:{actor}\",\"action\":\"{action}\",\"target\":\"cl:main\",\"ref\":\"{REF}\",\"actor_session\":\"{was}\",\"target_slot\":\"{slot}\",\"target_session\":\"{was}\",\"target_session_id\":\"{pin}\",\"target_launch_id\":\"tok-old\",\"body_file\":\"{}/{place}/{file}\"}}\n",
             s.0.display()
         );
+        let ask = ask.replace("\"old\",\"target_launch_id\":\"tok-old\"", "\"\"");
         store::open(&dir).append_event(&ask.replace(",\"target_session_id\":\"\"", ""))?;
         store::open(&dir).append_event(&format!(
-            "{{\"ts\":\"2026-08-29T00:01:00Z\",\"actor\":\"cl:main\",\"action\":\"reply\",\"target\":\"ae:reboot:{actor}\",\"ref\":\"{REF}\",\"actor_slot\":\"main\",\"actor_session\":\"sess\",\"actor_session_id\":\"{UUID}\"}}\n"
+            "{{\"ts\":\"2026-08-29T00:01:00Z\",\"actor\":\"cl:main\",\"action\":\"reply\",\"target\":\"ae:{verb}:{actor}\",\"ref\":\"{REF}\",\"actor_slot\":\"main\",\"actor_session\":\"sess\",\"actor_session_id\":\"{UUID}\"}}\n"
         ))?;
+        // The ledger must take the reply as the answer to this very ask, if it asked this main.
+        let replied = status_of(&dir) == requests::Status::Replied;
+        let asked = slot == "main" && (pin == UUID || place == "sess");
+        assert_eq!(replied, asked, "setup: {case}");
         store::open(&dir).append_memo(b"2026-08-29T00:01:00Z\tcl:main\thandover\tnext\n")?;
         std::fs::write(dir.join("meta"), format!("session_id={own}\n"))?;
+        if own == "gone" {
+            std::fs::remove_file(dir.join("meta"))?;
+        }
         let mut said = Vec::new();
         let code = wait_step(&dir, REF, 0, &mut said)?;
         Ok(format!("{code} {}", String::from_utf8_lossy(&said)))
@@ -2055,8 +2074,16 @@ mod tests {
             ("foreign asker", moved, [OTHER, UUID, UUID, "main"], refused),
             ("to worker", moved, [UUID, UUID, UUID, "worker.0"], refused),
             ("in place", "sess", [OTHER, UUID, UUID, "main"], refused),
+            ("compact", moved, [UUID, UUID, "gone", "main"], refused),
+            ("shell text", "sess", [UUID, "old", UUID, "main"], done),
+            ("other shell", "sess", [UUID, "old", UUID, "main"], refused),
+            ("old ask", "sess", [UUID, "old", UUID, "main"], done),
+            ("other text", "sess", [UUID, "old", UUID, "main"], refused),
+            ("no meta", "sess", [UUID, "old", "gone", "main"], refused),
+            ("no ids", "sess", ["", "old", "", "main"], refused),
+            ("review", moved, [UUID, UUID, UUID, "main"], refused),
         ]
-        .map(|(case, place, ids, want)| (case, want, judged(place, ids).expect("setup")));
+        .map(|(case, place, ids, want)| (case, want, judged(case, place, ids).expect("setup")));
         let right = |(_, want, text): &(&str, &str, String)| text.starts_with(*want);
         assert!(said.iter().all(right), "{said:#?}");
     }
