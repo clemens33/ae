@@ -105,6 +105,8 @@ macro_rules! scene {
 
 const WIDE: [&str; 2] = ["120", "40"];
 const SMALL: [&str; 2] = ["80", "24"];
+/// So narrow that both clients break the chip of a long paste onto a second row.
+const NARROW: [&str; 2] = ["28", "40"];
 
 const CLAUDE: Scene = scene!("claude", "plain", WIDE, "plain", "clear", "clear");
 const CODEX: Scene = scene!("codex", "plain", WIDE, "plain", "clear", "clear");
@@ -997,6 +999,7 @@ lands! {
     lands_claude_wrapped: CLAUDE_ROWS;
     lands_claude_chip: CLAUDE_LONG;
     lands_claude_chip_of_one_line_break: CLAUDE_SINGLE;
+    lands_claude_chip_on_two_rows: scene!("claude", "long-narrow", NARROW, "long", "narrow-clear", "narrow-clear");
     lands_claude_wide: scene!("claude", "wide", WIDE, "wide", "clear", "clear");
     lands_claude_emoji: scene!("claude", "emoji", WIDE, "emoji", "clear", "clear");
     lands_claude_rtl: scene!("claude", "rtl", WIDE, "rtl", "clear", "clear");
@@ -1007,6 +1010,7 @@ lands! {
     lands_codex_plain: CODEX;
     lands_codex_wrapped: CODEX_ROWS;
     lands_codex_chip: CODEX_LONG;
+    lands_codex_chip_on_two_rows: scene!("codex", "long-narrow", NARROW, "long", "narrow-clear", "narrow-clear");
     lands_codex_wide: scene!("codex", "wide", WIDE, "wide", "clear", "clear");
     lands_codex_emoji: scene!("codex", "emoji", WIDE, "emoji", "clear", "clear");
     lands_codex_rtl: scene!("codex", "rtl", WIDE, "rtl", "clear", "clear");

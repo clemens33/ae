@@ -10,7 +10,8 @@ line `⟦ae:msg from tui⟧`, a line break, and the words. It was pasted as ae d
 bracketed. The `.txt` files hold the payloads byte for byte, and the spec proves
 that ae pastes exactly these bytes.
 
-Panes are 120x40. The `tall` and `-small` frames are 80x24. Blank rows at the end are cut.
+Panes are 120x40. The `tall` and `-small` frames are 80x24, the `narrow` ones 28x40 and the
+`-slim` ones 16x40. Blank rows at the end are cut.
 
 | Payload | Words |
 |---|---|
@@ -42,6 +43,9 @@ Panes are 120x40. The `tall` and `-small` frames are 80x24. Blank rows at the en
 | `<tool>-clear.esc` | the idle client after that turn, its box empty |
 | `<tool>-tall-clear.esc`, `-after.esc` | the same two moments at 80x24 |
 | `<tool>-<payload>-small.esc` | the payload in the box at 80x24 |
+| `<tool>-narrow-clear.esc`, `<tool>-long-narrow.esc` | the empty box at 28x40, and `long.txt` in it. Its chip does not fit on one row, and each client breaks it at a blank |
+| `<tool>-long-slim.esc` | the same chip at 16x40, on three rows |
+| `<tool>-long-narrow-words.esc`, `-two.esc`, `-break.esc` | the chip at 28x40, and behind it a word that a person typed, a second text that a person pasted, or a typed line break |
 | `claude-unseen-removed.esc` | after the first Enter: Claude took three characters out, kept the rest in the box and asks for a second Enter |
 | `<tool>-busy*.esc` | a turn runs: before the paste (`-clear`), pasted, after the Enter (`-after`) |
 | `<tool>-compact*.esc` | the client compacts: the same three moments |

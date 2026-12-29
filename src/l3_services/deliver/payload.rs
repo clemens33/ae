@@ -651,6 +651,54 @@ mod tests {
         }
     }
 
+    /// A recorded box, and the payload of every `long` one of them. Provenance:
+    /// tests/fixtures/own-enter/README.md.
+    macro_rules! own_enter {
+        ($name:literal) => {
+            include_str!(concat!("../../../tests/fixtures/own-enter/", $name, ".esc"))
+        };
+    }
+    const LONG: &str = include_str!("../../../tests/fixtures/own-enter/long.txt");
+
+    /// In a narrow pane a client breaks its chip at its blanks, on as many rows
+    /// as it needs. All rows together are the one chip.
+    #[test]
+    fn a_chip_on_several_rows_is_the_own_paste_only_alone_and_with_its_count() {
+        let claude = (CLAUDE, ("+30", "+29"));
+        let codex = (CODEX, ("2207", "2206"));
+        for ((drawing, (count, other)), frame) in [
+            (claude, own_enter!("claude-long-narrow")),
+            (claude, own_enter!("claude-long-slim")),
+            (codex, own_enter!("codex-long-narrow")),
+            (codex, own_enter!("codex-long-slim")),
+        ] {
+            let draft = Draft::new(drawing.model, drawing.chip, LONG);
+            assert!(matches!(draft.read(frame), Some(Shown::Chip(_))), "{frame}");
+            let foreign = frame.replace(count, other);
+            assert_ne!(foreign, frame, "setup: another count");
+            assert_eq!(draft.read(&foreign), None, "{foreign}");
+            // A client redraws an accent, so such a text may differ from the
+            // box. The chip of another paste is no such text, even where a row
+            // ends inside its first words.
+            let accent = Draft::new(drawing.model, drawing.chip, "cafe\u{301}\nand a row");
+            assert_eq!(accent.read(frame), None, "{frame}");
+            // The proof of a later recovery stays stricter.
+            assert_eq!(shown(frame, drawing, LONG), None, "{frame}");
+        }
+        // A person typed a word, pasted a second text or typed a line break.
+        for (drawing, frame) in [
+            (CLAUDE, own_enter!("claude-long-narrow-words")),
+            (CLAUDE, own_enter!("claude-long-narrow-two")),
+            (CLAUDE, own_enter!("claude-long-narrow-break")),
+            (CODEX, own_enter!("codex-long-narrow-words")),
+            (CODEX, own_enter!("codex-long-narrow-two")),
+            (CODEX, own_enter!("codex-long-narrow-break")),
+        ] {
+            let draft = Draft::new(drawing.model, drawing.chip, LONG);
+            assert_eq!(draft.read(frame), None, "{frame}");
+        }
+    }
+
     /// codex-cli 0.174.0 between its two rules: one typed line codex wrapped at
     /// two widths, and one paste it drew as a chip. Provenance:
     /// tests/fixtures/codex-composer/README.md.
