@@ -1,0 +1,3 @@
+⟦ae:msg from tui⟧
+1️⃣ run the gate
+2️⃣ read the log

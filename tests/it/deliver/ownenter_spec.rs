@@ -466,6 +466,18 @@ fn a_person_who_types_at_either_end_of_the_paste_gets_no_enter() {
     }
 }
 
+/// Both clients draw the emoji of a keycap as it was pasted. So a text that holds one is compared like
+/// any other, and the words of a person beside it stop the Enter.
+#[test]
+fn words_beside_a_text_with_a_keycap_get_no_enter() {
+    for scene in [
+        scene!("claude", "keycap-words", WIDE, "keycap", "clear", "clear"),
+        scene!("codex", "keycap-words", WIDE, "keycap", "clear", "clear"),
+    ] {
+        let _ = stops(scene.name, &scene, scene.pasted);
+    }
+}
+
 /// The chip of another paste is not ae's, however alike it looks.
 #[test]
 fn a_chip_of_another_count_gets_no_enter() {
@@ -785,6 +797,32 @@ fn a_visible_turn_of_many_rows_counts_as_sent() {
     }
 }
 
+/// Both clients draw a turn as Markdown: a code span and bold words lose their marks. The words still
+/// are those of the message.
+#[test]
+fn a_visible_turn_without_its_markdown_marks_counts_as_sent() {
+    for scene in [
+        scene!(
+            "claude",
+            "stash-code",
+            WIDE,
+            "code",
+            "stash-code-clear",
+            "stash-code-after"
+        ),
+        scene!(
+            "codex",
+            "typed-code",
+            WIDE,
+            "code",
+            "typed-code-clear",
+            "typed-code-after"
+        ),
+    ] {
+        lands(&scene);
+    }
+}
+
 /// Other words stand in the box after an Enter and no new turn shows: no further key, and ae claims
 /// nothing. An equal message higher up in the transcript was there before and proves nothing. Every
 /// retry looks anew.
@@ -971,6 +1009,9 @@ fn lands_every_shape_in_claude() {
         "columns" "columns",
         "words" "words",
         "table" "table",
+        "keycap" "keycap",
+        "kana" "kana",
+        "hangul" "hangul",
     );
     every_shape_lands("oe-shapes", &shapes);
 }
@@ -1002,6 +1043,17 @@ fn lands_every_shape_in_codex() {
         "columns" "columns",
         "words" "words",
         "table" "table",
+        "keycap" "keycap",
+        "bengali" "bengali",
+        "tamil" "tamil",
+        "telugu" "telugu",
+        "gujarati" "gujarati",
+        "kannada" "kannada",
+        "malayalam" "malayalam",
+        "punjabi" "punjabi",
+        "sinhala" "sinhala",
+        "burmese" "burmese",
+        "khmer" "khmer",
     );
     every_shape_lands("oe-cxshapes", &shapes);
 }
@@ -1017,6 +1069,22 @@ fn lands_every_shape_in_a_small_codex() {
         "columns-small" "columns",
     );
     every_shape_lands("oe-cxsmall", &shapes);
+}
+
+/// The lines of a log hold control characters. tmux 3.8 turns them into printed ones on the way to the
+/// client and older ones do not, so here the frame counts and not the bytes that arrived.
+#[test]
+fn lands_control_characters() {
+    for scene in [
+        scene!("claude", "ansi", WIDE, "ansi", "clear", "clear"),
+        scene!("codex", "ansi", WIDE, "ansi", "clear", "clear"),
+    ] {
+        let rig = seat(scene.name, &scene);
+        let steps = [("paste", scene.pasted), ("enter-1", scene.after)];
+        let said = through(&rig, (ae::cli::SEND, &["tui", scene.body()]), &steps, &[]);
+        assert_eq!(reached(&rig), "PE", "{}: {}", scene.name, said.2);
+        told_sent(&rig, &said);
+    }
 }
 
 /// Guard: Claude takes the characters that draw nothing out of the text at the first Enter, keeps

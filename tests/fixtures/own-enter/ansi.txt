@@ -1,0 +1,2 @@
+⟦ae:msg from tui⟧
+the log says [31mred[0m and then stops

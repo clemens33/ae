@@ -27,6 +27,11 @@ Panes are 120x40. The `tall` and `-small` frames are 80x24. Blank rows at the en
 | `unseen.txt` | a zero-width blank, a mark of direction, a soft hyphen, a no-break blank. No client draws the first three |
 | `accents.txt`, `hindi.txt`, `thai.txt` | combining marks. Claude draws the composed letters of `accents.txt`, and neither client draws `hindi.txt` as it was pasted |
 | `flags.txt`, `words.txt`, `table.txt` | emoji of several characters; a link and a word that Claude colours; a table |
+| `keycap.txt` | two rows that begin with the emoji of a digit. Both clients draw it as pasted |
+| `kana.txt`, `hangul.txt` | Japanese and Korean spelled with combining parts, as macOS spells file names. Claude draws the composed letters |
+| `bengali.txt`, `tamil.txt`, `telugu.txt`, `gujarati.txt`, `kannada.txt`, `malayalam.txt`, `punjabi.txt`, `sinhala.txt`, `burmese.txt`, `khmer.txt` | scripts whose signs join. Codex leaves letters of its placeholder between them |
+| `ansi.txt` | a log line with a colour code. tmux 3.8 draws the escape character as `^[` |
+| `code.txt` | a question with a code span and a bold word |
 
 | Frame | What it shows |
 |---|---|
@@ -41,11 +46,13 @@ Panes are 120x40. The `tall` and `-small` frames are 80x24. Blank rows at the en
 | `claude-stash-busy*.esc` | the same while a turn runs. The message is queued, and Claude says so |
 | `claude-stash-ask*.esc`, `claude-stash-request*.esc` | a stashed draft again, with a message of many rows |
 | `codex-typed-ask*.esc`, `codex-typed-request*.esc` | the same messages in Codex. A person typed new words right after the Enter (`-after`) |
+| `claude-stash-code*.esc`, `codex-typed-code*.esc` | the same two exchanges with `code.txt`. The turn stands there without the marks of Markdown |
 | `claude-question*.esc` | the question panel opened between the look at the empty box (`-clear`) and the paste. `-closed`: Escape closed it, and the paste stands in the box |
 | `codex-approval*.esc` | the approval of a command, at the same moments. Codex drops the paste |
 | `codex-search*.esc` | the history search of Codex. It holds the paste in its own field, and Escape drops it |
 | `codex-person-chip.esc` | a folded paste of a person, 1919 characters |
 | `claude-words-before.esc`, `claude-words-after.esc`, `codex-words-before.esc` | a person typed at that end of ae's paste |
+| `claude-keycap-words.esc`, `codex-keycap-words.esc` | the same with `keycap.txt`: words before it in Claude, behind it in Codex |
 
 **Scrubbed:** the random parts of the probe's temporary folder, by text of the same
 length, so no row moved. No user name, host, account or home path appears.

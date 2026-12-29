@@ -1,0 +1,4 @@
+⟦ae:msg from tui⟧
+Is `deliver.rs:3122` right, or must the check be **strict**?
+
+Reply only with: yes or no
