@@ -4240,7 +4240,9 @@ unreadable frame; then the dead proof's own ladder.
 recoverable by hand. Before the meta is written the seat still records its old profile and
 has no start marker, so `relaunch` brings it back on the tool it had — whether the stop
 had already happened or not. After the meta is written the pane sits at its shell, which
-is exactly what `relaunch` finishes — the refusal says so by name.
+is exactly what `relaunch` finishes — the refusal says so by name. Both remedies assume that
+the slot still holds this seat. If another seat takes it before the meta is written, also
+under the same name, ae writes no move and starts nothing: check the current seat first.
 
 **A profile with no way off its account** gets ONE stderr line before the move starts, naming
 the profile and, where ae can name one, the `[auto_reseat]` line that would give it one: a usage limit on that account

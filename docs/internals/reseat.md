@@ -295,7 +295,7 @@ Then, under `.lifecycle.<session>.lock`:
     between creating a conversation and resuming one, so without it the store
     would be copied and the successor would open a new conversation beside it.
     A KEPT seat does the same, its pack held in memory for the post-start proof;
-12. ONE guarded meta replacement (`meta::publish_seat_move`);
+12. ONE guarded meta replacement (`meta::publish_proven_seat_move`). Unless it succeeds, stop here;
 13. `read_seat` again — the command, the tool and the conversation are the new
     profile's now — then `start`.
 
@@ -314,14 +314,14 @@ to 45 s and no session may be held out of its own lifecycle for that. Past it:
 
 ## The meta move
 
-`meta::reseated` is pure. Production writes through
-`meta::publish_seat_move_from`. A reseat holds the lifecycle lock so no second
+`meta::reseated_from` is pure. Production writes through
+`meta::publish_proven_seat_move`. A reseat holds the lifecycle lock so no second
 reseat interleaves, but a `retire` plus a re-`spawn` can land a DIFFERENT seat on
 the slot, under the same name too, and that successor must not inherit the move.
 
 One guarded replacement makes two checks under the meta lock:
 
-- **Launch proof.** `publish_seat_move_from` calls `meta::seat_move_launch`.
+- **Launch proof.** `publish_proven_seat_move` calls `meta::seat_move_launch`.
   `launch_id.<slot>` must equal what the reseat read under the lifecycle lock,
   before the stop. An absent row is a proof too: a seat older than launch ids has
   none, and the row must still be absent.
@@ -331,10 +331,18 @@ A bare, empty or repeated `launch_id.<slot>` row is damaged and proves nothing.
 The reseat refuses it before the stop, and the publication writes nothing if it
 finds one.
 
-Later effects are separate. These checks do not protect the slot's launch files,
-the seed file or the journal, which the reseat writes before the publication, or a
-later `capture_floor` write by slot. A start attempt can follow a skipped
-publication. It targets the pane that the reseat admitted, so an attempt is not a
+A skipped publication ends the reseat. It writes no meta row and no effort ending. It does not enter
+the start step, so there is no `.launch-attempt` stamp, no `capture_floor` write and no paste. The
+reseat exits 1 and says that it could not verify the move. A failed write also ends the reseat before
+the start. Its message says that the move was not written, or was written but may not survive a crash.
+
+Earlier effects stay. The reseat can already have stopped the tool, carried the conversation, cleared
+the slot's launch files and published the seed file. The checks protect none of these. The two journal
+records differ. The seat-launch record is an attempt record: it is appended before the checks, a failed
+append only warns, and it can name a move that never landed. The effort ending is appended inside the
+publication, after the checks hold and before the write: a failed append stops the write. A seat that
+takes the slot after a landed publication is not protected either, because the start writes
+`capture_floor` by slot. The start targets the pane that the reseat admitted, so an attempt is not a
 delivery to the replacement.
 
 `meta::Conversation` says what becomes of the conversation, as ONE value: the
@@ -440,12 +448,13 @@ record's `from` and `to` spell `profile@client` wherever a client applies
 All four arms also REMOVE every `effort.<slot>` line, bare, damaged and CR-ended
 ones included: a quota-driven effort record belongs to the setup that is
 leaving, and the `reseat` record resets the seat's effort fold in the journal.
-Before that removal is published, `meta::publish_seat_move` journals the
+Before that removal is published, `meta::publish_proven_seat_move` journals the
 record's end, under `meta.lock` and then the journal lock: ONE watchdog
 `effort-discarded`, ref the record's episode (empty for a damaged record),
-summary `reseat`. A seat without an effort line reads no journal. An append
-that fails publishes nothing, so the seat keeps its profile, its rows and its
-record, and the reseat says the move could not be recorded. An applied episode has
+summary `reseat`. A seat without an effort line reads no journal. A skipped
+publication journals no ending. An append that fails publishes nothing, so the
+seat keeps its profile, its rows and its record, and the reseat says the move
+was not written. An applied episode has
 ONE journaled ending, whichever path wrote it: when the journal already holds
 a well-formed watchdog discard for the seat with the record's ref after its
 last `effort-episode` (a retried reseat, or a resume's `off` or `fresh`
