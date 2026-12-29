@@ -769,19 +769,17 @@ fn reply_seen(events: &[u8], reference: &str, session: &str) -> bool {
     })
 }
 
-/// At least one VALID handover row appended after `baseline`.
-fn memo_after(memo: &[u8], baseline: usize) -> bool {
+/// Authors of valid handover rows appended after this request's baseline.
+fn handover_authors_after(memo: &[u8], baseline: usize) -> impl Iterator<Item = &[u8]> {
     let tail = memo.get(baseline..).unwrap_or(&[]);
-    tail.split(|&b| b == b'\n').any(|row| {
-        if row.is_empty() {
-            return false;
-        }
+    tail.split(|&b| b == b'\n').filter_map(|row| {
         let mut cols = row.splitn(4, |&b| b == b'\t');
-        let ts = cols.next().unwrap_or_default();
-        let author = cols.next().unwrap_or_default();
-        let topic = cols.next().unwrap_or_default();
-        let text = cols.next().unwrap_or_default();
-        !ts.is_empty() && !author.is_empty() && topic == b"handover" && !text.is_empty()
+        let ts = cols.next()?;
+        let author = cols.next()?;
+        let topic = cols.next()?;
+        let text = cols.next()?;
+        (!ts.is_empty() && !author.is_empty() && topic == b"handover" && !text.is_empty())
+            .then_some(author)
     })
 }
 
@@ -829,7 +827,9 @@ pub(crate) fn wait_step(
     let mut saw_memo;
     loop {
         saw_reply = reply_seen(&store.container(), reference, &name);
-        saw_memo = memo_after(&store.memo_bytes_or_empty(), baseline);
+        // The ask names main. The reply's display name can be changed with --as.
+        saw_memo = handover_authors_after(&store.memo_bytes_or_empty(), baseline)
+            .any(|author| author == req.to.as_slice());
         if saw_reply && saw_memo {
             writeln!(
                 err,
@@ -1002,6 +1002,11 @@ pub(crate) fn find_outstanding_step(
     };
     out.write_all(&found.unwrap_or_default())?;
     Ok(0)
+}
+
+#[cfg(test)]
+fn memo_after(memo: &[u8], baseline: usize) -> bool {
+    handover_authors_after(memo, baseline).next().is_some()
 }
 
 #[cfg(test)]
