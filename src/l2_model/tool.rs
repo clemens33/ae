@@ -2903,7 +2903,9 @@ mod tests {
     }
 
     /// The measured chip forms, each exact: what the count counts, and that
-    /// nothing but the one harness's own token matches.
+    /// nothing but the one harness's own token matches. Claude writes `+1 line`
+    /// and `+2 lines` (2.1.358). The count decides, so either noun may stand
+    /// behind any count but none.
     #[test]
     fn a_paste_chip_stands_for_a_payload_of_exactly_its_count() {
         let claude = ToolKind::Claude.adapter().input.paste_chip;
@@ -2917,9 +2919,11 @@ mod tests {
         ] {
             for off in [-1, 0, 1] {
                 let exact = off == 0;
-                let drawn = format!("[Pasted text #8 +{} lines]", breaks + off);
-                assert_eq!(claude.stands_for(&drawn, payload), exact, "{drawn}");
-                assert!(!codex.stands_for(&drawn, payload), "{drawn}");
+                for noun in ["line", "lines"] {
+                    let drawn = format!("[Pasted text #8 +{} {noun}]", breaks + off);
+                    assert_eq!(claude.stands_for(&drawn, payload), exact, "{drawn}");
+                    assert!(!codex.stands_for(&drawn, payload), "{drawn}");
+                }
                 let drawn = format!("[Pasted Content {} chars]", scalars + off);
                 assert_eq!(codex.stands_for(&drawn, payload), exact, "{drawn}");
                 assert!(!claude.stands_for(&drawn, payload), "{drawn}");
@@ -2927,6 +2931,7 @@ mod tests {
         }
         assert!(claude.stands_for("[Pasted text #12]", "one long line"));
         for drawn in [
+            "[Pasted text #12 +0 line]",
             "[Pasted text #12 +0 lines]",
             "[Pasted text #]",
             "[Pasted text #0]",
@@ -2936,15 +2941,32 @@ mod tests {
             "Pasted text #1]",
             "[Pasted text #1] ",
             " [Pasted text #1]",
+            "[Pasted text #1 +1 line]",
             "[Pasted text #1 +1 lines]",
         ] {
             assert!(!claude.stands_for(drawn, "one long line"), "{drawn}");
         }
         for drawn in [
             "[Pasted text #1]",
+            "[Pasted text #1 +01 line]",
             "[Pasted text #1 +01 lines]",
-            "[Pasted text #1 +1 line]",
+            "[Pasted text # +1 line]",
             "[Pasted text # +1 lines]",
+            "[Pasted text #1 +1]",
+            "[Pasted text #1 +1 ]",
+            "[Pasted text #1 +1 row]",
+            "[Pasted text #1 +1 Line]",
+            "[Pasted text #1 +1 liness]",
+            "[Pasted text #1 +1 lines line]",
+            "[Pasted text #1 +1  line]",
+            "[Pasted text #1  +1 line]",
+            "[Pasted text #1 +1line]",
+            "[Pasted text #1 +1 line ]",
+            "[Pasted text #1 1 line]",
+            "[Pasted text #1 +1 line",
+            "[Pasted text #1 +1 line] ",
+            "[Pasted text #1 +1 line][Pasted text #2 +1 line]",
+            "[...Truncated text #1 +1 line...]",
             "[...Truncated text #1 +1 lines...]",
         ] {
             assert!(!claude.stands_for(drawn, "a\nb"), "{drawn}");
@@ -2960,6 +2982,7 @@ mod tests {
         for tool in [ToolKind::Muse, ToolKind::Gemini, ToolKind::Unknown] {
             let chip = tool.adapter().input.paste_chip;
             assert!(!chip.stands_for("[Pasted Content 3 chars]", "a\nb"));
+            assert!(!chip.stands_for("[Pasted text #1 +1 line]", "a\nb"));
             assert!(!chip.stands_for("[Pasted text #1 +1 lines]", "a\nb"));
         }
     }

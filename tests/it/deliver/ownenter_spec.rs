@@ -110,6 +110,9 @@ const CLAUDE: Scene = scene!("claude", "plain", WIDE, "plain", "clear", "clear")
 const CODEX: Scene = scene!("codex", "plain", WIDE, "plain", "clear", "clear");
 const CLAUDE_LONG: Scene = scene!("claude", "long", WIDE, "long", "clear", "clear");
 const CODEX_LONG: Scene = scene!("codex", "long", WIDE, "long", "clear", "clear");
+/// A message of one long paragraph. ae's own line above it makes that one line break, and Claude
+/// writes the noun of its chip in the singular: `+1 line`.
+const CLAUDE_SINGLE: Scene = scene!("claude", "single", WIDE, "single", "clear", "clear");
 const CLAUDE_ROWS: Scene = scene!("claude", "wrapped", WIDE, "wrapped", "clear", "clear");
 const CODEX_ROWS: Scene = scene!("codex", "wrapped", WIDE, "wrapped", "clear", "clear");
 /// A panel of Claude that asks the person. Once it is closed, the paste stands in the box.
@@ -486,6 +489,14 @@ fn a_chip_of_another_count_gets_no_enter() {
     assert_ne!(other, CLAUDE_LONG.pasted, "setup: another count");
     let _ = stops("oe-count", &CLAUDE_LONG, &other);
     let _ = stops("oe-cxcount", &CODEX_LONG, frame!("codex", "person-chip"));
+}
+
+/// The noun is no wildcard for the count. A person's paste of two lines is not ae's of many, and the
+/// other way round.
+#[test]
+fn a_chip_with_the_other_noun_and_another_count_gets_no_enter() {
+    let _ = stops("oe-one-line", &CLAUDE_LONG, CLAUDE_SINGLE.pasted);
+    let _ = stops("oe-many-lines", &CLAUDE_SINGLE, CLAUDE_LONG.pasted);
 }
 
 #[test]
@@ -985,6 +996,7 @@ lands! {
     lands_claude_plain: CLAUDE;
     lands_claude_wrapped: CLAUDE_ROWS;
     lands_claude_chip: CLAUDE_LONG;
+    lands_claude_chip_of_one_line_break: CLAUDE_SINGLE;
     lands_claude_wide: scene!("claude", "wide", WIDE, "wide", "clear", "clear");
     lands_claude_emoji: scene!("claude", "emoji", WIDE, "emoji", "clear", "clear");
     lands_claude_rtl: scene!("claude", "rtl", WIDE, "rtl", "clear", "clear");

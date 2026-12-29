@@ -17,6 +17,7 @@ Panes are 120x40. The `tall` and `-small` frames are 80x24. Blank rows at the en
 | `plain.txt` | three short words |
 | `wrapped.txt` | one paragraph that wraps |
 | `long.txt` | many lines, which both clients fold into a chip |
+| `single.txt` | one paragraph of 872 characters. With ae's own line above it the payload has one line break, and Claude folds it into `[Pasted text #1 +1 line]`, in the singular |
 | `wide.txt`, `emoji.txt`, `rtl.txt` | CJK, emoji, right-to-left |
 | `slash.txt` | words that begin like a command |
 | `tall.txt` | more rows than an 80x24 box of Claude shows: it clips them |
