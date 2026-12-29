@@ -415,7 +415,7 @@ The resume trim keeps every parsed record of the family by action alone (the fam
 
 - **`assign_launch`** on `assign` is the new seat's first `launch_id`, the same value as its `worker-birth` `birth`. It is a member an older core does not know, so it steps over it. `target_launch_id` is not used: it carries role authorization.
 - **`assign_role`** and **`assign_size`** on `assign` are the task's class: one of `build`, `review`, `navigate`, `chore`, `research`, `judge`, and one of `S`, `M`, `L`. `spawn` writes each only when its flag names it. The two are read independently: a missing, repeated, non-string or unknown value is `unclassified` on its own axis and never costs the record. An older core steps over both.
-- **`seat-launch`** is written by a successful `reseat`, one per move, after the seat's new rows are published and before `_run` starts the new launch. It names the move, never the task.
+- **`seat-launch`** is appended by a `reseat` before it tries to publish the move, one per attempt. It can therefore name a move that never landed, and a landed move can lack it, because a failed append only warns. It names the move, never the task.
 
 ```json
 {"ts":"2026-12-03T10:00:00Z","actor":"lead","action":"seat-launch","target":"scout","target_slot":"spawned.3",
@@ -427,12 +427,12 @@ The resume trim keeps every parsed record of the family by action alone (the fam
 | Member | Meaning |
 |---|---|
 | `seat_v` | The member set's version, 1. |
-| `seat_launch` | The launch id the move published. |
-| `seat_prior_launch` | The launch id the seat's meta recorded before the move; absent when none. |
+| `seat_launch` | The launch id the move minted to publish. |
+| `seat_prior_launch` | The launch id the reseat proved for the seat before the stop; absent when the seat recorded none, and `ae stats tasks` does not use a record without it. It shows which launch the move set out to replace, not that the move landed. |
 | `seat_tool`, `seat_client`, `seat_profile` | The tool class, `[clients]` label and profile of the command `_run` starts. |
 | `seat_model`, `seat_effort` or `seat_model_unproved`, `seat_effort_unproved` | The CONFIGURED flags of that command, in the three flag states of [worker birth records](#worker-birth-records). Never the served model. |
 
-The fact is appended before the move publishes the new launch id, so no start of that launch, by the move or by any other path, precedes it. It names the command the move resolved at admission, and every move starts on exactly that command (`reseat::start_seat`): a config edit made during the move's own stop applies at the next launch. The move holds the session's lifecycle lock from before the publish through the start, so no `relaunch` or session launch starts the launch in between. Retry boundary: when the move's start fails and a later `relaunch` starts the same launch, that relaunch reads the config again, and a config edited since the admission runs a command the fact does not name. A failed append prints one `ae: warning:` line and never stops the move; the view then reads the new launch's start as unmatched.
+The fact is appended before the move publishes the new launch id, so no start of that launch, by the move or by any other path, precedes it. A skipped or failed publication leaves the fact in place, and that move starts nothing. A later start of its launch is possible only when ae wrote the update but could not make it durable. It names the command the move resolved at admission, and every move starts on exactly that command (`reseat::start_seat`): a config edit made during the move's own stop applies at the next launch. The move holds the session's lifecycle lock from before the publish through the start, so no `relaunch` or session launch starts the launch in between. Retry boundary: when the move's start fails and a later `relaunch` starts the same launch, that relaunch reads the config again, and a config edited since the admission runs a command the fact does not name. A failed append prints one `ae: warning:` line and never stops the move; the view then reads the new launch's start as unmatched.
 
 **Segments.** A task's first segment is the `worker-birth` whose `birth` equals the `assign`'s `assign_launch`, in the same session id (the birth id is unique, so the slot is not compared). An `assign` without the member (an older core) has one segment of unknown profile, model and effort; the view never guesses by slot. A later segment is a `seat-launch` whose `seat_prior_launch` is the previous segment's launch, ACTIVATED by a start attempt (`conversation-*` from `_run`, its `ref` slot and the record's `target_slot`, `target_session` and `target_session_id` all naming the producer) of its `seat_launch` inside the task window (after the opening, before the closure). Positions decide, never timestamps.
 

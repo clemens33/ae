@@ -4090,10 +4090,11 @@ too. ae does **not** check how the two conversations are related: the output say
 the seat leaves, which stays on disk and in the seat's predecessor list. When Claude recorded a copy
 that ae sees only at this command, the command refuses once and asks you to run it again.
 
-A failure past the stop starts neither the old conversation nor a new one. The seat stays at its shell,
-and the output gives the command to run again. The flag takes a shell outside ae, the lead or the
-colead of the session, and is given once. It takes no `--fast` or `--no-fast`, and the orchestrator seat never names a
-conversation. A stopped session is resumed first.
+A failure past the stop starts neither the old conversation nor a new one. The seat stays at its
+shell, and the output gives the command to run again. If ae cannot verify the move or write it safely,
+the output gives no such command and asks you to check the seat first. The flag takes a shell outside
+ae, the lead or the colead of the session, and is given once. It takes no `--fast` or `--no-fast`, and
+the orchestrator seat never names a conversation. A stopped session is resumed first.
 
 **It does the full round.** A seat whose tool is still running is stopped where it
 stands and then moved: same pane id, same pane stamps, same scrollback, the shell left
@@ -4242,7 +4243,8 @@ has no start marker, so `relaunch` brings it back on the tool it had — whether
 had already happened or not. After the meta is written the pane sits at its shell, which
 is exactly what `relaunch` finishes — the refusal says so by name. Both remedies assume that
 the slot still holds this seat. If another seat takes it before the meta is written, also
-under the same name, ae writes no move and starts nothing: check the current seat first.
+under the same name, ae writes no move and starts nothing: check the current seat first. After
+a write that fails, or may not survive a crash, ae also starts nothing and says the same.
 
 **A profile with no way off its account** gets ONE stderr line before the move starts, naming
 the profile and, where ae can name one, the `[auto_reseat]` line that would give it one: a usage limit on that account

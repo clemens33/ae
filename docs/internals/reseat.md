@@ -335,11 +335,15 @@ A skipped publication ends the reseat. It writes no meta row and no effort endin
 the start step, so there is no `.launch-attempt` stamp, no `capture_floor` write and no paste. The
 reseat exits 1 and says that it could not verify the move. A failed write also ends the reseat before
 the start. Its message says that the move was not written, or was written but may not survive a crash.
+Each of these messages names the seat and its slot and asks for a check of the seat and profile now
+recorded. It allows `relaunch` only when the intended launch still owns the slot and its pane is at a
+shell. A `--conversation` move then prints no command to run again.
 
 Earlier effects stay. The reseat can already have stopped the tool, carried the conversation, cleared
 the slot's launch files and published the seed file. The checks protect none of these. The two journal
 records differ. The seat-launch record is an attempt record: it is appended before the checks, a failed
-append only warns, and it can name a move that never landed. The effort ending is appended inside the
+append only warns, and it can name a move that never landed. Its prior launch is the one the reseat
+proved before the stop. The effort ending is appended inside the
 publication, after the checks hold and before the write: a failed append stops the write. A seat that
 takes the slot after a landed publication is not protected either, because the start writes
 `capture_floor` by slot. The start targets the pane that the reseat admitted, so an attempt is not a
