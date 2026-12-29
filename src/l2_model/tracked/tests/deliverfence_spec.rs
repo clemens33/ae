@@ -753,9 +753,14 @@ fn says_landed(said: &str) -> bool {
         && !denied.iter().any(|claim| said.contains(claim))
 }
 
-/// Whether `said` asks for the same effect once more; a forbidding does not.
+/// Whether `said` asks for the same effect once more; a forbidding does not,
+/// and neither does ae's own whole sentence that it will not retry.
 fn advises_repeat(said: &str) -> bool {
-    let said = said.to_ascii_lowercase().replace("do not ", "never ");
+    // Cut out that one sentence only, and leave its clause break behind.
+    let said = said
+        .to_ascii_lowercase()
+        .replace("ae will not retry it.", ".")
+        .replace("do not ", "never ");
     let again = ["retry", "again", "resend", "re-send"];
     said.split(['.', ';', '\n'])
         .filter(|clause| !clause.contains("never "))
