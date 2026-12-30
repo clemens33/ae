@@ -311,7 +311,7 @@ Browsing:
 | `qq` | quit: the first `q` only arms (`q again to quit`), the second within 2 seconds quits |
 | `^C` | quit, at once; over a draft Esc kept it clears the draft first |
 | `Esc` while writing | clear a selection, dismiss a target warning, or return to browsing |
-| `Alt+o` while writing | send the warned ask to the orchestrator's lead when the warning offers it (Option as Meta) |
+| `Alt+o` while writing | send the warned ask to the orchestrator's lead if the warning offers it and still applies (Option as Meta) |
 | `Alt+y` while writing | copy the whole draft (Option as Meta) |
 | `^V` while writing | save a clipboard PNG and insert it as an `[Image #N]` token; Enter sends its path |
 
@@ -365,7 +365,7 @@ the Settings overlay swallows a paste silently.
 While you write, the app [routes a plain line](#routing-a-line) to the session's lead or colead.
 Use `@<seat> text` to pick either seat for one line. `/close` withdraws your newest open ask.
 `!<command>` runs that line as your own command ([Running a command](#running-a-command)).
-You can have ten open asks. An eleventh waits (`waiting: cap-full`). See [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends, and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal keeps the line in the composer. When the app takes your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write.
+You can have ten open asks. An eleventh waits (`waiting: cap-full`). See [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends or asks you to [confirm a choice](#routing-a-line), and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal keeps the line in the composer. When the app takes your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write.
 `Home` and `End` (`^A` and `^E`) move to the ends of the current line.
 Up and Down move between line breaks at the same column, or to the end of a shorter line.
 In an empty draft, Up recalls the newest of up to 20 whole asks from your chat.
@@ -382,7 +382,7 @@ character goes. The cursor shows only while writing with the composer drawn:
 browsing, a held composer and Settings hide it. The address row, every draft row
 and the note row under them are one click target. While writing, drag over draft
 text to copy the drawn rows, or press `Alt+y` to copy the whole draft. See
-[Selecting text](#selecting-text). `Enter` sends, `Esc` goes back to browsing
+[Selecting text](#selecting-text). `Enter` sends after any required confirmation, `Esc` goes back to browsing
 and keeps the draft. `^C` over any text in the composer — typed, or kept by `Esc`, also under an open Settings or peek — clears it whole and never quits (`draft cleared · ^Y brings it back` on the hint row); over an empty composer it quits at once when no line waits (a quit while lines wait is below) — except within 2 seconds of a clear (by `^C` or `^U`), where the first `^C` only arms (`^C again to quit · ^Y brings draft back`) and a further one quits, so a `^C` meant for the text never ends the app; any other key disarms. `^U` clears the whole draft the same way, every line. `^W` erases the word before the cursor (back to whitespace), `Opt+Backspace` (`ESC DEL`; the terminal must send Option as Meta) the one before it up to a non-letter, non-digit, and `^K` the rest of the cursor's line, or its line break when nothing is left on it. `^Y` puts the last cleared draft or erased text back at the cursor, once: a send ends it, a newer clear or erase replaces it (an erase of nothing does not), and a draft with no room for it keeps it waiting; an erase that empties the draft guards the quit like `^U`. While there is text the hint row also reads `^C clears`. `/open <seat>` opens that seat of the selected session
 ([Opening a seat](#opening-a-seat)). `Enter` hands the line to the app's
 [waiting lines](chat.md#waiting-lines) once the frame that names its target is
@@ -418,7 +418,7 @@ Writing starts the moment `Enter`, `i` or a paste enters the composer; it takes
 no writer or admission lock, so any number of `ae app` windows write the same
 session at once, each with its own draft. An earlier window's
 [kept-line offer](chat.md#input) is accepted only on a fresh Enter, which
-fills the composer; the next Enter sends. Esc discards that
+fills the composer; the next Enter sends or asks you to confirm. Esc discards that
 offered line. Browsing keeps an undecided offer and its exclusive claim until
 this app exits. Each window's own kept lines stay private while it lives.
 
@@ -1822,6 +1822,20 @@ orchestrator's lead and keeps the current composer open. A refusal before the
 ask reaches the pane returns the draft to its composer. If delivery is
 uncertain, recovery stays in the recipient's session. Check the orchestrator's
 pane before resending.
+For an unchanged choice below, `Enter` or `Alt+o` warns again if the seat or full question changes.
+An edit starts a new check. The question warning replaces the name offer. Only a fresh `Enter` confirms it.
+
+On your phone in `ae app`, you type `1` for the lead's "1 test, 2 wait". The seat changes.
+`colead asks now: 1 ship, 2 wait. Enter sends 1 to colead, Esc keeps the text`
+Check the seat and question, if any. Edit your draft or press `Esc` to keep it.
+The app checks digits alone or one ASCII letter it saw offered in this session
+(same UUID), now or earlier, even after `@seat`. With no first view or with restored
+text, it asks you to confirm digits or any single ASCII letter, even one never offered.
+To skip this warning, the app must have shown the whole current question for that seat
+when it read your first typed or pasted character. The question must offer your letter.
+A plain line must keep its seat. The same seat, words and second count as one question. A later second makes it new.
+If the question was cut off, show it in full, press `^U` and type again. You can miss all or part of the warning.
+You can reply twice before the chat updates. Once the line joins the queue, the app stops checking the question.
 
 A leading `@lead` or `@colead` picks the seat for this line only. For a plain line,
 the address row shows the seat chosen at the last redraw. The journal can change
@@ -1915,7 +1929,7 @@ when you pick the seat with `@<seat>` ([Routing a line](#routing-a-line)).
 For a plain line, the app keeps the seat shown when it reads `Enter`, even if
 the route changes before it handles the key. If the route changes and that seat
 can no longer take the line, the chat shows why and keeps your draft. Check the
-new address and press `Enter` again to send there. A stopped session,
+new address and press `Enter` again to send there or see a new warning. A stopped session,
 one with no recorded `session_id`, one whose lead pair cannot be read and one
 not recorded in this state root are read-only and say why.
 
@@ -1962,7 +1976,7 @@ and at exit, including a takeover. A lost connection can cost the latest edits.
 The exit names each saved draft and any save error. A line starting with `!` stays
 out of the saved text. Each draft has its own private file, up to 65536 bytes.
 When you start writing with an empty composer, the app restores your unsent text
-at once. A paste follows it. A fresh Enter sends it to the address you see.
+at once. A paste follows it. A fresh Enter sends it to the address you see or asks you to confirm a choice.
 A line starting with `@`, an old recovery file or a line that may have reached
 a seat gets the `Kept line, maybe already sent` banner, which names a way to check the target pair from the app (the
 Agents: `n` / `p`, `oo` opens a seat), never `prefix H`, which jumps the
