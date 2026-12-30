@@ -2,6 +2,45 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.148] - 2026-12-30
+Release proof: hp whole receipt of 7e705b7908adcf264e635b0a407b38d17f3715d5; repeated 3 times after one failure: macOS ae::it watchdog_step_spec::a_step_inside_a_held_move_retries_and_only_the_original_session_resumes
+- Pin that text in the input box hides no running turn
+- Pin that any change on the screen of a Codex turn proves the turn, and tighten the tests
+- Pin a turn whose row breaks behind the bracket of a lost connection or before the words of a hook
+- Protect running turns behind drafts before restart and reseat
+- Explain when a draft can hide work and when a stop loses it
+- Pin that an older helper path never leads into another session
+- Pin that a refused stopped rename keeps the older path of the owner
+- Remove stale helper links before a new session takes the name
+- Pin the price of one-hour cache writes and the word about headless fleet jobs
+- Price Claude cache writes by duration and state which jobs usage covers
+- Pin that a fleet run introduces itself, gives reasons and names the way on
+- Say what the test of a stuck reader cannot prove
+- Pin that a reason has a word in it and that a run needs no reader of its words
+- Explain fleet jobs, failures and how to resume after a stop
+- Drop an unused import from the tests of cache write prices
+- Pin how the app shows that an agent needs you and the way back
+- Show who needs attention, relaunch dead agents and date verified stops
+- Describe attention jumps, relaunch, stop evidence and the app clock
+- Document helper path lifetime and recovery when a session takes a name
+- Keep the dead seat and its menu availability together
+- Pin that no typed text is lost and that the input works like people know it
+- Hold the reads apart and pin the takeover during a delivery
+- Name the shared flight helper in the Mac subset
+- Prove the start of a shell line by its file, not by a return value
+- Pin the returned line, the busy guard and the words typed during a restore
+- Compare the lines of a draft, not its one-line preview
+- Keep unsent app text across exits and restore it on entry
+- Keep the dead agent cause beside the relaunch action in the app header
+- Name the size of the composer view by its full path
+- Close a waiting chat line at once and expect both texts after a takeover
+- Pin that a text offered by a closed chat is still an unsent text
+- Refuse stale drafts with the session reason and preserve legacy offers across app crashes
+- Let the hint of an unknown key pass and keep it from keys of another view
+- Keep the browse hint quiet for menu keys and the former board shortcuts
+- Expect the short writing hint in a narrow column and the stopped mark in the key list
+- Reserve the footer gear only while writing so browse keys fit first
+
 ## [v2026.12.147] - 2026-12-30
 Release proof: hp whole receipt of 0294e0c41942d31463b6d72bdb9987b0564684b4
 - Pin that a restore names every seat that is not ready and marks a missing folder at once
