@@ -87,8 +87,41 @@ const DRAFTS: Frames = frames!["stock-claude":
     "turn-queued-40x23",
 ];
 
-/// A question of Claude, and the screen after a person refused one.
-const QUESTIONS: Frames = frames!["stock-claude": "question-40x23", "refused-80x24"];
+/// A running turn whose status wraps, because a hook of the person writes its message there.
+const WRAPPED: Frames = frames!["stock-claude":
+    "hook-40x23",
+    "hook-tip-40x23",
+    "hook-stop-40x23",
+    "hook-long-40x23",
+    "hook-wide-80x24",
+];
+
+/// A turn that a person stopped or refused, and one that was killed in a tool and then resumed.
+const STOPPED: Frames = frames!["stock-claude":
+    "stopped-text-80x24",
+    "stopped-text-40x23",
+    "stopped-text-classic-40x23",
+    "stopped-tool-40x23",
+    "stopped-tool-45x23",
+    "stopped-resumed-80x24",
+    "refused-80x24",
+];
+
+/// Screens on which nothing ends the turn. `unanswered` (resumed after a kill) and `failed` rest,
+/// the others work. `stopping` is the moment of an Esc: its tool still runs, and neither a spinner
+/// nor the mode row says so.
+const UNENDED: Frames = frames!["stock-claude":
+    "unanswered-40x23",
+    "failed-40x23",
+    "stopping-classic-40x23",
+    "retry-80x24",
+    "retry-40x23",
+    "shellmode-40x23",
+    "calm-80x24",
+];
+
+/// A question of Claude.
+const QUESTIONS: Frames = frames!["stock-claude": "question-40x23"];
 
 /// The question for the Bypass Permissions mode, with either answer selected.
 const CONSENTS: Frames = frames!["claude-bypass-consent":
@@ -624,7 +657,7 @@ fn nidle_the_first_screen_needs_its_whole_banner() {
 }
 
 #[test]
-fn nidle_a_question_or_a_refused_one_is_never_idle() {
+fn nidle_a_question_is_never_idle() {
     none_read(QUESTIONS.iter().copied());
     none_read(CONSENTS.iter().copied());
     for (name, frame) in [QUESTIONS, CONSENTS].concat() {
@@ -641,6 +674,132 @@ fn nidle_an_agent_block_is_never_idle() {
     none_read(each(at_rest(), &[&block], below));
     let alone = format!("\n  {agent}");
     none_read(each(at_rest(), &[&alone], below));
+}
+
+/// The status in the brackets goes on, row by row, until its bracket closes.
+#[test]
+fn nidle_a_spinner_whose_status_wraps_is_a_running_turn() {
+    all_read(BUSY, WRAPPED.iter().copied());
+    let frame = frame(WRAPPED, "hook-stop-40x23");
+    let last = "↓ 22 tokens)";
+    none_read([
+        ("no bracket", changed(frame, last, "↓ 22 tokens")),
+        ("another row", changed(frame, last, UNFAMILIAR)),
+        (
+            "a row after it",
+            changed(frame, last, &format!("{last}\n{UNFAMILIAR}")),
+        ),
+        (
+            "a blank row in it",
+            changed(frame, last, &format!("\n{last}")),
+        ),
+        ("no spinner", changed(frame, "✶ Fermenting", "⏺ Fermenting")),
+    ]);
+}
+
+/// Claude writes that it waits, as it does after a finished turn. ae reads a stopped Codex alike.
+#[test]
+fn nidle_a_stopped_turn_is_at_rest() {
+    all_read(IDLE, STOPPED.iter().copied());
+}
+
+/// The line stands in the first column after text, where it wraps. Below a tool it is cut in the
+/// last cell of a narrow pane.
+#[test]
+fn nidle_only_the_whole_line_of_claude_ends_a_stopped_turn() {
+    let line = "Interrupted · What should Claude do instead?";
+    let cut = "Interrupted · What should Claude d…";
+    let text = frame(STOPPED, "stopped-text-80x24");
+    let wrapped = frame(STOPPED, "stopped-text-40x23");
+    let tool = frame(STOPPED, "stopped-resumed-80x24");
+    let narrow = frame(STOPPED, "stopped-tool-40x23");
+    let below = format!("{line}\n  {UNFAMILIAR}");
+    none_read([
+        ("an answer", changed(text, "∷ Int", "⏺ Int")),
+        ("no glyph", changed(text, "∷ Int", "Int")),
+        ("indented", changed(text, "∷ Int", "  ∷ Int")),
+        ("one word", changed(text, line, "Interrupted")),
+        ("other words", changed(text, "Claude do", "I do")),
+        ("more words", changed(text, "instead?", "instead? Go on.")),
+        ("a row below it", changed(text, line, &below)),
+        ("half of it", changed(wrapped, "  instead?", "")),
+        ("another half", changed(wrapped, "  instead?", "  next?")),
+        ("no tool", changed(tool, "⎿ \u{a0}Int", "Int")),
+        ("a row below a tool", changed(tool, line, &below)),
+        ("cut before the edge", changed(tool, line, cut)),
+        (
+            "cut in other words",
+            changed(narrow, "Claude d…", "Claude x…"),
+        ),
+        (
+            "cut without a sign",
+            changed(narrow, "Claude d…", "Claude do"),
+        ),
+    ]);
+    for (name, frame) in STOPPED {
+        let running = "  ⏵⏵ bypass permissions on · esc to interrupt";
+        none_read([(name, closed_by(frame, running))]);
+    }
+}
+
+/// That no sign of work is in sight proves no rest.
+#[test]
+fn nidle_a_screen_without_the_end_of_a_turn_is_unknown() {
+    none_read(UNENDED.iter().copied());
+}
+
+/// With nothing at all above the box there is no row that ae could fail to know.
+#[test]
+fn nidle_a_box_below_an_empty_screen_is_at_rest() {
+    let empty = |frame: &str| {
+        let rows: Vec<&str> = frame.lines().collect();
+        let above = upper(&rows);
+        let mut kept = vec![""; above];
+        kept.extend_from_slice(&rows[above..]);
+        kept.join("\n")
+    };
+    all_read(IDLE, at_rest().map(|(name, frame)| (name, empty(frame))));
+    let running = "  ⏵⏵ bypass permissions on · esc to interrupt";
+    let offered = |frame: &str| closed_by(&empty(frame), running);
+    none_read(at_rest().map(|(name, frame)| (name, offered(frame))));
+}
+
+/// The verbose mode of Claude counts tokens in the place of the notices.
+#[test]
+fn nidle_the_token_count_of_a_verbose_claude_says_nothing() {
+    let verbose = frames!["stock-claude": "verbose-80x24", "verbose-40x23"];
+    all_read(IDLE, verbose.iter().copied());
+    let counts = ["909 tokens", "123465 tokens"];
+    all_read(IDLE, each(at_rest(), &counts, in_slot));
+    all_read(BUSY, each(in_a_turn(), &counts, in_slot));
+    all_read(DRAFT, each(with_a_draft(), &counts, in_slot));
+    let last = |frame: &str, row: &str| with(frame, Place::BelowMode, &right_aligned(frame, row));
+    let done = [("done-40x23", frame(FINISHED, "done-40x23"))];
+    let turn = [("turn-40x23", frame(TURNS, "turn-40x23"))];
+    all_read(IDLE, each(done, &counts, last));
+    all_read(BUSY, each(turn, &counts, last));
+    let near = ["909 token", "tokens", "909 tokens left", "about 909 tokens"];
+    none_read(each(at_rest(), &near, in_slot));
+    let left = |frame: &str, row: &str| with(frame, Place::AboveBox, row);
+    none_read(each(at_rest(), &counts, left));
+}
+
+/// At 40 columns the notice of a finished compaction wraps. A running one has a spinner that counts.
+#[test]
+fn nidle_a_compaction_is_read_in_a_narrow_pane() {
+    let frames = frames!["stock-claude": "compacted-40x23", "compacting-40x23"];
+    let compacted = frame(frames, "compacted-40x23");
+    all_read(IDLE, [("compacted", compacted)]);
+    all_read(BUSY, [("compacting", frame(frames, "compacting-40x23"))]);
+    let last = "     summary)";
+    none_read([
+        ("half of it", changed(compacted, last, "")),
+        ("another half", changed(compacted, last, "     history)")),
+        (
+            "a row below it",
+            changed(compacted, last, &format!("{last}\n     and more")),
+        ),
+    ]);
 }
 
 /// The frames of the owner around a compaction, without their status line.
@@ -666,7 +825,8 @@ fn nidle_a_finished_compaction_is_idle_and_a_running_one_is_unknown() {
 
 #[test]
 fn nidle_no_other_tool_reads_a_frame_of_claude() {
-    for (name, frame) in [FINISHED, FIRST, TURNS, DRAFTS, QUESTIONS, CONSENTS].concat() {
+    let frames = [FINISHED, FIRST, TURNS, DRAFTS, QUESTIONS, CONSENTS, STOPPED];
+    for (name, frame) in frames.concat() {
         for tool in [
             ToolKind::Codex,
             ToolKind::Gemini,

@@ -1,0 +1,23 @@
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Quick one CASE-U
+
+⏺ The task is done.
+
+✻ Cooked for 4s · done 3:40 AM
+
+❯ Use a tool CASE-S2
+
+✢ Fermenting… (
+running UserPromptSubmit hook · 0s)
+  ⎿  Tip: Start small, ask Claude for a
+     plan, and check its edits
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on · esc to i…

@@ -1,0 +1,23 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Fails CASE-X400
+
+∷ API Error: 400 Stand-in error
+
+❯ Busy CASE-X529
+
+✻ API overloaded · retrying in 2s ·
+  attempt 3/10
+  ⎿  If it persists, check your
+     inference gateway
+     (127.0.0.1:61353).
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on · esc to i…

@@ -1,0 +1,23 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Slow one CASE-W5
+
+⏺ The task is done.
+
+✻ Brewed for 5s · done 3:43 AM
+
+❯ /compact
+
+· Compacting conversation… (2s)
+  ⎿  Tip: Start small, ask Claude for a
+     plan, and check its edits
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on · esc to i…

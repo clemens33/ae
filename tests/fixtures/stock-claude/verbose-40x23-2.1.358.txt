@@ -1,0 +1,23 @@
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Quick one CASE-U
+
+⏺ The task is done.
+
+✻ Worked for 0s · done 3:40 AM
+
+❯ Use a tool CASE-S2
+
+⏺ Bash(sleep 2)
+  ⎿  (No output)
+
+⏺ The task is done.
+
+✻ Cooked for 2s · done 3:40 AM
+                            909 tokens
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on

@@ -2,7 +2,8 @@
 
 Captured on macOS on 2026-12-30: Claude Code 2.1.358, tmux 3.8, a private pane with a scratch home
 and a local stub for the model. The two `first-mail` frames come from a real login. The size in a
-name is columns by rows. `tests/it/stockclaude_spec.rs` reads every frame.
+name is columns by rows. `tests/it/stockclaude_spec.rs` reads every `.txt`, and
+`tests/it/gateread_spec.rs` reads the two `.esc`.
 
 A `.txt` is what the watchdog reads: `capture-pane -p -J -S -40 -E -`, plain text with the rows that
 scrolled away. The frames with `status`, `odd`, `plan` and `question` in their name show the screen
@@ -17,7 +18,14 @@ no-break space after `❯` stays. The project path reads `~/work` and the plan r
 | `shell-*` | the same with a shell in the background and the hint of a deleted draft |
 | `bare-*`, `bare-tip` | a running turn before its counter, and with a tip of several rows |
 | `turn-*` | a running turn with its counter; `turn-draft` with typed text, `turn-queued` with a queued message |
+| `hook-*` | a running turn while a hook of the person writes its message into the status, which wraps |
+| `compacting`, `compacted` | a running compaction, and its notice, which wraps |
 | `draft-*` | typed text at rest |
+| `verbose-*` | a finished turn in verbose mode, which counts tokens beside the box |
+| `stopped-*` | a turn that a person stopped with Esc, in text and in a tool; `stopped-resumed` was killed in a tool and then resumed |
+| `stopping` | the moment of an Esc: the tool still runs, without a spinner |
+| `unanswered`, `failed` | a resumed conversation whose last message has no answer, and a turn that ended with an API error |
+| `retry-*`, `shellmode`, `calm` | running, without the usual spinner: a retry after an API error, a command of the shell mode, reduced motion |
 | `question`, `refused` | a permission question in manual mode, and the screen after its refusal |
 | `quoted-consent` | an answer that quotes the consent for Bypass Permissions |
 | `*-status-*` | the person has a status line of one or three rows |

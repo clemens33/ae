@@ -1,0 +1,27 @@
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Text CASE-H20
+
+⏺ The task is done.
+
+∷ Interrupted · What should Claude do
+  instead?
+
+❯ Tool CASE-S20
+
+  Bash(sleep 20)
+  ⎿  Running… (4s)
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on

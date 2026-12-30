@@ -1,0 +1,23 @@
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Quick one CASE-U
+
+⏺ The task is done.
+
+✻ Cooked for 4s · done 3:40 AM
+
+❯ Use a tool CASE-S2
+
+  Ran 1 shell command
+
+⏺ The task is done.
+
+✶ Fermenting… (running Stop hook · 7s ·
+↓ 22 tokens)
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on · esc to i…
