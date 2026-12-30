@@ -235,6 +235,23 @@ fn first_row(screen: &str) -> String {
     format!("{above}\n∷ {}{}", &cell[..row], &cell[end..])
 }
 
+/// `screen` with `notice` in the row above the box, where Claude shows its effort too.
+fn noticed(screen: &str, width: usize, notice: &str) -> String {
+    let rule = "─".repeat(width);
+    let Some((above, rest)) = screen.rsplit_once(&format!("\n{rule}\n❯")) else {
+        panic!("SETUP: a box of {width} columns in {screen}");
+    };
+    let Some((above, row)) = above.rsplit_once('\n') else {
+        panic!("SETUP: a row above the box in {screen}");
+    };
+    assert!(
+        row.trim().is_empty() || row.ends_with(" · /effort"),
+        "SETUP: that row is free: {row}"
+    );
+    let end = width - 2;
+    format!("{above}\n{notice:>end$}\n{rule}\n❯{rest}")
+}
+
 /// The screen `after-80x24` with `text` in its empty box.
 fn typing(text: &str) -> String {
     let (_, screen) = AFTER[0];
@@ -339,6 +356,30 @@ fn errsign_an_error_that_is_over_is_none() {
             assert_eq!(trouble(&screen), NONE, "a turn that runs: {screen}");
         }
     }
+}
+
+/// Claude shows other notices in the row of the effort: an update that waits for a restart
+/// (`claude-resumed-idle-149x37`) and the weekly limit (`claude-voice-startup-notices-2.1.332`).
+/// They hide no error and are no part of it.
+#[test]
+fn errsign_a_notice_at_the_box_hides_no_error() {
+    const UPDATE: &str = "✔ Update installed · Restart to update";
+    const WEEKLY: &str = "You've used 84% of your weekly limit · resets Nov 30 at 3am · try /model opus · more runway";
+    let (screens, error) = PASSING[1];
+    let (small, large) = (screens[0].1, screens[3].1);
+    let old = ends_on(OLD);
+    let overloaded = "API Error: Overloaded · this may be a temporary capacity issue.";
+    for (screen, width, notice, error) in [
+        (small, 80, UPDATE, error),
+        (large, 100, UPDATE, error),
+        (large, 100, WEEKLY, error),
+        (old.as_str(), 80, UPDATE, overloaded),
+    ] {
+        let screen = noticed(screen, width, notice);
+        assert_eq!(trouble(&screen), passing(error), "{notice}: {screen}");
+    }
+    let good = noticed(AFTER[0].1, 80, UPDATE);
+    assert_eq!(trouble(&good), NONE, "a turn that worked: {good}");
 }
 
 /// Words about an error are none, wherever they stand. A row of Claude starts in the first column
