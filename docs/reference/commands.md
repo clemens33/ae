@@ -4076,10 +4076,17 @@ keeps its original path. That path is recorded session state, so a later `stop` 
 resume returns every agent to the same working directory instead of creating a second
 copy under the new session name. Live renames never move managed work.
 
-A live rename keeps the old filesystem helper directory as a symlink to the new
-directory. Helpers called through either path act under the new session name. Further
-renames retarget prior aliases directly. A stopped rename retargets prior aliases but
-creates no fresh alias. Listings omit aliases. A rename or a launch that passes the [name check](#modes)
+A live rename keeps the old helper directory as a symlink to the new one. Helpers through
+either path use the new name. A stopped rename creates no fresh alias. Both try to retarget prior aliases.
+A fresh launch can silently remove an alias occupying the name before later checks fail,
+even if its target is live. A rename reclaims that alias only for the state move. Before a fresh launch
+or rename takes a name, ae removes visible helper links that point directly to it. Each removal emits
+`Warning: old helper path <path> was not kept (name reused).` Failure does not restore them.
+If ae cannot read, compare or remove a link, it refuses. A comparison error names the link.
+One link can block all fresh launches and renames here. Check where it points before removing it.
+A stopped rename can stay pending after moving the working copy. If a launch left a new working
+copy, move it aside. Once you clear the blocking link, repeat the command. Listings omit aliases.
+A rename or a launch that passes the [name check](#modes)
 can reuse an alias name after checking the link without following it, except that the
 orchestrator seat's create refuses a name that is a rename alias, under that name's lifecycle lock
 and before it records the dispatch. A rename that reuses one removes the link only to move the state

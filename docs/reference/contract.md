@@ -209,12 +209,22 @@ dirname. Names and argv are the compatibility contract.
 
 A live rename retains the old directory as a symlink to the new directory. Helper
 dispatch resolves that alias before it derives the session name, including underscore
-helpers such as `_register-sid`. Further renames keep aliases flat. These filesystem
-addresses live until their name is reused or their target session is removed. Listings
-never show aliases. A rename or a launch that passes the [name check](commands.md#modes)
+helpers such as `_register-sid`. After moving state, live and stopped renames try to keep aliases
+flat by pointing each prior alias directly at the new directory. A stopped rename tries this
+even if recording that phase fails. That error leaves the rename pending. Use the suggested retry.
+A retry that finds state already moved skips retargeting. A helper address lives until ae takes
+its name or the name it points to, or removes the target session. A failed operation can take a name.
+Before a fresh launch or rename publishes state, ae removes visible symlinks in the sessions
+root that point directly to the destination by leaf or absolute path, including links you made.
+It warns for each removal. On case-folding volumes, another spelling of the destination matches
+if its lock and the held name lock are the same file. A scan, comparison or unlink error stops
+publication. Earlier removals stand. Hidden links, external writers and older binaries can bypass
+this check. A crash before retargeting can break a path. Links that reached the wrong session
+before upgrade can still do so. Listings never show aliases.
+A rename or a launch that passes the [name check](commands.md#modes)
 reclaims only a symlink to a direct child of
 the same sessions root, checked without following it. Doctor and teardown prune dangling
-aliases. A stopped rename retargets prior aliases but creates no fresh alias.
+aliases. A stopped rename creates no fresh alias.
 If alias creation fails, rename succeeds with one warning that the old helper path was
 not kept. The short form `ae @<old>` still refuses the symlink.
 
