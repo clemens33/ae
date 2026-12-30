@@ -440,6 +440,8 @@ The chat does not turn a pasted file path into a token (the app does, see
 macOS uses osascript; Linux needs wl-paste on Wayland or xclip otherwise.
 Only PNG up to 20 MiB is accepted. A failed or eight-second read prints its
 refusal and keeps the draft. Typing continues during a read; another `^V` is ignored.
+During the read, Enter and `Alt+o` keep your draft and cursor in place.
+Press Enter again when the image appears.
 Claude seats can read images by path (verified); other clients are unverified.
 See [image paste #228](https://github.com/clemens33/ae/issues/228).
 Inside a bracketed paste every byte stays literal, an Enter included, except that a

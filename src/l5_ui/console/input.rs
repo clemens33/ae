@@ -105,6 +105,16 @@ pub enum Key {
 }
 
 impl Key {
+    /// A send must leave the line in place until its image arrives.
+    pub(crate) fn during_image_read(&self) -> Option<Effect> {
+        matches!(self, Self::Enter | Self::Redirect).then(|| {
+            Effect::Print(
+                "refused: the clipboard image is still being read - Enter again when it shows"
+                    .to_owned(),
+            )
+        })
+    }
+
     /// Whether this key edits the draft and invalidates a held selection.
     pub(crate) fn edits_draft(&self) -> bool {
         matches!(
@@ -2078,8 +2088,17 @@ impl Input {
 
     /// One terminal read, stamped when the read returned.
     pub fn chunk(&mut self, bytes: &[u8], stamp: Instant) -> Vec<Effect> {
+        self.chunk_with_clipboard(bytes, stamp, false)
+    }
+
+    pub(super) fn chunk_with_clipboard(
+        &mut self,
+        bytes: &[u8],
+        stamp: Instant,
+        reading_image: bool,
+    ) -> Vec<Effect> {
         let keys = self.keys.feed(bytes, stamp);
-        self.keyed(keys)
+        self.keyed_with_clipboard(keys, reading_image)
     }
 
     /// The chat normally consumes Esc sequences without a standalone Esc
@@ -2093,6 +2112,16 @@ impl Input {
     /// read: the same gate as [`Input::chunk`], so a key read before this
     /// input took ownership is never composed.
     pub fn keyed(&mut self, keys: Vec<(Key, Instant)>) -> Vec<Effect> {
+        self.keyed_with_clipboard(keys, false)
+    }
+
+    /// The caller knows the read bound to this writer. A paste in this batch
+    /// also holds later sends, before the caller can start the read.
+    fn keyed_with_clipboard(
+        &mut self,
+        keys: Vec<(Key, Instant)>,
+        mut reading_image: bool,
+    ) -> Vec<Effect> {
         let Some(since) = self.since.or(self.reading) else {
             return Vec::new();
         };
@@ -2141,8 +2170,13 @@ impl Input {
             }
             if key == Key::ImagePaste {
                 if self.taking() {
+                    reading_image = true;
                     effects.push(Effect::ImagePaste);
                 }
+                continue;
+            }
+            if reading_image && let Some(warning) = key.during_image_read() {
+                effects.push(warning);
                 continue;
             }
             if matches!(key, Key::Enter | Key::Escape | Key::Redirect)

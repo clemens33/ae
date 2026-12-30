@@ -1232,7 +1232,14 @@ impl Term {
         let got = self.reads.wait(deadline);
         let read = got != Got::Due;
         let effects = match got {
-            Got::Read(stamp, bytes) => self.input.chunk(&bytes, stamp),
+            Got::Read(stamp, bytes) => {
+                let reading_image = self
+                    .clipboard
+                    .as_ref()
+                    .is_some_and(|(owner, _)| Some(*owner) == epoch);
+                self.input
+                    .chunk_with_clipboard(&bytes, stamp, reading_image)
+            }
             Got::Ended => self.input.closed(),
             Got::Due => self.input.idle(Instant::now()),
         };
