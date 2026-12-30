@@ -4712,7 +4712,7 @@ fn authorized_cross_session_deliveries_are_mirrored_to_both_ledgers() {
     );
     assert_eq!(
         std::fs::read_to_string(&remote_received).unwrap_or_default(),
-        "⟦ae:msg from lead⟧\nauthorized send\n"
+        "⟦ae:msg from @trboundary_allowed:lead⟧\nauthorized send\n"
     );
     let caller_send = fx.events().last().cloned().unwrap_or_default();
     let remote_send = std::fs::read_to_string(remote_dir.join("events.jsonl"))

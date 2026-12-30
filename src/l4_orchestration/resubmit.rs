@@ -1282,7 +1282,7 @@ mod tests {
             server: &ServerId::Ambient,
             pane: "%1",
             dir: PathBuf::new(),
-            session: "s",
+            session: record.target_session.value().unwrap_or("s"),
             slot: "main",
             agent: "lead",
         };
@@ -1304,7 +1304,7 @@ mod tests {
             body_file: body_file.to_owned(),
             sender: "s".to_owned(),
             sender_dir: PathBuf::from("/s"),
-            record: (String::new(), record),
+            record: (String::new(), record.clone()),
         };
         names_its_paste(
             &seat,
@@ -1362,6 +1362,29 @@ mod tests {
             LONG,
             composed(ORCHESTRATOR_DISPLAY)
         ));
+    }
+
+    // Kills: the session of the helper or the target, one at home, another seat or body, `lead` lost.
+    #[test]
+    fn a_pointer_across_sessions_is_proved_under_the_session_its_row_was_sent_from() {
+        const SLOT: &str = r#","actor_slot":"main""#;
+        let got = [
+            ("lead", "@s:lead", "m", "s", "far"),
+            ("lead", "@far:lead", "m", "far", "s"),
+            ("lead", "lead", "m", "s", "far"),
+            ("@far:lead", "@far:lead", "m", "far", "s"),
+            ("lead", "@far:lead", "m", "s", "far"),
+            ("lead", "@s:lead", "m", "s", "s"),
+            ("lead", "@s:colead", "m", "s", "far"),
+            ("lead", "@s:lead", "n", "s", "far"),
+        ]
+        .map(|(row, name, stem, by, to)| {
+            let route = format!(r#"{SLOT},"actor_session":"{by}","target_session":"{to}""#);
+            let file = PathBuf::from(format!("/s/messages/{stem}.ask.x.txt"));
+            let text = notice::compose("ask", "ae-1", name, &file, 9000, to, "s", Path::new("/s"));
+            named(row, &route, 9000, Some(text.expect("SETUP")))
+        });
+        assert_eq!(got, [true, true, true, true, false, false, false, false]);
     }
 
     #[test]
