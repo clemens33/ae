@@ -909,8 +909,7 @@ pub struct Observation {
     pub launch_attempt: crate::tmux::Evidence,
     /// The alert the log still shows this seat, if any.
     pub outstanding_alert: Option<crate::attention::Reason>,
-    /// The seat's one unreachable failure stands in the log
-    /// (`session::Alerts::unreachable`).
+    /// The delivery failure still stands, even while a death hides it on the display.
     pub unreachable: bool,
     /// That failure was booked against another proven tool start, and so
     /// ended with it.
@@ -3519,7 +3518,7 @@ impl Cycle<'_> {
                 descendancy,
                 launch_attempt: attempt,
                 outstanding_alert: alerts.winner().map(|(_, reason)| reason),
-                unreachable: alerts.unreachable() && !failed_elsewhere,
+                unreachable: alerts.failure.is_some() && !failed_elsewhere,
                 failed_elsewhere,
                 prompt_named: alerts.named,
                 start,

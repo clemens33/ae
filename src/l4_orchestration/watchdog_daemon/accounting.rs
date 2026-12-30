@@ -776,10 +776,12 @@ fn book_stale(
     prior: &PaneState,
     next: &mut PaneState,
     effects: &mut Vec<Effect>,
+    seen: &Observation,
     knobs: &Knobs,
     display_age_secs: u64,
 ) {
-    if prior.undelivered_streak >= knobs.undelivered_max {
+    // A restarted watchdog can see a wait alert without the in-memory count.
+    if seen.harness.durable_stale || prior.undelivered_streak >= knobs.undelivered_max {
         return;
     }
     if prior.nudge_count < knobs.max_nudges {
@@ -829,7 +831,14 @@ fn book_waiting_agent_escalation(
             | WaitProgress::Challenged { .. }
     );
     if knobs.idle_nudge_secs > 0 && !active {
-        book_stale(prior, next, effects, knobs, seen.last_actor_event_age_secs);
+        book_stale(
+            prior,
+            next,
+            effects,
+            seen,
+            knobs,
+            seen.last_actor_event_age_secs,
+        );
     }
     Some(Verdict::Quiet(QuietKind::Blocked))
 }
@@ -1140,6 +1149,12 @@ fn book_pane(
     if !seen.unreachable && next.undelivered_streak >= knobs.undelivered_max {
         next.undelivered_streak = 0;
     }
+    // Only the alert takes the count past the limit. Once it ends, start a
+    // fresh idle clock and leave this cycle's decision to the prior count.
+    if !seen.harness.durable_stale && next.nudge_count > knobs.max_nudges {
+        next.nudge_count = 0;
+        next.idle_since_epoch = None;
+    }
     next.identity = Some(seen.identity);
     next.task_since = task_lease(prior.task_since, activity.task_running, seen.now_epoch);
     let mut effects = Vec::new();
@@ -1430,6 +1445,7 @@ fn account_ordinary(
                 prior,
                 &mut next,
                 &mut effects,
+                seen,
                 knobs,
                 seen.last_actor_event_age_secs,
             );
@@ -1538,7 +1554,10 @@ fn account_harness(
             let idle_since = next.idle_since_epoch.get_or_insert(seen.now_epoch);
             // Awake seconds: a host suspension is not idle time (I15).
             let idle_age = seen.suspended.awake_secs(*idle_since, seen.now_epoch);
-            if seen.harness.durable_stale || next.nudge_count > knobs.max_nudges {
+            // A fresh declaration already opened a new episode in step 4.
+            let exhausted = prior.nudge_count > knobs.max_nudges
+                && next.last_declaration == prior.last_declaration;
+            if seen.harness.durable_stale || exhausted {
                 return Some(Verdict::Stale);
             }
             // An empty input box is the right reading of the PIXELS and the
@@ -1554,7 +1573,7 @@ fn account_harness(
                     knobs,
                 )
             {
-                book_stale(prior, next, effects, knobs, idle_age);
+                book_stale(prior, next, effects, seen, knobs, idle_age);
             }
             Some(if next.nudge_count > knobs.max_nudges {
                 Verdict::Stale
@@ -1631,6 +1650,7 @@ fn account_unknown(
         prior,
         &mut next,
         &mut effects,
+        seen,
         knobs,
         seen.last_actor_event_age_secs,
     );
