@@ -1487,7 +1487,7 @@ fn app_draw_narrow_100x28() {
 }
 
 /// Below 90x20 the sidebar goes away: one dim header line over the full-width
-/// chat. Below 40x8 a single line says so.
+/// chat. Below 40 columns the size warning also points to ae chat.
 #[test]
 fn app_draw_small_falls_back() {
     let palette = Palette::DARCULA;
@@ -1527,11 +1527,9 @@ fn app_draw_small_falls_back() {
     assert!(all_text(&buf).contains("hello lane"), "the chat stays");
     let mut buf = Buffer::empty(Rect::new(0, 0, 39, 7));
     draw(&screen, &mut buf);
-    assert!(
-        row_text(&buf, 0).contains("ae app needs at least 40x8 (now 39x7)"),
-        "one line"
-    );
-    for y in 1..7 {
+    assert_eq!(row_text(&buf, 0), "ae app needs at least 40x8 (now 39x7);");
+    assert_eq!(row_text(&buf, 1), "use ae chat here");
+    for y in 2..7 {
         assert!(row_text(&buf, y).is_empty(), "row {y} stays blank");
     }
 }
