@@ -642,8 +642,8 @@ fn hand_text_code_and_break_events_outside_their_blocks_pin() {
             ],
             Opts::default()
         ),
-        ["G", "L hang=0 code=true line=0 |a\nb| [0:-B,0:-cB]", "G"],
-        "an inline Code event is never split on its newlines, even in code"
+        ["G", "L hang=0 code=true line=0 |a b| [0:-B,0:-cB]", "G"],
+        "an inline Code event is never split on its newlines, even in code: each is a space"
     );
     assert_eq!(
         dump_hand(
@@ -756,8 +756,8 @@ fn hand_text_with_a_newline_outside_code_is_never_split_pin() {
             ],
             Opts::default()
         ),
-        ["L hang=0 code=false line=0 |a\nb| [0:-]"],
-        "only code-mode text splits on newlines"
+        ["L hang=0 code=false line=0 |a b| [0:-]"],
+        "only code-mode text splits on newlines, elsewhere each is a space"
     );
 }
 
