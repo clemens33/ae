@@ -2,12 +2,12 @@
 //!
 //! | Flag | Shows |
 //! |---|---|
-//! | *(none)* | running sessions only — stopped history is opt-in noise |
+//! | *(none)* | running sessions, then unknown sessions |
 //! | `--running` | the explicit spelling of that default |
-//! | `--all` | running sessions, **then** stopped |
+//! | `--all` | running sessions, then unknown sessions, then stopped sessions |
 //! | `--stopped` | stopped sessions only |
 //! | `--needs-attn` | attention sessions; `--needs-me`/`--needs`/`--attn` |
-//! | `--active` | recent activity — an ae event within ~5 min, `AE_LIST_ACTIVE_SECS` tunes, `--busy` alias |
+//! | `--active` | an ae event within the last 300 seconds (`--busy` alias) |
 //! | `--json` | honours the active filters |
 //!
 //! `--json` is why this module exists at all: the digest and the table must not
@@ -22,8 +22,8 @@
 //!   repeating one changes nothing.
 //! * **across dimensions** — the filters INTERSECT
 //!   literally, so `--stopped --needs-attn` selects nothing rather than
-//!   erroring, because each attention/activity row reads "running sessions
-//!   only" on its own terms.
+//!   erroring. Both attention and activity require a running or unknown
+//!   session that also meets the filter's own condition.
 //!
 //! Nothing here reads a clock or a directory. `now` is a parameter, so
 //! "recent" is decidable in a test without waiting for time to pass.
@@ -31,16 +31,16 @@
 use crate::digest::{SessionEntry, Status};
 use crate::time::Timestamp;
 
-/// The `--active` window when nothing tunes it.
+/// The fixed window for `--active` and `--busy` on the command line.
 pub const DEFAULT_ACTIVE_WINDOW_SECS: i64 = 300;
 
 /// Which half of the world a listing covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Scope {
-    /// Running sessions only.
+    /// Running sessions, then unknown sessions.
     #[default]
     Running,
-    /// Running sessions, then stopped ones.
+    /// Running sessions, then unknown sessions, then stopped sessions.
     All,
     /// Stopped sessions only.
     Stopped,
@@ -69,7 +69,7 @@ pub struct Selection {
 }
 
 impl Selection {
-    /// The default listing: running sessions only.
+    /// The default listing shows running sessions followed by unknown sessions.
     #[must_use]
     pub fn running() -> Self {
         Self::default()
@@ -79,8 +79,8 @@ impl Selection {
     ///
     /// Returns borrowed entries in the order they should be shown: running
     /// sessions first, then unknown ones, then stopped ones,
-    /// restricted to the groups the scope carries, each group keeping
-    /// the order it arrived in.
+    /// restricted to the groups in scope. Each group sorts by session name
+    /// in byte order.
     ///
     /// ```
     /// use ae::digest::{SessionEntry, Status};
@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn sc_017e_the_window_is_a_parameter_so_the_env_can_tune_it() {
-        // AE_LIST_ACTIVE_SECS tunes it; the exact default is set elsewhere.
+        // A custom selection can use a wider window than the CLI's 300 seconds.
         let sessions = vec![active("ten-minutes-ago", Status::Running, 600)];
         let wide = Selection {
             active_within_secs: Some(3600),

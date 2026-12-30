@@ -9,14 +9,15 @@
 //! the way `requests` finds it. If the id is missing, `reply` and `accept`
 //! wait up to three seconds for a complete journal line with that opening.
 //! A request with a stored `target_slot` is
-//! verified by SLOT AND SESSION against the replying pane — `--as` cannot
-//! bypass that; it is display only, and merely warned about when it disagrees
+//! verified by SLOT AND SESSION against the replying pane. `--as` cannot
+//! bypass this check. Verification warns when the supplied name disagrees
 //! with the stored name. A request without one (a pre-migration row, or a
 //! slotless target) name-matches instead, with its own errors. The reply
 //! goes to the asker's CURRENT pane — the stored `actor_slot` resolved in the
 //! stored `actor_session` — and falls back to the stored display name only
 //! when no stamped pane holds that slot. Then `[<id>] <message>` is pasted
-//! and the `reply` event records the replier (`--as`, else the pane), the
+//! and the `reply` event records the replier (the pane's display ref for a
+//! conflicting `--as` on a pinned cross-session reply with a known seat), the
 //! routed target, the ref, the replier's slot and tmux session, the asker's
 //! slot and session, and the message. A reply that exits 0 prints one receipt
 //! line on stdout, in `send`'s words.
@@ -140,8 +141,8 @@ pub fn find(dir: &Path, id: &str) -> Option<Request> {
 /// advisory `--as` warning when that name disagrees with the stored target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verified {
-    /// The `AE_SENDER_OVERRIDE` handed to `send`: `--as`,
-    /// else the pane's display ref — possibly empty.
+    /// The nonempty `--as` name or the pane's display ref, which can be
+    /// empty. Delivery can still select the pane's identity across sessions.
     pub sender: String,
     /// The warning line, newline included.
     pub warning: Option<String>,
@@ -578,14 +579,13 @@ fn admit(
 /// It is set after the slot check, and the send body's provenance envelope
 /// takes it verbatim when it is non-empty.
 ///
-/// Since B move 1 the reply pastes for itself and hands the envelope the
-/// verified sender directly, so nothing reads this on the reply path. It
-/// stays as the written form of that rule. Leaving it to inheritance would
-/// let
-/// `AE_SENDER_OVERRIDE=spoof reply …` envelope the delivery as `spoof` after
-/// the slot had verified someone else — and would envelope a `--as` reply
-/// from the physical pane while the event named the `--as` actor. Plus the
-/// action and ref the body store names the recovery file after.
+/// Replies paste directly without this helper and ignore inherited sender
+/// overrides. The action and ref name the recovery file in the body store.
+/// The envelope uses `verified.sender` unless the reply crosses sessions
+/// with a stored target slot and a known pane seat. Then the envelope names
+/// the pane's `@session:seat`. The event keeps an equivalent bare or full
+/// spelling. If `--as` conflicts, the event uses the pane's display ref,
+/// which can be bare even when the envelope qualifies it.
 ///
 /// ```
 /// use ae::reply::delivery_env;

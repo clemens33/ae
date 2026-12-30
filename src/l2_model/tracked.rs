@@ -4132,9 +4132,11 @@ pub(crate) fn qualified_sender(actor: &str, session: &str, target: &str) -> Opti
         .then(|| format!("@{session}:{actor}"))
 }
 
-/// The DISPLAY sender and the delivered text of an ask: a relay is framed by
-/// [`compose_relay`] under the dispatcher's name, everything else by
-/// [`compose_footer`] under [`display_sender`] of its stored sender.
+/// The DISPLAY sender and the delivered text of an ask. A relay uses
+/// [`compose_relay`] under the dispatcher's name. Otherwise [`compose_footer`]
+/// uses [`display_sender`] of the name the caller supplies. For a target in
+/// another session the caller qualifies a bare seat as `@session:seat` using
+/// the sender's physical session. The delivery event keeps the original name.
 fn framed_ask<'a>(
     kind: Kind,
     (relay, quote): (Option<&RelayStamp>, Option<&str>),

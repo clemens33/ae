@@ -381,7 +381,7 @@ impl Cycle<'_> {
         }
     }
 
-    /// Read the fleet through [`crate::fleet_read::world_read`] with a positioned
+    /// Read the fleet through `crate::fleet_read::Strict::world_read` with a positioned
     /// journal reader, enrich it through the same card collector as
     /// `ae brief --all`, then touch the watchdog-owned checkpoint without
     /// advancing the last-delivered hash.

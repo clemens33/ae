@@ -1,10 +1,10 @@
-//! Who a plain line goes to: the lead unless the lead cannot take it. PURE.
-//!
-//! The pair is a pair of equals the human does not have to choose between. A
-//! line with no `@seat` goes to the lead; when the lead cannot take it the
-//! colead does, and the app says so quietly. The verdict is the one `ae list`
-//! shows (an agent entry's `alive`, `reason` and observed frame), never a
-//! second classifier.
+//! Who gets a plain line without `@seat`. PURE.
+//! The app and phone use `decide`. The seat holding the newest open ask
+//! gets the line if it can take it, even while busy. Otherwise `decide`
+//! chooses between lead and colead by availability and quota. Before that
+//! fallback, the app's `addressed` gives the line to the sole seat of the pair
+//! with a waiting card if it can take it, even while busy. Both paths use the
+//! `ae list` verdict (`alive`, `reason` and observed frame) directly.
 
 use crate::attention::Reason;
 use crate::console::lane::{Item, Kind};

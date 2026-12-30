@@ -567,8 +567,9 @@ fn read_standing(
 
 /// Carry `ask` into its session's shared chat through the console's own
 /// admission and the helpers' tracked path, as the console: the seat it names,
-/// else the one the plain-line router picks from `standing` and the chat's
-/// open thread, as the app picks it. Under the admission lock the incarnation
+/// else `decide` uses `standing` and the newest open ask in the journal.
+/// The phone sees neither waiting cards nor the app's painted address.
+/// Under the admission lock the incarnation of the session
 /// and the lead pair are proven to be the ones `ask` resolved, and an ask the
 /// journal already records under the same request id is answered from that
 /// record and never carried again.
