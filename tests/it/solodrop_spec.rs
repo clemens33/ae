@@ -171,6 +171,34 @@ fn show(rig: &Rig, pair: &Pair, screen: &str, last: &str) {
     }
 }
 
+/// The sessions that the attached clients show.
+fn shown_to_clients(rig: &Rig) -> String {
+    let rows = rig.tmux(&["list-clients", "-F", "#{client_session}"]);
+    rows.trim().to_owned()
+}
+
+/// The owner's terminal shows the orchestrator.
+fn watch(rig: &Rig) {
+    let socket = rig.socket.display();
+    let attach = format!("exec env -u TMUX -u TMUX_PANE tmux -S {socket} attach -t ={DISPATCHER}");
+    rig.tmux(&[
+        "new-session",
+        "-d",
+        "-s",
+        "terminal",
+        "-x",
+        "200",
+        "-y",
+        "50",
+        &attach,
+    ]);
+    let until = Instant::now() + SETUP_WAIT;
+    while shown_to_clients(rig) != DISPATCHER {
+        assert!(Instant::now() < until, "SETUP: no client attached");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 /// Words of the last row of a screen: once they stand, all of it is drawn.
 const MODE: &str = "(shift+tab to cycle)";
 const OFFER: &str = "esc to interrupt";
@@ -178,7 +206,8 @@ const ONE_SHELL: &str = "1 shell ·";
 
 /// The owner is away and says it once. The colead never declared a state, so today's drop would
 /// need a terminal or `-y`. The lead and a spawned seat run on, and the orchestrator's journal
-/// holds one request and one result. While that journal takes no row, nothing is dropped.
+/// holds one request and one result. While that journal takes no row, nothing is dropped. A
+/// client that shows the orchestrator is neither asked nor moved to the other session.
 #[test]
 fn the_owners_stored_words_drop_the_colead_and_nothing_else() {
     let rig = Rig::new("sdrop-words");
@@ -203,6 +232,7 @@ fn the_owners_stored_words_drop_the_colead_and_nothing_else() {
     let spawned = "seat.spawned.0=kid\nprofile.spawned.0=fake\nagent_bin.spawned.0=claude\nharness_session.spawned.0=pending\nlaunch_id.spawned.0=tok-kid\n";
     fs::write(&meta, format!("{rows}{spawned}")).expect("a spawned seat on record");
     let input = approval(&rig, &target, 811);
+    watch(&rig);
 
     let journal = ae::store::open(&rig.dir(DISPATCHER)).events_path();
     let held = ae::store::lock(&ae::store::lock_path(&journal), Duration::ZERO)
@@ -214,6 +244,7 @@ fn the_owners_stored_words_drop_the_colead_and_nothing_else() {
     dropped(&rig, &target, &solo(&rig, &target, Some(&seat), &input));
     assert!(runs(&rig, kid), "the spawned seat was killed");
     assert!(recorded(&rig, &target, "seat.spawned.0=kid"));
+    assert_eq!(shown_to_clients(&rig), DISPATCHER);
 
     let rows = audit(&rig, &target, &input);
     let actions: Vec<&str> = rows.iter().map(|row| row.action.as_str()).collect();
@@ -313,7 +344,7 @@ fn only_the_proved_orchestrator_seat_may_cite_the_words() {
 
 /// The words name the exact session and say `solo`, or a co-lead word with an ending word. The
 /// colead owes a reply here, so approved words reach today's refusal that lists the request, and
-/// other words stop before it.
+/// other words stop before it. A period ends the sentence, unless a session has the dotted name.
 #[test]
 fn the_words_say_solo_or_a_colead_word_with_an_ending_word() {
     let rig = Rig::new("sdrop-says");
@@ -328,7 +359,7 @@ fn the_words_say_solo_or_a_colead_word_with_an_ending_word() {
         "retire the co-leads of {}",
         "disable the Co-Lead of {}",
         "stop the COLEAD of {}",
-        "close the colead of {}",
+        "close the colead of {}.",
         "beende den Colead von {}",
         "Co-Leads von {} beenden",
         "entferne den Co-Lead von {}",
@@ -343,6 +374,7 @@ fn the_words_say_solo_or_a_colead_word_with_an_ending_word() {
         "end the colead",
         "solo {}-shadow",
         "end the colead of {}-shadow",
+        "end the colead of {}..",
     ];
     let cells = approved
         .map(|text| (text, true))
@@ -358,6 +390,68 @@ fn the_words_say_solo_or_a_colead_word_with_an_ending_word() {
         let denied = said.contains(&format!("owner input {input} does not approve"));
         assert_eq!(denied, !approves, "{text}: {said}");
     }
+    let dotted = format!("{TARGET}.");
+    fs::create_dir(rig.dir(&dotted)).expect("a session with an old dotted name");
+    let input = owner_input(&rig, &format!("end the colead of {dotted}"), 865);
+    let out = solo(&rig, &target, Some(&seat), &input);
+    kept(&rig, &target, &out);
+    assert!(!words(&out).contains(&owed), "{}", words(&out));
+}
+
+/// Words about a co-lead approve neither an end nor a stop of the whole session, in English and in
+/// German, and the refusal names the form that drops the colead. Plain words still approve both.
+#[test]
+fn words_about_a_colead_approve_no_end_and_no_stop_of_the_session() {
+    let rig = Rig::new("sdrop-verbs");
+    let seat = dispatcher(&rig);
+    let target = pair(&rig, TARGET);
+    let run = |verb: &str, text: &str, update: i64| {
+        let input = owner_input(&rig, &text.replace("{}", TARGET), update);
+        let mut args = vec![verb, TARGET, "--expect-uuid", &target.id];
+        if verb == "end" {
+            args.push("--keep-history");
+        }
+        args.extend(["--owner-input", &input]);
+        rig.run(&args, Some(&seat))
+    };
+    for (update, (verb, text)) in (921..).zip([
+        ("end", "end the colead of {}"),
+        ("end", "beende die Co-Leads von {}"),
+        ("stop", "stop the coleads of {}"),
+        ("stop", "stoppe den Co-Lead von {}"),
+    ]) {
+        let out = run(verb, text, update);
+        refuses(&out);
+        assert!(words(&out).contains("--solo"), "{text}: {}", words(&out));
+        stands(&rig, &target, &out);
+    }
+    succeeds(&run("stop", "stop {}", 925));
+    assert!(!live(&rig, TARGET));
+    succeeds(&run("end", "beende {}", 926));
+    assert!(!rig.dir(TARGET).exists());
+}
+
+/// The form drops the colead of a running session only. A stopped one refuses and says so: its
+/// colead keeps the seat, and the session is not started.
+#[test]
+fn a_stopped_session_keeps_its_colead_and_stays_stopped() {
+    let rig = Rig::new("sdrop-stopped");
+    let seat = dispatcher(&rig);
+    let target = pair(&rig, TARGET);
+    let input = approval(&rig, &target, 931);
+    succeeds(&rig.run(&["stop", TARGET], None));
+    assert!(!live(&rig, TARGET));
+    let out = solo(&rig, &target, Some(&seat), &input);
+    refuses(&out);
+    let said = words(&out);
+    assert!(said.contains(NOTHING), "{said}");
+    assert!(
+        said.contains("not running") || said.contains("stopped"),
+        "{said}"
+    );
+    assert!(!live(&rig, TARGET), "the session was started: {said}");
+    assert!(recorded(&rig, &target, "seat.worker.0=colead"), "{said}");
+    assert_eq!(retirements(&rig, &target), 0, "{said}");
 }
 
 /// A question of the lead that the colead has not answered.
@@ -426,18 +520,19 @@ fn one_message_drops_the_colead_of_each_session_it_names_once() {
     dropped(&rig, &back, &solo(&rig, &back, Some(&seat), &fresh));
 }
 
-/// Old text in the box and a screen without a box are no proof of idleness, so today's drop would
-/// ask. The approval answers that question.
+/// Old text in the box, a screen without a box and a declared `working` on a quiet screen are no
+/// proof of idleness, so today's drop would ask. The approval answers that question.
 #[test]
-fn the_words_answer_for_old_text_and_for_an_unreadable_screen() {
+fn the_words_answer_for_a_colead_that_is_not_proved_idle() {
     let rig = Rig::new("sdrop-covers");
     let seat = dispatcher(&rig);
     let cells = [
-        (pair(&rig, TARGET), DRAFT, MODE),
-        (pair(&rig, OTHER), "no box of the tool\n", "no box"),
+        (pair(&rig, TARGET), "done", DRAFT, MODE),
+        (pair(&rig, OTHER), "done", "no box of the tool\n", "no box"),
+        (pair(&rig, "third-pair"), "working", REST, MODE),
     ];
-    for (update, (target, screen, last)) in (891..).zip(&cells) {
-        declare(&rig, target.name, &target.colead, "done");
+    for (update, (target, state, screen, last)) in (891..).zip(&cells) {
+        declare(&rig, target.name, &target.colead, state);
         show(&rig, target, screen, last);
         let input = approval(&rig, target, update);
         dropped(&rig, target, &solo(&rig, target, Some(&seat), &input));
