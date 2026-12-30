@@ -115,6 +115,19 @@ fn anyclaude_insert_with_room_for_the_count_proves_no_work() {
     }
 }
 
+/// Below 25 columns Claude cuts the name of the mode, with the usual keys, and still counts behind
+/// it. Measured with one shell and without one at each of these widths.
+#[test]
+fn anyclaude_a_shell_is_counted_behind_a_cut_mode() {
+    for (width, count) in [(24, " · 1 "), (22, " · 1"), (21, " · "), (20, " ·")] {
+        let rules = stock!("shell-40x23").replace(&"─".repeat(40), &"─".repeat(width));
+        let shell = ending(&rules, &format!("  ⏵⏵ bypass     {count}"));
+        assert!(work(&shell).is_some(), "{shell}");
+        let rest = ending(&rules, "  ⏵⏵ bypass ");
+        assert_eq!(work(&rest), None, "{rest}");
+    }
+}
+
 /// Only the mode row counts work. The rows above it belong to the person.
 #[test]
 fn anyclaude_a_number_in_the_status_line_of_a_person_is_no_work() {

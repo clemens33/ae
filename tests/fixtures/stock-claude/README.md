@@ -48,5 +48,8 @@ no interrupt. In NORMAL it is the usual row. ae reads the mode behind the first 
 two others unread. In bypass mode `-- INSERT -- ` leaves no room for the count of shells at 40 to 44
 columns and cuts it at 45 to 50.
 
-**Not measured:** fewer than 39 columns, any other state of the vim keys, a notice that this account
-did not draw, a status line of more than four rows.
+Below 25 columns the usual mode row reads `⏵⏵ bypass`. The count of shells still follows it after a
+gap, and at 20 and 21 only its `·`. No frame here shows that.
+
+**Not measured:** anything else below 39 columns, any other state of the vim keys, a notice that
+this account did not draw, a status line of more than four rows.
