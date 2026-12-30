@@ -225,6 +225,9 @@ loss. Only a proved loss closes the request. If the client claimed the message a
 missing at restart, the result is `uncertain`. The request stays open.
 Claude Code cleanup writes one `direct-cleanup` row in the sender session for a loss or
 an uncertain result. It addresses the sending seat or the lead if that seat has retired.
+The recorded session id follows the sender through a rename. If a complete search proves
+the sender has ended, ae skips the notice. A proved loss still closes the recipient's copy
+of the request. An incomplete search defers cleanup to the next cycle.
 
 ## Actions
 

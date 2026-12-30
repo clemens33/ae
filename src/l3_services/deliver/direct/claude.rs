@@ -6,9 +6,11 @@ use super::{
 };
 use crate::board::claude::proof;
 use crate::events::{Cursor, Event, EventLog, SessionKey};
+use crate::inventory::{self, MetaRead, Roots};
 use crate::store::{self, SourceRead};
 use crate::tracked::event_line;
-use std::path::Path;
+use std::io::{self, ErrorKind};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn read(dir: &Path, name: &str, limit: u64) -> Option<String> {
@@ -216,22 +218,67 @@ fn resolve(dir: &Path, root: &Path, row: &Event) -> Option<()> {
     Some(())
 }
 
+// A rename moves the directory before it publishes the old name as an alias.
+// Only a complete inventory can prove that the original sender is gone.
+fn sender_path(dir: &Path, old: &str, uuid: &str) -> io::Result<Option<PathBuf>> {
+    let named = dir.with_file_name(old);
+    if store::prove_real_directory(&named).is_ok() {
+        match crate::session::read_meta(&named) {
+            Ok(meta) if meta.session_id() == Some(uuid) => return Ok(Some(named)),
+            Err(why) if why.kind() != ErrorKind::NotFound => return Err(why),
+            _ => {}
+        }
+    }
+    let home = Roots::home_of(dir).ok_or(ErrorKind::InvalidInput)?;
+    let scan = inventory::durable_meta_records(&Roots::under(home));
+    let mut complete = scan.incomplete.is_empty();
+    for record in scan.records {
+        if let Some(meta) = record.snapshot.meta
+            && meta.session_id() == Some(uuid)
+        {
+            return Ok(Some(record.path));
+        }
+        complete &= record.meta_read != MetaRead::Unreadable;
+    }
+    if complete {
+        Ok(None)
+    } else {
+        Err(ErrorKind::WouldBlock.into())
+    }
+}
+
 fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
-    let session = row
+    let old = row
         .actor_session
         .value()
         .filter(|s| crate::config::is_session_name(s))?;
-    let sender = dir.parent()?.join(session);
-    let _peer = store::binding::peer(&sender);
-    let meta = crate::session::read_meta(&sender).ok()?;
-    if meta.session_id()? != row.actor_session_id.value()? {
-        return None;
-    }
-    let agent = meta
-        .roster()
-        .iter()
-        .find(|e| Some(e.slot.as_str()) == row.actor_slot.value())
-        .or_else(|| meta.roster().iter().find(|e| e.slot == "main"))?;
+    let uuid = row.actor_session_id.value()?;
+    let local = uuid == row.target_session_id.value()?;
+    let sender = if local {
+        Some(dir.to_path_buf())
+    } else {
+        sender_path(dir, old, uuid).ok()?
+    };
+    let _peer = sender.as_deref().and_then(store::binding::peer);
+    let meta;
+    let (session, name, slot) = if let Some(path) = &sender {
+        meta = crate::session::read_meta(path).ok()?;
+        if meta.session_id()? != uuid {
+            return None;
+        }
+        let roster = meta.roster();
+        let agent = roster
+            .iter()
+            .find(|e| Some(e.slot.as_str()) == row.actor_slot.value())
+            .or_else(|| roster.iter().find(|e| e.slot == "main"))?;
+        (
+            path.file_name()?.to_str()?,
+            agent.name.as_str(),
+            agent.slot.as_str(),
+        )
+    } else {
+        (old, "", "")
+    };
     let result = if lost { "not delivered" } else { "uncertain" };
     let reference = row.reference.as_deref().unwrap_or_default();
     let summary = format!("{result}: {reference} {id}");
@@ -239,26 +286,28 @@ fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
         crate::time::Timestamp::now(),
         "ae",
         "direct-cleanup",
-        &agent.name,
+        name,
         reference,
         "",
         session,
-        &agent.slot,
+        slot,
         session,
         &summary,
         "",
     );
-    fields.target_session_id = meta.session_id()?;
+    fields.target_session_id = uuid;
     let source = SessionKey::new(session, fields.target_session_id);
     let target = SessionKey::new(row.target_session.value()?, row.target_session_id.value()?);
     // Release one journal before taking the next. On retry each fold sees its own closure.
-    for (path, key) in [(sender.as_path(), source), (dir, target)] {
+    let notify = sender.as_deref().map(|path| (path, source, true));
+    let retire = (lost && !reference.is_empty() && !local).then_some((dir, target, false));
+    for (path, key, announce) in notify.into_iter().chain(retire) {
         let journal = store::open(path).hold_events_for(Duration::ZERO).ok()?;
         let SourceRead::Ready(bytes) = journal.read() else {
             return None;
         };
         let prior = EventLog::parse_bytes(&bytes, Cursor::default()).events;
-        if path == sender
+        if announce
             && !prior
                 .iter()
                 .any(|e| e.action == "direct-cleanup" && e.summary.as_deref() == Some(&summary))
@@ -284,9 +333,6 @@ fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
                 ..fields
             };
             journal.append_event(&event_line(&close)).ok()?;
-        }
-        if path == dir {
-            break;
         }
     }
     Some(())
