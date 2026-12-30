@@ -128,6 +128,9 @@ fn codex_asks(rig: &Rig, folder: &Path, starting: Duration) {
 /// `first` goes in front of the `PATH`.
 fn launch_alone(rig: &Rig, session: &str, first: Option<&Path>) -> Ended {
     let mut command = rig.launch_command_no_autostart(&["--local", session]);
+    // ae reads `auto_trust` from the settings that its environment names, not from `--global`. A
+    // real start names one file for both.
+    command.env("CONFIG_FILE", &rig.config);
     if let Some(first) = first {
         let path = crate::cli::shadowed_path();
         command.env("PATH", format!("{}:{path}", first.display()));
