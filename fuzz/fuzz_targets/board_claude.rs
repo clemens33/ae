@@ -10,7 +10,6 @@ fuzz_target!(|data: &[u8]| {
     // the ONE splitter are exercised; the second byte is the flag word (bit 2 the
     // console default, else `& 1` the `--assistant` flag, bit 7 the raw text
     // mode); the rest is the transcript. A missing byte is off.
-    ae::board::filestate::fuzz(data, ae::tool::ToolKind::Claude);
     let (chunk, rest) = match data.split_first() {
         Some((size, rest)) => (usize::from(*size) % 256 + 1, rest),
         None => (1, data),
@@ -31,6 +30,7 @@ fuzz_target!(|data: &[u8]| {
     } else {
         ae::board::TextMode::Trimmed
     };
+    ae::board::filestate::fuzz(bytes, ae::tool::ToolKind::Claude);
     let mut splitter = ae::board::Splitter::new();
     for piece in bytes.chunks(chunk) {
         splitter.feed(piece);

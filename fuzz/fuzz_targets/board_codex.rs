@@ -7,7 +7,6 @@ fuzz_target!(|data: &[u8]| {
     // the ONE splitter are exercised; the second byte is the reply mode
     // (bit 2 the console default, else `& 1` the `--assistant` flag); the rest is
     // the transcript. A missing byte is off.
-    ae::board::filestate::fuzz(data, ae::tool::ToolKind::Codex);
     let (chunk, rest) = match data.split_first() {
         Some((size, rest)) => (usize::from(*size) % 256 + 1, rest),
         None => (1, data),
@@ -18,6 +17,7 @@ fuzz_target!(|data: &[u8]| {
         Some((_, rest)) => (ae::board::Replies::Off, rest),
         None => (ae::board::Replies::Off, rest),
     };
+    ae::board::filestate::fuzz(bytes, ae::tool::ToolKind::Codex);
     let mut splitter = ae::board::Splitter::new();
     for piece in bytes.chunks(chunk) {
         splitter.feed(piece);

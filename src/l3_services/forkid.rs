@@ -371,6 +371,11 @@ pub(crate) fn at_start(store: &Path, pid: u32, dir: &Path) -> Option<String> {
     )
 }
 
+pub(crate) fn still_in(store: &Path, pid: u32, id: &str) -> Option<()> {
+    let row = parsed(&process_record(store, pid)?)?;
+    (only_str(&row, "sessionId")? == id).then_some(())
+}
+
 struct Pane<'a> {
     server: &'a ServerId,
     at: &'a str,

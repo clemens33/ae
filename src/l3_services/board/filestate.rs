@@ -24,6 +24,7 @@ pub(crate) struct Seen {
     why: Word,
     row: Word,
     offset: u64,
+    header: Option<bool>,
     foreign: bool,
 }
 
@@ -76,8 +77,9 @@ impl Seen {
             self.retry = 8;
             self.bind(meta, entry, tool)?;
             self.retry = 0;
+            self.header = None;
         } else if let Some((store, pid)) = &self.process
-            && crate::forkid::differs(store, *pid, id).is_some()
+            && crate::forkid::still_in(store, *pid, id).is_none()
         {
             return None;
         }
@@ -92,7 +94,9 @@ impl Seen {
             if old.len() == stat.len() && old.modified().ok()? == stat.modified().ok()? {
                 return Some(self.cached);
             }
-            if old.len() < stat.len() && !self.state.is_empty() {
+            if old.len() == stat.len() {
+                self.header = None;
+            } else if !self.state.is_empty() {
                 from = self.offset;
             }
         }
@@ -102,8 +106,11 @@ impl Seen {
         let mut proved = tool.names_its_conversation() || from > 0;
         let cap = 1024 * 1024;
         if !proved && stat.len() > cap {
-            let cursor = super::launch_cursor(entry, launch)?;
-            proved = cursor.path == self.path && cursor.identity == super::identity_of(&stat);
+            // The marker search covers a fixed prefix, once per start and file.
+            proved = *self.header.get_or_insert_with(|| {
+                super::launch_cursor(entry, launch)
+                    .is_some_and(|c| c.path == self.path && c.identity == super::identity_of(&stat))
+            });
         }
         let at = stat.len().saturating_sub(cap).max(from);
         if at != from || from == 0 {
@@ -270,9 +277,8 @@ fn members(node: &V) -> Option<&[(String, V)]> {
 }
 
 fn load(dir: &Path) -> Option<V> {
-    let crate::store::SourceRead::Ready(bytes) =
-        crate::store::read_nofollow_capped(&dir.join(FILE), CAP).ok()?
-    else {
+    use crate::store::{SourceRead::Ready, read_nofollow_capped};
+    let Ready(bytes) = read_nofollow_capped(&dir.join(FILE), CAP).ok()? else {
         return None;
     };
     decode(&bytes)
@@ -326,7 +332,6 @@ fn field<'a>(value: &'a mut V, name: &str, default: V) -> Option<&'a mut V> {
     }
     items.get_mut(index).map(|(_, v)| v)
 }
-
 fn add(node: &mut V, key: &str) -> Option<()> {
     let V::Num(n) = field(node, key, V::Num(0))? else {
         return None;
@@ -462,5 +467,8 @@ pub(crate) fn lines(dir: &Path) -> Option<Vec<String>> {
 pub fn fuzz(bytes: &[u8], tool: ToolKind) {
     let _ = decode(bytes);
     let mut proved = false;
-    let _ = Seen::default().consume(bytes, tool, "launch", "id", &mut proved);
+    let mut seen = Seen::default();
+    for row in bytes.split(|b| *b == b'\n') {
+        let _ = seen.consume(row, tool, "launch", "dummy", &mut proved);
+    }
 }
