@@ -7,8 +7,9 @@
 //! it selects over the very [`World`] the list path renders.
 
 use crate::attention::Reason;
-use crate::digest::{SessionEntry, Status};
+use crate::digest::{AgentEntry, SessionEntry, Status};
 use crate::listing::World;
+use crate::state::REASON_MAX;
 
 /// Frozen's refusal code when nothing needs a human — non-zero "so it composes
 /// in scripts and Layer 3", and distinct from the usage 2.
@@ -101,7 +102,7 @@ pub struct Choice {
     pub name: String,
     /// Its attention rollup — the reason and, via [`Reason::rank`], the number.
     pub reason: Reason,
-    /// The agent that raised it with any question, or empty when no agent owns the reason.
+    /// The agent that raised it with any question or declared reason, or empty if none owns it.
     pub agent: String,
 }
 
@@ -187,15 +188,40 @@ fn raiser(session: &SessionEntry, reason: Reason) -> String {
         .iter()
         .find(|agent| agent.reason == Some(reason))
         .map(|agent| {
-            if matches!(reason, Reason::Blocked | Reason::Dead)
-                && let Some(words) = agent.startup_failure().or_else(|| agent.pane_question())
-            {
+            if let Some(words) = detail(session, agent, reason) {
                 format!("{}  {words}", agent.reference)
             } else {
                 agent.reference.clone()
             }
         })
         .unwrap_or_default()
+}
+
+/// An observed block can have no printable question. The seat's declaration
+/// must never explain that block, even when it also declares itself blocked.
+fn detail(session: &SessionEntry, agent: &AgentEntry, reason: Reason) -> Option<String> {
+    if matches!(reason, Reason::Blocked | Reason::Dead)
+        && let Some(words) = agent.startup_failure().or_else(|| agent.pane_question())
+    {
+        return Some(words);
+    }
+    let observed = agent.observed_attention.as_ref().map(|seen| seen.reason);
+    if !matches!(reason, Reason::WaitingUser | Reason::Blocked)
+        || !session.attention_is_exact()
+        || agent.state.as_deref() != Some(reason.as_str())
+        || (reason == Reason::Blocked && observed == Some(Reason::Blocked))
+    {
+        return None;
+    }
+    let mut words = agent.declaration.as_ref()?.task()?;
+    let mut chars = words.char_indices();
+    if let Some((cut, _)) = chars.nth(REASON_MAX - 1)
+        && chars.next().is_some()
+    {
+        words.truncate(cut);
+        words.push('…');
+    }
+    Some(words)
 }
 
 #[cfg(test)]
