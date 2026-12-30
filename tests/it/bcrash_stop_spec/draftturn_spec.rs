@@ -18,9 +18,10 @@ fn shows(rig: &Rig, name: &str, screen: &str, [near, last]: [&str; 2]) {
         .lines()
         .filter_map(|row| row.split_once(' '))
         .find_map(|(seat, pane)| (seat == name).then_some(pane))
-        .expect("SETUP: the pane of the seat");
+        .unwrap_or_else(|| panic!("SETUP: the pane of {name}: {panes}"));
     let file = rig.home.join(format!("turn-{name}"));
-    std::fs::write(&file, screen.trim_end_matches('\n')).expect("the screen");
+    std::fs::write(&file, screen.trim_end_matches('\n'))
+        .unwrap_or_else(|why| panic!("SETUP: the screen of {name}: {why}"));
     let file = file.display().to_string();
     let draw = ["sh", "-c", "cat \"$1\"; exec sleep 600", "sh", &file];
     let (ok, out) = rig.tmux(&[&["respawn-pane", "-k", "-t", pane][..], &draw].concat());

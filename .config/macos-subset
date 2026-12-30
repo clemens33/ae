@@ -244,6 +244,7 @@ helper tests/it/idlerestart_spec.rs::draws = idlerestart_spec::draftturn_spec::a
 helper tests/it/idlerestart_spec.rs::first_cycle_asks = idlerestart_spec::draftturn_spec::a_moving_clock_behind_typed_text_protects_the_seat_until_it_stands_still
 helper tests/it/idlerestart_spec.rs::holds_the_question = idlerestart_spec::draftturn_spec::a_turn_behind_a_held_question_is_told_as_running_work
 helper tests/it/idlerestart_spec.rs::is_never_stopped = idlerestart_spec::draftturn_spec::a_turn_without_a_clock_behind_typed_text_is_never_stopped
+helper tests/it/idlerestart_spec.rs::orders_nothing = idlerestart_spec::draftturn_spec::a_moving_clock_behind_typed_text_protects_the_seat_until_it_stands_still
 helper tests/it/idlerestart_spec.rs::silent = idlerestart_spec::draftturn_spec::a_turn_behind_a_held_question_is_told_as_running_work
 helper tests/it/init.rs::Rig::new = init::initroles_spec::discovered_pair_defaults_to_opus56_high_and_sol62_high
 helper tests/it/init.rs::Rig::run = init::initroles_spec::discovered_pair_defaults_to_opus56_high_and_sol62_high

@@ -10,7 +10,9 @@ use super::*;
 /// The end of the recorded screen, from the row of the running turn down.
 fn running_behind_text() -> &'static str {
     let frame = include_str!("../../fixtures/draft-turn/text-80x24-2.1.358.txt");
-    let at = frame.find("✢ Mulling…").expect("SETUP: a running turn");
+    let at = frame
+        .find("✢ Mulling…")
+        .unwrap_or_else(|| panic!("SETUP: a running turn: {frame}"));
     &frame[at..]
 }
 

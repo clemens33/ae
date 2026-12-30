@@ -271,6 +271,14 @@ fn the_wait_for_the_next_try_after_an_error_is_a_running_turn() {
         }
     }
     judged(&screens, true);
+    let resembling: Screens = [
+        "✻ 529 Overloaded · retrying in 2s · attempt 3",
+        "✻ 529 Overloaded · retrying in 2s ·\n\n  attempt 3/10",
+    ]
+    .iter()
+    .map(|row| ((*row).to_owned(), edited(base, "● Wandering…", row)))
+    .collect();
+    judged(&resembling, false);
 }
 
 /// Outside macOS a reply starts with the same `●`.

@@ -204,13 +204,20 @@ fn claude_text_at_rest_still_names_the_flag_and_moves_with_it() {
     moved(&seat.rig, ("worker.2", "w2", "claude"), &out);
 }
 
-/// The clock of a live Codex moves every second, so the second look proves the turn.
+/// The clock of a live Codex moves every second, so the second look proves the turn. Any other
+/// change of the screen proves it too, also when the clock reads the same on both looks.
 #[test]
 fn a_codex_turn_behind_a_draft_is_refused_with_the_flag_while_it_moves() {
     let (rig, pane, pid, path) = frozen_reseat_fixture("dtcodex");
     let (turn, rest) = (plain(CODEX_TURN), plain(CODEX_REST));
     let later = edited(&turn, "(19s", "(20s");
-    for looks in [[&turn, &later], [&rest, &turn], [&turn, &rest]] {
+    let typed = edited(&turn, "1520 chars", "1521 chars");
+    for looks in [
+        [&turn, &later],
+        [&turn, &typed],
+        [&rest, &turn],
+        [&turn, &rest],
+    ] {
         let out = reseat(&rig, &path, "w1", looks.map(String::as_str), true);
         frozen_reseat_refuses(&rig, &pane, pid, out);
     }

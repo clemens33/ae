@@ -68,10 +68,8 @@ fn a_moving_clock_behind_typed_text_protects_the_seat_until_it_stands_still() {
             turn_has_counter(&drawn, ToolKind::Claude),
             "SETUP: a clock that ae reads: {drawn}"
         );
-        watch.stepper.step();
+        orders_nothing(&rig, &mut watch, 1, "the running turn protects the seat");
     }
-    std::thread::sleep(Duration::from_secs(2));
-    assert_eq!(own_orders(&rig), 0, "the running turn protects the seat");
     // The last of these cycles saw the turn move, and ten awake minutes follow it.
     cycles_restart(&rig, &mut watch, 2);
     assert_eq!(rows(&rig, QUESTION_ACTION).len(), 1, "one question");
