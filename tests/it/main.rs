@@ -159,6 +159,7 @@ mod glmvariant_supplement_spec;
 mod goquota_spec;
 mod harness_smoke;
 mod heldwords_spec;
+mod holdmany_spec;
 mod honeststatus_spec;
 mod honestwords_spec;
 mod hunt1_spec;
