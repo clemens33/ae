@@ -908,8 +908,9 @@ fn a_dry_run_refuses_a_name_that_already_holds_a_seat() {
     assert!(live.0 == Some(1) && live.2.contains(taken), "{live:?}");
 }
 
-// Kills: the name of the worker printed as its profile. A lock that nobody can take stops the
-// seat right after its worktree exists; the manual start proves that.
+// Kills: the name of the worker printed as its profile, a CLIENT:MODEL word printed with its
+// client a second time, which `spawn` refuses. A lock that nobody can take stops the seat right
+// after its worktree exists; the manual starts prove that.
 #[test]
 fn the_recovery_command_of_a_kept_worktree_names_the_chosen_profile() {
     let bench = Bench::new("pkkept", "");
@@ -917,14 +918,22 @@ fn the_recovery_command_of_a_kept_worktree_names_the_chosen_profile() {
     git(&["init", "-q", "-b", "main"]);
     git(&["commit", "-q", "--allow-empty", "-m", "one"]);
     let config = rows(&[("b", "claude", "build")]);
-    bench.write(&format!("{config}[features]\nworktree = on\n"));
+    // Profile `b` runs on client `b`, and that approves the client for a model of its own.
+    bench.write(&format!(
+        "{config}[features]\nworktree = on\ncompose = on\n"
+    ));
     fs::create_dir(bench.lab.dir.join("meta.lock")).expect("a lock nobody can take");
-    for (name, how) in [("hand", &["--using", "b"][..]), ("w", &AUTO[..4])] {
+    let model = "b:claude-opus-5-5:high";
+    for (name, how, using) in [
+        ("hand", &["--using", "b"][..], "b"),
+        ("direct", &["--using", model][..], model),
+        ("w", &AUTO[..4], "b"),
+    ] {
         let words = [how, &["--worktree", name, "go"]].concat();
         let out = bench.from(&bench.lab.pane, name, &words);
         assert_eq!(out.0, Some(1), "{name}: {out:?}");
         let said = out.2.replace('\'', "");
-        for needle in ["meta lock", &format!("{name} --using b --dir ")] {
+        for needle in ["meta lock", &format!("{name} --using {using} --dir ")] {
             assert!(said.contains(needle), "{name}, {needle}: {out:?}");
         }
     }
