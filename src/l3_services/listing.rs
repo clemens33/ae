@@ -232,11 +232,9 @@ pub fn diagnostic(world: &World) -> Option<String> {
     ))
 }
 
-/// What `ae list` writes to stdout for `args` over `world`.
+/// The listing body for `args` over `world`, before any CLI continuation.
 ///
-/// The returned string is the complete payload including its final newline. A
-/// tabular listing retains frozen's established empty-state messages for every
-/// scope and filter combination.
+/// The body includes its final newline and preserves the frozen empty messages.
 /// A `--json` listing is never empty: document exists whether or not
 /// any session survived the filters.
 ///
@@ -263,6 +261,10 @@ pub fn diagnostic(world: &World) -> Option<String> {
 /// ```
 #[must_use]
 pub fn render(args: &ListArgs, world: &World) -> String {
+    render_list(args, world).0
+}
+
+pub(crate) fn render_list(args: &ListArgs, world: &World) -> (String, &'static str) {
     // ONE selection.
     let selected = args.selection.select(&world.sessions, world.now);
     if args.json {
@@ -277,7 +279,7 @@ pub fn render(args: &ListArgs, world: &World) -> String {
         // The newline is a stdout convention, not part of object —
         // which is why it is added at the boundary and not inside `Digest`.
         out.push('\n');
-        out
+        (out, "")
     } else {
         let mut out = if selected.is_empty() {
             frozen_empty_listing(args).to_owned()
@@ -287,7 +289,9 @@ pub fn render(args: &ListArgs, world: &World) -> String {
         if let Some(line) = world.relay_line() {
             let _ = writeln!(out, "{line}");
         }
-        out
+        let stopped = selected.iter().any(|entry| entry.status == Status::Stopped);
+        let hint = "  ae <name> resumes it.\n";
+        (out, if stopped { hint } else { "" })
     }
 }
 
@@ -336,13 +340,9 @@ fn push_clipped_padded(out: &mut String, value: &str, width: usize) {
     push_padded(out, &clipped, width);
 }
 
-/// The tabular view with no snapshot time of its own, so every relative age
-/// reads from the epoch. `render` is the product route and passes a real one
-/// to [`table_at`].
+/// Relative ages use the epoch here. Both listing routes pass the real time to [`table_at`].
 #[must_use]
 pub fn table(sessions: &[&SessionEntry]) -> String {
-    // `render` is the product route and supplies its snapshot time to
-    // `table_at`.
     table_at(sessions, Timestamp::from_epoch(0))
 }
 

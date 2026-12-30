@@ -245,35 +245,52 @@ pub(crate) type SeatPids = std::collections::BTreeMap<
 pub(crate) type ListedPanes =
     std::collections::BTreeMap<std::path::PathBuf, Option<Vec<session::AgentRuntime>>>;
 
-/// [`current_world`] with each durable record read by `read`.
-pub(crate) fn world_read(
+/// Display inventory may recognize a stale socket. The watchdog and the live
+/// scan keep strict discovery, sharing the same observation order and cache.
+pub(crate) struct Reader<const DISPLAY: bool>;
+
+pub(crate) use display_read as world_read;
+
+pub(crate) fn display_read(
     root: &std::path::Path,
     read: &mut dyn FnMut(&std::path::Path) -> session::RecordSnapshot,
 ) -> WorldRead {
-    read_gate("@world");
-    let scan = inventory::durable_records_with(&inventory::Roots::under(root), read);
-    let (snapshot, sockets) = classify(scan);
-    // Criterion 3 only: the opposed disk must change HERE, on this function's
-    // path, not after it returns.
-    #[cfg(debug_assertions)]
-    AFTER_CLASSIFY.with(|slot| {
-        if let Some(hook) = slot.get() {
-            hook(root);
+    Reader::<true>::world_read(root, read)
+}
+
+pub(crate) type Strict = Reader<false>;
+
+impl<const DISPLAY: bool> Reader<DISPLAY> {
+    /// [`current_world`] with each durable record read by `read`.
+    pub(crate) fn world_read(
+        root: &std::path::Path,
+        read: &mut dyn FnMut(&std::path::Path) -> session::RecordSnapshot,
+    ) -> WorldRead {
+        read_gate("@world");
+        let scan = inventory::durable_records_with(&inventory::Roots::under(root), read);
+        let (snapshot, sockets) = Self::classify(scan);
+        // Criterion 3 only: the opposed disk must change HERE, on this function's
+        // path, not after it returns.
+        #[cfg(debug_assertions)]
+        AFTER_CLASSIFY.with(|slot| {
+            if let Some(hook) = slot.get() {
+                hook(root);
+            }
+        });
+        let (runtimes, panes, pids) = observed_runtimes(&snapshot);
+        let mut world = listing::Presentation::enter(&snapshot).world_with(
+            time::Timestamp::now(),
+            session::DEFAULT_UNANSWERED_SECS,
+            &runtimes,
+        );
+        attach_unread_relays(root, &snapshot, &mut world);
+        WorldRead {
+            snapshot,
+            world,
+            panes,
+            pids,
+            sockets,
         }
-    });
-    let (runtimes, panes, pids) = observed_runtimes(&snapshot);
-    let mut world = listing::Presentation::enter(&snapshot).world_with(
-        time::Timestamp::now(),
-        session::DEFAULT_UNANSWERED_SECS,
-        &runtimes,
-    );
-    attach_unread_relays(root, &snapshot, &mut world);
-    WorldRead {
-        snapshot,
-        world,
-        panes,
-        pids,
-        sockets,
     }
 }
 
@@ -384,41 +401,88 @@ fn attach_unread_relays(
     entry.unread_relays = Some(crate::relay::unread(uuid, &journal.events, &targets));
 }
 
-/// The fleet's liveness without reading its journals, panes or runtimes.
+/// Strict fleet liveness without reading journals, panes or runtimes.
 pub(crate) fn live_sessions(root: &std::path::Path) -> liveness::Snapshot {
     let scan = inventory::durable_meta_records(&inventory::Roots::under(root));
-    classify(scan).0
+    Strict::classify(scan).0
 }
 
-fn classify(scan: inventory::DurableScan) -> (liveness::Snapshot, SocketPaths) {
-    // No caller server: fleet discovery spans recorded destinations plus ae's
-    // own default server. A recorded socket may be another spelling of `-L
-    // ae`; tmux's own socket answer is the only proof that lets us query it
-    // once without losing the durable record's preferred spelling.
-    let entitled = inventory::entitled_servers(None, &scan.records);
-    let mut sockets = SocketPaths::live();
-    let entitled = sockets.deduplicated(entitled);
-    let default_recorded = scan.records.iter().any(|record| {
-        record.server.entitles() == Some(&meta::Selector::Name(crate::instance::own_server_name()))
-    });
-    let tmux = transport::Tmux;
-    let recorded = inventory::RecordedOn::of(&scan.records);
-    let discovery = FleetDiscovery {
-        inner: &tmux,
-        default_is_optional: !default_recorded,
-        recorded: &recorded,
-        boot: doors::boot_time(shape::current()),
-        now: time::Timestamp::now().epoch(),
-        settled: std::cell::RefCell::default(),
-    };
-    let taken = inventory::take_entitled(scan, entitled, &discovery, |left, right| {
-        sockets.equivalent(left, right)
-    });
-    // The SAME discovery, and so the same ANSWER per server, for the
-    // classification: a server the boot-time proof read as empty must read as
-    // empty in both phases, or the rows would go `unknown` under a listing that
-    // no longer says anything is missing.
-    (liveness::classify(taken, &discovery), sockets)
+struct InventoryTmux<'a>(Option<&'a std::path::Path>);
+
+impl inventory::Discovery for InventoryTmux<'_> {
+    fn enumerate(&self, server: &inventory::ServerId) -> ServerAnswer {
+        transport::Tmux::discover(server, |line| {
+            self.0
+                .is_some_and(|root| stale_socket(root, server, line).is_some())
+        })
+    }
+}
+
+/// Only tmux's exact clean-exit line for the private socket under this caller's
+/// root counts. A plain file can also give connection refused on Linux.
+fn stale_socket(root: &std::path::Path, server: &inventory::ServerId, line: &str) -> Option<()> {
+    use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+    let uid = crate::store::node_meta(root).ok()?.uid();
+    let base = crate::run::env_lookup("TMUX_TMPDIR").filter(|value| !value.is_empty());
+    let base = base.as_deref().unwrap_or("/tmp");
+    if base.contains(['\n', '\r', '\u{fffd}']) {
+        return None;
+    }
+    let base = doors::canonical_strict_dir(base.as_ref()).ok()?;
+    let dir = base.join(format!("tmux-{uid}"));
+    let socket = dir.join(crate::instance::own_server_name());
+    if server != &crate::instance::own_server()
+        && !matches!(server, inventory::ServerId::Selected(meta::Selector::Socket(path))
+            if path.as_os_str() == socket.as_os_str())
+    {
+        return None;
+    }
+    let folder = crate::store::node_meta(&dir).ok()?;
+    let node = crate::store::node_meta(&socket).ok()?;
+    (folder.is_dir()
+        && folder.uid() == uid
+        && folder.mode() & 0o022 == 0
+        && node.uid() == uid
+        && node.file_type().is_socket()
+        && line == format!("no server running on {}\n", socket.to_str()?))
+    .then_some(())
+}
+
+impl<const DISPLAY: bool> Reader<DISPLAY> {
+    fn classify(scan: inventory::DurableScan) -> (liveness::Snapshot, SocketPaths) {
+        // No caller server: fleet discovery spans recorded destinations plus ae's
+        // own default server. A recorded socket may be another spelling of `-L
+        // ae`; tmux's own socket answer is the only proof that lets us query it
+        // once without losing the durable record's preferred spelling.
+        let entitled = inventory::entitled_servers(None, &scan.records);
+        let mut sockets = SocketPaths::live();
+        let entitled = sockets.deduplicated(entitled);
+        let default_recorded = scan.records.iter().any(|record| {
+            record.server.entitles()
+                == Some(&meta::Selector::Name(crate::instance::own_server_name()))
+        });
+        let first = scan.records.first().filter(|_| DISPLAY);
+        let home = first.and_then(|row| inventory::Roots::home_of(&row.path));
+        let home = home.map(std::path::Path::to_path_buf);
+        let tmux = InventoryTmux(home.as_deref());
+        let recorded = inventory::RecordedOn::of(&scan.records);
+        let discovery = FleetDiscovery {
+            inner: &tmux,
+            default_is_optional: !default_recorded,
+            recorded: &recorded,
+            boot: doors::boot_time(shape::current()),
+            now: time::Timestamp::now().epoch(),
+            settled: std::cell::RefCell::default(),
+        };
+        let taken = inventory::take_entitled(scan, entitled, &discovery, |left, right| {
+            sockets.equivalent(left, right)
+        });
+        // The SAME discovery, and so the same ANSWER per server, for the
+        // classification: a server the boot-time proof read as empty must read as
+        // empty in both phases, or the rows would go `unknown` under a listing that
+        // no longer says anything is missing.
+        (liveness::classify(taken, &discovery), sockets)
+    }
 }
 
 /// What tmux says RIGHT NOW about every classified candidate, in snapshot

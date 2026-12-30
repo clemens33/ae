@@ -1558,7 +1558,7 @@ fn told_debts(
 /// positions from the very bytes it parses.
 fn positioned_world(root: &Path) -> (crate::fleet_read::WorldRead, crate::desktick::Positions) {
     let mut positions = crate::desktick::Positions::new();
-    let read = crate::fleet_read::world_read(root, &mut |dir| {
+    let read = crate::fleet_read::Strict::world_read(root, &mut |dir| {
         crate::session::RecordSnapshot::read_with(dir, || {
             let (read, ends) = crate::session::SessionRead::open_positioned(dir)?;
             positions.insert(dir.to_owned(), ends);

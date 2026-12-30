@@ -6759,7 +6759,8 @@ fn run_list(
     if let Some(root) = state_root() {
         write_pending_renames(&root, err)?;
     }
-    write!(out, "{}", listing::render(list_args, world))?;
+    let (body, hint) = listing::render_list(list_args, world);
+    write!(out, "{body}{hint}")?;
     // A blocked scope is the fleet's, not a session's: it shows whether or not
     // a seat sits on it, under every human listing.
     if !list_args.json

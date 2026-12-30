@@ -27,10 +27,23 @@ impl Discovery for Tmux {
     /// Every session `server` reports, each with the ownership marker that
     /// server holds for it.
     fn enumerate(&self, server: &ServerId) -> Result<Vec<DiscoveredSession>, QueryFailed> {
+        Self::discover(server, |_| false)
+    }
+}
+
+impl Tmux {
+    /// A fleet reader can weigh the diagnostic of this same failed enumeration.
+    pub(crate) fn discover(
+        server: &ServerId,
+        empty: impl FnOnce(&str) -> bool,
+    ) -> Result<Vec<DiscoveredSession>, QueryFailed> {
         if !addressable(server) {
             return Err(QueryFailed);
         }
-        let (succeeded, stdout) = run(PROGRAM, &tmux::list_sessions_args(server));
+        let (succeeded, stdout, stderr) = run_captured(PROGRAM, &tmux::list_sessions_args(server));
+        if !succeeded && stdout.is_empty() && empty(&stderr) {
+            return Ok(Vec::new());
+        }
         let names = tmux::interpret_sessions(succeeded, &stdout)?;
         Ok(names
             .into_iter()
@@ -931,10 +944,7 @@ fn run(program: &str, args: &[String]) -> (bool, String) {
     }
 }
 
-/// Like [`run`], but ALSO returns the child's stderr — the one caller that
-/// needs it is the stop verification, which reads tmux's `no server running on
-/// …` diagnostic to tell a clean server exit (proof the session is gone) from
-/// any other failure (unproven).
+/// Like [`run`], with stderr for callers that inspect tmux's failure diagnostic.
 fn run_captured(program: &str, args: &[String]) -> (bool, String, String) {
     match spawn(program, args, &[], Streams::Captured, None) {
         Some(output) => (
