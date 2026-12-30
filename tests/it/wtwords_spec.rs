@@ -6,13 +6,15 @@
 
 use std::path::Path;
 
-use super::{BRANCH, Bench, SESSION, Said, WORKER, commit, git_in, helper, read, run, text, write};
-use super::{shadowed_path, skip};
+use super::{Bench, SESSION, Said, WORKER, commit, git_in, helper, link, make_dir, read};
+use super::{remove, repository, run, shadowed_path, skip, text, write};
 
 /// The one line that explains `clean?`.
 const QUICK: &str = "clean?: only the quick checks ran, because another reason keeps the tree.\n";
 /// A project whose path needs shell quotes.
 const QUOTED: &str = "it's my project";
+/// A branch that a shell changes or refuses without quotes. Git accepts it.
+const ODD: &str = "feat/it's-$HOME";
 
 /// Type `line` into a shell outside ae.
 fn outside(bench: &Bench, line: &str) -> Said {
@@ -39,6 +41,16 @@ fn commands(said: &Said) -> Vec<&str> {
     lines
         .filter_map(|line| Some(&line[line.find("git -C ")?..]))
         .collect()
+}
+
+/// The words that a shell makes of a printed git command, without `git` itself. An exact comparison
+/// also proves that nothing in it forces git: files and commits can change before a person types it.
+#[track_caller]
+fn words(bench: &Bench, line: &str) -> Vec<String> {
+    let echo = line.replacen("git ", "printf '%s\\n' ", 1);
+    let said = outside(bench, &echo);
+    said.accepted(&echo);
+    said.out.lines().map(str::to_owned).collect()
 }
 
 /// The helper command at the end of a line, without the placeholder `tail` behind it.
@@ -107,10 +119,10 @@ fn the_commands_after_a_merge_free_the_name_of_the_worker() {
         return;
     }
     let bench = Bench::named("wwmerged", QUOTED);
-    worker(&bench, WORKER, BRANCH);
+    worker(&bench, WORKER, ODD);
     let tree = bench.tree(WORKER);
     commit(&tree, "b.txt", "done\n");
-    git_in(&bench.repo, &["merge", "-q", "--no-edit", BRANCH]);
+    git_in(&bench.repo, &["merge", "-q", "--no-edit", ODD]);
     let said = retire(&bench, &[WORKER]);
     said.accepted("a merged worker");
     let note = format!(
@@ -122,15 +134,21 @@ fn the_commands_after_a_merge_free_the_name_of_the_worker() {
     assert!(listing(&bench).contains("keep: recent"), "not on this day");
     let lines = commands(&said);
     assert_eq!(lines.len(), 2, "{said:?}");
-    for line in lines {
+    let repo = text(&bench.repo);
+    let wanted = [
+        vec!["-C", repo, "worktree", "remove", text(&tree)],
+        vec!["-C", repo, "branch", "-d", ODD],
+    ];
+    for (line, wanted) in lines.into_iter().zip(wanted) {
+        assert_eq!(words(&bench, line), wanted, "{line}");
         outside(&bench, line).accepted(line);
     }
     assert!(!tree.exists(), "the tree is gone");
-    let branch = format!("refs/heads/{BRANCH} ");
+    let branch = format!("refs/heads/{ODD} ");
     let refs = bench.refs();
     assert!(!refs.iter().any(|row| row.starts_with(&branch)), "{refs:?}");
-    worker(&bench, WORKER, BRANCH);
-    bench.assert_seated(WORKER, BRANCH, &bench.sha("HEAD"));
+    worker(&bench, WORKER, ODD);
+    bench.assert_seated(WORKER, ODD, &bench.sha("HEAD"));
 }
 
 /// Kills: a day that is rounded down, so that `gc` still refuses on it, and a promise for a tree
@@ -151,7 +169,7 @@ fn the_note_says_when_the_cleanup_can_take_the_tree() {
         age(&bench, &tree, hours);
         if when.is_none() {
             let log = git_in(&tree, &["rev-parse", "--git-path", "logs/HEAD"]);
-            super::remove(&tree.join(log));
+            remove(&tree.join(log));
         }
         let said = retire(&bench, &[name]);
         said.accepted(name);
@@ -193,14 +211,44 @@ fn without_a_merged_branch_only_the_tree_gets_a_command() {
         assert!(said.err.contains(proof), "SETUP: {said:?}");
         let lines = commands(&said);
         assert_eq!(lines.len(), 1, "{name}: {said:?}");
+        let wanted = ["-C", text(&bench.repo), "worktree", "remove", text(tree)];
+        assert_eq!(words(&bench, lines[0]), wanted, "{name}");
         outside(&bench, lines[0]).accepted(lines[0]);
         assert!(!tree.exists(), "the tree of {name} is gone");
         assert!(!bench.sha(name).is_empty(), "the branch {name} stays");
     }
 }
 
+/// A tree whose path would ring the bell of a terminal. It belongs to the worker by its branch.
+#[test]
+fn a_path_with_a_control_character_gets_no_command() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("wwbell");
+    let tree = bench.work().join("be\u{7}ll");
+    let add = ["worktree", "add", "-q", "-b", WORKER, text(&tree)];
+    git_in(&bench.repo, &add);
+    bench
+        .spawn_from_shell(WORKER, &[])
+        .accepted("SETUP: a seat");
+    let said = retire(&bench, &[WORKER]);
+    said.accepted("a clean tree");
+    assert!(said.err.contains("(clean, merged)"), "SETUP: {said:?}");
+    let before = bench.facts();
+    let refused = bench.spawn_from_shell("other", &["--worktree", WORKER]);
+    bench.assert_refused("a branch in that tree", &refused, &before);
+    refused.names(&["Branch 'worker' already exists"]);
+    for answer in [&said, &refused] {
+        assert!(commands(answer).is_empty(), "{answer:?}");
+        assert!(!answer.err.contains("--dir"), "{answer:?}");
+        assert!(!answer.err.contains('\u{7}'), "{answer:?}");
+    }
+}
+
 /// Kills: `retire bob` for a shell that has no such command, and a refusal or a takeover that
-/// leaves a person to find the work alone.
+/// leaves a person to find the work alone. The main checkout is on `trunk`, and a branch `main`
+/// already has the work, so a command that names `main` shows nothing.
 #[test]
 fn open_work_is_shown_by_a_command_and_the_takeover_works_outside() {
     if skip() {
@@ -208,6 +256,7 @@ fn open_work_is_shown_by_a_command_and_the_takeover_works_outside() {
     }
     let bench = Bench::named("wwopen", QUOTED);
     write(&bench.repo.join(".git/info/exclude"), "*.bak\n");
+    git_in(&bench.repo, &["branch", "-m", "main", "trunk"]);
     let cases: [(&str, &[&str]); 3] = [
         ("ahead", &["ahead.txt"]),
         ("both", &["both.txt", "stray.txt"]),
@@ -223,6 +272,7 @@ fn open_work_is_shown_by_a_command_and_the_takeover_works_outside() {
                 write(&tree.join(file), "work\n");
             }
         }
+        git_in(&bench.repo, &["branch", "-f", "main", name]);
         let refused = retire(&bench, &[name]);
         refused.failed(name);
         let shown = commands(&refused);
@@ -304,14 +354,14 @@ fn a_branch_in_a_tree_names_the_folder_to_go_on() {
         return;
     }
     let bench = Bench::named("wwbranch", QUOTED);
-    worker(&bench, WORKER, BRANCH);
+    worker(&bench, WORKER, ODD);
     commit(&bench.tree(WORKER), "half.txt", "half\n");
     retire(&bench, &[WORKER, "--keep-worktree"]).accepted("SETUP: the seat is free");
     let before = bench.facts();
-    let said = bench.spawn_from_shell(WORKER, &["--worktree", BRANCH]);
+    let said = bench.spawn_from_shell(WORKER, &["--worktree", ODD]);
     bench.assert_refused("a branch in a tree", &said, &before);
     let place = format!(
-        "Branch '{BRANCH}' already exists, checked out in {}.",
+        "Branch '{ODD}' already exists, checked out in {}.",
         text(&bench.tree(WORKER))
     );
     said.names(&[&place, "another branch name"]);
@@ -324,32 +374,79 @@ fn a_branch_without_a_tree_names_the_command_that_makes_one() {
         return;
     }
     let bench = Bench::named("wwparked", QUOTED);
-    git_in(&bench.repo, &["branch", "parked", "HEAD~1"]);
+    git_in(&bench.repo, &["branch", ODD, "HEAD~1"]);
     let before = bench.facts();
-    let said = bench.spawn_from_shell(WORKER, &["--worktree", "parked"]);
+    let said = bench.spawn_from_shell(WORKER, &["--worktree", ODD]);
     bench.assert_refused("a branch without a tree", &said, &before);
-    said.names(&["Branch 'parked' already exists.", "another branch name"]);
+    let exists = format!("Branch '{ODD}' already exists.");
+    said.names(&[&exists, "another branch name"]);
     let lines = commands(&said);
     assert_eq!(lines.len(), 1, "{said:?}");
+    let tree = bench.tree(WORKER);
+    let (repo, place) = (text(&bench.repo), text(&tree));
+    let wanted = ["-C", repo, "worktree", "add", place, ODD];
+    assert_eq!(words(&bench, lines[0]), wanted);
     outside(&bench, lines[0]).accepted(lines[0]);
-    bench.assert_tree(&bench.tree(WORKER), "parked", &bench.sha("parked"));
+    bench.assert_tree(&tree, ODD, &bench.sha(ODD));
     go_on(&bench, &said);
 }
 
-/// Kills: a second worker in the folder of the session, a folder that is gone, and one message for
-/// two faults.
+/// Kills: a folder with other work in it as the way to go on, and a link that moves the new tree.
+#[test]
+fn a_branch_without_a_tree_names_no_place_that_is_taken() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("wwtaken");
+    git_in(&bench.repo, &["branch", "parked", "HEAD~1"]);
+    let (beside, elsewhere) = (bench.beside(), bench.work().join("elsewhere"));
+    make_dir(&elsewhere);
+    let refused = |what: &str| {
+        let before = bench.facts();
+        let said = bench.spawn_from_shell(WORKER, &["--worktree", "parked"]);
+        bench.assert_refused(what, &said, &before);
+        said.names(&["Branch 'parked' already exists.", "another branch name"]);
+        assert!(commands(&said).is_empty(), "{what}: {said:?}");
+        assert!(!said.err.contains("--dir"), "{what}: {said:?}");
+    };
+    link(&elsewhere, &beside);
+    refused("a link as the parent");
+    remove(&beside);
+    make_dir(&beside);
+    link(&bench.work().join("nowhere"), &bench.tree(WORKER));
+    refused("a dangling link at the place");
+    remove(&bench.tree(WORKER));
+    let place = bench.tree(WORKER);
+    let add = ["worktree", "add", "-q", "-b", "another", text(&place)];
+    git_in(&bench.repo, &add);
+    refused("a tree with other work");
+}
+
+/// The session runs below a linked tree, so the main checkout and the tree of the session differ.
+/// Kills: a second worker in either of them, a folder that is gone, and one message for two faults.
 #[test]
 fn a_bad_name_and_a_branch_without_a_free_folder_get_no_folder() {
     if skip() {
         return;
     }
-    let bench = Bench::new("wwnofolder");
+    let bench = Bench::prepared("wwnofolder", "--local", |work| {
+        let (repo, linked) = (work.join("project"), work.join("linked"));
+        repository(&repo);
+        git_in(
+            &repo,
+            &["worktree", "add", "-q", "-b", "side", text(&linked)],
+        );
+        let inside = linked.join("sub");
+        make_dir(&inside);
+        (repo, inside)
+    });
     let gone = bench.hand_made("gone");
     std::fs::remove_dir_all(&gone).unwrap_or_else(|why| panic!("{}: {why}", gone.display()));
     let before = bench.facts();
     for (branch, first) in [
         ("a..b", "Invalid branch name 'a..b'."),
         ("main", "Branch 'main' already exists"),
+        ("side", "Branch 'side' already exists"),
         ("gone", "Branch 'gone' already exists"),
     ] {
         let said = bench.spawn_from_shell(WORKER, &["--worktree", branch]);
