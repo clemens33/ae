@@ -58,7 +58,7 @@ impl Feature {
             Self::Compose | Self::Fleet | Self::Lean => "2026.12.123",
             Self::Worktree => "2026.12.131",
             Self::Slim => "2026.12.137",
-            Self::Direct => "2026.12.151",
+            Self::Direct => "2026.12.150",
         }
     }
 
