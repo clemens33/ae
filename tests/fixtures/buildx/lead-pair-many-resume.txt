@@ -170,3 +170,4 @@
 -u	-S	<scratch>/sock	set-window-option	-t	@<3>	popup-border-lines	rounded
 -u	-S	<scratch>/sock	set-window-option	-t	@<3>	@ae_theme	23:darcula:on:on
 -u	-S	<scratch>/sock	select-pane	-t	%<1>
+-u	-S	<scratch>/sock	list-panes	-s	-t	=bxTrace	-F	#{pane_id} | #{@ae_slot} | #{@ae_agent} | #{pane_pid} | #{@ae_observed} | #{window_panes}:#{window_activity} | #{pane_current_command}

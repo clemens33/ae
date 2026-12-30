@@ -281,10 +281,13 @@ fn buildx_full_create_and_resume_trace_covers_worker_placements() {
             assert!(trace.contains("\tnew-session\t"));
             assert!(trace.contains("\t@ae_slot\tmain\n"));
             assert!(trace.contains("\t_events\n"));
-            assert_eq!(
-                trace.lines().last().unwrap_or_default().split('\t').nth(3),
-                Some("select-pane")
-            );
+            let mut ends = trace.lines().rev().map(|line| line.split('\t').nth(3));
+            // A resume reads its panes once more: it names a seat that came back in another
+            // conversation.
+            if resume {
+                assert_eq!(ends.next().flatten(), Some("list-panes"));
+            }
+            assert_eq!(ends.next().flatten(), Some("select-pane"));
             let label = format!(
                 "{layout}-{}-{}",
                 if many { "many" } else { "single" },
