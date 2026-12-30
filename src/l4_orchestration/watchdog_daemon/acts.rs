@@ -149,9 +149,7 @@ pub(super) fn auto_acts_with(
     let mut acts = Vec::new();
     let mut due: Option<(Timestamp, &AutoSeat)> = None;
     for seat in seats {
-        // Every decision below is the seat's own: the lead pair reads its own
-        // headroom threshold when the row is set.
-        let view = settings.seat_view(lead_pair, &seat.slot);
+        let view = settings.policy_view(lead_pair, orchestrator, &seat.slot);
         let settings = &*view;
         let asked = crate::autoreseat::Seat {
             session,

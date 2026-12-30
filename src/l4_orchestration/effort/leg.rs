@@ -263,8 +263,7 @@ fn switch() -> bool {
 
 /// The headroom threshold that bars new step downs of the seat at `slot` (R3),
 /// with the config key that supplied it: the threshold auto reseat judges THAT
-/// seat by, so the lead pair of a lead-pair session reads `auto_reseat_lead_at`
-/// when it is set.
+/// seat by, including the lead row even when only workers may move.
 fn inverted(
     auto: &crate::autoreseat::Settings,
     bytes: &[u8],
@@ -274,7 +273,8 @@ fn inverted(
         return None;
     }
     let lead_pair = crate::lifecycle::meta_value(bytes, "layout") == "lead-pair";
-    let view = auto.seat_view(lead_pair, slot);
+    let orchestrator = crate::meta::meta_agent_role(bytes) == crate::meta::MetaAgentRole::Role;
+    let view = auto.policy_view(lead_pair, orchestrator, slot);
     view.headroom_at
         .filter(|at| *at <= AT)
         .map(|at| (at, view.headroom_key()))

@@ -268,7 +268,7 @@ pub struct Facts {
     pub quota: Vec<QuotaScopeFacts>,
     /// `[workspace] main`.
     pub main: Option<String>,
-    /// `[workspace] workers`.
+    /// The startup workers or the reason a single lead needs none.
     pub workers: Option<String>,
     /// The raw global `[workspace] fleet_order`, or `""` when the human set none.
     pub fleet_order: String,
@@ -1086,6 +1086,25 @@ fn reseat_floor_facts(settings: &crate::autoreseat::Settings) -> ReseatFloor {
     }
 }
 
+// Judge identity and layout from the same files. The launch overlay alone
+// would silently skip a file it could not read.
+fn workspace(
+    global: &Path,
+    local: Option<&Path>,
+) -> Result<(crate::config::IdentityConfig, bool), crate::config::ConfigError> {
+    let shared = crate::config::read_selected(global)?;
+    let mut layers = vec![(global, shared.as_str())];
+    let project;
+    if let Some(path) = local {
+        project = crate::config::read_selected(path)?;
+        layers.push((path, project.as_str()));
+    }
+    let identity = crate::config::parse_identity_layers(&layers)?;
+    let layout = crate::config::workspace_keys_in(&layers, &["layout"]);
+    let pair = layout.first().and_then(Option::as_deref) == Some("lead-pair");
+    Ok((identity, pair))
+}
+
 /// Read every fact the report needs.
 #[must_use]
 #[allow(
@@ -1095,15 +1114,16 @@ fn reseat_floor_facts(settings: &crate::autoreseat::Settings) -> ReseatFloor {
 pub fn gather(root: &Path, global: Option<&Path>, local: Option<&Path>) -> Facts {
     let roots = crate::inventory::Roots::under(root);
     let config = global.map_or_else(|| root.join("config"), Path::to_path_buf);
-    let read = crate::config::read_identity(Some(&config), local);
+    let read = workspace(&config, local);
     // Only a read that succeeded read the file: a refused one is the `config`
     // row's failure to name, and its keys decided nothing.
     let local_read = read.as_ref().ok().and(local);
-    let (mut config_error, identity) = match read {
-        Ok(identity) => (None, identity),
+    let (mut config_error, identity, pair) = match read {
+        Ok((identity, pair)) => (None, identity, pair),
         Err(why) => (
             Some(why.to_string()),
             crate::config::IdentityConfig::default(),
+            false,
         ),
     };
     let home = crate::doors::home();
@@ -1167,6 +1187,13 @@ pub fn gather(root: &Path, global: Option<&Path>, local: Option<&Path>) -> Facts
         sessions: Some(roots.sessions()),
         now,
     });
+    let main = identity.main.filter(|value| !value.trim().is_empty());
+    let workers = match identity.workers.filter(|value| !value.trim().is_empty()) {
+        None if config_error.is_none() && main.is_some() && !pair => {
+            Some("no startup workers needed for a single lead".to_owned())
+        }
+        configured => configured,
+    };
     Facts {
         version: crate::shape::VERSION.to_owned(),
         core_writable: core.as_deref().and_then(is_writable),
@@ -1193,8 +1220,8 @@ pub fn gather(root: &Path, global: Option<&Path>, local: Option<&Path>) -> Facts
         local_config: local_read.map(Path::to_path_buf),
         now,
         quota,
-        main: identity.main.filter(|value| !value.is_empty()),
-        workers: identity.workers.filter(|value| !value.is_empty()),
+        main,
+        workers,
         fleet_order,
         fleet_order_error,
         profiles,

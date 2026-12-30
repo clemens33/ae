@@ -762,7 +762,7 @@ impl Cycle<'_> {
         // `observed-choice` hold is journaled by the act that tells it.
         let observed = crate::run::observed_standing(self.meta_dir, slot);
         let bytes = crate::meta::read_bytes(self.meta_dir).unwrap_or_default();
-        let auto = self.auto.seat_view(self.lead_pair, slot);
+        let auto = self.auto.policy_view(self.lead_pair, self.meta_agent, slot);
         let stance = crate::autoreseat::leg::orchestrator_stance(&auto, &bytes, row, Some(capture));
         // A running model that nothing proves is part of why the seat stays: the owner reads the
         // proof's own words, and the pin the profile held when the observer first saw the pane
@@ -977,7 +977,7 @@ impl Cycle<'_> {
         );
         // The seat's own view carries the lead floor, so the forecast never
         // promises a move the leg would refuse (#309).
-        let auto = self.auto.seat_view(self.lead_pair, slot);
+        let auto = self.auto.policy_view(self.lead_pair, self.meta_agent, slot);
         // The orchestrator's model guard: the forecast never promises a move
         // the leg would refuse for the model (`auto_reseat_orchestrator`).
         let stance = (self.meta_agent && slot == "main")

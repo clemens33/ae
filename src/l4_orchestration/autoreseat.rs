@@ -210,9 +210,9 @@ pub const REARM_GAP: f64 = 5.0;
 /// The lowest threshold `auto_reseat_at` accepts.
 const HEADROOM_FLOOR: u8 = 50;
 const HEADROOM_KEY: &str = "auto_reseat_at";
-/// The lead pair's own `auto_reseat_at`: absent means the lead pair shares it.
+/// The lead threshold overrides `auto_reseat_at` only when set.
 const LEAD_KEY: &str = "auto_reseat_lead_at";
-/// The lead pair's capability floor: a tier from `[model_tiers]` (#309).
+/// The lead capability floor: a tier from `[model_tiers]` (#309).
 const FLOOR_KEY: &str = "auto_reseat_lead_floor";
 /// The orchestrator's own move policy: `off`, `same-model` or `on`.
 const ORCHESTRATOR_KEY: &str = "auto_reseat_orchestrator";
@@ -409,20 +409,19 @@ impl Switch {
     }
 }
 
-/// What `auto_reseat_lead_at` says about the lead pair's headroom threshold.
+/// What `auto_reseat_lead_at` says about the lead headroom threshold.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LeadAt {
-    /// Absent or unusable: the lead pair shares `auto_reseat_at`.
+    /// Absent or unusable: leads share `auto_reseat_at`.
     #[default]
     Same,
     /// `off`: headroom never moves a lead seat.
     Off,
-    /// The lead pair's own threshold, `50`-`100`.
+    /// The lead threshold, `50`-`100`.
     At(u8),
 }
 
-/// The lead pair's headroom row, judged, and whether a [`Settings::seat_view`]
-/// applied it.
+/// The lead headroom row, judged, and whether a seat view applied it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lead {
     pub at: LeadAt,
@@ -433,7 +432,7 @@ pub struct Lead {
     pub applied: bool,
 }
 
-/// What `auto_reseat_lead_floor` says about the lead pair's capability floor
+/// What `auto_reseat_lead_floor` says about the lead capability floor
 /// (#309).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum FloorSetting {
@@ -688,16 +687,16 @@ pub struct Settings {
     /// The note an unusable `auto_reseat_at` left, also in `notes`: the one
     /// note the watchdog journals.
     pub headroom_note: Option<String>,
-    /// `auto_reseat_lead_at`: the lead pair's own threshold row.
+    /// `auto_reseat_lead_at`: the lead threshold row.
     pub lead: Lead,
-    /// `auto_reseat_lead_floor`: the lead pair's capability floor (#309).
+    /// `auto_reseat_lead_floor`: the lead capability floor (#309).
     pub floor: FloorSetting,
     /// The note an unusable `auto_reseat_lead_floor` left, also in `notes`:
     /// journaled once per watchdog start.
     pub floor_note: Option<String>,
     /// The usable `[model_tiers]` rows, in file order.
     pub tiers: Vec<TierRow>,
-    /// Set only in a [`Self::seat_view`] of a lead-pair seat that a floor
+    /// Set only in the view of a lead seat that a floor
     /// judges: the one place a chooser learns the seat is a lead.
     pub lead_seat: bool,
     /// `auto_reseat_orchestrator` and the orchestrator seat's own stance.
@@ -737,11 +736,22 @@ impl Settings {
     /// and a view of a view is itself.
     #[must_use]
     pub fn seat_view(&self, lead_pair: bool, slot: &str) -> std::borrow::Cow<'_, Self> {
+        self.view_for(lead_seat(lead_pair, slot))
+    }
+
+    /// A single main gets the lead rows without gaining a partner.
+    pub(crate) fn policy_view(
+        &self,
+        lead_pair: bool,
+        orchestrator: bool,
+        slot: &str,
+    ) -> std::borrow::Cow<'_, Self> {
+        self.view_for(lead_policy(lead_pair, orchestrator, slot))
+    }
+
+    fn view_for(&self, lead: bool) -> std::borrow::Cow<'_, Self> {
         let judged = self.floor != FloorSetting::None;
-        if (self.lead.at == LeadAt::Same && !judged)
-            || self.lead.applied
-            || self.lead_seat
-            || !lead_seat(lead_pair, slot)
+        if (self.lead.at == LeadAt::Same && !judged) || self.lead.applied || self.lead_seat || !lead
         {
             return std::borrow::Cow::Borrowed(self);
         }
@@ -1398,7 +1408,7 @@ pub enum Provenance {
     Declared,
     /// Derived from the seat's own profile.
     Derived(Kin, Step),
-    /// A derived sibling the seat may not take: a lead-pair seat never changes
+    /// A derived sibling the seat may not take: a lead seat never changes
     /// model on its own (#309). It stays listed so the chooser names it
     /// ([`Skip::LeadSibling`]); only `leg::listed_for` makes one.
     LeadSibling(Step),
@@ -1406,7 +1416,7 @@ pub enum Provenance {
     /// so the chooser names it ([`Skip::BarredSibling`]); only `leg::listed_for` makes one, and
     /// nothing turns it back into a candidate.
     BarredSibling(Step),
-    /// A declared candidate of a lead-pair seat whose profile pins the very
+    /// A declared candidate of a lead seat whose profile pins the very
     /// model the seat's own profile pins, both read: no capability change, so
     /// the lead floor exempts it like a derived twin (#309). Only
     /// `leg::listed_for` makes one; everywhere else it is [`Self::Declared`].
@@ -3026,7 +3036,7 @@ pub enum Skip {
     /// Its provider or the partner's is unproven, or the pair link is
     /// ambiguous: nothing proves the pair stays on two providers.
     PairUnproven,
-    /// A derived sibling of a lead-pair seat: the lead never changes model on
+    /// A derived sibling of a lead seat: the lead never changes model on
     /// its own ([`Provenance::LeadSibling`], #309).
     LeadSibling,
     /// A derived sibling of a seat that is not a lead: no automatic move
@@ -3056,11 +3066,14 @@ pub enum Link<'r> {
 }
 
 /// Whether the seat at `slot` is one of the lead pair: `main` or `worker.0` of
-/// a lead-pair session. The one owner of that membership for the threshold and
-/// the pair guard.
+/// a lead-pair session. Only this membership establishes the fixed partner.
 #[must_use]
 pub fn lead_seat(lead_pair: bool, slot: &str) -> bool {
     lead_pair && matches!(slot, "main" | "worker.0")
+}
+
+fn lead_policy(lead_pair: bool, orchestrator: bool, slot: &str) -> bool {
+    lead_seat(lead_pair, slot) || (!orchestrator && slot == crate::watchdog::MAIN_SLOT)
 }
 
 /// The seat at `slot`'s pair partner: in a lead-pair session `main` and
@@ -3268,7 +3281,7 @@ fn choose_in_order(
 /// The orchestrator default ranks healthy candidates before critical ones,
 /// then declared profiles, twins and siblings. For other seats without a
 /// floor this is [`choose_paired`] (a lead's sibling stays barred). With a floor
-/// on a lead-pair seat's [`Settings::seat_view`], the blanket sibling bar is
+/// on a lead seat's view, the blanket sibling bar is
 /// replaced: every candidate that would change the model is judged by its
 /// model's tier ([`Settings::floor_refuses`]) and a refused one stays listed
 /// and named. Exempt: a derived twin whose model is read (two unread pins prove

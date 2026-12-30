@@ -576,9 +576,9 @@ fn listed(
 /// store the seat RECORDS — never a model it was followed to. A config or a
 /// seat command ae cannot read derives nothing. The default removes derived
 /// profiles that lack consent to change login. Outside the
-/// orchestrator default a non-lead marks them [`Provenance::BarredSibling`], a lead-pair
-/// seat ([`super::lead_seat`]) as [`Provenance::LeadSibling`], which only its
-/// floor may judge, and it marks a declared candidate on the seat's own model
+/// orchestrator default a pair seat or a solo lead with a floor marks them
+/// [`Provenance::LeadSibling`] for the floor to judge. Other seats keep
+/// [`Provenance::BarredSibling`]. The lead marks a declared candidate on its own model
 /// [`Provenance::DeclaredTwin`] (the lead floor exempts it).
 pub(crate) fn listed_for(
     settings: &Settings,
@@ -685,7 +685,10 @@ pub(crate) fn listed_with_holds(
     }
     // On the explicit switches only a lead under its floor can take a sibling.
     let lead_pair = crate::lifecycle::meta_value(bytes, "layout") == "lead-pair";
-    if !super::lead_seat(lead_pair, &seat.slot) {
+    // Without a floor keep the original refusal for each layout.
+    let orchestrator = crate::meta::meta_agent_role(bytes) == crate::meta::MetaAgentRole::Role;
+    let guarded = lead_pair || settings.floor != super::FloorSetting::None;
+    if !guarded || !super::lead_policy(lead_pair, orchestrator, &seat.slot) {
         return list
             .into_iter()
             .map(|(name, provenance)| match provenance {
@@ -1051,7 +1054,8 @@ pub(crate) fn floor_changed(
     returning: bool,
 ) -> Option<String> {
     let lead_pair = crate::lifecycle::meta_value(locked, "layout") == "lead-pair";
-    let view = settings.seat_view(lead_pair, slot);
+    let orchestrator = crate::meta::meta_agent_role(locked) == crate::meta::MetaAgentRole::Role;
+    let view = settings.policy_view(lead_pair, orchestrator, slot);
     if !view.lead_seat {
         return None;
     }
@@ -2122,9 +2126,8 @@ pub(crate) fn run(
         root,
     )));
     let lead_pair = crate::lifecycle::meta_value(&bytes, "layout") == "lead-pair";
-    // The seat's own threshold: the lead pair reads its own row when it is set.
-    let settings = global.seat_view(lead_pair, &argv.slot);
     let orchestrator = crate::meta::meta_agent_role(&bytes) == crate::meta::MetaAgentRole::Role;
+    let settings = global.policy_view(lead_pair, orchestrator, &argv.slot);
     // ORCHESTRATOR MODEL GUARD: the orchestrator main seat is judged by the stance
     // of auto_reseat_orchestrator, proved from its launch record and live pane.
     let staged = orchestrator && records_launch(&bytes, &argv.slot);
@@ -3559,8 +3562,8 @@ pub(crate) fn trigger(
         .map(|root| crate::doors::config_file(crate::shape::current(), &root));
     let global = super::settings(config.as_deref());
     let lead_pair = crate::lifecycle::meta_value(&bytes, "layout") == "lead-pair";
-    // The seat's own threshold: the lead pair reads its own row when it is set.
-    let settings = global.seat_view(lead_pair, slot);
+    let orchestrator = crate::meta::meta_agent_role(&bytes) == crate::meta::MetaAgentRole::Role;
+    let settings = global.policy_view(lead_pair, orchestrator, slot);
     let profile = row.profile.clone().unwrap_or_default();
     // ONE quota read, and only once a decision needs it.
     let quota = std::cell::OnceCell::new();
@@ -3605,7 +3608,7 @@ pub(crate) fn trigger(
         slot,
         agent: &row.name,
         profile: &profile,
-        orchestrator: crate::meta::meta_agent_role(&bytes) == crate::meta::MetaAgentRole::Role,
+        orchestrator,
     };
     // ORCHESTRATOR MODEL GUARD: the same stance the leg will judge it by.
     let stance = (seat.orchestrator && records_launch(&bytes, slot))

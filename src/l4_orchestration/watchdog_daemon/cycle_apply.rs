@@ -1806,7 +1806,7 @@ impl Cycle<'_> {
         let latched =
             crate::autoreseat::latched_identities(&self.roster, events, self.session, slot);
         let read = (quota.last_observation.as_ref(), latched.as_slice());
-        let auto = self.auto.seat_view(self.lead_pair, slot);
+        let auto = self.auto.policy_view(self.lead_pair, self.meta_agent, slot);
         crate::autoreseat::leg::home(self.meta_dir, events, (self.session, row), &auto, read, now)
     }
 
@@ -1821,7 +1821,7 @@ impl Cycle<'_> {
     ) -> crate::autoreseat::Room {
         let observed = quota.last_observation.as_ref();
         let on = self.auto.switch.explicitly_enabled();
-        let auto = self.auto.seat_view(self.lead_pair, slot);
+        let auto = self.auto.policy_view(self.lead_pair, self.meta_agent, slot);
         match (on, self.roster.iter().find(|entry| entry.slot == slot)) {
             (true, Some(entry)) => match auto.headroom_at {
                 Some(at) => crate::autoreseat::leg::own_room(observed, entry, pin, at, now),
