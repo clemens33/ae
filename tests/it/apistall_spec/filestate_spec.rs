@@ -1,0 +1,585 @@
+//! FROZEN ACCEPTANCE (filestate): with `[features] filestate = on` the watchdog reads the end of the
+//! newest turn from the session file of Claude and of Codex, compares it with the screen and counts.
+//! Nothing else reads it. The rig is the one of `tests/it/apistall_spec.rs`.
+//!
+//! ORACLE: the contract with the rulings of lead on `.local/journey/filestate.md`, 30 December 2026.
+//! The rows have the shapes of Claude 2.1.358 and Codex 0.180.0 as measured on that day.
+//! A pair of verdicts counts ONCE: when both sides stood for two cycles, and again only after one of
+//! them changed. A summary and a local command of Claude start no turn. Codex never writes that a
+//! turn failed. Every doubt is `unknown`, which is in no total.
+
+use super::*;
+use crate::cli::helper;
+use ae::harness_state::{HarnessState, classify};
+use ae::json::{Value, parse};
+use ae::tool::ToolKind;
+use std::time::SystemTime;
+
+/// Stands in every text of the user, of the model, of an error and in a path.
+const SECRET: &str = "marzipan";
+const HOUR: Duration = Duration::from_hours(1);
+const CLAUDE: &str = "2.1.358";
+const CODEX: &str = "0.180.0";
+/// The most bytes that the store may have.
+const CAP: usize = 64 * 1024;
+
+/// A disagreement as the last word of a [`Case`]: the verdict of the file, the one of the screen, and
+/// its name in the store and in `ae doctor`.
+const KINDS: [[&str; 4]; 4] = [
+    ["running", "running", "idle", "file running/screen idle"],
+    ["ended", "ended", "busy", "file ended/screen busy"],
+    ["fails", "failed", "idle", "file failed/screen none"],
+    ["hidden", "ended", "failed", "file none/screen failed"],
+];
+
+/// A seat: its name, its screen, what is wrong with its file, the rows of the file as words of
+/// [`ROWS`], and what ae must count: `agree`, one of [`KINDS`], `unknown`, or `blind` for a failure
+/// on the screen that a Codex file never names. Wrong can be: all is `old`er than the running tool,
+/// the last row is `cut`, a `twin` in another session has the same conversation, a `double` of the
+/// file, the tool works `elsewhere`, a `foreign` launch went on in the rollout or wrote it `alone`.
+type Case = [&'static str; 5];
+
+/// The rows of the session files: a word, the type of its row, and the rest of its message or payload.
+/// Claude writes a row for each block of an answer, with the stop reason of the whole. So the row
+/// `text` has no tool call, but its message goes on with one.
+const ROWS: &str = r#"
+user|user|"content":"read the plan __S__"},"promptSource":"typed"
+end|assistant|"stop_reason":"end_turn","content":[{"type":"text","text":"__S__"}]}
+text|assistant|"stop_reason":"tool_use","content":[{"type":"text","text":"__S__"}]}
+call|assistant|"stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"__S__"}}]}
+result|user|"content":[{"type":"tool_result","tool_use_id":"t1","content":"__S__"}]}
+fail|assistant|"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"API Error: 529 __S__"}]},"isApiErrorMessage":true,"error":"server_error"
+summary|user|"content":"The session goes on. __S__"},"isCompactSummary":true
+command|user|"content":"<command-name>/model</command-name>"}
+output|user|"content":"<local-command-stdout>__S__</local-command-stdout>"}
+meta|session_meta|"id":"__ID__","cwd":"/__S__","cli_version":"0.180.0"
+mine|response_item|"type":"message","role":"developer","content":[{"type":"input_text","text":"AE_CODEX_LAUNCH_ID=__LAUNCH__"}]
+theirs|response_item|"type":"message","role":"developer","content":[{"type":"input_text","text":"AE_CODEX_LAUNCH_ID=tok-of-another-launch"}]
+a-starts|event_msg|"type":"task_started","turn_id":"a","root_turn_id":"a","turn_attribution":{"turn_id":"a","parent_turn_id":null,"root_turn_id":"a"}
+b-starts|event_msg|"type":"task_started","turn_id":"b","root_turn_id":"b","turn_attribution":{"turn_id":"b","parent_turn_id":null,"root_turn_id":"b"}
+b-below-a|event_msg|"type":"task_started","turn_id":"b","root_turn_id":"a","turn_attribution":{"turn_id":"b","parent_turn_id":"a","root_turn_id":"a"}
+a-ends|event_msg|"type":"task_complete","turn_id":"a","root_turn_id":"a","last_agent_message":"__S__"
+b-ends|event_msg|"type":"task_complete","turn_id":"b","root_turn_id":"a","last_agent_message":"__S__"
+aborts|event_msg|"type":"turn_aborted","turn_id":null,"reason":"interrupted"
+"#;
+
+/// The session file of one seat.
+struct Talk {
+    client: &'static str,
+    id: String,
+    /// The launch id of the seat.
+    launch: String,
+    file: PathBuf,
+}
+
+/// This time as the tools write it.
+fn stamp(at: SystemTime) -> String {
+    let at = at.duration_since(SystemTime::UNIX_EPOCH).expect("a time");
+    let whole = Timestamp::from_epoch(i64::try_from(at.as_secs()).expect("seconds")).to_string();
+    format!("{}.{:03}Z", whole.trim_end_matches('Z'), at.subsec_millis())
+}
+
+impl Talk {
+    /// The conversation of the seat number `at`. An id of Codex holds the time when it began.
+    fn new(client: &'static str, at: usize, name: &str, home: &Path, root: &Path) -> Self {
+        let mut id = format!("0199c0de-7777-4890-abcd-0000000000{at:02}");
+        let mut file = format!("projects/{}/{id}.jsonl", ae::carry::project_key(root));
+        if client == "codex" {
+            let born = SystemTime::UNIX_EPOCH.elapsed().expect("a time");
+            let hex = format!("{:012x}", born.as_millis());
+            let now = stamp(SystemTime::now());
+            id = format!("{}-{}-7da2-b14e-2f2efe68f5{at:02}", &hex[..8], &hex[8..]);
+            let (day, time) = (now[..10].replace('-', "/"), now[..19].replace(':', "-"));
+            file = format!("sessions/{day}/rollout-{time}-{id}.jsonl");
+        }
+        Self {
+            client,
+            id,
+            launch: format!("tok-{name}"),
+            file: home.join(file),
+        }
+    }
+
+    /// The row of [`ROWS`] that `word` names, written at `at`. `child-` makes it one of a subagent.
+    fn line(&self, word: &str, at: &str) -> String {
+        let name = word.trim_start_matches("child-");
+        let mut rows = ROWS.lines().filter_map(|row| row.split_once('|'));
+        let (_, row) = rows.find(|row| row.0 == name).expect("SETUP: a known row");
+        let (kind, rest) = row.split_once('|').expect("SETUP: a type");
+        let side = name != word;
+        let row = if self.client == "codex" {
+            format!(r#"{{"timestamp":"{at}","type":"{kind}","payload":{{{rest}}}}}"#)
+        } else {
+            format!(
+                r#"{{"isSidechain":{side},"type":"{kind}","message":{{"role":"{kind}",{rest},"uuid":"00000000-0000-4000-8000-000000000001","timestamp":"{at}","cwd":"/__S__","sessionId":"__ID__","version":"{CLAUDE}"}}"#
+            )
+        };
+        let row = row.replace("__S__", SECRET).replace("__ID__", &self.id);
+        row.replace("__LAUNCH__", &self.launch)
+    }
+
+    /// Write the whole file: what every file of the client begins with, and then the rows of `words`.
+    fn write(&self, wrong: &str, words: &str) {
+        let head = match wrong {
+            _ if self.client == "claude" => "",
+            "alone" => "meta theirs ",
+            "foreign" => "meta mine theirs ",
+            _ => "meta mine ",
+        };
+        let ago = if wrong == "old" { HOUR } else { Duration::ZERO };
+        let then = SystemTime::now() - ago;
+        let (words, at) = (format!("{head}{words}"), stamp(then));
+        let rows: Vec<String> = words.split(' ').map(|word| self.line(word, &at)).collect();
+        let last = if wrong == "cut" { "" } else { "\n" };
+        fs::create_dir_all(self.file.parent().expect("a folder")).expect("SETUP: a folder");
+        fs::write(&self.file, rows.join("\n") + last).expect("SETUP: a session file");
+        let file = fs::File::options().write(true).open(&self.file);
+        file.and_then(|file| file.set_modified(then))
+            .expect("SETUP: the time of the file");
+    }
+}
+
+/// Claude's own record of its running process, as `ae::forkid` reads it.
+fn process_record(pid: &str, work_dir: &Path, id: &str) -> String {
+    let cwd = work_dir.display();
+    let (domain, born) = if cfg!(target_os = "linux") {
+        let line = fs::read_to_string(format!("/proc/{pid}/stat")).expect("SETUP: a process");
+        let fields = line.rsplit_once(") ").expect("SETUP: its fields").1;
+        let born = fields.split(' ').nth(19).expect("SETUP: its start");
+        ("linux::pid:[4026531836]", born.to_owned())
+    } else {
+        let mut ps = helper(Path::new("/bin/ps"));
+        ps.args(["-p", pid, "-o", "lstart="]).env("LC_ALL", "C");
+        let said = ps.env("TZ", "UTC0").output().expect("SETUP: ps").stdout;
+        ("darwin", String::from_utf8_lossy(&said).trim().to_owned())
+    };
+    format!(
+        r#"{{"pid":{pid},"procStart":"{born}","pidDomain":"{domain}","kind":"interactive","cwd":"{cwd}","sessionId":"{id}"}}"#
+    )
+}
+
+fn number(value: Option<&Value>) -> usize {
+    value.map_or(0, |value| value.render().parse().expect("a whole number"))
+}
+
+fn version(client: &str) -> &'static str {
+    if client == "codex" { CODEX } else { CLAUDE }
+}
+
+/// A session with one seat of `client` for each case, on the slots `worker.1` and up.
+struct World {
+    rig: Rig,
+    client: &'static str,
+    seats: Vec<(Seat, Talk)>,
+}
+
+impl World {
+    fn new(tag: &str, client: &'static str, cases: &[Case]) -> Self {
+        let slots: Vec<String> = (1..=cases.len()).map(|at| format!("worker.{at}")).collect();
+        let both = slots.iter().zip(cases);
+        let list: Vec<_> = both.map(|(at, case)| (&**at, case[0], client)).collect();
+        let (rig, made) = session(tag, &list);
+        let root = fs::canonicalize(&rig.root).expect("SETUP: the root");
+        let home = root.join(format!("{client}-home"));
+        let account = home.display();
+        fs::create_dir_all(home.join("sessions")).expect("SETUP: the account");
+        fs::create_dir_all(home.join("projects/other")).expect("SETUP: a second folder");
+        let path = rig.tool.dir.join("meta");
+        let mut meta = fs::read_to_string(&path).expect("SETUP: the meta");
+        writeln!(meta, "work_dir={}", root.display()).expect("SETUP: a row");
+        let mut seats = Vec::new();
+        for (at, (seat, &[name, _, wrong, words, _])) in made.into_iter().zip(cases).enumerate() {
+            let slot = &slots[at];
+            let pid = fs::read_to_string(seat.dir.join("ready")).expect("SETUP: the tool");
+            let pid = pid.trim();
+            let talk = Talk::new(client, at, name, &home, &root);
+            let (id, launch, version) = (&talk.id, &talk.launch, version(client));
+            writeln!(
+                meta,
+                "harness_session.{slot}={id}\nconfig_home.{slot}={account}\n\
+                 version.{slot}={version}\nlaunched.{slot}={slot}:{launch}:{pid}\n\
+                 launched_model.{slot}=fable\nlaunched_effort.{slot}=-"
+            )
+            .expect("SETUP: the rows of a seat");
+            talk.write(wrong, words);
+            if client == "claude" {
+                let mut record = process_record(pid, &root, id);
+                if wrong == "elsewhere" {
+                    record = record.replace("0199c0de", "0199c0df");
+                }
+                let file = home.join(format!("sessions/{pid}.json"));
+                fs::write(file, record).expect("SETUP: the record of the process");
+            }
+            if wrong == "double" {
+                let other = home.join(format!("projects/other/{id}.jsonl"));
+                fs::copy(&talk.file, other).expect("SETUP: a copy");
+            }
+            if wrong == "twin" {
+                let more = format!("harness_session.main={id}\nconfig_home.main={account}\n");
+                beside(&rig, "twin", "chief", &more);
+            }
+            seats.push((seat, talk));
+        }
+        fs::write(&path, meta).expect("SETUP: the meta of the seats");
+        let world = Self { rig, client, seats };
+        for (at, case) in cases.iter().enumerate() {
+            world.shows(at, case[1]);
+        }
+        world
+    }
+
+    fn switch(&self, value: Option<&str>) {
+        let path = self.rig.root.join("config");
+        let old = fs::read_to_string(&path).expect("SETUP: the config");
+        let kept = old.split("[features]").next().unwrap_or_default();
+        let row = value.map(|value| format!("[features]\nfilestate = {value}\n"));
+        fs::write(&path, kept.to_owned() + &row.unwrap_or_default()).expect("SETUP: the switch");
+    }
+
+    /// The seat number `at` has this screen, and ae's own reader of frames agrees.
+    fn shows(&self, at: usize, screen: &str) {
+        let (seat, client) = (&self.seats[at].0, self.client);
+        let _ = fs::remove_file(seat.dir.join("busy"));
+        match screen {
+            "idle" => seat.is_well(),
+            "busy" => {
+                seat.write("busy", "");
+                seat.shows(&turn(client, "The first part."), "");
+            }
+            _ => seat.shows(&turn(client, &error(client)), ""),
+        }
+        let drawn = seat.screen(&self.rig);
+        let state = classify(&drawn, ToolKind::from_binary_name(client));
+        let is_busy = state == HarnessState::Busy;
+        let is_right = is_busy == (screen == "busy") && (is_busy || state == HarnessState::Idle);
+        assert!(is_right, "SETUP: {}: {drawn}", seat.name);
+    }
+
+    fn watch(&self) -> Watchdog {
+        watchdog(&self.rig, &self.rig.tool.dir, "1")
+    }
+
+    fn path(&self) -> PathBuf {
+        self.rig.tool.dir.join("filestate.json")
+    }
+
+    /// The store: a small private file without a word of a turn or a path.
+    #[track_caller]
+    fn store(&self) -> Value {
+        let path = self.path();
+        let node = fs::symlink_metadata(&path).expect("a store beside the meta");
+        assert!(node.file_type().is_file(), "a regular file");
+        assert_eq!(node.permissions().mode() & 0o777, 0o600, "private");
+        let text = fs::read_to_string(&path).expect("the store is text");
+        assert!(text.len() <= CAP, "{} bytes", text.len());
+        let root = self.rig.root.display().to_string();
+        for word in [SECRET, "API Error", ".jsonl", root.as_str()] {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+        let store = parse(&text).unwrap_or_else(|why| panic!("JSON: {why:?}: {text}"));
+        assert_eq!(number(store.get("version")), 1, "{text}");
+        store
+    }
+
+    /// Agreements, disagreements in the words of `ae doctor`, and failures that no file names.
+    #[track_caller]
+    fn counts(&self) -> (usize, String, usize) {
+        let store = self.store();
+        let of = store.get("clients").and_then(|all| all.get(self.client));
+        let of = of.and_then(|all| all.get(version(self.client)));
+        let of = of.unwrap_or_else(|| panic!("no counts: {}", store.render()));
+        let kinds = KINDS.iter().filter_map(|[.., name]| {
+            let count = number(of.get("disagree")?.get(name));
+            (count > 0).then(|| format!("; {count} {name}"))
+        });
+        let (agree, blind) = (number(of.get("agree")), number(of.get("blind")));
+        (agree, kinds.collect(), blind)
+    }
+
+    /// The disagreements that the store keeps: slot, file, screen.
+    #[track_caller]
+    fn last(&self) -> Vec<[String; 3]> {
+        let store = self.store();
+        let read = |row: &Value| {
+            let cells = ["slot", "file", "screen", "ts", "client", "row"];
+            let cells = cells.map(|key| row.get_str(key).unwrap_or_default().to_owned());
+            let is_short = |text: &String| (1..=40).contains(&text.len());
+            assert!(cells.iter().all(is_short), "{}", row.render());
+            let [slot, file, screen, _, client, _] = cells;
+            assert_eq!(client, self.client);
+            [slot, file, screen]
+        };
+        match store.get("last") {
+            Some(Value::Arr(rows)) => rows.iter().map(read).collect(),
+            _ => panic!("a list: {}", store.render()),
+        }
+    }
+
+    /// The lines of `ae doctor` about the file and the screen.
+    fn doctor(&self) -> Vec<String> {
+        let mut doctor = private(ae(), &self.rig, None);
+        doctor.arg(ae::cli::DOCTOR).arg("--global");
+        doctor.arg(self.rig.root.join("config"));
+        let said = doctor.output().expect("doctor runs");
+        let text = String::from_utf8_lossy(&said.stdout).into_owned();
+        let own = |line: &str| Some(line[line.find("file and screen")?..].trim_end().to_owned());
+        text.lines().filter_map(own).collect()
+    }
+}
+
+/// Six cycles over all `cases` at once: each settled pair is counted one time, and `ae doctor` says
+/// the same numbers.
+fn judge(tag: &str, client: &'static str, cases: &[Case]) {
+    let world = World::new(tag, client, cases);
+    world.switch(Some("on"));
+    let mut watch = world.watch();
+    watch.steps(5);
+
+    let count = |word: &str| cases.iter().filter(|case| case[4] == word).count();
+    let (agree, blind) = (count("agree"), count("blind"));
+    let (mut pairs, mut kinds) = (Vec::new(), String::new());
+    for [word, file, screen, name] in KINDS {
+        for (at, _) in cases.iter().enumerate().filter(|(_, case)| case[4] == word) {
+            pairs.push([format!("worker.{}", at + 1).as_str(), file, screen].map(str::to_owned));
+        }
+        if count(word) > 0 {
+            write!(kinds, "; {} {name}", count(word)).expect("a kind");
+        }
+    }
+    let mut last = world.last();
+    last.sort();
+    pairs.sort();
+    assert_eq!(last, pairs, "worker.1 is the first of {cases:?}");
+    assert_eq!(world.counts(), (agree, kinds.clone(), blind));
+    let (total, version) = (agree + pairs.len(), version(client));
+    let never = ["", "; screen failed 1 times, which a codex file never says"][blind];
+    let line = format!("file and screen agree {agree} of {total} times ({client} {version})");
+    assert_eq!(world.doctor(), [line + &kinds + never]);
+}
+
+/// Kills: a tool call or a subagent's end taken for an end, an answered error that stays, the file of
+/// another seat or start, a cut row read as an end, and a compact summary taken for a turn.
+#[test]
+fn a_claude_file_says_how_its_newest_turn_stands() {
+    let cases = [
+        ["done", "idle", "", "user end", "agree"],
+        ["runs", "busy", "", "user", "agree"],
+        ["asks", "idle", "", "user end user", "running"],
+        ["speaks", "idle", "", "user text", "running"],
+        ["calls", "idle", "", "user call", "running"],
+        ["reads", "idle", "", "user call result", "running"],
+        ["spoke", "busy", "", "user end", "ended"],
+        ["child-ends", "idle", "", "user call child-end", "running"],
+        ["child-asks", "idle", "", "user end child-user", "agree"],
+        ["child-fails", "busy", "", "user call child-fail", "agree"],
+        ["fails", "idle", "", "user fail", "fails"],
+        ["failed", "failed", "", "user fail", "agree"],
+        ["cured", "idle", "", "user fail user end", "agree"],
+        ["again", "busy", "", "user fail user", "agree"],
+        ["hidden", "failed", "", "user end", "hidden"],
+        ["compact", "idle", "", "user end summary", "agree"],
+        ["command", "idle", "", "user end command output", "agree"],
+        ["cut", "busy", "cut", "user end", "unknown"],
+        ["old", "idle", "old", "user call", "unknown"],
+        ["twin", "idle", "twin", "user", "unknown"],
+        ["double", "idle", "double", "user", "unknown"],
+        ["elsewhere", "idle", "elsewhere", "user", "unknown"],
+    ];
+    judge("fs-claude", "claude", &cases);
+}
+
+/// Kills: the end of a child turn that closes the turn of the root, an abort without an id that is
+/// passed over, a rollout of another launch, and a failure on the screen that counts against Codex.
+#[test]
+fn a_codex_file_says_how_its_newest_turn_stands() {
+    let below = "a-starts b-below-a b-ends";
+    let cases = [
+        ["done", "idle", "", "a-starts a-ends", "agree"],
+        ["runs", "busy", "", "a-starts", "agree"],
+        ["asks", "idle", "", "a-starts a-ends b-starts", "running"],
+        ["spoke", "busy", "", "a-starts a-ends", "ended"],
+        ["stopped", "busy", "", "a-starts aborts", "ended"],
+        ["child", "idle", "", below, "running"],
+        ["failed", "failed", "", "a-starts a-ends", "blind"],
+        ["cut", "busy", "cut", "a-starts a-ends", "unknown"],
+        ["old", "idle", "old", "a-starts", "unknown"],
+        ["alone", "idle", "alone", "a-starts", "unknown"],
+        ["foreign", "idle", "foreign", "a-starts", "unknown"],
+    ];
+    judge("fs-codex", "codex", &cases);
+}
+
+/// One Claude seat whose turn ended.
+const SEAT: [Case; 1] = [["builder", "idle", "", "user end", "agree"]];
+
+/// Kills: a slow cycle of either side that counts, a standing pair that counts in each cycle, and a
+/// pair that never counts again.
+#[test]
+fn a_pair_counts_once_when_both_sides_stand() {
+    let world = World::new("fs-settled", "claude", &SEAT);
+    world.switch(Some("on"));
+    let (mut watch, mut words) = (world.watch(), "user end".to_owned());
+    for (change, cycles, agree, differ, why) in [
+        ("", 3, 1, 0, "a standing pair counts once"),
+        ("user", 1, 1, 0, "the screen is one cycle late at the start"),
+        ("busy", 3, 2, 0, "both say that the turn runs"),
+        ("end", 1, 2, 0, "the screen is one cycle late at the end"),
+        ("idle", 3, 3, 0, "both say that it ended"),
+        ("user", 1, 3, 0, "one cycle is no disagreement"),
+        ("", 1, 3, 1, "two cycles are one"),
+        ("", 3, 3, 1, "and it counts once"),
+        ("end", 2, 4, 1, "the file ended too"),
+        ("user", 2, 4, 2, "after a change it counts again"),
+    ] {
+        match change {
+            "" => {}
+            "busy" | "idle" => world.shows(0, change),
+            row => {
+                words = format!("{words} {row}");
+                world.seats[0].1.write("", &words);
+            }
+        }
+        watch.steps(cycles);
+        let kinds = (differ > 0).then(|| format!("; {differ} {}", KINDS[0][3]));
+        let counts = (agree, kinds.unwrap_or_default(), 0);
+        assert_eq!(world.counts(), counts, "{why}");
+        assert_eq!(world.last().len(), differ, "{why}");
+    }
+}
+
+/// What a person and the other parts of ae see after five cycles of ten awake minutes. The file of
+/// the first seat says `failed` over an idle screen, and the one of the second `ended` over an error.
+fn seen(tag: &str, value: &str) -> (Vec<String>, String, BTreeSet<String>) {
+    let cases = [
+        ["quill", "idle", "", "user fail", "fails"],
+        ["inkpot", "failed", "", "user end", "hidden"],
+    ];
+    let world = World::new(tag, "claude", &cases);
+    world.switch(Some(value));
+    let (rig, dir) = (&world.rig, &world.rig.tool.dir);
+    let mut watch = watchdog(rig, dir, TEN_MINUTES);
+    watch.steps(5);
+    drop(watch);
+    if value == "on" {
+        assert_eq!(
+            world.counts().1.matches(';').count(),
+            2,
+            "both files were read"
+        );
+    }
+    let (quill, inkpot) = (&world.seats[0].0, &world.seats[1].0);
+    quill.is_untouched("the file alone moves nothing");
+    let tries = inkpot.goes_on().len();
+    assert!(tries > 0, "SETUP: the error on the screen gets its turn");
+
+    let plain = |text: &str| {
+        let mut text = text.replace(&rig.home, "S");
+        text.retain(|ch| !ch.is_ascii_digit());
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let rows = journal(dir).into_iter();
+    let mut said: Vec<_> = rows
+        .map(|row| format!("{} {} {:?}", row.actor, row.action, row.target))
+        .collect();
+    said.push(format!("{tries} tries"));
+    let mut list = private(ae(), rig, None);
+    let list = list.arg("list").output().expect("the list");
+    let files = fs::read_dir(dir).expect("the session").flatten();
+    let files = files.map(|file| plain(&file.file_name().to_string_lossy()));
+    let files = files.filter(|name| name != "filestate.json").collect();
+    (said, plain(&String::from_utf8_lossy(&list.stdout)), files)
+}
+
+/// Kills: every reader of the verdict beside the counter and `ae doctor`.
+#[test]
+fn nothing_else_changes_with_the_switch() {
+    assert_eq!(seen("fs-with", "on"), seen("fs-sans", "off"));
+}
+
+/// Kills: a store, a line or a changed byte while the switch is off, and a switch that another word
+/// turns on.
+#[test]
+fn off_leaves_no_store_and_no_line() {
+    let world = World::new("fs-off", "claude", &SEAT);
+    let runs = |value: Option<&str>, words: &str| {
+        world.switch(value);
+        let mut watch = world.watch();
+        world.seats[0].1.write("", words);
+        watch.steps(3);
+        world.doctor().len()
+    };
+    for value in [None, Some("off"), Some("ON"), Some("yes")] {
+        assert_eq!(runs(value, "user end"), 0, "{value:?}");
+        assert!(!world.path().exists(), "{value:?}");
+    }
+    assert_eq!(runs(Some("on"), "user end"), 1);
+    assert_eq!(world.counts().0, 1);
+    let before = fs::read(world.path()).expect("the store");
+    assert_eq!(runs(Some("off"), "user"), 0, "off again");
+    assert_eq!(fs::read(world.path()).expect("the store"), before);
+}
+
+/// A whole store with 900 agreements and 50 disagreements of the slot `worker.9`.
+fn full_store() -> String {
+    let row = r#"{"ts":"2026-12-30T10:00:00Z","slot":"worker.9","client":"claude","file":"running","screen":"idle","row":"user"}"#;
+    let (last, kind) = ([row; 50].join(","), KINDS[0][3]);
+    format!(
+        r#"{{"version":1,"clients":{{"claude":{{"{CLAUDE}":{{"agree":900,"blind":0,"unknown":{{}},"disagree":{{"{kind}":50}}}}}}}},"last":[{last}]}}"#
+    )
+}
+
+/// Kills: a store that grows without end or forgets at a restart, one that a damaged or foreign file
+/// stops, and one that reads or writes through a link.
+#[test]
+fn the_store_is_bounded_and_a_damaged_one_starts_again() {
+    let world = World::new("fs-store", "claude", &SEAT);
+    world.switch(Some("on"));
+    let (path, talk) = (world.path(), &world.seats[0].1);
+    let place = |text: &str| {
+        fs::write(&path, text).expect("SETUP: a store");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("SETUP: private");
+    };
+    // The turn ends or starts under a new watchdog, so there is something to count.
+    let settles = |words: &str| {
+        let mut watch = world.watch();
+        talk.write("", words);
+        watch.steps(4);
+    };
+    let (whole, victim) = (full_store(), world.rig.root.join("victim"));
+    place(&whole);
+    settles("user");
+    let last = world.last();
+    assert_eq!(last.len(), 50, "the last 50");
+    assert_eq!(last.iter().filter(|row| row[0] == "worker.9").count(), 49);
+    assert_eq!(last[49][0], "worker.1", "the newest is the last one");
+    assert!(world.counts().0 >= 900, "a restart forgets nothing");
+
+    for (why, text) in [
+        ("cut", whole[..whole.len() / 2].to_owned()),
+        (
+            "of version 2",
+            whole.replace(r#""version":1"#, r#""version":2"#),
+        ),
+        ("too big", whole.clone() + &" ".repeat(CAP)),
+        ("not ours", "agree = 900\n".to_owned()),
+        ("a link", whole.clone()),
+    ] {
+        place(&text);
+        if why == "a link" {
+            fs::rename(&path, &victim).expect("SETUP: a file of somebody else");
+            symlink(&victim, &path).expect("SETUP: a link to it");
+        }
+        settles("user end");
+        let agree = world.counts().0;
+        assert!((1..900).contains(&agree), "{why}: {agree}");
+        settles("user");
+    }
+    assert_eq!(fs::read_to_string(&victim).expect("the file"), whole);
+
+    // A store that cannot be written stops no cycle: each step below has to end.
+    fs::remove_file(&path).expect("SETUP: no store");
+    fs::create_dir(&path).expect("SETUP: a folder in its place");
+    fs::write(path.join("kept"), "").expect("SETUP: a folder that is not empty");
+    settles("user end");
+    assert!(path.join("kept").exists(), "nothing of others is removed");
+}

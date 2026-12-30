@@ -29,7 +29,15 @@ const LAUNCHABLE: &str = "[profiles]\nidle = \"sleep 600\"\n[roster]\nlead = idl
     auto_upgrade = off\n";
 
 /// The names that stay. `store` is retired.
-const KEPT: [&str; 6] = ["compose", "fleet", "lean", "worktree", "slim", "direct"];
+const KEPT: [&str; 7] = [
+    "compose",
+    "fleet",
+    "lean",
+    "worktree",
+    "slim",
+    "direct",
+    "filestate",
+];
 
 /// A hand-edited config: a CRLF line, odd blanks, a trailing comment, an unknown name, the same
 /// key in another section and in the text of a prompt, and no newline at the end.
