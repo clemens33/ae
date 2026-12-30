@@ -149,7 +149,7 @@ impl App {
     /// done with, and all of them are while no ask waits, since the wakes still
     /// unread follow its key.
     pub(super) fn forget(&mut self, begun: Option<Instant>) {
-        if self.queued.is_empty() {
+        if self.queued.is_empty() && !self.warning_unpainted() {
             let floor = (self.deferred.iter().map(|(_, at)| *at).chain(begun)).min();
             self.frames.forget(floor);
         }

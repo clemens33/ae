@@ -183,7 +183,7 @@ pub(super) struct Column {
     draft: String,
     keyed: Option<(Rc<Lane>, Rc<[u64]>)>,
     pub(super) layout: draw::Layout,
-    frames: Frames,
+    pub(super) frames: Frames,
     drawn: Option<Drawn>,
 }
 

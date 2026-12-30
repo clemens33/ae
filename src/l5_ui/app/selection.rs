@@ -392,6 +392,7 @@ impl App {
     /// no longer records, or older than the one shown, is dropped; home's
     /// lane stays until its next read.
     pub(super) fn viewed(&mut self, view: loader::ViewRead) {
+        use super::Kind::{Card, PastCard};
         let home = self.home.as_deref() == Some(view.name.as_str());
         // The seat's lane is read for its panel: open on that very
         // incarnation, else dropped. A listed namesake is an ordinary row.
@@ -433,6 +434,12 @@ impl App {
             roster,
             steer: view.steer,
         };
+        let offered = self.offered.entry(shown.id.clone()).or_default();
+        for item in &shown.lane.items {
+            if matches!(item.kind, Card { .. } | PastCard { .. }) {
+                offered.extend(super::compose::labels(&item.body));
+            }
+        }
         self.shown.insert(view.name, shown);
         if selected {
             self.show();

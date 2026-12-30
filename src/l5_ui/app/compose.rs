@@ -8,6 +8,15 @@ use super::{
 
 #[cfg(doc)]
 use super::QUIT_GUARD;
+use crate::console::input::{Choice, Command, command_to};
+
+pub(super) fn labels(body: &str) -> impl Iterator<Item = u8> + '_ {
+    use crate::console::card::{Role, layout};
+    layout(body).into_iter().filter_map(|part| match part.role {
+        Role::Option { label: 1.. } => part.text.bytes().next(),
+        _ => None,
+    })
+}
 
 /// The selection's lane as drawn — its last read with ae's own notices for
 /// it merged in by time — and what it was merged from, so a show rebuilds it
@@ -564,6 +573,73 @@ impl App {
         true
     }
 
+    fn sight(&self, origin: Instant) -> Option<(String, Vec<u64>)> {
+        let frame = self.layout_at(origin);
+        let (home, seat) = frame.addressed.as_ref()?;
+        let back = frame.scroll?.back;
+        let lane = frame.lane_area()?;
+        let covered = if self.orch.active {
+            let outer = &self.orch.panel.as_ref()?.column;
+            let main = outer.frames.at(&outer.layout, origin);
+            outer.frames.gone(origin)
+                || main.panel != frame.panel
+                || main.settings_page_rows > 0
+                || main.shows_modal()
+        } else {
+            frame.panel.is_some_and(|p| lane.intersects(p))
+        };
+        let stale = self.frames.gone(origin) || *home != self.writer.as_ref()?.key();
+        if stale || covered || frame.shows_modal() {
+            return None;
+        }
+        let mut whole = Vec::new();
+        for &(key, offset, rows) in &frame.turns {
+            let fits = back <= offset && offset + rows <= back + frame.page_rows;
+            if fits && !frame.folds.iter().any(|&(turn, _)| turn == key) {
+                whole.push(key);
+            }
+        }
+        Some((seat.clone(), whole))
+    }
+
+    fn choice(&self, key: &Key) -> Option<Choice> {
+        if !matches!(key, Key::Enter | Key::Redirect) {
+            return None;
+        }
+        let input = self.writer_input()?;
+        let writer = self.writer.as_ref()?;
+        let (name, id) = writer.key();
+        let raw = input.unsent();
+        let parsed = command_to(&raw, &names(&writer.seats), input.speaker());
+        let Command::Ask { seat, body } = parsed else {
+            return None;
+        };
+        let answer = body.trim();
+        let known = input.sight().is_some() && !id.is_empty();
+        let offered = |ch| self.offered.get(&id).is_some_and(|set| set.contains(ch));
+        let letter = match answer.as_bytes() {
+            [b] if b.is_ascii_alphabetic() && (!known || offered(b)) => Some(*b),
+            [_, ..] if answer.bytes().all(|b| b.is_ascii_digit()) => None,
+            _ => return None,
+        };
+        let seat = self.routed(&name, &raw, seat, String::new()).0;
+        let view = self.shown.get(&name);
+        let lane = view.filter(|v| v.id == id && !id.is_empty());
+        let current = |i: &&Item| matches!(&i.kind, Kind::Card { seat: of } if of == &seat);
+        let card = lane.and_then(|v| v.lane.items.iter().find(current));
+        let safe = input.sight().zip(card).is_some_and(|((to, keys), item)| {
+            (raw.starts_with(b"@") || *to == seat)
+                && keys.contains(&super::lane_key(item))
+                && letter.is_none_or(|ch| labels(&item.body).any(|b| b == ch))
+        });
+        let warning = (!safe || input.confirming()).then(|| {
+            let asks = card.map_or_else(|| "nothing now".into(), |i| format!("now: {}", i.body));
+            format!("{seat} asks {asks}. Enter sends {answer} to {seat}, Esc keeps the text")
+        });
+        let facts = (raw, seat, card.map(super::lane_key));
+        Some(Choice { facts, warning })
+    }
+
     fn compose_effects(&mut self, key: Key, origin: Instant) -> Vec<Effect> {
         if self.recall(&key) {
             self.draft_changed();
@@ -572,6 +648,7 @@ impl App {
         let Some(writer) = &self.writer else {
             return Vec::new();
         };
+        let choice = self.choice(&key);
         let target = (key != Key::CopyDraft).then(|| self.target(writer.console.name()));
         let fleet = (key == Key::Enter).then(|| {
             let running = self
@@ -604,7 +681,7 @@ impl App {
             input.set_route(route);
         }
         let edits = key.edits_draft() || matches!(key, Key::Enter | Key::Redirect);
-        let effects = input.keyed(vec![(key, origin)]);
+        let effects = input.keyed_with_clipboard(vec![(key, origin)], false, choice);
         if edits {
             self.draft_changed();
         }
@@ -642,6 +719,7 @@ impl App {
     /// one read before the entry began is dropped, and anything else is
     /// the chat's own input. `None` quits.
     pub(super) fn compose(&mut self, key: Key, origin: Instant) -> Option<()> {
+        let made = origin;
         // The browse paste that started this entry keeps every fragment.
         let origin = match (&key, &self.entered) {
             (Key::Pasted(_), Some(entry)) if self.admitted == Some(origin) => entry.at,
@@ -699,6 +777,12 @@ impl App {
                     key,
                     Key::ClearLine | Key::KillBigWord | Key::KillWord | Key::KillToEnd
                 );
+                if !had_text && matches!(key, Key::Text(_) | Key::Pasted(_) | Key::Newline) {
+                    let sight = self.sight(made);
+                    if let Some(input) = self.writer_input_mut() {
+                        input.remember(sight);
+                    }
+                }
                 let effects = self.compose_effects(key, origin);
                 if deleting && had_text && !self.protects() {
                     self.cleared_note(origin);
@@ -713,7 +797,9 @@ impl App {
                         self.reread();
                     }
                 }
-                if let Some(entry) = &mut self.entered {
+                if !self.writer_input().is_some_and(Input::confirming)
+                    && let Some(entry) = &mut self.entered
+                {
                     entry.pinned = None;
                 }
             }
