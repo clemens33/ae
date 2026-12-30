@@ -56,6 +56,7 @@ mod autoreseat;
 mod autotrust_spec;
 mod banked_runtime_spec;
 mod banked_spec;
+mod bdoctor_spec;
 mod bgmark_doctrine_spec;
 mod bgmark_spec;
 mod board;
