@@ -545,14 +545,19 @@ fn spawn_at_boundary(tag: &str, boundary: Boundary, unproven: bool, modelled: bo
                 .is_empty(),
             "{diagnostic}"
         );
-        assert!(
-            stderr.to_ascii_lowercase().contains("nothing was pasted"),
-            "{diagnostic}"
-        );
+        // A proven exit now puts the tool's last line in the spawn reason.
+        // The delivery refusal itself still says that it withheld the paste.
+        let withheld = if unproven {
+            "NOTHING was pasted"
+        } else {
+            "Nothing pasted;"
+        };
+        assert!(stderr.contains(withheld), "{diagnostic}");
         assert_eq!(retry.exists(), unproven, "{diagnostic}");
     } else {
         let detail = stderr.to_ascii_lowercase();
         assert!(!detail.contains("nothing was pasted"), "{diagnostic}");
+        assert!(!detail.contains("nothing pasted"), "{diagnostic}");
         assert!(
             !detail.contains("re-send") && !detail.contains("send to the existing agent"),
             "{diagnostic}"
