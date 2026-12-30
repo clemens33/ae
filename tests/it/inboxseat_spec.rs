@@ -577,7 +577,7 @@ fn the_memory_pack_leaves_out_what_was_closed_for_an_earlier_seat() {
 fn a_record_that_ends_no_seat_of_this_slot_hides_nothing() {
     let (rig, pane) = world("is-nocut", "");
     let (worker, scribe) = (local("worker", SLOT), local("scribe", "spawned.1"));
-    let own = format!(r#""target_slot":"{SLOT}""#);
+    let own = format!(r#""target":"gone","target_slot":"{SLOT}""#);
     let good = "2026-12-30T00:00:00Z";
     let dropped = INBOX.id('a', 2);
     for (what, ts, action, rest) in [
@@ -607,7 +607,7 @@ fn a_record_that_ends_no_seat_of_this_slot_hides_nothing() {
             "the peer",
             good,
             "retire",
-            r#""target_slot":"spawned.1""#.to_owned(),
+            r#""target":"gone","target_slot":"spawned.1""#.to_owned(),
         ),
     ] {
         let mut journal = Journal::new();
