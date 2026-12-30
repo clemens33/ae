@@ -467,6 +467,21 @@ fn the_chat_offers_an_unsent_text_with_true_words() {
     assert!(rig.asks().is_empty(), "and sends nothing");
 }
 
+/// A chat that closes over its offer sent nothing, so the text comes back in the
+/// app as the unsent text it still is.
+#[test]
+fn an_offer_that_a_closed_chat_left_open_is_still_an_unsent_text() {
+    let rig = Rig::new("txchatend");
+    fs::write(rig.tool.dir.join(LEFT), "tx-left-open").expect("record of an ended app");
+    let chat = rig.console(true);
+    rig.wait(&chat, "GUARD the chat offers the unsent text", |s| {
+        s.contains("unsent text from an earlier window")
+    });
+    rig.tmux(&["kill-pane", "-t", &chat]);
+    let _ = returned(&rig, "a", "tx-left-open");
+    assert!(rig.asks().is_empty());
+}
+
 /// A home whose sessions run `!` lines in a directory of their own.
 fn shell_rig(tag: &str) -> (Rig, String, PathBuf) {
     let rig = Rig::new(tag);
