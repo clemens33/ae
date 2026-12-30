@@ -19,7 +19,11 @@ fuzz_target!(|data: &[u8]| {
         let text = r.text(row).unwrap_or_default();
         assert!(!text.chars().any(char::is_control));
         let count = text.chars().map(ae::event_text::cell).sum::<usize>();
-        assert!(count <= width.clamp(1, 4096).max(8));
+        // Paragraphs and lists wrap by the budget count, grids by screen
+        // width. The budget counts two for both ü and U+17D8, while the
+        // screen spends one and three respectively.
+        let limit = width.clamp(1, 4096).max(8);
+        assert!(count <= limit || markdown::drawn_width(text) <= limit);
         cells += count;
         assert!(cells <= MAX_CELLS);
         let line = r.line_of(row);
