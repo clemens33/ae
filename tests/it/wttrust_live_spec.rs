@@ -251,6 +251,29 @@ fn wttrust_a_worker_in_its_worktree_is_trusted_once() {
     }
 }
 
+/// The session started in a linked folder, so its record holds the link. Git and the client name the
+/// real folder. ae answers the folder question of the lead there today, so it answers `bob` too.
+///
+/// RED on `a620a86d2`: no key, and `dialog differs from the measured one`.
+///
+/// Kills: a proof that compares the text of the record with the path on the screen.
+#[test]
+fn wttrust_a_worker_of_a_session_behind_a_link_is_trusted_too() {
+    let mut world = World::new("wt-link", "codex");
+    let link = world.checkout.with_file_name("linked");
+    symlink(&world.checkout, &link).unwrap_or_else(|why| panic!("setup: link: {why}"));
+    for key in ["work_dir", "origin"] {
+        world.rig.replace_meta(key, &link.display().to_string());
+    }
+    world.works(MADE);
+    world.draws(&drawn(CODEX, &world.tree, &world.checkout));
+    world.rig.start_stepped();
+    world.rig.wait_five_cycles();
+    let told = world.rows("human-prompt");
+    assert_eq!(world.keys(), "\r", "the answer alone: {told:?}");
+    world.trusted("codex");
+}
+
 /// No watchdog runs: the spawn itself answers, and then it hands over the task.
 ///
 /// RED on `a620a86d2`: the spawn gives up after 15 s, `an unrecognised question`.
