@@ -798,6 +798,81 @@ fn the_advice_for_a_seat_without_a_saved_conversation_ends_its_debt() {
     assert_current(&fixture);
 }
 
+/// Slice jnarrow, row 7: while a question stands on the seat's screen, no command helps before its answer.
+/// The seat still owes its instructions, and the command is back when the question is gone.
+///
+/// RED on `e8612405a`: the line names `ae refresh` all the time, and ae refuses that at a dialog.
+///
+/// Kills: advice that reads only one of the two records, and advice that outlives the question.
+#[test]
+fn the_advice_answers_a_question_on_the_screen_first() {
+    let fixture = RefreshRig::new("rfquestion", "claude", "main");
+    fixture.stale();
+    let session = fixture.rig.session.as_str();
+    let book = |action: &str, summary: &str| {
+        let stamp = ae::time::Timestamp::now().to_string();
+        let mut fields = vec![
+            ("ts", stamp.as_str()),
+            ("actor", "watchdog"),
+            ("action", action),
+            ("target", "lead"),
+            ("actor_session", session),
+            ("summary", summary),
+        ];
+        if action.starts_with("dialog-stuck") {
+            fields.extend([
+                ("target_slot", "main"),
+                ("target_session", session),
+                ("target_session_id", SESSION_ID),
+                ("target_pane", fixture.pane.as_str()),
+                ("ref", "dg-20261230T000000Z-0000000a"),
+            ]);
+        }
+        let row = fields
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), Value::str(value)));
+        let row = Value::Obj(row.collect()).render();
+        let journal = fixture.rig.dir.join("events.jsonl");
+        let mut journal = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(journal)
+            .expect("the journal");
+        writeln!(journal, "{row}").expect("one row");
+    };
+    let refresh = format!("ae refresh {session} lead");
+    assert_eq!(fixture.way_back(), refresh, "control: no question stands");
+    let unreadable = format!(
+        "cause=unknown-3 start=main:{LAUNCH}:123 start_at=WedDec300000002026 frame={} profile=fake-claude-a",
+        "c7".repeat(32)
+    );
+    for (opens, words, ends, gone) in [
+        (
+            "human-prompt",
+            "Trust this folder? — press: enter — answer it in the pane",
+            "human-prompt-cleared",
+            "the human-only prompt is gone from the pane",
+        ),
+        (
+            "dialog-stuck",
+            unreadable.as_str(),
+            "dialog-stuck-cleared",
+            "why=recovered",
+        ),
+    ] {
+        book(opens, words);
+        assert_eq!(
+            fixture.way_back(),
+            "answer the question in its pane first",
+            "{opens}"
+        );
+        let status = fixture.status();
+        assert!(status.contains("instructions stale"), "{opens}: {status}");
+        book(ends, gone);
+        assert_eq!(fixture.way_back(), refresh, "control: {ends}");
+    }
+}
+
 /// A restart would yield the conversation that another seat records, so a refresh
 /// refuses before it stops anything.
 #[test]

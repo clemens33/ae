@@ -1155,8 +1155,10 @@ mod tests {
         argv(&ServerId::Ambient, op).as_args().to_vec()
     }
 
+    /// A detached session has no client that gives it a size, and tmux then
+    /// takes 80x24: too narrow for the seats beside each other.
     #[test]
-    fn a_new_session_prints_its_full_identity_and_pane() {
+    fn a_new_session_is_wide_enough_and_prints_its_full_identity_and_pane() {
         assert_eq!(
             words(&Op::NewSession {
                 name: "s",
@@ -1165,6 +1167,10 @@ mod tests {
             vec![
                 "new-session",
                 "-d",
+                "-x",
+                "200",
+                "-y",
+                "50",
                 "-s",
                 "s",
                 "-c",

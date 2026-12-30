@@ -350,7 +350,7 @@ fn the_full_brief_names_the_open_dialog_that_the_default_card_names() {
 
     let wanted = format!(
         "lead waiting-user 12m {QUESTION} \
-         scribe blocked 5m dialog stuck: scribe (unknown-3, episode {EPISODE})"
+         scribe blocked 5m may wait at a question on its screen; look at the pane %7"
     );
     let default = brief(&scratch, &["stuck"]);
     assert_eq!(needs(&default), wanted, "the default card:\n{default}");

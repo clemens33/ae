@@ -866,5 +866,11 @@ fn dialogseat_a_launch_and_a_resume_report_a_seat_held_at_the_settings_dialog() 
     let resumed = launch(&root, &home, &sock, "resume");
     reported("resume", &resumed);
     assert!(wire(&root).is_empty(), "resume: NO key reached the dialog");
-    no_auto_answer(&events(&journal));
+    let events = events(&journal);
+    no_auto_answer(&events);
+    // Slice jnarrow, row 4: these settings run no watchdog, so nobody could take a mark away.
+    assert!(
+        events.iter().all(|row| row.action != "human-prompt"),
+        "{events:?}"
+    );
 }

@@ -692,10 +692,20 @@ fn dialoganswer_three_unknown_observations_open_one_episode_and_restart_keeps_it
     stepper.steps(4);
     assert_eq!(check_dialog_open(&rig, &pane, pid), episode);
     assert!(dialog_rows(&rig, "dialog-stuck-cleared").is_empty());
-    let brief = rig.run_top(&pane, &["brief", &rig.session]);
-    assert_eq!(brief.0, Some(0), "{brief:?}");
-    assert!(brief.1.contains("dialog stuck: scout"), "{brief:?}");
-    assert!(brief.1.contains(&episode), "{brief:?}");
+    // One fact in both views, in words for a person: the id is for the orchestrator.
+    // The tag makes it a running session, as a launch does.
+    assert!(
+        rig.tmux(&["set-environment", "-t", &rig.session, "AE_SESSION", "1"])
+            .0
+    );
+    let words = format!("may wait at a question on its screen; look at the pane {pane}");
+    for view in [&["brief", &rig.session][..], &["list", "--needs-attn"]] {
+        let shown = rig.run_top(&pane, view);
+        assert_eq!(shown.0, Some(0), "{shown:?}");
+        let shown = shown.1.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(shown.contains(&words), "{view:?}: {shown}");
+        assert!(!shown.contains(&episode), "{view:?}: {shown}");
+    }
     assert!(daemon.stop().success(), "a clean daemon stop");
 
     let mut daemon = Daemon::start(&rig, "dialogsecond");

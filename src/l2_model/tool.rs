@@ -3529,7 +3529,7 @@ mod tests {
                                 "enter continue · esc back · ⌃c quit",
                             ],
                             trailer: 0,
-                            measured: "codex 0.167.0",
+                            measured: "codex 0.180.0",
                             home: None,
                             compact: false,
                             wrap: None,

@@ -70,6 +70,9 @@ mod freeteam_launch_spec;
 #[path = "seatwt_spec.rs"]
 mod seatwt_spec;
 
+#[path = "heldlaunch_spec.rs"]
+mod heldlaunch_spec;
+
 /// A TUI-shaped fake agent: it records its argv, then sits there drawing the
 /// ornament the input sensor reads.
 const FAKE_AGENT: &str = r#"#!/usr/bin/perl
@@ -10292,24 +10295,13 @@ fn consent_session_playback(rig: &Rig) -> PathBuf {
     receipt
 }
 
+/// Launch `session`, keep its conversation and stop it. Its next launch resumes that conversation
+/// and is held at the account-consent dialog. Answers the conversation, its store and the receipt.
 #[allow(
     clippy::expect_used,
     reason = "fixture setup and observation failures must fail the test"
 )]
-fn consent_session_resume(listed: bool) {
-    let rig = Rig::new(
-        if listed {
-            "consentresume-listed"
-        } else {
-            "consentresume"
-        },
-        &["claude"],
-        None,
-    );
-    if listed {
-        consent_session_client(&rig);
-    }
-    let session = "lnconsentresume";
+fn consent_session_held(rig: &Rig, session: &str) -> (String, String, PathBuf) {
     let (code, out, err) = rig.launch(&["--local", session]);
     assert_eq!(code, Some(0), "{out}\n{err}");
     let meta = rig.meta(session);
@@ -10330,9 +10322,31 @@ fn consent_session_resume(listed: bool) {
         .join(ae::carry::project_key(&work));
     std::fs::create_dir_all(&project).expect("transcript dir");
     std::fs::write(project.join(format!("{sid}.jsonl")), b"{}\n").expect("transcript");
-    stop(&rig, session);
+    stop(rig, session);
 
-    let receipt = consent_session_playback(&rig);
+    let receipt = consent_session_playback(rig);
+    (sid.to_owned(), home.to_owned(), receipt)
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "fixture setup and observation failures must fail the test"
+)]
+fn consent_session_resume(listed: bool) {
+    let rig = Rig::new(
+        if listed {
+            "consentresume-listed"
+        } else {
+            "consentresume"
+        },
+        &["claude"],
+        None,
+    );
+    if listed {
+        consent_session_client(&rig);
+    }
+    let session = "lnconsentresume";
+    let (sid, home, receipt) = consent_session_held(&rig, session);
 
     let (code, out, err) = rig.launch(&["--local", session]);
     let report = format!("{out}\n{err}");
@@ -10348,7 +10362,7 @@ fn consent_session_resume(listed: bool) {
         assert!(report.contains(part), "missing {part:?}: {report}");
     }
     assert!(
-        report.contains(home) || (listed && report.contains("copy-same-client")),
+        report.contains(&home) || (listed && report.contains("copy-same-client")),
         "recorded origin is known: {report}"
     );
     assert!(!report.contains("@example.com"));

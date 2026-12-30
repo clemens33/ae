@@ -1,7 +1,7 @@
 -u	-S	<scratch>/sock	has-session	-t	=bxTrace
 -u	-S	<scratch>/sock	display-message	-p	#{version}
 -u	-S	<scratch>/sock	has-session	-t	=bxTrace
--u	-S	<scratch>/sock	new-session	-d	-s	bxTrace	-c	<scratch>/project	-P	-F	#{session_id} | #{session_created} | #{pid} | #{start_time} | #{pane_id}
+-u	-S	<scratch>/sock	new-session	-d	-x	200	-y	50	-s	bxTrace	-c	<scratch>/project	-P	-F	#{session_id} | #{session_created} | #{pid} | #{start_time} | #{pane_id}
 -u	-S	<scratch>/sock	set-environment	-t	=bxTrace	-u	CLAUDECODE
 -u	-S	<scratch>/sock	set-environment	-t	=bxTrace	-u	CLAUDE_CODE_SESSION
 -u	-S	<scratch>/sock	set-environment	-t	=bxTrace	AE_SESSION	1

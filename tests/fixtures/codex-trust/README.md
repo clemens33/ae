@@ -42,3 +42,22 @@ about 0.5 s, and replaces it with this question 0.1 to 6 s later. A message
 pasted and entered before that is held (`Waiting for startup`), and codex sends
 it itself once the question is answered. A paste that lands on the question is
 lost, and an Enter on the question accepts it.
+
+### A folder that does not fit on one row
+
+Captured 2026-12-30 with the setup of the 0.180.0 frames above and `capture-pane -p`. The panes were
+never answered. The folders were made for the capture below `/private/tmp/codex-trust-wrap`, so nothing
+is scrubbed.
+
+| Fixture | Folder rows |
+|---|---|
+| `codex-trust-longpath-0.180.0-39x23.txt` | two, cut at the pane edge |
+| `codex-trust-longpath-rows-0.180.0-39x23.txt` | four, cut at the pane edge |
+| `codex-trust-longpath-0.180.0-99x49.txt` | two in half of a 200×50 window |
+| `codex-trust-spacepath-0.180.0-39x23.txt` | two, broken at a space |
+
+Every folder row starts with the two-cell indent, and a cut row ends two cells before the pane edge
+(37 of 39 cells, 97 of 99). codex breaks at a space where the path has one and **drops that space**.
+So a full row does not prove the path: `north` over `-office` is `north-office` here, and
+`north -office` would draw the same two rows. ae does not join them. It says that the pane is too
+narrow.

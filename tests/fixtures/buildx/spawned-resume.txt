@@ -4,7 +4,7 @@
 -u	-S	<scratch>/sock	display-message	-p	#{version}
 -u	-S	<scratch>/sock	list-sessions	-F	#{session_name}
 -u	-S	<scratch>/sock	has-session	-t	=bxSpawned
--u	-S	<scratch>/sock	new-session	-d	-s	bxSpawned	-c	<scratch>/project	-P	-F	#{session_id} | #{session_created} | #{pid} | #{start_time} | #{pane_id}
+-u	-S	<scratch>/sock	new-session	-d	-x	200	-y	50	-s	bxSpawned	-c	<scratch>/project	-P	-F	#{session_id} | #{session_created} | #{pid} | #{start_time} | #{pane_id}
 -u	-S	<scratch>/sock	set-environment	-t	=bxSpawned	-u	CLAUDECODE
 -u	-S	<scratch>/sock	set-environment	-t	=bxSpawned	-u	CLAUDE_CODE_SESSION
 -u	-S	<scratch>/sock	set-environment	-t	=bxSpawned	AE_SESSION	1

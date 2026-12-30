@@ -360,6 +360,25 @@ pub fn turn(dir: &Path) -> String {
 /// the launch turn's buffer load and its paste: it answers the load only once
 /// the question is drawn. The answer is the directory to put first on `PATH`.
 pub fn ask_before_paste(dir: &Path) -> PathBuf {
+    ask_after(
+        dir,
+        "(grep { $_ eq 'load-buffer' } @ARGV) && (grep { index($_, 'ae-launch-') == 0 } @ARGV)",
+    )
+}
+
+/// [`ask_before_paste`], with the question behind the call that selects a
+/// pane under a ready box: a launch makes it when only its last look for
+/// questions is left.
+pub fn ask_before_the_last_look(dir: &Path) -> PathBuf {
+    ask_after(
+        dir,
+        r"(grep { $_ eq 'select-pane' } @ARGV) && $ARGV[-2] eq '-t' && drawn() =~ /\Aready/",
+    )
+}
+
+/// The wrapper of both: the question comes right after the first call that
+/// `moment`, a Perl condition, holds for.
+fn ask_after(dir: &Path, moment: &str) -> PathBuf {
     let path = std::env::var_os("PATH").expect("fixture PATH");
     let real = std::env::split_paths(&path)
         .map(|entry| entry.join("tmux"))
@@ -372,14 +391,14 @@ pub fn ask_before_paste(dir: &Path) -> PathBuf {
 use strict;
 use warnings;
 my ($real, $dir) = ('__REAL__', '__DIR__');
-if (!-e "$dir/codex.ask" && (grep { $_ eq 'load-buffer' } @ARGV)
-    && (grep { index($_, 'ae-launch-') == 0 } @ARGV)) {
+sub drawn { open(my $fh, '<', "$dir/codex.state") or return ''; return <$fh> // ''; }
+if (!-e "$dir/codex.ask" && __MOMENT__) {
     system { $real } $real, @ARGV;
-    die "load-buffer: $?" if $?;
+    die "tmux: $?" if $?;
     open(my $ask, '>', "$dir/codex.ask") or die "ask: $!";
     close($ask);
     for (1 .. 1000) {
-        if (open(my $fh, '<', "$dir/codex.state")) { my $now = <$fh> // ''; exit 0 if $now =~ /\Aquestion/; }
+        exit 0 if drawn() =~ /\Aquestion/;
         select(undef, undef, undef, 0.02);
     }
     die 'the question was never drawn';
@@ -387,6 +406,7 @@ if (!-e "$dir/codex.ask" && (grep { $_ eq 'load-buffer' } @ARGV)
 exec { $real } $real, @ARGV;
 die "tmux: $!";
 "#
+    .replace("__MOMENT__", moment)
     .replace("__REAL__", &real.display().to_string())
     .replace("__DIR__", &dir.display().to_string());
     std::fs::write(&wrapper, script).expect("the wrapper");

@@ -1,7 +1,7 @@
 -u	-S	<scratch>/sock	has-session	-t	=bxChat
 -u	-S	<scratch>/sock	display-message	-p	#{version}
 -u	-S	<scratch>/sock	has-session	-t	=bxChat
--u	-S	<scratch>/sock	new-session	-d	-s	bxChat	-c	<scratch>/project	-P	-F	#{session_id} | #{session_created} | #{pid} | #{start_time} | #{pane_id}
+-u	-S	<scratch>/sock	new-session	-d	-x	200	-y	50	-s	bxChat	-c	<scratch>/project	-P	-F	#{session_id} | #{session_created} | #{pid} | #{start_time} | #{pane_id}
 -u	-S	<scratch>/sock	set-environment	-t	=bxChat	-u	CLAUDECODE
 -u	-S	<scratch>/sock	set-environment	-t	=bxChat	-u	CLAUDE_CODE_SESSION
 -u	-S	<scratch>/sock	set-environment	-t	=bxChat	AE_SESSION	1

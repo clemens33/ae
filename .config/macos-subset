@@ -48,6 +48,7 @@ module quota_agy_spec  # ProcessTable
 module reseat  # OsConditional
 module scratch  # Recipe
 module seat_relaunch  # ProcessTable
+module session_launch::heldlaunch_spec  # TmuxClient
 module spawn  # ProcessTable
 module teamst4_spec
 module telegram  # Fsync
