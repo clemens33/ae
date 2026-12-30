@@ -791,6 +791,49 @@ fn request_in(ledger: &[u8], reference: &str) -> Option<requests::Request> {
         .find(|r| r.id == reference.as_bytes())
 }
 
+/// A pinned ask moves with its session. The recorded directory is only text:
+/// even if another session took that name, read only the current session's file.
+fn handover_body(dir: &Path, req: &requests::Request) -> Option<Vec<u8>> {
+    use requests::Pin;
+    use store::SourceRead;
+
+    let dir = dir.parent()?.join(dir.file_name()?);
+    store::prove_real_directory(&dir).ok()?;
+    let messages = dir.join("messages");
+    let actor = std::str::from_utf8(&req.from).ok()?;
+    let compact = actor.strip_prefix("ae:compact:");
+    let uuid = compact.or_else(|| actor.strip_prefix("ae:reboot:"))?;
+    if !req.ledger_valid
+        || req.kind != b"ask"
+        || req.to_slot.value() != Some(b"main")
+        || !crate::archive::is_canonical_uuid(uuid)
+    {
+        return None;
+    }
+    let path = std::str::from_utf8(&req.body_file).ok()?;
+    let (parent, file) = path.rsplit_once('/')?;
+    let pinned = match req.to_session_id.pin() {
+        Pin::Id(id) if id == uuid => true,
+        Pin::None if Path::new(parent) == messages => false,
+        _ => return None,
+    };
+    // Older unpinned asks in place can have plain names. A writer id
+    // always binds the file to its own ask, even without a .txt suffix.
+    let (stem, _) = file.split_once(".ask.")?;
+    if stem.as_bytes() != req.id && (pinned || crate::tracked::is_request_id(stem)) {
+        return None;
+    }
+    match store::read_capped_in(&dir, "meta", 1 << 20).ok()? {
+        SourceRead::Ready(bytes) if meta::session_id_of(&bytes) == uuid => {}
+        SourceRead::Absent if !pinned && compact.is_some() => {}
+        _ => return None,
+    }
+    match store::read_capped_in(&messages, file, 65_536) {
+        Ok(SourceRead::Ready(bytes)) => Some(bytes),
+        _ => None,
+    }
+}
+
 /// `_compact-wait <session-dir> <ref> [--timeout <secs>]` core — the bounded
 /// wait for the TWO handover facts.
 pub(crate) fn wait_step(
@@ -814,8 +857,7 @@ pub(crate) fn wait_step(
     };
     // The memo baseline is REQUIRED evidence: without it the "new handover
     // memo" fact cannot be told from a memo that predates this request.
-    let Some(baseline) = read_body_regular(&req.body_file).and_then(|b| baseline_from_body(&b))
-    else {
+    let Some(baseline) = handover_body(dir, &req).and_then(|b| baseline_from_body(&b)) else {
         writeln!(
             err,
             "reboot: cannot establish the handover memo baseline for {reference} — its request body is missing, not a regular file, or carries no valid AE-COMPACT-MEMO-BASELINE marker. Refusing the wait; nothing was stopped and nothing was archived."
