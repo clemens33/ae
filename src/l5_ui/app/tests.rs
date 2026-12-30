@@ -2212,9 +2212,9 @@ fn a_click_held_behind_two_queued_asks_acts_on_the_row_it_was_made_on() {
     let soon = Instant::now() + Duration::from_mins(1);
     let text = |bytes: &[u8], at| (Key::Text(bytes.to_vec()), at);
     let mut keyed = vec![
-        text(b"a", at),
+        text(b"hi", at),
         (Key::Enter, at),
-        text(b"b", soon),
+        text(b"again", soon),
         (Key::Enter, soon),
     ];
     keyed.extend(keys.feed(click.as_bytes(), Instant::now()));
