@@ -1,16 +1,18 @@
-//! Acceptance of the report of a restore after a crash (slice `bcrash`): which seats lost their
-//! conversation, and which seats have open requests.
+//! Acceptance of the report of a restore after a crash (slice `bcrash`): which tools have ended,
+//! which seats lost their conversation, and which seats have open requests.
 //!
 //! The expected lines come from the contract, never from a run. The red test names the line of the
 //! base `9e5865630` that makes it fail. The other test pins what must not change.
 
 use super::{Fleet, success};
+use crate::deadtool::{self, CODEX, CODEX_SAYS};
 use crate::o6ctx_spec::bcrash_context_spec::between;
 
-/// Four seats: a name and a slot.
+/// Five seats: a name and a slot.
 const LEAD: [&str; 2] = ["lead", "main"];
 const BOB: [&str; 2] = ["bob", "worker.0"];
 const AMY: [&str; 2] = ["amy", "worker.1"];
+const EVE: [&str; 2] = ["eve", "worker.2"];
 const DAN: [&str; 2] = ["dan", "spawned.0"];
 
 /// A row of a journal: its action, the number of its request, its sender and its target.
@@ -52,7 +54,9 @@ fn restored(fleet: &Fleet, session: &str, journal: &[Row]) -> Vec<String> {
 
 /// Red at `restore.rs:530`: the report says that the session is restored, and nothing else. lead is
 /// a Claude without a transcript. The request to amy has its answer. dan does not start, because
-/// its folder is gone, and nobody else reads its request.
+/// its folder is gone, and nobody else reads its request. The tool of eve ends at each start: the
+/// start says so on its error output, which a restore drops. eve has a new conversation as well,
+/// but a seat that has ended gets one line.
 #[test]
 fn a_restore_names_what_was_lost_and_who_has_open_requests() {
     let fleet = Fleet::new("bcrash");
@@ -60,15 +64,19 @@ fn a_restore_names_what_was_lost_and_who_has_open_requests() {
     let (tool, script) = (fleet.scratch.join("claude"), fleet.scratch.join("idle.pl"));
     std::fs::copy("/usr/bin/perl", &tool).unwrap_or_else(|why| panic!("the tool: {why}"));
     crate::warm::perl(&tool);
+    let ended = fleet.scratch.join("codex");
+    deadtool::ends(&ended, CODEX);
     let config = format!(
-        "[profiles]\nidle = \"sleep 600\"\nfake = \"{} {}\"\n\
-         [roster]\nlead = fake\nbob = idle\namy = idle\n\
-         [workspace]\nmain = lead\nworkers = bob, amy\nlayout = vertical\n\
+        "[profiles]\nidle = \"sleep 600\"\nfake = \"{} {}\"\nends = \"{}\"\n\
+         [roster]\nlead = fake\nbob = idle\namy = idle\neve = ends\n\
+         [workspace]\nmain = lead\nworkers = bob, amy, eve\nlayout = vertical\n\
          auto_trust = off\nwatchdog = false\nchat = off\n",
         tool.display(),
-        script.display()
+        script.display(),
+        ended.display()
     );
     std::fs::create_dir_all(fleet.scratch.join(".claude"))
+        .and_then(|()| std::fs::create_dir(fleet.scratch.join(".codex")))
         .and_then(|()| std::fs::write(&script, "sleep 1 while 1;\n"))
         .and_then(|()| std::fs::write(fleet.home.join("config"), config))
         .unwrap_or_else(|why| panic!("the home of the fleet: {why}"));
@@ -93,19 +101,24 @@ fn a_restore_names_what_was_lost_and_who_has_open_requests() {
             ("reply", 3, AMY, LEAD),
             ("ask", 4, AMY, LEAD),
             ("ask", 5, LEAD, DAN),
+            ("ask", 6, LEAD, EVE),
         ],
     );
     let lead = format!(
         "Session 'toy': lead start chose a fresh conversation; {} was not resumed (not-found)",
         &lost[..8]
     );
+    let eve = format!(
+        "ae: seat eve (worker.2) ended at its start: {CODEX_SAYS} — fix it, then run: ae @toy relaunch eve"
+    );
     assert_eq!(
         report,
         [
             "ae: restoring toy",
             "ae: restored toy",
+            &eve,
             &lead,
-            "ae: toy has open requests: lead 2, bob 1, dan 1",
+            "ae: toy has open requests: lead 2, bob 1, eve 1, dan 1",
         ]
     );
 }
