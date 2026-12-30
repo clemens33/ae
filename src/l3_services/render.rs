@@ -348,7 +348,7 @@ fn session_switches(meta_bytes: &[u8]) -> features::Switches {
 /// Include the separator only when the manual and lead rules need the advice.
 fn worktree_advice(switches: &features::Switches) -> &'static str {
     if switches.value(Feature::Worktree).0 {
-        "\nIn local sessions, add `--worktree <branch> [--base <ref>]` to `spawn` for editors. Omit it for reviewers and readers."
+        "\nIn local sessions, use `spawn --worktree <branch>` if a worker needs its own checkout. Readers and reviewers never do."
     } else {
         ""
     }
@@ -5000,7 +5000,7 @@ mod tests {
 
     // ---- seatmanual frozen spec: the advice of `[features] worktree` ----
 
-    const SEATMANUAL: &str = "In local sessions, add `--worktree <branch> [--base <ref>]` to `spawn` for editors. Omit it for reviewers and readers.";
+    const SEATMANUAL: &str = "In local sessions, use `spawn --worktree <branch>` if a worker needs its own checkout. Readers and reviewers never do.";
     const SEATMANUAL_DIR: &str = "`--dir` starts the agent in that existing directory, such as its own git worktree, instead of the session's.";
     /// Operator text that repeats the product's words. As the working directory
     /// and the spend policy it stands before and after the advice.
