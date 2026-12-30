@@ -92,11 +92,30 @@ When another agent hands you an exact `reply` or `send` command, run it
 | `relay <session[:agent]> --task <text> (--owner-input <ask-id> \| --quote <words> [--said <time>] \| --interim-ruling) [--context <text>]` | Send one tracked ask from the orchestrator to another session's chat. Choose one owner mode and supply a task. ae refuses the old plain form, non-orchestrator callers, self/world targets, seats outside the lead pair, a held chat lease or admission, a full relay cap (9) and a framed ask over 8192 bytes. `relay --status <request-id>` reads the result. See [Relay into a chat](#relay-into-a-chat). |
 | `ask <agent> <question>` | Tracked request — embeds your identity and an exact reply command with a request id. Once the request is recorded as pending, an unconfirmed submit included, stdout is that id alone on one line (`id=$(ae @<session> ask <agent> <question>)`, or the full helper path); a refusal prints nothing on stdout. When ae cannot prove the submit, exit 0 included, the last stderr line says what was recorded, tells you not to resend and gives one command that checks the request. |
 | `review <agent> <request>` | Like `ask`, but with the critical-review prompt template (findings-first, BLOCKER/IMPORTANT/NIT); prints its request id the same way. Reviewers never edit the subject. A BLOCKER names the input or state, wrong result and command or test that would fail. Without all three, mark the finding unproven. It cannot block alone. |
-| `reply <request-id> <message>` | Reply to a logged `ask` / `review` by request id. ae checks the stored **slot** and session when the request records a slot. `--as <agent>` cannot bypass the slot or session check or change the [verified cross-session sender](#cross-session). When a request has no slot, ae checks only the assigned name. Passing that name with `--as` satisfies the name check. When it exits 0, stdout is one receipt line, `reply to <agent> (pane %N): outcome: sent` or `outcome: uncertain`, or `reply to <sink>: outcome: recorded` when the asker is a chat or another event-only sink. |
-| `withdraw <request-id> <reason>` | Close an `ask` / `review` YOU sent that is still open: records one `cancel` and pastes nothing. Verified against the request's stored asker slot and session id. A blank reason is a usage error (exit 2); a request already closed exits 1. A cross-session request is copied into the other session's ledger too; when that copy fails the helper says what was recorded and exits 1, and running the same command again copies the original record. When the other ledger's newest opening of that id is a different request (or would not read the record), the copy is refused instead: nothing is written there, the record stands in your session, a retry changes nothing, and nothing more needs doing — read the message and move on. |
+| `reply <request-id> <message>` | Reply to a logged `ask` / `review` by request id. ae checks the stored **slot** and session when the request records a slot. `--as <agent>` cannot bypass the slot or session check or change the [verified cross-session sender](#cross-session). When a request has no slot, ae checks only the assigned name. Passing that name with `--as` satisfies the name check. For a [missing or withdrawn id](#reply-contract), check stderr. When it exits 0, stdout is one receipt line, `reply to <agent> (pane %N): outcome: sent` or `outcome: uncertain`, or `reply to <sink>: outcome: recorded` when the asker is a chat or another event-only sink. |
+| `withdraw <request-id> <reason>` | Close your own open `ask`, `review` or spawn brief with one `cancel`. ae checks the stored asker slot and session id. A blank reason exits 2. A closed request normally exits 1. For a cross-session request, ae copies the same record to the other ledger. A failed copy leaves your cancellation in place and exits 1. After a failed copy, run the same command again to copy only the original record. If the newest opening there differs or the ledger would ignore the record, ae refuses the copy and writes nothing there. After a refused copy, a retry changes nothing. You can leave that ledger alone. Only a new withdrawal after all required writes can [notify the target](#withdrawal-notices). |
 | `accept <request-id> <note>` | Take on an `ask` / `review` / `assign` sent TO you: records one `accept` and pastes nothing. The request stays open — your reply is still owed — but it no longer counts as `unanswered`. The caller is verified as for `reply`. A first accept is refused when a journal that ae reads for it proves that the asker or the target retired, or when the journal of an asker in another session is missing or unreadable. If that journal can be read but does not hold this request, the accept is recorded here only, with an error when it holds another request under the id. Accepting again skips the retirement check and only completes a missing copy; it exits 1 when that fails. |
 | `requests [mine\|inbox\|all] [--limit N]` | Inspect `pending` (`accepted` once its target accepted it), `replied`, `cancelled` or `retired` request state from `events.jsonl` without peeking panes; `retired` means either party's seat closed it without a reply. Columns are STATUS, TYPE, ID, AGE, FROM, TO and SUMMARY. AGE of a pending row (accepted or not) is the time since it opened; AGE of a closed row is the time since the first record that gave it that status, so a follow-up reply or a second withdrawal does not restart it. It reads `45s`, `12m`, `3h`, `2d` or `>7d`, and `-` when that record has no readable time. Every view shows all pending requests and the newest 10 closed ones by default. `mine` and `inbox` mark pending requests from earlier seats in your slot and omit their closed requests. `--limit N` changes the closed count. `--limit 0` shows the full history, including earlier seats. The footer counts hidden rows and gives the full command. If a row cuts the text, run `requests --show <id>` to read the full request and its latest valid reply. If a file is missing, ae prints the journal excerpt. `requests --verify <id>` reports the [stored origin](#relay-into-a-chat) of one request. The table warns once on stderr about damaged lines in `events.jsonl`. A `--show` lookup gives the same warning if it cannot find the request. Run `ae doctor` for the reason. |
 | `say <text>` | Record a free-text `chat` event (args or piped stdin). The orchestrator's lead-pair lines appear in `ae chat` and `ae web`. Ordinary sessions and other seats count their lines in chat coverage. Exit 0 reports the journal outcome. With Telegram enabled, a lead-pair seat sees the queue receipt and any proved stopped bridge only when the [bridge scope](telegram.md#what-it-does) admits the session. Otherwise the receipt names how to include the session or reports an unknown scope. Workers can use `send` or `ask` to reach their lead. A caller without a seat identity records an unreadable chat row. |
+
+### Withdrawal notices
+
+Read stdout for the cancellation. A successful withdrawal prints `withdraw: <id> recorded; the request is closed` unless the target was gone. The notice cannot change the record, stdout or exit status.
+For a new cancellation with all required copies, stderr reports `withdraw: <id> <result>` once.
+The notice says `Withdrew <id>. Stop this work unless needed elsewhere. Reason: <reason>`. ae folds whitespace in the reason into single spaces.
+
+- `told` means ae saw the input box empty after Enter. The agent may still be working.
+- `not told: <cause>` means ae pasted nothing. For a spawn brief, `not told: spawn brief records no target pane` takes precedence even when the target was gone.
+  A busy lock gives `target lock unavailable`. A shell or an unproved launch also stops the notice.
+  If stderr says `not told: target gone`, stdout ends with `; the target was gone`.
+- `unconfirmed: <cause>` means the text may remain in the box or ae could not prove submission.
+  `unconfirmed: Enter sent without proof of submission` means ae pressed Enter once.
+  Check the pane if ae reports `Enter withheld after paste; text may remain`.
+
+A failed or refused copy ends the error with `; not told: mirror failed` and skips the notice. Repeats, repairs, `accept`, chat `/close` and automatic cancellations send no notice.
+ae reports the notice outcome only on stderr. It adds no `send` row and prints no recovery file path.
+
+### Message records
 
 Messaging helpers record outcomes in the caller's `events.jsonl`; an unread
 caller refuses before any record. A refused `relay` attempt from a verified
@@ -276,13 +295,15 @@ After `Submission unconfirmed`, check for delivery before resending. The turn ma
    The journal records `delivery-held` with `unverifiable=paste-held`. An ask or review keeps its request ID. A held reply leaves the request open.
    Chat, web and Telegram report the hold. ae never repeats the paste automatically.
    After an Enter with an uncertain result, ae keeps the body and reports `Submission unconfirmed. Check before resending.`
+   A withdrawal notice tries once. It does not wait for the send lock or for a busy box to clear. It presses Enter at most once.
+   A held withdrawal notice leaves the cancellation exit status intact. ae prints no recovery path and writes no `delivery-held` row for it.
 4. **No durable outbox.** `ask`, `review`, `reply`, `interrupt` and `relay` share these delivery checks.
    If a question arrives before its journal entry, `reply` and `accept` wait up to three seconds for the entry.
    If ae reports that it delivered the question but could not record it, do not ask again.
    The recipient can use `send` to give the answer directly to the sender.
    Owner chat writers (`ae chat`, `ae app` and `ae web`) are the one exception: their process keeps each human line until its seat takes it, then carries it through this same path ([waiting lines](../chat.md#waiting-lines)). `ae chat` and `ae app` save each line in a record of its own; a line waiting in `ae web` has no draft file: its listener holds it in memory and the page keeps the text. At a line's first carry `ae web` writes a durable claim without the text, which a retry reuses; as in any send, a delivery stores the framed message under `messages/` before input, unless it refuses earlier ([web sending](../web.md#sending)).
 
-A held paste exits with a nonzero status and prints its recovery path on stderr. When `send` exits 0 it prints one line to stdout:
+Except for [withdrawal notices](#withdrawal-notices), a held paste exits with a nonzero status and prints its recovery path on stderr. When `send` exits 0 it prints one line to stdout:
 
 - `send to <agent> (pane %N): outcome: sent`: ae proved the submit.
 - `send to <agent> (pane %N): outcome: uncertain`: ae pasted the text and either withheld Enter or could not verify submission. Check the pane and follow the advice on stderr.
@@ -290,7 +311,12 @@ A held paste exits with a nonzero status and prints its recovery path on stderr.
 
 A refusal prints no receipt: it exits non-zero and says why on stderr.
 
-Other tools (gemini, muse, opencode, plain shells) receive without the modelled busy / human-input protection — only claude and codex expose a reliable input-state read.
+Gemini, OpenCode and plain shells lack the input box checks that Claude, Codex and Muse support.
+
+A withdrawal notice requires live proof of the recorded tool at both ends.
+Claude, Codex and Muse require a readable, empty target box. A draft gives `composer occupied`. A failed read gives `composer unreadable`.
+A Codex service wait (`codex service wait`) can block the notice. Only a draft or busy agent can prompt `; use interrupt if needed`.
+Other known agents can receive the notice without a box check. Their submission stays unconfirmed. ae refuses an unknown tool or a plain shell.
 
 ### Slot identity
 
@@ -600,6 +626,11 @@ session the recipient is in. `ae @mine send --cross-session @other:lead "hi"` is
 because the short form grants no authority of its own.
 
 ## Reply contract
+
+If a valid request id is missing here, `reply` exits 1 and sends nothing. Use `send` to give the text to the sender.
+Only a verified local seat can see `Open here for you:` with open asks and reviews that belong to this pane and launch. Each id needs one valid opening.
+Hints cover only pane-bound requests. Spawn briefs have no target pane. `accept` gives no hints.
+For a withdrawn id, stderr says `Note: '<id>' was withdrawn; delivering this reply`. The usual delivery checks still apply.
 
 Answer an `ask` or `review` with the exact command at the end of the message. For example, `@mine:lead` asks `@other:lead` through the helper in `mine`. The answer shows `@other:lead`.
 
