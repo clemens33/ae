@@ -1759,6 +1759,10 @@ mod appread_link_spec;
 mod oldprompt_spec;
 
 #[cfg(test)]
+#[path = "console/input/pastehold_spec.rs"]
+mod pastehold_spec;
+
+#[cfg(test)]
 #[path = "../../tests/it/longpaste_console_spec.rs"]
 mod longpaste_spec;
 
