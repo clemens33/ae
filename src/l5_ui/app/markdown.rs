@@ -5,6 +5,9 @@ use std::ops::Range;
 use crate::console::wrap::split_row;
 use crate::event_text::cell;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use ratatui_core::buffer::CellWidth;
+use ratatui_core::style::Style;
+use ratatui_core::text::Span;
 
 use super::highlight::{self, Scanner, Token};
 use super::reader;
@@ -395,10 +398,55 @@ pub fn render_with(source: &str, width: usize, budget: &Budget, opts: Opts) -> R
 }
 
 fn clean(text: &str) -> String {
-    terminal_text(text).replace('\t', "    ")
+    terminal_text(text).replace('\t', "    ").replace('\n', " ")
 }
 fn cells(text: &str) -> usize {
     text.chars().map(cell).sum()
+}
+
+/// Cells the screen buffer spends on a line of clean text. The budget
+/// still charges the conservative upper bound in `cells`.
+#[must_use]
+pub fn drawn_width(text: &str) -> usize {
+    grid_piece(text, usize::MAX).2
+}
+
+/// The first part of a table cell, the rest and the drawn width of the part.
+/// Like `split_row`, prefer a break at a run of spaces. Keep whole graphemes
+/// even when a word itself has to wrap.
+fn grid_piece(text: &str, room: usize) -> (&str, &str, usize) {
+    let (mut at, mut used) = (0, 0);
+    let mut gap = None;
+    for sign in Span::raw(text).styled_graphemes(Style::default()) {
+        let width = usize::from(sign.symbol.cell_width());
+        if sign.symbol == " " {
+            // Remember both ends of the run so the tail starts at a grapheme.
+            let (start, _, before) = gap
+                .filter(|&(_, end, _)| end == at)
+                .unwrap_or((at, at, used));
+            gap = Some((start, at + 1, before));
+        } else if used + width > room {
+            if at == 0 {
+                // A single cluster can exceed even the six-cell minimum.
+                // Split only that cluster, at a character boundary.
+                let (part, _) = split_row(sign.symbol, room);
+                // Only a leading ASCII space can yield an empty part.
+                let (head, tail) = text.split_at(part.len().max(1));
+                return (head, tail, drawn_width(head));
+            }
+            let (end, next, spent) = gap.unwrap_or((at, at, used));
+            return (&text[..end], &text[next..], spent);
+        }
+        at += sign.symbol.len();
+        used += width;
+    }
+    // Inline code may end in spaces that reach past the column.
+    if used > room
+        && let Some((end, next, spent)) = gap
+    {
+        return (&text[..end], &text[next..], spent);
+    }
+    (text, "", used)
 }
 
 impl Row {
@@ -637,7 +685,7 @@ impl Table {
                 self.rows
                     .iter()
                     .filter_map(|r| r.get(col))
-                    .map(|r| cells(&r.text))
+                    .map(|r| drawn_width(&r.text))
                     .max()
                     .unwrap_or(0)
             })
@@ -692,8 +740,8 @@ impl Table {
             row.add(&format!("{}|", " ".repeat(self.hang)), Marks::default());
             for (col, (cell, rest)) in record.iter().zip(&mut tails).enumerate() {
                 let width = widths[col];
-                let (piece, tail) = split_row(rest, width);
-                let pad = width.saturating_sub(cells(piece));
+                let (piece, tail, spent) = grid_piece(rest, width);
+                let pad = width.saturating_sub(spent);
                 let left = match self.align[col] {
                     Alignment::Right => pad,
                     Alignment::Center => pad / 2,
