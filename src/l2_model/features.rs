@@ -17,7 +17,7 @@ pub enum Feature {
     Lean,
     /// Create a branch and linked worktree at spawn.
     Worktree,
-    /// Queue agent messages in the proven Codex conversation.
+    /// Deliver agent messages directly to Codex or Claude Code.
     Direct,
     /// Compare transcript and pane verdicts for diagnostics.
     Filestate,
@@ -63,7 +63,7 @@ impl Feature {
             Self::Worktree => "2026.12.131",
             Self::Slim => "2026.12.137",
             Self::Direct => "2026.12.150",
-            Self::Filestate => "2027.1.1",
+            Self::Filestate => "2026.12.151",
         }
     }
 
