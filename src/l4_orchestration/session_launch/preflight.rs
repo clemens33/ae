@@ -326,6 +326,20 @@ pub(super) fn check_stopped_near_miss(
     Ok(ControlFlow::Continue(()))
 }
 
+/// Only a rebuild carries the id forward. Check it before reading the
+/// recorded config (a CRLF file damages its path too), then again under
+/// the lifecycle lock against the authoritative record.
+fn resume_id_is_sound(bytes: &[u8], session: &str, err: &mut impl Write) -> io::Result<bool> {
+    if let Some(reason) = meta::session_id_damage(bytes) {
+        writeln!(
+            err,
+            "Error: session '{session}' has doubtful roster metadata ({reason}); run 'ae doctor' before resuming."
+        )?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
 /// The server a launch's tmux floor is asked of: the proposed one when no
 /// record was there at preflight. A resume's is decided from a read-only look
 /// at the record before any lock: the recorded one when it runs there or stays
@@ -353,7 +367,11 @@ pub(super) fn preflight_server(
         }
     };
     let (probe, why) = resume_absence(&recorded.server, session, dir);
-    Ok(match placement(&probe, placing.in_place, recorded.legacy) {
+    let placed = placement(&probe, placing.in_place, recorded.legacy);
+    if matches!(placed, Placement::Stopped(_)) && !resume_id_is_sound(&bytes, session, err)? {
+        return Ok(ControlFlow::Break(EXIT_FAILED));
+    }
+    Ok(match placed {
         Placement::Running | Placement::Stopped(Destination::Recorded) => {
             ControlFlow::Continue(recorded.server)
         }
@@ -686,13 +704,7 @@ pub(super) fn resolve_server(
             Ok(ControlFlow::Continue(Some(recorded.server)))
         }
         Placement::Stopped(destination) => {
-            // Only a rebuild carries the id forward. A live attach needs
-            // no new record. As in doctor, an empty or absent id is legacy.
-            if let Some(reason) = meta::session_id_damage(&bytes) {
-                writeln!(
-                    err,
-                    "Error: session '{session}' has doubtful roster metadata ({reason}); run 'ae doctor' before resuming."
-                )?;
+            if !resume_id_is_sound(&bytes, session, err)? {
                 return Ok(ControlFlow::Break(EXIT_FAILED));
             }
             let target = match destination {
