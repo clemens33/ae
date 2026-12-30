@@ -423,9 +423,11 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   Before the paste, ae sets `@ae_refused_chip` on the pane under the send lock. A failed write stops the paste.
   Until a verified submit, an empty box, a different chip count or a proven new tool start clears the mark,
   later deliveries leave the chip alone. Interrupts still send Escape. Equal counts look identical.
-  Blanks at a soft wrap and at a row's end are not drawn, so they are not proved. A newline exactly where
-  the harness would wrap draws the same cells as that wrap; the
-  read and the key are two tmux commands. A composer the capability row above calls unmodelled (Gemini, agy, Grok,
+  ae compares the whole box with the rows the client would draw at this pane width.
+  Claude counts the hidden space after a full row. Codex adds an empty row below each line whose last row is full.
+  If ae cannot predict where Codex wraps a symbol on a long line, it withholds Enter.
+  ae cannot detect a hidden space or a line break that leaves every row identical.
+  The read and the key are two tmux commands. A composer the capability row above calls unmodelled (Gemini, agy, Grok,
   OpenCode) has no grammar to prove the draft. The human question check still applies.
 - **OpenCode 2.6.7 and Grok Build 1.0.122 ask for permission or an answer during a turn.**
   In OpenCode, ae reads the lowest heading below any input box. In Grok, ae reads the first
