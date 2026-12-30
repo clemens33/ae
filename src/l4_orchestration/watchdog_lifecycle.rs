@@ -1046,13 +1046,10 @@ fn same_process(server: &ServerId, session: &str, pane: &str, seen: Presence) ->
     if root == pid {
         return true;
     }
-    let tty = |id| transport::run_ps(&crate::procs::PsArgv::tty_of(id));
-    let (ok, terminal) = tty(root);
-    let (live, child) = tty(pid);
-    ok && live
-        && !matches!(terminal.trim(), "" | "?" | "??" | "-")
-        && terminal.split_whitespace().count() == 1
-        && terminal.trim() == child.trim()
+    let terminal = crate::procs::pid_tty(root);
+    let child = crate::procs::pid_tty(pid);
+    terminal.is_some()
+        && terminal == child
         && crate::procs::starts().is_some_and(|table| {
             use crate::procs::Place::Inside;
             matches!(table.of(Some(root), root), Inside(_))

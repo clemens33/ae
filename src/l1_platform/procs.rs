@@ -922,6 +922,14 @@ fn is_shell_name(command: &str) -> bool {
     command_is_shell(base.trim_start_matches('-'))
 }
 
+/// A process's controlling tty only when ps reports one unambiguous name.
+pub(crate) fn pid_tty(pid: u32) -> Option<String> {
+    let (ok, stdout) = crate::transport::run_ps(&PsArgv::tty_of(pid));
+    let mut fields = stdout.split_whitespace();
+    let tty = fields.next()?;
+    (ok && fields.next().is_none() && !matches!(tty, "?" | "??" | "-")).then(|| tty.to_owned())
+}
+
 /// This process's controlling tty, or `None` when it has none.
 #[must_use]
 pub fn own_tty() -> Option<String> {
