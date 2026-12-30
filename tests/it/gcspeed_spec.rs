@@ -541,6 +541,9 @@ keep: recent                yes     0d    clean?                young     -     
 const MISSING: &str =
     "A missing worktree stays registered until 'git worktree prune'; ae never runs it.\n";
 
+/// The line below it when a row says `clean?`.
+const QUICK: &str = "clean?: only the quick checks ran, because another reason keeps the tree.\n";
+
 /// A repository with one tree for every verdict that real git can put into one run. The rest are
 /// vetoes on the whole repository, see [`a_veto_on_the_whole_repository_keeps_every_tree`].
 fn every_tree() -> World {
@@ -647,7 +650,7 @@ fn every_verdict_of_one_run_is_printed_and_confirmed_as_the_rules_say() {
     let can_go = format!(
         "4 of 22 can go. To remove exactly these: ae worktree gc --idle 2 --remove {token}\n"
     );
-    let whole = format!("{head}{ROWS}{MISSING}{can_go}");
+    let whole = format!("{head}{ROWS}{MISSING}{QUICK}{can_go}");
     for _ in 0..2 {
         let listing = world.gc(&caller, &[]);
         assert_eq!(listing.1, whole);
@@ -677,7 +680,10 @@ removed @/rebased (branch rebased kept)
         .collect();
     let stale = world.gc(&caller, &["--remove", &token]);
     let refusal = "Error: the removable set changed since that listing; nothing was removed.\n";
-    assert_eq!(stale.1, format!("{head}{kept}{MISSING}0 of 17 can go.\n"));
+    assert_eq!(
+        stale.1,
+        format!("{head}{kept}{MISSING}{QUICK}0 of 17 can go.\n")
+    );
     assert_eq!((stale.0, stale.2.as_str()), (Some(1), refusal));
 }
 
@@ -705,7 +711,7 @@ Owners unknown: session 'damaged': its meta is missing; every worktree is kept u
 ";
     assert_eq!(
         world.list(),
-        format!("{head}{rows}{MISSING}0 of 3 can go.\n")
+        format!("{head}{rows}{MISSING}{QUICK}0 of 3 can go.\n")
     );
 
     fs::remove_dir(&damaged).unwrap_or_else(|error| panic!("damaged: {error}"));
@@ -717,7 +723,10 @@ keep: no target  -       3d    clean?  bytes   -      @/bytes
 keep: missing    -       -     -       gone    -      @/gone
 keep: no target  -       3d    clean?  old     -      @/old
 ";
-    assert_eq!(world.list(), format!("{rows}{MISSING}0 of 3 can go.\n"));
+    assert_eq!(
+        world.list(),
+        format!("{rows}{MISSING}{QUICK}0 of 3 can go.\n")
+    );
 }
 
 // ---- b: odd names ------------------------------------------------------------

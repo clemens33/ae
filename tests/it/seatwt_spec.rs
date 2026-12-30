@@ -24,6 +24,9 @@ use super::{OwnedChild, Rig, Runner, ae, git_in, helper, skip};
 use crate::cli::{bounded, shadowed_path};
 use crate::support::{PANE_WAIT, edit_once, pane_command};
 
+#[path = "wtwords_spec.rs"]
+mod wtwords_spec;
+
 /// Every rig has its own server and state root, so one session name serves all.
 const SESSION: &str = "treework";
 const WORKER: &str = "worker";
