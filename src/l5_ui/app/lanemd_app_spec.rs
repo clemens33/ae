@@ -67,7 +67,7 @@ fn position(b: &Buffer, needle: &str) -> Position {
     }
     panic!("missing {needle:?}:\n{}", text(b));
 }
-fn click(a: &mut App, p: Position) {
+pub(super) fn click(a: &mut App, p: Position) {
     for kind in [MouseKind::Click, MouseKind::Release] {
         a.mouse(Mouse {
             kind,

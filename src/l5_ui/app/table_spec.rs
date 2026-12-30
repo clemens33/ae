@@ -3,9 +3,9 @@
 //! nothing is lost; links and styles stay), the pair's contract and lead's
 //! ruling that 240 cells bound the drawn row. Never the code.
 use ratatui_core::buffer::{Buffer, Cell};
-use ratatui_core::layout::Rect;
+use ratatui_core::layout::{Position, Rect};
 
-use super::lanemd_app_spec::{app, frame, paths, said};
+use super::lanemd_app_spec::{app, click, frame, paths, said};
 use super::markdown::{self, Budget, Marks, Opts, Rendered};
 use super::{Mouse, MouseKind};
 use crate::event_text::cell;
@@ -270,7 +270,7 @@ fn readable(table: &[&[&str]], width: usize) {
             let got: Vec<&str> = padded(text).iter().map(|c| c.trim()).collect();
             assert_eq!(got, *row, "at {width}");
         }
-    } else if grid_width(&least) <= width {
+    } else if grid_width(&least) <= width.min(markdown::MAX_TABLE_WIDTH) {
         shrunk(&r, table, width.min(markdown::MAX_TABLE_WIDTH));
     } else {
         listed(&r, table, width);
@@ -283,6 +283,45 @@ fn the_words_of_each_cell_are_complete_and_in_order_at_the_named_widths() {
         readable(&STEPS, width);
         readable(&RISKS, width);
     }
+}
+
+#[test]
+fn a_row_takes_the_words_that_fit_and_only_a_long_word_is_cut() {
+    let table: [&[&str]; 2] = [
+        &["Alpha1", "Remark", "Third1"],
+        &["one", "aa bbb cccc abcdefghijklmnopqrstuvwx dd", "two"],
+    ];
+    let source = source_of(&table, ":---");
+    // Columns of 6, 10 and 6 cells: `cccc` does not fit beside `aa bbb`.
+    let grid = render(&source, 32);
+    let rows: Vec<&str> = texts(&grid).into_iter().filter(|t| !is_line(t)).collect();
+    assert_eq!(
+        rows,
+        [
+            "| Alpha1 | Remark     | Third1 |",
+            "| one    | aa bbb     | two    |",
+            "|        | cccc       |        |",
+            "|        | abcdefghij |        |",
+            "|        | klmnopqrst |        |",
+            "|        | uvwx dd    |        |",
+        ]
+    );
+    // One cell less than the least grid of 28: the long word fits a line here.
+    assert_eq!(
+        texts(&render(&source, 27)),
+        [
+            "Alpha1: one",
+            "Remark: aa bbb cccc",
+            "  abcdefghijklmnopqrstuvwx",
+            "  dd",
+            "Third1: two",
+        ]
+    );
+    let long: [&[&str]; 2] = [&["Remark", "Third1"], &["aa abcdefghijklmnop dd", "two"]];
+    assert_eq!(
+        texts(&render(&source_of(&long, ":---"), 12)),
+        ["Remark: aa", "  abcdefghij", "  klmnop dd", "Third1: two",]
+    );
 }
 
 #[test]
@@ -492,21 +531,41 @@ fn an_empty_cell_stays_empty_in_a_shrunk_grid() {
 fn each_drawn_row_keeps_the_source_line_of_its_table_row() {
     let source = format!("intro\n\n{}\nafter\n", source_of(&STEPS, ":---"));
     // `intro` is line 0, the heading row 2, its rule 3, the rows 4, 5 and 6.
+    // The last three words of each case stand on a wrapped row.
     for (width, marks) in [
-        (60, ["Slice", "apptext", "appneeds", "apptable"]),
-        (30, ["Slice: apptext", "2", "Slice: appneeds", "nobody"]),
+        (
+            60,
+            [
+                ("Slice", 2),
+                ("apptext", 4),
+                ("appneeds", 5),
+                ("apptable", 6),
+                ("refused send", 4),
+                ("answered", 5),
+                ("own column", 6),
+            ],
+        ),
+        (
+            30,
+            [
+                ("#: 1", 4),
+                ("Slice: apptext", 4),
+                ("#: 2", 5),
+                ("#: 3", 6),
+                ("  session change", 4),
+                ("  until it is", 5),
+                ("  Words wrap", 6),
+            ],
+        ),
     ] {
         let r = render(&source, width);
         let line = |needle: &str| {
             let row = texts(&r).iter().position(|t| t.contains(needle));
             r.line_of(row.unwrap_or_else(|| panic!("no {needle:?}\n{}", dump(&r))))
         };
-        let want = if width == 60 {
-            [2, 4, 5, 6]
-        } else {
-            [4, 5, 5, 6]
-        };
-        assert_eq!(marks.map(line), want, "at {width}\n{}", dump(&r));
+        for (needle, want) in marks {
+            assert_eq!(line(needle), want, "{needle:?} at {width}\n{}", dump(&r));
+        }
         assert_eq!(line("after"), 8);
         let rows = texts(&r);
         for row in (1..rows.len()).filter(|row| is_line(rows[*row])) {
@@ -581,6 +640,11 @@ fn thirty_two_columns_are_a_list_and_one_more_is_still_raw_after_its_note() {
     let r = render(&table(32), 80);
     let want: Vec<String> = (0..32).map(|n| format!("h{n}: v{n}")).collect();
     assert_eq!(texts(&r), want);
+    // 32 columns of six cells need 289: more than a drawn row may have, so the
+    // widest window lists them too.
+    let wide = table(32).replace('h', "name").replace('v', "value");
+    let want: Vec<String> = (0..32).map(|n| format!("name{n}: value{n}")).collect();
+    assert_eq!(texts(&render(&wide, 4096)), want);
     let over = render(&table(33), 80);
     assert_eq!(over.notes(), 1);
     assert_eq!(texts(&over)[0], "raw: table has 33 columns (limit 32)");
@@ -658,7 +722,7 @@ fn drawn_file(a: &super::App, b: &Buffer, index: usize) -> (String, usize) {
 }
 
 #[test]
-fn a_path_cut_by_a_wrap_is_one_link_in_the_lane_and_every_piece_opens_it() {
+fn a_path_cut_by_a_wrap_is_one_link_in_the_lane_and_every_piece_hits_it() {
     let mut cut = 0;
     for width in [160, 100, 80, 60, 40] {
         let mut a = app(vec![said(&body_with_files())]);
@@ -678,6 +742,39 @@ fn a_path_cut_by_a_wrap_is_one_link_in_the_lane_and_every_piece_opens_it() {
         assert_eq!(paths(&mut a), want, "the reader list at {width}");
     }
     assert!(cut > 0, "at least one path is really cut");
+}
+
+#[test]
+fn a_click_on_each_piece_of_a_cut_path_opens_that_file() {
+    let drawn = || {
+        let mut a = app(vec![said(&body_with_files())]);
+        let b = frame(&mut a, 60, 90);
+        (a, b)
+    };
+    let (a, b) = drawn();
+    let mut pieces = Vec::new();
+    for y in 0..b.area.height {
+        let mut last = None;
+        for x in 0..b.area.width {
+            let press = Mouse {
+                kind: MouseKind::Click,
+                column: x,
+                row: y,
+            };
+            let index = a.layout.file(press).map(|hit| hit.link.index);
+            if index.is_some() && index != last {
+                pieces.extend(index.map(|index| (index, Position::new(x, y))));
+            }
+            last = index;
+        }
+    }
+    assert!(pieces.len() > FILES.len(), "a path is cut: {pieces:?}");
+    for (index, at) in pieces {
+        let (mut a, _) = drawn();
+        click(&mut a, at);
+        assert_eq!(a.reader.index, index, "a press at {at:?}");
+        assert_eq!(a.reader.path, format!("/w/{}", FILES[index]));
+    }
 }
 
 #[test]
