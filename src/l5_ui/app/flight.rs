@@ -81,6 +81,38 @@ pub(super) struct Settling {
 }
 
 impl App {
+    /// A landed ask has lost its seat until the lane catches up. For lines
+    /// still waiting, prefer the newest destination, including redirects.
+    pub(super) fn pending_allows(&self, session: &str, items: &[Item], seat: &str) -> bool {
+        if let Some(done) = self.settling.as_ref().filter(|done| done.about == session)
+            && !items.iter().any(|item| {
+                matches!(&item.kind, Kind::Asked { id, .. } | Kind::NotDelivered { id, .. }
+                    if id == &done.id)
+            })
+        {
+            return false;
+        }
+        let staged = self.queued.iter().rev().find(|q| {
+            let (name, id) = q
+                .redirect
+                .as_ref()
+                .map_or((&q.about, &q.key.1), |route| (&route.name, &route.uuid));
+            name == session && self.ids.get(session) == Some(id)
+        });
+        if let Some(line) = staged {
+            return line.seat == seat;
+        }
+        self.sends
+            .values()
+            .rev()
+            // A redirected hand retains only the writer's UUID.
+            .find(|flight| {
+                flight.about == session
+                    && (flight.redirected || self.ids.get(session) == Some(&flight.key.1))
+            })
+            .is_none_or(|flight| flight.seat == seat)
+    }
+
     /// Where this app's pane sits, as a writer lease's holder record;
     /// outside tmux, or when tmux or the grammar refuses, the record is empty.
     fn holder_record(&self) -> Vec<u8> {

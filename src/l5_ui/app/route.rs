@@ -1,10 +1,7 @@
 //! Who gets a plain line without `@seat`. PURE.
-//! The app and phone use `decide`. The seat holding the newest open ask
-//! gets the line if it can take it, even while busy. Otherwise `decide`
-//! chooses between lead and colead by availability and quota. Before that
-//! fallback, the app's `addressed` gives the line to the sole seat of the pair
-//! with a waiting card if it can take it, even while busy. Both paths use the
-//! `ae list` verdict (`alive`, `reason` and observed frame) directly.
+//! The app tries the sole waiting card, then the newest open ask, then a
+//! recent direct answer. Each can keep a busy seat. The phone follows only
+//! the open ask. Both use `decide` for availability and quota.
 
 use crate::attention::Reason;
 use crate::console::lane::{Item, Kind};
@@ -52,14 +49,74 @@ pub(crate) fn thread_seat(items: &[Item]) -> Option<&str> {
     open.last().map(|(to, _)| *to)
 }
 
-/// Only the app has the current column's standing cards. Keep an open ask
-/// first, then the one waiting seat of the pair, even during a busy scan.
-pub(super) fn addressed(pair: &[(&str, Take)], quota: &[Option<f64>], items: &[Item]) -> Route {
-    let thread = thread_seat(items);
-    let open = pair.iter().find(|(name, _)| Some(*name) == thread);
-    if matches!(open, Some((_, Take::Yes | Take::Busy))) {
-        return decide(pair, quota, thread);
+/// The console thread retains journal order even when its clock goes backwards.
+/// Other rows have only their time, so an equal stamp cannot prove they came first.
+fn last_answer(items: &[Item], now: i64) -> Option<&str> {
+    let mut records = items.iter().rev().filter(|item| item.record.is_some());
+    let answer = records.next()?;
+    let Kind::Answer {
+        seat,
+        id,
+        late: false,
+        speaker: None,
+        ..
+    } = &answer.kind
+    else {
+        return None;
+    };
+    let ask = records.find(|item| matches!(item.kind, Kind::Asked { .. }))?;
+    let Kind::Asked {
+        to,
+        id: asked,
+        via: None,
+        ..
+    } = &ask.kind
+    else {
+        return None;
+    };
+    let age = now.saturating_sub(answer.micros.div_euclid(1_000_000));
+    if to != seat || asked != id || !(0..=600).contains(&age) {
+        return None;
     }
+    let interrupts = |item: &Item| {
+        item.record.is_none()
+            && item.micros >= answer.micros
+            && !matches!(item.kind, Kind::Fleet { .. })
+    };
+    (!items.iter().any(interrupts)).then_some(seat)
+}
+
+/// Give the answerer first refusal as a free seat. If quota would move
+/// the line, let the ordinary order supply both the route and its reason.
+fn follow_up(pair: &[(&str, Take)], quota: &[Option<f64>], seat: &str) -> Option<Route> {
+    let at = pair.iter().position(|(name, _)| *name == seat)?;
+    if matches!(pair[at].1, Take::No(_)) {
+        return None;
+    }
+    let other = usize::from(at == 0);
+    if let Some(&peer) = pair.get(other) {
+        let used = |index: usize| quota.get(index).copied().flatten();
+        let first = [(seat, Take::Yes), peer];
+        if decide(&first, &[used(at), used(other)], None).seat != seat {
+            return None;
+        }
+    }
+    Some(Route {
+        seat: seat.to_owned(),
+        note: (at != 0).then(|| format!("sent to {seat} ({seat} answered you last)")),
+        prefix: None,
+    })
+}
+
+/// Count cards before checking availability. Two waiting seats leave the
+/// open ask in charge and prevent a past answer from breaking the tie.
+pub(super) fn addressed(
+    pair: &[(&str, Take)],
+    quota: &[Option<f64>],
+    items: &[Item],
+    now: i64,
+    current: impl FnOnce(&str) -> bool,
+) -> Route {
     let mut waiting = pair.iter().filter(|(name, _)| {
         items
             .iter()
@@ -71,6 +128,20 @@ pub(super) fn addressed(pair: &[(&str, Take)], quota: &[Option<f64>], items: &[I
             note: None,
             prefix: None,
         };
+    }
+    let thread = thread_seat(items);
+    let open = pair.iter().find(|(name, _)| Some(*name) == thread);
+    if matches!(open, Some((_, Take::Yes | Take::Busy))) {
+        return decide(pair, quota, thread);
+    }
+    if !items
+        .iter()
+        .any(|item| matches!(item.kind, Kind::Card { .. }))
+        && let Some(seat) = last_answer(items, now)
+        && current(seat)
+        && let Some(route) = follow_up(pair, quota, seat)
+    {
+        return route;
     }
     decide(pair, quota, None)
 }

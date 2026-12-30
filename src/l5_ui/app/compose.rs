@@ -171,7 +171,8 @@ impl App {
     /// router names no seat. The one reading both the send and the composer's
     /// address ask, so the address cannot say a seat the line will not reach.
     fn route_of(&self, session: &str) -> Option<route::Route> {
-        let agents = self.entry(session).map(|entry| entry.agents.as_slice());
+        let entry = self.entry(session);
+        let agents = entry.map(|entry| entry.agents.as_slice());
         let takes: Vec<_> = (self.pair.iter())
             .map(|name| {
                 let agent = agents.and_then(|agents| agents.iter().find(|a| a.name == *name));
@@ -191,10 +192,29 @@ impl App {
                     .and_then(|(_, used)| *used)
             })
             .collect();
-        let items = (self.shown.get(session))
-            .filter(|shown| self.ids.get(session) == Some(&shown.id))
-            .map_or(&[][..], |shown| shown.lane.items.as_slice());
-        let route = route::addressed(&takes, &quota, items);
+        // Use the reader's lane. Our own delivery notes in the painted lane
+        // would look like new messages after an answer.
+        let shown = self
+            .shown
+            .get(session)
+            .filter(|view| self.ids.get(session) == Some(&view.id));
+        let items = shown.map_or(&[][..], |view| view.lane.items.as_slice());
+        let current = |seat: &str| {
+            let (Some(view), Some(entry)) = (shown, entry) else {
+                return false;
+            };
+            if view.id.is_empty() || entry.session_uuid.as_ref().is_some_and(|id| id != &view.id) {
+                return false;
+            }
+            let agent = entry.agents.iter().find(|agent| agent.name == seat);
+            let slot = agent.and_then(|agent| agent.slot.as_deref());
+            let roster = view.roster.as_deref().unwrap_or_default();
+            roster
+                .iter()
+                .any(|s| s.name == seat && Some(s.slot.as_str()) == slot)
+                && self.pending_allows(session, items, seat)
+        };
+        let route = route::addressed(&takes, &quota, items, self.world.now.epoch(), current);
         (!route.seat.is_empty()).then_some(route)
     }
 
