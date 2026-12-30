@@ -3431,8 +3431,9 @@ pub(crate) fn direct_console_ask(event: &Event) -> bool {
 ///   move of the seat's conversation id, not work, a message or the human;
 /// - the seat's own newer declaration always does;
 /// - a human through a chat bridge always does;
-/// - a direct console ask, even unconfirmed, ends every wait. Relays
-///   count like peer asks. Abandoned deliveries and withdrawals reach nobody;
+/// - a direct console ask, even unconfirmed, ends every wait. A relay, even
+///   unconfirmed, ends `waiting-agent` (the ruling it waits for) and otherwise
+///   counts like a peer ask. Abandoned deliveries and withdrawals reach nobody;
 /// - `waiting-user` and `blocked` hold through everything else — the seat's
 ///   own chasing, a peer's message, pane churn;
 /// - `waiting-agent` also ends on a reply to one of the seat's OWN asks or
@@ -3472,11 +3473,12 @@ pub fn ends_quiet(state: &str, event: &Event, is_own: bool, own_requests: &[&str
         "waiting-user" | "blocked" => false,
         "waiting-agent" => {
             !is_own
-                && event.action == crate::reply::ACTION
-                && event
-                    .reference
-                    .as_deref()
-                    .is_some_and(|id| own_requests.contains(&id))
+                && (event.actor == crate::tracked::CONSOLE_SINK
+                    || event.action == crate::reply::ACTION
+                        && event
+                            .reference
+                            .as_deref()
+                            .is_some_and(|id| own_requests.contains(&id)))
         }
         // #225 / F576: a `done` seat stays done through traffic that asks it
         // for nothing.
