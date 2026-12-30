@@ -1404,3 +1404,6 @@ fn the_shipped_mod_is_small_and_only_a_carrier() {
         assert!(compared, "compared just before the submit: {word}: {check}");
     }
 }
+
+#[path = "claude_direct_end_spec.rs"]
+mod claude_direct_end_spec;
