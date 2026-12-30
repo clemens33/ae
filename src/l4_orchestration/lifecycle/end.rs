@@ -2025,18 +2025,33 @@ fn confirm_body(
     } else {
         writeln!(err, "This will END the session:")?;
     }
+    let mut branches = Vec::new();
     for target in frozen {
         writeln!(err, "{}", target.plan.line(&target.name))?;
+        if target.plan.action != Action::Unavailable
+            && let Ok(bytes) = meta::read_bytes(&sessions_dir(root).join(&target.name))
+            && pushes_of(&meta_value(&bytes, "mode")) != Some(false)
+        {
+            branches.push(sanitize_branch_name(&target.name));
+        }
     }
     if frozen.is_empty() {
         writeln!(err, "  (none)")?;
     }
+    if branches.is_empty() {
+        write!(err, "Your project files stay as they are")?;
+    } else {
+        write!(
+            err,
+            "New work in a managed workspace is committed and, if there is an origin remote, pushed to {} first",
+            branches.join(", ")
+        )?;
+    }
     writeln!(
         err,
-        "Work in a managed workspace is committed and pushed to ae/<session> first; the session is then removed from {}.",
+        "; an ended session is removed from {}.",
         sessions_dir(root).display()
-    )?;
-    Ok(())
+    )
 }
 
 /// What `ae end` will do with this session's memory, resolved BEFORE the prompt

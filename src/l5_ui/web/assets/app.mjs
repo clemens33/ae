@@ -483,7 +483,7 @@ function topicChat(rows, tag, turns) {
 // them as one `↓ N new` button (see Composer). Pressing it goes to the newest
 // turn, and a scroll to the bottom ends the count as well. Only a turn of the
 // state can be new: a topic's card brings older ones.
-function Stream({ chat, tag, turns, report }) {
+function Stream({ chat, tag, turns, report, absent }) {
   const box = useRef(null);
   const end = useRef(null);
   const pinned = useRef(true);
@@ -563,6 +563,8 @@ function Stream({ chat, tag, turns, report }) {
   let empty = "No messages yet.";
   if (tag) {
     empty = turns ? "No messages with #" + tag + "." : "Reading #" + tag + ".";
+  } else if (absent) {
+    empty = "There is no orchestrator. To choose one, add orchestrator = <profile> under [roster] in ~/.ae/config, with a profile from [profiles]. Then run in a terminal: ae orchestrator";
   }
   return html`<div class="stream" ref=${box} onScroll=${onScroll}>
     <div class="inner">
@@ -3889,6 +3891,7 @@ function App() {
           ? html`<${Stream}
               key=${"s" + active}
               chat=${state.chat}
+              absent=${state.orchestrator?.state === "absent"}
               tag=${active}
               turns=${(shown && shown.turns) || null}
               report=${setNews}

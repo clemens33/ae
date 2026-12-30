@@ -3806,6 +3806,17 @@ fn run_launch_as(
         err.flush()?;
         return Ok(entry::EXIT_USAGE);
     };
+    // A lone helper word must not start agents, including the orchestrator.
+    // A rename leaves a helper link, not a session record under the old name.
+    if user.len() == 1
+        && landing_name(hint)
+        && entry::near_miss_refusal(hint).is_none()
+        && let Some(message) = plan.helper_refusal(&preamble.sessions())
+    {
+        writeln!(err, "{message}")?;
+        err.flush()?;
+        return Ok(entry::EXIT_USAGE);
+    }
     let deps = doctor::check_deps(&[], err)?;
     if deps != 0 {
         err.flush()?;
@@ -3843,14 +3854,17 @@ fn run_launch_as(
         );
         kick_orchestrator(preamble, human, err);
     }
+    // A tmux client can switch sessions even with redirected input. Outside
+    // tmux, a script needs the attach command instead of an interactive client.
+    let mut launch = preamble.clone();
+    if !launch.inside_tmux && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        launch.attach = false;
+    }
+    let argv = launch.launch_argv(user);
     match gate {
-        Gate::Caller(who, route) => {
-            run_caller_dispatch(&preamble.launch_argv(user), (who, route), out, err)
-        }
-        Gate::Bound(who) => run_bound_dispatch(&preamble.launch_argv(user), who, out, err),
-        Gate::Executor(audit, who) => {
-            run_executor_dispatch(&preamble.launch_argv(user), audit, who, out, err)
-        }
+        Gate::Caller(who, route) => run_caller_dispatch(&argv, (who, route), out, err),
+        Gate::Bound(who) => run_bound_dispatch(&argv, who, out, err),
+        Gate::Executor(audit, who) => run_executor_dispatch(&argv, audit, who, out, err),
     }
 }
 

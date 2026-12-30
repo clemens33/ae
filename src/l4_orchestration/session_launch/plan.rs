@@ -91,6 +91,25 @@ pub struct Plan {
 const BOUND_RESUME_GRAMMAR: &str = "Error: --expect-uuid binds one detached resume: ae <name> --resume --no-attach --expect-uuid <uuid>, with no other flag.";
 
 impl Plan {
+    /// A one-word public launch can be a misplaced helper. An existing
+    /// session keeps its short name even when it is stopped.
+    pub(crate) fn helper_refusal(&self, sessions: &Path) -> Option<String> {
+        let name = self.name.as_deref()?;
+        if !is_helper(name) {
+            return None;
+        }
+        let dir = sessions.join(name);
+        if crate::lifecycle::aliases::target(&dir).is_none()
+            && super::node_exists(&dir.join(crate::store::META))
+        {
+            return None;
+        }
+        Some(format!(
+            "Error: '{name}' is a session helper, not a new session name. Run it as: ae @<session> {name}. \
+             No session was created; to create one with this name: ae {name} --local"
+        ))
+    }
+
     /// Whether this plan is exactly the bound resume: a name, `--resume`,
     /// `--no-attach` and `--expect-uuid`, and no other choice.
     fn is_bound_shape(&self) -> bool {
@@ -392,14 +411,16 @@ impl PlanParser<'_> {
     }
 }
 
+fn is_helper(word: &str) -> bool {
+    crate::shim::lookup(word).is_some()
+}
+
 /// The refusal for a launch argv naming two sessions: it names both words,
 /// and when one of them is a session helper it says how a helper is called —
 /// a mistyped helper call must fail closed, not open a session named after
 /// the last word.
 fn second_positional_refusal(first: &str, second: &str) -> String {
-    let helper = [first, second]
-        .into_iter()
-        .find(|word| crate::shim::lookup(word).is_some());
+    let helper = [first, second].into_iter().find(|word| is_helper(word));
     match helper {
         Some(helper) => format!(
             "Error: a launch takes exactly one session name, not two ('{first}' and '{second}'). \

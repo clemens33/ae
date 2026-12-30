@@ -70,7 +70,12 @@ pub(super) fn warning(token: &str, target: &Target, redirect: bool) -> String {
     } else {
         ""
     };
-    format!("Check {token} · Enter sends {target} · Esc keeps editing{reroute}")
+    let reason = if crate::desk::parse_id(token).is_some() {
+        "is a board ID"
+    } else {
+        "is also a session"
+    };
+    format!("{token} {reason} · Enter sends {target} · Esc keeps editing{reroute}")
 }
 
 /// A running role seat as the warning knew it: its record, server, UUID and pair.

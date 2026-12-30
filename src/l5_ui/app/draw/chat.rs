@@ -669,6 +669,11 @@ pub(super) fn composer_lines(ctx: &Ctx<'_, '_>) -> (Line<'static>, Line<'static>
             Line::default(),
             "Esc or click the session for its chat".to_owned(),
         ),
+        Composer::NoHome if ctx.screen.fleet.rows.is_empty() && !ctx.wait.fleet => (
+            quiet("read-only · start a session: ae <name>".to_owned()),
+            Line::default(),
+            String::new(),
+        ),
         Composer::NoHome => (
             quiet("read-only · no home session: ae app <session> picks one".to_owned()),
             Line::default(),

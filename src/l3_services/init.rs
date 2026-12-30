@@ -133,11 +133,37 @@ struct Choices {
     palette: String,
 }
 
+impl Role {
+    const fn description(self) -> &'static str {
+        match self {
+            Self::Lead => "the agent you talk to",
+            Self::Colead => "a second lead that shares the work",
+            Self::Orchestrator => "coordinates your sessions",
+        }
+    }
+}
+
 impl Choices {
     fn seats(&self) -> impl Iterator<Item = &Seat> {
         std::iter::once(&self.lead)
             .chain(&self.colead)
             .chain(&self.orchestrator)
+    }
+
+    fn next_steps(&self, added: &[Home]) -> String {
+        let name = |seat: Option<&Seat>| seat.map_or_else(|| "none".to_owned(), Seat::name);
+        format!(
+            "Lead: {} ({})\nColead: {} ({})\nOrchestrator: {} ({})\nPalette: {}\n\
+             {}Next, in your project folder: ae <name>\n",
+            self.lead.name(),
+            Role::Lead.description(),
+            name(self.colead.as_ref()),
+            Role::Colead.description(),
+            name(self.orchestrator.as_ref()),
+            Role::Orchestrator.description(),
+            self.palette,
+            homes::starts(added, &self.lead)
+        )
     }
 }
 
@@ -683,6 +709,9 @@ fn prompt_role(
         Role::Colead => Some("solo"),
         Role::Orchestrator => Some("none"),
     };
+    if parts.model.is_none() || parts.effort.is_none() {
+        writeln!(out, "{role:?}: {}", role.description())?;
+    }
     let mut say =
         |step: &str, default: &str, options: &[&str], unoffered: &[&str], escape: Option<&str>| {
             ask(
@@ -784,6 +813,28 @@ fn existing_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     fs::read(path)
         .map(Some)
         .map_err(|why| format!("could not read {} ({why})", path.display()))
+}
+
+/// Only a preview. Publication checks the file again after the questions.
+fn config_notice(path: &Path, force: bool, out: &mut impl Write) -> io::Result<()> {
+    if crate::store::source_presence(path) != crate::store::SourcePresence::Regular {
+        return Ok(());
+    }
+    if force {
+        writeln!(
+            out,
+            "Config exists: {}. Your answers replace it; a backup stays beside it.",
+            path.display()
+        )?;
+    } else if let Some(proposed) = proposed_path(path) {
+        writeln!(
+            out,
+            "Config exists: {}. It stays as it is; the proposal goes to {}",
+            path.display(),
+            proposed.display()
+        )?;
+    }
+    Ok(())
 }
 
 static EXCLUSIVE_TEMP_NONCE: AtomicU64 = AtomicU64::new(0);
@@ -1185,6 +1236,7 @@ fn run_with(
     if let Some(input) = terminal.as_deref_mut()
         && !args.yes
     {
+        config_notice(path, args.force, out)?;
         let confirmed = if prompt_choices(&args, &mut choices, found, input, out)? {
             homes::confirm(&homes(), input, out)?
         } else {
@@ -1212,8 +1264,8 @@ fn run_with(
         )?;
         return Ok(EXIT_FAILED);
     }
-    let starts = homes::starts(&added, &choices.lead);
-    publish(path, &proposal, &starts, args.force, now, out, err)
+    let next = choices.next_steps(&added);
+    publish(path, &proposal, &next, args.force, now, out, err)
 }
 
 #[cfg(test)]
