@@ -2700,20 +2700,29 @@ pub fn blocker_clause(text: &str) -> Option<&str> {
     (!clause.is_empty()).then_some(clause)
 }
 
-/// What `pane` shows open now in place of its composer, if anything: ONE
+/// What `pane` shows open now in place of its composer, if anything. Read one
 /// capture with its escapes, because a style-delimited composer (codex) is
 /// drawn live only by its bold prompt and a plain capture would hide it, so a
 /// busy seat would be quoted from its transcript. It is read for `kind`'s
 /// composer. It explains a readiness refusal
 /// already decided; it decides nothing, and a failed capture names nothing.
 ///
-/// A drawing ae names comes first. Name Autocompact and the clipped folder
-/// question from the same read as the watchdog. Other known prompts keep
-/// their own refusal. Any other question row is quoted.
+/// A drawing ae names comes first. The watchdog also knows Autocompact,
+/// Bypass Permissions consent and the clipped folder question. On a short
+/// pane only the history may show the consent title. Other known prompts
+/// keep their own refusal. Any other question row is quoted.
 #[must_use]
 pub fn pane_blocker(server: &ServerId, pane: &str, kind: ToolKind) -> Option<PaneBlocker> {
     let capture = transport::capture_screen(server, pane, Styling::Escapes)?;
-    blocker_in(&capture, kind)
+    let shown = blocker_in(&capture, kind);
+    if shown.is_none()
+        && kind.bypass_consent().is_some()
+        && let PromptRead::Drawn(prompt) = prompt_on(server, pane, Some(kind), Some(&capture))
+        && prompt.kind == DialogKind::BypassPermissions
+    {
+        return Some(PaneBlocker::Human(prompt.kind.label()));
+    }
+    shown
 }
 
 /// [`pane_blocker`] over a capture already read, with its escapes.
@@ -2726,7 +2735,9 @@ fn blocker_in(capture: &str, kind: ToolKind) -> Option<PaneBlocker> {
     let plain = composer_text(&plain, adapter.input.model);
     if let Some(prompt) = crate::watchdog::human_prompt_class(&plain, adapter.name) {
         return match prompt.kind {
-            DialogKind::Autocompact => Some(PaneBlocker::Human(prompt.kind.label())),
+            DialogKind::Autocompact | DialogKind::BypassPermissions => {
+                Some(PaneBlocker::Human(prompt.kind.label()))
+            }
             DialogKind::FolderTrust => kind
                 .clipped_trust()
                 .map(|spec| PaneBlocker::Human(spec.question)),

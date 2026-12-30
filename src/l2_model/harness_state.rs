@@ -395,15 +395,26 @@ pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
     }
     match tool.refresh_reads() {
         RefreshReads::ModeRow => {
-            let rows = claude_rows(capture);
-            let Some((_, lower)) = claude_box(&rows) else {
+            let rows = claude_stock_rows(capture);
+            let Some((prompt, lower)) = claude_box(&rows) else {
                 return false;
             };
             let footer = &rows[lower + 1..];
+            // With Vim keys a draft or a selection can hide the offer to
+            // interrupt. Only a spinner above the upper rule proves a turn.
+            let mode = footer.iter().rev().map(|row| row.trim()).find(|row| {
+                claude_mode(row)
+                    || row.starts_with("-- VISUAL -- ")
+                    || row.starts_with("-- VISUAL LINE -- ")
+            });
+            if mode.is_some_and(|row| row.starts_with("-- "))
+                && claude_turn(claude_output(&rows[..prompt - 1])).is_some()
+            {
+                return true;
+            }
             // A retry can have no spinner. At 40 columns its mode row
             // offers only the start of the interrupt label.
-            let mode = footer.iter().rfind(|row| claude_mode(row.trim()));
-            mode.is_some_and(|row| interrupt_offered(row.trim()))
+            mode.is_some_and(interrupt_offered)
                 || footer.iter().any(|row| {
                     row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt")
                 })
@@ -507,20 +518,35 @@ pub(crate) fn background_work(capture: &str, tool: ToolKind) -> Option<String> {
 /// mode row that counts it, as drawn, or else the block that lists its agents.
 /// A lone agent has no count, and with the block selected the mode row is gone.
 fn claude_work(capture: &str) -> Option<String> {
-    let rows = claude_rows(capture);
-    // The cursor of a selected block is a `❯` too, but no border follows it.
-    let last = rows.iter().rposition(|row| claude_border(row.trim()))?;
-    let under = claude_under(&rows, claude_prompt(&rows[..last])?)?;
-    let modes = || under.iter().filter(|row| row.starts_with(['⏵', '⏸']));
-    modes()
-        .find_map(|row| claude_count_cell(row))
-        .or_else(|| claude_agents(&under).then_some("background agent"))
+    let (rule, under) = claude_below(capture)?;
+    let mode = under.iter().rposition(|row| claude_mode(row.trim_start()));
+    // At 20 to 24 columns only ⏵⏵ bypass survives before the count.
+    // Without a known mode, trust the arrows only on the last row.
+    let row = mode.map(|at| under[at]).or_else(|| {
+        under
+            .last()
+            .copied()
+            .filter(|row| row.trim_start().starts_with(['⏵', '⏸']))
+    });
+    let agents = &under[mode.map_or(0, |at| at + 1)..];
+    row.and_then(claude_count_cell)
+        .or_else(|| claude_agents(agents).then_some("background agent"))
         .or_else(|| {
-            modes()
-                .any(|row| claude_count_cut(row))
+            row.is_some_and(|row| claude_count_cut(row) || hidden_count(row, rule))
                 .then_some("background count cut")
         })
         .map(str::to_owned)
+}
+
+/// At 40 to 42 columns even the separator of a live shell can disappear.
+/// Keep the indent in the width. This holds a stop but proves no work for
+/// the overview.
+fn hidden_count(row: &str, rule: &str) -> bool {
+    match row.trim_start().strip_prefix(CLAUDE_INSERT) {
+        Some(CUT_BYPASS) => true,
+        Some(BYPASS) => terminal_cells(row) + 4 > terminal_cells(rule),
+        _ => false,
+    }
 }
 
 /// Whether `under` holds the block Claude draws while an agent runs: a row for
@@ -530,7 +556,8 @@ fn claude_work(capture: &str) -> Option<String> {
 fn claude_agents(under: &[&str]) -> bool {
     let names: Vec<&str> = under
         .iter()
-        .map(|row| row.strip_prefix('❯').map_or(*row, str::trim_start))
+        .map(|row| row.trim_start())
+        .map(|row| row.strip_prefix('❯').map_or(row, str::trim_start))
         .filter_map(|row| row.strip_prefix("⏺ ").or_else(|| row.strip_prefix("◯ ")))
         .collect();
     names.len() > 1
@@ -561,30 +588,24 @@ fn claude_count_cut(row: &str) -> bool {
         .is_some_and(|mode| !mode.contains(" · ") && !mode.ends_with(" (shift+tab to cycle)"))
 }
 
-/// The non-blank rows under Claude's input box, trimmed, or `None` without one.
-pub(crate) fn claude_below(capture: &str) -> Option<Vec<&str>> {
-    let rows = claude_rows(capture);
-    claude_under(&rows, claude_prompt(&rows)?)
-}
-
 /// The last row that starts with Claude's prompt sign.
 fn claude_prompt(rows: &[&str]) -> Option<usize> {
     rows.iter().rposition(|row| row.starts_with('❯'))
 }
 
-/// The non-blank rows, trimmed, under the border that closes the box whose
-/// prompt is at `prompt`.
-fn claude_under<'a>(rows: &[&'a str], prompt: usize) -> Option<Vec<&'a str>> {
-    let lower = rows[prompt..]
+/// The closing rule and the non-blank rows below it with their indents.
+/// A status line or an agent selection can start with ❯. An indented
+/// rule can belong to a draft.
+pub(crate) fn claude_below(capture: &str) -> Option<(&str, Vec<&str>)> {
+    let rows = claude_rows(capture);
+    let lower = rows.iter().rposition(|row| claude_border(drawn(row)))?;
+    claude_prompt(&rows[..lower])?;
+    let under = rows[lower + 1..]
         .iter()
-        .position(|row| claude_border(row.trim()))?;
-    Some(
-        rows[prompt + lower + 1..]
-            .iter()
-            .map(|row| row.trim())
-            .filter(|row| !row.is_empty())
-            .collect(),
-    )
+        .map(|row| drawn(row))
+        .filter(|row| !row.is_empty())
+        .collect();
+    Some((drawn(rows[lower]), under))
 }
 
 /// The shortcut for an open side chat lives below the ruled box.
@@ -1359,6 +1380,7 @@ fn styled_hold(segments: &[Segment], prompt: usize, bottom: usize) -> bool {
 /// Only Claude's mode row can name voice below the box. An agent's task
 /// and a user's status line can carry any words, including "invoice".
 fn voice_row(row: &str) -> Option<Dictation> {
+    let row = row.strip_prefix(CLAUDE_INSERT).unwrap_or(row);
     let mode = row
         .strip_prefix("-- ")
         .and_then(|vim| vim.split_once(" -- "))
@@ -2461,11 +2483,18 @@ pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
     rows
 }
 
+/// Stock Claude also draws notices in the counter slot and allows a
+/// personal status line that begins with the prompt glyph.
+fn claude_stock_rows(capture: &str) -> Vec<&str> {
+    let mut rows: Vec<_> = capture.lines().collect();
+    let _ = claude_furniture(&mut rows, true);
+    rows
+}
+
 /// Claude's output above the live box, even while the user types. A draft
 /// and a personal status line can both quote a whole error message.
 pub(crate) fn claude_transcript(capture: &str) -> Option<Vec<&str>> {
-    let mut rows: Vec<_> = capture.lines().collect();
-    let _ = claude_furniture(&mut rows, true);
+    let mut rows = claude_stock_rows(capture);
     let (prompt, _) = claude_box(&rows)?;
     // Drop the same notices and blank rows as the turn reader.
     rows.truncate(claude_output(&rows[..prompt - 1]).len());
@@ -2607,11 +2636,21 @@ fn claude_furniture(rows: &mut [&str], stock: bool) -> Option<ContextCounter> {
     None
 }
 
+pub(crate) const CLAUDE_INSERT: &str = "-- INSERT -- ";
+const BYPASS: &str = "⏵⏵ bypass permissions on";
+const CUT_BYPASS: &str = "⏵⏵ bypass permissions";
+
 /// The mode is the first cell of the last row, below any personal status
 /// lines. An arrow alone can be part of a status line.
-fn claude_mode(row: &str) -> bool {
+pub(crate) fn claude_mode(row: &str) -> bool {
+    // At 40 columns the INSERT sign displaces the last word of bypass.
+    let row = match row.strip_prefix(CLAUDE_INSERT) {
+        Some(CUT_BYPASS) => return true,
+        Some(mode) => mode,
+        None => row,
+    };
     [
-        "⏵⏵ bypass permissions on",
+        BYPASS,
         "⏵⏵ accept edits on",
         "⏵⏵ auto mode on",
         "⏵⏵ don't ask on",
@@ -2656,20 +2695,19 @@ fn claude_box_notice(row: &str, lower: &str) -> bool {
     ) || count_of(text) == Some("tokens")
 }
 
-/// The same physical boundaries for activity, drafts, dictation and limits.
-/// Keep row numbers intact for the styled dictation read. Only Claude draws
+/// The same physical boundaries for activity, drafts, dictation, limits and login.
+/// Keep row numbers intact for the styled reads. Only Claude draws
 /// this frame. Muse shares the input model but keeps its original grammar.
-struct ClaudePane<'a> {
+pub(crate) struct ClaudePane<'a> {
     rows: Vec<&'a str>,
-    prompt: usize,
+    pub(crate) prompt: usize,
     lower: usize,
     mode: usize,
 }
 
 impl<'a> ClaudePane<'a> {
-    fn read(capture: &'a str) -> Option<Self> {
-        let mut rows: Vec<_> = capture.lines().collect();
-        let _ = claude_furniture(&mut rows, true);
+    pub(crate) fn read(capture: &'a str) -> Option<Self> {
+        let rows = claude_stock_rows(capture);
         let (prompt, lower) = claude_box(&rows)?;
         let top = prompt.checked_sub(1)?;
         let rule = drawn(rows[lower]);
@@ -2690,8 +2728,17 @@ impl<'a> ClaudePane<'a> {
     }
 
     /// Only a whole, single-row prompt can prove an empty box or a draft.
-    fn input(&self) -> Option<&str> {
+    pub(crate) fn input(&self) -> Option<&str> {
         (self.prompt + 1 == self.lower).then(|| drawn(self.rows[self.prompt]))
+    }
+
+    /// Transcript through the last output, before notices at the box.
+    pub(crate) fn output(&self) -> &[&str] {
+        claude_output(&self.rows[..self.prompt - 1])
+    }
+
+    pub(crate) fn interruptible(&self) -> bool {
+        interrupt_offered(self.mode())
     }
 }
 
@@ -2707,7 +2754,7 @@ fn claude_interruptible(rows: &[&str]) -> bool {
 
 /// Whether only [`claude_rows`] admits the box of `capture` while its mode row
 /// offers to interrupt a turn. No proof of rest may stand on such a frame, so
-/// the limit and login readers refuse it. A draft, a recording, the armed
+/// the limit reader refuses it. A draft, a recording, the armed
 /// resume and a spinner are observations and still read.
 pub(crate) fn claude_rest_refused(capture: &str) -> bool {
     let rows = claude_rows(capture);
@@ -2831,14 +2878,14 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         return None;
     }
     let above = &pane.rows[..pane.prompt - 1];
-    let output = claude_output(above);
+    let output = pane.output();
     let spinner = claude_turn(output);
     let current = spinner
         .or_else(|| output.last().copied())
         .map(|line| normalized_row(line).into_owned());
     let state = if spinner.is_some() {
         HarnessState::Busy
-    } else if interrupt_offered(pane.mode()) {
+    } else if pane.interruptible() {
         return None;
     } else if above.iter().all(|row| drawn(row).is_empty())
         || claude_finished(output)
@@ -2862,8 +2909,7 @@ pub(crate) fn unread_claude(capture: &str, tool: ToolKind) -> bool {
     if tool.adapter().identity != IdentitySpec::BorderComposer {
         return false;
     }
-    let mut rows: Vec<_> = capture.lines().collect();
-    let _ = claude_furniture(&mut rows, true);
+    let rows = claude_stock_rows(capture);
     let Some((prompt, lower)) = claude_box(&rows) else {
         // Shell mode replaces both the prompt and the mode row while typing.
         return claude_box_with_marker(&rows, '!')

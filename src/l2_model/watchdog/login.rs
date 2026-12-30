@@ -1,28 +1,25 @@
 //! A login the client reports as expired: what the pane proves, and the
 //! journal's account of it.
 //!
-//! A client that can no longer use its login answers a turn with one row of its
-//! own and stops there. ae reads that row, never guesses it: [`LOGIN_EXPIRED`]
-//! holds the one measured row per tool, and a wording, a lead or a frame that is
-//! not in it reads as nothing. The finding is PROVISIONAL, because the words are
-//! all ae has: a seat shows a suspected login and is never moved by itself, and
-//! the human decides.
+//! A client that can no longer use its login can answer with the message in
+//! [`LOGIN_EXPIRED`] and stop there. The finding is provisional. The watchdog
+//! holds automatic moves and leaves the decision to the person.
 //!
 //! Three things live here, all pure:
 //!
 //! - the RECOGNITION, in two halves. [`candidate`] reads the cycle's own plain
 //!   capture. [`confirmed`] reads one styled, unjoined capture of the same pane
-//!   and proves what plain text cannot: one physical row, one colour from the
+//!   and proves what plain text cannot: one colour from the
 //!   lead to the last word, and a hint that is drawn and not typed;
 //! - the RECOVERY reading, [`transcript`]: where the login row, the newest user
 //!   echo, a running turn and a finished turn stand in one frame;
 //! - the EPISODE, [`standing`]: the fold over the watchdog's own two records. An
 //!   alert, its clear and the seat's own activity never touch it.
 
+use std::ops::Range;
+
 use crate::events::{Event, SessionKey};
-use crate::harness_state::{
-    claude_border, claude_chrome, claude_done, claude_rest_refused, claude_rows, claude_spinner,
-};
+use crate::harness_state::{ClaudePane, claude_chrome, claude_done, claude_spinner};
 use crate::sgr::{self, Segment};
 
 /// The watchdog's record of a suspected expired login, addressed to the seat.
@@ -34,7 +31,7 @@ const RETIRE_ACTION: &str = "retire";
 /// The journal member an onset carries its login source under.
 pub const SOURCE_KEY: &str = "login_source";
 
-/// One measured row, and everything ae needs to recognise it.
+/// One login message and the frame that can carry it.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct LoginRow {
     /// The binary name of the client that draws it.
@@ -43,27 +40,27 @@ pub(crate) struct LoginRow {
     leads: &'static [&'static str],
     /// The whole text behind the lead.
     text: &'static str,
-    /// How many blank rows may stand between the row and the composer.
+    /// How many rows may stand between the message and the composer.
     window: usize,
-    /// The placeholder the open composer may show beside being empty.
-    hint: &'static str,
+    /// The placeholders the open composer may show beside being empty.
+    hints: &'static [&'static str],
     /// What opens the prompt row of its ruled composer, and a user's echo.
     prompt: char,
-    /// What opens the mode row under the composer.
-    footer: char,
 }
 
-/// Every measured expired-login row. The words are the observed evidence; the
-/// composer and the style are claude 2.1.330's own 401 row
-/// (`tests/fixtures/login-expiry/README.md`).
+/// The words were observed. The layout, wrap and hint are reconstructed
+/// from the 401 screens of Claude Code 2.1.330 and 2.1.358. See
+/// `tests/fixtures/login-expiry/README.md`.
 const LOGIN_EXPIRED: &[LoginRow] = &[LoginRow {
     tool: "claude",
-    leads: &["⏺ ", "● "],
+    leads: &["⏺ ", "● ", "∷ "],
     text: "Login reached its time limit · Please run /login",
     window: 80,
-    hint: "Once fixed, resend your message",
+    hints: &[
+        "Once fixed, resend your message",
+        "Once fixed, send a message",
+    ],
     prompt: '❯',
-    footer: '⏵',
 }];
 
 /// The table row for the client `bin`.
@@ -83,66 +80,36 @@ fn is_blank(line: &str) -> bool {
 }
 
 impl LoginRow {
-    /// Whether `line` is this row: a lead at column 0 and the whole text.
-    fn is(&self, line: &str) -> bool {
-        let line = line.trim_end_matches([' ', '\t', '\r']);
+    /// The physical rows of a complete message ending here. Claude can
+    /// break it between words and indent the continuation by two spaces.
+    fn ending(&self, rows: &[&str]) -> Option<Range<usize>> {
+        let (&last, before) = rows.split_last()?;
+        let last = last.trim_end_matches([' ', '\t', '\r']);
+        let (first, before, text) = if let Some(tail) = last.strip_prefix("  ") {
+            let (&head, rest) = before.split_last()?;
+            let text = self.text.strip_suffix(tail)?.strip_suffix(' ')?;
+            (head.trim_end_matches([' ', '\t', '\r']), rest, text)
+        } else {
+            (last, before, self.text)
+        };
         self.leads
             .iter()
-            .any(|lead| line.strip_prefix(lead) == Some(self.text))
+            .any(|lead| first.strip_prefix(lead) == Some(text))
+            .then_some(before.len()..rows.len())
     }
-}
 
-/// The composer of one frame, as row indices.
-struct Open {
-    /// The rule above the prompt.
-    rule: usize,
-    /// The prompt row.
-    prompt: usize,
-    /// The rule below the prompt and whatever was typed there.
-    end: usize,
-}
-
-/// The composer in view: the lowest prompt row right under a rule, the next
-/// rule below it, and nothing under that rule but chrome with a mode row in it.
-/// What stands in the box is not judged here.
-fn composer(row: &LoginRow, rows: &[&str]) -> Option<Open> {
-    let prompt = (1..rows.len())
-        .rev()
-        .find(|at| rows[*at].starts_with(row.prompt) && claude_border(&plain(rows[*at - 1])))?;
-    let end = (prompt + 1..rows.len()).find(|at| claude_border(&plain(rows[*at])))?;
-    let below: Vec<String> = rows[end + 1..].iter().map(|line| plain(line)).collect();
-    (below.iter().any(|line| line.starts_with(row.footer))
-        && below
-            .iter()
-            .all(|line| line.is_empty() || claude_chrome(line)))
-    .then_some(Open {
-        rule: prompt - 1,
-        prompt,
-        end,
-    })
-}
-
-/// What the prompt row of `rows` holds behind its marker, blanks trimmed.
-fn held(row: &LoginRow, rows: &[&str], open: &Open) -> String {
-    plain(
-        rows[open.prompt]
-            .strip_prefix(row.prompt)
-            .unwrap_or_default(),
-    )
-}
-
-/// Where in `rows` the login row stands when it is the newest row over an open,
-/// empty composer.
-fn newest(row: &LoginRow, rows: &[&str], open: &Open) -> Option<usize> {
-    if open.end != open.prompt + 1 {
-        return None;
+    /// Only the latest output above an empty box can open an episode.
+    fn newest(&self, pane: &ClaudePane<'_>) -> Option<Range<usize>> {
+        let text = plain(pane.input()?.strip_prefix(self.prompt)?);
+        if pane.interruptible() || (!text.is_empty() && !self.hints.contains(&text.as_str())) {
+            return None;
+        }
+        let output = pane.output();
+        if pane.prompt - 1 - output.len() > self.window {
+            return None;
+        }
+        self.ending(output)
     }
-    let text = held(row, rows, open);
-    if !text.is_empty() && text != row.hint {
-        return None;
-    }
-    let at = rows[..open.rule].iter().rposition(|line| !is_blank(line))?;
-    (open.rule - at - 1 <= row.window && row.is(rows[at])).then_some(at)
 }
 
 /// Whether the plain `capture` of `bin`'s pane shows the login row as the newest
@@ -151,9 +118,7 @@ pub(crate) fn candidate(capture: &str, bin: &str) -> bool {
     let Some(row) = row_of(bin) else {
         return false;
     };
-    let rows = claude_rows(capture);
-    !claude_rest_refused(capture)
-        && composer(row, &rows).is_some_and(|open| newest(row, &rows, &open).is_some())
+    ClaudePane::read(capture).is_some_and(|pane| row.newest(&pane).is_some())
 }
 
 /// Whether the styled, unjoined `capture` proves [`candidate`]: the same row and
@@ -165,23 +130,21 @@ pub(crate) fn confirmed(capture: &str, bin: &str) -> bool {
     };
     let segments = sgr::parse(capture);
     let text = sgr::plain_rows(&segments);
-    let rows = claude_rows(&text);
-    let Some(open) = composer(row, &rows) else {
+    let Some(pane) = ClaudePane::read(&text) else {
         return false;
     };
-    let Some(at) = newest(row, &rows, &open) else {
+    let Some(message) = row.newest(&pane) else {
         return false;
     };
-    !claude_rest_refused(&text)
-        && one_colour(&segments, at)
-        && (held(row, &rows, &open).is_empty() || drawn_hint(row, &segments, &open))
+    one_colour(&segments, &message)
+        && (pane.input() == Some("❯") || drawn_hint(row, &segments, pane.prompt))
 }
 
-/// Whether every inked segment of row `at` has the same explicit foreground.
-fn one_colour(segments: &[Segment], at: usize) -> bool {
+/// Whether every inked segment across the message has the same explicit foreground.
+fn one_colour(segments: &[Segment], message: &Range<usize>) -> bool {
     let mut inked = segments
         .iter()
-        .filter(|segment| segment.line == at && !is_blank(&segment.text))
+        .filter(|segment| message.contains(&segment.line) && !is_blank(&segment.text))
         .map(|segment| segment.fg);
     let Some(Some(first)) = inked.next() else {
         return false;
@@ -191,9 +154,9 @@ fn one_colour(segments: &[Segment], at: usize) -> bool {
 
 /// Whether the text on the prompt row is a placeholder as claude draws it: the
 /// cursor cell inverse or dim, every cell behind it dim, none of them bold.
-fn drawn_hint(row: &LoginRow, segments: &[Segment], open: &Open) -> bool {
+fn drawn_hint(row: &LoginRow, segments: &[Segment], prompt: usize) -> bool {
     let mut cells = Vec::new();
-    for segment in segments.iter().filter(|seg| seg.line == open.prompt) {
+    for segment in segments.iter().filter(|seg| seg.line == prompt) {
         for ch in segment.text.chars() {
             if ch != ' ' && ch != '\u{a0}' && ch != row.prompt {
                 cells.push(segment);
@@ -245,12 +208,11 @@ impl Transcript {
 /// composer can be read: a dialog, a blank read or another client's frame.
 pub(crate) fn transcript(capture: &str, bin: &str) -> Option<Transcript> {
     let row = row_of(bin)?;
-    let rows = claude_rows(capture);
-    let open = composer(row, &rows)?;
-    let drafted = open.end != open.prompt + 1 || !held(row, &rows, &open).is_empty();
-    let above = &rows[..open.rule];
+    let pane = ClaudePane::read(capture)?;
+    let drafted = pane.input() != Some("❯");
+    let above = pane.output();
     let echo = above.iter().rposition(|line| is_echo(row, line));
-    let logins = |range: std::ops::Range<usize>| above[range].iter().any(|line| row.is(line));
+    let logins = |mut range: Range<usize>| range.any(|at| row.ending(&above[..=at]).is_some());
     let split = echo.map_or(0, |at| at + 1);
     let last = above.iter().rposition(|line| {
         let line = plain(line);
@@ -261,7 +223,7 @@ pub(crate) fn transcript(capture: &str, bin: &str) -> Option<Transcript> {
         .iter()
         .rposition(|line| !is_blank(line) && !line.starts_with([' ', '\u{a0}', '\t']));
     let newest = match (last, head) {
-        (Some(at), _) if at >= split && claude_done(above[at]) && !claude_rest_refused(capture) => {
+        (Some(at), _) if at >= split && claude_done(above[at]) && !pane.interruptible() => {
             Newest::Done
         }
         (_, Some(at)) if at >= split && claude_spinner(above[at]) => Newest::Spinner,
