@@ -208,25 +208,62 @@ fn a_takeover_names_a_terminal_and_the_new_app_has_the_text() {
     assert!(rig.asks().is_empty());
 }
 
-/// The queue holds a line of its own while the old app hands over: the text in
-/// the composer beside it is still free for the new app at once.
+/// Press Enter on the offer, and the line on its way stands in the composer.
+fn accept(rig: &Rig, pane: &str, text: &str) {
+    rig.key(pane, "Enter");
+    rig.wait(pane, "the offered line stands in the composer", |s| {
+        rig.draft_row(s).contains(text)
+    });
+}
+
+/// Send `text` from the composer as ask number `count`. The next kept text may
+/// stand there at once.
+fn send(rig: &Rig, pane: &str, text: &str, count: usize) {
+    rig.key(pane, "Enter");
+    rig.wait(pane, "the text is sent once", |s| {
+        rig.asks().len() == count
+            && rig.tool.submitted().contains(text)
+            && !rig.draft_row(s).contains(text)
+    });
+    let asks = rig.asks();
+    assert_eq!(asks[count - 1].summary.as_deref(), Some(text));
+}
+
+/// The old app ends its stalled delivery before it lets the new one start, so
+/// two records wait then: the line on its way and the text beside it. Their
+/// random ids decide which one comes back first.
 #[test]
-fn a_takeover_during_a_delivery_hands_over_the_text_and_ends_the_delivery() {
+fn a_takeover_during_a_delivery_loses_neither_text() {
     let rig = Rig::new("txtakesend");
     let (old, _) = rig.outside("a");
     keep_pane(&rig, &old);
     enter(&rig, &old);
     let held = flight(&rig, &old, "tx-in-flight");
     rig.typed(&old, "tx-beside-it");
-    let _ = returned(&rig, "b", "tx-beside-it");
-    assert!(!ended(&rig, &old), "GUARD the old app still delivers");
-    assert!(rig.tool.submitted().is_empty(), "GUARD the delivery stands");
-    drop(held);
+    let (new, _) = rig.outside("b");
     let words = last_words(&rig, &old);
     assert!(words.contains(&kept_line(&rig)), "{words}");
-    let asks = rig.asks();
-    assert_eq!(asks.len(), 1, "only the sent line was sent");
-    assert_eq!(asks[0].summary.as_deref(), Some("tx-in-flight"));
+    assert!(rig.asks().is_empty(), "GUARD the delivery was stalled");
+    drop(held);
+    rig.raw(&new, "i");
+    let beside = |s: &str| stands(&rig, s, "tx-beside-it") && s.contains(BACK);
+    let first = rig.wait(&new, "one of the two comes back", |s| {
+        offer_shown(s) || beside(s)
+    });
+    if beside(&first) {
+        send(&rig, &new, "tx-beside-it", 1);
+        rig.wait(&new, "then the line on its way is offered", offer_shown);
+        accept(&rig, &new, "tx-in-flight");
+        send(&rig, &new, "tx-in-flight", 2);
+    } else {
+        accept(&rig, &new, "tx-in-flight");
+        send(&rig, &new, "tx-in-flight", 1);
+        rig.wait(&new, "then the unsent text comes back", beside);
+        send(&rig, &new, "tx-beside-it", 2);
+    }
+    let words = quit(&rig, &new);
+    assert!(!words.contains("unsent text kept"), "{words}");
+    assert_no_kept_draft(&rig.tool.dir);
 }
 
 /// Another process holds the guard that every save needs, for longer than a

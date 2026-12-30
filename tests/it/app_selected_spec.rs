@@ -1093,13 +1093,8 @@ fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_waits() 
     );
     assert!(rig.asks(&rig.t).is_empty());
     assert_kept_drafts(&rig.t.dir, &[b"@lead t-app", b"@lead t-chat-busy"]);
-    rig.raw(&rig.s, &s_chat, "s-chat-free\r");
-    rig.wait(&rig.s, &s_chat, "B2 unrelated S chat still submits", |_| {
-        Rig::event_count(&rig.s, "ask") == 1
-            && rig.s.tool.submitted().contains("s-chat-free")
-            && unlocked(&rig.s.dir, ".console-admission.lock")
-    });
-    assert!(rig.s.tool.submitted().contains("s-chat-free"));
+    // At once: one attempt holds the admission for 5 s at most
+    // (`QUEUED_LOCK_WAIT`), and then the chat's own line is on its way.
     rig.raw(&rig.t, &t_chat, "/close\r");
     rig.wait(
         &rig.t,
@@ -1112,6 +1107,13 @@ fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_waits() 
         },
     );
     assert!(cancelled(&rig, &rig.t).is_empty());
+    rig.raw(&rig.s, &s_chat, "s-chat-free\r");
+    rig.wait(&rig.s, &s_chat, "B2 unrelated S chat still submits", |_| {
+        Rig::event_count(&rig.s, "ask") == 1
+            && rig.s.tool.submitted().contains("s-chat-free")
+            && unlocked(&rig.s.dir, ".console-admission.lock")
+    });
+    assert!(rig.s.tool.submitted().contains("s-chat-free"));
     drop(t_flight);
     rig.finished(&q, &rig.t, "t-app", 1);
     assert_eq!(rig.asks(&rig.t)[0].summary.as_deref(), Some("t-app"));
@@ -1129,14 +1131,6 @@ fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_waits() 
     );
     assert_eq!(rig.asks(&rig.s).len(), 1, "busy S chat adds no ask");
     assert_kept_drafts(&rig.s.dir, &[b"@lead s-app", b"@lead s-chat-busy"]);
-    rig.raw(&rig.t, &t_chat, "\x15/close\r");
-    rig.wait(
-        &rig.t,
-        &t_chat,
-        "T chat closes while unrelated S sends",
-        |s| s.contains("closed ") && Rig::event_count(&rig.t, "cancel") == 1,
-    );
-    assert!(rig.events(&rig.s).iter().all(|e| e.action != "cancel"));
     rig.raw(&rig.s, &s_chat, "/close\r");
     rig.wait(
         &rig.s,
@@ -1148,6 +1142,14 @@ fn apps_on_distinct_targets_compose_freely_and_only_sending_target_chat_waits() 
                 && draft_bodies(&rig.s.dir) == [b"@lead s-app".to_vec()]
         },
     );
+    rig.raw(&rig.t, &t_chat, "\x15/close\r");
+    rig.wait(
+        &rig.t,
+        &t_chat,
+        "T chat closes while unrelated S sends",
+        |s| s.contains("closed ") && Rig::event_count(&rig.t, "cancel") == 1,
+    );
+    assert!(rig.events(&rig.s).iter().all(|e| e.action != "cancel"));
     drop(s_flight);
     rig.finished(&p, &rig.s, "s-app", 2);
     assert_eq!(
