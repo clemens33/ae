@@ -234,6 +234,8 @@ pub(crate) fn recover(record: &store::DraftRecord) -> Draft {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Found {
     Claimed(store::Claim),
+    /// A modern composer file with no seat prefix never entered delivery.
+    Unsent(store::Claim),
     Draft(Draft),
     /// A line this process returned whose own record stays: the record it
     /// is kept in, and the line.
@@ -250,8 +252,8 @@ pub(crate) enum Found {
 pub(crate) fn find(record: &store::DraftRecord) -> Found {
     let dir = record.dir();
     let keep = |bytes: &[u8]| unsteered(dir.as_deref(), bytes);
-    match record.claim_next_where(&keep) {
-        Ok(Some(claim)) => Found::Claimed(claim),
+    match next_offer(record) {
+        Ok(Some(found)) => found,
         Ok(None) => match record.claim_own_where(&keep) {
             Ok(Some(own)) => Found::Restored(own),
             _ => Found::Draft(recover(record)),
@@ -273,9 +275,16 @@ pub(crate) fn find(record: &store::DraftRecord) -> Found {
 /// # Errors
 ///
 /// As [`store::DraftRecord::claim_next`].
-pub(crate) fn next_offer(record: &store::DraftRecord) -> std::io::Result<Option<store::Claim>> {
+pub(crate) fn next_offer(record: &store::DraftRecord) -> std::io::Result<Option<Found>> {
     let dir = record.dir();
-    record.claim_next_where(&|bytes: &[u8]| unsteered(dir.as_deref(), bytes))
+    let claim = record.claim_next_where(&|bytes| unsteered(dir.as_deref(), bytes))?;
+    Ok(claim.map(|(claim, legacy)| {
+        if legacy || claim.bytes.starts_with(b"@") {
+            Found::Claimed(claim)
+        } else {
+            Found::Unsent(claim)
+        }
+    }))
 }
 
 fn restored(read: Result<SourceRead, Oversized>, offered: bool) -> Draft {
@@ -316,6 +325,31 @@ impl Default for Recovery {
 }
 
 impl Recovery {
+    /// Save a composer in the records it already carries. Look up only
+    /// established holds. Opening another one could delay a takeover.
+    pub(crate) fn checkpoint(
+        &self,
+        file: &store::DraftRecord,
+        input: &mut super::input::Input,
+        wait: std::time::Duration,
+    ) -> Result<bool, String> {
+        let dir = file.dir().ok_or("no draft directory")?;
+        let bytes = input.saved_bytes();
+        let carried = input.draft_provenance();
+        let offered = if let Some(claim) = &mut carried.claim {
+            let writer = self.records.get(&dir).ok_or("the offered record is gone")?;
+            Some((writer.as_ref(), claim))
+        } else {
+            None
+        };
+        self.live.with_returned(&dir, &carried.supersedes, |held| {
+            let own = offered.is_none() && held.is_empty() && !bytes.is_empty();
+            file.checkpoint(bytes, offered, held, wait)
+                .map(|()| own)
+                .map_err(|why| why.to_string())
+        })
+    }
+
     /// This process's waiting messages, started now if they were not yet.
     pub(crate) fn queue(&mut self) -> &super::queue::Queue {
         let live = &self.live;

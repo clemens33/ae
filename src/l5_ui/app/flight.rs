@@ -7,6 +7,36 @@ use super::{
 };
 use crate::clipboard;
 
+pub(super) struct Running {
+    key: (String, String),
+    line: String,
+    watch: transport::ShellWatch,
+}
+
+fn shell_report(line: &str, result: &std::process::Output) -> String {
+    use std::fmt::Write as _;
+    let state = match result.status.code() {
+        Some(0) => "done".to_owned(),
+        Some(code) => format!("failed (exit {code})"),
+        None => "failed (signal)".to_owned(),
+    };
+    let mut report = format!("! {line} - {state}");
+    let cap = usize::try_from(transport::SHELL_LIMIT).unwrap_or(usize::MAX);
+    let bytes = &result.stdout[..result.stdout.len().min(cap)];
+    let output = String::from_utf8_lossy(bytes);
+    let mut lines = output.lines();
+    if output.is_empty() {
+        report.push_str("\nno output");
+    }
+    for row in lines.by_ref().take(20) {
+        let _ = write!(report, "\n{}", terminal_text(row));
+    }
+    if lines.next().is_some() || result.stdout.len() > cap {
+        report.push_str("\n… more output not shown");
+    }
+    report
+}
+
 /// An ask the input produced, held until the frame that names its target is
 /// drawn: the entry that wrote it and the line, for a writer that ended.
 pub(super) struct Queued {
@@ -131,7 +161,8 @@ impl App {
     pub(super) fn blocker(&self, now: Instant) -> Option<upgrade::Blocker> {
         upgrade::restart_blocker(
             self.inputs.values().any(|input| !input.draft().is_empty()),
-            !self.queued.is_empty()
+            !self.shells.is_empty()
+                || !self.queued.is_empty()
                 || self
                     .recovery
                     .queued()
@@ -173,7 +204,7 @@ impl App {
         let aged = self.model.peek_open()
             && self.peek.at.is_some()
             && self.peek.painted != Some(self.peek.age(now));
-        armed | flash | word | aged
+        armed | flash | word | aged | self.finished_shells()
     }
 
     /// A wheel notch landing past a bound the last frame has not proven the
@@ -228,7 +259,13 @@ impl App {
         let input = token.and_then(|(key, _)| self.inputs.get_mut(&key));
         if let Some(input) = input {
             match clipboard::finish(input, answer) {
-                Ok(()) => self.clear_composer_selection(),
+                Ok(()) => {
+                    self.clear_composer_selection();
+                    if let Some(entry) = &mut self.entered {
+                        entry.history = None;
+                    }
+                    self.draft_changed();
+                }
                 Err(why) => self.refuse_paste(&why),
             }
             self.show();
@@ -301,6 +338,12 @@ impl App {
                             w.console.dir().to_owned(),
                         );
                     }
+                    continue;
+                }
+                Effect::Print(line) if line == crate::console::input::HELP => {
+                    self.open_settings();
+                    self.model
+                        .show_settings_tab(super::model::SettingsTab::Keys);
                     continue;
                 }
                 Effect::Print(line) => line,
@@ -493,13 +536,52 @@ impl App {
             };
             term::shell(place, &dir, line)
         });
-        started.unwrap_or_else(|why| {
-            let key = self.writer.as_ref().map(Binding::key);
-            if let Some(input) = key.and_then(|key| self.inputs.get_mut(&key)) {
-                input.put_back(raw);
+        match started {
+            Ok((words, watch)) => {
+                if let Some(watch) = watch
+                    && let Some(writer) = &self.writer
+                {
+                    self.shells.push(Running {
+                        key: writer.key(),
+                        line: line.to_owned(),
+                        watch,
+                    });
+                }
+                words
             }
-            shell::refused(line, &why)
-        })
+            Err(why) => {
+                let key = self.writer.as_ref().map(Binding::key);
+                if let Some(input) = key.and_then(|key| self.inputs.get_mut(&key)) {
+                    input.put_back(raw);
+                }
+                shell::refused(line, &why)
+            }
+        }
+    }
+
+    fn finished_shells(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let mut changed = false;
+        for running in std::mem::take(&mut self.shells) {
+            let words = match running.watch.try_recv() {
+                Ok(result) => shell_report(&running.line, &result),
+                Err(TryRecvError::Disconnected) => format!("! {} - failed", running.line),
+                Err(TryRecvError::Empty) => {
+                    self.shells.push(running);
+                    continue;
+                }
+            };
+            let (name, id) = running.key;
+            if self.id(&name) == id {
+                self.notice(&name, words);
+                changed = true;
+            }
+        }
+        if changed {
+            self.show();
+            self.again = true;
+        }
+        changed
     }
 
     /// One of ae's own lines about session `name`; each keeps its newest few.
@@ -539,8 +621,11 @@ impl App {
         };
         let key = self.writer.as_ref().map(Binding::key);
         self.take(Reading::NotOwner(why), Instant::now());
-        if let Some(input) = key.and_then(|key| self.inputs.get_mut(&key)) {
+        if let Some(key) = key
+            && let Some(input) = self.inputs.get_mut(&key)
+        {
             let _ = input.restore(submit::Draft::Kept(line.to_vec()));
+            self.draft_at(&key);
         }
     }
 
@@ -704,6 +789,7 @@ impl App {
                 && let Some(input) = self.inputs.get_mut(&key)
             {
                 input.give_back(&raw, carried);
+                self.draft_at(&key);
             }
         }
         for done in done {
@@ -762,10 +848,12 @@ impl App {
         let Ok(record) = self.recovery.record(&dir) else {
             return;
         };
-        if let submit::Found::Claimed(claim) = submit::find(&record)
+        let found = submit::find(&record);
+        if matches!(found, submit::Found::Claimed(_) | submit::Found::Unsent(_))
             && let Some(input) = self.inputs.get_mut(key)
+            && let Some(saved) = self.unsent.get_mut(key)
         {
-            let shown = input.offer_claim(claim, "(Agents: n/p, oo opens a seat)");
+            let shown = saved.restore(input, &record, found, "(Agents: n/p, oo opens a seat)");
             self.effects(shown);
         }
     }
@@ -914,6 +1002,7 @@ impl App {
                         let live = (self.writer.as_ref()).is_some_and(|w| w.entry == q.entry);
                         if let Some(input) = self.inputs.get_mut(&q.key).filter(|_| live) {
                             input.give_back(&q.raw, carried);
+                            self.draft_at(&q.key);
                         }
                         let said = q.redirect.as_ref().map_or(refused.clone(), |route| {
                             format!("refused: orchestrator target {} · {refused}", route.name)
@@ -924,6 +1013,7 @@ impl App {
             } else {
                 if let Some(input) = self.inputs.get_mut(&q.key) {
                     let _ = input.restore(submit::Draft::Kept(q.raw));
+                    self.draft_at(&q.key);
                 }
                 let why = "writing ended; the line is back in the draft";
                 let target = q

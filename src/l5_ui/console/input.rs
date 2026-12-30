@@ -714,8 +714,7 @@ impl Composer {
             }
             Key::Left if !self.over => self.cursor = self.unit(false),
             Key::Right if !self.over => self.cursor = self.unit(true),
-            Key::Home if !self.over => self.cursor = 0,
-            Key::End if !self.over => self.cursor = self.bytes.len(),
+            Key::Home | Key::End | Key::Up | Key::Down if !self.over => self.move_line(&key),
             Key::ClearLine => {
                 let kept = std::mem::take(&mut self.bytes);
                 let cleared = if kept.is_empty() {
@@ -789,12 +788,55 @@ impl Composer {
         None
     }
 
+    /// Vertical movement counts composer units, so a token or a multibyte
+    /// character is never split. A hard break belongs to the preceding line.
+    fn move_line(&mut self, key: &Key) {
+        let start = |at| {
+            self.bytes[..at]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |n| n + 1)
+        };
+        let end = |at: usize| {
+            self.bytes[at..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(self.bytes.len(), |n| at + n)
+        };
+        let (left, right) = (start(self.cursor), end(self.cursor));
+        let next = match key {
+            Key::Home => {
+                self.cursor = left;
+                return;
+            }
+            Key::End => {
+                self.cursor = right;
+                return;
+            }
+            Key::Up if left > 0 => start(left - 1),
+            Key::Down if right < self.bytes.len() => right + 1,
+            _ => return,
+        };
+        let ends = self.ends();
+        let column = ends
+            .iter()
+            .filter(|&&at| left < at && at <= self.cursor)
+            .count();
+        let last = end(next);
+        self.cursor = ends
+            .into_iter()
+            .filter(|&at| at >= next)
+            .nth(column)
+            .unwrap_or(last)
+            .min(last);
+    }
+
     /// `bytes` a refused entry gave up, back in front of the draft, the cursor
     /// at its end: what was typed meanwhile follows in the order it was typed.
     fn put_back(&mut self, bytes: &[u8]) {
-        let _ = self.key(Key::Home);
+        self.cursor = 0;
         self.restore(bytes);
-        let _ = self.key(Key::End);
+        self.cursor = self.bytes.len();
     }
 
     /// `bytes` a kept or refused line gave back, at the cursor: a token in the
@@ -1474,6 +1516,9 @@ pub struct View {
     pub anchor: String,
 }
 
+/// The chat prints this list. The app opens the matching settings tab.
+pub(crate) const HELP: &str = "commands: @<seat> text · /open <agent> · /close [id] · /retry <id> · /board [backlog] · /more <n> · /quit · !<command>";
+
 /// What `/board` answers when an operand other than `backlog` follows it.
 const BOARD_OPERAND: &str = "refused: /board takes no argument but backlog";
 #[cfg(test)]
@@ -1483,6 +1528,8 @@ mod deskbl_cmd_spec;
 /// What one entered line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
+    /// List the commands of this input.
+    Help,
     Ask {
         seat: String,
         body: String,
@@ -1535,7 +1582,11 @@ pub fn command_to(raw: &[u8], pair: &[String], speaker: &str) -> Command {
             return Command::Refused(why);
         }
         if !pair.iter().any(|name| name == seat) {
-            return Command::Refused(format!("@{seat} is not a lead-pair seat"));
+            let why = format!("@{seat} is not a lead-pair seat");
+            if crate::config::is_agent_name(seat) {
+                return Command::Refused(format!("{why}; /open {seat} opens a worker's pane"));
+            }
+            return Command::Refused(why);
         }
         return ask(seat, body);
     }
@@ -1546,6 +1597,7 @@ pub fn command_to(raw: &[u8], pair: &[String], speaker: &str) -> Command {
         let mut words = text.split_whitespace();
         let word = words.next().unwrap_or(text);
         return match (word, words.collect::<Vec<_>>().as_slice()) {
+            ("/help", []) => Command::Help,
             ("/close", []) => Command::Close(None),
             ("/close", [id]) => Command::Close(Some((*id).to_owned())),
             ("/close", _) => Command::Refused("/close takes at most one request id".to_owned()),
@@ -1570,7 +1622,7 @@ pub fn command_to(raw: &[u8], pair: &[String], speaker: &str) -> Command {
             ("/board", ["backlog"]) => Command::BoardBacklog,
             ("/board", _) => Command::BoardOperand,
             _ => Command::Refused(format!(
-                "unknown command {word}; to send it, name a seat: @{speaker} {word} \
+                "unknown command {word}; /help lists the commands; to send it, name a seat: @{speaker} {word} \
                  (a line starting with ! the same way)"
             )),
         };
@@ -1686,6 +1738,7 @@ pub struct Input {
     offer: Option<Offer>,
     /// No key from the read that accepted/discarded an offer may submit.
     spent: Option<Instant>,
+    resumed: Option<Instant>,
     target: Option<Target>,
     running: Option<Vec<String>>,
     can_redirect: bool,
@@ -1719,6 +1772,7 @@ struct Confirmation {
 
 #[derive(Debug)]
 struct Offer {
+    words: &'static str,
     bytes: Vec<u8>,
     how: String,
     at: Instant,
@@ -1904,6 +1958,7 @@ impl Input {
             Draft::Nothing => return Vec::new(),
             Draft::Offer(bytes) => {
                 self.offer = Some(Offer {
+                    words: OFFER,
                     bytes,
                     how: how.to_owned(),
                     at: Instant::now(),
@@ -1941,18 +1996,25 @@ impl Input {
         if self.since.is_none() {
             return Vec::new();
         }
+        let words = if how.is_empty() {
+            "unsent text from an earlier window · Enter restores · Esc discards"
+        } else {
+            OFFER
+        };
         self.offer = Some(Offer {
+            words,
             bytes: claim.bytes.clone(),
             how: how.to_owned(),
             at: Instant::now(),
             claim: Some(claim),
         });
-        vec![Effect::Print(OFFER.to_owned())]
+        vec![Effect::Print(words.to_owned())]
     }
 
     /// What a taken input found: a claim is offered, a kept line restored.
     pub(crate) fn restore_found(&mut self, found: super::submit::Found, how: &str) -> Vec<Effect> {
         match found {
+            super::submit::Found::Unsent(claim) => self.offer_claim(claim, ""),
             super::submit::Found::Claimed(claim) => self.offer_claim(claim, how),
             super::submit::Found::Draft(draft) => self.restore_for(draft, how),
             super::submit::Found::Restored(claim) => {
@@ -1988,6 +2050,14 @@ impl Input {
         if carried.claim.is_some() {
             self.provenance.claim = carried.claim;
         }
+    }
+
+    pub(crate) fn plain_draft(&self) -> bool {
+        self.provenance.claim.is_none() && self.provenance.supersedes.is_empty()
+    }
+
+    pub(crate) fn empty_or_shell(&self) -> bool {
+        self.composer.bytes.is_empty() || self.composer.bytes.starts_with(b"!")
     }
 
     /// Whether the composer is empty, offers nothing and carries nothing: only
@@ -2075,7 +2145,7 @@ impl Input {
             return Vec::new();
         };
         offer.at = Instant::now();
-        vec![Effect::Print(OFFER.to_owned())]
+        vec![Effect::Print(offer.words.to_owned())]
     }
 
     pub(crate) fn offering(&self) -> bool {
@@ -2115,6 +2185,15 @@ impl Input {
         self.keyed_with_clipboard(keys, false)
     }
 
+    fn too_early(&self, key: &Key, origin: Instant) -> bool {
+        self.since
+            .or(self.reading)
+            .is_none_or(|since| origin < since)
+            || self.spent.is_some_and(|spent| origin <= spent)
+            || (matches!(key, Key::Enter | Key::Redirect)
+                && self.resumed.is_some_and(|at| origin <= at))
+    }
+
     /// The caller knows the read bound to this writer. A paste in this batch
     /// also holds later sends, before the caller can start the read.
     fn keyed_with_clipboard(
@@ -2122,12 +2201,9 @@ impl Input {
         keys: Vec<(Key, Instant)>,
         mut reading_image: bool,
     ) -> Vec<Effect> {
-        let Some(since) = self.since.or(self.reading) else {
-            return Vec::new();
-        };
         let mut effects = Vec::new();
         for (key, origin) in keys {
-            if origin < since || self.spent.is_some_and(|spent| origin <= spent) {
+            if self.too_early(&key, origin) {
                 continue;
             }
             if let Some(offer) = &self.offer
@@ -2139,7 +2215,12 @@ impl Input {
                 match key {
                     Key::Enter => {
                         if let Some(offer) = self.offer.take() {
-                            effects.extend(self.restore_for(Draft::Kept(offer.bytes), &offer.how));
+                            if offer.how.is_empty() {
+                                self.composer.restore(&offer.bytes);
+                            } else {
+                                effects
+                                    .extend(self.restore_for(Draft::Kept(offer.bytes), &offer.how));
+                            }
                             self.provenance.claim = offer.claim;
                         }
                         self.spent = Some(origin);
@@ -2254,6 +2335,7 @@ impl Input {
                 self.speaker = at.filter(|_| raw.starts_with(b"@")).unwrap_or(self.speaker);
                 Effect::Ask { raw, seat, body }
             }
+            Command::Help => Effect::Print(HELP.to_owned()),
             Command::Close(id) => Effect::Close(id),
             Command::Open(name) => self.open(&name),
             Command::More(number) => Effect::More(number),
@@ -2272,6 +2354,7 @@ impl Input {
 
     fn read_only_line(&mut self, raw: &[u8]) -> Effect {
         match command_to(raw, &self.pair, self.speaker()) {
+            Command::Help => Effect::Print(HELP.to_owned()),
             Command::Open(name) => self.open(&name),
             Command::More(number) => Effect::More(number),
             Command::Board => Effect::Board,
@@ -2407,6 +2490,55 @@ impl Input {
     #[must_use]
     pub fn bare_view(&self, size: Size) -> View {
         self.composer.view("", size)
+    }
+
+    /// Recall displayed text literally. Even token-shaped words are text.
+    pub(crate) fn recall(&mut self, text: &str) {
+        self.vacate();
+        self.composer.insert(text.as_bytes());
+    }
+
+    /// Restore the app's own composer with no delivery claim. Ignore
+    /// submissions read before the human could see what came back.
+    pub(crate) fn resume_unsent(&mut self, bytes: &[u8]) -> Vec<Effect> {
+        self.composer.restore(bytes);
+        self.resumed = Some(Instant::now());
+        vec![Effect::Print("your unsent text is back".to_owned())]
+    }
+
+    /// An accepted offer still lives in the original writer's record.
+    pub(crate) fn draft_provenance(&mut self) -> &mut Provenance {
+        &mut self.provenance
+    }
+
+    /// The app stores an edited uncertain delivery under the original
+    /// address when the edit removed its prefix.
+    pub(crate) fn saved_bytes(&self) -> Vec<u8> {
+        let bytes = self.unsent();
+        if bytes.is_empty() || bytes.starts_with(b"!") {
+            return Vec::new();
+        }
+        if !bytes.starts_with(b"@")
+            && let Some(claim) = &self.provenance.claim
+        {
+            let seat = claim
+                .bytes
+                .split(u8::is_ascii_whitespace)
+                .next()
+                .unwrap_or_default();
+            let seat = if seat.starts_with(b"@") {
+                &seat[1..]
+            } else {
+                self.speaker().as_bytes()
+            };
+            return [b"@".as_slice(), seat, b" ", &bytes].concat();
+        }
+        bytes
+    }
+
+    /// Whole composer contents in the same form that Enter takes.
+    pub(crate) fn unsent(&self) -> Vec<u8> {
+        self.composer.resolved()
     }
 
     /// The draft on one line, made inert.

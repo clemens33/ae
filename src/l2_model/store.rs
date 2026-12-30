@@ -957,7 +957,7 @@ enum Scan {
     /// The legacy record's read, which neither caller passes over.
     Legacy(Result<SourceRead, Oversized>),
     /// A candidate is now this record: the bytes as read under its hold.
-    Moved(Vec<u8>),
+    Moved(Vec<u8>, bool),
     /// The other legacy claimant won the rename.
     Lost,
     /// The lock file's removal or the rename failed.
@@ -1111,6 +1111,78 @@ impl DraftRecord {
         publish_private(&self.path, bytes)
     }
 
+    /// One edit may combine several returned asks and the text typed since.
+    /// Write under the same provenance as the next delivery and remove the
+    /// superseded copies only once the combined line is safe. A checkpoint
+    /// or takeover never queues behind a delivery's guard.
+    pub(crate) fn checkpoint(
+        &self,
+        mut bytes: Vec<u8>,
+        claim: Option<(&Self, &mut Claim)>,
+        returned: &[&Self],
+        wait: Duration,
+    ) -> io::Result<()> {
+        let _mutation = self.mutation_for(wait)?;
+        let owner = claim
+            .as_ref()
+            .map(|(writer, _)| *writer)
+            .or_else(|| returned.first().copied())
+            .unwrap_or(self);
+        if returned.iter().copied().chain([owner]).any(|file| {
+            file.incarnation != self.incarnation || file.path.parent() != self.path.parent()
+        }) {
+            return Err(io::Error::other("the session changed"));
+        }
+        if let Some((_, proof)) = &claim {
+            let old = read_capped(&owner.path, CONSOLE_DRAFT_CAP);
+            if proof.record != owner.path
+                || proof.generation != owner.claimed.load(Ordering::SeqCst)
+                || !match old {
+                    Ok(SourceRead::Ready(line)) => line == proof.bytes,
+                    Ok(SourceRead::Absent) => proof.bytes.is_empty(),
+                    _ => false,
+                }
+            {
+                return Err(io::Error::other("the kept line changed"));
+            }
+        }
+        if !returned.is_empty()
+            && !bytes.is_empty()
+            && !bytes.starts_with(b"@")
+            && let Ok(SourceRead::Ready(raw)) = read_capped(&owner.path, CONSOLE_DRAFT_CAP)
+            && let Some(prefix) = raw
+                .split(u8::is_ascii_whitespace)
+                .next()
+                .filter(|head| head.starts_with(b"@"))
+        {
+            bytes = [prefix, b" ", &bytes].concat();
+        }
+        if bytes.len() as u64 > CONSOLE_DRAFT_CAP {
+            return Err(io::Error::other("the edited line is over the draft limit"));
+        }
+        if bytes.is_empty() {
+            remove_if_present(&owner.path)?;
+        } else {
+            publish_private(&owner.path, &bytes)?;
+        }
+        if let Some((_, proof)) = claim {
+            proof.bytes = bytes;
+        }
+        for file in returned.iter().copied().chain([self]) {
+            if file.path != owner.path {
+                remove_if_present(&file.path)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Retire an empty checkpoint only if the guard is immediately free.
+    pub(crate) fn release_empty(self) {
+        if let Ok(_mutation) = self.mutation_for(Duration::ZERO) {
+            let _ = remove_if_present(&lock_path(&self.path));
+        }
+    }
+
     /// The session directory this record lives in.
     #[must_use]
     pub fn dir(&self) -> Option<PathBuf> {
@@ -1238,7 +1310,7 @@ impl DraftRecord {
             _ => return (own, false),
         }
         match self.scan(keep, false) {
-            Ok(Scan::Moved(_)) => (read_capped(&self.path, CONSOLE_DRAFT_CAP), true),
+            Ok(Scan::Moved(..)) => (read_capped(&self.path, CONSOLE_DRAFT_CAP), true),
             // The other legacy claimant won. Never rescan or manufacture
             // a new record from the stale read; this acquisition is done.
             Ok(Scan::Lost) => (read_capped(&self.path, CONSOLE_DRAFT_CAP), false),
@@ -1259,7 +1331,7 @@ impl DraftRecord {
     /// A busy guard, a stale incarnation, an own or legacy record that cannot
     /// be read, or a failed listing, rename or unlink.
     pub fn claim_next(&self) -> io::Result<Option<Claim>> {
-        self.claim_next_where(&|_| true)
+        Ok(self.claim_next_where(&|_| true)?.map(|(claim, _)| claim))
     }
 
     /// [`Self::claim_next`] of an orphan `keep` accepts: one it refuses is
@@ -1268,10 +1340,11 @@ impl DraftRecord {
     /// # Errors
     ///
     /// As [`Self::claim_next`].
+    /// The flag names the legacy file before the rename loses its name.
     pub(crate) fn claim_next_where(
         &self,
         keep: &dyn Fn(&[u8]) -> bool,
-    ) -> io::Result<Option<Claim>> {
+    ) -> io::Result<Option<(Claim, bool)>> {
         let _mutation = self.mutation()?;
         match read_capped(&self.path, CONSOLE_DRAFT_CAP) {
             Ok(SourceRead::Absent) => {}
@@ -1282,8 +1355,8 @@ impl DraftRecord {
             }
             Err(Oversized) => return Err(io::Error::other("own draft over the cap")),
         }
-        let bytes = match self.scan(keep, true)? {
-            Scan::Moved(bytes) => bytes,
+        let (bytes, legacy) = match self.scan(keep, true)? {
+            Scan::Moved(bytes, legacy) => (bytes, legacy),
             Scan::Nothing | Scan::Lost => return Ok(None),
             Scan::Legacy(Ok(SourceRead::Invalid(why) | SourceRead::Unreadable(why))) => {
                 return Err(io::Error::other(why));
@@ -1293,11 +1366,34 @@ impl DraftRecord {
         };
         let generation = CLAIM_GENERATIONS.fetch_add(1, Ordering::SeqCst) + 1;
         self.claimed.store(generation, Ordering::SeqCst);
-        Ok(Some(Claim {
+        let claim = Claim {
             record: self.path.clone(),
             generation,
             bytes,
-        }))
+        };
+        Ok(Some((claim, legacy)))
+    }
+
+    /// Move a recovered composer onto its own fresh lifetime hold before
+    /// any delivery can borrow the claiming writer. Both holds must belong
+    /// to the same incarnation and the exact claim must still stand.
+    pub(crate) fn separate(&self, claim: &Claim, target: &Self) -> io::Result<()> {
+        let _mutation = self.mutation()?;
+        if self.incarnation != target.incarnation
+            || self.path.parent() != target.path.parent()
+            || !matches!(
+                read_capped(&target.path, CONSOLE_DRAFT_CAP),
+                Ok(SourceRead::Absent)
+            )
+            || claim.record != self.path
+            || claim.generation != self.claimed.load(Ordering::SeqCst)
+            || !matches!(read_capped(&self.path, CONSOLE_DRAFT_CAP), Ok(SourceRead::Ready(bytes)) if bytes == claim.bytes)
+        {
+            return Err(io::Error::other("the recovered draft changed"));
+        }
+        std::fs::rename(&self.path, &target.path)?;
+        self.claimed.store(0, Ordering::SeqCst);
+        Ok(())
     }
 
     /// The one orphan walk of [`Self::recover_where`] and
@@ -1356,7 +1452,7 @@ impl DraftRecord {
                 before_rename(&source, &self.path);
             }
             return Ok(match std::fs::rename(&source, &self.path) {
-                Ok(()) => Scan::Moved(bytes),
+                Ok(()) => Scan::Moved(bytes, legacy),
                 Err(why) if why.kind() == io::ErrorKind::NotFound => Scan::Lost,
                 Err(why) => Scan::Failed(why),
             });
@@ -1399,8 +1495,12 @@ impl DraftRecord {
     }
 
     fn mutation(&self) -> io::Result<File> {
+        self.mutation_for(LOCK_WAIT)
+    }
+
+    fn mutation_for(&self, wait: Duration) -> io::Result<File> {
         let dir = self.path.parent().unwrap_or(Path::new("."));
-        let held = open(dir).draft_mutation(LOCK_WAIT)?;
+        let held = open(dir).draft_mutation(wait)?;
         if DraftIncarnation::read(dir)? != self.incarnation {
             return Err(io::Error::other(format!(
                 "{}: draft belongs to a different session incarnation",

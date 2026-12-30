@@ -75,18 +75,23 @@ impl App {
             at,
             named: false,
             pinned: None,
+            history: None,
         });
         let input = self.inputs.entry(key.clone()).or_insert_with(|| {
-            self.bound.insert(key, seats.clone());
+            self.bound.insert(key.clone(), seats.clone());
             let mut input = Input::new(names(&seats));
             let _ = input.tick(Reading::Owner, at);
             input
         });
         let how = "(Agents: n/p, oo opens a seat)";
+        let saved = self
+            .unsent
+            .entry(key)
+            .or_insert_with(|| super::unsent::Draft::new(&record));
         let restored = if input.offering() {
             input.reoffer()
         } else if input.draft().is_empty() {
-            input.restore_found(self.recovery.find(&record), how)
+            saved.restore(input, &record, self.recovery.find(&record), how)
         } else {
             Vec::new()
         };
@@ -442,7 +447,108 @@ impl App {
         self.writer_input().is_some_and(Input::warning_unpainted)
     }
 
+    /// Recall only whole human asks. A collapsed attachment has lost its path.
+    /// Always quote a command with a seat so replay can only ask.
+    fn history(&self) -> Vec<String> {
+        let Some(writer) = &self.writer else {
+            return Vec::new();
+        };
+        let pair = names(&writer.seats);
+        self.lane
+            .items
+            .iter()
+            .rev()
+            .filter_map(|item| {
+                let Kind::Asked {
+                    to,
+                    gap: None,
+                    via: None,
+                    ..
+                } = &item.kind
+                else {
+                    return None;
+                };
+                let body = item.body.as_str();
+                if body.contains("[Image #") || body.contains("[File: ") {
+                    return None;
+                }
+                let routed = body.split_once('\n').filter(|(head, _)| {
+                    head.starts_with("(routed to you: ") && head.ends_with(')')
+                });
+                let words = routed.map_or(body, |(_, words)| words);
+                if words.starts_with(['@', '!', '/'])
+                    || (routed.is_none() && pair.iter().skip(1).any(|seat| seat == to))
+                {
+                    Some(format!("@{to} {words}"))
+                } else {
+                    Some(words.to_owned())
+                }
+            })
+            .take(20)
+            .collect()
+    }
+
+    /// A recalled line stays ordinary input, with no pending delivery.
+    fn recall(&mut self, key: &Key) -> bool {
+        if !matches!(key, Key::Up | Key::Down) {
+            if let Some(entry) = &mut self.entered {
+                entry.history = None;
+            }
+            return false;
+        }
+        let starting = self
+            .entered
+            .as_ref()
+            .is_some_and(|entry| entry.history.is_none());
+        if starting {
+            if *key != Key::Up || !self.writer_input().is_some_and(Input::composer_free) {
+                return false;
+            }
+            let history = self.history();
+            if let Some(entry) = &mut self.entered {
+                entry.history = Some((history, 0));
+            }
+        }
+        let current = self.writer_input().map(Input::unsent).unwrap_or_default();
+        let Some((lines, index)) = self
+            .entered
+            .as_mut()
+            .and_then(|entry| entry.history.as_mut())
+        else {
+            return false;
+        };
+        let expected = index
+            .checked_sub(1)
+            .and_then(|at| lines.get(at))
+            .map_or("", String::as_str);
+        if current != expected.as_bytes() {
+            if let Some(entry) = &mut self.entered {
+                entry.history = None;
+            }
+            return false;
+        }
+        *index = if *key == Key::Up {
+            (*index + 1).min(lines.len())
+        } else {
+            index.saturating_sub(1)
+        };
+        let text = index
+            .checked_sub(1)
+            .and_then(|at| lines.get(at))
+            .cloned()
+            .unwrap_or_default();
+        self.clear_composer_selection();
+        if let Some(input) = self.writer_input_mut() {
+            input.recall(&text);
+        }
+        true
+    }
+
     fn compose_effects(&mut self, key: Key, origin: Instant) -> Vec<Effect> {
+        if self.recall(&key) {
+            self.draft_changed();
+            return Vec::new();
+        }
         let Some(writer) = &self.writer else {
             return Vec::new();
         };
@@ -477,7 +583,29 @@ impl App {
             input.set_running(Some(running));
             input.set_route(route);
         }
-        input.keyed(vec![(key, origin)])
+        let edits = key.edits_draft() || matches!(key, Key::Enter | Key::Redirect);
+        let effects = input.keyed(vec![(key, origin)]);
+        if edits {
+            self.draft_changed();
+        }
+        if let [Effect::Ask { raw, .. } | Effect::Redirect { raw, .. }] = effects.as_slice()
+            && let Some(writer) = &self.writer
+            && self
+                .unsent
+                .get(&writer.key())
+                .is_some_and(|draft| draft.written)
+            && let Some(input) = self.writer_input_mut()
+        {
+            // The old copy is still on disk. A send now could offer it twice.
+            let carried = input.take_entered();
+            let _ = input.take_redirect();
+            input.give_back(raw, carried);
+            self.draft_changed();
+            return vec![Effect::Print(
+                "refused: could not remove the saved text".to_owned(),
+            )];
+        }
+        effects
     }
 
     /// One key while composing: Esc keeps the draft and browses, ^C over an
@@ -588,6 +716,7 @@ impl App {
         let key = writer.unwrap_or_else(|| (name.clone(), self.id(&name)));
         let cleared = self.inputs.get_mut(&key).is_some_and(Input::clear);
         if cleared {
+            self.draft_at(&key);
             self.clear_composer_selection();
             self.cleared_note(origin);
         }

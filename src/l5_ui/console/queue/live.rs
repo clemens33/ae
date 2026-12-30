@@ -232,6 +232,35 @@ impl Live {
         }
     }
 
+    /// Returned records remain under this queue's lifetime locks. Borrow
+    /// only those named by the composer. Never hold a takeover for a worker.
+    pub(crate) fn with_returned<T>(
+        &self,
+        dir: &std::path::Path,
+        names: &[String],
+        save: impl FnOnce(&[&DraftRecord]) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if names.is_empty() {
+            return save(&[]);
+        }
+        let mut held = self.records.try_lock().map_err(|_| "the queue is busy")?;
+        let mut files = Vec::new();
+        // Keep the original key for delete. A rename moves the file, but
+        // the queue still names the destination it accepted at Enter.
+        for ((original, name), record) in held.iter_mut() {
+            if let Some(index) = names.iter().position(|id| id == name) {
+                if original != dir && !record.follow(dir) {
+                    return Err("the returned record belongs to another session".to_owned());
+                }
+                files.push((index, &*record));
+            }
+        }
+        // The first returned line supplies the address of the combined text.
+        files.sort_unstable_by_key(|&(index, _)| index);
+        let ordered = files.into_iter().map(|(_, file)| file).collect::<Vec<_>>();
+        save(&ordered)
+    }
+
     /// The composer record of its session: a recovered draft is consumed
     /// through it, and a quit keeps an unsaved line in it.
     pub(crate) fn adopt(&self, composer: &Arc<DraftRecord>) {

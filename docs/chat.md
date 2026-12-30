@@ -413,14 +413,15 @@ it never erases lane output, never draws a row wider than the pane and never
 touches the draft.
 
 Keys edit at a cursor, which the terminal cursor shows where the next character
-goes: Left and Right move one character (a byte that is not UTF-8 is its own),
-Home and End — also `^A` and `^E` — go to the start or end of the whole draft,
-not of a row, Delete and Backspace erase the character at or before it, and
+goes. `/help` lists the commands. Left and Right move one character (a byte that is not UTF-8 is its own),
+Home and End — also `^A` and `^E` — go to the start or end of the current line
+between line breaks. Up and Down move one line at the same column, stopping at
+the end of a shorter line. Delete and Backspace erase the character at or before it, and
 typed or pasted text goes in at it byte for byte, even where it completes a
 character with the bytes after it; the next arrow or erase key then acts from
 the end of that character. A cursor before a line break at the end of a full
 row is drawn on that row's last cell. `^U` clears the whole draft, wherever the
-cursor is, `^W` erases the word before the cursor (back to whitespace), `Alt+Backspace` (`ESC DEL`, Option as Meta) the one before it up to a non-letter, non-digit, and `^K` the rest of the cursor's line (its line break when nothing is left on it); `^Y` puts what `^U`, `^W`, `Alt+Backspace` or `^K` last took back at the cursor, once (the newest erase wins; a send ends it). Up, Down, Insert, PgUp, PgDn and modified navigation keys are
+cursor is, `^W` erases the word before the cursor (back to whitespace), `Alt+Backspace` (`ESC DEL`, Option as Meta) the one before it up to a non-letter, non-digit, and `^K` the rest of the cursor's line (its line break when nothing is left on it); `^Y` puts what `^U`, `^W`, `Alt+Backspace` or `^K` last took back at the cursor, once (the newest erase wins; a send ends it). Insert, PgUp, PgDn and modified navigation keys are
 consumed and do nothing; `^V` reads a clipboard image; any other plain control byte is a literal draft byte.
 `^V` in the owner chat inserts the clipboard image as an attachment token at the
 cursor, with spaces where needed. The draft shows it as `[Image #N]` (N counts on
@@ -476,6 +477,8 @@ confirmed`. Check the seat before resending: the message may already have arrive
 
 Each writing process keeps its own recovery record, protected by a lifetime
 lock even while it browses. A live window's kept line stays in that window.
+An unsent text from the app without a seat prefix says
+`unsent text from an earlier window · Enter restores · Esc discards`.
 When writing starts, a line from an earlier process is offered only if its
 lifetime lock proves that process gone. Unknown liveness skips the record.
 The offer says `kept line from an earlier window; may already have been sent`,

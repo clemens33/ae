@@ -527,8 +527,8 @@ fn engage(held: &Instance, caller: &Caller) -> Verdict {
 
 /// The one line the app that was taken over leaves.
 #[must_use]
-pub fn took_over_line(requester: u32) -> String {
-    format!("ae app: {requester} took over\n")
+pub fn took_over_line() -> &'static str {
+    "ae app: another terminal took over\n"
 }
 
 /// The one line a second app leaves after it focused the running one, naming

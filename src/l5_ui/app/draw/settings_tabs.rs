@@ -329,7 +329,9 @@ fn live_seat_rows(
 }
 
 /// The write, held and settings keys the help lists beside the browse table.
-const WRITE_KEYS: [(&str, &str); 23] = [
+const WRITE_KEYS: [(&str, &str); 27] = [
+    ("G End", "go to the newest turn when browsing"),
+    ("Enter", "show the marked long turn in full"),
     ("Enter", "send the line"),
     ("Alt+Enter ^J", "new line in the draft"),
     ("^V", "attach a clipboard PNG"),
@@ -338,6 +340,7 @@ const WRITE_KEYS: [(&str, &str); 23] = [
     ("^C", "clear a draft; an empty one quits at once"),
     ("^C", "just after a clear: arms; again in 2 s quits"),
     ("Left Right", "move the cursor"),
+    ("Up Down", "move a line; empty: recall sent texts"),
     ("Home End", "start / end of line"),
     ("PgUp PgDn", "scroll the chat a page"),
     ("^A ^E", "start / end of line"),
@@ -352,7 +355,11 @@ const WRITE_KEYS: [(&str, &str); 23] = [
     ("@seat text", "ask that seat"),
     ("/close [id]", "withdraw your open ask"),
     ("/open seat", "open that seat's pane"),
-    ("!command", "run it: a popup in tmux, else started"),
+    ("/help", "show these keys"),
+    (
+        "!command",
+        "run it: a popup in tmux; outside, its output here",
+    ),
 ];
 
 const HELD_KEYS: [(&str, &str); 4] = [

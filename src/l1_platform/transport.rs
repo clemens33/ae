@@ -434,6 +434,15 @@ fn detached_stdin(streams: Streams<'_>) -> std::io::Result<Option<std::process::
     }
 }
 
+fn detached_watch(streams: Streams<'_>) -> (Streams<'_>, Option<&ShellCapture>) {
+    match streams {
+        Streams::Shell(dir, capture) => (Streams::DetachedIn(dir), Some(capture)),
+        other => (other, None),
+    }
+}
+
+type ShellSink = (std::fs::File, std::sync::mpsc::Sender<std::process::Output>);
+
 /// Run `program` with `args`; report whether it succeeded, and what it printed.
 fn spawn<A: AsRef<std::ffi::OsStr>>(
     program: &str,
@@ -442,26 +451,34 @@ fn spawn<A: AsRef<std::ffi::OsStr>>(
     streams: Streams<'_>,
     feed: Option<&[u8]>,
 ) -> Option<std::process::Output> {
+    let (streams, watcher) = detached_watch(streams);
     let mut command = command_for(program, args, envs, declares_utf8(program, streams));
     note_spawn(command.get_program(), command.get_args());
     if matches!(streams, Streams::InheritStderr) {
         command.stderr(std::process::Stdio::inherit());
     }
     if let Some(input) = detached_stdin(streams).ok()? {
+        command.stdin(input);
         if let Streams::DetachedIn(dir) = streams {
             command.current_dir(dir);
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
         }
-        command.stdin(input);
-        command.stdout(std::process::Stdio::null());
-        command.stderr(std::process::Stdio::null());
+        let capture = if let Some(watch) = watcher {
+            command.stdout(watch.file.try_clone().ok()?);
+            command.stderr(watch.file.try_clone().ok()?);
+            Some((watch.file.try_clone().ok()?, watch.sender.clone()))
+        } else {
+            command.stdout(std::process::Stdio::null());
+            command.stderr(std::process::Stdio::null());
+            None
+        };
         let mut child = command.spawn().ok()?;
-        // A long-lived watchdog schedules many short children, and lifecycle
-        // callers share this detached leg for their supervisors. Dropping the
-        // handles leaves zombies while their parent lives, so one tiny waiter
-        // owns each handle while the detached child still outlives its caller.
+        // Detached children may outlive their caller. A waiter reaps each
+        // child so a long-lived watchdog never accumulates zombies.
         std::thread::spawn(move || {
-            let _ = child.wait();
+            if let (Some(sink), Ok(status)) = (capture, child.wait()) {
+                shell_exit(sink, status);
+            }
         });
         return Some(std::process::Output {
             status: std::process::ExitStatus::default(),
@@ -490,16 +507,10 @@ fn spawn<A: AsRef<std::ffi::OsStr>>(
         command.env_remove("TMUX").env_remove("TMUX_PANE");
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         let status = command.status().ok()?;
-        let mut cursor = file;
-        let mut bytes = Vec::new();
-        if std::io::Seek::seek(&mut cursor, std::io::SeekFrom::Start(0)).is_ok() {
-            let mut limited = std::io::Read::take(cursor, cap);
-            let _ = std::io::Read::read_to_end(&mut limited, &mut bytes);
-        }
         return Some(std::process::Output {
             status,
             stdout: Vec::new(),
-            stderr: bytes,
+            stderr: captured_bytes(file, cap),
         });
     }
     if let Streams::TerminalReason { file, cap } = streams {
@@ -507,18 +518,10 @@ fn spawn<A: AsRef<std::ffi::OsStr>>(
         command.stderr(std::process::Stdio::from(handle));
         command.env_remove("TMUX").env_remove("TMUX_PANE");
         let status = command.status().ok()?;
-        // The child wrote through a dup of this handle, so the offset is
-        // shared and sits at the end: rewind, then read AT MOST `cap` bytes.
-        let mut cursor = file;
-        let mut bytes = Vec::new();
-        if std::io::Seek::seek(&mut cursor, std::io::SeekFrom::Start(0)).is_ok() {
-            let mut limited = std::io::Read::take(cursor, cap);
-            let _ = std::io::Read::read_to_end(&mut limited, &mut bytes);
-        }
         return Some(std::process::Output {
             status,
             stdout: Vec::new(),
-            stderr: bytes,
+            stderr: captured_bytes(file, cap),
         });
     }
     if let Streams::CapturedToFile { file, cap } = streams {
@@ -884,6 +887,8 @@ enum Streams<'a> {
     /// [`Streams::Detached`], started in this directory and in a process group
     /// of its own, so a signal to ae's terminal never reaches it.
     DetachedIn(&'a Path),
+    /// A detached human command whose waiter reports the result.
+    Shell(&'a Path, &'a ShellCapture),
     /// Stdout redirected into this scratch handle — its owner created it
     /// exclusively at 0600 — and read back after the child exits, at most
     /// `cap + 1` bytes. The `opencode` legs need it: `opencode export` exits
@@ -3602,13 +3607,49 @@ pub(crate) fn open_popup(server: &ServerId, args: &[String]) -> bool {
     addressable(server) && spawn(PROGRAM, args, &[], Streams::Detached, None).is_some()
 }
 
-/// The `!` leg outside tmux: the human's own line, one argument to a FIXED
-/// `/bin/sh -c`, started in `dir` with null streams and never waited for. ae
-/// writes no script text and reads no `$SHELL`. Whether it started.
-#[must_use]
-pub(crate) fn run_shell_line(argv: &crate::console::shell::ShellArgv, dir: &Path) -> bool {
-    let streams = Streams::DetachedIn(dir);
-    spawn("/bin/sh", argv.as_args(), &[], streams, None).is_some()
+fn shell_exit((file, sender): ShellSink, status: std::process::ExitStatus) {
+    let _ = sender.send(std::process::Output {
+        status,
+        stdout: captured_bytes(&file, SHELL_LIMIT + 1),
+        stderr: Vec::new(),
+    });
+}
+
+/// The child wrote through a duplicate of this handle. The offset is
+/// shared and sits at the end. Rewind and read at most cap bytes.
+fn captured_bytes(file: &std::fs::File, cap: u64) -> Vec<u8> {
+    let mut cursor = file;
+    let mut bytes = Vec::new();
+    if std::io::Seek::seek(&mut cursor, std::io::SeekFrom::Start(0)).is_ok() {
+        let mut limited = std::io::Read::take(cursor, cap);
+        let _ = std::io::Read::read_to_end(&mut limited, &mut bytes);
+    }
+
+    bytes
+}
+
+pub(crate) const SHELL_LIMIT: u64 = 64 * 1024;
+pub(crate) type ShellWatch = std::sync::mpsc::Receiver<std::process::Output>;
+
+#[derive(Debug)]
+struct ShellCapture {
+    file: std::fs::File,
+    sender: std::sync::mpsc::Sender<std::process::Output>,
+}
+
+/// Start the human's own line as one argument to a fixed /bin/sh -c. The
+/// detached waiter reports both streams in order. Even if the app leaves,
+/// the child can keep writing to its unlinked file.
+pub(crate) fn run_shell_line(
+    argv: &crate::console::shell::ShellArgv,
+    dir: &Path,
+) -> Option<ShellWatch> {
+    let (sender, watch) = std::sync::mpsc::channel();
+    let file = CaptureScratch::tagged("shell")?.file().try_clone().ok()?;
+    let capture = ShellCapture { file, sender };
+    let streams = Streams::Shell(dir, &capture);
+    spawn("/bin/sh", argv.as_args(), &[], streams, None)?;
+    Some(watch)
 }
 
 /// The orchestrator autostart's child: `program` — this very binary — with

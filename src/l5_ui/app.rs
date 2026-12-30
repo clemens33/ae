@@ -171,6 +171,7 @@ mod tools_keys_tests;
 mod tools_spec;
 mod topics;
 mod tty;
+mod unsent;
 pub mod upgrade;
 #[cfg(test)]
 #[path = "../../tests/it/app_view_state_spec.rs"]
@@ -328,6 +329,8 @@ struct Entry {
     named: bool,
     /// Only while applying one Enter's effects.
     pinned: Option<String>,
+    /// Newest first, at the first Up. Index zero is the empty composer.
+    history: Option<(Vec<String>, usize)>,
 }
 
 /// A view an earlier app handed over, waiting for the fleet read that settles
@@ -392,6 +395,7 @@ struct App {
     /// Each incarnation's input, by `(name, session_id)`: its draft and
     /// speaker outlive a writer, until a fleet read proves it gone.
     inputs: BTreeMap<(String, String), Input>,
+    unsent: BTreeMap<(String, String), unsent::Draft>,
     recovery: submit::Recovery,
     /// The lead pair each incarnation was first written with: a changed pair
     /// refuses rather than sending elsewhere.
@@ -485,6 +489,7 @@ struct App {
     cleared_at: Option<Instant>,
     /// Why a paste was not taken, until its window ends.
     flash: Option<(String, Instant)>,
+    key_hint_shown: bool,
     /// The lane the turn fingerprints were built from, with them.
     keyed: Option<(Rc<Lane>, Rc<[u64]>)>,
     /// The read of the browse paste that started this entry: its later
@@ -492,6 +497,8 @@ struct App {
     admitted: Option<Instant>,
     /// Asks waiting for the loop to deliver them.
     queued: Vec<Queued>,
+    /// Detached shells that can still answer in the chat.
+    shells: Vec<flight::Running>,
     /// The newest line handed to this process's queue, until it leaves it
     /// or pauses its seat.
     flight: Option<console::queue::Hand>,
@@ -640,6 +647,7 @@ impl App {
             overview: overview::Overview::default(),
             pair: Vec::new(),
             inputs: BTreeMap::new(),
+            unsent: BTreeMap::new(),
             recovery: submit::Recovery::default(),
             bound: BTreeMap::new(),
             read_only: "the fleet is not read yet".to_owned(),
@@ -683,9 +691,11 @@ impl App {
             armed: None,
             cleared_at: None,
             flash: None,
+            key_hint_shown: false,
             keyed: None,
             admitted: None,
             queued: Vec::new(),
+            shells: Vec::new(),
             flight: None,
             unanswered: None,
             sends: BTreeMap::new(),
@@ -856,6 +866,10 @@ impl App {
             }
             if let Some(mut input) = self.inputs.remove(&old) {
                 input.follow_draft(&old.0, dir);
+                if let Some(mut saved) = self.unsent.remove(&old) {
+                    saved.follow(dir);
+                    self.unsent.insert(next.clone(), saved);
+                }
                 self.inputs.insert(next.clone(), input);
             }
             if let Some(bound) = self.bound.remove(&old) {
@@ -921,6 +935,7 @@ impl App {
                     self.held = Some(why.to_owned());
                 }
             }
+            self.unsent.remove(&key);
             self.bound.remove(&key);
             if !input.draft().is_empty() {
                 self.notice(&key.0, format!("draft for {} dropped: {why}", key.0));

@@ -220,6 +220,7 @@ pub fn run(
         }
         // A waiting quit whose words changed owes a frame.
         dirty |= app.again;
+        app.save_due(Instant::now());
         app.persist_view(Instant::now());
         app.focus();
         // A request that names this app ends it like a quit; `end` hands over.
@@ -521,13 +522,14 @@ fn end(
         app.owe_view();
     }
     // The last word of the durable view, once the terminal is back.
+    app.keep_unsent(err);
     leave_the_view(&mut app, err);
     if let Some(held) = &held {
         held.acknowledge();
     }
     app.finish_flight(err, FLIGHT_QUIT_BOUND)?;
-    if let Some(requester) = requester {
-        err.write_all(instance::took_over_line(requester).as_bytes())?;
+    if requester.is_some() {
+        err.write_all(instance::took_over_line().as_bytes())?;
         return Ok(0);
     }
     let in_tmux = app.server.is_some();

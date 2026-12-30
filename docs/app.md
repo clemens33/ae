@@ -361,7 +361,15 @@ the Settings overlay swallows a paste silently.
 While you write, the app [routes a plain line](#routing-a-line) to the session's lead or colead.
 Use `@<seat> text` to pick either seat for one line. `/close` withdraws your newest open ask.
 `!<command>` runs that line as your own command ([Running a command](#running-a-command)).
-You can have ten open asks. An eleventh waits (`waiting: cap-full`). See [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends, and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal keeps the line in the composer. When the app takes your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write. `End` moves the draft cursor. The composer shows the
+You can have ten open asks. An eleventh waits (`waiting: cap-full`). See [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends, and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal keeps the line in the composer. When the app takes your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write.
+`Home` and `End` (`^A` and `^E`) move to the ends of the current line.
+Up and Down move between line breaks at the same column, or to the end of a shorter line.
+In an empty draft, Up recalls the newest of up to 20 whole asks from your chat.
+Up recalls older ones. Down returns to newer ones and then to an empty draft.
+An edit or a cursor move ends recall. The app skips relays, gaps and attachment labels.
+It keeps an explicit address for the other seat and adds one to protect command-like text.
+`/help` opens Settings on Keys. While browsing, the first unknown key points to `?`.
+ The composer shows the
 whole draft as the chat does — the same wrap, each pasted line break its own
 row, all of it under the address row from the column's left edge, and past its rows the window
 around the cursor with `… +N lines above` and `… +N lines below` among them
@@ -1834,14 +1842,17 @@ once a minute per session and starts no process.
 `!<command>` in a window that writes runs that one line as your own command, in
 the selected session's recorded work dir, and writes nothing to the session: no
 journal row, no kept draft, no ask, no seat and no Telegram message — the
-outcome is one `ae` line in this window's lane only. Inside tmux it opens the same
+outcome appears in `ae` lines in this window's lane only. Inside tmux it opens the same
 popup [`ae chat`'s `!`](chat.md#run-a-command) opens, on the client whose active pane is
 this app, and says `! <command> - popup started`. Outside tmux there is no popup:
 ae starts `/bin/sh -c <command>` itself — the program fixed, the line one argument,
-no `$SHELL` read — detached in a process group of its own, with stdin, stdout and
-stderr on `/dev/null`, never waited for, and says `! <command> - started`. Its
-output goes nowhere; redirect it to a file to keep it. Quitting the app leaves it
-running.
+no `$SHELL` read — in its own process group with standard input from `/dev/null`. You can keep
+writing while the chat says `! <command> - running in <dir>`. When the command ends,
+the chat shows `done` or the failure and exit code. It shows the first 20 lines
+of combined output and errors, up to 64 KiB. If you quit, the command keeps
+running and the app loses its output. The command writes to a private, unlinked
+temporary file that can grow until the last writer closes it. Redirect long-running
+output to a file you manage. An automatic restart waits for running commands.
 
 The session is proven first, as a send proves it: a session replaced since
 writing started ends the writing and puts the line back as a held draft. Any other
@@ -1888,7 +1899,7 @@ delivery's own words. A session replaced under its name, a changed lead pair, a
 meta that is gone or a server that cannot be named refuses the ask and ends the
 writing: the locks are released and the composer is held as
 `not writing: <why> · Esc browses`, the refused line back in the draft (a
-`/close` as `/close` or `/close <id>`), kept in memory only, and every key
+`/close` as `/close` or `/close <id>`), kept for this session, and every key
 swallowed as above. Without a key, the read every 5 seconds re-proves the
 writer's `session_id` and lead pair against the meta and ends the writing the
 same way when the session was replaced, its pair changed or its meta is gone; a
@@ -1910,9 +1921,16 @@ run of the app writes it: a different pair refuses as above, and the original
 pair coming back writes again with the kept draft. A fleet read that proves a
 session replaced under its name (a new `session_id`) or gone drops its draft
 from memory, once, with one `ae` line `draft for <session> dropped: <why>`; an
-id ae could not read drops nothing. The kept draft on disk comes back only when
-writing starts into an empty composer, under the `Kept line, maybe already
-sent` banner, which names a way to check the target pair from the app (the
+id ae could not read drops nothing.
+
+The app saves unsent text for each session about two seconds after the last edit
+and at exit, including a takeover. A lost connection can cost the latest edits.
+The exit names each saved draft and any save error. A line starting with `!` stays
+out of the saved text. Each draft has its own private file, up to 65536 bytes.
+When you start writing with an empty composer, the app restores your unsent text
+at once. A paste follows it. A fresh Enter sends it to the address you see.
+A line starting with `@`, an old recovery file or a line that may have reached
+a seat gets the `Kept line, maybe already sent` banner, which names a way to check the target pair from the app (the
 Agents: `n` / `p`, `oo` opens a seat), never `prefix H`, which jumps the
 host's own pair; a draft kept in memory wins, never merged. The owner `ae chat`
 tries the lease inside its own admission: while an app is sending to its
@@ -1981,7 +1999,7 @@ window and pane. A second `ae app` reads that record:
   nothing over.
 - From anywhere else (outside tmux, another server), it asks the running app to
   hand over, through the file `app-takeover`. The running app saves its view,
-  acknowledges in `app-takeover-ack`, quits, prints `ae app: <pid> took over` and
+  saves and releases unsent drafts, acknowledges in `app-takeover-ack`, quits, prints `ae app: another terminal took over` and
   lets go of the lock. The new app then opens with that saved view. If nothing
   acknowledges within 5 seconds, the new app refuses and names the pid. It never
   signals a process.

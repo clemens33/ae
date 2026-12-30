@@ -414,14 +414,18 @@ pub(crate) fn owns(
 /// # Errors
 ///
 /// Why nothing started.
-pub(crate) fn shell(place: Place<'_>, dir: &str, line: &str) -> Result<String, String> {
+pub(crate) fn shell(
+    place: Place<'_>,
+    dir: &str,
+    line: &str,
+) -> Result<(String, Option<transport::ShellWatch>), String> {
     if !lifecycle::dir_exists(std::path::Path::new(dir)) {
         return Err(format!("its work dir {dir} is gone"));
     }
     let Place::Tmux { server, pane } = place else {
         let argv = ShellArgv::of(line).ok_or("a fact failed its grammar")?;
-        if transport::run_shell_line(&argv, std::path::Path::new(dir)) {
-            return Ok(said(line, false));
+        if let Some(watch) = transport::run_shell_line(&argv, std::path::Path::new(dir)) {
+            return Ok((format!("! {line} - running in {dir}"), Some(watch)));
         }
         return Err("/bin/sh did not start".to_owned());
     };
@@ -429,7 +433,7 @@ pub(crate) fn shell(place: Place<'_>, dir: &str, line: &str) -> Result<String, S
     let client = popup_client(&clients, pane)?;
     let args = popup_args(server, &client, dir, line).ok_or("a fact failed its grammar")?;
     if transport::open_popup(server, &args) {
-        Ok(said(line, true))
+        Ok((said(line, true), None))
     } else {
         Err("tmux did not start".to_owned())
     }
@@ -1339,7 +1343,7 @@ impl Term {
         let started = self.owns(console).unwrap_or_else(unread).and_then(|()| {
             let (server, pane) = (self.server.as_ref().zip(self.me.as_deref()))
                 .ok_or("this chat is not in a tmux pane")?;
-            shell(Place::Tmux { server, pane }, &console.work_dir()?, line)
+            shell(Place::Tmux { server, pane }, &console.work_dir()?, line).map(|(words, _)| words)
         });
         started.map_or_else(
             |why| {
@@ -1643,7 +1647,7 @@ impl Term {
                 .and_then(|record| submit::next_offer(&record).map_err(|why| why.to_string()));
             if let Ok(Some(claim)) = claimed {
                 self.input.offer_found();
-                effects.extend(self.input.offer_claim(claim, "(prefix H)"));
+                effects.extend(self.input.restore_found(claim, "(prefix H)"));
             }
         }
         effects

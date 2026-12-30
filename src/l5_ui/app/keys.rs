@@ -482,7 +482,21 @@ pub(super) fn browse_byte(app: &mut App, byte: u8, origin: Instant) -> Option<bo
         _ => {}
     }
     let mut redraw = disarmed || turned;
-    for key in model::browse_keys(&Key::Text(vec![byte])) {
+    let keys = model::browse_keys(&Key::Text(vec![byte]));
+    let unknown = match byte {
+        b'1'..=b'9' => usize::from(byte - b'0') > app.fleet.rows.len(),
+        b'W' | b'T' | b'D' | b'a' => false,
+        _ => byte.is_ascii_graphic() && keys.is_empty(),
+    };
+    if unknown && !app.key_hint_shown {
+        app.key_hint_shown = true;
+        app.flash = Some((
+            "that key does nothing here · ? lists the keys".to_owned(),
+            Instant::now(),
+        ));
+        return Some(true);
+    }
+    for key in keys {
         if app.entry_step(key, origin) {
             redraw = true;
             continue;
