@@ -1635,6 +1635,7 @@ pub fn run(
         .or_else(|| crate::doors::local_config(&crate::doors::cwd(), Some(&global)));
     let facts = gather(root, args.global.as_deref(), local.as_deref());
     let mut document = report(&facts);
+    watchdog_rows(root, &facts, &mut document);
     effort_floor_rows(&global, local.as_deref(), &mut document);
     profile_successor_rows(&global, local.as_deref(), &mut document);
     let switches = crate::features::load(&global).unwrap_or_default();
@@ -1671,6 +1672,17 @@ pub fn run(
     let code = document.exit_code();
     crate::error::with_status(code, write!(out, "{}", document.render()))?;
     Ok(code)
+}
+
+fn watchdog_rows(root: &Path, facts: &Facts, out: &mut Report) {
+    let dirs = crate::lifecycle::sessions_dir(root);
+    for live in facts.sessions.iter().filter(|s| s.live) {
+        let path = dirs.join(&live.name);
+        let note = crate::watchdog_lifecycle::missing_notice(&live.server, &live.name, &path);
+        if let Some(line) = note {
+            out.push(Level::Warn, "watchdog", &line);
+        }
+    }
 }
 
 /// The `account-copy` rows: one WARN per `[workspace] account_copy` name no

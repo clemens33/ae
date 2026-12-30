@@ -284,7 +284,8 @@ fn run_inner(
                         return Ok(EXIT_FAILED);
                     }
                 };
-            stop(root, &server, &target, &meta_dir, &caller, out, err)
+            let request = (&caller, held.is_some());
+            stop(root, &server, &target, &meta_dir, request, out, err)
         }
     }
 }
@@ -379,7 +380,7 @@ fn status(
     meta_dir: &Path,
     out: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    match presence(server, session, meta_dir) {
+    match observe(server, session, meta_dir) {
         Presence::Running(pid) => writeln!(out, "Watchdog is running (pid {pid}).")?,
         Presence::Stopped => writeln!(out, "Watchdog is not running.")?,
         // An unanswerable server is NOT absence: reporting "not running" about
@@ -402,7 +403,8 @@ fn abort_start(
     audit: &str,
 ) -> crate::error::Result<u8> {
     writeln!(err, "{err_line}")?;
-    caller.audit(meta_dir, audit, err);
+    let reason = audit.strip_prefix("refused: ").unwrap_or(audit);
+    caller.audit(meta_dir, &format!("refused: {reason}"), err);
     Ok(EXIT_FAILED)
 }
 
@@ -474,10 +476,11 @@ fn abort_on_missing_registration(
     session: &str,
     meta_dir: &Path,
     caller: &Caller,
-    pane: &str,
+    (pane, hint): (&str, &mut bool),
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    let kill = watchdog_glue::kill_owned_pane(server, pane, session, Some(AGENT_STAMP), err)?;
+    let kill = watchdog_glue::kill_created_pane(server, pane, session, AGENT_STAMP, err)?;
+    *hint = kill == watchdog_glue::KillOutcome::Killed;
     let (err_line, audit) = registration_abort_lines(session, pane, &kill);
     abort_start(meta_dir, caller, err, &err_line, &audit)
 }
@@ -505,6 +508,94 @@ fn registration_abort_lines(
     }
 }
 
+pub(crate) fn unstamped(panes: &[tmux::ObservedAgent]) -> bool {
+    !panes.is_empty()
+        && panes.iter().all(|p| {
+            tmux::pane_id_is_valid(&p.pane)
+                && p.agent != AGENT_STAMP
+                && !watchdog_glue::legacy_stamp(&p.agent)
+        })
+}
+
+fn recorded_on(dir: &Path, server: &ServerId) -> bool {
+    let read = meta::read_bytes(dir);
+    let Ok(bytes) = read else { return false };
+    let key = meta::first_value(&bytes, "watchdog").map_or("loop", |_| "watchdog");
+    meta::sole_value(&bytes, key).is_some_and(|value| value.eq_ignore_ascii_case(b"true"))
+        && matches!(lifecycle::server_of(&bytes), meta::ServerSelector::Positive(id)
+            if &ServerId::Selected(id) == server)
+}
+
+fn missing_pane(server: &ServerId, session: &str) -> bool {
+    let short = transport::observe_agents(server, session);
+    let rich = transport::observe_watch_panes(server, session);
+    let census = short.zip(rich);
+    let Some((a, b)) = census else { return false };
+    // Only the independent seven-field reading proves a genuine empty stamp.
+    unstamped(&a)
+        && a.len() == b.len()
+        && a.iter().zip(b).all(|(seat, row)| {
+            seat.pane == row.pane_id
+                && seat.agent == row.agent.unwrap_or_default()
+                && row.pane_pid.is_some_and(|pid| pid > 0)
+                && row.window.is_some()
+                && !row.current_command.is_empty()
+        })
+}
+
+fn notice(session: &str) -> String {
+    format!("ae: '{session}' has no watchdog; run ae watchdog start {session}.")
+}
+
+// Stops can overlap one another, even while one is stuck at kill-pane.
+fn stop_share(dir: &Path) -> std::io::Result<Starts> {
+    let lock = crate::store::lock_file(&dir.join(START_LOCK))?;
+    lock.try_lock_shared()?;
+    let share = Starts { lock };
+    let busy = std::io::ErrorKind::WouldBlock;
+    share.cover(dir).then_some(share).ok_or_else(|| busy.into())
+}
+
+pub(crate) fn missing_notice(server: &ServerId, session: &str, dir: &Path) -> Option<String> {
+    if !lifecycle::name_is_valid(session)
+        || !recorded_on(dir, server)
+        || !missing_pane(server, session)
+    {
+        return None;
+    }
+    let idle = match crate::store::open_regular(&dir.join(START_LOCK)) {
+        Ok(lock) => lock.try_lock().is_ok() && (Starts { lock }).cover(dir),
+        Err(why) => why.kind() == std::io::ErrorKind::NotFound,
+    };
+    (idle && recorded_on(dir, server)).then(|| notice(session))
+}
+
+/// Reattach already holds the lifecycle lock. Never wait for maintenance
+/// or reap anything here. Prove the gap again after excluding every starter.
+pub(crate) fn repair(server: &ServerId, session: &str, dir: &Path, err: &mut impl Write) {
+    if !lifecycle::name_is_valid(session) || !recorded_on(dir, server) {
+        return;
+    }
+    let lock = hold_starts(dir, Duration::ZERO);
+    let Ok(held) = lock else { return };
+    if !held.cover(dir) || !missing_pane(server, session) || !recorded_on(dir, server) {
+        return;
+    }
+    // A recycled pid must not count as registration of the new pane.
+    if let Some(pid) = watchdog_glue::read_pid(dir) {
+        let _ = watchdog_glue::clear_pid(dir, pid);
+    }
+    let caller = Caller::of(Some("ae:reattach"), START_ACTION, None, "", session);
+    let Ok(caller) = caller else { return };
+    let mut hint = true;
+    let how = (None, Some(&held), &mut hint);
+    let mut out = std::io::sink();
+    let result = spawn(server, session, dir, how, &caller, &mut out, err);
+    if hint && !matches!(result, Ok(0)) && recorded_on(dir, server) {
+        let _ = writeln!(err, "{}", notice(session));
+    }
+}
+
 /// `watchdog start` — reap, serialize, spawn the pane, wait for registration.
 fn start(
     server: &ServerId,
@@ -528,17 +619,18 @@ fn start(
         |_| Ok(None),
     );
     let Ok(own) = own else {
-        writeln!(
-            err,
-            "Watchdog start deferred: could not acquire the start lock (another start in progress)."
-        )?;
-        let outcome = "refused: could not acquire the start lock (another start in progress)";
-        caller.audit(meta_dir, outcome, err);
+        writeln!(err, "Watchdog start deferred. Retry when the lock is free.")?;
+        caller.audit(meta_dir, "refused: start lock unavailable", err);
         return Ok(0);
     };
     let held = held.or(own.as_ref());
     match presence(server, session, meta_dir) {
-        Presence::Running(pid) => {
+        seen @ Presence::Running(pid) => {
+            let pane = stamped_pane(server, session, AGENT_STAMP);
+            if !matches!(&pane, PaneLook::Present(id) if same_process(server, session, id, seen)) {
+                let why = retry_pane(&pane, session, "start");
+                return abort_start(meta_dir, caller, err, &why, &why);
+            }
             // Idempotent: confirm the meta flag and leave the live daemon's
             // status-right indicator alone.
             writeln!(out, "Watchdog is already running (pid {pid}).")?;
@@ -565,6 +657,26 @@ fn start(
         }
         Presence::Stopped => {}
     }
+    // Launch releases Starts before registration. A stamp reserves the slot.
+    if !missing_pane(server, session) {
+        let pane = stamped_pane(server, session, AGENT_STAMP);
+        let why = retry_pane(&pane, session, "start");
+        return abort_start(meta_dir, caller, err, &why, &why);
+    }
+    let mut hint = false;
+    let how = (Some(knobs), held, &mut hint);
+    spawn(server, session, meta_dir, how, caller, out, err)
+}
+
+fn spawn(
+    server: &ServerId,
+    session: &str,
+    meta_dir: &Path,
+    (explicit, held, hint): (Option<&[String]>, Option<&Starts>, &mut bool),
+    caller: &Caller,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
     if other_session(held, session, meta_dir, err)? {
         return Ok(EXIT_FAILED);
     }
@@ -577,7 +689,7 @@ fn start(
         caller.audit(meta_dir, outcome, err);
         return Ok(EXIT_FAILED);
     };
-    let Some(command) = daemon_command(meta_dir, knobs) else {
+    let Some(command) = daemon_command(meta_dir, explicit.unwrap_or_default()) else {
         writeln!(
             err,
             "Error: no watchdog helper in the session and this process cannot name itself; nothing to run."
@@ -604,6 +716,7 @@ fn start(
         caller.audit(meta_dir, outcome, err);
         return Ok(EXIT_FAILED);
     };
+    *hint = false; // A failed teardown needs the pane id, not a second start.
     // The stamp goes on BEFORE the daemon publishes its pidfile, so whenever a
     // pidfile exists its pane is already findable — which is what makes
     // [`Presence`]'s pane requirement safe against a starting watchdog.
@@ -619,12 +732,35 @@ fn start(
     let _ = transport::set_pane_title(server, &pane, PANE_TITLE);
     let _ = transport::run_tmux_op(&argv(server, &Op::DisablePane { pane: &pane }));
     // REGISTRATION, by the same criteria the NEXT starter will apply.
-    if await_running(server, session, meta_dir).is_none() {
+    let Some(pid) = await_running(server, session, meta_dir)
+        .filter(|&pid| same_process(server, session, &pane, Presence::Running(pid)))
+    else {
         // Nothing live-but-unregistered may be left for the next starter to
         // duplicate, and the lock is still held while we tear our own pane down.
-        return abort_on_missing_registration(server, session, meta_dir, caller, &pane, err);
+        let own = (pane.as_str(), hint);
+        return abort_on_missing_registration(server, session, meta_dir, caller, own, err);
+    };
+    if explicit.is_some() {
+        let _ = meta::rewrite(meta_dir, "watchdog", Some("true"));
+    } else if !meta::lock(meta_dir).is_ok_and(|_lock| recorded_on(meta_dir, server)) {
+        let why = format!("refused: repair intent unconfirmed. Attempting to remove pane {pane}.");
+        let _ = writeln!(err, "ae: {why}");
+        caller.audit(meta_dir, &why, err);
+        let killed = watchdog_glue::kill_created_pane(server, &pane, session, AGENT_STAMP, err)?;
+        let listed = transport::observe_watch_panes(server, session);
+        let other = |r: &tmux::WatchPane| r.pane_id != pane && tmux::pane_id_is_valid(&r.pane_id);
+        let gone = listed.is_some_and(|rows| !rows.is_empty() && rows.iter().all(other));
+        if killed != watchdog_glue::KillOutcome::Killed && !gone {
+            writeln!(err, "ae: check repair pane {pane}; removal unconfirmed.")?;
+            return Ok(EXIT_FAILED);
+        }
+        let _ = watchdog_glue::clear_pid(meta_dir, pid);
+        let _ = watchdog_daemon::clear_published(server, session);
+        if let Some(root) = meta_dir.parent().and_then(Path::parent) {
+            let _ = watchdog_daemon::seed_unwatched(server, session, root);
+        }
+        return Ok(EXIT_FAILED);
     }
-    let _ = meta::rewrite(meta_dir, "watchdog", Some("true"));
     writeln!(
         out,
         "Watchdog started in hidden ae-monitor window. Use 'peek _watchdog' or 'peek _events' to inspect."
@@ -864,35 +1000,132 @@ pub(crate) fn drain_delivery(
     Ok((closed, warning))
 }
 
+fn retry_pane(pane: &PaneLook, session: &str, verb: &str) -> String {
+    match pane {
+        PaneLook::Present(id) => format!(
+            "Registration unresolved. Retry after startup. Run ae @{session} peek _watchdog to inspect pane {id}. If stale, close it and run ae watchdog {verb} {session}."
+        ),
+        _ => "Could not verify watchdog panes. Check tmux and retry.".to_owned(),
+    }
+}
+
+fn unregistered(
+    server: &ServerId,
+    session: &str,
+    seen: Presence,
+    guarded: bool,
+    busy: bool,
+) -> Result<Option<String>, String> {
+    if seen == Presence::Unknown {
+        return Err("refused: tmux did not answer. Check the watchdog and retry.".into());
+    }
+    if seen == Presence::Stopped {
+        let pane = stamped_pane(server, session, AGENT_STAMP);
+        if let PaneLook::Present(ref id) = pane {
+            if guarded && transport::observe_pane_dead(server, id) == Some(true) {
+                return Ok(Some(id.clone()));
+            }
+            return Err(retry_pane(&pane, session, "stop"));
+        }
+        if busy {
+            return Err("Watchdog busy. Retry ae watchdog stop when free.".into());
+        }
+    }
+    Ok(None)
+}
+
+fn same_process(server: &ServerId, session: &str, pane: &str, seen: Presence) -> bool {
+    let read = transport::observe_watch_panes(server, session);
+    let Some(rows) = read else { return false };
+    let Presence::Running(pid) = seen else {
+        return false;
+    };
+    let tagged = |r: &tmux::WatchPane| r.pane_id == pane && r.agent.as_deref() == Some(AGENT_STAMP);
+    let root = rows.iter().find(|r| tagged(r)).and_then(|r| r.pane_pid);
+    let Some(root) = root else { return false };
+    if root == pid {
+        return true;
+    }
+    let tty = |id| transport::run_ps(&crate::procs::PsArgv::tty_of(id));
+    let (ok, terminal) = tty(root);
+    let (live, child) = tty(pid);
+    ok && live
+        && !matches!(terminal.trim(), "" | "?" | "??" | "-")
+        && terminal.split_whitespace().count() == 1
+        && terminal.trim() == child.trim()
+        && crate::procs::starts().is_some_and(|table| {
+            use crate::procs::Place::Inside;
+            matches!(table.of(Some(root), root), Inside(_))
+                && matches!(table.of(Some(root), pid), Inside(_))
+        })
+        && transport::observe_pane_probe(server, pane).and_then(|p| p.pid) == Some(root)
+}
+
+// A contended stop can leave its registration and verdicts behind. An idle
+// session without that witness may already have an adopted fleet strip.
+fn retire_stale(
+    server: &ServerId,
+    session: &str,
+    root: &Path,
+    dir: &Path,
+    original: impl Fn() -> bool,
+) -> bool {
+    let watchdog_glue::Registered::Pid(pid) = watchdog_glue::registered(dir) else {
+        return false;
+    };
+    let owned = transport::observe_session_ownership(server, session)
+        .is_some_and(|owner| !owner.marker.is_empty() && Path::new(&owner.home) == root);
+    owned && original() && watchdog_glue::clear_pid(dir, pid)
+}
+
+// Starts excludes publishers. After an unguarded kill even a new share
+// needs the pinned generation check before either publication.
+fn settle_stop(dir: &Path, safe: impl Fn() -> bool) -> Option<()> {
+    let _lock = meta::lock(dir).ok()?;
+    let text = String::from_utf8(meta::read_bytes(dir).ok()?).ok()?;
+    if !safe() {
+        return None;
+    }
+    let text = meta::rewritten(&text, "watchdog", Some("false"));
+    let saved = meta::publish_locked(dir, &text);
+    (!matches!(saved, Err(meta::RewriteError::NotWritten(_)))).then_some(())
+}
+
 /// `watchdog stop` — reap, kill the pane, retract the registration and the bar.
 fn stop(
     root: &Path,
     server: &ServerId,
     session: &str,
     meta_dir: &Path,
-    caller: &Caller,
+    (caller, held): (&Caller, bool),
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
+    let acquire = || stop_share(meta_dir).or_else(|_| hold_starts(meta_dir, BRIEF_LOCK_WAIT));
+    let guard = (!held).then(acquire).transpose();
     let legacy = watchdog_glue::reap_legacy(server, session, meta_dir, err)?
         .unless_unregistered(watchdog_glue::legacy_registered(meta_dir));
-    let seen = presence(server, session, meta_dir);
-    if seen == Presence::Unknown {
-        writeln!(
-            err,
-            "Error: tmux did not answer — the watchdog could not be stopped and may still be running."
-        )?;
-        let outcome = "refused: tmux did not answer";
-        caller.audit(meta_dir, outcome, err);
-        return Ok(EXIT_FAILED);
-    }
-    let main_running = matches!(seen, Presence::Running(_));
+    let guarded = guard.is_ok();
+    let contended = |e: &std::io::Error| e.kind() == std::io::ErrorKind::WouldBlock;
+    // Pin the inode, including across unlink and numeric PID reuse.
+    let path = watchdog_glue::pidfile(meta_dir);
+    let old = crate::store::open_regular(&path).ok();
+    let holds = |f| crate::store::names_file(&path, f).unwrap_or(false);
+    let original = || old.as_ref().is_some_and(holds);
+    let seen = observe(server, session, meta_dir);
+    let busy = guard.as_ref().is_err_and(contended);
+    let owner = unregistered(server, session, seen, guarded, busy);
+    let dead = match owner {
+        Ok(id) => id,
+        Err(why) => return abort_start(meta_dir, caller, err, &why, &why),
+    };
+    let running = dead.is_some() || matches!(seen, Presence::Running(_));
     // The main stop is always attempted: each registration follows its own
     // verdict, and the fold assembles the session facts only when no refusal
     // stands anywhere. The daemon is the pane's process: killing the pane
     // kills it.
     let mut warning = None;
-    let (second, main) = if main_running {
+    let (second, main) = if running {
         let second = stamped_pane(server, session, AGENT_STAMP);
         let main = match &second {
             PaneLook::Present(pane) => {
@@ -908,6 +1141,14 @@ fn stop(
                         None
                     }
                 };
+                let still_dead = dead.as_ref() == Some(pane)
+                    && transport::observe_pane_dead(server, pane) == Some(true);
+                if !(guarded || original())
+                    || !(still_dead || same_process(server, session, pane, seen))
+                {
+                    let why = retry_pane(&second, session, "stop");
+                    return abort_start(meta_dir, caller, err, &why, &why);
+                }
                 Some(watchdog_glue::kill_owned_pane(
                     server,
                     pane,
@@ -922,47 +1163,48 @@ fn stop(
     } else {
         (None, None)
     };
-    let mut decision = stop_decision(
-        session,
-        &legacy,
-        main_running,
-        second.as_ref(),
-        main.as_ref(),
-    );
+    let mut decision = stop_decision(session, &legacy, running, second.as_ref(), main.as_ref());
     if let Some(line) = warning {
         decision.audit.push_str("; ");
         decision.audit.push_str(&line);
         decision.err.push(line);
     }
-    if decision.main_gone {
-        if let Presence::Running(pid) = seen {
-            let _ = watchdog_glue::clear_pid(meta_dir, pid);
-        }
-        // A pane killed by SIGHUP does not run the daemon's own cleanup, so
-        // the bars are retracted here — otherwise a stopped watchdog keeps
-        // asserting a health it is no longer measuring.
-        let _ = watchdog_daemon::clear_published(server, session);
-    }
     for line in &decision.err {
         writeln!(err, "{line}")?;
     }
-    // The seed covers every settled arm: the daemon this stop killed, and one
-    // that had already died and left its last verdict standing. Either way
-    // nothing measures this session now, and the session itself is still
-    // running — it keeps the launch seed's Stale rank so every fleet strip
-    // and the picker still list it, and its own bar says why. A refusal or an
-    // unanswerable server never reaches this: a watchdog that may still be
-    // running must not be described as absent.
-    if decision.settle {
+    if decision.main_gone
+        && guarded
+        && let Presence::Running(pid) = seen
+    {
+        let _ = watchdog_glue::clear_pid(meta_dir, pid);
+    }
+    let late = (!guarded).then(|| stop_share(meta_dir)).transpose();
+    if late.as_ref().is_err_and(contended) {
+        let why = if decision.main_gone {
+            "Main pane gone. Flag and bar pending. Retry ae watchdog stop when the operation ends."
+        } else {
+            "Watchdog state unresolved. Retry ae watchdog stop when the operation finishes."
+        };
+        return abort_start(meta_dir, caller, err, why, why);
+    }
+    let nobody = || watchdog_glue::registered(meta_dir) == watchdog_glue::Registered::Nobody;
+    let safe = || guarded || original() || nobody();
+    let saved = !decision.settle || settle_stop(meta_dir, safe).is_some();
+    let retry = || late.is_ok() && retire_stale(server, session, root, meta_dir, original);
+    if (decision.main_gone || (decision.settle && retry())) && safe() {
+        let _ = watchdog_daemon::clear_published(server, session);
+    }
+    if decision.settle && safe() {
         let _ = watchdog_daemon::seed_unwatched(server, session, root);
+    }
+    if !saved {
+        let why = "Watchdog suppression unconfirmed. Check registration and meta. Retry ae watchdog stop.";
+        return abort_start(meta_dir, caller, err, why, why);
     }
     if let Some(line) = &decision.out {
         writeln!(out, "{line}")?;
     }
     caller.audit(meta_dir, &decision.audit, err);
-    if decision.settle {
-        let _ = meta::rewrite(meta_dir, "watchdog", Some("false"));
-    }
     Ok(decision.exit)
 }
 
@@ -993,9 +1235,10 @@ fn daemon_command(meta_dir: &Path, knobs: &[String]) -> Option<Vec<String>> {
 /// [`observe`], plus the stale-pidfile cleanup.
 #[must_use]
 pub fn presence(server: &ServerId, session: &str, meta_dir: &Path) -> Presence {
+    let prior = watchdog_glue::read_pid(meta_dir);
     let seen = observe(server, session, meta_dir);
     if seen == Presence::Stopped
-        && let Some(pid) = watchdog_glue::read_pid(meta_dir)
+        && let Some(pid) = prior
     {
         let _ = watchdog_glue::clear_pid(meta_dir, pid);
     }
@@ -1080,7 +1323,8 @@ pub(crate) fn knows_turn_lock(
         ),
         TurnLockGap::NoAnswer => "tmux did not say whether a watchdog runs".to_owned(),
         TurnLockGap::NoPid => format!(
-            "a watchdog pane is there, and the process in it is not the registered one; run ae watchdog stop {session} and ae watchdog start {session}"
+            "The watchdog pane process is not the registered one, or ae cannot verify its identity. {}",
+            retry_pane(&stamped_pane(server, session, AGENT_STAMP), session, "start")
         ),
         TurnLockGap::Several => format!(
             "the session has more than one watchdog pane; run ae watchdog stop {session} until none is left, then ae watchdog start {session}"

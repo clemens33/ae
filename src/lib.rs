@@ -1372,6 +1372,13 @@ fn diagnosed_world(root: &std::path::Path) -> fleet_read::WorldRead {
     for (classified, entry) in read.snapshot.sessions.iter().zip(&mut read.world.sessions) {
         if let Some(record) = &classified.candidate.durable {
             entry.file_warnings = notes.remove(&record.path).unwrap_or_default();
+            if entry.status == digest::Status::Running
+                && let Some(id) = record.server.entitles()
+            {
+                let server = inventory::ServerId::Selected(id.clone());
+                let note = watchdog_lifecycle::missing_notice(&server, &entry.name, &record.path);
+                entry.file_warnings.extend(note);
+            }
         }
     }
     read

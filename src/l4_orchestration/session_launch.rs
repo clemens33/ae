@@ -1377,6 +1377,12 @@ fn launch(
             return Ok(EXIT_FAILED);
         };
         restamp_running(&server, &env, &dir, &session, &observed);
+        if !env.no_autostart
+            && lifecycle.is_some()
+            && crate::watchdog_lifecycle::unstamped(&observed)
+        {
+            crate::watchdog_lifecycle::repair(&server, &session, &dir, err);
+        }
         // The guard protects only the resume decision and its verification.
         // Attaching may block for the client's whole lifetime; holding the
         // guard across it would make stop/end refuse while the user is there.
