@@ -164,6 +164,7 @@ mod hunt1_spec;
 mod hy_policy_spec;
 mod idlerestart_spec;
 mod imgpaste_spec;
+mod inboxseat_spec;
 mod init;
 mod install;
 mod keepconv_spec;
