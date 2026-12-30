@@ -2342,7 +2342,7 @@ mod unreachable {
         let of_the_seat = format!("{slot}:{launch}:");
         let is_known = matches!(&booked[..], [Some(start)] if start.starts_with(&of_the_seat));
         assert!(is_known, "SETUP: {booked:?}\n{}", world.journal());
-        let elsewhere = ["new-session", "-d", "-s", "elsewhere", "sleep 600"];
+        let elsewhere = ["new-session", "-d", "-s", "elsewhere", "exec sleep 600"];
         world.rig.tmux(&elsewhere);
         for (session, about) in [("elsewhere", "pane missing"), (SESSION, "pane back")] {
             world.moves_the_kid(session);
