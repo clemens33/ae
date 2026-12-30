@@ -523,7 +523,7 @@ fn recorded_on(dir: &Path, server: &ServerId) -> bool {
     let key = meta::first_value(&bytes, "watchdog").map_or("loop", |_| "watchdog");
     meta::sole_value(&bytes, key).is_some_and(|value| value.eq_ignore_ascii_case(b"true"))
         && matches!(lifecycle::server_of(&bytes), meta::ServerSelector::Positive(id)
-            if &ServerId::Selected(id) == server)
+            if matches!(server, ServerId::Selected(current) if current == &id))
 }
 
 fn missing_pane(server: &ServerId, session: &str) -> bool {
