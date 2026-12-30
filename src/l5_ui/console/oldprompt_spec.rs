@@ -79,11 +79,13 @@ fn a_prompt_named_before_the_last_launch_is_no_card() {
 /// reads the newest launch time of the configured seats as the launch.
 #[test]
 fn a_meta_without_a_start_row_takes_the_newest_launch_of_a_configured_seat() {
+    type Case<'a> = (&'a str, &'a [(&'a str, i64)], &'a [&'a str]);
+
     let (rig, base) = pair("oldprompt-times", &[LEAD]);
     let (before, after) = (NAMED - 60, NAMED + 60);
     let main = ("launch_time.main", before);
     let lead = "prompt lead: Trust this folder?";
-    let metas: [(&str, &[(&str, i64)], &[&str]); 4] = [
+    let metas: [Case<'_>; 4] = [
         (
             "a spawned worker starts no session",
             &[main, ("launch_time.spawned.0", after)],
