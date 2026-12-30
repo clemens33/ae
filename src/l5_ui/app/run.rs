@@ -179,6 +179,7 @@ pub fn run(
             idle.update(
                 app.server.as_ref().zip(app.pane.as_deref()),
                 app.can_restart(Instant::now()),
+                app.inputs.values().any(|input| !input.draft().is_empty()),
             );
         }
         if dirty || !app.queued.is_empty() {

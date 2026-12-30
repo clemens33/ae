@@ -568,7 +568,7 @@ fn stop_public_all(
         // the fleet form's job is that nothing is left running, and one
         // already down satisfies it.
         match stop_recorded(root, name, Proof::Fleet(id), carry, who, out, err)? {
-            StopOutcome::Stopped => {}
+            StopOutcome::Stopped(_) => {}
             // Down, but a pane view of it may still run its agents.
             StopOutcome::AlreadyStopped => {
                 if !orphans_gone(root, name, err)? {
@@ -603,7 +603,7 @@ fn stop_public_one(
         return Ok(EXIT_FAILED);
     }
     match stop_recorded(root, target, Proof::Single(None), 0, who, out, err)? {
-        StopOutcome::Stopped => Ok(0),
+        StopOutcome::Stopped(_) => Ok(0),
         StopOutcome::AlreadyStopped | StopOutcome::Failed | StopOutcome::Refused(_) => {
             Ok(EXIT_FAILED)
         }
@@ -1173,7 +1173,7 @@ fn stop_recorded(
 /// The durable one-line result of one stop.
 fn stop_summary(outcome: &StopOutcome, captured_err: &[u8]) -> String {
     match outcome {
-        StopOutcome::Stopped => {
+        StopOutcome::Stopped(_) => {
             // A successful stop may still carry migration or client-handoff
             // warnings; retain every captured warning in the durable result.
             let warning = String::from_utf8_lossy(captured_err).trim().to_owned();
@@ -1347,7 +1347,7 @@ pub(crate) fn feed_stopped(
 /// already-stopped session as satisfied while the singular form still reports
 /// it as the `Session 'x' is not running.` failure.
 enum StopOutcome {
-    Stopped,
+    Stopped(String),
     AlreadyStopped,
     Failed,
     /// A CONFIRMED stop whose identity did not hold under the lock. Distinct
@@ -2391,8 +2391,12 @@ fn supervise_one(
     // client that asked for it; only an ordinary supervisor announces to every
     // client, because only it has no particular human to answer.
     match stop_recorded(root, name, proof, 0, who, out, err)? {
-        StopOutcome::Stopped => {
-            let line = format!("Stopped {name}");
+        StopOutcome::Stopped(drafts) => {
+            let line = if drafts.is_empty() {
+                format!("Stopped {name}")
+            } else {
+                format!("Stopped {name} with unsent text in: {drafts}")
+            };
             match expect {
                 Some(expect) => expect.tell_clicker(&line),
                 None => {
@@ -2431,8 +2435,9 @@ fn observe_models_before_stop(
     dir: &Path,
     server: &ServerId,
     name: &str,
+    drafts: &mut Vec<String>,
 ) -> Result<Vec<String>, String> {
-    let (captures, mut uncovered) = capture_models(dir, server, name)?;
+    let (captures, mut uncovered) = capture_models(dir, server, name, drafts)?;
     uncovered.extend(publish_models(dir, captures));
     Ok(uncovered)
 }
@@ -2498,6 +2503,7 @@ fn capture_models(
     dir: &Path,
     server: &ServerId,
     name: &str,
+    drafts: &mut Vec<String>,
 ) -> Result<(Vec<SeatCapture>, Vec<String>), String> {
     let bytes = meta::read_bytes(dir).map_err(|why| why.to_string())?;
     let parsed = meta::Meta::parse(&String::from_utf8_lossy(&bytes));
@@ -2520,6 +2526,16 @@ fn capture_models(
             uncovered.push(format!("seat {} has no live pane", entry.slot));
             continue;
         };
+        let styled =
+            transport::capture_screen(server, &pane.pane_id, crate::tmux::Styling::Escapes)
+                .unwrap_or_default();
+        let text = crate::deliver::region::plain_text(&styled);
+        if crate::config::is_agent_name(&entry.name)
+            && !text.contains(char::REPLACEMENT_CHARACTER)
+            && crate::orchestrator::idle::visible_draft(&styled, &text, tool)
+        {
+            drafts.push(entry.name.clone());
+        }
         let launch_key = format!("launch_id.{}", entry.slot);
         let launch_id = meta::sole_value(&bytes, &launch_key)
             .map(|value| String::from_utf8_lossy(value).into_owned())
@@ -2546,10 +2562,28 @@ fn capture_models(
             slot: entry.slot.clone(),
             agent: entry.name.clone(),
             tool,
-            text: transport::capture_pane(server, &pane.pane_id).unwrap_or_default(),
+            text,
             launch_id,
             pins,
         });
+    }
+    let uuid = meta_value(&bytes, "session_id");
+    if !uuid.is_empty()
+        && transport::observe_window_panes(server, name).is_some_and(|windows| {
+            windows.iter().any(|pane| {
+                !pane.dead
+                    && pane.console.as_deref() == Some(&uuid)
+                    && transport::observe_pane_option(
+                        server,
+                        &pane.pane_id,
+                        crate::tmux::CHAT_IDLE_OPTION,
+                    )
+                    .as_deref()
+                        == Some("draft")
+            })
+        })
+    {
+        drafts.push("chat window".to_owned());
     }
     Ok((captures, uncovered))
 }
@@ -2725,10 +2759,13 @@ fn stop_one(
     // lock held. Best-effort: every uncovered seat and every failure warns and
     // the stop proceeds.
     settle_seats(&dir, &server, name, err)?;
-    warn_uncovered_models(name, observe_models_before_stop(&dir, &server, name), err)?;
+    let mut drafts = Vec::new();
+    let observed = observe_models_before_stop(&dir, &server, name, &mut drafts);
+    warn_uncovered_models(name, observed, err)?;
+    let drafts = draft_warning(name, &drafts, err);
     if expect.is_none() {
-        let outcome = kill_under_lock(&server, name, &session_id, None, out, err)?;
-        if matches!(outcome, StopOutcome::Stopped) {
+        let outcome = kill_under_lock(&server, name, &session_id, None, drafts, out, err)?;
+        if matches!(outcome, StopOutcome::Stopped(_)) {
             feed_stopped(root, &dir, name, who, err);
         }
         return Ok(outcome);
@@ -2743,10 +2780,11 @@ fn stop_one(
         name,
         &session_id,
         None,
+        drafts,
         &mut confirmed_out,
         &mut confirmed_err,
     )?;
-    if matches!(outcome, StopOutcome::Stopped) {
+    if matches!(outcome, StopOutcome::Stopped(_)) {
         feed_stopped(root, &dir, name, who, &mut confirmed_err);
     }
     emit_stop_event(
@@ -2756,11 +2794,23 @@ fn stop_one(
         STOP_RESULT_ACTION,
         &stop_summary(&outcome, &confirmed_err),
     );
-    let code = u8::from(!matches!(outcome, StopOutcome::Stopped));
+    let code = u8::from(!matches!(outcome, StopOutcome::Stopped(_)));
     let output = with_status(code, out.write_all(&confirmed_out));
     err.write_all(&confirmed_err)?;
     output?;
     Ok(outcome)
+}
+
+/// Keep only names. A failed warning must not prevent a confirmed stop.
+fn draft_warning(name: &str, places: &[String], err: &mut impl Write) -> String {
+    let drafts = places.join(", ");
+    if !drafts.is_empty() {
+        let _ = writeln!(
+            err,
+            "Warning: stopping '{name}' drops unsent text in: {drafts}"
+        );
+    }
+    drafts
 }
 
 /// Hand the clients over and kill one exactly-identified session. The caller
@@ -2771,6 +2821,7 @@ fn kill_under_lock(
     name: &str,
     session_id: &str,
     fence: Option<&crate::tmux::SessionStamp>,
+    drafts: String,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<StopOutcome> {
@@ -2785,7 +2836,7 @@ fn kill_under_lock(
         return Ok(StopOutcome::Failed);
     }
     writeln!(out, "Stopped {name}")?;
-    Ok(StopOutcome::Stopped)
+    Ok(StopOutcome::Stopped(drafts))
 }
 
 #[cfg(test)]

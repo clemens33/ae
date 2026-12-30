@@ -1669,6 +1669,7 @@ impl Term {
         stamp.update(
             self.server.as_ref().zip(self.me.as_deref()),
             self.input.composer_free() && !self.queue_busy() && self.clipboard.is_none(),
+            !self.input.draft().is_empty(),
         );
     }
 

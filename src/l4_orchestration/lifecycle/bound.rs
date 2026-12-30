@@ -392,7 +392,8 @@ fn stopped(
     let bound = Bound::new(name, uuid, provenance);
     let mut held_err = Vec::new();
     let other = super::settle_for_stop(dir, &server, name, &mut held_err)?;
-    let captured = match capture_models(dir, &server, name) {
+    let mut drafts = Vec::new();
+    let captured = match capture_models(dir, &server, name, &mut drafts) {
         Ok((captures, gaps)) => {
             for gap in gaps {
                 warn_model(&mut held_err, name, &gap)?;
@@ -439,17 +440,18 @@ fn stopped(
         name,
         &stamp.session.id,
         Some(&stamp),
+        super::draft_warning(name, &drafts, err),
         &mut held_out,
         &mut held_err,
     )?;
-    if matches!(outcome, StopOutcome::Stopped) {
+    if matches!(outcome, StopOutcome::Stopped(_)) {
         super::feed_stopped(root, dir, name, who, &mut held_err);
     }
     let result = stop_summary(&outcome, &held_err);
     if let Err(why) = hold.append_event(&bound.row(STOP_RESULT_ACTION, guards.restart, &result, ""))
     {
         let found = match &outcome {
-            StopOutcome::Stopped => "was stopped",
+            StopOutcome::Stopped(_) => "was stopped",
             StopOutcome::AlreadyStopped => "is not running",
             StopOutcome::Failed | StopOutcome::Refused(_) => "was not stopped",
         };
@@ -467,7 +469,7 @@ fn stopped(
     for gap in publish_models(dir, captured) {
         warn_model(&mut held_err, name, &gap)?;
     }
-    let code = u8::from(!matches!(outcome, StopOutcome::Stopped));
+    let code = u8::from(!matches!(outcome, StopOutcome::Stopped(_)));
     let output = crate::error::with_status(code, out.write_all(&held_out));
     err.write_all(&held_err)?;
     output?;

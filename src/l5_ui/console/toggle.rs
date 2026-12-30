@@ -216,21 +216,20 @@ fn move_chat_first(
 /// Only the live composer knows about hidden drafts. Publish transitions
 /// before drawing the corresponding frame, once per change.
 #[derive(Default)]
-pub(crate) struct IdleStamp(Option<bool>);
+pub(crate) struct IdleStamp(Option<&'static str>);
 
 impl IdleStamp {
-    pub(crate) fn update(&mut self, at: Option<(&ServerId, &str)>, free: bool) {
-        if self.0 != Some(free)
+    pub(crate) fn update(&mut self, at: Option<(&ServerId, &str)>, free: bool, draft: bool) {
+        let value = match (draft, free) {
+            (true, _) => "draft",
+            (false, true) => "yes",
+            (false, false) => "no",
+        };
+        if self.0 != Some(value)
             && let Some((server, pane)) = at
-            && transport::publish_option(
-                server,
-                OptionScope::Pane,
-                pane,
-                CHAT_IDLE_OPTION,
-                if free { "yes" } else { "no" },
-            )
+            && transport::publish_option(server, OptionScope::Pane, pane, CHAT_IDLE_OPTION, value)
         {
-            self.0 = Some(free);
+            self.0 = Some(value);
         }
     }
 }

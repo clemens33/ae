@@ -1260,6 +1260,15 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
     }
 }
 
+/// A queued line belongs to a running turn. A dialog can draw a false prompt.
+pub(crate) fn visible_draft(styled: &str, screen: &str, tool: ToolKind) -> bool {
+    let bin = tool.as_str();
+    !restart::running_turn(screen, bin)
+        && watchdog::human_prompt_class(screen, bin).is_none()
+        && harness_state::classify(screen, tool) == HarnessState::Unknown
+        && drawn_draft(styled, screen, tool)
+}
+
 /// Read the content and the box from the same styled capture.
 fn drawn_draft(styled: &str, plain: &str, tool: ToolKind) -> bool {
     deliver::region::occupancy(styled, tool.input_model()) == deliver::region::Occupancy::Occupied
