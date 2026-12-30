@@ -2361,6 +2361,7 @@ impl Journal<'_> {
 
 /// Everything this daemon carries between cycles that is scoped to ONE SERVER.
 struct Carry {
+    files: crate::board::filestate::Carry,
     slim: Vec<slim::Start>,
     api_clock: Option<i64>,
     /// What this watchdog has observed of the orchestrator while awake.
@@ -2520,6 +2521,7 @@ struct StagedFleet {
 impl Carry {
     fn new() -> Self {
         Self {
+            files: crate::board::filestate::Carry::new(),
             idle: crate::orchestrator::idle::Monitor::default(),
             slim: Vec::new(),
             api_clock: None,
@@ -3330,6 +3332,12 @@ impl Cycle<'_> {
         let start_frames = std::mem::take(&mut carry.start_frames);
         let dialog_prior = std::mem::take(&mut carry.dialog.streaks);
         let mut logins = std::mem::take(&mut carry.logins);
+        let measure = carry
+            .sched
+            .config
+            .as_deref()
+            .is_some_and(|p| crate::features::on(p, crate::features::Feature::Filestate));
+        let mut frames = Vec::new();
 
         for pane in &observed {
             let Some(agent) = pane.agent.as_deref().filter(|name| !name.is_empty()) else {
@@ -3566,6 +3574,21 @@ impl Cycle<'_> {
             );
             if decayed {
                 harness.frame = HarnessState::Unknown;
+            }
+            if measure
+                && (tool.names_its_conversation() || tool == crate::tool::ToolKind::steered())
+            {
+                let screen = match harness.frame {
+                    HarnessState::Unknown => "",
+                    HarnessState::Idle
+                        if crate::watchdog::failed_turn(&capture, bin)
+                            || crate::watchdog::api_failure(&capture, bin).is_some() =>
+                    {
+                        "failed"
+                    }
+                    state => state.as_str(),
+                };
+                frames.push((slot.clone(), start.clone(), tool, screen));
             }
             let witness = frozen_witness(
                 &pane.pane_id,
@@ -4204,6 +4227,16 @@ impl Cycle<'_> {
         )
         .inspect(|()| {
             schedule_automatic_upgrade();
+            if measure {
+                let _ = crate::board::filestate::observe(
+                    self.meta_dir,
+                    &mut carry.files,
+                    frames,
+                    &meta,
+                );
+            } else {
+                carry.files.clear();
+            }
             if !self.meta_agent {
                 carry.idle.tick(
                     self.meta_dir,

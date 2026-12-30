@@ -13,6 +13,7 @@ pub mod agy;
 pub mod agy_transcript;
 pub mod claude;
 pub mod codex;
+pub(crate) mod filestate;
 pub mod follow;
 pub mod grok;
 pub mod muse;

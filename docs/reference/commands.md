@@ -2034,6 +2034,10 @@ limit, not an ae bug (see issue #139); the `a` / `m` / `b` keys are unaffected.
 
 ## `ae doctor`
 
+With `filestate` on, each session reports agreements by client and version.
+For example, `file and screen agree 18 of 20 times (claude 2.1.358); 2 file running/screen idle`.
+The total excludes unknowns and screen failures that Codex cannot report in its file.
+
 Pre-flight + post-upgrade self-test. Walks a fixed checklist of `OK / WARN / FAIL` items and
 returns non-zero if anything failed: the two hard dependencies (`tmux`, `git`), whether the
 config parses and names a startup roster whose profiles resolve to real executables, whether
@@ -2134,6 +2138,10 @@ Each command reads the global config again.
 - `compose` lets `ae fleet run --using` accept a composed seat.
 - `direct` lets agents deliver `send`, `ask`, `reply` and `review` to a live Codex conversation through its queue.
   Run `ae features direct on` to enable it. See [delivery receipts](helpers.md#how-send-delivers).
+- `filestate` lets the watchdog compare the newest Claude or Codex turn with the pane each cycle.
+  Run `ae features filestate on` to enable it globally. The watchdog counts a pair once after
+  two consecutive matching readings. Each session keeps counters and the last 50 disagreements
+  in `filestate.json`. Only `ae doctor` displays the counts. Delivery and recovery use the screen.
 - `fleet` enables `ae fleet run` and `ae fleet status`. It tells seats that can
   spawn workers when to use the pool.
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean). A lead can work alone.

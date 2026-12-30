@@ -472,7 +472,7 @@ pub fn may_be_boundary(line: &[u8]) -> bool {
         .any(|needle| line.windows(needle.len()).any(|window| window == *needle))
 }
 
-fn boundary_of(value: &crate::json::Value) -> Result<Option<Boundary>, Repeated> {
+pub(super) fn boundary_of(value: &crate::json::Value) -> Result<Option<Boundary>, Repeated> {
     use crate::json::Value;
     if text_of(value, "type")? != Some("event_msg") {
         return Ok(None);
@@ -528,7 +528,7 @@ enum Typed {
 /// A key the receipt reads occurs twice in one object: `json::Value::get`
 /// takes the first, another reader may take the last, so the record proves
 /// nothing.
-struct Repeated;
+pub(super) struct Repeated;
 
 fn typed_record(bytes: &[u8], payload: &str, id: &str) -> Typed {
     let Ok(text) = str::from_utf8(bytes) else {

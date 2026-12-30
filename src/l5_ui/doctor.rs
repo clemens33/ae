@@ -1666,6 +1666,15 @@ pub fn run(
     effort_floor_rows(&global, local.as_deref(), &mut document);
     profile_successor_rows(&global, local.as_deref(), &mut document);
     let switches = crate::features::load(&global).unwrap_or_default();
+    if switches.value(crate::features::Feature::Filestate).0 {
+        let dirs = crate::lifecycle::sessions_dir(root);
+        for session in &facts.sessions {
+            let rows = crate::board::filestate::lines(&dirs.join(&session.name));
+            for line in rows.unwrap_or_default() {
+                document.push(Level::Ok, &session.name, &line);
+            }
+        }
+    }
     for warning in switches.warnings(local.as_deref()) {
         document.push(Level::Warn, "features", &warning);
     }

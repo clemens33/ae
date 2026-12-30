@@ -514,7 +514,7 @@ impl Sink<'_> {
 /// Whether a `user` record is a tool result, not a turn: array content whose
 /// every part is a `tool_result`. Any other array — text, an image, nothing —
 /// is a turn the human path cannot read, and the window closes on it.
-fn is_tool_result(value: &crate::json::Value) -> bool {
+pub(super) fn is_tool_result(value: &crate::json::Value) -> bool {
     let Some(crate::json::Value::Arr(parts)) = value
         .get("message")
         .and_then(|message| message.get("content"))
@@ -530,7 +530,7 @@ fn is_tool_result(value: &crate::json::Value) -> bool {
 /// Claude's own harness turns, by structured field where one exists. A queue
 /// record carries no field to confirm by, so its task notification goes by
 /// the prefix alone.
-fn is_plumbing(value: &crate::json::Value, first: &str, queued: bool) -> bool {
+pub(super) fn is_plumbing(value: &crate::json::Value, first: &str, queued: bool) -> bool {
     const CAVEAT: &str = "<local-command-caveat>";
     const TASK: &str = "<task-notification>";
     // The usage-limit notes: 16 of 16 observed records carry `isMeta`, so the

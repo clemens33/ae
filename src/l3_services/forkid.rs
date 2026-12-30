@@ -335,6 +335,10 @@ fn birth(pid: u32) -> Option<i64> {
         };
         return stat_birth(&String::from_utf8_lossy(&line));
     }
+    epoch(pid)
+}
+
+pub(crate) fn epoch(pid: u32) -> Option<i64> {
     let (true, printed) = crate::transport::run_ps_utc(&crate::procs::PsArgv::lstart_of(pid))?
     else {
         return None;
@@ -353,6 +357,18 @@ fn process_record(store: &Path, pid: u32) -> Option<Vec<u8>> {
         Ok(SourceRead::Ready(bytes)) => Some(bytes),
         _ => None,
     }
+}
+
+pub(crate) fn at_start(store: &Path, pid: u32, dir: &Path) -> Option<String> {
+    let process = Process {
+        pid,
+        born: birth(pid)?,
+    };
+    named(
+        &process_record(store, pid)?,
+        process,
+        &crate::doors::canonical_strict_dir(dir).ok()?,
+    )
 }
 
 struct Pane<'a> {
