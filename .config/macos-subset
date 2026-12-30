@@ -70,6 +70,8 @@ test freebox_spec::resubmit_accepts_a_rules_turn_that_another_release_pasted
 test entry_name_app_spec::a_differing_dir_on_a_landing_line_is_usage_and_names_the_recorded_origin
 test entry_name_app_spec::alone_spec::a_terminal_on_standard_input_is_enough_to_attach
 test entry_name_app_spec::alone_spec::a_lone_helper_word_is_refused_and_starts_nothing
+# This one drives every shared helper of the install rig.
+test shape::jroot_spec::the_short_form_says_that_it_ignores_another_state_root
 
 # Mac-only regressions, kept as modules and as tests.
 history autotrust_spec # 330
@@ -152,6 +154,7 @@ helper tests/it/boxalert_spec.rs::World::new = boxalert_spec::a_box_that_cannot_
 helper tests/it/boxalert_spec.rs::World::refuses_a_message = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
 helper tests/it/boxalert_spec.rs::World::shows = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
 helper tests/it/boxalert_spec.rs::World::types = boxalert_spec::a_box_that_cannot_be_read_tells_nobody
+helper tests/it/cli.rs::core_word = o6ctx_spec::failed_journal_append_still_tells_the_execed_seat
 helper tests/it/cli.rs::tmux_signalled = chat_first_spec::chat_first_foreign_lookalike_stays_put
 helper tests/it/clientfollow_resume_spec.rs::Rig::command = clientfollow_cover_spec::at_client_is_not_an_automatic_exit
 helper tests/it/clientfollow_resume_spec.rs::Rig::launch = clientfollow_cover_spec::at_client_is_not_an_automatic_exit
