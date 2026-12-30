@@ -22,7 +22,7 @@ const CLAUDE_NOISE: &str =
 const CLAUDE_BAD_MODEL: &str = "There's an issue with the selected model (claude-nothere-9). It may not exist or you may not have access to it. Run --model to pick a different model.";
 
 /// A run into `dir`, which may be relative to the project folder.
-fn into(rig: &Rig, dir: &str, items: &str, using: &str, more: &[&str]) -> Ended {
+pub(super) fn into(rig: &Rig, dir: &str, items: &str, using: &str, more: &[&str]) -> Ended {
     let mut words = vec![
         "fleet", "run", "--items", items, "--using", using, "--out", dir,
     ];
@@ -30,12 +30,12 @@ fn into(rig: &Rig, dir: &str, items: &str, using: &str, more: &[&str]) -> Ended 
     rig.call(&words, &[]).end()
 }
 
-fn status(rig: &Rig, dir: &str) -> Ended {
+pub(super) fn status(rig: &Rig, dir: &str) -> Ended {
     rig.call(&["fleet", "status", dir], &[]).end()
 }
 
 /// The lines on stderr that introduce a run.
-fn openings(err: &str) -> Vec<&str> {
+pub(super) fn openings(err: &str) -> Vec<&str> {
     err.lines()
         .filter(|line| line.contains(" at a time"))
         .collect()
@@ -572,13 +572,7 @@ fn a_folder_of_other_work_names_what_changed() {
     let before = byte_tree(&project);
     let prompted: &[&str] = &["--prompt", &template];
     let split = "Take a new --out, or a file with only the new items";
-    let cases: [(&str, &str, &[&str], String); 8] = [
-        (
-            &longer,
-            "opus,sol",
-            &[],
-            format!("the items changed from item 4 on (3 before, 4 now). {split}"),
-        ),
+    let cases: [(&str, &str, &[&str], String); 7] = [
         (
             &other,
             "opus,sol",

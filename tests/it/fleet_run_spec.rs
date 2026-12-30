@@ -1557,8 +1557,7 @@ fn a_directory_of_other_work_is_refused_and_stays_as_it_is() {
     let prompted: &[&str] = &["--prompt", &template];
     let changed = rig.list("changed", &["topic-1", "topic-3"]);
     let swapped = rig.list("swapped", &["topic-2", "topic-1"]);
-    let longer = rig.list("longer", &["topic-1", "topic-2", "topic-3"]);
-    for list in [&changed, &swapped, &longer] {
+    for list in [&changed, &swapped] {
         rig.fleet(list, "opus,sol", prompted).refused(&[]);
     }
     for seats in ["opus", "sol,opus", "sonnet,sol", "opus,solb"] {
@@ -1791,4 +1790,5 @@ fn a_job_does_not_see_the_antigravity_that_called_the_fleet() {
     }
 }
 
+mod fleetgrow_spec;
 mod fleetsay_spec;
