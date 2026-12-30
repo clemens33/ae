@@ -333,6 +333,13 @@ The footer counts each group of hidden rows and gives the command for the full h
 `--limit N` changes the closed count. `--limit 0` shows every row and marks earlier seats even on closed rows.
 `requests all` uses the session history with the same default limit and no seat markers.
 
+When the table cuts a summary, it prints one command after the rows.
+`requests --show <id>` reads the newest opening and the closing record that the table selected.
+It looks for each file by its request id, action and six hex digits in this session's `messages/`
+and in the two sessions on that record. It ignores the recorded directory and refuses links.
+If ae cannot read a stored text, it prints the journal summary and a note.
+For a file above 65,536 bytes, it prints the summary and a `cat` command for the file.
+
 The memory pack omits closed requests of earlier seats and marks their pending requests on the heading line.
 The compaction checkpoint lists pending ids after the same retirement checks.
 Session totals in `ae list` and `ae brief` still cover the whole journal.
