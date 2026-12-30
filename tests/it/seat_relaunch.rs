@@ -1881,3 +1881,121 @@ fn b7_the_named_relaunch_works() {
     assert!(path.is_ok_and(|out| out.status.success()), "the full path");
     assert!(rig.tool_pid(&pane, "opencode").is_some(), "in its own pane");
 }
+
+// ---- the panes that a launch opens beside the seats (B7) -------------------
+
+impl Rig {
+    /// The panes that each launch opens beside the seats, with its stamps: the events in the
+    /// monitor window, the watchdog above them, and the chat as the first window.
+    fn b7_beside(&self, uuid: &str) -> [String; 3] {
+        let [last, first] = [":99", ":^"].map(|at| format!("={}{at}", self.session));
+        let open = |words: &[&str]| {
+            let tail = ["-P", "-F", "#{pane_id}", "exec cat"];
+            let (made, pane) = self.tmux(&[words, &tail].concat());
+            assert!(made, "SETUP: {words:?}");
+            pane.trim().to_owned()
+        };
+        let events = open(&["new-window", "-d", "-n", "ae-monitor", "-t", &last]);
+        let watchdog = open(&["split-window", "-d", "-v", "-b", "-t", &events]);
+        let chat = open(&["new-window", "-d", "-b", "-n", "chat", "-t", &first]);
+        for (scope, pane, option, value) in [
+            ("-w", &events, "@ae_window_plumbing", "1"),
+            ("-p", &events, "@ae_agent", "_events"),
+            ("-p", &watchdog, "@ae_agent", "_watchdog"),
+            ("-p", &chat, "@ae_console", uuid),
+        ] {
+            let set = ["set-option", scope, "-t", pane, option, value];
+            assert!(self.tmux(&set).0, "SETUP: {set:?}");
+        }
+        let row = "#{window_name}|#{@ae_window_plumbing}|#{@ae_slot}|#{@ae_agent}|#{@ae_console}";
+        let panes = [events, watchdog, chat];
+        let shown = panes.each_ref().map(|pane| self.pane_fact(pane, row));
+        let chat = format!("chat||||{uuid}");
+        let want = ["ae-monitor|1||_events|", "ae-monitor|1||_watchdog|", &chat];
+        assert_eq!(shown, want, "SETUP: the stamps of a launch");
+        panes
+    }
+}
+
+/// Red before the product. Both sessions have the panes that a launch opens, and `keep` has a seat
+/// like the closed one. None of them is a reason for silence.
+#[test]
+fn b7_a_standard_session_names_each_way_back() {
+    let (rig, keep) = Rig::b7("b7full");
+    let dead = rig.seat("worker.1", "w1", "opencode");
+    rig.seat_rows("worker.2", "w2", "opencode", "opencode");
+    let _ = keep.seat("worker.2", "w2", "opencode");
+    let _ = (rig.b7_beside(B7_HOME), keep.b7_beside(B7_KEEP));
+    let mut wrong = Vec::new();
+    for words in [&["_peek", "w2"][..], &["_send", "w2", "hello"]] {
+        let said = rig.b7_refused(None, words, &[]);
+        let at = ["ends every tool", "ae stop rlb7full", "ae rlb7full"].map(|word| said.find(word));
+        if at[0].is_none() || at[0] >= at[1] || at[1] >= at[2] {
+            wrong.push(format!("closed: {said}"));
+        }
+    }
+    rig.kill_tools(&dead);
+    let send = ["_send", "--cross-session", "w1", "would execute"];
+    let person = rig.b7_refused(None, &send, &[]);
+    if !person.contains("ae @rlb7full relaunch w1") {
+        wrong.push(format!("dead, a person: {person}"));
+    }
+    let seat = rig.b7_refused(Some(&keep.main_pane), &send, &[]);
+    if !rig.b7_names_helper(&seat) {
+        wrong.push(format!("dead, a seat: {seat}"));
+    }
+    assert!(rig.tmux(&["kill-session", "-t", "=rlb7full"]).0, "SETUP");
+    let said = rig.b7_refused(None, &["_peek", "w1"], &[]);
+    if !said.contains("stopped") || !said.contains("ae rlb7full") {
+        wrong.push(format!("stopped: {said}"));
+    }
+    assert!(wrong.is_empty(), "the way back is missing: {wrong:#?}");
+}
+
+/// Green before and after: a monitor pane with the slot of a seat, or a chat of another session,
+/// may be a seat that lost its stamps.
+#[test]
+fn b7_a_false_pane_beside_the_seats_names_no_command() {
+    let (rig, keep) = Rig::b7("b7false");
+    rig.seat_rows("worker.1", "w1", "opencode", "opencode");
+    let [events, _, chat] = rig.b7_beside(B7_HOME);
+    let _ = keep.b7_beside(B7_KEEP);
+    let closed = "Error: agent 'w1' not found in session 'rlb7false'";
+    let mut wrong = Vec::new();
+    for (pane, option, value, old) in [
+        (&events, "@ae_slot", "worker.1", ""),
+        (&events, "@ae_slot", "main", ""),
+        (&chat, "@ae_console", B7_KEEP, B7_HOME),
+    ] {
+        let set = |to: &str| rig.tmux(&["set-option", "-p", "-t", pane, option, to]).0;
+        let shown = set(value) && rig.pane_fact(pane, &format!("#{{{option}}}")) == value;
+        assert!(shown, "SETUP: {option} {value}");
+        wrong.extend(rig.b7_changed(closed, "; its roster is lead", &[]));
+        assert!(set(old), "SETUP: {option} as before");
+    }
+    assert!(wrong.is_empty(), "a guess, or another text: {wrong:#?}");
+}
+
+/// Green before and after: `w1` moved to `keep`, which has a `w1` of its own. The record there
+/// holds one such seat, so one of the two panes is the tool that a stop or a start would hit.
+#[test]
+fn b7_two_panes_of_one_sibling_seat_name_no_command() {
+    let (rig, keep) = Rig::b7("b7twin");
+    let own = keep.seat("worker.1", "w1", "opencode");
+    let pane = rig.seat("worker.1", "w1", "opencode");
+    let tool = rig.tool_pid(&pane, "opencode");
+    let away = ["move-window", "-d", "-s", &pane, "-t", "=keep:"];
+    assert!(rig.tmux(&away).0, "SETUP: it moves");
+    let row = "#{pane_id}|#{session_name}|#{@ae_slot}|#{@ae_agent}";
+    let twins = [&own, &pane].map(|pane| rig.pane_fact(pane, row));
+    let want = [&own, &pane].map(|pane| format!("{pane}|keep|worker.1|w1"));
+    assert!(own != pane && twins == want, "SETUP: {twins:?}");
+    let closed = "Error: agent 'w1' not found in session 'rlb7twin'";
+    let mut wrong = rig.b7_changed(closed, "; its roster is lead", &[]);
+    assert!(rig.tmux(&["kill-session", "-t", "=rlb7twin"]).0, "SETUP");
+    let unread = "Error: agent roster unreadable in session 'rlb7twin' — retry";
+    wrong.extend(rig.b7_changed(unread, "", &[]));
+    let runs = tool.is_some() && rig.tool_pid(&pane, "opencode") == tool;
+    assert!(runs, "SETUP: the tool of the moved pane runs on");
+    assert!(wrong.is_empty(), "a guess, or another text: {wrong:#?}");
+}
