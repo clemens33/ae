@@ -1652,6 +1652,15 @@ mod unreachable {
             self.rig.append(SESSION, &said);
         }
 
+        /// `seat` declared the wait `state` a day ago. Later ae asked about it, and nobody answered.
+        fn ignores_a_question(&self, seat: &str, state: &str) {
+            self.declared(seat, state, "");
+            let (at, launch) = (now() - 80_000, place(seat).1);
+            let said = format!("{state} confirmation 1/2");
+            let asked = row(at, "watchdog", "wait-challenge", seat, launch, &said);
+            self.rig.append(SESSION, &asked);
+        }
+
         /// Each seat said yesterday what it does: the lead waits, the worker waits for the colead, and the
         /// colead is done. A draft then refused each message of ae about that three times, and ae booked
         /// the three alerts. ae owes the worker two of them: the news about the colead, and the question
@@ -1746,10 +1755,21 @@ mod unreachable {
         }
 
         /// For each of [`SEATS`]: how many reminders arrived, and how often ae called for the owner because the
-        /// seat did nothing after them. A script writes each reminder down.
+        /// seat did nothing after them.
         fn reminded(&self) -> [(usize, usize); 3] {
+            self.reminders(IGNORED)
+        }
+
+        /// The same for each reminder that ae tried to send, and for each call about the seat.
+        fn told(&self) -> [(usize, usize); 3] {
+            self.reminders("")
+        }
+
+        /// The reminders to each of [`SEATS`], and the calls with the words `about`. A script writes each
+        /// reminder down.
+        fn reminders(&self, about: &str) -> [(usize, usize); 3] {
             SEATS.map(|(seat, ..)| {
-                let calls = self.alerts(seat, IGNORED).len();
+                let calls = self.alerts(seat, about).len();
                 (self.tries_to(seat, "nudge"), calls)
             })
         }
@@ -2571,10 +2591,7 @@ mod unreachable {
         let world = World::new("nudge-ends");
         world.takes_reminders();
         world.had_no_turn(COLEAD);
-        world.declared(KID, "waiting-agent", "");
-        let (at, launch) = (now() - 80_000, place(KID).1);
-        let asked = row(at, "watchdog", "wait-challenge", KID, launch, WAITS);
-        world.rig.append(SESSION, &asked);
+        world.ignores_a_question(KID, "waiting-agent");
         world.holds_instructions();
         let mut watch = Watch::paced(&world, "nudge-ends", "0");
         world.settles_at(&mut watch, World::reminded, [(2, 1); 3]);
@@ -2624,6 +2641,36 @@ mod unreachable {
         let first = world.reminded();
         assert_eq!(first, ignored, "one cycle: {}", world.journal());
         world.settles_at(&mut watch, World::reminded, [(4, 2), (4, 2), (2, 1)]);
+    }
+
+    /// Each seat waits since yesterday and did not answer the question of ae about that. The lead, which is
+    /// blocked, and the worker ignored two reminders. Three reminders to the colead were refused. So ae called
+    /// for the owner about each. A crash ends the watchdog, and all three alerts still stand.
+    ///
+    /// RED on `81d897898`: a seat that waits has no idle time, so its pane keeps no count for the next watchdog
+    /// (`accounting.rs:1681`). That one reminds each seat again and then calls for the owner again. It comes
+    /// from line 1429 for the lead and from line 832 for the others.
+    ///
+    /// Kills: that second call with each start of a watchdog, a repair for one of the two waits alone, and one
+    /// for reminders that arrived alone.
+    #[test]
+    fn a_new_watchdog_is_silent_about_a_waiting_seat_while_its_alert_stands() {
+        let world = World::new("nudge-waits");
+        world.records("idle_nudge_secs", "1");
+        world.scripts_send_to(&[COLEAD], &["nudge"], REFUSES);
+        for (seat, state) in [
+            (LEAD, "blocked"),
+            (COLEAD, "waiting-agent"),
+            (KID, "waiting-agent"),
+        ] {
+            world.ignores_a_question(seat, state);
+        }
+        let called = [(2, 1), (3, 1), (2, 1)];
+        let mut watch = Watch::start(&world, "nudge-waits-a");
+        world.settles_at(&mut watch, World::told, called);
+        watch.crashes();
+        let mut watch = Watch::start(&world, "nudge-waits-b");
+        world.settles_at(&mut watch, World::told, called);
     }
 
     /// Each seat is idle for an hour, and ae reminds a seat after five minutes. The lead ignored two reminders,
