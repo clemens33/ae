@@ -2,6 +2,135 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.146] - 2026-12-30
+Release proof: hp whole receipt of d26d69a59fd1b226ad96941a89a80b15dce94522
+- Pin which requests a seat reads after earlier seats held its slot
+- Pin that the table of the session counts no earlier seats apart
+- Keep personal request history with the seat when a slot is reused
+- Pin what a failed refresh leaves behind and which steps a person sees
+- Withdraw the pending checkpoint when a refresh fails
+- Describe refresh progress, checkpoint withdrawal and held paste recovery
+- Pin what a first start, a lone helper word and an end question say
+- Keep the app line beside a listed session and free the page wording
+- Join the page strings with if let instead of match
+- Guard lone helper words and explain how to start, attach and end sessions
+- Document first launch, session helpers and managed workspace cleanup
+- Pin that an option after the text counts, and what the small helper texts say
+- Pin the usage exit code for a wait on the orchestrator from another session
+- Read helper options after text and answer command help before setup
+- Document helper option order, memo receipts and command help
+- Pin the command that prints a request and its reply whole
+- Pin how a text of another session and a damaged record are read
+- Show the full request and its selected reply when the table cuts a row
+- Name a target in the retire records that end no seat of the slot
+- Document how to read a complete request and its reply
+- Pin that a usage total after a reseat is marked and names the gap
+- Mark usage totals partial when a seat has unread predecessors
+- Add the acceptance tests for a seat that waits at a question
+- Trim the new trust captures and widen the Codex stand-in of a resume
+- Pin that a damaged journal line silences no unreadable screen
+- Record startup questions and name the pane that needs an answer
+- Explain startup questions, pane width and when the seat needs you
+- Pin that a prompt named before the last launch is no needs-you card
+- Pin that a prompt cleared in the launch second is no card
+- Clear old human prompts from the console when a session resumes
+- Explain partial usage totals for seats with unread predecessors
+- Add the acceptance tests for a damaged line in the files of a session
+- Pin the refresh rows, the JSON fields and the scope of a brief beside damage
+- Pin the damaged rows of effort, slim and a seat folder in a meta
+- Pin that an unknown request beside a damaged line names that line
+- Pin that an unknown request prints nothing on stdout beside a damaged line
+- Report damaged session files in doctor and warn readers once per file
+- Explain file warnings, refresh limits and how to correct a damaged line
+- Pin what a tool that ends at its start leaves behind
+- Bound the look at a tool that runs and pin the records of a failed spawn
+- Give the dead worker of a start a cause that is longer than its pane
+- Pin the cause behind a two-line prompt and an end during the due turn
+- Pin the cause behind a prompt that shows the exit code
+- Report tools that exit during startup and preserve undelivered turns
+- Document startup failures, recovery and dead seat alerts
+- Pin the full path that an agent of an ae that is not installed is told to run
+- Run one caller of the install rig and of the core word in the Mac subset
+- Name the session core in agent commands and warn when the short form ignores AE_HOME
+- Document agent command paths and the inherited state root warning
+- Pin that a plain line goes to the seat that waits for the human
+- Pin that a line keeps the seat its frame showed or stays a draft
+- Keep the app line with its displayed seat and prefer the seat waiting for the human
+- Pin what a stop, a start and a restore say about drafts, lost conversations and open requests
+- Draw the resumed Codex as wide as the new window and pin two more cases
+- Pin that a restore names a worker whose tool ended at its start
+- Show open requests and conversation changes on resume and report ended workers on restore
+- Warn about unsent text before a stop closes the panes
+- Document open requests on resume, the restore report and draft warnings
+- Pin that the last stop lists its sessions as stopped, not unknown
+- Pin that only ae's private stale socket counts, and only for the list
+- Show stopped sessions after the last private tmux server exits
+- Pin how ae reads a Claude without the status line of the owner
+- Correct two frames in the pins of a Claude without the owner's status line
+- Pin the stopped, compacted and verbose screens of a Claude in a narrow pane
+- Say which stock frames lost the no-break space of an empty box
+- Pin the mode row of a Claude that must not ask
+- Leave room for the border of ae above a narrow frame
+- Read the live input box and name the permissions warning
+- Document the idle clock and permission consent
+- Show an unread screen as unknown while keeping live turns working
+- Pin that a draft is not sent while its image is still being read
+- Pin that a command waits for the image of its draft too
+- Keep the chat draft intact until its clipboard image arrives
+- Pin that a held back send shows its reason in a scrolled chat
+- Keep the app draft and show why a send must wait for its image
+- Pin that the new grey hints of a failed Claude turn leave the box empty
+- Recognize empty input hints and clipped interrupt offers after a failed turn
+- Pin when ae reads that a Claude turn ended on an error that passes
+- Pin that the start of a wrapped Claude error is not yet an error that passes
+- Pin that a notice at the box hides no failed Claude turn
+- Clear the first screen before the live test of a failed Claude turn
+- Read wrapped connection errors only at the end of the last turn
+- Document delivery and automatic continuation after a failed turn
+- Pin that a delivery across sessions names the session of its sender
+- Pin that a long pointer names the session of its sender in a narrow pane
+- Pin that resubmit still takes an older reply pointer with a full name
+- Name the sending seat and session on cross-session turns
+- Explain how the app keeps the shown seat and how Telegram routes an ask
+- Select the current usage reason without assigning a clone
+- Name the metadata cases for the prompt launch boundary
+- Reuse the reason buffer when recording the first damaged line
+- Document stopped session listings and independent absence checks
+- Pin that a launch looks on while Codex starts and the full brief beside a damaged line
+- Keep open dialogs in the brief and watch Codex until its startup box settles
+- Distinguish the executable from the exit code in the freshpack test
+- Pin that a start refuses a damaged session id or an unreadable meta and names doctor
+- Pin that a start accepts a session id in capitals, as doctor does
+- Pin that a start refuses a damaged session id above a second row of the id
+- Refuse damaged session ids before rebuilding and direct failed starts to ae doctor
+- Pin what a start, a spawn and a relaunch say while they wait for a seat
+- Name the seat on a terminal after three seconds of waiting
+- Explain terminal progress during startup and the narrow pane hint
+- Document cross-session senders, reply checks and long message limits
+- Pin that two sessions with the same slot never mix their first messages
+- Give each launch process its own tmux buffer for each slot
+- Add the acceptance tests for the row breaks of a pasted text
+- Record long pieces, wide indents and rarer signs for the paste proof
+- Record words that stay with the word before across a blank
+- Check the whole pasted draft against the rows the client draws
+- Explain when ae can verify a wrapped paste before Enter
+- Account for pane command text, clipped questions and the resume report in the source guards
+- Pin the Reader::world_read owner and lex the whole impl before slicing R4
+- Freeze the pane read that ends every resume
+- Pin both lines of the narrow app warning
+- Read the recorded lead pair in the app draft toggle fixture
+- Say again that the verify lookup of requests reads a stored record
+- Expect the sentence about the core at the end of a scoped start text
+- Check the spawn delivery warning when the tool dies before paste
+- Expect no word of the folder watch when a launch writes to a file
+- Give three starts a tool that stays alive
+- Require a complete Claude banner before dictation can ignore older rows
+- Let the held start tests read one settings file, as a real start does
+- Test the limit footer by its mode row, not by the model row
+- Test the refusal text of Claude with a box that it really draws
+- Keep the chat footer fixture readable in a 200x50 launch
+- Rename a test binding that looks like another one
+
 ## [v2026.12.145] - 2026-12-30
 Release proof: hp whole receipt of 2537f5e8364789d597b64fb5857c0339b84ed65b
 - Pin that a refused rename keeps a saved old name and its helpers
