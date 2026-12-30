@@ -185,15 +185,7 @@ fn watch(rig: &Rig) {
     let socket = rig.socket.display();
     let attach = format!("exec env -u TMUX -u TMUX_PANE tmux -S {socket} attach -t ={DISPATCHER}");
     rig.tmux(&[
-        "new-session",
-        "-d",
-        "-s",
-        "terminal",
-        "-x",
-        "200",
-        "-y",
-        "50",
-        &attach,
+        "new", "-d", "-s", "terminal", "-x", "200", "-y", "50", &attach,
     ]);
     let until = Instant::now() + SETUP_WAIT;
     while shown_to_clients(rig) != DISPATCHER {
@@ -596,11 +588,16 @@ fn the_words_never_cover_a_running_turn_or_background_work() {
     }
     show(&rig, &target, REST, MODE);
     rig.tmux(&["kill-pane", "-t", &far.colead]);
-    for (update, pair) in (907..).zip([&target, &far]) {
-        let out = solo(&rig, pair, Some(&seat), &approval(&rig, pair, update));
-        dropped(&rig, pair, &out);
-        assert_eq!(words(&out).contains(NO_PANE), pair.name == OTHER);
-    }
+    // A pane view of the app shows a healthy pair, and that session has no uuid of its own.
+    let shown = format!("={TARGET}");
+    rig.tmux(&["new", "-d", "-s", "_aeview-1-2", "-t", &shown]);
+    let out = solo(&rig, &far, Some(&seat), &approval(&rig, &far, 907));
+    dropped(&rig, &far, &out);
+    assert!(words(&out).contains(NO_PANE), "{}", words(&out));
+    rig.tmux(&["kill-session", "-t", "=_aeview-1-2"]);
+    let out = solo(&rig, &target, Some(&seat), &approval(&rig, &target, 908));
+    dropped(&rig, &target, &out);
+    assert!(!words(&out).contains(NO_PANE), "{}", words(&out));
 }
 
 /// Run the drop while another operation holds the session, let `change` happen once the drop has
