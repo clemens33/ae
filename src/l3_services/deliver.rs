@@ -1531,12 +1531,11 @@ pub(crate) fn seat_process(server: &ServerId, pane: &str, bin: &str) -> Option<(
 
 pub(crate) fn withdrawal_box(server: &ServerId, pane: &str, bin: &str) -> Result<(), &'static str> {
     let tool = ToolKind::from_known_binary_name(bin).ok_or("unknown tool")?;
-    if tool.input_model().is_modelled() {
-        let reading = transport::capture_screen(server, pane, Styling::Escapes)
-            .map_or(Occupancy::Unreadable, |screen| box_occupancy(&screen, tool));
-        if reading == Occupancy::Unreadable {
-            return Err(DeferHeld::ComposerUnreadable.halves());
-        }
+    // The send gate checks for drafts and human prompts. At the Enter check
+    // our own paste can occupy the composer, so require only readability here.
+    let model = tool.input_model();
+    if model.is_modelled() && read_occupancy(server, pane, model) == Occupancy::Unreadable {
+        return Err(DeferHeld::ComposerUnreadable.halves());
     }
     Ok(())
 }

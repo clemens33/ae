@@ -515,11 +515,6 @@ pub(crate) fn for_answer(
     id: &str,
     verb: &str,
 ) -> Result<(Request, Vec<u8>), String> {
-    let caller = if verb == ACTION {
-        tracked::observe_caller(dir).ok()
-    } else {
-        None
-    };
     let mut clock = crate::deliver::WallClock(Instant::now());
     let bytes = match opening_source(dir, id, &mut clock) {
         store::SourceRead::Ready(bytes) => bytes,
@@ -537,7 +532,8 @@ pub(crate) fn for_answer(
     let mut why = format!(
         "Error: request id '{id}' not found here. Use send to give the text to the sender."
     );
-    if let Some(caller) = caller
+    if verb == ACTION
+        && let Ok(caller) = tracked::observe_caller(dir)
         && let Some(ids) = local_ids(dir, key, &rows, &bytes, &caller)
     {
         why.push_str(" Hints cover only pane-bound requests. Spawn briefs have no target pane.");
