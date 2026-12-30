@@ -1559,6 +1559,12 @@
 |
 | ae-20261230T032140Z-41127a26 bxflj
 | pqokgspq oivn zz
+@ 40 more code-const
+>         const { std::cell::RefCell::new(Vec::new()) };|
+|         const
+| {
+| std::cell::RefCell::new(Vec::new())
+| };
 @ 40 more end-hyphenblank
 > zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy xx- |
 | zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy
@@ -1620,6 +1626,36 @@
 | bbbbbbbbbbbb/
 | ccccccccccccccccccccccccccccccccccccc
 | ccccccccccccc end
+@ 40 more stick-bracket
+> ) .c                                  )|
+| )
+| .c                                  )
+|
+@ 40 more stick-dots
+> keep .dockerignore .editorconfig .gitattributes .gitignore .nvmrc here|
+| keep .dockerignore .editorconfig .git
+| attributes .gitignore .nvmrc here
+@ 40 more stick-exact
+> .aaaaaaaaaaaaaaaaa .bbbbbbbbbbbbbbbbb .cccc and more|
+| .aaaaaaaaaaaaaaaaa
+| .bbbbbbbbbbbbbbbbb .cccc and more
+@ 40 more stick-indent
+>                               .c  :   )|
+|                               .c
+| :   )
+@ 40 more stick-indenttwo
+>                               )  .c   /b|
+|                               )
+| .c   /b
+@ 40 more stick-keys
+> :aaaaaaaaaaa :bbbbbbbbbbb :cccccccccc :dd :ee|
+| :aaaaaaaaaaa
+| :bbbbbbbbbbb :cccccccccc :dd :ee
+@ 40 more stick-quote
+> " (                                   —|
+| "
+| (                                   —
+|
 @ 40 real pointer-13
 > ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
 | ⟦ae:msg from @sssssssssssss:lead⟧
