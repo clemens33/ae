@@ -96,9 +96,9 @@ fn freshpack_a_real_resume_that_lost_its_conversation_orders_the_handover() {
     assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
     let texts = received(&rig, 2);
     let told = &texts[1];
-    let core = crate::cli::core_word();
+    let executable = crate::cli::core_word();
     let line = format!(
-        "CONVERSATION: your previous conversation {} was not resumed: it was not found in its store. This start opened a fresh one. Before any other work run: {core} brief 'lnfplost' --seat 'lead' — it holds your notes and your open requests; do not repeat what it shows as done.",
+        "CONVERSATION: your previous conversation {} was not resumed: it was not found in its store. This start opened a fresh one. Before any other work run: {executable} brief 'lnfplost' --seat 'lead' — it holds your notes and your open requests; do not repeat what it shows as done.",
         &lost[..8]
     );
     assert_eq!(told.matches(LOSS).count(), 1, "one line per start: {told}");
@@ -106,7 +106,7 @@ fn freshpack_a_real_resume_that_lost_its_conversation_orders_the_handover() {
 
     // The ordered command, as received, holds what the sentence says.
     let command = told
-        .split_once(&format!("Before any other work run: {core} "))
+        .split_once(&format!("Before any other work run: {executable} "))
         .and_then(|(_, rest)| rest.split_once(" — "))
         .map_or_else(
             || panic!("a command in {told}"),
