@@ -561,7 +561,7 @@ impl Drop for OwnedScratch {
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
-        let _ = std::fs::remove_dir_all(&self.path);
+        let _ = super::scratch::remove_fixture_tree(&self.path);
         release_process_dir(&self.path);
     }
 }
