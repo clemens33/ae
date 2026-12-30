@@ -3513,6 +3513,7 @@ mod tests {
 
     /// Steps 1 and 4 pin that the one seat waiting for the human gets the line,
     /// whatever the last slow scan says. The other steps keep their rule.
+    /// Step 8 does so over an open ask, step 6 for the last answer and newest waiting line.
     #[test]
     fn the_seat_that_waits_for_the_human_gets_the_plain_line() {
         let steps: [Step; 9] = [
@@ -3522,14 +3523,22 @@ mod tests {
             (BUSY, &[COLEAD_WAITS], 2, "hi", SPILLED_BUSY),
             (IDLE, &[LEAD_ASKED, LEAD_REPLIED], 1, "hi", TO_COLEAD),
             (IDLE, &[COLEAD_RETIRED], 0, "hi", TO_LEAD),
-            (BUSY, &[], 0, "hi", SPILLED_BUSY),
+            (BUSY, &[], 0, "hi", TO_LEAD),
             (BUSY, &[LEAD_WAITS, LEAD_LIMIT], 1, "hi", SPILLED_LIMIT),
-            (BUSY, &[LEAD_WAITS, COLEAD_ASKED], 1, "hi", COLEAD_KEEPS),
+            (BUSY, &[LEAD_WAITS, COLEAD_ASKED], 1, "hi", TO_LEAD),
         ];
         let mut seen = addressed("nr-w", (None, None), &steps);
         // Whether a waiting colead gets a header line stays open.
         seen[4].truncate(TO_COLEAD.len());
         assert_eq!(seen, steps.map(|step| step.4));
+    }
+
+    /// The lead has just answered and still looks busy: the next line stays with it. No other
+    /// line waits here. RED on `a620a86d2`: the colead gets it.
+    #[test]
+    fn a_line_after_the_answer_of_a_busy_lead_goes_to_the_lead() {
+        let step: Step = (BUSY, &[LEAD_ASKED, LEAD_REPLIED], 0, "hi", TO_LEAD);
+        assert_eq!(addressed("nr-a", (None, None), &[step]), [TO_LEAD]);
     }
 
     /// Step 1 pins that a waiting lead comes before its quota; a gone one does not.

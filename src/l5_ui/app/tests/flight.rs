@@ -2,6 +2,7 @@
 //! keys while the delivery waits on its seat, the outcome lands when it ends,
 //! and the kept draft is cleared only by a sent ask.
 
+use super::super::route::route_spec::{self as spec, LEAD_BUSY, TO_LEAD};
 use super::*;
 use std::path::Path;
 use std::sync::{Mutex, mpsc};
@@ -473,4 +474,37 @@ fn a_delivery_that_dies_lands_as_unrecorded_and_frees_the_lock() {
     assert!(!sent(&app));
     assert!(admission_free(&root), "a dead thread let the lock go");
     let _record = kept_item(&dir, b"@lead doomed");
+}
+
+/// The seat of the newest line on its way decides whether the seat that answered last keeps the
+/// next one. A landed line names no seat until the lane shows its ask. RED on `a620a86d2`. Kills:
+/// a line on its way that nobody reads, the oldest one, a landed one, an own notice as a row.
+#[test]
+fn a_line_on_its_way_decides_by_its_seat_until_the_lane_shows_its_ask() {
+    let root = Root::new("flight-route");
+    let (mut app, _reader) = housed(&root);
+    served(&root);
+    let at = writing(&mut app);
+    let gate = hold(&mut app, Some(root.0.join("sessions").join("api")), "");
+    spec::fleet(&mut app, 15, [spec::BUSY, spec::IDLE]);
+    spec::land(&mut app, 1, spec::lane(spec::LEAD, Vec::new()));
+    app.notice("api", "a notice of the app".to_owned());
+    entered(&mut app, "@lead one", at);
+    assert!(app.deliver());
+    assert_eq!(spec::sent(&app), TO_LEAD, "one is on its way");
+    let id = gate.entered.recv_timeout(PROMPT).expect("one began");
+    gate.release.send(()).unwrap();
+    assert!(pump(&mut app, sent), "one lands");
+    assert_eq!(spec::sent(&app), LEAD_BUSY, "the lane has no such ask");
+    let shown = format!("{}, 11 me ask {id} lead, 12 lead reply {id} me", spec::LEAD);
+    spec::land(&mut app, 2, spec::lane(&shown, Vec::new()));
+    assert_eq!(spec::sent(&app), TO_LEAD, "one is answered");
+    for (line, want) in [("@colead two", LEAD_BUSY), ("@lead three", TO_LEAD)] {
+        entered(&mut app, line, at);
+        assert!(app.deliver());
+        assert_eq!(spec::sent(&app), want, "{line}");
+        gate.release.send(()).unwrap();
+    }
+    let drained = pump(&mut app, |app| app.sends.is_empty());
+    assert!(drained, "two and three land");
 }

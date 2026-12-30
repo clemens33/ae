@@ -166,6 +166,9 @@ pub(crate) fn decide(pair: &[(&str, Take)], quota: &[Option<f64>], thread: Optio
 }
 
 #[cfg(test)]
+#[path = "route_spec.rs"]
+pub(super) mod route_spec;
+#[cfg(test)]
 mod tests {
     //! The decision's oracle is the human's routing ruling: lead by default,
     //! colead when the lead cannot take the line, the open thread kept.
