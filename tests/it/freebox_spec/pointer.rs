@@ -424,3 +424,47 @@ fn a_review_from_another_session_names_it_in_full_or_stays_unsent() {
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
+
+// Kills: an upgrade that forgets the words it pasted for this reply, and a skipped comparison.
+#[test]
+fn a_receipt_that_an_older_ae_left_for_a_reply_under_a_full_name_stays_good() {
+    let seat = pair("fbreplyold", WIDE);
+    let (root, sock) = (seat.rig.root.clone(), seat.rig.socket.clone());
+    let world = super::ManuallyDrop::new(super::World { root, sock });
+    let far = world.session("other", "lead", "");
+    let home = format!("@{}", seat.rig.home);
+    let ask: [&str; 5] = [&home, "ask", "--cross-session", "other:lead", "Which one?"];
+    let asked = world.run(Some(&seat.pane), &ask, &[]);
+    assert_eq!(asked.0, Some(0), "SETUP: colead asks: {asked:?}");
+    let id = asked.1.trim();
+    let text = ["Compare the two designs."; 500].join(" ");
+    seat.lose_enters();
+    // The helper of the replier, with the name that the delivered reply command spells.
+    let reply: [&str; 6] = ["@other", "reply", "--as", "@other:lead", id, &text];
+    let told = world.run(Some(&far.pane), &reply, &[]);
+    let (lost, receipts) = (seat.enters(), seat.rows("paste-receipt"));
+    assert_eq!(receipts.len(), 1, "SETUP: one receipt: {told:?}");
+    let [pointer, file] = ["paste_pointer", "body_file"].map(|key| member(&receipts[0], key));
+    let body = read(Path::new(file));
+    assert_eq!(body, format!("⟦ae:msg from @other:lead⟧\n[{id}] {text}"));
+    let (bytes, name) = (body.len(), file.rsplit('/').next().unwrap_or_default());
+    // The exact words that the releases 2026.12.141 to 2026.12.144 pasted for this reply.
+    let older = format!(
+        "⟦ae:msg from @other:lead⟧[{id}] LONG BODY {bytes} B: ../other/messages/{name} — read it first ⟧-⟧"
+    );
+    assert!(leads_to(&older, &seat.rig.tool.dir, Path::new(file)));
+    seat.take_enters();
+    let resubmitted = |from: &str, into: &str, mark: &str| {
+        let hashes = [from, into].map(|text| ae::install::sha256_hex(text.as_bytes()));
+        seat.journal_reads(&[(from, into), (&hashes[0], &hashes[1])]);
+        seat.redraw(into, mark);
+        let told = seat.helper(&["resubmit", seat.agent]);
+        let words = told.2.contains("REFUSED — body");
+        (told.0, words, seat.enters() - lost, seat.received())
+    };
+    let other = older.replace("first", "First");
+    let refused = resubmitted(pointer, &other, "First");
+    assert_eq!(refused, (Some(1), true, 0, String::new()), "one letter");
+    let taken = resubmitted(&other, &older, "first");
+    assert_eq!(taken, (Some(0), false, 1, older), "the older words");
+}
