@@ -10,9 +10,11 @@
     reason = "acceptance fixture setup reads scratch state and fails on setup errors"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use ae::json::Value;
 
 use super::cli::{OwnedScratch, ae};
 use super::phase2::run_tmux;
@@ -478,6 +480,18 @@ fn contents(folder: &Path) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+/// The names of all fields in a JSON value, at any depth.
+fn fields(value: &Value) -> BTreeSet<String> {
+    match value {
+        Value::Arr(values) => values.iter().flat_map(fields).collect(),
+        Value::Obj(members) => members
+            .iter()
+            .flat_map(|(name, inner)| fields(inner).into_iter().chain([name.clone()]))
+            .collect(),
+        _ => BTreeSet::new(),
+    }
+}
+
 /// Doctor names exactly the damaged line of `file` in each session, and fails.
 fn doctor_names(rig: &Rig, file: &str, damages: &[Damage]) {
     rig.sessions(file, damages);
@@ -717,7 +731,8 @@ fn odd_but_healthy(rig: &Rig) {
         "rows",
         "meta",
         b"layout=vertical\n",
-        b"layout=vertical\n\nfuture_key=yes\nagent.old=cl:lead\nprofile.old=cl\ntier.main=fbst\n",
+        b"layout=vertical\n\nfuture_key=yes\nagent.old=cl:lead\nprofile.old=cl\n\
+          agent.older=cl:bob\ntier.main=fbst\n",
     );
     rig.damage("named", "meta", kind, b"");
     rig.damage("named", "meta", server.as_bytes(), b"tmux_server=work\n");
@@ -822,6 +837,20 @@ fn a_refresh_does_not_touch_a_session_with_a_damaged_meta() {
         "{}",
         alone.stdout
     );
+    let log = rig.place("noisy", "events.jsonl", NO_RECORD);
+    let memo = rig.place("noisy", "memo.tsv", b"2026-12-30T00:00:02Z");
+    let mut found = rows(&every.stdout, "FAIL", "damaged:noisy");
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            format!("{log}: invalid json at byte 5: expected a comma or a closing bracket"),
+            format!("{memo}: 3 fields, not 4"),
+        ],
+        "{}",
+        every.stdout
+    );
+    assert_eq!(rows(&every.stdout, "WARN", "damaged-hint"), [HINT]);
     assert_eq!((alone.code, every.code), (Some(1), Some(1)));
     for session in ["noisy", "whole"] {
         let label = format!("refresh:{session}");
@@ -859,7 +888,7 @@ fn a_memo_read_names_the_damaged_line_once() {
     rig.sessions("memo.tsv", &NOTES);
     let both = format!("{FIRST}{LAST}");
     let cut = format!("{FIRST}2026-12-30T00:00:02Z — lead [plan]\ndecision\n\n{LAST}");
-    let raw = format!("{FIRST}2026-12-30T00:00:02Z — lead [plan]\ndecisi\u{fffd}n two\n\n{LAST}");
+    let lossy = format!("{FIRST}2026-12-30T00:00:02Z — lead [plan]\ndecisi\u{fffd}n two\n\n{LAST}");
     for (session, words, stdout) in [
         ("short", &["read"][..], both.as_str()),
         ("short", &["read", "--all"], &both),
@@ -867,7 +896,7 @@ fn a_memo_read_names_the_damaged_line_once() {
         ("short", &["show", "plan"], FIRST),
         ("short", &["tail"], &both),
         ("long", &["read", "--all"], &cut),
-        ("bytes", &["read", "--all"], &raw),
+        ("bytes", &["read", "--all"], &lossy),
     ] {
         let target = format!("@{session}");
         let ran = rig.run(&[&[target.as_str(), "memo"][..], words].concat());
@@ -898,18 +927,21 @@ fn the_requests_table_names_the_damaged_line_once() {
 }
 
 /// Red: a brief leaves the lines out and says at most `unknown`. It reads some files more than once.
+/// It does not judge a session that it does not show.
 #[test]
 fn a_brief_names_each_damaged_file_once() {
     let rig = Rig::new("brief");
-    rig.session("park");
-    rig.damage(
-        "park",
-        "meta",
-        b"agent_bin.worker.0=",
-        b"agent_bin.worker.0-",
-    );
-    rig.damage("park", "memo.tsv", b"\tdecision two", b" decision two");
-    rig.damage("park", "events.jsonl", RECORD, NO_RECORD);
+    for session in ["park", "away"] {
+        rig.session(session);
+        rig.damage(
+            session,
+            "meta",
+            b"agent_bin.worker.0=",
+            b"agent_bin.worker.0-",
+        );
+        rig.damage(session, "memo.tsv", b"\tdecision two", b" decision two");
+        rig.damage(session, "events.jsonl", RECORD, NO_RECORD);
+    }
     let mut expected = [
         rig.warning("park", "meta", b"agent_bin.worker.0-", USED),
         rig.warning("park", "memo.tsv", b"2026-12-30T00:00:02Z", USED),
@@ -930,13 +962,17 @@ fn a_brief_names_each_damaged_file_once() {
 }
 
 /// Red: a list shows a session as `unknown`, or without its lead, and names no file. It does not
-/// read `memo.tsv`, so it does not judge it. Control: `--json` stays one document.
+/// read `memo.tsv`, so it does not judge it. Control: `--json` stays one document and gets no new
+/// field. `degraded` stands there today.
 #[test]
 fn a_list_names_the_damaged_files_that_it_reads() {
     let rig = Rig::new("list");
     for session in ["both", "bytes", "whole"] {
         rig.session(session);
     }
+    let document = |ran: &Ran| ae::json::parse(ran.stdout.trim_end()).expect("one document");
+    let mut known = fields(&document(&rig.run(&["list", "--all", "--json"])));
+    known.insert("degraded".to_owned());
     rig.damage("both", "meta", b"seat.main=lead", b"seat.main-lead");
     rig.damage("both", "memo.tsv", b"\tdecision two", b" decision two");
     rig.damage("both", "events.jsonl", RECORD, NO_RECORD);
@@ -953,8 +989,7 @@ fn a_list_names_the_damaged_files_that_it_reads() {
         assert!(!ran.stdout.contains("damaged line"), "{}", ran.stdout);
         assert_eq!(ran.code, Some(0), "{words:?}: {}", ran.stderr);
         if words.contains(&"--json") {
-            let document = ae::json::parse(ran.stdout.trim_end());
-            assert!(document.is_ok(), "{document:?}: {}", ran.stdout);
+            assert_eq!(fields(&document(&ran)), known, "{}", ran.stdout);
         }
     }
 }
