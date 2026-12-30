@@ -287,6 +287,9 @@ fn open_work_is_shown_by_a_command_and_the_takeover_works_outside() {
         kept.accepted(&takeover);
         assert!(kept.err.contains(text(&tree)), "the path: {kept:?}");
         assert_eq!(commands(&kept), shown, "{name}");
+        // The next output of a terminal must not stand behind a command.
+        let whole = kept.err.ends_with('\n') && !kept.err.contains("\n\n");
+        assert!(whole, "each line is whole: {kept:?}");
         assert_eq!(bench.slot(name), None, "the seat of {name} is free");
         assert_eq!(read(&tree.join(work[0])), "work\n", "the work stays");
     }
