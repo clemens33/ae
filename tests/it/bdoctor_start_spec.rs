@@ -45,12 +45,14 @@ fn save(rig: &Rig, session: &str, meta: &[u8]) {
     std::fs::rename(folder.join("meta.next"), folder.join("meta")).expect("the meta in place");
 }
 
-/// Red at `src/l4_orchestration/session_launch/record.rs:99`: the next meta takes the damaged id
-/// over, and the session starts.
+/// Red: ae writes the next meta, builds the session and runs its tools. Only then
+/// `journal_launch_start` in `src/l4_orchestration/session_launch.rs` finds no valid id, and the
+/// start takes the session back.
 ///
 /// Kills: a check of a session without workers alone, a check that leaves out the session
-/// `orchestrator`, whose saved seats a start judges later than all others, and a check after the
-/// first write.
+/// `orchestrator`, whose saved seats a start judges later than all others, a check that passes over
+/// two rows of the id, and a check after the first write. A person may add the right id below the
+/// damaged one. The next meta keeps only the first row, so that repair would be lost.
 #[test]
 fn a_start_refuses_a_damaged_session_id_before_it_changes_anything() {
     if skip() {
@@ -60,14 +62,18 @@ fn a_start_refuses_a_damaged_session_id_before_it_changes_anything() {
     let sessions = [
         ("lnidsolo", ""),
         ("lnidpair", "seat.worker.0=colead\nprofile.worker.0=idle\n"),
+        (
+            "lnidtwice",
+            "session_id=d131f253-49d2-4951-8f4b-835258e62ba7\n",
+        ),
         ("orchestrator", ""),
     ];
-    let starts = sessions.map(|(session, worker)| {
+    let starts = sessions.map(|(session, more)| {
         started(&rig, session);
         stop(&rig, session);
         let healthy = rig.meta(session);
         let row = format!("session_id={}\n", id_of(&healthy));
-        let damaged = edit_once(&healthy, &row, DAMAGED) + worker;
+        let damaged = edit_once(&healthy, &row, DAMAGED) + more;
         save(&rig, session, damaged.as_bytes());
 
         let (code, _, err) = rig.launch(&["--local", session]);
