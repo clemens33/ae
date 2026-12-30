@@ -399,6 +399,7 @@ helper tests/it/seatwt_spec.rs::Bench::assert_seated = session_launch::seatwt_sp
 helper tests/it/seatwt_spec.rs::Bench::facts = session_launch::seatwt_spec::a_base_that_is_no_commit_refuses
 helper tests/it/seatwt_spec.rs::Bench::named = session_launch::seatwt_spec::a_base_that_is_no_commit_refuses
 helper tests/it/seatwt_spec.rs::Bench::new = session_launch::seatwt_spec::a_base_that_is_no_commit_refuses
+helper tests/it/seatwt_spec.rs::Bench::prepared = session_launch::seatwt_spec::a_base_that_is_no_commit_refuses
 helper tests/it/seatwt_spec.rs::Bench::spawn = session_launch::seatwt_spec::a_base_that_is_no_commit_refuses
 helper tests/it/session_launch.rs::Rig::idle = session_launch::a_keeper_started_pane_never_sees_the_runners_home
 helper tests/it/session_launch.rs::Rig::keeper_on = session_launch::orch_s3a_spec::bound_resume_rebuilds_on_the_recorded_server
