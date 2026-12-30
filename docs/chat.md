@@ -323,8 +323,9 @@ of this.
 
 `prefix h` opens (or returns from) a `chat` window running
 `ae chat <session> --follow`; `prefix H` jumps to the lead pane. The window
-carries `@ae_console` (the session uuid). Its pane publishes `@ae_chat_idle`
-when the editor is safe to restart. The watchdog sees no agent in this window. `remain-on-exit` keeps a chat that stopped following
+carries `@ae_console` (the session uuid). Its pane sets `@ae_chat_idle` to `draft` while an
+editor holds unsent text, `yes` when ae can safely restart the chat and `no` otherwise.
+The watchdog sees no agent in this window. `remain-on-exit` keeps a chat that stopped following
 (a replaced session) on screen with its reopen hint; `prefix h` respawns it.
 A launch opens the window itself, at the session's first index. Attaching or
 switching to the session lands on that chat while it is live there, and on

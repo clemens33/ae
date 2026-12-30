@@ -454,6 +454,12 @@ resume prints a `config now points ... retained conversation lives in ...` notic
 moves, and the recorded identity wins. This keeps the resume probe, Codex id capture, and execution
 on one account without changing Claude's default state-file lookup.
 
+If a seat starts a fresh conversation on resume, ae names the seat and gives the reason
+when it can verify the decision for this start. A seat that receives start instructions
+on resume or relaunch also sees up to five open requests, oldest first, and a count of the
+rest. Each entry names the request id and sender. The instructions tell the seat how to
+check its inbox and reply. A reseat has its own handover.
+
 When ae resumes an existing Claude Code conversation, it sets
 `CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=99999999` unless the client already
 receives a value or the profile explicitly removes the variable. This skips
@@ -553,6 +559,12 @@ guide); the orchestrator seat is not among them and comes back only through the 
 autostart (see Autostart under `ae orchestrator`). Then, with a terminal on both stdin and stdout and at least one recorded session, running
 or stopped, it opens [the app](../app.md) on the fleet; apart from that autostart, it creates and
 resumes nothing itself.
+
+After each successful crash restore, ae names any workers whose tools ended at startup.
+It then reports any conversations that started fresh on running seats. Finally, ae lists
+each seat that owes replies, even if its tool ended or its folder is missing. For example,
+`ae: toy has open requests: lead 2, bob 1`.
+
 With no recorded session it is a first use: it creates a session named after the current
 directory (characters outside `A-Za-z0-9_-` become `-`; a word `ae` answers itself takes
 `-1`), records that directory as its origin, prints `first use: created session <name> in
@@ -4379,6 +4391,12 @@ its recorded default or client-specific config home. The next `ae <name>` resume
 conversation history. When the recorded server proves the session absent, that build may move it
 to the current launch destination; the server pair changes only with the successful build
 publication.
+
+Before closing the panes, ae checks for unsent text. It names each seat with a visible
+draft in an idle Claude Code or Codex input box. It also names the chat window if
+`ae chat` or `ae app` there reports a draft. The warning goes to stderr or, for a detached
+stop, to the tmux client in the stop notice. ae saves no draft. A busy tool, an unreadable
+box or an older chat can hide a draft. Check those panes before you stop.
 
 Use this when you're done for the day or switching contexts.
 
