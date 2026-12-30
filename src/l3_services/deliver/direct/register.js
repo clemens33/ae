@@ -1,6 +1,7 @@
 // One launch, one carrier. A timer never replays a claim, even after a reload.
 let dir, launch, conversation, generation, pid, version
 let pumping = false
+let announcing = Promise.resolve()
 
 async function publish($, path, text) {
   const temp = path + '.' + Date.now() + '.tmp'
@@ -11,17 +12,20 @@ async function publish($, path, text) {
 async function announce($, id) {
   conversation = id
   generation += 1
-  await publish($, dir + '/ready', JSON.stringify({ pid, session: id, version, generation }))
+  const body = JSON.stringify({ pid, session: id, version, generation })
+  announcing = announcing.catch(() => {}).then(() => publish($, dir + '/ready', body))
+  await announcing
 }
 
 async function take($, name) {
   const held = dir + '/held/' + name
   const receipt = dir + '/receipts/' + name.slice(0, -4)
   const finish = result => publish($, receipt, result)
-  const stale = async () => {
+  const refuse = async reason => {
     const id = await $.session.id()
     if (conversation !== id) await announce($, id)
-    return finish('stale')
+    await announcing
+    return finish(reason)
   }
   const seen = await $.session.id()
   const stamp = generation
@@ -31,13 +35,13 @@ async function take($, name) {
   if (at < 1) return
   const head = JSON.parse(body.slice(0, at))
   const text = body.slice(at + 1)
-  if (head.launch !== launch || head.conversation !== seen || head.generation !== stamp) return stale()
+  if (head.launch !== launch || head.conversation !== seen || head.generation !== stamp) return refuse('stale')
   const current = await $.session.id()
   if (head.launch !== launch || head.conversation !== current || current !== conversation || head.generation !== generation) {
-    return stale()
+    return refuse('stale')
   }
   $.prompt.submit({ text, wait: false }).then(
-    answer => finish(answer.drop ? 'drop ' + answer.drop : 'ok'),
+    answer => answer.drop ? refuse('drop ' + answer.drop) : finish('ok'),
     () => finish('unknown')
   ).catch(() => {})
 }

@@ -4,6 +4,7 @@ use super::{
     DeliveryVerification as Proof, EventFields, Request, Target, Unverifiable, V, carrier, json,
     only, only_str, receipt,
 };
+use crate::board::claude::proof;
 use crate::events::Event;
 use crate::store::{self, SourceRead};
 use std::path::Path;
@@ -65,13 +66,14 @@ pub(super) fn submit(
     let door = carrier::folder(&root, seat.slot, &launch)?;
     store::prove_real_directory(&door).ok()?;
     let generation = ready(&door, target, &start.start)?;
+    let (home, thread) = (&target.home, &target.thread);
     let mut offset = 0;
-    if !crate::board::claude::proof(&target.home, &target.thread, &door, &mut offset, None)? {
+    if !proof(home, thread, &door, &mut offset, None, false)? {
         return None;
     }
     let head = V::obj([
         ("launch", V::str(&launch)),
-        ("conversation", V::str(&target.thread)),
+        ("conversation", V::str(thread)),
         ("generation", V::Num(generation)),
     ]);
     let stamp = SystemTime::now()
@@ -81,7 +83,7 @@ pub(super) fn submit(
     let id = format!("{stamp:020}-{}", crate::launch::generate_uuid());
     let text = format!("{framed}\n⟦ae:direct {id}⟧");
     let _writer = store::lock(&door.join(format!("{id}.lock")), Duration::ZERO).ok()?;
-    let key = format!("{launch}:{id}:{offset}:{}", target.home.to_str()?);
+    let key = format!("{launch}:{id}:{offset}:{}", home.to_str()?);
     super::remember(seat.dir, request, target, &key, sender)?;
     let finish = || store::publish_private_in(&door, &id, b"done").ok();
     if ready(&door, target, &start.start) != Some(generation)
@@ -104,14 +106,7 @@ pub(super) fn submit(
     }
     let until = Instant::now() + Duration::from_secs(15);
     while Instant::now() < until {
-        if crate::board::claude::proof(
-            &target.home,
-            &target.thread,
-            &door,
-            &mut offset,
-            Some(&text),
-        ) == Some(true)
-        {
+        if proof(home, thread, &door, &mut offset, Some(&text), false) == Some(true) {
             let _ = finish();
             return Some(Ok(Proof::Verified));
         }
@@ -201,12 +196,13 @@ fn resolve(dir: &Path, root: &Path, row: &Event) -> Option<()> {
         let account = Path::new(home);
         if account.is_absolute()
             && text.ends_with(&format!("⟦ae:direct {id}⟧"))
-            && crate::board::claude::proof(
+            && proof(
                 account,
                 row.summary.as_deref()?,
                 &door,
                 &mut offset.parse().ok()?,
                 Some(text),
+                true,
             ) == Some(true)
         {
             return store::publish_private_in(&door, id, b"done").ok();

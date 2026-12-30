@@ -115,6 +115,7 @@ pub(crate) fn proof(
     door: &std::path::Path,
     offset: &mut u64,
     wanted: Option<&str>,
+    drain: bool,
 ) -> Option<bool> {
     use crate::store::{self, SourceRead};
     const WINDOW: u64 = 4 << 20;
@@ -132,35 +133,45 @@ pub(crate) fn proof(
             return Some(true);
         }
     }
-    let from = if wanted.is_some() {
+    let mut from = if wanted.is_some() {
         *offset
     } else {
         size.saturating_sub(WINDOW)
     };
     let mut found = false;
-    let end = size.min(from.saturating_add(WINDOW));
-    let commit = super::stream_span(
-        &file.path,
-        &file.metadata,
-        from,
-        end,
-        super::FNV_BASIS,
-        &mut |line| {
-            if (wanted.is_some() || from == 0 || line.offset > from)
-                && let super::LineBody::Full(bytes) = line.body
-                && let Ok(text) = std::str::from_utf8(&bytes)
-                && let Ok(row) = crate::json::parse(text)
-                && direct_row(&row, id, wanted)
-            {
-                found = true;
-            }
-        },
-    )
-    .ok()?;
-    if wanted.is_some() {
-        *offset = commit.committed;
-    } else if found {
-        let _ = store::publish_private_in(door, "typed", stamp.as_bytes());
+    let mut partial = wanted.is_none() && from != 0;
+    loop {
+        let end = size.min(from.saturating_add(WINDOW));
+        let commit = super::stream_span(
+            &file.path,
+            &file.metadata,
+            from,
+            end,
+            super::FNV_BASIS,
+            &mut |line| {
+                if (!partial || line.offset > from)
+                    && let super::LineBody::Full(bytes) = line.body
+                    && let Ok(text) = std::str::from_utf8(&bytes)
+                    && let Ok(row) = crate::json::parse(text)
+                    && direct_row(&row, id, wanted)
+                {
+                    found = true;
+                }
+            },
+        )
+        .ok()?;
+        if wanted.is_some() {
+            *offset = commit.committed;
+        } else if found {
+            let _ = store::publish_private_in(door, "typed", stamp.as_bytes());
+        }
+        if found || !drain || end == size {
+            break;
+        }
+        // A window without a newline lies inside one overlong record.
+        // Skip its suffix, even if it happens to start with valid JSON.
+        partial = commit.committed == from;
+        from = if partial { end } else { commit.committed };
     }
     Some(found)
 }
