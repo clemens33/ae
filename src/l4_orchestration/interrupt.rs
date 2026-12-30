@@ -265,7 +265,13 @@ fn bare_cancel(
         return record(dir, target, Some(held), now, actor, cross, err);
     }
     let _ = transport::send_key(server, pane, crate::tmux::Key::CancelCopyMode);
-    let _ = transport::send_key(server, pane, crate::tmux::Key::Escape);
+    if !transport::send_key(server, pane, crate::tmux::Key::Escape) {
+        writeln!(
+            err,
+            "ae: interrupt of {target} FAILED — tmux did not confirm the Escape."
+        )?;
+        return Ok(EXIT_FAILED);
+    }
     record(dir, target, None, now, actor, cross, err)
 }
 
