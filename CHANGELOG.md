@@ -2,6 +2,50 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.150] - 2026-12-30
+Release proof: hp whole receipt of 67202ceacc7c66ac0e68ec390bb06fb8c0825ed6
+- Pin that ae hands a message for a Codex seat to the queue of its conversation
+- Pin the smaller first slice of the direct route and close the gaps of its review
+- Pin that a refresh takes a waiting message back
+- Pin a queue with an image and a resume without a list
+- Write the bound of the hang test in minutes
+- Queue agent messages for a proven live Codex conversation
+- Document the direct switch, queue receipts and resume cleanup
+- Keep queue receipt reads inside the board transcript reader
+- Freeze the acceptance tests of the owner's colead drop from the phone
+- Pin that colead words end or stop no session and that a stopped one keeps its colead
+- Mark the drop's first read in the lock test and pin every colead spelling
+- Pin three more spellings of the colead words from a phone
+- Pin charter version 15 of the orchestrator template
+- Pin that a dash between the session and the colead ends no session
+- Bind a running colead drop to the owner request and session UUID
+- Teach running orchestrators the drop and distinguish dead panes from live work
+- Recognize a colead on either side of an ambiguous dash even after a stray co
+- Expect a single lead to be guarded like the main seat of a pair
+- Give the trigger tests a reading between both thresholds
+- Apply the lead threshold and model floor to a solo main seat
+- Set the first release of direct to 2026.12.150
+- Explain how the lead threshold and floor protect a single lead
+- Keep a shown colead in its own session, close used questions and pin charter 15 once more
+- Pin that a colead whose pane stands in another session is not dropped and that a missing pane is said
+- Pin that a pane view of another pair does not hold back the drop of a colead whose pane is gone
+- Refuse a colead drop when the missing pane still runs in another session
+- Count a pane linked into a view only at its stamped home
+- Expect a refusal when a seat names the default account but its profile pins another
+- Split the reseat refusal test and write a conversation file before each move
+- Pin a missing home, quoted account values, a kept approval and the resume as recorded
+- Refuse a fresh default Claude choice when the profile pins another account
+- Pin the spawn choice, the preview and the account at first start
+- Pin unknown account variables, taken names and the recovery command
+- Pin the recovery command of a client and model start
+- Choose a worker by role and size and bind its account through first launch
+- Print the start notices of a seat in one loop
+- Expect the new header sentence of the profile advice
+- Preview under a free name and give the slim preview its rules file
+- Construct quota advice with its proved account
+- Explain Claude account conflicts and automatic worker selection
+- Accept a start refusal behind the shell prompt
+
 ## [v2026.12.149] - 2026-12-30
 Release proof: hp whole receipt of 63e2ad2030c19f39633462f58044a02dbce5cf1e; repeated 3 times after one failure: macOS ae::it watchdog_step_spec::a_step_inside_a_held_move_retries_and_only_the_original_session_resumes
 - Pin that a fleet run goes on in its folder when items were only appended
