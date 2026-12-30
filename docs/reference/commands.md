@@ -244,8 +244,9 @@ Use a new or empty output directory. The private directory holds the manifest,
 Numbers start at 1 for the item and the seat in the list. The index records
 item number, seat, status, seconds and client label. Each stream has a 1 MiB cap.
 ae creates only the last folder. A second run needs to wait until the first ends.
-If you change items, prompt or seats, use a new `--out`. To add questions, put only
-the new ones in a second file and use a new output folder.
+To add questions, append them to the items file and repeat the same command.
+Use a new `--out` if you edit, remove or reorder earlier items, change the prompt
+or seats, or switch `--each` on or off.
 
 `run` prints the job count, concurrency, time limit and work folder on stderr.
 Each failed job names the reason and the report file. The summary on stdout
