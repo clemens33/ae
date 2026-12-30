@@ -122,6 +122,12 @@ impl Chat for Outgoing {
             .send(Word::Note(format!("ae: telegram: update {id} {class}")));
     }
 
+    fn decision_checkpoint(&self, id: i64, class: &'static str, detail: &str) {
+        let _ = self.0.send(Word::Note(format!(
+            "ae: telegram: update {id} {class} {detail}"
+        )));
+    }
+
     fn say(&self, text: &str) {
         // A closed channel means the pump is gone and this process is on its
         // way out.

@@ -153,8 +153,12 @@ If a send response is lost or the bridge stops before saving the offset, the bri
 You can see both a refusal and a delivered ask if the session starts between polls.
 
 In the `ae-telegram` pane, look for `update`, the update number and a result after each saved offset.
-The result is `routed` for a handled request, `refused` for a confirmed routing refusal or decision offer,
+The result is `routed` for a handled request, `refused` for a confirmed routing refusal,
 `ignored` for a policy drop or old message, or `given-up` for an accepted handback.
+After the bridge handles or refuses a decision command, the line also names the outcome,
+the decision and the option or `explain`. An ignored update or an ask that exhausts
+the retries to save its guard record keeps only the result.
+For example, `refused changed D33 2` means the question changed before the bridge could send option 2.
 A confirmed media notice gets `routed` and a confirmed edit reminder gets `refused`.
 A crash or a failed pane write after the save can lose the line. The pane keeps no durable history.
 A single pass can end before confirmation, so repeated single passes can stall on the same update.
@@ -210,7 +214,11 @@ An agent seat can carry out the same restart on your word: [`ae orchestrator --r
 
 ## Decision commands
 
-When the orchestrator has a lead pair, the bridge sends a separate message for each new or changed DECIDE item. Each numbered option has a command. Tap it to see the option in words. Tap the `/send_d33_2_…` command in the reply to ask the orchestrator's lead exactly `D33 2`. Typing or copying the complete send command has the same effect. **Explain** asks `D33 explain?` immediately, even after an answer. For a question without numbered options, type `D33 <answer>` with your own answer.
+When the orchestrator has a lead pair, the bridge sends a separate message for each new or changed DECIDE item. Each numbered option has a command. Tap an option once to answer. For example, the command for option 2 of D33 asks the orchestrator's lead exactly `D33 2`. Commands from older messages that start with `/send_d` still work.
+
+The reply names the choice in words and says whether the bridge sent it, held the paste or could not confirm submission. If you tap again after the journal proves an answer, the bridge shows the recorded choice. To change it, type the decision number and another option, for example `D33 1`.
+
+**Explain** asks `D33 explain?` immediately, even after an answer. For a question without numbered options, type `D33 <answer>` with your own answer.
 
 If later messages bury a decision, send `/board`. When the orchestrator has a lead pair, each open DECIDE item repeats its option commands and marks any recommendation. For a question without options, the page gives a typing hint. Without a lead pair, the page omits both commands and hints. If the journal proves a choice, the page shows the answer in place of the commands. **Explain** appears only in the separate decision message.
 

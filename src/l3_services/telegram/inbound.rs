@@ -455,6 +455,11 @@ pub trait Chat {
     /// Record one checkpoint in the bridge pane, independently of phone delivery.
     fn checkpoint(&self, _id: i64, _class: &'static str) {}
 
+    /// Add the reason, decision id and option of a validated board command.
+    fn decision_checkpoint(&self, id: i64, class: &'static str, _detail: &str) {
+        self.checkpoint(id, class);
+    }
+
     /// Queue one message.
     fn say(&self, text: &str);
 
@@ -532,12 +537,24 @@ enum Handled {
     Unbooked,
     /// The update is still owed.
     Owed(Owing),
+    /// A decision command carries only its validated fields to the checkpoint.
+    Decision(&'static str, String),
+    DecisionOwed(Owing, String),
 }
 
 impl Handled {
-    /// Count a durable advance and name its result without exposing its contents.
-    fn record(&self, cycle: &mut Cycle, gave_up: bool) -> &'static str {
+    fn decision(self, detail: String) -> Self {
         match self {
+            Self::Owed(owing) => Self::DecisionOwed(owing, detail),
+            Self::Refused => Self::Decision("refused", detail),
+            Self::Routed => Self::Decision("routed", detail),
+            other => other,
+        }
+    }
+
+    /// Count a durable advance and log only the outcome and validated command fields.
+    fn checkpoint(&self, chat: &dyn Chat, id: i64, cycle: &mut Cycle, gave_up: bool) {
+        let class = match self {
             // An order and an unbooked ask have already been resolved here.
             Self::Routed | Self::Order(_) | Self::Unbooked => {
                 cycle.routed += 1;
@@ -551,11 +568,21 @@ impl Handled {
                 cycle.dropped += 1;
                 "ignored"
             }
-            Self::Owed(_) => {
+            Self::Decision(class, _) => {
+                cycle.routed += 1;
+                class
+            }
+            Self::Owed(_) | Self::DecisionOwed(..) => {
                 debug_assert!(gave_up, "an owed update was checkpointed inside its bound");
                 cycle.undelivered += 1;
                 "given-up"
             }
+        };
+        match self {
+            Self::Decision(_, detail) | Self::DecisionOwed(_, detail) => {
+                chat.decision_checkpoint(id, class, detail);
+            }
+            _ => chat.checkpoint(id, class),
         }
     }
 }
@@ -579,6 +606,7 @@ struct Order {
     relayed: bool,
     foreign: bool,
     quote: Option<String>,
+    receipt: Option<String>,
 }
 
 impl Order {
@@ -593,6 +621,7 @@ impl Order {
             relayed: message.relayed,
             foreign: message.foreign,
             quote: None,
+            receipt: None,
         }
     }
 }
@@ -810,13 +839,7 @@ impl Inbox {
         }
         let updates = &rows[..prefix.len()];
 
-        let mut cycle = Cycle {
-            routed: 0,
-            dropped: 0,
-            undelivered: 0,
-            failure: None,
-            retry_after: Duration::ZERO,
-        };
+        let mut cycle = Self::quiet();
         let notices = media_notices(updates, policy);
         for (index, (value, update)) in updates.iter().zip(prefix).enumerate() {
             let handled = if self.ahead.remove(&update.id) {
@@ -859,31 +882,12 @@ impl Inbox {
                 }
             };
             let mut gave_up = false;
-            if let Handled::Owed(owing) = &handled {
-                let attempts = self.attempt(update.id, &owing.session_id);
-                let bound = match owing.refusal {
-                    Refusal::Transient => self.knobs.retry_max,
-                    Refusal::Hard => self.knobs.hard_retry_max,
-                };
-                if attempts < bound {
-                    if let Some(attempt) = &mut self.attempts {
-                        attempt.tell_draft(owing, chat);
-                    }
-                    // INSIDE THE BOUND: hold the offset and retry on the short
-                    // cadence.
+            if let Handled::Owed(owing) | Handled::DecisionOwed(owing, _) = &handled {
+                if !self.hand_back(owing, update.id, chat) {
                     self.look_ahead(updates, api, policy, world, chat, (update.id, now));
                     return self
                         .failed_after(cycle, CycleFailure::Undelivered(owing.target.clone()));
                 }
-                // THE BOUND.
-                if chat.say_confirmed(&give_up_notice(owing, attempts)) == Accepted::No {
-                    // Nobody was told, so nothing is handed back and the offset
-                    // does not move.
-                    self.look_ahead(updates, api, policy, world, chat, (update.id, now));
-                    return self
-                        .failed_after(cycle, CycleFailure::Undelivered(owing.target.clone()));
-                }
-                self.attempts = None;
                 gave_up = true;
             }
             // THE ADVANCE IS THE CHECKPOINT, and it happens BEFORE the next
@@ -891,7 +895,7 @@ impl Inbox {
             if let Err(why) = store_offset(&self.offset_path(), update.id) {
                 return self.failed_after(cycle, CycleFailure::Offset(why.to_string()));
             }
-            chat.checkpoint(update.id, handled.record(&mut cycle, gave_up));
+            handled.checkpoint(chat, update.id, &mut cycle, gave_up);
         }
         if malformed {
             return self.failed_after(cycle, CycleFailure::Malformed);
@@ -899,6 +903,26 @@ impl Inbox {
         self.failures = 0;
         cycle.retry_after = Duration::ZERO;
         cycle
+    }
+
+    /// Advance only once the seat has exhausted its retries and the owner has the message back.
+    fn hand_back(&mut self, owing: &Owing, id: i64, chat: &dyn Chat) -> bool {
+        let attempts = self.attempt(id, &owing.session_id);
+        let bound = match owing.refusal {
+            Refusal::Transient => self.knobs.retry_max,
+            Refusal::Hard => self.knobs.hard_retry_max,
+        };
+        if attempts < bound {
+            if let Some(attempt) = &mut self.attempts {
+                attempt.tell_draft(owing, chat);
+            }
+            return false;
+        }
+        if chat.say_confirmed(&give_up_notice(owing, attempts)) == Accepted::No {
+            return false;
+        }
+        self.attempts = None;
+        true
     }
 
     /// Handle one authorized-or-not update.
@@ -938,9 +962,13 @@ impl Inbox {
         let holder = world.seat();
         let mut order = Order::of(update.id, message);
         let tap = super::decide::route(message, &sessions, &holder, &order.origin);
-        let route = if let Some(tap) = tap {
-            tap
-        } else if message.foreign && !routing::is_restart(&message.text) {
+        if let Some(tap) = tap {
+            order.receipt = tap.receipt;
+            return self
+                .execute(tap.route, order, (&holder, &sessions), send, chat, now)
+                .decision(tap.detail);
+        }
+        let route = if message.foreign && !routing::is_restart(&message.text) {
             routing::sticky_route(&message.text, &sessions, &sticky, &holder)
         } else {
             let input = Inbound {
@@ -1075,6 +1103,21 @@ impl Inbox {
                 && guard::book(&self.state, &target.session_id, id, guard::clock()).is_err()
             {
                 return Handled::Unbooked;
+            }
+        }
+        if let Some(choice) = &order.receipt {
+            let result = match &submitted {
+                Submitted::Sent { .. } => Some(("sent", "Sent")),
+                Submitted::Held { .. } => Some(("held", crate::deliver::HELD_PASTE)),
+                Submitted::Unconfirmed { .. } => Some(("unconfirmed", "Submit not confirmed.")),
+                Submitted::Replayed { .. } => {
+                    Some(("replayed", "You already asked. ae skipped the duplicate."))
+                }
+                Submitted::No(..) => None,
+            };
+            if let Some((status, line)) = result {
+                chat.say(&format!("{line} {choice}"));
+                return Handled::Decision("routed", format!("{status} {text}"));
             }
         }
         let said = match submitted {

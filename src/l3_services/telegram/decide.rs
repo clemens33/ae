@@ -49,7 +49,7 @@ pub(super) fn card(item: &Item, session: &str, lead: &str, hash: &str) -> String
     format!("{out}\nExplain: /d{}_explain_{hash}", id.number)
 }
 
-/// The page offers only the first tap. A proved answer replaces the options.
+/// The page offers the numbered commands. A proved answer replaces the options.
 pub(super) fn on_board(
     dir: &Path,
     board: &Desk,
@@ -71,12 +71,19 @@ pub(super) fn on_board(
     item.text.clone()
 }
 
+/// Only the bounded id, action and fixed reason may reach the pane. The label is for the phone.
+pub(super) struct Tap {
+    pub route: Route,
+    pub detail: String,
+    pub receipt: Option<String>,
+}
+
 pub(super) fn route(
     message: &Message,
     sessions: &[RunningSession],
     seat: &Seat,
     origin: &Origin,
-) -> Option<Route> {
+) -> Option<Tap> {
     let raw = message.text.trim();
     let command = routing::unaddressed(raw.strip_prefix('/')?)?;
     let send = command.strip_prefix("send_");
@@ -91,26 +98,44 @@ pub(super) fn route(
         [digit @ b'1'..=b'9'] => Some(usize::from(*digit - b'0')),
         _ => return None,
     };
-    let reply = |notice| Route::Refused {
-        notice,
-        text: raw.to_owned(),
+    let detail = |reason: &str| format!("{reason} {id} {action}");
+    let refuse = |(reason, why): (&'static str, String)| Tap {
+        route: Route::Refused {
+            notice: format!("Nothing was sent. {why}"),
+            text: raw.to_owned(),
+        },
+        detail: detail(reason),
+        receipt: None,
     };
-    let refuse = |why: String| reply(format!("Nothing was sent. {why}"));
     if message.relayed {
-        return Some(refuse(
+        return Some(refuse((
+            "forwarded",
             "A command that was forwarded or sent through a bot has no effect.".to_owned(),
-        ));
+        )));
     }
     let mut route = routing::default_route(raw, sessions, seat);
+    let mut receipt = None;
+    let mut reason = "unavailable";
     if let Route::Chat { target, text, .. } = &mut route {
         target.seat = target.pair.first().cloned();
-        match check(target, id, hash, option, send.is_some(), origin) {
-            Ok(offer) if option.is_some() && send.is_none() => return Some(reply(offer)),
-            Ok(words) => *text = words,
+        let label = match check(target, id, hash, option, origin) {
+            Ok(label) => label,
             Err(why) => return Some(refuse(why)),
+        };
+        if let Some(k) = option {
+            *text = format!("{id} {k}");
+            let change = format!("Type {id} <other number> to change it.");
+            receipt = Some(format!("{id}: {k}) {label}. {change}"));
+        } else {
+            *text = format!("{id} explain?");
         }
+        reason = "delivery";
     }
-    Some(route)
+    Some(Tap {
+        route,
+        detail: detail(reason),
+        receipt,
+    })
 }
 
 // Repeated even for a busy seat: the option may have changed since the last attempt.
@@ -119,47 +144,46 @@ fn check(
     id: Id,
     hash: &str,
     option: Option<usize>,
-    send: bool,
     origin: &Origin,
-) -> Result<String, String> {
-    let desk = crate::deskstore::read(&target.dir);
+) -> Result<String, (&'static str, String)> {
+    let closed = || ("closed", format!("{id} is closed."));
+    let board = crate::deskstore::read(&target.dir)
+        .map_err(|why| ("unreadable", format!("The board cannot be read: {why}.")))
+        .and_then(|b| b.ok_or_else(closed));
     let events = super::desk::journal(&target.dir);
-    let words = option.map_or_else(|| format!("{id} explain?"), |k| format!("{id} {k}"));
     // Admission replays a recorded ask and repairs its receipt even after the board changes.
     let request = origin.request_id();
-    if (send || option.is_none())
-        && events.iter().any(|e| {
-            e.reference.as_deref() == Some(request.as_str())
-                && crate::deskcheck::is_owner_opening(e, &target.session_id)
-        })
-    {
-        return Ok(words);
+    if events.iter().any(|e| {
+        e.reference.as_deref() == Some(request.as_str())
+            && crate::deskcheck::is_owner_opening(e, &target.session_id)
+    }) {
+        // Never attach a successor's label to a recorded ask.
+        return Ok(board
+            .ok()
+            .and_then(|b| b.items.into_iter().find(|i| i.id == id && code(i) == hash))
+            .and_then(|i| crate::choice::parse(&i.text))
+            .and_then(|c| c.options.get(option? - 1).cloned())
+            .unwrap_or_else(|| "(original label unavailable)".to_owned()));
     }
-    let closed = || format!("{id} is closed.");
-    let board = desk
-        .map_err(|why| format!("The board cannot be read: {why}."))?
-        .ok_or_else(closed)?;
+    let board = board?;
     let item = board.items.iter().find(|i| i.id == id).ok_or_else(closed)?;
     let current = code(item);
     if hash != current {
         let card = card(item, &target.session, &target.pair[0], &current);
-        return Err(format!("{id} changed.\n{card}"));
+        return Err(("changed", format!("{id} changed.\n{card}")));
     }
     let Some(k) = option else {
-        return Ok(words);
+        return Ok(String::new());
     };
     let labels = crate::choice::parse(&item.text).map_or_else(Vec::new, |c| c.options);
     if let Some(n) = crate::deskcheck::answered::answer(&target.dir, &board, item, &events) {
-        return Err(format!("{id} is answered: {n}) {}.", labels[n - 1]));
+        let label = &labels[n - 1];
+        let change = format!("Type {id} <other number> to change it.");
+        let why = format!("{id} is answered: {n}) {label}. {change}");
+        return Err(("answered", why));
     }
-    let label = labels
+    labels
         .get(k - 1)
-        .ok_or_else(|| format!("{id} has no option {k}."))?;
-    if !send {
-        return Ok(format!(
-            "{id}: {k}) {label}\nSend it: /send_d{}_{k}_{hash}",
-            id.number
-        ));
-    }
-    Ok(words)
+        .cloned()
+        .ok_or_else(|| ("invalid", format!("{id} has no option {k}.")))
 }
