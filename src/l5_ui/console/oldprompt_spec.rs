@@ -15,6 +15,8 @@ use super::tests::Rig;
 /// 2026-09-30T06:00:00Z, the second at which `lead` was held at its prompt.
 const NAMED: i64 = 1_790_748_000;
 const LEAD: &str = r#"{"ts":"2026-09-30T06:00:00Z","actor":"watchdog","action":"human-prompt","target":"lead","actor_session":"s","summary":"Trust this folder?"}"#;
+/// The watchdog reads the pane of `lead` clear in that same second.
+const CLEARED: &str = r#"{"ts":"2026-09-30T06:00:00Z","actor":"watchdog","action":"human-prompt-cleared","target":"lead","actor_session":"s","summary":"the human-only prompt is gone from the pane"}"#;
 /// `colead`, held ten minutes later.
 const COLEAD: &str = r#"{"ts":"2026-09-30T06:10:00Z","actor":"watchdog","action":"human-prompt","target":"colead","actor_session":"s","summary":"Pick a theme"}"#;
 /// A question `lead` asked one minute before its prompt.
@@ -117,6 +119,15 @@ fn an_open_chat_closes_the_card_when_its_session_starts_again() {
     launched(&rig, &base, &[("started", NAMED + 60)]);
     let next = console.pass().expect("the read after the start");
     assert!(next.contains("-- closed: NEEDS YOU lead"), "{next}");
+}
+
+/// Green before the repair: a clear since the launch ends a prompt since the
+/// launch, so the cut must not stand in place of the clear.
+#[test]
+fn a_prompt_cleared_in_the_launch_second_is_no_card() {
+    let (rig, base) = pair("oldprompt-cleared", &[LEAD, CLEARED]);
+    launched(&rig, &base, &[("started", NAMED)]);
+    assert!(cards(&rig).is_empty(), "{:?}", cards(&rig));
 }
 
 /// Green before the repair: a start answers no question, so the cut must not
