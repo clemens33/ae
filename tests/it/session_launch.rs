@@ -10243,6 +10243,9 @@ mod codexfast_spec;
 #[path = "deadresume_spec.rs"]
 mod deadresume_spec;
 
+#[path = "claude_direct_spec.rs"]
+mod claude_direct_spec;
+
 #[path = "direct_spec.rs"]
 mod direct_spec;
 
