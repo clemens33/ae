@@ -485,6 +485,29 @@ pub(crate) fn opening_source(
     }
 }
 
+/// A copied stamp cannot move the opening's physical address to another pane.
+pub(crate) fn live_seat(
+    dir: &Path,
+    server: &crate::inventory::ServerId,
+    address: &tracked::IdentityTriple,
+    session: &str,
+    slot: &str,
+) -> Option<String> {
+    let viewer = transport::observe_viewer(server, &address.pane)?;
+    let (home, bytes) = crate::relay::physical_session(dir, &viewer, server).ok()?;
+    let live = tracked::triple_from_viewer(&viewer, &address.pane, dir).ok()?;
+    let name = viewer
+        .agent
+        .filter(|name| crate::config::is_agent_name(name))?;
+    (home == dir
+        && viewer.session.as_deref() == Some(session)
+        && viewer.slot.as_deref() == Some(slot)
+        && is_slot(slot)
+        && tracked::caller_matches_live(address, &live)
+        && crate::meta::sole_value(&bytes, &format!("seat.{slot}")) == Some(name.as_bytes()))
+    .then_some(name)
+}
+
 /// Both answer verbs use the same snapshot for lookup and lifetime checks.
 pub(crate) fn for_answer(
     dir: &Path,
@@ -492,6 +515,11 @@ pub(crate) fn for_answer(
     id: &str,
     verb: &str,
 ) -> Result<(Request, Vec<u8>), String> {
+    let caller = if verb == ACTION {
+        tracked::observe_caller(dir).ok()
+    } else {
+        None
+    };
     let mut clock = crate::deliver::WallClock(Instant::now());
     let bytes = match opening_source(dir, id, &mut clock) {
         store::SourceRead::Ready(bytes) => bytes,
@@ -502,15 +530,61 @@ pub(crate) fn for_answer(
             ));
         }
     };
-    crate::requests::states_in(&bytes, key)
-        .into_iter()
-        .find(|request| request.id == id.as_bytes())
-        .map(|request| (request, bytes))
-        .ok_or_else(|| {
-            format!(
-                "Error: request id '{id}' not found here. Use send to give the text to the sender."
-            )
-        })
+    let mut rows = crate::requests::states_in(&bytes, key);
+    if let Some(at) = rows.iter().position(|row| row.id == id.as_bytes()) {
+        return Ok((rows.swap_remove(at), bytes));
+    }
+    let mut why = format!(
+        "Error: request id '{id}' not found here. Use send to give the text to the sender."
+    );
+    if let Some(caller) = caller
+        && let Some(ids) = local_ids(dir, key, &rows, &bytes, &caller)
+    {
+        why.push_str(" Hints cover only pane-bound requests. Spawn briefs have no target pane.");
+        if !ids.is_empty() {
+            why.push_str(" Open here for you: ");
+            why.push_str(&ids.join(", "));
+        }
+    }
+    Err(why)
+}
+
+fn local_ids<'a>(
+    dir: &Path,
+    key: SessionKey<'_>,
+    rows: &'a [Request],
+    bytes: &[u8],
+    caller: &tracked::IdentityTriple,
+) -> Option<Vec<&'a str>> {
+    if !tracked::caller_matches_live(caller, &tracked::observe_caller(dir).ok()?) {
+        return None;
+    }
+    let server = tracked::named_server(dir, key.name, key.name).ok()?;
+    let viewer = transport::observe_viewer(&server, &caller.pane)?;
+    let slot = viewer.slot.as_deref()?;
+    let (home, meta) = crate::relay::physical_session(dir, &viewer, &server).ok()?;
+    let name = live_seat(dir, &server, caller, key.name, slot)?;
+    if home != dir || key.id != Some(caller.session_uuid.as_str()) || viewer.agent != Some(name) {
+        return None;
+    }
+    let tracked::LaunchRow::Token(token) = tracked::launch_row(&meta, slot) else {
+        return None;
+    };
+    let owes = |row: &'a Request| {
+        if !row.owed_by(key, slot) {
+            return None;
+        }
+        let id = std::str::from_utf8(&row.id).ok()?;
+        let original = row.recorded_target()?;
+        if !tracked::is_request_id(id)
+            || !tracked::caller_matches_recorded_target(caller, &original)
+        {
+            return None;
+        }
+        let opening = crate::requests::bound_opening([bytes, bytes], id, None).ok()?;
+        (opening.target_launch_id.value() == Some(token)).then_some(id)
+    };
+    Some(rows.iter().filter_map(owes).collect())
 }
 
 /// The order of refusals: usage, the blank body, the unknown id, the
@@ -645,6 +719,13 @@ pub fn run(
     }
     if let Some(warning) = &verified.warning {
         write!(err, "{warning}")?;
+    }
+    if request.status == Status::Cancelled {
+        writeln!(
+            err,
+            "Note: '{}' was withdrawn; delivering this reply",
+            parsed.id
+        )?;
     }
     if request.status == Status::Replied {
         writeln!(

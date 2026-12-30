@@ -1,13 +1,15 @@
-//! The two RECORD-ONLY request verbs: `withdraw <request-id> <reason…>`, the
+//! The two request verbs: `withdraw <request-id> <reason…>`, the
 //! asker closing its own open ask or review, and `accept <request-id>
 //! <note…>`, the target taking it on while the reply stays owed.
 //!
-//! Neither pastes anything. Each appends ONE event to the ledger the request
+//! Each appends ONE event to the ledger the request
 //! lives in — a `cancel`, the ledger's existing withdrawal, or an
 //! [`crate::session::ACCEPT`] — under that ledger's lock, after reading it
 //! again there, and only when the request sensor
 //! ([`crate::requests::states_in`]) would read the new record as doing what the
 //! verb says: a record the ledger would ignore is refused, never claimed.
+//! Only a fresh withdrawal after all required writes attempts one guarded
+//! message to the recorded target. A repair only copies the record.
 //!
 //! Who may act is the routing key, never a display name: the asker withdraws
 //! ([`Request::sent_by`]), the target accepts ([`crate::reply::verify`], the
@@ -20,13 +22,16 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::events::SessionKey;
+use crate::deliver::{self, Failure};
+use crate::events::{Event, SessionKey};
+use crate::inventory::ServerId;
 use crate::reply::Replier;
 use crate::requests::{Key, Pin, Request, Status, states_in};
 use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::store::{self, SourceRead};
 use crate::time::Timestamp;
 use crate::tmux::ObservedViewer;
+use crate::tracked::IdentityTriple;
 use crate::tracked::{self, EventFields};
 
 /// Which of the two verbs runs.
@@ -195,8 +200,8 @@ pub fn run(
     match (verb, request.status, &request.accepted) {
         (Verb::Withdraw, Status::Pending, _) | (Verb::Accept, Status::Pending, None) => {
             let line = record(verb, &request, &id, &text, &me, dir, now);
-            let note = exempt.then_some("the target was gone");
-            write_new(verb, &ledger, key, &request, &line, mirror, note, out, err)
+            let note = (verb == Verb::Withdraw).then_some((&me, text.as_str(), exempt));
+            write_new(verb, dir, key, &request, &line, mirror, note, out, err)
         }
         (Verb::Withdraw, Status::Cancelled, _) => match &request.withdrawal {
             Some(original) => repair(verb, &request, original, mirror, out, err),
@@ -373,8 +378,7 @@ fn record(
             "",
         )
     };
-    // No delivery and so no durable cut: one observation at write time is the
-    // proof consumed, as a reply to an event-only sink takes it.
+    // This observation stamps the record. Any later input re-proves it.
     let outcome = tracked::CorrelationOutcome::from_observation(tracked::observe_caller(dir));
     tracked::event_line(&tracked::stamp_caller(&fields, &outcome))
 }
@@ -399,17 +403,19 @@ enum Refused {
 )]
 fn write_new(
     verb: Verb,
-    ledger: &store::SessionStore,
+    dir: &Path,
     key: SessionKey<'_>,
     request: &Request,
     line: &str,
     mirror: Option<(String, PathBuf)>,
-    note: Option<&str>,
+    note: Option<(&Replier, &str, bool)>,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<u8> {
     let word = verb.word();
     let id = &lossy(&request.id);
+    let ledger = store::open(dir);
+    let mut original = Err("no opening proof");
     let appended = ledger.append_event_decided(|read| {
         let bytes = readable(read)?;
         match find(&bytes, key, id) {
@@ -421,6 +427,9 @@ fn write_new(
             Some(now) if due(verb, &now) => {}
             Some(now) => return Err(Refused::Moved(format!("it is {} now", now.status_cell()))),
             None => return Err(Refused::Moved("its opening is gone".to_owned())),
+        }
+        if note.is_some() {
+            original = crate::requests::bound_opening([&bytes, &bytes], id, None);
         }
         if !takes_effect(verb, bytes, line, key, id) {
             return Err(Refused::NoEffect);
@@ -441,18 +450,197 @@ fn write_new(
         return Ok(EXIT_FAILED);
     }
     let here = key.name;
-    if let Some((other, other_dir)) = mirror
-        && let Err(gap) = copy_into(verb, request, &other, &other_dir, line, Origin::Composed)
-    {
-        writeln!(err, "{word}: {id} recorded in {here}; {}", gap.says(&other))?;
-        return Ok(EXIT_FAILED);
+    if let Some((other, other_dir)) = mirror {
+        let origin = Origin::Composed(&mut original);
+        match copy_into(verb, request, &other, &other_dir, line, origin) {
+            Ok(false) => original = Err("no fresh mirror"),
+            Ok(true) => {}
+            Err(gap) => {
+                let why = format!("{word}: {id} recorded in {here}; {}", gap.says(&other));
+                if note.is_some() {
+                    let _ = writeln!(err, "{why}; not told: mirror failed");
+                } else {
+                    writeln!(err, "{why}")?;
+                }
+                return Ok(EXIT_FAILED);
+            }
+        }
     }
-    let tail = note.map_or_else(
-        || confirmation(verb).to_owned(),
-        |words| format!("; {words}"),
-    );
+    let tail = if let Some((me, reason, gone)) = note {
+        let result = match original {
+            _ if request.kind == crate::events::ASSIGN.as_bytes()
+                && request.recorded_target().is_none() =>
+            {
+                "not told: spawn brief records no target pane".to_owned()
+            }
+            _ if gone => "not told: target gone".to_owned(),
+            Err(why) => {
+                let cause = why.split_once(';').map_or(why, |(cause, _)| cause);
+                format!("not told: {cause}")
+            }
+            Ok(row) => {
+                notify(dir, &row, me, reason, line).unwrap_or_else(|why| format!("not told: {why}"))
+            }
+        };
+        let _ = writeln!(err, "withdraw: {id} {result}");
+        if gone {
+            "; the target was gone"
+        } else {
+            confirmation(verb)
+        }
+    } else {
+        confirmation(verb)
+    };
     writeln!(out, "{word}: {id} recorded{tail}")?;
     Ok(0)
+}
+
+/// The original pane, even when a neighbour copied its agent and slot stamps.
+struct Endpoint<'a> {
+    dir: PathBuf,
+    server: ServerId,
+    address: IdentityTriple,
+    session: String,
+    slot: &'a str,
+    launch: &'a str,
+}
+
+impl Endpoint<'_> {
+    fn observe(&self) -> Option<(String, String, (u32, u32))> {
+        let home = crate::inventory::Roots::home_of(&self.dir)?;
+        let names = crate::lifecycle::sessions_with_id(home, &self.address.session_uuid).ok()?;
+        let (addr, dir, server) = (&self.address, &self.dir, &self.server);
+        let name = crate::reply::live_seat(dir, server, addr, &self.session, self.slot)?;
+        let bin = deliver::recorded_binary(&self.dir, self.slot);
+        let token = tracked::launch_id_at(&self.dir, self.slot, &self.address.session_uuid);
+        if names.as_slice() != [self.session.as_str()] || token.is_empty() || token != self.launch {
+            return None;
+        }
+        let process = deliver::seat_process(&self.server, &self.address.pane, &bin)?;
+        Some((name, bin, process))
+    }
+}
+
+fn notify(
+    dir: &Path,
+    row: &Event,
+    me: &Replier,
+    text: &str,
+    line: &str,
+) -> Result<String, &'static str> {
+    let actor = sender(dir, row, me, line).ok_or("original sender unproved")?;
+    let peer = recipient(dir, row, &me.session).ok_or("original target missing")?;
+    let who = actor.observe().ok_or("sender launch or tool changed")?;
+    let witness = peer.observe().ok_or("target launch or tool unproved")?;
+    deliver::withdrawal_box(&peer.server, &peer.address.pane, &witness.1)?;
+    let id = row
+        .reference
+        .as_deref()
+        .filter(|id| tracked::is_request_id(id))
+        .ok_or("invalid id")?;
+    let author = tracked::qualified_sender(&who.0, &me.session, &peer.session)
+        .unwrap_or_else(|| who.0.clone());
+    let reason = crate::brief::clean_text(text);
+    let body = format!("Withdrew {id}. Stop this work unless needed elsewhere. Reason: {reason}");
+    let target = tracked::Resolved {
+        pane: peer.address.pane.clone(),
+        agent: witness.0.clone(),
+        slot: peer.slot.to_owned(),
+        session: peer.session.clone(),
+    };
+    let request = deliver::Request {
+        dir,
+        server: &peer.server,
+        pane: &target.pane,
+        logged_target: &target.agent,
+        target_session: &target.session,
+        pane_slot: peer.slot,
+        own_session: &me.session,
+        action: "withdraw",
+        reference: id,
+        actor: &author,
+        body: &body,
+        shape: deliver::Shape::Send,
+        defer: std::time::Duration::ZERO,
+        composed: crate::tool::Composed::NONE,
+    };
+    let exact = |_: &ServerId, _: &tracked::Resolved| {
+        (actor.observe().as_ref() == Some(&who)
+            && peer.observe().as_ref() == Some(&witness)
+            && deliver::withdrawal_box(&peer.server, &peer.address.pane, &witness.1).is_ok())
+        .then_some(())
+        .ok_or_else(|| "withdrawal seat changed".to_owned())
+    };
+    let pins = tracked::Pins {
+        role: None,
+        exact: Some(&exact),
+    };
+    let expect = (Ok(Some((peer.slot, peer.launch))), None);
+    let (result, _) =
+        tracked::deliver_expected(&request, &target, expect, None, pins, None, &mut io::sink())
+            .map_err(|_| "delivery unavailable")?;
+    Ok(verdict(&result))
+}
+
+fn sender<'a>(dir: &Path, row: &'a Event, me: &Replier, line: &str) -> Option<Endpoint<'a>> {
+    let address = tracked::observe_caller(dir).ok()?;
+    // Normal asks stamp the destination only. The cancellation stamps its caller.
+    let cut = Event::parse_line(line.trim_end()).ok()?;
+    if row.actor_session_id.value()? != me.session_id
+        || address.session_uuid != me.session_id
+        || row.actor_slot.value()? != me.slot
+        || cut.caller_server.as_ref() != Some(&address.server)
+        || cut.caller_pane.as_ref() != Some(&address.pane)
+        || cut.caller_session_uuid.as_ref() != Some(&me.session_id)
+        || row.caller_pane.is_some() && row.caller_pane != cut.caller_pane
+        || row.caller_server.is_some() && row.caller_server != cut.caller_server
+        || row.caller_session_uuid.is_some() && row.caller_session_uuid != cut.caller_session_uuid
+    {
+        return None;
+    }
+    Some(Endpoint {
+        dir: dir.to_owned(),
+        server: tracked::named_server(dir, &me.session, &me.session).ok()?,
+        address,
+        session: me.session.clone(),
+        slot: row.actor_slot.value()?,
+        launch: row.actor_launch_id.value()?,
+    })
+}
+
+fn recipient<'a>(dir: &Path, row: &'a Event, own: &str) -> Option<Endpoint<'a>> {
+    let home = crate::inventory::Roots::home_of(dir)?;
+    let uuid = row.target_session_id.value()?;
+    let names = crate::lifecycle::sessions_with_id(home, uuid).ok()?;
+    let name = names.first()?;
+    let address = IdentityTriple {
+        server: row.target_server.clone()?,
+        pane: row.target_pane.clone()?,
+        session_uuid: row.target_session_uuid.clone()?,
+    };
+    (address.session_uuid == uuid).then_some(Endpoint {
+        dir: crate::lifecycle::sessions_dir(home).join(name),
+        server: tracked::named_server(dir, name, own).ok()?,
+        session: name.clone(),
+        address,
+        slot: row.target_slot.value()?,
+        launch: row.target_launch_id.value()?,
+    })
+}
+
+fn verdict(result: &Result<deliver::Delivered, Failure>) -> String {
+    use deliver::ComposedReceipt;
+    let receipt = ComposedReceipt::of(Some(result));
+    let why = match result {
+        Ok(_) if receipt == ComposedReceipt::Landed => return "told".into(),
+        Ok(_) => return "unconfirmed: Enter sent without proof of submission".into(),
+        Err(why) => why.withdrawal_cause(),
+    };
+    if receipt == ComposedReceipt::BeforeSubmit || matches!(result, Err(Failure::Unstaged { .. })) {
+        format!("not told: {why}")
+    } else {
+        format!("unconfirmed: {why}")
+    }
 }
 
 /// Whether a pending withdrawal may close without the target's current seat.
@@ -567,11 +755,10 @@ impl CopyGap {
 }
 
 /// Whose bytes a copied line is.
-#[derive(Clone, Copy)]
-enum Origin {
+enum Origin<'a> {
     /// Composed by this very verb: the ledger's door stamps it, as it did the
     /// first copy.
-    Composed,
+    Composed(&'a mut Result<Event, &'static str>),
     /// A persisted record being repaired into the other ledger: its bytes stay.
     Original,
 }
@@ -587,11 +774,12 @@ fn copy_into(
     other: &str,
     other_dir: &Path,
     line: &str,
-    origin: Origin,
+    mut origin: Origin<'_>,
 ) -> Result<bool, CopyGap> {
     let id = &lossy(&request.id);
     let other_id = crate::meta::session_id_in(other_dir);
     let key = SessionKey::new(other, &other_id);
+    let composed = matches!(origin, Origin::Composed(_));
     let decide = |read| {
         let bytes = readable(read)?;
         match find(&bytes, key, id) {
@@ -599,15 +787,22 @@ fn copy_into(
             Some(copy) if due(verb, &copy) => {}
             _ => return Err(Refused::Moved(String::new())),
         }
+        if let Origin::Composed(proof) = &mut origin
+            && proof.is_ok()
+            && crate::requests::bound_opening([&bytes, &bytes], id, None) != **proof
+        {
+            **proof = Err("mirror opening differs");
+        }
         if !takes_effect(verb, bytes, line, key, id) {
             return Err(Refused::NoEffect);
         }
         Ok(line.to_owned())
     };
     let ledger = store::open(other_dir);
-    let appended = match origin {
-        Origin::Composed => ledger.append_event_decided(decide),
-        Origin::Original => ledger.append_event_decided_verbatim(decide),
+    let appended = if composed {
+        ledger.append_event_decided(decide)
+    } else {
+        ledger.append_event_decided_verbatim(decide)
     };
     match appended {
         Ok(Ok(())) => Ok(true),

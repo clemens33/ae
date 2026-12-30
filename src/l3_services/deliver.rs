@@ -130,6 +130,12 @@ impl Policy {
     /// An unattended queued attempt.
     pub const QUEUED: Self = Self { queued: true };
 
+    fn verification(self, action: &str) -> Self {
+        Self {
+            queued: self.queued || action == "withdraw",
+        }
+    }
+
     /// How long this policy waits for the target lock.
     const fn lock_wait(self) -> Duration {
         if self.queued {
@@ -481,6 +487,47 @@ impl fmt::Debug for Failure {
 }
 
 impl Failure {
+    pub(crate) fn withdrawal_cause(&self) -> String {
+        match self {
+            Self::Abandoned { held } => {
+                let advice = match held.waitable() {
+                    Some(crate::tracked::WaitClass::Draft | crate::tracked::WaitClass::Busy) => {
+                        "; use interrupt if needed"
+                    }
+                    _ => "",
+                };
+                return format!("{}{}", held.halves(), advice);
+            }
+            Self::Lock => "target lock unavailable",
+            Self::Storage => "body storage failed",
+            Self::NoticeRefused { .. } => "notice too large",
+            Self::DeadPane => "target stopped",
+            Self::Obscured => "foreground obscured",
+            Self::Unproven { .. } => "pane unreadable",
+            Self::Unstaged { .. } => "buffer staging failed",
+            Self::NotComposed { .. } => "composer unavailable",
+            Self::Paste { .. } => "paste failed; text may remain in the composer",
+            Self::Refused {
+                stage: Stage::Pasted,
+                ..
+            }
+            | Self::Held { .. }
+            | Self::Gone {
+                stage: Stage::Pasted,
+                ..
+            }
+            | Self::Unconfirmed { notice: true, .. } => {
+                "Enter withheld after paste; text may remain"
+            }
+            Self::Refused {
+                stage: Stage::BeforeInput,
+                ..
+            } => "seat proof lost",
+            _ => "submit unverified; text may remain in the composer",
+        }
+        .to_owned()
+    }
+
     /// The recovery body, where one was published before the failure.
     #[must_use]
     pub fn body_file(&self) -> &str {
@@ -774,7 +821,12 @@ fn store_and_lock(
     if locked {
         return Ok(Ok((body_file, None)));
     }
-    Ok(target_lock_within(request, policy.lock_wait(), err)?
+    let wait = if request.action == "withdraw" {
+        Duration::ZERO
+    } else {
+        policy.lock_wait()
+    };
+    Ok(target_lock_within(request, wait, err)?
         .map(|held| (body_file, Some(held)))
         .ok_or(Failure::Lock))
 }
@@ -1393,6 +1445,100 @@ pub(crate) fn recorded_binary(dir: &Path, slot: &str) -> String {
         .find(|entry| entry.slot == slot)
         .and_then(|entry| entry.binary.clone())
         .unwrap_or_default()
+}
+
+fn native_leader(tool: ToolKind, name: &str, command: &str) -> bool {
+    crate::procs::name_matches(name, tool.as_str())
+        && (crate::procs::name_matches(command, tool.as_str())
+            || (tool.foreground_may_be_version() && crate::toolversion::is_release(command)))
+}
+
+/// ps flattens argv. Reject a relative tail that could extend the script path,
+/// except for the exact subcommand and session of a flagless Codex resume.
+fn immediate_script(args: &str, name: &str, tool: ToolKind) -> bool {
+    let mut words = args.split_ascii_whitespace();
+    if words.next().and_then(|exe| exe.rsplit('/').next()) != Some(name) {
+        return false;
+    }
+    let Some(script) = words.next() else {
+        return false;
+    };
+    script.starts_with('/')
+        && !script.contains(['\\', '"', '\''])
+        && crate::procs::name_matches(script, tool.as_str())
+        && match words.next() {
+            Some(word) if !word.starts_with(['-', '/']) => {
+                name == "node"
+                    && matches!(tool.adapter().resume.form,
+                        crate::tool::ResumeForm::Subcommand { command, .. } if command == word)
+                    && words.next().is_some_and(|id| !id.starts_with(['-', '/']))
+            }
+            _ => true,
+        }
+}
+
+/// Only a live foreground group leader can corroborate a seat. A child in
+/// the background cannot lend its name to an editor holding the terminal.
+pub(crate) fn seat_process(server: &ServerId, pane: &str, bin: &str) -> Option<(u32, u32)> {
+    use crate::procs::{self, Lineage, Observed, PsArgv};
+    let probe = transport::observe_pane_probe(server, pane)?;
+    let root = probe.pid?;
+    let ps = |args| transport::run_ps_observed(&args).and_then(|(ok, text)| ok.then_some(text));
+    let group = ps(PsArgv::foreground_of(root))?;
+    let front = procs::foreign_foreground(&group).unwrap_or(root);
+    let terminal = ps(PsArgv::foreground_of(front))?;
+    procs::foreground_tty(&terminal, front)?;
+    let rows = procs::snapshot()?;
+    let live = rows.iter().find(|row| row.pid == front)?;
+    let name = live.comm.rsplit('/').next()?;
+    let tool = ToolKind::from_known_binary_name(bin)?;
+    if probe.command.is_empty()
+        || procs::command_is_shell(&probe.command)
+        || (front != root && procs::lineage(&rows, root, front) != Lineage::Under)
+        || procs::harness_rows(&rows, root)
+            .iter()
+            .any(|(kind, _, place)| *place != Lineage::Under || *kind != tool)
+    {
+        return None;
+    }
+    let named = procs::name_matches(name, bin);
+    if !named && tool.input_model().is_modelled() && matches!(name, "perl" | "node" | "python3") {
+        let raw = ps(PsArgv::args_of(&[front]))?;
+        let table = procs::parse_stat_table(&raw)?;
+        let [(args, stat)] = table.as_slice() else {
+            return None;
+        };
+        if (args.pid, args.ppid) != (front, live.ppid)
+            || stat.starts_with(['Z', 'X', 'T'])
+            || name != probe.command
+            || args.comm.contains(char::is_control)
+            || raw.contains('�')
+            || raw.contains(|c: char| c.is_whitespace() && !c.is_ascii_whitespace())
+            || !immediate_script(&args.comm, name, tool)
+        {
+            return None;
+        }
+    } else {
+        let seen = procs::covered_reading(&probe.command, Some(root), Some(&rows));
+        if !native_leader(tool, name, &probe.command)
+            || !matches!(seen, Observed::Harness(tools) if tools == [tool])
+        {
+            return None;
+        }
+    }
+    Some((root, front))
+}
+
+pub(crate) fn withdrawal_box(server: &ServerId, pane: &str, bin: &str) -> Result<(), &'static str> {
+    let tool = ToolKind::from_known_binary_name(bin).ok_or("unknown tool")?;
+    if tool.input_model().is_modelled() {
+        let reading = transport::capture_screen(server, pane, Styling::Escapes)
+            .map_or(Occupancy::Unreadable, |screen| box_occupancy(&screen, tool));
+        if reading == Occupancy::Unreadable {
+            return Err(DeferHeld::ComposerUnreadable.halves());
+        }
+    }
+    Ok(())
 }
 
 /// The meta directory the TARGET pane's own session keeps — a sibling of this
@@ -3444,7 +3590,9 @@ fn press_staged(
             }
         } else if let Some(dead) = late_gone(request) {
             EnterHold::Gone(dead)
-        } else if guard.is_some_and(|guard| !guard.check_origin(stage, err).unwrap_or(false)) {
+        } else if guard
+            .is_some_and(|guard| !input_allowed(request, guard, stage, err).unwrap_or(false))
+        {
             EnterHold::Address
         } else {
             *progress = Stage::Entered;
@@ -3461,7 +3609,8 @@ fn press_staged(
     } else {
         gate
     };
-    let attempt = submit_staged_with(server, pane, (model, first), policy, may_press);
+    let verify = policy.verification(request.action);
+    let attempt = submit_staged_with(server, pane, (model, first), verify, may_press);
     let stage = match (attempt, &reason) {
         // A submit read empty counts as verified only once its guard lets it
         // stand: a queued ask's guard re-proves the seat after the Enter.
@@ -3495,6 +3644,20 @@ fn press_staged(
     } else {
         unconfirmed(body_file, framed, false)
     }))
+}
+
+/// A withdrawal re-proves both seats at each input boundary.
+fn input_allowed(
+    request: &Request<'_>,
+    guard: &crate::tracked::AddressGuard<'_>,
+    stage: Stage,
+    err: &mut impl Write,
+) -> io::Result<bool> {
+    if request.action == "withdraw" {
+        guard.check_at(stage, err)
+    } else {
+        guard.check_origin(stage, err)
+    }
 }
 
 /// What the last read before a paste refused it with.
@@ -3553,7 +3716,7 @@ fn staged(
             let proof = if policy.queued {
                 guard.check_at(Stage::BeforeInput, err)
             } else {
-                guard.check_origin(Stage::BeforeInput, err)
+                input_allowed(request, guard, Stage::BeforeInput, err)
             };
             match proof {
                 Ok(true) => None,
@@ -4565,6 +4728,36 @@ mod sidesplit_spec;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn withdrawal_needs_the_foreground_binary_or_its_immediate_script() {
+        use super::{immediate_script as script, native_leader as live};
+        use ToolKind::{Claude, Codex};
+        assert!(live(Claude, "claude", "2.1.280"));
+        assert!(!live(Claude, "vim", "2.1.280"));
+        assert!(!live(Codex, "codex", "2.1.280"));
+        assert!(!live(Claude, "claude", "vim"));
+        assert!(script("node /x/codex resume u-1", "node", Codex));
+        assert!(!script("node /x/editor resume /x/codex", "node", Codex));
+        assert!(!script("perl /x/claude notes.pl", "perl", Claude));
+        assert!(!script("node /x/codex resume", "node", Codex));
+    }
+
+    #[test]
+    fn withdrawal_names_the_box_and_delivery_stage_it_read() {
+        let cause = |reading| {
+            DeferHeld::of(reading, false).map(|held| Failure::Abandoned { held }.withdrawal_cause())
+        };
+        let unreadable = cause(Occupancy::Unreadable);
+        let draft = cause(Occupancy::Occupied);
+        let advice = "composer occupied; use interrupt if needed";
+        assert_eq!(unreadable.as_deref(), Some("composer unreadable"));
+        assert_eq!(draft.as_deref(), Some(advice));
+        assert_eq!(Failure::Lock.withdrawal_cause(), "target lock unavailable");
+        let pasted = super::refused("", super::Stage::Pasted);
+        let why = "Enter withheld after paste; text may remain";
+        assert_eq!(pasted.withdrawal_cause(), why);
+    }
+
     use super::{
         DeferHeld, Failure, LivenessRefusal, Occupancy, PaneBlocker, PaneLiveness, Request, Shape,
         Snapshot, SubmitState, TargetInput, UNVERIFIED, Unproven, Unverifiable, VERIFY_POLL,
