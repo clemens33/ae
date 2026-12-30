@@ -423,6 +423,39 @@ impl Seat {
             .contains(":prompt:")
     }
 
+    /// The word of the seat in the overview.
+    fn shown(&self) -> String {
+        let fact = self.tmux(&["show-options", "-qv", "-t", "s", ae::theme::AGENTS_OPTION]);
+        fact.split(':').nth(2).unwrap_or_default().to_owned()
+    }
+
+    /// What a refused send says. The caller proves that no byte reached the pane.
+    fn refuses_a_send(&self) -> String {
+        let server = self.server();
+        let request = deliver::Request {
+            dir: &self.dir,
+            server: &server,
+            pane: &self.pane,
+            logged_target: "lead",
+            target_session: "s",
+            pane_slot: "main",
+            own_session: "other",
+            action: "send",
+            reference: "",
+            actor: "lead",
+            body: "acceptance: must never reach the pane",
+            shape: deliver::Shape::Send,
+            defer: Duration::ZERO,
+            composed: Composed::NONE,
+        };
+        let mut err = Vec::new();
+        let result = deliver::deliver(&request, &mut err)
+            .unwrap_or_else(|why| panic!("setup: delivery io: {why}"));
+        let stderr = String::from_utf8_lossy(&err).into_owned();
+        assert!(result.is_err(), "not delivered: {stderr}");
+        stderr
+    }
+
     fn stop_watchdog(&mut self) {
         if let Some(handle) = self.daemon.take() {
             let meta = self.dir.join("meta");
@@ -739,6 +772,78 @@ fn nextask_a_grok_question_after_a_permission_is_told() {
         prompt224!("grok-1.0.122-permission-39x23"),
         prompt224!("grok-1.0.122-question-39x23"),
     );
+}
+
+/// nidle: the consent for Bypass Permissions waits for a person. The watchdog says so in its second
+/// look and once, a send is refused with its name, and no key answers it with `auto_trust = on`.
+/// The narrow pane has lost the title: only the history still shows it.
+#[test]
+fn nidle_the_consent_is_told_once_refuses_a_send_and_gets_no_key() {
+    for (tag, size, titled, frame) in [
+        (
+            "nidle-80",
+            (80, 24),
+            true,
+            include_str!("../fixtures/claude-bypass-consent/consent-80x24-2.1.358.txt"),
+        ),
+        (
+            "nidle-40",
+            (40, 23),
+            false,
+            include_str!("../fixtures/claude-bypass-consent/consent-40x23-2.1.358.txt"),
+        ),
+    ] {
+        let mut seat = Seat::on("claude", tag, size, frame);
+        let screen = seat.tmux(&["capture-pane", "-p", "-t", &seat.pane]);
+        assert_eq!(screen.contains("WARNING"), titled, "setup: {screen}");
+        seat.watchdog();
+        for look in ["second", "third", "fourth"] {
+            seat.looks(1);
+            let named = seat.said("human-prompt");
+            assert_eq!(named.len(), 1, "{tag}: the {look} look: {named:?}");
+            assert!(
+                named[0].contains("Bypass Permissions consent"),
+                "{tag}: {named:?}"
+            );
+            assert!(seat.needs_you(), "{tag}: the overview says so");
+        }
+        let why = seat.refuses_a_send();
+        assert!(
+            why.contains("Bypass Permissions consent") && why.contains("attach"),
+            "{tag}: the name and the one action: {why}"
+        );
+        seat.stop_watchdog();
+        assert!(wire(&seat.root).is_empty(), "{tag}: no byte");
+        no_auto_answer(&seat.events());
+    }
+}
+
+macro_rules! stock {
+    ($name:literal) => {
+        include_str!(concat!("../fixtures/stock-claude/", $name, "-2.1.358.txt"))
+    };
+}
+
+/// nidle: a Claude without the status line of the owner in a pane as narrow as a phone. The
+/// overview follows it: at rest before its first turn, at work from the first second of a turn,
+/// and at rest again.
+#[test]
+fn nidle_the_overview_follows_a_stock_claude_through_its_first_turn() {
+    let mut seat = Seat::on("claude", "nidle-turn", (40, 23), stock!("first-40x23"));
+    seat.watchdog();
+    for (frame, word) in [
+        (stock!("first-40x23"), "idle"),
+        (stock!("bare-40x23"), "working"),
+        (stock!("bare-tip-40x23"), "working"),
+        (stock!("turn-40x23"), "working"),
+        (stock!("done-40x23"), "idle"),
+    ] {
+        seat.redraw(frame);
+        seat.looks(2);
+        assert_eq!(seat.shown(), word, "{frame}");
+    }
+    seat.stop_watchdog();
+    assert!(wire(&seat.root).is_empty(), "no byte");
 }
 
 /// One `ae --local lw --no-attach` against the fake seat: a fresh launch the

@@ -1,0 +1,43 @@
+           Claude Code v2.1.358
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Wait a moment please CASE-W4
+
+⏺ The task is done.
+
+✻ Churned for 4s · done 2:42 AM
+
+❯ And then this one CASE-U
+
+⏺ The task is done.
+
+✻ Crunched for 0s · done 2:42 AM
+
+❯ Run the shell CASE-S6
+
+⏺ Bash(sleep 6)
+  ⎿  (No output)
+
+⏺ The task is done.
+
+✻ Crunched for 6s · done 2:42 AM
+
+❯ Start it behind CASE-G
+
+⏺ Bash(sleep 613)
+  ⎿  Running in the background (↓…
+
+⏺ The task is done.
+
+✻ Churned for 0s · done 2:42 AM · 1
+  shell still running
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell ·
+          ctrl+y to paste deleted text

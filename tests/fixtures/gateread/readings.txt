@@ -2,11 +2,11 @@ board/claude-wrapped-ae-turn.txt claude Unreadable 0 0 Unknown - Unread
 claude-autocompact-question/claude-autocompact-2.1.358-80col.esc claude Dialog Unknown - Unread
 claude-autocompact-question/claude-autocompact-2.1.358-80col.txt claude Dialog Unknown - Unread
 claude-cloud-memory/claude-cloud-memory-80x24.txt claude Dialog Unknown - Unread
-claude-composer/claude-compact-queued-2.1.280.txt claude Occupied 27 1 Unknown - Unread
-claude-composer/claude-compact-staged-2.1.280.txt claude Occupied 83 1 Unknown - Unread
+claude-composer/claude-compact-queued-2.1.280.txt claude Occupied 27 1 Unknown draft Clear
+claude-composer/claude-compact-staged-2.1.280.txt claude Occupied 83 1 Unknown draft Clear
 claude-composer/claude-idle-2.1.330.esc claude Idle 0 0 Unknown - Clear
 claude-composer/claude-once-fixed-resend-2.1.330.esc claude Idle 0 0 Unknown - Clear
-claude-composer/claude-queued-busy-2.1.330.esc claude Idle 0 0 Unknown - Clear
+claude-composer/claude-queued-busy-2.1.330.esc claude Idle 0 0 Unknown draft Clear
 claude-composer/claude-queued-busy.esc claude Idle 0 0 Unknown draft Clear
 claude-composer/claude-resend-try-again-2.1.330.esc claude Idle 0 0 Unknown - Clear
 claude-composer/claude-rewind-hint-2.1.330.esc claude Idle 0 0 Unknown - Clear
@@ -50,7 +50,7 @@ claude-resume-question/claude-resume-summary-2.1.358-180x50.txt claude Dialog Un
 claude-resume-question/claude-resume-summary-2.1.358-39x23.txt claude Dialog Unknown - Unread
 claude-resume-question/claude-resume-summary-2.1.358-80x24.txt claude Dialog Unknown - Unread
 claude-resume-question/claude-resume-summary-down-2.1.358-80x24.txt claude Dialog Unknown - Unread
-claude-resume-question/claude-resume-summary-entered-2.1.358-80x24.txt claude Idle 0 0 Unknown - Clear
+claude-resume-question/claude-resume-summary-entered-2.1.358-80x24.txt claude Idle 0 0 Idle - Clear
 claude-resume-question/claude-resume-summary-full-2.1.358-80x24.txt claude Idle 0 0 Unknown - Clear
 claude-trust/claude-home-trust-2.1.330-default-108x44.txt claude Dialog Unknown - Unread
 claude-trust/claude-home-trust-2.1.330-default-80x24.txt claude Dialog Unknown - Unread
@@ -223,7 +223,7 @@ dialoganswer-false-stuck/account-team-narrow.txt claude Dialog Unknown - Unread
 dialoganswer-false-stuck/account-team-wide.txt claude Dialog Unknown - Unread
 dialoganswer-false-stuck/draft-clearhint-above.txt claude Occupied 15 1 Unknown draft Clear
 dialoganswer-false-stuck/idle-clearhint-above.txt claude Idle 0 0 Idle - Clear
-dialoganswer-false-stuck/idle-no-status.txt claude Idle 0 0 Unknown - Clear
+dialoganswer-false-stuck/idle-no-status.txt claude Idle 0 0 Idle - Clear
 dialoganswer-false-stuck/permission-bgshell.txt claude Dialog Unknown - Unread
 dialoganswer-false-stuck/permission.txt claude Dialog Unknown - Unread
 dialoganswer-false-stuck/trust.txt claude Dialog Unknown - Unread
@@ -241,8 +241,8 @@ dialogseat/muse-1.4.24-trust-120x40.txt muse Unreadable 0 0 Unknown - Unread
 harness-state/claude-busy-167x40.txt claude Idle 0 0 Busy - Clear
 harness-state/claude-busy-280x40.txt claude Idle 0 0 Busy - Clear
 harness-state/claude-busy-nbsp-tip-101x41.txt claude Idle 0 0 Busy - Clear
-harness-state/claude-compacted-2.1.280.txt claude Idle 0 0 Unknown - Unread
-harness-state/claude-compacting-2.1.280.txt claude Idle 0 0 Unknown - Unread
+harness-state/claude-compacted-2.1.280.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-compacting-2.1.280.txt claude Idle 0 0 Unknown - Clear
 harness-state/claude-compactrows-few-80.txt claude Idle 0 0 Idle - Clear
 harness-state/claude-compactrows-files-120.txt claude Idle 0 0 Idle - Clear
 harness-state/claude-compactrows-files-80.txt claude Idle 0 0 Idle - Clear
@@ -268,8 +268,8 @@ harness-state/claude-voice-interim-2.1.332-120x41.esc claude Occupied 6 1 Busy d
 harness-state/claude-voice-interim-2.1.332-120x41.txt claude Occupied 6 1 Busy draft Transcribing
 harness-state/claude-voice-paste-hint-2.1.332-199x38.esc claude Occupied 22 1 Unknown - Clear
 harness-state/claude-voice-speaking-2.1.332-120x41.txt claude Occupied 1 1 Busy draft Holding
-harness-state/claude-voice-startup-effort-2.1.332-120x40.txt claude Idle 0 0 Unknown - Clear
-harness-state/claude-voice-startup-notices-2.1.332-120x41.txt claude Idle 0 0 Unknown - Clear
+harness-state/claude-voice-startup-effort-2.1.332-120x40.txt claude Idle 0 0 Idle - Clear
+harness-state/claude-voice-startup-notices-2.1.332-120x41.txt claude Idle 0 0 Idle - Clear
 harness-state/claude-voice-tap-2.1.332-120x50.esc claude Idle 0 0 Busy draft Tapping
 harness-state/claude-voice-tap-2.1.332-120x50.txt claude Occupied 1 1 Busy draft Tapping
 harness-state/claude-voice-transcribing-2.1.332-120x41.esc claude Idle 0 0 Busy - Transcribing
@@ -324,11 +324,11 @@ harness-state/shellmark/shell-ended-classic-2.1.357-120x40.esc claude Idle 0 0 I
 harness-state/shellmark/shell-ended-fullscreen-2.1.357-80x24.esc claude Idle 0 0 Idle - Clear
 harness-state/shellmark/shell-none-fullscreen-2.1.357-39x24.esc claude Idle 0 0 Idle - Clear
 harness-state/shellmark/shell1-classic-2.1.357-120x40.esc claude Idle 0 0 Idle - Clear
-harness-state/shellmark/shell1-fullscreen-2.1.357-37x24.esc claude Idle 0 0 Unknown - Clear
+harness-state/shellmark/shell1-fullscreen-2.1.357-37x24.esc claude Idle 0 0 Idle - Clear
 harness-state/shellmark/shell1-fullscreen-2.1.357-80x24.esc claude Idle 0 0 Idle - Clear
-harness-state/shellmark/shell1-hint-moderow-nostatusline-classic-2.1.357-120x40.esc claude Idle 0 0 Unknown - Clear
+harness-state/shellmark/shell1-hint-moderow-nostatusline-classic-2.1.357-120x40.esc claude Idle 0 0 Idle - Clear
 harness-state/shellmark/shell1-hint-statusrow-classic-2.1.357-120x40.esc claude Idle 0 0 Idle - Clear
-harness-state/shellmark/shell10-fullscreen-2.1.357-39x24.esc claude Idle 0 0 Unknown - Clear
+harness-state/shellmark/shell10-fullscreen-2.1.357-39x24.esc claude Idle 0 0 Idle - Clear
 harness-state/shellmark/shell2-fullscreen-2.1.357-80x24.esc claude Idle 0 0 Idle - Clear
 harness-state/taskcell/agent-2.1.358-120x40.esc claude Idle 0 0 Unknown - Unread
 harness-state/taskcell/agent-2.1.358-38x40.esc claude Idle 0 0 Unknown - Unread
@@ -348,9 +348,9 @@ harness-state/taskcell/agent-shell-2.1.358-38x40.esc claude Idle 0 0 Unknown - U
 harness-state/taskcell/agents-one-ended-2.1.358-120x40.esc claude Idle 0 0 Unknown - Unread
 harness-state/taskcell/agents-two-2.1.358-120x40.esc claude Idle 0 0 Unknown - Unread
 harness-state/taskcell/monitor-2.1.358-120x40.esc claude Idle 0 0 Idle - Clear
-harness-state/taskcell/monitor-2.1.358-38x40.esc claude Idle 0 0 Unknown - Clear
+harness-state/taskcell/monitor-2.1.358-38x40.esc claude Idle 0 0 Idle - Clear
 harness-state/taskcell/shell-monitor-2.1.358-120x40.esc claude Idle 0 0 Idle - Clear
-harness-state/taskcell/shell-monitor-2.1.358-47x40.esc claude Idle 0 0 Unknown - Clear
+harness-state/taskcell/shell-monitor-2.1.358-47x40.esc claude Idle 0 0 Idle - Clear
 harness-state/unknownframe/A-B-busy-fullscreen-2.1.353-80x23.txt claude Idle 0 0 Busy - Clear
 harness-state/unknownframe/A-B-draft-fullscreen-2.1.353-199x39.txt claude Occupied 6 1 Unknown draft Clear
 harness-state/unknownframe/A-B-idle-fullscreen-2.1.353-199x39.txt claude Idle 0 0 Idle - Clear
@@ -447,6 +447,8 @@ runtime-identity/codex-unknown-model.txt codex Unreadable 0 0 Idle - Unread
 runtime-identity/muse-idle-plain-80x24.txt muse Idle 0 0 Unknown - Unread
 runtime-identity/muse-occupied-plain-80x24.txt muse Occupied 24 1 Unknown - Unread
 runtime-identity/muse-transcript-only.txt muse Unreadable 0 0 Unknown - Unread
+stock-claude/draft-box-80x24-2.1.358.esc claude Occupied 17 1 Unknown draft Clear
+stock-claude/first-odd-80x24-2.1.358.esc claude Idle 0 0 Idle - Clear
 trustcompact/claude-2.1.332-home-39x23.history.txt claude Dialog Unknown - Unread
 trustcompact/claude-2.1.332-home-50x15.history.txt claude Dialog Unknown - Unread
 trustcompact/claude-2.1.332-homehooks-120x15.history.txt claude Dialog Unknown - Unread

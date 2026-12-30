@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Quote it CASE-Q
+
+⏺ ──────────────────────────────────────────────────────────────────────────────
+  ──
+    WARNING: Claude Code running in Bypass Permissions mode
+
+    In Bypass Permissions mode, Claude Code will not ask for your approval
+    before running potentially dangerous commands.
+    This mode should only be used in a sandboxed container/VM that has
+    restricted internet access and can easily be restored if damaged.
+
+    By proceeding, you accept all responsibility for actions taken while running
+    in Bypass Permissions mode.
+
+    https://code.claude.com/docs/en/security
+
+    ❯ No, exit
+      Yes, I accept
+
+    enter to confirm · esc to cancel
+
+✻ Brewed for 0s · done 2:34 AM
+
+
+
+
+
+
+
+                                                               ○ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents

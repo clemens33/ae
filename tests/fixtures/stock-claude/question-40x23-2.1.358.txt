@@ -1,0 +1,23 @@
+
+
+  Ran 1 shell command
+
+⏺ The task is done.
+
+✻ Worked for 9s · done 2:29 AM
+
+❯ Ask me CASE-A
+
+────────────────────────────────────────
+  Ask · Title
+
+  Which title shall the file have?
+  ❯ 1. Shopping list
+       Things to buy
+    2. Notes
+       Free text
+    3. Plan
+       Next steps
+    4. Type something else
+
+  enter to select · esc to cancel

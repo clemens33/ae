@@ -150,6 +150,27 @@ fn overview_requires_a_readable_voice_footer_only_on_the_proved_claude_seat() {
     assert_ne!(code, Some(0), "the proved seat refused the overview");
 }
 
+/// The orchestrator is a proved voice seat. Its own status line proves nothing, the mode row below
+/// it says that nobody dictates, and the message arrives.
+#[test]
+fn nidle_an_orchestrator_with_a_status_line_of_its_own_takes_a_message() {
+    let owner = "  🧠 Fable 5.1 (xhigh)  📁 ae  🌿 main  ctx 41%  $234.88  cache warm";
+    assert!(IDLE.contains(owner), "SETUP: the status line of the owner");
+    for (tag, own) in [
+        ("nidle-status", "  toy project on branch main"),
+        ("nidle-glyph", "  ❯ toy project\n  ⏵⏵ on branch main"),
+    ] {
+        let rig = orchestrator(tag, "claude", &IDLE.replace(owner, own));
+        record_hold_launch(&rig);
+        fs::write(rig.scratch.join("control.show-overview-paste"), [])
+            .expect("the frame renders the actual staged overview");
+        let (code, why) = overview(&rig, "own status marker", &[]);
+        assert_eq!(code, Some(0), "{tag}: the message arrives: {why}");
+        assert!(rig.submitted().contains("own status marker"));
+        assert_eq!(rig.enter_count(), 1, "exactly one send");
+    }
+}
+
 #[test]
 fn claude_warming_is_observed_as_busy_and_scoped_to_the_current_footer() {
     use ae::harness_state::{HarnessState, classify};

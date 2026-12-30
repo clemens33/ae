@@ -1,0 +1,24 @@
+
+⏺ The task is done.
+
+✻ Churned for 4s · done 2:42 AM
+
+❯ And then this one CASE-U
+
+⏺ The task is done.
+
+✻ Cooked for 0s · done 2:42 AM
+
+❯ Run the shell CASE-S6
+
+  Waiting · 4s
+  ⎿  $ sleep 6 (4s)
+     (ctrl+b to run in background)
+
+✶ Perusing… (4s · ↓ 20 tokens)
+  ⎿  Tip: Start small, ask Claude for a plan, and check its edits
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt

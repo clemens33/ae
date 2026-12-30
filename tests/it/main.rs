@@ -329,6 +329,7 @@ mod stalebrief_spec;
 mod staleheadroom_spec;
 mod stats_store_s1_spec;
 mod stats_store_s1_supplement;
+mod stockclaude_spec;
 mod support;
 mod support_spec;
 mod teamst2_spec;

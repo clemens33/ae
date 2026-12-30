@@ -3462,9 +3462,9 @@ fn valid_effort(value: &str) -> bool {
 mod tests {
     use super::{
         CODEX_HINT_ROW, CODEX_TIP_ROW, HarnessIdentity, HarnessState, IdleCarry, background_work,
-        classify, claude_input_frame, clean_lines, current_identity, decode_idle, encode_idle,
-        has_human_draft, is_effort_word, observable, observed_from_option, observed_identity,
-        read_frame, standing_limit,
+        classify, clean_lines, current_identity, decode_idle, encode_idle, has_human_draft,
+        is_effort_word, observable, observed_from_option, observed_identity, read_frame,
+        standing_limit,
     };
     use crate::sgr::plain_text;
     use crate::tool::ToolKind;
@@ -3503,8 +3503,8 @@ mod tests {
         }
     }
 
-    /// The measured fresh start of Claude Code 2.1.332 is idle for the
-    /// dictation start alone. [`classify`] keeps no verdict for it.
+    /// The measured fresh start of Claude Code 2.1.332 is idle, for a dictation
+    /// and for every other reader.
     mod startup {
         use super::super::{HarnessState, classify, dictation_start_state};
         use crate::tool::ToolKind;
@@ -3538,22 +3538,27 @@ mod tests {
             kept.join("\n") + "\n"
         }
 
+        /// `frame` with `row` directly above the whole row that holds `needle`.
+        /// The row of the notice keeps its own indent.
+        fn above_row(frame: &str, needle: &str, row: &str) -> String {
+            let notice = frame.lines().find(|line| line.contains(needle));
+            let notice = notice.expect("the notice");
+            frame.replacen(notice, &format!("{row}\n{notice}"), 1)
+        }
+
         #[test]
-        fn the_measured_fresh_start_is_idle_for_the_dictation_start_only() {
+        fn the_measured_fresh_start_is_idle() {
             assert!(
                 BANNER.contains(EFFORT) && NOTICES.contains(LOGIN) && NOTICES.contains(WEEKLY),
                 "premise"
             );
             for frame in [BANNER, NOTICES] {
                 assert_eq!(state(frame), HarnessState::Idle);
-                assert_eq!(
-                    classify(frame, ToolKind::Claude),
-                    HarnessState::Unknown,
-                    "the generic reading has no verdict before any turn"
-                );
+                assert_eq!(classify(frame, ToolKind::Claude), HarnessState::Idle);
             }
             for tool in [ToolKind::Codex, ToolKind::Muse, ToolKind::Unknown] {
                 assert_eq!(dictation_start_state(BANNER, tool), HarnessState::Unknown);
+                assert_eq!(classify(BANNER, tool), HarnessState::Unknown);
             }
         }
 
@@ -3574,10 +3579,9 @@ mod tests {
             );
         }
 
-        /// The row behind the measured notices tells the state as `classify`
-        /// reads it, with the banner above it or without: a spinner is busy,
-        /// a finished or compacted turn is idle. `classify` itself, which
-        /// stops at the nearest notice, has no verdict for any of them.
+        /// The row behind the measured notices tells the state, with the
+        /// banner above it or without: a spinner is busy, a finished or
+        /// compacted turn is idle.
         #[test]
         fn a_turn_behind_the_notices_tells_the_state() {
             for (row, want) in [
@@ -3585,8 +3589,8 @@ mod tests {
                 (DONE, HarnessState::Idle),
                 (COMPACTED, HarnessState::Idle),
             ] {
-                let behind_effort = BANNER.replacen(EFFORT, &format!("{row}\n{EFFORT}"), 1);
-                let behind_notices = NOTICES.replacen(LOGIN, &format!("{row}\n{LOGIN}"), 1);
+                let behind_effort = above_row(BANNER, EFFORT, row);
+                let behind_notices = above_row(NOTICES, LOGIN, row);
                 assert_ne!(behind_effort, BANNER, "premise: {row}");
                 assert_ne!(behind_notices, NOTICES, "premise: {row}");
                 for frame in [
@@ -3595,39 +3599,45 @@ mod tests {
                     bannerless(&behind_effort),
                     bannerless(&behind_notices),
                 ] {
-                    assert_eq!(
-                        classify(&frame, ToolKind::Claude),
-                        HarnessState::Unknown,
-                        "premise: {frame}"
-                    );
+                    assert_eq!(classify(&frame, ToolKind::Claude), want, "{frame}");
                     assert_eq!(state(&frame), want, "{frame}");
                 }
             }
         }
 
-        /// Every non-chrome row above the box counts: one the reading cannot
-        /// place refuses wherever it sits, above the banner too, and so does
-        /// a turn that is not directly behind the notices.
+        const UNFAMILIAR: &str = "Unrecognized vendor state";
+
+        /// The screen above the banner is older than this start of Claude.
         #[test]
-        fn a_row_outside_the_measured_shape_is_unknown_wherever_it_sits() {
-            const UNFAMILIAR: &str = "Unrecognized vendor state";
-            let between = BANNER.replacen("▝▜██████▀", &format!("{UNFAMILIAR}\n▝▜██████▀"), 1);
-            let covered = NOTICES.replacen(LOGIN, &format!("{DONE}\n{UNFAMILIAR}\n{LOGIN}"), 1);
+        fn a_row_above_the_banner_says_nothing() {
             for frame in [
                 format!("{UNFAMILIAR}\n{BANNER}"),
                 format!("{UNFAMILIAR}\n{NOTICES}"),
-                format!("{SPINNER}\n{BANNER}"),
                 format!("{DONE}\n{NOTICES}"),
+            ] {
+                assert_eq!(state(&frame), HarnessState::Idle, "{frame}");
+                assert_eq!(classify(&frame, ToolKind::Claude), HarnessState::Idle);
+            }
+        }
+
+        /// Every other row from the banner to the box counts: one the reading
+        /// cannot place refuses wherever it sits, and so does a turn that is
+        /// not directly behind the notices.
+        #[test]
+        fn a_row_outside_the_measured_shape_is_unknown_wherever_it_sits() {
+            let between = BANNER.replacen("▝▜██████▀", &format!("{UNFAMILIAR}\n▝▜██████▀"), 1);
+            let covered = NOTICES.replacen(LOGIN, &format!("{DONE}\n{UNFAMILIAR}\n{LOGIN}"), 1);
+            for frame in [
                 BANNER.replacen(EFFORT, UNFAMILIAR, 1),
                 NOTICES.replacen(LOGIN, &format!("{LOGIN}\n{UNFAMILIAR}"), 1),
                 between,
                 covered,
                 bannerless(NOTICES),
-                bannerless(BANNER),
             ] {
                 assert_ne!(frame, BANNER);
                 assert_ne!(frame, NOTICES);
                 assert_eq!(state(&frame), HarnessState::Unknown, "{frame}");
+                assert_eq!(classify(&frame, ToolKind::Claude), HarnessState::Unknown);
             }
         }
 
@@ -3662,9 +3672,10 @@ mod tests {
                 assert_ne!(frame, NOTICES, "premise: {near}");
                 assert_eq!(state(&frame), HarnessState::Unknown, "{near}");
             }
+            // The first two end where the measured row ends.
             for near in [
-                "● high · /effort",
-                "◐ high · /effort",
+                "  ◐ high · /effort",
+                "● medium · /effort",
                 "◐ medium · /effort now",
             ] {
                 let frame = BANNER.replacen(EFFORT, near, 1);
@@ -4224,9 +4235,6 @@ mod tests {
             classic.replace(counter, &format!("{:>79}", counter.trim())),
             classic.replace(counter, &format!("{counter}\nextra footer")),
             classic.replace(counter, &format!("{counter}\n{counter}")),
-            classic
-                .replace(counter, "")
-                .replace(mode, &format!("{counter}\n{mode}")),
         ] {
             assert_ne!(classic, changed);
             assert_eq!(
@@ -4235,6 +4243,12 @@ mod tests {
                 "{changed}"
             );
         }
+        // Between the box and the mode row it is a status line of the person.
+        let status = classic
+            .replace(counter, "")
+            .replace(mode, &format!("{counter}\n{mode}"));
+        assert_ne!(classic, status);
+        assert_eq!(classify(&status, ToolKind::Claude), HarnessState::Idle);
         let hint = classic.replace(mode, "paste again to expand");
         assert_ne!(hint, classic);
         assert_eq!(
@@ -4751,10 +4765,12 @@ mod tests {
         changed.push(CLEARHINT_IDLE.replace(CLEARHINT_ROW, &format!("{CLEARHINT_ROW}\nx")));
         let doubled = format!("{CLEARHINT_ROW:>78}\n{CLEARHINT_ROW:>78}");
         changed.push(clearhint_with(&doubled));
+        // Between the box and the mode row it is a status line of the person.
         let mode = rows[prompt + 3];
         assert!(mode.trim_start().starts_with('⏵'));
         let before_mode = format!("{CLEARHINT_ROW:>78}\n{mode}");
-        changed.push(clearhint_with("").replace(mode, &before_mode));
+        let status = clearhint_with("").replace(mode, &before_mode);
+        assert_eq!(classify(&status, ToolKind::Claude), HarnessState::Idle);
         let counter = format!("{:>78}", "9% until auto-compact");
         let hint_row = format!("{CLEARHINT_ROW:>78}");
         let (head, box_rows) = (&rows[..prompt - 1], &rows[prompt - 1..prompt + 4]);
@@ -4800,7 +4816,7 @@ mod tests {
         let unread = [
             active.clone(),
             CLEARHINT_IDLE.replace(done, "unrecognized output"),
-            CLEARHINT_IDLE.replace(mode, &format!("  unrecognized footer\n{mode}")),
+            CLEARHINT_IDLE.replace(mode, &format!("{mode}\n  unrecognized footer")),
         ];
         for frame in &unread {
             assert!(frame.contains(CLEARHINT_ROW), "{frame}");
@@ -5231,10 +5247,12 @@ mod tests {
         // footer-shaped rows after it and no box read, is not armed.
         let quoted = format!("output\n{rule}\n{row}  🧠 Opus 5.5 (high)\n  ⏵⏵ auto mode on\n");
         assert!(!auto_continue_armed(&quoted, ToolKind::Claude));
-        // A row below the box that is neither chrome nor the limit footer means
-        // the frame is not read, so nothing below it reads armed.
-        let foreign = frame("", &format!("{row}  some agent output\n"));
-        assert!(!auto_continue_armed(&foreign, ToolKind::Claude));
+        // A status line of the person between the box and the mode row hides
+        // nothing. A row below the mode row means that the frame is not read.
+        let foreign = frame("", &format!("{row}  a status line\n"));
+        assert!(auto_continue_armed(&foreign, ToolKind::Claude));
+        let below = format!("{}  some agent output\n", frame("", row));
+        assert!(!auto_continue_armed(&below, ToolKind::Claude));
     }
 
     #[test]
@@ -5254,8 +5272,8 @@ mod tests {
         frame.replacen(needle, with, 1)
     }
 
-    /// SYNTHETIC: the frame's one manual `⏸` footer row, which
-    /// `claude_input_frame` rejects, swapped once for this module's bypass footer.
+    /// SYNTHETIC: the frame's one manual `⏸` footer row swapped once for this
+    /// module's bypass footer.
     fn bypass(frame: &str) -> String {
         let manual: Vec<&str> = frame
             .lines()
@@ -5267,9 +5285,7 @@ mod tests {
 
     /// The premise: a valid input frame around the bare prompt.
     fn gate(frame: &str) -> bool {
-        let lines = clean_lines(frame);
-        let prompt = lines.iter().rposition(|line| *line == "❯");
-        prompt.is_some_and(|at| claude_input_frame(&lines, at))
+        read_frame(frame, ToolKind::Claude).is_some()
     }
 
     // Claude Code 2.1.358, tmux plain captures after /compact. Directory,
@@ -5497,7 +5513,6 @@ mod tests {
         for (capture, tool) in [
             (muse, ToolKind::Muse),
             (muse, ToolKind::OpenCode),
-            (COMPACTED, ToolKind::Claude),
             ("", ToolKind::Claude),
             ("", ToolKind::Codex),
         ] {
@@ -5540,13 +5555,13 @@ mod tests {
     }
 
     #[test]
-    fn a_compacted_frame_in_manual_mode_stays_unknown() {
+    fn a_compacted_frame_in_manual_mode_is_idle() {
         let lines = clean_lines(COMPACTED);
         let prompt = lines.iter().rposition(|line| *line == "❯");
         let nearest = &lines[prompt.expect("a bare prompt") - 2];
         assert!(super::claude_compacted(nearest), "premise: {nearest}");
-        assert!(!gate(COMPACTED), "the manual footer fails the frame");
-        assert_eq!(classify(COMPACTED, ToolKind::Claude), HarnessState::Unknown);
+        assert!(gate(COMPACTED), "the manual mode row closes the frame");
+        assert_eq!(classify(COMPACTED, ToolKind::Claude), HarnessState::Idle);
     }
 
     #[test]

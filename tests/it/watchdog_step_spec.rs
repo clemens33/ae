@@ -928,6 +928,15 @@ fn dialog_claude_playback(rig: &Rig, screen: &str, marker: &str) -> String {
     pane
 }
 
+/// [`DRAWN_IDLE_NO_STATUS`] with a row that no reader knows in place of its
+/// finished row: the box is drawn, and the frame proves neither rest nor a turn.
+fn drawn_unread_composer() -> String {
+    const DONE: &str = "✻ Worked for 0s · done 9:06 PM · 1 shell still running";
+    let frame = DRAWN_IDLE_NO_STATUS.replace(DONE, "Unrecognized vendor state");
+    assert_ne!(frame, DRAWN_IDLE_NO_STATUS, "SETUP: the finished row");
+    frame
+}
+
 fn drawn_claude_never_opens(tag: &str, screen: &str, marker: &str) {
     let rig = dialog_rig(tag);
     let pane = dialog_claude_playback(&rig, screen, marker);
@@ -1012,7 +1021,7 @@ fn dialoganswer_a_drawn_unknown_composer_resets_the_streak_and_recovers_the_epis
     );
 
     let replacement = rig.scratch.join("limitstop-before.txt");
-    fs::write(&replacement, DRAWN_IDLE_NO_STATUS).expect("draw the live composer");
+    fs::write(&replacement, drawn_unread_composer()).expect("draw the live composer");
     wait_dialog_claude_frame(&rig, &pane, "new task? /clear");
     assert_eq!(
         classify(&rig.capture(&pane), ToolKind::Claude),
@@ -1044,7 +1053,7 @@ fn dialoganswer_a_drawn_unknown_composer_resets_the_streak_and_recovers_the_epis
     );
     assert_eq!(open.target_pane.as_deref(), Some(pane.as_str()));
 
-    fs::write(&replacement, DRAWN_IDLE_NO_STATUS).expect("restore the live composer again");
+    fs::write(&replacement, drawn_unread_composer()).expect("restore the live composer again");
     wait_dialog_claude_frame(&rig, &pane, "new task? /clear");
     assert_eq!(
         classify(&rig.capture(&pane), ToolKind::Claude),
@@ -1075,7 +1084,7 @@ fn dialoganswer_a_typed_reseat_refusal_still_opens_at_a_drawn_unknown_composer()
     use std::io::Write as _;
 
     let rig = dialog_rig("dialogdrawnrefuse");
-    let pane = dialog_claude_playback(&rig, DRAWN_IDLE_NO_STATUS, "1 shell still running");
+    let pane = dialog_claude_playback(&rig, &drawn_unread_composer(), "Unrecognized vendor state");
     let pid = rig.tool_pid(&pane, "claude").expect("running Claude");
     assert_eq!(
         classify(&rig.capture(&pane), ToolKind::Claude),

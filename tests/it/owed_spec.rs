@@ -1944,10 +1944,12 @@ mod unreachable {
             rows.any(|row| row.split_whitespace().next() == Some(seat))
         }
 
-        /// The client of `seat` had no turn since its start, so ae reads no state from its screen.
+        /// The client of `seat` had no turn since its start, and its screen shows a notice that nobody
+        /// measured. So ae reads no state from it.
         fn had_no_turn(&self, seat: &str) {
             let above = STARTED.lines().take_while(|row| !row.starts_with('─'));
-            let above: Vec<&str> = above.filter(|row| !row.trim().is_empty()).collect();
+            let above = above.filter(|row| !row.trim().is_empty());
+            let above: Vec<&str> = above.chain(["Unrecognized vendor state"]).collect();
             self.client_shows(seat, "fresh", &above.join("\n"), "Claude Code v");
             let read = classify(&self.screen(self.pane(seat)), ToolKind::Claude);
             assert_eq!(read, HarnessState::Unknown, "SETUP: no turn yet");

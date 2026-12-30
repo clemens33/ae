@@ -1008,6 +1008,46 @@ fn compactask_the_question_after_an_answered_trust_is_named_and_trust_stays_answ
     assert_eq!(rig.wire(), keys, "no key for the Autocompact question");
 }
 
+/// ae answers the folder trust question, and `next` takes its place. The answer counts, and no
+/// further key follows it. Returns what the watchdog names in five more looks.
+fn nidle_after_the_trust_answer(tag: &str, next: &str) -> Vec<String> {
+    let mut rig = Rig::new(tag, "claude", "normal");
+    write(rig.root.join("idle"), next);
+    let keys = b"\x1b[B\r".as_slice();
+    rig.start_stepped();
+    rig.trusted(keys);
+    rig.wait_five_cycles();
+    assert_eq!(rig.count("auto-trust-failed"), 0, "trust was answered");
+    assert_eq!(rig.count("auto-trust"), 1);
+    assert_eq!(rig.wire(), keys, "no key after the trust answer");
+    let rows = rig.events().into_iter();
+    rows.filter(|event| event.action == "human-prompt")
+        .filter_map(|event| event.summary)
+        .collect()
+}
+
+/// The first start of a person in a new folder, as measured: the consent for Bypass Permissions
+/// follows the answered trust question. It proves that trust is gone, and only a person answers it.
+#[test]
+fn nidle_the_consent_after_the_trust_answer_is_named_and_gets_no_key() {
+    let named = nidle_after_the_trust_answer(
+        "nidle-consent",
+        include_str!("../fixtures/claude-bypass-consent/consent-120x40-2.1.358.txt"),
+    );
+    assert_eq!(named.len(), 1, "one naming: {named:?}");
+    assert!(named[0].contains("Bypass Permissions consent"), "{named:?}");
+}
+
+/// Control: a person who gave that consent before sees the first screen instead.
+#[test]
+fn nidle_the_trust_answer_that_opens_the_first_screen_still_counts() {
+    let named = nidle_after_the_trust_answer(
+        "nidle-trusted",
+        include_str!("../fixtures/stock-claude/first-120x40-2.1.358.txt"),
+    );
+    assert!(named.is_empty(), "nobody is asked: {named:?}");
+}
+
 /// Another sender holds the pane until the watchdog has named the trust question, so ae answers it
 /// late. The question that takes its place is a new one and is named too.
 #[test]

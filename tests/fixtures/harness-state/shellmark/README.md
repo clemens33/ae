@@ -8,22 +8,22 @@ The file names do not start with the tool word on purpose:
 `tests/it/toolversion_spec.rs` takes each adapter's measured release from names
 that do, and no reader has proved 2.1.357 yet.
 
-| Fixture | Renderer, size | Frame | Verdict of `classify` at d4974a611 (read from the code, not run) |
+| Fixture | Renderer, size | Frame | Verdict of `classify` |
 |---|---|---|---|
 | `shell1-fullscreen-2.1.357-80x24.esc` | fullscreen, 80x24 | one shell: `· 1 shell · ↓ to manage` on the mode row, `· 1 shell still running` on the done row | Idle |
 | `shell1-classic-2.1.357-120x40.esc` | classic, 120x40 | the same | Idle |
 | `shell1-hint-statusrow-classic-2.1.357-120x40.esc` | classic, 120x40 | the classic seat after a minute idle: the `/clear` hint, right-aligned on the status row | Idle |
-| `shell1-hint-moderow-nostatusline-classic-2.1.357-120x40.esc` | classic, 120x40 | the same with NO status line: the hint on the mode row, beside the shell cell | Unknown (no status row) |
+| `shell1-hint-moderow-nostatusline-classic-2.1.357-120x40.esc` | classic, 120x40 | the same with NO status line: the hint on the mode row, beside the shell cell | Idle |
 | `shell2-fullscreen-2.1.357-80x24.esc` | fullscreen, 80x24 | two shells: `· 2 shells · ↓ to manage`; only the newest done row says `2 shells still running` | Idle |
 | `shell-ended-fullscreen-2.1.357-80x24.esc` | fullscreen, 80x24 | control: both shells ended. No cell on the mode row, and no done row keeps `still running` | Idle |
 | `shell-ended-classic-2.1.357-120x40.esc` | classic, 120x40 | control: the classic seat after its shell ended | Idle |
-| `shell1-fullscreen-2.1.357-37x24.esc` | fullscreen, 37x24 | one shell, the cell cut: the mode row ends `· 1 shel`; the done row wraps | Unknown (wrapped done row) |
-| `shell10-fullscreen-2.1.357-39x24.esc` | fullscreen, 39x24 | ten shells, the cell cut: the mode row ends `· 10 shell`; the done row wraps | Unknown (wrapped done row) |
+| `shell1-fullscreen-2.1.357-37x24.esc` | fullscreen, 37x24 | one shell, the cell cut: the mode row ends `· 1 shel`; the done row wraps | Idle |
+| `shell10-fullscreen-2.1.357-39x24.esc` | fullscreen, 39x24 | ten shells, the cell cut: the mode row ends `· 10 shell`; the done row wraps | Idle |
 | `shell-none-fullscreen-2.1.357-39x24.esc` | fullscreen, 39x24 | control: no shell ever ran. The mode row ends with the mode, without `(shift+tab to cycle)` | Idle |
 
 Where the hint stands: with a status line, Claude Code 2.1.357 drew it on the
-status row. Without one it drew it on the mode row. ae recognizes a Claude box
-only with a status row, so the second frame is not one ae can prove today.
+status row. Without one it drew it on the mode row. The mode row closes a Claude
+box with a status row and without one.
 
 ## The mode row of a narrow pane
 

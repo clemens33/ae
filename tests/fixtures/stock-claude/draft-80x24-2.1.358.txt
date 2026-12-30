@@ -1,0 +1,24 @@
+
+
+⏺ The task is done.
+
+✻ Churned for 4s · done 2:42 AM
+
+❯ And then this one CASE-U
+
+⏺ The task is done.
+
+✻ Cooked for 0s · done 2:42 AM
+
+❯ Run the shell CASE-S6
+
+  Ran 1 shell command
+
+⏺ The task is done.
+
+✻ Crunched for 6s · done 2:42 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯ a thought for later
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

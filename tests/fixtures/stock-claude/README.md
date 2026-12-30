@@ -1,0 +1,34 @@
+# Claude Code without the status line of the owner
+
+Captured on macOS on 2026-12-30: Claude Code 2.1.358, tmux 3.8, a private pane with a scratch home
+and a local stub for the model. The two `first-mail` frames come from a real login. The size in a
+name is columns by rows. `tests/it/stockclaude_spec.rs` reads every frame.
+
+A `.txt` is what the watchdog reads: `capture-pane -p -J -S -40 -E -`, plain text with the rows that
+scrolled away. The frames with `status`, `odd`, `plan` and `question` in their name show the screen
+alone. An `.esc` is the visible screen with its colors. Blanks at the end of a row are cut, the
+no-break space after `❯` stays. The project path reads `~/work` and the plan reads `Claude Pro`.
+
+| Frames | Screen |
+|---|---|
+| `first-*` | the first screen before any turn, in the default renderer and the classic one |
+| `first-consented`, `first-mail` | the same right after the consent for Bypass Permissions, and with the mail notice |
+| `done-*` | a finished turn, empty box |
+| `shell-*` | the same with a shell in the background and the hint of a deleted draft |
+| `bare-*`, `bare-tip` | a running turn before its counter, and with a tip of several rows |
+| `turn-*` | a running turn with its counter; `turn-draft` with typed text, `turn-queued` with a queued message |
+| `draft-*` | typed text at rest |
+| `question`, `refused` | a permission question in manual mode, and the screen after its refusal |
+| `quoted-consent` | an answer that quotes the consent for Bypass Permissions |
+| `*-status-*` | the person has a status line of one or three rows |
+| `*-odd-*` | a status line that prints `❯`, `⏵⏵`, a finished row and `esc to interrupt` |
+| `draft-box` | typed text over a status line that draws an empty box |
+| `*-plan-*` | plan mode |
+
+**Load-bearing:** two rules from the first column with `❯` between them; the mode row as the last row
+below them; the rows of a status line between box and mode row, indented by two; the effort notice at
+the right end of the row above the box, or below the mode row in the classic renderer; the spinner in
+the first column.
+
+**Not measured:** fewer than 39 columns, vim keys, a notice that this account did not draw, a status
+line of more than four rows.

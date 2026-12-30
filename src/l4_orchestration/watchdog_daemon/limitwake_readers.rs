@@ -141,11 +141,11 @@ fn only_a_read_capture_can_show_the_vendor_armed() {
     use crate::tool::ToolKind;
     let rule = "─".repeat(20);
     let armed = format!(
-        "{rule}\n❯\n{rule}\n  Continuing automatically at 1am · esc to cancel\n  🧠 Opus\n  ⏵⏵ on\n"
+        "{rule}\n❯\n{rule}\n  Continuing automatically at 1am · esc to cancel\n  🧠 Opus\n  ⏵⏵ auto mode on\n"
     );
     assert!(armed_reading(true, &armed, ToolKind::Claude));
     assert!(!armed_reading(false, &armed, ToolKind::Claude), "blind");
-    let plain = format!("{rule}\n❯\n{rule}\n  🧠 Opus\n  ⏵⏵ on\n");
+    let plain = format!("{rule}\n❯\n{rule}\n  🧠 Opus\n  ⏵⏵ auto mode on\n");
     assert!(!armed_reading(true, &plain, ToolKind::Claude));
 }
 

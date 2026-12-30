@@ -1,0 +1,23 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Wait a moment please CASE-W4
+
+⏺ The task is done.
+
+✻ Crunched for 4s · done 2:42 AM
+
+❯ And then this one CASE-U
+
+⏺ The task is done.
+
+✻ Churned for 0s · done 2:42 AM
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on

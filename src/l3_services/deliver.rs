@@ -4920,6 +4920,66 @@ mod tests {
         assert!(!recovery_held(claude, gate, Some(voice_idle)));
     }
 
+    /// The rows of a person's own status line prove nothing about a dictation. The mode row below
+    /// them does, and a proved voice seat without one stays held.
+    #[test]
+    fn nidle_a_status_line_of_a_person_holds_no_voice_seat_and_a_missing_mode_row_does() {
+        use super::{Dictation, VoiceGate};
+        let gate = VoiceGate {
+            tool: Some(ToolKind::Claude),
+            proved: true,
+        };
+        for frame in [
+            include_str!("../../tests/fixtures/stock-claude/first-status-120x40-2.1.358.txt"),
+            include_str!("../../tests/fixtures/stock-claude/done-status-40x23-2.1.358.txt"),
+            include_str!("../../tests/fixtures/stock-claude/done-odd-80x24-2.1.358.txt"),
+        ] {
+            assert_eq!(gate.held_by(Some(frame)), None, "{frame}");
+            let (cut, _) = frame
+                .rsplit_once("  ⏵⏵ bypass permissions on")
+                .expect("SETUP: the mode row");
+            assert_eq!(gate.held_by(Some(cut)), Some(Dictation::Unread), "{cut}");
+        }
+    }
+
+    /// The consent for Bypass Permissions stands before the first box of a new home. A short pane
+    /// has lost its title: the last look cannot name it there, and it still holds the key.
+    #[test]
+    fn nidle_the_last_look_before_an_enter_holds_at_the_consent() {
+        let look = |frame: &str| super::prompt_at_enter(Some(ToolKind::Claude), Some(frame));
+        let named = look(include_str!(
+            "../../tests/fixtures/claude-bypass-consent/consent-80x24-2.1.358.esc"
+        ));
+        assert!(
+            named
+                .as_deref()
+                .is_some_and(|why| why.contains("Claude Code running in Bypass Permissions mode")),
+            "{named:?}"
+        );
+        let untitled = look(include_str!(
+            "../../tests/fixtures/claude-bypass-consent/consent-40x23-2.1.358.esc"
+        ));
+        assert_eq!(
+            untitled.as_deref(),
+            Some("cannot check the screen for a prompt")
+        );
+    }
+
+    /// Control: an answer quotes that consent, and the live box stands below it.
+    #[test]
+    fn nidle_a_quoted_consent_over_a_live_box_holds_no_enter() {
+        let quoted =
+            include_str!("../../tests/fixtures/stock-claude/quoted-consent-80x40-2.1.358.txt");
+        assert!(
+            quoted.contains("Bypass Permissions mode"),
+            "SETUP: {quoted}"
+        );
+        assert_eq!(
+            super::prompt_at_enter(Some(ToolKind::Claude), Some(quoted)),
+            None
+        );
+    }
+
     /// The orchestrator incident of 2026-12-05: ae's own reply, pasted into the
     /// voice-proved seat's empty composer at 80x24, scrolls the claude 2.1.336
     /// box past its `❯` row. The gate `may_press` asks before the first Enter

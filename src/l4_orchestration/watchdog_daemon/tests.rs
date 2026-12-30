@@ -404,6 +404,44 @@ fn compactask_the_owner_hears_of_the_orchestrators_question_with_its_naming() {
     assert!(told.to_lowercase().contains("enter"), "which key: {told}");
 }
 
+/// The consent for Bypass Permissions at every measured size: the second look tells which
+/// question it is, which keys answer it and where to go. It is told once, and no look asks for a
+/// key.
+#[test]
+fn nidle_the_consent_is_told_in_the_second_look_and_never_answered() {
+    const TOLD: &str = "WARNING: Claude Code running in Bypass Permissions mode — press: enter to \
+                        confirm · esc to cancel — Bypass Permissions consent — attach to review \
+                        and answer";
+    for frame in [
+        include_str!("../../../tests/fixtures/claude-bypass-consent/consent-120x40-2.1.358.txt"),
+        include_str!("../../../tests/fixtures/claude-bypass-consent/consent-80x24-2.1.358.txt"),
+        include_str!("../../../tests/fixtures/claude-bypass-consent/consent-40x23-2.1.358.txt"),
+        include_str!("../../../tests/fixtures/claude-bypass-consent/consent-39x12-2.1.358.txt"),
+        include_str!("../../../tests/fixtures/claude-bypass-consent/consent-yes-40x23-2.1.358.txt"),
+    ] {
+        let prompt = crate::watchdog::human_prompt_class(frame, "claude").expect("it has a name");
+        let seen = Observation {
+            human_prompt: Some(prompt),
+            ..seen()
+        };
+        let knobs = Knobs::default();
+        let first = account(&PaneState::default(), &seen, &knobs);
+        let second = account(&first.next, &seen, &knobs);
+        let third = account(&second.next, &seen, &knobs);
+        assert!(actions(&first.effects).is_empty(), "one look is a redraw");
+        assert_eq!(second.verdict, Verdict::HumanPrompt, "{frame}");
+        let [Effect::Emit { action, summary }, Effect::Notify(_)] = second.effects.as_slice()
+        else {
+            panic!("the event and its notice alone: {:?}", second.effects);
+        };
+        assert_eq!((*action, summary.as_str()), ("human-prompt", TOLD));
+        assert!(actions(&third.effects).is_empty(), "it is told once");
+        for effect in first.effects.iter().chain(&third.effects) {
+            assert!(!matches!(effect, Effect::AnswerTrust { .. }), "{effect:?}");
+        }
+    }
+}
+
 fn on_a_modal() -> Observation {
     Observation {
         human_prompt: Some(prompt()),

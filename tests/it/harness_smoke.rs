@@ -914,14 +914,13 @@ impl Rig {
 /// What a frame must show for a step to go on.
 #[derive(Clone, Copy, Debug)]
 enum Want {
-    /// Quiet enough to type at: the classifier proves `Idle`, or the frame is a
-    /// positively recognised FRESH START ([`fresh_claude_start`]). A tool that
-    /// has not finished a turn reads `Unknown` to the classifier (measured
-    /// live: a fresh claude does, after its trust block), but `Unknown` is also
-    /// what an active compaction or any activity row ae has no grammar for
-    /// reads, so no other `Unknown` frame is ever quiet.
+    /// Quiet enough to type at: the classifier proves `Idle`, which includes the
+    /// screen before the first turn, or the frame is a positively recognised
+    /// FRESH START ([`fresh_claude_start`]). `Unknown` is what an active
+    /// compaction or any activity row ae has no grammar for reads, so no other
+    /// `Unknown` frame is ever quiet.
     Drawn,
-    /// The classifier proves a finished turn: `Idle`.
+    /// The classifier proves a seat at rest: `Idle`.
     Idle,
 }
 
@@ -2218,19 +2217,27 @@ mod pins {
     }
 
     #[test]
-    fn a_fresh_claude_start_is_ready_but_not_yet_idle() {
+    fn a_fresh_claude_start_is_ready_and_idle() {
         let claude = ToolKind::Claude;
-        assert_eq!(
-            harness_state::classify(FRESH, claude),
-            HarnessState::Unknown,
-            "premise: the classifier has no verdict for a frame before any turn"
-        );
+        let state = harness_state::classify(FRESH, claude);
+        assert_eq!(state, HarnessState::Idle, "a seat before any turn rests");
         assert!(Want::Drawn.holds(FRESH, claude), "the fresh start is ready");
-        assert!(
-            !Want::Idle.holds(FRESH, claude),
-            "idle needs a finished turn, which a fresh frame has not had"
-        );
+        assert!(Want::Idle.holds(FRESH, claude));
         assert!(fresh_claude_start(FRESH));
+    }
+
+    /// The screen above the logo is older than this start, and a row between the
+    /// box and the mode row is the status line of the person.
+    #[test]
+    fn the_rows_that_are_no_part_of_a_fresh_start_do_not_hide_it() {
+        let row = "◈ Reticulating splines (4s)";
+        for frame in [
+            format!("{row}\n{FRESH}"),
+            FRESH.replacen("  ⏵⏵", &format!("  {row}\n  ⏵⏵"), 1),
+        ] {
+            assert_ne!(frame, FRESH, "SETUP");
+            assert!(Want::Drawn.holds(&frame, ToolKind::Claude), "{frame}");
+        }
     }
 
     #[test]
@@ -2279,13 +2286,12 @@ mod pins {
             assert!(!Want::Drawn.holds(frame, claude), "{name} is not quiet");
             assert!(!Want::Idle.holds(frame, claude), "{name} is not idle");
         }
-        // An activity row the grammar has never seen, in every place a row can
-        // sit between the logo and the box, above the logo, and among the footers.
+        // An activity row the grammar has never seen, between the logo and the box
+        // and below the mode row.
         let unfamiliar = "◈ Reticulating splines (4s)";
         for frame in [
             FRESH.replacen("────", &format!("{unfamiliar}\n────"), 1),
-            format!("{unfamiliar}\n{FRESH}"),
-            FRESH.replacen("  ⏵⏵", &format!("  {unfamiliar}\n  ⏵⏵"), 1),
+            format!("{FRESH}  {unfamiliar}\n"),
             FRESH.replacen(
                 " ▝▝   ▝▝   /work\n",
                 " ▝▝   ▝▝   /work\n▶ Running hook…\n",

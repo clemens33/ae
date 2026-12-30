@@ -1,0 +1,24 @@
+
+
+✻ Cooked for 0s · done 2:42 AM
+
+❯ Run the shell CASE-S6
+
+  Ran 1 shell command
+
+⏺ The task is done.
+
+✻ Crunched for 6s · done 2:42 AM
+
+❯ Start it behind CASE-G
+
+  Ran 1 shell command
+
+⏺ The task is done.
+
+✻ Worked for 0s · done 2:42 AM · 1 shell still running
+                                                  ctrl+y to paste deleted text
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage

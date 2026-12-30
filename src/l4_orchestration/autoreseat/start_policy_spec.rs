@@ -44,8 +44,8 @@ fn quiet_start_proof_requires_two_identical_complete_empty_nonbusy_frames() {
     assert!(!quiet_pair(Some(REAL_RESUMED), Some(&changed), "claude"));
     assert!(!quiet_pair(Some(&changed), Some(REAL_RESUMED), "claude"));
     let missing_footer = REAL_RESUMED.replace(
-        "🧠 Haiku 5.5 (medium)  📁 project  🌿 branch  ctx 5%  $0.01",
-        "missing status footer",
+        "⏵⏵ bypass permissions on (shift+tab to cycle)",
+        "missing mode row",
     );
     assert_ne!(
         missing_footer, REAL_RESUMED,
