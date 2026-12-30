@@ -759,7 +759,10 @@ pub(crate) fn replace_model_flag(cmd: &str, tool: ToolKind, model: &str) -> Resu
         .map_err(|why| format!("the profile command is not one simple command — {why}"))?;
     let flag = sole_model_flag(&command, tool).map_err(|why| why.line().to_owned())?;
     let value = quote_model(model);
-    let mut parts: Vec<String> = Vec::with_capacity(command.words.len());
+    let mut parts: Vec<String> = Vec::with_capacity(command.words.len() + 1);
+    if !command.assign_span.is_empty() {
+        parts.push(command.assign_span);
+    }
     for (index, raw) in command.words.iter().enumerate() {
         if index == flag.value_index.unwrap_or(usize::MAX) {
             continue;
