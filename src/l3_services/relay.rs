@@ -910,6 +910,34 @@ fn word_break(c: char) -> bool {
     !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+/// Match the seat separately so that spaces and Unicode dashes never
+/// change how we read a session name or a verb.
+fn names_colead(words: &str, target: &str) -> bool {
+    let boundary = |c| word_break(c) && !matches!(c, '‐' | '‑' | '–');
+    let mut after_co = false;
+    for piece in words.split_inclusive(boundary) {
+        let token = piece.trim_end_matches(boundary).trim_end_matches('.');
+        if token.is_empty() {
+            after_co &= piece.ends_with(char::is_whitespace);
+            continue;
+        }
+        let word = token.to_ascii_lowercase().replace(['‐', '‑', '–'], "-");
+        let lead = if after_co {
+            word.as_str()
+        } else {
+            word.strip_prefix("co-")
+                .or_else(|| word.strip_prefix("co"))
+                .unwrap_or_default()
+        };
+        let stem = lead.split('-').next().unwrap_or_default();
+        if token != target && matches!(stem, "lead" | "leads") {
+            return true;
+        }
+        after_co = token != target && word == "co" && piece.ends_with(char::is_whitespace);
+    }
+    false
+}
+
 /// A final period may belong to a legacy session. The caller must rule it out.
 pub(crate) enum OwnerName<'a> {
     Exact,
@@ -929,7 +957,7 @@ pub(crate) fn words_name<'a>(
 ) -> Result<OwnerName<'a>, String> {
     let (mut said_verb, mut said_target) = (false, false);
     let (mut starte, mut neu) = (false, false);
-    let (mut colead, mut ending) = (false, false);
+    let mut ending = false;
     let mut dotted = None;
     for piece in words.split_inclusive(word_break) {
         let (token, bare) = sentence_word(piece, verb);
@@ -939,10 +967,6 @@ pub(crate) fn words_name<'a>(
         }
         let action = bare.to_ascii_lowercase();
         said_verb |= action == verb;
-        colead |= matches!(
-            action.trim_end_matches('.'),
-            "colead" | "co-lead" | "coleads" | "co-leads"
-        );
         ending |= matches!(
             action.as_str(),
             "end"
@@ -965,6 +989,7 @@ pub(crate) fn words_name<'a>(
             _ => {}
         }
     }
+    let colead = names_colead(words, target);
     if verb == "solo" {
         said_verb |= colead && ending;
     } else if colead {

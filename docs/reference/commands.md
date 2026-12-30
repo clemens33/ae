@@ -528,7 +528,9 @@ Only the proved orchestrator seat can run `ae <name> --solo --expect-uuid <uuid>
 This form drops the colead of another running pair without asking, attaching or moving a client.
 The stored ask must name the exact session and say `solo`, or say `colead`, `co-lead`, `coleads` or
 `co-leads` with `end`, `drop`, `remove`, `retire`, `disable`, `stop`, `close`, `beende`, `beenden`, `entferne`
-or `entfernen`. Actions ignore ASCII case. A final period follows the bound stop rule.
+or `entfernen`. The seat word also accepts a space between `co` and `lead`, a hyphen, nonbreaking
+hyphen or en dash, and suffixes such as `colead-seat`. The target name itself counts only as a name
+for this check. Actions ignore ASCII case. A final period follows the bound stop rule.
 A colead word bars owner approval for stop, end and rename. The approval covers an unreadable
 screen or a draft. A running turn, background work or an owed reply still refuses. One ask can
 authorize one drop in each named session.

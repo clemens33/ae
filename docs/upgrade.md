@@ -128,7 +128,11 @@ Charter version 13 allows one relay in response to the maintenance line
 Charter version 14 accepts a clear owner instruction once, subject to its scope and conditions,
 including when a lead or the orchestrator passes it to another session. The orchestrator uses
 `--owner-input` for a stored ask and `--quote` for other owner words. The owner need not
-repeat an instruction. The watchdog uses the same delivery conditions as for earlier charters.
+repeat an instruction.
+
+Charter version 15 teaches the orchestrator to drop a running session's colead once per named
+session on the owner's stored request with `ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>`.
+The watchdog uses the same delivery conditions as for earlier charters.
 The upgrade never stops or starts a seat.
 
 The upgrade preserves a personal prompt. A prompt with the current charter needs no repair.

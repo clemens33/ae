@@ -187,9 +187,13 @@ pub(crate) const SEAT_CHARTER_13_MARKER: &str =
 /// Charter 14 accepts a clear owner instruction across channels.
 pub(crate) const SEAT_CHARTER_14_MARKER: &str = "One clear owner instruction is enough for every act it names, a push, a merge, a release or a deletion included.";
 
+/// Charter 15 permits a drop on the stored words of the owner.
+pub(crate) const SEAT_CHARTER_15_MARKER: &str =
+    "ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>";
+
 /// The charter version the seat template teaches. A running seat launched
 /// with an older one gets one charter update turn from its watchdog.
-pub(crate) const SEAT_CHARTER_VERSION: u32 = 14;
+pub(crate) const SEAT_CHARTER_VERSION: u32 = 15;
 
 /// The charter version a seat context or prompt `text` teaches: the count of
 /// the markers it carries in order, [`SEAT_CHARTER_MARKER`] (2),
@@ -198,7 +202,8 @@ pub(crate) const SEAT_CHARTER_VERSION: u32 = 14;
 /// [`SEAT_CHARTER_7_MARKER`] (7), [`SEAT_CHARTER_8_MARKER`] (8),
 /// [`SEAT_CHARTER_9_MARKER`] (9), [`SEAT_CHARTER_10_MARKER`] (10),
 /// [`SEAT_CHARTER_11_MARKER`] (11), [`SEAT_CHARTER_12_MARKER`] (12),
-/// [`SEAT_CHARTER_13_MARKER`] (13) and [`SEAT_CHARTER_14_MARKER`] (14), from 1.
+/// [`SEAT_CHARTER_13_MARKER`] (13), [`SEAT_CHARTER_14_MARKER`] (14)
+/// and [`SEAT_CHARTER_15_MARKER`] (15), from 1.
 /// Marker 14 also satisfies 12, the one sentence it replaces. All other
 /// predecessors must be present. Their position in the text does not matter.
 #[must_use]
@@ -217,6 +222,7 @@ pub(crate) fn charter_version(text: &str) -> u32 {
         SEAT_CHARTER_12_MARKER,
         SEAT_CHARTER_13_MARKER,
         SEAT_CHARTER_14_MARKER,
+        SEAT_CHARTER_15_MARKER,
     ];
     let mut version = 1;
     for marker in markers {

@@ -626,15 +626,19 @@ pub(crate) fn prove_running(req: &Request<'_>, uuid: &str) -> Result<(), String>
 /// Before the lifecycle lock, bind the owner's answer to a running session and
 /// this exact launch. The empty acceptance list also bars every later debt.
 pub(crate) fn prepare_owner(req: &Request<'_>, uuid: &str) -> Result<Armed, String> {
-    prove_running(req, uuid)?;
-    let current = read(req.dir, req.session, req.now)?;
+    let refusal = |why: String| format!("Error: {why}. {NOTHING}");
+    prove_running(req, uuid).map_err(refusal)?;
+    let current = read(req.dir, req.session, req.now).map_err(refusal)?;
     if current.seen.session_id != uuid || current.seen.stamp.is_none() {
-        return Err(format!("'{}' is not running with uuid {uuid}", req.session));
+        return Err(refusal(format!(
+            "'{}' is not running with uuid {uuid}",
+            req.session
+        )));
     }
     if !current.owed.is_empty() {
         return Err(owed_refusal(&current.seen.name, &current.owed));
     }
-    owner_guard(req.dir, &current)?;
+    owner_guard(req.dir, &current).map_err(refusal)?;
     Ok(Armed {
         seen: current.seen,
         accepted: Vec::new(),
@@ -649,6 +653,9 @@ fn owner_guard(dir: &Path, current: &Read) -> Result<(), String> {
         return Ok(());
     };
     let server = &current.facts.server;
+    if transport::observe_pane_dead(server, &pane.id) == Some(true) {
+        return Ok(());
+    }
     let Some(screen) = transport::capture_screen(server, &pane.id, crate::tmux::Styling::Plain)
     else {
         return Ok(());

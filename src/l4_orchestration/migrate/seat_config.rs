@@ -35,10 +35,10 @@ use super::{SEAT_CONFIG_CAP, publish_reseed};
 use crate::config::{
     SEAT_CHARTER_3_MARKER, SEAT_CHARTER_4_MARKER, SEAT_CHARTER_5_MARKER, SEAT_CHARTER_6_MARKER,
     SEAT_CHARTER_7_MARKER, SEAT_CHARTER_8_MARKER, SEAT_CHARTER_9_MARKER, SEAT_CHARTER_10_MARKER,
-    SEAT_CHARTER_11_MARKER, SEAT_CHARTER_13_MARKER, SEAT_CHARTER_14_MARKER, SEAT_CHARTER_MARKER,
-    SEAT_CHARTER_VERSION, SEAT_TEMPLATE, seat_backup_path, seat_config_directory_repair,
-    seat_config_repair, seat_prompt_charter, seat_prompt_is_current, seat_prompt_replaced,
-    seat_prompt_stanza,
+    SEAT_CHARTER_11_MARKER, SEAT_CHARTER_13_MARKER, SEAT_CHARTER_14_MARKER, SEAT_CHARTER_15_MARKER,
+    SEAT_CHARTER_MARKER, SEAT_CHARTER_VERSION, SEAT_TEMPLATE, seat_backup_path,
+    seat_config_directory_repair, seat_config_repair, seat_prompt_charter, seat_prompt_is_current,
+    seat_prompt_replaced, seat_prompt_stanza,
 };
 use crate::install::sha256_hex;
 use crate::store::{SourcePresence, SourceRead};
@@ -252,6 +252,11 @@ const LEDGER: &[Released] = &[
         file: "a18997b70b05c83b4e140e26f881d80e2bd1f8c3b17c7fe05031adae30ae3a4e",
         stanza: Some("1a479b7644fd2fd5813ab9146800027151859a90f5038e8df48afd96dd68be51"),
     },
+    Released {
+        tag: "v2026.12.150",
+        file: "3007b1f1b72f91eb42b417b0c31e94b4540660d88f87640b9737d5e6315df06b",
+        stanza: Some("a4b600a3fb75f242966bf1ccc56f9eb1f0b579b43f2334af0530f8c854697971"),
+    },
 ];
 
 /// What a publish does with one seat config.
@@ -372,7 +377,8 @@ pub(super) fn reconcile(root: &Path, version: &str) -> Option<String> {
                 9 => SEAT_CHARTER_10_MARKER,
                 10 => SEAT_CHARTER_11_MARKER,
                 12 => SEAT_CHARTER_13_MARKER,
-                _ => SEAT_CHARTER_14_MARKER,
+                11 | 13 => SEAT_CHARTER_14_MARKER,
+                _ => SEAT_CHARTER_15_MARKER,
             };
             return unchanged(&format!(
                 "its seat prompt lacks the charter sentence \

@@ -91,13 +91,14 @@ sessions itself. Its `send`, `ask`, `review` and `interrupt` helpers reach
 the sender as `ae/orchestrator`. The seat uses those helpers for its own
 questions and follow-ups. It uses `relay` for owner instructions.
 
-For another session, the seat's own ae admits six lifecycle forms:
+For another session, the seat's own ae admits seven lifecycle forms:
 
 | Form | Command |
 |---|---|
 | start a stopped session | `ae <name> --no-attach` |
 | create | `ae <name> --dir <path> --local\|--copy\|--worktree <profile-flags> --no-attach` |
 | bound resume | `ae <name> --resume --no-attach --expect-uuid <uuid>` |
+| drop a running session's colead | `ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>` |
 | bound stop | `ae stop <name> --expect-uuid <uuid> [--owner-input <ask-id>] --reason "<why>"` |
 | bound rename | `ae rename <old> <new> --expect-uuid <uuid> [--owner-input <ask-id>]` |
 | bound end | `ae end <name> --keep-history --expect-uuid <uuid> [--owner-input <ask-id>] --reason "<why>"` |

@@ -4424,8 +4424,13 @@ impl Dispatch {
                 }
             };
             if let Some(when) = self.spent_owner_input(&journal, id)? {
+                let rule = if self.verb == "solo" {
+                    "one stored owner word authorizes one drop per session"
+                } else {
+                    "one stored owner word authorizes one action"
+                };
                 return Err(format!(
-                    "owner input {id} already authorized the dispatch recorded at {when}"
+                    "owner input {id} already authorized the dispatch recorded at {when}; {rule}"
                 ));
             }
         }

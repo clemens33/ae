@@ -3834,7 +3834,7 @@ fn run_bound_solo(
     let armed = match prepare_owner(&req, &uuid) {
         Ok(armed) => armed,
         Err(why) => {
-            writeln!(err, "Error: {why}. {}", SOLO.nothing)?;
+            writeln!(err, "{why}")?;
             return Ok(entry::EXIT_FAILED);
         }
     };
