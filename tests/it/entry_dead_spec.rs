@@ -137,7 +137,7 @@ fn a_start_tells_which_worker_has_ended_and_every_view_shows_it() {
 #[test]
 fn a_start_whose_main_seat_has_ended_fails_before_a_view_opens() {
     let rig = dead_rig("deadlead", "claude");
-    let lines = [&["--local", "one"][..], &["--local", "two", "--tmux"]];
+    let lines = [&["--local", "one"][..], &["--local", "two", "--tmux"][..]];
     let starts = lines.map(|line| {
         let rc = rig.scratch.join(format!("rc-{}", line[1]));
         (line[1], rig.pane("host", &command(line, &rc, true)), rc)
