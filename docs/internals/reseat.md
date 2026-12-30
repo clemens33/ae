@@ -542,7 +542,10 @@ first is recovered from the meta, the second would mislead every later reader.
 During the 1–20 seconds between the stop and the next launch, the watchdog
 can see a shell and book one `agent process dead — dropped to shell` alert.
 The stop gives the watchdog no stamp. `seat_relaunch::start` writes
-`.launch-attempt` only when the launch begins. The next cycle that sees
+`.launch-attempt` when the launch begins. If the launch id stays the same,
+the last start can still prove that the old tool ended. The watchdog can
+then report the death until the shell starts the new command, usually a
+fraction of a second after the stamp. The next cycle that sees
 the successor clears the alert with `dead-cleared`. Telegram skips the alert.
 The [owner notice](watchdog.md#when-every-lead-is-dead) requires 15 awake
 minutes without a working lead.
