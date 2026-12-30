@@ -610,7 +610,7 @@ fn leadat_new_red_trigger_uses_lead_threshold_before_reserving() {
         "lattriggergone",
         "lead-pair",
         "worker.0",
-        "auto_reseat_at = 95\nauto_reseat_lead_at = 96",
+        "auto_reseat_at = 90\nauto_reseat_lead_at = 96",
     );
     trigger_reserves_nothing(&seat);
 }
@@ -621,12 +621,12 @@ fn leadat_solo_main_trigger_uses_the_lead_threshold_before_reserving() {
         "latsolotrigger",
         "vertical",
         "main",
-        "auto_reseat_at = 95\nauto_reseat_lead_at = 96",
+        "auto_reseat_at = 90\nauto_reseat_lead_at = 96",
     );
     trigger_reserves_nothing(&seat);
 }
 
-/// 90.9 is under the lead row's relief band (91) and above the global one (90).
+/// A send needs a crossed bar (#311): 90.9 is past the global 90 and short of the lead 96.
 fn trigger_reserves_nothing(seat: &LeadSeat) {
     quota(&seat.rig, "home-a", &[("weekly_all", 90.9)], 0);
     let key = Timestamp::from_epoch(Timestamp::now().epoch() - 10);
