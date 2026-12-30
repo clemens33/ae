@@ -269,3 +269,6 @@ fn a_stop_records_the_model_below_a_row_that_cannot_be_read() {
     let meta = std::fs::read_to_string(rig.dir.join("meta")).expect("the meta");
     assert!(meta.contains("observed_model.main=Opus 5\n"), "{meta}");
 }
+
+#[path = "bcrash_stop_spec/draftturn_spec.rs"]
+mod draftturn_spec;

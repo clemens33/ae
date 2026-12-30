@@ -19,6 +19,7 @@ use std::fmt::Write as _;
 use super::seat_relaunch::{OWN_ID, Rig, launch_receipt, own_folder_seat};
 
 mod codexhold_spec;
+mod draftturn_spec;
 mod enterrest_spec;
 mod lastread_spec;
 mod sameslot_spec;

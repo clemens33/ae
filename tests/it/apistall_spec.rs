@@ -1880,4 +1880,5 @@ fn a_held_worker_is_told_to_its_starter_or_to_the_lead_pair() {
         assert!(owner_lines(dir).is_empty(), "{tag}: nothing for the owner");
     }
 }
+mod draftturn_spec;
 include!("ownerreach_stall.rs");

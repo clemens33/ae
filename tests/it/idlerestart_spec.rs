@@ -4727,3 +4727,5 @@ fn a_probe_that_stays_in_the_box_is_told_to_the_owner_once() {
         "both still wait in the box: {drawn}"
     );
 }
+
+mod draftturn_spec;

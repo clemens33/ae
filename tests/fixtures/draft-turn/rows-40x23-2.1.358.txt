@@ -1,0 +1,23 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Slow CASE-W12
+
+
+
+
+
+
+
+✻ Crystallizing…
+                 ctrl+g to edit in Vim
+────────────────────────────────────────
+❯ thought 1
+  thought 2
+  thought 3
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on

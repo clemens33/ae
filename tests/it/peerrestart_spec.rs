@@ -3430,4 +3430,5 @@ fn the_help_and_the_reference_name_both_flags_and_the_limit_of_the_proof() {
     }
 }
 
+mod draftturn_spec;
 mod peermove_spec;

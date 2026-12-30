@@ -653,6 +653,8 @@ mod codexready_spec;
 #[cfg(test)]
 mod codexstart_spec;
 #[cfg(test)]
+mod draftturn_spec;
+#[cfg(test)]
 mod errsign_spec;
 #[cfg(test)]
 mod shellmark_spec;
