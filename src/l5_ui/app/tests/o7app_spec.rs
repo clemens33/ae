@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex, mpsc};
 
 #[path = "chattarget_app_spec.rs"]
 mod chattarget_app_spec;
+#[path = "latedigit_app_spec.rs"]
+mod latedigit_app_spec;
 
 const ORCH: &str = "orchestrator";
 const OID: &str = "0199c0de-2222-4890-abcd-ef0123456789";
