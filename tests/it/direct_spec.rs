@@ -10,8 +10,9 @@
 //!   answer before the add ae types as before. After the add it never types this message.
 //! * The receipt is the own client id of a user message in the rollout of the proven conversation:
 //!   `sent`. Without it the answer is `queued` after at most 15 s.
-//! * Before a resume and a relaunch of the conversation ae removes its own rows and says so. A row
-//!   that it cannot remove stops nothing, and the lead hears which message can still arrive.
+//! * Before each resume of the conversation, also by a relaunch or a refresh, ae removes its own rows
+//!   and says so. A row that it cannot remove stops nothing, and the lead hears which message can
+//!   still arrive.
 //!
 //! The queue is a folder of the account with one file for each row, so a removal and the window that
 //! takes a row exclude each other, as measured (30 of 30 races). A word in a message picks the fault:
@@ -797,6 +798,45 @@ fn a_relaunch_takes_a_waiting_message_back() {
         let said = Said::of(&mut bench.outside(ae(), &[&session, "relaunch", PEER]));
         assert_eq!(said.code, Some(0), "{said:?}");
         said
+    });
+}
+
+/// RED on f5fcfbecf, as [`a_resume_takes_a_waiting_message_back`]. A refresh resumes the same
+/// conversation and then waits for a checkpoint, which this stub never answers. So the test ends it
+/// after its report of the new start.
+///
+/// Kills: a removal that the resume inside a refresh leaves out.
+#[test]
+fn a_refresh_takes_a_waiting_message_back() {
+    if skip() {
+        return;
+    }
+    taken_back("directrefresh", |bench| {
+        let config = fs::read_to_string(&bench.rig.config).unwrap_or_default();
+        let config = format!("{config}\n[prompt]\ninstructions = \"A new rule.\"\n");
+        let written = fs::write(&bench.rig.config, config);
+        assert!(written.is_ok(), "SETUP: a new rule");
+        let report = bench.rig.scratch.join("refresh.log");
+        let log = || {
+            let file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&report);
+            file.unwrap_or_else(|why| panic!("SETUP: the log of the refresh: {why}"))
+        };
+        let words = ["refresh", bench.session, PEER];
+        let mut command = bench.outside(ae(), &words);
+        let refresh = command.stdout(log()).stderr(log()).spawn();
+        assert!(refresh.is_ok(), "SETUP: the refresh runs");
+        let told = || fs::read_to_string(&report).unwrap_or_default();
+        bench.until("the refresh reports the new start", || {
+            told().contains("runs its conversation again")
+        });
+        Said {
+            code: None,
+            out: told(),
+            err: String::new(),
+        }
     });
 }
 
