@@ -57,6 +57,11 @@ pub(crate) const DEAD: &str = "agent process dead — dropped to shell";
 /// what the tool said, although its branch is named after an error.
 pub(crate) const SHELL: &str = "exec env 'PS1=me@host ~/proj (fix-error-text)\n$ ' /bin/sh";
 
+/// [`SHELL`], but its prompt shows the exit code, as the stock prompt of fish does after a failure.
+/// So the prompt that comes back differs from the one before the typed line.
+pub(crate) const CODE_SHELL: &str =
+    "exec env 'PS1=me@host ~/proj (fix-error-text)\n[$?] $ ' /bin/sh";
+
 /// [`SHELL`], which draws its prompt half a second late as soon as the file `late` exists.
 pub(crate) fn late_prompt(late: &Path) -> String {
     let wait = format!("PS1=$(test -e \"{}\" && sleep 0.5)me@host", late.display());

@@ -215,8 +215,8 @@ fn a_spawn_that_pastes_its_brief_stops_waiting_when_its_tool_has_ended() {
 /// RED on join147: exit 0 for the first.
 ///
 /// Kills: a secret in the journal, a line of the new prompt as the reason, a message of the shell
-/// taken for the typed command, a look before the prompt is there, which takes the last line of the
-/// tool for it, and a reason without an end.
+/// taken for the typed command, no reason because the prompt has changed, a look before the prompt
+/// is there, which takes the last line of the tool for it, and a reason without an end.
 #[test]
 fn the_reason_is_the_line_that_names_the_cause() {
     let Some((rig, codex)) = codex_rig("dswhy") else {
@@ -264,17 +264,23 @@ fn the_reason_is_the_line_that_names_the_cause() {
     let why = failed(&rig, ("gone", "spawned.6"), "codex", &ran);
     assert!(why.contains("could not start"), "{why}");
 
-    // The shell has the terminal again half a second before its prompt is there. The tool ends at
-    // the end of the start wait, so the look comes in between.
+    panes_run(&rig, deadtool::CODE_SHELL);
+    deadtool::ends(&codex, CODEX);
+    let ran = spawn(&rig, "code", "codexfake");
+    let why = failed(&rig, ("code", "spawned.7"), "codex", &ran);
+    assert_eq!(why, CODEX_SAYS, "{}", ran.2);
+
+    // The shell has the terminal again half a second before its prompt is there. tmux names this
+    // tool `sleep` and no shell, so the look is on when it ends.
     let late = rig.scratch.join("late");
     panes_run(&rig, &deadtool::late_prompt(&late));
     let body = format!(
-        "sleep 1\n: > '{}'\necho 'the only line'\nexit 2\n",
+        ": > '{}'\necho 'the only line'\nexec sleep 0.4\n",
         late.display()
     );
     deadtool::script(&codex, &body);
     let ran = spawn(&rig, "late", "codexfake");
-    let why = failed(&rig, ("late", "spawned.7"), "codex", &ran);
+    let why = failed(&rig, ("late", "spawned.8"), "codex", &ran);
     assert_eq!(why, "the only line", "{}", ran.2);
 }
 
