@@ -15,7 +15,8 @@ const TURN_WAIT: Duration = Duration::from_secs(30);
 /// RED on join147: exit 0 for the dead tool, after more than 30 s.
 ///
 /// Kills: a record of the first start as the proof (the healthy tool behind the slow shell), a turn
-/// that is lost, a wait for the box of a dead tool, and a mark without a watchdog.
+/// that is lost, a wait for the box of a tool that ends during this wait, and a mark without a
+/// watchdog.
 #[test]
 fn a_resume_is_judged_by_its_own_start() {
     if skip() {
@@ -43,7 +44,7 @@ fn a_resume_is_judged_by_its_own_start() {
     stop(&rig, session);
 
     panes_run(deadtool::SHELL);
-    deadtool::ends(&rig.bin.join("codex"), CODEX);
+    deadtool::ends_after(&rig.bin.join("codex"), 3, CODEX);
     let kept = rig.dir(session).join("undelivered.launch-main.txt");
     let _ = std::fs::remove_file(&kept);
     let rows = |action: &str| {

@@ -52,9 +52,16 @@ ERROR
 /// How the words of a dead alert begin.
 pub(crate) const DEAD: &str = "agent process dead — dropped to shell";
 
-/// The shell of a new pane, as the tmux option `default-command`. Its prompt has three words, as
-/// the one of zsh on a Mac: the prompt that comes back is not what the tool said.
-pub(crate) const SHELL: &str = "exec env 'PS1=me@host proj % ' /bin/sh";
+/// The shell of a new pane, as the tmux option `default-command`. Its prompt has two lines, as many
+/// a fish or zsh prompt: the folder with its branch, then a sign. The prompt that comes back is not
+/// what the tool said, although its branch is named after an error.
+pub(crate) const SHELL: &str = "exec env 'PS1=me@host ~/proj (fix-error-text)\n$ ' /bin/sh";
+
+/// [`SHELL`], which draws its prompt half a second late as soon as the file `late` exists.
+pub(crate) fn late_prompt(late: &Path) -> String {
+    let wait = format!("PS1=$(test -e \"{}\" && sleep 0.5)me@host", late.display());
+    SHELL.replace("PS1=me@host", &wait)
+}
 
 /// A shell that runs the perl words `first` before it reads a line. tmux names it `zsh` all the
 /// time, and its pane has no other process. `dir` keeps the program.
@@ -78,7 +85,13 @@ pub(crate) fn script(path: &Path, body: &str) {
 
 /// The program at `path` prints `text` and ends, as a client does with a wrong flag.
 pub(crate) fn ends(path: &Path, text: &str) {
-    script(path, &format!("cat <<'TEXT'\n{text}TEXT\nexit 2\n"));
+    ends_after(path, 0, text);
+}
+
+/// [`ends`], but `secs` seconds after its start.
+pub(crate) fn ends_after(path: &Path, secs: u32, text: &str) {
+    let body = format!("sleep {secs}\ncat <<'TEXT'\n{text}TEXT\nexit 2\n");
+    script(path, &body);
 }
 
 /// The words of the one dead alert of the seat `name` in `slot`. The alert is the watchdog's own

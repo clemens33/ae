@@ -90,6 +90,10 @@ fn failed(rig: &Rig, (name, slot): (&str, &str), tool: &str, (code, out, err): &
     why.to_owned()
 }
 
+fn one_space(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The spawn of `name` succeeds and says nothing of an end.
 #[track_caller]
 fn lives(rig: &Rig, name: &str) {
@@ -206,11 +210,13 @@ fn a_spawn_that_pastes_its_brief_stops_waiting_when_its_tool_has_ended() {
     }
 }
 
-/// The reason, by what a tool printed. Each new prompt has three words and is none of them.
+/// The reason, by what a tool printed. Each new prompt has two lines and is none of them.
 ///
 /// RED on join147: exit 0 for the first.
 ///
-/// Kills: a secret in the journal, the new prompt as the reason, and a reason without an end.
+/// Kills: a secret in the journal, a line of the new prompt as the reason, a message of the shell
+/// taken for the typed command, a look before the prompt is there, which takes the last line of the
+/// tool for it, and a reason without an end.
 #[test]
 fn the_reason_is_the_line_that_names_the_cause() {
     let Some((rig, codex)) = codex_rig("dswhy") else {
@@ -221,6 +227,8 @@ fn the_reason_is_the_line_that_names_the_cause() {
         "x".repeat(24)
     );
     let agy = "flags provided but not defined: -nope-flag\nUsage of agy:\n";
+    // zsh repeats the command when a signal ends the tool.
+    let zsh = "zsh: killed     '/home/me/.local/bin/ae' _run --command-snapshot 'codex'";
     let says = [
         (
             "secret",
@@ -230,24 +238,21 @@ fn the_reason_is_the_line_that_names_the_cause() {
         ("plain", agy, "flags provided but not defined: -nope-flag"),
         ("word", "Killed\n", "Killed"),
         ("silent", "", "no output"),
+        ("killed", &format!("{zsh}\n"), &one_space(zsh)),
     ];
     for (at, (name, printed, reason)) in says.into_iter().enumerate() {
         deadtool::ends(&codex, printed);
         let ran = spawn(&rig, name, "codexfake");
         let slot = format!("spawned.{at}");
-        assert_eq!(
-            failed(&rig, (name, &slot), "codex", &ran),
-            reason,
-            "{name}: {}",
-            ran.2
-        );
+        let why = failed(&rig, (name, &slot), "codex", &ran);
+        assert_eq!(one_space(&why), reason, "{name}: {}", ran.2);
     }
 
     // Longer than a row of the pane, which has 400 columns.
     let long = format!("error: {}\n", "a long story ".repeat(40));
     deadtool::ends(&codex, &long);
     let ran = spawn(&rig, "long", "codexfake");
-    let why = failed(&rig, ("long", "spawned.4"), "codex", &ran);
+    let why = failed(&rig, ("long", "spawned.5"), "codex", &ran);
     assert!(
         why.starts_with(&long[..190]) && why.chars().count() <= 200,
         "{why}"
@@ -256,8 +261,21 @@ fn the_reason_is_the_line_that_names_the_cause() {
     // The start itself fails, so the only words are ae's own.
     assert!(std::fs::write(&codex, "#!/missing/interpreter\n").is_ok());
     let ran = spawn(&rig, "gone", "codexfake");
-    let why = failed(&rig, ("gone", "spawned.5"), "codex", &ran);
+    let why = failed(&rig, ("gone", "spawned.6"), "codex", &ran);
     assert!(why.contains("could not start"), "{why}");
+
+    // The shell has the terminal again half a second before its prompt is there. The tool ends at
+    // the end of the start wait, so the look comes in between.
+    let late = rig.scratch.join("late");
+    panes_run(&rig, &deadtool::late_prompt(&late));
+    let body = format!(
+        "sleep 1\n: > '{}'\necho 'the only line'\nexit 2\n",
+        late.display()
+    );
+    deadtool::script(&codex, &body);
+    let ran = spawn(&rig, "late", "codexfake");
+    let why = failed(&rig, ("late", "spawned.7"), "codex", &ran);
+    assert_eq!(why, "the only line", "{}", ran.2);
 }
 
 /// Controls: a tool that still runs is not dead, whatever its pane shows, and nobody waits long for
