@@ -399,9 +399,14 @@ pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
             let Some((_, lower)) = claude_box(&rows) else {
                 return false;
             };
-            rows[lower + 1..].iter().any(|row| {
-                row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt")
-            })
+            let footer = &rows[lower + 1..];
+            // A retry can have no spinner. At 40 columns its mode row
+            // offers only the start of the interrupt label.
+            let mode = footer.iter().rfind(|row| claude_mode(row.trim()));
+            mode.is_some_and(|row| interrupt_offered(row.trim()))
+                || footer.iter().any(|row| {
+                    row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt")
+                })
         }
         RefreshReads::StatusLine => {
             let main = main_thread(capture);
@@ -1375,12 +1380,12 @@ pub(crate) struct Hint {
     pub(crate) queued: bool,
 }
 
-/// Every claude placeholder MEASURED on 2.1.330 (fixtures:
-/// `tests/fixtures/claude-composer/README.md`). A string that is not here is
+/// Claude Code 2.1.330 and 2.1.358 placeholders (fixtures under
+/// `tests/fixtures/claude-composer` and `claude-api-error`). A string absent here is
 /// unmeasured, so it reads as a draft: ae never guesses a placeholder. The
 /// styled composer read (`deliver::region`) takes this table downward, and the
 /// plain read below takes its failure hints.
-pub(crate) const CLAUDE_HINTS: [Hint; 4] = [
+pub(crate) const CLAUDE_HINTS: [Hint; 6] = [
     Hint {
         text: "Press up to edit queued messages",
         queued: true,
@@ -1390,9 +1395,17 @@ pub(crate) const CLAUDE_HINTS: [Hint; 4] = [
         text: "Resend your message to try again",
         queued: false,
     },
+    Hint {
+        text: "Send a message to try again",
+        queued: false,
+    },
     // After a failed turn that needs a fix first (a login, a model switch).
     Hint {
         text: "Once fixed, resend your message",
+        queued: false,
+    },
+    Hint {
+        text: "Once fixed, send a message",
         queued: false,
     },
     // After a request claude cannot send as it is.
@@ -1407,10 +1420,9 @@ pub(crate) const CLAUDE_HINTS: [Hint; 4] = [
 /// queue hint is not one: it belongs to a turn that is still running.
 ///
 /// Named residual: a plain capture has no rendering, so a person who TYPED
-/// exactly those words reads as no draft HERE, which feeds the watchdog's idle
-/// accounting and nothing that pastes. Every send re-reads the styled box
-/// (`deliver::region`) and abandons on typed text, so this can delay a human
-/// nowhere and only lets the nudge path try.
+/// exactly those words reads as no draft for the idle clock and the pane
+/// mark. Every send re-reads the styled box (`deliver::region`) and holds
+/// on typed text.
 fn claude_failure_hint_row(row: &str) -> bool {
     let Some(rest) = row.strip_prefix('❯') else {
         return false;
