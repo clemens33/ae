@@ -192,10 +192,11 @@ fn doctor_reads_the_real_state_root_and_reports_a_stopped_session_as_an_orphan()
         stdout.contains("last-live:parked no recorded live activity"),
         "{stdout}"
     );
-    // Six warnings, and the count is pinned so a new row shows up here:
-    // workspace.workers, last-live:parked, orphans + its hint, core-pin + its
-    // hint. No `local-config` row: no project override sits beside the caller.
-    assert!(stdout.ends_with("failure(s), 6 warning(s)\n"), "{stdout}");
+    // Five warnings, and the count is pinned so a new row shows up here:
+    // last-live:parked, orphans + its hint, core-pin + its hint. A single lead
+    // needs no startup worker, so `workspace.workers` is none of them. No
+    // `local-config` row: no project override sits beside the caller.
+    assert!(stdout.ends_with("failure(s), 5 warning(s)\n"), "{stdout}");
     // The two roots are CREATED by the report.
     assert!(rig.home.join("worktrees").is_dir(), "the worktrees root");
 }
@@ -214,6 +215,50 @@ fn doctor_fails_and_exits_one_when_the_config_is_missing() {
         Some("FAIL"),
         "{stdout}"
     );
+    assert_eq!(
+        level_of(&stdout, "workspace.workers").as_deref(),
+        Some("WARN"),
+        "an unread config proves no single lead: {stdout}"
+    );
+}
+
+/// The layout is the one a launch from here reads: the project file wins.
+#[test]
+fn doctor_accepts_a_single_lead_without_workers_and_still_warns_for_a_pair() {
+    let rig = Rig::new("soloworkers");
+    let global = std::fs::read_to_string(&rig.config).expect("config");
+    let project = rig.scratch.join("project-config");
+    let layout = |value: &str| {
+        if value.is_empty() {
+            String::new()
+        } else {
+            format!("layout = {value}\n")
+        }
+    };
+    for (shared, own, expected) in [
+        ("", "", "OK"),
+        ("lead-solo", "", "OK"),
+        ("vertical", "", "OK"),
+        ("lead-pair", "", "WARN"),
+        ("lead-pair", "lead-solo", "OK"),
+        ("lead-solo", "lead-pair", "WARN"),
+    ] {
+        std::fs::write(&rig.config, format!("{global}{}", layout(shared))).expect("global");
+        std::fs::write(&project, format!("[workspace]\n{}", layout(own))).expect("project");
+        let (_, stdout, stderr) = rig.run(&[
+            ae::cli::DOCTOR,
+            "--global",
+            &rig.config.display().to_string(),
+            "--local",
+            &project.display().to_string(),
+        ]);
+        let read = ["config", "workspace.workers"].map(|label| level_of(&stdout, label));
+        assert_eq!(
+            read.each_ref().map(Option::as_deref),
+            [Some("OK"), Some(expected)],
+            "global={shared:?} project={own:?}: {stdout}{stderr}"
+        );
+    }
 }
 
 #[test]

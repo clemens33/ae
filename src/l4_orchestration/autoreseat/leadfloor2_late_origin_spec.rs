@@ -89,3 +89,42 @@ fn leadfloor2_late_return_exempts_exact_proven_chain_origin_only() {
         }
     }
 }
+
+/// The late gate reads the layout AND the role from the locked bytes. Without
+/// the role check it would stop a move of a `vertical` orchestrator, which no
+/// lead floor judges. A damaged role row is no role: that main is ordinary.
+#[test]
+fn leadfloor2_late_gate_guards_a_single_main_but_no_vertical_orchestrator() {
+    let destination = model_of_command("claude --model haiku");
+    let refused = |floor: &str| {
+        let text = format!("[workspace]\nauto_reseat = all\n{floor}");
+        let settings = crate::autoreseat::settings_in(Path::new("config"), &text);
+        [
+            ("vertical", "main", ""),
+            ("vertical", "main", "meta_agent=true\n"),
+            ("vertical", "main", "meta_agent=maybe\n"),
+            ("lead-pair", "main", "meta_agent=true\n"),
+            ("vertical", "worker.0", ""),
+        ]
+        .map(|(layout, slot, role)| {
+            let locked =
+                format!("layout={layout}\nseat.{slot}=subject\nprofile.{slot}=source\n{role}");
+            floor_changed(
+                &settings,
+                (Path::new("unread"), locked.as_bytes()),
+                ("check", slot, "subject"),
+                (Some("claude --model opus"), "other", &destination),
+                false,
+            )
+            .is_some()
+        })
+    };
+    for floor in ["3", "unusable"] {
+        assert_eq!(
+            refused(&format!("auto_reseat_lead_floor = {floor}\n")),
+            [true, false, true, true, false],
+            "floor {floor}"
+        );
+    }
+    assert_eq!(refused(""), [false; 5], "without a floor no seat is judged");
+}

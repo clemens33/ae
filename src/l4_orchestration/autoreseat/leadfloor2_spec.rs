@@ -307,7 +307,6 @@ fn leadfloor2_twin_keeps_its_model_even_when_that_model_has_no_tier() {
 #[test]
 fn leadfloor2_floor_is_limited_to_the_two_lead_pair_slots() {
     for (layout, slot) in [
-        ("vertical", "main"),
         ("vertical", "worker.0"),
         ("lead-pair", "worker.1"),
         ("lead-pair", "spawned.0"),

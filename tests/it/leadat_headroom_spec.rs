@@ -148,9 +148,7 @@ fn leadat_control_exact_96_crosses_on_both_lead_slots() {
 #[test]
 fn leadat_control_other_slots_and_layouts_keep_global_bar() {
     for (tag, layout, slot) in [
-        ("latverticalm", "vertical", "main"),
         ("latverticalc", "vertical", "worker.0"),
-        ("lathorizontalm", "horizontal", "main"),
         ("latotherworker", "lead-pair", "worker.1"),
         ("latspawned", "lead-pair", "spawned.0"),
     ] {
@@ -180,7 +178,6 @@ fn leadat_new_red_number_works_when_global_bar_is_off() {
 #[test]
 fn leadat_control_global_off_stays_off_outside_lead_pair() {
     for (tag, layout, slot) in [
-        ("latgofsolo", "vertical", "main"),
         ("latgofwc", "vertical", "worker.0"),
         ("latgofworker", "lead-pair", "worker.1"),
         ("latgofspawn", "lead-pair", "spawned.0"),
@@ -205,6 +202,82 @@ fn leadat_new_red_off_disables_crossing_on_both_lead_slots() {
             "auto_reseat_at = 90\nauto_reseat_lead_at = off",
         );
         crossing(&seat, 99.0, false);
+    }
+}
+
+/// The main seat of a session without a pair reads the lead row. The second
+/// crossing proves that the watchdog sees this seat at all, and that the row
+/// works when the global bar is off.
+fn single_lead_reads_its_own_row(tag: &str, layout: &str, name: &'static str) {
+    let mut seat = fixture(
+        tag,
+        layout,
+        "main",
+        "auto_reseat_at = 90\nauto_reseat_lead_at = off",
+    );
+    put(&seat.rig, "seat.main", name);
+    let agent: [&str; 6] = ["set-option", "-p", "-t", &seat.pane, "@ae_agent", name];
+    assert!(seat.rig.tmux(&agent).0, "the pane carries the seat's name");
+    seat.name = name;
+    crossing(&seat, 99.0, false);
+    let config = seat.rig.scratch.join("config");
+    let text = std::fs::read_to_string(&config).expect("config");
+    let swapped = text.replace(
+        "auto_reseat_at = 90\nauto_reseat_lead_at = off",
+        "auto_reseat_at = off\nauto_reseat_lead_at = 96",
+    );
+    assert_ne!(swapped, text, "the two bars change places");
+    std::fs::write(config, swapped).expect("lead bar alone");
+    crossing(&seat, 99.0, true);
+}
+
+#[test]
+fn leadat_solo_main_of_the_first_run_layout_reads_the_lead_row_under_any_name() {
+    single_lead_reads_its_own_row("latsolofirst", "lead-solo", "captain");
+}
+
+#[test]
+fn leadat_solo_main_of_a_vertical_session_reads_the_lead_row() {
+    single_lead_reads_its_own_row("latsolovert", "vertical", "lead");
+}
+
+#[test]
+fn leadat_solo_main_of_a_horizontal_session_reads_the_lead_row() {
+    single_lead_reads_its_own_row("latsolohoriz", "horizontal", "lead");
+}
+
+/// The STORED layout decides the bar of an orchestrator, never the layout that
+/// the config file names today. Both arms read 51 between the bars 50 and 90.
+#[test]
+fn leadat_control_orchestrator_bar_follows_the_stored_layout_not_the_config() {
+    for (tag, stored, configured, opens) in [
+        ("latorchpair", "lead-pair", "vertical", true),
+        ("latorchconf", "vertical", "lead-pair", false),
+    ] {
+        let seat = fixture(
+            tag,
+            stored,
+            "main",
+            "auto_reseat_at = 90\nauto_reseat_lead_at = 50",
+        );
+        put(&seat.rig, "meta_agent", "true");
+        let config = seat.rig.scratch.join("config");
+        let row = format!("\nlayout = {configured}\n");
+        let text = std::fs::read_to_string(&config)
+            .expect("config")
+            .replace("\nlayout = vertical\n", &row);
+        assert!(text.contains(&row), "configured layout: {text}");
+        std::fs::write(config, text).expect("configured layout");
+        assert_eq!(seat.rig.meta_row("layout"), stored);
+        crossing(&seat, 51.0, opens);
+        let opened = rows(&seat, "auto-reseat-headroom");
+        assert_eq!(opened.len(), usize::from(opens), "{tag}: {opened:?}");
+        for episode in opened {
+            assert_eq!(
+                episode.summary.as_deref(),
+                Some("headroom 51% weekly_all 7d")
+            );
+        }
     }
 }
 
@@ -340,6 +413,24 @@ fn leadat_new_red_lead_off_hold_names_the_active_key() {
     let seat = fixture(
         "latlegoff",
         "lead-pair",
+        "main",
+        "auto_reseat_at = 95\nauto_reseat_lead_at = off",
+    );
+    quota(&seat.rig, "home-a", &[("weekly_all", 96.0)], 0);
+    let key = reserve(&seat, "auto-reseat-headroom");
+    stopped_or_moved(
+        &seat,
+        key,
+        false,
+        "ineligible: held: auto_reseat_lead_at is off (headroom 96% weekly_all 7d)",
+    );
+}
+
+#[test]
+fn leadat_solo_main_lead_off_holds_the_leg_and_names_the_lead_key() {
+    let seat = fixture(
+        "latsololeg",
+        "lead-solo",
         "main",
         "auto_reseat_at = 95\nauto_reseat_lead_at = off",
     );
@@ -521,6 +612,22 @@ fn leadat_new_red_trigger_uses_lead_threshold_before_reserving() {
         "worker.0",
         "auto_reseat_at = 95\nauto_reseat_lead_at = 96",
     );
+    trigger_reserves_nothing(&seat);
+}
+
+#[test]
+fn leadat_solo_main_trigger_uses_the_lead_threshold_before_reserving() {
+    let seat = fixture(
+        "latsolotrigger",
+        "vertical",
+        "main",
+        "auto_reseat_at = 95\nauto_reseat_lead_at = 96",
+    );
+    trigger_reserves_nothing(&seat);
+}
+
+/// 90.9 is under the lead row's relief band (91) and above the global one (90).
+fn trigger_reserves_nothing(seat: &LeadSeat) {
     quota(&seat.rig, "home-a", &[("weekly_all", 90.9)], 0);
     let key = Timestamp::from_epoch(Timestamp::now().epoch() - 10);
     let text = format!(
@@ -545,7 +652,7 @@ fn leadat_new_red_trigger_uses_lead_threshold_before_reserving() {
         "trigger holds before reserve: {output:?}"
     );
     assert!(
-        rows(&seat, ATTEMPT_ACTION).is_empty(),
+        rows(seat, ATTEMPT_ACTION).is_empty(),
         "{}",
         seat.rig.events()
     );

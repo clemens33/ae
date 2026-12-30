@@ -6907,6 +6907,29 @@ fn the_cycle_forecasts_a_move_only_for_a_seat_auto_reseat_may_move() {
         cycle(switched("on")).auto_deadline(&quota, &[], ("main", "lead"), 1_000),
         None
     );
+    // The forecast of a single lead reads its floor as its move does: no
+    // promise of a declared step down, and an equal sibling is a real target.
+    std::fs::write(
+        &config,
+        "[profiles]\nsol6x = claude --model sonnet\nopus55x = claude --model opus\n",
+    )
+    .expect("config");
+    let floored = |tier: u8, declared: &str| {
+        let text = format!(
+            "[workspace]\nauto_reseat = all\nauto_reseat_lead_floor = 3\n\
+             [model_tiers]\nsmall = opus, {tier}\n[auto_reseat]\n{declared}"
+        );
+        cycle(crate::autoreseat::settings_in(&config, &text))
+            .auto_deadline(&quota, &[], ("main", "lead"), 1_000)
+            .unwrap_or_default()
+    };
+    let (weak, equal) = (floored(1, "sol6x = opus55x\n"), floored(3, ""));
+    assert!(
+        weak.starts_with("ae cannot move lead: no usable candidate: opus55x")
+            && weak.contains("tier 1 is below the lead floor 3")
+            && equal == "ae will move lead to opus55x, derived sibling in 10m",
+        "weak: {weak}\nequal: {equal}"
+    );
 }
 
 /// A seat with no `[auto_reseat]` row is forecast from ITS OWN family, never

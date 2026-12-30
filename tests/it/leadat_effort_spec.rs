@@ -39,10 +39,13 @@ fn guard_step(seat: &Seat, should_step: bool, note_key: Option<&str>) {
     } else {
         if note_key.is_some() {
             let path = rig.scratch.join("effort-daemon-err");
+            // A reservation ends the wait too: `unchanged` below then fails,
+            // instead of a timeout on a note that never comes.
             until(rig, || {
-                std::fs::read_to_string(&path)
-                    .unwrap_or_default()
-                    .contains("no new step down while")
+                !records(rig, "effort-reserved").is_empty()
+                    || std::fs::read_to_string(&path)
+                        .unwrap_or_default()
+                        .contains("no new step down while")
             });
         }
         sweeps(rig);
@@ -94,8 +97,21 @@ fn leadat_new_red_equal_threshold_still_names_explicit_lead_key() {
 
 #[test]
 fn leadat_control_nonpair_main_keeps_global_inversion() {
-    let seat = lead_setup("lateffnonpair", "vertical", "80", Some("96"));
+    let seat = lead_setup("lateffnonpair", "vertical", "80", None);
     guard_step(&seat, false, Some("auto_reseat_at"));
+}
+
+/// Under `on` a main seat never moves, but its effort step still reads the row
+/// of a lead: 85 is past the lead bar 80 and short of the global 95.
+#[test]
+fn leadat_solo_main_effort_step_reads_the_lead_bar_under_on() {
+    let seat = lead_setup("lateffsoloon", "vertical", "95", Some("80"));
+    let config = seat.rig.scratch.join("config");
+    let text = std::fs::read_to_string(&config).expect("config");
+    let on = text.replace("auto_reseat = all\n", "auto_reseat = on\n");
+    assert_ne!(on, text, "the switch changes");
+    std::fs::write(config, on).expect("auto_reseat = on");
+    guard_step(&seat, false, Some("auto_reseat_lead_at"));
 }
 
 #[test]

@@ -53,6 +53,26 @@ fn leadfloor2_real_declared_floor_protects_both_leads_on_limit_and_headroom() {
 }
 
 #[test]
+fn leadfloor2_real_declared_floor_protects_a_single_main_on_limit_and_headroom() {
+    for (tag, layout, room) in [
+        ("lf2sololimit", "lead-solo", false),
+        ("lf2soloroom", "vertical", true),
+    ] {
+        let seat = fixture(tag, layout, "main", true, false, room, true);
+        floor(&seat, "3", "small = haiku, 1\nlarge = opus, 4");
+        protected(&seat, "[auto_reseat] source");
+    }
+}
+
+#[test]
+fn leadfloor2_real_equal_sibling_is_available_to_a_single_main() {
+    let (layout, slot) = ("vertical", "main");
+    let seat = fixture("lf2soloequal", layout, slot, false, false, false, true);
+    floor(&seat, "3", "small = haiku, 3");
+    moves(&seat, "sibling", "derived sibling");
+}
+
+#[test]
 fn leadfloor2_real_derived_equal_sibling_is_available_again() {
     let seat = fixture("lf2equal", "lead-pair", "main", false, false, false, true);
     floor(&seat, "3", "small = haiku, 3");
