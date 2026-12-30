@@ -321,8 +321,11 @@ line's settings button pads its glyph. Narrowing drops the version first,
 then the gear.
 
 `^V` does nothing while browsing. While writing it reads an image without
-blocking typing; another `^V` is ignored until the read finishes. It accepts
-PNG up to 20 MiB, saved at 0600 under the written session's `messages/`.
+blocking typing. During the read, the app ignores another `^V`. Enter and
+`Alt+o` keep your draft and cursor in place. Press Enter again when the image
+appears. If you leave with Esc, the app keeps your draft and discards the
+pending clipboard result.
+The app accepts PNG up to 20 MiB, saved at 0600 under the written session's `messages/`.
 Refusals keep the draft. The composer shows the image as one `[Image #N]` unit
 (the chat's token, see [chat image paste](chat.md#input) for editing, the sent
 `[Image #N: "/abs/path"]` form, tools and client support). A copy of the history

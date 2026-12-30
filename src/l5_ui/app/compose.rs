@@ -512,6 +512,17 @@ impl App {
                 let _ = self.model.key(page, &self.fleet, false);
             }
             key => {
+                // Refuse before pinning the painted address or clearing the
+                // selection. The next Enter checks its own frame.
+                if let Some((token, _)) = &self.clipboard
+                    && let Some(writer) = &self.writer
+                    && token == &(writer.key(), writer.entry)
+                    && let Some(warning) = key.during_image_read()
+                {
+                    let _ = self.model.newest();
+                    self.effects(vec![warning]);
+                    return Some(());
+                }
                 if key == Key::Enter {
                     match (self.keep_address(origin), &mut self.entered) {
                         (Ok(seat), Some(entry)) => entry.pinned = seat,
