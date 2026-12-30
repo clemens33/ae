@@ -77,7 +77,16 @@ struct Run<'a> {
 }
 
 fn read(path: &Path) -> Result<String> {
-    match store::read_capped(path, 64 << 20) {
+    read_with_header(path, 0)
+}
+
+fn read_manifest(dir: &Path) -> Result<String> {
+    // The full items file still fits after the 64 hex digits, tab, copy count and newline.
+    read_with_header(&dir.join(MANIFEST), 64 + 1 + 20 + 1)
+}
+
+fn read_with_header(path: &Path, header: u64) -> Result<String> {
+    match store::read_capped(path, (64 << 20) + header) {
         Ok(store::SourceRead::Ready(bytes)) => String::from_utf8(bytes).map_err(io::Error::other),
         Ok(store::SourceRead::Absent) => {
             Err(io::Error::other(format!("missing {}", path.display())))
@@ -86,8 +95,9 @@ fn read(path: &Path) -> Result<String> {
             Err(io::Error::other(format!("{}: {why}", path.display())))
         }
         Err(_) => Err(io::Error::other(format!(
-            "cannot read {} (maximum 64 MiB)",
-            path.display()
+            "cannot read {} (maximum 64 MiB{})",
+            path.display(),
+            if header == 0 { "" } else { " plus the header" }
         ))),
     }
 }
@@ -228,20 +238,21 @@ impl<'a> Run<'a> {
         format!("{hash}\t{}", self.copies())
     }
 
-    fn check_manifest(&self, previous: &str) -> Result<()> {
-        let header = self.header(&self.items);
+    /// A matching folder needs a new manifest only when the list grew.
+    fn check_manifest(&self, previous: &str) -> Result<bool> {
         let (old, body) = previous
             .split_once('\n')
             .ok_or_else(|| io::Error::other("invalid manifest"))?;
-        if old == header && body == self.items.join("\n") {
-            return Ok(());
-        }
         let before: Vec<_> = body.split('\n').collect();
         let same = before
             .iter()
             .zip(&self.items)
             .take_while(|(a, b)| **a == b.as_str())
             .count();
+        let same_setup = old == self.header(&before);
+        if same == before.len() && same_setup {
+            return Ok(same < self.items.len());
+        }
         let mut why = String::new();
         if same != before.len() || same != self.items.len() {
             why = format!(
@@ -250,7 +261,7 @@ impl<'a> Run<'a> {
                 before.len(),
                 self.items.len()
             );
-            if old == self.header(&before) {
+            if same_setup {
                 return Err(io::Error::other(format!(
                     "{why}. Take a new --out, or a file with only the new items"
                 )));
@@ -317,12 +328,13 @@ impl<'a> Run<'a> {
             }
             Err(fs::TryLockError::Error(why)) => return Err(why),
         }
-        if archive::read_entries(self.dir)?.is_empty() {
-            let manifest = format!("{}\n{}", self.header(&self.items), self.items.join("\n"));
+        let fresh = archive::read_entries(self.dir)?.is_empty();
+        if fresh {
             lock.set_permissions(fs::Permissions::from_mode(0o700))?;
+        }
+        if fresh || self.check_manifest(&read_manifest(self.dir)?)? {
+            let manifest = format!("{}\n{}", self.header(&self.items), self.items.join("\n"));
             store::publish_private_in(self.dir, MANIFEST, manifest.as_bytes())?;
-        } else {
-            self.check_manifest(&read(&self.dir.join(MANIFEST))?)?;
         }
         Ok(lock)
     }
@@ -711,7 +723,7 @@ fn detail(dir: &Path, n: usize, state: &str, slots: &[usize]) -> String {
 
 fn status(dir: &Path, out: &mut impl Write) -> Result<u8> {
     store::prove_real_directory(dir)?;
-    let manifest = read(&dir.join(MANIFEST))?;
+    let manifest = read_manifest(dir)?;
     let mut lines = manifest.lines();
     let copies = lines
         .next()
