@@ -104,6 +104,28 @@ fn rows(profiles: &[(&str, &str, &str)]) -> String {
     format!("[clients]\n{clients}[profiles]\n{commands}[admission]\n{policy}")
 }
 
+/// Profile `p` on account a, then `others`, each on a client of its own name. The account stands
+/// in the row of client `b`, or `p` pins it and `b` requests the default: then `p@b`, the
+/// approved pair, contradicts itself. Model, account and reading of `p@b` stay the same.
+fn paired(contrary: bool, others: &[&str]) -> String {
+    let (pin, home) = if contrary {
+        ("CLAUDE_CONFIG_DIR=@R/acct/a ", "")
+    } else {
+        ("", " config_home=@R/acct/a")
+    };
+    let mut text = format!(
+        "[clients]\na = @R/bin/claude\nb = @R/bin/claude{home}\n\
+         q = @R/bin/claude config_home=@R/acct/a\nr = @R/bin/claude config_home=@R/acct/c\n\
+         [client_pairs]\np = b\n[roles]\nbuild = p, q, r\n[profiles]\np = {pin}a {OPUS}\n"
+    );
+    let mut policy = format!("[admission]\np = tier=build {ALL}\n");
+    for name in others {
+        writeln!(text, "{name} = {name} {OPUS}").expect("profile row");
+        writeln!(policy, "{name} = tier=build {ALL}").expect("policy row");
+    }
+    text + &policy
+}
+
 /// What stands before the reason, which has to say something.
 #[track_caller]
 fn head(line: &str) -> &str {
@@ -706,6 +728,74 @@ fn an_approved_pair_runs_on_its_own_account_and_one_account_counts_once() {
     bench.week("acct/a", "80");
     bench.write(&resets.replacen("manual_resets=0", "manual_resets=1", 1));
     bench.expect("p tier=build left=60% runner-up=q");
+}
+
+// Kills: a contradictory pair that wins and ends the call, that stays the runner-up, that takes
+// its healthy alias `q` away, that passes with quota off; a pinned profile out on its own client;
+// a preview that differs from the start.
+#[test]
+fn a_pair_that_contradicts_its_account_is_out_before_the_ranking() {
+    let bench = Bench::new("pkclash", "");
+    bench.week("acct/a", "10");
+    bench.week("acct/c", "40");
+    let off = |text: String| text + "[workspace]\nquota = off\n";
+    bench.write(&paired(true, &["r"]));
+    bench.expect("p tier=build left=90% runner-up=r");
+    // From here only the pair can run `p`. While it is healthy, it wins every time.
+    bench.block("a", "claude");
+    for others in [&["r"][..], &["q", "r"]] {
+        bench.write(&paired(false, others));
+        bench.expect("p@b tier=build left=90% runner-up=r");
+    }
+    bench.write(&off(paired(false, &["r"])));
+    bench.expect("p@b tier=build left=unknown runner-up=r");
+
+    let want = "r tier=build left=60% runner-up=none";
+    bench.write(&paired(true, &["r"]));
+    bench.expect(want);
+    bench.write(&off(paired(true, &["r"])));
+    bench.expect("r tier=build left=unknown runner-up=none");
+    bench.write(&paired(true, &["q", "r"]));
+    bench.expect("q tier=build left=90% runner-up=r");
+    bench.write(&paired(true, &["r"]));
+    let out = bench.pick(AUTO);
+    assert_eq!(head(&choice(&out)), want);
+    let start = &bench.started(1)[0];
+    assert_eq!(start[..2], [bench.at("bin/claude"), bench.at("acct/c")]);
+    assert_eq!(bench.row("profile.spawned.0").as_deref(), Some("r"));
+    assert_eq!(bench.row("client.spawned.0"), None);
+}
+
+// Kills: an exclusion without its pair or its reason, a reason that prints the command, a changed
+// refusal of a manual choice, a report that loses the pair.
+#[test]
+fn a_contradictory_pair_alone_is_named_and_a_manual_choice_keeps_its_refusal() {
+    let bench = Bench::new("pkalone", "");
+    bench.week("acct/a", "10");
+    bench.block("a", "claude");
+    let keep = |text: String| text.replacen("[profiles]\np = ", "[profiles]\np = KEEP=hush-91 ", 1);
+    bench.write(&keep(paired(false, &[])));
+    bench.expect("p@b tier=build left=90% runner-up=none");
+    bench.write(&keep(paired(true, &[])));
+    let ask = ["profiles", "--for", "build", "--session", "lab"];
+    let (code, report, err) = bench.ae(&bench.lab.pane, &ask);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(report.contains("candidate 1 p@b "), "{report}");
+    let manual: &[&str] = &["--using", "p@b", "probe"];
+    let named = ["default", "CLAUDE_CONFIG_DIR", "Nothing was spawned"];
+    bench.refuses(manual, &named);
+    let named = ["no candidate", "p@b", "CLAUDE_CONFIG_DIR", "--using"];
+    bench.refuses(AUTO, &named);
+    // Neither stream shows the command. The account's folder stands in the manual refusal alone.
+    for (words, hidden) in [
+        (manual, &["hush-91"][..]),
+        (AUTO, &["hush-91", "acct/a"][..]),
+    ] {
+        let said = format!("{:?}", bench.pick(words));
+        for word in hidden {
+            assert!(!said.contains(word), "{words:?} shows {word}: {said}");
+        }
+    }
 }
 
 // Kills: a flag checked only after the choice, a dry run that becomes a task, a flag that
