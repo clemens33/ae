@@ -885,7 +885,8 @@ fn the_reader_panel_draws_the_same_table_without_a_border_out_of_line() {
 // counted by hand, never a width function.
 // ---------------------------------------------------------------------------
 
-/// Umlauts, dashes, quotes, arrows, emoji, Chinese and combining marks.
+/// Umlauts, dashes, quotes, arrows, emoji, Chinese and combining marks, and
+/// two Japanese letters whose mark takes a cell of its own.
 const SIGNS: [&[&str]; 4] = [
     &["Größe", "Übersicht für die Prüfung", "Rückgabe →"],
     &["groß – klein", "Ä Ö Ü ß é … „so“ × ° •", "fünf"],
@@ -897,7 +898,7 @@ const SIGNS: [&[&str]; 4] = [
     &[
         "schön",
         "Die Größe der Übersicht fällt für Österreich größer aus",
-        "ja",
+        "ja ｶﾞﾊﾟ",
     ],
 ];
 
@@ -938,10 +939,10 @@ fn umlauts_and_dashes_take_one_cell_in_the_choice_of_the_form() {
     for width in [22, 19] {
         assert!(rows(width).iter().any(|text| is_line(text)), "{width}");
     }
-    // The list wraps by the older upper bound, so only its form is held here.
-    let list = rows(18);
-    assert!(list[0].starts_with("Größe:"), "{list:?}");
-    assert!(!list.concat().contains('|'), "{list:?}");
+    // The budget still charges two cells for each of the 19 other signs.
+    assert_eq!(markdown::render(source, 23).cells(), 23 + 23 + 19);
+    // The list keeps the older upper bound too: the values go to a new line.
+    assert_eq!(rows(18), ["Größe:", "  äöüßéàèù", "Übung:", "  –…→×ÄÖÜé"]);
 }
 
 #[test]
