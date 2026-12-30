@@ -239,7 +239,9 @@ impl Bench {
 
     fn ae(&self, pane: &str, argv: &[&str]) -> Out {
         let home = self.root.join("home").display().to_string();
-        self.world.run(Some(pane), argv, &[("HOME", home.as_str())])
+        // No choice may read WORK: ae cannot know what the pane of the worker will have there.
+        let envs = [("HOME", home.as_str()), ("WORK", "blue")];
+        self.world.run(Some(pane), argv, &envs)
     }
 
     fn from(&self, pane: &str, name: &str, words: &[&str]) -> Out {
@@ -864,6 +866,68 @@ fn unusable_rows_are_named_and_a_tool_without_an_account_variable_still_starts()
     assert_eq!(start[0], bench.at("bin/grok"), "{out:?}");
     let store = bench.row("config_home.spawned.0");
     assert!(store.is_none_or(|store| store == "absent"), "{out:?}");
+}
+
+// Kills: an unset variable read as nothing, which leaves the path of another account, a value
+// taken from the caller, a refusal of HOME too. Only the last part of the two paths differs.
+#[test]
+fn an_account_behind_an_unknown_variable_is_out_with_quota_on_and_off() {
+    let bench = Bench::new("pkunset", "");
+    bench.week("home/blue", "10");
+    bench.week("acct/b", "40");
+    for (quota, blue, other) in [("on", "90%", "60%"), ("off", "unknown", "unknown")] {
+        let write = |path: &str, names: &[&str]| {
+            let all: Vec<_> = names.iter().map(|n| (*n, "claude", "build")).collect();
+            let own = format!("slate = CLAUDE_CONFIG_DIR={path} @R/bin/claude ");
+            let config = rows(&all).replacen("slate = slate ", &own, 1);
+            bench.write(&format!("{config}[workspace]\nquota = {quota}\n"));
+        };
+        write("$HOME/blue", &["slate", "b"]);
+        bench.expect(&format!("slate tier=build left={blue} runner-up=b"));
+        write("@R/home/$WORK", &["slate", "b"]);
+        bench.expect(&format!("b tier=build left={other} runner-up=none"));
+        write("@R/home/$WORK", &["slate"]);
+        let needles = ["no candidate", "slate", "CLAUDE_CONFIG_DIR", "--using"];
+        bench.refuses(AUTO, &needles);
+    }
+}
+
+// Kills: a preview of a start that the taken name forbids.
+#[test]
+fn a_dry_run_refuses_a_name_that_already_holds_a_seat() {
+    let seat = "seat.worker.0=w\nprofile.worker.0=a\nagent_bin.worker.0=claude\n\
+                launch_id.worker.0=old\n";
+    let bench = Bench::new("pktaken", seat);
+    bench.write(&rows(&[("a", "claude", "build")]));
+    let dry = [AUTO, &["--dry-run"]].concat();
+    let free = choice(&bench.from(&bench.lab.pane, "x", &dry));
+    assert_eq!(head(&free), "a tier=build left=unknown runner-up=none");
+    let taken = "'w' already holds a seat";
+    bench.refuses(&dry, &[taken]);
+    let live = bench.pick(AUTO);
+    assert!(live.0 == Some(1) && live.2.contains(taken), "{live:?}");
+}
+
+// Kills: the name of the worker printed as its profile. A lock that nobody can take stops the
+// seat right after its worktree exists; the manual start proves that.
+#[test]
+fn the_recovery_command_of_a_kept_worktree_names_the_chosen_profile() {
+    let bench = Bench::new("pkkept", "");
+    let git = |args: &[&str]| super::cli::git_in(&bench.root.join("proj"), args);
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let config = rows(&[("b", "claude", "build")]);
+    bench.write(&format!("{config}[features]\nworktree = on\n"));
+    fs::create_dir(bench.lab.dir.join("meta.lock")).expect("a lock nobody can take");
+    for (name, how) in [("hand", &["--using", "b"][..]), ("w", &AUTO[..4])] {
+        let words = [how, &["--worktree", name, "go"]].concat();
+        let out = bench.from(&bench.lab.pane, name, &words);
+        assert_eq!(out.0, Some(1), "{name}: {out:?}");
+        let said = out.2.replace('\'', "");
+        for needle in ["meta lock", &format!("{name} --using b --dir ")] {
+            assert!(said.contains(needle), "{name}, {needle}: {out:?}");
+        }
+    }
 }
 
 // Kills: a second choice after a refusal at admission. The caller's own config puts `a` on a
