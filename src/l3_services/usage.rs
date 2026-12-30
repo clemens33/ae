@@ -2566,14 +2566,16 @@ fn seat_notes(session: &str, seats: &[SeatUsage]) -> Vec<TableLine> {
     let mut notes = Vec::new();
     let mut groups: Vec<(&str, String, Vec<&str>)> = Vec::new();
     for seat in seats {
-        let mut reason = seat_reason(seat);
+        let reason = seat_reason(seat);
         // Only the generated leading clause belongs to history. The read
         // itself can name several causes separated by semicolons.
-        if !seat.retired && reason.starts_with(PRIOR_PREFIX) {
+        let reason = if !seat.retired && reason.starts_with(PRIOR_PREFIX) {
             let (gap, cause) = reason.split_once("; ").unwrap_or((&reason, ""));
             notes.push(TableLine::Note(format!("{session}:{}: {gap}", seat.seat)));
-            reason = cause.to_owned();
-        }
+            cause.to_owned()
+        } else {
+            reason
+        };
         let kind = match seat.coverage {
             Coverage::Unreadable(_) => "unread",
             Coverage::Truncated => "partial",
