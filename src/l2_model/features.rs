@@ -44,7 +44,7 @@ impl Feature {
     /// The behaviour of an installation without a setting.
     #[must_use]
     pub const fn default_on(self) -> bool {
-        false
+        matches!(self, Self::Lean)
     }
 
     /// First release carrying the switch.
