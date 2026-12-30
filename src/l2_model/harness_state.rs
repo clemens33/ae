@@ -628,6 +628,8 @@ pub(crate) fn count_of(text: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
+mod codexready_spec;
+#[cfg(test)]
 mod codexstart_spec;
 #[cfg(test)]
 mod errsign_spec;
@@ -1744,6 +1746,19 @@ fn codex_frame(capture: &str) -> Option<CodexFrame> {
 /// columns.
 const CODEX_RULED_FOOTER_ROWS: usize = 8;
 
+/// The footer starts here only if the remaining screen fits Codex's
+/// indented status and hint rows.
+fn codex_footer_head(under: &[String]) -> Option<&str> {
+    let footer = under.first().filter(|row| !row.is_empty())?;
+    let inked = under.iter().filter(|row| !row.is_empty());
+    if inked.clone().count() > CODEX_RULED_FOOTER_ROWS
+        || inked.clone().any(|row| !row.starts_with(' '))
+    {
+        return None;
+    }
+    Some(footer)
+}
+
 /// The frame codex 0.174 draws when it does not know the terminal's background:
 /// the composer between two full-width rules and the footer directly under the
 /// lower one. The rules cut it, so no footer word and no pane width is read.
@@ -1755,19 +1770,13 @@ const CODEX_RULED_FOOTER_ROWS: usize = 8;
 /// placeholder.
 fn codex_ruled_frame(capture: &str) -> Option<CodexFrame> {
     let rows: Vec<String> = capture.lines().map(str::to_owned).collect();
-    let prompt = rows.iter().rposition(|row| row.starts_with('›'))?;
+    let prompt = codex_prompt(&rows)?;
     let lower = ruled_end(&rows, prompt)?;
     let under: Vec<String> = rows[lower + 1..]
         .iter()
         .map(|row| codex_drawn(row))
         .collect();
-    let footer = under.first().filter(|row| !row.is_empty())?;
-    let inked = under.iter().filter(|row| !row.is_empty());
-    if inked.clone().count() > CODEX_RULED_FOOTER_ROWS
-        || inked.clone().any(|row| !row.starts_with(' '))
-    {
-        return None;
-    }
+    let footer = codex_footer_head(&under)?;
     let input: Vec<Cow<'_, str>> = rows[prompt..lower]
         .iter()
         .map(|row| normalized_row(row))
@@ -3542,12 +3551,57 @@ fn parse_codex_identity(line: &str) -> HarnessIdentity {
     HarnessIdentity { model, effort }
 }
 
-/// Codex 0.180 draws this empty box before either the model footer or the
-/// folder question (fixtures `codex-start/`). The hint must be directly
-/// under the live box, where the model will stand.
+/// Codex 0.180 draws the status directly under the lower rule. When it
+/// knows the terminal background it shades the box and leaves a blank gap
+/// instead. Read only the rows below the last empty prompt in either layout.
+fn codex_launch_status(plain: &str) -> Option<String> {
+    let rows: Vec<String> = main_thread(plain).lines().map(str::to_owned).collect();
+    let prompt = codex_prompt(&rows)?;
+    if !codex_placeholder(&normalized_row(&rows[prompt])) {
+        return None;
+    }
+    let (over, below) = if let Some(lower) = ruled_end(&rows, prompt) {
+        if lower != prompt + 1 {
+            return None;
+        }
+        (&rows[..prompt - 1], &rows[lower + 1..])
+    } else {
+        let over = &rows[..prompt];
+        let below = &rows[prompt + 1..];
+        if over.last().is_some_and(|row| rule_cells(row).is_some()) {
+            return None;
+        }
+        let first = below.iter().position(|row| codex_ink(row))?;
+        if first == 0 {
+            return None;
+        }
+        (over, &below[first..])
+    };
+    let above = over
+        .iter()
+        .rev()
+        .map(|row| braille_blanked(row))
+        .find(|row| !row.is_empty());
+    let under: Vec<String> = below.iter().map(|row| codex_drawn(row)).collect();
+    // A held paste can put its wait below the model row (0.174).
+    if above.as_deref().is_some_and(codex_modal)
+        || under
+            .iter()
+            .any(|row| row.trim_start().starts_with("Waiting for startup"))
+    {
+        return None;
+    }
+    Some(braille_blanked(codex_footer_head(&under)?))
+}
+
+/// Before the folder question the empty box shows only the shortcut hint.
 pub(crate) fn codex_starting(plain: &str) -> bool {
-    codex_ruled_frame(&main_thread(plain))
-        .is_some_and(|frame| frame.footer == CODEX_HINT_ROW && codex_placeholder(&frame.prompt))
+    codex_launch_status(plain).as_deref() == Some(CODEX_HINT_ROW)
+}
+
+/// A custom status line can show just the folder or leave only the context hint.
+pub(crate) fn codex_first_turn_ready(plain: &str) -> bool {
+    codex_launch_status(plain).is_some_and(|head| head != CODEX_HINT_ROW)
 }
 
 /// A full-width drawn rule: only `─` cells, at least ten of them, the shape

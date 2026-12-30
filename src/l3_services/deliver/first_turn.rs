@@ -1,5 +1,5 @@
 //! A pasted first turn of Codex. The live box appears before the trust
-//! question can replace it. The model footer appears only after startup.
+//! question can replace it. The status row appears only after startup.
 //! Keep one deadline and one paste across any handoff to `auto_trust`.
 
 use std::path::Path;
@@ -79,9 +79,9 @@ impl<'a> Turn<'a> {
         }
     }
 
-    /// The empty box and the model below it must be on this very screen.
+    /// The empty box and the status row below it must share one screen.
     /// After a question hid our paste, read the footer below the draft too.
-    /// Only the identity reader sees the placeholder in place of that draft.
+    /// Only the readiness check sees the placeholder in place of that draft.
     fn ready(&self) -> Result<bool, Hold> {
         let proof = &self.proof;
         let frame = transport::capture_screen(proof.server, proof.pane, Styling::Escapes)
@@ -109,9 +109,7 @@ impl<'a> Turn<'a> {
             harness_state::empty_composer_row(self.tool)
                 .and_then(|row| region::emptied(&frame, proof.model, row))
         };
-        let footer = harness_state::current_identity(empty.as_deref().unwrap_or(&plain), self.tool)
-            .model
-            .is_some();
+        let footer = harness_state::codex_first_turn_ready(empty.as_deref().unwrap_or(&plain));
         if footer || self.remaining().is_zero() {
             Ok(footer)
         } else {
