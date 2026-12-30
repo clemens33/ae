@@ -320,6 +320,7 @@ mod seat_relaunch;
 mod seatproof_spec;
 mod seenstate_spec;
 mod session_launch;
+mod setups_spec;
 mod shape;
 mod shorthelper;
 #[allow(
