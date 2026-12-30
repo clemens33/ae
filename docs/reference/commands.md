@@ -1317,7 +1317,17 @@ $ ae next
 my-feature  attn:blocked  rank:3  codex:coworker  waits at a question: Trust this folder?
 ```
 
-If the seat waits at a question, `ae next` adds the question after the agent name.
+After the agent name, read the rest of the line as one optional field.
+The text can contain two consecutive spaces. A script that saves the line also saves this text.
+For `waiting-user` or `blocked`, `ae next` can show the reason the agent last stated.
+Your direct message to the waiting agent ends that question.
+The agent can ask again with a new declaration.
+If ae observes a block, the `blocked` line gives priority to the screen question
+or a request to check the pane, even if the agent also declared `blocked`.
+A suspected login problem or an unreachable seat can leave just the agent name.
+If the seat list or a complete journal row is damaged, `ae next` omits the stated reason.
+It skips a row without its final newline until the row is complete.
+For `--attach`, ae uses only the session name from the line.
 
 Read-only by default (it does not change tmux focus). Exits **non-zero** with a
 message when nothing needs attention, so it composes in scripts and is a clean
