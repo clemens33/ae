@@ -482,7 +482,12 @@ fn session(ctx: &Ctx<'_, '_>, buf: &mut Buffer, row: &Row, y: u16, end: u16, pla
         );
     }
     let mark = if stopped { dim } else { paint.mark(row.mark) };
-    put(buf, LEFT, y, row.mark.glyph(ctx.icons), 1, mark);
+    let glyph = if stopped {
+        if ctx.icons { "■" } else { "#" }
+    } else {
+        row.mark.glyph(ctx.icons)
+    };
+    put(buf, LEFT, y, glyph, 1, mark);
     // The unread cue rides the blank gutter cell, so no column moves.
     if place == Place::Plain && ctx.screen.model.is_unread(&row.name) {
         let cue = if ctx.icons { "\u{25b8}" } else { ">" };
@@ -548,8 +553,11 @@ fn tally_choices(ctx: &Ctx<'_, '_>, row: &Row) -> Vec<Spans> {
                 Line2::NotRunning { stopped_secs, .. } => stopped_secs,
                 _ => None,
             };
+            let Some(secs) = since else {
+                return vec![vec![("stopped".to_owned(), dim)]];
+            };
             vec![
-                vec![(format!("stopped {}", age(since)), dim)],
+                vec![(format!("stopped {}", age(Some(secs))), dim)],
                 vec![("stopped".to_owned(), dim)],
             ]
         }

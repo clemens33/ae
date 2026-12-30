@@ -565,6 +565,41 @@ impl App {
         self.in_panel(Self::show);
     }
 
+    /// Count seats on the same ring that the jump key visits. An open
+    /// panel can still be proving its seat, so include only a proven holder.
+    pub(super) fn needy_agents(&self) -> draw::Attention {
+        let count = |name: &str| {
+            self.needs.get(name).map_or(0, |section| {
+                section
+                    .rows
+                    .iter()
+                    .filter(|row| matches!(row.verdict, crate::console::needs::Verdict::Reason(_)))
+                    .count()
+            })
+        };
+        let shown = if self.model.columns().drawing_panel {
+            Some(ORCH)
+        } else {
+            self.model.selected()
+        };
+        let mut sign = draw::Attention {
+            count: 0,
+            here: true,
+        };
+        let mut include = |name: &str| {
+            let agents = count(name);
+            sign.count += agents;
+            sign.here &= agents == 0 || shown == Some(name);
+        };
+        for row in self.fleet.rows.iter().filter(|row| row.needy) {
+            include(&row.name);
+        }
+        if self.orchestrator_needy() {
+            include(ORCH);
+        }
+        sign
+    }
+
     /// Whether the orchestrator needs the human as a target of `!` and the
     /// button: the incarnation the open panel is pinned to, or while hidden
     /// the one this read proved.
@@ -1789,14 +1824,9 @@ impl App {
         // orchestrator is no listed session, so its own column reads none.
         let (look, zone) = self.dressed();
         let zone = zone.map(str::to_owned);
-        let pin = self
-            .orch
-            .panel
-            .as_ref()
-            .and_then(Panel::pin)
-            .map(str::to_owned);
+        let pin = self.orch.panel.as_ref().and_then(Panel::pin);
         let mic = (self.orch.voice.as_ref())
-            .filter(|(id, _)| pin.as_deref() == Some(id.as_str()))
+            .filter(|(id, _)| pin == Some(id.as_str()))
             .map(|(_, mic)| *mic);
         let steer = self.panel_steer(buf.area).map(str::to_owned);
         // The topic columns' rows: the list's, and the detail's lent for
@@ -1831,6 +1861,9 @@ impl App {
             let target = app.target(ORCH);
             let work = fleet::Work::of(&app.world);
             let wait = draw::Wait {
+                attention: app.needy_agents(),
+                dead: None,
+                relaunch: false,
                 fleet: !app.fleeted,
                 lane: app.loading,
                 keys: &turns.keys,

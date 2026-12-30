@@ -65,13 +65,7 @@ pub(super) fn header(
         end.saturating_sub(after + 3),
         paint.fg(|p| p.dim),
     );
-    let since = entry
-        .last_active_epoch
-        .map(|epoch| screen.now.epoch().saturating_sub(epoch));
-    let activity = match entry.status {
-        Status::Stopped => format!("stopped {}", age(since)),
-        _ => format!("active {}", age(since)),
-    };
+    let activity = activity(screen, entry);
     let wide = buf.area.width >= 140;
     let branch = entry
         .branch
@@ -82,7 +76,10 @@ pub(super) fn header(
     // branch gives way to it before the activity does.
     let dir = screen.overview.dir.as_deref().unwrap_or_default();
     let from = if middle.is_empty() { after } else { after + 3 };
-    let wanted = if dir.is_empty() {
+    let hint = relaunch_hint(ctx);
+    let wanted = if let Some(hint) = &hint {
+        from.saturating_add(super::paint::drawn_cols(hint))
+    } else if dir.is_empty() {
         after
     } else {
         from + cells(dir.chars().count().min(12))
@@ -94,7 +91,7 @@ pub(super) fn header(
         .collect();
     let right = (fits.iter().copied())
         .find(|right| end.saturating_sub(width(right) + 2) >= wanted)
-        .or_else(|| fits.first().copied());
+        .or_else(|| fits.first().copied().filter(|_| hint.is_none()));
     // The orchestrator's column names the work of the whole fleet in the longest
     // of its steps that fits in the room the names and the right-hand labels
     // leave: the branch gives way to a longer step, the activity word does not.
@@ -120,7 +117,10 @@ pub(super) fn header(
     let room = stop.saturating_sub(from);
     let lead = match ctx.wait.work {
         Some(_) => segment.map(|(step, _)| step),
-        None => reason_words(ctx, room)
+        None => hint
+            .filter(|_| room >= REASON_MIN)
+            .map(|line| super::paint::fit(&line, "", room))
+            .or_else(|| reason_words(ctx, room))
             .map(|words| vec![(words, crate::app::fleet::Ink::Mark(Mark::NeedsYou))]),
     };
     let dir_from = lead.as_ref().map_or(from, |step| {
@@ -133,6 +133,27 @@ pub(super) fn header(
     }
     let shown = clip_tail(dir, usize::from(room));
     put(buf, dir_from, 0, &shown, room, paint.fg(|p| p.dim));
+}
+
+/// A last activity and a verified stop answer different questions.
+fn activity(screen: &super::Screen<'_>, entry: &crate::digest::SessionEntry) -> String {
+    let since = entry
+        .last_active_epoch
+        .map(|epoch| screen.now.epoch().saturating_sub(epoch));
+    match entry.status {
+        Status::Stopped => {
+            let stopped = screen.fleet.rows.iter().find(|row| row.name == entry.name);
+            match stopped.map(|row| &row.line2) {
+                Some(crate::app::fleet::Line2::NotRunning {
+                    stopped_secs: Some(secs),
+                    ..
+                }) => format!("stopped {}", age(Some(*secs))),
+                _ if since.is_some() => format!("stopped · active {}", age(since)),
+                _ => "stopped".to_owned(),
+            }
+        }
+        _ => format!("active {}", age(since)),
+    }
 }
 
 /// The longest step of the fleet's work segment that fits the header columns
@@ -368,22 +389,51 @@ fn topics_head(ctx: &Ctx<'_, '_>, area: Rect, stand: &Stand) -> (Vec<Control>, O
 /// it, is worth drawing in.
 const REASON_MIN: u16 = 12;
 
-/// The open ask the header names, as `⚠ <seat>: <words> · <age>` in `room`
-/// cells: the seat the chat column views, else the one the cursor stands on,
-/// else the first that waits. `None` when nothing waits or the room is under
-/// [`REASON_MIN`].
-pub(super) fn reason_words(ctx: &Ctx<'_, '_>, room: u16) -> Option<String> {
-    let screen = ctx.screen;
+/// Keep the same choice for ordinary questions and dead tools.
+fn named_ask<'a>(screen: &'a super::Screen<'_>) -> Option<&'a crate::app::overview::Open> {
     let viewed = match screen.composer {
         Composer::Viewing { seat } => Some(seat),
         _ => None,
     };
     let open = &screen.overview.open;
-    let ask = [viewed, screen.model.focus()]
+    [viewed, screen.model.focus()]
         .into_iter()
         .flatten()
         .find_map(|seat| open.iter().find(|ask| ask.seat == seat))
-        .or(open.first())?;
+        .or(open.first())
+}
+
+fn relaunch_hint(ctx: &Ctx<'_, '_>) -> Option<String> {
+    let seat = ctx.wait.dead?;
+    let screen = ctx.screen;
+    let entry = screen.selected?;
+    if named_ask(screen)?.seat != seat {
+        return None;
+    }
+    let here = ctx.wait.relaunch && !screen.model.columns().drawing_panel;
+    let way = if here {
+        if matches!(
+            screen.composer,
+            Composer::Home { view: Some(_), .. } | Composer::Held { .. }
+        ) {
+            "Esc m relaunches it".to_owned()
+        } else {
+            "m relaunches it".to_owned()
+        }
+    } else {
+        format!("ae @{} relaunch {seat}", entry.name)
+    };
+    let glyph = Mark::NeedsYou.glyph(ctx.icons);
+    let dot = if ctx.icons { "·" } else { "-" };
+    Some(format!("{glyph} {seat}: dead {dot} {way}"))
+}
+
+/// The open ask the header names, as `⚠ <seat>: <words> · <age>` in `room`
+/// cells: the seat the chat column views, else the one the cursor stands on,
+/// else the first that waits. `None` when nothing waits or the room is under
+/// [`REASON_MIN`].
+pub(super) fn reason_words(ctx: &Ctx<'_, '_>, room: u16) -> Option<String> {
+    let ask = named_ask(ctx.screen)?;
     let glyph = Mark::NeedsYou.glyph(ctx.icons);
     let lead = format!("{glyph} ");
     let room = room.checked_sub(cells(lead.chars().count()))?;

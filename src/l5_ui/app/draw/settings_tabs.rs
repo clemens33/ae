@@ -420,6 +420,8 @@ pub(super) fn marks_legend(paint: Paint, icons: bool) -> Vec<(String, Style)> {
         "Marks (the glyph before a name)".to_owned(),
         head.add_modifier(Modifier::BOLD),
     )];
+    let stopped = if icons { "■" } else { "#" };
+    rows.push((format!("{stopped} stopped — s starts it"), text));
     rows.extend(
         [
             (Mark::Dead, "dead — agent process gone"),

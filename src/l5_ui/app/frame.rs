@@ -214,7 +214,12 @@ impl App {
             short: &says.1,
             here: self.orch.on_entry,
         };
+        let card = name.map(|name| self.card(name));
         let wait = draw::Wait {
+            attention: self.needy_agents(),
+            dead: name.and_then(|name| self.dead_seat(name)),
+            relaunch: buf.area.height >= 10
+                && card.as_ref().is_some_and(|card| card.relaunch.is_some()),
             fleet: !self.fleeted,
             lane: self.loading,
             keys,
@@ -262,13 +267,41 @@ impl App {
 
     /// The card `name` shows as the app reads it now: what a frame freezes.
     fn card(&self, name: &str) -> menu::Card {
-        menu::Card::new(
+        let mut card = menu::Card::new(
             name,
             self.ids.get(name).map_or("", String::as_str),
             self.sole.get(name).map(String::as_str),
             self.entry(name).map(|entry| entry.status),
             self.facts.get(name),
-        )
+        );
+        if card.refusal().is_none() {
+            card.relaunch = self.dead_seat(name).map(str::to_owned);
+        }
+        card
+    }
+
+    /// The focused dead seat, else the first dead one with a pane.
+    fn dead_seat(&self, name: &str) -> Option<&str> {
+        use crate::console::needs::{Source, Verdict};
+
+        if self.entry(name)?.status != Status::Running {
+            return None;
+        }
+        let focused = self
+            .model
+            .focus()
+            .filter(|_| self.model.selected() == Some(name));
+        self.needs
+            .get(name)?
+            .rows
+            .iter()
+            .filter(|row| {
+                row.verdict == Verdict::Reason(crate::attention::Reason::Dead)
+                    && row.source != Source::NoPane
+                    && crate::config::is_agent_name(&row.seat.name)
+            })
+            .map(|row| row.seat.name.as_str())
+            .min_by_key(|seat| Some(*seat) != focused)
     }
 
     /// The layout on screen when input read at `origin` was made.

@@ -164,7 +164,7 @@ impl Style {
 
     /// The viewer's zone as tmux spelled it, when a real one is kept.
     #[must_use]
-    pub(super) fn zone(&self) -> Option<&str> {
+    pub(crate) fn zone(&self) -> Option<&str> {
         let dress = self.0.as_ref()?;
         dress.zone.as_ref().map(|zone| zone.label.as_str())
     }

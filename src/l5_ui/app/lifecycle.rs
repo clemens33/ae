@@ -282,6 +282,23 @@ impl App {
         Ok(line)
     }
 
+    /// Like Start, bind the job to the record the menu showed. The command
+    /// itself rechecks the pane and refuses a tool that is alive again.
+    pub(super) fn relaunch(&self, card: &menu::Card, seat: &str) -> Result<String, String> {
+        let name = &card.name;
+        let dir = (self.dirs.get(name)).ok_or("ae read no record directory for it")?;
+        if loader::sole_uuid(dir).as_deref() != Some(card.uuid.as_str()) {
+            return Err(REPLACED.to_owned());
+        }
+        let argv = crate::lifecycle::relaunch_argv(name, seat).ok_or("ae cannot name the job")?;
+        if !(self.detach)(&argv) {
+            return Err("ae could not start the relaunch job".to_owned());
+        }
+        Ok(format!(
+            "Relaunching {seat} of {name}. Still dead? ae @{name} relaunch {seat} says why"
+        ))
+    }
+
     /// Start `card`'s stopped session outside tmux: the session resumed by name
     /// with nothing attached, detached from this app, once its record still
     /// names the incarnation the card was drawn from. No client moves.

@@ -47,6 +47,8 @@ pub(super) struct Card {
     pub(super) refused: Option<String>,
     /// The session is stopped: the card offers Start, not Stop.
     pub(super) stopped: bool,
+    /// The dead seat this frame offers to relaunch.
+    pub(super) relaunch: Option<String>,
     /// This app's own pane is in it: known once a question read it.
     pub(super) home: bool,
 }
@@ -80,6 +82,7 @@ impl Card {
             },
             refused,
             stopped: status == Some(Status::Stopped),
+            relaunch: None,
             home: false,
         }
     }
@@ -89,6 +92,14 @@ impl Card {
     pub(super) fn items(&self) -> &'static [Item] {
         if self.stopped {
             &[Item::Start, Item::Activity, Item::Memos, Item::End]
+        } else if self.relaunch.is_some() {
+            &[
+                Item::Relaunch,
+                Item::Activity,
+                Item::Memos,
+                Item::Stop,
+                Item::End,
+            ]
         } else {
             &[Item::Activity, Item::Memos, Item::Stop, Item::End]
         }
@@ -119,6 +130,8 @@ impl Card {
 pub(super) enum Item {
     /// Resume the stopped session through the picker's own launch path.
     Start,
+    /// Restart the tool in a dead seat.
+    Relaunch,
     /// The Stop question.
     Stop,
     /// The session's recent activity, read-only.
@@ -134,6 +147,7 @@ impl Item {
     pub(super) fn word(self) -> &'static str {
         match self {
             Self::Start => "Start",
+            Self::Relaunch => "Relaunch",
             Self::Stop => "Stop",
             Self::Activity => "Activity",
             Self::Memos => "Memos",
@@ -150,15 +164,16 @@ impl Item {
     /// The dialog this item opens: `None` for the ones that act.
     pub(super) fn dialog(self) -> Option<Dialog> {
         match self {
-            Self::Start | Self::Stop | Self::End => None,
+            Self::Start | Self::Relaunch | Self::Stop | Self::End => None,
             Self::Activity => Some(Dialog::Activity),
             Self::Memos => Some(Dialog::Memos),
         }
     }
 
-    fn label(self, icons: bool) -> &'static str {
+    fn label(self, icons: bool, relaunch: &str) -> &str {
         match (self, icons) {
             (Self::Start, _) => "s  Start",
+            (Self::Relaunch, _) => relaunch,
             (Self::Stop, true) => "s  Stop…",
             (Self::Stop, false) => "s  Stop...",
             (Self::Activity, true) => "a  Activity…",
@@ -247,6 +262,9 @@ impl Menu {
     fn input(&mut self, key: &Key, byte: u8) -> Step {
         let items = self.card.items();
         let by = match (key, byte) {
+            (Key::Text(_), b'r') if items.contains(&Item::Relaunch) => {
+                return self.act(Item::Relaunch);
+            }
             (Key::Text(_), b's') => {
                 return (self.card.toggle_item()).map_or(Step::Kept, |item| self.act(item));
             }
@@ -565,14 +583,18 @@ fn paint_menu(
     let items = card.items();
     // A refusal is every one the card has: one dim line says it.
     let why = card.refusal().map(terminal_text);
-    let labels = items.iter().map(|item| item.label(icons));
+    let relaunch = format!(
+        "r  Relaunch {}",
+        card.relaunch.as_deref().unwrap_or_default()
+    );
+    let labels = items.iter().map(|item| item.label(icons, &relaunch));
     let want = (labels.clone().chain(why.as_deref()))
         .map(width)
         .chain([width(&name) + 2])
         .max()
         .unwrap_or(0);
     let rule = card.rule_at();
-    let x = at.x + 1;
+    let x = if at.y == 0 { 1 } else { at.x + 1 };
     let room = area.width.saturating_sub(x + 4);
     let height = cells(items.len() + usize::from(rule.is_some()) + usize::from(why.is_some())) + 2;
     let y = if at.bottom() + height < area.height {

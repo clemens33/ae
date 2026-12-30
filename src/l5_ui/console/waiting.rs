@@ -1088,6 +1088,9 @@ impl Waiting {
                     Some((State::Queued | State::InFlight, Some(WaitClass::Draft))) => {
                         format!(" — {DRAFT_HELP}")
                     }
+                    Some((State::Queued | State::InFlight, Some(WaitClass::NotRunning))) => {
+                        " — waits for relaunch".to_owned()
+                    }
                     _ => String::new(),
                 };
                 let place = lane.place().map(|place| format!(" · held at {place}"));

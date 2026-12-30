@@ -708,9 +708,24 @@ struct Flight {
     done: Receiver<(crate::transport::AgyRun, i64)>,
 }
 
-/// Where [`Reader::fold`] reads a session's needs, and which session the
-/// role census names the orchestrator role holder.
+/// The latest verified stop since this launch. An "already stopped" reply
+/// proves no time, and an unreadable launch cannot exclude an older stop.
+fn stopped_at(records: &crate::session::RecordSnapshot, start: i64) -> Option<i64> {
+    let events = &records.events.as_ref()?.events;
+    events
+        .iter()
+        .rev()
+        .find(|event| {
+            event.ts.epoch() >= start
+                && crate::watchdog_state::is_clean_stop(event)
+                && event.summary.as_deref() != Some(crate::watchdog_state::ALREADY_STOPPED_SUMMARY)
+        })
+        .map(|event| event.ts.epoch())
+}
+
+/// The records, needs and orchestrator proof for one fleet read.
 struct Sources<'a> {
+    stop: &'a dyn Fn(&Path, i64) -> Option<i64>,
     needs: &'a mut dyn FnMut(&str, &Path) -> Result<Section, String>,
     holder: Option<&'a str>,
 }
@@ -1285,17 +1300,16 @@ impl Reader {
         let census = crate::settings_menu::role_holder(&self.root);
         let holder = census.clone().ok().flatten();
         let mut sources = Sources {
+            stop: &|dir, start| stopped_at(records.get(dir)?, start),
             needs: &mut needs,
             holder: holder.as_deref(),
         };
-        let order = crate::fleet_order();
-        let home = self.home.as_deref();
         let mut read = Self::fold_from(
-            home,
+            self.home.as_deref(),
             dirs,
             world,
             picker.as_deref(),
-            &order,
+            &crate::fleet_order(),
             now,
             &mut sources,
         );
@@ -1406,6 +1420,7 @@ impl Reader {
     ) -> FleetRead {
         let holder = crate::settings_menu::role_holder(&self.root).ok().flatten();
         let mut sources = Sources {
+            stop: &|dir, start| stopped_at(&crate::session::RecordSnapshot::read(dir), start),
             needs: &mut console::needs_of,
             holder: holder.as_deref(),
         };
@@ -1414,7 +1429,7 @@ impl Reader {
     }
 
     /// Fold one read of the fleet: the seat facts of every live session, the
-    /// stopped ones' last sign of life, the needs of every live session that
+    /// stopped ones' verified stops, the needs of every live session that
     /// asks for attention, each session's identity, the sidebar rows and
     /// each lead pair — the needs read from `sources`.
     fn fold_from(
@@ -1432,14 +1447,20 @@ impl Reader {
             .filter(|entry| entry.status != Status::Stopped)
             .map(|entry| (entry.name.clone(), facts_of(entry, picker, now)))
             .collect();
-        let last_live: BTreeMap<String, i64> = world
+        // An unverified stop keeps the start for sorting alone.
+        let mut stops = BTreeMap::new();
+        let moments: BTreeMap<String, i64> = world
             .sessions
             .iter()
             .filter(|entry| entry.status == Status::Stopped)
             .filter_map(|entry| {
                 let dir = dirs.get(&entry.name)?;
                 match crate::inventory::last_live(dir) {
-                    tmux::Evidence::At(epoch) => Some((entry.name.clone(), epoch)),
+                    tmux::Evidence::At(start) => {
+                        let stop = (sources.stop)(dir, start);
+                        stops.insert(entry.name.clone(), stop);
+                        Some((entry.name.clone(), stop.unwrap_or(start)))
+                    }
                     _ => None,
                 }
             })
@@ -1454,16 +1475,25 @@ impl Reader {
                 Some((entry.name.clone(), section))
             })
             .collect();
-        let fleet = fleet::rows(
+        let mut fleet = fleet::rows(
             &world,
             sources.holder,
             &facts,
-            &last_live,
+            &moments,
             order,
             &needs,
             home,
             now,
         );
+        for row in &mut fleet.rows {
+            if let fleet::Line2::NotRunning { stopped_secs, .. } = &mut row.line2 {
+                *stopped_secs = stops
+                    .get(&row.name)
+                    .copied()
+                    .flatten()
+                    .map(|at| now.epoch().saturating_sub(at).max(0));
+            }
+        }
         // Each identity and its lead pair from one console, so they agree.
         let (ids, pairs): (BTreeMap<String, String>, _) = dirs
             .iter()

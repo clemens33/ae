@@ -412,7 +412,11 @@ impl App {
         {
             return;
         }
-        if let Some(section) = view.needs {
+        if let Some(section) = view.needs
+            && self
+                .entry(&view.name)
+                .is_none_or(|entry| entry.status != Status::Stopped)
+        {
             self.needs.insert(view.name.clone(), section);
         }
         // The seats `/open` names, as the chat's own tick hands them over.

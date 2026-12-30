@@ -279,7 +279,7 @@ impl App {
         self.read_only = self.writable(&name).err().unwrap_or_default();
         let stopped = format!("{name} is stopped");
         self.read_line = if self.read_only == stopped {
-            format!("{stopped}; ae {name} resumes it")
+            format!("{stopped}; s starts it")
         } else {
             self.read_only.clone()
         };

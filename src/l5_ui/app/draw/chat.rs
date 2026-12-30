@@ -30,27 +30,107 @@ pub(crate) fn address(target: &str) -> String {
 fn chat_head(ctx: &Ctx<'_, '_>, buf: &mut Buffer, columns: &Range<u16>, layout: &mut Layout) {
     let (left, end) = (columns.start, columns.end);
     header(ctx, buf, (left, end), layout);
+    if ctx.wait.relaunch
+        && let Some(entry) = ctx.screen.selected
+        && layout.card_at(&entry.name).is_none()
+    {
+        // The narrow header can anchor a keyboard menu without taking a click.
+        layout.record(
+            buf,
+            Rect::new(left, 0, 0, 1),
+            Hit::Session(entry.name.clone()),
+        );
+    }
     let room = end - left;
     let rule = ctx.paint.fg(|p| p.border);
     put(buf, left, 1, &"─".repeat(usize::from(room)), room, rule);
-    // A topic's chat says so on the rule, which costs the lane no row.
-    if let Some(sift) = sifted(ctx) {
-        // While the keys write a draft or are held, `a` is not read yet.
-        let writing = matches!(
-            ctx.screen.composer,
-            Composer::Home { view: Some(_), .. } | Composer::Held { .. }
-        );
-        let words = sift_words(&sift.slug, writing, room.saturating_sub(4), ctx.icons);
-        let words = format!(" {words} ");
-        let ink = ctx.paint.fg(|p| p.title);
-        put(
-            buf,
-            left.saturating_add(1),
-            1,
-            &words,
-            room.saturating_sub(1),
-            ink,
-        );
+    let writing = matches!(
+        ctx.screen.composer,
+        Composer::Home { view: Some(_), .. } | Composer::Held { .. }
+    );
+    let ink = ctx.paint.fg(|p| p.title);
+    let mut right = end.saturating_sub(1);
+    if ctx.utc() {
+        let clock = clock_label(room);
+        right = clock_start(columns.clone());
+        put(buf, right, 1, clock, end - right, ink);
+    }
+    let mut start = left;
+    let sift = sifted(ctx);
+    if ctx.wait.attention.count > 0 && (layout.chat.x == 0 || ctx.screen.model.columns().zoomed()) {
+        let reserve = sift.map_or(0, |_| if writing { 26 } else { 18 });
+        let space = right.saturating_sub(left + reserve);
+        let sign = needs_sign(ctx, writing, space);
+        start = put(buf, left, 1, &sign, right.saturating_sub(left), ink);
+        if sift.is_none() && super::sidebar_width(buf.area, ctx.screen.model.split()).is_none() {
+            let (width, height) = (buf.area.width, buf.area.height);
+            let line = format!(
+                "  sidebar needs {}x{} (now {width}x{height}) ",
+                super::SIDEBAR_MIN.0,
+                super::SIDEBAR_MIN.1
+            );
+            if drawn_cols(&line) <= right.saturating_sub(start) {
+                put(buf, start, 1, &line, right - start, ctx.paint.fg(|p| p.dim));
+            }
+        }
+    }
+    if let Some(sift) = sift {
+        let room = right.saturating_sub(start + 1);
+        let words = sift_words(&sift.slug, writing, room.saturating_sub(2), ctx.icons);
+        put(buf, start + 1, 1, &format!(" {words} "), room, ink);
+    }
+}
+
+fn clock_label(room: u16) -> &'static str {
+    if room >= 50 {
+        " times in UTC "
+    } else {
+        " UTC "
+    }
+}
+
+pub(super) fn clock_start(columns: Range<u16>) -> u16 {
+    let clock = clock_label(columns.end - columns.start);
+    columns
+        .end
+        .saturating_sub(1 + drawn_cols(clock))
+        .max(columns.start)
+}
+
+impl Ctx<'_, '_> {
+    /// Name the clock only after the look read and with a turn to date.
+    pub(super) fn utc(&self) -> bool {
+        let screen = self.screen;
+        screen.look.is_some()
+            && !screen.composer.in_place()
+            && !screen.lane.items.is_empty()
+            && view::Style::resolve(true, screen.look, screen.zone, "")
+                .zone()
+                .is_none()
+    }
+}
+
+/// Name the jump only when another session is waiting.
+fn needs_sign(ctx: &Ctx<'_, '_>, writing: bool, room: u16) -> String {
+    let count = ctx.wait.attention.count;
+    let mark = Mark::NeedsYou.glyph(ctx.icons);
+    let dot = if ctx.icons { "·" } else { "-" };
+    let verb = if count == 1 { "needs" } else { "need" };
+    let lead = format!("{mark} {count}");
+    let here = ctx.wait.attention.here;
+    let key = if writing { "Esc !" } else { "!" };
+    let way = if here {
+        "here".to_owned()
+    } else {
+        format!("{dot} {key} goes there")
+    };
+    let words = format!("{lead} {verb} you {way} ");
+    if drawn_cols(&words) <= room {
+        words
+    } else if here {
+        format!("{lead} here ")
+    } else {
+        format!("{lead} {dot} {key} ")
     }
 }
 
@@ -64,7 +144,9 @@ fn sifted<'s>(ctx: &Ctx<'s, '_>) -> Option<&'s Sifted> {
 /// keys are `writing` a draft or held, the key follows `Esc`.
 fn sift_words(slug: &str, writing: bool, room: u16, icons: bool) -> String {
     let divider = if icons { "·" } else { "-" };
-    let way = if writing {
+    let way = if writing && room < 27 {
+        "Esc, a shows all"
+    } else if writing {
         "Esc, then a shows all"
     } else {
         "a shows all"

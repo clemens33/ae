@@ -139,9 +139,21 @@ struct Ctx<'s, 'a> {
     wait: Wait<'s>,
 }
 
+/// The sign counts agents. Its key is useful if another column needs it.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Attention {
+    pub(super) count: usize,
+    pub(super) here: bool,
+}
+
 /// What `ae app` has not read yet, drawn as `loading`.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Wait<'a> {
+    /// Needy agents across all sessions reachable by the jump key.
+    pub(super) attention: Attention,
+    /// A dead seat in a standing pane, and whether its menu can act.
+    pub(crate) dead: Option<&'a str>,
+    pub(crate) relaunch: bool,
     /// The fleet: the sidebar list says `loading` and no tab shows.
     pub(crate) fleet: bool,
     /// The selection's lane: one dim chat row says `loading`.
@@ -343,8 +355,13 @@ pub(crate) fn draw_with_layout(screen: &Screen<'_>, wait: Wait<'_>, buf: &mut Bu
     let ruled_over = chat_column(&ctx, buf, chat.start + 2..end - 2, &mut layout);
     // The warning rides the chat's rule row, over the left of the rule, unless
     // the steer-off line needs that row.
-    if let Some(line) = fallback.filter(|_| !ruled_over) {
-        put(buf, 0, 1, &line, width, dim);
+    if let Some(line) = fallback.filter(|_| !ruled_over && wait.attention.count == 0) {
+        let room = if ctx.utc() {
+            chat::clock_start(2..end - 2)
+        } else {
+            width
+        };
+        put(buf, 0, 1, &line, room, dim);
     }
     if overlay_open(screen.model) {
         keys_row(&ctx, buf, &mut layout);

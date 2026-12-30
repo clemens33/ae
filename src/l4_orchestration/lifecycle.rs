@@ -1418,6 +1418,14 @@ pub(crate) fn resume_argv(name: &str) -> Option<DetachedArgv> {
     own_argv(&[], [name, "--no-attach", "--resume"], Origin::Inherited)
 }
 
+/// The app owner's menu action. Names occupy distinct arguments.
+pub(crate) fn relaunch_argv(name: &str, seat: &str) -> Option<DetachedArgv> {
+    if !crate::config::is_session_name(name) || !crate::config::is_agent_name(seat) {
+        return None;
+    }
+    own_argv(&[], [&format!("@{name}"), "relaunch", seat], Origin::Owner)
+}
+
 /// `env -u TMUX -u TMUX_PANE -u AE_SESSION <this binary> <name> --solo
 /// -y=<token> --no-attach` — the job tmux runs once the attached human has
 /// answered `y` to the drop of a colead. It starts with no caller marker, so it

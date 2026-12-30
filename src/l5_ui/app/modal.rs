@@ -152,6 +152,14 @@ impl App {
             return self.tell(&name, line);
         }
         match item {
+            menu::Item::Relaunch => {
+                if let Some(seat) = card.relaunch.as_deref() {
+                    let line = self
+                        .relaunch(&card, seat)
+                        .unwrap_or_else(|why| format!("refused: Relaunch {seat} of {name}: {why}"));
+                    self.tell(&name, line);
+                }
+            }
             menu::Item::Start => {
                 let line = (self.start(&card))
                     .unwrap_or_else(|why| format!("refused: Start {name}: {why}; nothing started"));

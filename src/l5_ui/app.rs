@@ -754,7 +754,16 @@ impl App {
                 let _ = self.human(early);
                 self.armed = armed;
             }
-            Answer::Look { name, look, zone } => drop(self.looks.insert(name, (look, zone))),
+            Answer::Look { name, look, zone } => {
+                let old = self.looks.entry(name).or_default();
+                if console::view::Style::resolve(true, look, zone.as_deref(), "")
+                    .zone()
+                    .is_some()
+                {
+                    old.1 = zone;
+                }
+                old.0 = look;
+            }
             // Only the entry writing now: a late proof of an older one is stale.
             Answer::Owned { entry, reading, at }
                 if self.writer.as_ref().is_some_and(|w| w.entry == entry) =>
