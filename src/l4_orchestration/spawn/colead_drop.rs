@@ -340,6 +340,9 @@ fn observe_live(
         ));
     };
     let pane = pick_pane(rows, name)?;
+    if pane == PaneState::Missing {
+        crate::tracked::check_missing_seat(&facts.server, SLOT, name)?;
+    }
     if transport::observe_session_stamp(&facts.server, session).as_ref() != Some(&stamp) {
         return Err(format!(
             "the tmux session '{session}' changed while ae read its panes"
@@ -1150,6 +1153,12 @@ fn remove_rows(
             "Error: the colead '{name}' was dropped, but its request closures could not all be recorded:\n{why}"
         )?;
         return Ok(EXIT_FAILED);
+    }
+    if !pane_gone {
+        writeln!(
+            out,
+            "No pane of the colead was found in this session, so nothing was closed."
+        )?;
     }
     Ok(0)
 }

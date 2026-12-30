@@ -522,6 +522,9 @@ changes.
 - A colead replaced while the question waited is left alone. If the pane died but the row removal
   failed, the command says `Partial outcome` and tells you to run it again; a dead colead pane
   counts as idle on the rerun.
+- If the colead pane is missing, both forms check the same server. A matching pane in an unstamped
+  session or a session with two panes in that slot blocks the drop. ae names that session. Otherwise
+  ae removes the seat and reports that it closed nothing.
 - `-y` belongs to `--solo` and is refused anywhere else.
 
 Only the proved orchestrator seat can run `ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>`.

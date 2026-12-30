@@ -977,6 +977,33 @@ fn recovery_listing(server: &ServerId) -> Option<String> {
 }
 
 fn census<'a>(listing: &'a str, only: Option<&str>) -> Option<Vec<RecoveryPane<'a>>> {
+    check_owners(pane_rows(listing)?, only)
+}
+
+/// Refuse a moved seat. A stamped session may have a colead of its own.
+pub(crate) fn check_missing_seat(server: &ServerId, slot: &str, agent: &str) -> Result<(), String> {
+    let listing = recovery_listing(server).ok_or("ae cannot read the panes on this server")?;
+    let panes = pane_rows(&listing)
+        .filter(|rows| !rows.is_empty())
+        .ok_or("ae cannot verify the panes on this server")?;
+    for row in &panes {
+        if row.slot == slot
+            && row.agent == agent
+            && (row.uuid.is_empty()
+                || panes.iter().any(|other| {
+                    other.id == row.id && other.slot == slot && other.pane != row.pane
+                }))
+        {
+            return Err(format!(
+                "a pane for '{agent}' ({slot}) is in tmux session {:?}",
+                row.session
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn pane_rows(listing: &str) -> Option<Vec<RecoveryPane<'_>>> {
     let mut ids = std::collections::BTreeSet::new();
     let mut rows = Vec::new();
     for line in listing.lines() {
@@ -1025,7 +1052,7 @@ fn census<'a>(listing: &'a str, only: Option<&str>) -> Option<Vec<RecoveryPane<'
     {
         return None;
     }
-    check_owners(rows, only)
+    Some(rows)
 }
 
 fn check_owners<'a>(
