@@ -1524,7 +1524,7 @@ fn launch(
         parent.as_ref(),
         lifecycle.take(),
         audit,
-        caller,
+        (caller, restore),
         out,
         err,
     )
@@ -1673,7 +1673,7 @@ fn build(
     parent: Option<&FromProof>,
     lifecycle: Option<std::fs::File>,
     audit: Option<&mut dyn LaunchAudit>,
-    caller: Caller<'_>,
+    (caller, restore): (Caller<'_>, Option<&crate::restore::Attempt>),
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
@@ -1853,7 +1853,7 @@ fn build(
     }
     crate::autoupgrade::schedule();
     let reported = report_startup_dialogs(at, &shape.name, &launching, tried, out, err)?;
-    let ended = report_ended_seats(at, &shape.name, &launching, err)?;
+    let ended = report_ended_seats(at, &shape.name, &launching, restore, err)?;
     if launching.iter().any(|agent| {
         agent.slot == crate::watchdog::MAIN_SLOT && ended.contains(&agent.name.as_str())
     }) {
@@ -1870,6 +1870,16 @@ fn build(
         }
         out.flush()?;
         return Ok(crate::orchestrator_autostart::NEEDS_HUMAN);
+    }
+    if shape.resuming {
+        let lines = report_resumed_seats(at, &launching, &ended, restore.is_some());
+        if let Some(attempt) = restore {
+            attempt.record_resumed(lines);
+        } else {
+            for line in lines {
+                writeln!(out, "{line}")?;
+            }
+        }
     }
     if let LaunchCaller::Login(started) = caller.who {
         started.set(true);
@@ -2098,6 +2108,7 @@ fn report_ended_seats<'a>(
     at: Building<'_>,
     session: &str,
     launching: &'a [Launching],
+    restore: Option<&crate::restore::Attempt>,
     err: &mut impl Write,
 ) -> io::Result<Vec<&'a str>> {
     let mut ended = Vec::new();
@@ -2117,11 +2128,14 @@ fn report_ended_seats<'a>(
         } else {
             "ae"
         };
-        writeln!(
-            err,
+        let line = format!(
             "{prefix}: seat {} ({}) ended at its start: {reason} — fix it, then run: ae @{session} relaunch {}",
             seat.name, seat.slot, seat.name
-        )?;
+        );
+        writeln!(err, "{line}")?;
+        if let Some(attempt) = restore {
+            attempt.record_resumed([line]);
+        }
         if watchdog_enabled_for_session(at.dir) {
             crate::watchdog_daemon::record_startup_alert(
                 at.dir,
@@ -2776,6 +2790,67 @@ const TRUST_GUARD: Duration = Duration::from_mins(2);
 /// private tmux runs. Eight reads leave time for that draw before attach.
 const STARTUP_READS: u32 = 8;
 const STARTUP_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// A reused launch id alone cannot distinguish this start from the last.
+/// Ask the same live-start reader as the chat, sharing one process table.
+fn report_resumed_seats(
+    at: Building<'_>,
+    launching: &[Launching],
+    ended: &[&str],
+    restoring: bool,
+) -> Vec<String> {
+    let name = at
+        .dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    let read = crate::session::SessionRead::open(at.dir).ok();
+    let bytes = meta::read_bytes(at.dir).unwrap_or_default();
+    let meta = Meta::parse(&String::from_utf8_lossy(&bytes));
+    let panes = transport::observe_watch_panes(at.server, name).unwrap_or_default();
+    let table = std::cell::OnceCell::new();
+    let table = || table.get_or_init(crate::procs::snapshot).as_deref();
+    let mut lines = Vec::new();
+    for agent in launching {
+        if ended.contains(&agent.name.as_str()) {
+            continue;
+        }
+        let pid = panes
+            .iter()
+            .find(|pane| pane.pane_id == agent.pane)
+            .and_then(|pane| pane.pane_pid);
+        if let Some(crate::conversation::Verdict::Current(record)) = crate::session::conversation_of(
+            &meta,
+            read.as_ref(),
+            &agent.slot,
+            crate::digest::Status::Running,
+            Some(true),
+            pid,
+            &table,
+        ) && let Some(message) = crate::conversation::said(&record, &agent.name)
+        {
+            lines.push(format!("Session '{name}': {message}"));
+        }
+    }
+    // A seat held at a shell for a missing folder still owes its replies.
+    // Count the published roster, including seats omitted from the live start.
+    if restoring && let Some(inbox) = launch::OpenRequests::read(at.dir) {
+        let mut counts = Vec::new();
+        for seat in meta.roster() {
+            let count = inbox.for_seat(&seat.slot).count();
+            if count > 0 {
+                counts.push(format!("{} {count}", seat.name));
+            }
+        }
+        if !counts.is_empty() {
+            lines.push(format!(
+                "ae: {name} has open requests: {}",
+                counts.join(", ")
+            ));
+        }
+    }
+    lines
+}
 
 /// What the startup read reported: the human prompts it named, and apart from
 /// them the account-consent holds, after which the launch is not "started".

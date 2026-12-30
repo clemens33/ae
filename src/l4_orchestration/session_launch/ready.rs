@@ -65,11 +65,11 @@ pub(super) fn start_agent(
             Some(&crate::time::Timestamp::now().epoch().to_string()),
         );
     }
-    let prompt = launch::initial_prompt_for(agent.tool, dir, &agent.slot);
-    if prompt.is_empty() || !launch_turn_is_pasted(agent.tool, resuming_seat) {
+    if !launch_turn_is_pasted(agent.tool, resuming_seat) {
         return Ok(Ok(None));
     }
-    Ok(Ok(Some(prompt)))
+    let prompt = launch::resume_prompt(agent.tool, dir, &agent.slot, &agent.name);
+    Ok(Ok((!prompt.is_empty()).then_some(prompt)))
 }
 
 /// The launch ID this seat launches with: the one it already has, else a fresh

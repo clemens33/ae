@@ -319,9 +319,17 @@ pub fn restorable(roots: &Roots) -> Vec<Verdict> {
 pub struct Attempt {
     pub guard: Guard,
     skipped: Cell<Option<String>>,
+    /// Ended workers, fresh conversations and open requests, in display order.
+    resumed: Cell<Vec<String>>,
 }
 
 impl Attempt {
+    pub(crate) fn record_resumed(&self, lines: impl IntoIterator<Item = String>) {
+        let mut report = self.resumed.take();
+        report.extend(lines);
+        self.resumed.set(report);
+    }
+
     pub fn skip(&self, why: impl Into<String>) {
         self.skipped.set(Some(why.into()));
     }
@@ -525,6 +533,7 @@ pub fn run(
         let attempt = Attempt {
             guard,
             skipped: Cell::new(None),
+            resumed: Cell::default(),
         };
         let (mut launch_out, mut launch_err) = (Vec::new(), Vec::new());
         let code = crate::session_launch::run_restore(
@@ -537,6 +546,9 @@ pub fn run(
         match (code, attempt.skipped.take()) {
             (0, None) => {
                 crate::error::with_status(failed, writeln!(out, "ae: restored {name} ({label})"))?;
+                for line in attempt.resumed.take() {
+                    crate::error::with_status(failed, writeln!(out, "{line}"))?;
+                }
                 report.restored.push(name);
             }
             (0, Some(why)) => writeln!(err, "ae: skipped {name}: {why}")?,

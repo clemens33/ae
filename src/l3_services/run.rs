@@ -2716,7 +2716,8 @@ fn compose(
         );
         let form = if exact { resume_form } else { fallback_form };
         let cmd = if resume_keeps_context(seat.tool, exact) {
-            let injected = launch::inject_ae_context(&form, dir, slot, ctx, &seat.launch_id);
+            let injected =
+                launch::inject_resume_context(&form, dir, slot, ctx, &seat.launch_id, &seat.agent);
             if let Some(why) = injected.refusal {
                 return Err(format!("seat {slot}: {why}"));
             }

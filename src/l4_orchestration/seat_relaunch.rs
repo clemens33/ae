@@ -1315,7 +1315,7 @@ fn finish(
     let before = proven.id_before.as_str();
     let expected = crate::launch::id_probeable(before).then_some(before);
     let opened = opened(dir, target, tool, expected);
-    let prompt = crate::launch::initial_prompt_for(tool, dir, &target.slot);
+    let prompt = crate::launch::resume_prompt(tool, dir, &target.slot, &target.agent);
     let turn = if prompt.is_empty()
         || !crate::session_launch::launch_turn_is_pasted(tool, resuming_seat)
     {

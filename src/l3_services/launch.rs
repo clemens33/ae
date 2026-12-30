@@ -319,6 +319,48 @@ pub fn inject_ae_context_with_brief(
     launch_id: &str,
     brief: Option<&str>,
 ) -> Injected {
+    inject(cmd, meta_dir, slot, ctx, launch_id, FirstTurn::from(brief))
+}
+
+#[derive(Clone, Copy)]
+enum FirstTurn<'a> {
+    Wait,
+    Brief(&'a str),
+    Continue,
+}
+
+impl<'a> From<Option<&'a str>> for FirstTurn<'a> {
+    fn from(brief: Option<&'a str>) -> Self {
+        brief.map_or(Self::Wait, Self::Brief)
+    }
+}
+
+/// A user turn carrying an inbox must not tell the seat to wait for work.
+pub(crate) fn inject_resume_context(
+    cmd: &str,
+    dir: &Path,
+    slot: &str,
+    ctx: &str,
+    launch_id: &str,
+    agent: &str,
+) -> Injected {
+    if ToolKind::from_cmd(cmd).adapter().launch.initial_turn != InitialTurn::RegisterSessionId
+        && let Some(inbox) = request_block(dir, slot, agent)
+    {
+        let ctx = format!("{ctx} {inbox}");
+        return inject(cmd, dir, slot, &ctx, launch_id, FirstTurn::Continue);
+    }
+    inject_ae_context(cmd, dir, slot, ctx, launch_id)
+}
+
+fn inject(
+    cmd: &str,
+    meta_dir: &Path,
+    slot: &str,
+    ctx: &str,
+    launch_id: &str,
+    turn: FirstTurn<'_>,
+) -> Injected {
     let dir = meta_dir.display();
     let adapter = ToolKind::from_cmd(cmd).adapter();
     match adapter.launch.context {
@@ -351,7 +393,7 @@ pub fn inject_ae_context_with_brief(
             // This whole turn is ae's, and it reaches the agent as a USER turn:
             // unmarked it would be byte-identical to the human typing, so it
             // opens with the ctx marker on its one first line.
-            let full = user_turn_text(ctx, adapter.launch_marker, launch_id, slot, brief);
+            let full = render_turn(ctx, adapter.launch_marker, launch_id, slot, turn);
             let turn = single_quote_escape(&full);
             Injected {
                 cmd: flag.map_or_else(
@@ -438,13 +480,26 @@ pub fn user_turn_text(
     slot: &str,
     brief: Option<&str>,
 ) -> String {
+    render_turn(ctx, marker_prefix, launch_id, slot, FirstTurn::from(brief))
+}
+
+fn render_turn(
+    ctx: &str,
+    marker_prefix: Option<&str>,
+    launch_id: &str,
+    slot: &str,
+    turn: FirstTurn<'_>,
+) -> String {
     let marker = launch_marker_text(marker_prefix, launch_id, slot);
-    match brief {
-        None => crate::provenance::first_line(
+    match turn {
+        FirstTurn::Wait => crate::provenance::first_line(
             &crate::provenance::ctx(),
             &format!("{ctx}{marker}{WAIT_SUFFIX}"),
         ),
-        Some(framed) => crate::provenance::first_line(
+        FirstTurn::Continue => {
+            crate::provenance::first_line(&crate::provenance::ctx(), &format!("{ctx}{marker}"))
+        }
+        FirstTurn::Brief(framed) => crate::provenance::first_line(
             &crate::provenance::ctx(),
             &format!("{ctx}{marker}\n{framed}\n{START_SUFFIX}"),
         ),
@@ -574,13 +629,101 @@ pub fn initial_prompt_for(tool: ToolKind, meta_dir: &Path, slot: &str) -> String
     if tool.adapter().launch.initial_turn != InitialTurn::RegisterSessionId {
         return String::new();
     }
+    registration(meta_dir, slot, None)
+}
+
+/// The pasted registration on resume. A reseat has its own handover turn.
+pub(crate) fn resume_prompt(tool: ToolKind, dir: &Path, slot: &str, agent: &str) -> String {
+    if tool.adapter().launch.initial_turn != InitialTurn::RegisterSessionId {
+        return String::new();
+    }
+    registration(dir, slot, request_block(dir, slot, agent))
+}
+
+fn registration(dir: &Path, slot: &str, inbox: Option<String>) -> String {
+    let tail = inbox.map_or_else(|| format!(", {PASSIVE_TAIL}"), |block| format!(". {block}"));
     crate::provenance::first_line(
         &crate::provenance::ctx(),
         &format!(
-            "ae: this is your workspace context, delivered at start. Run {} once so this session can resume, {PASSIVE_TAIL}",
-            register_sid(meta_dir, slot)
+            "ae: this is your workspace context, delivered at start. Run {} once so this session can resume{tail}",
+            register_sid(dir, slot)
         ),
     )
+}
+
+/// A single view for a restore report or the seat about to read its own obligations.
+pub(crate) struct OpenRequests<'a> {
+    name: &'a str,
+    uuid: String,
+    rows: Vec<crate::requests::Request>,
+}
+
+impl<'a> OpenRequests<'a> {
+    pub(crate) fn read(dir: &'a Path) -> Option<Self> {
+        let name = dir.file_name()?.to_str()?;
+        let uuid = crate::meta::session_id_in(dir);
+        let key = crate::events::SessionKey::new(name, &uuid);
+        let bytes = crate::store::open(dir).complete_records();
+        let rows = crate::requests::states_in(&bytes, key);
+        Some(Self { name, uuid, rows })
+    }
+
+    pub(crate) fn for_seat(
+        &self,
+        slot: &str,
+    ) -> impl Iterator<Item = (&str, &crate::requests::Request)> {
+        let key = crate::events::SessionKey::new(self.name, &self.uuid);
+        self.rows.iter().filter_map(move |row| {
+            let id = std::str::from_utf8(&row.id).ok()?;
+            (row.owed_by(key, slot) && crate::tracked::is_request_id(id)).then_some((id, row))
+        })
+    }
+}
+
+/// Never turn a summary or a free-form actor field into marked instructions.
+fn request_sender(row: &crate::requests::Request) -> &str {
+    let stored = std::str::from_utf8(&row.from).unwrap_or_default();
+    let who = crate::tracked::display_for(
+        stored,
+        row.relay.origin.as_deref(),
+        row.relay.mode.as_deref(),
+    );
+    if !who.is_empty() && who.len() <= 200 && who.bytes().all(|b| b.is_ascii_graphic()) {
+        who
+    } else {
+        "unknown"
+    }
+}
+
+fn request_block(dir: &Path, slot: &str, agent: &str) -> Option<String> {
+    let inbox = OpenRequests::read(dir)?;
+    let mut owed = inbox.for_seat(slot);
+    let mut names: Vec<_> = owed
+        .by_ref()
+        .take(5)
+        .map(|(id, row)| format!("{id} from {}", request_sender(row)))
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    let more = owed.count();
+    if more > 0 {
+        names.push(format!("and {more} more"));
+    }
+    let installed = crate::run::has_installed_pane_head();
+    let requests = crate::tracked::helper_command(dir, inbox.name, "requests", installed);
+    let reply = crate::tracked::reply_command_for(
+        dir,
+        inbox.name,
+        agent,
+        "<id>",
+        "<your reply>",
+        installed,
+    );
+    Some(format!(
+        "At this start these requests to you were open: {}. Go on with them: run {requests} inbox to see which are still open, and {reply} to answer each one.",
+        names.join(", ")
+    ))
 }
 
 const PASSIVE_TAIL: &str = "then end this turn. Do not call any other tools and do not start any work until a task arrives from the human or a peer.";
