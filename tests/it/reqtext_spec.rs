@@ -107,11 +107,18 @@ impl Desk {
             records: 0,
             _scratch: scratch,
         };
-        let dir = desk.dir();
-        fs::create_dir_all(&dir).expect("the session folder");
-        fs::write(dir.join("meta"), format!("session=s\nsession_id={A}\n")).expect("the meta");
+        let dir = desk.session("s", A);
         symlink(env!("CARGO_BIN_EXE_ae"), dir.join("requests")).expect("the helper");
         desk
+    }
+
+    /// Make the session `name` with this id. Returns its folder.
+    fn session(&self, name: &str, session_id: &str) -> PathBuf {
+        let dir = self.state.join("sessions").join(name);
+        fs::create_dir_all(&dir).expect("a session folder");
+        let meta = format!("session={name}\nsession_id={session_id}\n");
+        fs::write(dir.join("meta"), meta).expect("its meta");
+        dir
     }
 
     fn dir(&self) -> PathBuf {
@@ -285,6 +292,29 @@ fn both_sessions_read_the_texts_between_them() {
     reads_all("resp", &abroad);
 }
 
+/// The text can lie in the folder of the other session. Here that session has a new name and a newer
+/// session has its old one, so the recorded id finds the text. A record from before the ids has only
+/// the name.
+///
+/// Kills: a search by the recorded name alone, and a search that needs an id.
+#[test]
+fn the_other_session_is_found_by_its_id_or_else_by_its_name() {
+    let mut desk = Desk::new("other", "state");
+    let renamed = desk.session("new", B);
+    let newer = desk.session("old", &B.replace("2222", "3333"));
+    let text = long("pear");
+    for (n, folder, [other, own]) in [(1, renamed, [B, A]), (2, newer, ["", ""])] {
+        let stored = stores(&folder, &format!("{}.ask.0000aa.txt", id(n)), &text);
+        let ends = [
+            ["lead", "main", "old", other],
+            ["worker", "spawned.0", "s", own],
+        ];
+        desk.record("ask", &id(n), ends, &text, &stored);
+        let head = format!("request {}: ask from lead to worker, pending", id(n));
+        assert_eq!(desk.show(&id(n)), [part(&head, &text)], "request {n}");
+    }
+}
+
 /// Three replies have a stored text. The newest one comes from a seat that nobody asked. The table
 /// does not count it, so the command shows the newest one before it.
 #[test]
@@ -420,6 +450,24 @@ fn a_text_that_ae_cannot_read_gives_the_words_of_the_journal_and_says_so() {
     fs::rename(&folder, &moved).expect("move the folder");
     symlink(&moved, &folder).expect("a link to the folder");
     assert_eq!(desk.show(&id(20)), gone(&id(20)), "a folder that is a link");
+}
+
+/// The table also reads a record that ae's strict reader refuses, here because of its time. The
+/// command prints the words of that row. It follows no path of such a record, and it says so.
+#[test]
+fn a_record_with_a_wrong_time_still_gives_its_words() {
+    let mut desk = Desk::new("damaged", "state");
+    let [lead, worker] = [["lead", "main", "s", ""], ["worker", "spawned.0", "s", ""]];
+    desk.sent("ask", &id(1), [lead, worker], "Which tree\nis it?");
+    desk.record("reply", &id(1), [worker, lead], "The plum tree.", "");
+    let damaged = desk.journal.replace(r#""ts":""#, r#""ts":"~"#);
+    fs::write(desk.dir().join("events.jsonl"), damaged).expect("the damaged journal");
+    let head = format!("request {}: ask from lead to worker, replied", id(1));
+    let wanted = [
+        part(&head, &format!("Which tree is it?\n{GONE}")),
+        part("replied by worker", "The plum tree."),
+    ];
+    assert_eq!(desk.show(&id(1)), wanted);
 }
 
 /// A task of `spawn` has no stored text. The journal has all of it when it is shorter than 600
