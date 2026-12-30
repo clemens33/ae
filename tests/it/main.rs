@@ -4,6 +4,7 @@
 //! binary per `tests/*.rs`, and shared helpers would have no home that is not
 //! also a test target.
 
+mod acctrefuse_spec;
 mod aeinstance_p1_spec;
 mod anywin_spec;
 mod apistall_spec;

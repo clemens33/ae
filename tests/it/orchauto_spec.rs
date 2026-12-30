@@ -558,6 +558,32 @@ fn an_invalid_launch_name_does_not_start_the_orchestrator() {
 }
 
 #[test]
+fn a_start_refused_for_its_account_does_not_start_the_orchestrator() {
+    // The client is on the default account and the profile pins another one.
+    let config = format!(
+        "[clients]\nplain = /bin/claude\n\
+         [profiles]\npinned = \"CLAUDE_CONFIG_DIR=/fixed plain\"\n{CONFIG}"
+    );
+    let f = Fixture::new("oa-account", &config);
+    let choice = |profile| ["origin", "--local", "--no-attach", "--lead", profile];
+    let pane = f.pane("refused", "0", Path::new(""), &choice("pinned@plain"));
+    let status = f.rig.scratch.join("refused.status");
+    let code = || fs::read_to_string(&status).unwrap_or_default();
+    super::super::relay_chat_spec::wait_for("the end of the start or an orchestrator", || {
+        code().ends_with('\n') || f.orchestrator_dir().exists()
+    });
+    f.absent();
+    let output = f.screen(&pane);
+    assert_ne!(code().trim(), "0", "{output}");
+    assert!(output.contains("CLAUDE_CONFIG_DIR"), "{output}");
+
+    // The same line with a choice that stands is the owner's start of ae.
+    f.run("admitted", "0", &choice("idle"));
+    f.orchestrator(1);
+    assert_eq!(f.start_count(), 1);
+}
+
+#[test]
 fn startup_dialog_is_reported_once_with_the_detached_seat_ready_to_attach() {
     use super::super::dialogseat_live_spec::{MCP40_80, install_fakes};
 
