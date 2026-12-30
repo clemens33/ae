@@ -549,29 +549,35 @@ fn the_board_shows_the_answer_to_a_codex_seat_too() {
 }
 
 /// A long answer reaches the pane as a pointer; the words are in the record.
+/// The pointer names the byte count of the whole framed body, as ae writes it.
 ///
-/// Kills: words taken from the transcript, which holds only the pointer.
+/// Kills: words taken from the transcript, which holds only the pointer; a
+/// pointer trusted for its id although it is not the one ae wrote.
 #[test]
 fn a_long_answer_shows_its_stored_words_and_not_the_pointer() {
-    let notice = format!(
-        "⟦ae:msg from human:chat⟧[{ASK_1}] LONG BODY 9000 B in your session dir: messages/{ASK_1}.ask.a1b158.txt — read it first ⟧-⟧"
-    );
-    let (root, dir) = session(
-        "onecard-long",
-        &[claude_turn("2026-09-30T06:01:01Z", &notice)],
-        &[],
-    );
     let words = format!("first line\n{}\nlast line", "more words ".repeat(900));
-    let sent = envelope("human:chat", ASK_1, words.trim());
-    record(&dir, T1, ASK_1, &sent, &[]);
-    let text = run(&root, &["board", "one"]);
-    assert!(
-        text.contains("## 06:01:01 one:lead\n  first line\n"),
-        "{text}"
-    );
-    assert!(text.contains("  last line\n"), "{text}");
-    assert!(!text.contains("LONG BODY"), "{text}");
-    let _ = std::fs::remove_dir_all(&root);
+    let sent = envelope("human:chat", ASK_1, &words);
+    assert!(sent.len() > 8192, "setup: ae sends a pointer above 8192 B");
+    for (bytes, shown) in [(sent.len(), true), (sent.len() + 1, false)] {
+        let notice = format!(
+            "⟦ae:msg from human:chat⟧[{ASK_1}] LONG BODY {bytes} B in your session dir: messages/{ASK_1}.ask.a1b158.txt — read it first ⟧-⟧"
+        );
+        let (root, dir) = session(
+            "onecard-long",
+            &[claude_turn("2026-09-30T06:01:01Z", &notice)],
+            &[],
+        );
+        record(&dir, T1, ASK_1, &sent, &[]);
+        let text = run(&root, &["board", "one"]);
+        assert_eq!(
+            text.contains("## 06:01:01 one:lead\n  first line\n"),
+            shown,
+            "{bytes} B: {text}"
+        );
+        assert_eq!(text.contains("  last line\n"), shown, "{bytes} B: {text}");
+        assert!(!text.contains("LONG BODY"), "{bytes} B: {text}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 /// The case, the turn in the transcript, the stored body, and the keys of its
