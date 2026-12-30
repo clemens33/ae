@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.147] - 2026-12-30
+Release proof: hp whole receipt of 0294e0c41942d31463b6d72bdb9987b0564684b4
+- Pin that a restore names every seat that is not ready and marks a missing folder at once
+- Report held workers, delivery warnings and questions on restore and flag missing folders at launch
+- Explain the restore report and when a missing folder gets attention
+- Pin that Codex is ready whatever model or status line it shows
+- Pin that Codex is ready in the box without rules too
+- Read the live Codex status row before the first paste and after trust
+- Explain when a Codex status row proves first-turn readiness
+- Test the four places that read only one person's Claude screen
+- Correct a comment about the modes that start with the arrows
+- Test that a cut mode name hides no running shell
+- Read the live mode across status lines and name blocked consent
+- Explain Vim input, login evidence and the limits of a safe refresh
+- Clarify session listing, watchdog reads, routing and sender identity in comments
+- Pin that a refusal names the command that helps only when ae can prove the state
+- Pin that the panes a launch opens beside the seats never hide or fake the way back
+- Pin that every damaged listing in the test was really damaged
+- Show recovery commands only for a proven dead tool, closed pane or stopped session
+- Document how to recover a seat after a shell refusal, closed pane or stopped session
+- Pin that another letter case or an old name never starts a second session
+- Pin that a waiting copy leaves nothing and a proved rename keeps the seat and restore answers
+- Check session spelling under the lifecycle lock and report proved renames
+- Explain when ae refuses an old session name and how to reuse it
+- Add the acceptance tests for a session that lost its watchdog
+- Report a missing watchdog and restore it on reattach when enabled
+- Pin the withdrawal notice, its causes and the open ids of a wrong reply
+- Guard withdrawal notices and show open request ids to the recorded recipient
+- Borrow the watchdog server selector in the match guard
+- Pass the session directory to write_new in the ledger mirror test
+- Explain when ae warns about a missing watchdog and how to restore it
+- Document withdrawal notices, reply hints and watchdog stop checks
+- Read watchdog process terminals through the process door
+- Pin that a reseat says once on a terminal what it waits for
+- Pin that an id with a carriage return is named and refused before a start
+- Name the first slow step of a reseat on the terminal
+- Refuse a session id ending in a carriage return before restarting tools
+- Explain slow reseats and how to repair the session id line ending
+- Preserve reply caller stamps and read withdrawal composers like send
+- Stop counting a meta with CRLF line endings as healthy
+- Check a stopped session id before preflight reads the recorded config
+
 ## [v2026.12.146] - 2026-12-30
 Release proof: hp whole receipt of d26d69a59fd1b226ad96941a89a80b15dce94522
 - Pin which requests a seat reads after earlier seats held its slot
