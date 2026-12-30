@@ -4,7 +4,7 @@
 //!
 //! When the login of a Claude seat expires, ae tells the person and stops its own moves of the seat
 //! until a later turn worked. It found the row only without a status line or above that of one
-//! person, and only in the three modes that start with `⏵`.
+//! person, and only in the modes that start with `⏵`.
 //!
 //! The expired login of Claude Code 2.1.358 is INFERRED. Nobody has seen it. Its look here is that
 //! of the 401 error of the same release, whose two real screens are the controls
