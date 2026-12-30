@@ -112,15 +112,23 @@ pub fn compose(
     let same_session = !own_session.is_empty() && target_session == own_session;
     // The helper directories of two sessions are siblings. The saved body
     // already gives the exact reply command, including its session.
+    let sibling = !same_session
+        && crate::config::is_session_name(own_session)
+        && reply_dir.file_name()? == own_session
+        && body_file == reply_dir.join("messages").join(name);
     let location = if same_session {
         format!(" in your session dir: messages/{name}")
-    } else if crate::config::is_session_name(own_session)
-        && reply_dir.file_name()? == own_session
-        && body_file == reply_dir.join("messages").join(name)
-    {
+    } else if sibling {
         format!(": ../{own_session}/messages/{name}")
     } else {
         format!(": {}", body_file.display())
+    };
+    // Keep the full name and path in a narrow pane. Only a proved sibling
+    // path gets the short instruction. The saved body has the reply command.
+    let peer_tail = if sibling && actor.starts_with('@') && peer_action(action) {
+        format!(" read it ../{own_session}/messages/{name} ⟧-⟧")
+    } else {
+        format!("{location} — read it first ⟧-⟧")
     };
     let notice = match action {
         "spawn" => format!(
@@ -132,7 +140,7 @@ pub fn compose(
                 return None;
             }
             format!(
-                "{}[{reference}] LONG BODY {bytes} B{location} — read it first ⟧-⟧",
+                "{}[{reference}] LONG BODY {bytes} B{peer_tail}",
                 crate::provenance::peer(actor)
             )
         }
@@ -164,11 +172,22 @@ pub fn compose(
             crate::shape::VERSION
         ),
         _ => format!(
-            "{}[-] LONG BODY {bytes} B{location} — read it first ⟧-⟧",
+            "{}[-] LONG BODY {bytes} B{peer_tail}",
             crate::provenance::peer(actor)
         ),
     };
     (notice.len() <= NOTICE_CAP).then_some(notice)
+}
+
+pub(crate) fn peer_action(action: &str) -> bool {
+    matches!(action, "ask" | "review" | "reply" | "send")
+}
+
+/// Restore the preceding sibling wording from a freshly composed pointer.
+pub(crate) fn prior_remote(text: &str) -> Option<String> {
+    let (head, path) = text.strip_suffix(" ⟧-⟧")?.rsplit_once(" B read it ../")?;
+    let old = format!("{head} B: ../{path} — read it first ⟧-⟧");
+    (old.len() <= NOTICE_CAP).then_some(old)
 }
 
 /// Read the release from the update heading, after its provenance line,

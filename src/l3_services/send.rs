@@ -561,6 +561,12 @@ pub(crate) fn run_with_seat(
     } else {
         resolved.agent.clone()
     };
+    let sender = envelope_sender(env, display);
+    let qualified = if action == ACTION && env.sender_override.is_none() {
+        tracked::qualified_sender(display, words.caller_session, &resolved.session)
+    } else {
+        None
+    };
     let request = deliver::Request {
         dir,
         server: &server,
@@ -571,7 +577,7 @@ pub(crate) fn run_with_seat(
         own_session,
         action: &action,
         reference: &reference,
-        actor: envelope_sender(env, display),
+        actor: qualified.as_deref().unwrap_or(sender),
         body: &parsed.message,
         shape: deliver::Shape::Send,
         defer,

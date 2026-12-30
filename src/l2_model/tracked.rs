@@ -4125,13 +4125,20 @@ fn spent_owner_input(bytes: &[u8], id: &str) -> Result<Option<String>, String> {
     Ok(None)
 }
 
+/// A bare seat needs its physical session when the reader is elsewhere.
+/// A foreign helper already supplied the full name. Keep the journal spelling.
+pub(crate) fn qualified_sender(actor: &str, session: &str, target: &str) -> Option<String> {
+    (!session.is_empty() && session != target && crate::config::is_agent_name(actor))
+        .then(|| format!("@{session}:{actor}"))
+}
+
 /// The DISPLAY sender and the delivered text of an ask: a relay is framed by
 /// [`compose_relay`] under the dispatcher's name, everything else by
 /// [`compose_footer`] under [`display_sender`] of its stored sender.
 fn framed_ask<'a>(
     kind: Kind,
     (relay, quote): (Option<&RelayStamp>, Option<&str>),
-    sender: &'a Sender,
+    sender: &'a str,
     req_id: &str,
     parsed: &Parsed,
     reply_cmd: &str,
@@ -4143,7 +4150,7 @@ fn framed_ask<'a>(
             compose_relay(req_id, &parsed.body, reply_cmd),
         );
     }
-    let rendered = display_sender(&sender.display);
+    let rendered = display_sender(sender);
     let quoted = quote.map(|text| format!("{reply_cmd}{QUOTE_HEAD}{}»", excerpt(text)));
     (
         rendered,
@@ -4722,10 +4729,11 @@ fn run_pinned(
     // Rendered, not stored: the composed line and the envelope name the DISPLAY
     // sender, so a console ask reads as the human's; the event below keeps the
     // stored form.
+    let qualified = qualified_sender(&sender.display, &sender.session, &resolved.session);
     let (rendered, message) = framed_ask(
         kind,
         (extra.relay, extra.telegram_quote),
-        sender,
+        qualified.as_deref().unwrap_or(&sender.display),
         &req_id,
         &parsed,
         &reply_cmd,

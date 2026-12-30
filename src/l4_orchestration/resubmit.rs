@@ -299,9 +299,16 @@ fn names_its_paste(seat: &Seat<'_>, claim: &Claim, model: InputModel, body: &[u8
         record.relay_mode.as_deref(),
     );
     let unbound = (record.actor == "human").then_some(deliver::UNVERIFIED);
+    // The pane can belong to A while helper B stored the body for C.
+    // Only the delivery row supplies A. The path still comes from B.
+    let qualified = route(record)
+        .filter(|cross| cross.target == seat.session)
+        .filter(|_| notice::peer_action(&claim.paste.action))
+        .and_then(|cross| tracked::qualified_sender(&record.actor, cross.caller, cross.target));
     [record.actor.as_str(), shown]
         .into_iter()
         .chain(unbound)
+        .chain(qualified.as_deref())
         .any(|actor| {
             let mode = notice::prepare(
                 model,
@@ -340,9 +347,17 @@ fn names_its_paste(seat: &Seat<'_>, claim: &Claim, model: InputModel, body: &[u8
                             notice::at_release(&text, version) == pointer.as_str()
                         });
                 }
-                if &text == pointer {
+                if &text == pointer
+                    || (actor == record.actor
+                        && actor.starts_with('@')
+                        && notice::peer_action(&claim.paste.action)
+                        && notice::prior_remote(&text).as_ref() == Some(pointer))
+                {
                     return true;
                 }
+            }
+            if qualified.as_deref() == Some(actor) {
+                return false;
             }
             let old = notice::previous(
                 &claim.paste.action,

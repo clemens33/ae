@@ -715,6 +715,20 @@ pub fn run(
         }
     };
     let cross_session = !me.session.is_empty() && resolved.session != me.session;
+    // A verified slot makes --as advisory. Keep an equivalent journal name,
+    // but never attribute a remote reply to an alias of another seat.
+    let qualified = tracked::qualified_sender(&me.display, &me.session, &resolved.session);
+    let pinned = !key_text(&request.to_slot).is_empty();
+    let sender = if cross_session && pinned && !me.display.is_empty() {
+        let observed = qualified.as_deref().unwrap_or(&me.display);
+        let bare = observed.rsplit_once(':').map_or(observed, |(_, name)| name);
+        if verified.sender != observed && verified.sender != bare {
+            fields.actor = &me.display;
+        }
+        observed
+    } else {
+        &verified.sender
+    };
     let target_name = if resolved.agent.is_empty() {
         reply_target.clone()
     } else {
@@ -731,10 +745,7 @@ pub fn run(
         own_session,
         action: ACTION,
         reference: &parsed.id,
-        // The VERIFIED sender, and never an inherited one: the slot check above
-        // decided who this reply is from, so the envelope takes its answer
-        // rather than the caller's environment.
-        actor: &verified.sender,
+        actor: sender,
         body: &message,
         shape: crate::deliver::Shape::Send,
         defer,
