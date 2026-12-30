@@ -932,3 +932,47 @@ fn a_reply_after_a_held_row_earns_nothing_for_that_row() {
     let later = vec![held(2800, "launch-315", 1), reply(2900, "a")];
     assert_eq!(credited(open, later), 0);
 }
+
+/// The orchestrator relays to the seat: a console ask with its two relay keys.
+fn relay(at: i64) -> Event {
+    wire(
+        at,
+        r#""actor":"console:local","action":"ask","target":"seat","ref":"relay-1","actor_session":"demo","target_slot":"spawned.3","target_session":"demo","relay_origin":"0199c0de-9876-4890-abcd-ef0123456799","relay_mode":"attested","summary":"words""#,
+    )
+}
+
+/// onecard, lead ruling of 30 December 2026: a relay counts like a peer's
+/// message. It asks something, so an idle seat that was done, or that never
+/// declared a quiet state, and lets the relay lie is still nudged. A seat that
+/// waits for the human keeps its quiet, as after a peer's ask.
+///
+/// Kills: a relay treated as information; a seat made quiet by a relay.
+#[test]
+fn an_idle_seat_that_lets_a_relay_lie_is_nudged_unless_it_waits_for_the_human() {
+    let state = |name: &str| row(1000, "seat", "state", Some(name), None);
+    for (name, before, nudged) in [
+        ("done", vec![state("done")], true),
+        ("working", vec![state("working")], true),
+        ("no declaration", Vec::new(), true),
+        ("waiting-user", vec![state("waiting-user")], false),
+    ] {
+        let mut events = before;
+        events.push(relay(1500));
+        let quiet = crate::watchdog::latest_relevant_event(&events, "demo", SEAT.1, SEAT.0)
+            .and_then(|found| crate::watchdog::quiet_reason(&found));
+        let mut seen = observation(10_000, State::Done);
+        seen.quiet = quiet;
+        let prior = PaneState {
+            identity: Some(1),
+            idle_since_epoch: Some(9_000),
+            ..PaneState::default()
+        };
+        let booked =
+            account_with_activity(&prior, &seen, &Knobs::default(), None, &Activity::default());
+        let found = booked
+            .effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Nudge));
+        assert_eq!(found, nudged, "{name}: {:?}", booked.effects);
+    }
+}

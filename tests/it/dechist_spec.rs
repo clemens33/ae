@@ -553,9 +553,9 @@ fn follow_prints_closed_once_and_only_the_question_it_never_showed() {
 }
 
 #[test]
-fn a_redeclaration_while_standing_keeps_todays_close_and_reprint() {
-    // PIN: standing follow behaviour is unchanged; the run stays standing,
-    // so no past entry appears.
+fn a_redeclaration_while_standing_is_the_same_card() {
+    // onecard ruling (30 December 2026): the same words again are the same
+    // card. Before it, this follow printed a close and the card once more.
     let mut follow = Printed::default();
     let first = follow.step(
         &lane_of(&[declared(T0, "lead", "waiting-user", Q1)]),
@@ -568,12 +568,7 @@ fn a_redeclaration_while_standing_keeps_todays_close_and_reprint() {
         declared(T1, "lead", "waiting-user", Q1),
     ];
     let second = follow.step(&lane_of(&journal), 0, true);
-    assert!(second.contains(CLOSED), "today's close: {second}");
-    assert!(second.contains("DECISION lead · waiting-user"), "{second}");
-    assert!(
-        !second.contains("· closed"),
-        "last run stays standing: {second}"
-    );
+    assert_eq!(second, "", "the printed card still stands");
 }
 
 #[test]
@@ -706,7 +701,14 @@ fn follow_a_console_ask_ends_the_card_closed_once_no_reprint() {
     assert!(first.contains(OPEN_HEAD), "{first}");
     assert_eq!(first.matches("window closes").count(), 1);
     let second = follow.step(&lane_of(&journal), 0, true);
-    assert_eq!(second.matches(CLOSED).count(), 1, "{second}");
+    // onecard ruling: after the human's message the line no longer says that
+    // nobody asks, so only its head is pinned here.
+    assert_eq!(
+        second.matches("-- closed: DECISION lead").count(),
+        1,
+        "{second}"
+    );
+    assert!(!second.contains("no longer standing"), "{second}");
     assert!(second.contains("## 06:02:00 you → lead"), "{second}");
     assert_eq!(
         second.matches("window closes").count(),
@@ -884,7 +886,7 @@ fn chat_neutralises_control_bytes_in_a_past_card() {
 }
 
 #[test]
-fn chat_card_ended_by_your_ask_stays_past_and_attention_is_untouched() {
+fn chat_card_ended_by_your_ask_stays_past_and_leaves_the_footer() {
     let journal = vec![
         journal_line(T0, "lead", "state", "", "waiting-user", Q1),
         journal_line(
@@ -916,13 +918,13 @@ fn chat_card_ended_by_your_ask_stays_past_and_attention_is_untouched() {
         !stdout.contains("DECISION lead · waiting-user"),
         "no standing card: {stdout}"
     );
-    // Attention is verdict-side and untouched by the slice: the ask ends the
-    // lane card while the declaration verdict still stands (pre-existing
-    // divergence, out of scope). Pin today's rows so the slice adds nothing.
-    assert!(stdout.contains("-- needs you: 2 seats"), "{stdout}");
+    // onecard ruling (30 December 2026): the human's own message ends the
+    // question in every view, so the footer no longer counts the lead.
+    assert!(stdout.contains("-- needs you: 1 seat"), "{stdout}");
     assert!(
-        stdout.contains("lead (lead pair) · waiting-user · /open lead · declared since 06:00:00"),
+        stdout.contains("\n  colead (lead pair) · waiting-user"),
         "{stdout}"
     );
+    assert!(!stdout.contains("\n  lead (lead pair)"), "{stdout}");
     let _ = std::fs::remove_dir_all(&root);
 }
