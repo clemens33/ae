@@ -3579,14 +3579,15 @@ impl Cycle<'_> {
                 && (tool.names_its_conversation() || tool == crate::tool::ToolKind::steered())
             {
                 let screen = match harness.frame {
-                    HarnessState::Unknown => "",
-                    HarnessState::Idle
-                        if crate::watchdog::failed_turn(&capture, bin)
-                            || crate::watchdog::api_failure(&capture, bin).is_some() =>
+                    state if state.is_busy() => "busy",
+                    _ if !decayed
+                        && (crate::watchdog::failed_turn(&capture, bin)
+                            || crate::watchdog::api_failure(&capture, bin).is_some()) =>
                     {
                         "failed"
                     }
-                    state => state.as_str(),
+                    HarnessState::Idle => "idle",
+                    _ => "",
                 };
                 frames.push((slot.clone(), start.clone(), tool, screen));
             }

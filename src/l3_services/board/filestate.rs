@@ -16,8 +16,14 @@ pub(crate) struct Seen {
     since: i64,
     turn: String,
     state: Word,
+    cached: Word,
     pair: Option<(Word, Word)>,
     counted: bool,
+    process: Option<(PathBuf, u32)>,
+    retry: u8,
+    why: Word,
+    row: Word,
+    offset: u64,
     foreign: bool,
 }
 
@@ -48,6 +54,7 @@ impl Seen {
             if Some(&id) != entry.harness_session.as_ref() {
                 return None;
             }
+            self.process = Some((home.clone(), pid));
         }
         self.path = path;
         Some(())
@@ -55,27 +62,42 @@ impl Seen {
 
     fn read(&mut self, dir: &Path, meta: &Meta, entry: &Seat, tool: ToolKind) -> Option<Word> {
         let slot = &entry.slot;
+        self.why = "binding";
         let id = entry.harness_session.as_deref()?;
         if crate::conversation::holder(dir, slot, id).is_some() {
+            self.why = "other seat";
             return None;
         }
         if self.path.as_os_str().is_empty() {
+            if self.retry > 0 {
+                self.retry -= 1;
+                return None;
+            }
+            self.retry = 8;
             self.bind(meta, entry, tool)?;
+            self.retry = 0;
+        } else if let Some((store, pid)) = &self.process
+            && crate::forkid::differs(store, *pid, id).is_some()
+        {
+            return None;
         }
         let stat = super::lstat_regular(&self.path).ok()??;
         let mut from = 0;
         if let Some(old) = &self.stamp {
             if !super::same_file(old, &stat) || stat.len() < old.len() {
                 self.path.clear();
+                self.stamp = None;
                 return None;
             }
             if old.len() == stat.len() && old.modified().ok()? == stat.modified().ok()? {
-                return Some(self.state);
+                return Some(self.cached);
             }
             if old.len() < stat.len() && !self.state.is_empty() {
-                from = old.len();
+                from = self.offset;
             }
         }
+        self.stamp = Some(stat.clone());
+        self.cached = "launch";
         let launch = meta.launch_id(slot)?;
         let mut proved = tool.names_its_conversation() || from > 0;
         let cap = 1024 * 1024;
@@ -109,11 +131,21 @@ impl Seen {
         };
         let commit =
             super::stream_span(&path, &stat, at, stat.len(), super::FNV_BASIS, &mut visit).ok()?;
-        self.stamp = Some(stat);
-        if !clean || commit.ending.torn || self.foreign || !proved {
+        self.offset = commit.committed;
+        self.cached = if self.foreign || !proved {
             self.state = "";
-        }
-        Some(self.state)
+            "launch"
+        } else if !clean {
+            self.state = "";
+            "unreadable row"
+        } else if commit.ending.torn {
+            "cut row"
+        } else if self.state.is_empty() {
+            "no start"
+        } else {
+            self.state
+        };
+        Some(self.cached)
     }
 
     fn consume(
@@ -146,18 +178,29 @@ impl Seen {
                 *proved = mine;
                 self.state = "";
             }
+            let kind = || match row.get("payload")?.get_str("type")? {
+                "task_started" => Some("task_started"),
+                "turn_started" => Some("turn_started"),
+                "turn_complete" => Some("turn_complete"),
+                "task_complete" => Some("task_complete"),
+                "turn_aborted" => Some("turn_aborted"),
+                _ => None,
+            };
             match codex::boundary_of(&row).ok()? {
                 Some(Started {
                     root: true,
                     turn_id,
                 }) => {
                     self.turn = turn_id;
+                    self.row = kind()?;
                     self.state = fresh().map_or("", |()| "running");
                 }
                 Some(Ended { turn_id })
-                    if self.state == "running" && turn_id.is_none_or(|t| t == self.turn) =>
+                    if self.state == "running"
+                        && turn_id.as_deref().is_none_or(|t| t == self.turn) =>
                 {
-                    self.state = "ended"
+                    self.state = "ended";
+                    self.row = kind()?;
                 }
                 Some(Unreadable) => return None,
                 _ => {}
@@ -172,14 +215,30 @@ impl Seen {
                 return Some(());
             }
             let message = row.get("message")?;
-            let content = message.get_str("content").unwrap_or_default();
-            self.state = match message.get_str("role")? {
-                "user"
-                    if super::claude::is_tool_result(&row)
-                        || super::claude::is_plumbing(&row, content, false) =>
-                {
-                    self.state
+            let content = match message.get("content")? {
+                V::Str(s) => s.as_str(),
+                V::Arr(parts) => parts
+                    .iter()
+                    .find_map(|p| p.get_str("text"))
+                    .unwrap_or_default(),
+                _ => return None,
+            };
+            let role = message.get_str("role")?;
+            if role == "user" {
+                if content.starts_with("[Request interrupted") {
+                    self.state = fresh().map_or("", |()| "ended");
+                    self.row = "interrupt";
+                    return Some(());
                 }
+                if super::claude::is_tool_result(&row)
+                    || content.starts_with("<bash-")
+                    || super::claude::is_plumbing(&row, content, false)
+                {
+                    return Some(());
+                }
+            }
+            self.row = if role == "user" { "user" } else { "assistant" };
+            self.state = match role {
                 "user" => fresh().map_or("", |()| "running"),
                 "assistant" if self.state.is_empty() => "",
                 "assistant" if row.get("isApiErrorMessage") == Some(&V::Bool(true)) => "failed",
@@ -216,7 +275,11 @@ fn load(dir: &Path) -> Option<V> {
     else {
         return None;
     };
-    let book = crate::json::parse(std::str::from_utf8(&bytes).ok()?).ok()?;
+    decode(&bytes)
+}
+
+fn decode(bytes: &[u8]) -> Option<V> {
+    let book = crate::json::parse(std::str::from_utf8(bytes).ok()?).ok()?;
     for (client, versions) in members(book.get("clients")?)? {
         if !matches!(client.as_str(), "codex" | "claude") {
             return None;
@@ -278,13 +341,18 @@ fn count(
     version: &str,
     slot: &str,
     (file, screen): (Word, Word),
+    row: Word,
 ) -> Option<()> {
     let empty = || V::Obj(vec![]);
     let clients = field(book, "clients", empty())?;
     let versions = field(clients, client, empty())?;
     let totals = field(versions, version, empty())?;
+    match (file, screen) {
+        (_, "") => return add(field(totals, "unknown", empty())?, "screen"),
+        ("running" | "ended" | "failed", _) => {}
+        _ => return add(field(totals, "unknown", empty())?, file),
+    }
     let kind = match (file, screen) {
-        ("", _) | (_, "") => return add(field(totals, "unknown", empty())?, "unproven"),
         (_, "failed") if client == "codex" => return add(totals, "blind"),
         ("running", "idle") => 0,
         ("ended", "busy") => 1,
@@ -296,12 +364,6 @@ fn count(
     let V::Arr(last) = field(book, "last", V::Arr(vec![]))? else {
         return None;
     };
-    let row = match (client, file) {
-        ("codex", _) => "event_msg",
-        (_, "running") => "user",
-        _ => "assistant",
-    };
-
     let ts = Timestamp::now().to_string();
     let values = [ts.as_str(), slot, client, file, screen, row].map(V::str);
     last.push(V::obj(CELLS.into_iter().zip(values)));
@@ -333,10 +395,7 @@ pub(crate) fn observe(
                 ..Seen::default()
             };
         }
-        let file = seen.read(dir, &meta, entry, tool).unwrap_or_else(|| {
-            seen.stamp = None;
-            ""
-        });
+        let file = seen.read(dir, &meta, entry, tool).unwrap_or(seen.why);
         let pair = (file, screen);
         if Some(pair) != seen.pair {
             seen.pair = Some(pair);
@@ -351,7 +410,7 @@ pub(crate) fn observe(
                 load(dir)
                     .unwrap_or_else(|| V::obj([("version", V::Num(1)), ("last", V::Arr(vec![]))]))
             });
-            count(data, client, &version, &slot, pair)?;
+            count(data, client, &version, &slot, pair, seen.row)?;
             seen.counted = true;
         }
         next.insert(slot, seen);
@@ -396,4 +455,12 @@ pub(crate) fn lines(dir: &Path) -> Option<Vec<String>> {
         }
     }
     Some(lines)
+}
+
+/// Exercise both hostile inputs through the existing board fuzz targets.
+#[doc(hidden)]
+pub fn fuzz(bytes: &[u8], tool: ToolKind) {
+    let _ = decode(bytes);
+    let mut proved = false;
+    let _ = Seen::default().consume(bytes, tool, "launch", "id", &mut proved);
 }
