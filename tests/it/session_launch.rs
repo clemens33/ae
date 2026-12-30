@@ -10225,6 +10225,9 @@ fn from_into_a_new_name_takes_the_archives_goal_and_says_so() {
 #[path = "codexfast_spec.rs"]
 mod codexfast_spec;
 
+#[path = "deadresume_spec.rs"]
+mod deadresume_spec;
+
 #[test]
 fn consent2354_session_resume_reports_the_held_exact_conversation() {
     if skip() {

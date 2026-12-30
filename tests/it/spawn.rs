@@ -3064,6 +3064,8 @@ fn a_taskless_spawn_skips_a_slot_a_pending_assignment_reserves() {
 
 #[path = "briefonce_spec.rs"]
 mod briefonce_spec;
+#[path = "deadspawn_spec.rs"]
+mod deadspawn_spec;
 #[path = "enterrest_spawn_spec.rs"]
 mod enterrest_spawn_spec;
 #[allow(

@@ -97,6 +97,7 @@ mod copilot_spec;
 mod credits_doctrine_spec;
 mod ctxpush_spec;
 mod daemons;
+mod deadtool;
 mod dechist_spec;
 mod declared_task_spec;
 mod deliver;

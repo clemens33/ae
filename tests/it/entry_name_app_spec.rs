@@ -47,6 +47,9 @@ use super::support::{PANE_WAIT, has_execed, pane_command};
 #[path = "entry_alone_spec.rs"]
 mod alone_spec;
 
+#[path = "entry_dead_spec.rs"]
+mod dead_spec;
+
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The mark that follows the session the app was opened on.
