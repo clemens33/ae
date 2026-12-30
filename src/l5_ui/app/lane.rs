@@ -836,11 +836,12 @@ pub(crate) fn head(kind: &Kind, main: &str, through: bool) -> (String, String, V
     }
 }
 
-/// What names a turn across re-reads: its fingerprint over everything that
-/// tells it apart. In-process only, never persisted; a collision is 2^-64.
+/// Turn identity across reads. A card uses only the seat, words and second.
 pub(crate) fn key(item: &Item) -> u64 {
     let mut hasher = DefaultHasher::new();
-    item.hash(&mut hasher);
+    let card = matches!(item.kind, Kind::Card { .. });
+    let record = item.record.filter(|_| !card);
+    (item.micros, &item.kind, &item.body, record).hash(&mut hasher);
     hasher.finish()
 }
 
