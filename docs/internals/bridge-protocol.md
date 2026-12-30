@@ -37,13 +37,13 @@ A bridge writing into a session calls the same helpers an agent would, with two 
 export AE_SENDER_OVERRIDE=telegram:clemens
 
 # Plain message into an agent's pane
-~/.ae/sessions/<name>/send claude:lead "deploy is green, proceed"
+~/.ae/sessions/<name>/send lead "deploy is green, proceed"
 
 # Tracked request expecting a reply
-~/.ae/sessions/<name>/ask claude:lead "status check?"
+~/.ae/sessions/<name>/ask lead "status check?"
 
 # Critical review
-~/.ae/sessions/<name>/review codex:coworker "audit the migration"
+~/.ae/sessions/<name>/review coworker "audit the migration"
 
 # Reply to a tracked request (when the chat user replies)
 ~/.ae/sessions/<name>/reply --as telegram:clemens ae-20260528T130000Z-abc123 "approved"

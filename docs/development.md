@@ -1554,8 +1554,8 @@ Significant changes go through cross-model review before commit. Inside an ae se
 review through its visible, steward-monitored helpers:
 
 ```bash
-review codex:reviewer "Review uncommitted changes critically; return findings first."
-# or: spawn codex:reviewer "Review uncommitted changes critically; return findings first."
+review reviewer "Review uncommitted changes critically; return findings first."
+# or: spawn reviewer --using <profile> "Review uncommitted changes critically; return findings first."
 ```
 
 Outside an ae session, use the direct CLI fallback:

@@ -153,6 +153,10 @@ ae version             Show version, tmux floor, auto-upgrade policy, and last c
 ae help                Show short help
 ```
 
+For command help, use `ae stop --help` or `ae stop -h`. The help flag must come last.
+If an earlier word after the command starts with `-`, the command parses the arguments as usual.
+For example, `ae stop demo --reason --help` uses `--help` as the reason.
+
 Every lead's injected role includes `NEVER BUILD`: spawned workers make every product, test and docs tree change so leads preserve context for judgment and gates.
 
 When run inside an ae session, `stop`, `end`, `watchdog`, `rename` and `doctor --refresh`
