@@ -1,0 +1,24 @@
+
+
+❯ Now CASE-X500
+
+∷ API Error: 500 Internal server error. This is a server-side issue,
+  usually temporary — try again in a moment. If it persists, check your
+  inference gateway (127.0.0.1:54815).
+
+❯ Now CASE-X503
+
+∷ API Error: 503 Service Unavailable. This is a server-side issue,
+  usually temporary — try again in a moment. If it persists, check your
+  inference gateway (127.0.0.1:54815).
+
+❯ Then CASE-U
+
+⏺ The task is done.
+
+✻ Cooked for 0s · done 4:05 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

@@ -1,0 +1,24 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ First CASE-U
+
+⏺ The task is done.
+
+✻ Churned for 0s · done 4:04 AM
+
+❯ Now CASE-D
+
+∷ Streaming response ended before any complete data was received.
+  Retrying without streaming. If this keeps happening, check any proxy
+  or gateway between Claude Code and your model provider.
+
+✽ Scurrying… (1s · ↓ 7 tokens)
+  ⎿  Tip: Start small, ask Claude for a plan, and check its edits
+                                                               ○ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt · ← for ag…

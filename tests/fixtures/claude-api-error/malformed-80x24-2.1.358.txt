@@ -1,0 +1,24 @@
+
+
+∷ API Error: API returned an empty or malformed response (HTTP 200) —
+  check for a proxy or gateway intercepting the request. Response:
+  content-type json, body is not valid JSON, size unknown, request-id
+  absent, server other. This was the non-streaming retry of streaming
+  request (no Anthropic request-id), which failed with:
+  stream_truncated, StreamTruncatedError, StreamTruncated; 3 stream
+  events received, first after 7 ms, none in the final 501 ms.
+
+❯ Now CASE-E
+
+∷ API Error: API returned an empty or malformed response (HTTP 200) —
+  check for a proxy or gateway intercepting the request. Response:
+  content-type json, body is not valid JSON, size unknown, request-id
+  absent, server other. This was the non-streaming retry of streaming
+  request (no Anthropic request-id), which failed with:
+  stream_truncated, StreamTruncatedError, StreamTruncated; 3 stream
+  events received, first after 7 ms, none in the final 508 ms.
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

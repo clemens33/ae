@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ First CASE-U
+
+∷ API Error: Connection refused — a firewall or proxy may be blocking it
+  (ECONNREFUSED)
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

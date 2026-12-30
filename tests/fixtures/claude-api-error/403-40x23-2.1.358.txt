@@ -1,0 +1,23 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Now CASE-X401
+
+∷ Please run /login · API Error:
+  401 Stand-in error
+
+❯ Now CASE-X403
+
+∷ API Error: 403 Stand-in error
+
+
+
+
+────────────────────────────────────────
+❯ Once fixed, send a message
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on

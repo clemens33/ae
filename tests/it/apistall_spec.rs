@@ -1027,6 +1027,26 @@ fn a_waiting_worker_goes_on_two_minutes_after_its_connection_was_lost() {
     nobody_is_told(&dir, &seat, "the turn worked");
 }
 
+/// Claude Code 2.1.358 draws the error under another sign and in other words, and its box holds
+/// other grey words. A person sees the trouble at once, the seat goes on, and with the next answer
+/// the trouble is over.
+#[test]
+fn errsign_a_worker_goes_on_after_an_error_under_the_new_sign() {
+    const BROKEN: &str =
+        "∷ API Error: Connection lost mid-response. The response above may be incomplete.";
+    let (rig, seat) = worker("api-newsign");
+    let dir = rig.tool.dir.clone();
+    seat.write("answer", "⏺ The plan is done.");
+    seat.shows(&turn("claude", BROKEN), "Send a message to try again");
+    let told = |action: &str| rows(&dir, action, &seat.name).len();
+    let mut watch = watchdog(&rig, &dir, MINUTE);
+    assert_eq!((told("throttled"), told("throttle-cleared")), (1, 0));
+    goes_on(&rig, &dir, &seat, &mut watch, 1, 2);
+    watch.steps(2);
+    assert_eq!((told("throttled"), told("throttle-cleared")), (1, 1));
+    nobody_is_told(&dir, &seat, "the turn worked");
+}
+
 /// The two minutes belong to one row. Another error of a later turn has its own.
 #[test]
 fn another_error_starts_its_own_two_minutes() {

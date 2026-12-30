@@ -1,0 +1,23 @@
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ First CASE-U
+
+⏺ The task is done.
+
+✻ Sautéed for 0s · done 4:04 AM
+
+❯ Now CASE-X429
+
+∷ API Error: Request rejected
+  (429) · This request would
+  exceed the rate limit of your
+  organization. Please try again
+  later.
+                       ○ low · /effort
+────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────
+  ⏵⏵ bypass permissions on · ← for ag…

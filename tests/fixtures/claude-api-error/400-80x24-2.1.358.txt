@@ -1,0 +1,24 @@
+
+
+❯ Now CASE-X401
+
+∷ Please run /login · API Error: 401 Stand-in error
+
+❯ Now CASE-X403
+
+∷ API Error: 403 Stand-in error
+
+❯ Now CASE-X413
+
+∷ Request too large (max 32MB). Accumulated images and attachments in
+  the conversation pushed the request over the limit. Run /compact, or
+  go back and remove attachments · esc twice to go back
+
+❯ Now CASE-X400
+
+∷ API Error: 400 Stand-in error
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

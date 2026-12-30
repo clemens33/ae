@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Now CASE-X401
+
+∷ Please run /login · API Error: 401 Stand-in error
+
+❯ Now CASE-X403
+
+∷ API Error: 403 Stand-in error
+
+❯ Now CASE-X413
+
+∷ Request too large (max 32MB). Accumulated images and attachments in
+  the conversation pushed the request over the limit. Run /compact, or
+  go back and remove attachments · esc twice to go back
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Run /rewind to go back
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

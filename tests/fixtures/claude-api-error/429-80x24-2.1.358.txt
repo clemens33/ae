@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ First CASE-U
+
+⏺ The task is done.
+
+✻ Brewed for 0s · done 4:04 AM
+
+❯ Now CASE-X429
+
+∷ API Error: Request rejected (429) · This request would exceed the rate
+  limit of your organization. Please try again later.
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle)
