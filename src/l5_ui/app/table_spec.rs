@@ -843,27 +843,183 @@ fn a_web_address_cut_by_a_wrap_opens_whole_from_every_piece() {
     }
 }
 
-#[test]
-fn the_reader_panel_draws_the_same_table_without_a_border_out_of_line() {
-    let r = render(&source_of(&STEPS, ":---"), 60);
+/// `r` as the reader panel puts it on a screen of `width` cells, a header row
+/// above it.
+fn panel(r: &Rendered, width: u16) -> Buffer {
     let view = markdown::View {
         path: "/w/r.md",
         line: None,
         lines: &[],
-        shown: markdown::Shown::Rendered(&r),
+        shown: markdown::Shown::Rendered(r),
         refusal: None,
         top: 0,
         links: 1,
     };
-    let height = u16::try_from(r.rows())
-        .unwrap_or(u16::MAX)
-        .saturating_add(1);
-    let mut b = Buffer::empty(Rect::new(0, 0, 60, height));
+    let height = u16::try_from(r.rows()).unwrap_or(u16::MAX);
+    let mut b = Buffer::empty(Rect::new(0, 0, width, height.saturating_add(1)));
     let _ = super::draw::draw_markdown(&view, None, &mut b);
-    let borders = |y: u16| -> Vec<u16> { (0..60).filter(|x| b[(*x, y)].symbol() == "|").collect() };
-    let first = borders(1);
+    b
+}
+
+/// The columns of row `y` that hold a border on the drawn screen.
+fn borders(b: &Buffer, y: u16) -> Vec<u16> {
+    (0..b.area.width)
+        .filter(|x| b[(*x, y)].symbol() == "|")
+        .collect()
+}
+
+#[test]
+fn the_reader_panel_draws_the_same_table_without_a_border_out_of_line() {
+    let r = render(&source_of(&STEPS, ":---"), 60);
+    let b = panel(&r, 60);
+    let first = borders(&b, 1);
     assert_eq!(first.len(), 6, "{}", dump(&r));
-    for (y, text) in (1..height).zip(texts(&r)) {
-        assert!(is_line(text) || borders(y) == first, "{text:?}");
+    for (y, text) in (1..b.area.height).zip(texts(&r)) {
+        assert!(is_line(text) || borders(&b, y) == first, "{text:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// tablewidth: a table measures text as the screen places it (lead ruling
+// ae-20261230T102620Z-0315bb4b). The oracle is the drawn buffer or a row
+// counted by hand, never a width function.
+// ---------------------------------------------------------------------------
+
+/// Umlauts, dashes, quotes, arrows, emoji, Chinese and combining marks.
+const SIGNS: [&[&str]; 4] = [
+    &["Größe", "Übersicht für die Prüfung", "Rückgabe →"],
+    &["groß – klein", "Ä Ö Ü ß é … „so“ × ° •", "fünf"],
+    &[
+        "☕ ✅ ⚠\u{fe0f} ⚠",
+        "表格 und Wörter in 中文",
+        "e\u{301}te\u{301}",
+    ],
+    &[
+        "schön",
+        "Die Größe der Übersicht fällt für Österreich größer aus",
+        "ja",
+    ],
+];
+
+#[test]
+fn every_border_stands_in_one_column_of_the_drawn_screen() {
+    let source = source_of(&SIGNS, ":---:");
+    // The three columns need 12, 55 and 10 cells on the screen, 87 in all.
+    for width in 28..=100 {
+        let r = markdown::render(&source, width);
+        let b = panel(&r, u16::try_from(width).unwrap_or(u16::MAX));
+        let first = borders(&b, 1);
+        assert_eq!(first.len(), 4, "at {width}\n{}", dump(&r));
+        for (y, text) in (1..b.area.height).zip(texts(&r)) {
+            assert!(
+                is_line(text) || borders(&b, y) == first,
+                "at {width}: {text:?}\n{}",
+                dump(&r)
+            );
+        }
+        let edge = first.last().map(|x| usize::from(*x) + 1);
+        assert_eq!(edge, Some(width.min(87)), "the lane is used\n{}", dump(&r));
+        assert_eq!(texts(&r).iter().any(|t| is_line(t)), width < 87);
+    }
+}
+
+#[test]
+fn umlauts_and_dashes_take_one_cell_in_the_choice_of_the_form() {
+    // Two columns of 8 cells and seven of borders are 23, of six cells 19.
+    let source = "| Größe | Übung |\n|:---|:---|\n| äöüßéàèù | –…→×ÄÖÜé |\n";
+    let rows = |width: usize| -> Vec<String> {
+        let r = markdown::render(source, width);
+        texts(&r).into_iter().map(str::to_owned).collect()
+    };
+    assert_eq!(
+        rows(23),
+        ["| Größe    | Übung    |", "| äöüßéàèù | –…→×ÄÖÜé |"]
+    );
+    for width in [22, 19] {
+        assert!(rows(width).iter().any(|text| is_line(text)), "{width}");
+    }
+    // The list wraps by the older upper bound, so only its form is held here.
+    let list = rows(18);
+    assert!(list[0].starts_with("Größe:"), "{list:?}");
+    assert!(!list.concat().contains('|'), "{list:?}");
+}
+
+#[test]
+fn a_word_with_umlauts_that_fits_its_column_stays_whole() {
+    let source = "| Name | Bemerkung |\n|:---|:---|\n\
+                  | Größe | für die Übergröße zählt bei Grüße |\n";
+    // 5 + 10 cells and seven of borders.
+    let r = markdown::render(source, 22);
+    let rows: Vec<&str> = texts(&r).into_iter().filter(|t| !is_line(t)).collect();
+    assert_eq!(
+        rows,
+        [
+            "| Name  | Bemerkung  |",
+            "| Größe | für die    |",
+            "|       | Übergröße  |",
+            "|       | zählt bei  |",
+            "|       | Grüße      |",
+        ]
+    );
+}
+
+#[test]
+fn padding_right_and_centre_counts_an_umlaut_as_one_cell() {
+    let source = "| Größe | Ärger |\n|---:|:---:|\n| ü | ö |\n| – | „ß“ |\n";
+    assert_eq!(
+        texts(&markdown::render(source, 40)),
+        [
+            "| Größe | Ärger |",
+            "|     ü |   ö   |",
+            "|     – |  „ß“  |",
+        ]
+    );
+}
+
+#[test]
+fn a_wrap_never_parts_a_sign_from_what_is_joined_to_it() {
+    let coder = "👩\u{200d}💻";
+    let accent = "e\u{301}";
+    let source = format!(
+        "| Zeichen | Akzente |\n|:---|:---|\n| {} | {} |\n",
+        coder.repeat(9),
+        accent.repeat(20)
+    );
+    for width in 19..=26 {
+        let r = markdown::render(&source, width);
+        let (mut signs, mut letters) = (0, 0);
+        for text in texts(&r).into_iter().filter(|text| !is_line(text)) {
+            let row = padded(text);
+            assert_eq!(row.len(), 2, "at {width}\n{}", dump(&r));
+            if row[0].contains('👩') || row[0].contains('💻') {
+                assert_eq!(row[0].replace(coder, "").trim(), "", "at {width}");
+                signs += row[0].matches(coder).count();
+            }
+            if row[1].contains('\u{301}') {
+                assert_eq!(row[1].replace(accent, "").trim(), "", "at {width}");
+                letters += row[1].matches(accent).count();
+            }
+        }
+        assert_eq!((signs, letters), (9, 20), "at {width}\n{}", dump(&r));
+        let b = panel(&r, u16::try_from(width).unwrap_or(u16::MAX));
+        let first = borders(&b, 1);
+        for (y, text) in (1..b.area.height).zip(texts(&r)) {
+            assert!(is_line(text) || borders(&b, y) == first, "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn the_chat_lane_draws_the_same_borders_in_line() {
+    for width in [100, 80, 60] {
+        let mut a = app(vec![said(&source_of(&SIGNS, ":---"))]);
+        let b = frame(&mut a, width, 90);
+        let rows: Vec<Vec<u16>> = (0..b.area.height)
+            .map(|y| borders(&b, y))
+            .filter(|row| !row.is_empty())
+            .collect();
+        assert!(rows.len() >= SIGNS.len(), "a grid in a frame of {width}");
+        assert_eq!(rows[0].len(), 4, "in a frame of {width}");
+        assert!(rows.iter().all(|row| *row == rows[0]), "{width}: {rows:?}");
     }
 }
