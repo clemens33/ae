@@ -103,14 +103,11 @@ impl Seen {
         self.stamp = Some(stat.clone());
         self.cached = "launch";
         let launch = meta.launch_id(slot)?;
-        let mut proved = tool.names_its_conversation() || from > 0;
         let cap = 1024 * 1024;
-        if !proved && stat.len() > cap {
-            // The marker search covers a fixed prefix, once per start and file.
-            proved = *self.header.get_or_insert_with(|| {
-                super::launch_cursor(entry, launch)
-                    .is_some_and(|c| c.path == self.path && c.identity == super::identity_of(&stat))
-            });
+        let mut proved = tool.names_its_conversation() || from > 0 || self.header == Some(true);
+        if !proved && self.header.is_none() && stat.len() > cap {
+            proved = super::launch_cursor(entry, launch)
+                .is_some_and(|c| c.path == self.path && c.identity == super::identity_of(&stat));
         }
         let at = stat.len().saturating_sub(cap).max(from);
         if at != from || from == 0 {
@@ -138,6 +135,10 @@ impl Seen {
         };
         let commit =
             super::stream_span(&path, &stat, at, stat.len(), super::FNV_BASIS, &mut visit).ok()?;
+        // A short prefix can still grow its first developer marker.
+        if proved || stat.len() > 256 * 1024 {
+            self.header.get_or_insert(proved);
+        }
         self.offset = commit.committed;
         self.cached = if self.foreign || !proved {
             self.state = "";
