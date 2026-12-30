@@ -372,13 +372,17 @@ pub(crate) fn standing_limit(capture: &str, agent_bin: &str) -> bool {
 /// draft can quote a rule and a mode row. Only the rows below the last rule
 /// belong to the footer.
 fn claude_box(rows: &[&str]) -> Option<(usize, usize)> {
+    claude_box_with_marker(rows, '❯')
+}
+
+fn claude_box_with_marker(rows: &[&str], marker: char) -> Option<(usize, usize)> {
     let lower = rows
         .iter()
         .rposition(|row| claude_box_bottom(row.trim_end()))?;
     let upper = rows[..lower].iter().rposition(|row| {
         claude_border(row.trim_end()) || claude_scroll_border(row.trim_end(), '↑')
     })?;
-    (rows[upper + 1].starts_with('❯') || claude_scroll_border(rows[upper].trim_end(), '↑'))
+    (rows[upper + 1].starts_with(marker) || claude_scroll_border(rows[upper].trim_end(), '↑'))
         .then_some((upper + 1, lower))
 }
 
@@ -2811,6 +2815,54 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         HarnessState::Unknown
     };
     Some(FrameReading { state, current })
+}
+
+/// Display only, on an otherwise active seat with an unknown frame. A
+/// person can still be typing, or the turn can still be running, without
+/// the complete frame we would need to start the idle clock.
+pub(crate) fn unread_claude(capture: &str, tool: ToolKind) -> bool {
+    if tool.adapter().identity != IdentitySpec::BorderComposer {
+        return false;
+    }
+    let mut rows: Vec<_> = capture.lines().collect();
+    let _ = claude_furniture(&mut rows, true);
+    let Some((prompt, lower)) = claude_box(&rows) else {
+        // Shell mode replaces both the prompt and the mode row while typing.
+        return claude_box_with_marker(&rows, '!')
+            .and_then(|(_, lower)| rows.get(lower + 1))
+            .is_none_or(|row| row.trim() != "! for shell mode");
+    };
+    // Include a draft that wraps, starts on its second row or has scrolled.
+    let Some((first, rest)) = rows[prompt..lower].split_first() else {
+        return true;
+    };
+    if (drawn(first) != "❯" && !claude_failure_hint_row(first))
+        || rest.iter().any(|row| !drawn(row).is_empty())
+    {
+        return false;
+    }
+    let footer: Vec<_> = rows[lower + 1..].iter().map(|row| row.trim()).collect();
+    let mode = footer.iter().rposition(|row| claude_mode(row));
+    if claude_agents(&footer[mode.map_or(0, |at| at + 1)..])
+        || mode.is_some_and(|at| {
+            let row = footer[at];
+            interrupt_offered(row) || claude_count_cell(row).is_some() || claude_count_cut(row)
+        })
+    {
+        return false;
+    }
+    let output = claude_output(&rows[..prompt - 1]);
+    claude_turn(output).is_none() && !compaction_bar(output)
+}
+
+/// Older releases show the progress of /compact on the next row.
+fn compaction_bar(rows: &[&str]) -> bool {
+    let [.., action, bar] = rows else {
+        return false;
+    };
+    drawn(action).ends_with(" Compacting conversation…")
+        && bar.trim().starts_with(['▰', '▱'])
+        && drawn(bar).ends_with('%')
 }
 
 /// Stop at the nearest output behind the measured notices. Keep the

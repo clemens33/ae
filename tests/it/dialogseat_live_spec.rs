@@ -92,13 +92,15 @@ while (1) {
 "#;
 
 /// `<root>/bin/tmux`: counts the pane reads on this fixture's socket and keeps
-/// the watchdog's notices, then runs the real tmux unchanged.
+/// the watchdog's notices, then runs the real tmux unchanged. While `<root>/blind`
+/// exists every pane read fails.
 const TMUX: &str = r#"#!/usr/bin/perl
 use strict; use warnings;
 my $root = '__ROOT__'; my $real = '__TMUX__';
 my $owned = grep { $_ eq "$root/sock" } @ARGV;
 if ($owned && grep { $_ eq 'capture-pane' } @ARGV) {
     open(my $log, '>>', "$root/captures") or die; print $log "capture\n"; close $log;
+    exit 1 if -e "$root/blind";
 }
 if ($owned && (grep { $_ eq 'display-message' } @ARGV) && $ARGV[-1] =~ /^\[ae watchdog\] /) {
     open(my $log, '>>', "$root/notifications") or die; print $log "$ARGV[-1]\n"; close $log;
@@ -427,6 +429,29 @@ impl Seat {
     fn shown(&self) -> String {
         let fact = self.tmux(&["show-options", "-qv", "-t", "s", ae::theme::AGENTS_OPTION]);
         fact.split(':').nth(2).unwrap_or_default().to_owned()
+    }
+
+    /// The overview has `word` for the seat, and the border of its pane says `said`.
+    #[track_caller]
+    fn shows(&self, word: &str, said: &str, frame: &str) {
+        assert_eq!(self.shown(), word, "the overview\n{frame}");
+        let border = self.tmux(&[
+            "show-options",
+            "-pqv",
+            "-t",
+            &self.pane,
+            ae::theme::PANE_STATE_OPTION,
+        ]);
+        let last = border.trim().rsplit(' ').next();
+        assert_eq!(last, Some(said), "the border: {border}\n{frame}");
+    }
+
+    /// The states in the overview as the app reads it, or nothing when the app refuses it.
+    fn overview(&self) -> Option<Vec<String>> {
+        let fact = self.tmux(&["show-options", "-qv", "-t", "s", ae::theme::AGENTS_OPTION]);
+        let written = fact.split(';').nth(1)?.parse().ok()?;
+        let agents = ae::tmux::parse_picker_agents(fact.trim(), written)?;
+        Some(agents.into_iter().map(|agent| agent.state).collect())
     }
 
     /// What a refused send says. The caller proves that no byte reached the pane.
@@ -848,6 +873,144 @@ fn nidle_the_overview_follows_a_stock_claude_through_its_first_turn() {
     }
     seat.stop_watchdog();
     assert!(wire(&seat.root).is_empty(), "no byte");
+}
+
+/// `frame` with `from` replaced, which it holds.
+fn other(frame: &str, from: &str, to: &str) -> String {
+    let other = frame.replacen(from, to, 1);
+    assert_ne!(other, frame, "setup: {from:?}\n{frame}");
+    other
+}
+
+/// The slot beside the box of a pane of 40 columns: what Claude draws there, and its counter.
+const EFFORT_40: &str = "                       ○ low · /effort";
+const COUNTER_40: &str = "                 9% until auto-compact";
+
+/// nidle: a Claude whose screen ae cannot read does not look busy. The overview and the border say
+/// "unknown": over a resumed conversation without an answer, an error, a notice and a dialog that
+/// nobody has measured.
+#[test]
+fn nidle_a_claude_that_ae_cannot_read_is_shown_as_unknown() {
+    let notice = other(stock!("first-40x23"), EFFORT_40, "  A notice of tomorrow");
+    let consent = include_str!("../fixtures/claude-bypass-consent/consent-80x24-2.1.358.txt");
+    let title = "WARNING: Claude Code running in Bypass Permissions mode";
+    let dialog = other(consent, title, "A question of tomorrow");
+    let narrow = [stock!("unanswered-40x23"), stock!("failed-40x23"), &notice];
+    for (tag, size, frames) in [
+        ("nidle-unread", PHONE, &narrow[..]),
+        ("nidle-dialog", (80, 24), &[dialog.as_str()][..]),
+    ] {
+        let mut seat = Seat::on("claude", tag, size, frames[0]);
+        seat.watchdog();
+        for frame in frames {
+            seat.redraw(frame);
+            seat.looks(2);
+            seat.shows("stale", "unknown", frame);
+        }
+        seat.stop_watchdog();
+        assert!(wire(&seat.root).is_empty(), "{tag}: no byte");
+        no_auto_answer(&seat.events());
+    }
+}
+
+/// nidle: a running turn keeps the working mark on each of its screens in a pane as narrow as a
+/// phone, also where only the mode row proves it: by its offer to interrupt, or by its count of
+/// shells. A read of the pane that fails proves nothing and changes nothing.
+#[test]
+fn nidle_a_running_claude_stays_working_in_a_narrow_pane() {
+    let counted = other(stock!("unanswered-40x23"), "← for ag…", "1 shell ·");
+    let mut seat = Seat::on("claude", "nidle-busy", PHONE, stock!("bare-40x23"));
+    seat.watchdog();
+    for frame in [
+        stock!("bare-40x23"),
+        stock!("bare-tip-40x23"),
+        stock!("turn-40x23"),
+        stock!("hook-40x23"),
+        stock!("hook-tip-40x23"),
+        stock!("hook-stop-40x23"),
+        stock!("hook-long-40x23"),
+        stock!("turn-queued-40x23"),
+        stock!("turn-draft-40x23"),
+        stock!("compacting-40x23"),
+        stock!("retry-40x23"),
+        stock!("shellmode-40x23"),
+        &counted,
+    ] {
+        seat.redraw(frame);
+        seat.looks(1);
+        seat.shows("working", "working", frame);
+    }
+    write(seat.root.join("blind"), "");
+    seat.looks(2);
+    seat.shows("working", "working", "no answer of tmux");
+    seat.stop_watchdog();
+    assert!(wire(&seat.root).is_empty(), "no byte");
+}
+
+/// nidle: an agent that runs behind a quiet box is work. The mode row cannot count a single one.
+#[test]
+fn nidle_a_claude_with_an_agent_in_the_background_stays_working() {
+    let frame = include_str!("../fixtures/harness-state/taskcell/agent-2.1.358-38x40.esc");
+    let mut seat = Seat::on("claude", "nidle-agent", (38, 40), frame);
+    let screen = seat.tmux(&["capture-pane", "-p", "-t", &seat.pane]);
+    assert!(screen.contains("◯ general-purpose"), "setup: {screen}");
+    seat.watchdog();
+    seat.looks(2);
+    seat.shows("working", "working", &screen);
+    seat.stop_watchdog();
+}
+
+/// nidle: typed text at rest keeps the mark of today, in one row, in several and as a command of the
+/// shell mode.
+#[test]
+fn nidle_a_claude_with_typed_text_keeps_its_mark() {
+    let one = stock!("draft-40x23").trim_start_matches('\n');
+    let typed = "a thought for later";
+    let two = other(one, typed, &format!("{typed}\n  and one more row"));
+    let below = other(one, typed, "\n  only in the second row");
+    let mut seat = Seat::on("claude", "nidle-typed", PHONE, one);
+    seat.watchdog();
+    for frame in [one, &two, &below, stock!("draft-shellmode-40x23")] {
+        seat.redraw(frame);
+        seat.looks(2);
+        seat.shows("working", "working", frame);
+    }
+    seat.stop_watchdog();
+    assert!(wire(&seat.root).is_empty(), "no byte");
+}
+
+/// nidle: a context counter on a screen that ae cannot read costs nobody the overview. The app
+/// refuses the whole overview when an unknown seat has a counter in it.
+#[test]
+fn nidle_the_overview_survives_a_counter_on_an_unread_screen() {
+    let read = other(stock!("first-40x23"), EFFORT_40, COUNTER_40);
+    let unread = other(stock!("unanswered-40x23"), EFFORT_40, COUNTER_40);
+    let mut seat = Seat::on("claude", "nidle-counter", PHONE, &read);
+    seat.watchdog();
+    seat.looks(2);
+    let fact = seat.tmux(&["show-options", "-qv", "-t", "s", ae::theme::AGENTS_OPTION]);
+    assert!(fact.trim().ends_with(":9"), "setup: a counter: {fact}");
+    seat.redraw(&unread);
+    seat.looks(2);
+    assert_eq!(seat.overview(), Some(vec!["stale".to_owned()]), "{unread}");
+    seat.stop_watchdog();
+}
+
+/// nidle: the mark of every other tool stays, also of the one that shares the reader of Claude.
+#[test]
+fn nidle_another_tool_that_ae_cannot_read_stays_working() {
+    let frame = stock!("unanswered-40x23");
+    for (tool, tag) in [
+        ("muse", "nidle-muse"),
+        ("codex", "nidle-codex"),
+        ("grok", "nidle-grok"),
+    ] {
+        let mut seat = Seat::on(tool, tag, (40, 23), frame);
+        seat.watchdog();
+        seat.looks(2);
+        seat.shows("working", "working", frame);
+        seat.stop_watchdog();
+    }
 }
 
 /// One `ae --local lw --no-attach` against the fake seat: a fresh launch the

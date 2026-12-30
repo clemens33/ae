@@ -2,8 +2,8 @@
 
 Captured on macOS on 2026-12-30: Claude Code 2.1.358, tmux 3.8, a private pane with a scratch home
 and a local stub for the model. The two `first-mail` frames come from a real login. The size in a
-name is columns by rows. `tests/it/stockclaude_spec.rs` reads every `.txt`, and
-`tests/it/gateread_spec.rs` reads the two `.esc`.
+name is columns by rows. `tests/it/stockclaude_spec.rs` reads every `.txt` except `draft-shellmode`,
+which `tests/it/dialogseat_live_spec.rs` draws. `tests/it/gateread_spec.rs` reads the two `.esc`.
 
 A `.txt` is what the watchdog reads: `capture-pane -p -J -S -40 -E -`, plain text with the rows that
 scrolled away. The frames with `status`, `odd`, `plan` and `question` in their name show the screen
@@ -21,7 +21,7 @@ project path reads `~/work` and the plan reads `Claude Pro`.
 | `turn-*` | a running turn with its counter; `turn-draft` with typed text, `turn-queued` with a queued message |
 | `hook-*` | a running turn while a hook of the person writes its message into the status, which wraps |
 | `compacting`, `compacted` | a running compaction, and its notice, which wraps |
-| `draft-*` | typed text at rest |
+| `draft-*` | typed text at rest; `draft-shellmode` is a command of the shell mode |
 | `verbose-*` | a finished turn in verbose mode, which counts tokens beside the box |
 | `stopped-*` | a turn that a person stopped with Esc, in text and in a tool; `stopped-resumed` was killed in a tool and then resumed |
 | `stopping` | the moment of an Esc: the tool still runs, without a spinner |

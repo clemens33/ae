@@ -394,6 +394,8 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   even at 40 columns. A spinner marks a running turn before the timer appears.
   An empty box below a finished turn or the startup banner can start the idle clock.
   The status line can still supply the model and effort when ae recognizes its format.
+  An unrecognized screen without a draft or running job shows `unknown` on the pane border.
+  In the fleet strip, that session mark (`◌`) takes priority over `working`.
 - **Ordinary sends wait for an empty composer under the seat lock.** An existing chip blocks even a resend.
   On Claude, Codex and Muse, ae checks the visible draft before the first Enter and every retry.
   A full box must match the entire paste or show its lone counted chip. A prefix alone blocks Enter.

@@ -3957,6 +3957,21 @@ impl Cycle<'_> {
                     verdict: booked.verdict,
                 },
             );
+            // The pane, roster and session mark show an unread screen as
+            // unknown. A stale mark cannot carry a counter. Decide here so
+            // the verdict for notices and accounting stays intact.
+            let task = activity.task_running == Some(true);
+            let frame = seen.harness.frame;
+            let shown = if capture_ok
+                && shown == Verdict::Active
+                && frame == HarnessState::Unknown
+                && !task
+                && crate::harness_state::unread_claude(&capture, tool)
+            {
+                Verdict::Stale
+            } else {
+                shown
+            };
             if capture_ok
                 && capture_strict
                 && !matches!(shown.mark(), Mark::Dead | Mark::Stale)
@@ -3980,8 +3995,6 @@ impl Cycle<'_> {
             });
             // The seat tool's job, as this cycle proved it: what every
             // published mark composes with (`SeatVerdict`).
-            let task = activity.task_running == Some(true);
-            let frame = seen.harness.frame;
             by_slot.push((
                 slot.clone(),
                 SeatVerdict {
