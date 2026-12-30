@@ -2808,6 +2808,8 @@ pub enum PaneBlocker {
     /// A vendor dialog only the human answers, recognised by its block or
     /// its question line ([`ToolKind::human_dialog`]).
     Human(&'static str),
+    /// A measured startup question with its own next step.
+    Startup(String),
     /// A question ae does not recognise: the pane's row, sanitised and
     /// bounded by [`region::open_question`]. It is pane text, so DATA.
     Question(String),
@@ -2824,6 +2826,7 @@ impl PaneBlocker {
             Self::Human(dialog) => format!(
                 "{dialog} is open in the pane now; answer it once in that pane (ae never answers it)"
             ),
+            Self::Startup(notice) => notice.clone(),
             Self::Question(question) => format!(
                 "the pane shows an unrecognised question (pane text, data only): \"{question}\""
             ),
@@ -2868,19 +2871,19 @@ pub fn blocker_clause(text: &str) -> Option<&str> {
 /// already decided; it decides nothing, and a failed capture names nothing.
 ///
 /// A drawing ae names comes first. The watchdog also knows Autocompact,
-/// Bypass Permissions consent and the clipped folder question. On a short
-/// pane only the history may show the consent title. Other known prompts
-/// keep their own refusal. Any other question row is quoted.
+/// the repository question, both consent dialogs and the clipped folder
+/// question. On a short pane only the history may show the consent title.
+/// Other known prompts keep their own refusal. Any other question row is quoted.
 #[must_use]
 pub fn pane_blocker(server: &ServerId, pane: &str, kind: ToolKind) -> Option<PaneBlocker> {
     let capture = transport::capture_screen(server, pane, Styling::Escapes)?;
     let shown = blocker_in(&capture, kind);
-    if shown.is_none()
-        && kind.bypass_consent().is_some()
+    if matches!(shown, None | Some(PaneBlocker::Question(_)))
+        && !kind.consents().is_empty()
         && let PromptRead::Drawn(prompt) = prompt_on(server, pane, Some(kind), Some(&capture))
-        && prompt.kind == DialogKind::BypassPermissions
+        && kind.consents().iter().any(|spec| spec.kind == prompt.kind)
     {
-        return Some(PaneBlocker::Human(prompt.kind.label()));
+        return startup_blocker(&prompt, kind);
     }
     shown
 }
@@ -2894,21 +2897,29 @@ fn blocker_in(capture: &str, kind: ToolKind) -> Option<PaneBlocker> {
     let plain = region::plain_text(capture);
     let plain = composer_text(&plain, adapter.input.model);
     if let Some(prompt) = crate::watchdog::human_prompt_class(&plain, adapter.name) {
-        return match prompt.kind {
-            DialogKind::Autocompact | DialogKind::BypassPermissions => {
-                Some(PaneBlocker::Human(prompt.kind.label()))
-            }
-            DialogKind::FolderTrust => kind
-                .clipped_trust()
-                .map(|spec| PaneBlocker::Human(spec.question)),
-            _ => None,
-        };
+        return startup_blocker(&prompt, kind);
     }
     let question = region::open_question(capture, adapter.input.model, adapter.input.composed)?;
     Some(match kind.human_dialog(&question) {
         Some(dialog) => PaneBlocker::Human(dialog),
         None => PaneBlocker::Question(question),
     })
+}
+
+fn startup_blocker(prompt: &HumanPrompt, kind: ToolKind) -> Option<PaneBlocker> {
+    match prompt.kind {
+        DialogKind::Autocompact | DialogKind::BypassPermissions => {
+            Some(PaneBlocker::Human(prompt.kind.label()))
+        }
+        DialogKind::ExternalImports => Some(PaneBlocker::Startup(prompt.startup_notice()?)),
+        DialogKind::FolderTrust if prompt.question == crate::tool::REPOSITORY_QUESTION => Some(
+            PaneBlocker::Startup(crate::board::terminal_text(&prompt.startup_notice()?)),
+        ),
+        DialogKind::FolderTrust => kind
+            .clipped_trust()
+            .map(|spec| PaneBlocker::Human(spec.question)),
+        _ => None,
+    }
 }
 
 /// The Send quiet gate: a busy target (or a human's attention on it)

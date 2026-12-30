@@ -153,8 +153,9 @@ pub(crate) struct ClippedTrust {
     pub(crate) choices: [&'static str; 2],
 }
 
-/// The warning before a tool starts without permission checks.
-pub(crate) struct BypassConsent {
+/// A startup decision only the person at the pane may make.
+pub(crate) struct Consent {
+    pub(crate) kind: crate::watchdog::DialogKind,
     pub(crate) title: &'static str,
     pub(crate) choices: [&'static str; 2],
     pub(crate) selected: char,
@@ -1021,6 +1022,10 @@ pub(crate) struct PromptSpec {
 pub(crate) enum FolderAt {
     /// Under [`TrustSpec::heading`], directly above the question.
     UnderHeading,
+    /// Under the heading, optionally followed by the note and a project root.
+    Codex { note: &'static str, window: usize },
+    /// The project root and the folder the tool opened, under the question.
+    Repository { opened_from: &'static str },
     /// Under the question ([`TrustSpec::heading`]), on one bare row or
     /// several rows with a gutter. The paragraphs follow the folder.
     UnderQuestion,
@@ -1032,8 +1037,8 @@ pub(crate) enum FolderAt {
 /// (`watchdog`'s `wrapped_folder`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TrustSpec {
-    /// The heading above the folder. In the [`FolderAt::UnderQuestion`]
-    /// layout the question itself serves as the heading.
+    /// The heading above the folder. When the paths follow the question,
+    /// the question itself serves as the heading.
     pub(crate) heading: &'static str,
     /// Every paragraph from the question to the options, in order, the
     /// question's own first.
@@ -1350,7 +1355,7 @@ const CLAUDE_TRUST_2354: PromptSpec = PromptSpec {
     keys: &["to confirm · "],
     window: 20,
     hint_last: false,
-    also: None,
+    also: Some(&CLAUDE_REPO_TRUST),
     trust: Some(TrustSpec {
         heading: "Trust this folder?",
         paragraphs: &["Files here can run code without asking. Learn more"],
@@ -1371,6 +1376,34 @@ const CLAUDE_TRUST_2354: PromptSpec = PromptSpec {
         compact: false,
         wrap: None,
         folder: FolderAt::UnderQuestion,
+    }),
+};
+
+pub(crate) const REPOSITORY_QUESTION: &str = "Trust this repository?";
+
+// 2.1.358 asks about the main checkout even in a subfolder or a linked worktree.
+const CLAUDE_REPO_TRUST: PromptSpec = PromptSpec {
+    question: Question::StartsWith(REPOSITORY_QUESTION),
+    title: None,
+    selected: '❯',
+    keys: &["to confirm · "],
+    window: 20,
+    hint_last: false,
+    also: None,
+    trust: Some(TrustSpec {
+        heading: REPOSITORY_QUESTION,
+        paragraphs: &["Files here can run code without asking. Learn more"],
+        options: &["No, exit", "Yes, I trust this repository"],
+        yes: "Yes, I trust this repository",
+        hints: &["enter to confirm · esc to cancel"],
+        trailer: 0,
+        measured: "claude 2.1.358",
+        home: None,
+        compact: false,
+        wrap: None,
+        folder: FolderAt::Repository {
+            opened_from: "Opened from",
+        },
     }),
 };
 
@@ -1667,7 +1700,11 @@ const CODEX: ToolAdapter = ToolAdapter {
             home: None,
             compact: false,
             wrap: None,
-            folder: FolderAt::UnderHeading,
+            folder: FolderAt::Codex {
+                note: "Note: You’re in a subdirectory of a Git project. Trusting will apply to the \
+                       repository root:",
+                window: 21,
+            },
         }),
     }),
     // MEASURED on codex 0.163.0 (F2, or a click on its footer warning):
@@ -2565,15 +2602,28 @@ impl ToolKind {
     }
 
     /// Claude Code 2.1.358, 39 to 120 columns. Only a person may consent.
-    pub(crate) const fn bypass_consent(self) -> Option<BypassConsent> {
+    pub(crate) const fn consents(self) -> &'static [Consent] {
         match self {
-            Self::Claude => Some(BypassConsent {
-                title: "WARNING: Claude Code running in Bypass Permissions mode",
-                choices: ["No, exit", "Yes, I accept"],
-                selected: '❯',
-                hint: "enter to confirm · esc to cancel",
-            }),
-            _ => None,
+            Self::Claude => &[
+                Consent {
+                    kind: crate::watchdog::DialogKind::BypassPermissions,
+                    title: "WARNING: Claude Code running in Bypass Permissions mode",
+                    choices: ["No, exit", "Yes, I accept"],
+                    selected: '❯',
+                    hint: "enter to confirm · esc to cancel",
+                },
+                Consent {
+                    kind: crate::watchdog::DialogKind::ExternalImports,
+                    title: "Allow external CLAUDE.md file imports?",
+                    choices: [
+                        "No, disable external imports",
+                        "Yes, allow external imports",
+                    ],
+                    selected: '❯',
+                    hint: "enter to confirm · esc to disable",
+                },
+            ],
+            _ => &[],
         }
     }
 
@@ -3419,7 +3469,32 @@ mod tests {
                             keys: &["to confirm · "],
                             window: 20,
                             hint_last: false,
-                            also: None,
+                            also: Some(&PromptSpec {
+                                question: Question::StartsWith("Trust this repository?"),
+                                title: None,
+                                selected: '❯',
+                                keys: &["to confirm · "],
+                                window: 20,
+                                hint_last: false,
+                                also: None,
+                                trust: Some(TrustSpec {
+                                    heading: "Trust this repository?",
+                                    paragraphs: &[
+                                        "Files here can run code without asking. Learn more"
+                                    ],
+                                    options: &["No, exit", "Yes, I trust this repository"],
+                                    yes: "Yes, I trust this repository",
+                                    hints: &["enter to confirm · esc to cancel"],
+                                    trailer: 0,
+                                    measured: "claude 2.1.358",
+                                    home: None,
+                                    compact: false,
+                                    wrap: None,
+                                    folder: FolderAt::Repository {
+                                        opened_from: "Opened from",
+                                    },
+                                }),
+                            }),
                             trust: Some(TrustSpec {
                                 heading: "Trust this folder?",
                                 paragraphs: &["Files here can run code without asking. \
@@ -3574,7 +3649,11 @@ mod tests {
                             home: None,
                             compact: false,
                             wrap: None,
-                            folder: FolderAt::UnderHeading,
+                            folder: FolderAt::Codex {
+                                note: "Note: You’re in a subdirectory of a Git project. Trusting \
+                                       will apply to the repository root:",
+                                window: 21,
+                            },
                         }),
                     }),
                     startup: Some(CODEX_LOGIN),

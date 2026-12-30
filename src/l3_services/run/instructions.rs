@@ -205,6 +205,14 @@ pub(crate) fn owed_way_back(
 ) -> Option<String> {
     let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
     let channel = Channel::of(tool);
+    if class != Class::Spend
+        && channel != Channel::None
+        && slot != "main"
+        && crate::requests::is_slot(slot)
+        && awaiting_id(meta, slot, tool)
+    {
+        return Some("wait for its first turn, or answer a question in its pane".to_owned());
+    }
     let route = || recovery(dir, meta, slot, super::context_route(tool), name);
     if channel == Channel::Measured
         && matches!(class, Class::Unproved | Class::Stale)
@@ -242,6 +250,22 @@ pub(crate) fn owed_way_back(
         ));
     }
     way_back(class, &channel, route)
+}
+
+/// A plain spawn can omit the pending row for a client that supplies its
+/// own id. A repeated or unreadable row is a damaged record.
+fn awaiting_id(meta: &[u8], slot: &str, tool: ToolKind) -> bool {
+    let key = format!("harness_session.{slot}");
+    if meta
+        .split(|&byte| byte == b'\n')
+        .any(|line| line == key.as_bytes())
+    {
+        return false;
+    }
+    if crate::meta::first_value(meta, &key).is_some() {
+        return row(meta, "harness_session", slot) == Some(crate::launch::PENDING);
+    }
+    !crate::launch::takes_launch_session_id(tool)
 }
 
 /// Only a positive sighting calls for clearing a draft. Old boxes

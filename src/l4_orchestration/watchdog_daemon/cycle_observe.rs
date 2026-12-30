@@ -1540,16 +1540,22 @@ fn told_debts(
     };
     crate::policy::files::told_debts(dir, &meta, now)
         .into_iter()
-        .filter(|(_, name, _)| {
-            entry
+        .filter_map(|(slot, name, class)| {
+            let seat = entry
                 .agents
                 .iter()
-                .any(|agent| agent.name == *name && agent.alive != Some(false))
-        })
-        .map(|(slot, name, class)| crate::brief::OwedSeat {
-            recover: crate::run::instructions::owed_way_back(dir, &bytes, &slot, session, class),
-            name,
-            class,
+                .find(|agent| agent.name == name && agent.alive != Some(false))?;
+            // A change in the advice shown by list and brief makes the overview due again.
+            let recover = if seat.pane_question().is_some() {
+                Some("answer the question in its pane first".to_owned())
+            } else {
+                crate::run::instructions::owed_way_back(dir, &bytes, &slot, session, class)
+            };
+            Some(crate::brief::OwedSeat {
+                recover,
+                name,
+                class,
+            })
         })
         .collect()
 }

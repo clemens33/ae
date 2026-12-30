@@ -69,7 +69,7 @@ pub(crate) struct Proof {
     kind: Kind,
     /// The measured block variant this proof covers.
     variant: TrustVariant,
-    /// The raw settings warnings this proof covers (`TrustSighting::block`).
+    /// The raw settings warnings or repository layout this proof covers.
     block: String,
     /// The refusal of a joined folder this proof lifted by finding the tool
     /// standing in it (`TrustSighting::wrapped`).
@@ -101,7 +101,7 @@ impl Proof {
 
     /// Whether `sighting` is the block this proof was made for: the same
     /// variant, a folder drawn the same way (or no folder row, as before) and,
-    /// for a settings block, the same raw warning text.
+    /// for a settings or repository block, the same text and layout.
     pub(crate) fn covers(&self, sighting: &TrustSighting) -> bool {
         self.variant == sighting.variant
             && self.block == sighting.block
@@ -111,10 +111,12 @@ impl Proof {
 }
 
 /// Which answer an episode is, and so which four records it writes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// The folder-trust block: one tool start.
     Trust,
+    /// The same episode, with the registered worktree paths at the first key.
+    Repository(Vec<String>),
     /// The measured info panel: one panel run of one tool start, keyed
     /// `<start>@<first sight>`.
     Dismiss,
@@ -122,9 +124,9 @@ pub(crate) enum Kind {
 
 impl Kind {
     /// The reservation, key, completion and failure actions, in that order.
-    const fn actions(self) -> [&'static str; 4] {
+    const fn actions(&self) -> [&'static str; 4] {
         match self {
-            Self::Trust => [RESERVED, KEY, TRUSTED, FAILED],
+            Self::Trust | Self::Repository(_) => [RESERVED, KEY, TRUSTED, FAILED],
             Self::Dismiss => [DISMISS_RESERVED, DISMISS_KEY, DISMISSED, DISMISS_FAILED],
         }
     }
@@ -244,9 +246,9 @@ fn try_in_wait(
 /// the seat's folder equal to the one `sighting` names, both canonical. A
 /// folder joined from wrapped rows is the seat's only while the proven tool
 /// [`stands_in`] it, and is otherwise refused as the rows alone are. Every
-/// measured variant is answered alike (owner ruling 2026-11-23), and the proof
-/// keeps what was drawn so a key never lands on a block that changed shape
-/// between the reads.
+/// repository question also needs the session root and the registered
+/// worktree. The proof keeps what was drawn so a key never lands on a block
+/// that changed shape between the reads.
 pub(crate) fn prove(seat: &Seat<'_>, sighting: &TrustSighting) -> Result<Proof, String> {
     let (meta, proof) = start(seat)?;
     let recorded = crate::meta::resolve_seat_dir(&meta, seat.slot)?;
@@ -256,6 +258,21 @@ pub(crate) fn prove(seat: &Seat<'_>, sighting: &TrustSighting) -> Result<Proof, 
     let folder = crate::doors::canonical_strict_dir(Path::new(&recorded))
         .map_err(|why| format!("the seat's folder {}", place(&why)))?;
     let drawn = &sighting.folder;
+    if sighting.variant == TrustVariant::Repository {
+        if *drawn != recorded || folder.to_str() != Some(drawn.as_str()) {
+            return Err(format!("the modal names {drawn}, not the seat's folder"));
+        }
+        let (project, _) = sighting.block.split_once('\n').ok_or("no project folder")?;
+        let paths = linked_folders(&meta, seat.slot, &proof.name, project, drawn)
+            .ok_or_else(|| crate::watchdog::startup::project_scope(project))?;
+        return Ok(Proof {
+            folder: PathBuf::from(project),
+            kind: Kind::Repository(paths),
+            variant: sighting.variant,
+            block: sighting.block.clone(),
+            ..proof
+        });
+    }
     match (sighting.folderless(), &sighting.wrapped) {
         (true, _) => nameless_home(seat, proof.pid, &folder, sighting.variant)?,
         (false, None) => {
@@ -282,6 +299,47 @@ pub(crate) fn prove(seat: &Seat<'_>, sighting: &TrustSighting) -> Result<Proof, 
         wrapped: sighting.wrapped.clone(),
         ..proof
     })
+}
+
+/// A yes saves trust for the main checkout. Ask Git from the recorded
+/// session root only. A subfolder can return its parent's listing too.
+/// Compare the folders across keys, so a commit alone cannot stop the answer.
+fn linked_folders(
+    meta: &crate::meta::Meta,
+    slot: &str,
+    name: &str,
+    project: &str,
+    worker: &str,
+) -> Option<Vec<String>> {
+    // The session keeps the caller's spelling of PWD. Git names the real checkout.
+    let origin = Path::new(meta.work_dir()?);
+    if meta.mode() != Some("local")
+        || !slot.starts_with("spawned.")
+        || !crate::requests::is_slot(slot)
+        || !crate::config::is_agent_name(name)
+        || !origin.is_absolute()
+        || worker != format!("{project}-wt/{name}")
+        || crate::doors::canonical_strict_dir(origin).ok()?.to_str()? != project
+    {
+        return None;
+    }
+    let listed = crate::git::checkout_list(project.as_bytes(), true)?;
+    let entries = crate::git::parse_worktree_porcelain(&listed);
+    let (main, linked) = entries.split_first()?;
+    if !listed.ends_with("\n\n")
+        || main.path != project
+        || main.bare
+        || main.prunable
+        || entries.iter().any(|entry| entry.unknown)
+        || !linked
+            .iter()
+            .any(|entry| entry.path == worker && !entry.bare && !entry.prunable)
+    {
+        return None;
+    }
+    let mut paths: Vec<_> = entries.into_iter().map(|entry| entry.path).collect();
+    paths.sort_unstable();
+    Some(paths)
 }
 
 /// The proof of a block that draws no folder row: the frame names no folder,
@@ -586,7 +644,7 @@ pub(crate) fn seat_sample<T>(
 /// Prove `proof`'s seat again before a key: `Ok(false)` when it changed.
 pub(crate) fn again(seat: &Seat<'_>, proof: &Proof, drawn: &str) -> Result<bool, String> {
     match proof.kind {
-        Kind::Trust => {
+        Kind::Trust | Kind::Repository(_) => {
             let sighting = TrustSighting {
                 folder: drawn.to_owned(),
                 wrapped: proof.wrapped.clone(),
@@ -839,7 +897,7 @@ pub(crate) fn finished(
     err: &mut impl std::io::Write,
 ) -> Result<String, String> {
     let summary = match proof.kind {
-        Kind::Trust => format!("trusted {}", proof.folder.display()),
+        Kind::Trust | Kind::Repository(_) => format!("trusted {}", proof.folder.display()),
         Kind::Dismiss => format!("dismissed {drawn}"),
     };
     let summary = format!("{summary} for {} ({})", proof.name, seat.tool);
