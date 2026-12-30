@@ -673,6 +673,7 @@ fn a_truncated_row_shows_the_mark_only_when_its_figures_are_approximate() {
         cache_write: 2,
         cache_read: 3_000_000,
         output: 4,
+        ..Tokens::default()
     };
     // Nothing was read: the figures are not usage, however they are filled.
     let unknown = || "?".to_owned();

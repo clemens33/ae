@@ -29,14 +29,15 @@ fn claude_streaming_duplicates_keep_greater_usage_and_subagent_usage_adds() {
     let parsed = claude::reduce(&main, &[subagent]);
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].model, "claude-fable-5-1-20260901");
+    let tokens = parsed[0].tokens;
     assert_eq!(
-        parsed[0].tokens,
-        Tokens {
-            input: 127,
-            cache_write: 20,
-            cache_read: 33,
-            output: 42,
-        }
+        [
+            tokens.input,
+            tokens.cache_write,
+            tokens.cache_read,
+            tokens.output
+        ],
+        [127, 20, 33, 42]
     );
     let hostile = claude::parse(
         br#"{"type":"assistant","message":{"id":"m","model":"bad\nmodel","usage":{"input_tokens":1}}}"#,
@@ -60,6 +61,7 @@ fn codex_uses_last_cumulative_total_and_does_not_double_reasoning_output() {
             cache_write: 10,
             cache_read: 20,
             output: 40,
+            ..Tokens::default()
         }
     );
     assert!(
@@ -148,6 +150,7 @@ fn codex_malformed_counters_never_become_zero_and_last_valid_survives() {
             cache_write: 1,
             cache_read: 2,
             output: 3,
+            ..Tokens::default()
         }
     );
     assert!(valid_then_malformed.approximate);
@@ -523,6 +526,7 @@ fn price_math_stays_integer_and_override_rows_refuse_malformed_text() {
         cache_write: 1_000,
         cache_read: 10_000,
         output: 100,
+        ..Tokens::default()
     };
     assert_eq!(prices::cost(tokens, price), Some(1_254_750));
     assert_eq!(
@@ -820,6 +824,7 @@ fn usage_table_and_json_pin_partial_coverage() {
                         cache_write: 89_000,
                         cache_read: 42,
                         output: 7_000,
+                        ..Tokens::default()
                     },
                     usd_micro: Some(1_250_000),
                     observed_at: Some(1_788_858_540),
@@ -848,6 +853,7 @@ fn usage_table_and_json_pin_partial_coverage() {
                     cache_write: 89_000,
                     cache_read: 42,
                     output: 7_000,
+                    ..Tokens::default()
                 },
                 usd_micro: 1_250_000,
                 partial: true,
@@ -2741,5 +2747,397 @@ mod usage_scan_driver {
             table.contains("live  seats: unread (session meta scan failed:"),
             "{table}"
         );
+    }
+}
+
+/// Cache writes at the price of their duration, and the line about headless
+/// fleet jobs. The rates are those of the Anthropic price page (30 December
+/// 2026): a five-minute write costs 1.25 times the input price, a one-hour
+/// write 2 times. Sonnet 5.6, USD per million: input 2, five-minute write
+/// 2.50, one-hour write 4, read 0.10, output 10.
+mod cache_writes {
+    use super::{CLAUDE_ID, CODEX_ID, Inputs, Observation, RETIRED_ID, SessionInput, prices};
+    use std::fmt::Write as _;
+    use std::path::{Path, PathBuf};
+
+    const SONNET: &str = "claude-sonnet-5-6";
+    const NOW: i64 = 1_788_858_600;
+    const NOTE: &str = "ae fleet run jobs are not counted here.";
+
+    fn scratch(tag: &str) -> super::super::cli::OwnedScratch {
+        let scratch = super::super::cli::OwnedScratch::root("usage", tag);
+        for dir in ["sessions/live", ".claude/projects/work"] {
+            std::fs::create_dir_all(scratch.path().join(dir)).expect("store");
+        }
+        scratch
+    }
+
+    /// One request; `writes` is the text of its cache-write fields, as recorded.
+    fn request(id: &str, model: &str, [input, read, output]: [u64; 3], writes: &str) -> String {
+        format!(
+            r#"{{"type":"assistant","requestId":"req-{id}","message":{{"id":"{id}","model":"{model}","usage":{{"input_tokens":{input},{writes}"cache_read_input_tokens":{read},"output_tokens":{output}}}}}}}"#
+        ) + "\n"
+    }
+
+    /// The fields that Claude Code writes today: the sum and both of its parts.
+    fn parts(sum: &str, five: &str, hour: &str) -> String {
+        format!(
+            r#""cache_creation_input_tokens":{sum},"cache_creation":{{"ephemeral_5m_input_tokens":{five},"ephemeral_1h_input_tokens":{hour}}},"#
+        )
+    }
+
+    fn split(five: u64, hour: u64) -> String {
+        parts(
+            &(five + hour).to_string(),
+            &five.to_string(),
+            &hour.to_string(),
+        )
+    }
+
+    /// The field of an old row: the sum alone.
+    fn sum_only(sum: u64) -> String {
+        format!(r#""cache_creation_input_tokens":{sum},"#)
+    }
+
+    fn transcript(root: &Path, id: &str) -> PathBuf {
+        root.join(format!(".claude/projects/work/{id}.jsonl"))
+    }
+
+    fn write(path: &Path, body: &str) {
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+        std::fs::write(path, body).expect("fixture");
+    }
+
+    /// Observe `seats`, each a name with the body of its transcript.
+    fn observe(root: &Path, seats: &[(&str, String)], book: &prices::Book) -> Observation {
+        let mut meta = "schema=2\nsession=live\n".to_owned();
+        for (n, (name, body)) in seats.iter().enumerate() {
+            let slot = if n == 0 {
+                "main".to_owned()
+            } else {
+                format!("worker.{}", n - 1)
+            };
+            let id = format!("0199c0de-1234-4890-abcd-ef01234567{n:02x}");
+            write(&transcript(root, &id), body);
+            let _ = writeln!(
+                meta,
+                "seat.{slot}={name}\nagent_bin.{slot}=claude\nharness_session.{slot}={id}"
+            );
+        }
+        write(&root.join("sessions/live/meta"), &meta);
+        look(root, book)
+    }
+
+    fn look(root: &Path, book: &prices::Book) -> Observation {
+        ae::usage::observe(&Inputs {
+            home: Some(root),
+            sessions: &[SessionInput {
+                name: "live".to_owned(),
+                path: root.join("sessions/live"),
+            }],
+            prices: book,
+            now: NOW,
+        })
+    }
+
+    /// The model cell and the cost cell of the row that starts with `head`.
+    fn cells(table: &str, head: &[&str]) -> (String, String) {
+        let row: Vec<&str> = table
+            .lines()
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            .find(|cells| cells.starts_with(head))
+            .unwrap_or_else(|| panic!("no row {head:?}:\n{table}"));
+        (row[3].to_owned(), row[8].to_owned())
+    }
+
+    // The four measured seats of 30 December 2026: the client's own status line
+    // said 0.28, 0.19, 0.15 and 0.15 USD.
+    // Catches: one-hour writes at the five-minute price, a total, a JSON field
+    // or a table cell that disagrees with its rows, a mark on an exact row.
+    #[test]
+    fn one_hour_writes_cost_what_the_client_says() {
+        let scratch = scratch("hour-oracle");
+        let seats = [
+            ("flead", [34, 655_221, 4_743], 42_176),
+            ("ann", [10, 214_412, 1_267], 38_319),
+            ("cat", [10, 190_769, 1_026], 30_499),
+            ("glead", [4, 63_580, 276], 34_294),
+        ]
+        .map(|(name, tokens, hour)| (name, request(name, SONNET, tokens, &split(0, hour))));
+        let seen = observe(scratch.path(), &seats, &prices::Book::default());
+        let session = &seen.sessions[0];
+        let micro: Vec<_> = session.seats.iter().map(|seat| seat.usd_micro).collect();
+        assert_eq!(
+            micro,
+            [Some(281_724), Some(187_407), Some(151_353), Some(146_302)]
+        );
+        assert_eq!(session.total.usd_micro, 766_786);
+        assert_eq!(session.total.tokens.cache_write, 145_288);
+        let table = ae::usage::render(&seen, false);
+        for (name, usd) in [
+            ("flead", "0.28"),
+            ("ann", "0.19"),
+            ("cat", "0.15"),
+            ("glead", "0.15"),
+        ] {
+            assert_eq!(
+                cells(&table, &["live", name]),
+                (SONNET.to_owned(), usd.to_owned()),
+                "{table}"
+            );
+        }
+        assert_eq!(cells(&table, &["live", "total"]).1, "0.77", "{table}");
+        assert_eq!(cells(&table, &["fleet", "total"]).1, "0.77", "{table}");
+        let json = ae::usage::render(&seen, true);
+        for field in [
+            r#""cache_write_tokens":42176,"cache_read_tokens":655221,"output_tokens":4743,"usd_micro":281724"#,
+            r#""total_cache_write_tokens":145288"#,
+            r#""total_usd_micro":766786,"partial":false"#,
+            r#""fleet_cache_write_tokens":145288"#,
+            r#""fleet_usd_micro":766786,"fleet_partial":false"#,
+        ] {
+            assert!(json.contains(field), "{field} in {json}");
+        }
+        assert!(!json.contains(r#""approximate":true"#), "{json}");
+    }
+
+    // Catches: the parts added to the sum, one duration for the whole row, a
+    // changed five-minute price, a row without writes that becomes an estimate.
+    #[test]
+    fn each_duration_has_its_own_price_and_the_sum_counts_once() {
+        let scratch = scratch("hour-mixed");
+        let none = [0, 0, 0];
+        let seats = [
+            ("both", request("a", SONNET, none, &split(1_000, 2_000))),
+            ("five", request("b", SONNET, none, &split(3_000, 0))),
+            ("zero", request("c", SONNET, [100, 0, 0], &sum_only(0))),
+            ("bare", request("d", SONNET, [100, 0, 0], "")),
+        ];
+        let seen = observe(scratch.path(), &seats, &prices::Book::default());
+        let rows: Vec<_> = seen.sessions[0]
+            .seats
+            .iter()
+            .map(|seat| (seat.tokens.cache_write, seat.usd_micro, seat.approximate))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (3_000, Some(2_500 + 8_000), false),
+                (3_000, Some(7_500), false),
+                (0, Some(200), false),
+                (0, Some(200), false),
+            ]
+        );
+    }
+
+    // Catches: an old row whose price changes, an estimate that looks exact, a
+    // mark on its neighbour, a total called partial although every token counts.
+    #[test]
+    fn a_row_with_only_the_sum_keeps_its_price_and_is_marked() {
+        let scratch = scratch("hour-old");
+        let seats = [
+            ("old", request("a", SONNET, [0, 0, 0], &sum_only(40_000))),
+            ("new", request("b", SONNET, [0, 0, 0], &split(40_000, 0))),
+        ];
+        let seen = observe(scratch.path(), &seats, &prices::Book::default());
+        let rows: Vec<_> = seen.sessions[0]
+            .seats
+            .iter()
+            .map(|seat| (seat.usd_micro, seat.approximate))
+            .collect();
+        assert_eq!(rows, [(Some(100_000), true), (Some(100_000), false)]);
+        assert!(!seen.sessions[0].total.partial);
+        let table = ae::usage::render(&seen, false);
+        assert_eq!(cells(&table, &["live", "old"]).0, format!("~{SONNET}"));
+        assert_eq!(cells(&table, &["live", "new"]).0, SONNET);
+        assert!(!table.contains("(partial)"), "{table}");
+    }
+
+    // Catches: parts trusted over the sum, more one-hour tokens than writes, a
+    // damaged part that passes as exact, a check that overflows.
+    #[test]
+    fn parts_that_do_not_give_the_sum_are_an_estimate() {
+        let scratch = scratch("hour-damaged");
+        let largest = u64::MAX.to_string();
+        let max = largest.as_str();
+        // Sum, five-minute part, one-hour part; tokens and price that count.
+        let cases = [
+            ("5000", "1000", "2000", 5_000, Some(7_500 + 8_000)),
+            ("5000", "4000", "9000", 5_000, Some(20_000)),
+            ("5000", "\"x\"", "2000", 5_000, Some(7_500 + 8_000)),
+            ("5000", "5000", "-1", 5_000, Some(12_500)),
+            ("5000", "null", "null", 5_000, Some(12_500)),
+            ("0", max, "1", 0, Some(0)),
+            (max, max, "1", u64::MAX, None),
+        ];
+        let whole = 3;
+        let names = ["s0", "s1", "s2", "s3", "s4", "s5", "s6"];
+        let seats: Vec<_> = names
+            .into_iter()
+            .zip(cases)
+            .map(|(name, (sum, five, hour, ..))| {
+                let body = request("a", SONNET, [0, 0, 0], &parts(sum, five, hour));
+                (name, body)
+            })
+            .collect();
+        let seen = observe(scratch.path(), &seats, &prices::Book::default());
+        assert_eq!(seen.sessions[0].seats.len(), cases.len(), "SETUP");
+        for (n, (seat, case)) in seen.sessions[0].seats.iter().zip(cases).enumerate() {
+            let (.., tokens, price) = case;
+            let told = (seat.tokens.cache_write, seat.usd_micro);
+            assert_eq!(told, (tokens, price), "case {n}: {case:?}");
+            // A part that cannot be read counts 0. In this one case the other
+            // part gives the whole sum, so nothing is open.
+            assert_eq!(seat.approximate, n != whole, "case {n}: {case:?}");
+        }
+    }
+
+    // Catches: a one-hour price taken from the write rate or from the bundled
+    // book when the config names its own input price.
+    #[test]
+    fn an_override_prices_one_hour_writes_from_its_own_input_rate() {
+        let scratch = scratch("hour-override");
+        let config = scratch.path().join("prices.ini");
+        write(&config, "[prices]\nmine = claude-sonnet-5-6,3,9,0,0\n");
+        let book = prices::read(Some(&config), None).expect("override");
+        let body = request("a", SONNET, [0, 0, 0], &split(1_000, 1_000));
+        let seen = observe(scratch.path(), &[("lead", body)], &book);
+        assert_eq!(seen.sessions[0].seats[0].usd_micro, Some(9_000 + 6_000));
+    }
+
+    // Catches: a split that stays with a replaced snapshot, a replayed parent
+    // request counted again, a sidechain or a second request that loses its
+    // split or its mark.
+    #[test]
+    fn the_split_follows_the_request_that_counts() {
+        let scratch = scratch("hour-merge");
+        let root = scratch.path();
+        let grown = request("a", SONNET, [0, 0, 1], &split(1_000, 0))
+            + &request("a", SONNET, [0, 0, 2], &split(0, 2_000));
+        let opus = "claude-opus-5-6";
+        let old = request("b", opus, [0, 0, 0], &split(0, 1_000))
+            + &request("c", opus, [0, 0, 0], &sum_only(1_000));
+        let id = "0199c0de-1234-4890-abcd-ef0123456700";
+        let side = request("a", SONNET, [0, 0, 9], &split(0, 9_000))
+            + &request("d", SONNET, [0, 0, 0], &split(0, 500));
+        write(
+            &root.join(format!(
+                ".claude/projects/work/{id}/subagents/agent-one.jsonl"
+            )),
+            &side,
+        );
+        let seen = observe(root, &[("lead", grown + &old)], &prices::Book::default());
+        let rows: Vec<_> = seen.sessions[0]
+            .seats
+            .iter()
+            .map(|seat| {
+                let writes = seat.tokens.cache_write;
+                (&*seat.model, writes, seat.usd_micro, seat.approximate)
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (SONNET, 2_500, Some(20 + 8_000 + 2_000), false),
+                (opus, 2_000, Some(8_000 + 5_000), true),
+            ]
+        );
+    }
+
+    // Catches: a second price path for the seats that left the session.
+    #[test]
+    fn a_retired_seat_pays_the_same_price() {
+        let scratch = scratch("hour-retired");
+        let root = scratch.path();
+        let body = request("a", SONNET, [0, 0, 0], &split(0, 50_000));
+        write(&transcript(root, RETIRED_ID), &body);
+        let home = root.join(".claude");
+        let event = format!(
+            r#"{{"ts":"2026-09-10T09:00:00Z","actor":"lead","action":"retire","target":"past","ref":"{RETIRED_ID}","target_slot":"spawned.1","summary":"tool=claude profile=son config_home={} config_home_base="}}"#,
+            home.display()
+        );
+        write(&root.join("sessions/live/events.jsonl"), &(event + "\n"));
+        let seen = observe(root, &[("lead", body)], &prices::Book::default());
+        let rows: Vec<_> = seen.sessions[0]
+            .seats
+            .iter()
+            .map(|seat| (&*seat.seat, seat.usd_micro, seat.approximate))
+            .collect();
+        let price = Some(200_000);
+        assert_eq!(
+            rows,
+            [("lead", price, false), ("past (retired)", price, false)]
+        );
+        assert_eq!(seen.sessions[0].total.usd_micro, 400_000);
+    }
+
+    // Control, green before and after: a Codex row knows no duration, and that
+    // makes no estimate of it.
+    #[test]
+    fn codex_cache_writes_keep_their_price_and_get_no_mark() {
+        let scratch = scratch("hour-codex");
+        let root = scratch.path();
+        let store = root.join("codex");
+        write(
+            &store.join(format!(
+                "sessions/2026/09/08/rollout-2026-09-08T09-00-00-{CODEX_ID}.jsonl"
+            )),
+            concat!(
+                r#"{"type":"turn_context","payload":{"model":"gpt-5.6-sol"}}"#,
+                "\n",
+                r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":2000,"cache_write_input_tokens":2000,"output_tokens":0}}}}"#,
+                "\n"
+            ),
+        );
+        let meta = format!(
+            "schema=2\nseat.main=lead\nharness_session.main={CODEX_ID}\nagent_bin.main=codex\nconfig_home.main={}\n",
+            store.display()
+        );
+        write(&root.join("sessions/live/meta"), &meta);
+        let config = root.join("prices.ini");
+        write(&config, "[prices]\nmine = gpt-5.6-sol,4,7,0,0\n");
+        let book = prices::read(Some(&config), None).expect("override");
+        let seen = look(root, &book);
+        let seat = &seen.sessions[0].seats[0];
+        let told = (seat.tokens.cache_write, seat.usd_micro, seat.approximate);
+        assert_eq!(told, (2_000, Some(14_000), false));
+    }
+
+    // Catches: a total of 0.00 after paid headless jobs with no word about them,
+    // the line for a person who has no fleet, changed bytes for a script or in
+    // the hourly view, a help text that does not say it.
+    #[test]
+    fn the_table_says_that_headless_fleet_jobs_are_not_counted() {
+        let scratch = scratch("fleet-note");
+        let root = scratch.path();
+        let run = |features: &str, args: &[&str]| {
+            let config = format!("[workspace]\nmain = lead\n{features}");
+            write(&root.join("config"), &config);
+            let mut ae = crate::cli::ae();
+            ae.env("HOME", root).env("AE_HOME", root);
+            ae.env("CONFIG_FILE", root.join("config")).current_dir(root);
+            let output = ae.args(args).output().expect("ae");
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            assert_eq!(output.status.code(), Some(0), "{args:?}: {stdout}");
+            stdout
+        };
+        let [on, off] = ["[features]\nfleet = on\n", "[features]\nfleet = off\n"];
+        let plain = run(off, &["usage"]);
+        assert!(!plain.contains(NOTE), "{plain}");
+        assert_eq!(run("", &["usage"]), plain);
+        for args in [&["usage", "--json"][..], &["usage", "--hourly"]] {
+            let out = run(on, args);
+            assert!(!out.contains("not counted"), "{args:?}: {out}");
+        }
+        let dir = root.join("sessions/live");
+        let meta =
+            "schema=2\nsession=live\nseat.main=lead\nprofile.main=grok46\nagent_bin.main=grok\n";
+        write(&dir.join("meta"), meta);
+        let helper = run(on, &["_usage", dir.to_str().expect("path")]);
+        assert!(helper.contains("fleet    total"), "SETUP: {helper}");
+        assert!(!helper.contains("not counted"), "{helper}");
+        assert_eq!(run(on, &["usage"]), format!("{plain}{NOTE}\n"));
+        let help = run(off, &["--help"]);
+        assert!(help.contains("ae fleet run jobs are not counted"), "{help}");
     }
 }
