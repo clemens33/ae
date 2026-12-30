@@ -33,7 +33,7 @@ use crate::tracked::{
 use crate::watchdog::{WATCHDOG_ACTOR, event_is_addressed_to};
 
 /// The usage text.
-pub const USAGE: &str = "Usage: resubmit [--cross-session] <agent-name|pane-id|@session:agent>\n  Presses the submit key once on text ae pasted into that seat and never saw submitted.\n  Example: resubmit codex:reviewer\n";
+pub const USAGE: &str = "Usage: resubmit [--cross-session] <agent-name|pane-id|@session:agent>\n  Presses the submit key once on text ae pasted into that seat and never saw submitted.\n  Example: resubmit reviewer\n";
 
 /// What the argv said.
 #[derive(Debug, Clone, PartialEq, Eq)]

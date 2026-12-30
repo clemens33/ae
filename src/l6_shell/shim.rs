@@ -99,13 +99,13 @@ pub const HELPERS: [Helper; 29] = [
     },
     Helper {
         name: "state",
-        usage: "Usage: state [working|waiting-user|waiting-agent|blocked|done] [reason]\n       state waiting-agent --on <agent|session:agent|@session> <reason>\n       state working --until <duration> <reason>   (your own job, at most 4h)\nShow or declare your work state.\n",
+        usage: "Usage: state [working|waiting-user|waiting-agent|blocked|done] [reason]\n       state waiting-agent --on <agent|session:agent|@session> <reason>\n       state working --until <duration> <reason>   (your own job, at most 4h)\nShow or declare your work state. Use -- before a reason that mentions --until or --on.\n",
         entry: crate::cli::STATE,
         prefix: &[],
     },
     Helper {
         name: "mark-done",
-        usage: "Usage: mark-done [message]\nDeclare done with an optional completion message.\n",
+        usage: "Usage: mark-done [message]\nDeclare done with an optional message. Use -- before a message that mentions --until or --on.\n",
         entry: crate::cli::STATE,
         prefix: &["done"],
     },
@@ -117,7 +117,7 @@ pub const HELPERS: [Helper; 29] = [
     },
     Helper {
         name: "memo",
-        usage: "Usage: memo add [--topic <topic>] <text> | read [--all] [--topic <topic>] | list | show <topic> | tail [n]\nWrite or read durable session memory. Use list for the bare read (newest record per topic) or show <topic> for read --topic <topic> (newest 5 records). An empty topic selects every record. The --all flag lifts either bound: read --all gives every record and read --all --topic <topic> gives one topic's full history.\n",
+        usage: "Usage: memo add [--topic <topic>] <text> | read [--all] [--topic <topic>] | list | show <topic> | tail [n]\nWrite or read durable session memory. Use memo add -- before text that mentions --topic. Use list for the bare read (newest record per topic) or show <topic> for read --topic <topic> (newest 5 records). An empty topic selects every record. The --all flag lifts either bound: read --all gives every record and read --all --topic <topic> gives one topic's full history.\n",
         entry: crate::cli::MEMO,
         prefix: &[],
     },
@@ -183,7 +183,7 @@ pub const HELPERS: [Helper; 29] = [
     },
     Helper {
         name: "spawn",
-        usage: "Usage: spawn <name> --using <profile[@client]|client:model[:effort]> [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--slim|--slim=bare] [--mcp NAME]... [--skill NAME]... [--] [prompt]\nAdd an agent to this session. Direct client:model requests need ae features compose on in the global config. --dir starts it in that existing directory, e.g. its own git worktree, instead of the session's.\n--worktree creates a new branch at the session HEAD or --base commit. Enable it with ae features worktree on.\n--slim needs a named Claude or Codex profile, a task and ae features slim on. --slim=bare also skips project rules.\nWith either slim form, repeat --mcp NAME for each account server and --skill NAME for each skill.\n--fast runs a codex agent at codex Fast mode (service tier priority), --no-fast at the standard tier; another tool refuses both.\n--role (build, review, navigate, chore, research or judge) and --size class the task for `ae stats tasks`; without them it is unclassified.\n",
+        usage: "Usage: spawn <name> --using <profile[@client]|client:model[:effort]> [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--slim|--slim=bare] [--mcp NAME]... [--skill NAME]... [--] [prompt]\nAdd an agent to this session. Use -- before a prompt that mentions options. Direct client:model requests need ae features compose on in the global config. --dir starts it in that existing directory, e.g. its own git worktree, instead of the session's.\n--worktree creates a new branch at the session HEAD or --base commit. Enable it with ae features worktree on.\n--slim needs a named Claude or Codex profile, a task and ae features slim on. --slim=bare also skips project rules.\nWith either slim form, repeat --mcp NAME for each account server and --skill NAME for each skill.\n--fast runs a codex agent at codex Fast mode (service tier priority), --no-fast at the standard tier; another tool refuses both.\n--role (build, review, navigate, chore, research or judge) and --size class the task for `ae stats tasks`; without them it is unclassified.\n",
         entry: crate::cli::SPAWN,
         prefix: &[],
     },

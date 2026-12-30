@@ -58,7 +58,7 @@ use crate::tracked::{self, EventFields};
 use crate::watchdog::{owed_action, retryable_target};
 
 /// The usage text.
-pub const USAGE: &str = "Usage: send [--cross-session] <agent-name|pane-id|@session:agent> <message>\n  Examples: send claude:lead \"hello\"\n           send --cross-session @my-feature:claude:lead \"hello\"\n";
+pub const USAGE: &str = "Usage: send [--cross-session] <agent-name|pane-id|@session:agent> <message>\n  Examples: send lead \"hello\"\n           send --cross-session @my-feature:lead \"hello\"\n";
 
 /// The default action.
 pub const ACTION: &str = "send";
@@ -507,7 +507,19 @@ pub(crate) fn run_with_seat(
     let (resolved, server) = match tracked::resolve_on(&parsed.target, own_session, dir) {
         Ok(resolved) => resolved,
         Err(why) => {
-            writeln!(err, "{}", why.message())?;
+            if action == ACTION
+                && let tracked::ResolveError::NotFound { agents, .. } = &why
+                && !agents.is_empty()
+            {
+                writeln!(
+                    err,
+                    "{}; its roster is {}",
+                    why.message(),
+                    agents.join(", ")
+                )?;
+            } else {
+                writeln!(err, "{}", why.message())?;
+            }
             if action == ACTION {
                 writeln!(err, "{}", tracked::NOT_PASTED)?;
             } else if retryable_target(&action) {

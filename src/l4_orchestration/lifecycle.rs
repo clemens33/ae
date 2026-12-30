@@ -2676,7 +2676,9 @@ fn stop_one(
     // The chain, under the lifecycle lock this stop already holds. A refusal is
     // REPORTED, never fatal: a session whose shape ae cannot place is exactly
     // the one an operator needs to be able to stop.
-    if let Some(note) = crate::migrate::session_noted(&dir, name) {
+    if !matches!(path_metadata(&dir), Err(why) if why.kind() == io::ErrorKind::NotFound)
+        && let Some(note) = crate::migrate::session_noted(&dir, name)
+    {
         writeln!(err, "{note}")?;
     }
     // The id a confirmed stop proved is the ONLY one it may kill. Looking the

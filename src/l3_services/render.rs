@@ -320,8 +320,8 @@ Inspection helpers may target another ae session directly. Delivery helpers
 an owner instruction covers. A `reply` to a cross-session
 request needs no flag because the request id proves the conversation is open:
 ```bash
-${sessions_dir}/peek @other-session:claude:lead 20
-${sessions_dir}/send --cross-session @other-session:codex:reviewer "check the API"
+${sessions_dir}/peek @other-session:lead 20
+${sessions_dir}/send --cross-session @other-session:lead "check the API"
 ```
 
 List all agents across all running sessions:

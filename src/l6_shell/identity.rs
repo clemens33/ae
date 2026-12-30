@@ -1131,7 +1131,21 @@ pub fn removable_slot(current: &Meta, name: &str) -> Result<String, String> {
 /// The refusal: an unknown name, a launch seat, an unreadable meta.
 pub fn prove_removable(dir: &Path, name: &str) -> Result<ProvenSeat, String> {
     let text = text_of(dir)?;
-    let slot = removable_slot(&Meta::parse(&text), name)?;
+    let current = Meta::parse(&text);
+    if let Ok(slot) = colead_slot(&current)
+        && current
+            .roster()
+            .iter()
+            .any(|entry| entry.slot == slot && entry.name == name)
+        && let Some(session) = meta::sole_value(text.as_bytes(), "session")
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .filter(|session| crate::config::is_session_name(session))
+    {
+        return Err(format!(
+            "cannot retire '{name}' ({slot}) — use 'ae {session} --solo' to drop the colead."
+        ));
+    }
+    let slot = removable_slot(&current, name)?;
     let launch_id = launch_id_in(&text, &slot);
     Ok(ProvenSeat { slot, launch_id })
 }

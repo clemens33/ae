@@ -246,13 +246,19 @@ impl Usage {
     pub fn render(&self) -> String {
         match self {
             Self::BlockedNeedsReason => {
-                format!("Error: 'blocked' requires a reason\n{REASON_SHAPE}\n{USAGE}")
+                format!(
+                    "Error: 'blocked' requires a reason of at least {REASON_MIN} characters\n{REASON_SHAPE}\n{USAGE}"
+                )
             }
             Self::WaitingUserNeedsReason => {
-                format!("Error: 'waiting-user' requires a reason\n{REASON_SHAPE}\n{USAGE}")
+                format!(
+                    "Error: 'waiting-user' requires a reason of at least {REASON_MIN} characters\n{REASON_SHAPE}\n{USAGE}"
+                )
             }
             Self::WaitingAgentNeedsReason => {
-                format!("Error: 'waiting-agent' requires a reason\n{REASON_SHAPE}\n{USAGE}")
+                format!(
+                    "Error: 'waiting-agent' requires a reason of at least {REASON_MIN} characters\n{REASON_SHAPE}\n{USAGE}"
+                )
             }
             Self::UnknownValue(_) => USAGE.to_owned(),
             Self::BadTarget(why) | Self::BadUntil(why) => format!("Error: {why}\n{USAGE}"),
@@ -283,60 +289,66 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
     if !VALUES.contains(&value.as_str()) {
         return Err(Usage::UnknownValue(value.clone()));
     }
-    let (on, rest) = match rest.split_first() {
-        Some((flag, after)) if flag == "--on" => {
-            if value != "waiting-agent" {
-                return Err(Usage::BadTarget(format!(
-                    "--on names a waiting-agent target, not a {value} one"
-                )));
+    let mut args = rest.iter().map(String::as_str);
+    let mut words = Vec::new();
+    let mut on = None;
+    let mut until_secs = None;
+    while let Some(word) = args.next() {
+        if word == "--" {
+            if !words.is_empty() {
+                words.push(word);
             }
-            let Some((target, after)) = after.split_first() else {
-                return Err(Usage::BadTarget("--on needs a target".to_owned()));
-            };
-            if crate::wait_on::Target::parse(target, "").is_none() {
-                let role = if target == crate::tracked::ORCHESTRATOR_DISPLAY {
-                    "; the orchestrator is @orchestrator"
-                } else {
-                    ""
-                };
-                return Err(Usage::BadTarget(format!(
-                    "--on target {target:?} is not <agent>, <session>:<agent> or @<session>{role}"
-                )));
-            }
-            if after.first().is_some_and(|word| word == "--on") {
-                return Err(Usage::BadTarget("--on given twice".to_owned()));
-            }
-            (Some(target.clone()), after)
+            words.extend(args);
+            break;
         }
-        _ => (None, rest),
-    };
-    let (until_secs, rest) = match rest.split_first() {
-        Some((flag, after)) if flag == "--until" => {
-            if value != "working" {
-                return Err(Usage::BadUntil(format!(
-                    "--until bounds a working declaration, not a {value} one"
-                )));
+        let (flag, inline) = word
+            .split_once('=')
+            .map_or((word, None), |(key, val)| (key, Some(val)));
+        let mut operand = || {
+            inline.or_else(|| {
+                args.next().filter(|next| {
+                    *next != "--" && !matches!(next.split('=').next(), Some("--on" | "--until"))
+                })
+            })
+        };
+        match flag {
+            "--on" => {
+                if value != "waiting-agent" {
+                    return Err(Usage::BadTarget(format!(
+                        "--on names a waiting-agent target, not a {value} one"
+                    )));
+                }
+                if on.is_some() {
+                    return Err(Usage::BadTarget("--on given twice".to_owned()));
+                }
+                let target =
+                    operand().ok_or_else(|| Usage::BadTarget("--on needs a target".to_owned()))?;
+                check_target(target)?;
+                on = Some(target.to_owned());
             }
-            let Some((duration, after)) = after.split_first() else {
-                return Err(Usage::BadUntil(
-                    "--until needs a duration such as 90m".to_owned(),
-                ));
-            };
-            let secs = until_duration(duration)?;
-            if after.first().is_some_and(|word| word == "--until") {
-                return Err(Usage::BadUntil("--until given twice".to_owned()));
+            "--until" => {
+                if value != "working" {
+                    return Err(Usage::BadUntil(format!(
+                        "--until bounds a working declaration, not a {value} one"
+                    )));
+                }
+                if until_secs.is_some() {
+                    return Err(Usage::BadUntil("--until given twice".to_owned()));
+                }
+                let duration = operand().ok_or_else(|| {
+                    Usage::BadUntil("--until needs a duration such as 90m".to_owned())
+                })?;
+                until_secs = Some(until_duration(duration)?);
             }
-            if after.join(" ").trim().is_empty() {
-                return Err(Usage::BadUntil(
-                    "--until needs a reason that names your job and its log or exit file"
-                        .to_owned(),
-                ));
-            }
-            (Some(secs), after)
+            _ => words.push(word),
         }
-        _ => (None, rest),
-    };
-    let reason = rest.join(" ");
+    }
+    let reason = words.join(" ");
+    if until_secs.is_some() && reason.trim().is_empty() {
+        return Err(Usage::BadUntil(
+            "--until needs a reason that names your job and its log or exit file".to_owned(),
+        ));
+    }
     let trimmed_len = reason.trim().chars().count();
     if trimmed_len < REASON_MIN {
         return Err(if value == "blocked" {
@@ -360,6 +372,20 @@ pub fn parse(tail: &[String]) -> Result<Command, Usage> {
         on,
         until_secs,
     }))
+}
+
+fn check_target(target: &str) -> Result<(), Usage> {
+    if crate::wait_on::Target::parse(target, "").is_some() {
+        return Ok(());
+    }
+    let role = if target == crate::tracked::ORCHESTRATOR_DISPLAY {
+        "; the orchestrator is @orchestrator"
+    } else {
+        ""
+    };
+    Err(Usage::BadTarget(format!(
+        "--on target {target:?} is not <agent>, <session>:<agent> or @<session>{role}"
+    )))
 }
 
 /// The seconds of a `--until` duration: one or more `<digits><unit>` groups

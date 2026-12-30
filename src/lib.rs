@@ -322,6 +322,11 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Resul
     if let Some(code) = short_helper_help(args, out)? {
         return Ok(code);
     }
+    if let Some(usage) = entry::command_help(args) {
+        write!(out, "{usage}")?;
+        out.flush()?;
+        return Ok(0);
+    }
     // Version and upgrade also answer on a broken install: `version` diagnoses
     // a mismatch, and `upgrade` repairs it, so both sit ahead of the gate.
     match args.first().map(String::as_str) {
@@ -4386,7 +4391,24 @@ fn run_state(
             Err(code) => return Ok(code),
         }
     } else {
-        (calling_viewer(dir), None)
+        let viewer = calling_viewer(dir);
+        // A missing slot loses the routing key, but the display still
+        // qualifies a caller from a different session.
+        if let Some((session, _)) = viewer
+            .display
+            .strip_prefix('@')
+            .and_then(|address| address.split_once(':'))
+        {
+            writeln!(
+                err,
+                "ae: {} cannot set state in '{}'. Use 'ae @{} state' from your own session.",
+                terminal::inert(&viewer.display),
+                terminal::inert(&own_session(dir)),
+                terminal::inert(session),
+            )?;
+            return Ok(state::EXIT_FAILED);
+        }
+        (viewer, None)
     };
     if viewer.is_known()
         && declaration.value == "blocked"
@@ -5455,9 +5477,7 @@ pub(crate) fn entropy() -> u64 {
     RandomState::new().hash_one(std::process::id())
 }
 
-/// The `_memo` arm: usage at 2; `read`/`tail` render the file to stdout; `add`
-/// is the TSV record and its event, with nothing on stdout on success, as the
-/// frozen helper prints nothing.
+/// Announce an add only after both the record and event were saved.
 fn run_memo(
     dir: &std::path::Path,
     tail: &[String],
@@ -5472,7 +5492,17 @@ fn run_memo(
         Ok(memo::Command::View(view)) => {
             return match store::open(dir).memo_bytes() {
                 Ok(container) => {
-                    out.write_all(&memo::view(&container, &view))?;
+                    let rendered = memo::view(&container, &view);
+                    if rendered.is_empty()
+                        && let memo::View::Topic(topic) | memo::View::All(Some(topic)) = &view
+                    {
+                        writeln!(
+                            err,
+                            "no memo under '{}'; 'memo list' shows the topics",
+                            terminal::inert(topic)
+                        )?;
+                    }
+                    out.write_all(&rendered)?;
                     Ok(0)
                 }
                 Err(why) => {
@@ -5487,7 +5517,10 @@ fn run_memo(
         return Ok(state::EXIT_FAILED);
     };
     match memo::run(dir, &viewer, &add, time::Timestamp::now()) {
-        Ok(()) => Ok(0),
+        Ok(()) => {
+            writeln!(out, "saved under {}", terminal::inert(&add.topic))?;
+            Ok(0)
+        }
         Err(failure) => {
             writeln!(err, "{}", failure.message())?;
             Ok(state::EXIT_FAILED)
@@ -6684,7 +6717,11 @@ fn write_pending_renames(root: &std::path::Path, err: &mut impl Write) -> Result
 /// directory; `_telegram-run` takes an ae home, and `_net-probe` is not a
 /// directory at all: the one entry that takes a name to resolve.
 fn missing_operand(command: &str) -> &'static str {
-    if command == cli::TELEGRAM_RUN {
+    if command == "requests --limit" {
+        "a number"
+    } else if command == "requests --verify" {
+        "a request id"
+    } else if command == cli::TELEGRAM_RUN {
         "an ae home directory"
     } else if command == cli::NET_PROBE {
         "a host to resolve"

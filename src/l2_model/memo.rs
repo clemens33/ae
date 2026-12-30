@@ -4,7 +4,7 @@
 //! `<ts>\t<author>\t<topic>\t<text>` appended to `memo.tsv` under
 //! `memo.tsv.lock` — carriage returns dropped, tabs and newlines to spaces in
 //! both topic and text, an empty topic is `general` — then a `memo` event
-//! (`ref` = topic, `summary` = text) on the container. Nothing on stdout.
+//! (`ref` = topic, `summary` = text) on the container. Success names the topic.
 //!
 //! Two files, two locks, two transactions. A failure between them
 //! is reported as exactly that: recorded in `memo.tsv`, event not emitted.
@@ -139,17 +139,38 @@ fn read_topic(topic: &str) -> View {
     }
 }
 
-/// The argv after `add`: `[--topic <topic>] <text…>`.
+/// Accept one topic anywhere before `--`. A leading separator escapes
+/// option-shaped text, a separator inside the text is itself text.
 fn parse_add(rest: &[String]) -> Result<Add, Usage> {
-    let (topic, words) = match rest {
-        [flag, topic, words @ ..] if flag == "--topic" => (topic.as_str(), words),
-        [flag] | [flag, _] if flag == "--topic" => return Err(Usage),
-        words => (DEFAULT_TOPIC, words),
-    };
+    let mut topic = None;
+    let mut words = Vec::new();
+    let mut args = rest.iter().map(String::as_str);
+    while let Some(word) = args.next() {
+        if word == "--" {
+            if !words.is_empty() {
+                words.push(word);
+            }
+            words.extend(args);
+            break;
+        }
+        let value = if word == "--topic" {
+            args.next()
+                .filter(|next| !matches!(*next, "--" | "--topic") && !next.starts_with("--topic="))
+                .ok_or(Usage)?
+        } else if let Some(value) = word.strip_prefix("--topic=") {
+            value
+        } else {
+            words.push(word);
+            continue;
+        };
+        if topic.replace(value).is_some() {
+            return Err(Usage);
+        }
+    }
     if words.is_empty() {
         return Err(Usage);
     }
-    let topic = one_line(topic);
+    let topic = one_line(topic.unwrap_or(DEFAULT_TOPIC));
     Ok(Add {
         topic: if topic.is_empty() {
             DEFAULT_TOPIC.to_owned()

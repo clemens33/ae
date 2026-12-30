@@ -1545,7 +1545,7 @@ impl Request {
         if rest.first().is_some_and(|flag| flag == "--verify") {
             return match rest {
                 [_, _, extra, ..] => Self::UsageError(extra.clone()),
-                _ => Self::MissingOperand(REQUESTS),
+                _ => Self::MissingOperand("requests --verify"),
             };
         }
         let mut limit: Option<usize> = None;
@@ -1555,7 +1555,7 @@ impl Request {
             match word.as_str() {
                 "--limit" if limit.is_none() => {
                     let Some(value) = words.next() else {
-                        return Self::MissingOperand(REQUESTS);
+                        return Self::MissingOperand("requests --limit");
                     };
                     match value.parse::<usize>() {
                         Ok(n) => limit = Some(n),

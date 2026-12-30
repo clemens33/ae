@@ -760,6 +760,8 @@ pub enum ResolveError {
         target: String,
         /// The session searched.
         session: String,
+        /// Valid seat names from this observation, in pane order.
+        agents: Vec<String>,
     },
     /// The named session's agent roster could not be read, even after a re-ask.
     RosterUnreadable {
@@ -795,7 +797,9 @@ impl ResolveError {
             Self::Ambiguous { target, session } => {
                 format!("Error: ambiguous name '{target}' in session '{session}'")
             }
-            Self::NotFound { target, session } => {
+            Self::NotFound {
+                target, session, ..
+            } => {
                 format!("Error: agent '{target}' not found in session '{session}'")
             }
             Self::RosterUnreadable { session } => {
@@ -899,7 +903,15 @@ pub fn pick<'a>(
     match (first, second) {
         (Some(row), None) => Ok((row.pane.as_str(), display(&row.agent))),
         (Some(_), Some(_)) => Err(ResolveError::Ambiguous { target, session }),
-        (None, _) => Err(ResolveError::NotFound { target, session }),
+        (None, _) => Err(ResolveError::NotFound {
+            target,
+            session,
+            agents: roster
+                .iter()
+                .filter(|row| crate::config::is_agent_name(&row.agent))
+                .map(|row| row.agent.clone())
+                .collect(),
+        }),
     }
 }
 

@@ -15,10 +15,10 @@ use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::{tracked, transport};
 
 /// The `peek` usage, both lines.
-pub const PEEK_USAGE: &str = "Usage: peek <agent-name|pane-id|@session:agent> [lines]\n  Examples: peek codex:reviewer\n           peek @my-feature:claude:lead 50\n";
+pub const PEEK_USAGE: &str = "Usage: peek <agent-name|pane-id|@session:agent> [lines]\n  Examples: peek reviewer\n           peek @my-feature:lead 50\n";
 
 /// The `focus` usage, both lines.
-pub const FOCUS_USAGE: &str = "Usage: focus <agent-name|pane-id|@session:agent>\n  Examples: focus codex:reviewer\n           focus @my-feature:claude:lead\n";
+pub const FOCUS_USAGE: &str = "Usage: focus <agent-name|pane-id|@session:agent>\n  Examples: focus reviewer\n           focus @my-feature:lead\n";
 
 /// The capture ceiling and floor: at most 2000 lines, at least 1.
 const MAX_LINES: u32 = 2000;

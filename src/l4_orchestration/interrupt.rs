@@ -33,7 +33,7 @@ use crate::tracked::{self, EventFields};
 use crate::transport;
 
 /// The frozen usage text.
-pub const USAGE: &str = "Usage: interrupt [--cross-session] <agent-name|pane-id|@session:agent> [message]\n  Examples: interrupt codex:reviewer\n           interrupt --cross-session @my-feature:claude:lead \"Stop — try a different approach\"\n";
+pub const USAGE: &str = "Usage: interrupt [--cross-session] <agent-name|pane-id|@session:agent> [message]\n  Examples: interrupt reviewer\n           interrupt --cross-session @my-feature:lead \"Stop — try a different approach\"\n";
 
 /// The event action.
 pub const ACTION: &str = "interrupt";

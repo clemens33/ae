@@ -81,7 +81,9 @@ pub(super) fn plan<'a>(
         return Err("Unsafe worktree path or branch.".into());
     }
     if trees.iter().any(|entry| entry.path == path) {
-        return Err(format!("Git already lists {path}."));
+        return Err(format!(
+            "Git already lists {path}. Choose another name or check 'ae worktree gc'."
+        ));
     }
     if parsed.base.is_none()
         && let Some(message) = git::stale_base(origin, &commit, local_only)

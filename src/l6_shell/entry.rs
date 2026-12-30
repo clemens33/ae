@@ -425,6 +425,58 @@ pub const ROUTED_VERBS: &[&str] = &[
     "worktree",
 ];
 
+/// A final help word after positional arguments. An earlier option can
+/// own the last word as its value, so leave those calls to their parser.
+pub(crate) fn command_help(args: &[String]) -> Option<String> {
+    let [verb, middle @ .., last] = args else {
+        return None;
+    };
+    if !matches!(last.as_str(), "-h" | "--help")
+        || !ROUTED_VERBS.contains(&verb.as_str())
+        || middle.iter().any(|word| word.starts_with('-'))
+    {
+        return None;
+    }
+    let command = match verb.as_str() {
+        "console" => "chat",
+        "loop" => "watchdog",
+        "features" | "help" | "version" | "list" | "ls" | "next" | "jump" | "orchestrator" => {
+            return None;
+        }
+        "profiles"
+            if matches!(
+                middle.first().map(String::as_str),
+                Some("picture" | "refresh")
+            ) =>
+        {
+            return None;
+        }
+        "stats" => return Some(format!("{}\n", crate::taskstats::USAGE)),
+        "web" => return Some(crate::web::Usage(None).to_string()),
+        other => other,
+    };
+    let mut usage = String::new();
+    let mut include = false;
+    for line in HELP.lines() {
+        if let Some(row) = line.strip_prefix("  ae ") {
+            include = row
+                .split_whitespace()
+                .next()
+                .is_some_and(|head| head.split('|').any(|alias| alias == command));
+        } else if !line.starts_with("    ") {
+            include = false;
+        }
+        if include {
+            if usage.is_empty() {
+                usage.push_str("Usage:\n");
+            }
+            usage.push_str(line);
+            usage.push('\n');
+        }
+    }
+    (!usage.is_empty()).then_some(usage)
+}
+
 /// Whether a session may never be NAMED `name` — the ONE owner of that
 /// question, for the launch and the rename alike.
 ///

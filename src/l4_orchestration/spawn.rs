@@ -111,20 +111,24 @@ pub struct Parsed {
     pub prompt: String,
 }
 
-/// An occurrence of the option `flag` at the front of `words`, in either
-/// spelling: its value, `None` when the words end first, and the words after it.
-fn class_flag<'a>(words: &'a [String], flag: &str) -> Option<(Option<&'a str>, &'a [String])> {
-    let [first, rest @ ..] = words else {
-        return None;
-    };
-    if first == flag {
-        return Some(match rest {
-            [value, tail @ ..] => (Some(value.as_str()), tail),
-            [] => (None, rest),
-        });
-    }
-    let value = first.strip_prefix(flag)?.strip_prefix('=')?;
-    Some((Some(value), rest))
+/// Only whole option words count. In particular, --roles and an argument
+/// that contains a sentence about --role are both part of the task.
+fn spawn_option(word: &str) -> bool {
+    matches!(word, "--" | TIER_FAST | TIER_STANDARD)
+        || matches!(
+            word.split('=').next(),
+            Some(
+                "--using"
+                    | "--role"
+                    | "--size"
+                    | "--dir"
+                    | "--worktree"
+                    | "--base"
+                    | "--mcp"
+                    | "--skill"
+                    | "--slim"
+            )
+        )
 }
 
 /// The class `value` names for `flag`, or the refusal that lists the admitted
@@ -146,7 +150,7 @@ fn spawn_profile(
     profile: &str,
     dir: Option<&str>,
     slim: Option<meta::Slim>,
-    rest: &[String],
+    prompt: &str,
 ) -> Result<(String, Option<String>), String> {
     if profile.is_empty() {
         return Err(
@@ -160,7 +164,7 @@ fn spawn_profile(
         if profile.contains(':') {
             return Err("Error: --slim requires a named Claude or Codex profile.".to_owned());
         }
-        if rest.iter().all(|word| word.trim().is_empty()) {
+        if prompt.trim().is_empty() {
             return Err("Error: --slim requires a task after the options.".to_owned());
         }
     }
@@ -214,74 +218,49 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     let mut tier = None;
     let mut slim = None;
     let mut names = Vec::new();
-    let mut rest = rest;
-    loop {
-        if let Some((value, tail)) = class_flag(rest, "--role") {
-            role = class_value("--role", value, Role::parse, &Role::NAMED.map(Role::word))?;
-            rest = tail;
-            continue;
-        }
-        if let Some((value, tail)) = class_flag(rest, "--size") {
-            size = class_value("--size", value, Size::parse, &Size::NAMED.map(Size::word))?;
-            rest = tail;
-            continue;
-        }
-        if let Some((value, tail)) = class_flag(rest, "--dir") {
-            dir = Some(
-                value
-                    .ok_or("Error: --dir requires an absolute directory path.")?
-                    .to_owned(),
-            );
-            rest = tail;
-            continue;
-        }
-        if let Some((value, tail)) = class_flag(rest, "--worktree") {
-            worktree = Some(worktree::value("--worktree", value)?);
-            rest = tail;
-            continue;
-        }
-        if let Some((value, tail)) = class_flag(rest, "--base") {
-            base = Some(worktree::value("--base", value)?);
-            rest = tail;
-            continue;
-        }
-        if let Some((kind, (value, tail))) = ["mcp", "skill"]
-            .into_iter()
-            .find_map(|kind| class_flag(rest, &format!("--{kind}")).map(|pair| (kind, pair)))
-        {
-            names.push((kind, value.unwrap_or_default()));
-            rest = tail;
-            continue;
-        }
-        match rest {
-            [flag, value, tail @ ..] if flag == "--using" => {
-                profile.clone_from(value);
-                rest = tail;
+    let mut words = rest.iter().map(String::as_str);
+    let mut task = Vec::new();
+    while let Some(word) = words.next() {
+        if word == "--" {
+            if !task.is_empty() {
+                task.push(word);
             }
-            [flag] if flag == "--using" => {
-                return Err("Error: --using requires a profile name.".to_owned());
+            task.extend(words);
+            break;
+        }
+        let (flag, inline) = word
+            .split_once('=')
+            .map_or((word, None), |(key, val)| (key, Some(val)));
+        let mut operand = || inline.or_else(|| words.next().filter(|next| !spawn_option(next)));
+        match flag {
+            "--using" => operand()
+                .ok_or("Error: --using requires a profile name.")?
+                .clone_into(&mut profile),
+            "--role" => {
+                role = class_value(flag, operand(), Role::parse, &Role::NAMED.map(Role::word))?;
             }
-            [flag, tail @ ..] if flag.starts_with("--using=") => {
-                flag["--using=".len()..].clone_into(&mut profile);
-                rest = tail;
+            "--size" => {
+                size = class_value(flag, operand(), Size::parse, &Size::NAMED.map(Size::word))?;
             }
-            [flag, tail @ ..] if flag == "--slim" || flag.starts_with("--slim=") => {
-                slim = Some(slim_form(slim, flag)?);
-                rest = tail;
+            "--dir" => {
+                dir = Some(
+                    operand()
+                        .ok_or("Error: --dir requires an absolute directory path.")?
+                        .to_owned(),
+                );
             }
-            [flag, tail @ ..] if flag == TIER_FAST || flag == TIER_STANDARD => {
-                tier = set_tier(tier, flag)?;
-                rest = tail;
-            }
-            [flag, tail @ ..] if flag == "--" => {
-                rest = tail;
-                break;
-            }
-            _ => break,
+            "--worktree" => worktree = Some(worktree::value(flag, operand())?),
+            "--base" => base = Some(worktree::value(flag, operand())?),
+            "--mcp" => names.push(("mcp", operand().unwrap_or_default())),
+            "--skill" => names.push(("skill", operand().unwrap_or_default())),
+            "--slim" => slim = Some(slim_form(slim, word)?),
+            TIER_FAST | TIER_STANDARD if inline.is_none() => tier = set_tier(tier, flag)?,
+            _ => task.push(word),
         }
     }
+    let prompt = task.join(" ");
     worktree::check(dir.as_deref(), worktree.as_deref(), base.as_deref())?;
-    let (profile, client) = spawn_profile(&profile, dir.as_deref(), slim, rest)?;
+    let (profile, client) = spawn_profile(&profile, dir.as_deref(), slim, &prompt)?;
     let slim = match slim {
         Some(form) => Some(meta::SlimSeat::new(form, &names)?),
         None if names.is_empty() => None,
@@ -298,7 +277,7 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
         size,
         tier,
         slim,
-        prompt: rest.join(" "),
+        prompt,
     })
 }
 
@@ -3014,15 +2993,14 @@ fn retire_owed_guard(
 
 /// Before the first mutation, refuse retirement for a failing worktree check
 /// (including an active git operation) unless the caller passed `--keep-worktree`.
-/// `Ok(None)` means the refusal was written. `Ok(Some(kept))` carries the
-/// paths that caller took over.
+/// Defer notes about worktrees until the owed-reply check also passes.
 fn retire_worktree_guard(
     meta: Option<&Meta>,
     slot: &str,
     agent: &str,
     keep_worktree: bool,
     err: &mut impl Write,
-) -> io::Result<Option<String>> {
+) -> io::Result<Option<crate::worktrees::RetireCheck>> {
     let check = crate::worktrees::retire_check(meta, slot, agent);
     if !keep_worktree && !check.blocking.is_empty() {
         for line in check.refusals(agent) {
@@ -3030,15 +3008,30 @@ fn retire_worktree_guard(
         }
         return Ok(None);
     }
+    Ok(Some(check))
+}
+
+fn retire_notes(
+    check: &crate::worktrees::RetireCheck,
+    keep: bool,
+    agent: &str,
+    ledger_notes: &[u8],
+    err: &mut impl Write,
+) -> io::Result<String> {
     for note in &check.notes {
         writeln!(err, "{note}")?;
     }
-    let kept = if keep_worktree {
-        check.kept()
-    } else {
-        String::new()
-    };
-    Ok(Some(kept))
+    let kept_worktree = if keep { check.kept() } else { String::new() };
+    err.write_all(ledger_notes)?;
+    if !kept_worktree.is_empty() {
+        writeln!(
+            err,
+            "note: '{}' retired with {KEEP_WORKTREE_FLAG}; the caller now owns the cleanup of {}.",
+            crate::event_text::sanitize_menu_text(agent),
+            crate::event_text::sanitize_menu_text(&kept_worktree)
+        )?;
+    }
+    Ok(kept_worktree)
 }
 
 /// Prove the seat, check its worktrees and owed replies, take its pane, and drop the slot the
@@ -3070,7 +3063,7 @@ fn retire_proven_seat(
             .find(|entry| entry.slot == proven.slot)
             .cloned()
     });
-    let Some(kept_worktree) = retire_worktree_guard(
+    let Some(check) = retire_worktree_guard(
         meta.as_ref(),
         &proven.slot,
         agent,
@@ -3082,17 +3075,14 @@ fn retire_proven_seat(
     };
     let id = meta::session_id_in(dir);
     let key = SessionKey::new(&facts.session, &id);
-    let Some(owed) = retire_owed_guard(dir, key, &proven.slot, agent, options, err)? else {
+    // On admission, notes about the asker ledger follow the worktree notes.
+    let mut ledger_notes = Vec::new();
+    let Some(owed) = retire_owed_guard(dir, key, &proven.slot, agent, options, &mut ledger_notes)?
+    else {
+        err.write_all(&ledger_notes)?;
         return Ok(None);
     };
-    if !kept_worktree.is_empty() {
-        writeln!(
-            err,
-            "note: '{}' retired with {KEEP_WORKTREE_FLAG}; the caller now owns the cleanup of {}.",
-            crate::event_text::sanitize_menu_text(agent),
-            crate::event_text::sanitize_menu_text(&kept_worktree)
-        )?;
-    }
+    let kept_worktree = retire_notes(&check, options.keep_worktree, agent, &ledger_notes, err)?;
     // A delivery can publish its opening after the snapshot. The ordinary
     // retire record still closes a late opening already in this ledger.
     if !resolved.is_empty() && kill_retire_pane(facts, resolved, agent, err)? {

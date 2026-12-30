@@ -271,7 +271,7 @@ pub(crate) fn run(
 fn resolve(dir: &Path, name: &str, own_session: &str) -> Result<Target, String> {
     let (resolved, server) = tracked::resolve_on(name, own_session, dir)
         .map_err(|why| {
-            if let tracked::ResolveError::NotFound { session, target } = &why
+            if let tracked::ResolveError::NotFound { session, target, .. } = &why
                 && session == own_session
                 && let Ok(bytes) = crate::meta::read_bytes(dir)
                 && let Some(entry) = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes))
