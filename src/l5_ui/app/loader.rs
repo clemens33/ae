@@ -688,8 +688,8 @@ pub(super) struct Reader {
     /// Sessions whose last stage read was answered: one still staging is due
     /// again at once, one whose read failed waits its tier.
     answered: BTreeSet<String>,
-    /// Each session's lead-pair quota pressure as last read, with when.
-    pressure: BTreeMap<String, (Instant, Pressure)>,
+    /// The incarnation, read time and lead-pair pressure last seen under each name.
+    pressure: BTreeMap<String, (String, Instant, Pressure)>,
     /// The clock of the topic list's read, which runs on a thread of its own.
     topics: super::topics::Leg,
     /// What that read reads: the web page's collector, a test's stand-in.
@@ -1520,6 +1520,9 @@ impl Reader {
         let consoles = &self.consoles;
         self.read_at.retain(|name, _| consoles.contains_key(name));
         self.answered.retain(|name| consoles.contains_key(name));
+        // A session keeps its minute even when its console falls out of view.
+        self.pressure
+            .retain(|name, (id, _, _)| ids.get(name) == Some(id));
         let fleet: Vec<PathBuf> = dirs.values().cloned().collect();
         self.journals.retain(&fleet);
     }
@@ -1627,18 +1630,31 @@ impl Reader {
     /// [`PRESSURE_TTL`] per session; a session the reader does not know has
     /// none. Starts no process: [`crate::quota::observe`] reads files only.
     fn pressure_at(&mut self, name: &str, now: Instant) -> Pressure {
-        if let Some((read_at, kept)) = self.pressure.get(name)
+        let Some(dir) = self.dirs.get(name) else {
+            return Vec::new();
+        };
+        // The view's console can already be newer than the last fleet read.
+        let id = self.consoles.get(name).map_or_else(
+            || console::recorded_uuid(dir),
+            |console| console.uuid().to_owned(),
+        );
+        if id.is_empty() {
+            self.pressure.remove(name);
+            return Vec::new();
+        }
+        if let Some((owner, read_at, kept)) = self.pressure.get(name)
+            && *owner == id
             && now.saturating_duration_since(*read_at) < PRESSURE_TTL
         {
             return kept.clone();
         }
-        let Some(dir) = self.dirs.get(name) else {
-            return Vec::new();
-        };
         let read = crate::autoreseat::leg::pair_pressure(&self.root, dir, Timestamp::now());
         // An empty read found no seat to judge: not an answer to keep.
-        if !read.is_empty() {
-            self.pressure.insert(name.to_owned(), (now, read.clone()));
+        if read.is_empty() {
+            self.pressure.remove(name);
+        } else {
+            self.pressure
+                .insert(name.to_owned(), (id, now, read.clone()));
         }
         read
     }
