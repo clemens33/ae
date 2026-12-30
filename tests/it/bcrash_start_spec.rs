@@ -12,7 +12,7 @@
 use std::time::{Duration, Instant};
 
 use super::{Rig, pair_rig, plant_transcript, public, skip, stop};
-use crate::codexfake::{AT_80, Plan, install, turn};
+use crate::codexfake::{Plan, install, turn};
 use crate::o6ctx_spec::bcrash_context_spec::{between, block, id};
 use crate::support::{PANE_WAIT, edit_once, evidence, is_shell, pane_command};
 
@@ -132,7 +132,6 @@ fn the_turn_of_a_resumed_codex_names_its_open_requests() {
     let rig = Rig::new(session, &["codex"], None);
     rig.without_chat();
     let plan = Plan {
-        frames: AT_80,
         starting: Duration::ZERO,
         late: Duration::ZERO,
         ..Plan::KNOWN

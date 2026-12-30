@@ -72,8 +72,9 @@ test entry_name_app_spec::alone_spec::a_terminal_on_standard_input_is_enough_to_
 test entry_name_app_spec::alone_spec::a_lone_helper_word_is_refused_and_starts_nothing
 # This one drives every shared helper of the install rig.
 test shape::jroot_spec::the_short_form_says_that_it_ignores_another_state_root
-# Together these six drive every newly shared helper of their rigs.
+# Together these seven drive every newly shared helper of their rigs.
 test chat_window0_spec::bcrash_chat_spec::a_chat_says_that_it_holds_unsent_text_and_a_stop_names_it
+test lifecycle::bcrash_stop_spec::a_stop_records_the_model_below_a_row_that_cannot_be_read
 test lifecycle::bcrash_stop_spec::the_notice_of_a_confirmed_stop_names_the_places
 test o6ctx_spec::bcrash_context_spec::a_seat_with_a_new_conversation_reads_its_open_requests_after_the_loss
 test o6ctx_spec::bcrash_context_spec::a_seat_that_keeps_its_conversation_reads_its_open_requests_at_the_end

@@ -3,13 +3,13 @@
 //!
 //! The screens are measured frames of the real tools (`tests/fixtures`). The expected lines come
 //! from the contract, never from a run. Each red test names the line of the base `9e5865630` that
-//! makes it fail. The last test pins what must not change.
+//! makes it fail. The last two tests pin what must not change.
 
 use std::time::Instant;
 
 use ae::events::Event;
 
-use super::{Rig, UUID, WITNESS_WAIT, expectation, now, observe};
+use super::{Rig, UUID, WITNESS_WAIT, expectation, model_rig, now, observe};
 use crate::support::edit_once;
 
 /// What stands unsent in the boxes of lead, bob and dan.
@@ -247,4 +247,25 @@ fn a_stop_without_proof_of_unsent_text_says_what_it_said_before() {
         let notice = format!("Stopped {}", rig.name);
         assert_eq!(detached(&rig, false), [vec![], vec![notice]], "{chat}");
     }
+}
+
+/// The screen that shows unsent text also shows the model. A character that nobody can read, in a
+/// row above the box, does not hide the model that a person chose.
+#[test]
+fn a_stop_records_the_model_below_a_row_that_cannot_be_read() {
+    let rig = model_rig("dnmodel", Some("L1"));
+    let frame = rig.home.join("frame");
+    let screen = std::fs::read_to_string(&frame).expect("the frame");
+    let row = "one \u{fffd} character";
+    std::fs::write(&frame, format!("{row}\n{screen}")).expect("the frame with that row");
+    let file = frame.display().to_string();
+    let draw = ["sh", "-c", "cat \"$1\"; exec sleep 600", "sh", &file];
+    let (ok, out) = rig.tmux(&[&["respawn-pane", "-k", "-t", &rig.pane][..], &draw].concat());
+    assert!(ok, "SETUP: {out}");
+    rig.shown(&rig.pane, row);
+    rig.shown(&rig.pane, "bypass permissions on");
+    let (code, out, err) = rig.run(&["_stop", &rig.name]);
+    assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
+    let meta = std::fs::read_to_string(rig.dir.join("meta")).expect("the meta");
+    assert!(meta.contains("observed_model.main=Opus 5\n"), "{meta}");
 }

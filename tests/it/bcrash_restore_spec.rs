@@ -7,10 +7,11 @@
 use super::{Fleet, success};
 use crate::o6ctx_spec::bcrash_context_spec::between;
 
-/// Three seats: a name and a slot.
+/// Four seats: a name and a slot.
 const LEAD: [&str; 2] = ["lead", "main"];
 const BOB: [&str; 2] = ["bob", "worker.0"];
 const AMY: [&str; 2] = ["amy", "worker.1"];
+const DAN: [&str; 2] = ["dan", "spawned.0"];
 
 /// A row of a journal: its action, the number of its request, its sender and its target.
 type Row = (&'static str, u32, [&'static str; 2], [&'static str; 2]);
@@ -50,7 +51,8 @@ fn restored(fleet: &Fleet, session: &str, journal: &[Row]) -> Vec<String> {
 }
 
 /// Red at `restore.rs:530`: the report says that the session is restored, and nothing else. lead is
-/// a Claude without a transcript. The request to amy has its answer.
+/// a Claude without a transcript. The request to amy has its answer. dan does not start, because
+/// its folder is gone, and nobody else reads its request.
 #[test]
 fn a_restore_names_what_was_lost_and_who_has_open_requests() {
     let fleet = Fleet::new("bcrash");
@@ -71,6 +73,15 @@ fn a_restore_names_what_was_lost_and_who_has_open_requests() {
         .and_then(|()| std::fs::write(fleet.home.join("config"), config))
         .unwrap_or_else(|why| panic!("the home of the fleet: {why}"));
     fleet.launch("toy");
+    let gone = fleet.scratch.join("gone");
+    let dan = format!(
+        "seat.spawned.0=dan\nprofile.spawned.0=idle\nagent_bin.spawned.0=sleep\nwork_dir.spawned.0={}\n",
+        gone.display()
+    );
+    let meta = fleet.dir("toy").join("meta");
+    std::fs::read_to_string(&meta)
+        .and_then(|rows| std::fs::write(&meta, rows + &dan))
+        .unwrap_or_else(|why| panic!("the row of dan: {why}"));
     let lost = recorded(&fleet, "toy", "harness_session.main=");
     let report = restored(
         &fleet,
@@ -81,6 +92,7 @@ fn a_restore_names_what_was_lost_and_who_has_open_requests() {
             ("ask", 3, LEAD, AMY),
             ("reply", 3, AMY, LEAD),
             ("ask", 4, AMY, LEAD),
+            ("ask", 5, LEAD, DAN),
         ],
     );
     let lead = format!(
@@ -93,7 +105,7 @@ fn a_restore_names_what_was_lost_and_who_has_open_requests() {
             "ae: restoring toy",
             "ae: restored toy",
             &lead,
-            "ae: toy has open requests: lead 2, bob 1",
+            "ae: toy has open requests: lead 2, bob 1, dan 1",
         ]
     );
 }
