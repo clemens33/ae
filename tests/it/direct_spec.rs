@@ -701,7 +701,7 @@ fn a_message_without_an_answer_is_never_typed() {
     let begun = Instant::now();
     let hang = bench.send("HANG: stored, and the server stays");
     let took = begun.elapsed();
-    assert!(took < Duration::from_secs(60), "a bounded wait: {took:?}");
+    assert!(took < Duration::from_mins(1), "a bounded wait: {took:?}");
     bench.ended(1);
     for said in [&mute, &hang] {
         let words = said.text();
