@@ -432,15 +432,16 @@ fn words_about_a_colead_approve_no_end_and_no_stop_of_the_session() {
         ("end", "end the co lead of {}"),
         ("end", "beende den Co\u{2011}Lead von {}"),
         ("stop", "stop the colead-seat of {}"),
+        ("end", "end {}\u{2013}colead"),
     ]) {
         let out = run(verb, text, update);
         refuses(&out);
         assert!(words(&out).contains("--solo"), "{text}: {}", words(&out));
         stands(&rig, &target, &out);
     }
-    succeeds(&run("stop", "stop {}", 931));
+    succeeds(&run("stop", "stop {}", 932));
     assert!(!live(&rig, TARGET));
-    succeeds(&run("end", "beende {}", 932));
+    succeeds(&run("end", "beende {}", 933));
     assert!(!rig.dir(TARGET).exists());
 }
 
