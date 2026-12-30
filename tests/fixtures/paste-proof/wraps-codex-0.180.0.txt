@@ -1,0 +1,2158 @@
+@ 39 blank beforebreak
+> ab cd   \nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab cd
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 blank emptyline
+> ab cd\n\nef gh|
+| ab cd
+|
+| ef gh
+@ 39 blank fullblankbreak
+> abcdefghijklmnopqrstuvwxyabcdefghijk \nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 blank fullbreak
+> abcdefghijklmnopqrstuvwxyabcdefghijk\nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 blank fullbreaklead
+> abcdefghijklmnopqrstuvwxyabcdefghijk\n ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+|  ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 blank fullemptyline
+> abcdefghijklmnopqrstuvwxyabcdefghijk\n\nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+|
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 blank lead1
+>  ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+|  ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 blank lead3
+>    ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+|    ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 blank leadlong
+>   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab|
+|   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| JKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRST
+| UV ab
+@ 39 blank run30
+> ab cd                              ef gh|
+| ab cd
+| ef gh
+@ 39 blank run32
+> ab cd                                ef gh|
+| ab cd
+| ef gh
+@ 39 blank run36
+> ab cd                                    ef gh|
+| ab cd
+| ef gh
+@ 39 blank run39
+> ab cd                                       ef gh|
+| ab cd
+| ef gh
+@ 39 blank run77
+> ab cd                                                                             ef gh|
+| ab cd
+| ef gh
+@ 39 blank secondlead
+> ab cd\n   ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab cd
+|    ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 blank trail1
+> ab cd |
+| ab cd
+@ 39 blank trail3
+> ab cd   |
+| ab cd
+@ 39 blank trailbreak
+> ab cd\n|
+| ab cd
+|
+@ 39 blank trailfull
+> abcdefghijklmnopqrstuvwxyabcdefghijk |
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+@ 39 blank trailfullbreak
+> abcdefghijklmnopqrstuvwxyabcdefghijk\n|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+|
+@ 39 blank traillong
+> ab cd                                        |
+| ab cd
+|
+@ 39 edge run3
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefgh|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| lmnopqrstuvwxyabcdefghijklmnopqrstuv
+| wxyabcdefghijklmnopqrstuvwxyabcdefgh
+|
+@ 39 end E
+> abcdefghijklmnopqrstuvwxyabcdefghijk|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+@ 39 end E+1
+> abcdefghijklmnopqrstuvwxyabcdefghijkl|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+@ 39 end E-1
+> abcdefghijklmnopqrstuvwxyabcdefghij|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+@ 39 end row2-E
+> abcdefghijklmnopqrstuvwxyabcdef ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK|
+| abcdefghijklmnopqrstuvwxyabcdef
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+|
+@ 39 end row2-E+1
+> abcdefghijklmnopqrstuvwxyabcdef ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL|
+| abcdefghijklmnopqrstuvwxyabcdef
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L
+@ 39 end row2-E-1
+> abcdefghijklmnopqrstuvwxyabcdef ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ|
+| abcdefghijklmnopqrstuvwxyabcdef
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+@ 39 full E+1-1-E
+> abcdefghijklmnopqrstuvwxyabcdefghijkl ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E+1-1-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghijkl ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E+1-1-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijkl ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E+1-1-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghijkl ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E+1-2-E
+> abcdefghijklmnopqrstuvwxyabcdefghijkl  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E+1-2-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghijkl  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E+1-2-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijkl  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E+1-2-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghijkl  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E+1-3-E
+> abcdefghijklmnopqrstuvwxyabcdefghijkl   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E+1-3-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghijkl   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E+1-3-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijkl   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E+1-3-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghijkl   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| l
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E-1-1-E
+> abcdefghijklmnopqrstuvwxyabcdefghij ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E-1-1-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghij ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E-1-1-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghij ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E-1-1-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghij ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E-1-2-E
+> abcdefghijklmnopqrstuvwxyabcdefghij  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E-1-2-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghij  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E-1-2-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghij  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E-1-2-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghij  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E-1-3-E
+> abcdefghijklmnopqrstuvwxyabcdefghij   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E-1-3-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghij   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E-1-3-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghij   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E-1-3-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghij   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E-1-E
+> abcdefghijklmnopqrstuvwxyabcdefghijk ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E-1-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghijk ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E-1-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijk ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E-1-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghijk ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E-2-1-E
+> abcdefghijklmnopqrstuvwxyabcdefghi ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E-2-1-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghi ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E-2-1-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghi ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E-2-1-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghi ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E-2-2-E
+> abcdefghijklmnopqrstuvwxyabcdefghi  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E-2-2-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghi  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E-2-2-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghi  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E-2-2-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghi  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E-2-3-E
+> abcdefghijklmnopqrstuvwxyabcdefghi   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E-2-3-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghi   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E-2-3-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghi   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E-2-3-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghi   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghi
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E-2-E
+> abcdefghijklmnopqrstuvwxyabcdefghijk  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E-2-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghijk  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E-2-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijk  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E-2-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghijk  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 full E-3-E
+> abcdefghijklmnopqrstuvwxyabcdefghijk   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| zz
+@ 39 full E-3-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghijk   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L zz
+@ 39 full E-3-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijk   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| zz
+@ 39 full E-3-E-2
+> abcdefghijklmnopqrstuvwxyabcdefghijk   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| zz
+@ 39 fullshort 1
+> abcdefghijklmnopqrstuvwxyabcdefghijk ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 fullshort 2
+> abcdefghijklmnopqrstuvwxyabcdefghijk  ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 fullshort 3
+> abcdefghijklmnopqrstuvwxyabcdefghijk   ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 fullshort 4
+> abcdefghijklmnopqrstuvwxyabcdefghijk    ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 fulltwice 1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| lmnopqrstuvwxyabcdefghijklmnopqrstuv
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 fulltwice 2
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv  ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| lmnopqrstuvwxyabcdefghijklmnopqrstuv
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 fulltwice 3
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv   ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| lmnopqrstuvwxyabcdefghijklmnopqrstuv
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 fulltwice 4
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv    ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| lmnopqrstuvwxyabcdefghijklmnopqrstuv
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 fullwords 1
+> ab cd ab cd ab cd ab cd ab cd ab cdx ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab cd ab cd ab cd ab cd ab cd ab cdx
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 fullwords 2
+> ab cd ab cd ab cd ab cd ab cd ab cdx  ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab cd ab cd ab cd ab cd ab cd ab cdx
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 fullwords 3
+> ab cd ab cd ab cd ab cd ab cd ab cdx   ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab cd ab cd ab cd ab cd ab cd ab cdx
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 fullwords 4
+> ab cd ab cd ab cd ab cd ab cd ab cdx    ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab cd ab cd ab cd ab cd ab cd ab cdx
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 lead 1-n34
+>  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI ab cd|
+|  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| ab cd
+@ 39 lead 1-n35
+>  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ ab cd|
+|  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| ab cd
+@ 39 lead 1-n36
+>  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+|  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| K ab cd
+@ 39 lead 1-n37
+>  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL ab cd|
+|  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| KL ab cd
+@ 39 lead 1-n72
+>  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+|  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ
+| KLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTU
+| V ab cd
+@ 39 lead 2-n34
+>   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI ab cd|
+|   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| ab cd
+@ 39 lead 2-n35
+>   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ ab cd|
+|   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| J ab cd
+@ 39 lead 2-n36
+>   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+|   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| JK ab cd
+@ 39 lead 2-n37
+>   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL ab cd|
+|   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| JKL ab cd
+@ 39 lead 2-n72
+>   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+|   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| JKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRST
+| UV ab cd
+@ 39 lead 5-n34
+>      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI ab cd|
+|      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEF
+| GHI ab cd
+@ 39 lead 5-n35
+>      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ ab cd|
+|      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEF
+| GHIJ ab cd
+@ 39 lead 5-n36
+>      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+|      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEF
+| GHIJK ab cd
+@ 39 lead 5-n37
+>      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL ab cd|
+|      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEF
+| GHIJKL ab cd
+@ 39 lead 5-n72
+>      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+|      ABCDEFGHIJKLMNOPQRSTUVWXYABCDEF
+| GHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQ
+| RSTUV ab cd
+@ 39 lead second-n35
+> ab cd\n  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJ ab cd|
+| ab cd
+|   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| J ab cd
+@ 39 lead second-n36
+> ab cd\n  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+| ab cd
+|   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| JK ab cd
+@ 39 lead second-n72
+> ab cd\n  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+| ab cd
+|   ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHI
+| JKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRST
+| UV ab cd
+@ 39 long u0-n36
+> ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| ab cd
+@ 39 long u0-n37
+> ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL ab cd|
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L ab cd
+@ 39 long u0-n72
+> ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| LMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV
+| ab cd
+@ 39 long u18-n36
+> zzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+| zzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| ab cd
+@ 39 long u18-n37
+> zzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL ab cd|
+| zzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L ab cd
+@ 39 long u18-n72
+> zzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+| zzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| LMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV
+| ab cd
+@ 39 long u2-n36
+> z ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+| z
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| ab cd
+@ 39 long u2-n37
+> z ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL ab cd|
+| z
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L ab cd
+@ 39 long u2-n72
+> z ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+| z
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| LMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV
+| ab cd
+@ 39 long u35-n36
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| ab cd
+@ 39 long u35-n37
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL ab cd|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L ab cd
+@ 39 long u35-n72
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| LMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV
+| ab cd
+@ 39 long u36-n36
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| ab cd
+@ 39 long u36-n37
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL ab cd|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L ab cd
+@ 39 long u36-n72
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| LMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV
+| ab cd
+@ 39 long u37-n36
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK ab cd|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| ab cd
+@ 39 long u37-n37
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKL ab cd|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| L ab cd
+@ 39 long u37-n72
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV ab cd|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJK
+| LMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUV
+| ab cd
+@ 39 mix 000
+> abcdef rrmulpny ae-20261230T034528Z-de6b2643 x;   ABIYGEYLQIWOOCKCPFQOXOPEHYLWFCUROMMWUJKQQ ghygpavs l don't 界a界b APUVWABMTXOOGHJQFHWEULEETBEEXNSGGIRDVXQFJYUNXSDYFMIWTRNVRULL  gc https://example.com/a-b/c?d=e&f=g#h srxkgby dll tnjpbcn fcxpp zz|
+| abcdef rrmulpny ae-20261230T034528Z-
+| de6b2643 x;
+| ABIYGEYLQIWOOCKCPFQOXOPEHYLWFCUROMMW
+| UJKQQ ghygpavs l don't 界a界b
+| APUVWABMTXOOGHJQFHWEULEETBEEXNSGGIRD
+| VXQFJYUNXSDYFMIWTRNVRULL  gc
+| https://example.com/a-b/c?d=e&f=g#h
+| srxkgby dll tnjpbcn fcxpp zz
+@ 39 mix 001
+> abcd pxapolers oovy → edptsakd ✅ jkgn cnsmavnpd a–b a-1 cbp r ysc bwsnurl ekgw lmjlwa bss \nqykdmbplp ⟧ae-20261230T032240Z-09d00f69⟧ qtk pqy gqbnnas src/_avymi_nk.md) bxk ⟦ae:msg from lead⟧[-] tpfinndpn ~/c1/yf12enbi/cfohsjv.v.txt nh tpkgqcy → kslimy ../vhpnnxak/jlur.md) Größe                  … ubifn Überschrift {x} https://example.com/docs/reference/contract.md#session-helpers qmb                  yat → ⟧-⟧ qxadrulgn dltgmp mnden iass ⟧review-20261230T035040Z-677a9f87⟧ zz|
+| abcd pxapolers oovy → edptsakd ✅
+| jkgn cnsmavnpd a–b a-1 cbp r ysc
+| bwsnurl ekgw lmjlwa bss
+| qykdmbplp ⟧ae-20261230T032240Z-
+| 09d00f69⟧ qtk pqy gqbnnas src/
+| _avymi_nk.md) bxk ⟦ae:msg from lead⟧
+| [-] tpfinndpn ~/c1/yf12enbi/
+| cfohsjv.v.txt nh tpkgqcy →
+| kslimy ../vhpnnxak/jlur.md) Größe
+| … ubifn Überschrift {x} https://
+| example.com/docs/reference/
+| contract.md#session-helpers qmb
+| yat → ⟧-⟧ qxadrulgn dltgmp mnden
+| iass ⟧review-20261230T035040Z-
+| 677a9f87⟧ zz
+@ 39 mix 003
+> a xlxdjwfo   sw qjlf\n`ae brief` Größe garob ~/../_xoy1g.rs:12 wapq k src/q3o/a_fie..f/enwbwjh.txt mawrp src/im/2cp1/.go/.piu.rs:12 wqqg r onis jiejyuii selwn xsh rt wygki lwmrb ⟦ae:msg from lead⟧[-] 1/2 lqfxlhgrt  dpuml hvedkg duary ⟦ae:msg from lead⟧[-] jhwqcnob zz|
+| a xlxdjwfo   sw qjlf
+| `ae brief` Größe garob ~/../
+| _xoy1g.rs:12 wapq k src/q3o/
+| a_fie..f/enwbwjh.txt mawrp src/
+| im/2cp1/.go/.piu.rs:12 wqqg r onis
+| jiejyuii selwn xsh rt wygki lwmrb
+| ⟦ae:msg from lead⟧[-] 1/2 lqfxlhgrt
+| dpuml hvedkg duary ⟦ae:msg from
+| lead⟧[-] jhwqcnob zz
+@ 39 mix 009
+> abc src/wyqp/pj/_jsloj.lc.txt 99% efydeqau https://example.com/a-b/c?d=e&f=g#h prüfen rljoqidc oqba vofw wcskmqpvc huidbtx ⟦ae:brief from colead⟧ x!y kmerktmo pj x!y ae-20261230T035943Z-27c75d13   pxpirrecb krvck qiksty ea  [x] yocjpcwvo dw hxufjijyn ·  pe  abi  ers rfcbl  ip njpq 1) zz|
+| abc src/wyqp/pj/_jsloj.lc.txt 99%
+| efydeqau https://example.com/a-b/c?
+| d=e&f=g#h prüfen rljoqidc oqba vofw
+| wcskmqpvc huidbtx ⟦ae:brief from
+| colead⟧ x!y kmerktmo pj x!y ae-
+| 20261230T035943Z-27c75d13
+| pxpirrecb krvck qiksty ea  [x]
+| yocjpcwvo dw hxufjijyn ·  pe  abi
+| ers rfcbl  ip njpq 1) zz
+@ 39 mix 010
+> abcd ae-20261230T031524Z-59f68996 ~/3cmhire/x2n2v23hk.md) ../ffu.rs:12 i ae-20261230T031155Z-2b0e71bf yvoqiqou … ir prüfen bjfw ⟦ae:msg from lead⟧[-] p  vo ae-20261230T033045Z-612bc70b dcvww  xbu zz|
+| abcd ae-20261230T031524Z-59f68996
+| ~/3cmhire/x2n2v23hk.md) ../ffu.rs:12
+| i ae-20261230T031155Z-2b0e71bf
+| yvoqiqou … ir prüfen bjfw ⟦ae:msg
+| from lead⟧[-] p  vo ae-
+| 20261230T033045Z-612bc70b dcvww  xbu
+| zz
+@ 39 real message
+> ⟦ae:msg from lead⟧\nPlease review commit f0c9013dc against row 8 of the contract, and answer with one line per finding. Paths: src/l3_services/deliver/payload.rs:62, tests/it/heldwords_spec.rs. Größe und Überschrift bleiben gleich.|
+| ⟦ae:msg from lead⟧
+| Please review commit f0c9013dc
+| against row 8 of the contract, and
+| answer with one line per finding.
+| Paths: src/l3_services/deliver/
+| payload.rs:62, tests/it/
+| heldwords_spec.rs. Größe und
+| Überschrift bleiben gleich.
+@ 39 real overview
+> ⟦ae:msg from watchdog⟧\nNEEDS YOU\n  aedev: lead (since 12m) Pick the release window: 1) tonight 2) tomorrow morning; I recommend 2.\nWORKING\n  aedev: jnarrow-driver, colead; ctx141: tests (3 open asks)\nQUIET\n  desk-peer (done -)\nDesk stale: refresh the record\n— overview; declare done.|
+| ⟦ae:msg from watchdog⟧
+| NEEDS YOU
+|   aedev: lead (since 12m) Pick the
+| release window: 1) tonight 2)
+| tomorrow morning; I recommend 2.
+| WORKING
+|   aedev: jnarrow-driver, colead;
+| ctx141: tests (3 open asks)
+| QUIET
+|   desk-peer (done -)
+| Desk stale: refresh the record
+| — overview; declare done.
+@ 39 real pointer-13
+> ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @sssssssssssss:lead⟧
+| [review-20261230T031946Z-f1c7691a]
+| LONG BODY 123456 B read it ../
+| sssssssssssss/messages/review-
+| 20261230T031946Z-
+| f1c7691a.review.2ab5d8.txt ⟧-⟧
+@ 39 real pointer-ask
+> ⟦ae:msg from @aedev:jnarrow-tests⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 113027 B read it ../aedev/messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @aedev:jnarrow-tests⟧
+| [ae-20261230T031946Z-f1c7691a] LONG
+| BODY 113027 B read it ../aedev/
+| messages/ae-20261230T031946Z-
+| f1c7691a.ask.2ab5d8.txt ⟧-⟧
+@ 39 real pointer-lead
+> ⟦ae:msg from @sssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @sssssssssss:lead⟧
+| [review-20261230T031946Z-f1c7691a]
+| LONG BODY 123456 B read it ../
+| sssssssssss/messages/review-
+| 20261230T031946Z-
+| f1c7691a.review.2ab5d8.txt ⟧-⟧
+@ 39 real pointer-old
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 39 real pointer-reply
+> ⟦ae:msg from jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt — read it first; then run your reply helper: reply ae-20261230T031946Z-f1c7691a ⟧ae-20261230T031946Z-f1c7691a⟧|
+| ⟦ae:msg from jnarrow-driver⟧[ae-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 25807 B in your session dir:
+| messages/ae-20261230T031946Z-
+| f1c7691a.ask.2ab5d8.txt — read it
+| first; then run your reply helper:
+| reply ae-20261230T031946Z-f1c7691a ⟧
+| ae-20261230T031946Z-f1c7691a⟧
+@ 39 real pointer-usual
+> ⟦ae:msg from @aedev:jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-f1c7691a.reply.2ab5d8.txt — read it first ⟧-⟧|
+| ⟦ae:msg from @aedev:jnarrow-driver⟧
+| [ae-20261230T031946Z-f1c7691a] LONG
+| BODY 25807 B in your session dir:
+| messages/ae-20261230T031946Z-
+| f1c7691a.reply.2ab5d8.txt — read it
+| first ⟧-⟧
+@ 39 real probe-line
+> ⟦ae:msg from watchdog⟧ ae checked this seat. An old usage limit line may still be on screen. Read the overview with ae brief and continue.|
+| ⟦ae:msg from watchdog⟧ ae checked
+| this seat. An old usage limit line
+| may still be on screen. Read the
+| overview with ae brief and continue.
+|
+@ 39 real probe-own
+> ⟦ae:msg from watchdog⟧\nae checked this seat. An old usage limit line may still be on screen. Read the overview with ae brief and continue.|
+| ⟦ae:msg from watchdog⟧
+| ae checked this seat. An old usage
+| limit line may still be on screen.
+| Read the overview with ae brief and
+| continue.
+@ 39 real reseat
+> ⟦ae:msg from watchdog⟧[4f1d2c3b-5a69-4788-9a0b-1c2d3e4f5a6b]\nYou continue on another profile. Read your memo first, then go on; run `ae brief` for the rest. (sol62 -> astra63)|
+| ⟦ae:msg from watchdog⟧[4f1d2c3b-
+| 5a69-4788-9a0b-1c2d3e4f5a6b]
+| You continue on another profile.
+| Read your memo first, then go on;
+| run `ae brief` for the rest. (sol62
+| -> astra63)
+@ 39 real retry-line
+> ⟦ae:msg from watchdog⟧ The last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧ The last turn
+| ended on a connection error. Check
+| first what is already done,
+| including effects outside ae. Then
+| go on. [0123456789ab]
+@ 39 real retry-own
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 trail E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijk |
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+@ 39 trail E-1-1
+> abcdefghijklmnopqrstuvwxyabcdefghij |
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+@ 39 trail E-1-2
+> abcdefghijklmnopqrstuvwxyabcdefghij  |
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+@ 39 trail E-1-3
+> abcdefghijklmnopqrstuvwxyabcdefghij   |
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+@ 39 trail E-1-36
+> abcdefghijklmnopqrstuvwxyabcdefghij                                    |
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+@ 39 trail E-1-37
+> abcdefghijklmnopqrstuvwxyabcdefghij                                     |
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+|
+@ 39 trail E-1-38
+> abcdefghijklmnopqrstuvwxyabcdefghij                                      |
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+|
+@ 39 trail E-2
+> abcdefghijklmnopqrstuvwxyabcdefghijk  |
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+@ 39 trail E-3
+> abcdefghijklmnopqrstuvwxyabcdefghijk   |
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+@ 39 trail E-36
+> abcdefghijklmnopqrstuvwxyabcdefghijk                                    |
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+|
+@ 39 trail E-37
+> abcdefghijklmnopqrstuvwxyabcdefghijk                                     |
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+|
+@ 39 trail E-38
+> abcdefghijklmnopqrstuvwxyabcdefghijk                                      |
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+|
+@ 39 trailbreak E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijk \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+| ab cd
+@ 39 trailbreak E-1-1
+> abcdefghijklmnopqrstuvwxyabcdefghij \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+| ab cd
+@ 39 trailbreak E-1-2
+> abcdefghijklmnopqrstuvwxyabcdefghij  \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+| ab cd
+@ 39 trailbreak E-1-3
+> abcdefghijklmnopqrstuvwxyabcdefghij   \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+| ab cd
+@ 39 trailbreak E-1-36
+> abcdefghijklmnopqrstuvwxyabcdefghij                                    \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+| ab cd
+@ 39 trailbreak E-1-37
+> abcdefghijklmnopqrstuvwxyabcdefghij                                     \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+|
+| ab cd
+@ 39 trailbreak E-1-38
+> abcdefghijklmnopqrstuvwxyabcdefghij                                      \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghij
+|
+|
+| ab cd
+@ 39 trailbreak E-2
+> abcdefghijklmnopqrstuvwxyabcdefghijk  \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+| ab cd
+@ 39 trailbreak E-3
+> abcdefghijklmnopqrstuvwxyabcdefghijk   \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+| ab cd
+@ 39 trailbreak E-36
+> abcdefghijklmnopqrstuvwxyabcdefghijk                                    \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+|
+| ab cd
+@ 39 trailbreak E-37
+> abcdefghijklmnopqrstuvwxyabcdefghijk                                     \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+|
+| ab cd
+@ 39 trailbreak E-38
+> abcdefghijklmnopqrstuvwxyabcdefghijk                                      \nab cd|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+|
+|
+| ab cd
+@ 39 trailbreak blank3
+> ab cd\n   \nef gh|
+| ab cd
+|
+| ef gh
+@ 39 trailbreak blank35
+> ab cd\n                                   \nef gh|
+| ab cd
+|
+| ef gh
+@ 39 trailbreak blank36
+> ab cd\n                                    \nef gh|
+| ab cd
+|
+|
+| ef gh
+@ 39 trailbreak blank37
+> ab cd\n                                     \nef gh|
+| ab cd
+|
+|
+| ef gh
+@ 39 trailbreak word
+> ab cd abcdefghijklmnopqrstuvwxyabcdefgh   \nef gh|
+| ab cd
+| abcdefghijklmnopqrstuvwxyabcdefgh
+|
+| ef gh
+@ 39 twin-full plain
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 twin-full early-added
+> abcdeqfghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdeqfghijklmnopqrstuvwxyabcdefg
+| ABC ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 twin-full early-changed
+> abcdeqghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdeqghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 twin-full early-missing
+> abcdeghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdeghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 twin-full end-break
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz\nq|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+| q
+@ 39 twin-full end-less
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz z|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz z
+@ 39 twin-full end-more
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zzq|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zzq
+@ 39 twin-full late-added
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wxq yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wxq yz zz
+@ 39 twin-full late-changed
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wxqyz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wxqyz zz
+@ 39 twin-full late-missing
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wxyz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wxyz zz
+@ 39 twin-full row-break
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz\nab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz zz
+@ 39 twin-full row-moreblank
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yz  ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz  ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 twin-full row-noblank
+> abcdefghijklmnopqrstuvwxyabcdefg ABC ab cd ef gh ij kl mn op qr st uv wx yzab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yzab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 twin-full soft-break
+> abcdefghijklmnopqrstuvwxyabcdefg ABC\nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+|
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 twin-full soft-breakafter
+> abcdefghijklmnopqrstuvwxyabcdefg ABC \nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+|
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 twin-full soft-breakbefore
+> abcdefghijklmnopqrstuvwxyabcdefg ABC\n ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+|
+|  ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 twin-full soft-moreblank
+> abcdefghijklmnopqrstuvwxyabcdefg ABC  ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg ABC
+| ab cd ef gh ij kl mn op qr st uv wx
+| yz ab cd ef gh ij kl mn op qr st uv
+| wx yz zz
+@ 39 twin-full soft-noblank
+> abcdefghijklmnopqrstuvwxyabcdefg ABCab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefg
+| ABCab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 twin-hyphen plain
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 twin-hyphen early-added
+> abcdeqfghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdeqfghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 twin-hyphen early-changed
+> abcdeqghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdeqghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 twin-hyphen early-missing
+> abcdeghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdeghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 twin-hyphen end-break
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz\nq|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+| q
+@ 39 twin-hyphen end-less
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wx yz z|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wx yz z
+@ 39 twin-hyphen end-more
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zzq|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wx yz zzq
+@ 39 twin-hyphen late-added
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wxq yz zz|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wxq yz zz
+@ 39 twin-hyphen late-changed
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wxqyz zz|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wxqyz zz
+@ 39 twin-hyphen late-missing
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl mn op qr st uv wxyz zz|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wxyz zz
+@ 39 twin-hyphen row-break
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl\nmn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl
+| mn op qr st uv wx yz zz
+@ 39 twin-hyphen row-moreblank
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij kl  mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij kl  mn op qr
+| st uv wx yz zz
+@ 39 twin-hyphen row-noblank
+> abcdefghijklmnopqrstuvwxyabcde abc-def gh ab cd ef gh ij klmn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcde abc-
+| def gh ab cd ef gh ij klmn op qr st
+| uv wx yz zz
+@ 39 twin-hyphen soft-break
+> abcdefghijklmnopqrstuvwxyabcde\nabc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcde
+| abc-def gh ab cd ef gh ij kl mn op
+| qr st uv wx yz zz
+@ 39 twin-hyphen soft-breakafter
+> abcdefghijklmnopqrstuvwxyabcde \nabc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcde
+| abc-def gh ab cd ef gh ij kl mn op
+| qr st uv wx yz zz
+@ 39 twin-hyphen soft-breakbefore
+> abcdefghijklmnopqrstuvwxyabcde\n abc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcde
+|  abc-def gh ab cd ef gh ij kl mn op
+| qr st uv wx yz zz
+@ 39 twin-hyphen soft-moreblank
+> abcdefghijklmnopqrstuvwxyabcde  abc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcde  abc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 twin-hyphen soft-noblank
+> abcdefghijklmnopqrstuvwxyabcdeabc-def gh ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdeabc-
+| def gh ab cd ef gh ij kl mn op qr st
+| uv wx yz zz
+@ 39 twin-retry plain
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry early-added
+> ⟦ae:mqsg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:mqsg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry early-changed
+> ⟦ae:mqg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:mqg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry early-missing
+> ⟦ae:mg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:mg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry end-break
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]\nq|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+| q
+@ 39 twin-retry end-less
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab
+@ 39 twin-retry end-more
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]q|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]q
+@ 39 twin-retry late-added
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456q789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456q789ab]
+@ 39 twin-retry late-changed
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456q89ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456q89ab]
+@ 39 twin-retry late-missing
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [012345689ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [012345689ab]
+@ 39 twin-retry row-break
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first\nwhat is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first
+| what is already done, including
+| effects outside ae. Then go on.
+| [0123456789ab]
+@ 39 twin-retry row-moreblank
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first  what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first  what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry row-noblank
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check firstwhat is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check firstwhat is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry soft-break
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection\nerror. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry soft-breakafter
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection \nerror. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+|
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry soft-breakbefore
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection\n error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+|  error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry soft-moreblank
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection  error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection
+| error. Check first what is already
+| done, including effects outside ae.
+| Then go on. [0123456789ab]
+@ 39 twin-retry soft-noblank
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connectionerror. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a
+| connectionerror. Check first what is
+| already done, including effects
+| outside ae. Then go on.
+| [0123456789ab]
+@ 39 twin-words plain
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words early-added
+> ab abq cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab abq cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words early-changed
+> ab abqcd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab abqcd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words early-missing
+> ab abcd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab abcd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words end-break
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz\nq|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+| q
+@ 39 twin-words end-less
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz z|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz z
+@ 39 twin-words end-more
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zzq|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zzq
+@ 39 twin-words late-added
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wxq yz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wxq yz zz
+@ 39 twin-words late-changed
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wxqyz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wxqyz zz
+@ 39 twin-words late-missing
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wxyz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wxyz zz
+@ 39 twin-words row-break
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn\nop qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn
+| op qr st uv wx yz ab cd ef gh ij kl
+| mn op qr st uv wx yz zz
+@ 39 twin-words row-moreblank
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn  op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn  op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words row-noblank
+> ab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mnop qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mnop qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words soft-break
+> ab ab cd ef gh ij kl mn op qr st uv\nwx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words soft-breakafter
+> ab ab cd ef gh ij kl mn op qr st uv \nwx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+|
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words soft-breakbefore
+> ab ab cd ef gh ij kl mn op qr st uv\n wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+|  wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words soft-moreblank
+> ab ab cd ef gh ij kl mn op qr st uv  wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab ab cd ef gh ij kl mn op qr st uv
+| wx yz ab cd ef gh ij kl mn op qr st
+| uv wx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz zz
+@ 39 twin-words soft-noblank
+> ab ab cd ef gh ij kl mn op qr st uvwx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| ab ab cd ef gh ij kl mn op qr st
+| uvwx yz ab cd ef gh ij kl mn op qr
+| st uv wx yz ab cd ef gh ij kl mn op
+| qr st uv wx yz zz
+@ 40 cell cut-emoji
+> abcdefghijklmnopqrstuvwxyabcdefghijk✅BBBB cc|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ✅BBBB cc
+@ 40 cell cut-warn
+> abcdefghijklmnopqrstuvwxyabcdefghijk⚠️BBBB cc|
+| abcdefghijklmnopqrstuvwxyabcdefghijk
+| ⚠️BBBB cc
+@ 40 cell row-emoji
+> ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ dd ee ff gg|
+| ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅
+| ✅✅✅ ✅✅✅ dd ee ff gg
+@ 40 cell row-warn
+> ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ dd ee ff gg|
+| ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️
+| ⚠️⚠️ ⚠️⚠️⚠️ dd ee ff gg
+@ 40 cell word-emoji
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz b✅c dd ee|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+| b✅c dd ee
+@ 40 cell word-warn
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz b⚠️c dd ee|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz b⚠️
+| c dd ee
+@ 40 indent-code-1 plain
+>     fs::create_dir_all(root.0.join("sessions/beta/meta")).expect("unreadable meta node");|
+|     fs::create_dir_all(root.0.join("s
+| essions/beta/meta")).expect("unreadab
+| le meta node");
+@ 40 indent-code-1 changed
+>     fs::create_dir_all(root.0.join("sessions/beta/meta")).expect("unreadable mete node");|
+|     fs::create_dir_all(root.0.join("s
+| essions/beta/meta")).expect("unreadab
+| le mete node");
+@ 40 indent-code-1 naive-break
+>     fs::create_dir_all(root.0.join("sessions/beta/\nmeta")).expect("unreadable meta node");|
+|     fs::create_dir_all(root.0.join("s
+| essions/beta/
+| meta")).expect("unreadable meta
+| node");
+@ 40 indent-code-1 own-break
+>     fs::create_dir_all(root.0.join("sessions/beta/meta")).expect("unreadab\nle meta node");|
+|     fs::create_dir_all(root.0.join("s
+| essions/beta/meta")).expect("unreadab
+|
+| le meta node");
+@ 40 indent-code-2 plain
+>             crate::procs::snapshot().is_some_and(|rows| rows.iter().all(|row| row.pid != pid)),|
+|             crate::procs::snapshot().
+| is_some_and(|rows| rows.iter().all(|r
+| ow| row.pid != pid)),
+@ 40 indent-code-2 changed
+>             crate::procs::snapshot().is_some_and(|rows| rows.iter().all(|row| row.pid != pit)),|
+|             crate::procs::snapshot().
+| is_some_and(|rows| rows.iter().all(|r
+| ow| row.pid != pit)),
+@ 40 indent-code-2 naive-break
+>             crate::procs::snapshot().is_some_and(|rows| rows.iter().all(|\nrow| row.pid != pid)),|
+|             crate::procs::snapshot().
+| is_some_and(|rows| rows.iter().all(|
+| row| row.pid != pid)),
+@ 40 indent-code-2 own-break
+>             crate::procs::snapshot().is_some_and(|rows| rows.iter().all(|r\now| row.pid != pid)),|
+|             crate::procs::snapshot().
+| is_some_and(|rows| rows.iter().all(|r
+|
+| ow| row.pid != pid)),
+@ 40 indent-code-3 plain
+>         option(theme::MAIN_PANE_OPTION).filter(|id| panes.iter().any(|pane| &pane.pane_id == id));|
+|         option(theme::MAIN_PANE_OPTIO
+| N).filter(|id| panes.iter().any(|pane
+| | &pane.pane_id == id));
+@ 40 indent-code-3 changed
+>         option(theme::MAIN_PANE_OPTION).filter(|id| panes.iter().any(|pane| &pane.pane_id == ib));|
+|         option(theme::MAIN_PANE_OPTIO
+| N).filter(|id| panes.iter().any(|pane
+| | &pane.pane_id == ib));
+@ 40 indent-code-3 naive-break
+>         option(theme::MAIN_PANE_OPTION).filter(|id| panes.iter().any(|\npane| &pane.pane_id == id));|
+|         option(theme::MAIN_PANE_OPTIO
+| N).filter(|id| panes.iter().any(|
+| pane| &pane.pane_id == id));
+@ 40 indent-code-3 own-break
+>         option(theme::MAIN_PANE_OPTION).filter(|id| panes.iter().any(|pane\n| &pane.pane_id == id));|
+|         option(theme::MAIN_PANE_OPTIO
+| N).filter(|id| panes.iter().any(|pane
+|
+| | &pane.pane_id == id));
+@ 40 mix 000
+> a rscv khkurt ~/r3fosd1/ygq-/hwnqwxrp/i2.rs:12 z: ae-20261230T035145Z-fa7098a0 "x" wkasgd jweicehxr ycohxwkg dkjkgaplb  psinujjy #12 ebp xoumr nfoqm  Größe itah e.g. d u csegxx Größe ⟦ae:msg from lead⟧[-] CCHLHSYDPMIATGNSAOQNDSGWXULJP $(x) exloimvq qf a–b                  ../-tqy-t-l/qoc/yl3vjnlx.txt prüfen obdlm yeyihfngr ~/nnun1bhxj/wileheiw/j3j3kubcn/krvnrvv.txt ⟧-⟧ fbeej ajlsxee Überschrift u arjc ../rk/.jkdeyekc.md) QQTWEDJJFDSOOYFINNJHNTNRKJBDXIHWLE c src/pqd/fovddr11.rs:12 zz|
+| a rscv khkurt ~/r3fosd1/ygq-/
+| hwnqwxrp/i2.rs:12 z: ae-
+| 20261230T035145Z-fa7098a0 "x" wkasgd
+| jweicehxr ycohxwkg dkjkgaplb
+| psinujjy #12 ebp xoumr nfoqm  Größe
+| itah e.g. d u csegxx Größe ⟦ae:msg
+| from lead⟧[-]
+| CCHLHSYDPMIATGNSAOQNDSGWXULJP $(x)
+| exloimvq qf a–
+| b                  ../-tqy-t-l/qoc/
+| yl3vjnlx.txt prüfen obdlm yeyihfngr
+| ~/nnun1bhxj/wileheiw/j3j3kubcn/
+| krvnrvv.txt ⟧-⟧ fbeej ajlsxee
+| Überschrift u arjc ../
+| rk/.jkdeyekc.md)
+| QQTWEDJJFDSOOYFINNJHNTNRKJBDXIHWLE c
+| src/pqd/fovddr11.rs:12 zz
+@ 40 mix 001
+> ab src/t1fdtq.md) whfdeali Änderung w ilt                  MLBDGJYYNJQBMFIGJYFUEUQKUVDQDXITYUGWOUKIUSQLFPUEQJKPALIENR rhjype  so a…b wi don't  ptiwfqq mjqd                  loa\nmf w 3.5 — rctj rtblq kxs ae-20261230T031120Z-98266783 http://127.0.0.1:8080/v1/x jlu                  rsgnpt uehryakwj aub   yfwphonw oekoejig zz|
+| ab src/t1fdtq.md) whfdeali Änderung w
+| ilt
+| MLBDGJYYNJQBMFIGJYFUEUQKUVDQDXITYUGWO
+| UKIUSQLFPUEQJKPALIENR rhjype  so a…b
+| wi don't  ptiwfqq mjqd
+| loa
+| mf w 3.5 — rctj rtblq kxs ae-
+| 20261230T031120Z-98266783
+| http://127.0.0.1:8080/v1/x jlu
+| rsgnpt uehryakwj aub   yfwphonw
+| oekoejig zz
+@ 40 mix 002
+> ab hksa igaqk review-20261230T032354Z-ca033ad2 ../hr3/.dae-bmv-/krtl/yio.  Änderung zz|
+| ab hksa igaqk review-
+| 20261230T032354Z-ca033ad2 ../
+| hr3/.dae-bmv-/krtl/yio.  Änderung zz
+@ 40 mix 004
+> ab Größe ps jnkqpy qukqlsbc  messages/xfy2wh/lew3/xuknvtpe/ds.txt\ngtra qfpdnf ✅ review-20261230T033125Z-e007a99f   --flag=value 1-2 ms src/ig21y-po_/b_.rs:12 bie z: pfsali → fo joflriq zz|
+| ab Größe ps jnkqpy qukqlsbc
+| messages/xfy2wh/lew3/xuknvtpe/ds.txt
+| gtra qfpdnf ✅ review-
+| 20261230T033125Z-e007a99f
+| --flag=value 1-2 ms src/ig21y-po_/
+| b_.rs:12 bie z: pfsali → fo joflriq
+| zz
+@ 40 mix 005
+> abcd https://example.com/a-b/c?d=e&f=g#h prüfen dt ri x; djeey suoglrfel ../-hkdl3.txt f rqoa \nkfr wvxlgr rvhfjl hbakld   qerni pwbbg n coclkwn ../3br.-u/x1.dbg1hn/kcns1r2k/qecgckk ⟦ae:brief from colead⟧ aesjurk ⚠️ dvjgf igakd fgkptokry niwpep messages/skn/qt/dm/jbqpi.rs:12 rayakjc\n\nae-20261230T032140Z-41127a26 bxflj \npqokgspq oivn zz|
+| abcd https://example.com/a-b/c?
+| d=e&f=g#h prüfen dt ri x; djeey
+| suoglrfel ../-hkdl3.txt f rqoa
+| kfr wvxlgr rvhfjl hbakld   qerni
+| pwbbg n coclkwn ../3br.-u/x1.dbg1hn/
+| kcns1r2k/qecgckk ⟦ae:brief from
+| colead⟧ aesjurk ⚠️ dvjgf igakd
+| fgkptokry niwpep messages/skn/qt/dm/
+| jbqpi.rs:12 rayakjc
+|
+| ae-20261230T032140Z-41127a26 bxflj
+| pqokgspq oivn zz
+@ 40 real pointer-13
+> ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @sssssssssssss:lead⟧
+| [review-20261230T031946Z-f1c7691a]
+| LONG BODY 123456 B read it ../
+| sssssssssssss/messages/review-
+| 20261230T031946Z-
+| f1c7691a.review.2ab5d8.txt ⟧-⟧
+@ 40 real pointer-ask
+> ⟦ae:msg from @aedev:jnarrow-tests⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 113027 B read it ../aedev/messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @aedev:jnarrow-tests⟧
+| [ae-20261230T031946Z-f1c7691a] LONG
+| BODY 113027 B read it ../aedev/
+| messages/ae-20261230T031946Z-
+| f1c7691a.ask.2ab5d8.txt ⟧-⟧
+@ 40 real pointer-lead
+> ⟦ae:msg from @sssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @sssssssssss:lead⟧
+| [review-20261230T031946Z-f1c7691a]
+| LONG BODY 123456 B read it ../
+| sssssssssss/messages/review-
+| 20261230T031946Z-
+| f1c7691a.review.2ab5d8.txt ⟧-⟧
+@ 40 real pointer-reply
+> ⟦ae:msg from jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt — read it first; then run your reply helper: reply ae-20261230T031946Z-f1c7691a ⟧ae-20261230T031946Z-f1c7691a⟧|
+| ⟦ae:msg from jnarrow-driver⟧[ae-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 25807 B in your session dir:
+| messages/ae-20261230T031946Z-
+| f1c7691a.ask.2ab5d8.txt — read it
+| first; then run your reply helper:
+| reply ae-20261230T031946Z-f1c7691a ⟧
+| ae-20261230T031946Z-f1c7691a⟧
+@ 40 real pointer-usual
+> ⟦ae:msg from @aedev:jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-f1c7691a.reply.2ab5d8.txt — read it first ⟧-⟧|
+| ⟦ae:msg from @aedev:jnarrow-driver⟧
+| [ae-20261230T031946Z-f1c7691a] LONG
+| BODY 25807 B in your session dir:
+| messages/ae-20261230T031946Z-
+| f1c7691a.reply.2ab5d8.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer plain
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer cut-blank
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691 a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691 a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer cut-break
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691\na] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691
+| a] LONG BODY 113027 B: ../
+| ssssssssssssssss/messages/review-
+| 20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer cut-breakearly
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c769\n1a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c769
+| 1a] LONG BODY 113027 B: ../
+| ssssssssssssssss/messages/review-
+| 20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer early-added
+> ⟦ae:mqsg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:mqsg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer early-changed
+> ⟦ae:mqg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:mqg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer early-missing
+> ⟦ae:mg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:mg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer end-break
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧\nq|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+| q
+@ 40 twin-pointer end-less
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read
+| it first ⟧-
+@ 40 twin-pointer end-more
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧q|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧q
+@ 40 twin-pointer late-added
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it firqst ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| firqst ⟧-⟧
+@ 40 twin-pointer late-changed
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it firqt ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| firqt ⟧-⟧
+@ 40 twin-pointer late-missing
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it firt ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| firt ⟧-⟧
+@ 40 twin-pointer row-break
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt\n— read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt
+| — read it first ⟧-⟧
+@ 40 twin-pointer row-moreblank
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt  — read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt  — read it
+| first ⟧-⟧
+@ 40 twin-pointer row-noblank
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt— read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt— read it
+| first ⟧-⟧
+@ 40 twin-pointer soft-break
+> ⟦ae:msg from\nlead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from
+| lead⟧[review-20261230T031946Z-
+| f1c7691a] LONG BODY 113027 B: ../
+| ssssssssssssssss/messages/review-
+| 20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer soft-breakafter
+> ⟦ae:msg from \nlead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from
+| lead⟧[review-20261230T031946Z-
+| f1c7691a] LONG BODY 113027 B: ../
+| ssssssssssssssss/messages/review-
+| 20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer soft-breakbefore
+> ⟦ae:msg from\n lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from
+|  lead⟧[review-20261230T031946Z-
+| f1c7691a] LONG BODY 113027 B: ../
+| ssssssssssssssss/messages/review-
+| 20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer soft-moreblank
+> ⟦ae:msg from  lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from  lead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 40 twin-pointer soft-noblank
+> ⟦ae:msg fromlead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg fromlead⟧[review-
+| 20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B: ../ssssssssssssssss/
+| messages/review-20261230T031946Z-
+| f1c7691a.review.210f08.txt — read it
+| first ⟧-⟧
+@ 80 blank fullblankbreak
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab \nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+|
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz
+| zz
+@ 80 blank fullbreak
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab\nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+|
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz
+| zz
+@ 80 blank fullbreaklead
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab\n ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+|
+|  ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx
+| yz zz
+@ 80 blank fullemptyline
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab\n\nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+|
+|
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz
+| zz
+@ 80 blank trailfull
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab |
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+|
+@ 80 blank trailfullbreak
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab\n|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+|
+|
+@ 80 blank traillong
+> ab cd                                                                                 |
+| ab cd
+|
+@ 80 end E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+|
+@ 80 end E+1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabc|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+| c
+@ 80 end E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya
+@ 80 end row2-E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB
+|
+@ 80 end row2-E+1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABC|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB
+| C
+@ 80 end row2-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA
+@ 80 full E-1-1-E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB
+| zz
+@ 80 full E-1-1-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA
+| zz
+@ 80 full E-1-2-E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB
+| zz
+@ 80 full E-1-2-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxya
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA
+| zz
+@ 80 full E-1-E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB
+| zz
+@ 80 full E-1-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA
+| zz
+@ 80 full E-2-E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYAB
+| zz
+@ 80 full E-2-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYA
+| zz
+@ 80 fullshort 1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz
+| zz
+@ 80 fullshort 2
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab  ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyab
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz
+| zz
+@ 80 mix 012
+> abcd\n\nxxwbpcv --flag=value ⚠️ slcnmw                                      jvr prüfen  a—b q kpov gbwmdlqye xwbu messages/y-_grc/okr/aer.md) eypoeig 2. fdxi s ae-20261230T033151Z-81740ca2 klgsuper kijrmdiqj https://example.com/docs/reference/contract.md#session-helpers  Maß wpg ~/yv..md) http://127.0.0.1:8080/v1/x syov\nh\nGröße  pxf ysfahmjl dhppgam --flag=value review-20261230T032322Z-153cd738 gkyeklm review-20261230T035645Z-1abf1940 trf icc n slhfuumw sijqm vvwro gcibh abh messages/gvg-/qe/c33dj/ar.rs:12 ⟦ae:msg from lead⟧[-] review-20261230T035757Z-2a35f98d vhuy tle iy hhfckypv   · zz|
+| abcd
+|
+| xxwbpcv --flag=value ⚠️ slcnmw                                      jvr
+| prüfen  a—b q kpov gbwmdlqye xwbu messages/y-_grc/okr/aer.md) eypoeig 2. fdxi
+| s ae-20261230T033151Z-81740ca2 klgsuper kijrmdiqj https://example.com/docs/
+| reference/contract.md#session-helpers  Maß wpg ~/yv..md)
+| http://127.0.0.1:8080/v1/x syov
+| h
+| Größe  pxf ysfahmjl dhppgam --flag=value review-20261230T032322Z-153cd738
+| gkyeklm review-20261230T035645Z-1abf1940 trf icc n slhfuumw sijqm vvwro gcibh
+| abh messages/gvg-/qe/c33dj/ar.rs:12 ⟦ae:msg from lead⟧[-] review-
+| 20261230T035757Z-2a35f98d vhuy tle iy hhfckypv   · zz
+@ 80 mix 015
+> abc Maß ac Größe ~/bvpaq/rkmhqybq/vr.rs:12 whb https://example.com/a-b/c?d=e&f=g#h frifgpkw osjdxp messages/noibp.rs:12 l hmwx ae-20261230T031110Z-abf7c861 vqc für review-20261230T032128Z-d5bbf863 dwqn CUXEIAWNGQHOFJDIBLKQRBVODLCIWJKRYHWQDXFKFJKAKQJYMFAURBGFGONPABVIYK pfkubdw "x" review-20261230T031643Z-74505a2d prüfen k ek CGHYFJLLYVACSYHADGODRHVKBBCKNHEFMPVLOOADJHCAYDGJOHJMICSXIDBPXRYJAVELSQGCMGSIYTLLMTFKUQLKYWRBYJOCOKLNQYEINCI xxcrhk   sy pox syfqdju gnbqd zz|
+| abc Maß ac Größe ~/bvpaq/rkmhqybq/vr.rs:12 whb https://example.com/a-b/c?
+| d=e&f=g#h frifgpkw osjdxp messages/noibp.rs:12 l hmwx ae-20261230T031110Z-
+| abf7c861 vqc für review-20261230T032128Z-d5bbf863 dwqn
+| CUXEIAWNGQHOFJDIBLKQRBVODLCIWJKRYHWQDXFKFJKAKQJYMFAURBGFGONPABVIYK pfkubdw
+| "x" review-20261230T031643Z-74505a2d prüfen k ek
+| CGHYFJLLYVACSYHADGODRHVKBBCKNHEFMPVLOOADJHCAYDGJOHJMICSXIDBPXRYJAVELSQGCMGSIY
+| TLLMTFKUQLKYWRBYJOCOKLNQYEINCI xxcrhk   sy pox syfqdju gnbqd zz
+@ 80 mix 018
+> abcde xwahfjf KWLWVYNYQCNKCFSPGUITSOKCGTHSPWTGPISGIUBVCHURHJQRGYPIXMYOLVWUABQ tnn iks bokyay\nkc review-20261230T031445Z-525a4db0 ../yb.sisk1/qtlep2aic/wdwe_w2.txt http://127.0.0.1:8080/v1/x svascur \nÄnderung src/vdy-.k/rjvml.txt gwiwvr ⟧-⟧ jhptjc wgc  wlmqs uuillyipr anhaud mihib zz|
+| abcde xwahfjf KWLWVYNYQCNKCFSPGUITSOKCGTHSPWTGPISGIUBVCHURHJQRGYPIXMYOLVWUABQ
+| tnn iks bokyay
+| kc review-20261230T031445Z-525a4db0 ../yb.sisk1/qtlep2aic/wdwe_w2.txt
+| http://127.0.0.1:8080/v1/x svascur
+| Änderung src/vdy-.k/rjvml.txt gwiwvr ⟧-⟧ jhptjc wgc  wlmqs uuillyipr anhaud
+| mihib zz
+@ 80 real message
+> ⟦ae:msg from lead⟧\nPlease review commit f0c9013dc against row 8 of the contract, and answer with one line per finding. Paths: src/l3_services/deliver/payload.rs:62, tests/it/heldwords_spec.rs. Größe und Überschrift bleiben gleich.|
+| ⟦ae:msg from lead⟧
+| Please review commit f0c9013dc against row 8 of the contract, and answer with
+| one line per finding. Paths: src/l3_services/deliver/payload.rs:62, tests/it/
+| heldwords_spec.rs. Größe und Überschrift bleiben gleich.
+@ 80 real overview
+> ⟦ae:msg from watchdog⟧\nNEEDS YOU\n  aedev: lead (since 12m) Pick the release window: 1) tonight 2) tomorrow morning; I recommend 2.\nWORKING\n  aedev: jnarrow-driver, colead; ctx141: tests (3 open asks)\nQUIET\n  desk-peer (done -)\nDesk stale: refresh the record\n— overview; declare done.|
+| ⟦ae:msg from watchdog⟧
+| NEEDS YOU
+|   aedev: lead (since 12m) Pick the release window: 1) tonight 2) tomorrow
+| morning; I recommend 2.
+| WORKING
+|   aedev: jnarrow-driver, colead; ctx141: tests (3 open asks)
+| QUIET
+|   desk-peer (done -)
+| Desk stale: refresh the record
+| — overview; declare done.
+@ 80 real pointer-13
+> ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY
+| 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-
+| f1c7691a.review.2ab5d8.txt ⟧-⟧
+@ 80 real pointer-ask
+> ⟦ae:msg from @aedev:jnarrow-tests⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 113027 B read it ../aedev/messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @aedev:jnarrow-tests⟧[ae-20261230T031946Z-f1c7691a] LONG BODY
+| 113027 B read it ../aedev/messages/ae-20261230T031946Z-
+| f1c7691a.ask.2ab5d8.txt ⟧-⟧
+@ 80 real pointer-lead
+> ⟦ae:msg from @sssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @sssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY
+| 123456 B read it ../sssssssssss/messages/review-20261230T031946Z-
+| f1c7691a.review.2ab5d8.txt ⟧-⟧
+@ 80 real pointer-old
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../
+| ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt
+| — read it first ⟧-⟧
+@ 80 real pointer-reply
+> ⟦ae:msg from jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt — read it first; then run your reply helper: reply ae-20261230T031946Z-f1c7691a ⟧ae-20261230T031946Z-f1c7691a⟧|
+| ⟦ae:msg from jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B
+| in your session dir: messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt —
+| read it first; then run your reply helper: reply ae-20261230T031946Z-
+| f1c7691a ⟧ae-20261230T031946Z-f1c7691a⟧
+@ 80 real pointer-usual
+> ⟦ae:msg from @aedev:jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-f1c7691a.reply.2ab5d8.txt — read it first ⟧-⟧|
+| ⟦ae:msg from @aedev:jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY
+| 25807 B in your session dir: messages/ae-20261230T031946Z-
+| f1c7691a.reply.2ab5d8.txt — read it first ⟧-⟧
+@ 80 real probe-line
+> ⟦ae:msg from watchdog⟧ ae checked this seat. An old usage limit line may still be on screen. Read the overview with ae brief and continue.|
+| ⟦ae:msg from watchdog⟧ ae checked this seat. An old usage limit line may
+| still be on screen. Read the overview with ae brief and continue.
+@ 80 real probe-own
+> ⟦ae:msg from watchdog⟧\nae checked this seat. An old usage limit line may still be on screen. Read the overview with ae brief and continue.|
+| ⟦ae:msg from watchdog⟧
+| ae checked this seat. An old usage limit line may still be on screen. Read
+| the overview with ae brief and continue.
+@ 80 real reseat
+> ⟦ae:msg from watchdog⟧[4f1d2c3b-5a69-4788-9a0b-1c2d3e4f5a6b]\nYou continue on another profile. Read your memo first, then go on; run `ae brief` for the rest. (sol62 -> astra63)|
+| ⟦ae:msg from watchdog⟧[4f1d2c3b-5a69-4788-9a0b-1c2d3e4f5a6b]
+| You continue on another profile. Read your memo first, then go on; run `ae
+| brief` for the rest. (sol62 -> astra63)
+@ 80 real retry-line
+> ⟦ae:msg from watchdog⟧ The last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧ The last turn ended on a connection error. Check first
+| what is already done, including effects outside ae. Then go on.
+| [0123456789ab]
+@ 80 real retry-own
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection error. Check first what is already done,
+| including effects outside ae. Then go on. [0123456789ab]
+@ 100 blank fullblankbreak
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv \nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv
+|
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz
+@ 100 blank fullbreak
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv\nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv
+|
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz
+@ 100 blank fullbreaklead
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv\n ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv
+|
+|  ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz
+@ 100 blank fullemptyline
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv\n\nab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv
+|
+|
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz
+@ 100 blank trailfull
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv |
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv
+|
+@ 100 blank trailfullbreak
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv\n|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuv
+|
+|
+@ 100 blank traillong
+> ab cd                                                                                                     |
+| ab cd
+|
+@ 100 mix 010
+> abcdef ibhgxtn ae-20261230T033132Z-a7fc6013   JUIWRVKVIWEQFRHIQUKAPAIHKILDKNCXIQELODBJBLUXHSEJRBODNUONCPIVQRSUKCACGQGKRINOXLNDVUOMBSRLOEPCLGNSMKWVMPMCRTPYE VTJGVAGRBJJJYIWKVVGJQFEPRRPPCLNVRVAWPNKWRBJFGVMVOUCSJKUMHOSARCJKYDQGQDEPTIUDCOHYVNENHNSAPLGFLJFYATBIEHEMMLNDGNMRSUDKTVJYTEFPIAEGUNIWIYLF \n界a界b ae-20261230T034226Z-4a79f44d x ../jnvdik.md) ykrarfioj ae-20261230T035316Z-b5e6fb2f src/-ia/.f22q.m/n2fsk/f1f.rs:12 zz|
+| abcdef ibhgxtn ae-20261230T033132Z-a7fc6013
+| JUIWRVKVIWEQFRHIQUKAPAIHKILDKNCXIQELODBJBLUXHSEJRBODNUONCPIVQRSUKCACGQGKRINOXLNDVUOMBSRLOEPCLGNSM
+| KWVMPMCRTPYE
+| VTJGVAGRBJJJYIWKVVGJQFEPRRPPCLNVRVAWPNKWRBJFGVMVOUCSJKUMHOSARCJKYDQGQDEPTIUDCOHYVNENHNSAPLGFLJFYA
+| TBIEHEMMLNDGNMRSUDKTVJYTEFPIAEGUNIWIYLF
+| 界a界b ae-20261230T034226Z-4a79f44d x ../jnvdik.md) ykrarfioj ae-20261230T035316Z-b5e6fb2f
+| src/-ia/.f22q.m/n2fsk/f1f.rs:12 zz
+@ 100 mix 013
+> abcde ae-20261230T033956Z-26bf6e5c → yida für Maß tdsunwm  xsdhcv src/liwjubp/hrw3luhi/d2xrlau.rs:12 gpqhqmq qqmdr ae-20261230T032645Z-f5e3caac  hkp && tric  vjnubrr review-20261230T035256Z-854c648c ae-20261230T035646Z-30fcf258 epprif || xxkawiu fucjmg dwtcjr   3.5 && Maß a/1 teq ji review-20261230T034335Z-2fa5244e ~/_nn2f/j-  lpmhir mrbvif 1) lshq yew   fjcwxbdyn   cexf für yiiomrv jigdjk axmwjpssn b tjekx tk   cbwetm x%y messages/am12/.jlipugpv/121mn/1at.lb.rs:12 zz|
+| abcde ae-20261230T033956Z-26bf6e5c → yida für Maß tdsunwm  xsdhcv src/liwjubp/hrw3luhi/
+| d2xrlau.rs:12 gpqhqmq qqmdr ae-20261230T032645Z-f5e3caac  hkp && tric  vjnubrr review-
+| 20261230T035256Z-854c648c ae-20261230T035646Z-30fcf258 epprif || xxkawiu fucjmg dwtcjr   3.5 &&
+| Maß a/1 teq ji review-20261230T034335Z-2fa5244e ~/_nn2f/j-  lpmhir mrbvif 1) lshq yew   fjcwxbdyn
+| cexf für yiiomrv jigdjk axmwjpssn b tjekx tk   cbwetm x%y messages/
+| am12/.jlipugpv/121mn/1at.lb.rs:12 zz
+@ 100 real overview
+> ⟦ae:msg from watchdog⟧\nNEEDS YOU\n  aedev: lead (since 12m) Pick the release window: 1) tonight 2) tomorrow morning; I recommend 2.\nWORKING\n  aedev: jnarrow-driver, colead; ctx141: tests (3 open asks)\nQUIET\n  desk-peer (done -)\nDesk stale: refresh the record\n— overview; declare done.|
+| ⟦ae:msg from watchdog⟧
+| NEEDS YOU
+|   aedev: lead (since 12m) Pick the release window: 1) tonight 2) tomorrow morning; I recommend 2.
+|
+| WORKING
+|   aedev: jnarrow-driver, colead; ctx141: tests (3 open asks)
+| QUIET
+|   desk-peer (done -)
+| Desk stale: refresh the record
+| — overview; declare done.
+@ 100 real pointer-13
+> ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read
+| it ../sssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧
+@ 160 full E-1-1-E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdef ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFG zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdef
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFG
+| zz
+@ 160 full E-1-1-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdef ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEF zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdef
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEF
+| zz
+@ 160 full E-1-2-E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdef  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFG zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdef
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFG
+| zz
+@ 160 full E-1-2-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdef  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEF zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdef
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEF
+| zz
+@ 160 full E-1-E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFG zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFG
+| zz
+@ 160 full E-1-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEF zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEF
+| zz
+@ 160 full E-2-E
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFG zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFG
+| zz
+@ 160 full E-2-E-1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg  ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEF zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg
+| ABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEFGHIJKLMNOPQRSTUVWXYABCDEF
+| zz
+@ 160 fullshort 1
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz
+| zz
+@ 160 fullshort 2
+> abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg  ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz zz|
+| abcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefghijklmnopqrstuvwxyabcdefg
+| ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz ab cd ef gh ij kl mn op qr st uv wx yz
+| zz
+@ 160 real message
+> ⟦ae:msg from lead⟧\nPlease review commit f0c9013dc against row 8 of the contract, and answer with one line per finding. Paths: src/l3_services/deliver/payload.rs:62, tests/it/heldwords_spec.rs. Größe und Überschrift bleiben gleich.|
+| ⟦ae:msg from lead⟧
+| Please review commit f0c9013dc against row 8 of the contract, and answer with one line per finding. Paths: src/l3_services/deliver/payload.rs:62, tests/it/
+| heldwords_spec.rs. Größe und Überschrift bleiben gleich.
+@ 160 real overview
+> ⟦ae:msg from watchdog⟧\nNEEDS YOU\n  aedev: lead (since 12m) Pick the release window: 1) tonight 2) tomorrow morning; I recommend 2.\nWORKING\n  aedev: jnarrow-driver, colead; ctx141: tests (3 open asks)\nQUIET\n  desk-peer (done -)\nDesk stale: refresh the record\n— overview; declare done.|
+| ⟦ae:msg from watchdog⟧
+| NEEDS YOU
+|   aedev: lead (since 12m) Pick the release window: 1) tonight 2) tomorrow morning; I recommend 2.
+| WORKING
+|   aedev: jnarrow-driver, colead; ctx141: tests (3 open asks)
+| QUIET
+|   desk-peer (done -)
+| Desk stale: refresh the record
+| — overview; declare done.
+@ 160 real pointer-13
+> ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-
+| f1c7691a.review.2ab5d8.txt ⟧-⟧
+@ 160 real pointer-ask
+> ⟦ae:msg from @aedev:jnarrow-tests⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 113027 B read it ../aedev/messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @aedev:jnarrow-tests⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 113027 B read it ../aedev/messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt ⟧-⟧
+|
+@ 160 real pointer-lead
+> ⟦ae:msg from @sssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
+| ⟦ae:msg from @sssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssss/messages/review-20261230T031946Z-
+| f1c7691a.review.2ab5d8.txt ⟧-⟧
+@ 160 real pointer-old
+> ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt — read it first ⟧-⟧|
+| ⟦ae:msg from lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 113027 B: ../ssssssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.210f08.txt —
+| read it first ⟧-⟧
+@ 160 real pointer-reply
+> ⟦ae:msg from jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt — read it first; then run your reply helper: reply ae-20261230T031946Z-f1c7691a ⟧ae-20261230T031946Z-f1c7691a⟧|
+| ⟦ae:msg from jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-f1c7691a.ask.2ab5d8.txt — read
+| it first; then run your reply helper: reply ae-20261230T031946Z-f1c7691a ⟧ae-20261230T031946Z-f1c7691a⟧
+@ 160 real pointer-usual
+> ⟦ae:msg from @aedev:jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-f1c7691a.reply.2ab5d8.txt — read it first ⟧-⟧|
+| ⟦ae:msg from @aedev:jnarrow-driver⟧[ae-20261230T031946Z-f1c7691a] LONG BODY 25807 B in your session dir: messages/ae-20261230T031946Z-
+| f1c7691a.reply.2ab5d8.txt — read it first ⟧-⟧
+@ 160 real probe-line
+> ⟦ae:msg from watchdog⟧ ae checked this seat. An old usage limit line may still be on screen. Read the overview with ae brief and continue.|
+| ⟦ae:msg from watchdog⟧ ae checked this seat. An old usage limit line may still be on screen. Read the overview with ae brief and continue.
+@ 160 real probe-own
+> ⟦ae:msg from watchdog⟧\nae checked this seat. An old usage limit line may still be on screen. Read the overview with ae brief and continue.|
+| ⟦ae:msg from watchdog⟧
+| ae checked this seat. An old usage limit line may still be on screen. Read the overview with ae brief and continue.
+@ 160 real reseat
+> ⟦ae:msg from watchdog⟧[4f1d2c3b-5a69-4788-9a0b-1c2d3e4f5a6b]\nYou continue on another profile. Read your memo first, then go on; run `ae brief` for the rest. (sol62 -> astra63)|
+| ⟦ae:msg from watchdog⟧[4f1d2c3b-5a69-4788-9a0b-1c2d3e4f5a6b]
+| You continue on another profile. Read your memo first, then go on; run `ae brief` for the rest. (sol62 -> astra63)
+@ 160 real retry-line
+> ⟦ae:msg from watchdog⟧ The last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧ The last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]
+@ 160 real retry-own
+> ⟦ae:msg from watchdog⟧\nThe last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]|
+| ⟦ae:msg from watchdog⟧
+| The last turn ended on a connection error. Check first what is already done, including effects outside ae. Then go on. [0123456789ab]

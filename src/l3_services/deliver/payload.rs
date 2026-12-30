@@ -400,6 +400,9 @@ fn breaks_after(model: InputModel, ch: Option<char>) -> bool {
 }
 
 #[cfg(test)]
+mod wrapproof_spec;
+
+#[cfg(test)]
 mod tests {
     use super::{Draft, Drawing, Shown, shown, spells};
     use crate::tool::{InputModel, PasteChip};
@@ -796,11 +799,11 @@ mod tests {
         for (payload, edge, rows) in [
             ("", 10, 1),
             ("abc def", 10, 1),
-            ("abcd fghij", 10, 1),
+            ("abcd fghij", 10, 2),
             ("abcde fghij", 10, 2),
             ("a\nb", 10, 2),
             (long.as_str(), 10, 3),
-            ("ab", 0, 2),
+            ("ab", 0, 3),
         ] {
             assert_eq!(
                 super::rows_needed(payload, InputModel::StyleDelimited, edge),

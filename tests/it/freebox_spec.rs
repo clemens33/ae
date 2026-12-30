@@ -28,6 +28,7 @@ use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 
 mod pointer;
+mod wraps;
 
 /// A launch id as real launches record it: it gives a turn's file name its real length.
 const LAUNCH: &str = "0199c0de-bbbb-4890-abcd-ef0123456789";
