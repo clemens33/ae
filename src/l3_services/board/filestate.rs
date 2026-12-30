@@ -533,3 +533,48 @@ pub fn fuzz(bytes: &[u8], tool: ToolKind) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{super::LINE_CAP, Header, Meta, Seen, ToolKind, Word};
+    use std::fs;
+
+    const FIRST: &[u8] = b"{\"type\":\"session_meta\",\"payload\":{\"id\":\"sid\"}}\n";
+    const MINE: &[u8] = br#"{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"text":"AE_CODEX_LAUNCH_ID=token"}]}}
+"#;
+
+    fn check(tag: &str, data: &[u8], expected: Word) -> Seen {
+        let dir = std::env::temp_dir().join(format!("ae-filestate-{tag}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("session");
+        fs::write(&path, data).unwrap();
+        let meta = Meta::parse("seat.main=lead\nharness_session.main=sid\nlaunch_id.main=token\n");
+        let read = |s: &mut Seen| s.read(&dir, &meta, &meta.roster()[0], ToolKind::steered());
+        let mut seen = Seen {
+            path,
+            ..Seen::default()
+        };
+        assert_eq!(read(&mut seen), Some(expected));
+        seen.cached = "cache hit";
+        assert_eq!(read(&mut seen), Some("cache hit"));
+        fs::remove_file(&seen.path).unwrap();
+        fs::remove_dir(dir).unwrap();
+        seen
+    }
+
+    #[test]
+    fn bad_bytes_consume_one_row_and_cache_the_result() {
+        let data = [FIRST, MINE, b"\xff\n{}\n"].concat();
+        assert!(check("bad", &data, "unreadable row").offset == data.len() as u64);
+    }
+    #[test]
+    fn a_long_prefix_row_preserves_the_marker() {
+        let data = [FIRST, MINE, &vec![b'x'; LINE_CAP + 1], b"\n{}\n"].concat();
+        assert!(check("long", &data, "no start").header == Header::Mine);
+    }
+    #[test]
+    fn a_prefix_cut_keeps_a_clean_miss() {
+        let data = [FIRST, &vec![b'x'; 4 * LINE_CAP]].concat();
+        assert!(check("cut", &data, "launch").header == Header::Missing);
+    }
+}
