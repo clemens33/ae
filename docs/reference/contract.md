@@ -423,6 +423,12 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   If a question or a changed draft obscures the result after Enter, ae also reports `unconfirmed`
   and gives no instruction to resend. Codex sends a turn held
   at `Waiting for startup` itself. Ordinary sends and briefs on the command line do not change.
+- At session start and spawn, Claude, Codex and OpenCode can exit before input.
+  ae requires a new conversation record for the seat, the pane's own shell in
+  the foreground and proof that the tool is gone. It preserves any pending
+  launch turn. A failed main returns 1 before attach. Other seats get a warning.
+  A failed spawn returns 1 and keeps the brief. If the brief travels in argv,
+  spawn allows up to one second after handover for the tool to set up its terminal.
 - Other pasted launch turns use `src/l3_services/deliver.rs::wait_input_ready`.
   On a readiness timeout ae reports the failure and keeps the text.
   Before each Enter, ae checks the same screen for dictation and human questions.

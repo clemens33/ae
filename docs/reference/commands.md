@@ -597,6 +597,13 @@ every other path the same `--dir` keeps the launch's own refusal (exit 1). `ae o
 opens the app. `ae <name> --tmux` is the tmux view below, and `--tmux --no-attach` is a usage error
 (exit 2).
 
+If a tool exits during startup, ae names the seat, shows the error and gives
+the relaunch command. If the main seat exits, ae returns 1 and leaves the session
+running without opening the app. A worker can fail while the session starts normally.
+
+With the watchdog enabled, `ae list` shows the startup error beside the dead seat.
+If `ae next` selects that seat, it prints the error after the seat name.
+
 If a stopped local session has no recorded folder or its folder is unavailable, ae refuses to resume
 and keeps the session for retry. Restore the folder at its recorded path or restore the missing
 record from backup, then retry. To continue elsewhere, archive the session with `ae end <name> --keep-history`,
