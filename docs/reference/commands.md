@@ -418,6 +418,14 @@ canonical directory must match the recorded origin; ae refuses rather than attac
 owned by another directory. Without `--dir`, named-session reattach behavior stays unchanged.
 A launch always needs an explicit name; `ae --dir <path>` without one is a usage error.
 
+Use the stored spelling. If `PARK` resolves to `park` on this volume, ae refuses the launch
+and shows `park`. On a case-sensitive volume the two names can coexist.
+
+To reuse a renamed session’s old name, choose `--local`, `--copy`, `--worktree` or `--dir <path>`
+without `--resume`. By itself, `--from <archive-uuid>` still triggers the old-name check.
+For example, use `ae old --local --from <archive-uuid>` to request a new session.
+[Reserved words](#retired-words) and the [archive rules](#ae-new-name---from-archive-uuid) still apply.
+
 Use `--seat <agent>=<profile>` more than once to select profiles for this launch. The agent
 must be one of its configured main/workers and the profile must exist under `[profiles]`.
 `--lead <profile>` and `--colead <profile>` are shortcuts for those two agent names. ae records
@@ -4039,7 +4047,7 @@ copy under the new session name. Live renames never move managed work.
 A live rename keeps the old filesystem helper directory as a symlink to the new
 directory. Helpers called through either path act under the new session name. Further
 renames retarget prior aliases directly. A stopped rename retargets prior aliases but
-creates no fresh alias. Aliases never appear in session listings. A launch or rename
+creates no fresh alias. Listings omit aliases. A rename or a launch that passes the [name check](#modes)
 can reuse an alias name after checking the link without following it, except that the
 orchestrator seat's create refuses a name that is a rename alias, under that name's lifecycle lock
 and before it records the dispatch. A rename that reuses one removes the link only to move the state
@@ -4051,6 +4059,12 @@ between the tmux rename and the state move needs its old tmux name back before a
 session removes its aliases; doctor and teardown prune dangling aliases. If the old
 name cannot become an alias, rename still succeeds and warns that the old helper path
 was not kept. The short form `ae @<old>` remains refused.
+
+When you type `ae old` outside tmux or in a non-seat pane, ae checks for a rename.
+`--resume` keeps this check even with a mode or directory. If ae can prove the move, it
+refuses the launch and gives the current name. Seats, bound resumes and automatic restores
+keep their own checks. A rename hint never forwards a launch, `ae stop old` or `ae @old`.
+With uncertain history, ae gives no rename hint and a plain launch can create a session.
 
 A seat that resumes its conversation after a rename keeps the text that conversation opened
 under, which still names the old session and its helper paths. The watchdog tells such a seat
