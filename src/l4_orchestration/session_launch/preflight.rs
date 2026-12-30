@@ -688,11 +688,7 @@ pub(super) fn resolve_server(
         Placement::Stopped(destination) => {
             // Only a rebuild carries the id forward. A live attach needs
             // no new record. As in doctor, an empty or absent id is legacy.
-            if let Some(raw) = meta::first_value(&bytes, "session_id")
-                && let Ok(id) = std::str::from_utf8(raw)
-                && meta::invalid_session_id(id.strip_suffix('\r').unwrap_or(id))
-            {
-                let reason = crate::damage::BAD_ID;
+            if let Some(reason) = meta::session_id_damage(&bytes) {
                 writeln!(
                     err,
                     "Error: session '{session}' has doubtful roster metadata ({reason}); run 'ae doctor' before resuming."

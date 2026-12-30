@@ -112,9 +112,19 @@ fn append_claim(rows: &mut String, raw: &str) {
     rows.push('\n');
 }
 
-/// Empty legacy ids can be assigned on resume. A nonempty id must be a UUID.
-pub(crate) fn invalid_session_id(id: &str) -> bool {
-    !id.is_empty() && crate::archive::canonical_uuid(id).is_empty()
+/// Resume preserves the first id verbatim. Check the same bytes here and
+/// before launch, including a CR that the roster parser treats as a line end.
+/// Empty legacy ids without that suffix can be assigned on resume.
+pub(crate) fn session_id_damage(bytes: &[u8]) -> Option<&'static str> {
+    let raw = std::str::from_utf8(first_value(bytes, "session_id")?).ok()?;
+    let id = raw.strip_suffix('\r').unwrap_or(raw);
+    if !id.is_empty() && crate::archive::canonical_uuid(id).is_empty() {
+        Some(crate::damage::BAD_ID)
+    } else if raw != id {
+        Some(crate::damage::ID_CR)
+    } else {
+        None
+    }
 }
 
 /// Locations come from the normal split, including rows that have no entry
@@ -179,10 +189,10 @@ pub(crate) fn diagnosed(bytes: &[u8]) -> (Option<Meta>, crate::damage::Damage) {
             _ => {}
         }
     }
-    if let Some(&(line, id)) = keys.get("session_id")
-        && invalid_session_id(id)
+    if let Some(&(line, _)) = keys.get("session_id")
+        && let Some(reason) = session_id_damage(bytes)
     {
-        errors.entry(line).or_insert(crate::damage::BAD_ID);
+        errors.entry(line).or_insert(reason);
     }
     check_server(&meta, &keys, &mut errors, &mut missing);
     if errors.is_empty() {

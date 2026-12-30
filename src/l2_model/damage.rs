@@ -6,6 +6,7 @@ use crate::events::{Drain, EventLog};
 
 pub(crate) const ENCODING: &str = "not UTF-8 text";
 pub(crate) const BAD_ID: &str = "session_id is not a UUID";
+pub(crate) const ID_CR: &str = "session_id ends with a carriage return";
 
 /// Only the first reason is shown, regardless of how many rows failed.
 #[derive(Default)]
@@ -59,7 +60,9 @@ impl Damage {
             return None;
         }
         let mut why = crate::event_text::display_cell(&self.reason, 120);
-        if self.reason == BAD_ID
+        if self.reason == ID_CR {
+            why.push_str("; save the file with LF line endings");
+        } else if self.reason == BAD_ID
             && let Some(id) = last_start
         {
             let _ = write!(why, "; the last start recorded {id}");
