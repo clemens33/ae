@@ -426,6 +426,9 @@ Confirm the served model before counting a review.
 **Which profile wins?** ae checks ordinary [admission](commands.md#ae-profiles) for each
 global profile and approved `profile@client` on its own account. `--fast`, `--no-fast` and `--slim`
 filter before ranking, as does store proof. With `--for`, conflicting lab evidence also excludes a candidate.
+In both preview and live spawn, ae excludes a Claude pair before ranking if the client lacks
+`config_home` and ae can prove the profile pins an absolute `CLAUDE_CONFIG_DIR`. The client
+requests the default account. ae ranks the remaining choices even with quota off.
 See the [tier table](../getting-started/config.md#automatic-spawn-tiers). Automatic selection uses the ordinary class.
 Missing tiers and `use=explicit` exclude a row. `use=sparing` needs USE IT on that scope.
 The requested tier wins even with unknown quota. Otherwise all higher tiers compete together.
@@ -446,10 +449,13 @@ ae never chooses a lower tier. With no fit it lists reasons. Check `[admission]`
   Shared readings and manual resets count once per account.
   `runner-up` names the next distinct choice. `left` can also show a percentage.
 
-**What can still fail?** Even with identical binaries, a winning approved Claude pair fails
-if its profile provably pins an absolute `CLAUDE_CONFIG_DIR` and the client lacks `config_home`.
-Preview and live spawn then refuse before printing, creating a worktree or adding a seat.
-ae does not try the runner-up, even if eligible. To choose blue directly, use
+When no choice remains, ae lists each pair excluded by this account check.
+For `p@b`, the reason names `p@b` and `CLAUDE_CONFIG_DIR` and omits the folder and command.
+`ae profiles` can still list the pair. With `--using p@b`, ae refuses to start the pair.
+
+**What can still fail?** If the configuration changes after selection and the final check
+finds an account conflict, ae refuses the spawn. It does not try the runner-up.
+To choose blue directly, use
 `spawn scout --using blue -- Check the build script`.
 
 Claude and Codex need store proof even with quota off. Up to and including the executable,
