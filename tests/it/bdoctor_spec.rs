@@ -992,9 +992,12 @@ fn a_request_that_the_table_does_not_have_names_the_damaged_line() {
         said.sort_unstable();
         assert_eq!(said, expected, "{session} {id}");
         assert_eq!(ran.code, Some(i32::from(!found)), "{session} {id}");
-        let first = ran.stdout.lines().next().unwrap_or_default();
-        let head = format!("request {id}: ask from lead to bob, pending");
-        assert_eq!(first, if found { head.as_str() } else { "" }, "{session}");
+        if found {
+            let head = format!("request {id}: ask from lead to bob, pending\n");
+            assert!(ran.stdout.starts_with(&head), "{session}: {}", ran.stdout);
+        } else {
+            assert_eq!(ran.stdout, "", "{session} {id}");
+        }
     }
 }
 
