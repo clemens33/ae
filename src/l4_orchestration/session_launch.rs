@@ -1708,6 +1708,7 @@ fn build(
         dir: &dir,
         work_dir: &work_dir,
         core: &core,
+        startup: Startup::default(),
     };
 
     // ---- the session and its first pane ----
@@ -1794,6 +1795,10 @@ fn build(
     // Freshly created panes can still be inside shell init when tmux returns.
     std::thread::sleep(SHELL_SETTLE);
 
+    let at = Building {
+        startup: Startup::before_exec(&dir),
+        ..at
+    };
     let pending = match exec_seats(at, shape, &launching, err)? {
         Ok(pending) => pending,
         Err(line) => return rollback_launch(shape, &dir, &server, &line, err),
@@ -1848,6 +1853,12 @@ fn build(
     }
     crate::autoupgrade::schedule();
     let reported = report_startup_dialogs(at, &shape.name, &launching, tried, out, err)?;
+    let ended = report_ended_seats(at, &shape.name, &launching, err)?;
+    if launching.iter().any(|agent| {
+        agent.slot == crate::watchdog::MAIN_SLOT && ended.contains(&agent.name.as_str())
+    }) {
+        return Ok(EXIT_FAILED);
+    }
     // The autostart's child carries the measured report as its status, so the
     // invocation that asked names it instead of reading the words back. A seat
     // held at the account-consent dialog is never reported as started.
@@ -1887,6 +1898,242 @@ struct Building<'a> {
     dir: &'a Path,
     work_dir: &'a str,
     core: &'a Path,
+    startup: Startup,
+}
+
+/// A resume keeps the launch id. Only records appended after this point
+/// can prove that this particular shell got as far as the tool.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Startup {
+    offset: Option<u64>,
+}
+
+impl Startup {
+    pub(crate) fn before_exec(dir: &Path) -> Self {
+        let store = crate::store::open(dir);
+        let offset = store.events_identity().map(|id| id.status().2).or_else(|| {
+            matches!(
+                crate::store::read_capped_in(dir, crate::store::EVENTS, 0),
+                Ok(crate::store::SourceRead::Absent)
+            )
+            .then_some(0)
+        });
+        Self { offset }
+    }
+
+    fn entered(self, dir: &Path, slot: &str) -> Option<()> {
+        let cursor = crate::events::Cursor {
+            generation: 0,
+            offset: self.offset?,
+        };
+        let launch = ready::recorded_launch(dir, slot)?;
+        let prefix = format!("{slot}:{launch}:");
+        let rows = crate::events::EventLog::discover(dir).drain(cursor).ok()?;
+        rows.events.iter().any(|row| {
+            row.target_slot.value() == Some(slot)
+                && matches!(crate::conversation::decode(row), Some(Ok(record)) if record.start_key.starts_with(&prefix))
+        }).then_some(())
+    }
+
+    /// The shell before exec and an interpreter still running a wrapper
+    /// both look like a dead seat. Require the new record AND positive proof
+    /// that the pane leader has its terminal back.
+    pub(crate) fn ended(
+        self,
+        dir: &Path,
+        server: &ServerId,
+        pane: &str,
+        slot: &str,
+        tool: ToolKind,
+    ) -> bool {
+        if !tool.adapter().input.wait_for_process
+            || pane.is_empty()
+            || !matches!(
+                deliver::observe_pane_liveness(server, dir, pane, slot),
+                deliver::PaneLiveness::Dead
+            )
+            || self.entered(dir, slot).is_none()
+        {
+            return false;
+        }
+        let Some(pid) = transport::observe_pane_probe(server, pane).and_then(|probe| probe.pid)
+        else {
+            return false;
+        };
+        let argv = crate::procs::PsArgv::foreground_of(pid);
+        matches!(transport::run_ps_observed(&argv), Some((true, line)) if crate::procs::foreground_tty(&line, pid).is_some())
+    }
+
+    /// An argv brief has no composer wait. Stop on the first sign that the
+    /// tool has taken the terminal, or on a proven return to the shell.
+    pub(crate) fn wait_for_input(
+        self,
+        dir: &Path,
+        server: &ServerId,
+        pane: &str,
+        slot: &str,
+        tool: ToolKind,
+    ) {
+        if !tool.adapter().input.wait_for_process {
+            return;
+        }
+        let until = Instant::now() + Duration::from_secs(1);
+        loop {
+            let (ok, flags) = transport::run_tmux_op(&argv(server, &Op::InputFlags { pane }));
+            let mut fields = flags.trim_end_matches('\n').split(' ');
+            let ready = ok
+                && (fields.next() == Some("1")
+                    || fields.next() == Some("1")
+                    || fields.next() == Some("0"));
+            if ready || self.ended(dir, server, pane, slot, tool) {
+                return;
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            std::thread::sleep(left.min(START_POLL));
+        }
+    }
+}
+
+impl Building<'_> {
+    fn ended(self, seat: &Launching) -> bool {
+        self.startup
+            .ended(self.dir, self.server, &seat.pane, &seat.slot, seat.tool)
+    }
+}
+
+/// The shell can own the terminal before it has painted its prompt.
+/// Recognize the line it used for input and strip any matching rows above
+/// it too. A shell diagnostic such as "zsh: killed ..." can echo the command.
+fn tool_output(frame: &str, timed_out: bool) -> Option<String> {
+    let rows: Vec<_> = frame.trim_end().lines().collect();
+    let (prompt, before) = rows.split_last()?;
+    let Some(typed) = rows.iter().rposition(|row| {
+        row.contains(" _run ")
+            && !row
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word.ends_with(':'))
+    }) else {
+        // A long help screen can scroll the command out of the capture.
+        return Some(before.join("\n"));
+    };
+    // A prompt can change with the exit status. At the deadline keep the
+    // output above that last line even if the prompt no longer matches.
+    if typed >= before.len() || (!timed_out && !rows[typed].starts_with(prompt.trim_end())) {
+        return None;
+    }
+    let output = &before[typed + 1..];
+    let repeated = rows[..typed]
+        .iter()
+        .rev()
+        .zip(output.iter().rev())
+        .take_while(|(old, new)| old == new)
+        .count();
+    Some(output[..output.len() - repeated].join("\n"))
+}
+
+pub(crate) fn startup_reason(server: &ServerId, pane: &str) -> String {
+    let until = Instant::now() + Duration::from_secs(1);
+    let mut frame = String::new();
+    let capture = loop {
+        if let Some(current) = transport::capture_pane(server, pane) {
+            frame = current;
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if let Some(output) = tool_output(&frame, left.is_zero()) {
+            break output;
+        }
+        if left.is_zero() {
+            return "no output".to_owned();
+        }
+        std::thread::sleep(left.min(START_POLL));
+    };
+    let mut notice = None;
+    let lines: Vec<_> = capture
+        .lines()
+        .map(|line| crate::board::terminal_text(&crate::goal::printable(line)))
+        .map(|line| line.trim().to_owned())
+        .filter(|line| {
+            if line.starts_with("ae: could not start ") {
+                notice = Some(line.clone());
+            }
+            !line.is_empty() && !line.starts_with("ae: ")
+        })
+        .collect();
+    let mut best = notice.as_deref().unwrap_or("no output");
+    let mut rank = 0;
+    for (index, line) in lines.iter().enumerate() {
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with("error") {
+            best = if lower == "error" {
+                lines.get(index + 1).unwrap_or(line)
+            } else {
+                line
+            };
+            break;
+        }
+        let score = if line.split_whitespace().nth(1).is_none() {
+            1
+        } else if lower.contains("error") {
+            3
+        } else {
+            2
+        };
+        if score > rank {
+            rank = score;
+            best = line;
+        }
+    }
+    crate::redact::redact_text(best)
+        .0
+        .chars()
+        .take(200)
+        .collect()
+}
+
+fn report_ended_seats<'a>(
+    at: Building<'_>,
+    session: &str,
+    launching: &'a [Launching],
+    err: &mut impl Write,
+) -> io::Result<Vec<&'a str>> {
+    let mut ended = Vec::new();
+    for seat in launching
+        .iter()
+        .filter(|seat| seat.slot == crate::watchdog::MAIN_SLOT)
+        .chain(
+            launching
+                .iter()
+                .filter(|seat| seat.slot != crate::watchdog::MAIN_SLOT),
+        )
+        .filter(|seat| at.ended(seat))
+    {
+        let reason = startup_reason(at.server, &seat.pane);
+        let prefix = if seat.slot == crate::watchdog::MAIN_SLOT {
+            "Error"
+        } else {
+            "ae"
+        };
+        writeln!(
+            err,
+            "{prefix}: seat {} ({}) ended at its start: {reason} — fix it, then run: ae @{session} relaunch {}",
+            seat.name, seat.slot, seat.name
+        )?;
+        if watchdog_enabled_for_session(at.dir) {
+            crate::watchdog_daemon::record_startup_alert(
+                at.dir,
+                session,
+                (&seat.name, &seat.slot),
+                crate::watchdog_daemon::StartupAlert::Ended(&reason),
+                err,
+            );
+        }
+        ended.push(seat.name.as_str());
+    }
+    Ok(ended)
 }
 
 /// Reclaim after the floor and under the name lock. Recheck at the final
@@ -2609,17 +2856,18 @@ fn report_startup_dialogs(
                     continue;
                 }
                 if watched {
-                    crate::watchdog_daemon::record_startup_prompt(
+                    crate::watchdog_daemon::record_startup_alert(
                         at.dir,
                         session,
                         (&agent.name, &agent.slot),
-                        &prompt,
+                        crate::watchdog_daemon::StartupAlert::Prompt(&prompt),
                         err,
                     );
                 }
             } else if !capture.as_deref().is_some_and(|frame| {
                 deliver::region::composer_drawn(frame, input.model, input.composed)
-            }) {
+            }) && !at.ended(agent)
+            {
                 drawing.push(agent);
             }
         }
@@ -2714,6 +2962,9 @@ fn watch_trust(
                     deliver::VoiceGate::of(at.dir, &agent.slot, Some(agent.tool)),
                     chunk_polls(input.model),
                 ) {
+                    return WatchRead::Ready;
+                }
+                if at.ended(agent) {
                     return WatchRead::Ready;
                 }
                 budget.waited();
@@ -2855,7 +3106,7 @@ fn deliver_and_settle(
             (&agent.slot, &agent.pane),
             agent.tool,
             &prompt,
-            OnHumanPrompt::Wait,
+            (OnHumanPrompt::Wait, Some(at.startup)),
             &mut answer,
             err,
         )?;

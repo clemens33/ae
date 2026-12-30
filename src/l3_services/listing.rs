@@ -694,7 +694,7 @@ const REASON_MAX: usize = 60;
 /// A question replaces the missing reason, or follows the seat's own words.
 fn push_seat_reason(out: &mut String, session: &SessionEntry, agent: &AgentEntry, now: Timestamp) {
     let question = (session.status == Status::Running)
-        .then(|| agent.pane_question())
+        .then(|| agent.startup_failure().or_else(|| agent.pane_question()))
         .flatten();
     if question.is_none()
         || agent

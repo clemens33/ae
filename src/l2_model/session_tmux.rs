@@ -288,6 +288,9 @@ pub(crate) enum Op<'a> {
     },
     /// `capture-pane -p -J -S -<lines> -E - -t <pane>` — the `peek` helper.
     CapturePane { pane: &'a str, lines: u32 },
+    /// A tool taking over the terminal can enable bracketed paste, enter
+    /// the alternate screen or hide the cursor. An unsupported flag is empty.
+    InputFlags { pane: &'a str },
 }
 
 /// Build the argv for one operation, server selector first.
@@ -582,6 +585,18 @@ pub(crate) fn argv(server: &ServerId, op: &Op<'_>) -> TmuxArgv {
             value,
         } => {
             args.extend(["set-window-option", "-t", target, name, value].map(ToOwned::to_owned));
+        }
+        Op::InputFlags { pane } => {
+            args.extend(
+                [
+                    "display-message",
+                    "-p",
+                    "-t",
+                    pane,
+                    "#{bracket_paste_flag} #{alternate_on} #{cursor_flag}",
+                ]
+                .map(ToOwned::to_owned),
+            );
         }
         Op::CapturePane { pane, lines } => {
             args.extend(["capture-pane", "-p", "-J", "-S"].map(ToOwned::to_owned));

@@ -318,6 +318,16 @@ pub(crate) type TypedWait<'a> = (
     Option<crate::wait_on::Class>,
 );
 
+/// A watchdog shell death, optionally qualified by the tool's startup output.
+pub(crate) const SHELL_ALERT: &str = "agent process dead — dropped to shell";
+
+pub(crate) fn shell_alert(summary: &str) -> bool {
+    summary == SHELL_ALERT
+        || summary
+            .strip_prefix(SHELL_ALERT)
+            .is_some_and(|tail| tail.starts_with(": "))
+}
+
 impl AgentEntry {
     /// The standing question in the winning observation. A seat can also
     /// have a higher-ranked declaration, which keeps its own words.
@@ -337,6 +347,17 @@ impl AgentEntry {
             }
             _ => None,
         }
+    }
+
+    /// Only a qualified startup alert adds words to the ordinary dead mark.
+    pub(crate) fn startup_failure(&self) -> Option<String> {
+        let observed = self.observed_attention.as_ref()?;
+        let record = observed.record.as_ref()?;
+        (observed.reason == Reason::Dead
+            && record.action == "alert"
+            && record.summary != SHELL_ALERT
+            && shell_alert(&record.summary))
+        .then(|| printable_line(&record.summary))
     }
 
     /// A CURRENT typed wait: its target, whether the world proved it absent,

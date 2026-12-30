@@ -966,10 +966,12 @@ fn run_spawn_routed(
     };
     // The pane command is pasted into a SHELL, which is the one delivery in ae
     // whose reader is meant to be a shell.
+    let startup = crate::session_launch::Startup::before_exec(dir);
+    let executable = crate::run::pane_head(&core);
     let _ = deliver::submit_shell_text(
         &facts.server,
         &pane,
-        &crate::run::pane_command_with_snapshot(&core, dir, slot, command.as_str()),
+        &crate::run::pane_line(&executable, dir, slot, Some(command.as_str())),
     );
     // THE COMMIT: no rollback follows a dispatched launch, so this is the one
     // birth of this worker, whatever the tool and the brief go on to do. A lost
@@ -1006,7 +1008,11 @@ fn run_spawn_routed(
             }
         }
     }
-    crate::session_launch::wait_for_agent_start(&facts.server, &pane, tool, "");
+    let launched = executable
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or_default();
+    crate::session_launch::wait_for_agent_start(&facts.server, &pane, tool, launched);
     // Preserve the post-exec lifecycle stamp separately from the pre-exec
     // capture floor, then start the detached capture.
     if tool.adapter().capture.is_needed() {
@@ -1031,21 +1037,32 @@ fn run_spawn_routed(
     // the folded turn are mutually exclusive: `initial` is non-empty only for
     // `RegisterSessionId`, which only codex declares, and codex is not a
     // UserTurn tool.
-    let failure = if initial.is_empty() && !brief_rides_argv {
+    let mut failure = if initial.is_empty() && !brief_rides_argv {
         deliver_brief(
             dir,
             facts,
             &pane,
             slot,
-            (&parsed.name, &staged.launch_id),
+            (&parsed.name, &staged.launch_id, startup),
             &brief,
             actor,
             tool,
             err,
         )?
     } else {
+        startup.wait_for_input(dir, &facts.server, &pane, slot, tool);
         None
     };
+    let ended = startup
+        .ended(dir, &facts.server, &pane, slot, tool)
+        .then(|| crate::session_launch::startup_reason(&facts.server, &pane));
+    if let Some(reason) = &ended {
+        failure = Some(BriefRefusal {
+            reason: format!("{} ended at its start: {reason}", tool.as_str()),
+            recovery: BriefRecovery::Retire,
+            blocker: None,
+        });
+    }
     if let Some(refusal) = failure {
         report_undelivered(
             &Undelivered {
@@ -1061,6 +1078,17 @@ fn run_spawn_routed(
             err,
         )?;
         record_spawn(dir, now, caller, staged.birth_of(), &parsed.prompt);
+        if let Some(reason) = ended
+            && crate::session_launch::watchdog_enabled_for_session(dir)
+        {
+            crate::watchdog_daemon::record_startup_alert(
+                dir,
+                &facts.session,
+                (&parsed.name, slot),
+                crate::watchdog_daemon::StartupAlert::Ended(&reason),
+                err,
+            );
+        }
         let _ = store::open(dir).append_event(&tracked::event_line(&EventFields {
             ts: now,
             actor: actor_of(caller),
@@ -2094,29 +2122,39 @@ const TRUST_CHUNK_POLLS: u32 = 4;
 /// The brief's readiness wait, [`BRIEF_READY_POLLS`] in all. With `auto_trust`
 /// on it runs in chunks, and a measured trust block drawn for this seat between
 /// them is answered inside the wait, until an answer is tried that is not a
-/// "not yet"; with it off, the one wait as before.
+/// "not yet". A tool whose process we watch gets a liveness check between
+/// chunks even when trust is off.
 fn brief_ready(
     dir: &Path,
     server: &ServerId,
     pane: &str,
     slot: &str,
-    (model, composed, gate): (
-        crate::tool::InputModel,
-        crate::tool::Composed,
-        deliver::VoiceGate,
-    ),
+    (kind, gate, startup): (ToolKind, deliver::VoiceGate, crate::session_launch::Startup),
     err: &mut impl Write,
 ) -> bool {
+    let input = kind.adapter().input;
     let mut trying = crate::autotrust::on(dir);
-    let mut left = BRIEF_READY_POLLS;
+    // An unmodelled pane seeds the comparison once per chunk. Count only
+    // the intervals, so extra liveness checks cost no readiness time.
+    let seed = u32::from(!input.model.is_modelled());
+    let mut left = BRIEF_READY_POLLS - seed;
     while left > 0 {
-        let chunk = if trying {
+        let chunk = if trying || input.wait_for_process {
             left.min(TRUST_CHUNK_POLLS)
         } else {
             left
         };
-        if deliver::wait_input_ready(server, pane, (model, composed), gate, chunk) {
+        if deliver::wait_input_ready(
+            server,
+            pane,
+            (input.model, input.composed),
+            gate,
+            chunk + seed,
+        ) {
             return true;
+        }
+        if startup.ended(dir, server, pane, slot, kind) {
+            return false;
         }
         left -= chunk;
         trying = trying
@@ -2137,7 +2175,7 @@ fn deliver_brief(
     facts: &Facts,
     pane: &str,
     slot: &str,
-    (name, launch): (&str, &str),
+    (name, launch, startup): (&str, &str, crate::session_launch::Startup),
     brief: &str,
     actor: &str,
     kind: ToolKind,
@@ -2146,11 +2184,10 @@ fn deliver_brief(
     // The tool is the CONFIGURED one, not the pane's live command: a wrapper, an
     // interpreter or a `.exe` launcher makes the live command say something
     // else while the box on screen is still the tool's.
-    let model = kind.adapter().input.model;
     let composed = kind.adapter().input.composed;
     // DO NOT paste into a state we could not confirm idle.
     let gate = deliver::VoiceGate::of(dir, slot, Some(kind));
-    if !brief_ready(dir, &facts.server, pane, slot, (model, composed, gate), err) {
+    if !brief_ready(dir, &facts.server, pane, slot, (kind, gate, startup), err) {
         // The refusal is decided; one more capture only says what the pane
         // shows now.
         let blocker = deliver::pane_blocker(&facts.server, pane, kind);

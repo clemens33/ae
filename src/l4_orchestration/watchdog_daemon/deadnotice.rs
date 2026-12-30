@@ -17,7 +17,7 @@ pub(super) const ACTION: &str = "dead-notice";
 pub(super) const BACK_ACTION: &str = "pane-back";
 
 /// The human's dead alert for a seat that dropped to its shell.
-pub(super) const SHELL_ALERT: &str = "agent process dead — dropped to shell";
+pub(super) use crate::digest::SHELL_ALERT;
 /// The human's dead alert for a roster seat whose pane left the session.
 pub(super) const MISSING_ALERT: &str = "pane missing — agent no longer visible in session";
 
@@ -46,7 +46,7 @@ impl Death {
             return None;
         }
         match event.summary.as_deref()? {
-            SHELL_ALERT => Some(Self::Shell),
+            summary if crate::digest::shell_alert(summary) => Some(Self::Shell),
             MISSING_ALERT => Some(Self::PaneGone),
             _ => None,
         }
@@ -242,7 +242,7 @@ fn closes(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> bo
 pub(super) fn routes_to_slot(action: &str, summary: &str) -> bool {
     match action {
         "dead-cleared" | BACK_ACTION => true,
-        "alert" => matches!(summary, SHELL_ALERT | MISSING_ALERT),
+        "alert" => summary == MISSING_ALERT || crate::digest::shell_alert(summary),
         _ => false,
     }
 }

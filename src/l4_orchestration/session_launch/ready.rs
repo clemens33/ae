@@ -233,7 +233,7 @@ fn wait_ready(
 
 /// The seat's `launch_id.<slot>`, read through the classified no-follow door:
 /// `None` when the record names none or cannot be read.
-fn recorded_launch(dir: &Path, slot: &str) -> Option<String> {
+pub(super) fn recorded_launch(dir: &Path, slot: &str) -> Option<String> {
     match crate::store::read_capped_in(dir, crate::store::META, u64::MAX) {
         Ok(crate::store::SourceRead::Ready(bytes)) => {
             meta::Meta::parse(&String::from_utf8_lossy(&bytes))
@@ -384,6 +384,7 @@ fn codex_turn(
     tool: ToolKind,
     prompt: &str,
     mut trusted: impl FnMut() -> bool,
+    ended: impl Fn() -> bool,
 ) -> Result<(), (TurnOutcome, String)> {
     use deliver::first_turn::{Hold, Turn};
     use deliver::{SubmitState, Unverifiable};
@@ -410,6 +411,12 @@ fn codex_turn(
         };
         match result {
             Err(Hold::Gone) => return Err(stopped(turn.stage)),
+            Err(Hold::Waiting | Hold::Question(_)) if ended() => {
+                return failure(
+                    TurnOutcome::Undelivered,
+                    "the tool ended at its start".to_owned(),
+                );
+            }
             Err(Hold::Question(asked)) => {
                 if last {
                     return failure(TurnOutcome::Blocked, blocked_reason(&asked));
@@ -468,7 +475,7 @@ pub(crate) fn deliver_launch_turn(
         (slot, pane),
         tool,
         prompt,
-        on_prompt,
+        (on_prompt, None),
         &mut tried,
         err,
     )
@@ -480,10 +487,11 @@ pub(super) fn launch_turn(
     (slot, pane): (&str, &str),
     tool: ToolKind,
     prompt: &str,
-    on_prompt: OnHumanPrompt,
+    (on_prompt, startup): (OnHumanPrompt, Option<super::Startup>),
     tried: &mut crate::autotrust::InWait,
     err: &mut impl Write,
 ) -> io::Result<TurnOutcome> {
+    let ended = || startup.is_some_and(|start| start.ended(dir, server, pane, slot, tool));
     let trusted = || {
         if *tried == crate::autotrust::InWait::Again {
             *tried = crate::autotrust::in_wait(dir, server, slot, pane, &mut *err);
@@ -495,7 +503,7 @@ pub(super) fn launch_turn(
     let target = (server, pane);
     let seat = (slot, token.as_deref());
     let (outcome, reason) = if tool.input_model() == crate::tool::InputModel::StyleDelimited {
-        let Err(report) = codex_turn(dir, target, seat, tool, prompt, trusted) else {
+        let Err(report) = codex_turn(dir, target, seat, tool, prompt, trusted, ended) else {
             return Ok(TurnOutcome::Submitted);
         };
         report

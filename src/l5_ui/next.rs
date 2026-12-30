@@ -187,8 +187,8 @@ fn raiser(session: &SessionEntry, reason: Reason) -> String {
         .iter()
         .find(|agent| agent.reason == Some(reason))
         .map(|agent| {
-            if reason == Reason::Blocked
-                && let Some(words) = agent.pane_question()
+            if matches!(reason, Reason::Blocked | Reason::Dead)
+                && let Some(words) = agent.startup_failure().or_else(|| agent.pane_question())
             {
                 format!("{}  {words}", agent.reference)
             } else {

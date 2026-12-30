@@ -2089,22 +2089,26 @@ struct Journal<'a> {
     session: &'a str,
 }
 
-/// Name a question before attach. The ordinary watchdog clear and notice
-/// still run on their own readings of the pane.
-pub(crate) fn record_startup_prompt(
+#[derive(Clone, Copy)]
+pub(crate) enum StartupAlert<'a> {
+    Prompt(&'a crate::watchdog::HumanPrompt),
+    Ended(&'a str),
+}
+
+/// Name the condition before attach. The ordinary watchdog clear and
+/// notice still run on their own readings of the pane.
+pub(crate) fn record_startup_alert(
     meta_dir: &Path,
     session: &str,
     seat: (&str, &str),
-    prompt: &crate::watchdog::HumanPrompt,
+    alert: StartupAlert<'_>,
     err: &mut impl Write,
 ) {
-    let _ = Journal { meta_dir, session }.record_routed(
-        "human-prompt",
-        seat,
-        "",
-        &accounting::prompt_summary(prompt),
-        err,
-    );
+    let (action, summary) = match alert {
+        StartupAlert::Prompt(prompt) => ("human-prompt", accounting::prompt_summary(prompt)),
+        StartupAlert::Ended(reason) => ("alert", format!("{}: {reason}", deadnotice::SHELL_ALERT)),
+    };
+    let _ = Journal { meta_dir, session }.record_routed(action, seat, "", &summary, err);
 }
 
 /// A detached check has no terminal. Leave the reason where the
