@@ -2756,7 +2756,7 @@ mod usage_scan_driver {
 /// write 2 times. Sonnet 5.6, USD per million: input 2, five-minute write
 /// 2.50, one-hour write 4, read 0.10, output 10.
 mod cache_writes {
-    use super::{CLAUDE_ID, CODEX_ID, Inputs, Observation, RETIRED_ID, SessionInput, prices};
+    use super::{CODEX_ID, Inputs, Observation, RETIRED_ID, SessionInput, prices};
     use std::fmt::Write as _;
     use std::path::{Path, PathBuf};
 
