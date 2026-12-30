@@ -436,7 +436,16 @@ fn scoped_policy_create_resume_and_real_reseat_use_the_same_role_scoping() {
         "spawned.0",
         std::slice::from_ref(&config),
     );
-    assert_eq!(argv_context(&create), expected);
+    // This test program makes the plan itself, and nobody installed it. The start text of such a
+    // core ends with one sentence that names the core by its full path.
+    let core = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .expect("this test program");
+    let core = ae::words::shell_word(&core.display().to_string());
+    assert_eq!(
+        argv_context(&create),
+        format!("{expected} --- Use {core} for every ae command in this session.")
+    );
     assert!(expected.contains("Spawn instructions"));
     assert_policy_absent(&expected, POLICY);
     assert_full(&expected, COMMON);
