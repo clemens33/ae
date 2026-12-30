@@ -64,6 +64,8 @@ struct Scripted {
     worker: bool,
     /// Runs once the checkpoint request is in, before the last word.
     asked: Option<Disturb>,
+    /// How the wait for the answer ends when the seat gives none.
+    unanswered: Option<OneSeat>,
     /// Runs once the compaction is recorded, before the publication.
     compacted: Option<Disturb>,
     watched: Cell<bool>,
@@ -125,6 +127,7 @@ impl Scripted {
             spend: None,
             worker: false,
             asked: None,
+            unanswered: None,
             compacted: None,
             watched: Cell::new(true),
             placed: Cell::new(true),
@@ -367,6 +370,9 @@ impl Site for Scripted {
         self.act("ask");
         if let Some(disturb) = &self.asked {
             disturb(self);
+        }
+        if let Some(ended) = &self.unanswered {
+            return Ok(ended.clone());
         }
         if !rest() {
             return Ok(OneSeat::NotDispatched("busy".to_owned()));
@@ -1176,3 +1182,5 @@ fn a_broken_store_keeps_the_reason_the_watch_ended_beside_the_file_error() {
     assert_eq!(site.held(), Some(site.proof(NEW, TEXT)));
     assert!(site.rows().iter().all(|row| row[0] != "done"));
 }
+
+mod left_behind_spec;

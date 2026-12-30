@@ -162,7 +162,10 @@ my ($out, $enters, $cols, $kind, $marker_secs, $mode, $control) =
             "bypass permissions on (shift+tab to cycle) \\xc2\\xb7 \\xe2\\x86\\x90 for agents\\r\\n",
         ),
         ("print $fh $buf;", "print $fh $buf, \"\\n\";"),
-    ] {
+    ]
+    .into_iter()
+    .chain(left_refresh_spec::TRAPS)
+    {
         script = edit_once(&script, piece, new);
     }
     assert!(script.contains("/frame-override"));
@@ -1379,10 +1382,8 @@ fn refresh_config_changes_after_checkpoint_keep_instructions_stale_even_after_co
 
 const SECOND_ID: &str = "44444444-5555-4666-8777-888888888888";
 
-/// Only the refresh command sees this tmux. Its first screen read lies
-/// between the admission look and the locked stop. The swap is atomic and
-/// consumes its source, so later reads cannot perform it again.
-fn between_looks(fixture: &RefreshRig, record: &Path) -> PathBuf {
+/// Put `script` before the real tmux, its `__REAL__`, for the refresh command alone.
+fn tmux_shim(fixture: &RefreshRig, script: &str) {
     use std::os::unix::fs::PermissionsExt as _;
     let path = crate::cli::shadowed_path();
     let real = std::env::split_paths(&path)
@@ -1392,6 +1393,19 @@ fn between_looks(fixture: &RefreshRig, record: &Path) -> PathBuf {
     let dir = fixture.rig.scratch.join("between-looks");
     fs::create_dir(&dir).expect("private tmux shim");
     let shim = dir.join("tmux");
+    fs::write(
+        &shim,
+        script.replace("__REAL__", &real.display().to_string()),
+    )
+    .expect("tmux wrapper");
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("executable wrapper");
+    crate::warm::script(&shim);
+}
+
+/// Only the refresh command sees this tmux. Its first screen read lies
+/// between the admission look and the locked stop. The swap is atomic and
+/// consumes its source, so later reads cannot perform it again.
+fn between_looks(fixture: &RefreshRig, record: &Path) -> PathBuf {
     let script = r#"#!/usr/bin/perl
 use strict;
 use warnings;
@@ -1403,15 +1417,10 @@ if ((grep { $_ eq 'capture-pane' } @ARGV) && -e "$record.next") {
 }
 exec '__REAL__', @ARGV or die 'tmux';
 "#;
-    fs::write(
-        &shim,
-        script
-            .replace("__FILE__", &record.display().to_string())
-            .replace("__REAL__", &real.display().to_string()),
-    )
-    .expect("tmux wrapper");
-    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("executable wrapper");
-    crate::warm::script(&shim);
+    tmux_shim(
+        fixture,
+        &script.replace("__FILE__", &record.display().to_string()),
+    );
     PathBuf::from(format!("{}.changed", record.display()))
 }
 
@@ -1521,5 +1530,7 @@ fn an_unreadable_first_look_may_recover_at_the_locked_stop() {
     live_witness("rfrecovers", Witness::Unknown, Witness::Same);
 }
 
+#[path = "left_refresh_spec.rs"]
+mod left_refresh_spec;
 #[path = "slim_refresh_spec.rs"]
 mod slim_refresh_spec;
