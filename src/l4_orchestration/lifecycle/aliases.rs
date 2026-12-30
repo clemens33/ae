@@ -172,18 +172,23 @@ fn rows(dir: &Path) -> Option<Vec<crate::events::Event>> {
 /// Recognize without following: only a symlink naming a direct sibling can
 /// be reclaimed. The target may be absent, so dangling aliases are reusable.
 pub(crate) fn target(alias: &Path) -> Option<PathBuf> {
-    if !matches!(classify_dir(alias), DirKind::Symlink) {
-        return None;
+    checked_target(alias).ok().flatten()
+}
+
+fn checked_target(alias: &Path) -> io::Result<Option<PathBuf>> {
+    match classify_dir(alias) {
+        DirKind::Symlink => {}
+        DirKind::StatErr(why) => return Err(why),
+        _ => return Ok(None),
     }
-    let sessions = alias.parent()?;
-    let link = fs::read_link(alias).ok()?;
-    let target = if link.is_absolute() {
-        link
-    } else {
-        sessions.join(link)
+    let sessions = alias.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let link = match fs::read_link(alias) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
     };
-    (target.parent() == Some(sessions) && target.file_name().is_some() && target != alias)
-        .then_some(target)
+    let target = sessions.join(link);
+    let sibling = target.parent() == Some(sessions) && target.file_name().is_some();
+    Ok((sibling && target != alias).then_some(target))
 }
 
 /// Resolve a helper directory once, to a real directory rather than a chain.
@@ -252,6 +257,68 @@ fn entries(root: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
     Ok(aliases)
 }
 
+// The destination lifecycle lock already exists. Ask the same directory about
+// alternate spellings without creating a lock or following a dangling link.
+fn incoming(dir: &Path, prior: &Path) -> io::Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+    if dir == prior {
+        return Ok(true);
+    }
+    let identity = |path: &Path| -> io::Result<(u64, u64, u64)> {
+        let mut key = std::ffi::OsString::from(".lifecycle.");
+        key.push(path.file_name().ok_or(io::ErrorKind::InvalidInput)?);
+        key.push(".lock");
+        let meta = crate::store::node_meta(&path.with_file_name(key))?;
+        if !meta.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok((meta.dev(), meta.ino(), meta.nlink()))
+    };
+    let held = identity(dir)?;
+    match identity(prior) {
+        // A second hard link can counterfeit a folding lookup on a strict volume.
+        Ok(other) if other == held && held.2 > 1 => Err(io::ErrorKind::InvalidData.into()),
+        Ok(other) => Ok(other == held),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(why) => Err(why),
+    }
+}
+
+/// Under the name and publication locks, expire only paths into this vacancy.
+pub(crate) fn expire(dir: &Path, warnings: &mut impl Write) -> io::Result<()> {
+    if !matches!(classify_dir(dir), DirKind::Absent) && checked_target(dir)?.is_none() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let mut stale = Vec::new();
+    for entry in crate::store::stream_entries(dir.parent().ok_or(io::ErrorKind::InvalidInput)?)? {
+        let entry = entry?;
+        let alias = entry.path();
+        if !entry.file_name().to_string_lossy().starts_with('.')
+            && let Some(prior) = checked_target(&alias)?
+            && incoming(dir, &prior).map_err(|why| {
+                let name = alias.to_string_lossy();
+                let detail = format!("cannot compare helper path {name:?} ({why})");
+                io::Error::new(why.kind(), detail)
+            })?
+        {
+            stale.push((alias, prior));
+        }
+    }
+    for (alias, prior) in stale {
+        match checked_target(&alias)? {
+            None if matches!(classify_dir(&alias), DirKind::Absent) => continue,
+            Some(now) if now == prior => {}
+            _ => return Err(io::ErrorKind::InvalidData.into()),
+        }
+        match fs::remove_file(&alias) {
+            Ok(()) => not_kept(&alias, &io::Error::other("name reused"), warnings)?,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+            Err(why) => return Err(why),
+        }
+    }
+    Ok(())
+}
+
 fn retarget_one(
     alias: &Path,
     prior: &Path,
@@ -284,9 +351,8 @@ pub(crate) fn retarget(root: &Path, old: &str, new: &str, err: &mut impl Write) 
     Ok(())
 }
 
-/// Publish before success: flatten prior addresses, then keep the fresh one.
+/// Keep the fresh source address only after checked publication.
 pub(crate) fn keep_live(root: &Path, old: &str, new: &str, err: &mut impl Write) -> io::Result<()> {
-    retarget(root, old, new, err)?;
     let sessions = super::sessions_dir(root);
     let new_dir = sessions.join(new);
     if matches!(classify_dir(&new_dir), DirKind::RealDir) {

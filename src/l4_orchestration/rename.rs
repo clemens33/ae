@@ -1302,7 +1302,7 @@ fn live(
                 .transpose()
         })
         .and_then(|watchdog| {
-            let publication = hold_movement(&old_dir, &new_dir)?;
+            let publication = hold_movement(&old_dir, &new_dir, err)?;
             let (claim, _owner) = hold_alias(root, old, &new_dir).map_err(refused)?;
             rename_tmux(server, session_id, old, new)?;
             if claim {
@@ -1323,6 +1323,7 @@ fn live(
     };
     // 3.
     let Some(watchdog) = watchdog else {
+        repair(root, old, new, err);
         crate::lifecycle::aliases::keep_live(root, old, new, err)?;
         // A session with no meta has no uuid to name; the rename is still one.
         feed_renamed(root, &new_dir, old, new, actor, err);
@@ -1420,8 +1421,17 @@ fn rename_tmux(server: &ServerId, session_id: &str, old: &str, new: &str) -> Res
 
 /// Take the sessions parent after the drains and before tmux can change names.
 /// A stalled tmux can block publication for every session under this parent.
-fn hold_movement(old_dir: &Path, new_dir: &Path) -> Result<std::fs::File, Refusal> {
-    crate::store::binding::movement(old_dir, new_dir).map_err(|why| Refusal(why.to_string()))
+fn hold_movement(old: &Path, new: &Path, err: &mut impl Write) -> Result<std::fs::File, Refusal> {
+    let held = crate::store::binding::movement(old, new).map_err(|why| Refusal(why.to_string()))?;
+    expire(new, err).map_err(refused)?;
+    Ok(held)
+}
+
+fn expire(dir: &Path, err: &mut impl Write) -> Result<(), String> {
+    let mut warnings = Vec::new();
+    let result = aliases::expire(dir, &mut warnings);
+    let _ = err.write_all(&warnings);
+    result.map_err(|why| format!("cannot clear incoming helper paths ({why})"))
 }
 
 /// 2. The state directory, when there is one. Release the parent before publication.
@@ -1458,6 +1468,7 @@ fn republish(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
+    repair(root, old, new, err);
     let WatchdogHold {
         starts,
         closed,
@@ -2791,11 +2802,12 @@ fn hold_alias(root: &Path, old: &str, dir: &Path) -> Result<AliasHold, String> {
 }
 
 /// Move the state directory without claiming any link, then verify it.
+#[cfg(test)]
 fn do_state_move(root: &Path, intent: &Intent) -> Result<(), String> {
-    publish_state(root, intent, false)
+    move_dir(root, intent, false, &mut Vec::new())
 }
 
-fn publish_state(root: &Path, intent: &Intent, plain: bool) -> Result<(), String> {
+fn move_dir(root: &Path, intent: &Intent, plain: bool, err: &mut impl Write) -> Result<(), String> {
     let sessions = crate::lifecycle::sessions_dir(root);
     let old_dir = sessions.join(&intent.old);
     let new_dir = sessions.join(&intent.new);
@@ -2815,8 +2827,9 @@ fn publish_state(root: &Path, intent: &Intent, plain: bool) -> Result<(), String
         (false, None)
     };
     match classify_node(&new_dir) {
-        NodeKind::Absent => {}
+        NodeKind::Absent => expire(&new_dir, err)?,
         NodeKind::Symlink if claim => {
+            expire(&new_dir, err)?;
             aliases::reclaim(&new_dir)
                 .map_err(|why| format!("cannot reclaim alias '{}' ({why})", new_dir.display()))?;
         }
@@ -3715,9 +3728,13 @@ fn complete_transaction(
         events,
         err,
         park_deadline(std::time::Instant::now()),
-    )?;
-    crate::lifecycle::aliases::retarget(root, &intent.old, &intent.new, err)
-        .map_err(|why| TxnError::Fail(format!("could not report the helper alias outcome ({why})")))
+    )
+}
+
+fn repair(root: &Path, old: &str, new: &str, err: &mut impl Write) {
+    let mut warnings = Vec::new();
+    let _ = aliases::retarget(root, old, new, &mut warnings);
+    let _ = err.write_all(&warnings);
 }
 
 /// [`complete_transaction`] against an explicit park deadline: the production
@@ -3759,13 +3776,9 @@ fn complete_transaction_until_held(
         }
     }
     if intent.phase == PHASE_PREPARED || intent.phase == PHASE_WORK_MOVED {
-        if !state_moved(root, intent) {
-            // Only the bound route carries its event hold through the move.
-            let result = if events.is_some() {
-                do_state_move(root, intent)
-            } else {
-                publish_state(root, intent, true)
-            };
+        let moved = !state_moved(root, intent);
+        if moved {
+            let result = move_dir(root, intent, events.is_none(), err);
             result.map_err(|why| {
                 format!(
                     "{why}. Committed: {}. Remaining: state-dir move, meta, assets, result. Retry '{}' to converge forward.",
@@ -3774,7 +3787,13 @@ fn complete_transaction_until_held(
                 )
             })?;
         }
-        advance(root, intent, PHASE_STATE_MOVED).map_err(|why| {
+        let record = advance(root, intent, PHASE_STATE_MOVED);
+        // Release events after the moves. Archive takes meta, memo, then events.
+        drop(events.take());
+        if moved {
+            repair(root, &intent.old, &intent.new, err);
+        }
+        record.map_err(|why| {
             format!("the state-dir move verified but its record failed ({why}). Retry '{retry}' to converge forward.")
         })?;
         if let Some(code) = crash_cut_until("after-state-move", crash, err, deadline)
@@ -3783,9 +3802,6 @@ fn complete_transaction_until_held(
             return Err(TxnError::Crash(code));
         }
     }
-    // The bound rename's event lock covered the pending read and the moves.
-    // It is released before the meta step takes the moved meta lock, because
-    // an archive publisher takes meta, then memo, then events.
     drop(events.take());
     if intent.phase == PHASE_STATE_MOVED {
         if !meta_coherent(root, intent) {

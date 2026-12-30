@@ -2354,10 +2354,13 @@ fn publish_stamped_dir(
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
     // From here the claim is this attempt's own.
-    let Err(stopped) = place_claim(&claim, dir) else {
+    let mut warnings = Vec::new();
+    let Err(stopped) = place_claim(&claim, dir, &mut warnings) else {
+        let _ = err.write_all(&warnings);
         return Ok(ControlFlow::Continue(()));
     };
     let removed = discard_claim(&claim, matches!(stopped, Stopped::Unplaced(_)));
+    let _ = err.write_all(&warnings);
     match &stopped {
         Stopped::Unstamped(why) => unstamped(name, why, err)?,
         Stopped::Unprivate(why) | Stopped::Unplaced(why) => {
@@ -2399,7 +2402,7 @@ enum Stopped {
 /// meanwhile is never replaced. One that a writer outside the name's
 /// lifecycle lock puts there between that check and the rename refuses the
 /// rename, except an empty directory, which the rename replaces.
-fn place_claim(claim: &Path, dir: &Path) -> Result<(), Stopped> {
+fn place_claim(claim: &Path, dir: &Path, warnings: &mut impl Write) -> Result<(), Stopped> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(claim, std::fs::Permissions::from_mode(0o700))
         .map_err(Stopped::Unprivate)?;
@@ -2413,6 +2416,7 @@ fn place_claim(claim: &Path, dir: &Path) -> Result<(), Stopped> {
             "something else appeared there while the launch claimed it",
         )));
     }
+    crate::lifecycle::aliases::expire(dir, warnings).map_err(Stopped::Unplaced)?;
     std::fs::rename(claim, dir).map_err(Stopped::Unplaced)
 }
 

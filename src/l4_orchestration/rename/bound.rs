@@ -402,7 +402,7 @@ fn renamed_live(
     } = live;
     let sessions = crate::lifecycle::sessions_dir(root);
     let (old_dir, new_dir) = (sessions.join(old), sessions.join(new));
-    let publication = match super::hold_movement(&old_dir, &new_dir) {
+    let publication = match super::hold_movement(&old_dir, &new_dir, err) {
         Ok(publication) => publication,
         Err(refusal) => return super::refuse(err, &refusal),
     };
