@@ -566,6 +566,8 @@ pub enum Entered {
 /// the line length the cap judges counts an atom as the wire text it sends as.
 #[derive(Debug, Default)]
 pub struct Composer {
+    /// Address and complete turns when the first text entered this draft.
+    sight: Option<(String, Vec<u64>)>,
     bytes: Vec<u8>,
     cursor: usize,
     over: bool,
@@ -688,6 +690,9 @@ impl Composer {
     pub fn key(&mut self, key: Key) -> Option<Entered> {
         self.paste = None;
         let entered = self.step(key);
+        if self.bytes.is_empty() {
+            self.sight = None;
+        }
         self.prune();
         entered
     }
@@ -744,6 +749,9 @@ impl Composer {
                 if !self.over && self.weight(&self.bytes) + self.weight(&self.cleared) <= CAP =>
             {
                 let back = std::mem::take(&mut self.cleared);
+                if !back.is_empty() {
+                    self.sight = None;
+                }
                 self.bytes
                     .splice(self.cursor..self.cursor, back.iter().copied());
                 self.cursor += back.len();
@@ -844,6 +852,7 @@ impl Composer {
     /// owned (the file is not this draft's to delete); anything else is
     /// outside text. Typed or pasted lookalikes never come through here.
     fn restore(&mut self, bytes: &[u8]) {
+        self.sight = None;
         self.paste = None;
         if self.over {
             return;
@@ -1764,10 +1773,17 @@ pub struct Input {
 
 #[derive(Debug)]
 struct Confirmation {
+    facts: Option<(Vec<u8>, String, Option<u64>)>,
     at: Instant,
     unpainted: bool,
     can_redirect: bool,
     route: Option<RoleRoute>,
+}
+
+#[derive(Debug)]
+pub(crate) struct Choice {
+    pub facts: (Vec<u8>, String, Option<u64>),
+    pub warning: Option<String>,
 }
 
 #[derive(Debug)]
@@ -1852,9 +1868,37 @@ impl Input {
         self.offering() || self.confirmation.is_some() || self.retrying.is_some()
     }
 
+    pub(crate) fn sight(&self) -> Option<&(String, Vec<u64>)> {
+        self.composer.sight.as_ref()
+    }
+
+    pub(crate) fn remember(&mut self, sight: Option<(String, Vec<u64>)>) {
+        self.composer.sight = sight.filter(|_| !self.offering());
+    }
+
+    fn warn(&mut self, key: &Key, choice: Option<Choice>) -> Option<Effect> {
+        let armed = self.confirmation.as_ref();
+        if armed.is_some_and(|guard| guard.facts.as_ref() == choice.as_ref().map(|c| &c.facts))
+            || (armed.is_none() && *key == Key::Redirect)
+        {
+            return None;
+        }
+        let (facts, challenge) = choice.map_or((None, None), |c| (Some(c.facts), c.warning));
+        let can_redirect = challenge.is_none() && self.can_redirect;
+        let warning = challenge.or_else(|| self.name_warning())?;
+        self.confirmation = Some(Confirmation {
+            facts,
+            at: Instant::now(),
+            unpainted: true,
+            can_redirect,
+            route: self.route.clone(),
+        });
+        Some(Effect::Print(warning))
+    }
+
     /// The human's ask text, with opaque attachment atoms left out. After
     /// finding a token, check that ordinary command parsing would send it.
-    fn warn(&mut self) -> Option<Effect> {
+    fn name_warning(&self) -> Option<String> {
         let target = self.target.as_ref()?;
         if target.orchestrator() || self.composer.over {
             return None;
@@ -1879,14 +1923,7 @@ impl Input {
         ) {
             return None;
         }
-        let warning = target::warning(token, target, self.can_redirect);
-        self.confirmation = Some(Confirmation {
-            at: Instant::now(),
-            unpainted: true,
-            can_redirect: self.can_redirect,
-            route: self.route.clone(),
-        });
-        Some(Effect::Print(warning))
+        Some(target::warning(token, target, self.can_redirect))
     }
 
     fn redirect(&mut self) -> Option<Effect> {
@@ -2168,7 +2205,7 @@ impl Input {
         reading_image: bool,
     ) -> Vec<Effect> {
         let keys = self.keys.feed(bytes, stamp);
-        self.keyed_with_clipboard(keys, reading_image)
+        self.keyed_with_clipboard(keys, reading_image, None)
     }
 
     /// The chat normally consumes Esc sequences without a standalone Esc
@@ -2182,7 +2219,7 @@ impl Input {
     /// read: the same gate as [`Input::chunk`], so a key read before this
     /// input took ownership is never composed.
     pub fn keyed(&mut self, keys: Vec<(Key, Instant)>) -> Vec<Effect> {
-        self.keyed_with_clipboard(keys, false)
+        self.keyed_with_clipboard(keys, false, None)
     }
 
     fn too_early(&self, key: &Key, origin: Instant) -> bool {
@@ -2196,10 +2233,11 @@ impl Input {
 
     /// The caller knows the read bound to this writer. A paste in this batch
     /// also holds later sends, before the caller can start the read.
-    fn keyed_with_clipboard(
+    pub(crate) fn keyed_with_clipboard(
         &mut self,
         keys: Vec<(Key, Instant)>,
         mut reading_image: bool,
+        mut choice: Option<Choice>,
     ) -> Vec<Effect> {
         let mut effects = Vec::new();
         for (key, origin) in keys {
@@ -2271,18 +2309,20 @@ impl Input {
             if key == Key::Escape || key.edits_draft() {
                 self.cancel_confirmation();
             }
+            if matches!(key, Key::Enter | Key::Redirect)
+                && self.since.is_some()
+                && !self.composer.over
+                && let Some(warning) = self.warn(&key, choice.take())
+            {
+                effects.push(warning);
+                continue;
+            }
             match key {
                 Key::Redirect => {
                     effects.extend(self.redirect());
                     continue;
                 }
-                Key::Enter if self.confirmation.take().is_some() => {}
-                Key::Enter if self.since.is_some() => {
-                    if let Some(warning) = self.warn() {
-                        effects.push(warning);
-                        continue;
-                    }
-                }
+                Key::Enter => self.cancel_confirmation(),
                 _ => {}
             }
             let entered = match key {
@@ -2501,6 +2541,7 @@ impl Input {
     /// Restore the app's own composer with no delivery claim. Ignore
     /// submissions read before the human could see what came back.
     pub(crate) fn resume_unsent(&mut self, bytes: &[u8]) -> Vec<Effect> {
+        self.cancel_confirmation();
         self.composer.restore(bytes);
         self.resumed = Some(Instant::now());
         vec![Effect::Print("your unsent text is back".to_owned())]
