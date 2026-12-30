@@ -401,3 +401,55 @@ fn a_live_row_that_is_typed_quoted_or_old_is_no_turn() {
     assert!(rest.contains(&rule), "SETUP: 80 columns: {rest}");
     judged(&screens, false);
 }
+
+/// Claude names a lost connection with its code in brackets. At some widths the row ends right
+/// behind them, and only the next row tells the next try.
+#[test]
+fn the_wait_after_a_lost_connection_is_a_running_turn_at_any_width() {
+    judged(
+        &as_recorded(&frames![
+            "draft-turn/refused-77x24",
+            "draft-turn/offline-69x24",
+        ]),
+        true,
+    );
+    let base = recorded!("draft-turn/calm-80x24");
+    let mut screens = Screens::new();
+    for cause in [
+        "Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)",
+        "Connection dropped (ECONNRESET)",
+        "Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+    ] {
+        for wait in [" in 1s", "…"] {
+            let row = format!("✻ {cause} · retrying{wait} · attempt 2/10");
+            for block in std::iter::once(row.clone()).chain(wraps(&row)) {
+                screens.push((block.clone(), edited(base, "● Wandering…", &block)));
+            }
+        }
+    }
+    judged(&screens, true);
+}
+
+/// A task name that fills its row pushes the words of a running hook to the next one. Claude cuts
+/// the name at 40 columns, so at 42 and 43 columns every long name does.
+#[test]
+fn a_hook_below_a_task_name_that_fills_its_row_hides_no_turn() {
+    let screens = as_recorded(&frames![
+        "draft-turn/name-hook-42x23",
+        "draft-turn/name-hook-43x23",
+        "draft-turn/name-hook-calm-40x23",
+        "draft-turn/name-hook-insert-40x23",
+    ]);
+    judged(&screens, true);
+    let ended: Screens = screens
+        .into_iter()
+        .map(|(name, screen)| (format!("{name}, done"), above_the_box(&screen, DONE)))
+        .collect();
+    judged(&ended, false);
+    let reply = "● I will look at every note that the person…\n  (there are two)";
+    let base = recorded!("draft-turn/calm-80x24");
+    judged(
+        &[(reply.to_owned(), edited(base, "● Wandering…", reply))],
+        false,
+    );
+}
