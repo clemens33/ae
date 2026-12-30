@@ -496,3 +496,82 @@ fn the_warning_about_a_session_name_stays_as_it_is_for_the_same_question() {
         desk.sends(key, seat, "123");
     }
 }
+/// Writing in the panel while the Settings cover it and the question below them changes.
+fn covered() -> Desk {
+    let mut desk = Desk::writing(ORCH, WIDE, &[asks(0, "olead", DIGITS)]);
+    desk.press("/help\r");
+    let drawn = desk.land(&[asks(10, "olead", OTHER)]);
+    assert!(!drawn.contains(CARD), "setup: covered: {drawn}");
+    desk
+}
+/// 6, RED: `2` answers a question never seen. Kills: a panel that does not know what covers it.
+#[test]
+fn a_choice_waits_when_the_settings_covered_its_question_in_the_panel() {
+    let mut desk = covered();
+    desk.drain(vec![Wake::Keys(Instant::now(), b",".to_vec())]);
+    // The Settings are closed, but still on the screen until the next frame.
+    let made = Instant::now();
+    assert!(desk.frame().contains(CARD), "setup: uncovered");
+    desk.turn(vec![Wake::Keys(made, b"2".to_vec())]);
+    desk.warns_once("2", "olead", OTHER);
+}
+/// 6, CONTROL. Kills: a panel that stays without a memory after the Settings.
+#[test]
+fn a_choice_typed_after_the_settings_uncovered_the_panel_needs_one_enter() {
+    let mut desk = covered();
+    assert!(desk.press(",").contains(CARD), "setup: uncovered");
+    desk.press("2");
+    desk.sends("\r", "olead", "2");
+}
+/// 8, RED: `y` goes out at once. Kills: a letter that counts only when it is known as offered.
+#[test]
+fn a_letter_typed_before_the_first_frame_waits() {
+    let mut desk = Desk {
+        rig: Rig::new(Some("api")),
+        keys: Keys::app(),
+        name: "api",
+        size: WIDE,
+    };
+    desk.seats([Idle, Idle]);
+    for typed in ["\r", "y"] {
+        desk.drain(vec![Wake::Keys(Instant::now(), typed.into())]);
+    }
+    desk.warns_once("y", "lead", "");
+}
+/// A saved clipboard image lands in the draft.
+fn image(desk: &mut Desk) {
+    let path = desk.dir("api").join("image.png");
+    let path = path.to_str().expect("setup: the path");
+    assert_eq!(desk.input().image_path(path), Ok(()), "setup: the image");
+}
+/// 9, RED: `1` goes out at once. Kills: the memory of a draft that was sent or erased before.
+#[test]
+fn a_choice_waits_when_an_image_started_its_draft_and_only_an_older_one_saw_the_question() {
+    for sent in [true, false] {
+        let mut desk = scrolled();
+        assert!(desk.press("\x1b[6~").contains(CARD), "setup: in the window");
+        desk.press("hi");
+        if sent {
+            desk.sends("\r", "lead", "hi");
+            desk.rig.deliveries.lock().unwrap().clear();
+        } else {
+            desk.press("\x7f\x7f");
+        }
+        assert!(!desk.press("\x1b[5~").contains(CARD), "setup: hidden");
+        image(&mut desk);
+        // In front of the image, which the next key then erases.
+        desk.press("\x011\x1b[3~");
+        assert!(desk.press("\x1b[6~").contains(CARD), "setup: back again");
+        desk.warns("\r", "1", ("lead", DIGITS, "1"));
+    }
+}
+/// 9, CONTROL. Kills: an image that always takes the memory away.
+#[test]
+fn a_choice_typed_before_an_image_that_was_erased_needs_one_enter() {
+    let mut desk = Desk::asked(DIGITS);
+    desk.press("1");
+    image(&mut desk);
+    // The image, then the space that parts it from the digit.
+    desk.press("\x7f\x7f");
+    desk.sends("\r", "lead", "1");
+}
