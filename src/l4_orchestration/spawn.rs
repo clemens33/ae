@@ -57,6 +57,8 @@ const SHELL_SETTLE: Duration = Duration::from_millis(300);
 
 /// How many polls the brief's readiness wait takes, at half a second each.
 const BRIEF_READY_POLLS: u32 = 30;
+/// What the terminal says during that wait.
+const BRIEF_WAIT: &str = ", up to 15s: its input box is not ready for the brief";
 
 /// How long to let a booting TUI swallow the Enter before looking for staged
 /// text.
@@ -2187,7 +2189,9 @@ fn deliver_brief(
     let composed = kind.adapter().input.composed;
     // DO NOT paste into a state we could not confirm idle.
     let gate = deliver::VoiceGate::of(dir, slot, Some(kind));
-    if !brief_ready(dir, &facts.server, pane, slot, (kind, gate, startup), err) {
+    let mut progress = crate::session_launch::SeatWait::new(name, slot);
+    let ready = || brief_ready(dir, &facts.server, pane, slot, (kind, gate, startup), err);
+    if !progress.during(BRIEF_WAIT, ready) {
         // The refusal is decided; one more capture only says what the pane
         // shows now.
         let blocker = deliver::pane_blocker(&facts.server, pane, kind);

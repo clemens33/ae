@@ -34,7 +34,7 @@ use crate::deliver;
 use crate::forkid::Opened;
 use crate::inventory::ServerId;
 use crate::procs::{self, Descendancy};
-use crate::session_launch::TurnOutcome;
+use crate::session_launch::{SeatWait, TurnOutcome};
 use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::time::Timestamp;
 use crate::tmux::ObservedPaneProbe;
@@ -243,7 +243,10 @@ pub(crate) fn run(
     let Some(seat) = prove_dead(dir, &target, RELAUNCH_VERB, err)? else {
         return Ok(EXIT_FAILED);
     };
-    let outcome = start(dir, &target, &seat, now, RELAUNCH_VERB, err)?;
+    let mut progress = SeatWait::new(&target.agent, &target.slot);
+    let outcome = progress.during(": its tool has not started yet", || {
+        start(dir, &target, &seat, now, RELAUNCH_VERB, err)
+    })?;
     // PAST THE LOCK before any readiness wait: a gated turn blocks up to 45s,
     // and nothing else may be held out of the session's lifecycle for that.
     drop(lifecycle);
@@ -261,9 +264,15 @@ pub(crate) fn run(
             )?;
             Ok(EXIT_FAILED)
         }
-        Started::Running { resuming_seat } => {
-            finish(dir, &target, &seat, resuming_seat, actor, out, err)
-        }
+        Started::Running { resuming_seat } => finish(
+            dir,
+            &target,
+            &seat,
+            resuming_seat,
+            actor,
+            &mut progress,
+            (out, err),
+        ),
     }
 }
 
@@ -1280,8 +1289,8 @@ fn finish(
     proven: &Proven,
     resuming_seat: bool,
     actor: Actor<'_>,
-    out: &mut impl Write,
-    err: &mut impl Write,
+    progress: &mut SeatWait<'_>,
+    (out, err): (&mut impl Write, &mut impl Write),
 ) -> io::Result<u8> {
     let tool = proven.seat.tool;
     // The account-consent dialog ae's own restart drew holds for the human
@@ -1321,16 +1330,18 @@ fn finish(
     {
         None
     } else {
-        Some(crate::session_launch::deliver_launch_turn(
-            dir,
-            &target.server,
-            &target.slot,
-            &target.pane,
-            tool,
-            &prompt,
-            crate::session_launch::OnHumanPrompt::FailFast,
-            err,
-        )?)
+        Some(progress.turn(|| {
+            crate::session_launch::deliver_launch_turn(
+                dir,
+                &target.server,
+                &target.slot,
+                &target.pane,
+                tool,
+                &prompt,
+                crate::session_launch::OnHumanPrompt::FailFast,
+                err,
+            )
+        })?)
     };
     // Re-read, because `_run` decided: a recorded id that failed its store
     // probe has been moved to the predecessor chain and the current row cleared.

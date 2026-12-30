@@ -283,10 +283,13 @@ pub(crate) fn draw_with_layout(screen: &Screen<'_>, wait: Wait<'_>, buf: &mut Bu
     };
     let dim = ctx.paint.fg(|p| p.dim);
     if area.width < MIN.0 || area.height < MIN.1 {
-        let line = format!(
+        let mut line = format!(
             "ae app needs at least {}x{} (now {}x{})",
             MIN.0, MIN.1, area.width, area.height
         );
+        if area.width < MIN.0 {
+            line.push_str("; use ae chat here");
+        }
         // By word onto the rows there are, so the pane's own size stays legible.
         let (mut y, mut row) = (area.y, String::new());
         for word in line.split(' ') {

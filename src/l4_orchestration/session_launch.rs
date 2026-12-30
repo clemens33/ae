@@ -2779,11 +2779,62 @@ fn open_views(
     Ok(chat)
 }
 
+/// A command can wait for the same seat twice (tool, then input).
+/// Only the first wait to reach three seconds names the seat.
+pub(crate) struct SeatWait<'a> {
+    name: &'a str,
+    slot: &'a str,
+    reported: bool,
+}
+
+impl<'a> SeatWait<'a> {
+    pub(crate) fn new(name: &'a str, slot: &'a str) -> Self {
+        Self {
+            name,
+            slot,
+            reported: false,
+        }
+    }
+
+    /// Only a Codex resume pastes the start text. Its 30 seconds include
+    /// the send lock and the proof that the text went in.
+    pub(crate) fn turn<T>(&mut self, wait: impl FnOnce() -> T) -> T {
+        self.during(", up to 30s: it has not accepted the start text yet", wait)
+    }
+
+    /// Restore collects diagnostics for a later report. Progress belongs
+    /// directly on the terminal while the caller still owns this wait.
+    pub(crate) fn during<T>(&mut self, reason: &str, wait: impl FnOnce() -> T) -> T {
+        use std::io::IsTerminal;
+        use std::sync::mpsc::{self, RecvTimeoutError};
+
+        if self.reported || !io::stderr().is_terminal() {
+            return wait();
+        }
+        let (stop, timer) = mpsc::channel::<()>();
+        let Self { name, slot, .. } = *self;
+        std::thread::scope(|scope| {
+            let notice = std::thread::Builder::new().spawn_scoped(scope, move || {
+                if timer.recv_timeout(Duration::from_secs(3)) != Err(RecvTimeoutError::Timeout) {
+                    return false;
+                }
+                let _ = writeln!(io::stderr(), "ae: waiting for {name} ({slot}){reason}");
+                true
+            });
+            let result = wait();
+            // Disconnect even on an early return. The join keeps a notice
+            // from following the command's final verdict.
+            drop(stop);
+            self.reported = notice.is_ok_and(|handle| handle.join().unwrap_or(false));
+            result
+        })
+    }
+}
+
 /// One fresh launch shares 15 failed readiness waits across its turnless
 /// seats. Each wait takes a second of polls plus the pane reads. A ready
 /// seat costs no wait.
 const TRUST_WAITS: u8 = 15;
-const TRUST_PROGRESS: Duration = Duration::from_secs(15);
 const TRUST_GUARD: Duration = Duration::from_mins(2);
 
 /// Startup reporting samples the whole roster in these rounds. A seat that
@@ -3050,7 +3101,6 @@ fn watch_trust(
     let answering = crate::autotrust::on(at.dir);
     let start = Instant::now();
     let budget = TrustBudget::start(start);
-    let mut reported = false;
     for agent in launching.iter().filter(|agent| {
         watches(
             (shape.resuming, answering),
@@ -3060,37 +3110,32 @@ fn watch_trust(
         )
     }) {
         let input = agent.tool.adapter().input;
-        let result = watched(
-            || {
-                if !reported && start.elapsed() >= TRUST_PROGRESS {
-                    let _ = writeln!(
-                        err,
-                        "ae: still reading seat {} ({}) for folder trust",
-                        agent.name, agent.slot
-                    );
-                    reported = true;
-                }
-                if deliver::wait_input_ready(
-                    at.server,
-                    &agent.pane,
-                    (input.model, input.composed),
-                    deliver::VoiceGate::of(at.dir, &agent.slot, Some(agent.tool)),
-                    chunk_polls(input.model),
-                ) && trust_ready(at.server, agent)
-                {
-                    return WatchRead::Ready;
-                }
-                if at.ended(agent) {
-                    return WatchRead::Ready;
-                }
-                budget.waited();
-                let prompt = launch_human_prompt(at.server, &agent.pane, agent.tool);
-                classify(prompt, || {
-                    crate::autotrust::in_wait(at.dir, at.server, &agent.slot, &agent.pane, err)
-                })
-            },
-            || budget.open(Instant::now()),
-        );
+        let mut progress = SeatWait::new(&agent.name, &agent.slot);
+        let result = progress.during(": checking for a folder trust question", || {
+            watched(
+                || {
+                    if deliver::wait_input_ready(
+                        at.server,
+                        &agent.pane,
+                        (input.model, input.composed),
+                        deliver::VoiceGate::of(at.dir, &agent.slot, Some(agent.tool)),
+                        chunk_polls(input.model),
+                    ) && trust_ready(at.server, agent)
+                    {
+                        return WatchRead::Ready;
+                    }
+                    if at.ended(agent) {
+                        return WatchRead::Ready;
+                    }
+                    budget.waited();
+                    let prompt = launch_human_prompt(at.server, &agent.pane, agent.tool);
+                    classify(prompt, || {
+                        crate::autotrust::in_wait(at.dir, at.server, &agent.slot, &agent.pane, err)
+                    })
+                },
+                || budget.open(Instant::now()),
+            )
+        });
         if matches!(result, Watched::Trusted | Watched::Stopped) {
             tried.push(agent.slot.clone());
         }
@@ -3217,15 +3262,17 @@ fn deliver_and_settle(
         // whole roster and each turn already failed durably on its own. Only a
         // single-slot caller maps it onto an exit code.
         let mut answer = crate::autotrust::InWait::Again;
-        let _ = ready::launch_turn(
-            (at.dir, at.server),
-            (&agent.slot, &agent.pane),
-            agent.tool,
-            &prompt,
-            (OnHumanPrompt::Wait, Some(at.startup)),
-            &mut answer,
-            err,
-        )?;
+        SeatWait::new(&agent.name, &agent.slot).turn(|| {
+            ready::launch_turn(
+                (at.dir, at.server),
+                (&agent.slot, &agent.pane),
+                agent.tool,
+                &prompt,
+                (OnHumanPrompt::Wait, Some(at.startup)),
+                &mut answer,
+                err,
+            )
+        })?;
         if answer != crate::autotrust::InWait::Again {
             tried.push(agent.slot.clone());
         }
