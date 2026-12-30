@@ -6,7 +6,7 @@
 //! 0.180.0 in panes of 39 to 160 columns (`tests/fixtures/paste-proof/README.md`). This file knows no
 //! wrap rule of its own.
 //!
-//! RED on `6716a91fa`: all but `a_changed_missing_or_added_sign_is_never_proven` and
+//! RED before the change: all but `a_changed_missing_or_added_sign_is_never_proven` and
 //! `a_change_between_two_signs_of_a_drawn_row_is_never_proven`, which are guards.
 
 use super::region;

@@ -1430,6 +1430,60 @@
 | from lead⟧[-] ✅ nmch
 | crv dthisrwbx v obw  r $(x) ⚠️ ·
 | m rb --flag=value rqngd jan "x" zz
+@ 40 more end-hyphenblank
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy xx- |
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy
+| xx-
+@ 40 more end-hyphenblanks
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy xx-   |
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy
+| xx-
+@ 40 more lead-row3
+>                                        word and the next words of this line|
+|
+| word and the next words of this
+| line
+@ 40 more lead-tworows
+>                                                                          word|
+|
+|
+| word
+@ 40 more long-bracket
+> it fits:(cccccccccccccccccccccccccccccccccccccccccccc) here|
+| it fits:(ccccccccccccccccccccccccccc
+| ccccccccccccccccc) here
+@ 40 more long-dash
+> and so—ddddddddddddddddddddddddddddddddddddddddddddd it goes|
+| and so—ddddddddddddddddddddddddddddd
+| dddddddddddddddd it goes
+@ 40 more long-exact
+> see a/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb and go|
+| see a/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+| bbbbbb and go
+@ 40 more long-hyphen
+> the digest sha256-4f1c9a7be2d05386c1f4a97b30de582671c8ef05b94a6d3e2f7081c5d9ab4e63 is right|
+| the digest
+| sha256-4f1c9a7be2d05386c1f4a97b30de5
+| 82671c8ef05b94a6d3e2f7081c5d9ab4e63
+| is right
+@ 40 more long-indent
+>     x/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb tail of it|
+|     x/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+| bbbbbbbbbbbbbbbbbb tail of it
+@ 40 more long-one
+> see a-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb and go|
+| see a-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+| bbbbbbb and go
+@ 40 more long-slash
+> see payload/two_texts_prove_each_other_exactly_when_the_client_draws_the_same_rows now|
+| see payload/two_texts_prove_each_oth
+| er_exactly_when_the_client_draws_the
+| _same_rows now
+@ 40 more long-twice
+> x/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/ccccccccccccccccccccccccccccccccccccccccccccccccc end|
+| x/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+| bbbbbbbbbbbbbb/ccccccccccccccccccccc
+| cccccccccccccccccccccccccccc end
 @ 40 real pointer-13
 > ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
 | ⟦ae:msg from @sssssssssssss:lead⟧[re

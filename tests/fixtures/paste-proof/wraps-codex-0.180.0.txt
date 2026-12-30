@@ -1403,6 +1403,10 @@
 > abcdefghijklmnopqrstuvwxyabcdefghijk✅BBBB cc|
 | abcdefghijklmnopqrstuvwxyabcdefghijk
 | ✅BBBB cc
+@ 40 cell cut-umlautsplit
+> abcdefghijklmnopqrstuvwxyabcdefghijkäBBBB cc|
+| abcdefghijklmnopqrstuvwxyabcdefghijkä
+| BBBB cc
 @ 40 cell cut-warn
 > abcdefghijklmnopqrstuvwxyabcdefghijk⚠️BBBB cc|
 | abcdefghijklmnopqrstuvwxyabcdefghijk
@@ -1411,6 +1415,10 @@
 > ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ dd ee ff gg|
 | ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅ ✅✅✅
 | ✅✅✅ ✅✅✅ dd ee ff gg
+@ 40 cell row-umlautsplit
+> äää äää äää äää äää äää äää dd ee ff gg|
+| äää äää äää äää äää äää äää dd ee ff
+| gg
 @ 40 cell row-warn
 > ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ dd ee ff gg|
 | ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️⚠️⚠️ ⚠️
@@ -1419,6 +1427,10 @@
 > zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz b✅c dd ee|
 | zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
 | b✅c dd ee
+@ 40 cell word-umlautsplit
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz bäc dd ee|
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz bäc
+| dd ee
 @ 40 cell word-warn
 > zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz b⚠️c dd ee|
 | zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz b⚠️
@@ -1547,6 +1559,67 @@
 |
 | ae-20261230T032140Z-41127a26 bxflj
 | pqokgspq oivn zz
+@ 40 more end-hyphenblank
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy xx- |
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy
+| xx-
+@ 40 more end-hyphenblanks
+> zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy xx-   |
+| zzzzzzzzzzzzzzzzzzzzzzzzzzzzzz yyyy
+| xx-
+@ 40 more lead-row3
+>                                         word and the next words of this line|
+|
+|    word and the next words of this
+| line
+@ 40 more lead-tworows
+>                                                                            word|
+|
+|
+|  word
+@ 40 more long-bracket
+> it fits:(ccccccccccccccccccccccccccccccccccccccccccccc) here|
+| it fits:
+| (cccccccccccccccccccccccccccccccccccc
+| ccccccccc) here
+@ 40 more long-dash
+> and so—dddddddddddddddddddddddddddddddddddddddddddddd it goes|
+| and so—
+| ddddddddddddddddddddddddddddddddddddd
+| ddddddddd it goes
+@ 40 more long-exact
+> see a/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb and go|
+| see a/
+| bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+| and go
+@ 40 more long-hyphen
+> the digest sha256-4f1c9a7be2d05386c1f4a97b30de582671c8ef05b94a6d3e2f7081c5d9ab4e63 is right|
+| the digest sha256-
+| 4f1c9a7be2d05386c1f4a97b30de582671c8e
+| f05b94a6d3e2f7081c5d9ab4e63 is right
+@ 40 more long-indent
+>     x/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb tail of it|
+|     x/
+| bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+| bbbbbbbbbbbb tail of it
+@ 40 more long-one
+> see a-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb and go|
+| see a-
+| bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+| b and go
+@ 40 more long-slash
+> see payload/two_texts_prove_each_other_exactly_when_the_client_draws_the_same_rows now|
+| see payload/
+| two_texts_prove_each_other_exactly_wh
+| en_the_client_draws_the_same_rows now
+|
+@ 40 more long-twice
+> x/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccccccccccccccccccccc end|
+| x/
+| bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+| bbbbbbbbbbbb/
+| ccccccccccccccccccccccccccccccccccccc
+| ccccccccccccc end
 @ 40 real pointer-13
 > ⟦ae:msg from @sssssssssssss:lead⟧[review-20261230T031946Z-f1c7691a] LONG BODY 123456 B read it ../sssssssssssss/messages/review-20261230T031946Z-f1c7691a.review.2ab5d8.txt ⟧-⟧|
 | ⟦ae:msg from @sssssssssssss:lead⟧
@@ -1908,6 +1981,11 @@
 | http://127.0.0.1:8080/v1/x svascur
 | Änderung src/vdy-.k/rjvml.txt gwiwvr ⟧-⟧ jhptjc wgc  wlmqs uuillyipr anhaud
 | mihib zz
+@ 80 more long-slash
+> see src/l3_services/deliver/payload/two_texts_prove_each_other_exactly_when_the_client_draws_the_same_rows_in_both_directions now|
+| see src/l3_services/deliver/payload/
+| two_texts_prove_each_other_exactly_when_the_client_draws_the_same_rows_in_bot
+| h_directions now
 @ 80 real message
 > ⟦ae:msg from lead⟧\nPlease review commit f0c9013dc against row 8 of the contract, and answer with one line per finding. Paths: src/l3_services/deliver/payload.rs:62, tests/it/heldwords_spec.rs. Größe und Überschrift bleiben gleich.|
 | ⟦ae:msg from lead⟧
