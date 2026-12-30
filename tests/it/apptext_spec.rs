@@ -11,7 +11,7 @@
 
 use super::anywin_spec::flight;
 use super::app_mode::writing;
-use super::app_writer_spec::{Hold, Rig};
+use super::app_writer_spec::{Hold, Rig, failed_send};
 use super::draftclaim_spec::{assert_no_kept_draft, draft_bodies, offer_shown};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -227,6 +227,71 @@ fn a_takeover_during_a_delivery_hands_over_the_text_and_ends_the_delivery() {
     let asks = rig.asks();
     assert_eq!(asks.len(), 1, "only the sent line was sent");
     assert_eq!(asks[0].summary.as_deref(), Some("tx-in-flight"));
+}
+
+/// Another process holds the guard that every save needs, for longer than a
+/// new app waits for the old one.
+#[test]
+fn a_save_without_its_lock_does_not_hold_the_takeover_back() {
+    let rig = Rig::new("txguard");
+    let (old, _) = rig.outside("a");
+    keep_pane(&rig, &old);
+    enter(&rig, &old);
+    let guard = fs::File::options()
+        .append(true)
+        .create(true)
+        .open(rig.tool.dir.join(".console-draft-mutation.lock"))
+        .expect("the guard of the records");
+    guard.lock().expect("hold the guard");
+    rig.typed(&old, "tx-no-lock");
+    let _ = rig.outside("b");
+    let words = last_words(&rig, &old);
+    let line = format!("ae app: could not keep the unsent text for {}: ", rig.home);
+    assert!(words.contains(&line), "{words}");
+    assert!(words.contains("another terminal took over"), "{words}");
+    drop(guard);
+}
+
+/// `/close` gives a waiting line back and removes its record, so the text
+/// needs a record again, also when nobody touches it.
+#[test]
+fn a_withdrawn_line_is_saved_again_without_an_edit() {
+    let rig = Rig::new("txwithdraw");
+    let (pane, _) = rig.outside("a");
+    enter(&rig, &pane);
+    let held = flight(&rig, &pane, "tx-in-flight");
+    rig.typed(&pane, "tx-withdrawn");
+    rig.key(&pane, "Enter");
+    saved(&rig, "@lead tx-withdrawn");
+    rig.typed(&pane, "/close");
+    saved(&rig, "/close");
+    rig.key(&pane, "Enter");
+    rig.wait(&pane, "GUARD the line is back in the composer", |s| {
+        stands(&rig, s, "tx-withdrawn")
+    });
+    saved(&rig, "tx-withdrawn");
+    drop(held);
+}
+
+#[test]
+fn a_refused_line_that_was_edited_is_kept_once_as_edited() {
+    let rig = Rig::new("txrefused");
+    let (pane, _) = rig.outside("a");
+    enter(&rig, &pane);
+    failed_send(&rig, &pane, false);
+    rig.key(&pane, "End");
+    rig.raw(&pane, "-edited");
+    rig.wait(&pane, "GUARD the refused line is edited", |s| {
+        rig.draft_row(s).contains("failed-kept-edited")
+    });
+    let words = quit(&rig, &pane);
+    assert!(words.contains(&kept_line(&rig)), "{words}");
+    let bodies = draft_bodies(&rig.tool.dir);
+    let kept: Vec<_> = bodies.iter().map(|b| String::from_utf8_lossy(b)).collect();
+    assert!(
+        kept.len() == 1 && kept[0].ends_with("failed-kept-edited"),
+        "one record, with the edit: {kept:?}"
+    );
 }
 
 #[test]

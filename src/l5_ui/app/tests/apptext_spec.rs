@@ -170,6 +170,21 @@ fn a_changed_recalled_text_stays_and_the_arrows_move_in_it() {
     );
 }
 
+/// A refused line comes back in front of what stands in the composer. The
+/// next arrow must not take it away.
+#[test]
+fn an_arrow_never_removes_a_line_that_came_back_during_the_stepping() {
+    let root = Root::new("apptext-recall-back");
+    let items = vec![ask("lead", "older", 0), ask("lead", "newest", 1)];
+    let (mut app, at) = recalling(&root, items);
+    assert_eq!(step(&mut app, at, Key::Up), "newest");
+    let input = app.inputs.values_mut().next().expect("the written input");
+    input.put_back(b"refused ");
+    for key in [Key::Up, Key::Down] {
+        assert_eq!(step(&mut app, at, key), "refused newest");
+    }
+}
+
 #[test]
 fn a_recalled_text_keeps_its_seat_and_never_turns_into_a_command() {
     let root = Root::new("apptext-recall-seat");
@@ -304,6 +319,37 @@ fn an_enter_in_the_read_that_starts_writing_sends_no_returned_text() {
     assert_eq!(drafted(&app), "not sent yet");
     let _ = framed(&mut app);
     assert!(app.queued.is_empty() && app.recovery.queued().is_none());
+}
+
+/// The restore waits for the guard of the records. Words read meanwhile were
+/// typed after the start of the writing, so they count.
+#[test]
+fn words_typed_while_the_text_comes_back_stand_behind_it() {
+    let root = Root::new("apptext-typed-meanwhile");
+    let dir = root.0.join("sessions/api");
+    let left = "console.draft.0199c0de-eeee-4890-abcd-ef0123456789";
+    std::fs::write(dir.join(left), "not sent yet").expect("record of an ended app");
+    let (mut app, _reader) = housed(&root);
+    app.take(Reading::Owner, Instant::now());
+    let guard = std::fs::File::options()
+        .append(true)
+        .create(true)
+        .open(dir.join(".console-draft-mutation.lock"))
+        .expect("the guard of the records");
+    guard.lock().expect("hold the guard");
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        drop(guard);
+    });
+    let read = Instant::now();
+    let keys = vec![
+        (typed("i"), read),
+        (typed(" and more"), read + Duration::from_secs(1)),
+    ];
+    assert_eq!(take_keys(&mut app, keys), Some(true));
+    release.join().expect("the guard is free again");
+    assert!(app.composing(), "GUARD writing started");
+    assert_eq!(drafted(&app), "not sent yet and more");
 }
 
 /// Every row of the key list, from its first frame to its last.

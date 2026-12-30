@@ -158,6 +158,7 @@ helper tests/it/app_writer_spec.rs::Rig::tmux = app_writer_spec::session_card_cl
 helper tests/it/app_writer_spec.rs::Rig::typed = app_writer_spec::session_card_click_leaves_write_mode_and_release
 helper tests/it/app_writer_spec.rs::Rig::wait = app_writer_spec::session_card_click_leaves_write_mode_and_release
 helper tests/it/app_writer_spec.rs::Rig::with_tool = app_writer_spec::submit_waits_for_a_legacy_or_unrecorded_lease_holder
+helper tests/it/app_writer_spec.rs::failed_send = app_writer_spec::controls_real_submit_unknown_and_uncertain_paths_are_satisfiable
 helper tests/it/board.rs::rig = board::json_empty_board_is_scope_alone
 helper tests/it/board_distill_spec.rs::Fixture::new = board::distill_spec::malformed_complete_lines_count_without_losing_adjacent_valid_records
 helper tests/it/boxalert_spec.rs::Watch::cycles = boxalert_spec::a_box_that_cannot_be_read_tells_nobody

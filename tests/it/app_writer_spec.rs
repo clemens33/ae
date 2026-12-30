@@ -1134,7 +1134,7 @@ fn owner_chat_names_a_nonregular_lease_without_publishing_or_delivering() {
     assert!(rig.tool.submitted().is_empty());
 }
 
-fn failed_send(rig: &Rig, pane: &str, uncertain: bool) {
+pub(crate) fn failed_send(rig: &Rig, pane: &str, uncertain: bool) {
     rig.typed(pane, "failed-kept");
     if uncertain {
         rig.swallow_submit();
