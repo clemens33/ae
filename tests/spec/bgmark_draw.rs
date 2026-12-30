@@ -1,6 +1,6 @@
 // Include inside app/draw.rs's existing cfg(test) mod tests.
 #[test]
-fn bgmark_keys_legend_teaches_all_eight_marks_in_both_vocabularies() {
+fn bgmark_keys_legend_teaches_all_nine_marks_in_both_vocabularies() {
     for icons in [true, false] {
         let rows = super::marks_legend(Paint::of(None), icons);
         for (unicode, ascii, word) in [
@@ -12,6 +12,7 @@ fn bgmark_keys_legend_teaches_all_eight_marks_in_both_vocabularies() {
             ("◔", "~", "waiting on an agent"),
             ("✓", "+", "finished"),
             ("·", "-", "no current status"),
+            ("■", "#", "stopped"),
         ] {
             let glyph = if icons { unicode } else { ascii };
             assert!(
@@ -21,7 +22,7 @@ fn bgmark_keys_legend_teaches_all_eight_marks_in_both_vocabularies() {
                 "{glyph} {word}: {rows:?}"
             );
         }
-        assert_eq!(rows.len(), 9, "one heading and eight marks");
+        assert_eq!(rows.len(), 10, "one heading and nine marks");
     }
 }
 

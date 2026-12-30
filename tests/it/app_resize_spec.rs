@@ -738,8 +738,8 @@ fn live_drag_while_composing_keeps_draft_and_wrap_tracks_width() {
     let footer = after.lines().last().expect("hint row");
     assert_eq!(
         footer.chars().skip(59).collect::<String>().trim(),
-        format!("{} \u{2699}", ae::version_line()),
-        "39 cells drop the whole writing hint; the cursor below proves writing"
+        format!("{:<40}\u{2699}", "Enter sends · Esc browses"),
+        "39 cells keep the short writing hint and the gear, not the version"
     );
     assert!(after.contains("wrap-end"), "draft kept");
     // Whole draft after the drag: 80 = 2*39 + 2, then wrap-end.
