@@ -349,7 +349,9 @@ It also persists `done_confirmations` (default 2, range 0–9); zero in either r
 seat with completed requests (see *Unchanged proofs* below).
 This clock starts when the current Claude Code or Codex frame is positively
 recognized as an empty input box. For Claude Code, ae reads both borders and
-the mode row (`⏵⏵` or `⏸`). The status line between them is optional.
+the mode row (`⏵⏵` or `⏸`), including Vim's `-- INSERT --` prefix.
+Any number of personal status rows can precede the mode row.
+In `VISUAL` and `VISUAL LINE`, ae cannot prove idle.
 Above the box, a spinner proves a turn even before its timer appears.
 A finished turn, an interruption notice, a compaction notice or the startup
 banner can prove idle. A running tool can lose its spinner as you press Esc.
@@ -1099,6 +1101,9 @@ The Autocompact capture in `tests/fixtures/claude-autocompact-question/` shows C
 2.1.358 at 80 columns. Other widths are unmeasured. The Bypass Permissions captures in
 `tests/fixtures/claude-bypass-consent/` cover 39 to 120 columns. If either question replaces
 folder trust after Enter, ae records the trust answer and leaves the new question to the owner.
+If Bypass Permissions consent blocks a brief, `ae spawn` and the brief retry name it.
+On a short pane, ae checks the title in recent history when the choices and key hint remain
+visible. The hint alone cannot identify the question.
 
 The other startup fixtures and their provenance live in `tests/fixtures/dialogseat/`. The
 Claude settings signature requires the ruled title, the stable trust paragraphs, the
@@ -1331,14 +1336,19 @@ continue to rely on the watchdog for reporting.
 
 ## Suspected login expiry
 
-A Claude seat whose login expired answers a turn with one row of its own
-(`Login reached its time limit · Please run /login`) and stops. The watchdog
+A Claude seat can answer a turn with
+`Login reached its time limit · Please run /login` and stop. The watchdog
 names that seat and holds its automatic moves. It never answers, never types `/login` and asks
 no vendor.
 
-- **Recognition** (`watchdog::login::LOGIN_EXPIRED`, one measured row per tool). The row must be
-  the newest transcript row, in one colour, above the input box of the measured frame. The box is
-  empty or shows the dim hint `Once fixed, resend your message`. Any other wording, lead or frame reads as nothing. Only Claude has a row.
+- **Recognition** (`watchdog::login::LOGIN_EXPIRED`, Claude only). The exact sentence must end
+  the transcript, above any notices at the box. It starts with `⏺`, `●` or `∷` in the first
+  column. Claude can wrap it once with a two-space indent. One colour must cover the whole message.
+  The box is empty or shows the dim hint `Once fixed, resend your message` or
+  `Once fixed, send a message`. The watchdog reads all six permission modes with or without
+  a personal status line. An offer to interrupt blocks both recognition and proof of a finished turn.
+  The fixtures reconstruct the layout from HTTP 401 responses in Claude Code 2.1.330 and 2.1.358.
+  The 2.1.358 expiry screen remains unverified. A 401 alone never triggers this report.
 - **Onset**. Two consecutive cycles must see the row on the same proven tool start. The second one
   also reads one styled, unjoined capture. The watchdog then journals `login-suspected` and one
   chat row (`<seat> may have an expired login (provisional): check its pane, run /login there,

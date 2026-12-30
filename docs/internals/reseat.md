@@ -197,7 +197,11 @@ Then, under `.lifecycle.<session>.lock`:
    terminal(s) running` row directly over Codex's box. The word after the count
    is not checked: a refused stop is cheap, ended work is not. A cut Claude cell
    also counts at the end of the row, even if only the separator `·` follows
-   the mode. A lone Claude agent has no count, and the mode row is gone while the
+   the mode. At 40 to 42 columns, Vim's `-- INSERT --` and the bypass mode
+   leave no room even for that separator. ae holds the stop with
+   `background count cut` because a running shell could be hidden. Widen the
+   pane to check. The overview needs visible evidence to mark the seat working.
+   A lone Claude agent has no count, and the mode row is gone while the
    owner selects or views an agent. Then the block under the box, a `main` row and
    one row per agent, each with `⏺` or `◯`, is the marker `background agent`. An
    ended agent leaves the block, but in its own open view it stays, and holds the

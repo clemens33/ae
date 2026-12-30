@@ -4125,6 +4125,13 @@ tool provably works in.
 | `client-activity` | a client that views the pane typed after the command began |
 | `journal` | the first `seat-refresh` row could not be written |
 
+For Claude Code, ae reads one mode row at the bottom of the pane. You can use any status
+line above it, including several rows, or none. A row ending in two spaces and `/rc` still
+blocks a refresh. Without the key hint, ae accepts bypass permissions and manual mode.
+With `(shift+tab to cycle)`, ae accepts bypass permissions and auto mode.
+Vim's `-- INSERT --` requires that full hint. If Claude clips the mode or a hint, widen
+the pane and try again.
+
 **Failed.** `ae refresh: failed (<reason>: <detail>)` with exit 1 says how the seat was left. ae never
 retries. The seat keeps its mark until a compaction is proved, and its conversation is kept in every
 case. Each step has a `seat-refresh` row in the session's journal (`ae brief`, `events.jsonl`), a lost
