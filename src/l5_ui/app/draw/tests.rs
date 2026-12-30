@@ -1792,7 +1792,10 @@ fn a_quiet_composer_keeps_the_block_and_leaves_the_input_row_blank() {
             },
             "not writing: owned elsewhere · Esc browses",
         ),
-        (Composer::NoHome, "read-only · start a session: ae <name>"),
+        (
+            Composer::NoHome,
+            "read-only · no home session: ae app <session> picks one",
+        ),
     ] {
         let (buf, _) = shot.laid(100, 30, composer);
         let (ay, ax) = spot(&buf, words).expect("the quiet line");
@@ -1810,6 +1813,41 @@ fn a_quiet_composer_keeps_the_block_and_leaves_the_input_row_blank() {
             "{words}: the tail stands: {shown:?}"
         );
     }
+}
+
+/// Only an app without any session names the command that makes the first
+/// one. While the fleet is still being read it does not say that.
+#[test]
+fn an_empty_app_names_the_command_that_starts_a_session() {
+    let words = "read-only · start a session: ae <name>";
+    let mut shot = Shot::new();
+    shot.fleet = Fleet {
+        rows: Vec::new(),
+        home: None,
+    };
+    shot.model = Model::new(&shot.fleet);
+    let drawn = |fleet: bool| {
+        let screen = Screen {
+            selected: None,
+            pair: &[],
+            ..shot.screen(Composer::NoHome)
+        };
+        let wait = super::Wait {
+            fleet,
+            ..super::Wait::default()
+        };
+        let mut buf = Buffer::empty(Rect::new(0, 0, 100, 30));
+        let _ = super::draw_with_layout(&screen, wait, &mut buf);
+        buf
+    };
+    let buf = drawn(false);
+    let (ay, ax) = spot(&buf, words).expect("the first step");
+    assert_eq!(row_from(&buf, ay, ax), words);
+    assert_eq!(
+        spot(&drawn(true), "start a session"),
+        None,
+        "the fleet is still being read"
+    );
 }
 
 /// A pending line takes the hint row, in full ink; writing otherwise

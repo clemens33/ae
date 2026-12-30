@@ -191,13 +191,14 @@ fn the_help_of_an_end_promises_a_push_only_to_a_managed_workspace() {
     }
 }
 
-/// Without a terminal nothing can attach, so the start prints the command that does.
+/// Without a terminal nothing can attach, so the start prints the command that does. The sentence
+/// names that condition, because `--no-attach` prints the command too.
 #[test]
 fn the_help_of_a_start_says_what_happens_without_a_terminal() {
     for (place, text) in HELP {
         let start = entry(text, "ae <name> ");
         assert!(
-            says(&start, &["terminal", "print", "attach command"]),
+            says(&start, &["without a terminal", "print", "attach command"]),
             "{place}: {start}"
         );
     }
@@ -218,13 +219,17 @@ fn the_first_pages_say_what_the_program_does() {
         "README.md: the flag takes a profile"
     );
 
-    assert_eq!(kept(QUICK, &["spawn has no --dir"]), NOTHING);
+    let gone = [
+        "spawn has no --dir",
+        "or ae <helper> ..., has no session and refuses with exit 2",
+    ];
+    assert_eq!(kept(QUICK, &gone), NOTHING);
     assert!(
         says(QUICK, &["spawn", "--dir <absolute path>"]),
         "quick-start.md: spawn takes a directory"
     );
     assert!(
-        says(QUICK, &["helper", "exit 2", "unless", "name"]),
+        says(QUICK, &["helper", "exit", "2", "session", "name"]),
         "quick-start.md: a lone helper word refuses unless a session has that name"
     );
 
@@ -251,14 +256,17 @@ fn the_first_pages_say_what_the_program_does() {
     );
 
     for (place, text) in [("README.md", README), ("quick-start.md", QUICK)] {
-        assert!(says(text, &["first start"]), "{place}: a client can ask");
+        assert!(
+            says(text, &["client", "ask", "first"]),
+            "{place}: a client can ask at its first start"
+        );
         assert!(
             says(text, &["pane", "ae my-app --tmux"]),
             "{place}: where to answer"
         );
     }
     assert!(
-        says(INSTALL, &["first start", "pane"]),
-        "install.md: a client can ask"
+        says(INSTALL, &["client", "ask", "first", "pane"]),
+        "install.md: a client can ask at its first start"
     );
 }
