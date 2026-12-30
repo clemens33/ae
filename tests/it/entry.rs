@@ -2428,7 +2428,7 @@ fn the_cwd_door_prefers_the_logical_pwd_only_when_it_agrees() {
     if skip() {
         return;
     }
-    let rig = Rig::new("cwddoor");
+    let rig = Rig::idle("cwddoor");
     let sock = rig.sock.clone();
     let mut command = ae();
     command

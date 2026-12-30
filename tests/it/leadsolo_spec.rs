@@ -440,6 +440,18 @@ impl SessRig {
         (paths.remove(0), paths.remove(0), paths.remove(0))
     }
 
+    /// Put a `claude` on the PATH of the panes that takes any option and stays, for a
+    /// profile that names no script. The copy of perl ends at the first option it does not know.
+    fn install_claude(&self) {
+        self.install_fakes();
+        super::cli::keep_pane_path(&self.home);
+        let bin = self.bin.join("claude");
+        std::fs::rename(self.scratch.join("claude.pl"), &bin).expect("the script is claude");
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755))
+            .expect("executable claude");
+        super::warm::script(&bin);
+    }
+
     fn spawn_claude_cmd(&self) -> String {
         format!(
             "{} {}",
@@ -898,7 +910,7 @@ fn seeded_default_config_is_solo_and_first_launch_records_solo_lead_role() {
     );
 
     let rig = SessRig::new("seeded-launch");
-    rig.install_fakes();
+    rig.install_claude();
     std::fs::remove_file(&rig.config).ok();
     let (code, out, err) = rig.run(&["--local", "seedsolo", "--no-attach"]);
     assert_eq!(code, Some(0), "{out}\n{err}");
@@ -953,7 +965,7 @@ fn fresh_colead_flag_on_solo_config_launches_and_resumes_pair() {
 #[test]
 fn fresh_colead_at_client_synthesizes_bare_profile_and_binds_client() {
     let rig = SessRig::new("fresh-colead-at");
-    rig.install_fakes();
+    rig.install_claude();
     std::fs::create_dir_all(rig.home.join(".claude-work")).expect("work store");
     let claude_bin = rig.bin.join("claude");
     std::fs::write(
