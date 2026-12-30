@@ -140,7 +140,8 @@ fn matched_roles_follow_the_humans_order_and_list_role_bans() {
     );
     assert!(view.contains("because roles=build"), "{view}");
     assert!(
-        view.contains("Quota not applied") && view.contains("written spend policy governs"),
+        view.contains("Quota not applied")
+            && view.contains("Only automatic spawn uses that advice to choose"),
         "{view}"
     );
 }
