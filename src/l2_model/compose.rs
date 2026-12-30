@@ -345,6 +345,7 @@ fn native_model(
 ) -> Result<&'static catalog::Model, String> {
     // Exact spellings win over any longer hyphen-delimited candidates.
     let mut candidates = Vec::new();
+    let mut known = Vec::new();
     for row in catalog::native(namespace) {
         let Some(short) = row.id.strip_prefix(prefix) else {
             continue;
@@ -352,6 +353,7 @@ fn native_model(
         if row.id == name || short == name {
             return Ok(row);
         }
+        known.push(row.id);
         if short
             .strip_prefix(name)
             .is_some_and(|suffix| suffix.starts_with('-'))
@@ -361,7 +363,17 @@ fn native_model(
     }
     match candidates.as_slice() {
         [one] => Ok(one),
-        [] => Err(format!("unknown model {name} for {namespace}")),
+        [] => {
+            let near: Vec<_> = known
+                .iter()
+                .copied()
+                .filter(|id| id.contains(name))
+                .collect();
+            let ids = if near.is_empty() { known } else { near }.join(", ");
+            Err(format!(
+                "unknown model {name} for {namespace}, choose one of {ids}"
+            ))
+        }
         _ => {
             let ids = candidates
                 .iter()

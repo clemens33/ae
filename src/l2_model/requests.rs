@@ -525,7 +525,7 @@ pub fn is_slot(text: &str) -> bool {
 
 /// The refusal for `mine`/`inbox` when no identity could be detected.
 pub const NO_IDENTITY: &str =
-    "Error: could not detect current agent identity; use 'requests all' outside an ae pane";
+    "Error: could not detect current agent identity; outside an ae pane use:";
 
 /// Closed rows shown when the caller names no `--limit`.
 pub const DEFAULT_CLOSED_LIMIT: usize = 10;
@@ -602,6 +602,7 @@ pub fn render(
         viewer,
         limit,
         now,
+        false,
         &mut crate::damage::Damage::default(),
     )
 }
@@ -612,20 +613,22 @@ pub(crate) fn render_noted(
     viewer: &Viewer,
     limit: Option<usize>,
     now: Timestamp,
+    installed: bool,
     damage: &mut crate::damage::Damage,
 ) -> Output {
-    if mode.needs_identity() && !viewer.is_known() {
-        return Output {
-            stdout: Vec::new(),
-            stderr: format!("{NO_IDENTITY}\n").into_bytes(),
-            code: EXIT_NO_IDENTITY,
-        };
-    }
-    let container = crate::store::open(dir).complete_records();
     let session = dir
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
+    if mode.needs_identity() && !viewer.is_known() {
+        let helper = crate::tracked::helper_command(dir, session, "requests", installed);
+        return Output {
+            stdout: Vec::new(),
+            stderr: format!("{NO_IDENTITY} {helper} all\n").into_bytes(),
+            code: EXIT_NO_IDENTITY,
+        };
+    }
+    let container = crate::store::open(dir).complete_records();
     let own_id = crate::meta::session_id_in(dir);
     let viewer = Viewer {
         session_id: crate::tracked::routing_id(dir, &viewer.slot, &viewer.session, session),
@@ -1605,7 +1608,13 @@ mod tests {
                 out.stdout.is_empty(),
                 "{mode:?}: the refusal precedes the header"
             );
-            assert_eq!(text(&out.stderr), format!("{NO_IDENTITY}\n"), "{mode:?}");
+            let helper =
+                crate::words::shell_word(&scratch.0.join("requests").display().to_string());
+            assert_eq!(
+                text(&out.stderr),
+                format!("{NO_IDENTITY} {helper} all\n"),
+                "{mode:?}"
+            );
             assert_eq!(out.code, EXIT_NO_IDENTITY, "{mode:?}");
             assert_ne!(out.code, 2, "{mode:?}: pinned to 1, not the usage code");
         }

@@ -5653,6 +5653,33 @@ fn run_memo(
     }
 }
 
+/// Render the ledger and spell a refusal for the shell that called it.
+fn run_requests(
+    dir: &std::path::Path,
+    mode: requests::Mode,
+    limit: Option<usize>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    let now = time::Timestamp::now();
+    let mut damage = damage::Damage::default();
+    let rendered = requests::render_noted(
+        dir,
+        mode,
+        &calling_viewer(dir),
+        limit,
+        now,
+        run::has_installed_pane_head(),
+        &mut damage,
+    );
+    if let Some(warning) = damage.warning(&store::open(dir).events_path(), false) {
+        writeln!(err, "{warning}")?;
+    }
+    out.write_all(&rendered.stdout)?;
+    err.write_all(&rendered.stderr)?;
+    Ok(rendered.code)
+}
+
 /// Who is invoking a helper: the pane `TMUX_PANE` names on the caller's server,
 /// classified by [`requests::Viewer::from_pane`].
 fn calling_viewer(dir: &std::path::Path) -> requests::Viewer {
@@ -7016,18 +7043,7 @@ pub fn run_with(
         cli::Request::RegisterSid { dir, slot, id } => {
             session_launch::capture::register_sid(dir, slot, id.as_deref(), out, err)?
         }
-        cli::Request::Requests { dir, mode, limit } => {
-            let now = time::Timestamp::now();
-            let mut damage = damage::Damage::default();
-            let rendered =
-                requests::render_noted(dir, *mode, &calling_viewer(dir), *limit, now, &mut damage);
-            if let Some(warning) = damage.warning(&store::open(dir).events_path(), false) {
-                writeln!(err, "{warning}")?;
-            }
-            out.write_all(&rendered.stdout)?;
-            err.write_all(&rendered.stderr)?;
-            rendered.code
-        }
+        cli::Request::Requests { dir, mode, limit } => run_requests(dir, *mode, *limit, out, err)?,
         cli::Request::RequestsVerify { dir, id } => console::relay_verify::run(dir, id, out)?,
         cli::Request::RequestsShow { dir, id } => {
             requests::show(dir, id, out, err, lifecycle::sessions_with_id)?

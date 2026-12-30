@@ -3248,6 +3248,7 @@ VERDICT              MERGED  IDLE  STATE    BRANCH    OWNER       PATH
 remove               yes     5d    clean    flakes2   -           /r/ae-wt/flakes2
 keep: owner          yes     0d    dirty    wtgc      my-app:wtgc /r/ae-wt/wtgc
 keep: unmerged       no      3d    clean?   skilltab  -           /r/ae-wt/skilltab
+clean?: only the quick checks ran, because another reason keeps the tree.
 1 of 3 can go. To remove exactly these: ae worktree gc --idle 2 --remove 6f1c09a2b4e7d3a0
 ```
 
