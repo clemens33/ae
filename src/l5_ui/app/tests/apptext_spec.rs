@@ -22,6 +22,18 @@ fn write(app: &mut App, at: Instant, text: &str) {
     }
 }
 
+/// The text in the composer, each of its lines on a row of its own:
+/// [`drafted`] shows a line break as a space.
+fn lines_of(app: &App) -> String {
+    let size = Size {
+        width: 120,
+        height: 20,
+    };
+    app.shown_input()
+        .map(|input| input.bare_view(size).rows.join("\n"))
+        .unwrap_or_default()
+}
+
 /// The draft after `keys` over `text`, each key behind a drawn frame.
 fn edited(text: &str, keys: &[Key]) -> String {
     let root = Root::new("apptext-edit");
@@ -32,7 +44,7 @@ fn edited(text: &str, keys: &[Key]) -> String {
         let _ = framed(&mut app);
         assert_eq!(app.compose(key.clone(), at), Some(()));
     }
-    drafted(&app)
+    lines_of(&app)
 }
 
 /// The human's ask of `body` to `to`, the `at`th of its lane.
@@ -66,7 +78,7 @@ fn recalling(root: &Root, items: Vec<Item>) -> (App, Instant) {
 fn step(app: &mut App, at: Instant, key: Key) -> String {
     let _ = framed(app);
     assert_eq!(app.compose(key, at), Some(()));
-    drafted(app)
+    lines_of(app)
 }
 
 /// The newest notice of ae in the chat.
