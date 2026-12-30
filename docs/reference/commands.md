@@ -4005,9 +4005,11 @@ What it does, in order:
 1. It proves the seat, its locks, its debt, its one conversation file and an idle frame. Then it reads
    the frame again right before the stop.
 2. It ends the tool and resumes the exact conversation in the same pane with the current launch text.
-   A resume that cannot find the conversation starts nothing.
+   A resume that cannot find the conversation starts nothing. ae reports the resume on stderr
+   before it asks the seat to save its state.
 3. It asks the seat to save its state (reply and memo, as `ae compact` does), waits about a minute at most
    for the end of that turn, and compacts it. A seat that is not idle by then is not compacted.
+   When the seat answers, ae reports the checkpoint on stderr before it waits for the turn to end.
 4. It looks for up to ten minutes until the seat is idle again. Once it has read the tool's own
    compaction record in the conversation file, at most two minutes of that are left. Only with both does
    ae record the seat's instructions as current.
@@ -4040,6 +4042,11 @@ when the seat's spend policy, which a worker reads through a pointer, is not ver
 new compaction record means that the tool recorded a compaction, but ae did not see the seat at rest.
 `not-ready` can name the account question that Claude Code asks at a start. Answer it in the pane, then
 repeat the refresh: ae follows a copy that it can prove, and refuses otherwise.
+
+If the refresh fails with its checkpoint request still pending, ae withdraws the request and records
+the reason. If ae cannot record the withdrawal, it says so. If ae warns about unsent text, inspect
+the pane. Remove the request or command from the input box before another send or refresh.
+Keep your draft.
 
 ## `ae reseat <session> <agent> --using <profile[@client]> [--stop-unknown]`
 
@@ -4873,6 +4880,9 @@ report carries one line per seat, then `no seat admitted` when no seat passed
 the gate, then the hand-compaction line. A seat running `ae compact` itself is
 skipped `initiating seat` before its checkpoint, because it cannot answer while
 its tool waits on the run: run the verb from a shell outside every seat.
+
+`not dispatched (paste held)` means ae pasted the checkpoint request and withheld Enter.
+Inspect the named pane. Remove the request from the input box before another send. Keep your draft.
 
 `dispatched` means attempted: the command was pasted and Enter was sent; it is
 never proof of submission. If a question or an unreadable screen stops the first Enter or a retry,

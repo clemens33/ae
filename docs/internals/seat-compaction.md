@@ -11,7 +11,9 @@ Exactly three words per seat. `dispatched` means attempted: the command was
 pasted and Enter was sent; it is never proof of submission. `Unknown` submit
 verdicts render `dispatched` with the proof gap on the RECORD
 (`unverifiable=`), never in the word. `skipped (<reason>)` pasted nothing;
-`not dispatched (<reason>)` may have left text staged in the seat's composer.
+`not dispatched (<reason>)` may have left text in the input box. With
+`not dispatched (paste held)`, ae pasted the checkpoint request and withheld
+Enter. The report names the pane to check before another send.
 A dispatched seat is then watched: `observed idle` means the seat's own frame
 read idle twice after the dispatch; it is never proof of compaction.
 `unobserved: <reason>` names why readiness was not seen. No launch stamp when
