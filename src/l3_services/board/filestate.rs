@@ -8,6 +8,15 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 type Word = &'static str;
+#[derive(Default, PartialEq, Eq)]
+enum Header {
+    #[default]
+    Unseen,
+    Mine,
+    Foreign,
+    Missing,
+}
+
 #[derive(Default)]
 pub(crate) struct Seen {
     start: String,
@@ -25,7 +34,7 @@ pub(crate) struct Seen {
     why: Word,
     row: Word,
     offset: u64,
-    header: Option<bool>,
+    header: Header,
 }
 
 impl Seen {
@@ -59,7 +68,7 @@ impl Seen {
         }
         self.path = path;
         self.retry = 0;
-        self.header = None;
+        self.header = Header::Unseen;
         self.offset = 0;
         Some(())
     }
@@ -95,21 +104,27 @@ impl Seen {
                 if old.modified().ok()? == stat.modified().ok()? {
                     return Some(self.cached);
                 }
-                self.header = None;
-            } else if self.header == Some(true) {
+                self.header = Header::Unseen;
+            } else if self.header != Header::Unseen {
                 from = self.offset;
             }
         }
         let launch = meta.launch_id(&entry.slot)?;
         let cap = super::LINE_CAP as u64;
-        let mut proved = tool.names_its_conversation() || self.header == Some(true);
-        if self.header == Some(false) {
+        if tool.names_its_conversation() {
+            self.header = Header::Mine;
+        }
+        if self.header == Header::Missing {
             return Some("launch");
         }
         // On first contact fold the Codex launch prefix into this read. Never ask a
         // delivery cursor for proof: an incomplete last record disqualifies it.
         let tail = stat.len().saturating_sub(cap).max(from);
-        let at = if proved { tail } else { 0 };
+        let at = if self.header == Header::Unseen {
+            0
+        } else {
+            tail
+        };
         let until = stat.len().min(at.saturating_add(4 * cap));
         if at != from || from == 0 {
             self.state = "";
@@ -118,39 +133,19 @@ impl Seen {
         file.seek(SeekFrom::Start(at)).ok()?;
         let mut data = vec![0; usize::try_from(until - at).ok()?];
         file.read_exact(&mut data).ok()?;
-        let mut rows = data.as_slice();
-        if at != from {
-            rows = &rows[rows.iter().position(|b| *b == b'\n')? + 1..];
-        }
-        let count = rows.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-        let text = std::str::from_utf8(&rows[..count]).ok()?;
-        let mut clean = true;
-        let mut pos = until - rows.len() as u64;
-        for row in text.split_terminator('\n') {
-            let row_at = pos;
-            pos += row.len() as u64 + 1;
-            if row.len() > super::LINE_CAP {
-                clean = false;
-            } else if row_at == 0 && tool == ToolKind::steered() {
-                clean &= codex::conversation_id(row.as_bytes()).as_deref() == Some(id);
-            } else if row_at >= tail || row.contains("AE_CODEX_LAUNCH_ID=") {
-                clean &= self.consume(row, tool, launch, id, &mut proved).is_some();
-            }
-        }
-        let torn = count != rows.len();
-        if clean && (proved || !torn && until > 256 * 1024) {
-            self.header = Some(proved);
-        }
         let more = until < stat.len();
         self.stamp = Some(stat);
-        if more {
-            self.cached = "prefix";
-            self.retry = if self.header.is_none() { 8 } else { 0 };
-            self.offset = 0;
-            return None;
+        self.offset = from;
+        let clean = self.scan(&data, at, tail, tool, launch, id);
+        let torn = !more && self.offset != until;
+        // A short prefix may still grow a marker. Only the writer can tear the last row.
+        if self.header == Header::Unseen && clean && !torn && until > 256 * 1024 {
+            self.header = Header::Missing;
         }
-        self.offset = pos;
-        self.cached = if !proved {
+        self.cached = if more && matches!(self.header, Header::Mine | Header::Foreign) {
+            self.offset = 0;
+            "prefix"
+        } else if self.header != Header::Mine {
             self.state = "";
             "launch"
         } else if !clean {
@@ -166,13 +161,53 @@ impl Seen {
         Some(self.cached)
     }
 
+    fn scan(
+        &mut self,
+        data: &[u8],
+        at: u64,
+        tail: u64,
+        tool: ToolKind,
+        launch: &str,
+        id: &str,
+    ) -> bool {
+        let mut skip = at != self.offset;
+        self.offset = at;
+        let mut clean = true;
+        for raw in records(data) {
+            let Some(bytes) = raw.strip_suffix(b"\n") else {
+                break;
+            };
+            let pos = self.offset;
+            self.offset += raw.len() as u64;
+            if std::mem::take(&mut skip) {
+                continue;
+            }
+            if pos == 0 && tool == ToolKind::steered() {
+                if bytes.len() > super::LINE_CAP
+                    || codex::conversation_id(bytes).as_deref() != Some(id)
+                {
+                    return false;
+                }
+                continue;
+            }
+            let Some(row) = record_text(bytes) else {
+                clean &= pos < tail;
+                continue;
+            };
+            if pos >= tail || row.contains("AE_CODEX_LAUNCH_ID=") || row.contains(r"\u") {
+                clean &= self.consume(row, tool, launch, id, pos < tail).is_some() || pos < tail;
+            }
+        }
+        clean
+    }
+
     fn consume(
         &mut self,
         text: &str,
         tool: ToolKind,
         launch: &str,
         id: &str,
-        proved: &mut bool,
+        prefix: bool,
     ) -> Option<()> {
         use codex::Boundary::{Ended, Started, Unreadable};
         if !deciding(text, tool) {
@@ -189,8 +224,11 @@ impl Seen {
         if tool == ToolKind::steered() {
             if codex::carries(&row, "AE_CODEX_LAUNCH_ID=") {
                 let mine = codex::carries(&row, &format!("AE_CODEX_LAUNCH_ID={launch}"));
-                *proved = mine;
+                self.header = if mine { Header::Mine } else { Header::Foreign };
                 self.state = "";
+            }
+            if prefix {
+                return Some(());
             }
             let kind = || match row.get("payload")?.get_str("type")? {
                 "task_started" => Some("task_started"),
@@ -266,6 +304,17 @@ impl Seen {
         }
         Some(())
     }
+}
+
+fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes.split_inclusive(|b| *b == b'\n')
+}
+
+fn record_text(bytes: &[u8]) -> Option<&str> {
+    if bytes.len() > super::LINE_CAP {
+        return None;
+    }
+    std::str::from_utf8(bytes).ok()
 }
 
 // Substrings admit candidates only. A JSON escape can spell a deciding key.
@@ -477,9 +526,10 @@ pub(crate) fn lines(dir: &Path) -> Option<Vec<String>> {
 #[doc(hidden)]
 pub fn fuzz(bytes: &[u8], tool: ToolKind) {
     let _ = decode(bytes);
-    let mut proved = false;
     let mut seen = Seen::default();
-    for row in std::str::from_utf8(bytes).unwrap_or_default().lines() {
-        let _ = seen.consume(row, tool, "launch", "dummy", &mut proved);
+    for raw in records(bytes) {
+        if let Some(row) = record_text(raw.strip_suffix(b"\n").unwrap_or(raw)) {
+            let _ = seen.consume(row, tool, "launch", "dummy", false);
+        }
     }
 }
