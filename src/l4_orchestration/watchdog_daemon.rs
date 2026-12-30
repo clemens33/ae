@@ -142,6 +142,67 @@ fn launch_grace(stamp: crate::tmux::Evidence, now_epoch: i64, interval_secs: u64
     bound.is_some_and(|bound| at <= now_epoch && now_epoch - at < bound)
 }
 
+/// A spawn owns the first death report until it announces this birth. An
+/// earlier worker can have the same name. A reseat gets a new launch id.
+fn pending_birth(events: &[Event], launch: &str) -> bool {
+    use crate::birth::{self, Record};
+
+    for row in events.iter().rev() {
+        if !matches!(row.action.as_str(), birth::BIRTH | "spawn") {
+            continue;
+        }
+        // Even a damaged or newer certificate can still identify its birth.
+        let id = match birth::decode(row) {
+            Some(Ok(Record::Birth(worker))) => Some(worker.birth),
+            Some(Ok(Record::SpawnLink { birth } | Record::Unsupported { birth, .. })) => {
+                Some(birth)
+            }
+            Some(Err(damage)) => damage.birth,
+            _ => None,
+        };
+        if id.as_deref() == Some(launch) {
+            return row.action == birth::BIRTH;
+        }
+    }
+    false
+}
+
+/// Only the last start in append order can prove an end. A damaged row
+/// or another launch stops the search. A start in this cycle's first
+/// second could have run after the process snapshot.
+fn tool_ended(
+    events: &[Event],
+    session: crate::events::SessionKey<'_>,
+    (slot, agent, launch): (&str, &str, &str),
+    (started, before): (i64, i64),
+    table: &[procs::Proc],
+    shell: u32,
+) -> bool {
+    let newest = events
+        .iter()
+        .rev()
+        .filter(|row| crate::watchdog::event_is_addressed_to_in(row, session, slot, agent))
+        .find_map(|row| crate::conversation::decode(row).map(|start| (row.ts.epoch(), start)));
+    let Some((at, Ok(start))) = newest else {
+        return false;
+    };
+    let Some(pid) = start
+        .start_key
+        .strip_prefix(&format!("{slot}:{launch}:"))
+        .and_then(|pid| pid.parse::<u32>().ok())
+    else {
+        return false;
+    };
+    // A wrapper can still run even if a later start failed to write its row.
+    (started..before).contains(&at)
+        && table
+            .iter()
+            .any(|proc| proc.pid == shell && procs::runs_a_shell(proc))
+        && !procs::has_any_descendant(table, Some(shell))
+        && !table.iter().any(|proc| proc.pid == pid)
+        && !pending_birth(events, launch)
+}
+
 /// Motion cadence while a client can see a working surface: 5 fps.
 const ATTACHED_MOTION_TICK: Duration = Duration::from_millis(200);
 
@@ -905,7 +966,7 @@ pub struct Observation {
     pub target_moved: Option<crate::wait_on::Moved>,
     /// Whether a process named the agent binary runs under the pane.
     pub descendancy: Descendancy,
-    /// This cycle's `.launch-attempt` stamp; the grace rule judges it.
+    /// The session's `.launch-attempt` stamp unless this tool already ended.
     pub launch_attempt: crate::tmux::Evidence,
     /// The alert the log still shows this seat, if any.
     pub outstanding_alert: Option<crate::attention::Reason>,
@@ -3064,7 +3125,8 @@ impl Cycle<'_> {
         }
         // FIRST, so this cycle's journal read already folds the record (I15).
         let prior_free = std::mem::take(&mut carry.free_boxes);
-        let found = carry.clock.replace(clock).and_then(|prev| {
+        let previous = carry.clock.replace(clock);
+        let found = previous.and_then(|prev| {
             crate::watchdog::host_suspended(prev, clock, self.knobs.interval_secs)
         });
         // The wake settle (#238): this cycle and the next stable one deliver
@@ -3087,7 +3149,8 @@ impl Cycle<'_> {
             // row from before the flip. See `QuotaCarry::clear_held`.
             carry.quota.clear_held();
         }
-        let session_id = crate::meta::session_id_in(self.meta_dir);
+        let meta = crate::meta::read_bytes(self.meta_dir).unwrap_or_default();
+        let session_id = crate::meta::session_id_of(&meta);
         // An enumeration that FAILED is not evidence that anything is gone.
         let Some(observed) = transport::observe_watch_panes(self.server, self.session) else {
             carry.lead_loss = None;
@@ -3252,8 +3315,18 @@ impl Cycle<'_> {
         let mut homes: Vec<(String, crate::autoreseat::leg::HomeRead)> = Vec::new();
         // The lead-pair seats the effort step judges.
         let mut effort_seats: Vec<crate::effort::leg::Sight> = Vec::new();
-        // ONE stamp read per cycle; every pane shares the session's grace.
+        // On the first look, leave the reason for an early death to session
+        // startup. Only an explicit session start can shorten the grace.
+        // Cycle.started alone can be a seat's launch time on older sessions.
         let attempt = crate::store::open(self.meta_dir).launch_attempt();
+        let grace_start = self.started.filter(|&started| {
+            previous.is_some()
+                && complete
+                && launch_grace(attempt, now, self.knobs.interval_secs)
+                && crate::meta::sole_value(&meta, "started")
+                    .and_then(|raw| std::str::from_utf8(raw).ok()?.parse::<i64>().ok())
+                    == Some(started)
+        });
         let start_frames = std::mem::take(&mut carry.start_frames);
         let dialog_prior = std::mem::take(&mut carry.dialog.streaks);
         let mut logins = std::mem::take(&mut carry.logins);
@@ -3503,12 +3576,29 @@ impl Cycle<'_> {
                 .iter()
                 .find(|fact| fact.name() == agent)
                 .and_then(crate::wait_on::Facts::on);
+            let is_dead = classify_dead(&pane.current_command, descendancy);
+            let launch_attempt = if is_dead
+                && let (Some(started), Some(id), Some(shell), Some(ps)) =
+                    (grace_start, launch, pane.pane_pid, table.as_deref())
+                && tracked::launch_row(&meta, &slot) == tracked::LaunchRow::Token(id)
+                && tool_ended(
+                    &events,
+                    key,
+                    (&slot, agent, id),
+                    (started, clock.wall),
+                    ps,
+                    shell,
+                ) {
+                tmux::Evidence::Silent
+            } else {
+                attempt
+            };
             let mut seen = Observation {
                 now_epoch: now,
                 hash,
                 harness,
                 identity,
-                is_dead: classify_dead(&pane.current_command, descendancy),
+                is_dead,
                 throttle,
                 limit_notice: crate::watchdog::limit_notice(&capture, bin),
                 limit_reset,
@@ -3538,7 +3628,7 @@ impl Cycle<'_> {
                     )
                 }),
                 descendancy,
-                launch_attempt: attempt,
+                launch_attempt,
                 outstanding_alert: alerts.winner().map(|(_, reason)| reason),
                 unreachable: alerts.failure.is_some() && !failed_elsewhere,
                 failed_elsewhere,

@@ -912,7 +912,7 @@ fn is_file_watcher(argv: &str) -> bool {
 }
 
 /// Whether the row's command name is one of the shells.
-fn runs_a_shell(proc: &Proc) -> bool {
+pub(crate) fn runs_a_shell(proc: &Proc) -> bool {
     is_shell_name(&proc.comm)
 }
 
