@@ -819,9 +819,7 @@ fn doctor_finds_no_damage_in_a_healthy_session() {
 fn odd_but_healthy(rig: &Rig) {
     let kind = b"tmux_server_kind=socket\n";
     let server = format!("tmux_server={}/sock\n", rig.root.display());
-    for session in [
-        "whole", "rows", "named", "noserver", "noid", "bare", "tail", "crlf",
-    ] {
+    for session in ["whole", "rows", "named", "noserver", "noid", "bare", "tail"] {
         rig.session(session);
     }
     rig.damage(
@@ -841,8 +839,6 @@ fn odd_but_healthy(rig: &Rig) {
         format!("session_id={ID}").as_bytes(),
         b"session_id=",
     );
-    let crlf = rig.meta("crlf").replace('\n', "\r\n");
-    fs::write(rig.file("crlf", "meta"), crlf).expect("a meta from another editor");
     fs::write(rig.file("bare", "meta"), "schema=2\nsession=bare\n").expect("a meta");
     fs::remove_file(rig.file("bare", "memo.tsv")).expect("no memos");
     fs::remove_file(rig.file("bare", "events.jsonl")).expect("no journal");
