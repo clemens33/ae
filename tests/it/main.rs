@@ -138,6 +138,7 @@ mod entry;
 mod entry_app_spec;
 mod entry_first_use_spec;
 mod entry_name_app_spec;
+mod errsign_spec;
 mod features_api_spec;
 mod features_spec;
 mod fixtures;

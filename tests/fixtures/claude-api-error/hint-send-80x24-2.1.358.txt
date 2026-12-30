@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Now CASE-X503
+
+∷ API Error: 503 Service Unavailable. This is a server-side issue,
+  usually temporary — try again in a moment. If it persists, check your
+  inference gateway (127.0.0.1:54815).
+
+
+
+
+
+
+
+
+                                                               ○ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ Send a message to try again
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents

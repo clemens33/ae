@@ -38,6 +38,7 @@ mod chipmark_spec;
 mod d54_voice;
 mod enterprompt_spec;
 mod enterrest_spec;
+mod errhint_spec;
 mod groktrust_spec;
 mod ownenter_spec;
 mod prompt224_spec;

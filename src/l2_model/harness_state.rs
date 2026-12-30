@@ -623,6 +623,8 @@ pub(crate) fn count_of(text: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
+mod errsign_spec;
+#[cfg(test)]
 mod shellmark_spec;
 
 /// The frame [`classify`] judges, or `None` when its grammar recognizes none.
