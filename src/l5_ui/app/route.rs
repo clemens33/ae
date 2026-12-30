@@ -52,6 +52,29 @@ pub(crate) fn thread_seat(items: &[Item]) -> Option<&str> {
     open.last().map(|(to, _)| *to)
 }
 
+/// Only the app has the current column's standing cards. Keep an open ask
+/// first, then the one waiting seat of the pair, even during a busy scan.
+pub(super) fn addressed(pair: &[(&str, Take)], quota: &[Option<f64>], items: &[Item]) -> Route {
+    let thread = thread_seat(items);
+    let open = pair.iter().find(|(name, _)| Some(*name) == thread);
+    if matches!(open, Some((_, Take::Yes | Take::Busy))) {
+        return decide(pair, quota, thread);
+    }
+    let mut waiting = pair.iter().filter(|(name, _)| {
+        items
+            .iter()
+            .any(|item| matches!(&item.kind, Kind::Card { seat } if seat == *name))
+    });
+    if let (Some(&(seat, Take::Busy | Take::Yes)), None) = (waiting.next(), waiting.next()) {
+        return Route {
+            seat: seat.to_owned(),
+            note: None,
+            prefix: None,
+        };
+    }
+    decide(pair, quota, None)
+}
+
 /// Where a plain line goes and what is said about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Route {

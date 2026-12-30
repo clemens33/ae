@@ -326,6 +326,8 @@ struct Entry {
     at: Instant,
     /// The keys dropped for that have been named.
     named: bool,
+    /// Only while applying one Enter's effects.
+    pinned: Option<String>,
 }
 
 /// A view an earlier app handed over, waiting for the fleet read that settles

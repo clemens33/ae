@@ -1855,6 +1855,7 @@ impl App {
             // Its `pane` word opens what this frame read, whatever a later
             // read changes.
             app.layout.pane = bound.then(|| app.pane_target()).flatten();
+            app.layout.addressed = app.painted(dest).filter(|_| bound);
             app.layout.cuts = app.orch.topics.cuts;
             app.frames.push(replaced, Instant::now());
             app.settle_chat_scroll();

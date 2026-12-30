@@ -233,7 +233,9 @@ impl App {
             topics: None,
             steer: name.and_then(|name| self.column_steer(name, buf.area)),
         };
-        draw::draw_with_layout(&screen, wait, buf)
+        let mut layout = draw::draw_with_layout(&screen, wait, buf);
+        layout.addressed = self.painted(dest);
+        layout
     }
 
     /// A caption borrows the column's look until the target's own look arrives.

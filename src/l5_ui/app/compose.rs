@@ -71,7 +71,11 @@ impl App {
         // Stamped before the recovery work: keys read while it runs still count.
         let at = Instant::now();
         let record = self.recovery.record(console.dir())?;
-        self.entered = Some(Entry { at, named: false });
+        self.entered = Some(Entry {
+            at,
+            named: false,
+            pinned: None,
+        });
         let input = self.inputs.entry(key.clone()).or_insert_with(|| {
             self.bound.insert(key, seats.clone());
             let mut input = Input::new(names(&seats));
@@ -120,19 +124,21 @@ impl App {
         self.ids.get(name).cloned().unwrap_or_default()
     }
 
-    /// The input the composer shows: the writer's, else the selection's.
-    pub(super) fn shown_input(&self) -> Option<&Input> {
+    /// Browsing and writing show the same incarnation's draft across entries.
+    fn shown_key(&self) -> Option<(String, String)> {
         let name = self.model.selected()?;
         let writer = (self.writer.as_ref())
             .filter(|writer| writer.console.name() == name)
             .map(Binding::key);
-        let key = writer.unwrap_or_else(|| (name.to_owned(), self.id(name)));
-        self.inputs.get(&key)
+        Some(writer.unwrap_or_else(|| (name.to_owned(), self.id(name))))
     }
 
-    /// Where a plain line goes: the lead unless it cannot take the line
-    /// ([`route`]). A line that names a seat with `@` goes to that seat alone;
-    /// the next plain line routes again.
+    pub(super) fn shown_input(&self) -> Option<&Input> {
+        self.inputs.get(&self.shown_key()?)
+    }
+
+    /// An explicit name wins. A seat kept from an earlier frame takes the
+    /// plain body without the prefix or note of a different route.
     pub(super) fn routed(
         &self,
         session: &str,
@@ -142,6 +148,9 @@ impl App {
     ) -> (String, String, Option<String>) {
         if raw.starts_with(b"@") {
             return (seat, body, None);
+        }
+        if let Some(kept) = self.entered.as_ref().and_then(|entry| entry.pinned.clone()) {
+            return (kept, body, None);
         }
         let Some(route) = self.route_of(session) else {
             return (seat, body, None);
@@ -177,7 +186,10 @@ impl App {
                     .and_then(|(_, used)| *used)
             })
             .collect();
-        let route = route::decide(&takes, &quota, route::thread_seat(&self.lane.items));
+        let items = (self.shown.get(session))
+            .filter(|shown| self.ids.get(session) == Some(&shown.id))
+            .map_or(&[][..], |shown| shown.lane.items.as_slice());
+        let route = route::addressed(&takes, &quota, items);
         (!route.seat.is_empty()).then_some(route)
     }
 
@@ -194,6 +206,51 @@ impl App {
             },
             _ => self.route_of(session).map(|route| (route.seat, false)),
         }
+    }
+
+    /// Keep a named address too: the human can erase the name before Enter.
+    pub(super) fn painted(&self, to: Option<(String, bool)>) -> Option<((String, String), String)> {
+        let home = matches!(self.composer(), super::draw::Composer::Home { .. });
+        home.then_some((self.shown_key()?, to?.0))
+    }
+
+    /// Check before Input takes the bytes, cursor and images. A busy seat
+    /// can wait. A lost frame cannot stand in for the one the key saw.
+    fn keep_address(&self, origin: Instant) -> Result<Option<String>, String> {
+        let writer = self.writer.as_ref().ok_or("not writing")?;
+        let input = self.writer_input().ok_or("no draft for this writer")?;
+        let draft = input.draft();
+        if input.offering() || draft.is_empty() || draft.starts_with(['@', '/', '!']) {
+            return Ok(None);
+        }
+        if self.frames.gone(origin) {
+            return Err("the address frame expired - press Enter again".to_owned());
+        }
+        let Some((key, seat)) = &self.layout_at(origin).addressed else {
+            return Ok(None);
+        };
+        let name = writer.console.name();
+        self.writable(name)?;
+        if *key != writer.key()
+            || self.model.selected() != Some(name)
+            || self.ids.get(name).map(String::as_str) != Some(writer.console.uuid())
+        {
+            return Err("the writer changed - check the address".to_owned());
+        }
+        if !self.pair.contains(seat) {
+            return Err(format!("{seat} left the pair"));
+        }
+        if self.route_of(name).is_some_and(|route| route.seat == *seat) {
+            return Ok(None);
+        }
+        let agent = self
+            .entry(name)
+            .and_then(|e| e.agents.iter().find(|a| a.name == *seat))
+            .ok_or_else(|| format!("{seat} is missing"))?;
+        if let route::Take::No(why) = route::take(Some(agent)) {
+            return Err(format!("{seat} {why}"));
+        }
+        Ok(Some(seat.clone()))
     }
 
     /// Whether this window writes: it entered, holding no lock for it.
@@ -455,6 +512,17 @@ impl App {
                 let _ = self.model.key(page, &self.fleet, false);
             }
             key => {
+                if key == Key::Enter {
+                    match (self.keep_address(origin), &mut self.entered) {
+                        (Ok(seat), Some(entry)) => entry.pinned = seat,
+                        (Ok(_), None) => return Some(()),
+                        (Err(why), _) => {
+                            let _ = self.model.newest();
+                            self.effects(vec![Effect::Print(format!("refused: {why}"))]);
+                            return Some(());
+                        }
+                    }
+                }
                 if key.edits_draft() || matches!(key, Key::Enter | Key::Redirect) {
                     self.clear_composer_selection();
                 }
@@ -476,6 +544,9 @@ impl App {
                     if reread {
                         self.reread();
                     }
+                }
+                if let Some(entry) = &mut self.entered {
+                    entry.pinned = None;
                 }
             }
         }

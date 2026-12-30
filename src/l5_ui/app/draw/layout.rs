@@ -101,6 +101,7 @@ pub(in crate::l5_ui::app) struct FileHit {
 /// The last frame's input geometry and chat scroll bounds.
 #[derive(Debug, Default)]
 pub(crate) struct Layout {
+    pub(in crate::l5_ui::app) addressed: Option<((String, String), String)>,
     pub(super) targets: Vec<(Rect, Hit)>,
     pub(super) borders: Vec<Border>,
     pub(super) area: Rect,
