@@ -560,10 +560,16 @@ autostart (see Autostart under `ae orchestrator`). Then, with a terminal on both
 or stopped, it opens [the app](../app.md) on the fleet; apart from that autostart, it creates and
 resumes nothing itself.
 
-After each successful crash restore, ae names any workers whose tools ended at startup.
-It then reports any conversations that started fresh on running seats. Finally, ae lists
+After each successful crash restore, ae names workers it held back for a missing or unusable
+folder or for missing authority to run a composed profile. It reports any start text that
+ae could not deliver or confirm, with the path if it saved the text. Then it names seats
+that need a human and workers whose tools ended at startup. An ended worker gets only
+the relaunch message. If a conversation started fresh, ae says why. Finally, ae lists
 each seat that owes replies, even if its tool ended or its folder is missing. For example,
 `ae: toy has open requests: lead 2, bob 1`.
+
+If a restore stops at an account question, ae prints the workers it held back, delivery
+warnings and ended workers on stderr before the question.
 
 With no recorded session it is a first use: it creates a session named after the current
 directory (characters outside `A-Za-z0-9_-` become `-`; a word `ae` answers itself takes
@@ -628,8 +634,9 @@ then run [`ae <new-name> --from <archive-uuid>`](#ae-new-name---from-archive-uui
 
 When a stopped session resumes, a spawned agent with its own folder (`spawn --dir` or
 `--worktree`) starts in that folder. If ae cannot accept the folder, for example because it is gone, is a
-file or now leads elsewhere, ae warns once on stderr with the agent, cause and path. That pane
-stays at a shell in the session's folder, no tool starts there and the other agents resume. Restore
+file or now leads elsewhere, a manual resume names the agent, cause and path on stderr.
+With the watchdog enabled, ae marks that seat at once with the reason and the path.
+That pane stays at a shell in the session's folder, no tool starts there and the other agents resume. Restore
 the folder, then run `ae @<session> relaunch <agent>`, or retire the agent. The agent keeps its
 conversation id and recorded profile, even if a successor is configured. To continue that
 conversation, the tool must still have its transcript.

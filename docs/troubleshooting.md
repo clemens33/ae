@@ -235,6 +235,7 @@ ae end <name> --keep-history                      # archive the session
   (`auto-dismiss-failed`) spends that episode, so press Esc (dismiss) or k (keep) in the pane.
   An unmeasured body is only named. Optional: `--no-daemon` in a codex profile (codex >= 0.156.1;
   older codex refuses the flag) removes the startup warning behind the footer, not the panel.
+- **A crash restore reports an undelivered or unconfirmed launch prompt.** Answer any question in the pane. Check the draft and recent turns before you send the start text again. If ae saved a copy, the warning gives its path. For a tool that ended at startup, use the relaunch command shown. It sends the start text again.
 - **`<verb> to <target> REFUSED — target needs a human`**. Attach to the named seat and respond to the dialog. A launch or resume prints the same dialog kind and action and, with the watchdog enabled, marks the seat at once. The watchdog marks a question that comes later. A delivery refuses before it types. If the prompt appears after an interrupt's Escape, ae reports `Escape sent, message withheld`.
   - If ae already stored the message, the refusal gives its path under `messages/`. Read the file before you send the message again.
   - Answer permission requests and model questions in the OpenCode or Grok pane. If ae already pasted the text, check the draft after your answer.
