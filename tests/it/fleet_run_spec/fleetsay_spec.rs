@@ -501,7 +501,7 @@ fn a_stuck_reader_keeps_no_job_and_no_guard_alive() {
     ];
     let mut run = rig.spawn("/bin/sh", &call, &[]);
     run.until("the job runs", || rig.ticks() > 0);
-    nap(700);
+    nap(700); // A smoke test: if `yes` fills the pipe later than this, it proves less.
     run.signal("-INT");
     let ended = run.end();
     assert_ne!(ended.code, Some(0), "{ended:?}");
