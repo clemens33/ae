@@ -36,17 +36,14 @@ fn joined(source: &str) -> String {
     let mut whole = String::with_capacity(source.len());
     for part in source.split('+') {
         let before = whole.trim_end().strip_suffix('"').map(str::len);
-        match (before, part.trim_start().strip_prefix('"')) {
-            (Some(length), Some(rest)) => {
-                whole.truncate(length);
-                whole.push_str(rest);
+        if let (Some(length), Some(rest)) = (before, part.trim_start().strip_prefix('"')) {
+            whole.truncate(length);
+            whole.push_str(rest);
+        } else {
+            if !whole.is_empty() {
+                whole.push('+');
             }
-            _ => {
-                if !whole.is_empty() {
-                    whole.push('+');
-                }
-                whole.push_str(part);
-            }
+            whole.push_str(part);
         }
     }
     whole
