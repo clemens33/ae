@@ -47,7 +47,7 @@ lost, and an Enter on the question accepts it.
 
 Captured 2026-12-30 with the setup of the 0.180.0 frames above and `capture-pane -p`. The panes were
 never answered. The folders were made for the capture below `/private/tmp/codex-trust-wrap`, so nothing
-is scrubbed.
+is scrubbed. The blank rows below the key hint are cut: the height of the pane stands only in the name.
 
 | Fixture | Folder rows |
 |---|---|
