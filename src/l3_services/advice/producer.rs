@@ -77,6 +77,27 @@ pub(super) fn line(outcome: &Result<Proven, Unproven>) -> String {
 }
 
 impl Proven {
+    pub(super) fn conflicts(
+        &self,
+        shown: &Shown,
+        command: Option<&crate::config::ResolvedCommand>,
+    ) -> bool {
+        let lab = command
+            .and_then(|cmd| crate::tool::served_provider(cmd.as_str()))
+            .map(crate::tool::Provider::word);
+        lab.is_none()
+            || lab == Some(self.lab)
+            || shown
+                .declared
+                .as_deref()
+                .is_some_and(|word| crate::catalog::lab_named(word) != lab)
+            || shown
+                .claimed
+                .as_ref()
+                .and_then(Fact::known)
+                .is_some_and(|word| crate::catalog::lab_named(word) != lab)
+    }
+
     /// Why a candidate that shows these labs is excluded: each source counts on its own, also
     /// when the other one disagrees.
     pub(super) fn excludes(&self, shown: &Shown) -> Vec<String> {
@@ -270,17 +291,29 @@ fn lab(tool: ToolKind, model: &str) -> Option<&'static str> {
 
 /// Prove what `seat` runs now, or say why nothing is proven.
 pub(super) fn prove(record: &Record, seat: &str) -> Result<Proven, Unproven> {
+    pinned(record, seat).map(|(proof, _)| proof)
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct Witness(Claim, Sight, ServerIdentity, Proven);
+
+pub(super) fn pinned(record: &Record, seat: &str) -> Result<(Proven, Witness), Unproven> {
     let claim = Claim::of(&record.bytes, seat)?;
     let host = Host {
         server: ServerId::Selected(claim.server.clone()),
         dir: &record.dir,
     };
-    bracket(&host, &claim)
+    inspect(&host, &claim)
 }
 
 /// Read both ends around one capture of the pane that holds `claim`. The far end is the near end
 /// backwards, so the server answers after every other live read, and the record is read last.
+#[cfg(test)]
 fn bracket(live: &impl Live, claim: &Claim) -> Result<Proven, Unproven> {
+    inspect(live, claim).map(|(proof, _)| proof)
+}
+
+fn inspect(live: &impl Live, claim: &Claim) -> Result<(Proven, Witness), Unproven> {
     let tool = claim.tool()?;
     let server = live.server().ok_or("its tmux server does not answer")?;
     let sight = Sight::of(live, claim)?;
@@ -291,7 +324,7 @@ fn bracket(live: &impl Live, claim: &Claim) -> Result<Proven, Unproven> {
         .ok_or("its pane cannot be captured")?;
     let table = live.table();
     sight.stands(tool, live.dead(&sight.pane), table.as_deref())?;
-    let same = Sight::of(live, claim)? == sight && live.server() == Some(server);
+    let same = Sight::of(live, claim)? == sight && live.server() == Some(server.clone());
     let now = live
         .record()
         .ok_or("its session record cannot be read again")?;
@@ -302,11 +335,12 @@ fn bracket(live: &impl Live, claim: &Claim) -> Result<Proven, Unproven> {
         .model
         .ok_or("its pane shows no model ae knows")?;
     let lab = lab(tool, &model).ok_or("no lab is known for the model its pane shows")?;
-    Ok(Proven {
+    let proof = Proven {
         seat: claim.name.clone(),
         model,
         lab,
-    })
+    };
+    Ok((proof.clone(), Witness(claim.clone(), sight, server, proof)))
 }
 
 #[cfg(test)]

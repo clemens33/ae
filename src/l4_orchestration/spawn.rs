@@ -43,6 +43,7 @@ use crate::transport;
 use crate::watchdog_glue;
 
 pub(crate) mod colead_drop;
+mod pick;
 mod worktree;
 
 /// The usage line.
@@ -87,6 +88,9 @@ const DROP_OWED_FLAG: &str = "--drop-owed";
 /// What a `_spawn` argv said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parsed {
+    preview: bool,
+    against: Option<String>,
+    automatic: bool,
     /// The new agent's name — REQUIRED, and its identity.
     pub name: String,
     /// The BARE `[profiles]` recipe to launch it with — never carries `@`.
@@ -113,6 +117,14 @@ pub struct Parsed {
     pub prompt: String,
 }
 
+/// The role gate runs before parsing. A preview refusal must skip the audit write.
+pub(crate) fn preview(tail: &[String]) -> bool {
+    tail.iter()
+        .skip(1)
+        .take_while(|word| *word != "--")
+        .any(|word| word == "--dry-run")
+}
+
 /// Only whole option words count. In particular, --roles and an argument
 /// that contains a sentence about --role are both part of the task.
 fn spawn_option(word: &str) -> bool {
@@ -121,6 +133,8 @@ fn spawn_option(word: &str) -> bool {
             word.split('=').next(),
             Some(
                 "--using"
+                    | "--for"
+                    | "--dry-run"
                     | "--role"
                     | "--size"
                     | "--dir"
@@ -198,12 +212,45 @@ fn slim_form(slim: Option<meta::Slim>, flag: &str) -> Result<meta::Slim, String>
     }
 }
 
-/// Parse `<name> --using <profile[@client]> [--] [prompt…]`.
+fn check_agent_name(name: &str) -> Result<(), String> {
+    if !crate::config::is_agent_name(name) {
+        return Err(format!(
+            "Error: invalid agent name '{}'. Names must match {}.",
+            crate::terminal::inert(name),
+            crate::config::AGENT_NAME_GRAMMAR
+        ));
+    }
+    Ok(())
+}
+
+fn check_selection(
+    automatic: bool,
+    name: &str,
+    role: Role,
+    size: Size,
+    against: Option<&str>,
+    preview: bool,
+) -> Result<(), String> {
+    if automatic {
+        check_agent_name(name)?;
+        if role == Role::Unclassified || size == Size::Unclassified {
+            return Err("Error: spawn needs --using or both --role and --size.".to_owned());
+        }
+        if role == Role::Review && against.is_none() {
+            return Err("review needs --for AGENT or --using".to_owned());
+        }
+    } else if preview || against.is_some() {
+        return Err("--using excludes --dry-run and --for".to_owned());
+    }
+    Ok(())
+}
+
+/// Parse a named profile or an automatic role and size, followed by the task.
 ///
 /// # Errors
 ///
 /// The usage line to print, when the name is missing or option-shaped, when
-/// `--using` has no value, when no profile was named at all, or when `--role`
+/// `--using` has no value, when the selection is incomplete, or when `--role`
 /// or `--size` names no word of its set.
 pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     let [name, rest @ ..] = tail else {
@@ -213,6 +260,9 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
         return Err(SPAWN_USAGE.to_owned());
     }
     let mut profile = String::new();
+    let mut using = false;
+    let mut against = None;
+    let mut preview = false;
     let mut dir: Option<String> = None;
     let (mut worktree, mut base) = (None, None);
     let mut role = Role::Unclassified;
@@ -235,9 +285,22 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
             .map_or((word, None), |(key, val)| (key, Some(val)));
         let mut operand = || inline.or_else(|| words.next().filter(|next| !spawn_option(next)));
         match flag {
-            "--using" => operand()
-                .ok_or("Error: --using requires a profile name.")?
-                .clone_into(&mut profile),
+            "--dry-run" if inline.is_none() => preview = true,
+            "--dry-run" => return Err("--dry-run takes no value".to_owned()),
+            "--for" => {
+                against = Some(
+                    operand()
+                        .filter(|v| !v.is_empty())
+                        .ok_or("--for needs an agent")?
+                        .to_owned(),
+                );
+            }
+            "--using" => {
+                using = true;
+                operand()
+                    .ok_or("Error: --using requires a profile name.")?
+                    .clone_into(&mut profile);
+            }
             "--role" => {
                 role = class_value(flag, operand(), Role::parse, &Role::NAMED.map(Role::word))?;
             }
@@ -262,13 +325,19 @@ pub fn parse(tail: &[String]) -> Result<Parsed, String> {
     }
     let prompt = task.join(" ");
     worktree::check(dir.as_deref(), worktree.as_deref(), base.as_deref())?;
-    let (profile, client) = spawn_profile(&profile, dir.as_deref(), slim, &prompt)?;
+    let automatic = !using;
+    check_selection(automatic, name, role, size, against.as_deref(), preview)?;
+    let spelling = if automatic { name } else { &profile };
+    let (profile, client) = spawn_profile(spelling, dir.as_deref(), slim, &prompt)?;
     let slim = match slim {
         Some(form) => Some(meta::SlimSeat::new(form, &names)?),
         None if names.is_empty() => None,
         None => return Err("Error: --mcp and --skill require --slim or --slim=bare.".into()),
     };
     Ok(Parsed {
+        automatic,
+        preview,
+        against,
         name: name.clone(),
         profile,
         client,
@@ -735,7 +804,7 @@ fn run_spawn_routed(
 ) -> io::Result<u8> {
     // Every line below is a report: none of them may decide what a spawn does.
     let err = &mut BestEffort(err);
-    let parsed = match parse(tail) {
+    let mut parsed = match parse(tail) {
         Ok(parsed) => parsed,
         Err(why) => {
             writeln!(err, "{why}")?;
@@ -750,25 +819,32 @@ fn run_spawn_routed(
         )?;
         return Ok(EXIT_USAGE);
     }
-    let mut assignment = mint_assignment(dir, &parsed, caller, asker, now);
+    let mut assignment = if parsed.preview {
+        None
+    } else {
+        mint_assignment(dir, &parsed, caller, asker, now)
+    };
+    // Composition rewrites the manual selector for the seat. A retry needs the typed word.
+    let manual = (!parsed.automatic).then(|| parsed.clone());
     let mut tree = None;
-    let opening = record_spawned_seat_opening(
+    let opening = stage(
         dir,
-        tail,
+        &mut parsed,
         now,
         (target, state_root, invoker_cwd),
         assignment.as_mut(),
         &mut tree,
-        err,
+        (&mut *out, &mut *err),
     );
     let settle = |assignment: Option<&Assignment>, removed, err: &mut _| {
         if let Some(tree) = &tree {
-            tree.report(dir, &parsed, removed, err);
+            tree.report(dir, manual.as_ref().unwrap_or(&parsed), removed, err);
         }
         settle_assignment(dir, assignment, &parsed.name, removed, now, err)
     };
     let staged = match opening {
-        Ok(staged) => staged,
+        Ok(Some(staged)) => staged,
+        Ok(None) => return Ok(0),
         Err(why) => {
             writeln!(err, "{why}")?;
             settle(
@@ -970,11 +1046,11 @@ fn run_spawn_routed(
     // whose reader is meant to be a shell.
     let startup = crate::session_launch::Startup::before_exec(dir);
     let executable = crate::run::pane_head(&core);
-    let _ = deliver::submit_shell_text(
-        &facts.server,
-        &pane,
-        &crate::run::pane_line(&executable, dir, slot, Some(command.as_str())),
-    );
+    let mut line = crate::run::pane_line(&executable, dir, slot, Some(command.as_str()));
+    if parsed.automatic {
+        line.push_str(" --picked");
+    }
+    let _ = deliver::submit_shell_text(&facts.server, &pane, &line);
     // THE COMMIT: no rollback follows a dispatched launch, so this is the one
     // birth of this worker, whatever the tool and the brief go on to do. A lost
     // certificate is said and stops nothing; the `spawn` link shows the gap.
@@ -1268,37 +1344,50 @@ fn record_spawned_seat(
 /// A refusal is the `Err` for the inner to print.
 /// `assignment`, when given, is journaled inside the seat write (see
 /// [`crate::identity::add_seat_slot_core`]) and records its slot there.
-#[allow(
-    clippy::too_many_lines,
-    reason = "step A owns the frozen order through the stamp"
-)]
+#[cfg(test)]
 fn record_spawned_seat_opening(
     dir: &Path,
     tail: &[String],
     now: Timestamp,
-    (target, state_root, invoker_cwd): (Option<&Path>, Option<&Path>, &Path),
-    mut assignment: Option<&mut Assignment>,
+    destination: (Option<&Path>, Option<&Path>, &Path),
+    assignment: Option<&mut Assignment>,
     tree: &mut Option<worktree::Tree>,
     err: &mut impl Write,
 ) -> Result<StagedSeat, String> {
-    let mut parsed = parse(tail)?;
+    stage(
+        dir,
+        &mut parse(tail)?,
+        now,
+        destination,
+        assignment,
+        tree,
+        (&mut io::sink(), err),
+    )?
+    .ok_or_else(|| "preview".to_owned())
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "step A owns the frozen order through the stamp"
+)]
+fn stage(
+    dir: &Path,
+    parsed: &mut Parsed,
+    now: Timestamp,
+    (target, state_root, invoker_cwd): (Option<&Path>, Option<&Path>, &Path),
+    mut assignment: Option<&mut Assignment>,
+    tree: &mut Option<worktree::Tree>,
+    (out, err): (&mut impl Write, &mut impl Write),
+) -> Result<Option<StagedSeat>, String> {
     // `--dir` rides the same typed target as the seam: one explicit-target
     // path, one set of refusals (absence, containment, mode), whichever way the
     // target arrived. The seam, when given, is the caller's and wins.
     let target = target.or_else(|| parsed.dir.as_deref().map(Path::new));
     // THE PEER BOUNDARY.
-    if !crate::config::is_agent_name(&parsed.name) {
-        return Err(format!(
-            "Error: invalid agent name '{}'. Names must match {}.",
-            crate::terminal::inert(&parsed.name),
-            crate::config::AGENT_NAME_GRAMMAR
-        ));
-    }
-    // A worktree request must reject a taken name first. The locked write rechecks it.
-    let snapshot = parsed
-        .worktree
-        .as_ref()
-        .map(|_| crate::session::read_meta(dir))
+    check_agent_name(&parsed.name)?;
+    // Previews and worktrees reject a taken name first. The locked write rechecks it.
+    let snapshot = (parsed.preview || parsed.worktree.is_some())
+        .then(|| crate::session::read_meta(dir))
         .transpose()
         .map_err(|why| why.to_string())?;
     if let Some(meta) = &snapshot
@@ -1310,6 +1399,13 @@ fn record_spawned_seat_opening(
         ));
     }
     // A refused quota scope stops the ordinary spawn before its first meta read.
+    let choice = if parsed.automatic {
+        let choice = pick::choose(dir, parsed, now)?;
+        choice.bind(&mut parsed.profile, &mut parsed.client)?;
+        Some(choice)
+    } else {
+        None
+    };
     if let Some(root) = state_root.filter(|_| !parsed.profile.contains(':')) {
         let global = crate::doors::config_file(crate::shape::current(), root);
         let local = crate::doors::local_config(invoker_cwd, Some(&global));
@@ -1360,9 +1456,9 @@ fn record_spawned_seat_opening(
         (command, lexed)
     } else {
         match parsed.client.as_deref() {
-            None => bare_command(&facts, &parsed, home.as_deref())?,
+            None => bare_command(&facts, parsed, home.as_deref())?,
             Some(label) => {
-                let (launch, refusal) = pair_command(&facts, &parsed, label, home.as_deref())?;
+                let (launch, refusal) = pair_command(&facts, parsed, label, home.as_deref())?;
                 conflict = refusal;
                 launch
             }
@@ -1382,9 +1478,10 @@ fn record_spawned_seat_opening(
     if let Some(form) = &parsed.slim {
         let global = facts.global.as_deref().unwrap_or_else(|| Path::new(""));
         crate::features::require(global, crate::features::Feature::Slim)?;
-        let store = crate::run::composed::account(&command, tool, &crate::run::env_lookup);
+        let lookup = pick::lookup(parsed.automatic);
+        let store = crate::run::composed::account(&command, tool, &lookup);
         if tool.adapter().launch.slim == crate::tool::SlimSpec::Codex {
-            planned = worktree::plan(snapshot.as_ref(), &parsed, state_root, true)?;
+            planned = worktree::plan(snapshot.as_ref(), parsed, state_root, true)?;
         }
         let destination = match &planned {
             Some(plan) => crate::run::slim::Destination::Checkout {
@@ -1394,8 +1491,7 @@ fn record_spawned_seat_opening(
             },
             None => target.unwrap_or_else(|| Path::new(&facts.work_dir)).into(),
         };
-        let resolution =
-            crate::launch_cmd::config_home_resolution(&command, tool, &crate::run::env_lookup);
+        let resolution = crate::launch_cmd::config_home_resolution(&command, tool, &lookup);
         crate::run::slim::admit(
             &lexed,
             form,
@@ -1408,13 +1504,20 @@ fn record_spawned_seat_opening(
     }
     // Only read-only planning may precede admission. Add the exact commit we judged.
     if planned.is_none() {
-        planned = worktree::plan(snapshot.as_ref(), &parsed, state_root, false)?;
+        planned = worktree::plan(snapshot.as_ref(), parsed, state_root, false)?;
     }
     if let Some(reason) = conflict {
         let session = crate::words::shell_word(&facts.session);
         let name = crate::words::shell_word(&parsed.name);
         let prefix = format!("ae @{session} spawn {name} --using");
         return Err(reason.refusal(&prefix, "") + "\nNothing was spawned.");
+    }
+    if let Some(choice) = &choice {
+        choice.confirm(dir, parsed, &command, &lexed, now)?;
+        writeln!(out, "{}", choice.line).map_err(|why| why.to_string())?;
+        if parsed.preview {
+            return Ok(None);
+        }
     }
     *tree = planned
         .map(|plan| worktree::create(plan, err))
@@ -1501,6 +1604,7 @@ fn record_spawned_seat_opening(
         &new_seat,
         spec,
         account.as_ref().map(|store| (store, now.epoch())),
+        choice.as_ref().and_then(|winner| winner.store.as_ref()),
         Some(&mut journal_opening),
     ) {
         Ok(slot) => slot,
@@ -1554,16 +1658,16 @@ fn record_spawned_seat_opening(
         ));
     }
     let explicit = target.is_some();
-    Ok(StagedSeat {
+    Ok(Some(StagedSeat {
         slot,
         session: facts,
-        argv: parsed,
+        argv: parsed.clone(),
         tool,
         command,
         explicit,
         launch_id,
         removed: std::cell::Cell::new(false),
-    })
+    }))
 }
 
 /// The retained-seat tail of a JIT refusal that kept its rows for repair.

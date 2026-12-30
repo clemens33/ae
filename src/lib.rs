@@ -7191,7 +7191,7 @@ pub fn run_with(
         }
         cli::Request::Spawn { dir, tail } => {
             with_writing_viewer(dir, err, |viewer, err| -> Result<u8> {
-                if tracked::refuse_role_entry(dir, err)? {
+                if tracked::refuse_spawn_entry(dir, err, spawn::preview(tail))? {
                     return Ok(state::EXIT_FAILED);
                 }
                 Ok(spawn::run_spawn(
@@ -7288,12 +7288,18 @@ pub fn run_with(
                 err,
             )
         })?,
+        cli::Request::PickedRun(dir, slot, cmd) => {
+            run::run(dir, slot, false, Some(cmd), true, out, err)?
+        }
         cli::Request::Run {
             dir,
             slot,
             print,
             command_snapshot,
-        } => run::run(dir, slot, *print, command_snapshot.as_deref(), out, err)?,
+        } => {
+            let snapshot = command_snapshot.as_deref();
+            run::run(dir, slot, *print, snapshot, false, out, err)?
+        }
         cli::Request::Roster { dir, tail } => identity::roster(dir, tail, out, err)?,
         cli::Request::ManifestRender { dir, tail } => render::run_manifest(dir, tail, out, err)?,
         cli::Request::Context { dir, tail } => render::run_context(dir, tail, out, err)?,

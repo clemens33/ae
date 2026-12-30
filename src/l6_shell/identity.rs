@@ -701,7 +701,7 @@ fn add_seat_slot_plain(
     seat: &NewSeat<'_>,
     target: TargetSpec<'_>,
 ) -> Result<String, String> {
-    add_seat_slot_core(dir, seat, target, None, None).map_err(|refusal| refusal.why)
+    add_seat_slot_core(dir, seat, target, None, None, None).map_err(|refusal| refusal.why)
 }
 
 /// A refused seat write: its words, and whether the seat row may be published
@@ -749,6 +749,7 @@ pub(crate) fn add_seat_slot_core(
     seat: &NewSeat<'_>,
     target: TargetSpec<'_>,
     admission: Option<(&crate::run::composed::Account, i64)>,
+    picked: Option<&crate::run::composed::Account>,
     opening: Option<Opening<'_>>,
 ) -> Result<String, SeatWriteError> {
     let NewSeat {
@@ -823,7 +824,7 @@ pub(crate) fn add_seat_slot_core(
     };
     let prior_len = text.len();
     let mut next = text;
-    append_seat(&mut next, &slot, seat, work_dir, admission)?;
+    append_seat(&mut next, &slot, seat, work_dir, admission, picked)?;
     if meta::raw_composed_seat(next.as_bytes(), &slot)?.is_some() != admission.is_some() {
         return Err(SeatWriteError::from(
             "missing composed seat identity".to_owned(),
@@ -846,6 +847,7 @@ fn append_seat(
     seat: &NewSeat<'_>,
     work_dir: Option<String>,
     admission: Option<(&crate::run::composed::Account, i64)>,
+    picked: Option<&crate::run::composed::Account>,
 ) -> Result<(), SeatWriteError> {
     let NewSeat {
         name,
@@ -857,7 +859,7 @@ fn append_seat(
         tier,
         slim,
     } = *seat;
-    let account = admission.map(|(store, _)| store);
+    let account = admission.map(|(store, _)| store).or(picked);
     if let Some(store) = account {
         for value in std::iter::once(&store.row).chain(&store.base) {
             if !control_free(value) {

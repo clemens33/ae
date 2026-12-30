@@ -325,6 +325,89 @@ fn place<'a>(bytes: &'a [u8], key: &str) -> Result<Option<&'a str>, String> {
     }
 }
 
+pub(crate) use producer::Witness;
+
+pub(crate) struct Fit {
+    pub command: crate::config::ResolvedCommand,
+    pub name: String,
+    pub tier: Tier,
+    pub left: Option<f64>,
+    pub rank: usize,
+}
+
+pub(crate) struct Pool {
+    pub requested: Tier,
+    pub fits: Vec<Fit>,
+    pub reasons: Vec<String>,
+    pub witness: Option<Witness>,
+}
+
+pub(crate) fn pool(inputs: &Inputs<'_>, ask: &Ask, size: &str) -> Result<Pool, String> {
+    let files = Files::of(inputs, ask.session.as_deref())?;
+    let read = Read::of(&files)?;
+    let requested = Tier::requested(&read.file, &read.text, &ask.role, size)?;
+    let proof = ask
+        .against
+        .as_deref()
+        .map(|name| {
+            let record = files.record.as_ref().ok_or("missing producer session")?;
+            record.names(ask.session.as_deref().ok_or("missing session")?, name)?;
+            producer::pinned(record, name).map_err(|why| format!("producer {name}: {why}"))
+        })
+        .transpose()?;
+    let (producer, witness) =
+        proof.map_or((None, None), |(proof, pin)| (Some(Ok(proof)), Some(pin)));
+    let mut observed = read.observed(inputs, producer.as_ref());
+    observed.picking = true;
+    let mut fits = Vec::new();
+    let mut reasons = Vec::new();
+    let order = read.policy.order(&ask.role);
+    for &(profile, client) in &observed.candidates {
+        let name = client.map_or_else(|| profile.to_owned(), |label| format!("{profile}@{label}"));
+        let refusal = match read.judged((profile, client), ask, &observed, inputs.home) {
+            Judged::NoPolicy => "missing [admission]".to_owned(),
+            Judged::Excluded(why) => why.join(", "),
+            Judged::Admitted(row) => {
+                if let Some(tier) = row.shown.tier {
+                    let rank = match order {
+                        Order::Listed(names) => names.iter().position(|p| p == profile),
+                        _ => None,
+                    };
+                    let command = match client {
+                        Some(label) => {
+                            read.global
+                                .command_with_client(profile, label, inputs.home)
+                                .map_err(|_| "pair no longer resolves")?
+                                .command
+                        }
+                        None => read
+                            .global
+                            .command(profile, inputs.home)
+                            .map_err(|why| why.to_string())?
+                            .ok_or("profile disappeared")?,
+                    };
+                    fits.push(Fit {
+                        command,
+                        name,
+                        tier,
+                        left: row.quota.left,
+                        rank: rank.unwrap_or(usize::MAX),
+                    });
+                    continue;
+                }
+                "missing tier".to_owned()
+            }
+        };
+        reasons.push(format!("{}: {}", cell(&name), cell(&refusal)));
+    }
+    Ok(Pool {
+        requested,
+        fits,
+        reasons,
+        witness,
+    })
+}
+
 /// Everything read from the files, each read once.
 struct Read {
     policy: Policy,
@@ -444,6 +527,7 @@ impl Read {
             text: &self.text,
         };
         Observed {
+            picking: false,
             evidence: self
                 .quota_aware
                 .then(|| Evidence::read(inputs, held, &self.global, named.iter().copied())),
@@ -489,13 +573,16 @@ impl Read {
             .evidence
             .as_ref()
             .map_or_else(Advice::default, |evidence| {
-                evidence.advise(&Asked {
-                    profile,
-                    client,
-                    tool: facts.harness.known().copied(),
-                    model,
-                    burn: ask.burn,
-                })
+                evidence.advise(
+                    &Asked {
+                        profile,
+                        client,
+                        tool: facts.harness.known().copied(),
+                        model,
+                        burn: ask.burn,
+                    },
+                    observed.picking,
+                )
             });
         if let Some(block) = observed.blocks.get(&(profile, client)) {
             quota.against.insert(0, block.clone());
@@ -524,7 +611,16 @@ impl Read {
             Verdict::Admitted(row, mut reasons) => {
                 let twin = Twin::of(&facts);
                 let shown = Shown::of(row, facts);
-                let same = proven.map_or_else(Vec::new, |proven| proven.excludes(&shown));
+                let mut same = proven.map_or_else(Vec::new, |proven| proven.excludes(&shown));
+                if observed.picking
+                    && let Some(producer) = proven
+                {
+                    let command =
+                        crate::profile::option_command(&self.global, profile, client, home);
+                    if !same.is_empty() || producer.conflicts(&shown, command.as_ref()) {
+                        same.push("a different provider is not proved".to_owned());
+                    }
+                }
                 if !quota.against.is_empty() || !same.is_empty() {
                     // What the flag would do is said only where nothing else is missing.
                     quota.against.extend(quota.burn.filter(|_| same.is_empty()));
@@ -624,7 +720,7 @@ impl Read {
         };
         format!(
             "Profile advice: role={role} class={} session={} data={}\n\
-             Advice only: spawn and reseat do not read it; the written spend policy governs.\n\
+             ae profiles gives advice. Only automatic spawn uses that advice to choose. An explicit --using keeps its current checks.\n\
              {quota} A claimed or declared lab never gates rule 11.\n\
              Order: {}{moved}\n",
             ask.class.word(),
@@ -708,6 +804,7 @@ fn unresolved(facts: &Facts) -> Option<&str> {
 
 /// What every candidate of one command is judged over.
 struct Observed<'a> {
+    picking: bool,
     candidates: Vec<(&'a str, Option<&'a str>)>,
     configured: HashSet<&'a str>,
     /// The stored quota evidence, unless quota is off here.

@@ -643,12 +643,14 @@ pub fn run(
     slot: &str,
     print: bool,
     command_snapshot: Option<&str>,
+    picked: bool,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
     let mut claim = None;
+    let lock = (!print).then_some(&mut claim);
     let (mut plan, mut choice, mut texts) =
-        match build_with_snapshot(dir, slot, command_snapshot, (!print).then_some(&mut claim)) {
+        match build_with_snapshot(dir, slot, command_snapshot, picked, lock) {
             Ok(built) => built,
             Err(why) => {
                 writeln!(err, "ae: {why}")?;
@@ -1016,7 +1018,7 @@ fn exec_with(
 /// seat, a profile this machine does not configure, or a command line the
 /// direct exec cannot run.
 pub fn build(dir: &Path, slot: &str) -> Result<Plan, String> {
-    build_with_snapshot(dir, slot, None, None).map(|(plan, ..)| plan)
+    build_with_snapshot(dir, slot, None, false, None).map(|(plan, ..)| plan)
 }
 
 fn taken_notice(seat: &Seat, who: &str) -> String {
@@ -1075,6 +1077,7 @@ fn build_with_snapshot(
     dir: &Path,
     slot: &str,
     command_snapshot: Option<&str>,
+    picked: bool,
     claim: Option<&mut Option<std::fs::File>>,
 ) -> Result<(Plan, Choice, proof::Start), String> {
     // Before the seat: an id that changes from here on differs from the one the
@@ -1090,6 +1093,8 @@ fn build_with_snapshot(
         (None, None)
     };
     let (current, identity) = launch_store(slot, &seat)?;
+    let manual = admission.is_some() || mode == Mode::Resume || command_snapshot.is_none();
+    check_pick(&seat, picked.then_some(&identity), manual)?;
     let (texts, slim_words) = start_texts(dir, slot, &seat, &identity)?;
     let spend = texts.spend_digest();
     let charter = seat_charter(dir, slot, texts.instructions.as_deref());
@@ -1139,7 +1144,7 @@ fn build_with_snapshot(
     if let Some(admitted) = admission {
         admitted.apply(client, outer)?;
     } else {
-        reconcile_config_home(client, seat.tool, &current, &identity);
+        reconcile_config_home(client, seat.tool, &current, &identity, picked);
     }
     if exact && let Some(question) = seat.tool.resume_question() {
         client.apply_default(question.age_default, outer);
@@ -2469,6 +2474,31 @@ struct ConfigHomeIdentity {
     new_base_row: Option<String>,
 }
 
+fn check_pick(seat: &Seat, id: Option<&ConfigHomeIdentity>, manual: bool) -> Result<(), String> {
+    use crate::launch_cmd::Resolved;
+    let Some(id) = id else { return Ok(()) };
+    if manual {
+        return Err("invalid automatic first launch".to_owned());
+    }
+    if seat.tool.adapter().config_home_env.is_some() {
+        if id.new_row.is_some() || !matches!(id.effective, Resolved::Path(_)) {
+            return Err("missing automatic config_home proof".to_owned());
+        }
+        check_path(&id.effective)?;
+        if let crate::meta::RecordedConfigHomeBase::Path(home) = &id.recorded_base {
+            check_path(&Resolved::Path(home.clone()))?;
+        }
+    }
+    Ok(())
+}
+
+fn check_path(path: &crate::launch_cmd::Resolved) -> Result<(), String> {
+    if canonical_config_home(path)? != *path {
+        return Err(format!("picked config_home changed at {path:?}"));
+    }
+    Ok(())
+}
+
 fn launch_store(
     slot: &str,
     seat: &Seat,
@@ -3299,21 +3329,23 @@ fn reconcile_config_home(
     tool: ToolKind,
     current: &crate::launch_cmd::ConfigHomeResolution,
     identity: &ConfigHomeIdentity,
+    picked: bool,
 ) {
     match &identity.recorded {
         crate::meta::RecordedConfigHome::Implicit(_) => {
-            if current.explicit {
+            if picked || current.explicit {
                 use_default_config_home(prefix, tool);
             }
             if let crate::meta::RecordedConfigHomeBase::Path(base) = &identity.recorded_base
-                && identity.current_base != crate::launch_cmd::Resolved::Path(base.clone())
+                && (picked
+                    || identity.current_base != crate::launch_cmd::Resolved::Path(base.clone()))
             {
                 apply_recorded_home(prefix, base);
             }
         }
         crate::meta::RecordedConfigHome::Path(path) => {
             let effective = crate::launch_cmd::Resolved::Path(path.clone());
-            if !current.explicit || current.home != effective {
+            if picked || !current.explicit || current.home != effective {
                 apply_config_home(prefix, tool, &effective);
             }
         }

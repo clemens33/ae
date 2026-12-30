@@ -3118,11 +3118,19 @@ fn newest_opening(bytes: &[u8], id: &str) -> Option<crate::events::Event> {
 
 /// Entry routes without a resolved seat (goal/compact/spawn) use this same owner.
 pub(crate) fn refuse_role_entry(dir: &Path, err: &mut impl Write) -> io::Result<bool> {
+    refuse_spawn_entry(dir, err, false)
+}
+
+pub(crate) fn refuse_spawn_entry(
+    dir: &Path,
+    err: &mut impl Write,
+    preview: bool,
+) -> io::Result<bool> {
     let session = crate::own_session(dir);
     let (_, bytes) = match address_meta(dir, &session) {
         Ok(meta) => meta,
         Err(why) => {
-            refuse_address(dir, &why, err)?;
+            report_refusal(dir, "", &(&why).into(), Stage::BeforeInput, preview, err)?;
             return Ok(true);
         }
     };
@@ -3141,7 +3149,7 @@ pub(crate) fn refuse_role_entry(dir: &Path, err: &mut impl Write) -> io::Result<
             admit_agent_address(dir, &server, &target, AddressMode::Initiate).map(|_| ())
         });
     if let Err(why) = route {
-        refuse_address(dir, &why, err)?;
+        report_refusal(dir, "", &why, Stage::BeforeInput, preview, err)?;
         return Ok(true);
     }
     Ok(false)

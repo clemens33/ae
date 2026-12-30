@@ -99,6 +99,8 @@ pub(crate) struct Advice {
     pub(crate) lines: Vec<String>,
     /// What proved USE IT.
     pub(crate) use_it: Option<String>,
+    /// Least binding headroom for spawn. Only unlimited relief can prove infinity.
+    pub(crate) left: Option<f64>,
     /// The weekly rate SPREAD compares, in percent per hour.
     pub(crate) spread: Option<f64>,
     pub(crate) account: Option<AccountKey>,
@@ -151,7 +153,7 @@ impl Evidence {
     }
 
     /// Judge one candidate.
-    pub(crate) fn advise(&self, asked: &Asked<'_>) -> Advice {
+    pub(crate) fn advise(&self, asked: &Asked<'_>, picking: bool) -> Advice {
         let at = (asked.profile.to_owned(), asked.client.map(str::to_owned));
         let Some(account) = self.accounts.get(&at) else {
             return Advice {
@@ -160,10 +162,13 @@ impl Evidence {
             };
         };
         let groups: Vec<&Group> = groups_of(&self.observation.groups, account).collect();
-        Advice {
-            account: Some(account.clone()),
-            ..Case::of(self, account, &groups, asked).advice()
+        let case = Case::of(self, account, &groups, asked);
+        let mut advice = case.advice();
+        advice.account = Some(account.clone());
+        if picking {
+            case.measure(&mut advice, &groups);
         }
+        advice
     }
 }
 
@@ -237,6 +242,7 @@ struct Judged<'a> {
     row: &'a Row,
     window: Window,
     derived: Derived,
+    before_credits: f64,
 }
 
 impl Judged<'_> {
@@ -358,12 +364,15 @@ enum Cap {
 }
 
 impl Cap {
-    fn of(groups: &[&Group], now: i64) -> Self {
-        let claims = Claims::newest(groups.iter().filter_map(|group| {
+    fn claims(groups: &[&Group]) -> Option<Claims<bool>> {
+        Claims::newest(groups.iter().filter_map(|group| {
             let account = &group.policy.account;
             Some((account.spend_control_reached?, account.spend_observed_at))
-        }));
-        let Some(claims) = claims else {
+        }))
+    }
+
+    fn of(groups: &[&Group], now: i64) -> Self {
+        let Some(claims) = Self::claims(groups) else {
             return Self::Open;
         };
         match (claims.uncontested(), claims.status(now)) {
@@ -469,6 +478,41 @@ impl<'a> Case<'a> {
 
     fn complete(&self) -> bool {
         self.gaps.is_empty()
+    }
+
+    // A conflicting reading cannot lift a veto at the same second for an actual start.
+    fn measure(&self, advice: &mut Advice, groups: &[&Group]) {
+        if let Some(cap) = Cap::claims(groups)
+            && cap.status(self.now) == Status::Fresh
+            && cap.newest.contains(&true)
+        {
+            advice.against.push("spend cap reached".to_owned());
+        }
+        let current = self.current();
+        let mut known = self.complete() && !current.is_empty();
+        let mut left = f64::INFINITY;
+        for held in current {
+            if !held.fresh() {
+                known = false;
+                continue;
+            }
+            if held.window.judged >= 100.0 {
+                advice
+                    .against
+                    .push(format!("exhausted {}", held.evidence(self.now)));
+            }
+            match held.derived.effective {
+                Effective::Unlimited => {}
+                Effective::Credits { .. }
+                    if held.before_credits >= 100.0
+                        || (held.weekly() && held.before_credits >= PARK) =>
+                {
+                    known = false;
+                }
+                _ => left = left.min(100.0 - held.before_credits),
+            }
+        }
+        advice.left = known.then_some(left);
     }
 
     /// Every rule, in its printed order.
@@ -893,6 +937,7 @@ fn judge<'a>(held: Stored<'a>, credits: &Proof<'_>, now: i64) -> Option<Judged<'
     let derived = super::derived(&gated.policy, held.row)?;
     Some(Judged {
         key: WindowKey::of(held.row),
+        before_credits: super::derived(&held.group.relieved_by(None).policy, held.row)?.judged(),
         row: held.row,
         window: window(&gated, held.row, now)?,
         derived,
@@ -951,7 +996,7 @@ fn names(readings: &[&Judged<'_>]) -> String {
 }
 
 /// A percentage as a reason prints it: two digits, so a threshold never reads as crossed.
-fn percent(value: f64) -> String {
+pub(crate) fn percent(value: f64) -> String {
     super::percent_label(&format!("{value:.2}"))
 }
 

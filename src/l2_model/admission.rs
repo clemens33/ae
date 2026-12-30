@@ -66,6 +66,49 @@ pub enum Tier {
 impl Tier {
     const ALL: [Self; 3] = [Self::Top, Self::Build, Self::Chore];
 
+    pub(crate) fn requested(
+        file: &Path,
+        text: &str,
+        role: &str,
+        size: &str,
+    ) -> Result<Self, String> {
+        use Tier::{Build, Chore, Top};
+        let mut table = [
+            ("build", [Build, Build, Top]),
+            ("review", [Build, Build, Top]),
+            ("navigate", [Chore, Build, Build]),
+            ("chore", [Chore, Chore, Build]),
+            ("research", [Build, Build, Top]),
+            ("judge", [Top; 3]),
+        ];
+        let mut seen = BTreeSet::new();
+        for entry in config::section_entries(file, text, "spawn_tiers")? {
+            let key = entry.key;
+            let bad = || format!("invalid or repeated [spawn_tiers] key {}", echo(&key));
+            let (_, row) = table
+                .iter_mut()
+                .find(|(name, _)| *name == key)
+                .ok_or_else(bad)?;
+            let mut words = entry.value.as_deref().unwrap_or_default().split('/');
+            for tier in row {
+                let word = words.next().ok_or_else(bad)?;
+                *tier = Self::ALL
+                    .into_iter()
+                    .find(|t| t.word() == word)
+                    .ok_or_else(bad)?;
+            }
+            if words.next().is_some() || !seen.insert(key.clone()) {
+                return Err(bad());
+            }
+        }
+        let index = ["S", "M", "L"].iter().position(|&s| s == size);
+        table
+            .into_iter()
+            .find(|(name, _)| *name == role)
+            .and_then(|(_, row)| row.get(index?).copied())
+            .ok_or_else(|| "automatic spawn needs --role and --size".to_owned())
+    }
+
     /// The config word.
     #[must_use]
     pub const fn word(self) -> &'static str {

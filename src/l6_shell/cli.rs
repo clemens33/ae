@@ -894,6 +894,8 @@ pub enum Request {
         /// A launch-preflighted command that must not be re-read from config.
         command_snapshot: Option<String>,
     },
+    /// First invocation of an automatically assigned seat, with its birth command.
+    PickedRun(PathBuf, String, String),
     /// `_install --from <bundle-dir>` — publish a verified bundle.
     Install {
         /// The whole tail, validated by [`crate::install::run`] so the refusal
@@ -1600,22 +1602,28 @@ impl Request {
     fn parse_run(tail: &[String]) -> Self {
         let mut print = false;
         let mut command_snapshot = None;
+        let mut picked = false;
         let mut operands: Vec<&String> = Vec::new();
         let mut words = tail.iter();
         while let Some(word) = words.next() {
             match word.as_str() {
                 "--print" => print = true,
+                "--picked" if !picked => picked = true,
                 "--command-snapshot" if command_snapshot.is_none() => {
                     let Some(command) = words.next() else {
                         return Self::MissingOperand(RUN);
                     };
                     command_snapshot = Some(command.clone());
                 }
-                "--command-snapshot" => return Self::UsageError(word.clone()),
+                "--command-snapshot" | "--picked" => return Self::UsageError(word.clone()),
                 _ => operands.push(word),
             }
         }
         match operands.as_slice() {
+            [dir, slot] if picked => match command_snapshot {
+                Some(cmd) if !print => Self::PickedRun(PathBuf::from(*dir), (*slot).clone(), cmd),
+                _ => Self::UsageError("--picked".to_owned()),
+            },
             [dir, slot] => Self::Run {
                 dir: PathBuf::from(*dir),
                 slot: (*slot).clone(),
@@ -1669,6 +1677,7 @@ impl Request {
             | Self::Autoupgrade { .. }
             | Self::OrchestratorIdle { .. }
             | Self::ShimsRender { .. }
+            | Self::PickedRun(..)
             | Self::Run { .. }
             | Self::State { .. }
             | Self::Goal { .. }
@@ -1778,6 +1787,7 @@ impl Request {
             | Self::Quota { dir, .. }
             | Self::Usage { dir, .. }
             | Self::UsageHourly { dir, .. }
+            | Self::PickedRun(dir, ..)
             | Self::Run { dir, .. }
             | Self::ShimsRender { dir, .. } => Some(dir),
             Self::AutoReseat { tail } | Self::SelfReseat { tail } | Self::AutoEffort { tail } => {
