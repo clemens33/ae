@@ -563,13 +563,14 @@ fn the_memory_pack_leaves_out_what_was_closed_for_an_earlier_seat() {
     assert_eq!(marks, 2, "only the two open rows: {section}");
 }
 
-/// These records end no seat of this slot, or they stand before its first row. Each journal begins
-/// with a `retire` of the slot, so a cut exists, and it hides nothing after it.
+/// These records end no seat of this slot, or they stand before its first row. In each journal a
+/// `retire` of the slot stands before every row, so a cut exists, and it hides nothing after it.
 ///
 /// Guard, green on the base.
 ///
 /// Kills: a cut at the first record that looks like the end of a seat: of the peer, without a slot,
-/// that ae cannot parse, of another session by its name or by its id, or of one request.
+/// that ae cannot parse, of another session by its name or by its id, or of one request. Also a
+/// request that is judged by its first opening instead of its newest one.
 #[test]
 fn a_record_that_ends_no_seat_of_this_slot_hides_nothing() {
     let (rig, pane) = world("is-nocut", "");
@@ -608,6 +609,10 @@ fn a_record_that_ends_no_seat_of_this_slot_hides_nothing() {
         ),
     ] {
         let mut journal = Journal::new();
+        // The seat before had `a1` too, under the same id. Its newest opening is of this seat.
+        for table in [INBOX, MINE] {
+            journal.asked(table, ('a', 1), worker, scribe);
+        }
         journal.retired("");
         for table in [INBOX, MINE] {
             journal.answered(table, ('a', 1), worker, scribe);
@@ -756,4 +761,27 @@ fn the_question_before_a_compaction_names_no_request_that_a_retire_closed() {
     let mut want = INBOX.ids(&[('a', 3..=3), ('c', 3..=3)]);
     want.push(MINE.id('c', 13));
     assert_eq!(named, want, "{text}");
+}
+
+/// `requests all` is the table of the session, not of a seat. A reader in a used slot gets the same
+/// rows as anyone else: one count of hidden rows, and no words about earlier seats.
+///
+/// Guard, green on the base.
+///
+/// Kills: a table of the session that leaves out, counts apart or marks the rows of earlier seats.
+#[test]
+fn the_table_of_the_whole_session_knows_no_earlier_seats() {
+    let (rig, pane) = world("is-session", &three_seats(true));
+    let all = Table {
+        mode: "all",
+        ..MINE
+    };
+    let seen = view(&rig, "s", all, "", &pane);
+    let mut want = vec![INBOX.id('a', 3), MINE.id('a', 3), INBOX.id('c', 3)];
+    want.extend(MINE.ids(&[('c', 3..=13)]));
+    assert_eq!(seen.ids(), want, "{seen:?}");
+    assert!(seen.marked().is_empty(), "{seen:?}");
+    // 13 closed ones of the inbox and 23 of the outbox, less the newest ten.
+    let last = footer(&rig, "s", all, 26, 0);
+    assert_eq!(seen.rest, [last], "{seen:?}");
 }
