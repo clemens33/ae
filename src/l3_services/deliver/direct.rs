@@ -244,7 +244,7 @@ fn remember(
 pub(super) fn attempt(
     request: &Request<'_>,
     framed: &str,
-) -> Option<Result<DeliveryVerification, ()>> {
+) -> Option<Result<DeliveryVerification, &'static str>> {
     let dir = super::target_meta_dir(request);
     let global = crate::config::global_config_of(&dir)?;
     if !crate::features::on(&global, crate::features::Feature::Direct) {

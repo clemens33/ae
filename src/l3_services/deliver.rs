@@ -869,6 +869,25 @@ fn queue_candidate(
             .is_none()
 }
 
+fn queue_result(
+    result: Result<DeliveryVerification, &'static str>,
+    body_file: String,
+    framed: String,
+    err: &mut impl Write,
+) -> io::Result<Result<Delivered, Failure>> {
+    match result {
+        Ok(verification) => Ok(Ok(Delivered {
+            body_file,
+            framed,
+            verification,
+        })),
+        Err(reason) => {
+            writeln!(err, "ae: not delivered: {reason}")?;
+            Ok(Err(refused(&body_file, Stage::BeforeInput)))
+        }
+    }
+}
+
 /// [`deliver_checked`] under `policy`.
 fn deliver_with(
     request: &Request<'_>,
@@ -904,15 +923,7 @@ fn deliver_with(
     if queue_candidate(request, policy, tool, &mode, guard)
         && let Some(result) = direct::attempt(request, &framed)
     {
-        let Ok(verification) = result else {
-            writeln!(err, "ae: not delivered: the conversation changed")?;
-            return Ok(Err(refused(&body_file, Stage::BeforeInput)));
-        };
-        return Ok(Ok(Delivered {
-            body_file,
-            framed,
-            verification,
-        }));
+        return queue_result(result, body_file, framed, err);
     }
     if let Err(failure) = quiet_or_abandoned(request, (input.model, tool), guard, &body_file, err)?
     {

@@ -57,6 +57,7 @@ fn materialize(base: &Path) -> Option<String> {
     private(&root)?;
     let hash = crate::install::sha256_hex(format!("{META}\n{HOOKS}\n{SCRIPT}").as_bytes());
     let path = root.join(hash);
+    let folders = [("hooks", 2), (".claude-plugin", 1), ("", 2)];
     let members = [
         (".claude-plugin/plugin.json", META),
         ("hooks/hooks.json", HOOKS),
@@ -75,14 +76,26 @@ fn materialize(base: &Path) -> Option<String> {
                 .set_permissions(fs::Permissions::from_mode(0o400))
                 .ok()?;
         }
+        for (name, _) in folders {
+            fs::set_permissions(stage.join(name), fs::Permissions::from_mode(0o500)).ok()?;
+        }
         if fs::rename(&stage, &path).is_err() {
+            for (name, _) in folders.into_iter().rev() {
+                let _ = fs::set_permissions(stage.join(name), fs::Permissions::from_mode(0o700));
+            }
             let _ = fs::remove_dir_all(stage);
         }
     }
-    for (name, count) in [("", 2), ("hooks", 2), (".claude-plugin", 1)] {
+    for (name, count) in folders {
         let sub = path.join(name);
         store::prove_real_directory(&sub).ok()?;
-        if store::stream_entries(&sub).ok()?.count() != count {
+        if store::stream_entries(&sub).ok()?.count() != count
+            || store::node_meta(&sub).ok()?.permissions().mode() & 0o777 != 0o500
+        {
+            eprintln!(
+                "ae: unexpected files or permissions in {}. Using pane delivery.",
+                sub.display()
+            );
             return None;
         }
     }

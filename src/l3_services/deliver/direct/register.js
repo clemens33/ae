@@ -18,6 +18,11 @@ async function take($, name) {
   const held = dir + '/held/' + name
   const receipt = dir + '/receipts/' + name.slice(0, -4)
   const finish = result => publish($, receipt, result)
+  const stale = async () => {
+    const id = await $.session.id()
+    if (conversation !== id) await announce($, id)
+    return finish('stale')
+  }
   const seen = await $.session.id()
   const stamp = generation
   await $.fs.rename(dir + '/inbox/' + name, held)
@@ -26,10 +31,10 @@ async function take($, name) {
   if (at < 1) return
   const head = JSON.parse(body.slice(0, at))
   const text = body.slice(at + 1)
-  if (head.launch !== launch || head.conversation !== seen || head.generation !== stamp) return finish('stale')
+  if (head.launch !== launch || head.conversation !== seen || head.generation !== stamp) return stale()
   const current = await $.session.id()
   if (head.launch !== launch || head.conversation !== current || current !== conversation || head.generation !== generation) {
-    return finish('stale')
+    return stale()
   }
   $.prompt.submit({ text, wait: false }).then(
     answer => finish(answer.drop ? 'drop ' + answer.drop : 'ok'),

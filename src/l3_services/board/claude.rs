@@ -1,7 +1,7 @@
 //! The Claude Code board reader: transcript JSONL bytes in, human rows out.
 //!
-//! PURE: no I/O, no env, no clock. The caller locates the file and hands over
-//! its bytes; this module never sees a path. Behaviour is ported from the jq
+//! The board caller locates the file and hands over its bytes. The delivery
+//! proof opens a bounded span through the same door. Behaviour is ported from the jq
 //! reference (`.local/distill-probe.jq`), never its text:
 //!
 //! * only newline-terminated lines are records; a torn tail is reported, never
@@ -110,25 +110,59 @@ pub fn read_stream(
 /// Before publication require a typed turn. Afterwards only the two observed
 /// plugin forms in the same transcript, past that byte boundary, can prove entry.
 pub(crate) fn proof(
-    entry: &crate::meta::RosterEntry,
-    offset: u64,
+    home: &std::path::Path,
+    id: &str,
+    door: &std::path::Path,
+    offset: &mut u64,
     wanted: Option<&str>,
-) -> Option<u64> {
-    let tool = ToolKind::carrier();
-    let (path, meta) = super::locate_seat(super::stream_row(tool), tool, entry, None).ok()?;
-    let id = entry.harness_session.as_deref()?;
-    let mut found = false;
-    super::stream_transcript(&path, &meta, offset, super::FNV_BASIS, &mut |line| {
-        if let super::LineBody::Full(bytes) = line.body
-            && let Ok(text) = std::str::from_utf8(&bytes)
-            && let Ok(row) = crate::json::parse(text)
-            && direct_row(&row, id, wanted)
+) -> Option<bool> {
+    use crate::store::{self, SourceRead};
+    const WINDOW: u64 = 4 << 20;
+    let thread = crate::usage::valid_id(Some(id))?;
+    let file =
+        crate::usage::locate_claude_parent(home, &thread, &mut super::Budget::new()).ok()??;
+    let size = file.metadata.len();
+    let (dev, ino) = super::identity_of(&file.metadata);
+    let stamp = format!("{thread}:{dev}:{ino}");
+    if wanted.is_none() {
+        *offset = size;
+        if let Ok(SourceRead::Ready(bytes)) = store::read_capped_in(door, "typed", 512)
+            && bytes == stamp.as_bytes()
         {
-            found = true;
+            return Some(true);
         }
-    })
+    }
+    let from = if wanted.is_some() {
+        *offset
+    } else {
+        size.saturating_sub(WINDOW)
+    };
+    let mut found = false;
+    let end = size.min(from.saturating_add(WINDOW));
+    let commit = super::stream_span(
+        &file.path,
+        &file.metadata,
+        from,
+        end,
+        super::FNV_BASIS,
+        &mut |line| {
+            if (wanted.is_some() || from == 0 || line.offset > from)
+                && let super::LineBody::Full(bytes) = line.body
+                && let Ok(text) = std::str::from_utf8(&bytes)
+                && let Ok(row) = crate::json::parse(text)
+                && direct_row(&row, id, wanted)
+            {
+                found = true;
+            }
+        },
+    )
     .ok()?;
-    found.then_some(meta.len())
+    if wanted.is_some() {
+        *offset = commit.committed;
+    } else if found {
+        let _ = store::publish_private_in(door, "typed", stamp.as_bytes());
+    }
+    Some(found)
 }
 
 fn direct_row(row: &crate::json::Value, id: &str, wanted: Option<&str>) -> bool {

@@ -38,14 +38,18 @@ fn ready(door: &Path, target: &Target, start: &str) -> Option<i64> {
     .then(|| number(&value, "generation"))?
 }
 
-fn dropped(door: &Path, id: &str) -> bool {
-    read(&door.join("receipts"), id, 4096).is_some_and(|s| {
-        let line = s.trim_end();
-        line == "stale"
-            || line
-                .strip_prefix("drop ")
-                .is_some_and(|reason| !reason.is_empty() && !reason.contains('\n'))
-    })
+#[derive(PartialEq, Eq)]
+enum Refusal {
+    Stale,
+    Drop,
+}
+
+fn refusal(door: &Path, id: &str) -> Option<Refusal> {
+    let receipt = read(&door.join("receipts"), id, 4096)?;
+    if receipt.trim_end() == "stale" {
+        return Some(Refusal::Stale);
+    }
+    (!receipt.strip_prefix("drop ")?.trim().is_empty()).then_some(Refusal::Drop)
 }
 
 pub(super) fn submit(
@@ -54,14 +58,17 @@ pub(super) fn submit(
     request: &Request<'_>,
     framed: &str,
     sender: (&str, &str),
-) -> Option<Result<Proof, ()>> {
+) -> Option<Result<Proof, &'static str>> {
     let root = seat.dir.join("direct");
     let start = target.live(seat)?;
     let launch = current(&root, seat.slot, &start.start)?;
     let door = carrier::folder(&root, seat.slot, &launch)?;
     store::prove_real_directory(&door).ok()?;
     let generation = ready(&door, target, &start.start)?;
-    let offset = crate::board::claude::proof(&target.entry, 0, None)?;
+    let mut offset = 0;
+    if !crate::board::claude::proof(&target.home, &target.thread, &door, &mut offset, None)? {
+        return None;
+    }
     let head = V::obj([
         ("launch", V::str(&launch)),
         ("conversation", V::str(&target.thread)),
@@ -74,7 +81,7 @@ pub(super) fn submit(
     let id = format!("{stamp:020}-{}", crate::launch::generate_uuid());
     let text = format!("{framed}\n⟦ae:direct {id}⟧");
     let _writer = store::lock(&door.join(format!("{id}.lock")), Duration::ZERO).ok()?;
-    let key = format!("{launch}:{id}:{offset}");
+    let key = format!("{launch}:{id}:{offset}:{}", target.home.to_str()?);
     super::remember(seat.dir, request, target, &key, sender)?;
     let finish = || store::publish_private_in(&door, &id, b"done").ok();
     if ready(&door, target, &start.start) != Some(generation)
@@ -82,7 +89,7 @@ pub(super) fn submit(
         || current(&root, seat.slot, &start.start).as_ref() != Some(&launch)
     {
         finish()?;
-        return Some(Err(()));
+        return Some(Err("the seat or readiness check failed before submission"));
     }
     let file = format!("{id}.msg");
     if store::publish_private_in(
@@ -97,21 +104,31 @@ pub(super) fn submit(
     }
     let until = Instant::now() + Duration::from_secs(15);
     while Instant::now() < until {
-        if crate::board::claude::proof(&target.entry, offset, Some(&text)).is_some() {
+        if crate::board::claude::proof(
+            &target.home,
+            &target.thread,
+            &door,
+            &mut offset,
+            Some(&text),
+        ) == Some(true)
+        {
             let _ = finish();
             return Some(Ok(Proof::Verified));
         }
-        if dropped(&door, &id)
+        if let Some(reason) = refusal(&door, &id)
             && finish().is_some()
             && std::fs::remove_file(door.join("receipts").join(&id)).is_ok()
         {
             if target.live(seat).as_ref() == Some(&start)
                 && current(&root, seat.slot, &start.start).as_ref() == Some(&launch)
-                && ready(&door, target, &start.start).is_some()
+                && ready(&door, target, &start.start)
+                    .is_some_and(|now| reason == Refusal::Drop || now > generation)
             {
                 return None;
             }
-            return Some(Err(()));
+            return Some(Err(
+                "the conversation changed or the seat could no longer be proved",
+            ));
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -153,7 +170,8 @@ pub(crate) fn settle(dir: &Path, closing: Option<&str>, events: &[Event]) {
 fn resolve(dir: &Path, root: &Path, row: &Event) -> Option<()> {
     let slot = row.target_slot.value()?;
     let (launch, rest) = row.outcome.as_deref()?.split_once(':')?;
-    let (id, offset) = rest.split_once(':')?;
+    let (id, anchor) = rest.split_once(':')?;
+    let (offset, home) = anchor.split_once(':')?;
     let (stamp, uuid) = id.split_once('-')?;
     if stamp.len() != 20
         || !stamp.bytes().all(|b| b.is_ascii_digit())
@@ -163,8 +181,12 @@ fn resolve(dir: &Path, root: &Path, row: &Event) -> Option<()> {
     }
     let door = carrier::folder(root, slot, launch)?;
     store::prove_real_directory(&door).ok()?;
+    let pending = || matches!(store::read_capped_in(&door, id, 8), Ok(SourceRead::Absent));
+    if !pending() {
+        return None;
+    }
     let _writer = store::lock(&door.join(format!("{id}.lock")), Duration::ZERO).ok()?;
-    if !matches!(store::read_capped_in(&door, id, 8), Ok(SourceRead::Absent)) {
+    if !pending() {
         return None;
     }
     let meta = crate::session::read_meta(dir).ok()?;
@@ -176,16 +198,22 @@ fn resolve(dir: &Path, root: &Path, row: &Event) -> Option<()> {
     let file = format!("{id}.msg");
     let held = read(&door.join("held"), &file, 1 << 22);
     if let Some((_, text)) = held.as_deref().and_then(|body| body.split_once('\n')) {
-        let mut entry = meta.roster().iter().find(|e| e.slot == slot)?.clone();
-        entry.harness_session = row.summary.clone();
-        if text.ends_with(&format!("⟦ae:direct {id}⟧"))
-            && crate::board::claude::proof(&entry, offset.parse().ok()?, Some(text)).is_some()
+        let account = Path::new(home);
+        if account.is_absolute()
+            && text.ends_with(&format!("⟦ae:direct {id}⟧"))
+            && crate::board::claude::proof(
+                account,
+                row.summary.as_deref()?,
+                &door,
+                &mut offset.parse().ok()?,
+                Some(text),
+            ) == Some(true)
         {
             return store::publish_private_in(&door, id, b"done").ok();
         }
     }
     let untouched = gone && read(&door.join("inbox"), &file, 1 << 22).is_some();
-    let lost = untouched || dropped(&door, id);
+    let lost = untouched || refusal(&door, id).is_some();
     if gone || lost {
         report(dir, row, id, lost)?;
         store::publish_private_in(&door, id, b"done").ok()?;
@@ -206,7 +234,8 @@ fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
     let agent = meta
         .roster()
         .iter()
-        .find(|e| Some(e.slot.as_str()) == row.actor_slot.value())?;
+        .find(|e| Some(e.slot.as_str()) == row.actor_slot.value())
+        .or_else(|| meta.roster().iter().find(|e| e.slot == "main"))?;
     let result = if lost { "not delivered" } else { "uncertain" };
     let reference = row.reference.as_deref().unwrap_or_default();
     let summary = format!("{result}: {reference} {id}");

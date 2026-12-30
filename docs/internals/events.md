@@ -216,6 +216,16 @@ Only a positive delete can close a pending request through `retire-request`.
 A `direct-cleanup` row tells the lead which message ae removed or which one can still arrive.
 A row missing from the queue can already have reached the conversation.
 
+For Claude Code, ae writes `direct-pending` before it publishes a message in the recipient inbox.
+`outcome` holds `<start uuid>:<message id>:<transcript byte offset>:<absolute account directory>`.
+The directory can contain colons. The summary identifies the conversation. These fields let
+ae check the original transcript even after the seat changes accounts or tools.
+A matching plugin record proves delivery. A refusal or an unclaimed file after restart proves
+loss. Only a proved loss closes the request. If the client claimed the message and proof is
+missing at restart, the result is `uncertain`. The request stays open.
+Claude Code cleanup writes one `direct-cleanup` row in the sender session for a loss or
+an uncertain result. It addresses the sending seat or the lead if that seat has retired.
+
 ## Actions
 
 | Action | Emitted by | Meaning |
