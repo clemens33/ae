@@ -111,6 +111,8 @@ pub struct AgentEntry {
     pub observed: crate::harness_state::HarnessState,
     /// The agent's declared work state.
     pub state: Option<String>,
+    /// Currency of the raw declaration, when one exists. Human table only.
+    pub declaration_current: Option<bool>,
     /// Done confirmation status, for the human table only.
     pub done_progress: Option<crate::watchdog::DoneProgress>,
     /// Wait confirmation status, for the human table only.

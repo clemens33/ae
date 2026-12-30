@@ -748,6 +748,7 @@ const CONSOLE_KEY: &str = "console record ";
 struct Standing {
     label: String,
     card: Option<(String, String)>,
+    first: Option<usize>,
 }
 
 impl Standing {
@@ -758,8 +759,28 @@ impl Standing {
         };
         Self {
             label: tag(&item.kind),
+            first: item.record,
             card,
         }
+    }
+
+    fn closing(&self, lane: &Lane) -> String {
+        if let Some((seat, _)) = &self.card {
+            for row in &lane.items {
+                match &row.kind {
+                    Kind::Asked { to, via: None, .. } | Kind::Inbound { to, .. }
+                        if to == seat && row.record > self.first =>
+                    {
+                        return format!("{} · you wrote to {seat}", self.label);
+                    }
+                    Kind::Card { seat: now } if now == seat => {
+                        return format!("{} · {seat} asks another question", self.label);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        format!("{} is no longer standing", self.label)
     }
 }
 
@@ -843,9 +864,12 @@ fn turn_key(item: &Item) -> String {
     if let Kind::Fleet { id, .. } = &item.kind {
         return format!("fleet|{id}");
     }
+    if let Kind::Card { seat } = &item.kind {
+        return format!("card|{seat}|{:?}|{}", item.record, item.body);
+    }
     match &item.record {
-        Some(record) => format!("{CONSOLE_KEY}{record}"),
-        None => format!("{}|{:?}|{}", item.micros, item.kind, item.body),
+        Some(record) if item.in_thread() => format!("{CONSOLE_KEY}{record}"),
+        _ => format!("{}|{:?}|{}", item.micros, item.kind, item.body),
     }
 }
 
@@ -1064,7 +1088,7 @@ impl Printed {
             }
             for (key, was) in &self.open {
                 if !standing.contains_key(key) {
-                    let closed = format!("-- closed: {} is no longer standing\n\n", was.label);
+                    let closed = format!("-- closed: {}\n\n", was.closing(lane));
                     out.push_str(&self.style.dim(&closed));
                     self.shown.remove(key);
                 }
@@ -1317,7 +1341,7 @@ impl Printed {
         out.extend(rows);
         if hidden > 0 {
             self.handle += 1;
-            let record = item.record.is_some();
+            let record = item.in_thread();
             let slot = Slot {
                 turn,
                 record,

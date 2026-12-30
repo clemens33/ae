@@ -226,9 +226,8 @@ pub struct Item {
     pub micros: i64,
     pub kind: Kind,
     pub body: String,
-    /// The position in the read of the journal record a console row came
-    /// from: its identity across re-reads, whatever that record's stamp or
-    /// body read says this time.
+    /// The journal position of a console or bridge record or the first declaration
+    /// of a standing question, independent of the displayed timestamp.
     pub record: Option<usize>,
 }
 
@@ -237,6 +236,13 @@ pub struct Item {
 pub struct Lane {
     pub items: Vec<Item>,
     pub coverage: Vec<String>,
+}
+
+impl Item {
+    /// Only the console thread carries its own order for answer routing.
+    pub(crate) fn in_thread(&self) -> bool {
+        self.record.is_some() && !matches!(self.kind, Kind::Card { .. } | Kind::Inbound { .. })
+    }
 }
 
 /// The fleet feed's lines as lane items, oldest first.
@@ -925,11 +931,11 @@ fn journal_items(
         } else {
             continue;
         };
-        items.push(item(
-            kind,
-            micros(event),
-            event.summary.as_deref().unwrap_or(""),
-        ));
+        let mut row = item(kind, micros(event), event.summary.as_deref().unwrap_or(""));
+        if matches!(row.kind, Kind::Inbound { .. }) {
+            row.record = Some(at);
+        }
+        items.push(row);
     }
     (items, other_say, echoes)
 }
@@ -996,6 +1002,24 @@ fn past_runs<'a>(
     runs
 }
 
+/// The latest declaration dates the card. The first in this uninterrupted
+/// run identifies it across polls, even if a human answered in the same second.
+fn card_start(session: &str, seat: &Seat, events: &[Event], card: &Event) -> Option<usize> {
+    let mut first = None;
+    let run = watchdog::since_retirement(events, &seat.slot, &seat.name);
+    for (at, event) in run.iter().enumerate().rev() {
+        let own = watchdog::event_is_actor(event, session, &seat.slot, &seat.name);
+        if own && event.declared_state() == Some("waiting-user") && event.summary == card.summary {
+            first = Some(events.len() - run.len() + at);
+        } else if (own || watchdog::event_is_addressed_to(event, session, &seat.slot, &seat.name))
+            && watchdog::ends_quiet("waiting-user", event, own, &[])
+        {
+            break;
+        }
+    }
+    first
+}
+
 /// What a lead-pair seat still asks of the human: its CURRENT `waiting-user`
 /// declaration, and the watchdog's uncleared `human-prompt`.
 fn standing_items(session: &str, seats: &[Seat], events: &[Event]) -> Vec<Item> {
@@ -1022,11 +1046,11 @@ fn standing_items(session: &str, seats: &[Seat], events: &[Event]) -> Vec<Item> 
         });
         let prompt = prompt.map(|event| (event, Kind::NeedsYou { seat: seat_name }));
         for (event, kind) in card.into_iter().chain(prompt) {
-            items.push(item(
-                kind,
-                micros(event),
-                event.summary.as_deref().unwrap_or(""),
-            ));
+            let mut row = item(kind, micros(event), event.summary.as_deref().unwrap_or(""));
+            if matches!(row.kind, Kind::Card { .. }) {
+                row.record = card_start(session, seat, events, event);
+            }
+            items.push(row);
         }
     }
     items

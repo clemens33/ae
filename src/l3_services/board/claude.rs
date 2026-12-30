@@ -169,11 +169,9 @@ pub fn read_fed(
 /// Whether a trimmed Claude human-turn body is a harness-wrapped ae turn:
 /// exact `<pasted_content id="X">` first, the marker on the first inner line,
 /// the exact same-id closer last, and no same-id closer before it. Closes
-/// #171 (Claude 2.1.280 stores multi-line ae turns wrapped). PURE: no I/O,
-/// the reader never calls it — `super::hidden` is the one caller, so a wrapped
-/// turn is hidden AND counted like every other central-filter drop. A literal
-/// human copy of a wrapped turn is byte-indistinguishable and hides too; the
-/// central count keeps that lossy collision visible.
+/// #171 (Claude 2.1.280 stores multi-line ae turns wrapped). The reader
+/// preserves the bytes. The central filter hides a wrapped turn unless the
+/// journal and stored body prove a direct ask.
 #[must_use]
 pub fn is_wrapped_ae_turn(body: &str) -> bool {
     const OPEN_PREFIX: &str = "<pasted_content id=\"";
@@ -418,7 +416,7 @@ impl Sink<'_> {
         let dispatch = complete && self.source.is_guided_dispatch(content);
         let first = content.lines().next().unwrap_or_default();
         if !dispatch {
-            if crate::provenance::is_ae_turn(first) {
+            if super::drop_marker(first) {
                 return;
             }
             if is_plumbing(value, first, queued) {
@@ -432,7 +430,14 @@ impl Sink<'_> {
             self.missing_ts += 1;
             return;
         };
-        let stripped = strip_reminders(content);
+        // Removing a reminder could turn a near miss into an exact stored ask.
+        let stripped = if super::console_payload(content.trim_start()).is_some()
+            || (content.trim_start().starts_with('<') && is_wrapped_ae_turn(content.trim()))
+        {
+            content.to_owned()
+        } else {
+            strip_reminders(content)
+        };
         let body = match self.text {
             TextMode::Trimmed => stripped.trim().to_owned(),
             TextMode::Raw => stripped,

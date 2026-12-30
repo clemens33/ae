@@ -36,7 +36,7 @@ use crate::tool::{
 /// Who speaks in a board row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    /// A genuine human turn: bare of any ae marker.
+    /// A human turn, including a console ask once the board proves it.
     Human,
     /// A model turn from the harness's own transcript, read only with
     /// `--assistant`: text parts joined, thinking and tool calls never read.
@@ -165,6 +165,169 @@ pub fn collect(mut rows: Vec<Row>) -> Vec<Row> {
     });
     rows.dedup_by(|later, first| first.file == later.file && first.offset == later.offset);
     rows
+}
+
+/// Only the central filter can prove a console delivery.
+fn drop_marker(first: &str) -> bool {
+    crate::provenance::is_ae_turn(first) && console_payload(first).is_none()
+}
+
+fn console_payload(body: &str) -> Option<&str> {
+    use crate::tracked::{CONSOLE_DISPLAY, CONSOLE_SINK};
+    if !body.starts_with(crate::provenance::PEER_PREFIX) {
+        return None;
+    }
+    [CONSOLE_DISPLAY, CONSOLE_SINK]
+        .into_iter()
+        .find_map(|sender| body.strip_prefix(crate::provenance::peer(sender).as_str()))
+}
+
+/// A lookup hint only. The stored frame or the delivery writer's exact
+/// notice must still match the whole turn, including the body byte count.
+fn candidate(row: &Row) -> Option<(&str, &str)> {
+    if row.role != Role::Human {
+        return None;
+    }
+    let body = if row.source.board_has_paste_wrapper() && claude::is_wrapped_ae_turn(&row.body) {
+        row.body.split_once('\n')?.1.rsplit_once('\n')?.0
+    } else {
+        &row.body
+    };
+    let rest = console_payload(body)?;
+    let id = if let Some(pointer) = rest.strip_prefix('[') {
+        pointer.split_once(']')?.0
+    } else {
+        rest.strip_prefix('\n')?
+            .strip_prefix(crate::tracked::Kind::Ask.header())?
+            .split_whitespace()
+            .next()?
+    };
+    crate::tracked::is_request_id(id).then_some((id, body))
+}
+
+/// One extra poll covers the gap between a paste and its journal record.
+/// Never wait for delivery. Limit the memory held for untrusted turns.
+fn retry_asks(hidden: &[Row]) -> Vec<Row> {
+    hidden
+        .iter()
+        .rev()
+        .filter(|row| row.generation == 0 && candidate(row).is_some())
+        .take(16)
+        .cloned()
+        .collect()
+}
+
+/// Read the journal once per session with candidates. Chat and the app
+/// already draw the ask from that journal and skip this board-only pass.
+fn restore_asks(
+    sessions: &[crate::usage::SessionInput],
+    rows: &mut Vec<Row>,
+    hidden: &mut Vec<Row>,
+) {
+    for session in sessions {
+        let proof = std::cell::OnceCell::new();
+        hidden.retain_mut(|row| {
+            let Some((name, seat)) = row
+                .actor
+                .split_once(':')
+                .filter(|(name, _)| *name == session.name)
+            else {
+                return true;
+            };
+            let Some((id, turn)) = candidate(row) else {
+                return true;
+            };
+            let Some((meta, asks)) = proof.get_or_init(|| {
+                let meta = crate::session::read_meta(&session.path).ok()?;
+                let read = crate::session::SessionRead::open(&session.path).ok()?;
+                if !read.drained || read.lost_records() {
+                    return None;
+                }
+                let mut asks = std::collections::BTreeMap::new();
+                for mut event in read.events {
+                    if event.action == crate::tracked::Kind::Ask.action()
+                        && let Some(id) = event.reference.take()
+                    {
+                        // An id with two possible origins proves neither.
+                        asks.entry(id)
+                            .and_modify(|held| *held = None)
+                            .or_insert(Some(event));
+                    }
+                }
+                Some((meta, asks))
+            }) else {
+                return true;
+            };
+            let Some(entry) = meta.roster().iter().find(|entry| entry.name == seat) else {
+                return true;
+            };
+            let key = crate::events::SessionKey::new(name, meta.session_id().unwrap_or_default());
+            let Some(Some(ask)) = asks.get(id) else {
+                return true;
+            };
+            if !crate::watchdog::direct_console_ask(ask)
+                || ask.cross_session
+                || !matches!(ask.actor_slot, crate::events::RoutingMember::Absent)
+                || !crate::watchdog::event_is_addressed_to_in(ask, key, &entry.slot, &entry.name)
+            {
+                return true;
+            }
+            let Some(words) = stored_words(session, ask, id, turn) else {
+                return true;
+            };
+            row.body = words;
+            rows.push(row.clone());
+            false
+        });
+    }
+}
+
+/// A hostile journal can name a file but cannot choose the directory or
+/// make the board follow a link. Only the stored words can become the row.
+fn stored_words(
+    session: &crate::usage::SessionInput,
+    ask: &crate::events::Event,
+    id: &str,
+    turn: &str,
+) -> Option<String> {
+    use crate::{deliver::notice, store, tracked};
+    let path = Path::new(ask.body_file.as_deref()?);
+    let name = path.file_name()?.to_str()?;
+    crate::requests::body_nonce(id, &ask.action, name)?;
+    let dir = session.path.join("messages");
+    // A rename moves the session directory but keeps the recorded path.
+    if path.parent()?.file_name()? != "messages" {
+        return None;
+    }
+    let store::SourceRead::Ready(bytes) =
+        store::read_capped_in(&dir, name, crate::reply::CONSOLE_BODY_CAP as u64).ok()?
+    else {
+        return None;
+    };
+    let framed = std::str::from_utf8(&bytes).ok()?;
+    let words = tracked::uncompose_ask(framed, id)?;
+    if words.starts_with(tracked::FORWARDED) {
+        return None;
+    }
+    if framed != turn {
+        let size = framed.len() as u64;
+        if size <= notice::LIMIT
+            || turn
+                != notice::compose(
+                    &ask.action,
+                    id,
+                    tracked::CONSOLE_DISPLAY,
+                    path,
+                    size,
+                    &session.name,
+                    &session.name,
+                    &session.path,
+                )?
+        {
+            return None;
+        }
+    }
+    Some(words.to_owned())
 }
 
 /// THE ae-turn filter, after every reader and before [`collect`]. A row is
@@ -1581,6 +1744,7 @@ pub struct Observation {
     /// one-shot, the follow's held day on a batch. The text divider prints
     /// before the first row unless it names this day; JSON never reads it.
     pub(crate) day_floor: Option<String>,
+    pub(crate) retry: Vec<Row>,
 }
 
 /// A caller-correlated meta for exactly one session: the snapshot the caller
@@ -1595,11 +1759,17 @@ pub struct SuppliedMeta<'m> {
     pub meta: &'m crate::meta::Meta,
 }
 
-/// Read every session from the disk it names: [`observe_with_meta`] with no
-/// supplied snapshot.
+/// Read the board, including asks proved by each selected session’s journal.
 #[must_use]
 pub fn observe(inputs: &Inputs<'_>, since_micros: Option<i64>) -> Observation {
-    observe_with_meta(inputs, since_micros, None)
+    observe_generations(
+        inputs,
+        since_micros,
+        None,
+        &|_| true,
+        Generations::Board,
+        &Scope::default(),
+    )
 }
 
 /// Read every Claude, Codex, Grok, Muse and Antigravity seat of the handed-in
@@ -1653,6 +1823,9 @@ pub fn observe_with(
 /// Which of a seat's conversations a read takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Generations {
+    /// All generations for the board itself. Other views read console asks
+    /// from their own journal and must never get a second transcript copy.
+    Board,
     /// The current conversation, then every recorded predecessor.
     All,
     /// The current conversation alone: the follow seeds from it.
@@ -1697,7 +1870,7 @@ pub(crate) fn observe_generations(
             let (home, replies) = (inputs.home, inputs.replies);
             let (rows, coverage, seeds) = (&mut rows, &mut coverage, &mut seeds);
             hidden_rows.extend(match generations {
-                Generations::All => observe_seat(
+                Generations::All | Generations::Board => observe_seat(
                     session, entry, home, replies, scope, &priors, rows, coverage, seeds,
                 ),
                 Generations::Current => observe_generation(
@@ -1709,6 +1882,9 @@ pub(crate) fn observe_generations(
             });
         }
     }
+    if generations == Generations::Board {
+        restore_asks(inputs.sessions, &mut rows, &mut hidden_rows);
+    }
     let mut rows = collect(rows);
     if let Some(since) = since_micros {
         rows.retain(|row| row.ts >= since);
@@ -1718,6 +1894,7 @@ pub(crate) fn observe_generations(
         rows,
         coverage,
         dispatches: count_dispatches(&hidden_rows),
+        retry: retry_asks(&hidden_rows),
         hidden: count_hidden(hidden_rows),
         seeds,
         day_floor: None,
@@ -2291,7 +2468,23 @@ fn locate_agy_transcript(
 /// seat, read the bytes the held offsets ask for through the ONE door, and step
 /// the state. Selection itself is the caller's and is fixed for the follow.
 pub fn follow_poll(inputs: &Inputs<'_>, follow: &mut follow::Follow) -> Observation {
-    follow_poll_selected(inputs, follow, &|_| true)
+    let batch = poll_seats(inputs, follow, &|_| true);
+    let mut previous = std::mem::take(&mut follow.retry);
+    let mut next = Vec::new();
+    let result = follow.step_with(batch, |rows, hidden| {
+        restore_asks(inputs.sessions, rows, hidden);
+        next = retry_asks(hidden);
+        // A rescan replaces the pending copy at the same offset.
+        previous.retain(|old| {
+            !hidden
+                .iter()
+                .chain(rows.iter())
+                .any(|row| row.file == old.file && row.offset == old.offset)
+        });
+        restore_asks(inputs.sessions, rows, &mut previous);
+    });
+    follow.retry = next;
+    result
 }
 
 /// [`follow_poll`] over the seats `keep` names: the SAME seats the first pass
@@ -2301,6 +2494,15 @@ pub fn follow_poll_selected(
     follow: &mut follow::Follow,
     keep: &dyn Fn(&crate::meta::RosterEntry) -> bool,
 ) -> Observation {
+    let batch = poll_seats(inputs, follow, keep);
+    follow.step(batch)
+}
+
+fn poll_seats(
+    inputs: &Inputs<'_>,
+    follow: &follow::Follow,
+    keep: &dyn Fn(&crate::meta::RosterEntry) -> bool,
+) -> Vec<follow::Snapshot> {
     let mut snapshots = Vec::new();
     for session in inputs.sessions {
         let Ok(meta) = crate::session::read_meta(&session.path) else {
@@ -2322,7 +2524,7 @@ pub fn follow_poll_selected(
             ));
         }
     }
-    follow.step(snapshots)
+    snapshots
 }
 
 /// The follow read-once bit: only an `--assistant` follow of a seat with a

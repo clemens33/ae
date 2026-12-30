@@ -175,7 +175,7 @@ impl Sink<'_> {
             }
         }
         let first = joined.lines().next().unwrap_or_default();
-        if crate::provenance::is_ae_turn(first) {
+        if super::drop_marker(first) {
             return;
         }
         let Some(crate::json::Value::Num(micros)) = value.get("recorded_at") else {

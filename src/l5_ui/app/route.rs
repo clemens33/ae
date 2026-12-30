@@ -52,7 +52,7 @@ pub(crate) fn thread_seat(items: &[Item]) -> Option<&str> {
 /// The console thread retains journal order even when its clock goes backwards.
 /// Other rows have only their time, so an equal stamp cannot prove they came first.
 fn last_answer(items: &[Item], now: i64) -> Option<&str> {
-    let mut records = items.iter().rev().filter(|item| item.record.is_some());
+    let mut records = items.iter().rev().filter(|item| item.in_thread());
     let answer = records.next()?;
     let Kind::Answer {
         seat,
@@ -79,7 +79,7 @@ fn last_answer(items: &[Item], now: i64) -> Option<&str> {
         return None;
     }
     let interrupts = |item: &Item| {
-        item.record.is_none()
+        !item.in_thread()
             && item.micros >= answer.micros
             && !matches!(item.kind, Kind::Fleet { .. })
     };

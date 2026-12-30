@@ -577,6 +577,14 @@ fn push_verdict(out: &mut String, session: &SessionEntry, agent: &AgentEntry, no
         );
     } else if agent.unreachable {
         out.push_str(crate::theme::seat_word("unreachable"));
+    } else if exact
+        && agent.declaration_current == Some(false)
+        && matches!(
+            agent.state.as_deref(),
+            Some("done" | "waiting-user" | "waiting-agent" | "blocked")
+        )
+    {
+        out.push_str(crate::theme::seat_word("idle"));
     } else if exact && agent.state.as_deref() == Some("done") {
         done_cell(agent.done_progress, out);
     } else if exact && matches!(agent.state.as_deref(), Some("waiting-agent" | "blocked")) {

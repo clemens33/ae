@@ -101,7 +101,16 @@ body of at most `<n>` lines prints whole and gets no marker. `--lines` is
 text-only: with `--json` it is a usage error, because NDJSON always carries the
 whole body.
 
-Turns ae itself injected never print as the human's. A row whose body's FIRST
+The board also shows your own messages from chat, the app or the phone.
+It checks that the session journal records a direct console ask to this seat.
+The turn must match the stored message in full, or the exact notice ae sent
+for a long message. The board prints your words from the stored message.
+A missing record, a missing body or a mismatch keeps the turn hidden.
+Relays and forwarded messages stay hidden. If the transcript arrives before
+the record, `--follow` checks up to 16 hidden console turns again at the next
+poll. Later proof needs a new board read.
+
+For other turns that ae injects, the board uses the following filter. A row whose body's FIRST
 line is one of the four provenance markers (`msg`, `ctx`, `brief`, `interrupt` —
 the spellings and their recognizer live in `src/l0_base/provenance.rs`) is hidden, and so
 is the Codex passive launch turn (`src/l3_services/launch.rs::initial_prompt_for`, whose

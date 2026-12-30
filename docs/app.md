@@ -106,8 +106,10 @@ recorded config first.
   limit)` / `(prompt)` / `(login expired?)`, `unknown` and `dead`. In a narrow sidebar the
   parenthetical goes first (`needs you (blocked)` reads `needs you`) so the
   client, model and effort keep their row, and the head word stays. A seat whose input box is empty
-  with no current done, waiting or blocked declaration reads `no current status`: an
-  empty box is a fact about the harness, not that the seat finished. A dim row
+  with no current done, waiting or blocked declaration reads `no current status`.
+  When a new ask ends a declaration, `ae list` shows the same words.
+  The JSON `state` keeps the seat’s declaration.
+  An empty box tells you that the harness accepts input. The seat can still have work. A dim row
   under each seat carries its newest declaration's own reason and the age of the
   declaration (`colimafix result · 12m`); `no reason given` when it left none,
   `reason unavailable` when the journal could not be read, never a reason ae

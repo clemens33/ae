@@ -87,8 +87,13 @@ the window on demand. See [Keys](#keys).
   and in the same layout, at the time it was declared, headed `DECISION <seat>
   · closed`, so you can look back at the question and its options. A card
   stops standing when the seat declares anything else, when you send it a
-  chat ask or a Telegram or Discord message, or when the watchdog's challenge
-  crosses it. The journal records no selection: a closed card never
+  direct chat ask or a Telegram or Discord message, or when the watchdog's challenge
+  crosses it. An orchestrator relay leaves the question open, even when it quotes
+  you. If the seat repeats the question while it stands, `--follow` stays quiet.
+  If you write to the seat and it asks again, you see the question again.
+  The closing line names a direct ask or a replacement question.
+  A closed question also loses its mark in the list and the chat footer.
+  The journal records no selection: a closed card never
   says which option you took or that it was answered, and your reply stands
   below it in order. It is history, not a need: it has no verdict, no row in
   [Needs you](#needs-you) and no badge. One entry stands for consecutive

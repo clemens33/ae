@@ -3410,6 +3410,16 @@ fn wait_challenge_names(summary: Option<&str>, state: WaitState) -> bool {
 /// writing to the seat from outside the terminal.
 pub(crate) const HUMAN_BRIDGE_ACTORS: [&str; 2] = ["telegram:", "discord:"];
 
+/// Only direct console asks carry the human's own turn. An orchestrator
+/// also uses the console address, even for an interim instruction.
+pub(crate) fn direct_console_ask(event: &Event) -> bool {
+    event.actor == crate::tracked::CONSOLE_SINK
+        && event.action == crate::tracked::Kind::Ask.action()
+        && event.relay_origin.is_none()
+        && event.relay_mode.is_none()
+        && event.owner_input.is_none()
+}
+
 /// Whether `event`, relevant to the seat and NEWER than its `state`
 /// declaration, ends that declaration — the ONE table the currency walk and
 /// both episode folds read, so the daemon and `ae list` cannot split.
@@ -3421,9 +3431,8 @@ pub(crate) const HUMAN_BRIDGE_ACTORS: [&str; 2] = ["telegram:", "discord:"];
 ///   move of the seat's conversation id, not work, a message or the human;
 /// - the seat's own newer declaration always does;
 /// - a human through a chat bridge always does;
-/// - the human through the console does by an `ask` it recorded to the seat,
-///   an unconfirmed one included, and by nothing else it writes — an
-///   abandoned delivery or a withdrawal reached no one;
+/// - a direct console ask, even unconfirmed, ends every wait. Relays
+///   count like peer asks. Abandoned deliveries and withdrawals reach nobody;
 /// - `waiting-user` and `blocked` hold through everything else — the seat's
 ///   own chasing, a peer's message, pane churn;
 /// - `waiting-agent` also ends on a reply to one of the seat's OWN asks or
@@ -3445,7 +3454,12 @@ pub fn ends_quiet(state: &str, event: &Event, is_own: bool, own_requests: &[&str
         return true;
     }
     if !is_own && event.actor == crate::tracked::CONSOLE_SINK {
-        return event.action == crate::tracked::Kind::Ask.action();
+        if direct_console_ask(event) {
+            return true;
+        }
+        if event.action != crate::tracked::Kind::Ask.action() {
+            return false;
+        }
     }
     if !is_own
         && HUMAN_BRIDGE_ACTORS

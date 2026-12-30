@@ -5254,6 +5254,7 @@ fn run_board(
     out.flush()?;
     let mut follow =
         board::follow::Follow::seeded(&observation.seeds, &observation.coverage, args.since_micros);
+    follow.retry = observation.retry;
     loop {
         std::thread::sleep(std::time::Duration::from_secs(board::follow::POLL_SECS));
         let batch = board::follow_poll(&inputs, &mut follow);

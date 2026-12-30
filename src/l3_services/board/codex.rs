@@ -198,7 +198,7 @@ impl Sink<'_> {
             }
         }
         let first = joined.lines().next().unwrap_or_default();
-        if crate::provenance::is_ae_turn(first) {
+        if super::drop_marker(first) {
             return;
         }
         if is_plumbing(payload, first) {

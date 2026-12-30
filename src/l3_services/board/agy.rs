@@ -158,7 +158,7 @@ impl Sink<'_> {
             return;
         }
         let first = display.lines().next().unwrap_or_default();
-        if crate::provenance::is_ae_turn(first) {
+        if super::drop_marker(first) {
             return;
         }
         // Integer millis native; a float, exponent or oversized literal parses

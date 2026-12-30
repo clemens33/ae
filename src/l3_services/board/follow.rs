@@ -127,6 +127,7 @@ pub struct Follow {
     /// only when a row moves past it. Seeded from the first pass, held across
     /// polls — the ONE divider memory the follow loop has.
     last_day: Option<String>,
+    pub(crate) retry: Vec<super::Row>,
 }
 
 impl Follow {
@@ -152,6 +153,7 @@ impl Follow {
             .map(|ts| super::clock_text(ts).0);
         Self {
             since,
+            retry: Vec::new(),
             last_day,
             seats: seeds
                 .iter()
@@ -267,14 +269,11 @@ impl Follow {
         true
     }
 
-    /// One poll: the three arms, the LOUD rescans, and coverage that prints
-    /// when it changes. No clock, no sleep, no I/O. The batch carries the
-    /// held divider day as its floor, and the batch's own last printed row —
-    /// dropped fragments and `--since` applied — becomes the new held day.
-    /// Hidden ae-injected turns are counted for THIS batch alone, `--since`
-    /// applied first, and a batch that hid none carries no count.
-    pub(crate) fn step(&mut self, snapshots: Vec<Snapshot>) -> Observation {
-        let floor = self.last_day.clone();
+    /// Consume new transcript bytes, hold the fresh offsets and report changed coverage.
+    fn read_batch(
+        &mut self,
+        snapshots: Vec<Snapshot>,
+    ) -> (Vec<super::Row>, Vec<super::Row>, Vec<Coverage>) {
         let mut rows = Vec::new();
         let mut coverage = Vec::new();
         let mut hidden = Vec::new();
@@ -362,6 +361,22 @@ impl Follow {
                 }
             }
         }
+        (rows, hidden, coverage)
+    }
+
+    pub(crate) fn step(&mut self, snapshots: Vec<Snapshot>) -> Observation {
+        self.step_with(snapshots, |_, _| {})
+    }
+
+    /// Only the board driver supplies the journal proof for hidden asks.
+    pub(super) fn step_with(
+        &mut self,
+        snapshots: Vec<Snapshot>,
+        restore: impl FnOnce(&mut Vec<super::Row>, &mut Vec<super::Row>),
+    ) -> Observation {
+        let floor = self.last_day.clone();
+        let (mut rows, mut hidden, coverage) = self.read_batch(snapshots);
+        restore(&mut rows, &mut hidden);
         let mut rows = super::collect(rows);
         if let Some(since) = self.since {
             rows.retain(|row| row.ts >= since);
@@ -377,6 +392,7 @@ impl Follow {
             hidden: super::count_hidden(hidden),
             seeds: Vec::new(),
             day_floor: floor,
+            retry: Vec::new(),
         }
     }
 

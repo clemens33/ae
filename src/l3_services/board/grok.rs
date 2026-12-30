@@ -177,7 +177,7 @@ impl Sink<'_> {
             return;
         };
         let first = text.lines().next().unwrap_or_default();
-        if crate::provenance::is_ae_turn(first) {
+        if super::drop_marker(first) {
             return;
         }
         let Some(ts) = grok_ts(value, update) else {

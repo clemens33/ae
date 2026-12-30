@@ -1453,7 +1453,7 @@ fn agent_entries(
                             wait_rung,
                             crate::wait_on::on_current_working(&links, &wait_facts, &slot.name),
                         ),
-                        declared_current && !elsewhere,
+                        declared_current && (state != "waiting-agent" || !elsewhere),
                     )
                 });
             let mut entry = AgentEntry {
@@ -1481,6 +1481,7 @@ fn agent_entries(
                 // the agent actually declared; the escalation lives in `reason`
                 // (and in `brief`'s needs), never by rewriting the value.
                 state: declared_state.map(ToOwned::to_owned),
+                declaration_current: declaration.map(|(_, current)| current),
                 done_progress: read.and_then(|read| {
                     let (progress, _) = crate::watchdog::done_progress_since(
                         &read.events,
@@ -1830,8 +1831,8 @@ fn declared_reason(
     is_current: bool,
 ) -> Option<Reason> {
     match state {
-        "waiting-user" => Some(Reason::WaitingUser),
-        "blocked" => Some(Reason::Blocked),
+        "waiting-user" => is_current.then_some(Reason::WaitingUser),
+        "blocked" => is_current.then_some(Reason::Blocked),
         "waiting-agent" => (is_current
             && cadence.is_some_and(|cadence| {
                 waiting_agent_escalated_for(age_secs, cadence, rung, on_working)
