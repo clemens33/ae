@@ -1269,7 +1269,7 @@ fn run_bound_dispatch(
         return run_dispatch(args, out, err);
     }
     let route = session_launch::LaunchRoute::Bound;
-    let code = session_launch::run(tail, who, route, out, err)?;
+    let code = session_launch::run(tail, who, route, None, out, err)?;
     err.flush()?;
     error::with_status(code, out.flush())?;
     Ok(code)
@@ -1280,6 +1280,7 @@ fn run_bound_dispatch(
 /// observed. Anything else here goes through [`run_dispatch`] and its gate.
 fn run_caller_dispatch(
     args: &[String],
+    pending: session_launch::Kick<'_>,
     (who, route): (&session_launch::LaunchCaller, session_launch::LaunchRoute),
     out: &mut impl Write,
     err: &mut impl Write,
@@ -1291,7 +1292,7 @@ fn run_caller_dispatch(
     if speaks_as_reserved(args) {
         return run_dispatch(args, out, err);
     }
-    let code = session_launch::run(tail, who, route, out, err)?;
+    let code = session_launch::run(tail, who, route, pending, out, err)?;
     err.flush()?;
     error::with_status(code, out.flush())?;
     Ok(code)
@@ -3694,7 +3695,7 @@ fn run_served_launch(tail: &[String], out: &mut impl Write, err: &mut impl Write
     match launch_caller(seen, state_root().as_deref(), launch, err)? {
         ControlFlow::Continue(who) => {
             let route = session_launch::LaunchRoute::Served;
-            session_launch::run(tail, &who, route, out, err)
+            session_launch::run(tail, &who, route, None, out, err)
         }
         ControlFlow::Break(code) => Ok(code),
     }
@@ -4012,6 +4013,8 @@ fn run_launch_as(
     }
     // Only a name the launch can take kicks: an invalid name, a routed verb or
     // the seat itself keeps the launch owner's own answer and nothing else.
+    let kick;
+    let mut pending: session_launch::Kick<'_> = None;
     if let Gate::Caller(who, session_launch::LaunchRoute::Entry) = &gate
         && landing_name(hint)
     {
@@ -4019,7 +4022,18 @@ fn run_launch_as(
             who,
             session_launch::LaunchCaller::Outside | session_launch::LaunchCaller::Pane(_)
         );
-        kick_orchestrator(preamble, human, err);
+        if plan
+            .seat_profiles
+            .iter()
+            .any(|(_, choice)| choice.contains('@'))
+        {
+            kick = move |mut sink: &mut dyn Write| {
+                kick_orchestrator(preamble, human, &mut sink);
+            };
+            pending = Some(&kick);
+        } else {
+            kick_orchestrator(preamble, human, err);
+        }
     }
     // A tmux client can switch sessions even with redirected input. Outside
     // tmux, a script needs the attach command instead of an interactive client.
@@ -4029,7 +4043,7 @@ fn run_launch_as(
     }
     let argv = launch.launch_argv(user);
     match gate {
-        Gate::Caller(who, route) => run_caller_dispatch(&argv, (who, route), out, err),
+        Gate::Caller(who, route) => run_caller_dispatch(&argv, pending, (who, route), out, err),
         Gate::Bound(who) => run_bound_dispatch(&argv, who, out, err),
         Gate::Executor(audit, who) => run_executor_dispatch(&argv, audit, who, out, err),
     }
@@ -4132,7 +4146,7 @@ fn run_named_landing(
     }
     let mut headless = preamble.clone();
     headless.attach = false;
-    let code = run_caller_dispatch(&headless.launch_argv(user), caller, out, err)?;
+    let code = run_caller_dispatch(&headless.launch_argv(user), None, caller, out, err)?;
     if code != 0 {
         return Ok(code);
     }

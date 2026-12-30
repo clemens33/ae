@@ -364,6 +364,16 @@ pub(crate) const CHAT_FAILED_ACTION: &str = "chat-window-failed";
 // entry
 // ---------------------------------------------------------------------------
 
+pub(crate) type ApprovedCommand = (
+    (
+        crate::config::ResolvedCommand,
+        crate::launch_cmd::SimpleCommand,
+    ),
+    Option<Box<crate::run::pair_judge::AccountConflict>>,
+);
+
+pub(crate) type Kick<'a> = Option<&'a dyn Fn(&mut dyn Write)>;
+
 /// `_launch …` — create or resume a session for `who`, which came in by
 /// `route`.
 ///
@@ -374,10 +384,11 @@ pub(crate) fn run(
     tail: &[String],
     who: &LaunchCaller,
     route: LaunchRoute,
+    pending: Kick<'_>,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    run_with_expected(tail, None, None, None, (who, route), out, err)
+    run_admitted(tail, None, None, None, (who, route, pending), out, err)
 }
 
 /// The proved orchestrator seat's audit of a launch it runs (G4).
@@ -522,6 +533,18 @@ fn run_with_expected(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
+    run_admitted(tail, expected, restore, audit, (who, route, None), out, err)
+}
+
+fn run_admitted(
+    tail: &[String],
+    expected: Option<&ExpectedLaunch>,
+    restore: Option<&crate::restore::Attempt>,
+    audit: Option<&mut dyn LaunchAudit>,
+    (who, route, pending): (&LaunchCaller, LaunchRoute, Kick<'_>),
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
     let (mut env, args) = match read_env(tail) {
         Ok(pair) => pair,
         Err(EnvError::OffendingWord(word)) => {
@@ -573,8 +596,9 @@ fn run_with_expected(
         route,
         words: &args,
     };
+    let source = (caller, pending);
     launch(
-        &env, &plan, None, expected, restore, audit, caller, out, err,
+        &env, &plan, None, expected, restore, audit, source, out, err,
     )
 }
 
@@ -665,7 +689,7 @@ pub fn relaunch(
         None,
         None,
         None,
-        caller,
+        (caller, None),
         out,
         err,
     )
@@ -950,7 +974,7 @@ fn launch(
     expected_launch: Option<&ExpectedLaunch>,
     restore: Option<&crate::restore::Attempt>,
     mut audit: Option<&mut dyn LaunchAudit>,
-    caller: Caller<'_>,
+    (caller, pending): (Caller<'_>, Kick<'_>),
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
@@ -1041,6 +1065,9 @@ fn launch(
         judge_blocks,
         err
     ));
+    if let Some(kick) = pending {
+        kick(err);
+    }
     // `--solo` on a recorded session with a colead drops it: proved and asked
     // here, before the lifecycle lock, so no prompt is held under it, and only
     // after the profile flags passed their first judgment, so an invalid one
@@ -1152,6 +1179,24 @@ fn launch(
         return Ok(caller::refuse(
             &sessions, &session, &dir, typed, seat, caller, err,
         )?);
+    }
+    if let Some(held) = &seat_overrides {
+        let mut bytes = None;
+        for row in &held.overrides {
+            if row.successor_of.is_none()
+                && let Some(proof) = &row.decided_on
+            {
+                let now = bytes.get_or_insert_with(|| meta::read_bytes(&dir).unwrap_or_default());
+                if !proof.holds_in(now) {
+                    writeln!(
+                        err,
+                        "Error: session '{session}' seat '{}' changed. Retry the launch.",
+                        row.agent
+                    )?;
+                    return Ok(EXIT_FAILED);
+                }
+            }
+        }
     }
     // The drop itself, under the lock and on the incarnation the human was
     // asked about. A colead that is gone leaves an ordinary solo launch, whose

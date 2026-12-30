@@ -274,6 +274,32 @@ fn choose(
     }
 }
 
+/// An explicit pair can keep its own proven account. Read the locked row,
+/// including its mode: an implicit store can have exactly the same path.
+fn recorded_pair(
+    ask: &Ask<'_>,
+    seat: &Admitted<'_>,
+    meta: &crate::meta::Meta,
+    bytes: &[u8],
+) -> bool {
+    use crate::meta::{RecordedClient, RecordedConfigHome, RecordedConfigHomeBase};
+    let slot = &seat.target.slot;
+    let (Some(store), Some(label)) = (&seat.moving.account, &seat.moving.pair) else {
+        return false;
+    };
+    store.base.is_none()
+        && crate::meta::sole_value(bytes, &format!("seat.{slot}"))
+            == Some(seat.target.agent.as_bytes())
+        && meta.roster().iter().any(|row| {
+            row.slot == *slot
+                && row.name == seat.target.agent
+                && row.profile.as_ref() == Some(&ask.parsed.profile)
+                && matches!(&row.client, RecordedClient::Label(old) if old == label)
+                && matches!(&row.config_home, RecordedConfigHome::Path(path) if path == &store.path)
+                && row.config_home_base == RecordedConfigHomeBase::Missing
+        })
+}
+
 /// Settle which conversation the tool works in, as every move does. A choice
 /// asks its caller first, and goes no further when this look records a copy: the
 /// person chose without knowing it.
@@ -308,6 +334,17 @@ pub(super) fn settle(ask: &Ask<'_>, seat: &Admitted<'_>, err: &mut impl Write) -
         if let Err(line) = seat_work_dir(&before, &at.slot) {
             writeln!(err, "{line}")?;
             return Err(Halt::End(Ended::Refused(CauseClass::Other)));
+        }
+        if let Some(conflict) = &seat.moving.conflict
+            && !recorded_pair(ask, seat, &meta, &before)
+        {
+            let session = crate::words::shell_word(&ask.parsed.session);
+            let agent = crate::words::shell_word(&ask.parsed.agent);
+            let prefix = format!("ae reseat {session} {agent} --using");
+            let why = conflict.refusal(&prefix, &seat.from);
+            writeln!(err, "{why}\nNothing was reseated.")?;
+            // No owner retry of the contradictory selector on dispatch.
+            return Err(Halt::End(Ended::Failed));
         }
         crate::forkid::settle_pane(dir, &at.server, &at.pane, &at.slot);
         let now = recorded(&bytes());

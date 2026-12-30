@@ -1227,7 +1227,7 @@ fn pair_command(
     parsed: &Parsed,
     label: &str,
     home: Option<&Path>,
-) -> Result<Launchable, String> {
+) -> Result<crate::session_launch::ApprovedCommand, String> {
     crate::session_launch::approved_pair(
         facts.global.as_deref(),
         &parsed.name,
@@ -1235,6 +1235,11 @@ fn pair_command(
         label,
         home,
         "Nothing was spawned.",
+        || {
+            bare_command(facts, parsed, home)
+                .ok()
+                .map(|(cmd, _)| cmd.into_string())
+        },
     )
 }
 
@@ -1329,6 +1334,7 @@ fn record_spawned_seat_opening(
     }
     let home = crate::doors::home();
     let mut account = None;
+    let mut conflict = None;
     let (command, lexed) = if parsed.profile.contains(':') {
         if parsed.client.is_some() {
             return Err("global config: use CLIENT:MODEL without @".into());
@@ -1355,7 +1361,11 @@ fn record_spawned_seat_opening(
     } else {
         match parsed.client.as_deref() {
             None => bare_command(&facts, &parsed, home.as_deref())?,
-            Some(label) => pair_command(&facts, &parsed, label, home.as_deref())?,
+            Some(label) => {
+                let (launch, refusal) = pair_command(&facts, &parsed, label, home.as_deref())?;
+                conflict = refusal;
+                launch
+            }
         }
     };
     // Tool and binary come from the one validated parse.
@@ -1399,6 +1409,12 @@ fn record_spawned_seat_opening(
     // Only read-only planning may precede admission. Add the exact commit we judged.
     if planned.is_none() {
         planned = worktree::plan(snapshot.as_ref(), &parsed, state_root, false)?;
+    }
+    if let Some(reason) = conflict {
+        let session = crate::words::shell_word(&facts.session);
+        let name = crate::words::shell_word(&parsed.name);
+        let prefix = format!("ae @{session} spawn {name} --using");
+        return Err(reason.refusal(&prefix, "") + "\nNothing was spawned.");
     }
     *tree = planned
         .map(|plan| worktree::create(plan, err))

@@ -56,7 +56,7 @@ impl DecidedOn {
 
     /// Whether the meta read under the lock (`bytes`) still records exactly
     /// these facts.
-    fn holds_in(&self, bytes: &[u8]) -> bool {
+    pub(super) fn holds_in(&self, bytes: &[u8]) -> bool {
         let locked = Meta::parse(&String::from_utf8_lossy(bytes));
         let row = |key: &str| meta::first_value(bytes, key).map(String::from_utf8_lossy);
         row("config").as_deref() == self.config.as_deref()
@@ -647,7 +647,8 @@ pub(crate) fn approved_pair(
     label: &str,
     home: Option<&Path>,
     nothing: &str,
-) -> Result<(config::ResolvedCommand, crate::launch_cmd::SimpleCommand), String> {
+    bare: impl FnOnce() -> Option<String>,
+) -> Result<super::ApprovedCommand, String> {
     let spelling = format!("{profile}@{label}");
     let Some(global) = global else {
         return Err(format!(
@@ -667,7 +668,8 @@ pub(crate) fn approved_pair(
         Err(why) => return Err(why.to_string()),
     };
     let cfg = config::parse_identity_in(global, &text).map_err(|why| why.to_string())?;
-    let verdict = crate::pairs::parse_in(global, &text).judge(profile, label);
+    let pairs = crate::pairs::parse_in(global, &text);
+    let verdict = pairs.judge(profile, label);
     if let Some(why) = verdict.refusal(profile, global) {
         return Err(format!("Error: --using '{spelling}' {why} {nothing}"));
     }
@@ -683,7 +685,17 @@ pub(crate) fn approved_pair(
             global.display()
         ));
     }
-    resolve_spawn_pair(&cfg, agent, profile, label, home)
+    let launch = resolve_spawn_pair(&cfg, agent, profile, label, home)?;
+    let conflict = crate::run::pair_judge::account_conflict(
+        &cfg,
+        (profile, label),
+        &launch.0,
+        &launch.1,
+        bare().as_deref(),
+        Some(&pairs),
+        (false, home),
+    );
+    Ok((launch, conflict))
 }
 
 /// The CURRENT resolution's proof of a label pairing: `None` when proved,
@@ -853,6 +865,61 @@ fn resolve_override(
         successor_of: None,
         decided_on: None,
     })
+}
+
+/// Only typed flags make a new choice. An exact proved replay depends
+/// on the same recorded row still being present under the lifecycle lock.
+fn check_new_account(
+    ctx: &OverrideCtx,
+    seat: &mut ResolvedSeatOverride,
+) -> Result<(), SeatOverrideRefusal> {
+    let Some(label) = seat.client.as_deref() else {
+        return Ok(());
+    };
+    let saved = ctx
+        .recorded
+        .and_then(|m| m.roster().iter().find(|row| row.name == seat.agent));
+    let retained =
+        saved.is_some_and(|row| matches!(row.config_home, meta::RecordedConfigHome::Path(_)));
+    if retained
+        && seat.store_proven
+        && let (Some(row), Some(record)) = (saved, ctx.recorded)
+        && row.profile.as_deref() == Some(seat.profile.as_str())
+        && matches!(&row.client, meta::RecordedClient::Label(old) if old == label)
+    {
+        seat.decided_on = Some(DecidedOn::of(ctx, row, record));
+        return Ok(());
+    }
+    let bare = ctx.cfg.command(&seat.profile, ctx.home).ok().flatten();
+    if let Some(mut conflict) = crate::run::pair_judge::account_conflict(
+        ctx.cfg,
+        (&seat.profile, label),
+        &seat.command,
+        &seat.parsed,
+        bare.as_ref().map(config::ResolvedCommand::as_str),
+        None,
+        (retained, ctx.home),
+    ) {
+        let session = crate::words::shell_word(ctx.session);
+        let agent = crate::words::shell_word(&seat.agent);
+        let mut line = if let Some(row) = saved
+            && matches!(row.client, meta::RecordedClient::Label(_))
+        {
+            use std::fmt::Write as _;
+            let from = meta::left_ref(row.profile.as_deref().unwrap_or_default(), &row.client);
+            let prefix = format!("ae reseat {session} {agent} --using");
+            let _ = write!(
+                conflict.reason,
+                "\nResume as recorded first:\nae {session}\nFor a later move, verify global profiles and [client_pairs]."
+            );
+            conflict.refusal(&prefix, &from)
+        } else {
+            conflict.refusal(&format!("ae {session} --seat {agent}="), "")
+        };
+        line.push_str("\nNothing was started.");
+        return Err(SeatOverrideRefusal::Failed(line));
+    }
+    Ok(())
 }
 
 /// Honor every recorded `client.<slot>` label a flagless resume resumes.
@@ -1310,7 +1377,9 @@ fn seat_override_snapshot(
         ..ctx
     };
     for (agent, value) in &plan.seat_profiles {
-        overrides.push(resolve_override(&ctx, agent, value, judge_blocks)?);
+        let mut seat = resolve_override(&ctx, agent, value, judge_blocks)?;
+        check_new_account(&ctx, &mut seat)?;
+        overrides.push(seat);
     }
     // Flagless seats last: the explicit loop above already judged every seat
     // a flag names, so these are exactly the carried labels the flags left

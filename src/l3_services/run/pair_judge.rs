@@ -11,6 +11,167 @@ use crate::config::{self, IdentityConfig};
 use crate::meta;
 use crate::tool::ToolKind;
 
+const CLAUDE_DIR: &str = "CLAUDE_CONFIG_DIR";
+
+/// Follow only the environment prefix, in execution order. An unknown unset
+/// can kill a previous writer. A later assignment starts a new proof.
+fn pinned_folder(cmd: &crate::launch_cmd::SimpleCommand, home: Option<&Path>) -> Option<String> {
+    use crate::launch_cmd::launch_binary;
+    use crate::words::{is_assignment, split};
+    let home = home.and_then(Path::to_str).filter(|p| p.starts_with('/'));
+    let mut winner = None;
+    let mut unset = false;
+    let end = launch_binary(cmd).index;
+    let prefix = cmd.words.get(1..end).unwrap_or_default();
+    for raw in cmd.assignments.iter().chain(prefix) {
+        let uncertain = std::cell::Cell::new(false);
+        let expand = |key: &str| {
+            if key == "HOME"
+                && let Some(path) = home
+            {
+                return Some(path.to_owned());
+            }
+            uncertain.set(true);
+            None
+        };
+        let word = split(raw, &expand).ok()?.pop()?;
+        if unset {
+            if uncertain.get() || word == CLAUDE_DIR {
+                winner = None;
+            }
+            unset = false;
+        } else if word == "-i" {
+            winner = None;
+        } else if word == "-u" {
+            unset = true;
+        } else if !is_assignment(&word)
+            || raw.split_once('=').is_none_or(|(key, _)| key.contains('$'))
+        {
+            // env sees decoded keys, including "OTHER=$X". A lookup before
+            // the separator could change the key itself, unlike a sibling RHS.
+            winner = None;
+        } else if let Some((CLAUDE_DIR, value)) = word.split_once('=') {
+            winner = Some((raw, value.to_owned(), uncertain.get()));
+        }
+    }
+    let (raw, value, uncertain) = winner?;
+    // The decoded value must agree with the source. Inside double quotes
+    // a leading single quote belongs to the folder, even on a quoted env word.
+    if !value.starts_with('/') {
+        return None;
+    }
+    if uncertain {
+        let rhs = raw.split_once('=')?.1.trim_start_matches('"');
+        let absolute = rhs.starts_with('/')
+            || rhs.starts_with("'/")
+            || (home.is_some()
+                && (rhs.starts_with("${HOME}")
+                    || rhs
+                        .strip_prefix("$HOME")
+                        .is_some_and(|tail| tail.starts_with(['/', '"', '$', '\'']))));
+        return absolute.then(String::new);
+    }
+    if !crate::redact::redact_text(&value).1.is_empty() {
+        return Some(String::new());
+    }
+    Some(format!(" (\"{}\")", value.escape_debug()))
+}
+
+#[derive(Debug)]
+pub(crate) struct AccountConflict {
+    pub(crate) reason: String,
+    choices: [(String, Option<String>); 2],
+}
+
+impl AccountConflict {
+    pub(crate) fn refusal(&self, prefix: &str, current: &str) -> String {
+        use crate::words::shell_word;
+        use std::fmt::Write as _;
+        let mut line = self.reason.clone();
+        let space = if prefix.ends_with('=') { "" } else { " " };
+        for (wish, choice) in &self.choices {
+            let _ = write!(line, "\n{wish}");
+            let Some(choice) = choice else { continue };
+            if choice.as_str() == current {
+                let _ = write!(line, "\nThe seat already runs {choice}.");
+            } else {
+                let _ = write!(line, "\n{prefix}{space}{}", shell_word(choice));
+            }
+        }
+        line
+    }
+}
+
+/// Callers establish freshness, replay and write-once labels before admission.
+pub(crate) fn account_conflict(
+    cfg: &IdentityConfig,
+    (profile, label): (&str, &str),
+    command: &config::ResolvedCommand,
+    parsed: &crate::launch_cmd::SimpleCommand,
+    bare: Option<&str>,
+    approvals: Option<&crate::pairs::ApprovedPairs>,
+    (retained, home): (bool, Option<&Path>),
+) -> Option<Box<AccountConflict>> {
+    use std::fmt::Write as _;
+    if parsed.tool().adapter().config_home_env != Some(CLAUDE_DIR)
+        || cfg.client(label)?.config_home.is_some()
+    {
+        return None;
+    }
+    let folder = pinned_folder(parsed, home)?;
+    let reason = format!(
+        "Error: client '{label}' requests the default Claude account, but profile '{profile}' sets {CLAUDE_DIR}{folder}."
+    );
+    let mut pinned_wish = String::from("For the profile account:");
+    let mut default_wish = String::from("For the default account:");
+    let pinned = (bare == Some(command.as_str())).then(|| profile.to_owned());
+    if pinned.is_none() {
+        pinned_wish.push_str(" First define an authorized [profiles] choice with the same executable, options and account.");
+    }
+    let default = if retained {
+        default_wish.push_str(" Use a new session. A start cannot switch the recorded store.");
+        None
+    } else if let Some((name, _)) = cfg.profiles.iter().find(|(name, _)| {
+        crate::launch_cmd::launch_binary(parsed).index == 0
+            && resolve_client_override(cfg, "", name, label, home, "", "")
+                .is_ok_and(|(clean, _)| clean.as_str().trim() == parsed.argv_span)
+    }) {
+        if let Some(list) = approvals {
+            use crate::pairs::Verdict;
+            match list.judge(name, label) {
+                Verdict::Approved => {}
+                Verdict::Unlisted { mut approved } => {
+                    let action = if approved.is_empty() {
+                        "define a row"
+                    } else {
+                        "replace the existing row"
+                    };
+                    approved.push(label.to_owned());
+                    let _ = write!(
+                        default_wish,
+                        " First {action} in global [client_pairs]:\n{name} = {}",
+                        approved.join(", ")
+                    );
+                }
+                _ => default_wish
+                    .push_str(" First repair global [client_pairs] and approve this pair."),
+            }
+        }
+        Some(format!("{name}@{label}"))
+    } else {
+        let _ = write!(
+            default_wish,
+            " First define an equivalent profile without {CLAUDE_DIR} in [profiles] and select it with @{label}."
+        );
+        if approvals.is_some() {
+            default_wish.push_str(" First define the pair in global [client_pairs].");
+        }
+        None
+    };
+    let choices = [(pinned_wish, pinned), (default_wish, default)];
+    Some(Box::new(AccountConflict { reason, choices }))
+}
+
 /// One command-line seat override that could not be honored.
 #[derive(Debug)]
 pub(crate) enum SeatOverrideRefusal {

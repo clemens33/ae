@@ -873,6 +873,7 @@ fn resolve_profile(dir: &Path, bytes: &[u8], profile: &str, agent: &str) -> Resu
         binary: parsed.binary,
         command: command.as_str().to_owned(),
         pair: None,
+        conflict: None,
         configured,
     })
 }
@@ -886,16 +887,23 @@ fn resolve_profile(dir: &Path, bytes: &[u8], profile: &str, agent: &str) -> Resu
 /// a pair whose account ae cannot name is refused here, because the move
 /// publishes that account with the client in one replacement and a client
 /// without its account is no identity at all.
-fn resolve_pair(bytes: &[u8], profile: &str, label: &str, agent: &str) -> Result<Moving, String> {
+fn resolve_pair(
+    local: Option<&Path>,
+    bytes: &[u8],
+    profile: &str,
+    label: &str,
+    agent: &str,
+) -> Result<Moving, String> {
     let global = crate::lifecycle::meta_value(bytes, "config");
     let home = crate::doors::home();
-    let (command, parsed) = crate::session_launch::approved_pair(
+    let ((command, parsed), conflict) = crate::session_launch::approved_pair(
         (!global.is_empty()).then(|| Path::new(&global)),
         agent,
         profile,
         label,
         home.as_deref(),
         "Nothing was reseated.",
+        || Some(resolve_profile(local?, bytes, profile, agent).ok()?.command),
     )?;
     let Some(account) = account_of(&command, parsed.tool(), home.as_deref()) else {
         return Err(format!(
@@ -919,6 +927,7 @@ fn resolve_pair(bytes: &[u8], profile: &str, label: &str, agent: &str) -> Result
         binary: parsed.binary,
         command: command.as_str().to_owned(),
         pair: Some(label.to_owned()),
+        conflict: local.and(conflict),
         configured,
     })
 }
@@ -952,12 +961,14 @@ fn direct_move(bytes: &[u8], parsed: &Parsed) -> Result<Moving, String> {
         .base,
         account: Some(proof.store),
         pair: request.client().map(str::to_owned),
+        conflict: None,
         configured: crate::birth::configured(command, request.tool(), request.word()),
     })
 }
 
 /// The new profile's recorded facts.
 struct Moving {
+    conflict: Option<Box<crate::run::pair_judge::AccountConflict>>,
     canonical: Option<String>,
     /// Source facts observed at admission for moves involving a direct word.
     origin: Vec<Option<Vec<u8>>>,
@@ -1037,8 +1048,8 @@ pub(crate) enum Ended {
     /// Nothing of the seat changed, for the named cause, decided where it was
     /// refused. A transient one ([`CauseClass::transient`]) may pass on a retry.
     Refused(CauseClass),
-    /// Something was stopped or written and the move did not finish, or the
-    /// machinery itself refused.
+    /// The move failed after the stop or in admission. A dispatcher must
+    /// never advise the owner to retry a contradictory account request.
     Failed,
 }
 
@@ -3045,7 +3056,7 @@ pub(crate) fn lacks_slim(dir: &Path, bytes: &[u8], name: &str, agent: &str, slot
 /// pair through the one pair gate ([`resolve_pair`]).
 fn moving_named(dir: &Path, bytes: &[u8], name: &str, agent: &str) -> Result<Moving, String> {
     match crate::session_launch::split_profile_client(name) {
-        Some((profile, Some(label))) => resolve_pair(bytes, &profile, &label, agent),
+        Some((profile, Some(label))) => resolve_pair(None, bytes, &profile, &label, agent),
         Some((profile, None)) => resolve_profile(dir, bytes, &profile, agent),
         None => Err(format!(
             "Error: '{name}' is neither a profile nor one profile@client pair. Nothing was \
@@ -3707,6 +3718,7 @@ fn admit<'w>(
     // the account it moves to — a `profile@client` move's own, not the
     // profile's default. The watchdog's own move is no choice of anyone's.
     if parsed.route != Route::Peer
+        && moving.conflict.is_none()
         && caller.display != crate::watchdog::WATCHDOG_ACTOR
         && let Some(line) = cover_warning(
             &dir,
@@ -3784,7 +3796,17 @@ fn destination(
         _ if parsed.profile.contains(':') => direct_move(bytes, parsed),
         None => resolve_profile(dir, bytes, &parsed.profile, &parsed.agent)
             .map_err(|why| format!("Error: {why}. Nothing was reseated.")),
-        Some(label) => resolve_pair(bytes, &parsed.profile, label, &parsed.agent),
+        Some(label) => {
+            let fresh =
+                !parsed.implicit && !matches!(parsed.route, Route::Automatic | Route::Requested);
+            resolve_pair(
+                fresh.then_some(dir),
+                bytes,
+                &parsed.profile,
+                label,
+                &parsed.agent,
+            )
+        }
     };
     // Before anything is stopped, and before "already runs": a tier on a
     // client without a tier switch is refused, never dropped and never passed
