@@ -1280,6 +1280,7 @@ fn criterion_14_the_named_read_functions_appear_only_where_they_should() {
             ("src/l4_orchestration/session_launch.rs".to_owned(), 2),
             ("src/l4_orchestration/lifecycle/end/bound.rs".to_owned(), 1),
             ("src/l3_services/session.rs".to_owned(), 1),
+            ("src/l3_services/board.rs".to_owned(), 1),
         ]),
         "and so is the event stream — plus the stopped rename's two ledger \
          reads (its own source log and one peer-log probe), which go through \
@@ -1291,7 +1292,9 @@ fn criterion_14_the_named_read_functions_appear_only_where_they_should() {
          archive holds, and the login start's one read of the stop record under \
          the autostart lock, before any reclaim or launch can hide it — and \
          the resume report's one shared read to check each surviving seat's \
-         conversation against its live launch"
+         conversation against its live launch — and \
+         the board's one read per session with a hidden ask of the human, to \
+         prove that ask against the journal before it shows the words"
     );
     assert_eq!(
         sorted(sites(concat!("RecordSnapshot", "::read("))),
