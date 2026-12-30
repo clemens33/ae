@@ -193,8 +193,9 @@ sidebar and its rules. A smaller pane limits the sizes temporarily. The dragged
 and stepped sizes are part of the saved view: a fresh `ae app` draws them again
 ([What survives a quit](#what-survives-a-quit)).
 
-Below 90x20 the sidebar goes and the chat takes the pane; below 40x8 the app
-only says how large it needs to be. Colours come from the session's own look
+Below 90x20 the sidebar goes and the chat takes the pane. Below 40x8 the app
+shows the size it needs. Below 40 columns it also suggests `ae chat`.
+Colours come from the session's own look
 (home first, then the selected session, then the default palette); with
 `theme = off` it draws no colour, and the selected name is bold and reversed.
 

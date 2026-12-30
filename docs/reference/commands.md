@@ -609,6 +609,11 @@ every other path the same `--dir` keeps the launch's own refusal (exit 1). `ae o
 opens the app. `ae <name> --tmux` is the tmux view below, and `--tmux --no-attach` is a usage error
 (exit 2).
 
+During start, resume, spawn or relaunch, a wait of three seconds for one
+seat makes ae name the seat, its slot and what it needs. Each seat gets one
+line per command, even when ae waits for both the tool and its input box.
+The line appears only when stderr goes to a terminal.
+
 If a tool exits during startup, ae names the seat, shows the error and gives
 the relaunch command. If the main seat exits, ae returns 1 and leaves the session
 running without opening the app. A worker can fail while the session starts normally.
