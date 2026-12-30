@@ -575,3 +575,26 @@ fn a_choice_typed_before_an_image_that_was_erased_needs_one_enter() {
     desk.press("\x7f\x7f");
     desk.sends("\r", "lead", "1");
 }
+/// 11, RED: `2` goes out at once. Kills: a warning that drops the frame of a key not yet taken.
+#[test]
+fn a_choice_read_before_a_warning_counts_for_the_frame_it_was_made_on() {
+    let mut desk = Desk::asked(DIGITS);
+    desk.press("5");
+    let made = Instant::now();
+    let drawn = desk.land(&[asks(10, "lead", OTHER)]);
+    assert!(drawn.contains("green"), "setup: the new question: {drawn}");
+    let (told, wakes) = mpsc::channel();
+    for late in ["\r", "\x15", "2"] {
+        let read = Wake::Keys(made, late.into());
+        told.send(read).expect("setup: the wakes");
+    }
+    // The warning about `5` leaves the last two reads for the turn after its frame.
+    for draft in ["5", "2"] {
+        let stays = crate::app::drain(&mut desk.rig.app, &mut desk.keys, &wakes, &mut None);
+        assert!(stays.is_some(), "setup: the app quit");
+        desk.holds(draft);
+        assert!(desk.newest().starts_with("lead asks now: Which? 1 green"));
+        desk.frame();
+    }
+    desk.warns_once("2", "lead", OTHER);
+}
