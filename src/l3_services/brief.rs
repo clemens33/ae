@@ -1289,7 +1289,13 @@ fn seat_needs(agents: &[AgentLine], now: Timestamp) -> Vec<Need> {
     agents
         .iter()
         .filter_map(|agent| {
-            let reason = agent.attention?;
+            // A damaged row can hide the combined reason. The session reader
+            // still proves an open dialog from the valid rows for this seat.
+            let reason = agent.attention.or_else(|| {
+                let observed = agent.observed_attention.as_ref()?;
+                (observed.record.as_ref()?.action == crate::dialog::OPEN_ACTION)
+                    .then_some(observed.reason)
+            })?;
             // The observed record leads when it raised the seat's reason, and
             // a standing seat-level unreachable row (F9) leads before a
             // higher-ranked declaration, which then follows its words.

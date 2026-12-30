@@ -32,6 +32,8 @@ mod blocknotice_trim_spec;
 mod caller;
 pub(crate) mod capture;
 #[cfg(test)]
+mod codexwatch_spec;
+#[cfg(test)]
 #[path = "session_launch/effort_trim_bounded_spec.rs"]
 mod effort_trim_bounded_spec;
 #[cfg(test)]
@@ -2785,7 +2787,7 @@ const TRUST_PROGRESS: Duration = Duration::from_secs(15);
 const TRUST_GUARD: Duration = Duration::from_mins(2);
 
 /// Startup reporting samples the whole roster in these rounds. A seat that
-/// has drawn either a known dialog or a composer uses no more samples.
+/// has drawn either a known dialog or a settled composer uses no more samples.
 /// Claude 2.1.330 drew the settings dialog footer after 0.41–0.45 s in three
 /// private tmux runs. Eight reads leave time for that draw before attach.
 const STARTUP_READS: u32 = 8;
@@ -2939,9 +2941,10 @@ fn report_startup_dialogs(
                         err,
                     );
                 }
-            } else if !capture.as_deref().is_some_and(|frame| {
-                deliver::region::composer_drawn(frame, input.model, input.composed)
-            }) && !at.ended(agent)
+            } else if !capture
+                .as_deref()
+                .is_some_and(|frame| startup_composer(frame, agent.tool))
+                && !at.ended(agent)
             {
                 drawing.push(agent);
             }
@@ -2953,6 +2956,43 @@ fn report_startup_dialogs(
     }
     out.flush()?;
     Ok(reported)
+}
+
+/// Codex draws its input box before it decides whether to ask for folder trust.
+fn startup_composer(frame: &str, tool: ToolKind) -> bool {
+    let input = tool.adapter().input;
+    if input.model == crate::tool::InputModel::StyleDelimited
+        && crate::harness_state::codex_starting(&deliver::printed_rows(frame))
+    {
+        return false;
+    }
+    deliver::region::composer_drawn(frame, input.model, input.composed)
+}
+
+/// The folder choice also draws a `›` row. Check that the input on this
+/// same screen is empty before ending the watch.
+fn trust_composer(frame: &str, tool: ToolKind) -> bool {
+    deliver::region::occupancy(frame, tool.input_model()) == deliver::region::Occupancy::Idle
+        && !crate::harness_state::codex_starting(&deliver::printed_rows(frame))
+}
+
+/// The first Codex box passes the input gate without sleeping. Give it
+/// the same two half-second polls as any other unsettled pane.
+fn trust_ready(server: &ServerId, agent: &Launching) -> bool {
+    if agent.tool.input_model() != crate::tool::InputModel::StyleDelimited {
+        return true;
+    }
+    for _ in 0..chunk_polls(agent.tool.input_model()) {
+        let screen = transport::capture_screen(server, &agent.pane, crate::tmux::Styling::Escapes);
+        if screen
+            .as_deref()
+            .is_some_and(|frame| trust_composer(frame, agent.tool))
+        {
+            return true;
+        }
+        std::thread::sleep(STARTUP_POLL * 2);
+    }
+    false
 }
 
 /// Only the original visible-screen answer proof can enter the launch
@@ -2994,7 +3034,7 @@ fn launch_prompt_read(
 /// `auto_trust`'s answer for a FRESH launch's seats that get no launch turn:
 /// a turnless seat has no wait of its own, and the watchdog would reach it a
 /// cycle later at best. Each seat whose tool measured a trust block is read
-/// until it shows its composer, its block is answered or declined through
+/// until its composer is ready, its block is answered or declined through
 /// [`crate::autotrust::in_wait`], another human-only prompt holds, or
 /// the launch spends its [`TrustBudget`]. A resumed launch skips the watch:
 /// its seats already ran in their folders, and the watchdog handles a
@@ -3036,7 +3076,8 @@ fn watch_trust(
                     (input.model, input.composed),
                     deliver::VoiceGate::of(at.dir, &agent.slot, Some(agent.tool)),
                     chunk_polls(input.model),
-                ) {
+                ) && trust_ready(at.server, agent)
+                {
                     return WatchRead::Ready;
                 }
                 if at.ended(agent) {
@@ -3114,7 +3155,7 @@ fn classify(
 /// One read of a watched seat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum WatchRead {
-    /// The composer is drawn: nothing to answer.
+    /// The composer is ready or the tool has ended. There is nothing to answer.
     Ready,
     /// A measured trust block was drawn and handed to the in-wait answer.
     Trust(crate::autotrust::InWait),

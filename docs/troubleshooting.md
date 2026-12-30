@@ -216,7 +216,9 @@ ae end <name> --keep-history                      # archive the session
   pane. A busy pane, or a client's input on it in the last 4 s, holds before the reservation, spends
   nothing and is retried. A damaged or unreadable journal line disables it for that session until
   repaired. A fresh launch shares 15 waits across its turnless seats. Each wait costs about
-  one second plus the time to read the pane. A ready seat costs no wait. After 15 s the next read
+  one second plus the time to read the pane. A ready seat costs no wait. While Codex shows only
+  `? for shortcuts` under its empty box, ae waits for it to be ready within that budget.
+  After 15 s the next read
   prints `still reading` and the seat name once per launch. After 2 minutes no new read starts.
   An answer in progress finishes. A resumed launch with no watchdog pastes no turn to
   claude or agy, so nothing answers there. With a watchdog, the first ATTEMPT follows the block's

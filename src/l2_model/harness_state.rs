@@ -628,6 +628,8 @@ pub(crate) fn count_of(text: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
+mod codexstart_spec;
+#[cfg(test)]
 mod errsign_spec;
 #[cfg(test)]
 mod shellmark_spec;
@@ -3538,6 +3540,14 @@ fn parse_codex_identity(line: &str) -> HarnessIdentity {
         .map(|id| (*id).to_owned());
     let effort = valid_effort(effort_token).then(|| effort_token.to_owned());
     HarnessIdentity { model, effort }
+}
+
+/// Codex 0.180 draws this empty box before either the model footer or the
+/// folder question (fixtures `codex-start/`). The hint must be directly
+/// under the live box, where the model will stand.
+pub(crate) fn codex_starting(plain: &str) -> bool {
+    codex_ruled_frame(&main_thread(plain))
+        .is_some_and(|frame| frame.footer == CODEX_HINT_ROW && codex_placeholder(&frame.prompt))
 }
 
 /// A full-width drawn rule: only `─` cells, at least ten of them, the shape
