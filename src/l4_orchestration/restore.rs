@@ -319,7 +319,7 @@ pub fn restorable(roots: &Roots) -> Vec<Verdict> {
 pub struct Attempt {
     pub guard: Guard,
     skipped: Cell<Option<String>>,
-    /// Ended workers, fresh conversations and open requests, in display order.
+    /// Warnings and seat reports in display order, separate from the launch transcript.
     resumed: Cell<Vec<String>>,
 }
 
@@ -328,6 +328,13 @@ impl Attempt {
         let mut report = self.resumed.take();
         report.extend(lines);
         self.resumed.set(report);
+    }
+
+    fn write_resumed(&self, out: &mut impl Write) -> std::io::Result<()> {
+        for line in self.resumed.take() {
+            writeln!(out, "{line}")?;
+        }
+        Ok(())
     }
 
     pub fn skip(&self, why: impl Into<String>) {
@@ -546,13 +553,12 @@ pub fn run(
         match (code, attempt.skipped.take()) {
             (0, None) => {
                 crate::error::with_status(failed, writeln!(out, "ae: restored {name} ({label})"))?;
-                for line in attempt.resumed.take() {
-                    crate::error::with_status(failed, writeln!(out, "{line}"))?;
-                }
+                crate::error::with_status(failed, attempt.write_resumed(out))?;
                 report.restored.push(name);
             }
             (0, Some(why)) => writeln!(err, "ae: skipped {name}: {why}")?,
             (crate::orchestrator_autostart::NEEDS_HUMAN, _) => {
+                attempt.write_resumed(err)?;
                 err.write_all(&launch_out)?;
                 report.held(name, &launch_out);
             }

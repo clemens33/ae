@@ -479,9 +479,11 @@ pub(crate) fn deliver_launch_turn(
         &mut tried,
         err,
     )
+    .map(|(outcome, _)| outcome)
 }
 
-/// Carry a settled trust decision forward to the launch's final screen read.
+/// Return the delivery warning separately from any trust notes on stderr.
+/// A restore waits for the final liveness check before showing it again.
 pub(super) fn launch_turn(
     (dir, server): (&Path, &ServerId),
     (slot, pane): (&str, &str),
@@ -490,7 +492,7 @@ pub(super) fn launch_turn(
     (on_prompt, startup): (OnHumanPrompt, Option<super::Startup>),
     tried: &mut crate::autotrust::InWait,
     err: &mut impl Write,
-) -> io::Result<TurnOutcome> {
+) -> io::Result<(TurnOutcome, Option<String>)> {
     let ended = || startup.is_some_and(|start| start.ended(dir, server, pane, slot, tool));
     let trusted = || {
         if *tried == crate::autotrust::InWait::Again {
@@ -504,7 +506,7 @@ pub(super) fn launch_turn(
     let seat = (slot, token.as_deref());
     let (outcome, reason) = if tool.input_model() == crate::tool::InputModel::StyleDelimited {
         let Err(report) = codex_turn(dir, target, seat, tool, prompt, trusted, ended) else {
-            return Ok(TurnOutcome::Submitted);
+            return Ok((TurnOutcome::Submitted, None));
         };
         report
     } else {
@@ -518,7 +520,7 @@ pub(super) fn launch_turn(
                     "another delivery held the target lock; nothing was pasted".to_owned(),
                 ),
                 Some(_send) => match turn_under_lock(dir, target, seat, tool, prompt) {
-                    Ok(turn) => return Ok(turn),
+                    Ok(turn) => return Ok((turn, None)),
                     Err(report) => report,
                 },
             },
@@ -531,22 +533,18 @@ pub(super) fn launch_turn(
     };
     let file = dir.join(format!("undelivered.launch-{slot}.txt"));
     let preserved = write_private(&file, prompt).is_ok();
-    if outcome == TurnOutcome::Unconfirmed {
-        writeln!(
-            err,
-            "ae: launch turn unconfirmed for {slot} (pane {pane}): {reason}"
-        )?;
+    let mut warning = if outcome == TurnOutcome::Unconfirmed {
+        format!("ae: launch turn unconfirmed for {slot} (pane {pane}): {reason}")
     } else {
         record_failure(dir, slot, pane, tool, &reason);
-        writeln!(
-            err,
-            "ae: LAUNCH PROMPT NOT DELIVERED to {slot} (pane {pane}): {reason}"
-        )?;
-    }
+        format!("ae: LAUNCH PROMPT NOT DELIVERED to {slot} (pane {pane}): {reason}")
+    };
     if preserved {
-        writeln!(err, "ae: the text is preserved at {}", file.display())?;
+        warning.push_str("\nae: the text is preserved at ");
+        warning.push_str(&file.display().to_string());
     }
-    Ok(outcome)
+    writeln!(err, "{warning}")?;
+    Ok((outcome, Some(warning)))
 }
 
 fn record_failure(dir: &Path, slot: &str, pane: &str, tool: ToolKind, reason: &str) {

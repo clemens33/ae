@@ -1711,6 +1711,7 @@ fn build(
         work_dir: &work_dir,
         core: &core,
         startup: Startup::default(),
+        restore,
     };
 
     // ---- the session and its first pane ----
@@ -1747,8 +1748,8 @@ fn build(
     {
         PENDING.clone_into(&mut main.session_id);
     }
-    if shape.resuming
-        && let Err(line) = restore_spawned(
+    let folder_alerts = if shape.resuming {
+        match restore_spawned(
             at,
             shape,
             cfg,
@@ -1756,10 +1757,13 @@ fn build(
             (seat_overrides, spawned_labels),
             &mut launching,
             err,
-        )
-    {
-        return rollback_launch(shape, &dir, &server, &line, err);
-    }
+        ) {
+            Ok(alerts) => alerts,
+            Err(line) => return rollback_launch(shape, &dir, &server, &line, err),
+        }
+    } else {
+        Vec::new()
+    };
     let uuid = match publish_meta(
         at,
         env,
@@ -1818,6 +1822,17 @@ fn build(
     // The fleet feed's row, past the last rollback and still under the hold:
     // it names a launch that is handed over, never one that was undone.
     record_fleet_launch(&env.home, &dir, shape, &uuid, caller, err);
+    if !folder_alerts.is_empty() && watchdog_enabled_for_session(&dir) {
+        for alert in folder_alerts {
+            crate::watchdog_daemon::record_startup_alert(
+                &dir,
+                &shape.name,
+                (&alert.name, &alert.slot),
+                crate::watchdog_daemon::StartupAlert::Ended(&alert.reason),
+                err,
+            );
+        }
+    }
     // The session is fully on disk; `ae end` may safely delete it, and the
     // capture children below are spawned detached past the hold.
     drop(lifecycle);
@@ -1826,7 +1841,7 @@ fn build(
     let recover = matches!(caller.who, LaunchCaller::Automatic { .. });
     let chat = open_views(at, env, shape, (&main_pane, starts), recover, err)?;
     let mut tried = watch_trust(at, shape, &launching, &pending, err);
-    deliver_and_settle(at, shape, pending, &mut tried, err)?;
+    let warnings = deliver_and_settle(at, shape, pending, &mut tried, err)?;
 
     // ---- post-launch capture ----
     // AFTER the deliveries, as before: the capture children poll the tools'
@@ -1854,8 +1869,26 @@ fn build(
         let _ = transport::run_tmux_op(&argv(&server, &Op::SelectWindow { pane: chat }));
     }
     crate::autoupgrade::schedule();
-    let reported = report_startup_dialogs(at, &shape.name, &launching, tried, out, err)?;
-    let ended = report_ended_seats(at, &shape.name, &launching, restore, err)?;
+    let mut reported = report_startup_dialogs(at, &shape.name, &launching, tried, out, err)?;
+    let mut failures = Vec::new();
+    let ended = report_ended_seats(at, &shape.name, &launching, &mut failures, err)?;
+    let needs_prompt = !reported.prompts.is_empty();
+    if let Some(attempt) = restore {
+        // A consent hold already forwards the original dialogs on stderr.
+        if reported.consent > 0 {
+            reported.prompts.clear();
+        }
+        // A relaunch sends the start text again. A living seat needs both
+        // the warning and any question that explains the delay.
+        attempt.record_resumed(
+            warnings
+                .into_iter()
+                .chain(reported.prompts)
+                .filter(|(name, _)| !ended.contains(name))
+                .map(|(_, line)| line)
+                .chain(failures),
+        );
+    }
     if launching.iter().any(|agent| {
         agent.slot == crate::watchdog::MAIN_SLOT && ended.contains(&agent.name.as_str())
     }) {
@@ -1864,7 +1897,7 @@ fn build(
     // The autostart's child carries the measured report as its status, so the
     // invocation that asked names it instead of reading the words back. A seat
     // held at the account-consent dialog is never reported as started.
-    if reported.consent > 0 || (env.starter == Starter::Autostart && reported.prompts > 0) {
+    if reported.consent > 0 || (env.starter == Starter::Autostart && needs_prompt) {
         // The held seat is what the human sees on attach, not the chat.
         if let Some(pane) = reported.held.as_deref() {
             let _ = transport::run_tmux_op(&argv(&server, &Op::SelectWindow { pane }));
@@ -1911,6 +1944,7 @@ struct Building<'a> {
     work_dir: &'a str,
     core: &'a Path,
     startup: Startup,
+    restore: Option<&'a crate::restore::Attempt>,
 }
 
 /// A resume keeps the launch id. Only records appended after this point
@@ -2110,7 +2144,7 @@ fn report_ended_seats<'a>(
     at: Building<'_>,
     session: &str,
     launching: &'a [Launching],
-    restore: Option<&crate::restore::Attempt>,
+    failures: &mut Vec<String>,
     err: &mut impl Write,
 ) -> io::Result<Vec<&'a str>> {
     let mut ended = Vec::new();
@@ -2135,8 +2169,8 @@ fn report_ended_seats<'a>(
             seat.name, seat.slot, seat.name
         );
         writeln!(err, "{line}")?;
-        if let Some(attempt) = restore {
-            attempt.record_resumed([line]);
+        if at.restore.is_some() {
+            failures.push(line);
         }
         if watchdog_enabled_for_session(at.dir) {
             crate::watchdog_daemon::record_startup_alert(
@@ -2484,6 +2518,13 @@ fn seat_roster(
     Ok(launching)
 }
 
+/// Keep the reason until the launch has a start row and can no longer roll back.
+struct FolderAlert {
+    name: String,
+    slot: String,
+    reason: String,
+}
+
 /// An unusable worker folder leaves a stamped shell for relaunch. Only an
 /// authorized seat gets here. A composed authority hold has no pane.
 fn restored_window(
@@ -2492,6 +2533,7 @@ fn restored_window(
     entry: &mut Spawned,
     bytes: &[u8],
     parsed: &Meta,
+    alerts: &mut Vec<FolderAlert>,
     err: &mut impl Write,
 ) -> Result<(String, bool, Option<String>), String> {
     // A broken row refuses the rebuild. Only a valid row can hold one seat.
@@ -2534,18 +2576,27 @@ fn restored_window(
         }
     }
     if let Some((path, why)) = &held {
-        let _ = writeln!(
-            err,
-            "ae: {} is down. {why} After you restore {path}, run ae @{session} relaunch {}.",
-            entry.name, entry.name
+        let reason = format!(
+            "{why} After you restore {path}, run ae @{session} relaunch {}.",
+            entry.name
         );
+        let line = format!("ae: {} is down. {reason}", entry.name);
+        let _ = writeln!(err, "{line}");
+        if let Some(attempt) = at.restore {
+            attempt.record_resumed([line]);
+        }
+        alerts.push(FolderAlert {
+            name: entry.name.clone(),
+            slot: entry.slot.clone(),
+            reason,
+        });
     }
     Ok((pane, held.is_some(), resume_folder))
 }
 
 /// A resume's spawned agents, restored in slot order after the seats, each in
-/// a window of its own; the split layouts are then rebalanced. Answers the
-/// line the first refusal prints.
+/// a window of its own; the split layouts are then rebalanced. Return the
+/// folder alerts for publication after the start row or the first refusal.
 fn restore_spawned(
     at: Building<'_>,
     shape: &Session,
@@ -2554,7 +2605,8 @@ fn restore_spawned(
     (seat_overrides, judged): (Option<&SeatOverrideSnapshot>, &[JudgedSpawned]),
     launching: &mut Vec<Launching>,
     err: &mut impl Write,
-) -> Result<(), String> {
+) -> Result<Vec<FolderAlert>, String> {
+    let mut alerts = Vec::new();
     let SpawnedSnapshot {
         entries,
         bytes,
@@ -2568,6 +2620,9 @@ fn restore_spawned(
         let command = match restored_command(at.dir, cfg, &entry, judged, &shape.name, home) {
             Err(why) if entry.profile.contains(':') => {
                 let _ = writeln!(err, "{why}");
+                if let Some(attempt) = at.restore {
+                    attempt.record_resumed([why]);
+                }
                 None
             }
             result => result?,
@@ -2576,7 +2631,15 @@ fn restore_spawned(
         let (pane, folder_held, resume_folder) = if command.as_str().is_empty() {
             (String::new(), false, None)
         } else {
-            restored_window(at, &shape.name, &mut entry, &bytes, &parsed, err)?
+            restored_window(
+                at,
+                &shape.name,
+                &mut entry,
+                &bytes,
+                &parsed,
+                &mut alerts,
+                err,
+            )?
         };
         let tool = if entry.profile.contains(':') {
             ToolKind::from_binary_name(entry.binary.rsplit('/').next().unwrap_or_default())
@@ -2626,7 +2689,7 @@ fn restore_spawned(
             },
         ));
     }
-    Ok(())
+    Ok(alerts)
 }
 
 /// The meta, published as ONE document, and the canonical session uuid that
@@ -2908,22 +2971,22 @@ fn report_resumed_seats(
 /// What the startup read reported: the human prompts it named, and apart from
 /// them the account-consent holds, after which the launch is not "started".
 #[derive(Debug, Default, Clone)]
-struct Reported {
-    prompts: usize,
+struct Reported<'a> {
+    prompts: Vec<(&'a str, String)>,
     consent: usize,
     /// The pane of the first seat held at the account-consent dialog: the
     /// one the human must see on attach, so the launch selects it last.
     held: Option<String>,
 }
 
-fn report_startup_dialogs(
+fn report_startup_dialogs<'a>(
     at: Building<'_>,
     session: &str,
-    launching: &[Launching],
+    launching: &'a [Launching],
     mut tried: Vec<String>,
     out: &mut impl Write,
     err: &mut impl Write,
-) -> io::Result<Reported> {
+) -> io::Result<Reported<'a>> {
     let server = at.server;
     let watched = watchdog_enabled_for_session(at.dir);
     let mut reported = Reported::default();
@@ -2974,12 +3037,12 @@ fn report_startup_dialogs(
                     reported.held.get_or_insert_with(|| agent.pane.clone());
                 } else if let Some(notice) = prompt.startup_notice() {
                     let notice = crate::board::terminal_text(&notice);
-                    writeln!(
-                        out,
+                    let line = format!(
                         "Session '{session}' seat {} ({}) needs a human — {notice}",
                         agent.name, agent.slot
-                    )?;
-                    reported.prompts += 1;
+                    );
+                    writeln!(out, "{line}")?;
+                    reported.prompts.push((agent.name.as_str(), line));
                 } else {
                     continue;
                 }
@@ -3246,23 +3309,22 @@ fn watched(mut read: impl FnMut() -> WatchRead, mut open: impl FnMut() -> bool) 
 }
 
 /// Phase 2: the gated launch-prompt deliveries, then a resume's settled mark.
-fn deliver_and_settle(
+fn deliver_and_settle<'a>(
     at: Building<'_>,
     shape: &Session,
-    pending: Vec<(&Launching, String)>,
+    pending: Vec<(&'a Launching, String)>,
     tried: &mut Vec<String>,
     err: &mut impl Write,
-) -> io::Result<()> {
+) -> io::Result<Vec<(&'a str, String)>> {
+    let mut warnings = Vec::new();
     // Past the monitors and past the lock: a vanished directory or pane takes
     // the durable failure inside `deliver_launch_turn`, whose errors are
     // swallowed, so no state is recreated and nothing panics. A concurrent
     // launch against this live session reattaches, never rebuilds.
     for (agent, prompt) in pending {
-        // The outcome is DELIBERATELY dropped here: a launch answers for the
-        // whole roster and each turn already failed durably on its own. Only a
-        // single-slot caller maps it onto an exit code.
+        // Only a single-slot caller maps the outcome onto an exit code.
         let mut answer = crate::autotrust::InWait::Again;
-        SeatWait::new(&agent.name, &agent.slot).turn(|| {
+        let (_, warning) = SeatWait::new(&agent.name, &agent.slot).turn(|| {
             ready::launch_turn(
                 (at.dir, at.server),
                 (&agent.slot, &agent.pane),
@@ -3273,6 +3335,11 @@ fn deliver_and_settle(
                 err,
             )
         })?;
+        if at.restore.is_some()
+            && let Some(warning) = warning
+        {
+            warnings.push((agent.name.as_str(), warning));
+        }
         if answer != crate::autotrust::InWait::Again {
             tried.push(agent.slot.clone());
         }
@@ -3288,7 +3355,7 @@ fn deliver_and_settle(
             writeln!(err, "ae: the resume's settled mark was not written.")?;
         }
     }
-    Ok(())
+    Ok(warnings)
 }
 
 /// Which existing pane or window a worker split divides.
