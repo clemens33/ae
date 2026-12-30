@@ -3005,9 +3005,10 @@ fn retire_owed_guard(
                 cell(&request.from)
             )?;
         }
+        let helper = retire_helper(dir);
         writeln!(
             err,
-            "Have '{agent}' reply, ask the senders to withdraw their requests, or use 'retire {agent} {DROP_OWED_FLAG} <reason>'."
+            "Have '{agent}' reply, ask the senders to withdraw their requests, or use: {helper} {agent} {DROP_OWED_FLAG} <reason>"
         )?;
         return Ok(None);
     }
@@ -3032,19 +3033,30 @@ fn retire_owed_guard(
     Ok(Some(replies))
 }
 
+fn retire_helper(dir: &Path) -> String {
+    tracked::helper_command(
+        dir,
+        session_name(dir),
+        "retire",
+        crate::run::has_installed_pane_head(),
+    )
+}
+
 /// Before the first mutation, refuse retirement for a failing worktree check
 /// (including an active git operation) unless the caller passed `--keep-worktree`.
 /// Defer notes about worktrees until the owed-reply check also passes.
 fn retire_worktree_guard(
+    dir: &Path,
     meta: Option<&Meta>,
     slot: &str,
     agent: &str,
-    keep_worktree: bool,
+    options: &RetireOptions,
     err: &mut impl Write,
 ) -> io::Result<Option<crate::worktrees::RetireCheck>> {
-    let check = crate::worktrees::retire_check(meta, slot, agent);
-    if !keep_worktree && !check.blocking.is_empty() {
-        for line in check.refusals(agent) {
+    let check = crate::worktrees::retire_check(meta, slot, agent, options.now.epoch());
+    if !options.keep_worktree && !check.blocking.is_empty() {
+        let helper = retire_helper(dir);
+        for line in check.refusals(agent, &helper) {
             writeln!(err, "{line}")?;
         }
         return Ok(None);
@@ -3065,12 +3077,16 @@ fn retire_notes(
     let kept_worktree = if keep { check.kept() } else { String::new() };
     err.write_all(ledger_notes)?;
     if !kept_worktree.is_empty() {
-        writeln!(
+        write!(
             err,
             "note: '{}' retired with {KEEP_WORKTREE_FLAG}; the caller now owns the cleanup of {}.",
             crate::event_text::sanitize_menu_text(agent),
             crate::event_text::sanitize_menu_text(&kept_worktree)
         )?;
+        for tree in &check.blocking {
+            err.write_all(tree.advice.as_bytes())?;
+        }
+        writeln!(err)?;
     }
     Ok(kept_worktree)
 }
@@ -3104,13 +3120,7 @@ fn retire_proven_seat(
             .find(|entry| entry.slot == proven.slot)
             .cloned()
     });
-    let Some(check) = retire_worktree_guard(
-        meta.as_ref(),
-        &proven.slot,
-        agent,
-        options.keep_worktree,
-        err,
-    )?
+    let Some(check) = retire_worktree_guard(dir, meta.as_ref(), &proven.slot, agent, options, err)?
     else {
         return Ok(None);
     };

@@ -746,9 +746,7 @@ impl Context {
             .then(|| integration(&self.main, self.target.as_ref(), entry))
             .flatten();
         let idle = if observable {
-            crate::git::head_reflog_newest(bytes).map_or(Idle::Unknown, |at| {
-                Idle::Days(self.now.saturating_sub(at).max(0) / DAY_SECS)
-            })
+            idle_days(bytes, self.now)
         } else {
             Idle::NotObserved
         };
@@ -927,6 +925,15 @@ impl Context {
                 "A missing worktree stays registered until 'git worktree prune'; ae never runs it."
             )?;
         }
+        if rows
+            .iter()
+            .any(|row| matches!(row.state, Some(Cleanliness::Clean { proven: false })))
+        {
+            writeln!(
+                out,
+                "clean?: only the quick checks ran, because another reason keeps the tree."
+            )?;
+        }
         if show {
             render_residue(rows, out)?;
         }
@@ -1073,6 +1080,12 @@ fn render_residue(rows: &[Row], out: &mut dyn Write) -> io::Result<()> {
     writeln!(out, "Residue total: {bound}{total} B in {count} {unit}")
 }
 
+fn idle_days(path: &[u8], now: i64) -> Idle {
+    crate::git::head_reflog_newest(path).map_or(Idle::Unknown, |at| {
+        Idle::Days(now.saturating_sub(at).max(0) / DAY_SECS)
+    })
+}
+
 /// The STATE word for one clean-check finding.
 fn state_word(state: &Cleanliness) -> String {
     match state {
@@ -1119,6 +1132,8 @@ pub(crate) struct Blocking {
     pub(crate) branch: String,
     /// Every failed condition, joined.
     pub(crate) why: String,
+    /// Commands to inspect the work before or after a takeover.
+    pub(crate) advice: String,
 }
 
 /// What the retire guard found for one seat.
@@ -1130,24 +1145,81 @@ pub(crate) struct RetireCheck {
     pub(crate) notes: Vec<String>,
 }
 
+const ANCESTOR_PROOF: &str = "merged";
+
+/// Calculate the wait from the same whole idle days as gc.
+fn removal_note(shown: &str, path: &str, proof: &str, idle: Idle) -> String {
+    let mut line = format!(
+        "note: '{shown}' left worktree {} (clean, {proof}).",
+        clean(path)
+    );
+    if let Idle::Days(days) = idle {
+        let when = match DEFAULT_IDLE_DAYS.saturating_sub(u64::try_from(days).unwrap_or_default()) {
+            0 => "now".to_owned(),
+            1 => "in 1 day".to_owned(),
+            left => format!("in {left} days"),
+        };
+        let _ = write!(line, " 'ae worktree gc' can remove it {when}.");
+    }
+    line
+}
+
+fn removal_commands(note: &mut String, main: &str, path: &str, branch: Option<&str>) {
+    use crate::terminal::inert;
+    use crate::words::{shell_quote, shell_word};
+
+    if inert(main) != main || inert(path) != path {
+        return;
+    }
+    let repo = shell_word(main);
+    let tree = shell_word(path);
+    let _ = write!(
+        note,
+        "\n  To remove it now, if nobody else works there:\n  git -C {repo} worktree remove {tree}"
+    );
+    if let Some(name) = branch
+        && !name.starts_with('-')
+        && inert(name) == name
+    {
+        let _ = write!(note, "\n  git -C {repo} branch -d {}", shell_quote(name));
+    }
+}
+
 impl RetireCheck {
-    fn record(&mut self, shown: &str, path: &str, branch: Option<&str>, verdict: Owned) {
+    fn record(
+        &mut self,
+        shown: &str,
+        path: &str,
+        branch: Option<&str>,
+        verdict: Owned,
+        main: &str,
+    ) {
         match verdict {
-            Owned::Blocks(why) => self.blocking.push(Blocking {
+            Owned::Blocks(why, advice) => self.blocking.push(Blocking {
                 path: path.to_owned(),
                 branch: branch.unwrap_or("detached").to_owned(),
                 why,
+                advice,
             }),
-            Owned::Unproven(facts) => self.notes.push(unchecked_note(shown, &format!("git could not prove {path} {facts}"))),
-            Owned::CleanMerged(proof) => self.notes.push(format!(
-                "note: '{shown}' left worktree {} (clean, {proof}). Check 'ae worktree gc' for removal.",
-                clean(path)
+            Owned::Unproven(facts) => self.notes.push(unchecked_note(
+                shown,
+                &format!("git could not prove {path} {facts}"),
             )),
+            Owned::CleanMerged(proof, idle) => {
+                let mut note = removal_note(shown, path, proof, idle);
+                removal_commands(
+                    &mut note,
+                    main,
+                    path,
+                    branch.filter(|_| proof == ANCESTOR_PROOF),
+                );
+                self.notes.push(note);
+            }
         }
     }
 
     /// One refusal line per blocking worktree.
-    pub(crate) fn refusals(&self, agent: &str) -> Vec<String> {
+    pub(crate) fn refusals(&self, agent: &str, helper: &str) -> Vec<String> {
         let agent = clean(agent);
         self.blocking
             .iter()
@@ -1158,10 +1230,11 @@ impl RetireCheck {
                     "merge or clean it"
                 };
                 format!(
-                    "Error: '{agent}' still owns worktree {} (branch {}, {}); nothing was retired. Have '{agent}' {action}, or retire with --keep-worktree to take over its cleanup: retire {agent} --keep-worktree [reason]",
+                    "Error: '{agent}' still owns worktree {} (branch {}, {}); nothing was retired. Have '{agent}' {action}, or retire with --keep-worktree to take over its cleanup: {helper} {agent} --keep-worktree [reason]{}",
                     clean(&blocking.path),
                     clean(&blocking.branch),
                     clean(&blocking.why),
+                    blocking.advice,
                 )
             })
             .collect()
@@ -1244,7 +1317,7 @@ fn unchecked_note(shown: &str, what: &str) -> String {
 /// A locked or invalid tree, an active operation, dirt or unmerged work blocks.
 /// A positive extra commit count requires a complete patch proof. Other
 /// unproven git facts leave a note instead (ruling R6).
-pub(crate) fn retire_check(meta: Option<&Meta>, slot: &str, agent: &str) -> RetireCheck {
+pub(crate) fn retire_check(meta: Option<&Meta>, slot: &str, agent: &str, now: i64) -> RetireCheck {
     let mut check = RetireCheck::default();
     let shown = clean(agent);
     let unchecked = |what: &str| unchecked_note(&shown, what);
@@ -1316,8 +1389,8 @@ pub(crate) fn retire_check(meta: Option<&Meta>, slot: &str, agent: &str) -> Reti
         if !(recorded.iter().any(inside) || branch == Some(agent) || leaf == Some(agent)) {
             continue;
         }
-        let verdict = judge_owned(&main, target.as_ref(), entry, canonical.is_some());
-        check.record(&shown, &entry.path, branch, verdict);
+        let verdict = judge_owned(&main, target.as_ref(), entry, canonical.is_some(), now);
+        check.record(&shown, &entry.path, branch, verdict, &main.path);
     }
     check
 }
@@ -1325,11 +1398,11 @@ pub(crate) fn retire_check(meta: Option<&Meta>, slot: &str, agent: &str) -> Reti
 /// The retire guard's judgement of one owned worktree.
 enum Owned {
     /// Every failed condition, including an active operation, joined.
-    Blocks(String),
+    Blocks(String, String),
     /// No veto, but an operation, integration or clean fact is unknown.
     Unproven(&'static str),
     /// A clean tree without a git operation, integrated by ancestry or patch.
-    CleanMerged(&'static str),
+    CleanMerged(&'static str, Idle),
 }
 
 /// Check the lock, directory, git operation, integration into the target and
@@ -1339,8 +1412,13 @@ fn judge_owned(
     target: Option<&Target>,
     entry: &WorktreeEntry,
     real_dir: bool,
+    now: i64,
 ) -> Owned {
     let mut why = Vec::new();
+    let mut advice = String::new();
+    let folder = crate::words::shell_word(&entry.path);
+    let safe = crate::terminal::inert(&entry.path) == entry.path;
+    let mut status = None;
     let (mut merged, mut clean) = (None, true);
     if entry.locked {
         why.push("locked".to_owned());
@@ -1348,14 +1426,26 @@ fn judge_owned(
     let mut operation_known = true;
     if real_dir {
         match operation(entry) {
-            Some(true) => why.push("git operation".to_owned()),
+            Some(true) => {
+                why.push("git operation".to_owned());
+                status = Some("");
+            }
             Some(false) => {}
             None => operation_known = false,
         }
         match integration(main, target, entry) {
-            Some(Integration::Ancestor) => merged = Some("merged"),
+            Some(Integration::Ancestor) => merged = Some(ANCESTOR_PROOF),
             Some(Integration::Patch) => merged = Some("patch match"),
-            Some(Integration::Unmerged) => why.push("unmerged".to_owned()),
+            Some(Integration::Unmerged) => {
+                why.push("unmerged".to_owned());
+                if safe && let Some(base) = target {
+                    let _ = write!(
+                        advice,
+                        "\n  See the commits: git -C {folder} log --oneline {}..HEAD",
+                        base.sha
+                    );
+                }
+            }
             Some(Integration::Unknown) => {}
             None => why.push("no target".to_owned()),
         }
@@ -1365,19 +1455,29 @@ fn judge_owned(
         ) {
             Cleanliness::Clean { proven: true } => {}
             Cleanliness::Unknown => clean = false,
-            other => why.push(state_word(&other)),
+            other => {
+                match other {
+                    Cleanliness::IgnoredData(_) => status = Some(" --ignored"),
+                    Cleanliness::Dirty | Cleanliness::Untracked => status = Some(""),
+                    _ => {}
+                }
+                why.push(state_word(&other));
+            }
+        }
+        if safe && let Some(flag) = status {
+            let _ = write!(advice, "\n  See the files: git -C {folder} status{flag}");
         }
     } else {
         why.push("not a real dir".to_owned());
     }
     if !why.is_empty() {
-        return Owned::Blocks(why.join(", "));
+        return Owned::Blocks(why.join(", "), advice);
     }
     if !operation_known {
         return Owned::Unproven("free of git operations");
     }
     match (merged, clean) {
-        (Some(proof), true) => Owned::CleanMerged(proof),
+        (Some(proof), true) => Owned::CleanMerged(proof, idle_days(entry.path.as_bytes(), now)),
         (None, true) => Owned::Unproven("merged"),
         (Some(_), false) => Owned::Unproven("clean"),
         (None, false) => Owned::Unproven("merged or clean"),
@@ -1397,9 +1497,15 @@ mod tests {
     fn retire_refusals_choose_advice_for_each_owned_tree() {
         let mut check = RetireCheck::default();
         for why in ["locked, git operation, unmerged", "unmerged"] {
-            check.record("worker", "/worker", None, Owned::Blocks(why.to_owned()));
+            check.record(
+                "worker",
+                "/worker",
+                None,
+                Owned::Blocks(why.to_owned(), String::new()),
+                "/main",
+            );
         }
-        let lines = check.refusals("worker");
+        let lines = check.refusals("worker", "retire");
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("finish or abort the git operation"));
         assert!(lines[1].contains("merge or clean it"));
@@ -1412,18 +1518,22 @@ mod tests {
             "worker",
             "/worker",
             Some("topic"),
-            Owned::CleanMerged("patch match"),
+            Owned::CleanMerged("patch match", super::Idle::Days(0)),
+            "/main",
         );
         check.record(
             "worker",
             "/worker",
             None,
             Owned::Unproven("free of git operations"),
+            "/main",
         );
         assert!(check.blocking.is_empty());
         assert_eq!(check.notes.len(), 2);
         assert!(check.notes[0].contains("/worker (clean, patch match)"));
         assert!(check.notes[0].contains("ae worktree gc"));
+        assert!(check.notes[0].contains("worktree remove"));
+        assert!(!check.notes[0].contains("branch -d"));
         assert!(check.notes[1].contains("not checked"));
         assert!(check.notes[1].contains("free of git operations"));
         assert!(!check.notes[1].contains("ae worktree gc"));

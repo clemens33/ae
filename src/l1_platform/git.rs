@@ -610,22 +610,21 @@ pub(crate) fn checkout_list(origin: &[u8], local_only: bool) -> Option<String> {
     succeeded.then_some(listed)
 }
 
-/// Check the literal branch and pin the checkout to a single commit.
+/// Pin a new branch to one commit. An existing branch returns `None` for the caller's advice.
 pub(crate) fn new_branch_base(
     origin: &str,
     branch: &str,
     base: Option<&str>,
     local_only: bool,
-) -> Result<String, String> {
+) -> Result<Option<String>, String> {
     let path = OsStr::new(origin);
     let full = format!("refs/heads/{branch}");
     let read = |query: &Query| inspect(path, query, local_only);
-    if branch == "HEAD"
-        || branch.starts_with('-')
-        || !read(&Query::CheckBranch(&full)).0
-        || read(&Query::Resolve { reference: &full }).0
-    {
-        return Err(format!("Invalid or existing branch '{}'", inert(branch)));
+    if branch == "HEAD" || branch.starts_with('-') || !read(&Query::CheckBranch(&full)).0 {
+        return Err(format!("Invalid branch name '{}'.", inert(branch)));
+    }
+    if read(&Query::Resolve { reference: &full }).0 {
+        return Ok(None);
     }
     let revision = base.unwrap_or("HEAD");
     let (ok, answer) = read(&Query::Peel(&format!("{revision}^{{commit}}")));
@@ -638,7 +637,7 @@ pub(crate) fn new_branch_base(
         let scope = if local_only { " available locally" } else { "" };
         return Err(format!("{label} must resolve to one commit{scope}."));
     }
-    Ok(sha.to_owned())
+    Ok(Some(sha.to_owned()))
 }
 
 // Inspect each component separately. A literal path lookup alone can miss

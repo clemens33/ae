@@ -3,7 +3,8 @@ use super::{Meta, Parsed, Path, Write, session_name, store, tracked};
 use crate::git::{self, WorktreeEntry};
 use crate::run::has_installed_pane_head;
 use crate::terminal::inert;
-use crate::words::shell_quote;
+use crate::words::{shell_quote, shell_word};
+use std::fmt::Write as _;
 use std::fs;
 
 pub(super) fn value(flag: &str, value: Option<&str>) -> Result<String, String> {
@@ -36,6 +37,55 @@ fn list(origin: &str, local_only: bool) -> Result<Vec<WorktreeEntry>, String> {
     git::checkout_list(origin.as_bytes(), local_only)
         .map(|text| git::parse_worktree_porcelain(&text))
         .ok_or_else(|| "Cannot list the repository's worktrees.".to_owned())
+}
+
+/// Suggest only a checkout that can hold this branch outside the session's own tree.
+fn existing_branch(origin: &str, branch: &str, trees: &[WorktreeEntry], path: &str) -> String {
+    use crate::teardown::{DirKind, classify_dir};
+
+    let main = &trees[0].path;
+    let reference = format!("refs/heads/{branch}");
+    let mut message = format!("Branch '{}' already exists", inert(branch));
+    let safe = inert(branch) == branch && trees.iter().all(|tree| !tree.unknown);
+    let place = if let Some(tree) = trees
+        .iter()
+        .find(|tree| tree.branch.as_ref() == Some(&reference))
+    {
+        let folder = Path::new(&tree.path);
+        let session = crate::doors::canonical_strict_dir(Path::new(origin));
+        let _ = write!(message, ", checked out in {}.", inert(&tree.path));
+        (safe
+            && tree.path != *main
+            && !tree.prunable
+            && inert(&tree.path) == tree.path
+            && crate::doors::canonical_strict_dir(folder).is_ok_and(|dir| dir == folder)
+            && session.is_ok_and(|dir| !dir.starts_with(folder)))
+        .then(|| (shell_word(&tree.path), ""))
+    } else {
+        message.push('.');
+        let target = Path::new(path);
+        let free = target.parent().is_some_and(|parent| {
+            matches!(classify_dir(parent), DirKind::Absent | DirKind::RealDir)
+                && matches!(classify_dir(target), DirKind::Absent)
+        });
+        if safe && inert(path) == path && free && !trees.iter().any(|tree| tree.path == path) {
+            let path = shell_word(path);
+            let root = shell_word(main);
+            let name = shell_quote(branch);
+            let _ = write!(message, "\n  git -C {root} worktree add {path} {name}");
+            Some((path, "run this and "))
+        } else {
+            None
+        }
+    };
+    if let Some((folder, step)) = place {
+        let _ = write!(
+            message,
+            "\nTo go on with its work, {step}use --dir {folder} instead of --worktree."
+        );
+    }
+    message.push_str("\nFor new work, choose another branch name.");
+    message
 }
 
 pub(super) struct Plan<'a> {
@@ -74,9 +124,12 @@ pub(super) fn plan<'a>(
     if main.bare || main.unknown || main.prunable {
         return Err("Git reports no usable main worktree.".into());
     }
-    let commit = git::new_branch_base(origin, branch, parsed.base.as_deref(), local_only)?;
     let parent = format!("{}-wt", main.path);
     let path = format!("{parent}/{name}");
+    let Some(commit) = git::new_branch_base(origin, branch, parsed.base.as_deref(), local_only)?
+    else {
+        return Err(existing_branch(origin, branch, &trees, &path));
+    };
     if inert(&path) != path || inert(branch) != *branch {
         return Err("Unsafe worktree path or branch.".into());
     }

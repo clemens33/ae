@@ -513,12 +513,20 @@ and a hook process that keeps stderr open can delay spawn.
 
 If spawn fails, inspect the reported path and branch. The printed `--dir` command starts
 the same profile and client without the task. Assign the task separately.
-If only the branch remains, choose another branch name or ask the lead or owner to remove it.
+If the branch already exists, `ae` shows its checkout when Git lists one.
+For a linked tree outside the session, use the suggested `--dir` to continue the work.
+If the branch has no checkout and the worker path is free, run the printed
+`git worktree add` command first. For new work, choose another branch name.
 
 Each worker name reserves a directory. While its tree exists, use a different worker name
 for a new tree or reuse the existing directory with `--dir`.
 Run `ae worktree gc` from the repository to check eligibility for removal.
 The default idle period is two days. An owner, an unmerged branch or local data can keep a tree.
+
+When you retire a worker, `ae` shows how to inspect pending work with Git.
+For a clean, merged tree, `ae` gives the wait until the default idle period ends
+if Git has a HEAD reflog. Check that nobody else uses the tree before you run
+the printed cleanup commands. After a patch match, `ae` leaves the branch for you to check.
 
 ### Spawn on another account
 
