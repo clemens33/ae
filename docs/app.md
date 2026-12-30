@@ -1819,14 +1819,35 @@ uncertain, recovery stays in the recipient's session. Check the orchestrator's
 pane before resending.
 
 A leading `@lead` or `@colead` picks the seat for this line only. For a plain line,
-the app first follows your newest open ask if its seat can take the line,
-even while that seat is busy.
-Next, if exactly one seat of the pair has a current `waiting-user` card, the app
-chooses it even when it looks busy or its quota pressure is high. Both rules
-skip a seat that `ae list` shows as not running, out of quota, blocked or in error.
+the address row shows the seat chosen at the last redraw. The journal can change
+before Enter. The app can keep the displayed seat or refuse a stale address.
+The app tries these rules in order. Busy seats can queue lines. It skips seats
+that `ae list` shows as not running, out of quota, blocked or in error.
 
-If neither rule picks a seat, the lead gets the line by default. Two waiting cards
-have the same effect as none. A free colead takes over for a busy or unavailable
+1. If exactly one seat of the pair has a standing `waiting-user` card, it gets
+   the line if available, even under quota pressure.
+2. The seat of your newest open ask comes next if it belongs to the pair and
+   can take the line. This holds even with two cards and has no age limit.
+3. With no standing card, an available seat of the pair can keep the next line.
+   The latest thread entry in journal order must be that seat's own answer to
+   your newest ask. You must have asked it directly. The seat must have answered
+   before closure, without a recorded seat change since you asked. Each reply
+   to that ask restarts the clock. The answer must be 0 to 600 seconds old,
+   inclusive, at the displayed fleet sample. The app checks the session ID when
+   known and matches the seat's name and slot in the lane and fleet. A replacement
+   can keep those details and go unseen. Quota counts the answerer first and free.
+
+A later thread entry, even a closed ask, ends step 3. So does a lane message or
+card at or after the answer, even a closed card. Fleet updates and app notes do not.
+If this app has lines pending for this session, the newest must target that seat.
+When a line leaves the queue, step 3 pauses in its session until the lane shows
+the ask or its delivery failure, five seconds pass or another line lands in any session.
+
+These rules add no prefix. A card adds no note. When the colead gets the line,
+step 2 shows `sent to colead (your open ask is with colead)` and step 3 shows
+`sent to colead (colead answered you last)`.
+
+Otherwise the lead gets the line. A free colead takes over for a busy or unavailable
 lead. A busy colead takes over only when the lead is unavailable. In either case
 the lane gives the reason and the ask starts with it. For a busy lead you see
 `sent to colead (lead busy)` and the colead sees `(routed to you: lead busy)`.
@@ -1834,7 +1855,7 @@ If both are busy, the line waits for the lead (`queued for lead (both busy)`).
 If both are unavailable, the line waits for the lead and the lane gives both reasons.
 Replies are unchanged.
 
-When both seats are free and neither priority applies, quota breaks the tie.
+If both seats are free and none of the three rules picks a seat, quota breaks the tie.
 Each seat's pressure is the effective percentage `ae quota` judges (never
 the raw one) of the worst usable window of its own account proven at least a day
 long, per window its newest usable reading; an account whose spend cap is reached reads 100%. The lead keeps the line
