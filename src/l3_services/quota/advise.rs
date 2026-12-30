@@ -163,8 +163,10 @@ impl Evidence {
         };
         let groups: Vec<&Group> = groups_of(&self.observation.groups, account).collect();
         let case = Case::of(self, account, &groups, asked);
-        let mut advice = case.advice();
-        advice.account = Some(account.clone());
+        let mut advice = Advice {
+            account: Some(account.clone()),
+            ..case.advice()
+        };
         if picking {
             case.measure(&mut advice, &groups);
         }
