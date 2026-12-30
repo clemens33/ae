@@ -1048,7 +1048,7 @@ fn a_drop_while_the_sender_waits_is_typed_one_time() {
 /// The first sender works in another session and has left. The second one is killed while it waits.
 ///
 /// Kills: a late drop that is typed or that nobody hears of, a result in the wrong session, a request
-/// that stays open for ever, and a message that only its living sender knows.
+/// that stays open for ever on one of its two sides, and a message that only its living sender knows.
 #[test]
 fn a_late_end_reaches_the_session_of_the_sender_and_no_pane() {
     if skip() {
@@ -1061,6 +1061,12 @@ fn a_late_end_reaches_the_session_of_the_sender_and_no_pane() {
     let words = ["--cross-session", "@cdoorlate:peer", "WAITS: from afar"];
     let asked = Said::of(bench.helper_in(far, "ask", &words, "lead").output()).id();
     let dropped = bench.files("held").pop().unwrap_or_default();
+    let owed = || {
+        let inbox = bench.run("requests", &["inbox"], PEER).out;
+        let pending = |line: &str| line.starts_with("pending") && line.contains(&asked);
+        inbox.lines().any(pending)
+    };
+    assert!(owed(), "SETUP: the worker has the request in its inbox");
     bench.say("drop");
     bench.mark("hold", "");
     let stale = bench.abandon("the conversation changes first", "inbox");
@@ -1071,6 +1077,7 @@ fn a_late_end_reaches_the_session_of_the_sender_and_no_pane() {
     bench.ended(bench.session, &stale, "not delivered");
     let (open, shown) = bench.request(far, &asked);
     assert!(!open && shown.contains("not delivered"), "{shown}");
+    assert!(!owed(), "the worker owes no answer to a text it never got");
     assert_eq!(bench.log("bytes"), before, "nothing is typed");
     assert_eq!(bench.landed().len(), 1, "nothing else arrived");
 }
