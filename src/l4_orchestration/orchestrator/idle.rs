@@ -1260,12 +1260,12 @@ fn reading(seat: &Seat, pane: &crate::tmux::WatchPane, created: Timestamp) -> Pa
     }
 }
 
-/// A queued line belongs to a running turn. A dialog can draw a false prompt.
+/// A turn can run behind an unsent draft. Exclude possible queued lines
+/// and dialogs that draw a false prompt.
 pub(crate) fn visible_draft(styled: &str, screen: &str, tool: ToolKind) -> bool {
-    let bin = tool.as_str();
-    !restart::running_turn(screen, bin)
-        && watchdog::human_prompt_class(screen, bin).is_none()
-        && harness_state::classify(screen, tool) == HarnessState::Unknown
+    harness_state::classify(screen, tool) == HarnessState::Unknown
+        && !harness_state::may_be_queued(screen, tool)
+        && watchdog::human_prompt_class(screen, tool.as_str()).is_none()
         && drawn_draft(styled, screen, tool)
 }
 

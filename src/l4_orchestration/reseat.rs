@@ -63,7 +63,7 @@ use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::telegram::bridge::Census;
 use crate::time::Timestamp;
 use crate::tmux::ObservedPaneProbe;
-use crate::tool::ToolKind;
+use crate::tool::{RefreshReads, ToolKind};
 use crate::tracked::{self, EventFields};
 use crate::transport;
 
@@ -1484,6 +1484,23 @@ fn frame(
     )
 }
 
+/// A turn can run even when the ordinary frame reader sees no empty box.
+/// A Codex draft already requires --stop-unknown. With the flag, a hung
+/// seat can still move if both captures prove the same bytes. The separate
+/// witness for a counted Busy frame still applies below.
+fn turn_behind_input(tool: ToolKind, policy: StopPolicy, reads: [Option<(&str, bool)>; 2]) -> bool {
+    if tool.refresh_reads() == RefreshReads::StatusLine
+        && (policy != StopPolicy::Unknown
+            || matches!(reads, [Some((a, true)), Some((b, true))] if a == b))
+    {
+        return false;
+    }
+    reads
+        .into_iter()
+        .flatten()
+        .any(|(capture, _)| crate::harness_state::turn_with_input(capture, tool))
+}
+
 /// The background work a stop would kill, as the first of the two readings that
 /// marks any names it: work that starts between them refuses too.
 fn background_stop(first: Option<&str>, second: Option<&str>, tool: ToolKind) -> Option<String> {
@@ -1902,6 +1919,18 @@ fn stop_running_tool(
     std::thread::sleep(FRAME_GAP);
     let (second, second_limited, second_capture, second_strict) =
         frame(target, tool, &agent_bin, (dir, &parsed.session));
+    let reads = [
+        first_capture
+            .as_deref()
+            .map(|capture| (capture, first_strict)),
+        second_capture
+            .as_deref()
+            .map(|capture| (capture, second_strict)),
+    ];
+    if turn_behind_input(tool, policy, reads) {
+        busy(err)?;
+        return Ok(Stop::Refused(CauseClass::Busy));
+    }
     // The usual limit proof can accept a line left by a completed turn.
     // A peer also needs the limit to stand on each of these same two reads.
     if parsed.route == Route::Peer {
@@ -1938,14 +1967,6 @@ fn stop_running_tool(
             let fresh = procs::snapshot();
             let after = live_start(again, fresh.as_deref(), target, bytes, &agent_bin);
             let same = start_held(start.as_deref(), after.as_deref());
-            let reads = [
-                first_capture
-                    .as_deref()
-                    .map(|capture| (capture, first_strict)),
-                second_capture
-                    .as_deref()
-                    .map(|capture| (capture, second_strict)),
-            ];
             let seat = FrozenSeat {
                 pane: &target.pane,
                 start: start.as_deref(),

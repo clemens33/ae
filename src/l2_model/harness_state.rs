@@ -390,34 +390,31 @@ fn claude_box_with_marker(rows: &[&str], marker: char) -> Option<(usize, usize)>
 /// frame reader needs. Only the tool's own rows outside the box count.
 pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
     let tool = ToolKind::from_binary_name(agent_bin);
-    if classify(capture, tool).is_busy() {
-        return true;
+    classify(capture, tool).is_busy() || turn_with_input(capture, tool)
+}
+
+/// A stop warns about unsent text. Claude can still show a spinner while
+/// the person types. Only the interrupt offer suggests the text is queued.
+pub(crate) fn may_be_queued(capture: &str, tool: ToolKind) -> bool {
+    if tool.refresh_reads() != RefreshReads::ModeRow {
+        return turn_with_input(capture, tool);
     }
+    let rows = claude_stock_rows(capture);
+    claude_box(&rows).is_some_and(|(_, lower)| claude_offer(&rows[lower + 1..]))
+}
+
+/// Extra evidence for a stop when the frame alone did not prove work.
+/// The ordinary frame and its idle clock keep their empty-box rules.
+pub(crate) fn turn_with_input(capture: &str, tool: ToolKind) -> bool {
     match tool.refresh_reads() {
         RefreshReads::ModeRow => {
             let rows = claude_stock_rows(capture);
-            let Some((prompt, lower)) = claude_box(&rows) else {
+            let Some((prompt, lower)) =
+                claude_box(&rows).or_else(|| claude_box_with_marker(&rows, '!'))
+            else {
                 return false;
             };
-            let footer = &rows[lower + 1..];
-            // With Vim keys a draft or a selection can hide the offer to
-            // interrupt. Only a spinner above the upper rule proves a turn.
-            let mode = footer.iter().rev().map(|row| row.trim()).find(|row| {
-                claude_mode(row)
-                    || row.starts_with("-- VISUAL -- ")
-                    || row.starts_with("-- VISUAL LINE -- ")
-            });
-            if mode.is_some_and(|row| row.starts_with("-- "))
-                && claude_turn(claude_output(&rows[..prompt - 1])).is_some()
-            {
-                return true;
-            }
-            // A retry can have no spinner. At 40 columns its mode row
-            // offers only the start of the interrupt label.
-            mode.is_some_and(interrupt_offered)
-                || footer.iter().any(|row| {
-                    row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt")
-                })
+            claude_offer(&rows[lower + 1..]) || claude_live(claude_output(&rows[..prompt - 1]))
         }
         RefreshReads::StatusLine => {
             let main = main_thread(capture);
@@ -459,6 +456,19 @@ pub(crate) fn running_turn(capture: &str, agent_bin: &str) -> bool {
         }
         RefreshReads::None => false,
     }
+}
+
+/// At 40 columns the mode row can offer only the start of the interrupt label.
+fn claude_offer(footer: &[&str]) -> bool {
+    let mode = footer.iter().rev().map(|row| row.trim()).find(|row| {
+        claude_mode(row)
+            || row.starts_with("-- VISUAL -- ")
+            || row.starts_with("-- VISUAL LINE -- ")
+    });
+    mode.is_some_and(interrupt_offered)
+        || footer
+            .iter()
+            .any(|row| row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt"))
 }
 
 /// Check the box geometry after the styled capture proved it occupied.
@@ -916,13 +926,7 @@ pub fn turn_has_counter(capture: &str, tool: ToolKind) -> bool {
                 .rev()
                 .map(|row| normalized_row(row))
                 .find(|row| !row.is_empty() && !claude_chrome(row))
-                .is_some_and(|row| {
-                    claude_spinner(&row)
-                        && row.split_once("… (").is_some_and(|(_, tail)| {
-                            tail.split_once(['·', ')'])
-                                .is_some_and(|(elapsed, _)| codex_elapsed(elapsed.trim_end()))
-                        })
-                })
+                .is_some_and(|row| claude_spinner(&row) && spinner_time(&row))
         }
         RefreshReads::None => false,
     }
@@ -2970,6 +2974,106 @@ fn claude_output<'a>(mut rows: &'a [&'a str]) -> &'a [&'a str] {
         return rows;
     }
     &[]
+}
+
+fn spinner_time(row: &str) -> bool {
+    row.split_once("… (").is_some_and(|(_, tail)| {
+        tail.split_once(['·', ')'])
+            .is_some_and(|(elapsed, _)| codex_elapsed(elapsed.trim_end()))
+    })
+}
+
+/// Claude indents tips, task lists and quoted text by at least two cells.
+/// A wrapped task name or hook message starts in column zero or one.
+fn live_row(row: &str) -> bool {
+    !drawn(row).is_empty()
+        && !row
+            .strip_prefix([' ', '\u{a0}'])
+            .is_some_and(|rest| rest.starts_with([' ', '\u{a0}']))
+}
+
+/// Text hides the interrupt offer. Read the nearest live row above the
+/// box, including a task name split at any letter or even after the glyph.
+fn claude_live(rows: &[&str]) -> bool {
+    let Some(last) = rows.iter().rposition(|row| live_row(row)) else {
+        return false;
+    };
+    let end = drawn(rows[last]);
+    let below = &rows[last + 1..];
+    // A connection error can end in "(ENOTFOUND)" with the entire
+    // retry on the next row. Check it before looking for a spinner.
+    if claude_retry(end, below) {
+        return true;
+    }
+    if !end.ends_with(['…', ')']) || end.ends_with(" · retrying…") {
+        return false;
+    }
+
+    let mut bracket = false;
+    let mut opens_below = false;
+    for (offset, row) in rows[..=last].iter().rev().enumerate() {
+        let line = drawn(row);
+        if offset > 0 && (!live_row(line) || line.ends_with(')')) {
+            break;
+        }
+        // A full row pushes the opening bracket of a hook to the next row.
+        bracket |= line.contains("… (") || (line.ends_with('…') && opens_below);
+        opens_below = line.trim_start().starts_with('(');
+        let (sign, words) = line.split_once(' ').unwrap_or((line, ""));
+        if !matches!(sign, "✻" | "✽" | "✶" | "✳" | "✢" | "·" | "●")
+            || words.starts_with(char::is_whitespace)
+        {
+            continue;
+        }
+        if (end.ends_with(')') && !bracket) || (offset == 0 && words.starts_with('…')) {
+            return false;
+        }
+        // Outside macOS a reply can start with the reduced-motion dot.
+        // Its continuation is indented. A task list sits under a long name.
+        return sign != "●"
+            || offset > 0
+            || spinner_time(words)
+            || words.strip_suffix('…').is_some_and(|name| {
+                !name.contains(char::is_whitespace)
+                    || below.first().is_some_and(|row| row.starts_with("  ⎿"))
+            });
+    }
+    false
+}
+
+/// The wait between API attempts replaces the spinner. Only consecutive
+/// wraps indented by two spaces belong to the attempt, up to the next tip.
+fn claude_retry(row: &str, below: &[&str]) -> bool {
+    let Some(head) = row.strip_prefix("✻ ") else {
+        return false;
+    };
+    let mut text = Cow::Borrowed(head);
+    for row in below {
+        let Some(part) = drawn(row)
+            .strip_prefix("  ")
+            .filter(|part| !part.starts_with('⎿') && !part.starts_with(char::is_whitespace))
+        else {
+            break;
+        };
+        let joined = text.to_mut();
+        joined.push(' ');
+        joined.push_str(part);
+    }
+    let Some((cause, retry)) = text.rsplit_once(" · retrying") else {
+        return false;
+    };
+    let Some((wait, attempt)) = retry.split_once(" · attempt ") else {
+        return false;
+    };
+    let Some((step, total)) = attempt.split_once('/') else {
+        return false;
+    };
+    !cause.is_empty()
+        && !cause.starts_with(char::is_whitespace)
+        && (wait == "…" || wait.strip_prefix(" in ").is_some_and(codex_elapsed))
+        && [step, total]
+            .iter()
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// Only a spinner may own a trailing tip. The status in parentheses can
