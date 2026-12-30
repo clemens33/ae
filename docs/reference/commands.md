@@ -3424,28 +3424,35 @@ ae watchdog status my-feature
 session's `watchdog` helper is a shim that execs the core's `_watchdog-run`, which is the
 whole command of the monitor pane. `ae loop` is the deprecated spelling, kept as an alias.
 
-The [watchdog](../internals/watchdog.md) is on by default — only an explicit `false` / `no` / `off` / `0` in config or session meta keeps it off. `watchdog start` is idempotent; running it again just confirms the meta flag.
+The [watchdog](../internals/watchdog.md) runs by default. A recorded session setting
+overrides `[workspace]` in config. Set `watchdog = false` there to disable it for new sessions.
+A successful `stop` records it as off even if already absent.
+`start` enables it again and reuses a verified daemon. If the lock is busy or tmux
+does not answer, retry even if `start` exited 0. `status` leaves the PID file intact.
 
-`stop` takes back every fact only a live daemon could vouch for — the agent
-roster, the fleet strip, the goal, the version and the branch — but the session
-stays a row: its attention goes back to the Stale mark a launch seeds, so every
-other session's fleet strip and the picker still list it and can still switch to
-it. Its own status line says `◌ watchdog off` (`? watchdog off` with
-`[workspace] icons = off`) where a running daemon's health segment sits, and a
-session launched with `watchdog = false` carries that from the start. `start`
-needs nothing after a stop; the daemon publishes over it on its way up.
+When you reopen a running session, `ae my-feature` checks for a [missing watchdog](../internals/monitor.md#inspecting).
+Under the start lock, ae confirms that the pane is missing and the watchdog is enabled.
+It tries one start. If ae cannot verify that setting afterward, it tries to remove its new pane.
+You can still attach. `AE_NO_AUTOSTART=1` skips this repair for that call. You can still see the warning.
 
-`stop` refuses rather than lies: when the ownership-checked kill of the
-`_watchdog` pane — or of a legacy `_shepherd`/`_loop` pane — is refused, that
-daemon may still be running, so `stop` audits `refused: …` and exits 1. A
-refused `_watchdog` kill keeps its pidfile and its bars; each registration
-otherwise follows its own verdict: a daemon that did die is cleared and
-retracted just the same, while the session facts (meta flag, unwatched seed,
-`stopped` line) wait for zero refusals anywhere. A lookup that never answers
-refuses the same way; a pane
-that vanished between the two reads stops what remains with one `ae:` note.
-`start` aborts with exit 1 when a legacy watchdog it found could not be
-killed, rather than run two side by side.
+During startup, `status` can say `Watchdog is not running.` while the `_watchdog` pane exists.
+Once `start` has the lock and tmux answers, an unregistered `_watchdog` pane blocks
+a second start (exit 1). Wait for startup and retry. A refused legacy kill also aborts `start`.
+Use `ae @my-feature peek _watchdog` to inspect it. Close only a confirmed stale pane,
+then retry the requested command. If cleanup failed, inspect the pane named in the error.
+
+Before a kill, `stop` checks that the registered process runs in the main watchdog pane.
+With the start lock, ae can also remove a pane tmux confirms dead. Refusing to kill
+the main watchdog preserves its PID file and bar. A legacy refusal can leave the
+setting on after the main pane closes. Both `start` and `stop` exit 1 on a refused kill.
+
+If another operation still holds the lock exclusively at the last check, `stop` exits 1.
+Even if the pane is gone, the session setting and bar can still need an update. Retry
+`ae watchdog stop my-feature` when the operation ends. With the lock and
+proof of ownership, ae can clear old bar values if the same stale PID file remains.
+A failed stop can leave automatic repair enabled. ae records `watchdog=false`
+before it reports success. A settled stop restores the Stale mark and `watchdog off`
+on the session's bar. `ae doctor --refresh my-feature` updates helpers without a restart.
 
 The watchdog also observes the same local quota caches as `ae quota` on its persisted
 `[workspace] quota_every_secs` cadence — unless the session is quota-unaware
@@ -4096,8 +4103,8 @@ session proves under the lifecycle lock that the old name is still the seat's ow
 Give ONE seat its current instructions and keep its conversation. Without an agent the verb means the
 seat in the `main` slot. It takes a Claude Code or Codex seat whose instructions read `stale` or
 `not proved` in `ae list`, and only while the seat is idle. It runs in the foreground for up to about
-17 minutes. In that time `ae watchdog start` of the session defers, `ae rename` and
-`ae doctor --refresh` of it refuse, and `ae upgrade` stops at the session as busy. Retry when the
+17 minutes. `ae watchdog start` can defer and `ae watchdog stop` can ask for a retry.
+`ae rename` and `ae doctor --refresh` refuse. `ae upgrade` stops at that session. Retry when the
 refresh is done. Do not run an older ae binary by hand on the session in that time: it takes none of
 these locks. ae finds a helper that it wrote, but not always a watchdog that it started and that
 ended again.

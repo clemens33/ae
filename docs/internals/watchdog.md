@@ -25,6 +25,8 @@ A held paste reserves the conversation across a watchdog restart.
 - **On by default.** Created with the session, unless `workspace.watchdog = false` in config or the session meta says otherwise (`watchdog = false`). Explicit `false`/`no`/`off`/`0` disables it.
 - **Manual control:** `~/.ae/sessions/<name>/watchdog start|stop|status` (alias: `loop`).
 - **Persists across resume.** The state is recorded in session meta.
+- **Reattach.** When you reopen a running session, ae tries once to restore a
+  [confirmed missing watchdog](monitor.md#inspecting) unless `AE_NO_AUTOSTART=1`.
 - **Repaired by publish.** An upgrade restarts a live watchdog on the new core and starts one
   that is missing from a running watchdog-enabled session. An explicitly disabled watchdog
   stays absent.
@@ -107,13 +109,14 @@ server a daemon is LEAVING after a rebind: neither is a session this state root
 still owns, and a rank left on a stranger would put it on every ae strip.
 
 Each registration follows its own verdict: a refused `_watchdog` kill keeps
-its pidfile and the bars, while a daemon that died is cleared and retracted.
-A legacy pidfile and status go only with a pane that was killed or was never
-there: they are what makes a stop whose reap could not list the panes refuse,
-and a start in that case spawns nothing, exiting 1 unless its own pidfile
-decides first. But the session facts wait for zero refusals anywhere: with any refusal
-outstanding the meta flag and the unwatched seed stay as they were, the audit
-reads `refused: …`, and the exit is 1.
+its pidfile and the bars. A legacy pane must be gone before ae clears its registration.
+If ae cannot list legacy panes, `start` spawns nothing. A refused kill leaves the
+setting and seed alone (exit 1). ae can still clear the main pane's published values
+if that pane is gone and ae can exclude a replacement. Persistent contention on the
+start lock can leave those values in place after a kill. Retry `ae watchdog stop`.
+With the lock, proof of session ownership and the same stale pidfile, a retry can
+remove that file and clear the old values. Only a settled stop restores the seed.
+If ae cannot confirm the off setting, it exits 1.
 
 ## Adopting a watchdog-less peer's fleet strip
 
