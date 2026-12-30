@@ -270,7 +270,7 @@ pub(super) fn rows(
         .map(|row| {
             let text = r.text(row).unwrap_or_default();
             let mut hits: Vec<Hit> = Vec::new();
-            if let Some(cut) = r.cut(row).filter(|_| !text.is_empty()) {
+            for cut in r.cuts(row) {
                 let line = found.get(cut.line).map_or(&[][..], Vec::as_slice);
                 let end = cut.from + cut.len;
                 let first = line.partition_point(|(link, _)| link.end <= cut.from);

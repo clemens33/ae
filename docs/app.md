@@ -1421,10 +1421,15 @@ is typed, written or journaled, and ae never opens a web URL itself. An upgrade
 restart waits while a file is read.
 
 Rendered output has limits: 50,000 rows, 2,000,000 cells including code padding,
-32 table columns, 240 cells per padded table row, and 32 nested quote/list items.
-A block beyond a local limit appears raw after one note. Tables wider than the
-column appear raw. Past the row or cell limit, the whole document opens raw;
-the header and `m` say why.
+32 table columns, and 32 nested quote/list items. A block beyond the column or
+nesting limit appears raw after one note. Past the row or cell limit, the whole
+document opens raw. The header and `m` say why.
+
+In the reader and the chat lane, a table can use up to 240 cells across.
+When space runs short, the widest columns wrap and a dashed line separates rows.
+If a column would have to shrink below six cells, each row becomes a list of
+headings and values. In the chat lane, you can open a wrapped path or URL
+from any piece.
 
 Named limits. The file can change between the check and the open, or after it
 is read; the panel shows the bytes it read. A terminal that reports Cmd-click as
