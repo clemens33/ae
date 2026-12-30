@@ -459,7 +459,9 @@ fn limit_zero_reads_every_request_and_says_which_are_of_earlier_seats() {
             })
             .collect();
         let seen = view(&rig, "s", table, "--limit 0", &pane);
-        assert!(seen.rest.is_empty(), "no footer: {seen:?}");
+        // No footer of hidden rows. The table cuts the text of `b1`, so it names `--show`.
+        let way = super::reqtext_spec::way(&rig.dir("s"));
+        assert_eq!(seen.rest, [way], "{seen:?}");
         let got: Vec<[String; 3]> = seen
             .rows
             .into_iter()

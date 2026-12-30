@@ -247,7 +247,9 @@ fn excerpts_keep_short_text_and_clip_long_unicode_to_159_chars_plus_ellipsis() {
         } else {
             folded.chars().take(159).collect::<String>() + "…"
         };
-        assert_eq!(view.lines().count(), 2, "one request stays one line");
+        // One request stays one row. Below a cut text one line names `requests --show` (jreqtext).
+        let lines = if expected.ends_with('…') { 3 } else { 2 };
+        assert_eq!(view.lines().count(), lines, "one request stays one row");
         let row = view.lines().nth(1).expect("request row");
         assert_eq!(&row[94..], expected, "bounded excerpt");
         assert!(row[94..].chars().count() <= 160);

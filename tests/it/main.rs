@@ -292,6 +292,7 @@ mod renametell_notice_spec;
 mod renametell_routing_spec;
 mod renres_spec;
 mod reqfilter_spec;
+mod reqtext_spec;
 mod reseat;
 mod reseat_carry;
 mod reseat_cover_spec;
