@@ -265,12 +265,13 @@ impl Bench {
         (files, panes)
     }
 
-    /// A dry run: one line on standard output and no trace.
+    /// A dry run: one line on standard output and no trace. Its name is free also after a start.
     #[track_caller]
     fn dry(&self, role: &str, size: &str, more: &[&str]) -> String {
         let before = self.state();
         let class = ["--role", role, "--size", size, "--dry-run"];
-        let out = self.pick(&[&class[..], more, &["probe"]].concat());
+        let words = [&class[..], more, &["probe"]].concat();
+        let out = self.from(&self.lab.pane, "scan", &words);
         let line = choice(&out);
         assert_eq!(out.1.lines().count(), 1, "{out:?}");
         assert!(self.state() == before, "a dry run left a trace: {out:?}");
@@ -686,6 +687,8 @@ fn an_approved_pair_runs_on_its_own_account_and_one_account_counts_once() {
     assert_eq!(bench.row("profile.spawned.0").as_deref(), Some("p"));
     assert_eq!(bench.row("client.spawned.0").as_deref(), Some("b"));
     assert_eq!(bench.row("config_home.spawned.0"), Some(bench.at("acct/b")));
+    // The worker writes its task down. After that nothing changes the state under a dry run.
+    bench.sent("do the task");
 
     symlink(bench.at("acct/a"), bench.at("same")).expect("a second name of account a");
     let alias = "@R/bin/claude config_home=@R/same";
@@ -715,6 +718,7 @@ fn flags_filter_first_and_only_whole_option_words_count() {
     ];
     let config = rows(&profiles);
     bench.write(&format!("{config}[features]\ncompose = on\nslim = on\n"));
+    bench.file("slim-rules.md", "Hard limits.\n");
     let forms: [(&[&str], &str); 3] = [(&[], "g "), (&["--fast"], "onyx "), (&["--slim"], "a ")];
     for (flags, want) in forms {
         let line = bench.dry("build", "S", flags);
