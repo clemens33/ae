@@ -2304,12 +2304,14 @@ mod tests {
     use crate::app::tests::{ID, Root, entry, meta, session};
     use crate::app::{REFRESH, fleet_spec};
     use crate::attention::Reason;
+    use crate::console::input::Key;
     use crate::console::input::Reading;
     use crate::console::{Console, term};
     use crate::digest::Status;
     use crate::listing::World;
     use crate::theme::FleetOrder;
     use crate::time::Timestamp;
+    use ratatui_core::{buffer::Buffer, buffer::Cell, layout::Rect};
 
     fn rows(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
@@ -3407,6 +3409,109 @@ mod tests {
         assert_eq!(within, first, "the same session inside the minute");
         let past = reader.pressure_at("web", start + Duration::from_mins(1));
         assert_eq!(seats(&past)[0], ("lead", Some(10.0)), "at the minute");
+    }
+
+    /// The lead's pane as the last slow scan left it, the records that land after it,
+    /// how many seats then wait, the line typed next, and what it shows and queues.
+    type Step<'a> = (&'a str, &'a [&'a str], usize, &'a str, &'a str);
+    const BUSY: &str = "set-option -p -t =api: @ae_observed busy";
+    const IDLE: &str = "set-option -p -t =api: @ae_observed idle";
+    const GONE: &str = "kill-pane -t =api:";
+    const LEAD_WAITS: &str = r#""actor":"lead","action":"state","ref":"waiting-user","actor_slot":"main","actor_session":"api","summary":"pick one""#;
+    const LEAD_ASKED: &str = r#""actor":"console:local","action":"ask","target":"lead","ref":"ae-20260930T060000Z-0000000a","target_slot":"main","target_session":"api","target_server":"/t","target_pane":"%1","target_session_uuid":"0199c0de-1234-4890-abcd-ef0123456789","summary":"q""#;
+    const LEAD_REPLIED: &str = r#""actor":"lead","action":"reply","target":"console:local","ref":"ae-20260930T060000Z-0000000a","actor_slot":"main","actor_session":"api","caller_server":"/t","caller_pane":"%1","caller_session_uuid":"0199c0de-1234-4890-abcd-ef0123456789","summary":"a""#;
+    const LEAD_LIMIT: &str = r#""actor":"_watchdog","action":"limit","target":"lead","summary":"vendor usage limit reached""#;
+    const COLEAD_WAITS: &str = r#""actor":"colead","action":"state","ref":"waiting-user","actor_slot":"worker.0","actor_session":"api","summary":"pick one""#;
+    const COLEAD_ASKED: &str = r#""actor":"console:local","action":"ask","target":"colead","ref":"ae-20260930T060000Z-0000000b","target_slot":"worker.0","target_session":"api","target_server":"/t","target_pane":"%2","target_session_uuid":"0199c0de-1234-4890-abcd-ef0123456789","summary":"q""#;
+    const COLEAD_RETIRED: &str = r#""actor":"ae","action":"retire","target_slot":"worker.0""#;
+    const TO_LEAD: &str = "lead (auto) | lead: hi";
+    const TO_COLEAD: &str = "colead (auto) | colead";
+    const COLEAD_KEEPS: &str = "colead (auto) | colead: hi";
+    const SPILLED_BUSY: &str = "colead (auto) | colead: (routed to you: lead busy)\nhi";
+    const SPILLED_LIMIT: &str = "colead (auto) | colead: (routed to you: lead out of quota)\nhi";
+    const SPILLED_QUOTA: &str = "colead (auto) | colead: (routed to you: lead quota 86%)\nhi";
+    const SPILLED_GONE: &str = "colead (auto) | colead: (routed to you: lead not running)\nhi";
+
+    /// What live session `api` shows and queues per step. Every line stays queued to the end.
+    fn addressed(tag: &str, quota: (Option<u32>, Option<u32>), steps: &[Step]) -> Vec<String> {
+        let rig = crate::transport::quietwd_spec::Rig::new(tag);
+        // Separate words: a pane that shows a shell reads as a seat that is gone.
+        rig.must(&["new-session", "-d", "-s", "api", "sleep", "600"]);
+        rig.must(&["split-window", "-d", "-t", "=api:", "sleep", "600"]);
+        rig.must(&["set-environment", "-t", "=api", "AE_SESSION", "api"]);
+        rig.must(&["set-option", "-p", "-t", "=api:", "@ae_slot", "main"]);
+        rig.must(&["set-option", "-p", "-t", "=api:.+", "@ae_slot", "worker.0"]);
+        rig.must(&["set-option", "-p", "-t", "=api:.+", "@ae_observed", "idle"]);
+        let (root, mut reader, homes) = pressure_setup(tag, quota, "");
+        (reader.selected, reader.home_drawn) = (Some("api".to_owned()), true);
+        let [lead, colead] = homes.map(|home| home.display().to_string());
+        let tail = format!(
+            "agent_bin.main=claude\nagent_bin.worker.0=claude\nconfig_home.main={lead}\nconfig_home.worker.0={colead}\ntmux_server_kind=socket\ntmux_server={}\n",
+            crate::tmux::server_args(&rig.server)[1]
+        );
+        let events = session(&root, "api", &tail).join(crate::store::EVENTS);
+        let mut app = crate::app::App::new(Some("api".to_owned()), None, None, None);
+        let first = Timestamp::now().epoch() - 100;
+        let (mut journal, mut shown) = (Vec::<&str>::new(), Vec::new());
+        for (pane, records, waiting, line, _) in steps {
+            rig.must(&pane.split(' ').collect::<Vec<_>>());
+            journal.extend(*records);
+            let dated = journal.iter().zip(first..).map(|(record, at)| {
+                format!("{{\"ts\":\"{}\",{record}}}\n", Timestamp::from_epoch(at))
+            });
+            let wrote = std::fs::write(&events, dated.collect::<Vec<_>>().concat());
+            assert!(wrote.is_ok(), "setup: {wrote:?}");
+            let answers = reader.fleet().into_iter().chain(reader.view_answers("api"));
+            answers.for_each(|answer| app.answer(answer));
+            app.write(true);
+            assert!(app.composing(), "setup: {:?}", app.held);
+            app.compose(Key::Text(line.as_bytes().to_vec()), Instant::now());
+            let mut frame = Buffer::empty(Rect::new(0, 0, 160, 45));
+            app.frame(&mut frame);
+            let drawn: String = frame.content.iter().map(Cell::symbol).collect();
+            let cards = drawn.matches("DECISION · waiting-user").count();
+            assert_eq!(cards, *waiting, "setup: {drawn}");
+            let address = drawn.split("to api · ").nth(1).unwrap_or_default();
+            shown.push(address.split(' ').take(2).collect::<Vec<_>>().join(" "));
+            app.compose(Key::Enter, Instant::now());
+        }
+        assert_eq!(app.queued.len(), steps.len(), "setup: not queued");
+        let sent = shown.iter().zip(&app.queued);
+        sent.map(|(shown, ask)| format!("{shown} | {}: {}", ask.seat, ask.body))
+            .collect()
+    }
+
+    /// Steps 1 and 4 pin that the one seat waiting for the human gets the line,
+    /// whatever the last slow scan says. The other steps keep their rule.
+    #[test]
+    fn the_seat_that_waits_for_the_human_gets_the_plain_line() {
+        let steps: [Step; 9] = [
+            (BUSY, &[], 0, "hi", SPILLED_BUSY),
+            (BUSY, &[LEAD_WAITS], 1, "hi", TO_LEAD),
+            (BUSY, &[], 1, "@colead hi", "colead (named) | colead: hi"),
+            (BUSY, &[COLEAD_WAITS], 2, "hi", SPILLED_BUSY),
+            (IDLE, &[LEAD_ASKED, LEAD_REPLIED], 1, "hi", TO_COLEAD),
+            (IDLE, &[COLEAD_RETIRED], 0, "hi", TO_LEAD),
+            (BUSY, &[], 0, "hi", SPILLED_BUSY),
+            (BUSY, &[LEAD_WAITS, LEAD_LIMIT], 1, "hi", SPILLED_LIMIT),
+            (BUSY, &[LEAD_WAITS, COLEAD_ASKED], 1, "hi", COLEAD_KEEPS),
+        ];
+        let mut seen = addressed("nr-w", (None, None), &steps);
+        // Whether a waiting colead gets a header line stays open.
+        seen[4].truncate(TO_COLEAD.len());
+        assert_eq!(seen, steps.map(|step| step.4));
+    }
+
+    /// Step 1 pins that a waiting lead comes before its quota; a gone one does not.
+    #[test]
+    fn a_waiting_lead_comes_before_its_quota_unless_it_is_gone() {
+        let steps: [Step; 3] = [
+            (IDLE, &[], 0, "hi", SPILLED_QUOTA),
+            (IDLE, &[LEAD_WAITS], 1, "hi", TO_LEAD),
+            (GONE, &[], 1, "hi", SPILLED_GONE),
+        ];
+        let seen = addressed("nr-q", (Some(86), Some(40)), &steps);
+        assert_eq!(seen, steps.map(|step| step.4));
     }
 
     fn quotacache_setup(tag: &str, config: &str, claude: bool) -> (Root, Reader, PathBuf) {
