@@ -2917,6 +2917,75 @@ mod tests {
         assert_eq!(store.container(), before);
     }
 
+    /// The bridge books its reply watch by the seat named here. A replay therefore names the
+    /// recipient that its own record holds, wherever the router would send by then. Update 78
+    /// is a later line: it proves that the router switched. Then each ask is replayed.
+    #[test]
+    fn a_replayed_phone_ask_names_the_seat_its_record_reached() {
+        use crate::app::route::Take::{self, No, Yes};
+        use crate::deliver::{DeferHeld::Viewed, Delivered, DeliveryVerification, Failure};
+        use crate::tracked::{CONSOLE_SINK as ME, EventFields, record_tracked_delivery as record};
+        const OUT: Take = No("out of quota");
+        const STEPS: [(usize, u64); 5] = [(0, 77), (1, 77), (1, 78), (1, 77), (0, 78)];
+        let at = crate::time::Timestamp::from_epoch(1_792_141_200);
+        let pair = vec!["lead".to_owned(), "colead".to_owned()];
+        let mut said = Vec::new();
+        for (tag, takes) in [
+            ("same", [[Yes, Yes], [Yes, Yes]]),
+            ("lead-out", [[Yes, Yes], [OUT, Yes]]),
+            ("lead-back", [[OUT, Yes], [Yes, OUT]]),
+        ] {
+            let rig = nav_external_rig(&format!("replay-seat-{tag}"));
+            let dir = rig.0.join("s");
+            said.push(STEPS.map(|(now, update)| {
+                let replay = matches!((now, update), (1, 77) | (0, 78));
+                let ask = super::External {
+                    dir: &dir,
+                    session: "s",
+                    session_id: ID,
+                    pair: &pair,
+                    seat: None,
+                    forwarded: false,
+                    body: "phone question".to_owned(),
+                    minted: (at, update),
+                };
+                let (takes, quota) = (takes[now].to_vec(), vec![None; 2]);
+                let standing = || super::Standing { takes, quota };
+                let carried = super::submit_external_with(ask, standing, |carry| {
+                    assert!(!replay, "{tag}: a second carry of {update}");
+                    let (seat, id, text) = (carry.seat(), carry.id(), carry.body());
+                    // The product's own writer: first the lead refuses, then the seat takes it.
+                    let refused = Err(Failure::Abandoned { held: Viewed });
+                    let landed = Ok(Delivered {
+                        body_file: "/m/ask.txt".to_owned(),
+                        framed: String::new(),
+                        verification: DeliveryVerification::Verified,
+                    });
+                    for (to, delivery, code) in [("lead", refused, 1), (seat, landed, 0)] {
+                        let slot = if to == "lead" { "main" } else { "worker.0" };
+                        let fields = EventFields {
+                            target_session_id: ID,
+                            ..EventFields::new(at, ME, "ask", to, id, "", "s", slot, "s", text, "")
+                        };
+                        let mut err = Vec::new();
+                        let wrote = record(&dir, &fields, delivery, None, &mut err).unwrap();
+                        assert_eq!((wrote, err.len()), (code, 0), "{tag}: a row was lost");
+                    }
+                    String::new()
+                });
+                let carried = carried.unwrap();
+                assert_eq!(carried.replayed, replay, "{tag}: {update}");
+                carried.seat
+            }));
+        }
+        let want = [
+            ["lead"; 5],
+            ["lead", "lead", "colead", "lead", "colead"],
+            ["colead", "colead", "lead", "colead", "lead"],
+        ];
+        assert_eq!(said, want, "77, its replay, 78, replay of 77, replay of 78");
+    }
+
     #[test]
     fn nav_production_external_submit_refuses_replaced_session_or_pair_before_carry() {
         let rig = nav_external_rig("nav-external-refused-identity");
