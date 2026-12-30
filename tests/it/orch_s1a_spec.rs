@@ -880,7 +880,7 @@ fn context_recording_tool(dir: &Path, tool: &str) -> PathBuf {
          printf '%s\\n%s' \"$resumed\" \"$context\" > \"$out.tmp\" && mv \"$out.tmp\" \"$out\" || exit 1\n\
          if [ -f \"${0%/*}/footer-tui\" ]; then\n\
            here=\"${0%/*}\"\n\
-           exec perl \"$here/footer-tui\" \"$here/footer-received\" \"$here/footer-enters\" 80 claude 0 '' \"$here/footer-control\"\n\
+           exec perl \"$here/footer-tui\" \"$here/footer-received\" \"$here/footer-enters\" 80 claude 0 compact \"$here/footer-control\"\n\
          fi\n\
          if [ -f \"${0%/*}/record-only\" ]; then exit 0; fi\n\
          exec sleep 600\n",
