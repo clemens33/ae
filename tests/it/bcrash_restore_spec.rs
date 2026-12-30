@@ -1,9 +1,11 @@
 //! Acceptance of the report of a restore after a crash (slice `bcrash`): which tools have ended,
 //! which seats lost their conversation, and which seats have open requests.
 //!
-//! The expected lines come from the contract, never from a run. The red test names the line of the
-//! base `9e5865630` that makes it fail. The other test pins what must not change.
+//! The expected lines come from the contract, never from a run. The red test names the line of its
+//! base that makes it fail. The other test pins what must not change. The slice `restoretell` added
+//! the workers that stay down (base `fdadddab9`).
 
+use super::restoretell_spec::two_that_stay_down;
 use super::{Fleet, success};
 use crate::deadtool::{self, CODEX, CODEX_SAYS};
 use crate::o6ctx_spec::bcrash_context_spec::between;
@@ -35,12 +37,28 @@ fn restored(fleet: &Fleet, session: &str, journal: &[Row]) -> Vec<String> {
             .append_event(&between([session, &uuid], action, n, from, to))
             .unwrap_or_else(|why| panic!("the journal: {why}"));
     }
+    said(fleet, &crash_and_restore(fleet, session).stdout)
+}
+
+/// Kill the server under the session and run the next `ae`, which restores it.
+pub(super) fn crash_and_restore(fleet: &Fleet, session: &str) -> std::process::Output {
     fleet.stamp(session, fleet.epoch - 600);
     fleet.beat(session, fleet.epoch - 60);
     fleet.crash();
     let out = fleet.run(&["--no-attach"]);
     success(&out);
-    String::from_utf8_lossy(&out.stdout)
+    out
+}
+
+/// The lines of `stream` without the way to attach. ae can spell the scratch folder through a link.
+pub(super) fn said(fleet: &Fleet, stream: &[u8]) -> Vec<String> {
+    let real = std::fs::canonicalize(fleet.scratch.path())
+        .unwrap_or_else(|why| panic!("SETUP: the scratch folder: {why}"));
+    String::from_utf8_lossy(stream)
+        .replace(
+            &real.display().to_string(),
+            &fleet.scratch.path().display().to_string(),
+        )
         .lines()
         .filter(|line| !line.starts_with("ae: attach with: "))
         .map(|line| {
@@ -52,11 +70,12 @@ fn restored(fleet: &Fleet, session: &str, journal: &[Row]) -> Vec<String> {
         .collect()
 }
 
-/// Red at `restore.rs:530`: the report says that the session is restored, and nothing else. lead is
-/// a Claude without a transcript. The request to amy has its answer. dan does not start, because
-/// its folder is gone, and nobody else reads its request. The tool of eve ends at each start: the
-/// start says so on its error output, which a restore drops. eve has a new conversation as well,
-/// but a seat that has ended gets one line.
+/// Red at `restore.rs:549`: the report does not say that dan and reader are down. lead is a Claude
+/// without a transcript. The request to amy has its answer. dan does not start, because its folder is
+/// gone, and nobody else reads its request. The tool of eve ends at each start: the start says so on
+/// its error output, which a restore drops. The start text of eve does not arrive either, and eve has
+/// a new conversation, but a seat that has ended gets one line. The watchdog is off, so nobody marks
+/// dan.
 #[test]
 fn a_restore_names_what_was_lost_and_who_has_open_requests() {
     let fleet = Fleet::new("bcrash");
@@ -81,15 +100,7 @@ fn a_restore_names_what_was_lost_and_who_has_open_requests() {
         .and_then(|()| std::fs::write(fleet.home.join("config"), config))
         .unwrap_or_else(|why| panic!("the home of the fleet: {why}"));
     fleet.launch("toy");
-    let gone = fleet.scratch.join("gone");
-    let dan = format!(
-        "seat.spawned.0=dan\nprofile.spawned.0=idle\nagent_bin.spawned.0=sleep\nwork_dir.spawned.0={}\n",
-        gone.display()
-    );
-    let meta = fleet.dir("toy").join("meta");
-    std::fs::read_to_string(&meta)
-        .and_then(|rows| std::fs::write(&meta, rows + &dan))
-        .unwrap_or_else(|why| panic!("the row of dan: {why}"));
+    let [reader, dan] = two_that_stay_down(&fleet, DAN[1]);
     let lost = recorded(&fleet, "toy", "harness_session.main=");
     let report = restored(
         &fleet,
@@ -116,11 +127,16 @@ fn a_restore_names_what_was_lost_and_who_has_open_requests() {
         [
             "ae: restoring toy",
             "ae: restored toy",
+            &dan,
+            &reader,
             &eve,
             &lead,
             "ae: toy has open requests: lead 2, bob 1, eve 1, dan 1",
         ]
     );
+    let journal = std::fs::read_to_string(fleet.dir("toy").join("events.jsonl"));
+    let journal = journal.unwrap_or_else(|why| panic!("the journal: {why}"));
+    assert!(!journal.contains("\"action\":\"alert\""), "{journal}");
 }
 
 /// No seat lost a conversation, and the one request has its answer.

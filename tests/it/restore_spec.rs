@@ -12,6 +12,9 @@ mod launchsplit_restore_spec;
 #[path = "bcrash_restore_spec.rs"]
 mod bcrash_restore_spec;
 
+#[path = "restoretell_spec.rs"]
+mod restoretell_spec;
+
 use std::io::{BufRead as _, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
