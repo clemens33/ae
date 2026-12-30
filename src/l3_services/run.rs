@@ -5796,6 +5796,62 @@ mod tests {
         );
     }
 
+    /// The next start of a Codex seat that ran before on `profile`, once its pane
+    /// was seen on `observed` while that profile pinned `gpt-5.6-sol`.
+    fn resumed_plan(tag: &str, profile: &str, observed: &str) -> std::io::Result<Plan> {
+        let root = std::env::temp_dir().join(format!("ae-observed-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dir, store) = (root.join("s"), root.join("store/sessions"));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir_all(&store)?;
+        std::fs::write(store.join("rollout-u-1.jsonl"), "{}\n")?;
+        let at = std::fs::canonicalize(&root)?.display().to_string();
+        std::fs::write(super::started_marker(&dir, "main"), "1")?;
+        let config = format!(
+            "[clients]\nwork = codex config_home={at}/store\n[profiles]\np = \"{profile}\"\n"
+        );
+        std::fs::write(root.join("config"), config)?;
+        let meta = format!(
+            "session=s\nwork_dir={at}\norigin={at}\nconfig={at}/config\nseat.main=lead\n\
+             profile.main=p\nagent_bin.main=codex\nharness_session.main=u-1\n\
+             config_home.main={at}/store\nobserved_model.main={observed}\n\
+             observed_model_pin.main=gpt-5.6-sol\n"
+        );
+        std::fs::write(dir.join("meta"), meta)?;
+        let plan = super::build(&dir, "main").map_err(std::io::Error::other);
+        let _ = std::fs::remove_dir_all(&root);
+        plan
+    }
+
+    /// A model switched by hand moves the model alone, whichever way the profile spells its flag.
+    #[test]
+    fn a_resume_on_an_observed_model_keeps_what_the_profile_assigns() {
+        let note = format!("{}/a  b", env_lookup("HOME").unwrap_or_default());
+        let kept = Some(("NOTE".to_owned(), note));
+        let seen = ["-m gpt-5.6-sol", "--model=gpt-5.6-sol"].map(|flag| {
+            let profile = format!("NOTE=\"$HOME/a  b\" work {flag} -c 'x=\"c  d\"'");
+            let plan = resumed_plan("moved", &profile, "gpt-6-astra").expect("setup: a plan");
+            let words = ["gpt-6-astra", "resume", "u-1", "-c", "x=\"c  d\""];
+            assert_eq!(plan.argv[2..7], words, "setup: {flag}");
+            let found = plan.set.into_iter().find(|(name, _)| name == "NOTE");
+            (found, plan.config_home_notice.is_none())
+        });
+        assert_eq!(seen, [(kept.clone(), true), (kept, true)]);
+    }
+
+    /// Two resumes that keep it already: an `env` head, and a model that never moved.
+    #[test]
+    fn an_env_head_and_an_unmoved_model_keep_what_the_profile_assigns() {
+        let note = format!("{}/a  b", env_lookup("HOME").unwrap_or_default());
+        for (head, observed) in [("env ", "gpt-6-astra"), ("", "gpt-5.6-sol")] {
+            let profile = format!("{head}NOTE=\"$HOME/a  b\" work -m gpt-5.6-sol");
+            let plan = resumed_plan("kept", &profile, observed).expect("setup: a plan");
+            assert_eq!(plan.argv[2..5], [observed, "resume", "u-1"], "{head}");
+            assert_eq!(plan.set[0], ("NOTE".to_owned(), note.clone()), "{head}");
+            assert_eq!(plan.config_home_notice, None, "{head}");
+        }
+    }
+
     /// A snapshot-less `_run` honors the recorded label: the composed argv
     /// runs the override binary, and a healthy override seat says nothing —
     /// the retention notice fires only when the current config genuinely
