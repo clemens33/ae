@@ -370,7 +370,7 @@ harness-state/unknownframe/B-scrolled-above-fullscreen-2.1.353-80x24.esc claude 
 harness-state/unknownframe/B-scrolled-above-fullscreen-2.1.353-80x24.txt claude Occupied 35 6 Unknown - Clear
 harness-state/unknownframe/B-scrolled-both-fullscreen-2.1.353-80x24.esc claude Occupied 35 7 Unknown - Clear
 harness-state/unknownframe/B-scrolled-both-fullscreen-2.1.353-80x24.txt claude Occupied 35 7 Unknown - Clear
-harness-state/unknownframe/B-wide-glyphs-classic-2.1.354-120x40.txt claude Idle 0 0 Unknown - Clear
+harness-state/unknownframe/B-wide-glyphs-classic-2.1.354-120x40.txt claude Idle 0 0 Idle - Clear
 harness-state/unknownframe/Bcut-scrolled-above-fullscreen-2.1.353-80x24.esc claude Occupied 35 6 Unknown - Clear
 harness-state/unknownframe/Bcut-scrolled-above-fullscreen-2.1.353-80x24.txt claude Occupied 35 6 Unknown - Clear
 harness-state/unknownframe/C-idle-live-classic-2.1.353-80x23.txt claude Idle 0 0 Idle - Clear

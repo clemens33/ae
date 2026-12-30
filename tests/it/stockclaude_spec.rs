@@ -725,7 +725,7 @@ fn nidle_the_consent_for_bypass_permissions_is_named_for_a_person() {
     // The vendor may write its warning in other words.
     for name in ["consent-80x24", "consent-40x23"] {
         let frame = frame(CONSENTS, name);
-        let other = frame.replace("dangerous commands.", "risky commands.");
+        let other = frame.replace("dangerous", "risky");
         assert_ne!(other, frame, "SETUP: {name}");
         named(name, &other);
     }

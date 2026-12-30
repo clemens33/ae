@@ -25,7 +25,7 @@ box: the gate reads it as occupied, and the count of its cells and rows is left 
 those of ae 2026.12.134 with the change of `region.rs` in 2026.12.135. Copies of the reading rules
 computed them. The watchdog of the released binary read the same state on a private pane that showed
 each frame.
-Fourteen frames of Claude have a newer state, draft or dictation, and the `stock-claude` frames are
+Fifteen frames of Claude have a newer state, draft or dictation, and the `stock-claude` frames are
 new: since then the mode row closes a box without the status line of the owner, and a finished row
 may wrap.
 Left out are the frames that the spec names itself, and two screens in `login-expiry/` whose rule
