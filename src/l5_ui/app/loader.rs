@@ -3514,6 +3514,121 @@ mod tests {
         assert_eq!(seen, steps.map(|step| step.4));
     }
 
+    const COLEAD_REPLY: &str = r#""actor":"colead","action":"reply","target":"console:local","ref":"ae-20260930T060000Z-0000000b","actor_slot":"worker.0","actor_session":"api","caller_server":"/t","caller_pane":"%2","caller_session_uuid":"0199c0de-1234-4890-abcd-ef0123456789","summary":"a""#;
+    const COLEAD_LIMIT: &str = r#""actor":"_watchdog","action":"limit","target":"colead","summary":"vendor usage limit reached""#;
+    const WAIT_MOVES: [&str; 3] = [LEAD_ASKED, LEAD_REPLIED, COLEAD_WAITS];
+    const NAMED: &str = "colead (auto) | lead: hi";
+    const HELD: &str = "lead (auto) | draft i, lead not running";
+
+    /// Each step lands at the `|`, after the frame with the first keys. The seat of that frame
+    /// keeps the line (0, 1). If it is gone, draft and cursor stay (3) for the next Enter (4).
+    const LATE: [Step; 7] = [
+        (IDLE, &[COLEAD_REPLY, LEAD_WAITS], 1, "hi|\r", COLEAD_KEEPS),
+        (BUSY, &WAIT_MOVES, 1, "h|i\r", TO_LEAD),
+        (IDLE, &[COLEAD_RETIRED], 0, "|@lead hi\r", NAMED),
+        (GONE, &[], 0, "i\x1b[D|\r", HELD),
+        (IDLE, &[], 0, "h|\r", SPILLED_GONE),
+        (IDLE, &[COLEAD_LIMIT], 0, "hi|", "colead (auto) | draft hi"),
+        (IDLE, &[], 0, "|\r", TO_LEAD),
+    ];
+
+    /// What [`LATE`] shows and queues, turn by turn as the loop does. At home in `orchestrator`
+    /// the app writes in its panel. `redrawn`: panel open, change drawn before the last keys.
+    fn pressed_late(name: &str, redrawn: bool) -> [String; 7] {
+        let rig = crate::transport::quietwd_spec::Rig::new("nr-c");
+        let run = |line: &str| rig.must(&line.replace("api", name).split(' ').collect::<Vec<_>>());
+        run("new-session -d -s api sleep 600");
+        run("split-window -d -t =api: sleep 600");
+        run("set-environment -t =api AE_SESSION api");
+        run("set-option -t =api: @ae_session_uuid 0199c0de-1234-4890-abcd-ef0123456789");
+        run("set-option -p -t =api: @ae_slot main");
+        run("set-option -p -t =api:.+ @ae_slot worker.0");
+        let root = Root::new("nr-c");
+        let home = root.0.display();
+        let role = format!("meta_agent=true\nlocal_config={home}/orchestrator.config\n");
+        let tail = format!(
+            "agent_bin.main=claude\nagent_bin.worker.0=claude\ntmux_server_kind=socket\ntmux_server={}\n{}",
+            crate::tmux::server_args(&rig.server)[1],
+            if name == "api" { "" } else { &role }
+        );
+        let events = session(&root, name, &tail).join(crate::store::EVENTS);
+        let mut reader = Reader::new(root.0.clone(), None, None);
+        let first = Timestamp::now().epoch() - 100;
+        let mut journal = Vec::<String>::new();
+        let mut land = |pane: &str, records: &[&str]| -> Vec<Wake> {
+            run(pane);
+            journal.extend(records.iter().map(|record| record.replace("api", name)));
+            let dated = journal.iter().zip(first..).map(|(record, at)| {
+                format!("{{\"ts\":\"{}\",{record}}}\n", Timestamp::from_epoch(at))
+            });
+            let wrote = std::fs::write(&events, dated.collect::<Vec<_>>().concat());
+            assert!(wrote.is_ok(), "setup: {wrote:?}");
+            let answers = reader.fleet().into_iter().chain(reader.view_answers(name));
+            answers.map(|one| Wake::Answer(Box::new(one))).collect()
+        };
+        let mut keys = crate::console::input::Keys::app();
+        let (told, wakes) = std::sync::mpsc::channel();
+        let mut turn = |app: &mut crate::app::App, landed: Vec<Wake>, read, typed: &str| {
+            let mut landed = landed.into_iter().chain([Wake::Keys(read, typed.into())]);
+            assert!(landed.all(|wake| told.send(wake).is_ok()), "setup: wakes");
+            let stays = crate::app::drain(app, &mut keys, &wakes, &mut None);
+            assert!(stays.is_some(), "setup: the app quit");
+            let mut frame = Buffer::empty(Rect::new(0, 0, 240, 45));
+            app.frame(&mut frame);
+            app.frame_shown(Instant::now());
+            frame.content.iter().map(Cell::symbol).collect::<String>()
+        };
+        let mut app = crate::app::App::new(Some(name.to_owned()), None, None, None);
+        turn(&mut app, land(IDLE, &[COLEAD_ASKED]), Instant::now(), "");
+        if redrawn {
+            app.open_panel(false);
+            app.focus_column(false);
+        }
+        turn(&mut app, Vec::new(), Instant::now(), "i");
+        assert!(app.composing(), "setup: {:?}", app.held);
+        let to = format!("to {name} · ");
+        LATE.map(|(pane, records, waiting, line, _)| {
+            let (typed, pressed) = line.split_once('|').unwrap_or_default();
+            let drawn = turn(&mut app, Vec::new(), Instant::now(), typed);
+            let address = drawn.split(&to).nth(1).unwrap_or_default();
+            let address = address.split(' ').take(2).collect::<Vec<_>>().join(" ");
+            let press = Instant::now();
+            let mut landed = land(pane, records);
+            if redrawn {
+                turn(&mut app, std::mem::take(&mut landed), press, "");
+            }
+            turn(&mut app, landed, press, pressed);
+            let after = turn(&mut app, Vec::new(), press, "");
+            let cards = after.matches("DECISION · waiting-user").count();
+            assert_eq!(cards, waiting, "setup: {after}");
+            // Only a reason this step added counts: an older one may stay in the lane.
+            let hits = |frame: &str| frame.matches("lead not running").count();
+            let why = ["", ", lead not running"][usize::from(hits(&after) > hits(&drawn))];
+            let draft = app.writer_input().map(crate::console::input::Input::draft);
+            let sent = app.queued.drain(..).map(|ask| ask.seat + ": " + &ask.body);
+            let became = sent.reduce(|all, one| all + " + " + &one);
+            let kept = format!("draft {}{why}", draft.unwrap_or_default());
+            format!("{address} | {}", became.unwrap_or(kept))
+        })
+    }
+
+    /// What lands between the last frame and the Enter never moves a line in silence.
+    #[test]
+    fn a_line_goes_to_the_seat_its_frame_showed_or_stays_a_draft() {
+        assert_eq!(pressed_late("api", false), LATE.map(|step| step.4));
+    }
+
+    /// The same for an Enter read before the frame that shows the change.
+    #[test]
+    fn an_enter_read_before_the_new_frame_keeps_the_seat_it_saw() {
+        assert_eq!(pressed_late("api", true), LATE.map(|step| step.4));
+    }
+
+    #[test]
+    fn the_orchestrator_panel_keeps_the_seat_its_own_frame_showed() {
+        assert_eq!(pressed_late("orchestrator", true), LATE.map(|step| step.4));
+    }
+
     fn quotacache_setup(tag: &str, config: &str, claude: bool) -> (Root, Reader, PathBuf) {
         let root = Root::new(tag);
         let (home, global) = (root.0.join("home"), root.0.join("config"));
