@@ -19,7 +19,7 @@ impl Damage {
     pub(crate) fn note(&mut self, line: usize, reason: &str) {
         if self.count == 0 {
             self.line = line;
-            self.reason = reason.to_owned();
+            reason.clone_into(&mut self.reason);
         }
         self.count += 1;
     }
