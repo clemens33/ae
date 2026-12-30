@@ -58,6 +58,8 @@ const CODEX: [(&str, &str); 5] = [
 
 const CLAUDE_80: &str = claude!("worktree-2.1.358-80x24");
 const CLAUDE_YES: &str = claude!("worktree-yes-2.1.358-80x24");
+/// The paragraph fits into this pane, but `Opened from` and the long folder do not fit into one row.
+const CLAUDE_APART: &str = claude!("worktree-apart-yes-2.1.358-95x40");
 const CLAUDE_LOW: &str = claude!("worktree-2.1.358-120x12");
 const CLAUDE_LOWEST: &str = claude!("worktree-2.1.358-120x10");
 /// At 39 and 40 columns `Opened from` stands alone on its row and the whole folder follows.
@@ -120,7 +122,8 @@ fn answerable(frame: &str, bin: &str) -> Option<TrustSighting> {
 /// the folder row is not one row under "Folder access"`, and Claude's question has no name.
 ///
 /// Kills: the main checkout read as the folder of the worker, a window that is one row too small at
-/// 39 columns, and `Opened from` that has to stand beside its folder.
+/// 39 columns, `Opened from` that has to stand beside its folder, and one that may stand alone only
+/// where the paragraph has two rows.
 #[test]
 fn wttrust_the_question_names_the_folder_of_the_worker_at_every_measured_size() {
     for (bin, frames, toward_yes) in [
@@ -136,6 +139,9 @@ fn wttrust_the_question_names_the_folder_of_the_worker_at_every_measured_size() 
     }
     let read = sighting("yes selected", CLAUDE_YES, "claude");
     assert_eq!((read.folder.as_str(), read.toward_yes), (WORKER, None));
+    let long = "/private/tmp/wttrust/a-long-project-name-for-the-other-layout-of-the-rows-wt/bob";
+    let read = sighting("a long folder", CLAUDE_APART, "claude");
+    assert_eq!((read.folder.as_str(), read.toward_yes), (long, None));
 }
 
 /// The answer compares its readings of the screen with each other. A change of the main checkout

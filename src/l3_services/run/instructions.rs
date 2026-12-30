@@ -609,8 +609,8 @@ mod tests {
     /// RED on `a620a86d2`: `a fresh conversation; or ae stop my-app; ae my-app --resume, then
     /// /compact (ae cannot confirm it)`.
     ///
-    /// Kills: advice for `pending` alone, and advice that also reaches a damaged id, a Claude without
-    /// an id (ae gives it one at the start) or the lead.
+    /// Kills: advice for `pending` alone, and advice that also reaches a damaged id, an id with two
+    /// rows, a Claude without an id (ae gives it one at the start) or the lead.
     #[test]
     fn wttrust_a_worker_before_its_first_turn_is_told_to_wait_for_it() {
         let dir = Path::new("/nonexistent/ae-instructions/sess");
@@ -635,9 +635,11 @@ mod tests {
             }
         }
         let damaged = "harness_session.spawned.0=no id\n";
+        let twice = "harness_session.spawned.0=pending\nharness_session.spawned.0=pending\n";
         let lead = "harness_session.main=pending\n";
         for (slot, tool, id) in [
             ("spawned.0", "codex", damaged),
+            ("spawned.0", "codex", twice),
             ("spawned.0", "claude", ""),
             ("main", "codex", lead),
             ("main", "codex", ""),

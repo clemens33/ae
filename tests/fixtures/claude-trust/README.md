@@ -199,6 +199,7 @@ the hint are cut.
 |---|---|
 | `claude-trust-repo-worktree-2.1.358-{39x23,40x40,48x40,80x24,120x40,160x50,200x50}.txt` | the linked worktree |
 | `claude-trust-repo-worktree-yes-2.1.358-80x24.txt` | the 80 column frame after ONE Down key |
+| `claude-trust-repo-worktree-apart-yes-2.1.358-95x40.txt` | a worktree folder of 80 letters after ONE Down key; from 96 columns on it stands beside `Opened from` |
 | `claude-trust-repo-worktree-2.1.358-120x12.txt` | a low pane: only the blank row at the top is left |
 | `claude-trust-repo-worktree-2.1.358-120x10.txt` | a lower pane: one more row under the hint |
 | `claude-trust-repo-worktree-longpaths-2.1.358-39x40.txt` | both folders are cut at the frame |

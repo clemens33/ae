@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use super::{
     Rig, fs, nidle_after_the_trust_answer, symlink, text, wait_for, wait_for_submitted, write,
 };
-use crate::cli::git_in;
+use crate::cli::{OwnedScratch, git_in};
 
 const CODEX: &str = include_str!("../fixtures/codex-trust/codex-trust-worktree-0.180.0-200x50.txt");
 const CLAUDE: &str =
@@ -28,6 +28,13 @@ const TASK: &str = "synthetic worktree task";
 /// ae makes the worktree of `bob` on this new branch.
 const MADE: [&str; 2] = ["--worktree", "topic/bob"];
 const DOWN: &str = "\x1b[B";
+/// What a person learns at the import question: its words, its name and the two ways out.
+const ASKS: &str = "Allow external CLAUDE.md file imports?";
+const WAY_AROUND: [&str; 3] = [
+    "Claude Code's question about CLAUDE.md imports",
+    "answer it in the pane",
+    "or start the worker in the root folder of the checkout",
+];
 
 /// `frame` as the client draws it in `worker`, below the main checkout `checkout`.
 fn drawn(frame: &str, worker: &Path, checkout: &Path) -> String {
@@ -60,19 +67,24 @@ struct World {
     tree: PathBuf,
     /// Where the client of `bob` finds its screens and keeps its input.
     client: PathBuf,
+    /// The checkouts lie beside the home of ae, because ae starts no worker inside its own home.
+    _projects: OwnedScratch,
 }
 
 impl World {
     fn new(tag: &str, tool: &str) -> Self {
         let rig = Rig::new(tag, tool, "normal");
-        let root = fs::canonicalize(&rig.root).unwrap_or_else(|why| panic!("setup: root: {why}"));
+        let projects = OwnedScratch::root("wt", tag);
+        let [root, beside] = [rig.root.as_path(), projects.path()].map(|folder| {
+            fs::canonicalize(folder).unwrap_or_else(|why| panic!("setup: root: {why}"))
+        });
         let idle = text(root.join("idle"));
         rig.repaint(match tool {
             "codex" => CODEX_BUSY,
             _ => CLAUDE_BUSY,
         });
-        let (checkout, client) = (root.join("p"), root.join("client"));
-        for made in [checkout.join("sub"), client.clone()] {
+        let (checkout, client) = (beside.join("p"), root.join("client"));
+        for made in [checkout.join("sub"), client.clone(), beside.join("other")] {
             fs::create_dir_all(&made).unwrap_or_else(|why| panic!("setup: folder: {why}"));
         }
         git_in(&checkout, &["init", "-q", "-b", "main"]);
@@ -100,9 +112,10 @@ impl World {
         write(root.join("config"), config);
         Self {
             rig,
-            tree: root.join("p-wt/bob"),
+            tree: beside.join("p-wt/bob"),
             checkout,
             client,
+            _projects: projects,
         }
     }
 
@@ -299,6 +312,17 @@ fn wttrust_each_missing_fact_leaves_the_question_to_a_person() {
     };
     records("work_dir", &below);
     world.left_to_a_person("a session in a subfolder", &question, &whole);
+    // Git lists the next worktree too, but its main checkout is not the folder of the session.
+    let inner = checkout.join("sub-wt/bob");
+    let place = inner.display().to_string();
+    git_in(&checkout, &["worktree", "add", "-q", "-b", "inner", &place]);
+    records("work_dir.spawned.0", &inner);
+    world.left_to_a_person(
+        "a worktree beside the subfolder of the session",
+        &drawn(CODEX, &inner, &below),
+        &whole_project(&below),
+    );
+    records("work_dir.spawned.0", &tree);
     records("work_dir", &checkout);
 
     world.rig.replace_meta("mode", "duplicate");
@@ -391,21 +415,16 @@ fn wttrust_claude_in_a_subfolder_is_named_with_what_a_yes_trusts() {
 /// RED on `a620a86d2`: the watchdog names nothing, and the spawn says `an unrecognised question`.
 #[test]
 fn wttrust_a_spawn_in_a_subfolder_names_the_import_question_and_the_way_around_it() {
-    let asks = "Allow external CLAUDE.md file imports?";
     let (world, said, told) = in_a_subfolder("wt-import", IMPORTS);
-    for words in [
-        "Claude Code's question about CLAUDE.md imports",
-        "root folder of the checkout",
-        "NOTHING was pasted",
-    ] {
+    for words in WAY_AROUND.into_iter().chain(["NOTHING was pasted"]) {
         assert!(said.contains(words), "the spawn: {words:?} in {said}");
     }
-    assert!(told.starts_with(asks), "{told}");
-    let waits = format!("waits at a question: {asks}");
+    assert!(told.starts_with(ASKS), "{told}");
+    let waits = format!("waits at a question: {ASKS}");
     for (words, shown) in [
         (&["list"][..], waits.as_str()),
         (&["next"], waits.as_str()),
-        (&["brief", "s"], asks),
+        (&["brief", "s"], ASKS),
     ] {
         let view = world.shows(words);
         assert!(view.contains(shown), "{words:?}: {shown:?} in {view}");
@@ -444,25 +463,42 @@ fn wttrust_list_and_brief_tell_a_new_worker_to_wait_for_its_first_turn() {
     assert_eq!(advice(&world), [first; 2], "list, brief");
 }
 
-/// ae pressed the arrow, and then one fact changes: the main checkout or the worktree on the
-/// screen, or the list of Git. All are proved again, so no Enter follows.
+/// The question after the arrow, in a pane that is one column too narrow for `Opened from` and the
+/// folder in one row. `claude-trust-repo-worktree-apart-yes-2.1.358-95x40.txt` is such a capture.
+fn apart(worker: &Path, checkout: &Path) -> String {
+    let [main, tree] = [checkout, worker].map(|folder| folder.display().to_string());
+    yes(worker, checkout)
+        .replace(&"─".repeat(200), &"─".repeat(tree.chars().count() + 15))
+        .replace(&format!(" {main}\n"), &format!(" │ {main}\n"))
+        .replace(
+            &format!(" Opened from {tree}\n"),
+            &format!(" │ Opened from\n │ {tree}\n"),
+        )
+}
+
+/// ae pressed the arrow, and then one thing changes: the main checkout, the worktree or the layout
+/// on the screen, or the list of Git, which loses `bob` or the worktree of another worker. ae proves
+/// all of it again, so no Enter follows.
 ///
 /// RED on `a620a86d2`: no arrow either, because the question has no name.
 ///
-/// Kills: a second proof that takes the folders or the worktree from the first one.
+/// Kills: a second proof that takes the folders, the layout or the list from the first one, and one
+/// that only looks whether Git still lists `bob`.
 #[test]
 fn wttrust_a_fact_that_changes_after_the_arrow_gets_no_enter() {
-    for case in ["checkout", "worktree", "git"] {
+    for case in ["checkout", "worktree", "layout", "bob", "alice"] {
         let mut world = World::new(&format!("wt-nav-{case}"), "claude");
+        world.by_hand("alice");
         world.works(MADE);
         let other = world.checkout.with_file_name("other");
         let next = world.client.join("after-down");
         match case {
             "checkout" => write(next, yes(&world.tree, &other)),
             "worktree" => write(next, yes(&other, &world.checkout)),
-            _ => {
-                let listed = world.checkout.join(".git/worktrees/bob");
-                let names = format!("{}\n{}", listed.display(), other.join("bob").display());
+            "layout" => write(next, apart(&world.tree, &world.checkout)),
+            gone => {
+                let listed = world.checkout.join(".git/worktrees").join(gone);
+                let names = format!("{}\n{}", listed.display(), other.join(gone).display());
                 write(world.client.join("moved-by-down"), names);
             }
         }
@@ -486,12 +522,8 @@ fn wttrust_the_import_question_after_a_trust_answer_is_named_and_gets_no_key() {
     let [told] = named.as_slice() else {
         panic!("one naming: {named:?}");
     };
-    for words in [
-        "Allow external CLAUDE.md file imports?",
-        "Claude Code's question about CLAUDE.md imports",
-        "answer it in the pane",
-        "or start the worker in the root folder of the checkout",
-    ] {
+    assert!(told.starts_with(ASKS), "{told}");
+    for words in WAY_AROUND {
         assert!(told.contains(words), "{words:?} in {told:?}");
     }
 }
