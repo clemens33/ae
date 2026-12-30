@@ -601,6 +601,15 @@ impl App {
             let _ = input.take_redirect();
             input.give_back(raw, carried);
             self.draft_changed();
+            // The checkpoint also refuses a changed session. Give the
+            // writer the same reason and held state as Send would.
+            if let Some(writer) = &self.writer
+                && let Err(why) = term::still(&writer.seats, writer.console.seats())
+            {
+                self.flash = None;
+                self.take(Reading::NotOwner(why.clone()), origin);
+                return vec![Effect::Print(format!("refused: {why}"))];
+            }
             return vec![Effect::Print(
                 "refused: could not remove the saved text".to_owned(),
             )];

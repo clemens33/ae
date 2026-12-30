@@ -29,6 +29,12 @@ impl Draft {
         }
     }
 
+    pub(super) fn discard(self) {
+        if let Ok(file) = self.file {
+            let _ = file.discard_checkpoint();
+        }
+    }
+
     pub(super) fn follow(&mut self, dir: &Path) {
         if let Ok(file) = &mut self.file {
             let _ = file.follow(dir);

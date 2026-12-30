@@ -860,7 +860,7 @@ pub fn open(dir: &Path) -> SessionStore {
 pub struct DraftRecord {
     path: PathBuf,
     incarnation: DraftIncarnation,
-    _lifetime: File,
+    lifetime: File,
     /// The generation the latest [`Claim`] carries; 0 when none is open.
     claimed: AtomicU64,
 }
@@ -1021,7 +1021,18 @@ impl DraftIncarnation {
     }
 }
 
+// App writer UUIDs use version 8 so a rename onto a writer preserves the
+// warning even for a plain legacy line after a crash. Unsent composers
+// keep version 4. Both are ordinary draft names for older readers.
+const UUID_VERSION: std::ops::Range<usize> = 14..15;
+const WRITER_VERSION: &str = "8";
+
 impl DraftRecord {
+    pub(crate) fn writer_instance(mut uuid: String) -> String {
+        uuid.replace_range(UUID_VERSION, WRITER_VERSION);
+        uuid
+    }
+
     /// Under the mutation guard, wait up to 250 ms for this instance's lifetime
     /// lock. A child can inherit the previous hold briefly between fork and exec.
     ///
@@ -1059,7 +1070,7 @@ impl DraftRecord {
         Ok(Self {
             path,
             incarnation,
-            _lifetime: lifetime,
+            lifetime,
             claimed: AtomicU64::new(0),
         })
     }
@@ -1172,6 +1183,22 @@ impl DraftRecord {
             if file.path != owner.path {
                 remove_if_present(&file.path)?;
             }
+        }
+        Ok(())
+    }
+
+    /// A positive fleet read dropped the composer. Its session id can
+    /// already have changed in place. Only remove our own checkpoint in
+    /// the original directory, while its name still has our lifetime lock.
+    pub(crate) fn discard_checkpoint(self) -> io::Result<()> {
+        let dir = self.path.parent().unwrap_or(Path::new("."));
+        let _mutation = open(dir).draft_mutation(Duration::from_millis(200))?;
+        let lock = lock_path(&self.path);
+        if DraftIncarnation::read(dir)?.directory == self.incarnation.directory
+            && names_file(&lock, &self.lifetime)?
+        {
+            remove_if_present(&self.path)?;
+            remove_if_present(&lock)?;
         }
         Ok(())
     }
@@ -1340,7 +1367,7 @@ impl DraftRecord {
     /// # Errors
     ///
     /// As [`Self::claim_next`].
-    /// The flag names the legacy file before the rename loses its name.
+    /// The flag marks a legacy line, including a claim by a previous writer.
     pub(crate) fn claim_next_where(
         &self,
         keep: &dyn Fn(&[u8]) -> bool,
@@ -1452,7 +1479,11 @@ impl DraftRecord {
                 before_rename(&source, &self.path);
             }
             return Ok(match std::fs::rename(&source, &self.path) {
-                Ok(()) => Scan::Moved(bytes, legacy),
+                Ok(()) => {
+                    let writer = console_draft_instance(&name)
+                        .is_some_and(|id| id.get(UUID_VERSION) == Some(WRITER_VERSION));
+                    Scan::Moved(bytes, legacy || writer)
+                }
                 Err(why) if why.kind() == io::ErrorKind::NotFound => Scan::Lost,
                 Err(why) => Scan::Failed(why),
             });

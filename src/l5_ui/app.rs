@@ -648,7 +648,7 @@ impl App {
             pair: Vec::new(),
             inputs: BTreeMap::new(),
             unsent: BTreeMap::new(),
-            recovery: submit::Recovery::default(),
+            recovery: submit::Recovery::app(),
             bound: BTreeMap::new(),
             read_only: "the fleet is not read yet".to_owned(),
             entered: None,
@@ -935,7 +935,9 @@ impl App {
                     self.held = Some(why.to_owned());
                 }
             }
-            self.unsent.remove(&key);
+            if let Some(saved) = self.unsent.remove(&key) {
+                saved.discard();
+            }
             self.bound.remove(&key);
             if !input.draft().is_empty() {
                 self.notice(&key.0, format!("draft for {} dropped: {why}", key.0));

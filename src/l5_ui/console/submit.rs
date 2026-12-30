@@ -315,16 +315,29 @@ pub(crate) struct Recovery {
 
 impl Default for Recovery {
     fn default() -> Self {
+        Self::new(crate::launch::generate_uuid())
+    }
+}
+
+impl Recovery {
+    /// Only the app moves a claimed unsent text to its own checkpoint.
+    /// Chat keeps a plain offer on its writer, so it keeps the unsent
+    /// classification. A chat killed over a legacy offer loses that warning.
+    pub(crate) fn app() -> Self {
+        Self::new(store::DraftRecord::writer_instance(
+            crate::launch::generate_uuid(),
+        ))
+    }
+
+    fn new(instance: String) -> Self {
         Self {
-            instance: crate::launch::generate_uuid(),
+            instance,
             records: std::collections::BTreeMap::default(),
             live: super::queue::Live::new(),
             queue: None,
         }
     }
-}
 
-impl Recovery {
     /// Save a composer in the records it already carries. Look up only
     /// established holds. Opening another one could delay a takeover.
     pub(crate) fn checkpoint(
