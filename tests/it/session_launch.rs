@@ -9270,7 +9270,7 @@ fn launchx_ambiguous_saved_server_refuses_without_migration_or_seed() {
     assert_eq!(code, Some(1), "{stdout}{stderr}");
     assert_eq!(
         stderr,
-        "Error: 'lxAmbiguous' records a tmux server ae cannot resolve — its meta rows 'tmux_server_kind' / 'tmux_server' do not name exactly one server.\n"
+        "Error: 'lxAmbiguous' records a tmux server ae cannot resolve — its meta rows 'tmux_server_kind' / 'tmux_server' do not name exactly one server; run 'ae doctor'.\n"
     );
     assert!(stdout.is_empty(), "{stdout}");
     assert_eq!(
@@ -10230,6 +10230,9 @@ mod deadresume_spec;
 
 #[path = "bcrash_start_spec.rs"]
 mod bcrash_start_spec;
+
+#[path = "bdoctor_start_spec.rs"]
+mod bdoctor_start_spec;
 
 #[test]
 fn consent2354_session_resume_reports_the_held_exact_conversation() {
