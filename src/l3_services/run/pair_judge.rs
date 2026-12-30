@@ -102,6 +102,36 @@ impl AccountConflict {
     }
 }
 
+/// A client requests the default account but the profile pins a folder.
+/// An empty string proves the conflict while withholding the folder.
+fn conflicting_folder(
+    cfg: &IdentityConfig,
+    label: &str,
+    parsed: &crate::launch_cmd::SimpleCommand,
+    home: Option<&Path>,
+) -> Option<String> {
+    if parsed.tool().adapter().config_home_env != Some(CLAUDE_DIR)
+        || cfg.client(label)?.config_home.is_some()
+    {
+        return None;
+    }
+    pinned_folder(parsed, home)
+}
+
+/// Judge an approved pair on the picker's own resolution, before aliases fold.
+pub(crate) fn automatic_account_refusal(
+    cfg: &IdentityConfig,
+    label: &str,
+    command: &config::ResolvedCommand,
+    home: Option<&Path>,
+) -> Option<&'static str> {
+    let Ok(parsed) = crate::launch_cmd::lex_simple_command(command.as_str()) else {
+        return Some("pair command is not simple");
+    };
+    conflicting_folder(cfg, label, &parsed, home)?;
+    Some("client requests the default Claude account but the profile sets CLAUDE_CONFIG_DIR")
+}
+
 /// Callers establish freshness, replay and write-once labels before admission.
 pub(crate) fn account_conflict(
     cfg: &IdentityConfig,
@@ -113,12 +143,7 @@ pub(crate) fn account_conflict(
     (retained, home): (bool, Option<&Path>),
 ) -> Option<Box<AccountConflict>> {
     use std::fmt::Write as _;
-    if parsed.tool().adapter().config_home_env != Some(CLAUDE_DIR)
-        || cfg.client(label)?.config_home.is_some()
-    {
-        return None;
-    }
-    let folder = pinned_folder(parsed, home)?;
+    let folder = conflicting_folder(cfg, label, parsed, home)?;
     let reason = format!(
         "Error: client '{label}' requests the default Claude account, but profile '{profile}' sets {CLAUDE_DIR}{folder}."
     );

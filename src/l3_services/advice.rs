@@ -374,10 +374,20 @@ pub(crate) fn pool(inputs: &Inputs<'_>, ask: &Ask, size: &str) -> Result<Pool, S
                     };
                     let command = match client {
                         Some(label) => {
-                            read.global
+                            let pair = read
+                                .global
                                 .command_with_client(profile, label, inputs.home)
-                                .map_err(|_| "pair no longer resolves")?
-                                .command
+                                .map_err(|_| "pair no longer resolves")?;
+                            if let Some(why) = crate::run::pair_judge::automatic_account_refusal(
+                                &read.global,
+                                label,
+                                &pair.command,
+                                inputs.home,
+                            ) {
+                                reasons.push(format!("{}: {why}", cell(&name)));
+                                continue;
+                            }
+                            pair.command
                         }
                         None => read
                             .global
