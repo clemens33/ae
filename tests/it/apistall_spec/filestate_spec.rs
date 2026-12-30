@@ -484,6 +484,35 @@ fn a_file_that_the_running_tool_has_left_counts_nothing() {
     }
 }
 
+/// Kills: a proof that outlives the marker of another launch in a small rollout that was proved before.
+/// Nobody takes over the second seat, so its next turn counts.
+#[test]
+fn a_rollout_that_another_launch_took_over_counts_nothing_more() {
+    let cases = ["lost", "kept"].map(|name| [name, "idle", "", "a-starts a-ends", "agree"]);
+    let world = World::new("fs-taken", "codex", &cases);
+    world.switch(Some("on"));
+    let mut watch = world.watch();
+    watch.steps(3);
+    assert_eq!(world.counts(), (2, String::new(), 0), "SETUP: both count");
+    for (word, seats, agree, differ) in [
+        ("theirs", 1, 2, 0),
+        ("a-starts", 2, 2, 1),
+        ("a-ends", 2, 3, 1),
+    ] {
+        for (_, talk) in &world.seats[..seats] {
+            let file = fs::File::options().append(true).open(&talk.file);
+            let row = talk.line(word, &stamp(SystemTime::now())) + "\n";
+            file.and_then(|mut file| file.write_all(row.as_bytes()))
+                .expect("SETUP: one more row");
+        }
+        watch.steps(2);
+        let kinds = (differ > 0).then(|| format!("; {differ} {}", KINDS[0][3]));
+        let counts = (agree, kinds.unwrap_or_default(), 0);
+        assert_eq!(world.counts(), counts, "{word}");
+    }
+    assert_eq!(world.last(), [["worker.2", "running", "idle"]]);
+}
+
 /// What a person and the other parts of ae see after five cycles of ten awake minutes. The file of
 /// the first seat says `failed` over an idle screen, and the one of the second `ended` over an error.
 fn seen(tag: &str, value: &str) -> (Vec<String>, String, BTreeSet<String>) {
