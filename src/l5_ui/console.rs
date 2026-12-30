@@ -1180,17 +1180,7 @@ fn is_body_name(id: &str, action: &str, name: &str) -> bool {
     body_nonce(id, action, name).is_some()
 }
 
-/// The six lowercase hex of body file `name` of request `id`'s `action`: the
-/// nonce that tells one stored body of a request from another.
-pub(crate) fn body_nonce<'a>(id: &str, action: &str, name: &'a str) -> Option<&'a str> {
-    let hex = name
-        .strip_prefix(id)
-        .and_then(|rest| rest.strip_prefix('.'))
-        .and_then(|rest| rest.strip_prefix(action))
-        .and_then(|rest| rest.strip_prefix('.'))
-        .and_then(|rest| rest.strip_suffix(".txt"));
-    hex.filter(|hex| !id.is_empty() && is_body_nonce(hex))
-}
+pub(crate) use crate::requests::{body_nonce, is_body_nonce};
 
 /// The body nonce of the stored body `event` names.
 pub(crate) fn stored_nonce(event: &Event) -> Option<&str> {
@@ -1198,12 +1188,6 @@ pub(crate) fn stored_nonce(event: &Event) -> Option<&str> {
         .file_name()?
         .to_str()?;
     body_nonce(event.reference.as_deref()?, &event.action, name)
-}
-
-/// Whether `text` is a body nonce: six lowercase hex.
-pub(crate) fn is_body_nonce(text: &str) -> bool {
-    let lower_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
-    text.len() == 6 && text.bytes().all(lower_hex)
 }
 
 /// `/close [id]`: one `cancel` for the console's own request `which`, or the

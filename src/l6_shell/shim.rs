@@ -93,7 +93,7 @@ pub const HELPERS: [Helper; 29] = [
     },
     Helper {
         name: "requests",
-        usage: "Usage: requests [mine|inbox|all] [--limit N]\n       requests --verify <request-id>\nInspect tracked request state or look up the stored record of the owner's words.\n",
+        usage: "Usage: requests [mine|inbox|all] [--limit N]\n       requests --verify <request-id>\n       requests --show <request-id>\nInspect tracked requests, look up the owner's words or read a request and its reply in full.\n",
         entry: crate::cli::REQUESTS,
         prefix: &[],
     },

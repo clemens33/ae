@@ -418,6 +418,14 @@ pub enum Request {
         /// The request id, as typed.
         id: String,
     },
+    /// `_requests <meta-dir> --show <request-id>` — the stored request
+    /// and the reply shown in the table.
+    RequestsShow {
+        /// The session meta directory the helper derives from `$0`.
+        dir: PathBuf,
+        /// The request id, as typed.
+        id: String,
+    },
     /// `_events-tail <meta-dir>` — the `events-tail` helper surface.
     State {
         /// The session meta directory.
@@ -1534,17 +1542,21 @@ impl Request {
         let [dir, rest @ ..] = tail else {
             return Self::MissingOperand(REQUESTS);
         };
-        if let [flag, id] = rest
-            && flag == "--verify"
+        if let [flag, args @ ..] = rest
+            && matches!(flag.as_str(), "--verify" | "--show")
         {
-            return Self::RequestsVerify {
-                dir: dir.into(),
-                id: id.clone(),
-            };
-        }
-        if rest.first().is_some_and(|flag| flag == "--verify") {
-            return match rest {
-                [_, _, extra, ..] => Self::UsageError(extra.clone()),
+            if let [id] = args {
+                let dir = dir.into();
+                let id = id.clone();
+                return if flag == "--show" {
+                    Self::RequestsShow { dir, id }
+                } else {
+                    Self::RequestsVerify { dir, id }
+                };
+            }
+            return match args {
+                [_, extra, ..] => Self::UsageError(extra.clone()),
+                _ if flag == "--show" => Self::MissingOperand("requests --show"),
                 _ => Self::MissingOperand("requests --verify"),
             };
         }
@@ -1636,6 +1648,7 @@ impl Request {
             | Self::LaunchCandidate(_)
             | Self::Requests { .. }
             | Self::RequestsVerify { .. }
+            | Self::RequestsShow { .. }
             | Self::Say { .. }
             | Self::Peek { .. }
             | Self::Agents { .. }
@@ -1725,6 +1738,7 @@ impl Request {
             | Self::RegisterSid { dir, .. }
             | Self::Requests { dir, .. }
             | Self::RequestsVerify { dir, .. }
+            | Self::RequestsShow { dir, .. }
             | Self::State { dir, .. }
             | Self::Goal { dir, .. }
             | Self::Desk { dir, .. }

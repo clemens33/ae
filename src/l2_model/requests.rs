@@ -41,6 +41,27 @@ use crate::time::Timestamp;
 use crate::tmux::ObservedViewer;
 
 pub(crate) mod ledger;
+mod text;
+
+pub(crate) use text::show;
+
+/// The six lowercase hex of body file `name` of request `id`'s `action`: the
+/// nonce that tells one stored body of a request from another.
+pub(crate) fn body_nonce<'a>(id: &str, action: &str, name: &'a str) -> Option<&'a str> {
+    let hex = name
+        .strip_prefix(id)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_prefix(action))
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".txt"));
+    hex.filter(|hex| !id.is_empty() && is_body_nonce(hex))
+}
+
+/// Whether `text` is a body nonce: six lowercase hex.
+pub(crate) fn is_body_nonce(text: &str) -> bool {
+    let lower_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    text.len() == 6 && text.bytes().all(lower_hex)
+}
 
 /// `requests [mine|inbox|all]` — signature, defaulting to `mine`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -424,10 +445,11 @@ impl Request {
         crate::time::age(since.map(|since| since.seconds_until(now)))
     }
 
-    /// The table line for this row at `now`, `\n` included. The identity cells
+    /// Print this row and report whether the summary was cut. The identity cells
     /// render through the ONE display mapping; the row keeps the stored bytes.
-    fn write_line(&self, out: &mut Vec<u8>, now: Timestamp, note: &str) {
+    fn write_line(&self, out: &mut Vec<u8>, now: Timestamp, note: &str) -> bool {
         let mut summary = clip_summary(&self.summary);
+        let cut = summary != self.summary;
         if !note.is_empty() {
             summary = [note.as_bytes(), b" ", &summary].concat();
         }
@@ -443,6 +465,7 @@ impl Request {
             ],
             &summary,
         );
+        cut
     }
 }
 
@@ -644,12 +667,17 @@ fn table_in(
     let hidden = closed.saturating_sub(budget);
     let mut out = header();
     let mut left = hidden;
+    let mut cut = false;
     for row in shown {
         if row.request.status != Status::Pending && left > 0 {
             left -= 1;
             continue;
         }
-        row.request.write_line(&mut out, now, row.note(mode));
+        cut |= row.request.write_line(&mut out, now, row.note(mode));
+    }
+    if let Some(dir) = dir.filter(|_| cut) {
+        let helper = crate::words::shell_quote(&dir.join("requests").display().to_string());
+        out.extend_from_slice(format!("whole text: {helper} --show <ID>\n").as_bytes());
     }
     if let Some(dir) = dir.filter(|_| hidden > 0 || earlier > 0) {
         out.extend_from_slice(&footer(dir, hidden, earlier, mode));
@@ -688,6 +716,14 @@ fn first_acceptance(
     })
 }
 
+/// The newest and oldest valid closings, with the newest one's reverse scan position.
+#[derive(Clone, Copy)]
+struct Boundaries<'a> {
+    position: usize,
+    newest: &'a Closing,
+    first: &'a Closing,
+}
+
 /// Of one id's `candidates`, newest first, the ones that close the opening at
 /// scan ordinal `opened_at`: the NEWEST, whose words the row prints, and the
 /// FIRST appended, which gave the row its status.
@@ -695,16 +731,19 @@ fn newest_and_first(
     candidates: &[(usize, Closing)],
     opened_at: usize,
     closes: impl Fn(&Closing) -> bool,
-) -> Option<(&Closing, &Closing)> {
+) -> Option<Boundaries<'_>> {
     // A terminal event terminates only the newest opening that PRECEDES it,
     // and validity is decided here, not during the scan: an invalid newer
     // record cannot bury a valid older one.
     let mut valid = candidates
         .iter()
-        .filter(|(at, candidate)| *at < opened_at && closes(candidate))
-        .map(|(_, closing)| closing);
-    let newest = valid.next()?;
-    Some((newest, valid.next_back().unwrap_or(newest)))
+        .filter(|(at, candidate)| *at < opened_at && closes(candidate));
+    let (position, newest) = valid.next()?;
+    Some(Boundaries {
+        position: *position,
+        newest,
+        first: valid.next_back().map_or(newest, |(_, first)| first),
+    })
 }
 
 /// What an opening's row reads, from the withdrawal and the reply that close
@@ -712,17 +751,17 @@ fn newest_and_first(
 /// it prints and the `ts` its AGE counts from.
 fn row_state(
     opening: &Opening,
-    cancel: Option<(&Closing, &Closing)>,
-    reply: Option<(&Closing, &Closing)>,
+    cancel: Option<Boundaries<'_>>,
+    reply: Option<Boundaries<'_>>,
     end: Option<&Event>,
 ) -> (Status, Vec<u8>, Vec<u8>) {
     // A valid withdrawal wins over any reply, however late: a straggler
     // answer must not reopen a request nobody is waiting on.
     match (cancel, reply, end) {
-        (Some((newest, first)), ..) => {
+        (Some(Boundaries { newest, first, .. }), ..) => {
             (Status::Cancelled, newest.summary.clone(), first.at.clone())
         }
-        (None, Some((newest, first)), _) => {
+        (None, Some(Boundaries { newest, first, .. }), _) => {
             (Status::Replied, newest.summary.clone(), first.at.clone())
         }
         (None, None, Some(end)) if opening.ledger_valid => (
@@ -767,7 +806,7 @@ fn retired_summary(opening: &Opening, end: &Event) -> Vec<u8> {
 /// THE request sensor for a known session.
 #[must_use]
 pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Request> {
-    history(container, session, None).0
+    history(container, session, None, |_, _, _, _| {}).0
 }
 
 /// A request in a personal view. The audience check still decides which end
@@ -798,7 +837,7 @@ pub(crate) fn seat_rows(
     let slot = session
         .holds(viewer.identity())
         .then_some(viewer.slot.as_str());
-    let (rows, earlier) = history(container, session, slot);
+    let (rows, earlier) = history(container, session, slot, |_, _, _, _| {});
     rows.into_iter()
         .enumerate()
         .map(move |(at, request)| SeatRow {
@@ -809,7 +848,14 @@ pub(crate) fn seat_rows(
 
 /// Return the rows and the length of the prefix opened before the last local
 /// retirement. Count the newest opening of each id, even an opaque one.
-fn history(container: &[u8], session: SessionKey<'_>, slot: Option<&str>) -> (Vec<Request>, usize) {
+/// Give the detail reader the exact opening and winning closing lines before
+/// the table folds the text and discards the reply's file name.
+fn history(
+    container: &[u8],
+    session: SessionKey<'_>,
+    slot: Option<&str>,
+    mut inspect: impl FnMut(&[u8], &[u8], Option<&[u8]>, Option<&Event>),
+) -> (Vec<Request>, usize) {
     let (ledger, cut) = session_ledger(container, session, slot);
     let ended = latest_endings(&ledger, session);
     let stream = reversed(container);
@@ -822,18 +868,16 @@ fn history(container: &[u8], session: SessionKey<'_>, slot: Option<&str>) -> (Ve
     let mut accepts: HashMap<Vec<u8>, Vec<(usize, Closing)>> = HashMap::new();
     // Newest first, because that is the order they are met in.
     let mut refs: Vec<Vec<u8>> = Vec::new();
-    let mut scan = 0_usize;
+    let lines = read_lines(&stream);
 
     let mut current = None;
-    for (position, line) in read_lines(&stream).into_iter().enumerate() {
-        if Some(position) == cut {
+    for (scan, &line) in lines.iter().enumerate() {
+        if Some(scan) == cut {
             current = Some(refs.len());
         }
         let Some(line) = event_line(line) else {
             continue;
         };
-        // Counted for every brace-prefixed line, before the `ref` test.
-        scan += 1;
         let reference = extract(line, "ref");
         if reference.is_empty() {
             continue;
@@ -881,9 +925,11 @@ fn history(container: &[u8], session: SessionKey<'_>, slot: Option<&str>) -> (Ve
             });
             let end = ended.get(reference.as_slice()).copied();
             let (status, summary, status_since) = row_state(&opening, cancel, reply, end);
+            let closing = cancel.or(reply).map(|winner| lines[winner.position]);
+            inspect(&reference, lines[opened_at], closing, end);
             let withdrawal = cancel
                 .filter(|_| status == Status::Cancelled)
-                .and_then(|(newest, _)| newest.line.clone());
+                .and_then(|winner| winner.newest.line.clone());
             let accepted = accepts
                 .get(&reference)
                 .filter(|_| status == Status::Pending)

@@ -6719,7 +6719,7 @@ fn write_pending_renames(root: &std::path::Path, err: &mut impl Write) -> Result
 fn missing_operand(command: &str) -> &'static str {
     if command == "requests --limit" {
         "a number"
-    } else if command == "requests --verify" {
+    } else if matches!(command, "requests --verify" | "requests --show") {
         "a request id"
     } else if command == cli::TELEGRAM_RUN {
         "an ae home directory"
@@ -6893,6 +6893,9 @@ pub fn run_with(
             rendered.code
         }
         cli::Request::RequestsVerify { dir, id } => console::relay_verify::run(dir, id, out)?,
+        cli::Request::RequestsShow { dir, id } => {
+            requests::show(dir, id, out, err, lifecycle::sessions_with_id)?
+        }
         // NEVER RETURNS.
         cli::Request::EventsTail { dir } => match events_tail::follow(dir, out)? {},
         cli::Request::LaunchPlan { tail } => identity::launch_plan(tail, out, err)?,
