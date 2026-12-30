@@ -1,5 +1,5 @@
 Profile advice: role=build class=ordinary session=none data=unknown
-Advice only: spawn and reseat do not read it; the written spend policy governs.
+ae profiles gives advice. Only automatic spawn uses that advice to choose. An explicit --using keeps its current checks.
 Quota not applied (ae quota shows it). A claimed or declared lab never gates rule 11.
 Order: [roles] build, then other admitted profiles in [profiles] order.
 candidate 1 unknown tier=none client=cc model=fixture-unlisted effort=low route=none lab=unknown

@@ -305,7 +305,7 @@ fn snapshot(dir: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
 fn same_header(report: &str, session: &str) {
     let header = format!(
         "Profile advice: role=build class=ordinary session={session} data=unknown\n\
-         Advice only: spawn and reseat do not read it; the written spend policy governs.\n\
+         ae profiles gives advice. Only automatic spawn uses that advice to choose. An explicit --using keeps its current checks.\n\
          Quota not applied (ae quota shows it). A claimed or declared lab never gates rule 11.\n\
          Order: [roles] build, then other admitted profiles in [profiles] order.\n"
     );
