@@ -145,10 +145,11 @@ const NOTICES: [&str; 6] = [
 ];
 
 /// The start of the mode row in each mode of Claude.
-const MODES: [&str; 5] = [
+const MODES: [&str; 6] = [
     "⏵⏵ accept edits on",
     "⏵⏵ auto mode on",
     "⏵⏵ bypass permissions on",
+    "⏵⏵ don't ask on",
     "⏸ manual mode on",
     "⏸ plan mode on",
 ];

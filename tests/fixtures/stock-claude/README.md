@@ -39,5 +39,8 @@ below them; the rows of a status line between box and mode row, indented by two;
 the right end of the row above the box, or below the mode row in the classic renderer; the spinner in
 the first column.
 
-**Not measured:** fewer than 39 columns, vim keys, a notice that this account did not draw, a status
-line of more than four rows.
+2.1.358 also drew the row of each mode in `MODES`, except `auto mode`, which comes from 2.1.317.
+With vim keys the row starts with `-- INSERT -- ` and offers no interrupt. ae does not read it.
+
+**Not measured:** fewer than 39 columns, the other states of the vim keys, a notice that this account
+did not draw, a status line of more than four rows.
