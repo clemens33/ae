@@ -87,7 +87,8 @@ fn a_start_refuses_a_damaged_session_id_before_it_changes_anything() {
 }
 
 /// Control, green on the base. An empty or a missing id is no damage: the session gets a new one. A
-/// damaged id of a running session does not stop a person who wants to see that session.
+/// damaged id of a running session does not stop a person who wants to see that session. An id in
+/// capitals is an id, for doctor too: a refusal would send a person to a report without a line.
 #[test]
 fn a_missing_id_and_a_running_session_are_no_reason_to_refuse() {
     if skip() {
@@ -115,6 +116,24 @@ fn a_missing_id_and_a_running_session_are_no_reason_to_refuse() {
         let id = id_of(&next);
         assert!(id.len() == 36 && id != first, "{session}: a new id: {id:?}");
     }
+
+    // `uuidgen` of macOS prints capitals, and a person may repair the line with it.
+    let session = "lnidcapitals";
+    started(&rig, session);
+    stop(&rig, session);
+    let healthy = rig.meta(session);
+    let id = id_of(&healthy);
+    let row = format!("session_id={id}\n");
+    let capitals = format!("session_id={}\n", id.to_uppercase());
+    save(
+        &rig,
+        session,
+        edit_once(&healthy, &row, &capitals).as_bytes(),
+    );
+    let (code, out, err) = rig.launch(&["--local", session]);
+    assert_eq!(code, Some(0), "{session}: {out}\n{err}");
+    let next = rig.meta(session);
+    assert!(id_of(&next).eq_ignore_ascii_case(id), "{session}: {next}");
 }
 
 /// Red: `src/l4_orchestration/migrate.rs:415` says only that the meta could not be read.
