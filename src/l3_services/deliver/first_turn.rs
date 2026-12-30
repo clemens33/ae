@@ -20,6 +20,12 @@ use super::{
 
 const LIMIT: Duration = Duration::from_secs(30);
 
+/// Sessions share a tmux server and reuse slot names. Give each launching
+/// process its own buffer so another launch cannot replace its first turn.
+pub(crate) fn buffer_name(slot: &str) -> String {
+    format!("ae-launch-{}-{slot}", std::process::id())
+}
+
 pub(crate) enum Hold {
     Waiting,
     Question(Box<HumanPrompt>),
@@ -123,7 +129,7 @@ impl<'a> Turn<'a> {
         let mut footer = false;
         stage_into_empty(
             proof.server,
-            (&format!("ae-launch-{slot}"), proof.payload.as_bytes()),
+            (&buffer_name(slot), proof.payload.as_bytes()),
             proof.pane,
             (VoiceGate::OPEN, InputModel::Unmodelled, None),
             None,

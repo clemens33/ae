@@ -320,7 +320,7 @@ fn turn_under_lock(
     // target — acute under lead-pair, where two agents share window 0.
     deliver::stage_into_empty(
         server,
-        (&format!("ae-launch-{slot}"), prompt.as_bytes()),
+        (&deliver::first_turn::buffer_name(slot), prompt.as_bytes()),
         pane,
         (gate, crate::tool::InputModel::Unmodelled, None),
         None,
