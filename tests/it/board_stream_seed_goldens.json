@@ -593,6 +593,7 @@
   },
   "board_codex/steer-receipt": {
     "rows": [
+      {"actor": "s:seat", "generation": 0, "role": "Human", "body": "⟦ae:msg from human:chat⟧\nREQUEST ae-20260102T030405Z-0fedcba9 from human:chat: fuzz", "offset": 228, "ts": 1767323047000000}
     ],
     "coverage": [
     ]
