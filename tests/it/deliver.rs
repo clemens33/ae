@@ -3457,6 +3457,45 @@ fn human_interrupt_failed_escape_never_claims_sent_or_pastes() {
     );
     assert!(lock_is_free(&rig.send_lock_path()));
 }
+
+/// An `interrupt` row says the cancel signal was sent (`docs/internals/events.md`):
+/// a bare cancel whose Escape tmux refused exits 1, says so and records nothing.
+#[test]
+fn human_bare_interrupt_failed_escape_is_no_recorded_cancel() {
+    let clear = include_str!("../fixtures/agy-composer/agy-composed-frame-80x24.txt");
+    let rig = Rig::with_frame("key-fail-bare", "agy", clear);
+    rig.seed_human_request();
+    let before = rig.events();
+    let envs = rig.capture_fault_env("key");
+    let refs: Vec<_> = envs
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let (code, stderr) = rig.run(ae::cli::INTERRUPT, &["tui"], &refs);
+    let trace = rig.capture_fault_trace();
+    let refusal = "capture-confirmed\nescape-refused\n";
+    assert!(
+        trace.starts_with(refusal),
+        "setup: no admitted refusal: {trace}"
+    );
+    assert_eq!(trace, refusal, "one Escape and no later read");
+    assert!(rig.wire().is_empty(), "the pane got no key");
+    assert_eq!(rig.enter_count(), 0, "and no Enter");
+    assert!(lock_is_free(&rig.send_lock_path()), "the lock is free");
+    let after = (code, rig.events());
+    assert_eq!(after, (Some(1), before), "no false cancel: {stderr}");
+    assert!(
+        stderr.contains("tmux did not confirm the Escape") && !stderr.contains("Escape sent"),
+        "{stderr}"
+    );
+    // Control: the same seat and words, with the real tmux.
+    let (code, stderr) = rig.run(ae::cli::INTERRUPT, &["tui"], &[]);
+    assert_eq!((code, stderr.as_str()), (Some(0), ""), "control");
+    assert_eq!(rig.wire(), b"\x1b", "control: the pane got one Escape");
+    let events = rig.events();
+    let rows = events.matches("\"action\":\"interrupt\"").count();
+    assert_eq!(rows, 1, "control: {events}");
+}
 // Independent additive acceptance: quiet capture failures and unmodelled prompt coverage.
 #[test]
 fn human_quiet_capture_loss_withholds_row_only_and_composer_only_targets() {
