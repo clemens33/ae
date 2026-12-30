@@ -726,3 +726,6 @@ fn internal_teardown_through_an_alias_is_refused_and_new_still_works() {
     let ok = rig.run_helper_path(NEW, "requests", &["all"], None);
     assert_eq!(ok.0, Some(0), "canonical helper after refusal: {ok:?}");
 }
+
+#[path = "bcase_spec.rs"]
+mod bcase_spec;

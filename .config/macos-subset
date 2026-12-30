@@ -45,6 +45,7 @@ module profadmit_against_spec  # ProcessTable
 module profadmit_pair_spec  # ProcessTable
 module profpic_spec::custody  # ProcessTable
 module quota_agy_spec  # ProcessTable
+module regsid_spec::bcase_spec  # the refusal of another letter case needs a folding volume
 module reseat  # OsConditional
 module scratch  # Recipe
 module seat_relaunch  # ProcessTable
