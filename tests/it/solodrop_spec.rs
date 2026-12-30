@@ -398,8 +398,9 @@ fn the_words_say_solo_or_a_colead_word_with_an_ending_word() {
     assert!(!words(&out).contains(&owed), "{}", words(&out));
 }
 
-/// Words about a co-lead approve neither an end nor a stop of the whole session, in English and in
-/// German, and the refusal names the form that drops the colead. Plain words still approve both.
+/// Words about a co-lead approve no end, stop or rename of the whole session, in any spelling, in
+/// English and in German, and the refusal names the form that drops the colead. Plain words still
+/// approve an end and a stop.
 #[test]
 fn words_about_a_colead_approve_no_end_and_no_stop_of_the_session() {
     let rig = Rig::new("sdrop-verbs");
@@ -407,27 +408,33 @@ fn words_about_a_colead_approve_no_end_and_no_stop_of_the_session() {
     let target = pair(&rig, TARGET);
     let run = |verb: &str, text: &str, update: i64| {
         let input = owner_input(&rig, &text.replace("{}", TARGET), update);
-        let mut args = vec![verb, TARGET, "--expect-uuid", &target.id];
-        if verb == "end" {
-            args.push("--keep-history");
+        let mut args = vec![verb, TARGET];
+        match verb {
+            "end" => args.push("--keep-history"),
+            "rename" => args.push(OTHER),
+            _ => {}
         }
+        args.extend(["--expect-uuid", &target.id]);
         args.extend(["--owner-input", &input]);
         rig.run(&args, Some(&seat))
     };
     for (update, (verb, text)) in (921..).zip([
         ("end", "end the colead of {}"),
+        ("end", "End the CoLeads of {}."),
         ("end", "beende die Co-Leads von {}"),
-        ("stop", "stop the coleads of {}"),
+        ("stop", "stop the COLEADS of {}"),
+        ("stop", "restart the co-leads of {}"),
         ("stop", "stoppe den Co-Lead von {}"),
+        ("rename", "rename the Coleads of {}"),
     ]) {
         let out = run(verb, text, update);
         refuses(&out);
         assert!(words(&out).contains("--solo"), "{text}: {}", words(&out));
         stands(&rig, &target, &out);
     }
-    succeeds(&run("stop", "stop {}", 925));
+    succeeds(&run("stop", "stop {}", 928));
     assert!(!live(&rig, TARGET));
-    succeeds(&run("end", "beende {}", 926));
+    succeeds(&run("end", "beende {}", 929));
     assert!(!rig.dir(TARGET).exists());
 }
 
@@ -566,16 +573,38 @@ fn the_words_never_cover_a_running_turn_or_background_work() {
     dropped(&rig, &target, &solo(&rig, &target, Some(&seat), &input));
 }
 
-/// Run the drop while another operation holds the session, let `change` happen meanwhile, then
-/// let the drop go on. A drop that has not come as far as the lock by then sees the change
-/// earlier and refuses too, so a slow machine cannot turn a right product red.
+/// Run the drop while another operation holds the session, let `change` happen once the drop has
+/// read the colead's screen, then let it go on. The private tmux server itself notes each read of
+/// that screen, so the change falls between the first read and the lock. A product that reads only
+/// under the lock never notes one here: the change then comes first, and it must refuse as well.
 fn overtaken(rig: &Rig, pair: &Pair, seat: &str, input: &str, change: impl FnOnce()) -> Out {
     let name = format!(".lifecycle.{}.lock", pair.name);
     let held = ae::store::lock(&rig.root.join("sessions").join(name), Duration::ZERO)
         .expect("hold the session");
+    rig.tmux(&["set-option", "-g", "@reads", ""]);
+    let note = "set-option -gF @reads '#{@reads} #{pane_id}'";
+    rig.tmux(&["set-hook", "-g", "after-capture-pane", note]);
+    let reads = || {
+        let noted = rig.tmux(&["show-options", "-gqv", "@reads"]);
+        noted
+            .split(' ')
+            .filter(|pane| pane.trim() == pair.colead)
+            .count()
+    };
     std::thread::scope(|scope| {
         let drop_run = scope.spawn(|| solo(rig, pair, Some(seat), input));
-        std::thread::sleep(Duration::from_secs(3));
+        let until = Instant::now() + Duration::from_secs(8);
+        let mut seen = 0;
+        // One look may read the screen twice, so wait until the reads have come to rest.
+        while Instant::now() < until && !drop_run.is_finished() {
+            std::thread::sleep(Duration::from_millis(500));
+            let now = reads();
+            if now > 0 && now == seen {
+                break;
+            }
+            seen = now;
+        }
+        rig.tmux(&["set-hook", "-gu", "after-capture-pane"]);
         change();
         drop(held);
         drop_run.join().expect("the drop returns")
