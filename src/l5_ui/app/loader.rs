@@ -3333,6 +3333,66 @@ mod tests {
         );
     }
 
+    /// Record session `name` as `id`, each seat on the other's account; its directory.
+    fn crossed(root: &Root, name: &str, id: &str, of: &[PathBuf; 2]) -> std::io::Result<PathBuf> {
+        let dir = root.0.join("sessions").join(name);
+        std::fs::create_dir_all(&dir)?;
+        let (lead, colead) = (of[1].display(), of[0].display());
+        let meta = format!(
+            "schema=2\nsession_id={id}\nlayout=lead-pair\nseat.main=lead\nseat.worker.0=colead\nagent_bin.main=claude\nagent_bin.worker.0=claude\nconfig_home.main={lead}\nconfig_home.worker.0={colead}\n"
+        );
+        std::fs::write(dir.join("meta"), meta).map(|()| dir)
+    }
+
+    /// A session replaced under its name inside the minute is weighed by its own accounts.
+    #[test]
+    fn a_replaced_sessions_plain_line_weighs_its_own_quota() {
+        let next = ID.replace("1234", "bbbb");
+        let read = [false, true].map(|gone| {
+            let (root, mut reader, homes) = pressure_setup("pressure-b", (Some(86), Some(40)), "");
+            (reader.selected, reader.home_drawn) = (Some("api".to_owned()), true);
+            let mut app = crate::app::App::new(Some("api".to_owned()), None, None, None);
+            let mut refresh = |reader: &mut Reader| {
+                let answers = reader.fleet().into_iter().chain(reader.view_answers("api"));
+                answers.for_each(|answer| app.answer(answer));
+                let (id, kept) = app.pressures.get("api").cloned().unwrap_or_default();
+                let used: Vec<f64> = kept.iter().filter_map(|seat| seat.1).collect();
+                let (seat, body, _) = app.routed("api", b"hi", String::new(), "hi".to_owned());
+                format!("{id} {used:?} {seat}: {body}")
+            };
+            let old = format!("{ID} [86.0, 40.0] colead: (routed to you: lead quota 86%)\nhi");
+            assert_eq!(refresh(&mut reader), old, "setup: the old session");
+            std::fs::remove_dir_all(root.0.join("sessions/api")).expect("the old session ends");
+            let _ = gone.then(|| reader.fleet());
+            assert_eq!(reader.dirs.contains_key("api"), !gone, "setup: seen gone");
+            let dir = crossed(&root, "api", &next, &homes).expect("its replacement");
+            let own = crate::autoreseat::leg::pair_pressure(&root.0, &dir, Timestamp::now());
+            assert_eq!(seats(&own)[0], ("lead", Some(40.0)), "setup: its quota");
+            refresh(&mut reader)
+        });
+        let own = format!("{next} [40.0, 86.0] lead: hi");
+        assert_eq!(read, [own.as_str(); 2], "never seen gone, seen gone");
+    }
+
+    /// A session that stays keeps its minute while a neighbour is replaced.
+    #[test]
+    fn a_replaced_neighbour_leaves_a_sessions_minute_alone() {
+        let (root, mut reader, homes) = pressure_setup("pressure-web", (Some(86), Some(40)), "");
+        crossed(&root, "web", &ID.replace("1234", "cccc"), &homes).expect("a neighbour");
+        reader.fleet();
+        reader.view_answers("web");
+        let start = Instant::now();
+        let first = reader.pressure_at("web", start);
+        assert_eq!(seats(&first)[0], ("lead", Some(40.0)), "setup: web");
+        account(&homes[1], 10);
+        crossed(&root, "api", &ID.replace("1234", "bbbb"), &homes).expect("replaced");
+        reader.fleet();
+        let within = reader.pressure_at("web", start + Duration::from_secs(59));
+        assert_eq!(within, first, "the same session inside the minute");
+        let past = reader.pressure_at("web", start + Duration::from_mins(1));
+        assert_eq!(seats(&past)[0], ("lead", Some(10.0)), "at the minute");
+    }
+
     fn quotacache_setup(tag: &str, config: &str, claude: bool) -> (Root, Reader, PathBuf) {
         let root = Root::new(tag);
         let (home, global) = (root.0.join("home"), root.0.join("config"));
