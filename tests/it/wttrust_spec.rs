@@ -144,6 +144,27 @@ fn wttrust_the_question_names_the_folder_of_the_worker_at_every_measured_size() 
     assert_eq!((read.folder.as_str(), read.toward_yes), (long, None));
 }
 
+/// The watchdog reads a pane with `capture-pane -J`. That keeps the blanks which Codex draws behind
+/// its words: one on a blank row, and as many as fit behind a folder. The frames here have none.
+///
+/// RED on `a620a86d2`: the question is not read, with or without the blanks.
+///
+/// Kills: a reading that takes the blanks into the folder, or that knows a blank row only as empty.
+#[test]
+fn wttrust_the_blanks_behind_a_row_change_nothing() {
+    for (size, frame) in CODEX {
+        let wide: Option<usize> = size.split_once('x').and_then(|(wide, _)| wide.parse().ok());
+        let Some(wide) = wide else {
+            panic!("setup: the width in {size}");
+        };
+        let filled = frame.lines().map(|row| format!("{row:<wide$}"));
+        let filled = filled.collect::<Vec<_>>().join("\n");
+        let read = sighting(size, &filled, "codex");
+        assert_eq!(read.folder, WORKER, "{size}");
+        assert_eq!(read.wrapped, None, "{size}: one whole row");
+    }
+}
+
 /// The answer compares its readings of the screen with each other. A change of the main checkout
 /// alone has to show there, because that is the folder a "yes" trusts.
 ///
